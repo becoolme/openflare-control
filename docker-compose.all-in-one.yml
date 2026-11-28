@@ -172,8 +172,6 @@ services:
     depends_on:
       cell-init:
         condition: service_completed_successfully
-      vrt-provider:
-        condition: service_started
       vrt-sql:
         condition: service_started
     healthcheck:
@@ -246,6 +244,10 @@ services:
     <<: *vrt-cell
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.7.4}
     entrypoint: ['/usr/local/bin/vrt-provider', '--config', '/etc/vrt/vrt-provider.toml']
+    # Hyperdrive egress terminates on the pod loopback beside the workers.
+    # Match the Kubernetes one-pod shape: without this, pgProxy listens on a
+    # separate compose netns loopback that tenant egress can never reach.
+    network_mode: 'service:vrt-host'
     environment:
       VRT_KVROCKS_URL: ${VRT_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
       VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:-openflare-r2-binding}
@@ -257,6 +259,11 @@ services:
     depends_on:
       cell-init:
         condition: service_completed_successfully
+      vrt-host:
+        # Not service_started: attaching a container to another's netns
+        # races the target's exec — the ns only exists once its main
+        # process runs.
+        condition: service_healthy
     healthcheck:
       # L13: pgProxy listener = 127.0.0.1:19543 (0x4C57). The provider has no
       # HTTP endpoint; this catches a dead listener without shell tooling.
