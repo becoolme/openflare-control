@@ -46,8 +46,6 @@ const meterBatchSchema = z
   })
   .strict()
 
-
-
 export interface AppDeps {
   store: VrtControlStore
   pool: Pool

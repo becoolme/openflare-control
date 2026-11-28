@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
 /**
  * Meter batch ingestion e2e: the runtime's per-worker usage batches land in
  * plane_meter_batches over the internal channel. Dedupe on the sender tuple
