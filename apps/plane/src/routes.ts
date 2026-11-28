@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono'
+import { z } from 'zod'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   VrtControlError,
@@ -18,6 +19,34 @@ import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
 import { readBody } from './admin/context.js'
+
+const meterBatchSchema = z
+  .object({
+    schemaVersion: z.number().int().min(1),
+    podId: z.string().min(1).max(256),
+    bootId: z.string().min(1).max(256),
+    seq: z.number().int().min(0),
+    windowStart: z.string().min(1).max(64),
+    windowEnd: z.string().min(1).max(64),
+    entries: z
+      .array(
+        z
+          .object({
+            workerId: z.string().min(1).max(512),
+            requests: z.number().int().min(0),
+            requestBytes: z.number().int().min(0),
+            responseBytes: z.number().int().min(0),
+            subrequests: z.record(z.string(), z.number().int().min(0)),
+            cronInvocations: z.number().int().min(0),
+            errors: z.number().int().min(0),
+          })
+          .strict()
+      )
+      .max(4096),
+  })
+  .strict()
+
+
 
 export interface AppDeps {
   store: VrtControlStore
@@ -779,6 +808,39 @@ export function createApp(deps: AppDeps): Hono {
           stored: (inserted.rowCount ?? 0) > 0,
           duplicate: (inserted.rowCount ?? 0) === 0,
           pods: report.pods.length,
+        },
+      })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
+  app.post('/api/internal/clusters/:clusterId/vrt/meter/batch', async (c) => {
+    try {
+      const cellId = await auth(c, deps)
+      const parsed = meterBatchSchema.safeParse(await readJson(c, 4 * 1024 * 1024))
+      if (!parsed.success) {
+        const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
+        throw new VrtControlError(400, `Invalid meter batch: ${path}`)
+      }
+      const batch = parsed.data
+      const windowStart = new Date(batch.windowStart)
+      const windowEnd = new Date(batch.windowEnd)
+      if (!Number.isFinite(windowStart.getTime()) || !Number.isFinite(windowEnd.getTime())) {
+        throw new VrtControlError(400, 'Invalid meter batch: windowStart/windowEnd')
+      }
+      const inserted = await deps.pool.query(
+        `insert into plane_meter_batches
+           (cell_id, pod_id, boot_id, seq, window_start, window_end, payload)
+         values ($1,$2,$3,$4,$5,$6,$7)
+         on conflict (cell_id, pod_id, boot_id, seq) do nothing`,
+        [cellId, batch.podId, batch.bootId, batch.seq, windowStart, windowEnd, batch]
+      )
+      return c.json({
+        data: {
+          stored: (inserted.rowCount ?? 0) > 0,
+          duplicate: (inserted.rowCount ?? 0) === 0,
+          entries: batch.entries.length,
         },
       })
     } catch (error) {

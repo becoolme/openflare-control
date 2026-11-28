@@ -331,6 +331,24 @@ create unique index if not exists plane_cell_metrics_cell_sampled_unique
   on plane_cell_metrics (cell_id, sampled_at);
 create index if not exists plane_cell_metrics_created on plane_cell_metrics (created_at);
 
+-- M-add: cell meter batches (per-worker usage windows). Dedupe on the
+-- sender's identity tuple: retried pushes after uncertain outcomes must not
+-- double-count a window.
+create table if not exists plane_meter_batches (
+  id bigserial primary key,
+  cell_id text not null,
+  pod_id text not null,
+  boot_id text not null,
+  seq bigint not null,
+  window_start timestamptz not null,
+  window_end timestamptz not null,
+  payload jsonb not null,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists plane_meter_batches_dedupe
+  on plane_meter_batches (cell_id, pod_id, boot_id, seq);
+create index if not exists plane_meter_batches_cell_created on plane_meter_batches (cell_id, created_at desc);
+
 create table if not exists plane_cell_resources (
   cell_id text primary key,
   sampled_at timestamptz not null,
