@@ -123,6 +123,93 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     }
   }
 
+  /**
+   * Per-worker usage aggregates from the ingested meter batches
+   * (plane_meter_batches). Entries are delta windows already — summing them
+   * over the requested window yields totals without double counting, and the
+   * (cell,pod,boot,seq) dedupe at ingestion keeps replays idempotent.
+   */
+  app.get('/api/v1/cells/:cellId/usage', async (c) => {
+    const windowMs = windowFrom(c.req.query('windowMs'))
+    const team = c.req.query('teamId') ?? null
+    const batches = await rows(
+      deps,
+      `select payload from plane_meter_batches
+        where cell_id=$1 and window_start >= now() - ($2::bigint * interval '1 millisecond')
+        order by window_start asc limit 20000`,
+      [c.req.param('cellId'), windowMs]
+    )
+    const perWorker = new Map<
+      string,
+      {
+        workerId: string
+        requests: number
+        errors: number
+        requestBytes: number
+        responseBytes: number
+        cronInvocations: number
+        subrequests: Record<string, number>
+      }
+    >()
+    let entriesSeen = 0
+    let oldestWindow: string | null = null
+    let newestWindow: string | null = null
+    for (const row of batches) {
+      const payload = row.payload as {
+        windowStart?: string
+        windowEnd?: string
+        entries?: Array<Record<string, unknown>>
+      }
+      if (!payload || !Array.isArray(payload.entries)) continue
+      if (typeof payload.windowStart === 'string') {
+        if (!oldestWindow || payload.windowStart < oldestWindow) oldestWindow = payload.windowStart
+      }
+      if (typeof payload.windowEnd === 'string') {
+        if (!newestWindow || payload.windowEnd > newestWindow) newestWindow = payload.windowEnd
+      }
+      for (const entry of payload.entries) {
+        const wid = typeof entry.workerId === 'string' ? entry.workerId : null
+        if (!wid) continue
+        if (team && !wid.startsWith(`${team}:`)) continue
+        const num = (v: unknown): number =>
+          typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
+        const acc = perWorker.get(wid) ?? {
+          workerId: wid,
+          requests: 0,
+          errors: 0,
+          requestBytes: 0,
+          responseBytes: 0,
+          cronInvocations: 0,
+          subrequests: {},
+        }
+        acc.requests += num(entry.requests)
+        acc.errors += num(entry.errors)
+        acc.requestBytes += num(entry.requestBytes)
+        acc.responseBytes += num(entry.responseBytes)
+        acc.cronInvocations += num(entry.cronInvocations)
+        const subs = entry.subrequests
+        if (subs && typeof subs === 'object' && !Array.isArray(subs)) {
+          for (const [k, v] of Object.entries(subs as Record<string, unknown>)) {
+            acc.subrequests[k] = (acc.subrequests[k] ?? 0) + num(v)
+          }
+        }
+        perWorker.set(wid, acc)
+        entriesSeen += 1
+      }
+    }
+    const workers = [...perWorker.values()].sort((a, b) => b.requests - a.requests)
+    return c.json({
+      data: {
+        windowMs,
+        workers,
+        batches: batches.length,
+        entries: entriesSeen,
+        oldestWindow,
+        newestWindow,
+      },
+    })
+  })
+
   app.get('/api/v1/cells/:cellId/metrics', async (c) => {
     const data = await metrics(
       c.req.param('cellId'),
