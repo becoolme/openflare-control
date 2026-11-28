@@ -597,8 +597,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId')
     const list = await rows(
       deps,
-      `select * from plane_workers where cluster_id=$1 and ($2::text is null or team_id=$2)
-        order by team_id, name`,
+      `select w.*, v.created_at as deployed_at
+         from plane_workers w
+         left join plane_versions v on v.version_id=w.active_version_id
+        where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
+        order by w.team_id, w.name`,
       [cell, team ?? null]
     )
     return c.json({ data: { workers: list.map(mapWorker) } })
