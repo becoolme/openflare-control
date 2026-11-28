@@ -6,6 +6,7 @@ interface HyperdriveRow {
   name: string
   origin: string
   caching: boolean
+  credentialConfigured?: boolean
 }
 
 definePageMeta({
@@ -37,6 +38,8 @@ const filtered = computed(() => {
 const createOpen = ref(false)
 const createName = ref('')
 const createOrigin = ref('')
+const createUser = ref('')
+const createPassword = ref('')
 const createError = ref<string | null>(null)
 async function submitCreate() {
   createError.value = null
@@ -50,11 +53,19 @@ async function submitCreate() {
     createError.value = 'Origin must be a URL without embedded credentials, like postgres://host:5432/db.'
     return
   }
-  const done = await action.run(() => apiCreateHyperdrive(activeCell.value, activeTeam.value, name, createOrigin.value.trim()), { success: `config created` })
+  const user = createUser.value.trim()
+  const password = createPassword.value
+  if (!user || !password) {
+    createError.value = 'Database username and password are required; they are write-only after creation.'
+    return
+  }
+  const done = await action.run(() => apiCreateHyperdrive(activeCell.value, activeTeam.value, name, createOrigin.value.trim(), { user, password }), { success: `config created` })
   if (done !== undefined) {
     createOpen.value = false
     createName.value = ''
     createOrigin.value = ''
+    createUser.value = ''
+    createPassword.value = ''
     await refresh()
   } else createError.value = 'Create failed — the name may already exist in this team.'
 }
@@ -109,7 +120,7 @@ async function submitDelete() {
         <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
-        <thead><tr><th>Config</th><th>Origin</th><th>Team</th><th>Caching</th><th></th></tr></thead>
+        <thead><tr><th>Config</th><th>Origin</th><th>Team</th><th>Credentials</th><th>Caching</th><th></th></tr></thead>
         <tbody>
           <tr v-if="pending"><td colspan="8" class="muted" style="padding: 18px">Loading…</td></tr>
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
@@ -118,6 +129,7 @@ async function submitDelete() {
             <td><div class="nm">{{ h.name }}</div><div class="sm">{{ h.hyperdrive_id }}</div></td>
             <td class="mono sm">{{ h.origin }}</td>
             <td><span class="wk">{{ h.team_id }}</span></td>
+            <td><UiBadge :tone="h.credentialConfigured ? 'ok' : 'warn'">{{ h.credentialConfigured ? 'configured' : 'missing' }}</UiBadge></td>
             <td><UiBadge :tone="h.caching ? 'ok' : 'neu'">{{ h.caching ? 'on' : 'off' }}</UiBadge></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, h)" /></td>
           </tr>
@@ -132,6 +144,8 @@ async function submitDelete() {
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
             <input v-model="createName" placeholder="config name" autofocus style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
 <input v-model="createOrigin" placeholder="postgres://host:5432/dbname" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+            <input v-model="createUser" placeholder="database username" autocomplete="off" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+            <input v-model="createPassword" placeholder="database password" type="password" autocomplete="new-password" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>

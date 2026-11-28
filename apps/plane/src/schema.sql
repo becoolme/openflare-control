@@ -37,9 +37,16 @@ create table if not exists plane_hyperdrives (
   name text not null,
   origin text not null,
   caching boolean not null default true,
+  credential_user text,
+  credential_password text,
+  credential_version bigint not null default 1,
   created_at timestamptz not null default now(),
   unique (team_id, cluster_id, name)
 );
+
+alter table plane_hyperdrives add column if not exists credential_user text;
+alter table plane_hyperdrives add column if not exists credential_password text;
+alter table plane_hyperdrives add column if not exists credential_version bigint not null default 1;
 
 create table if not exists plane_workers (
   id text primary key,
