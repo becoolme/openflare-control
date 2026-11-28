@@ -157,7 +157,8 @@ const deploy = async (versionId, vars, opts = {}) => {
     activate: true,
     publish: true,
   })
-  assert.equal(res.status, 201, `deploy: ${JSON.stringify(res.body)}`)
+  // 201 = created, 200 = idempotent replay of the same version/digest.
+  assert.ok(res.status === 201 || res.status === 200, `deploy: ${JSON.stringify(res.body)}`)
   const revision = res.body.data.revision
   await waitFor(
     async () => {
