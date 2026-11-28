@@ -315,7 +315,7 @@ const cacheBundle = buildRuntimeBundle({
       text:
         'let n = 0; export default { fetch(req, env) {' +
         ' n += 1;' +
-        ' return new Response(`cache:${n}:${env.E2E_VAR}`, { headers: { "cache-control": "max-age=60" } }) } }\n',
+        ' return new Response(`cache:${n}:${env.E2E_VAR}`, { headers: { "cache-control": "max-age=600" } }) } }\n',
     },
   ],
   compatibilityDate: '2024-09-25',
@@ -360,6 +360,20 @@ await cacheDeploy(`cache-v1-${suffix}`, { enabled: true, crossVersionCache: fals
 const cold1 = await expectMiss('v1')
 const warm1 = await expectHit(cold1.body, 'v1')
 assert.equal(warm1.body, cold1.body, 'HIT must serve the stored body')
+
+// A4: the lower tier is in-memory, so restarting the host drops it. Redis
+// still holds the entry; the next request must HIT from the shared upper
+// (and backfill the restarted host). The 600s TTL leaves room for the
+// snapshot re-delivery.
+// The upper-tier proof needs [cacheUpper] + VRT_CACHE_UPPER_URL; the
+// e2e-all-in-one CI job opts in (the shipped all-in-one config is off).
+if (process.env.VRT_CACHE_UPPER_URL) {
+  execFileSync('docker', ['compose', ...composeArgs, 'restart', 'vrt-host'], {
+    stdio: 'inherit',
+  })
+  const upperHit = await expectHit(warm1.body, 'after-host-restart (upper)')
+  assert.equal(upperHit.body, warm1.body, 'upper must serve after the local tier is gone')
+}
 
 // Purge the worker; the next request runs again (new counter) and stores.
 r = await api('POST', `/api/v1/cells/${CELL}/teams/${team}/cache/purge`, {
