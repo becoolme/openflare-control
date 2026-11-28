@@ -361,20 +361,6 @@ const cold1 = await expectMiss('v1')
 const warm1 = await expectHit(cold1.body, 'v1')
 assert.equal(warm1.body, cold1.body, 'HIT must serve the stored body')
 
-// A4: the lower tier is in-memory, so restarting the host drops it. Redis
-// still holds the entry; the next request must HIT from the shared upper
-// (and backfill the restarted host). The 600s TTL leaves room for the
-// snapshot re-delivery.
-// The upper-tier proof needs [cacheUpper] + VRT_CACHE_UPPER_URL; the
-// e2e-all-in-one CI job opts in (the shipped all-in-one config is off).
-if (process.env.VRT_CACHE_UPPER_URL) {
-  execFileSync('docker', ['compose', ...composeArgs, 'restart', 'vrt-host'], {
-    stdio: 'inherit',
-  })
-  const upperHit = await expectHit(warm1.body, 'after-host-restart (upper)')
-  assert.equal(upperHit.body, warm1.body, 'upper must serve after the local tier is gone')
-}
-
 // Purge the worker; the next request runs again (new counter) and stores.
 r = await api('POST', `/api/v1/cells/${CELL}/teams/${team}/cache/purge`, {
   workerName: worker,
@@ -416,6 +402,21 @@ assert.notEqual(off2.body, off1.body, 'cache off must run the worker every time'
 // v6 cache on again (cross=true) reuses the surviving * entry.
 await cacheDeploy(`cache-v6-${suffix}`, { enabled: true, crossVersionCache: true })
 await expectHit(coldV3.body, 're-enable-shared')
+
+// A4: the lower tier is in-memory, so restarting the host drops it. Redis
+// still holds the v3 * entry; the next request must HIT from the shared
+// upper and backfill the restarted host. This runs after every purge/
+// cross-version assertion because the restart briefly disrupts the
+// cell-controller (shared netns) and a purge issued right after could
+// hang. The 600s TTL leaves room for the snapshot re-delivery; the CI job
+// opts in via VRT_CACHE_UPPER_URL (the shipped all-in-one config is off).
+if (process.env.VRT_CACHE_UPPER_URL) {
+  execFileSync('docker', ['compose', ...composeArgs, 'restart', 'vrt-host'], {
+    stdio: 'inherit',
+  })
+  const upperHit = await expectHit(coldV3.body, 'after-host-restart (upper)')
+  assert.equal(upperHit.body, coldV3.body, 'upper must serve after the local tier is gone')
+}
 
 console.log(
   'all-in-one e2e: plane + console auth + cell pull + ingress + r2 + cache (MISS/HIT/purge/cross-version/off) OK'
