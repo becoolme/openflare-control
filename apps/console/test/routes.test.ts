@@ -17,6 +17,7 @@ const PAGE_FOR: Record<string, string> = {
   '/queues': 'queues/index.vue',
   '/durable-objects': 'durable-objects/index.vue',
   '/hyperdrive': 'hyperdrive/index.vue',
+  '/usage': 'usage.vue',
   '/storage': 'storage.vue',
   '/kit/api': 'kit/api.vue',
   '/workers/x/logs': 'workers/[name]/logs.vue',
