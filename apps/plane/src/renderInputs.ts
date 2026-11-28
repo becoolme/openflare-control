@@ -1,11 +1,34 @@
-/** FileRenderInputs payload for the reference plane (vars + secrets only). */
+/** FileRenderInputs payload for the reference plane (vars, secrets and provider-only PG credentials). */
 import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
+import { hyperdriveCredentialRef } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
 
 export interface CellRenderInputs {
   fingerprint: string
-  tenants: Record<string, { vars: Record<string, string>; secrets: Record<string, string> }>
+  tenants: Record<
+    string,
+    {
+      vars: Record<string, string>
+      secrets: Record<string, string>
+      pg?: Record<string, unknown>
+    }
+  >
+}
+
+function hyperdriveTcpOrigin(
+  origin: string
+): { host: string; port: number; database: string } | null {
+  try {
+    const url = new URL(origin)
+    if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return null
+    if (!url.hostname || !url.pathname || url.pathname === '/') return null
+    const database = decodeURIComponent(url.pathname.slice(1))
+    if (!database) return null
+    return { host: url.hostname, port: url.port ? Number(url.port) : 5432, database }
+  } catch {
+    return null
+  }
 }
 
 export async function collectRenderInputs(
@@ -21,6 +44,7 @@ export async function collectRenderInputs(
   const tenants: CellRenderInputs['tenants'] = {}
   const storeSecretsByTeam = new Map<string, Record<string, string>>()
   const storeRefsByTeam = new Map<string, Set<string>>()
+  const hyperdriveRefsByTeam = new Map<string, Set<string>>()
   const activeBindings = await pool.query(
     `select w.team_id, v.row->'bindings' as bindings
        from plane_workers w
@@ -35,6 +59,7 @@ export async function collectRenderInputs(
       type?: string
       storeId?: unknown
       secretName?: unknown
+      resourceId?: unknown
     }[]) {
       if (
         binding.type === 'SECRETS_STORE' &&
@@ -42,6 +67,18 @@ export async function collectRenderInputs(
         typeof binding.secretName === 'string'
       ) {
         refs.add(`${binding.storeId}:${binding.secretName}`)
+      }
+      if (
+        binding.type === 'HYPERDRIVE' &&
+        typeof binding.resourceId === 'string' &&
+        binding.resourceId.startsWith('vrtdb:')
+      ) {
+        const targetId = binding.resourceId.slice('vrtdb:'.length)
+        if (/^[a-z0-9]{26}$/.test(targetId)) {
+          const hdRefs = hyperdriveRefsByTeam.get(row.team_id) ?? new Set<string>()
+          hdRefs.add(targetId)
+          hyperdriveRefsByTeam.set(row.team_id, hdRefs)
+        }
       }
     }
     storeRefsByTeam.set(row.team_id, refs)
@@ -105,6 +142,51 @@ export async function collectRenderInputs(
             '[openflare-plane] failed to seal a legacy secret:',
             error instanceof Error ? error.message : 'unknown error'
           )
+        }
+      }
+    }
+  }
+  if (hyperdriveRefsByTeam.size > 0) {
+    const hdRows = await pool.query(
+      `select hyperdrive_id, team_id, origin, credential_user, credential_password, credential_version
+         from plane_hyperdrives where cluster_id=$1`,
+      [cellId]
+    )
+    const byId = new Map(
+      (
+        hdRows.rows as {
+          hyperdrive_id: string
+          team_id: string
+          origin: string
+          credential_user: string | null
+          credential_password: string | null
+          credential_version: string | number
+        }[]
+      ).map((row) => [row.hyperdrive_id, row])
+    )
+    for (const [team, refs] of hyperdriveRefsByTeam) {
+      const tenant = tenants[team]
+      if (!tenant) continue
+      for (const targetId of refs) {
+        const row = byId.get(targetId)
+        if (!row || row.team_id !== team || !row.credential_user || !row.credential_password)
+          continue
+        const tcpOrigin = hyperdriveTcpOrigin(row.origin)
+        if (!tcpOrigin) continue
+        tenant.pg ??= {}
+        tenant.pg[hyperdriveCredentialRef('database', targetId)] = {
+          token: '',
+          endpoint: '',
+          tenantSlug: team,
+          credentialVersion: Number(row.credential_version),
+          readOnly: false,
+          tcp: {
+            host: tcpOrigin.host,
+            port: tcpOrigin.port,
+            user: row.credential_user,
+            password: secrets.decrypt(row.credential_password),
+            database: tcpOrigin.database,
+          },
         }
       }
     }

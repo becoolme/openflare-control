@@ -117,6 +117,8 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
           // embedded userinfo must not leak through the catalog either.
           origin: maskOrigin(r as { origin: string }).origin,
           caching: r.caching,
+          credentialConfigured:
+            typeof r.credential_user === 'string' && r.credential_user.length > 0,
           binding: {
             type: 'HYPERDRIVE',
             resourceId: `vrtdb:${r.hyperdrive_id}`,

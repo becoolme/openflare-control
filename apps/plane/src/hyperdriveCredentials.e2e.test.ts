@@ -1,0 +1,185 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import type { BundleStore } from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const TOKEN = 'hyperdrive-credentials-e2e-token'
+const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0001')
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+maybe('hyperdrive credential render-inputs e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+  const cell = `hd-${suffix}`
+  const team = `team-${suffix}`
+  const worker = 'w'
+  const json = {
+    authorization: `Bearer ${TOKEN}`,
+    'content-type': 'application/json',
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    const store = createPlaneStore(pool)
+    app = createApp({
+      store,
+      pool,
+      bundleStore: new NoBundles(),
+      adminToken: TOKEN,
+      secrets: TEST_SECRETS_CIPHER,
+      signing: resolvePlaneSigningKey('hyperdrive-signing-secret-0123456789abcdef'),
+    })
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
+      [cell]
+    )
+    await pool.query(
+      `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+         on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+      [cell, createHash('sha256').update(TOKEN).digest('hex')]
+    )
+  })
+
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  async function call(method: string, path: string, body?: unknown): Promise<any> {
+    const res = await app.request(path, {
+      method,
+      headers: json,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  it('stores credentials write-only and renders them only to the cell provider channel', async () => {
+    expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'HD' })).status).toBe(201)
+    expect(
+      (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: worker })).status
+    ).toBe(201)
+
+    const created = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'pg',
+      origin: 'postgres://db.internal:5432/app',
+      credentials: { user: 'hduser', password: 'hd-pass-1' },
+    })
+    expect(created.status).toBe(201)
+    const hyperdriveId = created.body.data.hyperdrive.hyperdrive_id as string
+    expect(created.body.data.hyperdrive.credentialConfigured).toBe(true)
+    expect(created.body.data.hyperdrive.credential_user).toBeUndefined()
+    expect(created.body.data.hyperdrive.credential_password).toBeUndefined()
+    expect(JSON.stringify(created.body)).not.toContain('hd-pass-1')
+
+    const stored = await pool.query(
+      'select credential_user, credential_password, credential_version from plane_hyperdrives where hyperdrive_id=$1',
+      [hyperdriveId]
+    )
+    expect(stored.rows[0].credential_user).toBe('hduser')
+    expect(stored.rows[0].credential_password).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].credential_password).not.toContain('hd-pass-1')
+
+    const versionRow = {
+      bindings: [
+        {
+          type: 'HYPERDRIVE',
+          name: 'HD',
+          resourceId: `vrtdb:${hyperdriveId}`,
+          permissionRead: true,
+          permissionWrite: true,
+        },
+      ],
+    }
+    await pool.query(
+      `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, row)
+       values ($1,$2,$3,$4,$5)`,
+      [
+        `v-hd-${suffix}`,
+        `${team}:${worker}`,
+        'f'.repeat(64),
+        'f'.repeat(64),
+        JSON.stringify(versionRow),
+      ]
+    )
+    await pool.query('update plane_workers set active_version_id=$2 where id=$1', [
+      `${team}:${worker}`,
+      `v-hd-${suffix}`,
+    ])
+
+    const render = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(render.status).toBe(200)
+    const inputs = (await render.json()) as any
+    const credential = inputs.tenants[team].pg[`vrtdbcred:${hyperdriveId}`]
+    expect(credential).toMatchObject({
+      tenantSlug: team,
+      credentialVersion: 1,
+      readOnly: false,
+      tcp: {
+        host: 'db.internal',
+        port: 5432,
+        user: 'hduser',
+        password: 'hd-pass-1',
+        database: 'app',
+      },
+    })
+
+    const rotated = await call(
+      'PUT',
+      `/api/v1/cells/${cell}/hyperdrive/${hyperdriveId}/credential`,
+      { user: 'hduser2', password: 'hd-pass-2' }
+    )
+    expect(rotated.status).toBe(200)
+    const renderAfter = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    const after = (await renderAfter.json()) as any
+    expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].credentialVersion).toBe(2)
+    expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.user).toBe('hduser2')
+    expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.password).toBe('hd-pass-2')
+
+    const list = await call('GET', `/api/v1/cells/${cell}/hyperdrive`)
+    expect(JSON.stringify(list.body)).not.toContain('hd-pass-2')
+    expect(JSON.stringify(list.body)).not.toContain('credential_password')
+  })
+
+  it('rejects credential-bearing invalid origins and omits undeliverable credentials', async () => {
+    const bad = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'bad-origin',
+      origin: 'db.internal:5432/app',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(bad.status).toBe(400)
+
+    const noCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'external',
+      origin: 'postgres://db.internal:5432/app',
+    })
+    expect(noCredentials.status).toBe(201)
+    expect(noCredentials.body.data.hyperdrive.credentialConfigured).toBe(false)
+  })
+})
