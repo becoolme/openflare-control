@@ -96,7 +96,10 @@ maybe('queue publish e2e', () => {
     expect((await publish({ messages: [{ body: '' }] })).status).toBe(400)
     expect((await publish({ messages: [{ body: 'x', delaySecs: 86401 }] })).status).toBe(400)
     expect((await publish({ messages: [{ body: 'x', injected: true }] })).status).toBe(400)
-    const ops = await pool.query("select count(*)::int as n from plane_cell_ops where kind='QUEUE_SEND' and cell_id=$1", [cell])
+    const ops = await pool.query(
+      "select count(*)::int as n from plane_cell_ops where kind='QUEUE_SEND' and cell_id=$1",
+      [cell]
+    )
     expect(ops.rows[0].n).toBe(1)
   })
 
