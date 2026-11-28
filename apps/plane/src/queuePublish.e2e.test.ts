@@ -51,8 +51,8 @@ maybe('queue publish e2e', () => {
       [cell]
     )
     await pool.query(
-      'insert into plane_teams (team_id, cluster_id) values ($1,$2) on conflict (team_id) do nothing',
-      [team, cell]
+      'insert into plane_teams (team_id, name) values ($1,$2) on conflict (team_id) do nothing',
+      [team, 'qpub']
     )
     const res = await app.request(`/api/v1/cells/${cell}/queues`, {
       method: 'POST',
@@ -107,7 +107,8 @@ maybe('queue publish e2e', () => {
     const big = 'x'.repeat(200 * 1024)
     const res = await publish({ messages: [{ body: big }, { body: big }] })
     expect(res.status).toBe(400)
-    const missing = await app.request(`/api/v1/cells/${cell}/queues/q-nonexistent/messages`, {
+    const missingId = queueId.slice(0, -1) + (queueId.endsWith('0') ? '1' : '0')
+    const missing = await app.request(`/api/v1/cells/${cell}/queues/${missingId}/messages`, {
       method: 'POST',
       headers: json,
       body: JSON.stringify({ messages: [{ body: 'x' }] }),
