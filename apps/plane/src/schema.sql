@@ -57,10 +57,12 @@ create table if not exists plane_workers (
   status text not null default 'ACTIVE',
   active_version_id text,
   entrypoint text not null default 'src/index.ts',
-  compatibility_date text not null default '2024-01-01',
+  compatibility_date text not null default '2025-01-01',
   status_reason text,
   unique (team_id, cluster_id, name)
 );
+
+alter table plane_workers alter column compatibility_date set default '2025-01-01';
 
 create table if not exists plane_versions (
   version_id text primary key,
