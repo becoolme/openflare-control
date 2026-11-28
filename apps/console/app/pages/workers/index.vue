@@ -405,15 +405,6 @@ onMounted(() => {
   </div></template>
 
 <style>
-.dlg-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  background: rgb(0 0 0 / 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
 .tpl:hover {
   border-color: var(--t3) !important;
 }
