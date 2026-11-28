@@ -328,7 +328,11 @@ r = await api(
 assert.equal(r.status, 201, `cache bundle upload: ${JSON.stringify(r.body)}`)
 
 const cacheDeploy = (versionId, cache) =>
-  deploy(versionId, { E2E_VAR: 'cache-var' }, { bundle: cacheBundle, cache })
+  deploy(
+    versionId,
+    { E2E_STORE: 'cache-var' },
+    { bundle: cacheBundle, cache, envNames: { E2E_STORE: 'E2E_VAR' } }
+  )
 
 const ingressOnce = async () => {
   const res = await ingress()
@@ -348,10 +352,7 @@ const waitCache = (pred, label) =>
 const expectMiss = (label) =>
   waitCache((res) => res.headers['cf-cache-status'] === 'MISS', `${label} MISS`)
 const expectHit = (body, label) =>
-  waitCache(
-    (res) => res.headers['cf-cache-status'] === 'HIT' && res.body === body,
-    `${label} HIT`
-  )
+  waitCache((res) => res.headers['cf-cache-status'] === 'HIT' && res.body === body, `${label} HIT`)
 
 // v1: cache on, version-scoped.
 await cacheDeploy(`cache-v1-${suffix}`, { enabled: true, crossVersionCache: false })
@@ -404,4 +405,3 @@ await expectHit(coldV3.body, 're-enable-shared')
 console.log(
   'all-in-one e2e: plane + console auth + cell pull + ingress + r2 + cache (MISS/HIT/purge/cross-version/off) OK'
 )
-
