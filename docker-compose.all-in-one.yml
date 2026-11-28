@@ -318,6 +318,22 @@ services:
         aliases: ['vrt-sql-follower.openflare.svc']
     restart: 'no'
 
+  # Wildcard DNS for worker hostnames: resolves *.${WORKERS_DOMAIN:-workers.local}
+  # to 127.0.0.1 so a browser can reach any registered worker hostname at the
+  # ingress without per-host /etc/hosts entries. macOS picks it up through
+  # /etc/resolver/<domain> — run `node scripts/all-in-one-local-dns.mjs` once.
+  # UDP 15353, NOT 5353: macOS mDNSResponder owns udp/5353 and blackholes it.
+  worker-dns:
+    image: coredns/coredns:1.12.2
+    restart: unless-stopped
+    command: ['-conf', '/Corefile']
+    environment:
+      WORKERS_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
+    volumes: ['${OPENFLARE_DNS_COREFILE:-./contrib/worker-dns/Corefile}:/Corefile:ro']
+    ports:
+      - '127.0.0.1:${WORKERS_DNS_PORT:-15353}:5353/udp'
+      - '127.0.0.1:${WORKERS_DNS_PORT:-15353}:5353/tcp'
+
   redis:
     # RESP store backing the KV binding + purge ops (kvrocks-shaped).
     # M10: password-protected — every tenant KV lives here and the data-plane

@@ -8,3 +8,4 @@ apps/console/app/fixtures/chart-series.json
 # Ported design boards: their templates mirror the design DOM, and whitespace
 # inside white-space:pre blocks is load-bearing, so Prettier must not reflow it.
 apps/console/app/pages
+contrib/worker-dns/Corefile

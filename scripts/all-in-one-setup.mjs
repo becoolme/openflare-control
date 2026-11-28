@@ -53,4 +53,11 @@ console.log(`wrote ${target} (mode 0600)`)
 console.log('')
 console.log('next:')
 console.log('  docker compose -f docker-compose.all-in-one.yml up -d')
+console.log(
+  '  node scripts/all-in-one-local-dns.mjs   # one-time, sudo: wildcard *.workers.local in browsers'
+)
 console.log('  node scripts/hello-all-in-one.mjs')
+console.log('')
+console.log('browser testing without the DNS step: register the worker hostname as')
+console.log('`<name>.localhost` instead — Chrome and Firefox resolve any *.localhost')
+console.log('to loopback natively, zero host config. Safari/curl need the resolver file.')
