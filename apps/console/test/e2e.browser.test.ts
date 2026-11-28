@@ -205,7 +205,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await new Promise((r) => setTimeout(r, 2_000))
     const bodyText = (await page.locator('body').textContent())?.toLowerCase() ?? ''
     expect(bodyText).not.toContain('page not found')
-    expect(bodyText).not.toContain('404')
+    // word-boundaried: a bare digit substring matches timestamps/ids (flaky)
+    expect(bodyText).not.toMatch(/\b404\b/)
     await page.close()
   }, 60_000)
 
