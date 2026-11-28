@@ -123,13 +123,25 @@ maybe('meter ingest e2e', () => {
     // Two windows for the same worker plus one for another team: the usage
     // endpoint must sum the delta entries and honour the team filter.
     await post(batch(20))
-    await post({ ...batch(21), windowStart: '2026-11-28T15:01:00.000Z', windowEnd: '2026-11-28T15:01:30.000Z' })
+    await post({
+      ...batch(21),
+      windowStart: '2026-11-28T15:01:00.000Z',
+      windowEnd: '2026-11-28T15:01:30.000Z',
+    })
     await post({
       ...batch(22),
       windowStart: '2026-11-28T15:02:00.000Z',
       windowEnd: '2026-11-28T15:02:30.000Z',
       entries: [
-        { workerId: 'other:x', requests: 5, requestBytes: 10, responseBytes: 20, subrequests: {}, cronInvocations: 2, errors: 0 },
+        {
+          workerId: 'other:x',
+          requests: 5,
+          requestBytes: 10,
+          responseBytes: 20,
+          subrequests: {},
+          cronInvocations: 2,
+          errors: 0,
+        },
       ],
     })
     const res = await app.request(`/api/v1/cells/${cell}/usage?windowMs=604800000`, {
@@ -144,10 +156,15 @@ maybe('meter ingest e2e', () => {
     expect(mine.subrequests.kv).toBe(9)
     const other = body.data.workers.find((w: { workerId: string }) => w.workerId === 'other:x')
     expect(other.cronInvocations).toBe(2)
-    const filtered = await app.request(`/api/v1/cells/${cell}/usage?windowMs=604800000&teamId=team`, {
-      headers: { authorization: `Bearer ${TOKEN}` },
-    })
+    const filtered = await app.request(
+      `/api/v1/cells/${cell}/usage?windowMs=604800000&teamId=team`,
+      {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      }
+    )
     const filteredBody = await filtered.json()
-    expect(filteredBody.data.workers.map((w: { workerId: string }) => w.workerId)).toEqual(['team:w'])
+    expect(filteredBody.data.workers.map((w: { workerId: string }) => w.workerId)).toEqual([
+      'team:w',
+    ])
   })
 })
