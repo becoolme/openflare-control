@@ -14,6 +14,32 @@ import {
   teamId,
 } from '../context.js'
 
+function publicHyperdrive(row: Record<string, unknown>): Record<string, unknown> {
+  const {
+    credential_user: credentialUser,
+    credential_password: _credentialPassword,
+    credential_version: _credentialVersion,
+    ...rest
+  } = row
+  return {
+    ...maskOrigin(rest as { origin: string }),
+    credentialConfigured: typeof credentialUser === 'string' && credentialUser.length > 0,
+  }
+}
+
+function validTcpOrigin(origin: string): boolean {
+  try {
+    const url = new URL(origin)
+    return (
+      (url.protocol === 'postgres:' || url.protocol === 'postgresql:') &&
+      url.hostname.length > 0 &&
+      url.pathname.length > 1
+    )
+  } catch {
+    return false
+  }
+}
+
 export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/hyperdrive', async (c) => {
     const team = c.req.query('teamId')
@@ -25,7 +51,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       [c.req.param('cellId'), team ?? null]
     )
     return c.json({
-      data: { hyperdrives: list.map((r) => maskOrigin(r as { origin: string })) },
+      data: { hyperdrives: list.map((r) => publicHyperdrive(r as Record<string, unknown>)) },
     })
   })
 
@@ -38,25 +64,50 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
           name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
           origin: z.string().min(1).max(512),
           caching: z.boolean().optional(),
+          credentials: z
+            .object({
+              user: z.string().min(1).max(128),
+              password: z.string().min(1).max(1024),
+            })
+            .strict()
+            .optional(),
         })
         .strict(),
       await readJson(c)
     )
     assertOriginNoCredentials(body.origin)
+    if (body.credentials && !validTcpOrigin(body.origin)) {
+      throw new VrtControlError(
+        400,
+        'Hyperdrive credential origin must be postgres://host[:port]/database'
+      )
+    }
     const id = generatedId(`${cell}:${body.teamId}:hyperdrive:${body.name}`)
     await requireTeam(deps, body.teamId)
     await deps.pool.query(
       `insert into plane_hyperdrives
-         (hyperdrive_id, team_id, cluster_id, name, origin, caching)
-       values ($1,$2,$3,$4,$5,$6) on conflict (hyperdrive_id) do nothing`,
-      [id, body.teamId, cell, body.name, body.origin, body.caching ?? true]
+         (hyperdrive_id, team_id, cluster_id, name, origin, caching, credential_user, credential_password)
+       values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (hyperdrive_id) do nothing`,
+      [
+        id,
+        body.teamId,
+        cell,
+        body.name,
+        body.origin,
+        body.caching ?? true,
+        body.credentials?.user ?? null,
+        body.credentials ? deps.secrets.encrypt(body.credentials.password) : null,
+      ]
     )
     const [hyperdrive] = await rows(
       deps,
       'select * from plane_hyperdrives where hyperdrive_id=$1',
       [id]
     )
-    return c.json({ data: { hyperdrive: maskOrigin(hyperdrive as { origin: string }) } }, 201)
+    return c.json(
+      { data: { hyperdrive: publicHyperdrive(hyperdrive as Record<string, unknown>) } },
+      201
+    )
   })
 
   app.get('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId', async (c) => {
@@ -67,7 +118,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       [parse(resourceId, c.req.param('hyperdriveId')), c.req.param('cellId')]
     )
     if (!hyperdrive) throw new VrtControlError(404, 'Hyperdrive not found')
-    return c.json({ data: { hyperdrive: maskOrigin(hyperdrive as { origin: string }) } })
+    return c.json({ data: { hyperdrive: publicHyperdrive(hyperdrive as Record<string, unknown>) } })
   })
 
   app.delete('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId', async (c) => {
@@ -79,8 +130,33 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { deleted: true } })
   })
 
-  // The binding carries only a server-minted identity; credentials stay with the
-  // provider. This is the same resourceId the control-plane adapter mints.
+  app.put('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/credential', async (c) => {
+    const body = parse(
+      z
+        .object({
+          user: z.string().min(1).max(128),
+          password: z.string().min(1).max(1024),
+        })
+        .strict(),
+      await readJson(c)
+    )
+    const updated = await deps.pool.query(
+      `update plane_hyperdrives
+          set credential_user=$3, credential_password=$4, credential_version=credential_version+1
+        where hyperdrive_id=$1 and cluster_id=$2`,
+      [
+        parse(resourceId, c.req.param('hyperdriveId')),
+        c.req.param('cellId'),
+        body.user,
+        deps.secrets.encrypt(body.password),
+      ]
+    )
+    if (updated.rowCount === 0) throw new VrtControlError(404, 'Hyperdrive not found')
+    return c.json({ data: { credentialConfigured: true } })
+  })
+
+  // The binding carries only a server-minted identity; credential material is
+  // write-only here and is exposed solely through the cell render-inputs channel.
   app.get('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/binding', async (c) => {
     const [hyperdrive] = await rows(
       deps,
@@ -95,8 +171,10 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
           type: 'HYPERDRIVE',
           resourceId: hyperdriveResourceId('database', String(hyperdrive.hyperdrive_id)),
         },
+        credentialConfigured:
+          typeof hyperdrive.credential_user === 'string' && hyperdrive.credential_user.length > 0,
         credentialNote:
-          'connection credentials are provider-managed and are not stored in the plane',
+          'connection credentials are write-only in the plane and delivered only to the cell provider',
       },
     })
   })

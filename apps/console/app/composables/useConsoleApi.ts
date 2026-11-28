@@ -421,11 +421,12 @@ export function apiCreateHyperdrive(
   teamId: string,
   name: string,
   origin: string,
+  credentials: { user: string; password: string },
   caching = true
 ) {
   return consoleApi<{ hyperdrive: unknown }>(`/api/v1/cells/${enc(cell)}/hyperdrive`, {
     method: 'POST',
-    body: { teamId, name, origin, caching },
+    body: { teamId, name, origin, credentials, caching },
   })
 }
 
