@@ -153,10 +153,12 @@ const deploy = async (versionId, vars, opts = {}) => {
     exportedClassNames: [],
     assetsRouting: null,
     assetsRunWorkerFirst: [],
+    ...(opts.cache ? { cache: opts.cache } : {}),
     activate: true,
     publish: true,
   })
-  assert.equal(res.status, 201, `deploy: ${JSON.stringify(res.body)}`)
+  // 201 = created, 200 = idempotent replay of the same version/digest.
+  assert.ok(res.status === 201 || res.status === 200, `deploy: ${JSON.stringify(res.body)}`)
   const revision = res.body.data.revision
   await waitFor(
     async () => {
@@ -228,7 +230,7 @@ const ingress = () =>
     const req = request(INGRESS, { headers: { host: hostname, connection: 'close' } }, (res) => {
       let body = ''
       res.on('data', (c) => (body += c))
-      res.on('end', () => resolve({ status: res.statusCode, body }))
+      res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers }))
     })
     req.on('error', reject)
     req.end()
@@ -300,4 +302,107 @@ await deploy(
 )
 await expectIngress('aio-r2:r2-ok', `${hostname} (r2)`)
 
-console.log('all-in-one e2e: plane + console auth + cell pull + ingress + r2 OK')
+// ---- Workers Cache: enablement → MISS/HIT → purge → cross-version →
+// disable/re-enable through the same ingress. The worker returns a
+// per-invocation counter: a HIT is byte-identical while any real run
+// increments it.
+const cacheBundle = buildRuntimeBundle({
+  mainModule: 'main.js',
+  modules: [
+    {
+      type: 'esModule',
+      name: 'main.js',
+      text:
+        'let n = 0; export default { fetch(req, env) {' +
+        ' n += 1;' +
+        ' return new Response(`cache:${n}:${env.E2E_VAR}`, { headers: { "cache-control": "max-age=60" } }) } }\n',
+    },
+  ],
+  compatibilityDate: '2024-09-25',
+})
+r = await api(
+  'PUT',
+  `/api/v1/cells/${CELL}/bundles/${cacheBundle.digest}`,
+  Buffer.from(cacheBundle.bytes),
+  true
+)
+assert.equal(r.status, 201, `cache bundle upload: ${JSON.stringify(r.body)}`)
+
+const cacheDeploy = (versionId, cache) =>
+  deploy(
+    versionId,
+    { E2E_STORE: 'cache-var' },
+    { bundle: cacheBundle, cache, envNames: { E2E_STORE: 'E2E_VAR' } }
+  )
+
+const ingressOnce = async () => {
+  const res = await ingress()
+  return res
+}
+
+const waitCache = (pred, label) =>
+  waitFor(
+    async () => {
+      const res = await ingressOnce()
+      return res.status === 200 && pred(res) ? res : false
+    },
+    `cache ${label}`,
+    120_000
+  )
+
+const expectMiss = (label) =>
+  waitCache((res) => res.headers['cf-cache-status'] === 'MISS', `${label} MISS`)
+const expectHit = (body, label) =>
+  waitCache((res) => res.headers['cf-cache-status'] === 'HIT' && res.body === body, `${label} HIT`)
+
+// v1: cache on, version-scoped.
+await cacheDeploy(`cache-v1-${suffix}`, { enabled: true, crossVersionCache: false })
+const cold1 = await expectMiss('v1')
+const warm1 = await expectHit(cold1.body, 'v1')
+assert.equal(warm1.body, cold1.body, 'HIT must serve the stored body')
+
+// Purge the worker; the next request runs again (new counter) and stores.
+r = await api('POST', `/api/v1/cells/${CELL}/teams/${team}/cache/purge`, {
+  workerName: worker,
+})
+assert.equal(r.status, 202, `cache purge: ${JSON.stringify(r.body)}`)
+await waitFor(
+  async () => {
+    const list = await api('GET', `/api/v1/cells/${CELL}/cell-ops?status=PENDING`)
+    const ops = (list.body?.data?.ops ?? []).filter((o) => o.kind === 'CACHE_PURGE')
+    return ops.length === 0
+  },
+  'cache purge acked',
+  120_000
+)
+const cold2 = await expectMiss('post-purge')
+assert.notEqual(cold2.body, cold1.body, 'purge must re-run the worker')
+await expectHit(cold2.body, 'post-purge')
+
+// v2 cross=false: a new version starts cold. v3 cross=true: the * key is
+// new (MISS). v4 cross=true: shares v3's * entry (immediate HIT).
+await cacheDeploy(`cache-v2-${suffix}`, { enabled: true, crossVersionCache: false })
+const coldV2 = await expectMiss('v2')
+await expectHit(coldV2.body, 'v2')
+
+await cacheDeploy(`cache-v3-${suffix}`, { enabled: true, crossVersionCache: true })
+const coldV3 = await expectMiss('v3-cross')
+await expectHit(coldV3.body, 'v3-cross')
+
+await cacheDeploy(`cache-v4-${suffix}`, { enabled: true, crossVersionCache: true })
+await expectHit(coldV3.body, 'v4-cross-shared')
+
+// v5 cache off: no Cf-Cache-Status and the worker runs every time.
+await cacheDeploy(`cache-v5-${suffix}`, { enabled: false })
+const off1 = await waitCache((res) => res.body.startsWith('cache:'), 'off')
+assert.equal(off1.headers['cf-cache-status'], undefined, 'cache off must not label responses')
+const off2 = await ingressOnce()
+assert.notEqual(off2.body, off1.body, 'cache off must run the worker every time')
+
+// v6 cache on again (cross=true) reuses the surviving * entry.
+await cacheDeploy(`cache-v6-${suffix}`, { enabled: true, crossVersionCache: true })
+await expectHit(coldV3.body, 're-enable-shared')
+
+console.log(
+  'all-in-one e2e: plane + console auth + cell pull + ingress + r2 + cache (MISS/HIT/purge/cross-version/off) OK'
+)
