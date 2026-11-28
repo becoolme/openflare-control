@@ -247,6 +247,14 @@ jobs:
       - run: pnpm --filter openflare-control build
       - name: Fetch the pinned workerd binary
         run: node scripts/vrt-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+      # The source build is A4; ship-config keeps [cacheUpper] commented for
+      # the prebuilt image, so opt in only for this run and point it at the
+      # password-protected Redis. The e2e then restarts the host and proves
+      # the entry survives in the upper tier.
+      - name: Enable the shared cache upper tier (source build)
+        run: |
+          sed -i 's/^# \[cacheUpper\]$/[cacheUpper]/; s/^# urlEnv = /urlEnv = /; s/^# timeoutMs = /timeoutMs = /' deploy/docker/all-in-one/config/vrt-host.toml
+          echo "VRT_CACHE_UPPER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0" >> "$GITHUB_ENV"
       - run: docker compose up -d --build
       - run: node scripts/e2e-all-in-one.mjs
       - name: D1 failover drill (Docker)
