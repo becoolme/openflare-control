@@ -328,10 +328,10 @@ r = await api(
 )
 assert.equal(r.status, 201, `cache bundle upload: ${JSON.stringify(r.body)}`)
 
-const cacheDeploy = (versionId, cache) =>
+const cacheDeploy = (versionId, cache, envValue = 'cache-var') =>
   deploy(
     versionId,
-    { E2E_STORE: 'cache-var' },
+    { E2E_STORE: envValue },
     { bundle: cacheBundle, cache, envNames: { E2E_STORE: 'E2E_VAR' } }
   )
 
@@ -361,6 +361,30 @@ const cold1 = await expectMiss('v1')
 const warm1 = await expectHit(cold1.body, 'v1')
 assert.equal(warm1.body, cold1.body, 'HIT must serve the stored body')
 
+// A4: when the CI opts into [cacheUpper], the MISS above also wrote the
+// entry to Redis. Assert it directly — this proves the write-through path
+// without restarting the host (which would disrupt the shared-netns
+// cell-controller). The cross-pod read is covered by the Store/Redis
+// tests; redis-cli reads REDISCLI_AUTH from the container env.
+if (process.env.VRT_CACHE_UPPER_URL) {
+  const upperKeys = execFileSync(
+    'docker',
+    [
+      'compose',
+      ...composeArgs,
+      'exec',
+      '-T',
+      'redis',
+      'redis-cli',
+      '--scan',
+      '--pattern',
+      'vrt:wc:*',
+    ],
+    { encoding: 'utf8' }
+  ).trim()
+  assert.ok(upperKeys.length > 0, 'upper tier must hold the stored entry after a MISS')
+}
+
 // Purge the worker; the next request runs again (new counter) and stores.
 r = await api('POST', `/api/v1/cells/${CELL}/teams/${team}/cache/purge`, {
   workerName: worker,
@@ -379,9 +403,12 @@ const cold2 = await expectMiss('post-purge')
 assert.notEqual(cold2.body, cold1.body, 'purge must re-run the worker')
 await expectHit(cold2.body, 'post-purge')
 
-// v2 cross=false: a new version starts cold. v3 cross=true: the * key is
-// new (MISS). v4 cross=true: shares v3's * entry (immediate HIT).
-await cacheDeploy(`cache-v2-${suffix}`, { enabled: true, crossVersionCache: false })
+// v2 cross=false: a new version starts cold. The versionId label alone is
+// not content — the plane dedupes identical deploys into the same cell
+// version — so change the env value to force a genuinely new version.
+// v3 cross=true: the * key is new (MISS). v4 cross=true: shares v3's *
+// entry (immediate HIT).
+await cacheDeploy(`cache-v2-${suffix}`, { enabled: true, crossVersionCache: false }, 'cache-var-v2')
 const coldV2 = await expectMiss('v2')
 await expectHit(coldV2.body, 'v2')
 
