@@ -2,8 +2,18 @@
 body {
   margin: 0;
   background: #09090b;
+  /* Dialogs and menus are teleported to <body>, outside .app — the base
+     font and color must inherit there too, not only inside the shell. */
+  color: #fafafa;
+  font-family: Geist, Inter, system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
-.app {
+/* Custom properties live on :root so <Teleport to="body"> overlays
+   (every dialog, row menu, toast and the command palette) resolve them —
+   .app scoping left teleported content transparent and unstyled. */
+:root {
   --accent: #c6f432;
   --accent-soft: rgba(198, 244, 50, 0.16);
   --accent-glow: rgba(198, 244, 50, 0.07);
@@ -21,6 +31,8 @@ body {
   --warn: #f5b83d;
   --err: #ff5c57;
   --info: #5eb0ff;
+}
+.app {
   font-family: Geist, Inter, system-ui, sans-serif;
   color: var(--t1);
   background: var(--bg);
@@ -29,7 +41,9 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
-.app * {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 .mono {

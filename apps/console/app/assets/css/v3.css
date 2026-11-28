@@ -251,6 +251,27 @@
   backdrop-filter: blur(2px);
   z-index: 8;
 }
+.dlg-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  padding: 16px;
+  overflow-y: auto;
+  background: rgba(5, 5, 6, 0.66);
+  backdrop-filter: blur(2px);
+}
+/* Inside the fixed backdrop the dialog re-centers with auto margins, which
+   also keeps tall dialogs scrollable instead of clipped at the top. */
+.dlg-backdrop > .dlg {
+  position: relative;
+  left: auto;
+  top: auto;
+  transform: none;
+  margin: auto;
+  max-height: 100%;
+  overflow-y: auto;
+}
 .dlg {
   position: absolute;
   left: 50%;
