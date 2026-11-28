@@ -187,6 +187,18 @@ maybe('management API e2e', () => {
     expect(detail.status).toBe(200)
     expect(detail.body.data.worker.activeVersionId).toBe(versionId)
     expect(detail.body.data.secretKeys).toEqual(['API_KEY'])
+
+    // the list surfaces the active version's real upload time as deployedAt —
+    // never the compatibility date, which is a runtime contract, not a timestamp
+    const list = await call('GET', `${base}/workers`)
+    expect(list.status).toBe(200)
+    const row = list.body.data.workers.find((w: { name: string }) => w.name === worker)
+    expect(row).toBeTruthy()
+    expect(typeof row.deployedAt).toBe('string')
+    const deployedMs = Date.parse(row.deployedAt)
+    expect(Number.isNaN(deployedMs)).toBe(false)
+    expect(Math.abs(Date.now() - deployedMs)).toBeLessThan(60_000)
+    expect(row.deployedAt).not.toBe(row.compatibilityDate)
     const patched = await call('PATCH', `${base}/teams/${team}/workers/${worker}`, {
       entrypoint: 'src/other.ts',
       compatibilityDate: '2025-02-02',

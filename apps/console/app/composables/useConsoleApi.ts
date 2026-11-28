@@ -20,6 +20,7 @@ export interface WorkerInfo {
   entrypoint: string
   compatibilityDate: string
   statusReason: string | null
+  deployedAt: string | null
 }
 
 export interface VersionInfo {

@@ -36,6 +36,7 @@ const errorRate = computed(() => {
   return r === 0 ? null : ((metrics.value?.errors ?? 0) / r) * 100
 })
 const fmtMs = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${v} ms`)
+const fmtDeployed = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : 'never deployed')
 const workerMetrics = computed<Record<string, WorkerMetricsInfo>>(() =>
   Object.fromEntries((metrics.value?.workers ?? []).map((w) => [w.workerId, w]))
 )
@@ -310,7 +311,7 @@ onMounted(() => {
           >
             <td><div class="nm"><NuxtLink :to="`/workers/${encodeURIComponent(w.name)}`">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workerId }}</div></td>
             <td><UiBadge :tone="tone(w.status)" dot>{{ w.status }}</UiBadge></td>
-            <td><div class="num">{{ w.activeVersionId || '—' }}</div><div class="sm">{{ w.compatibilityDate }}</div></td>
+            <td><div class="num">{{ w.activeVersionId || '—' }}</div><div class="sm">{{ fmtDeployed(w.deployedAt) }}</div></td>
             <td><span class="sm">entrypoint {{ w.entrypoint }}</span></td>
             <td class="num">{{ workerMetrics[w.workerId]?.requests ?? '—' }}</td>
             <td class="num" :style="workerMetrics[w.workerId]?.errors ? 'color: var(--err)' : ''">{{ workerMetrics[w.workerId]?.errors ?? '—' }}</td>

@@ -195,6 +195,7 @@ export const mapWorker = (r: Row) => ({
   entrypoint: s(r.entrypoint),
   compatibilityDate: s(r.compatibility_date),
   statusReason: nullableString(r.status_reason),
+  deployedAt: iso(r.deployed_at),
 })
 
 /**
