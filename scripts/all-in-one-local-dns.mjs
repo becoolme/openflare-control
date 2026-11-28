@@ -11,8 +11,8 @@
 // much to write it safely unattended). Idempotent; rerun after changing
 // WORKERS_DOMAIN or WORKERS_DNS_PORT in .env.
 
-import { execFileSync, execSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import { platform } from 'node:os'
 
 const argValue = (flag, dflt) => {
@@ -32,7 +32,9 @@ if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
   process.exit(1)
 }
 if (portNum === 5353) {
-  console.error('udp/5353 is owned by macOS mDNSResponder — the compose default 15353 exists for a reason.')
+  console.error(
+    'udp/5353 is owned by macOS mDNSResponder — the compose default 15353 exists for a reason.'
+  )
   process.exit(1)
 }
 
@@ -41,9 +43,6 @@ const body = `# written by all-in-one-local-dns.mjs — worker hostnames for the
 if (platform() === 'darwin') {
   const tmp = `/tmp/openflare-resolver-${domain}`
   writeFileSync(tmp, body)
-  try {
-    execSync('mkdir -p /etc/resolver 2>/dev/null', { stdio: 'pipe' })
-  } catch {}
   try {
     execFileSync('sudo', ['mkdir', '-p', '/etc/resolver'], { stdio: 'inherit' })
     execFileSync('sudo', ['cp', tmp, `/etc/resolver/${domain}`], { stdio: 'inherit' })
@@ -56,13 +55,17 @@ if (platform() === 'darwin') {
   // proof, not vibes: the system resolver must answer through the new file.
   const probe = `probe-${Date.now().toString(36)}.${domain}`
   try {
-    const out = execFileSync('dscacheutil', ['-q', 'host', '-a', 'name', probe], { encoding: 'utf8' })
+    const out = execFileSync('dscacheutil', ['-q', 'host', '-a', 'name', probe], {
+      encoding: 'utf8',
+    })
     if (out.includes('127.0.0.1')) {
       console.log(`verified: ${probe} → 127.0.0.1 through the system resolver`)
     } else {
       console.error(`resolver file installed but ${probe} does not resolve yet:`)
       console.error(out.trim() || '(empty answer)')
-      console.error('is the stack up? docker compose -f docker-compose.all-in-one.yml ps worker-dns')
+      console.error(
+        'is the stack up? docker compose -f docker-compose.all-in-one.yml ps worker-dns'
+      )
       process.exit(1)
     }
   } catch (e) {
@@ -78,9 +81,13 @@ if (platform() === 'darwin') {
   console.error(`  Domains=~${domain}`)
   console.error('')
   console.error('then: sudo systemctl restart systemd-resolved')
-  console.error('(untested on every distro — verify with: dig @127.0.0.1 -p ' + portNum + ' x.' + domain + ')')
+  console.error(
+    '(untested on every distro — verify with: dig @127.0.0.1 -p ' + portNum + ' x.' + domain + ')'
+  )
 } else {
-  console.error(`${platform()}: no per-domain resolver mechanism — use http://<worker>.${domain} with a public wildcard DNS instead, or configure your resolver manually:`)
+  console.error(
+    `${platform()}: no per-domain resolver mechanism — use http://<worker>.${domain} with a public wildcard DNS instead, or configure your resolver manually:`
+  )
   console.error('')
   console.error(body)
 }

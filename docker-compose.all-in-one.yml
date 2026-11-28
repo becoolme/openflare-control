@@ -334,7 +334,6 @@ services:
       - '127.0.0.1:${WORKERS_DNS_PORT:-15353}:5353/udp'
       - '127.0.0.1:${WORKERS_DNS_PORT:-15353}:5353/tcp'
 
-
   redis:
     # RESP store backing the KV binding + purge ops (kvrocks-shaped).
     # M10: password-protected — every tenant KV lives here and the data-plane
