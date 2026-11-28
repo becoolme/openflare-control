@@ -68,6 +68,36 @@ async function submitDelete() {
   if (done !== undefined) void router.push('/queues')
 }
 
+/* publish — real QUEUE_SEND cell-op through the plane */
+const showSend = ref(false)
+const sendBody = ref('')
+const sendContentType = ref<'text' | 'json' | 'bytes'>('text')
+const sendDelay = ref(0)
+async function submitSend() {
+  if (!queue.value || !sendBody.value.trim()) return
+  const done = await action.run(
+    () =>
+      consoleApi(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/queues/${encodeURIComponent(queue.value!.queue_id)}/messages`, {
+        method: 'POST',
+        body: {
+          messages: [
+            {
+              body: sendBody.value,
+              contentType: sendContentType.value,
+              delaySecs: sendDelay.value || 0,
+            },
+          ],
+        },
+      }),
+    { success: 'message published — the consumer sees it within seconds' }
+  )
+  if (done !== undefined) {
+    showSend.value = false
+    sendBody.value = ''
+    sendDelay.value = 0
+  }
+}
+
 const fmtNum = (n: number | null | undefined) => (n === null || n === undefined ? '—' : String(n))
 const fmtBytes = (n: number | null | undefined) =>
   n === null || n === undefined ? '—' : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(1)} MiB`
@@ -116,13 +146,42 @@ const fmtAge = (ms: number | null | undefined) =>
     </section>
 
     <section class="card" style="padding: 16px">
-      <div class="ch-h"><span class="t">Messages</span></div>
+      <div class="ch-h" style="display: flex; align-items: center"><span class="t">Messages</span><UiButton variant="primary" size="sm" style="margin-left: auto" @click="showSend = true">Send message</UiButton></div>
       <p class="muted" style="font-size: 13px; margin: 6px 0 0">
-        The data plane does not expose message peeking or manual redrive — messages are only visible to consumer workers. Backlog depth and dead-letter counts above are the truthful operational surface.
+        Publish a real message into the queue — the consumer worker receives it through the normal dispatch path with at-least-once semantics. Message peeking is not exposed: backlog depth and dead-letter counts above are the truthful operational surface.
       </p>
     </section>
 
     <Teleport to="body">
+      <div v-if="showSend" class="dlg-backdrop" @click.self="showSend = false">
+        <div class="dlg" role="dialog" style="width: 480px">
+          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Send message to {{ queue.name }}</div>
+          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px">
+              <span class="muted">Body</span>
+              <textarea v-model="sendBody" rows="5" placeholder="message payload" style="width: 100%; padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font-family: 'Geist Mono', monospace; font-size: 12.5px; outline: none; resize: vertical"></textarea>
+            </label>
+            <div style="display: flex; gap: 12px">
+              <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; flex: 1">
+                <span class="muted">Content type</span>
+                <select v-model="sendContentType" style="padding: 7px 8px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none">
+                  <option value="text">text</option>
+                  <option value="json">json</option>
+                  <option value="bytes">bytes</option>
+                </select>
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; width: 130px">
+                <span class="muted">Delay (seconds)</span>
+                <input v-model.number="sendDelay" type="number" min="0" max="86400" style="padding: 7px 8px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+              </label>
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 8px">
+              <UiButton variant="secondary" @click="showSend = false">Cancel</UiButton>
+              <UiButton variant="primary" :disabled="action.pending.value || !sendBody.trim()" @click="submitSend">Publish</UiButton>
+            </div>
+          </div>
+        </div>
+      </div>
       <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
         <div class="dlg" role="alertdialog" style="width: 400px">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete {{ queue.name }}?</div>
