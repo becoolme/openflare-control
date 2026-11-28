@@ -126,6 +126,13 @@ tenantBytes = 16777216
 globalBytes = 134217728
 globalInflightBytes = 33554432
 tenantInflightBytes = 4194304
+# Shared upper cache tier (A4). OFF by default. Uncomment AND set
+# VRT_CACHE_UPPER_URL (e.g. redis://redis:6379/0) on the host to reuse
+# entries across pods. A missing env, an unreachable backend or a timeout
+# logs and keeps the host local-only — never a fake hit.
+# [cacheUpper]
+# urlEnv = "VRT_CACHE_UPPER_URL"
+# timeoutMs = 500
 
 # [isolation] is intentionally ABSENT: the pod runs uid 10001
 # (runAsNonRoot) and per-tenant setuid needs euid 0 — the binary

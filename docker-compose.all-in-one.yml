@@ -164,6 +164,10 @@ services:
       # /internal/cache/purge on its loopback control listener only
       # when set). Dev-grade fixed value, override for anything real.
       VRT_CACHE_PURGE_TOKEN: ${VRT_CACHE_PURGE_TOKEN:-dev-cache-purge-token}
+      # Optional shared cache upper tier (A4). Empty = local-only. To share
+      # entries across host pods: set this to redis://redis:6379/0 AND
+      # uncomment [cacheUpper] in the mounted vrt-host.toml.
+      VRT_CACHE_UPPER_URL: ${VRT_CACHE_UPPER_URL:-}
     ports: ['${VRT_BIND:-127.0.0.1}:${VRT_PORT:-8080}:8080']
     volumes:
       - cell-run:/run/vrt
