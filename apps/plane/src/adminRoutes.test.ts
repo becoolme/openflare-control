@@ -155,9 +155,9 @@ maybe('management API edges', () => {
       (await call(app, 'POST', `/api/v1/cells/${cell}/workers`, { teamId: 'BAD', name: worker }))
         .status
     ).toBe(400)
-    expect(
-      (await call(app, 'POST', `${base}/workers`, { teamId: team, name: worker })).status
-    ).toBe(201)
+    const createdWorker = await call(app, 'POST', `${base}/workers`, { teamId: team, name: worker })
+    expect(createdWorker.status).toBe(201)
+    expect(createdWorker.body.data.worker.compatibilityDate).toBe('2025-01-01')
     expect((await call(app, 'GET', `${base}/teams/${team}/workers/missing`)).status).toBe(404)
     expect(
       (await call(app, 'PATCH', `${base}/teams/${team}/workers/missing`, { status: 'ACTIVE' }))
@@ -186,16 +186,19 @@ maybe('management API edges', () => {
         })
       ).status
     ).toBe(409)
-    expect(
-      (
-        await call(app, 'POST', `${base}/teams/${team}/workers/${worker}/versions`, {
-          versionId: 'v1',
-          bundleSha256: digest,
-          bundleBytes: bundle.byteLength,
-          vars: {},
-        })
-      ).status
-    ).toBe(201)
+    const createdVersion = await call(
+      app,
+      'POST',
+      `${base}/teams/${team}/workers/${worker}/versions`,
+      {
+        versionId: 'v1',
+        bundleSha256: digest,
+        bundleBytes: bundle.byteLength,
+        vars: {},
+      }
+    )
+    expect(createdVersion.status).toBe(201)
+    expect(createdVersion.body.data.version.compatibilityDate).toBe('2025-01-01')
 
     // Real runtime artifacts: the key is sha256(canonical manifest), not
     // sha256(stored-document bytes). The route must accept that format.

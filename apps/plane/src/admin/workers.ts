@@ -43,7 +43,7 @@ const versionBody = z
     compatibilityDate: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .default('2024-01-01'),
+      .default('2025-01-01'),
     compatibilityFlags: z.array(z.string().max(64)).default([]),
     crons: z.array(z.object({ scheduleId: z.string(), expression: z.string() })).default([]),
     quotas: quotas.optional(),
@@ -632,7 +632,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         cell,
         body.name,
         body.entrypoint ?? 'src/index.ts',
-        body.compatibilityDate ?? '2024-01-01',
+        body.compatibilityDate ?? '2025-01-01',
       ]
     )
     const [worker] = await rows(deps, 'select * from plane_workers where id=$1', [id])
