@@ -1,0 +1,123 @@
+/**
+ * Queue publish e2e: POST /queues/:id/messages mints a QUEUE_SEND cell-op
+ * with server-injected scope (tenantId/queueId from the signed registry
+ * row, never the client) and hex-encoded bodies for the vrt-sql wire shape.
+ */
+import { readFile } from 'node:fs/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import type { BundleStore } from 'openflare-control'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const TOKEN = 'queue-publish-token'
+const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0003')
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+maybe('queue publish e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+  const cell = `qpub-${suffix}`
+  const team = `team-${suffix}`
+  const json = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
+  let queueId = ''
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    app = createApp({
+      store: createPlaneStore(pool),
+      pool,
+      bundleStore: new NoBundles(),
+      adminToken: TOKEN,
+      secrets: TEST_SECRETS_CIPHER,
+      signing: resolvePlaneSigningKey('queue-publish-signing-secret-0123456789'),
+    })
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
+      [cell]
+    )
+    await pool.query(
+      'insert into plane_teams (team_id, cluster_id) values ($1,$2) on conflict (team_id) do nothing',
+      [team, cell]
+    )
+    const res = await app.request(`/api/v1/cells/${cell}/queues`, {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ teamId: team, name: 'pubq' }),
+    })
+    expect(res.status).toBe(201)
+    queueId = (await res.json()).data.queue.queue_id
+  })
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  const publish = (body: unknown) =>
+    app.request(`/api/v1/cells/${cell}/queues/${queueId}/messages`, {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify(body),
+    })
+
+  it('mints a QUEUE_SEND op with server-injected scope and hex bodies', async () => {
+    const res = await publish({ messages: [{ body: 'hello queue', contentType: 'text' }] })
+    expect(res.status).toBe(202)
+    const body = await res.json()
+    expect(body.data.channel).toBe('cell')
+    expect(body.data.messages).toBe(1)
+    const op = await pool.query('select * from plane_cell_ops where id=$1', [body.data.opId])
+    expect(op.rowCount).toBe(1)
+    const row = op.rows[0]
+    expect(row.kind).toBe('QUEUE_SEND')
+    expect(row.resource_key).toBe(queueId)
+    expect(row.payload.tenantId).toBe(team)
+    expect(row.payload.queueId).toBe(queueId)
+    expect(row.payload.messages[0].body).toBe(Buffer.from('hello queue', 'utf8').toString('hex'))
+    expect(row.payload.messages[0].delaySecs).toBe(0)
+    expect(row.status).toBe('PENDING')
+  })
+
+  it('rejects invalid shapes fail-closed', async () => {
+    expect((await publish({ messages: [] })).status).toBe(400)
+    expect((await publish({ messages: [{ body: '' }] })).status).toBe(400)
+    expect((await publish({ messages: [{ body: 'x', delaySecs: 86401 }] })).status).toBe(400)
+    expect((await publish({ messages: [{ body: 'x', injected: true }] })).status).toBe(400)
+    const ops = await pool.query("select count(*)::int as n from plane_cell_ops where kind='QUEUE_SEND' and cell_id=$1", [cell])
+    expect(ops.rows[0].n).toBe(1)
+  })
+
+  it('rejects oversized aggregates and unknown queues', async () => {
+    const big = 'x'.repeat(200 * 1024)
+    const res = await publish({ messages: [{ body: big }, { body: big }] })
+    expect(res.status).toBe(400)
+    const missing = await app.request(`/api/v1/cells/${cell}/queues/q-nonexistent/messages`, {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ messages: [{ body: 'x' }] }),
+    })
+    expect(missing.status).toBe(404)
+  })
+
+  it('requires admin auth', async () => {
+    const res = await app.request(`/api/v1/cells/${cell}/queues/${queueId}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ body: 'x' }] }),
+    })
+    expect(res.status).toBe(401)
+  })
+})
