@@ -206,6 +206,7 @@ export function requiredCapabilities(needs: VrtCapabilityNeeds): VrtCellCapabili
   if ((needs.streamingTailConsumerCount ?? 0) > 0) out.add('streamingTailConsumers')
   if (needs.observabilityDeclared) out.add('observability')
   if (needs.cacheDeclared) out.add('cache')
+  if (needs.containersDeclared) out.add('containers')
   if (needs.versionMetadata) out.add('versionMetadata')
   return VRT_CELL_CAPABILITY_KEYS.filter((k) => out.has(k))
 }
