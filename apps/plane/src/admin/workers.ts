@@ -9,6 +9,7 @@ import {
   missingCapabilities,
   serializeBinding,
   validAssetsBasePath,
+  validRunWorkerFirstRules,
   requiredCapabilities,
   workerDoClassNameSchema,
   bundleKeyFor,
@@ -470,6 +471,20 @@ async function createVersion(
 
   if (assetsBasePath !== null && body.assetsRouting == null) {
     throw new VrtControlError(400, 'assetsBasePath requires assets routing')
+  }
+  const assetsBindingCount = body.bindings.filter((binding) => binding.type === 'ASSETS').length
+  const assetsRunWorkerFirst = body.assetsRunWorkerFirst ?? []
+  if (body.assetsRouting != null && assetsBindingCount !== 1) {
+    throw new VrtControlError(400, 'assets routing requires exactly one ASSETS binding')
+  }
+  if (assetsRunWorkerFirst.length > 0 && body.assetsRouting == null) {
+    throw new VrtControlError(400, 'assetsRunWorkerFirst requires assets routing')
+  }
+  if (body.assetsRouting === 'WORKER_FIRST' && assetsRunWorkerFirst.length > 0) {
+    throw new VrtControlError(400, 'WORKER_FIRST assets routing cannot carry rule lists')
+  }
+  if (assetsRunWorkerFirst.length > 0 && !validRunWorkerFirstRules(assetsRunWorkerFirst)) {
+    throw new VrtControlError(400, 'Invalid assetsRunWorkerFirst rules')
   }
 
   const fp = sha256(
