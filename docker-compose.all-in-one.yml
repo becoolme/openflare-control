@@ -105,13 +105,19 @@ services:
       # M9: file-backed secrets.
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       CONSOLE_AUTH_PASSWORD_FILE: /run/secrets/console_auth_password
+      # Optional in-panel updater control plane. The browser never sees this
+      # token; the console server injects it after its own auth check.
+      OPENFLARE_UPDATER_URL: ${OPENFLARE_UPDATER_URL:-http://updater:8790}
+      OPENFLARE_UPDATER_TOKEN_FILE: /run/secrets/openflare_updater_token
       PORT: '8788'
     secrets:
       - plane_admin_token
       - console_auth_password
+      - openflare_updater_token
     ports: ['${CONSOLE_BIND:-127.0.0.1}:8788:8788']
     # C1: reaches the plane on `backend`; published by Traefik on `default`.
-    networks: ['default', 'backend']
+    # `updatectl` is the narrow console<->updater control network only.
+    networks: ['default', 'backend', 'updatectl']
     labels:
       # Traefik (tls profile) publishes the management UI here.
       traefik.enable: 'true'
@@ -119,6 +125,44 @@ services:
       traefik.http.routers.console.entrypoints: websecure
       traefik.http.routers.console.tls.certresolver: le
       traefik.http.services.console.loadbalancer.server.port: '8788'
+
+  # Optional in-panel update agent (profile `update`, explicitly enabled in
+  # .env). This is the only service with write access to the Docker socket.
+  # It is never published on a host port and exposes only fixed release
+  # check/update/job operations behind OPENFLARE_UPDATER_TOKEN. The update
+  # workflow intentionally excludes this service itself so the actor is not
+  # recreated halfway through its own job.
+  updater:
+    profiles: ['update']
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    restart: unless-stopped
+    environment:
+      UPDATER_PORT: '8790'
+      OPENFLARE_REGISTRY: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}
+      OPENFLARE_REPO_DIR: /openflare
+      OPENFLARE_STATE_DIR: /state
+      OPENFLARE_UPDATER_TOKEN_FILE: /run/secrets/openflare_updater_token
+    secrets:
+      - openflare_updater_token
+    volumes:
+      # Docker-in-Docker compose control. The API is fixed-purpose; do not
+      # mount this socket into console/traefik or any internet-facing service.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # The deployment checkout is the release artifact in the git-based MVP.
+      # The updater inspects this bind mount to translate client paths into
+      # daemon-visible host paths before running compose.
+      - .:/openflare:rw
+      - updater-state:/state
+    networks: ['updatectl']
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8790/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   # One-shot bootstrap: cell row + pull token + signing key + secrets +
   # rendered configs. Idempotent — never rotates existing files.
@@ -482,6 +526,8 @@ secrets:
     environment: PLANE_SECRETS_KEY
   console_auth_password:
     environment: CONSOLE_AUTH_PASSWORD
+  openflare_updater_token:
+    environment: OPENFLARE_UPDATER_TOKEN
 
 volumes:
   plane-db:
@@ -494,6 +540,7 @@ volumes:
   kv-data:
   r2-data:
   traefik-acme:
+  updater-state:
 
 networks:
   # H3: Traefik <-> docker-socket-proxy only. Internal: no egress, and no
@@ -505,6 +552,9 @@ networks:
   # cell netns cannot reach the control-plane database.
   backend:
     internal: true
+  # Console<->updater control network. Not internal: the updater needs egress
+  # to query ghcr release tags. Tenant/cell containers do not join it.
+  updatectl:
   default:
     ipam:
       config:

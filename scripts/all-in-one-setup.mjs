@@ -6,23 +6,51 @@
 // PLANE_SIGNING_SECRET/PLANE_SECRETS_KEY underneath a live plane breaks
 // snapshot verification and at-rest secret decryption.
 //
-//   node scripts/all-in-one-setup.mjs [--force]
+//   node scripts/all-in-one-setup.mjs [--force|--upgrade-env]
 
 import { randomBytes } from 'node:crypto'
-import { existsSync, writeFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync, statSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const target = join(root, '.env')
 const force = process.argv.includes('--force')
+const upgradeEnv = process.argv.includes('--upgrade-env')
 
 if (existsSync(target) && !force) {
-  const age = Math.round((Date.now() - statSync(target).mtimeMs) / 1000)
-  console.error(`.env already exists (${age}s old) — refusing to overwrite.`)
-  console.error('Rotating secrets under a live deployment breaks verification;')
-  console.error('pass --force only when you know why you are doing it.')
-  process.exit(1)
+  if (!upgradeEnv) {
+    const age = Math.round((Date.now() - statSync(target).mtimeMs) / 1000)
+    console.error(`.env already exists (${age}s old) — refusing to overwrite.`)
+    console.error('Rotating secrets under a live deployment breaks verification;')
+    console.error('pass --force only when you know why you are doing it.')
+    console.error('to add only newly introduced non-rotating keys, pass --upgrade-env.')
+    process.exit(1)
+  }
+
+  const before = readFileSync(target, 'utf8')
+  const additions = []
+  const hasActive = (key) => new RegExp(`^[\\t ]*${key}=`, 'm').test(before)
+  if (!hasActive('OPENFLARE_UPDATER_TOKEN')) {
+    additions.push('', '# Added by --upgrade-env for the optional in-panel updater.')
+    additions.push(`OPENFLARE_UPDATER_TOKEN=${randomBytes(32).toString('hex')}`)
+  }
+  if (!hasActive('COMPOSE_PROFILES')) {
+    if (!additions.length)
+      additions.push('', '# Added by --upgrade-env for the optional in-panel updater.')
+    additions.push('# Uncomment to opt into the privileged updater sidecar:')
+    additions.push('# COMPOSE_PROFILES=update')
+  }
+  if (!additions.length) {
+    console.log('.env already has the updater keys; no changes made.')
+    process.exit(0)
+  }
+  const mode = statSync(target).mode & 0o777
+  const tmp = `${target}.setup-${process.pid}.tmp`
+  writeFileSync(tmp, `${before.replace(/\n?$/, '\n')}${additions.join('\n')}\n`, { mode })
+  renameSync(tmp, target)
+  console.log(`updated ${target} without rotating existing secrets`)
+  process.exit(0)
 }
 
 const hex = (n) => randomBytes(n).toString('hex')
@@ -37,6 +65,10 @@ const lines = [
   `CONSOLE_AUTH_PASSWORD=${hex(16)}`,
   `POSTGRES_PASSWORD=${hex(16)}`,
   `REDIS_PASSWORD=${hex(16)}`,
+  `OPENFLARE_UPDATER_TOKEN=${hex(32)}`,
+  '',
+  '# --- in-panel updater (uncomment to opt into the privileged sidecar) ---',
+  '# COMPOSE_PROFILES=update',
   '',
   '# --- image set (pin a release tag; see release-images workflow) ---',
   '# OPENFLARE_REGISTRY=ghcr.io/becoolme',

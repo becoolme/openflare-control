@@ -1,0 +1,34 @@
+/**
+ * Browser-reachable in-panel update API. These endpoints are proxied to the
+ * internal updater sidecar, never to Docker directly. Mutations additionally
+ * require a custom header in server/main.mjs so a cross-site form cannot
+ * trigger them with the browser's ambient Basic-auth credentials.
+ */
+export function updateTarget(url, method) {
+  try {
+    // URL normalization removes literal `..` before pathname inspection, so
+    // reject it in the raw path as well as after decoding.
+    const rawPath = String(url).split('?')[0] ?? ''
+    if (rawPath.split('/').includes('..')) return null
+    const parsed = new URL(url, 'http://console.local')
+    const decoded = decodeURIComponent(parsed.pathname)
+    if (decoded.split('/').includes('..')) return null
+
+    if (method === 'GET' && decoded === '/api/update/status') {
+      return { upstream: '/v1/status', mutation: false }
+    }
+    if (method === 'POST' && decoded === '/api/update/check') {
+      return { upstream: '/v1/check', mutation: true }
+    }
+    if (method === 'POST' && decoded === '/api/update/start') {
+      return { upstream: '/v1/update', mutation: true }
+    }
+    const job = /^\/api\/update\/jobs\/([a-z0-9-]+)$/.exec(decoded)
+    if (method === 'GET' && job) {
+      return { upstream: `/v1/jobs/${job[1]}`, mutation: false }
+    }
+    return null
+  } catch {
+    return null
+  }
+}

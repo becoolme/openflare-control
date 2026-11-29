@@ -48,4 +48,6 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 ]
 
 /** Side navigation below the CLI card. */
-export const NAV_FOOTER: readonly NavItem[] = []
+export const NAV_FOOTER: readonly NavItem[] = [
+  { key: 'Settings', label: 'Settings', to: '/settings' },
+]
