@@ -84,6 +84,8 @@ export const VRT_CELL_CAPABILITY_KEYS = [
    * field via `deny_unknown_fields`, so cache-enabled workers are admitted
    * only onto cells that claim it (same gate shape as `observability`). */
   'cache',
+  /** Container-enabled DO declarations render on this cell generation. */
+  'containers',
 ] as const
 
 export type VrtCellCapabilityKey = (typeof VRT_CELL_CAPABILITY_KEYS)[number]
@@ -149,6 +151,8 @@ export interface VrtCapabilityNeeds {
   readonly observabilityDeclared?: boolean
   /** `[cache]` enabled on the version (worker-level wire field). */
   readonly cacheDeclared?: boolean
+  /** Container declarations on the version (worker-level wire field). */
+  readonly containersDeclared?: boolean
   /** `[version_metadata]` declared — emits a `{"type":"json"}` binding. */
   readonly versionMetadata?: boolean
 }
