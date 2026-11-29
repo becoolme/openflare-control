@@ -8,17 +8,19 @@ export function composeDefaultImageTag(composeText) {
   return match?.[1] ?? null
 }
 
-/** Detect the version Compose will resolve on the host checkout. `.env` wins
- *  because it is Compose's interpolation input; otherwise the compose file's
- *  release-tagged default is the deployment version. */
+/** Detect the version Compose will resolve on the host checkout. The explicit
+ *  authoritative env file wins because it is Compose's interpolation input;
+ *  otherwise the compose file's release-tagged default is the deployment
+ *  version. */
 export async function detectConfiguredVersion(
   repoDir,
-  composeFile = 'docker-compose.all-in-one.yml'
+  composeFile = 'docker-compose.all-in-one.yml',
+  envFile
 ) {
-  const envPath = join(repoDir, '.env')
+  if (!envFile) throw new Error('detectConfiguredVersion requires the explicit env file')
   const composePath = join(repoDir, composeFile)
   const [envText, composeText] = await Promise.all([
-    readFile(envPath, 'utf8').catch((error) => {
+    readFile(envFile, 'utf8').catch((error) => {
       if (error?.code === 'ENOENT') return ''
       throw error
     }),

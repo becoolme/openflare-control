@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import { setImmediate } from 'node:timers'
 import { JobStore, jobSummary, serializeJob } from './lib/jobs.mjs'
@@ -39,8 +39,16 @@ if (token.length < 32) throw new Error('OPENFLARE_UPDATER_TOKEN must be at least
 
 const registry = process.env.OPENFLARE_REGISTRY ?? 'ghcr.io/becoolme'
 const repoDir = process.env.OPENFLARE_REPO_DIR ?? '/openflare'
+// OPENFLARE_STATE_DIR is deliberately container-internal job state (/state).
+// Host configuration is a separate, explicit path contract.
 const stateDir = process.env.OPENFLARE_STATE_DIR ?? '/state'
 const composeFile = process.env.OPENFLARE_COMPOSE_FILE ?? 'docker-compose.all-in-one.yml'
+const envFile = process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
+const configRoot = process.env.OPENFLARE_CONFIG_ROOT ?? null
+if (!isAbsolute(envFile)) throw new Error('OPENFLARE_ENV_FILE must be an absolute path')
+if (configRoot !== null && !isAbsolute(configRoot)) {
+  throw new Error('OPENFLARE_CONFIG_ROOT must be an absolute path')
+}
 const store = new JobStore(stateDir)
 await mkdir(stateDir, { recursive: true, mode: 0o700 })
 await store.init()
@@ -97,7 +105,7 @@ async function writeLastCheck(check) {
 
 async function currentVersionInfo() {
   try {
-    return await detectConfiguredVersion(repoDir, composeFile)
+    return await detectConfiguredVersion(repoDir, composeFile, envFile)
   } catch (error) {
     return {
       version: null,
@@ -261,7 +269,12 @@ const server = createServer(async (req, res) => {
       try {
         const job = await store.create(target)
         setImmediate(() => {
-          void performUpdate(job, store, { repoDir, composeFile })
+          void performUpdate(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            ...(configRoot === null ? {} : { configRoot }),
+          })
         })
         ok(res, { job: serializeJob(job) }, 202)
       } finally {

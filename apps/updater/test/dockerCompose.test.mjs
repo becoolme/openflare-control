@@ -9,15 +9,19 @@ import {
   selectUpdateServices,
 } from '../lib/dockerCompose.mjs'
 
-test('compose args carry project dir, env file and compose file explicitly', () => {
-  assert.deepEqual(composeArgs('/repo'), [
-    '--project-directory',
-    '/repo',
-    '--env-file',
-    '/repo/.env',
-    '-f',
-    '/repo/docker-compose.all-in-one.yml',
-  ])
+test('compose args carry project dir, exact external env file and compose file explicitly', () => {
+  assert.deepEqual(
+    composeArgs('/repo', 'docker-compose.all-in-one.yml', '/var/lib/openflare/.env'),
+    [
+      '--project-directory',
+      '/repo',
+      '--env-file',
+      '/var/lib/openflare/.env',
+      '-f',
+      '/repo/docker-compose.all-in-one.yml',
+    ]
+  )
+  assert.throws(() => composeArgs('/repo'), /explicit authoritative env file/)
 })
 
 test('active optional profiles are preserved', () => {
@@ -26,6 +30,7 @@ test('active optional profiles are preserved', () => {
     'update',
     'failover',
   ])
+  assert.deepEqual(profilesForExistingServices(['git-runner']), ['gitdeploy'])
 })
 
 test('update services include base and existing optional services, never updater', () => {
