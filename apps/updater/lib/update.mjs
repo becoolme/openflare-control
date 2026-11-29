@@ -62,6 +62,8 @@ export async function performUpdate(job, store, config) {
     execTextImpl = execText,
     execToFileImpl = execToFile,
     hostname = process.env.HOSTNAME,
+    verifyTimeoutMs = 180_000,
+    pollIntervalMs = 2_000,
   } = config
   const target = job.targetVersion
   const log = async (line) => store.appendLog(job, line)
@@ -77,6 +79,9 @@ export async function performUpdate(job, store, config) {
   let composeEnv = process.env
   let profiles = []
   let composeEnvHostRepo = repoDir
+  let previousVersion = null
+  let checkoutDone = false
+  let updateServices = []
   try {
     if (!isStableVersion(target)) {
       throw new UpdateFailed(step, `target must be a stable release tag, got ${target}`)
@@ -150,6 +155,15 @@ export async function performUpdate(job, store, config) {
     await log(
       `preflight: preserving active profiles ${profiles.length ? profiles.join(',') : '(none)'}`
     )
+    const previous = await detectConfiguredVersion(repo, composeFile)
+    previousVersion = previous.valid ? previous.version : null
+    await log(`preflight: current version ${previousVersion ?? 'unknown'} (rollback point)`)
+    if (!previousVersion) {
+      throw new UpdateFailed(
+        step,
+        'cannot determine the current stable version; refusing to update without a rollback point'
+      )
+    }
 
     step = 'backup'
     await store.transition(job, 'RUNNING', step)
@@ -171,6 +185,7 @@ export async function performUpdate(job, store, config) {
     await store.transition(job, 'RUNNING', step)
     await log(`checkout: switching deployment checkout to ${target}`)
     await git(['checkout', '--detach', `refs/tags/${target}`])
+    checkoutDone = true
 
     step = 'env'
     await store.transition(job, 'RUNNING', step)
@@ -186,7 +201,7 @@ export async function performUpdate(job, store, config) {
       (await compose(['config', '--services'], { env: noProfileEnv })).stdout
     )
     targetServices = lines((await compose(['config', '--services'], { env: composeEnv })).stdout)
-    const updateServices = selectUpdateServices({ baseServices, targetServices, existingServices })
+    updateServices = selectUpdateServices({ baseServices, targetServices, existingServices })
     const pullServices = selectPullServices(updateServices)
     if (pullServices.length === 0 || updateServices.length === 0) {
       throw new UpdateFailed(step, 'target compose file produced an empty update plan')
@@ -199,27 +214,72 @@ export async function performUpdate(job, store, config) {
     await compose(['pull', ...pullServices], { env: composeEnv })
     await log('pull: OpenFlare release images are local')
 
-    step = 'up'
+    // Staged rollout with health gates. Compose recreate is NOT transactional
+    // — once a container is stopped its replacement must start or the service
+    // is down — so the order is chosen to minimize blast radius:
+    //   1. control: plane first. Tenant traffic never touches plane; if the
+    //      new control plane cannot boot, the runtime is still running the
+    //      old version and tenants see nothing at all.
+    //   2. runtime: the vrt-* chain. This is the only stage with a
+    //      tenant-facing interruption window.
+    //   3. console: management UI last — least important, and it confirms the
+    //      update API's own host is back.
+    const waitHealthy = async (services, label) => {
+      const deadline = Date.now() + verifyTimeoutMs
+      for (;;) {
+        const ps = await compose(['ps', '--format', 'json'], { env: composeEnv })
+        const state = convergenceState(parseComposePs(ps.stdout), services)
+        if (state.done) return
+        // An exited/dead long-running service does not recover by waiting;
+        // fail fast so the rollback starts seconds earlier.
+        if (state.failed.length) {
+          throw new UpdateFailed(
+            step,
+            `${label}: services failed to stay up: ${state.failed.join(', ')}`
+          )
+        }
+        if (Date.now() > deadline) {
+          throw new UpdateFailed(
+            step,
+            `${label}: timed out waiting for healthy services: ${JSON.stringify(state)}`
+          )
+        }
+        await sleep(pollIntervalMs)
+      }
+    }
+
+    const runtimeServices = updateServices.filter(
+      (service) => service !== 'plane' && service !== 'console'
+    )
+    step = 'control'
     await store.transition(job, 'RUNNING', step)
-    await compose(['up', '-d', ...updateServices], { env: composeEnv })
-    await log('up: compose reconciliation finished; waiting for health')
+    await log('control: updating plane (tenant traffic is not affected by this stage)')
+    await compose(['up', '-d', 'plane'], { env: composeEnv })
+    await waitHealthy(['plane'], 'control')
+    await log('control: plane is healthy on the target version')
+
+    step = 'runtime'
+    await store.transition(job, 'RUNNING', step)
+    await log(
+      'runtime: updating the worker runtime chain — this is the tenant-facing interruption window'
+    )
+    if (runtimeServices.length) {
+      await compose(['up', '-d', ...runtimeServices], { env: composeEnv })
+    }
+    const requiredRuntime = REQUIRED_HEALTHY_SERVICES.filter(
+      (service) => service !== 'plane' && service !== 'console' && runtimeServices.includes(service)
+    )
+    await waitHealthy(requiredRuntime, 'runtime')
+    await log('runtime: runtime chain healthy; tenant traffic restored')
+
+    step = 'console'
+    await store.transition(job, 'RUNNING', step)
+    await compose(['up', '-d', 'console'], { env: composeEnv })
+    await waitHealthy(['console'], 'console')
+    await log('console: console is healthy on the target version')
 
     step = 'verify'
     await store.transition(job, 'RUNNING', step)
-    const required = REQUIRED_HEALTHY_SERVICES.filter((service) => updateServices.includes(service))
-    const deadline = Date.now() + 180_000
-    for (;;) {
-      const ps = await compose(['ps', '--format', 'json'], { env: composeEnv })
-      const state = convergenceState(parseComposePs(ps.stdout), required)
-      if (state.done) break
-      if (Date.now() > deadline) {
-        throw new UpdateFailed(
-          step,
-          `timed out waiting for healthy services: ${JSON.stringify(state)}`
-        )
-      }
-      await sleep(2_000)
-    }
     const detected = await detectConfiguredVersion(repo, composeFile)
     await log(`verify: healthy; configured version is now ${detected.version}`)
 
@@ -228,15 +288,59 @@ export async function performUpdate(job, store, config) {
         backupFile,
         updatedServices: updateServices,
         pulledServices: pullServices,
-        verifiedServices: required,
+        verifiedServices: ['plane', ...requiredRuntime, 'console'],
       },
     })
     await log(`done: updated to ${target}`)
     completed = true
   } catch (error) {
     const failure = fail(step, error)
-    await store.transition(job, 'FAILED', failure.step, { error: failure.message })
     await store.appendLog(job, `failed: ${failure.message}`)
+
+    // Best-effort automatic rollback. The old images are immutable local tags
+    // (never pruned by this workflow) and the old compose/config/templates are
+    // restored by the same git mechanism that applied the upgrade, so the
+    // rollback is symmetric. One attempt only — a rollback loop would be worse
+    // than a clear failure. Caveat: plane schema changes are additive-only by
+    // project convention, which is what makes running the old plane binary on
+    // the already-migrated database usually safe; a release breaking that
+    // convention must be called out in its release notes.
+    let rollbackNote = 'no rollback needed (nothing was modified yet)'
+    if (checkoutDone && previousVersion && compose) {
+      step = 'rollback'
+      await store.transition(job, 'RUNNING', step)
+      try {
+        await store.appendLog(job, `rollback: restoring ${previousVersion}`)
+        const hostRepo = composeEnvHostRepo
+        const git = (args) =>
+          execTextImpl('git', ['-c', `safe.directory=${hostRepo}`, '-C', hostRepo, ...args])
+        await git(['checkout', '--detach', `refs/tags/${previousVersion}`])
+        const envPath = join(hostRepo, '.env')
+        const envText = await readFile(envPath, 'utf8')
+        await writeEnvAtomic(
+          envPath,
+          upsertEnvValue(envText, 'OPENFLARE_IMAGE_TAG', previousVersion)
+        )
+        // Intersect the upgrade's service list with what the OLD compose file
+        // actually defines — a service added in the target release does not
+        // exist in the rollback compose and would error the whole command.
+        const oldServices = lines(
+          (await compose(['config', '--services'], { env: composeEnv })).stdout
+        )
+        const rollbackServices = (
+          updateServices.length ? updateServices : ['plane', 'console']
+        ).filter((service) => service !== 'updater' && oldServices.includes(service))
+        await compose(['up', '-d', ...rollbackServices], { env: composeEnv })
+        rollbackNote = `rollback to ${previousVersion} requested; verify service health before resuming use`
+        await store.appendLog(job, `rollback: ${rollbackNote}`)
+      } catch (rollbackError) {
+        rollbackNote = `ROLLBACK FAILED — manual intervention required; Postgres backup is in the updater-state volume (${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)})`
+        await store.appendLog(job, `rollback: ${rollbackNote}`).catch(() => {})
+      }
+    }
+    await store.transition(job, 'FAILED', failure.step, {
+      error: `${failure.message} (${rollbackNote})`,
+    })
   }
 
   // The core release train is already marked complete before refreshing the

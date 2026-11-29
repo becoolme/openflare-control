@@ -54,10 +54,53 @@ const statusText = computed(() => {
   return 'up to date'
 })
 
-const STEP_ORDER = ['preflight', 'backup', 'checkout', 'env', 'plan', 'pull', 'up', 'verify', 'done']
+const STEP_ORDER = [
+  'preflight',
+  'backup',
+  'checkout',
+  'env',
+  'plan',
+  'pull',
+  'control',
+  'runtime',
+  'console',
+  'verify',
+  'done',
+]
+
+/** Honest per-stage service impact. The point of the staged rollout is that
+ *  only one stage interrupts tenant traffic — the UI must say exactly when
+ *  that window is happening instead of hiding behind a single progress bar. */
+const STEP_INFO: Record<string, { label: string; impact: 'none' | 'management' | 'tenant' }> = {
+  queued: { label: 'queued', impact: 'none' },
+  preflight: { label: 'preflight checks', impact: 'none' },
+  backup: { label: 'postgres backup', impact: 'none' },
+  checkout: { label: 'release checkout', impact: 'none' },
+  env: { label: 'pinning image tag', impact: 'none' },
+  plan: { label: 'planning reconciliation', impact: 'none' },
+  pull: { label: 'pulling images', impact: 'none' },
+  control: { label: 'updating control plane', impact: 'management' },
+  runtime: { label: 'updating worker runtime', impact: 'tenant' },
+  console: { label: 'updating console', impact: 'management' },
+  verify: { label: 'verifying release', impact: 'none' },
+  rollback: { label: 'rolling back to previous release', impact: 'tenant' },
+  done: { label: 'done', impact: 'none' },
+}
+const stepInfo = computed(() => STEP_INFO[job.value?.step ?? ''] ?? { label: job.value?.step ?? '', impact: 'none' })
+const impactTone = computed(() => {
+  if (stepInfo.value.impact === 'tenant') return 'err'
+  if (stepInfo.value.impact === 'management') return 'warn'
+  return 'neu'
+})
+const impactText = computed(() => {
+  if (stepInfo.value.impact === 'tenant') return 'tenant traffic interruption window'
+  if (stepInfo.value.impact === 'management') return 'management-only interruption · tenants unaffected'
+  return 'no service impact'
+})
 const progress = computed(() => {
   if (!job.value) return 0
   if (job.value.status === 'SUCCEEDED') return 100
+  if (job.value.step === 'rollback') return 85
   const index = STEP_ORDER.indexOf(job.value.step)
   if (index < 0) return 8
   return Math.max(5, Math.round((index / (STEP_ORDER.length - 1)) * 100))
@@ -248,8 +291,11 @@ onBeforeUnmount(stopPolling)
           </UiButton>
         </div>
         <div class="progress" style="margin-top: 12px"><i :style="{ width: `${progress}%` }"></i></div>
-        <div style="display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px" class="muted">
-          <span>step: <span class="mono">{{ job.step }}</span></span>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 12px" class="muted">
+          <span style="display: flex; align-items: center; gap: 8px">
+            <span>{{ stepInfo.label }} <span class="mono" style="opacity: 0.7">({{ job.step }})</span></span>
+            <UiBadge v-if="job.status === 'RUNNING' || job.status === 'QUEUED'" :tone="impactTone" dot>{{ impactText }}</UiBadge>
+          </span>
           <span>{{ progress }}%</span>
         </div>
         <UiBanner v-if="job.error" tone="err" icon="warn" style="margin-top: 10px">{{ job.error }}</UiBanner>

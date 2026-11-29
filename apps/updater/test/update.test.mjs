@@ -31,19 +31,19 @@ const existingServices = [
   'updater',
 ]
 
-function healthyRows() {
+function healthyRows({ failed = [] } = {}) {
   return JSON.stringify(
     ['plane', 'console', 'vrt-host', 'cell-controller', 'vrt-provider', 'vrt-sql'].map(
       (service) => ({
         Service: service,
-        State: 'running',
-        Health: 'healthy',
+        State: failed.includes(service) ? 'exited' : 'running',
+        Health: failed.includes(service) ? '' : 'healthy',
       })
     )
   )
 }
 
-test('performUpdate reconciles the release train before self-refreshing the updater', async () => {
+async function makeRepo() {
   const repo = await mkdtemp(join(tmpdir(), 'openflare-update-test-'))
   await mkdir(join(repo, '.git'), { recursive: true })
   await writeFile(join(repo, '.env'), 'OPENFLARE_IMAGE_TAG=v0.7.4\nSECRET=value\n', { mode: 0o600 })
@@ -51,12 +51,11 @@ test('performUpdate reconciles the release train before self-refreshing the upda
     join(repo, 'docker-compose.all-in-one.yml'),
     'services:\n  plane:\n    image: example/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.7.4}\n'
   )
-  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
-  const store = new JobStore(state)
-  await store.init()
-  const job = await store.create('v0.8.0')
-  const calls = []
+  return repo
+}
 
+function makeExecMock(repo, { psRows = healthyRows() } = {}) {
+  const calls = []
   const execTextImpl = async (cmd, args, options = {}) => {
     calls.push({ cmd, args, env: options.env ?? {} })
     if (cmd === 'docker' && args[0] === 'inspect' && args.includes('{{json .Mounts}}')) {
@@ -88,7 +87,7 @@ test('performUpdate reconciles the release train before self-refreshing the upda
         return { stdout: `${services.join('\n')}\n`, stderr: '' }
       }
       if (rest[0] === 'ps' && rest.includes('--format')) {
-        return { stdout: `${healthyRows()}\n`, stderr: '' }
+        return { stdout: `${typeof psRows === 'function' ? psRows() : psRows}\n`, stderr: '' }
       }
       return { stdout: '', stderr: '' }
     }
@@ -97,12 +96,24 @@ test('performUpdate reconciles the release train before self-refreshing the upda
   const execToFileImpl = async (_cmd, _args, file) => {
     await writeFile(file, 'x'.repeat(256), { mode: 0o600 })
   }
+  return { calls, execTextImpl, execToFileImpl }
+}
+
+test('performUpdate reconciles the release train before self-refreshing the updater', async () => {
+  const repo = await makeRepo()
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const { calls, execTextImpl, execToFileImpl } = makeExecMock(repo)
 
   await performUpdate(job, store, {
     repoDir: repo,
     execTextImpl,
     execToFileImpl,
     hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
   })
 
   const finished = await store.get(job.id)
@@ -114,10 +125,29 @@ test('performUpdate reconciles the release train before self-refreshing the upda
   const composeCalls = calls
     .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
     .map((call) => call.args.slice(7))
-  const coreUp = composeCalls.find((args) => args[0] === 'up' && args.includes('plane'))
-  assert.ok(coreUp, 'expected core compose up call')
-  assert.ok(coreUp.includes('console'))
-  assert.ok(!coreUp.includes('updater'), 'core reconciliation must not recreate the updater')
+  const ups = composeCalls.filter((args) => args[0] === 'up')
+  // Staged rollout: control plane alone first, runtime chain second, console
+  // last — never one big-bang recreate, and never the updater.
+  const controlUp = ups.find((args) => args.includes('plane') && !args.includes('vrt-host'))
+  const runtimeUp = ups.find((args) => args.includes('vrt-host'))
+  const consoleUp = ups.find((args) => args.includes('console') && !args.includes('vrt-host'))
+  assert.ok(controlUp, 'expected a control-plane-only up stage')
+  assert.ok(runtimeUp, 'expected a runtime up stage')
+  assert.ok(consoleUp, 'expected a console up stage')
+  assert.deepEqual(
+    controlUp.filter((a) => !a.startsWith('-')),
+    ['up', 'plane']
+  )
+  assert.ok(runtimeUp.includes('cell-controller'))
+  assert.ok(!runtimeUp.includes('console'), 'console is not part of the runtime stage')
+  for (const up of ups) {
+    assert.ok(!up.includes('updater'), 'no stage may recreate the updater')
+  }
+  assert.ok(
+    composeCalls.indexOf(controlUp) < composeCalls.indexOf(runtimeUp) &&
+      composeCalls.indexOf(runtimeUp) < composeCalls.indexOf(consoleUp),
+    'stage order must be control -> runtime -> console'
+  )
 
   const corePull = composeCalls.find((args) => args[0] === 'pull' && args.includes('plane'))
   assert.ok(corePull)
@@ -151,7 +181,7 @@ test('performUpdate reconciles the release train before self-refreshing the upda
   const repoMount = hargs[hargs.lastIndexOf('-v') + 1]
   assert.equal(repoMount, `${repo}:${repo}`, 'helper sees the repo at the daemon-visible host path')
   assert.ok(
-    composeCalls.indexOf(coreUp) < calls.indexOf(helper),
+    composeCalls.indexOf(consoleUp) < calls.indexOf(helper),
     'updater self-refresh happens after the core release train converges'
   )
 
@@ -162,4 +192,87 @@ test('performUpdate reconciles the release train before self-refreshing the upda
   for (const call of gitCalls) {
     assert.deepEqual(call.args.slice(0, 2), ['-c', `safe.directory=${repo}`])
   }
+})
+
+test('a runtime health failure rolls back to the previous release', async () => {
+  const repo = await makeRepo()
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  // vrt-host crash-loops on the new version: exited in every ps snapshot.
+  const { calls, execTextImpl, execToFileImpl } = makeExecMock(repo, {
+    psRows: healthyRows({ failed: ['vrt-host'] }),
+  })
+
+  await performUpdate(job, store, {
+    repoDir: repo,
+    execTextImpl,
+    execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+
+  const finished = await store.get(job.id)
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'runtime')
+  assert.match(finished.error, /vrt-host/)
+  assert.match(finished.error, /rollback to v0\.7\.4/)
+
+  // Rollback restored the old tag and re-pinned .env.
+  assert.match(await readFile(join(repo, '.env'), 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+  const checkouts = calls
+    .filter((call) => call.cmd === 'git' && call.args.includes('checkout'))
+    .map((call) => call.args.at(-1))
+  assert.deepEqual(checkouts, ['refs/tags/v0.8.0', 'refs/tags/v0.7.4'])
+
+  // A second compose up after the failure is the rollback reconciliation,
+  // and it never includes the updater either.
+  const upsAfterFailure = calls
+    .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
+    .map((call) => call.args.slice(7))
+    .filter((args) => args[0] === 'up')
+  assert.ok(upsAfterFailure.length >= 3, 'expected rollback up after the failed stages')
+  for (const up of upsAfterFailure) assert.ok(!up.includes('updater'))
+})
+
+test('a failure before checkout performs no rollback writes', async () => {
+  const repo = await makeRepo()
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(repo)
+  const execTextImpl = async (cmd, args, options = {}) => {
+    // The backup step runs `compose exec`; make it fail before anything mutates.
+    if (cmd === 'docker' && args[0] === 'compose' && args.includes('exec')) {
+      throw new Error('postgres exec failed')
+    }
+    return mock.execTextImpl(cmd, args, options)
+  }
+  const execToFileImpl = async () => {
+    throw new Error('pg_dump failed')
+  }
+
+  await performUpdate(job, store, {
+    repoDir: repo,
+    execTextImpl,
+    execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+
+  const finished = await store.get(job.id)
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'backup')
+  assert.match(finished.error, /no rollback needed/)
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+    0,
+    'nothing was checked out, so rollback must not touch the deployment'
+  )
+  // .env is untouched.
+  assert.match(await readFile(join(repo, '.env'), 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
 })

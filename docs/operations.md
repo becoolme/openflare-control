@@ -125,8 +125,39 @@ that the target tag exists for every release image, requires the operator to
 confirm the exact tag, dumps Postgres into the `updater-state` volume,
 checks out the matching release tag in the deployment checkout, pins
 `OPENFLARE_IMAGE_TAG`, pulls only the OpenFlare release-train images, and
-reconciles the compose services. It does not recreate the updater service
-halfway through its own job.
+reconciles the compose services in stages. It never recreates the updater
+service halfway through its own job.
+
+### Staged rollout, interruption windows and rollback
+
+Compose recreation is not transactional: a container whose replacement fails
+to start is down, not degraded. The updater therefore orders the rollout to
+minimize blast radius and gates each stage on health before proceeding:
+
+1. **control** — plane first. Tenant traffic never touches plane, so a
+   control-plane failure here leaves tenants completely unaffected.
+2. **runtime** — the vrt-* chain. This is the only stage with a tenant-facing
+   interruption window (seconds, since images are already pulled).
+3. **console** — the management UI last.
+
+The console Settings page labels each stage with its real service impact
+instead of hiding behind a single progress bar.
+
+If any post-checkout stage fails, the updater attempts **one automatic
+rollback**: it checks out the previous release tag, re-pins
+`OPENFLARE_IMAGE_TAG`, and reconciles back to the previous (still local,
+immutable) images. Rollback is symmetric because the git checkout restore
+covers compose file, config templates and image pin together. Two honest
+caveats:
+
+- rollback of the plane relies on the project's additive-only schema
+  convention (old binary tolerates a newer, strictly additive schema). A
+  release that breaks this convention must say so in its release notes and
+  disable in-panel upgrades to it.
+- if the rollback itself fails, the job says so explicitly and the Postgres
+  backup in the `updater-state` volume is the recovery point. A backup is a
+  data recovery tool, not an availability mechanism: the correct posture is
+  that upgrades are operator-triggered maintenance events.
 
 Existing installations can add only the new updater key without rotating the
 secrets that encrypt plane state:
