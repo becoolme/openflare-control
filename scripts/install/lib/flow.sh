@@ -35,6 +35,12 @@ print_install_summary() {
   if [[ $INSTALLER_DNS_CHECK_SKIPPED == 1 ]]; then
     printf 'DNS_CHECK_SKIPPED\n'
   fi
+  if [[ ${INSTALLER_EDGE_CHECK_ORIGIN_ONLY:-0} == 1 ]]; then
+    printf 'EDGE_CHECK_ORIGIN_ONLY\n'
+  fi
+  if [[ -n ${INSTALLER_EDGE_PROBE_RESIDUAL:-} ]]; then
+    printf 'EDGE_PROBE_RESIDUAL: %s\n' "$INSTALLER_EDGE_PROBE_RESIDUAL"
+  fi
 }
 
 installer_main() {
@@ -74,8 +80,10 @@ installer_main() {
   detect_public_ipv4
   validate_public_ipv4_or_die "$OPENFLARE_PUBLIC_IPV4"
   cloudflare_validate_and_verify
-  if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == install ]]; then
+  if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == configure || $INSTALLER_STAGE == install ]]; then
     cloudflare_zone_records_ssl_hook
+  fi
+  if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == install ]]; then
     dns_validation_hook
   fi
 

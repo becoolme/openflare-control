@@ -225,11 +225,501 @@ compose_print_failure_diagnostics() {
   done
 }
 
+# Command indirection keeps network/TLS operations mockable in unit tests. The
+# production path is intentionally the ordinary curl/openssl/dockerr binaries;
+# no check is skipped unless the whole installer is in explicit dry-run mode.
+edge_curl() {
+  curl "$@"
+}
+
+edge_openssl() {
+  openssl "$@"
+}
+
+edge_sleep() {
+  sleep "$1"
+}
+
+edge_https_request() {
+  local host=$1
+  local path=$2
+  local resolve_ip=${3:-}
+  local body_file=$4
+  local err_file=$5
+  local -a args=(
+    -sS --connect-timeout 5 --max-time 20
+    -o "$body_file" -w '%{http_code}'
+  )
+  local status rc
+
+  if [[ -n $resolve_ip ]]; then
+    args+=(--resolve "$host:443:$resolve_ip")
+  fi
+  : >"$body_file"
+  : >"$err_file"
+  if status=$(edge_curl "${args[@]}" "https://$host$path" 2>"$err_file"); then
+    rc=0
+  else
+    rc=$?
+  fi
+  EDGE_HTTPS_STATUS=${status:-000}
+  EDGE_HTTPS_RC=$rc
+  EDGE_HTTPS_ERROR=$(cat "$err_file" 2>/dev/null || true)
+  return "$rc"
+}
+
+edge_https_error_summary() {
+  local flattened=${EDGE_HTTPS_ERROR//$'\n'/ }
+  flattened=${flattened//$'\r'/ }
+  if [[ -z $flattened ]]; then
+    flattened='no curl error detail'
+  fi
+  redact_text "curl rc=$EDGE_HTTPS_RC http=$EDGE_HTTPS_STATUS (${flattened:0:180})" | tr -d '\n'
+}
+
+edge_https_try_expected() {
+  local host=$1
+  local path=$2
+  local resolve_ip=$3
+  local expected_status=$4
+  local expected_text=$5
+  local body_file="$INSTALLER_TMPDIR/edge-https-body"
+  local err_file="$INSTALLER_TMPDIR/edge-https.err"
+
+  edge_https_request "$host" "$path" "$resolve_ip" "$body_file" "$err_file" || true
+  [[ $EDGE_HTTPS_RC == 0 && $EDGE_HTTPS_STATUS == "$expected_status" ]] || return 1
+  if [[ -n $expected_text ]]; then
+    grep -Fq -- "$expected_text" "$body_file" 2>/dev/null || return 1
+  fi
+  return 0
+}
+
+edge_https_wait_expected() {
+  local host=$1
+  local path=$2
+  local resolve_ip=$3
+  local expected_status=$4
+  local expected_text=$5
+  local attempts=$6
+  local interval=$7
+  local attempt
+
+  for ((attempt = 1; attempt <= attempts; attempt += 1)); do
+    if edge_https_try_expected "$host" "$path" "$resolve_ip" "$expected_status" "$expected_text"; then
+      return 0
+    fi
+    if ((attempt < attempts)); then
+      edge_sleep "$interval"
+    fi
+  done
+  return 1
+}
+
+edge_host_has_public_ipv4() {
+  [[ -n ${OPENFLARE_PUBLIC_IPV4:-} ]] || return 1
+  if command_exists ip; then
+    ip -o -4 addr show scope global 2>/dev/null | grep -F "inet $OPENFLARE_PUBLIC_IPV4/" >/dev/null 2>&1
+    return $?
+  fi
+  if command_exists hostname; then
+    hostname -I 2>/dev/null | tr ' ' '\n' | grep -Fx -- "$OPENFLARE_PUBLIC_IPV4" >/dev/null 2>&1
+    return $?
+  fi
+  return 1
+}
+
+edge_select_https_access_or_die() {
+  local attempts=$1
+  local interval=$2
+  local public_failure=''
+
+  EDGE_ACCESS_MODE=public
+  INSTALLER_EDGE_CHECK_ORIGIN_ONLY=0
+  if edge_https_wait_expected \
+    "$OPENFLARE_CONSOLE_HOST" '/console-healthz' '' 200 '{"ok":true}' \
+    "$attempts" "$interval"; then
+    log_verbose 'external console HTTPS post-check passed'
+    return 0
+  fi
+  public_failure=$(edge_https_error_summary)
+
+  # A host behind one-to-one NAT often cannot hairpin to its own public
+  # address. That host-local limitation must not be confused with external
+  # reachability: fall back only when the public address is not assigned to a
+  # local interface, verify the same SNI/HTTPS route on the origin listener,
+  # and mark the result scope explicitly.
+  if edge_host_has_public_ipv4; then
+    die_unavailable 'E_EDGE_POST_CHECK' \
+      "external console HTTPS check failed on a host that owns $OPENFLARE_PUBLIC_IPV4: $public_failure"
+  fi
+
+  log_warn 'EDGE_CHECK_ORIGIN_ONLY: public HTTPS probe unreachable from this NAT host; verifying origin listener directly'
+  INSTALLER_EDGE_CHECK_ORIGIN_ONLY=1
+  if edge_https_wait_expected \
+    "$OPENFLARE_CONSOLE_HOST" '/console-healthz' '127.0.0.1' 200 '{"ok":true}' \
+    "$attempts" "$interval"; then
+    EDGE_ACCESS_MODE=origin
+    log_verbose 'origin-local console HTTPS post-check passed'
+    return 0
+  fi
+
+  die_unavailable 'E_EDGE_POST_CHECK' \
+    "console HTTPS check failed publicly and on the origin listener: public $public_failure; origin $(edge_https_error_summary)"
+}
+
+edge_https_mode_resolve_ip() {
+  if [[ ${EDGE_ACCESS_MODE:-public} == origin ]]; then
+    printf '127.0.0.1'
+  fi
+}
+
+edge_plane_api_request() {
+  local method=$1
+  local path=$2
+  local body=${3:-}
+  local base=${INSTALLER_PLANE_API_BASE:-http://127.0.0.1:8787}
+  local token=${SECRET_PLANE_ADMIN_TOKEN:-}
+  local config="$INSTALLER_TMPDIR/plane-api.curlrc"
+  local body_file="$INSTALLER_TMPDIR/plane-api-body"
+  local err_file="$INSTALLER_TMPDIR/plane-api.err"
+  local -a args=(
+    -sS --connect-timeout 3 --max-time 15
+    -o "$body_file" -w '%{http_code}' -X "$method"
+    --config "$config"
+  )
+  local status rc
+
+  [[ -n $token ]] || {
+    EDGE_PLANE_RC=99
+    EDGE_PLANE_STATUS=000
+    EDGE_PLANE_ERROR='PLANE_ADMIN_TOKEN is unavailable'
+    EDGE_PLANE_BODY=''
+    return 99
+  }
+
+  printf 'header = "Authorization: Bearer %s"\n' "$token" >"$config"
+  chmod 600 "$config"
+  : >"$body_file"
+  : >"$err_file"
+  if [[ -n $body ]]; then
+    args+=(-H 'Content-Type: application/json' --data-binary "$body")
+  fi
+  if status=$(edge_curl "${args[@]}" "$base$path" 2>"$err_file"); then
+    rc=0
+  else
+    rc=$?
+  fi
+  rm -f -- "$config"
+  EDGE_PLANE_STATUS=${status:-000}
+  EDGE_PLANE_RC=$rc
+  EDGE_PLANE_ERROR=$(cat "$err_file" 2>/dev/null || true)
+  EDGE_PLANE_BODY=$(cat "$body_file" 2>/dev/null || true)
+  return "$rc"
+}
+
+edge_plane_api_expect() {
+  local expected_statuses=$1
+  local method=$2
+  local path=$3
+  local body=${4:-}
+
+  edge_plane_api_request "$method" "$path" "$body" || true
+  [[ $EDGE_PLANE_RC == 0 ]] || return 1
+  case " $expected_statuses " in
+    *" $EDGE_PLANE_STATUS "*) return 0 ;;
+  esac
+  return 1
+}
+
+edge_plane_failure_detail() {
+  local flattened=${EDGE_PLANE_ERROR//$'\n'/ }
+  local body=${EDGE_PLANE_BODY//$'\n'/ }
+  flattened=${flattened//$'\r'/ }
+  body=${body//$'\r'/ }
+  redact_text "plane API curl rc=$EDGE_PLANE_RC http=$EDGE_PLANE_STATUS error=${flattened:0:120} body=${body:0:180}" | tr -d '\n'
+}
+
+edge_create_probe_resources() {
+  local suffix team worker team_body worker_body deploy_body
+
+  suffix=$(random_hex 6)
+  team="install-probe-$suffix"
+  worker="install-probe-$suffix"
+  EDGE_PROBE_TEAM=$team
+  EDGE_PROBE_WORKER=$worker
+  EDGE_PROBE_TEAM_CREATED=0
+  EDGE_PROBE_WORKER_CREATED=0
+
+  team_body="{\"teamId\":\"$team\",\"name\":\"OpenFlare install probe\"}"
+  if ! edge_plane_api_expect 201 POST '/api/v1/teams' "$team_body"; then
+    EDGE_PROBE_ERROR="probe team creation failed: $(edge_plane_failure_detail)"
+    return 1
+  fi
+  EDGE_PROBE_TEAM_CREATED=1
+
+  worker_body="{\"teamId\":\"$team\",\"name\":\"$worker\"}"
+  if ! edge_plane_api_expect 201 POST '/api/v1/cells/local/workers' "$worker_body"; then
+    EDGE_PROBE_ERROR="probe worker creation failed: $(edge_plane_failure_detail)"
+    return 1
+  fi
+  EDGE_PROBE_WORKER_CREATED=1
+
+  deploy_body='{"modules":[{"name":"index.js","type":"esModule","text":"export default { async fetch() { return new Response('"'"'openflare-install-probe-ok'"'"', { headers: { '"'"'content-type'"'"': '"'"'text/plain'"'"' } }) } }"}],"activate":true,"publish":true}'
+  if ! edge_plane_api_expect '200 201' POST \
+    "/api/v1/cells/local/teams/$team/workers/$worker/deploy-source" "$deploy_body"; then
+    EDGE_PROBE_ERROR="probe worker deploy failed: $(edge_plane_failure_detail)"
+    return 1
+  fi
+  return 0
+}
+
+edge_delete_probe_path_with_retry() {
+  local path=$1
+  local retries=$2
+  local attempt
+
+  for ((attempt = 1; attempt <= retries; attempt += 1)); do
+    if edge_plane_api_expect '200 404' DELETE "$path"; then
+      return 0
+    fi
+    if ((attempt < retries)); then
+      edge_sleep 1
+    fi
+  done
+  return 1
+}
+
+edge_cleanup_probe_resources() {
+  local residual=0
+  local detail=''
+  local worker_path team_path
+
+  worker_path="/api/v1/cells/local/teams/$EDGE_PROBE_TEAM/workers/$EDGE_PROBE_WORKER"
+  team_path="/api/v1/teams/$EDGE_PROBE_TEAM"
+
+  if [[ ${EDGE_PROBE_WORKER_CREATED:-0} == 1 ]]; then
+    if edge_delete_probe_path_with_retry "$worker_path" 5; then
+      EDGE_PROBE_WORKER_CREATED=0
+    else
+      residual=1
+      detail="worker $EDGE_PROBE_WORKER in team $EDGE_PROBE_TEAM"
+    fi
+  fi
+  if [[ ${EDGE_PROBE_TEAM_CREATED:-0} == 1 ]]; then
+    if edge_delete_probe_path_with_retry "$team_path" 5; then
+      EDGE_PROBE_TEAM_CREATED=0
+    else
+      residual=1
+      if [[ -n $detail ]]; then
+        detail="$detail and team $EDGE_PROBE_TEAM"
+      else
+        detail="team $EDGE_PROBE_TEAM"
+      fi
+    fi
+  fi
+
+  EDGE_PROBE_RESIDUAL_DETAIL=$detail
+  return "$residual"
+}
+
+edge_certificate_inspect() {
+  local host=$1
+  local scan="$INSTALLER_TMPDIR/edge-cert-scan.pem"
+  local out="$INSTALLER_TMPDIR/edge-cert.txt"
+  local err="$INSTALLER_TMPDIR/edge-cert.err"
+  local xerr="$INSTALLER_TMPDIR/edge-cert-x509.err"
+
+  : >"$scan"
+  : >"$out"
+  : >"$err"
+  : >"$xerr"
+  # The object under test is the origin Traefik certificate, independent of
+  # NAT hairpin or Cloudflare edge certificates, so connect directly to the
+  # host listener while preserving the requested SNI name. Keep the handshake
+  # and certificate parse sequential: failing closed must not depend on
+  # pipeline process timing or a shell embedded in the edge image.
+  if ! edge_openssl s_client \
+      -connect 127.0.0.1:443 -servername "$host" -verify_return_error \
+      </dev/null >"$scan" 2>"$err"; then
+    EDGE_CERT_OUTPUT="$(cat "$out" "$err" "$xerr" 2>/dev/null || true)"
+    return 1
+  fi
+  if ! edge_openssl x509 -noout -issuer -ext subjectAltName -checkend 0 \
+      <"$scan" >"$out" 2>"$xerr"; then
+    EDGE_CERT_OUTPUT="$(cat "$out" "$err" "$xerr" 2>/dev/null || true)"
+    return 1
+  fi
+  EDGE_CERT_OUTPUT=$(cat "$out" 2>/dev/null || true)
+  return 0
+}
+
+edge_certificate_covers_host() {
+  local host=$1
+  local wildcard="*.$OPENFLARE_WORKER_BASE_DOMAIN"
+
+  printf '%s\n' "$EDGE_CERT_OUTPUT" | grep -Eq '^issuer=.+' || return 1
+  if printf '%s\n' "$EDGE_CERT_OUTPUT" | grep -Fq "DNS:$host"; then
+    return 0
+  fi
+  if [[ $host == *".$OPENFLARE_WORKER_BASE_DOMAIN" ]] && \
+     printf '%s\n' "$EDGE_CERT_OUTPUT" | grep -Fq "DNS:$wildcard"; then
+    return 0
+  fi
+  return 1
+}
+
+edge_certificate_require_coverage() {
+  local host=$1
+  local description=$2
+
+  if ! edge_certificate_inspect "$host"; then
+    EDGE_PROBE_ERROR="$description certificate verification failed: $(redact_text "${EDGE_CERT_OUTPUT//$'\n'/ }" | tr -d '\n')"
+    return 1
+  fi
+  if ! edge_certificate_covers_host "$host"; then
+    EDGE_PROBE_ERROR="$description certificate SAN does not cover $host"
+    return 1
+  fi
+  return 0
+}
+
+edge_check_unknown_host() {
+  local unknown="install-probe-unknown-$(random_hex 6).$OPENFLARE_WORKER_BASE_DOMAIN"
+  local resolve_ip body_file err_file
+  resolve_ip=$(edge_https_mode_resolve_ip)
+  body_file="$INSTALLER_TMPDIR/edge-unknown-body"
+  err_file="$INSTALLER_TMPDIR/edge-unknown.err"
+
+  edge_https_request "$unknown" '/' "$resolve_ip" "$body_file" "$err_file" || true
+  if [[ $EDGE_HTTPS_RC != 0 ]]; then
+    EDGE_PROBE_ERROR="unknown-host HTTPS request failed: $(edge_https_error_summary)"
+    return 1
+  fi
+  if [[ $EDGE_HTTPS_STATUS != 404 && $EDGE_HTTPS_STATUS != 502 ]]; then
+    EDGE_PROBE_ERROR="unknown host returned HTTP $EDGE_HTTPS_STATUS instead of 404/502"
+    return 1
+  fi
+
+  # A wildcard certificate is legitimate. An exact unknown-host certificate is
+  # not: it would mean the edge minted a new certificate for an unclaimed name.
+  if ! edge_certificate_inspect "$unknown"; then
+    EDGE_PROBE_ERROR="unknown-host certificate verification failed: $(redact_text "${EDGE_CERT_OUTPUT//$'\n'/ }" | tr -d '\n')"
+    return 1
+  fi
+  if ! printf '%s\n' "$EDGE_CERT_OUTPUT" | grep -Fq "DNS:*.$OPENFLARE_WORKER_BASE_DOMAIN"; then
+    EDGE_PROBE_ERROR='unknown-host TLS did not use the worker wildcard certificate'
+    return 1
+  fi
+  if printf '%s\n' "$EDGE_CERT_OUTPUT" | grep -Fq "DNS:$unknown"; then
+    EDGE_PROBE_ERROR='unknown host triggered an exact per-host certificate'
+    return 1
+  fi
+  return 0
+}
+
+edge_check_api_not_public() {
+  local resolve_ip body_file err_file
+  [[ -n ${OPENFLARE_API_HOST:-} ]] || return 0
+  resolve_ip=$(edge_https_mode_resolve_ip)
+  body_file="$INSTALLER_TMPDIR/edge-api-body"
+  err_file="$INSTALLER_TMPDIR/edge-api.err"
+
+  edge_https_request "$OPENFLARE_API_HOST" '/api/v1/workers' "$resolve_ip" "$body_file" "$err_file" || true
+  if [[ $EDGE_HTTPS_RC != 0 ]]; then
+    EDGE_PROBE_ERROR="plane management API reachability probe failed: $(edge_https_error_summary)"
+    return 1
+  fi
+  if [[ $EDGE_HTTPS_STATUS != 404 ]]; then
+    EDGE_PROBE_ERROR="plane management API path returned HTTP $EDGE_HTTPS_STATUS; expected 404 because /api/v1 must not be public"
+    return 1
+  fi
+  return 0
+}
+
+edge_assert_acme_storage_or_die() {
+  local container attempt err="$INSTALLER_TMPDIR/acme-copy.err"
+  local copy="$INSTALLER_TMPDIR/acme-postcheck.json"
+
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    container=$(compose_container_for_service traefik)
+    if [[ -n $container ]]; then
+      rm -f -- "$copy"
+      if docker cp "$container:/acme/acme.json" "$copy" > /dev/null 2>"$err" && \
+         [[ -s $copy ]] && grep -q '{' "$copy"; then
+        rm -f -- "$copy"
+        log_verbose 'Traefik ACME storage exists'
+        return 0
+      fi
+    fi
+    if ((attempt < 10)); then
+      edge_sleep 2
+    fi
+  done
+  print_file_tail_sanitized "$err" 20 >&2
+  die_unavailable 'E_EDGE_POST_CHECK' 'Traefik ACME storage /acme/acme.json was not created'
+}
+
 compose_edge_post_check_hook() {
-  integration_gap \
-    'ACME-storage verification, edge HTTPS probe-worker post-check, and unknown-host verification' \
-    'M3' \
-    'service health may be known, but no HTTPS success is inferred without edge post-checks'
+  local attempts=${INSTALLER_EDGE_POST_CHECK_ATTEMPTS:-18}
+  local interval=${INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS:-5}
+  local probe_failure=''
+  local cleanup_failed=0
+  local resolve_ip
+  local probe_host
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info 'dry-run: would run ACME, HTTPS, probe-worker, unknown-host, and API exposure post-checks'
+    return 0
+  fi
+  [[ $attempts =~ ^[0-9]+$ && $attempts -ge 1 && $attempts -le 120 ]] || \
+    die_input 'E_EDGE_POST_CHECK' 'INSTALLER_EDGE_POST_CHECK_ATTEMPTS must be an integer from 1 to 120'
+  [[ $interval =~ ^[0-9]+$ && $interval -le 30 ]] || \
+    die_input 'E_EDGE_POST_CHECK' 'INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS must be an integer from 0 to 30'
+
+  edge_assert_acme_storage_or_die
+  edge_select_https_access_or_die "$attempts" "$interval"
+
+  # In proxied/mixed Cloudflare mode the public certificate is Cloudflare's
+  # edge certificate. Verify the origin certificate explicitly by SNI, issuer,
+  # SAN, chain, and current validity before creating tenant probe resources.
+  if [[ ${INSTALLER_CLOUDFLARE_EDGE_MODE:-dns-only} == proxied || \
+        ${INSTALLER_CLOUDFLARE_EDGE_MODE:-dns-only} == mixed ]]; then
+    if ! edge_certificate_require_coverage "$OPENFLARE_CONSOLE_HOST" 'origin console'; then
+      die_unavailable 'E_EDGE_POST_CHECK' "$EDGE_PROBE_ERROR"
+    fi
+    log_verbose 'origin certificate post-check passed'
+  fi
+
+  if ! edge_create_probe_resources; then
+    probe_failure=$EDGE_PROBE_ERROR
+  else
+    probe_host="$EDGE_PROBE_WORKER.$OPENFLARE_WORKER_BASE_DOMAIN"
+    resolve_ip=$(edge_https_mode_resolve_ip)
+    if ! edge_https_wait_expected \
+      "$probe_host" '/' "$resolve_ip" 200 'openflare-install-probe-ok' \
+      "$attempts" "$interval"; then
+      probe_failure="probe worker HTTPS check failed for $probe_host: $(edge_https_error_summary)"
+    elif ! edge_check_unknown_host; then
+      probe_failure=$EDGE_PROBE_ERROR
+    elif ! edge_check_api_not_public; then
+      probe_failure=$EDGE_PROBE_ERROR
+    fi
+  fi
+
+  if ! edge_cleanup_probe_resources; then
+    cleanup_failed=1
+    INSTALLER_EDGE_PROBE_RESIDUAL=$EDGE_PROBE_RESIDUAL_DETAIL
+    log_warn "EDGE_PROBE_RESIDUAL: failed to delete $EDGE_PROBE_RESIDUAL_DETAIL; remove it through the plane admin API or console"
+  fi
+
+  if [[ -n $probe_failure ]]; then
+    compose_print_failure_diagnostics
+    die_unavailable 'E_EDGE_POST_CHECK' "$probe_failure"
+  fi
+  if ((cleanup_failed == 0)); then
+    INSTALLER_EDGE_PROBE_RESIDUAL=''
+  fi
+  log_info 'edge post-check passed'
 }
 
 compose_run_install_or_die() {

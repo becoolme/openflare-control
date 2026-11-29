@@ -123,6 +123,7 @@ set_valid_inputs() {
   TRAEFIK_LOG_LEVEL=WARN
   INSTALLER_ACME_CA_CERTIFICATES=()
   INSTALLER_TRAEFIK_TRUSTED_IPS=()
+  INSTALLER_CLOUDFLARE_EDGE_MODE=dns-only
   OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=zone_token_abcdefghijklmnopqrstuvwxyz
   OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=dns_token_abcdefghijklmnopqrstuvwxyz
   OPENFLARE_PUBLIC_IPV4=8.8.8.8
@@ -223,6 +224,8 @@ test_env_rendering() {
   assert_content_line "$content" 'PLANE_API_HOST=api.example.com' || return 1
   assert_content_line "$content" 'VRT_TLS_EMAIL=admin@example.com' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls' || return 1
+  assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only' || return 1
+  assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=' || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
     test_fail 'raw zone token present in rendered env'
@@ -382,8 +385,7 @@ test_full_dry_run_enumerates_integration_gaps() {
   fi
   for expected in \
     'dry-run plan is incomplete' \
-    'M5: installer/compose/image release-version alignment' \
-    'M3: ACME-storage verification, edge HTTPS probe-worker post-check'; do
+    'M5: installer/compose/image release-version alignment'; do
     if ! grep -Fq -- "$expected" "$err"; then
       test_fail "missing dry-run integration gap: $expected"
       return 1
@@ -962,6 +964,246 @@ test_exact_release_checkout() {
   expect_failure_with 'E_CHECKOUT_DIRTY' ensure_exact_release_checkout || return 1
 }
 
+
+setup_edge_postcheck_mocks() {
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  INSTALLER_EDGE_POST_CHECK_ATTEMPTS=2
+  INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS=0
+  INSTALLER_TMPDIR="$TEST_TMP/edge-postcheck-work"
+  mkdir -p "$INSTALLER_TMPDIR"
+  SECRET_PLANE_ADMIN_TOKEN='plane-admin-token-0123456789abcdef'
+  register_secret_value "$SECRET_PLANE_ADMIN_TOKEN"
+  INSTALLER_CLOUDFLARE_EDGE_MODE=dns-only
+  OPENFLARE_API_HOST=api.example.com
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  INSTALLER_EDGE_PROBE_RESIDUAL=''
+  INSTALLER_EDGE_CHECK_ORIGIN_ONLY=0
+  EDGE_MOCK_LOG="$TEST_TMP/edge-postcheck-calls.log"
+  EDGE_MOCK_PUBLIC_CONSOLE_FAIL=0
+  EDGE_MOCK_PROBE_HTTPS_FAIL=0
+  EDGE_MOCK_API_STATUS=404
+  EDGE_MOCK_DELETE_WORKER_FAIL=0
+  EDGE_MOCK_CERT_EXACT_UNKNOWN=0
+  : >"$EDGE_MOCK_LOG"
+
+  edge_sleep() { :; }
+  edge_host_has_public_ipv4() { return 0; }
+  docker() {
+    case ${1:-} in
+      ps)
+        printf 'traefik-container\n'
+        ;;
+      cp)
+        printf '{"le":{"account":{}}}\n' >"$3"
+        ;;
+      logs)
+        return 0
+        ;;
+      inspect)
+        printf 'running\n'
+        ;;
+      *)
+        return 0
+        ;;
+    esac
+  }
+  edge_curl() {
+    local method=GET out='' url='' resolve='' status=000 body='' rc=0
+    while (($#)); do
+      case $1 in
+        -o)
+          out=$2; shift 2
+          ;;
+        -w)
+          shift 2
+          ;;
+        -X)
+          method=$2; shift 2
+          ;;
+        --data-binary|-H|--connect-timeout|--max-time|--config)
+          shift 2
+          ;;
+        --resolve)
+          resolve=$2; shift 2
+          ;;
+        -*)
+          shift
+          ;;
+        *)
+          url=$1; shift
+          ;;
+      esac
+    done
+    printf '%s %s resolve=%s\n' "$method" "$url" "${resolve:-none}" >>"$EDGE_MOCK_LOG"
+
+    case $url in
+      http://127.0.0.1:8787/api/v1/teams)
+        status=201; body='{"data":{"team":{}}}'
+        ;;
+      http://127.0.0.1:8787/api/v1/cells/local/workers)
+        status=201; body='{"data":{"worker":{}}}'
+        ;;
+      http://127.0.0.1:8787/api/v1/cells/local/teams/*/workers/*/deploy-source)
+        status=201; body='{"data":{"activated":true}}'
+        ;;
+      http://127.0.0.1:8787/api/v1/cells/local/teams/*/workers/*)
+        if [[ $method == DELETE ]]; then
+          if [[ $EDGE_MOCK_DELETE_WORKER_FAIL == 1 ]]; then
+            status=500; body='{"error":"delete failed"}'
+          else
+            status=200; body='{"data":{"deleted":true}}'
+          fi
+        fi
+        ;;
+      http://127.0.0.1:8787/api/v1/teams/*)
+        if [[ $method == DELETE ]]; then
+          status=200; body='{"data":{"deleted":true}}'
+        fi
+        ;;
+      https://console.example.com/console-healthz)
+        if [[ $EDGE_MOCK_PUBLIC_CONSOLE_FAIL == 1 && -z $resolve ]]; then
+          rc=7; status=000; body=''
+        else
+          status=200; body='{"ok":true}'
+        fi
+        ;;
+      https://install-probe-unknown-*.example.com/)
+        status=404; body='not found'
+        ;;
+      https://api.example.com/api/v1/workers)
+        status=$EDGE_MOCK_API_STATUS; body='api probe'
+        ;;
+      https://install-probe-*.example.com/)
+        if [[ $EDGE_MOCK_PROBE_HTTPS_FAIL == 1 ]]; then
+          status=503; body='not ready'
+        else
+          status=200; body='openflare-install-probe-ok'
+        fi
+        ;;
+      *)
+        status=599; body='unmocked URL'
+        ;;
+    esac
+    [[ -n $out ]] && printf '%s' "$body" >"$out"
+    printf '%s' "$status"
+    return "$rc"
+  }
+  edge_openssl() {
+    if [[ ${1:-} == s_client ]]; then
+      local servername=''
+      while (($#)); do
+        if [[ $1 == -servername ]]; then
+          servername=$2
+          shift 2
+        else
+          shift
+        fi
+      done
+      printf 'sni=%s\n' "$servername"
+      return 0
+    fi
+    if [[ ${1:-} == x509 ]]; then
+      local input host
+      input=$(cat)
+      host=${input#sni=}
+      host=${host%%$'\n'*}
+      printf 'issuer=C=US, O=OpenFlare Test CA, CN=Install Test Issuer\n'
+      printf 'X509v3 Subject Alternative Name: \n'
+      if [[ $EDGE_MOCK_CERT_EXACT_UNKNOWN == 1 && $host == install-probe-unknown-* ]]; then
+        printf '    DNS:%s, DNS:*.example.com\n' "$host"
+      else
+        printf '    DNS:*.example.com, DNS:console.example.com\n'
+      fi
+      printf 'Certificate will not expire\n'
+      return 0
+    fi
+    return 1
+  }
+}
+
+test_edge_postcheck_success_and_cleanup() {
+  test_begin 'edge post-check verifies HTTPS/probe/unknown/API and deletes probe resources'
+  setup_edge_postcheck_mocks
+  compose_edge_post_check_hook
+  local log="$EDGE_MOCK_LOG"
+  grep -Eq '^GET https://console\.example\.com/console-healthz resolve=none$' "$log" || {
+    test_fail 'external console HTTPS probe missing'; return 1; }
+  grep -Eq '^GET https://install-probe-[0-9a-f]+\.example\.com/ resolve=none$' "$log" || {
+    test_fail 'probe worker HTTPS probe missing'; return 1; }
+  grep -Eq '^GET https://install-probe-unknown-[0-9a-f]+\.example\.com/ resolve=none$' "$log" || {
+    test_fail 'unknown-host HTTPS probe missing'; return 1; }
+  grep -Eq '^GET https://api\.example\.com/api/v1/workers resolve=none$' "$log" || {
+    test_fail 'plane management API exposure probe missing'; return 1; }
+  local worker_deletes team_deletes
+  worker_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/cells/local/teams/install-probe-[0-9a-f]+/workers/install-probe-[0-9a-f]+ resolve=none$' "$log" || true)
+  team_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/teams/install-probe-[0-9a-f]+ resolve=none$' "$log" || true)
+  assert_eq 1 "$worker_deletes" 'probe worker deleted exactly once' || return 1
+  assert_eq 1 "$team_deletes" 'probe team deleted exactly once' || return 1
+  [[ -z ${INSTALLER_EDGE_PROBE_RESIDUAL:-} ]] || {
+    test_fail "unexpected residual probe marker: $INSTALLER_EDGE_PROBE_RESIDUAL"; return 1; }
+}
+
+test_edge_postcheck_probe_failure_still_cleans_up() {
+  test_begin 'edge post-check probe HTTPS failure is fail-closed and still cleans up'
+  setup_edge_postcheck_mocks
+  EDGE_MOCK_PROBE_HTTPS_FAIL=1
+  expect_failure_with 'E_EDGE_POST_CHECK' compose_edge_post_check_hook || return 1
+  local worker_deletes team_deletes
+  worker_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/cells/local/teams/.+/workers/.+ resolve=none$' "$EDGE_MOCK_LOG" || true)
+  team_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/teams/install-probe-[0-9a-f]+ resolve=none$' "$EDGE_MOCK_LOG" || true)
+  assert_eq 1 "$worker_deletes" 'failed probe worker deleted' || return 1
+  assert_eq 1 "$team_deletes" 'failed probe team deleted' || return 1
+}
+
+test_edge_postcheck_api_exposure_fails_closed() {
+  test_begin 'edge post-check refuses a publicly reachable plane management API path'
+  setup_edge_postcheck_mocks
+  EDGE_MOCK_API_STATUS=401
+  expect_failure_with 'must not be public' compose_edge_post_check_hook || return 1
+  grep -Eq '^DELETE http://127\.0\.0\.1:8787/api/v1/cells/local/teams/.+/workers/.+ resolve=none$' "$EDGE_MOCK_LOG" || {
+    test_fail 'API-exposure failure did not clean up probe worker'; return 1; }
+}
+
+test_edge_postcheck_unknown_exact_certificate_fails_closed() {
+  test_begin 'edge post-check rejects an exact certificate minted for an unknown host'
+  setup_edge_postcheck_mocks
+  EDGE_MOCK_CERT_EXACT_UNKNOWN=1
+  expect_failure_with 'exact per-host certificate' compose_edge_post_check_hook || return 1
+}
+
+test_edge_postcheck_residual_cleanup_warning_is_explicit() {
+  test_begin 'edge post-check surfaces probe residual resources when deletion fails'
+  setup_edge_postcheck_mocks
+  EDGE_MOCK_DELETE_WORKER_FAIL=1
+  local out="$TEST_TMP/edge-residual.out"
+  local err="$TEST_TMP/edge-residual.err"
+  local rc=0
+  if compose_edge_post_check_hook >"$out" 2>"$err"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  assert_eq 0 "$rc" 'post-check succeeds despite residual cleanup warning' || return 1
+  grep -Fq 'EDGE_PROBE_RESIDUAL' "$err" || {
+    test_fail "residual warning missing: $(cat "$err")"; return 1; }
+  [[ -n ${INSTALLER_EDGE_PROBE_RESIDUAL:-} ]] || {
+    test_fail 'residual marker was not retained for the final summary'; return 1; }
+}
+
+test_edge_postcheck_hairpin_fallback_is_explicit() {
+  test_begin 'edge post-check uses origin-local HTTPS only for a NAT host without hairpin'
+  setup_edge_postcheck_mocks
+  EDGE_MOCK_PUBLIC_CONSOLE_FAIL=1
+  edge_host_has_public_ipv4() { return 1; }
+  compose_edge_post_check_hook
+  assert_eq 1 "$INSTALLER_EDGE_CHECK_ORIGIN_ONLY" 'origin-only result marker' || return 1
+  grep -Eq '^GET https://console\.example\.com/console-healthz resolve=console\.example\.com:443:127\.0\.0\.1$' "$EDGE_MOCK_LOG" || {
+    test_fail 'origin-local console probe with SNI resolution missing'; return 1; }
+  grep -Eq '^GET https://install-probe-[0-9a-f]+\.example\.com/ resolve=install-probe-[0-9a-f]+\.example\.com:443:127\.0\.0\.1$' "$EDGE_MOCK_LOG" || {
+    test_fail 'origin-local probe worker HTTPS request missing'; return 1; }
+}
+
 main() {
   test_cli_precedence
   test_validation_and_normalization
@@ -981,6 +1223,12 @@ main() {
   test_cloudflare_api_rate_limit_retry
   test_cloudflare_update_dns_preserves_proxy_and_ttl
   test_cloudflare_create_dns_confirmation_and_scope
+  test_edge_postcheck_success_and_cleanup
+  test_edge_postcheck_probe_failure_still_cleans_up
+  test_edge_postcheck_api_exposure_fails_closed
+  test_edge_postcheck_unknown_exact_certificate_fails_closed
+  test_edge_postcheck_residual_cleanup_warning_is_explicit
+  test_edge_postcheck_hairpin_fallback_is_explicit
   test_exact_release_checkout
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
