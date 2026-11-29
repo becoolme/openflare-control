@@ -1,0 +1,400 @@
+# shellcheck shell=bash
+# Input normalization and fail-fast validation.
+
+if [[ -n ${OPENFLARE_INSTALL_VALIDATION_SH:-} ]]; then
+  return 0
+fi
+OPENFLARE_INSTALL_VALIDATION_SH=1
+
+NORMALIZED_HOSTNAME=''
+NORMALIZED_LABELS=''
+
+normalize_hostname_or_die() {
+  local input=$1
+  local name=$2
+  local host
+
+  [[ $input != *$'\n'* && $input != *$'\r'* && $input != *[[:space:]]* ]] || \
+    die_input 'E_HOSTNAME' "$name contains whitespace"
+  [[ $input != *.. ]] || die_input 'E_HOSTNAME' "$name has multiple trailing dots"
+  host=$(printf '%s' "$input" | tr '[:upper:]' '[:lower:]')
+  while [[ $host == *. ]]; do
+    host=${host%.}
+  done
+
+  [[ -n $host ]] || die_input 'E_HOSTNAME' "$name is empty"
+  ((${#host} <= 253)) || die_input 'E_HOSTNAME' "$name is longer than 253 characters"
+  [[ $host != *:* && $host != */* && $host != *@* ]] || \
+    die_input 'E_HOSTNAME' "$name must be a hostname, not a URL or address with a port"
+  [[ $host != *'*'* && $host != *'_'* ]] || \
+    die_input 'E_HOSTNAME' "$name must not contain wildcard or underscore characters"
+
+  if [[ ! $host =~ ^[a-z0-9.-]+$ ]]; then
+    die_input 'E_HOSTNAME' "$name must be lowercase ASCII/punycode"
+  fi
+  [[ $host != .* && $host != *. && $host != *..* ]] || \
+    die_input 'E_HOSTNAME' "$name contains an empty DNS label"
+
+  local -a labels=()
+  local label
+  IFS='.' read -r -a labels <<<"$host"
+  for label in "${labels[@]}"; do
+    ((${#label} >= 1 && ${#label} <= 63)) || \
+      die_input 'E_HOSTNAME' "$name has an invalid label length"
+    [[ $label =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || \
+      die_input 'E_HOSTNAME' "$name has a label with invalid hyphen placement"
+  done
+
+  if ipv4_syntax_valid "$host"; then
+    die_input 'E_HOSTNAME' "$name must be a hostname, not an IPv4 address"
+  fi
+
+  NORMALIZED_HOSTNAME=$host
+}
+
+ipv4_syntax_valid() {
+  local ip=$1
+  local -a octets=()
+  local octet
+
+  [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || return 1
+  IFS='.' read -r -a octets <<<"$ip"
+  for octet in "${octets[@]}"; do
+    [[ $octet != ?*? || $octet != 0* ]] || return 1
+    ((10#$octet <= 255)) || return 1
+  done
+  return 0
+}
+
+validate_public_ipv4_or_die() {
+  local ip=$1
+  local name=${2:-OPENFLARE_PUBLIC_IPV4}
+  local -a octets=()
+  local o1 o2 o3
+
+  if ! ipv4_syntax_valid "$ip"; then
+    die_input 'E_IPV4' "$name is not a valid IPv4 address"
+  fi
+
+  IFS='.' read -r -a octets <<<"$ip"
+  o1=$((10#${octets[0]}))
+  o2=$((10#${octets[1]}))
+  o3=$((10#${octets[2]}))
+
+  if ((o1 == 0 || o1 == 10 || o1 == 127 || o1 >= 224)); then
+    die_input 'E_IPV4' "$name is not a public IPv4 address"
+  fi
+  if ((o1 == 100 && o2 >= 64 && o2 <= 127)); then
+    die_input 'E_IPV4' "$name is in the carrier-grade NAT range"
+  fi
+  if ((o1 == 169 && o2 == 254)); then
+    die_input 'E_IPV4' "$name is a link-local address"
+  fi
+  if ((o1 == 172 && o2 >= 16 && o2 <= 31)); then
+    die_input 'E_IPV4' "$name is in a private range"
+  fi
+  if ((o1 == 192 && o2 == 168)); then
+    die_input 'E_IPV4' "$name is in a private range"
+  fi
+  if ((o1 == 192 && o2 == 0)); then
+    die_input 'E_IPV4' "$name is in a reserved range"
+  fi
+  if ((o1 == 198 && (o2 == 18 || o2 == 19))); then
+    die_input 'E_IPV4' "$name is in a benchmarking range"
+  fi
+  if ((o1 == 198 && o2 == 51 && o3 == 100)); then
+    die_input 'E_IPV4' "$name is in a documentation range"
+  fi
+  if ((o1 == 203 && o2 == 0 && o3 == 113)); then
+    die_input 'E_IPV4' "$name is in a documentation range"
+  fi
+}
+
+validate_bool_or_die() {
+  local name=$1
+  local value=$2
+  [[ $value == 0 || $value == 1 ]] || die_input 'E_BOOL' "$name must be 0 or 1"
+}
+
+validate_release_tag_or_die() {
+  local tag=$1
+  [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || \
+    die_input 'E_RELEASE_TAG' 'OPENFLARE_VERSION must be an exact Docker-compatible semver release tag such as v0.7.4'
+  ((${#tag} <= 128)) || die_input 'E_RELEASE_TAG' 'OPENFLARE_VERSION is longer than the Docker tag limit'
+}
+
+validate_cloudflare_token_or_die() {
+  local name=$1
+  local token=$2
+  [[ -n $token ]] || die_input 'E_CLOUDFLARE_INPUT' "$name is required"
+  ((${#token} >= 20 && ${#token} <= 160)) || \
+    die_input 'E_CLOUDFLARE_INPUT' "$name has an invalid length"
+  [[ $token =~ ^[A-Za-z0-9_-]+$ ]] || \
+    die_input 'E_CLOUDFLARE_INPUT' "$name contains unsupported characters"
+}
+
+validate_email_or_die() {
+  local email=$1
+  [[ $email =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || \
+    die_input 'E_EMAIL' 'OPENFLARE_ACME_EMAIL is not a valid email address'
+  local domain=${email#*@}
+  normalize_hostname_or_die "$domain" 'OPENFLARE_ACME_EMAIL domain'
+  validate_fqdn_or_die 'OPENFLARE_ACME_EMAIL domain' "$NORMALIZED_HOSTNAME"
+}
+
+validate_absolute_env_path_or_die() {
+  local name=$1
+  local path=$2
+  [[ $path == /* ]] || die_input 'E_CONFIG_PATH' "$name must be absolute"
+  [[ $path != */../* && $path != */.. && $path != *///* && $path != */./* && $path != */. ]] || \
+    die_input 'E_CONFIG_PATH' "$name must be a normalized absolute path"
+  [[ $path == / || $path != */ ]] || \
+    die_input 'E_CONFIG_PATH' "$name must not have a trailing slash"
+  [[ $path =~ ^/[A-Za-z0-9._~/@:+-]+$ ]] || \
+    die_input 'E_CONFIG_PATH' "$name contains characters that are unsafe in the env file"
+}
+
+path_is_within() {
+  local path=$1
+  local parent=$2
+  [[ $path == "$parent" || $path == "$parent"/* ]]
+}
+
+validate_fqdn_or_die() {
+  local name=$1
+  local host=$2
+  [[ $host == *.* ]] || die_input 'E_HOSTNAME' "$name must be a fully qualified DNS name"
+  [[ $host != localhost && $host != *.localhost ]] || \
+    die_input 'E_HOSTNAME' "$name must not use localhost for a public TLS installation"
+}
+
+validate_https_url_or_die() {
+  local name=$1
+  local url=$2
+  local rest hostport
+  [[ $url == https://* && $url != *[[:space:]]* ]] || \
+    die_input 'E_URL' "$name must be an HTTPS URL"
+  rest=${url#https://}
+  hostport=${rest%%/*}
+  [[ -n $hostport && $hostport != *@* ]] || \
+    die_input 'E_URL' "$name must not be empty or embed credentials"
+  [[ $hostport =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || \
+    die_input 'E_URL' "$name has an invalid host or port"
+  if [[ $hostport == *:* ]]; then
+    local port=${hostport##*:}
+    ((10#$port >= 1 && 10#$port <= 65535)) || die_input 'E_URL' "$name has an invalid port"
+  fi
+  [[ $url =~ ^https://[A-Za-z0-9._~:/?@!$+=,%-]+$ ]] || \
+    die_input 'E_URL' "$name contains characters that are unsafe in the env file"
+}
+
+validate_secret_material_or_die() {
+  local name=$1
+  local value=$2
+  local minimum=$3
+  [[ -n $value ]] || die_input 'E_SECRET' "$name is empty"
+  ((${#value} >= minimum)) || die_input 'E_SECRET' "$name must be at least $minimum characters"
+  [[ $value =~ ^[A-Za-z0-9._~-]+$ ]] || \
+    die_input 'E_SECRET' "$name uses characters outside the installer-managed dotenv-safe set [A-Za-z0-9._~-]"
+}
+
+normalize_reserved_labels_or_die() {
+  local input=$1
+  local -a labels=()
+  local label normalized='' first=1
+
+  [[ -n $input ]] || die_input 'E_RESERVED_LABELS' 'PLANE_RESERVED_WORKER_LABELS is empty'
+  [[ $input != *[[:space:]]* ]] || \
+    die_input 'E_RESERVED_LABELS' 'PLANE_RESERVED_WORKER_LABELS must not contain whitespace'
+  IFS=',' read -r -a labels <<<"$input"
+  for label in "${labels[@]}"; do
+    [[ -n $label ]] || die_input 'E_RESERVED_LABELS' 'PLANE_RESERVED_WORKER_LABELS contains an empty label'
+    [[ $label =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || \
+      die_input 'E_RESERVED_LABELS' "invalid reserved worker label: $label"
+    case ,$normalized, in
+      *,"$label",*) ;;
+      *)
+        if [[ $first == 1 ]]; then
+          normalized=$label
+          first=0
+        else
+          normalized+=",$label"
+        fi
+        ;;
+    esac
+  done
+  NORMALIZED_LABELS=$normalized
+}
+
+append_reserved_label() {
+  local label=$1
+  case ,$PLANE_RESERVED_WORKER_LABELS, in
+    *,"$label",*) ;;
+    *) PLANE_RESERVED_WORKER_LABELS+=",$label" ;;
+  esac
+}
+
+host_single_label_under_domain() {
+  local host=$1
+  local domain=$2
+  local suffix=".$domain"
+  local prefix
+
+  [[ $host == *"$suffix" ]] || return 1
+  prefix=${host%"$suffix"}
+  [[ -n $prefix && $prefix != *.* ]] || return 1
+  return 0
+}
+
+validate_stage_or_die() {
+  case $INSTALLER_STAGE in
+    preflight|checkout|configure|install) ;;
+    *) die_input 'E_STAGE' 'stage must be one of: preflight, checkout, configure, install' ;;
+  esac
+}
+
+validate_modes_or_die() {
+  validate_bool_or_die OPENFLARE_INSTALLER_DRY_RUN "$INSTALLER_DRY_RUN"
+  validate_bool_or_die OPENFLARE_INSTALLER_VERBOSE "$INSTALLER_VERBOSE"
+  validate_bool_or_die OPENFLARE_INSTALLER_NON_INTERACTIVE "$INSTALLER_NON_INTERACTIVE"
+  validate_bool_or_die OPENFLARE_RECONFIGURE "$INSTALLER_RECONFIGURE"
+  validate_bool_or_die OPENFLARE_SKIP_DNS_CHECK "$INSTALLER_SKIP_DNS_CHECK"
+  validate_bool_or_die OPENFLARE_INSTALL_DOCKER "$OPENFLARE_INSTALL_DOCKER"
+  validate_bool_or_die OPENFLARE_CREATE_DNS_RECORDS "$OPENFLARE_CREATE_DNS_RECORDS"
+  validate_bool_or_die OPENFLARE_ENABLE_UPDATER "$OPENFLARE_ENABLE_UPDATER"
+  validate_bool_or_die OPENFLARE_ENABLE_GIT_DEPLOY "$OPENFLARE_ENABLE_GIT_DEPLOY"
+  validate_stage_or_die
+}
+
+validate_input_configuration() {
+  validate_modes_or_die
+
+  [[ -n ${OPENFLARE_VERSION:-} ]] || die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_VERSION' "$INSTALLER_EXIT_NOINPUT"
+  validate_release_tag_or_die "$OPENFLARE_VERSION"
+
+  [[ -n ${OPENFLARE_BASE_DOMAIN:-} ]] || die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_BASE_DOMAIN' "$INSTALLER_EXIT_NOINPUT"
+  normalize_hostname_or_die "$OPENFLARE_BASE_DOMAIN" OPENFLARE_BASE_DOMAIN
+  OPENFLARE_BASE_DOMAIN=$NORMALIZED_HOSTNAME
+  validate_fqdn_or_die OPENFLARE_BASE_DOMAIN "$OPENFLARE_BASE_DOMAIN"
+
+  if [[ -z ${OPENFLARE_WORKER_BASE_DOMAIN:-} ]]; then
+    OPENFLARE_WORKER_BASE_DOMAIN=$OPENFLARE_BASE_DOMAIN
+  fi
+  normalize_hostname_or_die "$OPENFLARE_WORKER_BASE_DOMAIN" OPENFLARE_WORKER_BASE_DOMAIN
+  OPENFLARE_WORKER_BASE_DOMAIN=$NORMALIZED_HOSTNAME
+  validate_fqdn_or_die OPENFLARE_WORKER_BASE_DOMAIN "$OPENFLARE_WORKER_BASE_DOMAIN"
+
+  if [[ -z ${OPENFLARE_CONSOLE_HOST:-} ]]; then
+    OPENFLARE_CONSOLE_HOST="console.$OPENFLARE_BASE_DOMAIN"
+  fi
+  normalize_hostname_or_die "$OPENFLARE_CONSOLE_HOST" OPENFLARE_CONSOLE_HOST
+  OPENFLARE_CONSOLE_HOST=$NORMALIZED_HOSTNAME
+  validate_fqdn_or_die OPENFLARE_CONSOLE_HOST "$OPENFLARE_CONSOLE_HOST"
+  [[ $OPENFLARE_CONSOLE_HOST != "$OPENFLARE_BASE_DOMAIN" && $OPENFLARE_CONSOLE_HOST != "$OPENFLARE_WORKER_BASE_DOMAIN" ]] || \
+    die_input 'E_HOST_CONFLICT' 'OPENFLARE_CONSOLE_HOST must not be an apex or worker base domain'
+
+  if [[ -n ${OPENFLARE_API_HOST:-} ]]; then
+    normalize_hostname_or_die "$OPENFLARE_API_HOST" OPENFLARE_API_HOST
+    OPENFLARE_API_HOST=$NORMALIZED_HOSTNAME
+    validate_fqdn_or_die OPENFLARE_API_HOST "$OPENFLARE_API_HOST"
+    [[ $OPENFLARE_API_HOST != "$OPENFLARE_CONSOLE_HOST" ]] || \
+      die_input 'E_HOST_CONFLICT' 'OPENFLARE_API_HOST must differ from OPENFLARE_CONSOLE_HOST'
+    [[ $OPENFLARE_API_HOST != "$OPENFLARE_BASE_DOMAIN" && $OPENFLARE_API_HOST != "$OPENFLARE_WORKER_BASE_DOMAIN" ]] || \
+      die_input 'E_HOST_CONFLICT' 'OPENFLARE_API_HOST must not be an apex or worker base domain'
+  fi
+
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
+    if [[ -z ${OPENFLARE_GITHUB_WEBHOOK_HOST:-} ]]; then
+      OPENFLARE_GITHUB_WEBHOOK_HOST="hooks.$OPENFLARE_BASE_DOMAIN"
+    fi
+    normalize_hostname_or_die "$OPENFLARE_GITHUB_WEBHOOK_HOST" OPENFLARE_GITHUB_WEBHOOK_HOST
+    OPENFLARE_GITHUB_WEBHOOK_HOST=$NORMALIZED_HOSTNAME
+    validate_fqdn_or_die OPENFLARE_GITHUB_WEBHOOK_HOST "$OPENFLARE_GITHUB_WEBHOOK_HOST"
+    [[ $OPENFLARE_GITHUB_WEBHOOK_HOST != "$OPENFLARE_BASE_DOMAIN" && $OPENFLARE_GITHUB_WEBHOOK_HOST != "$OPENFLARE_WORKER_BASE_DOMAIN" ]] || \
+      die_input 'E_HOST_CONFLICT' 'OPENFLARE_GITHUB_WEBHOOK_HOST must not be an apex or worker base domain'
+    [[ $OPENFLARE_GITHUB_WEBHOOK_HOST != "$OPENFLARE_CONSOLE_HOST" ]] || \
+      die_input 'E_HOST_CONFLICT' 'OPENFLARE_GITHUB_WEBHOOK_HOST must differ from OPENFLARE_CONSOLE_HOST'
+    if [[ -n ${OPENFLARE_API_HOST:-} ]]; then
+      [[ $OPENFLARE_GITHUB_WEBHOOK_HOST != "$OPENFLARE_API_HOST" ]] || \
+        die_input 'E_HOST_CONFLICT' 'OPENFLARE_GITHUB_WEBHOOK_HOST must differ from OPENFLARE_API_HOST'
+    fi
+    [[ ${OPENFLARE_GITHUB_APP_ID:-} =~ ^[0-9]+$ ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_APP_ID is required and must be numeric when gitdeploy is enabled'
+    [[ -n ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH is required when gitdeploy is enabled'
+    [[ -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH is required when gitdeploy is enabled'
+    validate_absolute_env_path_or_die OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
+    validate_absolute_env_path_or_die OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
+    [[ -f $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH && -r $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH ]] || \
+      die_input 'E_GITDEPLOY_INPUT' "GitHub App private key is not readable: $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
+    [[ -f $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH && -r $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH ]] || \
+      die_input 'E_GITDEPLOY_INPUT' "GitHub webhook secret is not readable: $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
+  fi
+
+  # Exact management routes must not be swallowed by the tenant wildcard.
+  if host_single_label_under_domain "$OPENFLARE_CONSOLE_HOST" "$OPENFLARE_WORKER_BASE_DOMAIN"; then
+    append_reserved_label "${OPENFLARE_CONSOLE_HOST%".$OPENFLARE_WORKER_BASE_DOMAIN"}"
+  elif [[ $OPENFLARE_CONSOLE_HOST == *".$OPENFLARE_WORKER_BASE_DOMAIN" ]]; then
+    die_input 'E_HOST_CONFLICT' 'OPENFLARE_CONSOLE_HOST must not be a multi-level name below OPENFLARE_WORKER_BASE_DOMAIN'
+  fi
+  if [[ -n ${OPENFLARE_API_HOST:-} ]]; then
+    if host_single_label_under_domain "$OPENFLARE_API_HOST" "$OPENFLARE_WORKER_BASE_DOMAIN"; then
+      append_reserved_label "${OPENFLARE_API_HOST%".$OPENFLARE_WORKER_BASE_DOMAIN"}"
+    elif [[ $OPENFLARE_API_HOST == *".$OPENFLARE_WORKER_BASE_DOMAIN" ]]; then
+      die_input 'E_HOST_CONFLICT' 'OPENFLARE_API_HOST must not be a multi-level name below OPENFLARE_WORKER_BASE_DOMAIN'
+    fi
+  fi
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
+    if host_single_label_under_domain "$OPENFLARE_GITHUB_WEBHOOK_HOST" "$OPENFLARE_WORKER_BASE_DOMAIN"; then
+      append_reserved_label "${OPENFLARE_GITHUB_WEBHOOK_HOST%".$OPENFLARE_WORKER_BASE_DOMAIN"}"
+    elif [[ $OPENFLARE_GITHUB_WEBHOOK_HOST == *".$OPENFLARE_WORKER_BASE_DOMAIN" ]]; then
+      die_input 'E_HOST_CONFLICT' 'OPENFLARE_GITHUB_WEBHOOK_HOST must not be a multi-level name below OPENFLARE_WORKER_BASE_DOMAIN'
+    fi
+  fi
+
+  normalize_reserved_labels_or_die "$PLANE_RESERVED_WORKER_LABELS"
+  PLANE_RESERVED_WORKER_LABELS=$NORMALIZED_LABELS
+
+  [[ -n ${OPENFLARE_ACME_EMAIL:-} ]] || die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_ACME_EMAIL' "$INSTALLER_EXIT_NOINPUT"
+  validate_email_or_die "$OPENFLARE_ACME_EMAIL"
+  validate_https_url_or_die OPENFLARE_ACME_CA_SERVER "$OPENFLARE_ACME_CA_SERVER"
+
+  validate_cloudflare_token_or_die OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN "${OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN:-}"
+  validate_cloudflare_token_or_die OPENFLARE_CLOUDFLARE_DNS_API_TOKEN "${OPENFLARE_CLOUDFLARE_DNS_API_TOKEN:-}"
+  register_secret_value "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"
+  register_secret_value "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"
+
+  if [[ -n ${OPENFLARE_PUBLIC_IPV4:-} ]]; then
+    validate_public_ipv4_or_die "$OPENFLARE_PUBLIC_IPV4"
+  fi
+
+  validate_absolute_env_path_or_die OPENFLARE_INSTALL_DIR "$OPENFLARE_INSTALL_DIR"
+  validate_absolute_env_path_or_die OPENFLARE_CONFIG_ROOT "$OPENFLARE_CONFIG_ROOT"
+  validate_absolute_env_path_or_die OPENFLARE_ENV_FILE "$OPENFLARE_ENV_FILE"
+  validate_absolute_env_path_or_die OPENFLARE_TRAEFIK_STATIC_CONFIG "$OPENFLARE_TRAEFIK_STATIC_CONFIG"
+  validate_absolute_env_path_or_die OPENFLARE_TRAEFIK_DYNAMIC_DIR "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+  [[ $OPENFLARE_INSTALL_DIR != / && $OPENFLARE_CONFIG_ROOT != / ]] || \
+    die_input 'E_CONFIG_PATH' 'install directory and config root must not be /'
+  [[ ! -L $OPENFLARE_INSTALL_DIR && ! -L $OPENFLARE_CONFIG_ROOT && ! -L $OPENFLARE_ENV_FILE ]] || \
+    die_input 'E_CONFIG_PATH' 'install directory, config root, and env file must not be symlinks'
+  if [[ $OPENFLARE_ENV_FILE == "$OPENFLARE_TRAEFIK_STATIC_CONFIG" || \
+        $OPENFLARE_ENV_FILE == "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" || \
+        $OPENFLARE_TRAEFIK_STATIC_CONFIG == "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" ]] || \
+     path_is_within "$OPENFLARE_ENV_FILE" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" || \
+     path_is_within "$OPENFLARE_TRAEFIK_STATIC_CONFIG" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"; then
+    die_input 'E_CONFIG_PATH' 'env file, Traefik static config, and Traefik dynamic directory must be distinct, non-nested paths'
+  fi
+  if path_is_within "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_INSTALL_DIR"; then
+    die_input 'E_CONFIG_PATH' 'OPENFLARE_CONFIG_ROOT must be outside the exact release checkout'
+  fi
+  if path_is_within "$OPENFLARE_ENV_FILE" "$OPENFLARE_INSTALL_DIR" || \
+     path_is_within "$OPENFLARE_TRAEFIK_STATIC_CONFIG" "$OPENFLARE_INSTALL_DIR" || \
+     path_is_within "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" "$OPENFLARE_INSTALL_DIR"; then
+    die_input 'E_CONFIG_PATH' 'generated env/Traefik configuration must be outside the exact release checkout'
+  fi
+
+  if [[ $OPENFLARE_ACME_CA_SERVER == *' '* ]]; then
+    die_input 'E_URL' 'OPENFLARE_ACME_CA_SERVER must not contain whitespace'
+  fi
+}

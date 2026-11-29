@@ -1,0 +1,334 @@
+# shellcheck shell=bash
+# Linux/amd64, dependency, Docker, network, clock, firewall, and port preflight.
+
+if [[ -n ${OPENFLARE_INSTALL_PREFLIGHT_SH:-} ]]; then
+  return 0
+fi
+OPENFLARE_INSTALL_PREFLIGHT_SH=1
+
+DOCKER_INSTALL_DEFERRED=0
+
+preflight_os_arch() {
+  local kernel machine
+  kernel=$(uname -s 2>/dev/null || printf 'unknown')
+  machine=$(uname -m 2>/dev/null || printf 'unknown')
+
+  [[ $kernel == Linux ]] || die_unavailable 'E_PREFLIGHT_OS' "unsupported operating system: $kernel (first release supports Linux only)"
+  case $machine in
+    x86_64|amd64) ;;
+    *) die_unavailable 'E_PREFLIGHT_ARCH' "unsupported architecture: $machine (first release supports linux/amd64 only)" ;;
+  esac
+}
+
+preflight_identity() {
+  if [[ ${EUID:-$(id -u)} == 0 ]]; then
+    return 0
+  fi
+  if command_exists sudo; then
+    die_unavailable 'E_PREFLIGHT_ROOT' 'run as root, or invoke through sudo with the installer environment preserved (sudo -E)'
+  fi
+  die_unavailable 'E_PREFLIGHT_ROOT' 'root privileges are required'
+}
+
+preflight_required_commands() {
+  local missing=()
+  local cmd
+  for cmd in uname id git curl openssl awk sed grep tail date df tr cat cp mv chmod mkdir find; do
+    command_exists "$cmd" || missing+=("$cmd")
+  done
+
+  if ((${#missing[@]})); then
+    local joined
+    joined=$(printf '%s ' "${missing[@]}")
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' "missing required command(s): ${joined% }"
+  fi
+
+  if [[ ! -r /etc/ssl/certs/ca-certificates.crt && ! -r /etc/pki/tls/certs/ca-bundle.crt ]]; then
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'CA certificate bundle not found; install ca-certificates'
+  fi
+}
+
+preflight_memory_disk() {
+  local mem_kib=''
+  if [[ -r /proc/meminfo ]]; then
+    mem_kib=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null)
+  fi
+  [[ $mem_kib =~ ^[0-9]+$ ]] || die_unavailable 'E_PREFLIGHT_RESOURCE' 'unable to determine system memory'
+  if ((mem_kib < 1048576)); then
+    die_unavailable 'E_PREFLIGHT_RESOURCE' 'at least 1 GiB memory is required'
+  fi
+  if ((mem_kib < 2097152)); then
+    log_warn 'less than 2 GiB memory is available'
+  fi
+
+  preflight_disk_for_path "$OPENFLARE_INSTALL_DIR"
+  preflight_disk_for_path "$OPENFLARE_CONFIG_ROOT"
+}
+
+preflight_existing_parent() {
+  local path=$1
+  while [[ ! -e $path && $path != / ]]; do
+    path=${path%/*}
+    [[ -n $path ]] || path=/
+  done
+  printf '%s' "$path"
+}
+
+preflight_disk_for_path() {
+  local target=$1
+  local parent free_kib
+  parent=$(preflight_existing_parent "$target")
+  free_kib=$(df -Pk "$parent" 2>/dev/null | awk 'NR==2 {print $4; exit}')
+  [[ $free_kib =~ ^[0-9]+$ ]] || die_unavailable 'E_PREFLIGHT_RESOURCE' "unable to determine free disk space for $target"
+  if ((free_kib < 10485760)); then
+    die_unavailable 'E_PREFLIGHT_RESOURCE' "at least 10 GiB free disk space is required below $parent"
+  fi
+}
+
+preflight_container_environment() {
+  local virt=''
+  if command_exists systemd-detect-virt; then
+    virt=$(systemd-detect-virt 2>/dev/null || true)
+  fi
+  if [[ -n $virt && $virt != none ]]; then
+    log_warn "virtualization/container environment detected: $virt"
+  elif [[ -f /.dockerenv ]]; then
+    log_warn 'container environment detected'
+  fi
+}
+
+preflight_http_connectivity() {
+  local name=$1
+  local url=$2
+  local err="$INSTALLER_TMPDIR/http-connectivity.err"
+  local status=''
+
+  : >"$err"
+  if ! status=$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 12 "$url" 2>"$err"); then
+    status=000
+  fi
+  if [[ $status == 000 ]]; then
+    log_verbose "connectivity error for $name: $(tr '\n' ' ' <"$err")"
+    die_unavailable 'E_PREFLIGHT_NETWORK' "unable to reach $name over HTTPS"
+  fi
+  log_verbose "$name HTTPS connectivity status: $status"
+}
+
+preflight_network_endpoints() {
+  preflight_http_connectivity GitHub 'https://github.com/'
+  preflight_http_connectivity GHCR 'https://ghcr.io/v2/'
+  preflight_http_connectivity 'Cloudflare API' 'https://api.cloudflare.com/client/v4/'
+  preflight_http_connectivity 'ACME CA' "$OPENFLARE_ACME_CA_SERVER"
+  if [[ ! -x $(command -v docker 2>/dev/null) && $OPENFLARE_INSTALL_DOCKER == 1 ]]; then
+    preflight_http_connectivity Docker 'https://download.docker.com/'
+  fi
+}
+
+preflight_clock() {
+  local headers http_date remote_epoch local_epoch diff err
+  err="$INSTALLER_TMPDIR/clock.err"
+  headers=$(curl -sS -I --connect-timeout 5 --max-time 10 'https://github.com/' 2>"$err") || \
+    die_unavailable 'E_PREFLIGHT_CLOCK' 'unable to verify system clock against GitHub HTTPS Date header'
+  http_date=$(printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="date:" {sub(/^[^:]*:[[:space:]]*/,""); print; exit}')
+  [[ -n $http_date ]] || die_unavailable 'E_PREFLIGHT_CLOCK' 'GitHub response did not contain a Date header'
+  remote_epoch=$(date -u -d "$http_date" +%s 2>/dev/null) || \
+    die_unavailable 'E_PREFLIGHT_CLOCK' 'unable to parse remote Date header'
+  local_epoch=$(date -u +%s)
+  diff=$((local_epoch - remote_epoch))
+  ((diff < 0)) && diff=$((-diff))
+  if ((diff > 300)); then
+    die_unavailable 'E_PREFLIGHT_CLOCK' "system clock differs from remote time by ${diff}s; correct NTP before installing"
+  fi
+}
+
+docker_repo_identity() {
+  if [[ ! -r /etc/os-release ]]; then
+    return 1
+  fi
+  (
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    printf '%s|%s' "${ID:-}" "${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}"
+  )
+}
+
+install_docker_debian_like() {
+  local identity distro codename keyring repo_file repo_line
+  identity=$(docker_repo_identity 2>/dev/null || printf '|')
+  distro=${identity%%|*}
+  codename=${identity#*|}
+
+  case $distro in
+    debian|ubuntu) ;;
+    *)
+      die_unavailable 'E_DOCKER_INSTALL' 'Docker is not installed and automatic installation supports only Debian/Ubuntu'
+      ;;
+  esac
+  [[ $codename =~ ^[a-z0-9]+$ ]] || \
+    die_unavailable 'E_DOCKER_INSTALL' 'unable to determine a supported Debian/Ubuntu release codename'
+
+  keyring=/etc/apt/keyrings/docker.asc
+  repo_file=/etc/apt/sources.list.d/docker.list
+  repo_line="deb [arch=amd64 signed-by=$keyring] https://download.docker.com/linux/$distro $codename stable"
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would install Docker CE and compose plugin for $distro/$codename"
+    DOCKER_INSTALL_DEFERRED=1
+    return 0
+  fi
+
+  ensure_dir /etc/apt/keyrings 0755
+  ensure_dir /etc/apt/sources.list.d 0755
+  run_cmd env DEBIAN_FRONTEND=noninteractive apt-get update
+  run_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl
+
+  if [[ -e $repo_file ]] && [[ $(cat "$repo_file" 2>/dev/null) != "$repo_line" ]]; then
+    die_unavailable 'E_DOCKER_INSTALL' "$repo_file already exists with different contents; configure Docker manually"
+  fi
+
+  local downloaded_key="$INSTALLER_TMPDIR/docker-repository.asc"
+  if ! curl -fsSL --connect-timeout 5 --max-time 20 -o "$downloaded_key" "https://download.docker.com/linux/$distro/gpg"; then
+    die_unavailable 'E_DOCKER_INSTALL' 'unable to download Docker APT repository key'
+  fi
+  if [[ -e $keyring ]] && ! cmp -s "$downloaded_key" "$keyring"; then
+    die_unavailable 'E_DOCKER_INSTALL' "$keyring already exists with different contents; configure Docker manually"
+  fi
+  atomic_copy_file "$downloaded_key" "$keyring" 0644
+  atomic_write_text "$repo_file" 0644 "$repo_line"$'\n'
+
+  run_cmd env DEBIAN_FRONTEND=noninteractive apt-get update
+  run_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+  if command_exists systemctl && [[ -d /run/systemd/system ]]; then
+    run_cmd systemctl enable --now docker
+  fi
+}
+
+verify_docker_installation() {
+  local err version major minor
+  err="$INSTALLER_TMPDIR/docker-info.err"
+  if ! docker info >/dev/null 2>"$err"; then
+    print_file_tail_sanitized "$err" 20 >&2
+    die_unavailable 'E_DOCKER' 'Docker daemon is not running or is not accessible'
+  fi
+
+  if ! version=$(docker compose version 2>/dev/null | head -n 1); then
+    die_unavailable 'E_DOCKER_COMPOSE' 'Docker Compose plugin is not available'
+  fi
+  if [[ $version =~ ^Docker\ Compose\ version\ v?([0-9]+)\.([0-9]+)(\.[0-9]+)? ]]; then
+    major=${BASH_REMATCH[1]}
+    minor=${BASH_REMATCH[2]}
+    if ((major < 2 || (major == 2 && minor < 20))); then
+      die_unavailable 'E_DOCKER_COMPOSE' "Docker Compose v2.20+ is required; found: $version"
+    fi
+  else
+    die_unavailable 'E_DOCKER_COMPOSE' "unable to parse Docker Compose version: $version"
+  fi
+  log_verbose "Docker Compose: $version"
+}
+
+preflight_docker() {
+  if ! command_exists docker; then
+    if [[ $INSTALLER_STAGE == preflight ]]; then
+      die_unavailable 'E_DOCKER' 'Docker is not installed; preflight does not mutate the host'
+    fi
+    if [[ $OPENFLARE_INSTALL_DOCKER == 1 ]]; then
+      install_docker_debian_like
+    else
+      die_unavailable 'E_DOCKER' 'Docker is not installed; install Docker with Compose v2.20+ or pass --install-docker on supported Debian/Ubuntu'
+    fi
+  fi
+
+  if [[ $DOCKER_INSTALL_DEFERRED == 1 ]]; then
+    return 0
+  fi
+  verify_docker_installation
+}
+
+preflight_firewall() {
+  local status
+  if command_exists ufw; then
+    status=$(ufw status 2>/dev/null || true)
+    if printf '%s\n' "$status" | grep -qi '^Status: active'; then
+      if ! printf '%s\n' "$status" | awk '
+        toupper($2) ~ /^ALLOW/ {
+          split($1, ports, ",")
+          for (i in ports) {
+            sub(/\/tcp$/, "", ports[i])
+            allowed[ports[i]]=1
+          }
+        }
+        END { exit(allowed[80] && allowed[443] ? 0 : 1) }
+      '; then
+        die_unavailable 'E_PREFLIGHT_FIREWALL' 'ufw is active and does not clearly allow inbound tcp/80 and tcp/443'
+      fi
+    fi
+  elif command_exists firewall-cmd && firewall-cmd --state >/dev/null 2>&1; then
+    if ! firewall-cmd --query-port=80/tcp >/dev/null 2>&1 || ! firewall-cmd --query-port=443/tcp >/dev/null 2>&1; then
+      die_unavailable 'E_PREFLIGHT_FIREWALL' 'firewalld is active and does not allow inbound tcp/80 and tcp/443'
+    fi
+  else
+    log_verbose 'no supported host firewall manager detected; external security-group rules cannot be introspected'
+  fi
+}
+
+port_in_use() {
+  local port=$1
+  local hex
+  printf -v hex '%04X' "$port"
+  {
+    cat /proc/net/tcp /proc/net/tcp6 2>/dev/null || true
+  } | awk -v hex="$hex" '
+    $4 == "0A" {
+      split($2, local_address, ":")
+      if (local_address[2] == hex) found=1
+    }
+    END { exit(found ? 0 : 1) }
+  '
+}
+
+openflare_project_owns_port() {
+  local port=$1
+  command_exists docker || return 1
+  docker ps --filter label=com.docker.compose.project=openflare-all-in-one --format '{{.Ports}}' 2>/dev/null | \
+    grep -q ":${port}->${port}/tcp"
+}
+
+print_port_diagnostics() {
+  local port=$1
+  if command_exists ss; then
+    ss -ltnp 2>/dev/null | grep -E "[:.]${port}[[:space:]]" | head -n 5 >&2 || true
+  elif command_exists netstat; then
+    netstat -ltnp 2>/dev/null | grep -E "[:.]${port}[[:space:]]" | head -n 5 >&2 || true
+  fi
+}
+
+preflight_ports() {
+  local port
+  for port in 80 443; do
+    if port_in_use "$port"; then
+      if [[ $INSTALLER_RECONFIGURE == 1 ]] && openflare_project_owns_port "$port"; then
+        log_verbose "tcp/$port is owned by the existing OpenFlare compose project"
+        continue
+      fi
+      print_port_diagnostics "$port"
+      die_unavailable 'E_PORT_BUSY' "tcp/$port is already in use"
+    fi
+  done
+}
+
+preflight_platform_gate() {
+  preflight_os_arch
+  preflight_identity
+  preflight_required_commands
+}
+
+preflight_all() {
+  preflight_memory_disk
+  preflight_container_environment
+  preflight_network_endpoints
+  preflight_clock
+  preflight_firewall
+  preflight_docker
+  preflight_ports
+}

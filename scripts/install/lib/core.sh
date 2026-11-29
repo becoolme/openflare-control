@@ -1,0 +1,305 @@
+# shellcheck shell=bash
+# Core logging, error, redaction, dry-run, and atomic-file primitives.
+
+if [[ -n ${OPENFLARE_INSTALL_CORE_SH:-} ]]; then
+  return 0
+fi
+OPENFLARE_INSTALL_CORE_SH=1
+
+INSTALLER_EXIT_USAGE=64
+INSTALLER_EXIT_DATAERR=65
+INSTALLER_EXIT_NOINPUT=66
+INSTALLER_EXIT_UNAVAILABLE=69
+INSTALLER_EXIT_CONFIG=78
+
+INSTALLER_TMPDIR=''
+INTEGRATION_GAPS=()
+SECRET_REDACTION_VALUES=()
+
+log_info() {
+  printf 'info: %s\n' "$*" >&2
+}
+
+log_verbose() {
+  if [[ ${INSTALLER_VERBOSE:-0} == 1 ]]; then
+    printf 'debug: %s\n' "$*" >&2
+  fi
+}
+
+log_warn() {
+  printf 'warn: %s\n' "$*" >&2
+}
+
+die() {
+  local code=$1
+  local message=$2
+  local status=${3:-1}
+  printf 'error[%s]: %s\n' "$code" "$message" >&2
+  exit "$status"
+}
+
+die_usage() {
+  die "$1" "$2" "$INSTALLER_EXIT_USAGE"
+}
+
+die_input() {
+  die "$1" "$2" "${3:-$INSTALLER_EXIT_DATAERR}"
+}
+
+die_unavailable() {
+  die "$1" "$2" "$INSTALLER_EXIT_UNAVAILABLE"
+}
+
+installer_err_trap() {
+  local status=$1
+  local line=$2
+  printf 'error[E_INTERNAL]: unexpected installer failure at line %s (exit %s)\n' \
+    "$line" "$status" >&2
+  exit "$status"
+}
+
+installer_cleanup() {
+  if [[ -n ${INSTALLER_TMPDIR:-} ]]; then
+    case $INSTALLER_TMPDIR in
+      */openflare-install.*)
+        rm -rf -- "$INSTALLER_TMPDIR" 2>/dev/null || true
+        ;;
+    esac
+  fi
+}
+
+installer_init_core() {
+  if ! command -v mktemp >/dev/null 2>&1; then
+    printf 'error[E_PREFLIGHT]: mktemp is required\n' >&2
+    exit "$INSTALLER_EXIT_UNAVAILABLE"
+  fi
+  INSTALLER_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/openflare-install.XXXXXX") || {
+    printf 'error[E_PREFLIGHT]: unable to create installer temporary directory\n' >&2
+    exit "$INSTALLER_EXIT_UNAVAILABLE"
+  }
+  chmod 700 "$INSTALLER_TMPDIR"
+  trap installer_cleanup EXIT
+  trap 'installer_err_trap $? $LINENO' ERR
+}
+
+command_exists() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+integration_gap() {
+  local feature=$1
+  local milestone=$2
+  local detail=${3:-}
+  local text="$feature is owned by $milestone and is not implemented in this installer build"
+  if [[ -n $detail ]]; then
+    text="$text: $detail"
+  fi
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    local gap_key="$milestone: $feature"
+    local existing_gap
+    local already_recorded=0
+    for existing_gap in "${INTEGRATION_GAPS[@]}"; do
+      if [[ $existing_gap == "$gap_key" ]]; then
+        already_recorded=1
+        break
+      fi
+    done
+    if [[ $already_recorded == 0 ]]; then
+      INTEGRATION_GAPS+=("$gap_key")
+    fi
+    log_warn "integration gap: $text"
+    return 0
+  fi
+
+  die_unavailable 'E_INTEGRATION_GAP' "$text"
+}
+
+integration_gaps_fail() {
+  if ((${#INTEGRATION_GAPS[@]} == 0)); then
+    return 0
+  fi
+
+  printf 'error[E_INTEGRATION_GAP]: dry-run plan is incomplete; unimplemented integration(s):\n' >&2
+  local gap
+  for gap in "${INTEGRATION_GAPS[@]}"; do
+    printf '  - %s\n' "$gap" >&2
+  done
+  exit "$INSTALLER_EXIT_UNAVAILABLE"
+}
+
+register_secret_value() {
+  local value=${1:-}
+  # Short values are poor redaction anchors and installer-generated secrets are never short.
+  if ((${#value} >= 8)); then
+    SECRET_REDACTION_VALUES+=("$value")
+  fi
+}
+
+redact_text() {
+  local text=$1
+  local secret
+  for secret in "${SECRET_REDACTION_VALUES[@]}"; do
+    [[ -n $secret ]] || continue
+    text=${text//"$secret"/'[redacted]'}
+  done
+  printf '%s\n' "$text"
+}
+
+redact_stream() {
+  local line
+  while IFS= read -r line; do
+    redact_text "$line"
+  done
+}
+
+print_file_tail_sanitized() {
+  local path=$1
+  local lines=${2:-80}
+  if [[ ! -r $path ]]; then
+    return 0
+  fi
+  tail -n "$lines" "$path" 2>/dev/null | redact_stream
+}
+
+render_command() {
+  local rendered=''
+  local arg
+  for arg in "$@"; do
+    printf -v arg '%q' "$arg"
+    rendered+="$arg "
+  done
+  printf '%s' "${rendered% }"
+}
+
+run_cmd() {
+  local rendered
+  rendered=$(render_command "$@")
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would run: $rendered"
+    return 0
+  fi
+  log_verbose "run: $rendered"
+  "$@"
+}
+
+random_hex() {
+  local bytes=$1
+  local value
+  value=$(openssl rand -hex "$bytes" 2>/dev/null) || value=''
+  if [[ ! $value =~ ^[0-9a-f]{$((bytes * 2))}$ ]]; then
+    die_unavailable 'E_SECRET_GENERATION' 'openssl failed to generate sufficient randomness'
+  fi
+  printf '%s' "$value"
+}
+
+require_absolute_path_for_write() {
+  local path=$1
+  [[ $path == /* ]] || die_input 'E_CONFIG_PATH' "path must be absolute: $path"
+  [[ $path != *$'\n'* && $path != *$'\r'* ]] || die_input 'E_CONFIG_PATH' "path contains a newline: $path"
+}
+
+ensure_dir() {
+  local path=$1
+  local mode=$2
+  require_absolute_path_for_write "$path"
+  if [[ -L $path ]]; then
+    die_input 'E_CONFIG_PATH' "refusing symlink directory: $path"
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would create directory $path (mode $mode)"
+    return 0
+  fi
+  mkdir -p -- "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to create directory: $path"
+  chmod "$mode" "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to chmod directory: $path"
+}
+
+atomic_write_stdin() {
+  local path=$1
+  local mode=$2
+  local dir base tmp
+
+  require_absolute_path_for_write "$path"
+  [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink target: $path"
+
+  dir=${path%/*}
+  [[ -n $dir ]] || dir=/
+  base=${path##*/}
+  [[ -d $dir ]] || die_input 'E_CONFIG_PATH' "parent directory does not exist: $dir"
+
+  tmp=$(mktemp "${dir}/.${base}.tmp.XXXXXX") || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to create temporary file in $dir"
+
+  if ! cat >"$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die_unavailable 'E_CONFIG_WRITE' "unable to write temporary file for $path"
+  fi
+  if ! chmod "$mode" "$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die_unavailable 'E_CONFIG_WRITE' "unable to chmod temporary file for $path"
+  fi
+  if ! mv -f -- "$tmp" "$path"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die_unavailable 'E_CONFIG_WRITE' "unable to atomically replace $path"
+  fi
+}
+
+atomic_write_text() {
+  local path=$1
+  local mode=$2
+  local text=$3
+
+  require_absolute_path_for_write "$path"
+  [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink target: $path"
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would write $path (mode $mode, ${#text} bytes)"
+    return 0
+  fi
+  if ! printf '%s' "$text" | atomic_write_stdin "$path" "$mode"; then
+    die_unavailable 'E_CONFIG_WRITE' "atomic write failed for $path"
+  fi
+}
+
+atomic_copy_file() {
+  local source=$1
+  local path=$2
+  local mode=$3
+  local dir base tmp
+
+  require_absolute_path_for_write "$path"
+  [[ -f $source && -r $source ]] || die_input 'E_INPUT_FILE' "file is not readable: $source"
+  [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink target: $path"
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would copy $source to $path (mode $mode)"
+    return 0
+  fi
+
+  dir=${path%/*}
+  [[ -n $dir ]] || dir=/
+  base=${path##*/}
+  [[ -d $dir ]] || die_input 'E_CONFIG_PATH' "parent directory does not exist: $dir"
+
+  tmp=$(mktemp "${dir}/.${base}.tmp.XXXXXX") || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to create temporary file in $dir"
+  if ! cp -- "$source" "$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die_unavailable 'E_CONFIG_WRITE' "unable to copy $source"
+  fi
+  if ! chmod "$mode" "$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die_unavailable 'E_CONFIG_WRITE' "unable to chmod copied file $path"
+  fi
+  if ! mv -f -- "$tmp" "$path"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die_unavailable 'E_CONFIG_WRITE' "unable to atomically replace $path"
+  fi
+}
+
+write_secret_atomically() {
+  local path=$1
+  local value=$2
+  [[ -n $value ]] || die_input 'E_SECRET' "refusing to write an empty secret to $path"
+  register_secret_value "$value"
+  atomic_write_text "$path" 0600 "$value"
+}
