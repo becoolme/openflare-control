@@ -192,7 +192,7 @@ spec:
             # vrt-host.toml to share entries across pods (prefer a Secret
             # valueFrom when the URL carries credentials).
             - name: VRT_CACHE_UPPER_URL
-              value: ""
+              value: ''
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
