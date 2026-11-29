@@ -202,7 +202,7 @@ export function serializeBinding(
   selfWorkerId: string,
   assetsRouting: 'ASSETS_FIRST' | 'WORKER_FIRST' | null,
   assetsRunWorkerFirst: readonly string[],
-  assetsBasePath: string | null
+  assetsBasePath: string | null = null
 ): Record<string, unknown> {
   const { name, type, resourceId } = binding
   switch (type) {
