@@ -7,12 +7,6 @@ fi
 OPENFLARE_INSTALL_FLOW_SH=1
 
 assert_requested_feature_hooks() {
-  if [[ $OPENFLARE_ENABLE_UPDATER == 1 ]]; then
-    integration_gap \
-      'updater external env-file/config-root integration' \
-      'M5' \
-      'OPENFLARE_ENABLE_UPDATER=1 cannot be honored by this build'
-  fi
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
     integration_gap \
       'GitHub push auto-deploy compose integration' \
