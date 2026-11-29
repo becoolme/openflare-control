@@ -157,8 +157,22 @@ services:
       timeout: 2s
       retries: 10
 
+  # Mirrors the real release's one-shot init contract: it uses an OpenFlare
+  # image, runs once, and runtime services depend on successful completion.
+  cell-init:
+    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/openflare-plane:\${OPENFLARE_IMAGE_TAG:-${version}}
+    restart: 'no'
+    depends_on:
+      plane:
+        condition: service_healthy
+    entrypoint: ['sh', '-c']
+    command: ['wget -q -O /dev/null http://plane/']
+
   vrt-sql:
     image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/openflare-sql:\${OPENFLARE_IMAGE_TAG:-${version}}
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
       interval: 2s
@@ -167,7 +181,11 @@ services:
 
   vrt-host:
     image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/openflare-host:\${OPENFLARE_IMAGE_TAG:-${version}}
-    depends_on: [vrt-sql]
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
+      vrt-sql:
+        condition: service_started
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
       interval: 2s
@@ -176,7 +194,11 @@ services:
 
   vrt-provider:
     image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/openflare-provider:\${OPENFLARE_IMAGE_TAG:-${version}}
-    depends_on: [vrt-host]
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
+      vrt-host:
+        condition: service_started
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
       interval: 2s
@@ -392,6 +414,8 @@ sleep 5
 [ "$(version_of vrt-host)" = "v1.1.0" ] || fail "vrt-host did not roll to v1.1.0"
 [ "$(version_of console)" = "v1.1.0" ] || fail "console did not roll to v1.1.0"
 echo "content ok: plane=$(version_of plane) vrt-host=$(version_of vrt-host) console=$(version_of console)"
+[ "$(docker inspect -f '{{.State.ExitCode}}' updater-drill-cell-init-1 2>/dev/null)" = "0" ] \
+  || fail "cell-init did not complete successfully after the upgrade"
 
 grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not pinned to v1.1.0"
 grep -q '^UNRELATED_OPERATOR_KEY=preserve-me$' "$DRILL_ENV_FILE" || fail "unrelated env key was not preserved"
@@ -401,6 +425,20 @@ assert_file_mode_600 "$DRILL_ENV_FILE"
 [ "$(cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "target reconcile hook did not run for v1.1.0"
 grep -q 'rendered drill config' "$DRILL_CONFIG_ROOT/generated/drill-config.yml" || fail "required generated config was modified"
 echo "external env pin/preservation and reconcile hook ok"
+
+[ -s "$DRILL_CONFIG_ROOT/image-digests.txt" ] || fail "config-root image digest record was not written"
+grep -q "openflare-plane:v1\.1\.0 .*@sha256:[a-f0-9]\{64\}" "$DRILL_CONFIG_ROOT/image-digests.txt" \
+  || fail "config-root digest record does not contain the v1.1.0 plane digest"
+grep -q "openflare-updater:v1\.1\.0 .*@sha256:[a-f0-9]\{64\}" "$DRILL_CONFIG_ROOT/image-digests.txt" \
+  || fail "config-root digest record does not contain the v1.1.0 updater digest"
+if grep -q 'openflare-plane:v1\.0\.0' "$DRILL_CONFIG_ROOT/image-digests.txt"; then
+  fail "config-root digest record still contains the pre-upgrade plane image"
+fi
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const entries=j.imageDigests?.target?.entries??[];if(!entries.some(e=>e.image.includes('openflare-plane:v1.1.0')&&/^sha256:[a-f0-9]{64}$/.test(e.digest)))process.exit(1)" \
+  || fail "job state does not include exact target image digest evidence"
+[ "$(find "$DRILL_ROOT/.updater-state/image-digests" -type f 2>/dev/null | wc -l | tr -d ' ')" = "3" ] \
+  || fail "expected previous/target/converged durable digest evidence files"
+echo "image digest evidence ok: job state, durable files, and post-convergence config-root record"
 
 BACKUP=$(ls "$DRILL_ROOT/.updater-state/backups/"*-postgres.sql 2>/dev/null | head -1)
 [ -n "$BACKUP" ] || fail "no postgres backup written"
@@ -432,8 +470,10 @@ JOBJSON="$DRILL_ROOT/.updater-state/jobs/${JOB}.json"
 STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
 [ "$STATUS" = "FAILED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error,(j.log||[]).join('\n'))"; fail "scenario 2 expected FAILED, got $STATUS"; }
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log('job error:',j.error)"
-node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!/rollback to v1\.1\.0/.test(j.error))process.exit(1)" \
-  || fail "job error does not report rollback to v1.1.0"
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!/rollback to v1\.1\.0 verified healthy/.test(j.error))process.exit(1)" \
+  || fail "job error does not report a health-verified rollback to v1.1.0"
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(j.rollback?.verified!==true||!(j.rollback.verifiedServices??[]).includes('cell-init'))process.exit(1)" \
+  || fail "job state does not record verified rollback convergence including cell-init"
 
 # rollback restored the previous release content, health, env pin and
 # generated configuration. The last point matters: generated config is outside
@@ -443,7 +483,14 @@ sleep 8
 [ "$(version_of plane)" = "v1.1.0" ] || fail "rollback did not restore plane v1.1.0"
 grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not rolled back to v1.1.0"
 [ "$(cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "rollback reconcile hook did not restore v1.1.0 generated state"
-echo "rollback ok: vrt-host=$(version_of vrt-host) plane=$(version_of plane), env and generated config reverted"
+[ "$(docker inspect -f '{{.State.ExitCode}}' updater-drill-cell-init-1 2>/dev/null)" = "0" ] \
+  || fail "rollback cell-init did not complete successfully"
+grep -q "openflare-plane:v1\.1\.0 .*@sha256:[a-f0-9]\{64\}" "$DRILL_CONFIG_ROOT/image-digests.txt" \
+  || fail "rollback did not restore the v1.1.0 digest record"
+if grep -q 'openflare-plane:v1\.2\.0' "$DRILL_CONFIG_ROOT/image-digests.txt"; then
+  fail "rollback digest record contains the failed v1.2.0 plane image"
+fi
+echo "rollback ok: vrt-host=$(version_of vrt-host) plane=$(version_of plane), env/generated config/digests reverted"
 
 # ============================================================ scenario 3
 say "scenario 3: missing required env/config in v1.3.0 fails closed before mutation"

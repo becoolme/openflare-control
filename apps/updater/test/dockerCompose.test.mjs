@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   composeArgs,
   convergenceState,
+  imagesForComposeServices,
+  oneShotServicesFromComposeModel,
   parseComposePs,
   profilesForExistingServices,
   selectPullServices,
@@ -69,4 +71,57 @@ test('convergence requires running and healthy required services', () => {
       .pending,
     ['plane']
   )
+})
+
+test('convergence treats only zero-exit one-shot init services as complete', () => {
+  const rows = [
+    { Service: 'cell-init', State: 'exited', Health: '', ExitCode: 0 },
+    { Service: 'vrt-host', State: 'running', Health: 'healthy' },
+  ]
+  const converged = convergenceState(rows, ['cell-init', 'vrt-host'], {
+    oneShotServices: ['cell-init'],
+  })
+  assert.equal(converged.done, true)
+  assert.deepEqual(converged.completed, ['cell-init'])
+
+  for (const row of [
+    { Service: 'cell-init', State: 'exited', Health: '', ExitCode: 1 },
+    { Service: 'cell-init', State: 'exited', Health: '', Status: 'Exited (1)' },
+  ]) {
+    const state = convergenceState([row], ['cell-init'], { oneShotServices: ['cell-init'] })
+    assert.deepEqual(state.failed, ['cell-init'])
+    assert.equal(state.done, false)
+  }
+
+  const running = convergenceState(
+    [{ Service: 'cell-init', State: 'running', Health: '', ExitCode: 0 }],
+    ['cell-init'],
+    { oneShotServices: ['cell-init'] }
+  )
+  assert.deepEqual(running.pending, ['cell-init'])
+})
+
+test('compose model helpers extract images and completion dependency one-shots', () => {
+  const model = {
+    services: {
+      'cell-init': { image: 'example/openflare-plane:v1' },
+      'vrt-host': {
+        image: 'example/openflare-host:v1',
+        depends_on: {
+          'cell-init': { condition: 'service_completed_successfully', required: true },
+        },
+      },
+      'vrt-sql-follower': { image: 'example/openflare-sql:v1', restart: 'no' },
+    },
+  }
+  assert.deepEqual(imagesForComposeServices(model, ['cell-init', 'vrt-host', 'cell-init']), [
+    'example/openflare-plane:v1',
+    'example/openflare-host:v1',
+  ])
+  assert.deepEqual(
+    oneShotServicesFromComposeModel(model, ['cell-init', 'vrt-host', 'vrt-sql-follower']),
+    ['cell-init'],
+    'restart=no alone does not make a long-running service a one-shot'
+  )
+  assert.throws(() => imagesForComposeServices(model, ['missing']), /does not define service/)
 })

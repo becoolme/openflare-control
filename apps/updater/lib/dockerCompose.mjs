@@ -105,10 +105,73 @@ export function parseComposePs(output) {
     .map((line) => JSON.parse(line))
 }
 
-export function convergenceState(rows, requiredServices) {
+function composeServiceMap(model) {
+  const services = model?.services
+  if (services === null || typeof services !== 'object' || Array.isArray(services)) {
+    throw new Error('resolved compose model does not contain a services object')
+  }
+  return services
+}
+
+/** Return the resolved image for each requested service, deduplicated in
+ *  service order. The all-in-one update path is intentionally prebuilt-image
+ *  only; a build-only service cannot produce pull/digest evidence. */
+export function imagesForComposeServices(model, services) {
+  const serviceMap = composeServiceMap(model)
+  const images = []
+  for (const service of [...new Set(services)]) {
+    if (!(service in serviceMap)) {
+      throw new Error(`resolved compose model does not define service: ${service}`)
+    }
+    const image = serviceMap[service]?.image
+    if (typeof image !== 'string' || image.length === 0) {
+      throw new Error(`resolved compose service ${service} has no prebuilt image reference`)
+    }
+    if (!images.includes(image)) images.push(image)
+  }
+  return images
+}
+
+/** Infer init/one-shot services from the compose dependency contract rather
+ *  than hard-coding release-specific service names. A service another service
+ *  waits on with service_completed_successfully is converged when it exits 0,
+ *  unlike a long-running service which must remain running. */
+export function oneShotServicesFromComposeModel(model, services) {
+  const serviceMap = composeServiceMap(model)
+  const completionDependencies = new Set()
+  for (const serviceConfig of Object.values(serviceMap)) {
+    const dependsOn = serviceConfig?.depends_on
+    if (dependsOn === null || typeof dependsOn !== 'object' || Array.isArray(dependsOn)) continue
+    for (const [dependency, spec] of Object.entries(dependsOn)) {
+      if (spec?.condition === 'service_completed_successfully') {
+        completionDependencies.add(dependency)
+      }
+    }
+  }
+  return [...new Set(services)].filter((service) => completionDependencies.has(service))
+}
+
+function rowExitCode(row) {
+  if (typeof row.ExitCode === 'number') return row.ExitCode
+  if (typeof row.ExitCode === 'string' && /^-?\d+$/.test(row.ExitCode)) {
+    return Number(row.ExitCode)
+  }
+  const status = String(row.Status ?? '')
+  const match = /^exited \((-?\d+)\)/i.exec(status)
+  return match ? Number(match[1]) : null
+}
+
+/** Compute convergence for long-running services and explicitly identified
+ *  one-shot services. Long-running services must be running (and healthy when
+ *  Docker reports a healthcheck); one-shot services must have exited with
+ *  code 0. An exited one-shot with a missing/non-zero exit code is terminal
+ *  evidence of failure, not something that becomes healthy by waiting. */
+export function convergenceState(rows, requiredServices, { oneShotServices = [] } = {}) {
+  const oneShots = new Set(oneShotServices)
   const missing = []
   const pending = []
   const failed = []
+  const completed = []
   for (const service of requiredServices) {
     const row = rows.find((r) => r.Service === service)
     if (!row) {
@@ -116,6 +179,18 @@ export function convergenceState(rows, requiredServices) {
       continue
     }
     const state = String(row.State ?? '').toLowerCase()
+    if (oneShots.has(service)) {
+      const exitCode = rowExitCode(row)
+      if (state === 'exited' && exitCode === 0) {
+        completed.push(service)
+      } else if (state === 'dead' || state === 'exited' || state === 'removing') {
+        failed.push(service)
+      } else {
+        pending.push(service)
+      }
+      continue
+    }
+
     const health = String(row.Health ?? '').toLowerCase()
     if (state === 'dead' || state === 'exited' || state === 'removing') {
       failed.push(service)
@@ -124,7 +199,7 @@ export function convergenceState(rows, requiredServices) {
     }
   }
   if (missing.length || pending.length || failed.length) {
-    return { done: false, missing, pending, failed }
+    return { done: false, missing, pending, failed, completed }
   }
-  return { done: true, missing: [], pending: [], failed: [] }
+  return { done: true, missing: [], pending: [], failed: [], completed }
 }
