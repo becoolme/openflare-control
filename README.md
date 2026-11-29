@@ -145,6 +145,25 @@ images, or an ingress exposing anything but `:8080`.
 See [docs/kubernetes.md](docs/kubernetes.md) for networking, image publishing
 and rollout/rollback.
 
+## Workers Cache (Docker and Kubernetes)
+
+The runtime cache is off until a version opts in; the **shared upper tier**
+(A4) is the same two-part switch in both install forms:
+
+|         | Docker Compose (all-in-one)                     | Kubernetes                                            |
+| ------- | ----------------------------------------------- | ----------------------------------------------------- |
+| config  | `deploy/docker/all-in-one/config/vrt-host.toml` | `deploy/k8s/base/config/vrt-host.toml` (and overlays) |
+| env     | `VRT_CACHE_UPPER_URL` on the `vrt-host` service | `VRT_CACHE_UPPER_URL` on the `vrt-host` container     |
+| backend | the compose `redis` service                     | any Redis/Kvrocks the pod can reach                   |
+
+Enable by uncommenting `[cacheUpper]` **and** setting `VRT_CACHE_UPPER_URL`
+(use a Secret `valueFrom` when the URL carries credentials). A missing,
+unreachable or slow backend degrades to local-only — never a fake hit. The
+purge channel (`[cache_purge]` + `VRT_CACHE_PURGE_TOKEN`) is separate and is
+already wired in both forms. `scripts/vrt-k8s-check.mjs`
+(`cacheUpperFailures`) fails the Kubernetes render when the pair is
+half-wired; the all-in-one e2e opts in for the source build.
+
 ## Deploy a worker
 
 ```sh
