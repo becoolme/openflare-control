@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import {
@@ -19,6 +19,7 @@ import { autoPublishCell, publishCell } from '../publish.js'
 import { bindingsSchema } from './bindingSchema.js'
 import {
   type AdminDeps,
+  claimHostname,
   digest,
   key,
   mapWorker,
@@ -29,6 +30,7 @@ import {
   rows,
   sha256,
   teamId,
+  validateManagedHostname,
   workerId,
   workerName,
 } from './context.js'
@@ -625,32 +627,50 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     )
     const id = workerId(body.teamId, body.name)
     await requireTeam(deps, body.teamId)
-    await deps.pool.query(
-      `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
-       values ($1,$2,$3,$4,$5,$6)
-       on conflict (id) do nothing`,
-      [
-        id,
-        body.teamId,
-        cell,
-        body.name,
-        body.entrypoint ?? 'src/index.ts',
-        body.compatibilityDate ?? '2025-01-01',
-      ]
-    )
-    // Default ingress hostname: `<name>.<defaultWorkerDomain>`, so a
-    // fresh worker is browsable with zero extra steps — the local
-    // all-in-one sets the domain to the workers-DNS zone, production
-    // operators to their own wildcard. MANAGED kind marks it as
-    // platform-owned (operators can still attach CUSTOM names).
-    // `on conflict do nothing` keeps recreation idempotent.
-    if (deps.defaultWorkerDomain) {
-      await deps.pool.query(
-        `insert into plane_hostnames (id, hostname, worker_id, status, kind)
-         values ($1,$2,$3,'VERIFIED','MANAGED')
-         on conflict (hostname, worker_id) do nothing`,
-        [randomUUID(), `${body.name}.${deps.defaultWorkerDomain}`, id]
+    // Validate before inserting the worker: a reserved label, an invalid base
+    // domain, or a generated name that violates the single-label managed
+    // invariant must not leave a worker row without its ingress hostname.
+    const managed =
+      deps.defaultWorkerDomain === undefined
+        ? null
+        : validateManagedHostname(
+            `${body.name}.${deps.defaultWorkerDomain}`,
+            deps.defaultWorkerDomain,
+            deps.reservedWorkerLabels
+          )
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      await client.query(
+        `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
+         values ($1,$2,$3,$4,$5,$6)
+         on conflict (id) do nothing`,
+        [
+          id,
+          body.teamId,
+          cell,
+          body.name,
+          body.entrypoint ?? 'src/index.ts',
+          body.compatibilityDate ?? '2025-01-01',
+        ]
       )
+      // The worker insert and hostname claim are one transaction. If another
+      // worker owns the name, this worker creation rolls back instead of
+      // silently existing without the default ingress promised by the API.
+      if (managed) {
+        await claimHostname(client, {
+          workerId: id,
+          hostname: managed.hostname,
+          status: 'VERIFIED',
+          kind: 'MANAGED',
+        })
+      }
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
     }
     const [worker] = await rows(deps, 'select * from plane_workers where id=$1', [id])
     return c.json({ data: { worker: mapWorker(worker!) } }, 201)

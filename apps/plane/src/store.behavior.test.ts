@@ -93,22 +93,29 @@ maybe('reference store behaviour', () => {
   })
 
   it('keeps hostnames unique across workers', async () => {
+    const shared = `shared-${cluster}.example.com`
     for (const name of ['a', 'b']) {
       await pool.query(
         `insert into plane_workers (id, team_id, cluster_id, name)
          values ($1,$2,$3,$4) on conflict do nothing`,
         [`${cluster}:${name}`, cluster, cluster, name]
       )
-      await pool.query(
-        `insert into plane_hostnames (id, hostname, worker_id) values ($1,$2,$3) on conflict do nothing`,
-        [`${cluster}:${name}:h`, 'shared.example.com', `${cluster}:${name}`]
-      )
     }
-    expect(await store.isHostnameTaken('shared.example.com')).toBe(true)
-    expect(
-      await store.isHostnameTaken('shared.example.com', { excludeWorkerId: `${cluster}:a` })
-    ).toBe(true)
-    expect(await store.isHostnameTaken('free.example.com')).toBe(false)
+    await pool.query('insert into plane_hostnames (id, hostname, worker_id) values ($1,$2,$3)', [
+      `${cluster}:a:h`,
+      shared,
+      `${cluster}:a`,
+    ])
+    await expect(
+      pool.query('insert into plane_hostnames (id, hostname, worker_id) values ($1,$2,$3)', [
+        `${cluster}:b:h`,
+        shared,
+        `${cluster}:b`,
+      ])
+    ).rejects.toMatchObject({ code: '23505' })
+    expect(await store.isHostnameTaken(shared)).toBe(true)
+    expect(await store.isHostnameTaken(shared, { excludeWorkerId: `${cluster}:a` })).toBe(false)
+    expect(await store.isHostnameTaken(`free-${cluster}.example.com`)).toBe(false)
   })
 
   it('answers unimplemented port methods with a typed 501', async () => {

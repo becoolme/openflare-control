@@ -26,8 +26,29 @@ export interface AdminDeps {
   /** When set, worker creation auto-attaches `<name>.<domain>` as a MANAGED
       hostname — a fresh worker is browsable with zero extra steps. */
   defaultWorkerDomain?: string
+  /** Replacement reserved-label set. Undefined uses the secure default set. */
+  reservedWorkerLabels?: readonly string[]
   assetStore?: import('../assetStore.js').AssetStore
 }
+
+export {
+  DEFAULT_RESERVED_WORKER_LABELS,
+  assertNotReservedLabel,
+  claimHostname,
+  isUniqueViolation,
+  normalizeBaseDomain,
+  normalizeHostname,
+  normalizeReservedWorkerLabels,
+  parseReservedWorkerLabels,
+  validateCustomHostname,
+  validateManagedHostname,
+} from '../hostnames.js'
+export type {
+  ClaimHostnameInput,
+  CustomHostnameValidationOptions,
+  HostnameClaim,
+  ValidatedManagedHostname,
+} from '../hostnames.js'
 
 export const MAX_JSON = 1024 * 1024
 
@@ -44,11 +65,11 @@ export const serviceName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
 // Op expiry as epoch seconds. `to_timestamp()` throws out of range on
 // absurd integers — bound at the boundary so bad input is a 400, not a 500.
 export const opExpiresAt = z.number().int().min(0).max(4_102_444_800).optional()
-export const hostname = z
-  .string()
-  .min(1)
-  .max(253)
-  .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/)
+// Shape-only precheck: canonicalization and DNS validation are centralized in
+// hostnames.ts so every route applies identical rules. The raw input cap is
+// deliberately larger than 253 because a valid FQDN may carry one extra root
+// dot and because Unicode input expands when converted to punycode.
+export const hostname = z.string().min(1).max(1024)
 export const quotas = z
   .object({
     cpuMs: z.number().int().min(1).max(300_000),

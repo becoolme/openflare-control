@@ -9,6 +9,7 @@ import { DirAssetStore } from './assetStore.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { requireEnvSecret } from './envSecret.js'
+import { parseReservedWorkerLabels } from './hostnames.js'
 
 const env = (name: string, fallback?: string): string => {
   const value = process.env[name] ?? fallback
@@ -48,7 +49,10 @@ if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
 const app = createApp({
-  defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN || undefined,
+  // Preserve an explicit empty string as invalid input instead of silently
+  // disabling managed ingress; composition-time validation rejects it.
+  defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN,
+  reservedWorkerLabels: parseReservedWorkerLabels(process.env.PLANE_RESERVED_WORKER_LABELS),
   store,
   pool,
   bundleStore: new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles')),

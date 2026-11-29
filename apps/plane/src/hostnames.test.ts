@@ -1,0 +1,152 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { PoolClient } from 'pg'
+import {
+  assertNotReservedLabel,
+  claimHostname,
+  normalizeBaseDomain,
+  normalizeHostname,
+  parseReservedWorkerLabels,
+  validateCustomHostname,
+  validateManagedHostname,
+} from './hostnames.js'
+
+describe('hostname normalization', () => {
+  it.each([
+    ['EXAMPLE.com.', 'example.com'],
+    ['Api-V2.Example.COM', 'api-v2.example.com'],
+    ['bücher.example', 'xn--bcher-kva.example'],
+    ['example.com。', 'example.com'],
+    ['a-b.example.com', 'a-b.example.com'],
+    ['123.example.com', '123.example.com'],
+  ])('canonicalizes %s', (input, expected) => {
+    expect(normalizeHostname(input)).toBe(expected)
+  })
+
+  it.each([
+    '',
+    '.',
+    ' example.com',
+    'example.com ',
+    'http://example.com',
+    'example.com:443',
+    'example.com/path',
+    'example.com\\path',
+    'a..example.com',
+    '.example.com',
+    'example.com..',
+    'a_b.example.com',
+    '*.example.com',
+    '-bad.example.com',
+    'bad-.example.com',
+    '1.2.3.4',
+    '1234',
+    'singlelabel',
+    `${'a'.repeat(64)}.example.com`,
+    `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(62)}`,
+  ])('rejects invalid hostname %j', (input) => {
+    let error: unknown
+    try {
+      normalizeHostname(input)
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toMatchObject({ status: 400, errorCode: 'VRT_HOSTNAME_INVALID' })
+  })
+
+  it('normalizes base domains with the same canonical rules', () => {
+    expect(normalizeBaseDomain('Bücher.Example.')).toBe('xn--bcher-kva.example')
+    expect(() => normalizeBaseDomain('')).toThrowError()
+  })
+})
+
+describe('managed hostname invariant and reserved labels', () => {
+  it('accepts exactly one generated label under the normalized base domain', () => {
+    expect(validateManagedHostname('API-V2.Example.COM.', 'EXAMPLE.com')).toEqual({
+      hostname: 'api-v2.example.com',
+      label: 'api-v2',
+    })
+  })
+
+  it.each(['demo.apps.example.com', 'example.com', 'worker.xexample.com', 'demo.other.com'])(
+    'rejects non-single-label or out-of-suffix managed hostname %s',
+    (input) => {
+      expect(() => validateManagedHostname(input, 'example.com')).toThrowError()
+    }
+  )
+
+  it('rejects default reserved labels at the worker boundary', () => {
+    let error: unknown
+    try {
+      validateManagedHostname('console.example.com', 'example.com')
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toMatchObject({ status: 400, errorCode: 'VRT_WORKER_LABEL_RESERVED' })
+    expect(() => assertNotReservedLabel('hooks')).toThrowError()
+    expect(() => assertNotReservedLabel('hello')).not.toThrowError()
+  })
+
+  it('treats an explicit reserved-label list as the replacement policy', () => {
+    expect(
+      validateManagedHostname('console.example.com', 'example.com', ['internal']).hostname
+    ).toBe('console.example.com')
+    expect(() =>
+      validateManagedHostname('internal.example.com', 'example.com', ['internal'])
+    ).toThrowError()
+  })
+
+  it('parses reserved-label configuration with defaults, normalization, and deduplication', () => {
+    expect(parseReservedWorkerLabels(undefined)).toContain('console')
+    expect(parseReservedWorkerLabels(' Internal ,API,internal ')).toEqual(['internal', 'api'])
+    expect(() => parseReservedWorkerLabels('')).toThrowError()
+    expect(() => parseReservedWorkerLabels('internal,,api')).toThrowError()
+  })
+
+  it('applies infrastructure reservations to custom names inside the worker domain', () => {
+    expect(() =>
+      validateCustomHostname('console.example.com', { workerBaseDomain: 'example.com' })
+    ).toThrowError()
+    expect(validateCustomHostname('console.other.com', { workerBaseDomain: 'example.com' })).toBe(
+      'console.other.com'
+    )
+    expect(validateCustomHostname('CUSTOM.Example.com.')).toBe('custom.example.com')
+  })
+})
+
+describe('claimHostname', () => {
+  it('maps a database unique violation to the public 409 contract', async () => {
+    const unique = Object.assign(new Error('duplicate key'), { code: '23505' })
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockRejectedValueOnce(unique)
+    const client = { query } as unknown as PoolClient
+
+    await expect(
+      claimHostname(client, { workerId: 'team:w', hostname: 'TAKEN.example.com' })
+    ).rejects.toMatchObject({
+      status: 409,
+      errorCode: 'VRT_HOSTNAME_TAKEN',
+    })
+  })
+
+  it('canonicalizes before taking the claim lock and inserting', async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{ id: 'h', hostname: 'bücher.example', status: 'VERIFIED', kind: 'CUSTOM' }],
+      })
+    const client = { query } as unknown as PoolClient
+
+    const claim = await claimHostname(client, {
+      workerId: 'team:w',
+      hostname: 'Bücher.Example.',
+    })
+    expect(claim.created).toBe(true)
+    expect(query.mock.calls[0]?.[1]).toEqual(['plane-hostname:xn--bcher-kva.example'])
+    expect(query.mock.calls[2]?.[1]?.[1]).toBe('xn--bcher-kva.example')
+  })
+})

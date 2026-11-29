@@ -15,6 +15,7 @@ export default defineConfig({
         'src/**/*.test.ts',
         'src/main.ts',
         'src/migrate.ts',
+        'src/migrateHostnames.ts',
         'src/seed.ts',
         'src/maintain.ts',
       ],

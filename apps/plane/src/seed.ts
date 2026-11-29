@@ -13,6 +13,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { publishCell } from './publish.js'
 import { envSecret } from './envSecret.js'
+import { claimHostname, parseReservedWorkerLabels, validateCustomHostname } from './hostnames.js'
 
 const args = process.argv.slice(2)
 const opt = (name: string): string | undefined => {
@@ -103,12 +104,31 @@ try {
       )
     }
   }
-  for (const hostname of all('hostname')) {
-    await pool.query(
-      `insert into plane_hostnames (id, hostname, worker_id) values ($1,$2,$3)
-       on conflict (hostname, worker_id) do nothing`,
-      [`${worker!.id}:${hostname}`, hostname, worker!.id]
-    )
+  const requestedHostnames = all('hostname')
+  if (requestedHostnames.length > 0) {
+    const reservedWorkerLabels = parseReservedWorkerLabels(process.env.PLANE_RESERVED_WORKER_LABELS)
+    const client = await pool.connect()
+    try {
+      await client.query('begin')
+      for (const input of requestedHostnames) {
+        const hostname = validateCustomHostname(input, {
+          workerBaseDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN,
+          reservedWorkerLabels,
+        })
+        await claimHostname(client, {
+          workerId: worker!.id,
+          hostname,
+          status: 'VERIFIED',
+          kind: 'CUSTOM',
+        })
+      }
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
   }
   await store.runCellTransaction(cluster, (tx) => tx.activateVersion(worker!.id, version.versionId))
   const published = await publishCell(store, {
