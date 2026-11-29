@@ -2,6 +2,8 @@
  * Console data access. All requests are same-origin and go through the console
  * server, which injects the management token (the browser never holds it).
  */
+import type { WorkerHostname } from '~/utils/hostnames'
+
 export interface CellInfo {
   cellId: string
   clusterId: string
@@ -546,7 +548,7 @@ export interface WorkerDetail {
   observability: unknown
   cache: { enabled: boolean } | null
   secretKeys: string[]
-  hostnames: { hostname: string; status: string; kind: string }[]
+  hostnames: WorkerHostname[]
   queueConsumers: unknown[]
   tailConsumers: string[]
 }

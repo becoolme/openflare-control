@@ -11,6 +11,7 @@ const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
+const { copy } = useCopy()
 onMounted(() => void refresh())
 
 const worker = computed(() => detail.value?.worker ?? null)
@@ -60,9 +61,12 @@ const errRate = computed(() => {
       <section class="card" style="padding: 16px">
         <div class="ch-h"><span class="t">Hostnames</span><NuxtLink :to="`/workers/${encodeURIComponent(worker.name)}/settings`" class="muted" style="font-size: 12.5px">manage →</NuxtLink></div>
         <div v-if="(detail?.hostnames.length ?? 0) === 0" class="muted" style="font-size: 13px">No hostnames — the worker is unreachable from the ingress.</div>
-        <div v-for="h in detail?.hostnames ?? []" :key="h.hostname" style="display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0">
-          <span class="mono">{{ h.hostname }}</span>
-          <UiBadge :tone="h.status === 'ACTIVE' ? 'ok' : 'neu'" dot>{{ h.status }}</UiBadge>
+        <div v-for="h in detail?.hostnames ?? []" :key="h.hostname" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; padding: 4px 0">
+          <span class="mono" style="display: flex; align-items: center; gap: 6px; min-width: 0">
+            <a :href="workerUrl(h.hostname)" target="_blank" rel="noopener" style="color: inherit">{{ h.hostname }}</a>
+            <UiIconButton icon="copy" :size="12" :label="`Copy ${h.hostname} URL`" style="width: 22px; height: 22px" @click="copy(workerUrl(h.hostname))" />
+          </span>
+          <UiBadge :tone="hostnameTone(h.status)" dot>{{ h.status }}</UiBadge>
         </div>
       </section>
     </div>

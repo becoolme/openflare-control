@@ -447,4 +447,106 @@ maybe('console browser e2e (real chromium clicks)', () => {
     expect(activeNow).toBe(first)
     await page.close()
   }, 60_000)
+
+  it('worker settings: hostnames render the canonical URL, kind/status and inline errors', async () => {
+    // seed through the API: w1 owns a custom name, w2 is the page under test.
+    // creation auto-attaches each worker's MANAGED hostname (harness domain).
+    const w1 = `bha-${suffix}`
+    const w2 = `bhb-${suffix}`
+    const takenHost = `taken-${suffix}.example.com`
+    const freeHost = `free-${suffix}.example.com`
+    for (const w of [w1, w2]) {
+      expect(
+        (
+          await api(harness.consolePort, 'POST', `/api/v1/cells/${cell}/workers`, {
+            teamId: team,
+            name: w,
+          })
+        ).status
+      ).toBe(201)
+    }
+    expect(
+      (
+        await api(
+          harness.consolePort,
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${w1}/hostnames`,
+          { hostname: takenHost }
+        )
+      ).status
+    ).toBe(201)
+
+    const page = await openPage(`/workers/${w2}/settings`)
+    // canonical managed row: https link, copy button, MANAGED + VERIFIED badges
+    await waitText(page, 'body', new RegExp(`${w2}\\.workers\\.example\\.com`))
+    expect(
+      await page.locator(`a[href="https://${w2}.workers.example.com"]`).count()
+    ).toBeGreaterThan(0)
+    expect(await page.locator(`[aria-label="Copy ${w2}.workers.example.com URL"]`).count()).toBe(1)
+    const settingsText = (await page.locator('body').textContent()) ?? ''
+    expect(settingsText).toContain('MANAGED')
+    expect(settingsText).toContain('VERIFIED')
+
+    const hostInput = page.locator('input[placeholder="api.example.com"]')
+
+    // client-side validation lands inline in the section, not only in a toast
+    await hostInput.fill('not a hostname')
+    await hostInput.press('Enter')
+    await waitText(page, '[role="alert"]', /valid hostname/i)
+
+    // a hostname claimed by another worker shows the conflict inline
+    await hostInput.fill(takenHost)
+    await hostInput.press('Enter')
+    await waitText(page, '[role="alert"]', /hostname already claimed/i)
+    // server-side truth: nothing was attached
+    let detail = await api(
+      harness.consolePort,
+      'GET',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${w2}`
+    )
+    expect(
+      ((detail.body.data as never as { hostnames?: { hostname: string }[] })?.hostnames ?? []).some(
+        (h) => h.hostname === takenHost
+      )
+    ).toBe(false)
+
+    // a free hostname attaches and renders as a CUSTOM row
+    await hostInput.fill(freeHost)
+    await hostInput.press('Enter')
+    await waitText(page, 'body', new RegExp(freeHost.replace(/\./g, '\\.')))
+    detail = await api(
+      harness.consolePort,
+      'GET',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${w2}`
+    )
+    const attached =
+      (detail.body.data as never as { hostnames?: { hostname: string; kind: string }[] })
+        ?.hostnames ?? []
+    expect(attached.some((h) => h.hostname === freeHost && h.kind === 'CUSTOM')).toBe(true)
+
+    // remove — the row and the server-side claim both disappear
+    await page
+      .locator('tr', { hasText: freeHost })
+      .first()
+      .getByRole('button', { name: /remove/i })
+      .click()
+    const deadline = Date.now() + 10_000
+    let gone = false
+    while (Date.now() < deadline) {
+      detail = await api(
+        harness.consolePort,
+        'GET',
+        `/api/v1/cells/${cell}/teams/${team}/workers/${w2}`
+      )
+      const left =
+        (detail.body.data as never as { hostnames?: { hostname: string }[] })?.hostnames ?? []
+      if (!left.some((h) => h.hostname === freeHost)) {
+        gone = true
+        break
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(gone).toBe(true)
+    await page.close()
+  }, 60_000)
 })
