@@ -79,13 +79,98 @@ external database.
 
 ## Ports
 
-| Service                 | Default                           |
-| ----------------------- | --------------------------------- |
-| traefik (profile `tls`) | `0.0.0.0:80/443` (`VRT_TLS_BIND`) |
-| console                 | `127.0.0.1:8788` (`CONSOLE_BIND`) |
-| plane                   | `127.0.0.1:8787` (`PLANE_BIND`)   |
-| vrt-host ingress        | `127.0.0.1:8080` (`VRT_BIND`)     |
-| postgres                | unpublished (internal only)       |
+| Service                 | Default                                        |
+| ----------------------- | ---------------------------------------------- |
+| traefik (profile `tls`) | `0.0.0.0:80/443` (`VRT_TLS_BIND`)              |
+| console                 | `127.0.0.1:8788` (`CONSOLE_BIND`)              |
+| plane                   | `127.0.0.1:8787` (`PLANE_BIND`)                |
+| vrt-host ingress        | `127.0.0.1:8080` (`VRT_BIND` + `VRT_PORT`)     |
+| worker-dns              | `127.0.0.1:15353` udp/tcp (`WORKERS_DNS_PORT`) |
+| postgres                | unpublished (internal only)                    |
+
+## Local worker hostnames
+
+The all-in-one can resolve every local worker hostname as a wildcard without
+editing `/etc/hosts` for each worker. `worker-dns` is a zone-scoped CoreDNS
+sidecar: it listens only on loopback (`127.0.0.1:15353` by default), answers
+`*.${WORKERS_DOMAIN:-workers.local}` as `127.0.0.1`, and returns no useful
+answer for anything else. It is deliberately not a general resolver.
+
+On macOS, install the per-domain resolver once after the stack is up:
+
+```sh
+node scripts/all-in-one-local-dns.mjs
+```
+
+The script writes `/etc/resolver/workers.local` (or
+`/etc/resolver/<your-domain>`) through sudo. macOS then sends only that
+domain suffix to `127.0.0.1:15353`; all other DNS traffic keeps using the
+normal system resolver. Do not move the service to UDP/TCP `5353`: macOS
+`mDNSResponder` owns that port.
+
+Verify both the system-resolver integration and the container directly:
+
+```sh
+dscacheutil -q host -a name probe.workers.local
+dig @127.0.0.1 -p 15353 probe.workers.local +short
+```
+
+Both should report `127.0.0.1`. DNS only chooses the destination address —
+the worker is still selected by the HTTP Host header and the ingress port is
+independent. Use the port from `.env` (`VRT_PORT`, default `8080`):
+
+```text
+http://<worker>.workers.local:<VRT_PORT>/
+```
+
+For example, with the default port:
+
+```sh
+curl http://hello.workers.local:8080/
+```
+
+If `VRT_PORT=18080` in `.env` (for example to avoid a standalone stack on
+`8080`), the URL is `http://hello.workers.local:18080/` instead. Without
+the resolver, the equivalent explicit-Host check is:
+
+```sh
+curl -H 'Host: hello.workers.local' http://127.0.0.1:8080/
+```
+
+To disable the local wildcard on macOS, remove the resolver file:
+
+```sh
+sudo rm /etc/resolver/workers.local
+```
+
+The per-domain route normally disappears immediately. If the OS still has a
+stale answer, flush the local DNS caches:
+
+```sh
+sudo dscacheutil -flushcache
+sudo killall -HUP mDNSResponder
+```
+
+To use a different local suffix or DNS port, set the same values for compose
+and the resolver script, then recreate the stack:
+
+```sh
+# .env
+WORKERS_DOMAIN=workers.test
+WORKERS_DNS_PORT=15353
+VRT_PORT=8080
+
+# recreate first so worker-dns serves the new zone, then install the resolver;
+# pass the flags explicitly because the setup script does not read .env itself
+docker compose -f docker-compose.all-in-one.yml up -d
+node scripts/all-in-one-local-dns.mjs --domain workers.test --port 15353
+```
+
+`WORKERS_DOMAIN` is also the plane's default worker domain
+(`PLANE_DEFAULT_WORKER_DOMAIN`), so newly created workers receive
+`<name>.<WORKERS_DOMAIN>` hostnames. Existing worker hostnames are not
+rewritten by changing the domain. On Linux the script prints the equivalent
+`systemd-resolved` drop-in instead of writing `/etc/resolver`.
 
 Remote cells (outside this host) reach the control plane over TLS via a
 dedicated opt-in router: `export PLANE_API_HOST=api.example.com` (DNS →
