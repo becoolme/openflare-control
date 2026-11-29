@@ -66,6 +66,10 @@ services:
       # and renders the tenant wildcard route from the same value — the
       # three must never drift apart.
       PLANE_DEFAULT_WORKER_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
+      # Keep the plane's reservation policy aligned with the rendered edge
+      # exclusions. The installer writes this exact comma-separated set;
+      # the default mirrors plane's secure built-in list for dev compose.
+      PLANE_RESERVED_WORKER_LABELS: ${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
       DATABASE_URL: postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane
       # M9: secrets arrive as files (compose secrets), never container env.
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
