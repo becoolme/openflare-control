@@ -158,6 +158,7 @@ maybe('version-scoped fields', () => {
         ],
         queueConsumers: [{ queueId, queueName: 'jobs' }],
         tailConsumers: [tailId],
+        tag: 'release-7',
         versionMetadata: 'CF_VERSION_METADATA',
         observability: {
           enabled: true,
@@ -235,7 +236,10 @@ maybe('version-scoped fields', () => {
     expect(jsonBindings.COUNT).toBe('3')
     expect(jsonBindings.ENABLED).toBe('true')
     expect(jsonBindings.CONFIG).toBe('{"mode":"x"}')
-    expect(JSON.parse(jsonBindings.CF_VERSION_METADATA)).toMatchObject({ id: `v-${suffix}` })
+    expect(JSON.parse(jsonBindings.CF_VERSION_METADATA)).toMatchObject({
+      id: `v-${suffix}`,
+      tag: 'release-7',
+    })
 
     const detail = await call('GET', `${base}/teams/${team}/workers/${worker}`)
     expect(detail.status).toBe(200)
@@ -275,6 +279,7 @@ maybe('version-scoped fields', () => {
       ).status
     ).toBe(400)
     expect((await create(`collision-${suffix}`, { versionMetadata: 'GREETING' })).status).toBe(400)
+    expect((await create(`long-tag-${suffix}`, { tag: 'x'.repeat(129) })).status).toBe(400)
     expect(
       (await create(`bad-tail-${suffix}`, { tailConsumers: [`other-team:${tail}`] })).status
     ).toBe(400)

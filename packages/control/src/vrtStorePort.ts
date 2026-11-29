@@ -73,6 +73,8 @@ export interface VrtStoreVersion {
   readonly tailConsumers: readonly string[] | null
   /** Streaming Tail Workers: resolved consumer workerIds; `null` pre-feature. */
   readonly streamingTailConsumers: readonly string[] | null
+  /** CF deploy `--tag`; absent/empty = untagged. */
+  readonly tag?: string
   /** CF `[version_metadata]`: env binding name; `null` = none. */
   readonly versionMetadata: string | null
   /** CF `[observability]`: gates + sampling; `null` = defaults. */
@@ -184,6 +186,8 @@ export interface VrtCreateVersionInput {
   readonly tailConsumers?: readonly string[]
   /** Streaming Tail Workers: resolved consumer workerIds (absent ⇒ none). */
   readonly streamingTailConsumers?: readonly string[]
+  /** CF deploy `--tag` (absent/empty ⇒ untagged). */
+  readonly tag?: string
   /** CF `[version_metadata]`: env binding name (absent ⇒ none). */
   readonly versionMetadata?: string | null
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */
