@@ -74,6 +74,7 @@ describe('capability requirements', () => {
       'cachePurge',
       'cache',
       'containers',
+      'containerMaxInstances',
     ]) {
       expect(VRT_CELL_CAPABILITY_KEYS).toContain(key)
     }
@@ -99,6 +100,17 @@ describe('capability requirements', () => {
     expect(requiredCapabilities(needs({ containersDeclared: false }))).toEqual([])
     expect(missingCapabilities(required, { containers: true })).toEqual([])
     expect(missingCapabilities(required, null)).toEqual(['containers'])
+  })
+
+  it('requires the max-instances sub-bit only for declared concurrency ceilings', () => {
+    const required = requiredCapabilities(
+      needs({ containersDeclared: true, containerMaxInstancesDeclared: true })
+    )
+    expect(required).toEqual(['containers', 'containerMaxInstances'])
+    expect(missingCapabilities(required, { containers: true })).toEqual(['containerMaxInstances'])
+    expect(missingCapabilities(required, { containers: true, containerMaxInstances: true })).toEqual(
+      []
+    )
   })
 
   it('requires the instance-types sub-bit only for explicit container instance ceilings', () => {

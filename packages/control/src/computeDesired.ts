@@ -1236,7 +1236,7 @@ export function buildComputeDesiredPayload(input: {
           .sort((a, b) => (a.className < b.className ? -1 : a.className > b.className ? 1 : 0))
           .map((c) => {
             for (const key of Object.keys(c)) {
-              if (!['className', 'schedulingPolicy', 'instance', 'imageName', 'namedImages'].includes(key)) {
+              if (!['className', 'schedulingPolicy', 'instance', 'maxInstances', 'imageName', 'namedImages'].includes(key)) {
                 throw invalid('containers unknown field')
               }
             }
@@ -1253,9 +1253,16 @@ export function buildComputeDesiredPayload(input: {
               if (c.instance !== undefined && !validContainerInstance(c.instance)) {
                 throw invalid('containers.instance')
               }
+              if (
+                c.maxInstances !== undefined &&
+                (!Number.isInteger(c.maxInstances) || c.maxInstances < 0 || c.maxInstances > 1024)
+              ) {
+                throw invalid('containers.maxInstances')
+              }
               return {
                 className: c.className,
                 schedulingPolicy: c.schedulingPolicy,
+                ...(c.maxInstances !== undefined ? { maxInstances: c.maxInstances } : {}),
                 ...(c.instance !== undefined
                   ? {
                       instance: {
@@ -1272,6 +1279,7 @@ export function buildComputeDesiredPayload(input: {
               throw invalid('containers.schedulingPolicy')
             if (c.imageName !== undefined) throw invalid('containers.imageName')
             if (c.instance !== undefined) throw invalid('containers.instance')
+            if (c.maxInstances !== undefined) throw invalid('containers.maxInstances')
             if ((c.namedImages ?? []).length > 100) throw invalid('containers.namedImages capacity')
             const named = [...(c.namedImages ?? [])]
               .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))

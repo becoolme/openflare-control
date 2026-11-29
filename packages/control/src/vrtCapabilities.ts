@@ -89,6 +89,9 @@ export const VRT_CELL_CAPABILITY_KEYS = [
   /** Version-scoped container instance resource ceilings (`containers[].instance`)
    * are understood by this cell generation and projected into agent enforcement. */
   'containerInstanceTypes',
+  /** Default-policy container concurrency ceilings (`containers[].maxInstances`)
+   * are understood by this cell generation and enforced at the agent create boundary. */
+  'containerMaxInstances',
 ] as const
 
 export type VrtCellCapabilityKey = (typeof VRT_CELL_CAPABILITY_KEYS)[number]
@@ -158,6 +161,8 @@ export interface VrtCapabilityNeeds {
   readonly containersDeclared?: boolean
   /** At least one container carries an explicit version-scoped instance ceiling. */
   readonly containerInstanceTypesDeclared?: boolean
+  /** At least one default-policy container carries a version-scoped concurrency ceiling. */
+  readonly containerMaxInstancesDeclared?: boolean
   /** `[version_metadata]` declared — emits a `{"type":"json"}` binding. */
   readonly versionMetadata?: boolean
 }
@@ -213,6 +218,7 @@ export function requiredCapabilities(needs: VrtCapabilityNeeds): VrtCellCapabili
   if (needs.cacheDeclared) out.add('cache')
   if (needs.containersDeclared) out.add('containers')
   if (needs.containerInstanceTypesDeclared) out.add('containerInstanceTypes')
+  if (needs.containerMaxInstancesDeclared) out.add('containerMaxInstances')
   if (needs.versionMetadata) out.add('versionMetadata')
   return VRT_CELL_CAPABILITY_KEYS.filter((k) => out.has(k))
 }
