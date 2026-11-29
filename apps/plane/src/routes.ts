@@ -60,6 +60,9 @@ export interface AppDeps {
   retention?: import('./retention.js').RetentionConfig
   /** At-rest cipher for `plane_secrets.value` — required, no plaintext fallback. */
   secrets: import('./secretsCipher.js').SecretsCipher
+  /** When set, worker creation auto-attaches `<name>.<domain>` as a MANAGED
+      hostname — a fresh worker is browsable with zero extra steps. */
+  defaultWorkerDomain?: string
   /** Optional content-addressed asset store (shared with the cell provider). */
   assetStore?: import('./assetStore.js').AssetStore
 }

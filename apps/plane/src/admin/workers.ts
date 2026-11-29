@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import {
@@ -638,6 +638,20 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         body.compatibilityDate ?? '2025-01-01',
       ]
     )
+    // Default ingress hostname: `<name>.<defaultWorkerDomain>`, so a
+    // fresh worker is browsable with zero extra steps — the local
+    // all-in-one sets the domain to the workers-DNS zone, production
+    // operators to their own wildcard. MANAGED kind marks it as
+    // platform-owned (operators can still attach CUSTOM names).
+    // `on conflict do nothing` keeps recreation idempotent.
+    if (deps.defaultWorkerDomain) {
+      await deps.pool.query(
+        `insert into plane_hostnames (id, hostname, worker_id, status, kind)
+         values ($1,$2,$3,'VERIFIED','MANAGED')
+         on conflict (hostname, worker_id) do nothing`,
+        [randomUUID(), `${body.name}.${deps.defaultWorkerDomain}`, id]
+      )
+    }
     const [worker] = await rows(deps, 'select * from plane_workers where id=$1', [id])
     return c.json({ data: { worker: mapWorker(worker!) } }, 201)
   })

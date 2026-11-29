@@ -54,6 +54,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      PLANE_DEFAULT_WORKER_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
       DATABASE_URL: postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane
       # M9: secrets arrive as files (compose secrets), never container env.
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
