@@ -194,6 +194,7 @@ export interface VrtCellWorkerView {
   readonly assetsRouting?: 'ASSETS_FIRST' | 'WORKER_FIRST' | null
   /** T31c: `run_worker_first` glob rules (bounded at deploy). */
   readonly assetsRunWorkerFirst?: readonly string[]
+  readonly assetsBasePath?: string | null
   /** Active version's creation time — the tenant's last-change key used
    * for deterministic "most recently changed first" budget eviction
    * (T11/F1). Optional only so legacy test fixtures keep compiling. */

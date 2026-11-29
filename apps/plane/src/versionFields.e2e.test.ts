@@ -173,6 +173,7 @@ maybe('version-scoped fields', () => {
         },
         assetsRouting: 'ASSETS_FIRST',
         assetsRunWorkerFirst: ['/api/*'],
+        assetsBasePath: '/blog/',
         ...extra,
       })
 
@@ -229,7 +230,11 @@ maybe('version-scoped fields', () => {
       key: { includeQuery: ['page', 'q'], excludeQuery: ['utm_source'] },
     })
     const assets = hello.bindings.find((b: any) => b.type === 'assets')
-    expect(assets).toMatchObject({ assetsFirst: true, runWorkerFirst: ['/api/*'] })
+    expect(assets).toMatchObject({
+      assetsFirst: true,
+      runWorkerFirst: ['/api/*'],
+      basePath: '/blog/',
+    })
     const jsonBindings = Object.fromEntries(
       hello.bindings.filter((b: any) => b.type === 'json').map((b: any) => [b.name, b.value])
     )
@@ -261,6 +266,17 @@ maybe('version-scoped fields', () => {
     const same = await create(`v3-${suffix}`, { queueConsumers: [] })
     expect(same.status).toBe(200)
     expect(same.body.data.created).toBe(false)
+    const rootless = await create(`rootless-${suffix}`, {
+      queueConsumers: [],
+      assetsBasePath: null,
+    })
+    expect(rootless.status).toBe(201)
+    const explicitRoot = await create(`explicit-root-${suffix}`, {
+      queueConsumers: [],
+      assetsBasePath: '/',
+    })
+    expect(explicitRoot.status).toBe(200)
+    expect(explicitRoot.body.data.created).toBe(false)
 
     // Staging a version must not mutate the serving version's render-inputs.
     const staged = await create(`staged-${suffix}`, { vars: { GREETING: 'staged' } })
@@ -280,6 +296,10 @@ maybe('version-scoped fields', () => {
     ).toBe(400)
     expect((await create(`collision-${suffix}`, { versionMetadata: 'GREETING' })).status).toBe(400)
     expect((await create(`long-tag-${suffix}`, { tag: 'x'.repeat(129) })).status).toBe(400)
+    expect((await create(`bad-base-${suffix}`, { assetsBasePath: '/blog' })).status).toBe(400)
+    expect((await create(`escaped-base-${suffix}`, { assetsBasePath: '/%62log/' })).status).toBe(
+      400
+    )
     expect(
       (await create(`bad-tail-${suffix}`, { tailConsumers: [`other-team:${tail}`] })).status
     ).toBe(400)

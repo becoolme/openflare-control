@@ -190,6 +190,24 @@ export interface WorkerDesired {
   readonly changedAt?: Date
 }
 
+/** Canonical assets base path, mirroring the runtime snapshot validator. */
+export function validAssetsBasePath(value: string): boolean {
+  if (value === '/') return true
+  if (
+    Buffer.byteLength(value, 'utf8') > 1024 ||
+    !value.startsWith('/') ||
+    !value.endsWith('/') ||
+    /[\\?#%]/.test(value) ||
+    [...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
+  ) {
+    return false
+  }
+  return value
+    .slice(1, -1)
+    .split('/')
+    .every((seg) => seg !== '' && seg !== '.' && seg !== '..')
+}
+
 function invalid(detail: string): Error {
   // Publishing-time validation failures are a control-plane bug or corrupted
   // state — a generic Error surfaces as a logged 500, never a silent pass.
@@ -201,7 +219,8 @@ export function serializeBinding(
   binding: VrtBindingRecord,
   selfWorkerId: string,
   assetsRouting: 'ASSETS_FIRST' | 'WORKER_FIRST' | null,
-  assetsRunWorkerFirst: readonly string[]
+  assetsRunWorkerFirst: readonly string[],
+  assetsBasePath: string | null = null
 ): Record<string, unknown> {
   const { name, type, resourceId } = binding
   switch (type) {
@@ -495,6 +514,9 @@ export function serializeBinding(
       // T31c: the routing mode is VERSION-scoped — emit it on the assets
       // binding so the cell can wire `router-<workerId>` only for
       // opted-in deployments. Absent fields = legacy worker-first.
+      if (assetsBasePath !== null && !validAssetsBasePath(assetsBasePath))
+        throw invalid('assetsBasePath')
+      if ((assetsBasePath ?? '/') !== '/') out.basePath = assetsBasePath
       if (assetsRouting === 'ASSETS_FIRST' || assetsRouting === 'WORKER_FIRST') {
         out.assetsFirst = true
         if (assetsRouting === 'WORKER_FIRST') {
@@ -983,7 +1005,8 @@ export function buildComputeDesiredPayload(input: {
               binding,
               worker.workerId,
               worker.assetsRouting ?? null,
-              worker.assetsRunWorkerFirst ?? []
+              worker.assetsRunWorkerFirst ?? [],
+              worker.assetsBasePath ?? null
             )
             // CF Flagship: a `FLAGSHIP` binding names an appId that must be
             // one of THIS tenant's `flagshipApps` — the wrapped `innerBinding`
