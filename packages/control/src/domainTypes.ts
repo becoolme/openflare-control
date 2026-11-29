@@ -97,7 +97,14 @@ export interface VrtContainerView {
    * durable_object scheduling must not carry this field. */
   readonly maxInstances?: number
   readonly imageName?: string
-  readonly namedImages?: readonly { readonly name: string; readonly image: string }[]
+  /** Signed host-only registry credential reference for `imageName`. */
+  readonly imageCredentialRef?: string
+  readonly namedImages?: readonly {
+    readonly name: string
+    readonly image: string
+    /** Signed host-only registry credential reference for this image. */
+    readonly credentialRef?: string
+  }[]
 }
 
 export interface VrtQueueConsumerView {

@@ -267,4 +267,76 @@ describe('containers wire emission', () => {
     ])
     expect(oversizedUtf8Name.excluded).toHaveLength(1)
   })
+  it('emits and validates signed registry credential provenance narrowly', () => {
+    const built = build([
+      containerView({
+        containers: [
+          {
+            className: 'Counter',
+            schedulingPolicy: 'default',
+            imageName: image,
+            imageCredentialRef: 'platform-runtime-images',
+          },
+        ],
+      }),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers[0]!.containers).toEqual([
+      {
+        className: 'Counter',
+        schedulingPolicy: 'default',
+        imageName: image,
+        imageCredentialRef: 'platform-runtime-images',
+      },
+    ])
+
+    const named = build([
+      containerView({
+        containers: [
+          {
+            className: 'Counter',
+            schedulingPolicy: 'durable_object',
+            namedImages: [{ name: 'img', image, credentialRef: 'platform-runtime-images' }],
+          },
+        ],
+      }),
+    ])
+    expect(named.excluded).toEqual([])
+    expect(named.payload.tenants[0]!.workers[0]!.containers).toEqual([
+      {
+        className: 'Counter',
+        schedulingPolicy: 'durable_object',
+        namedImages: [{ name: 'img', image, credentialRef: 'platform-runtime-images' }],
+      },
+    ])
+
+    for (const containers of [
+      [
+        {
+          className: 'Counter',
+          schedulingPolicy: 'default',
+          imageName: image,
+          imageCredentialRef: 'bad ref',
+        },
+      ],
+      [
+        {
+          className: 'Counter',
+          schedulingPolicy: 'durable_object',
+          imageCredentialRef: 'platform-runtime-images',
+        },
+      ],
+      [
+        {
+          className: 'Counter',
+          schedulingPolicy: 'durable_object',
+          namedImages: [{ name: 'img', image, credentialRef: 'bad ref' }],
+        },
+      ],
+    ] as const) {
+      const rejected = build([containerView({ containers: containers as never })])
+      expect(rejected.payload.tenants[0]!.workers).toEqual([])
+      expect(rejected.excluded).toHaveLength(1)
+    }
+  })
 })

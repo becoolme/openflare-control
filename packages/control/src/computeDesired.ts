@@ -221,10 +221,13 @@ function validContainerImageName(value: string): boolean {
   )
 }
 
-function validContainerInstance(value: unknown): value is { vcpu: number; memoryMib: number; diskMb: number } {
+function validContainerInstance(
+  value: unknown
+): value is { vcpu: number; memoryMib: number; diskMb: number } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const row = value as Record<string, unknown>
-  if (!Object.keys(row).every((key) => ['vcpuMicros', 'memoryMib', 'diskMb'].includes(key))) return false
+  if (!Object.keys(row).every((key) => ['vcpuMicros', 'memoryMib', 'diskMb'].includes(key)))
+    return false
   return (
     Number.isInteger(row.vcpuMicros) &&
     (row.vcpuMicros as number) >= 62_500 &&
@@ -1236,7 +1239,17 @@ export function buildComputeDesiredPayload(input: {
           .sort((a, b) => (a.className < b.className ? -1 : a.className > b.className ? 1 : 0))
           .map((c) => {
             for (const key of Object.keys(c)) {
-              if (!['className', 'schedulingPolicy', 'instance', 'maxInstances', 'imageName', 'namedImages'].includes(key)) {
+              if (
+                ![
+                  'className',
+                  'schedulingPolicy',
+                  'instance',
+                  'maxInstances',
+                  'imageName',
+                  'imageCredentialRef',
+                  'namedImages',
+                ].includes(key)
+              ) {
                 throw invalid('containers unknown field')
               }
             }
@@ -1248,6 +1261,13 @@ export function buildComputeDesiredPayload(input: {
             if (c.schedulingPolicy === 'default') {
               if (typeof c.imageName !== 'string' || !validContainerImageReference(c.imageName)) {
                 throw invalid('containers.imageName')
+              }
+              if (
+                c.imageCredentialRef !== undefined &&
+                (typeof c.imageCredentialRef !== 'string' ||
+                  !validVrtIdentifier(c.imageCredentialRef, 128))
+              ) {
+                throw invalid('containers.imageCredentialRef')
               }
               if ((c.namedImages ?? []).length > 0) throw invalid('containers.namedImages')
               if (c.instance !== undefined && !validContainerInstance(c.instance)) {
@@ -1273,11 +1293,15 @@ export function buildComputeDesiredPayload(input: {
                     }
                   : {}),
                 imageName: c.imageName,
+                ...(c.imageCredentialRef !== undefined
+                  ? { imageCredentialRef: c.imageCredentialRef }
+                  : {}),
               }
             }
             if (c.schedulingPolicy !== 'durable_object')
               throw invalid('containers.schedulingPolicy')
             if (c.imageName !== undefined) throw invalid('containers.imageName')
+            if (c.imageCredentialRef !== undefined) throw invalid('containers.imageCredentialRef')
             if (c.instance !== undefined) throw invalid('containers.instance')
             if (c.maxInstances !== undefined) throw invalid('containers.maxInstances')
             if ((c.namedImages ?? []).length > 100) throw invalid('containers.namedImages capacity')
@@ -1285,7 +1309,9 @@ export function buildComputeDesiredPayload(input: {
               .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
               .map((image) => {
                 for (const key of Object.keys(image)) {
-                  if (!['name', 'image'].includes(key)) throw invalid('containers.namedImages')
+                  if (!['name', 'image', 'credentialRef'].includes(key)) {
+                    throw invalid('containers.namedImages')
+                  }
                 }
                 if (!validContainerImageName(image.name)) {
                   throw invalid('containers.namedImages.name')
@@ -1293,7 +1319,20 @@ export function buildComputeDesiredPayload(input: {
                 if (!validContainerImageReference(image.image)) {
                   throw invalid('containers.namedImages.image')
                 }
-                return { name: image.name, image: image.image }
+                if (
+                  image.credentialRef !== undefined &&
+                  (typeof image.credentialRef !== 'string' ||
+                    !validVrtIdentifier(image.credentialRef, 128))
+                ) {
+                  throw invalid('containers.namedImages.credentialRef')
+                }
+                return {
+                  name: image.name,
+                  image: image.image,
+                  ...(image.credentialRef !== undefined
+                    ? { credentialRef: image.credentialRef }
+                    : {}),
+                }
               })
             if (named.length > 100) throw invalid('containers.namedImages capacity')
             if (new Set(named.map((image) => image.name)).size !== named.length) {
