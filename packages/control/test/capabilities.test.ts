@@ -73,6 +73,7 @@ describe('capability requirements', () => {
       'browser',
       'cachePurge',
       'cache',
+      'containers',
     ]) {
       expect(VRT_CELL_CAPABILITY_KEYS).toContain(key)
     }
@@ -91,5 +92,12 @@ describe('capability requirements', () => {
     expect(required).toContain('browser')
     expect(missingCapabilities(required, { browser: true })).toEqual([])
     expect(missingCapabilities(required, null)).toEqual(['browser'])
+  })
+  it('requires the containers bit for declared containers', () => {
+    const required = requiredCapabilities(needs({ containersDeclared: true }))
+    expect(required).toEqual(['containers'])
+    expect(requiredCapabilities(needs({ containersDeclared: false }))).toEqual([])
+    expect(missingCapabilities(required, { containers: true })).toEqual([])
+    expect(missingCapabilities(required, null)).toEqual(['containers'])
   })
 })
