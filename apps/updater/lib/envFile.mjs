@@ -11,7 +11,7 @@ export function readEnvValue(text, key) {
 
 export function upsertEnvValue(text, key, value) {
   const line = `${key}=${value}`
-  const re = new RegExp(`^#?\\s*${key}=.*$`, 'm')
+  const re = new RegExp(`^#?[ \\t]*${key}=.*$`, 'm')
   if (re.test(text)) {
     const out = text.replace(re, line)
     return out.endsWith('\n') ? out : `${out}\n`

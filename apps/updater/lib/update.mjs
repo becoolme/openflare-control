@@ -10,7 +10,7 @@ import {
   selectPullServices,
   selectUpdateServices,
 } from './dockerCompose.mjs'
-import { upsertEnvValue } from './envFile.mjs'
+import { readEnvValue, upsertEnvValue } from './envFile.mjs'
 import { execText, execToFile } from './proc.mjs'
 import { isStableVersion } from './semver.mjs'
 import { detectConfiguredVersion } from './version.mjs'
@@ -75,6 +75,8 @@ export async function performUpdate(job, store, config) {
   let targetServices = []
   let compose = null
   let composeEnv = process.env
+  let profiles = []
+  let composeEnvHostRepo = repoDir
   try {
     if (!isStableVersion(target)) {
       throw new UpdateFailed(step, `target must be a stable release tag, got ${target}`)
@@ -91,6 +93,7 @@ export async function performUpdate(job, store, config) {
     })
     await ensureDaemonPathAlias(hostRepoDir, repoDir)
     const repo = hostRepoDir
+    composeEnvHostRepo = hostRepoDir
     await log(`preflight: repository visible to docker daemon at ${repo}`)
     await access(join(repo, '.env'))
 
@@ -99,17 +102,16 @@ export async function performUpdate(job, store, config) {
     const composeArgv = (args) => ['compose', ...composeArgs(repo, composeFile), ...args]
 
     await log('preflight: checking git deployment checkout')
-    const inside = await execTextImpl('git', ['-C', repo, 'rev-parse', '--is-inside-work-tree'])
+    // The updater runs as root inside its container while the bind-mounted
+    // checkout belongs to the host user. Git >=2.35 refuses such "dubious
+    // ownership" repositories outright; scoping safe.directory to this one
+    // path per invocation avoids a global container config mutation.
+    const git = (args) => execTextImpl('git', ['-c', `safe.directory=${repo}`, '-C', repo, ...args])
+    const inside = await git(['rev-parse', '--is-inside-work-tree'])
     if (inside.stdout.trim() !== 'true') {
       throw new UpdateFailed(step, 'deployment directory is not a git checkout')
     }
-    const dirty = await execTextImpl('git', [
-      '-C',
-      repo,
-      'status',
-      '--porcelain',
-      '--untracked-files=no',
-    ])
+    const dirty = await git(['status', '--porcelain', '--untracked-files=no'])
     if (dirty.stdout.trim()) {
       throw new UpdateFailed(
         step,
@@ -118,9 +120,9 @@ export async function performUpdate(job, store, config) {
     }
 
     await log('preflight: fetching release tags')
-    await execTextImpl('git', ['-C', repo, 'fetch', '--tags', 'origin'])
+    await git(['fetch', '--tags', 'origin'])
     const tagRef = `refs/tags/${target}^{commit}`
-    await execTextImpl('git', ['-C', repo, 'rev-parse', '--verify', tagRef])
+    await git(['rev-parse', '--verify', tagRef])
 
     await log('preflight: discovering the running compose services')
     const existingServices = lines((await compose(['ps', '--services', '-a'])).stdout)
@@ -130,7 +132,20 @@ export async function performUpdate(job, store, config) {
         'the all-in-one plane/console containers are not present in this Docker project'
       )
     }
-    const profiles = profilesForExistingServices(existingServices)
+    // `.env` is the authoritative record of the operator's chosen profiles —
+    // including future profiles this updater version does not know about.
+    // Container inference is the fallback for profiles enabled with
+    // `--profile` on the CLI instead of COMPOSE_PROFILES.
+    const envProfiles = readEnvValue(await readFile(join(repo, '.env'), 'utf8'), 'COMPOSE_PROFILES')
+    profiles = [
+      ...new Set([
+        ...(envProfiles ?? '')
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean),
+        ...profilesForExistingServices(existingServices),
+      ]),
+    ]
     composeEnv = { ...process.env, COMPOSE_PROFILES: profiles.join(',') }
     await log(
       `preflight: preserving active profiles ${profiles.length ? profiles.join(',') : '(none)'}`
@@ -155,7 +170,7 @@ export async function performUpdate(job, store, config) {
     step = 'checkout'
     await store.transition(job, 'RUNNING', step)
     await log(`checkout: switching deployment checkout to ${target}`)
-    await execTextImpl('git', ['-C', repo, 'checkout', '--detach', `refs/tags/${target}`])
+    await git(['checkout', '--detach', `refs/tags/${target}`])
 
     step = 'env'
     await store.transition(job, 'RUNNING', step)
@@ -225,9 +240,13 @@ export async function performUpdate(job, store, config) {
   }
 
   // The core release train is already marked complete before refreshing the
-  // updater itself. Recreating this very container can kill this process at
-  // any point in the compose call, but the Docker daemon completes the
-  // container replacement server-side and the persisted job remains SUCCEEDED.
+  // updater itself. The recreate must NOT be driven by a compose client inside
+  // the updater container: compose recreates imperatively (stop -> rm -> create
+  // -> start), so a client killed by its own stop would never issue create —
+  // the updater would simply vanish. Instead a detached one-shot helper
+  // container (the same image, which carries docker+compose) runs the recreate
+  // from outside the compose project. The helper image id comes from this very
+  // container, so no registry reference is needed and it is guaranteed local.
   if (completed && compose && targetServices.includes('updater')) {
     try {
       await store.appendLog(
@@ -235,8 +254,33 @@ export async function performUpdate(job, store, config) {
         'updater: refreshing updater sidecar; service may disconnect briefly'
       )
       await compose(['pull', 'updater'], { env: composeEnv })
-      await compose(['up', '-d', 'updater'], { env: composeEnv })
-      await store.appendLog(job, 'updater: updater sidecar refresh requested')
+      const hostRepo = composeEnvHostRepo
+      const selfImage = (
+        await execTextImpl('docker', ['inspect', '--format', '{{.Image}}', hostname])
+      ).stdout.trim()
+      if (!selfImage) {
+        throw new Error('could not resolve updater container image for the self-refresh helper')
+      }
+      await execTextImpl('docker', [
+        'run',
+        '-d',
+        '--rm',
+        '--entrypoint',
+        'docker',
+        '-v',
+        '/var/run/docker.sock:/var/run/docker.sock',
+        '-v',
+        `${hostRepo}:${hostRepo}`,
+        '-e',
+        `COMPOSE_PROFILES=${profiles.join(',')}`,
+        selfImage,
+        'compose',
+        ...composeArgs(hostRepo, composeFile),
+        'up',
+        '-d',
+        'updater',
+      ])
+      await store.appendLog(job, 'updater: detached self-refresh helper started')
     } catch (error) {
       // A failed self-refresh must not convert the completed platform update
       // into a failed job; the old sidecar remains operable and can be updated

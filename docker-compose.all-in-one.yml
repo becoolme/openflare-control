@@ -107,13 +107,18 @@ services:
       CONSOLE_AUTH_PASSWORD_FILE: /run/secrets/console_auth_password
       # Optional in-panel updater control plane. The browser never sees this
       # token; the console server injects it after its own auth check.
+      # Deliberately a plain env interpolation, not the file-backed secret:
+      # compose refuses `up` entirely when an environment secret's variable
+      # is unset, which would break every pre-existing deployment that never
+      # opted into the updater. Empty means "update unavailable" here. The
+      # updater service itself keeps the file-backed secret — opting into the
+      # update profile without a token should fail closed.
       OPENFLARE_UPDATER_URL: ${OPENFLARE_UPDATER_URL:-http://updater:8790}
-      OPENFLARE_UPDATER_TOKEN_FILE: /run/secrets/openflare_updater_token
+      OPENFLARE_UPDATER_TOKEN: ${OPENFLARE_UPDATER_TOKEN:-}
       PORT: '8788'
     secrets:
       - plane_admin_token
       - console_auth_password
-      - openflare_updater_token
     ports: ['${CONSOLE_BIND:-127.0.0.1}:8788:8788']
     # C1: reaches the plane on `backend`; published by Traefik on `default`.
     # `updatectl` is the narrow console<->updater control network only.
