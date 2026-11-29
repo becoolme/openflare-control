@@ -34,6 +34,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   CF_ZONE_API_TOKEN_FILE CF_DNS_API_TOKEN_FILE
   OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
   GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
+  OPENFLARE_CLOUDFLARE_EDGE_MODE OPENFLARE_TRAEFIK_TRUSTED_IPS
 )
 
 trim_dotenv_whitespace() {
@@ -262,6 +263,31 @@ render_env_content() {
   local content=''
   local profiles='tls'
   local key var_name value
+  local trusted_ips=''
+
+  case ${INSTALLER_CLOUDFLARE_EDGE_MODE:-unknown} in
+    dns-only)
+      ((${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]} == 0)) || \
+        die_input 'E_ENV_RENDER' 'dns-only edge mode cannot persist trusted proxy CIDRs'
+      ;;
+    proxied|mixed)
+      ((${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]} > 0)) || \
+        die_input 'E_ENV_RENDER' 'proxied/mixed edge mode requires trusted proxy CIDRs'
+      ;;
+    *)
+      die_input 'E_ENV_RENDER' "Cloudflare edge mode is unresolved: ${INSTALLER_CLOUDFLARE_EDGE_MODE:-missing}"
+      ;;
+  esac
+  if ((${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]})); then
+    local cidr
+    for cidr in "${INSTALLER_TRAEFIK_TRUSTED_IPS[@]}"; do
+      if [[ -z $trusted_ips ]]; then
+        trusted_ips=$cidr
+      else
+        trusted_ips+=",$cidr"
+      fi
+    done
+  fi
 
   if [[ $OPENFLARE_ENABLE_UPDATER == 1 ]]; then
     profiles+=',update'
@@ -292,6 +318,8 @@ render_env_content() {
   content+="OPENFLARE_CREATE_DNS_RECORDS=$OPENFLARE_CREATE_DNS_RECORDS"$'\n'
   content+="OPENFLARE_ENABLE_UPDATER=$OPENFLARE_ENABLE_UPDATER"$'\n'
   content+="OPENFLARE_ENABLE_GIT_DEPLOY=$OPENFLARE_ENABLE_GIT_DEPLOY"$'\n'
+  content+="OPENFLARE_CLOUDFLARE_EDGE_MODE=$INSTALLER_CLOUDFLARE_EDGE_MODE"$'\n'
+  content+="OPENFLARE_TRAEFIK_TRUSTED_IPS=$trusted_ips"$'\n'
   content+="WORKERS_DOMAIN=$OPENFLARE_WORKER_BASE_DOMAIN"$'\n'
   content+="OPENFLARE_CONSOLE_HOST=$OPENFLARE_CONSOLE_HOST"$'\n'
   content+="CONSOLE_HOST=$OPENFLARE_CONSOLE_HOST"$'\n'
