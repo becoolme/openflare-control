@@ -7,12 +7,6 @@ fi
 OPENFLARE_INSTALL_FLOW_SH=1
 
 assert_requested_feature_hooks() {
-  if [[ $OPENFLARE_CREATE_DNS_RECORDS == 1 ]]; then
-    integration_gap \
-      'Cloudflare DNS record creation/reconciliation' \
-      'M4' \
-      'OPENFLARE_CREATE_DNS_RECORDS=1 cannot be honored by this build'
-  fi
   if [[ $OPENFLARE_ENABLE_UPDATER == 1 ]]; then
     integration_gap \
       'updater external env-file/config-root integration' \
@@ -82,15 +76,14 @@ installer_main() {
   if [[ $INSTALLER_STAGE == install ]]; then
     assert_full_install_integrations
   fi
-  if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == install ]]; then
-    cloudflare_zone_records_ssl_hook
-    dns_validation_hook
-  fi
-
   preflight_all
   detect_public_ipv4
   validate_public_ipv4_or_die "$OPENFLARE_PUBLIC_IPV4"
   cloudflare_validate_and_verify
+  if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == install ]]; then
+    cloudflare_zone_records_ssl_hook
+    dns_validation_hook
+  fi
 
   if [[ $INSTALLER_STAGE == preflight ]]; then
     finish_stage preflight
@@ -110,7 +103,7 @@ installer_main() {
     finish_stage configure
   fi
 
-  render_traefik_configuration_hook
+  render_traefik_configuration
   compose_run_install_or_die
   print_install_summary
 }
