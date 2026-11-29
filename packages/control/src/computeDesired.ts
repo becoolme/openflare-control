@@ -190,6 +190,33 @@ export interface WorkerDesired {
   readonly changedAt?: Date
 }
 
+/** Validate one `run_worker_first` rule set, mirroring the runtime validator. */
+export function validRunWorkerFirstRules(rules: readonly string[]): boolean {
+  if (rules.length === 0 || rules.length > 100) return false
+  const seen = new Set<string>()
+  let hasNegative = false
+  let hasPositive = false
+  for (const rule of rules) {
+    if (
+      rule.length === 0 ||
+      Buffer.byteLength(rule, 'utf8') > 100 ||
+      ![...rule].every((ch) => {
+        const code = ch.charCodeAt(0)
+        return code >= 0x20 && code <= 0x7e
+      })
+    ) {
+      return false
+    }
+    const body = rule.startsWith('!') ? rule.slice(1) : rule
+    if (rule.startsWith('!')) hasNegative = true
+    else hasPositive = true
+    if (!body.startsWith('/')) return false
+    if (seen.has(rule)) return false
+    seen.add(rule)
+  }
+  return !hasNegative || hasPositive
+}
+
 /** Canonical assets base path, mirroring the runtime snapshot validator. */
 export function validAssetsBasePath(value: string): boolean {
   if (value === '/') return true
@@ -517,6 +544,12 @@ export function serializeBinding(
       if (assetsBasePath !== null && !validAssetsBasePath(assetsBasePath))
         throw invalid('assetsBasePath')
       if ((assetsBasePath ?? '/') !== '/') out.basePath = assetsBasePath
+      if (
+        assetsRunWorkerFirst.length > 0 &&
+        (assetsRouting !== 'ASSETS_FIRST' || !validRunWorkerFirstRules(assetsRunWorkerFirst))
+      ) {
+        throw invalid('assetsRunWorkerFirst')
+      }
       if (assetsRouting === 'ASSETS_FIRST' || assetsRouting === 'WORKER_FIRST') {
         out.assetsFirst = true
         if (assetsRouting === 'WORKER_FIRST') {
