@@ -40,6 +40,7 @@ x-vrt-cell: &vrt-cell
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: vrt
       # C1: no committed default. The control-plane DB is only reachable on
@@ -56,6 +57,7 @@ services:
 
   plane:
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
@@ -106,6 +108,7 @@ services:
 
   console:
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    restart: unless-stopped
     depends_on: [plane]
     environment:
       PLANE_URL: http://plane:8787
