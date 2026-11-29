@@ -92,6 +92,10 @@ export const VRT_CELL_CAPABILITY_KEYS = [
   /** Default-policy container concurrency ceilings (`containers[].maxInstances`)
    * are understood by this cell generation and enforced at the agent create boundary. */
   'containerMaxInstances',
+  /** Signed container credential provenance (`imageCredentialRef` /
+   * `namedImages[].credentialRef`) is understood and consumed host-side by this
+   * cell generation. A pre-contract cell rejects the unknown signed-wire keys. */
+  'containerRegistryCredentials',
 ] as const
 
 export type VrtCellCapabilityKey = (typeof VRT_CELL_CAPABILITY_KEYS)[number]
@@ -163,6 +167,8 @@ export interface VrtCapabilityNeeds {
   readonly containerInstanceTypesDeclared?: boolean
   /** At least one default-policy container carries a version-scoped concurrency ceiling. */
   readonly containerMaxInstancesDeclared?: boolean
+  /** At least one immutable container image carries signed registry-credential provenance. */
+  readonly containerRegistryCredentialsDeclared?: boolean
   /** `[version_metadata]` declared — emits a `{"type":"json"}` binding. */
   readonly versionMetadata?: boolean
 }
@@ -219,6 +225,7 @@ export function requiredCapabilities(needs: VrtCapabilityNeeds): VrtCellCapabili
   if (needs.containersDeclared) out.add('containers')
   if (needs.containerInstanceTypesDeclared) out.add('containerInstanceTypes')
   if (needs.containerMaxInstancesDeclared) out.add('containerMaxInstances')
+  if (needs.containerRegistryCredentialsDeclared) out.add('containerRegistryCredentials')
   if (needs.versionMetadata) out.add('versionMetadata')
   return VRT_CELL_CAPABILITY_KEYS.filter((k) => out.has(k))
 }

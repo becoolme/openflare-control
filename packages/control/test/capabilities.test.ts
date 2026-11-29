@@ -75,6 +75,7 @@ describe('capability requirements', () => {
       'cache',
       'containers',
       'containerMaxInstances',
+      'containerRegistryCredentials',
     ]) {
       expect(VRT_CELL_CAPABILITY_KEYS).toContain(key)
     }
@@ -108,9 +109,9 @@ describe('capability requirements', () => {
     )
     expect(required).toEqual(['containers', 'containerMaxInstances'])
     expect(missingCapabilities(required, { containers: true })).toEqual(['containerMaxInstances'])
-    expect(missingCapabilities(required, { containers: true, containerMaxInstances: true })).toEqual(
-      []
-    )
+    expect(
+      missingCapabilities(required, { containers: true, containerMaxInstances: true })
+    ).toEqual([])
   })
 
   it('requires the instance-types sub-bit only for explicit container instance ceilings', () => {
@@ -122,5 +123,18 @@ describe('capability requirements', () => {
     expect(
       missingCapabilities(required, { containers: true, containerInstanceTypes: true })
     ).toEqual([])
+  })
+  it('gates signed container credential provenance on its own sub-bit', () => {
+    const required = requiredCapabilities(
+      needs({ containersDeclared: true, containerRegistryCredentialsDeclared: true })
+    )
+    expect(required).toEqual(['containers', 'containerRegistryCredentials'])
+    expect(missingCapabilities(required, { containers: true })).toEqual([
+      'containerRegistryCredentials',
+    ])
+    expect(
+      missingCapabilities(required, { containers: true, containerRegistryCredentials: true })
+    ).toEqual([])
+    expect(requiredCapabilities(needs({ containerRegistryCredentialsDeclared: false }))).toEqual([])
   })
 })
