@@ -420,6 +420,9 @@ validate_input_configuration() {
   if path_is_within "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_INSTALL_DIR"; then
     die_input 'E_CONFIG_PATH' 'OPENFLARE_CONFIG_ROOT must be outside the exact release checkout'
   fi
+  if [[ $OPENFLARE_ENV_FILE == "$OPENFLARE_CONFIG_ROOT" ]] ||      ! path_is_within "$OPENFLARE_ENV_FILE" "$OPENFLARE_CONFIG_ROOT"; then
+    die_input 'E_CONFIG_PATH' 'OPENFLARE_ENV_FILE must be inside OPENFLARE_CONFIG_ROOT so the updater container can read and atomically replace it'
+  fi
   if path_is_within "$OPENFLARE_ENV_FILE" "$OPENFLARE_INSTALL_DIR" || \
      path_is_within "$OPENFLARE_TRAEFIK_STATIC_CONFIG" "$OPENFLARE_INSTALL_DIR" || \
      path_is_within "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" "$OPENFLARE_INSTALL_DIR"; then
