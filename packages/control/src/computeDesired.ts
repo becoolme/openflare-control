@@ -201,7 +201,8 @@ export function serializeBinding(
   binding: VrtBindingRecord,
   selfWorkerId: string,
   assetsRouting: 'ASSETS_FIRST' | 'WORKER_FIRST' | null,
-  assetsRunWorkerFirst: readonly string[]
+  assetsRunWorkerFirst: readonly string[],
+  assetsBasePath: string | null
 ): Record<string, unknown> {
   const { name, type, resourceId } = binding
   switch (type) {
@@ -495,6 +496,7 @@ export function serializeBinding(
       // T31c: the routing mode is VERSION-scoped — emit it on the assets
       // binding so the cell can wire `router-<workerId>` only for
       // opted-in deployments. Absent fields = legacy worker-first.
+      if ((assetsBasePath ?? '/') !== '/') out.basePath = assetsBasePath
       if (assetsRouting === 'ASSETS_FIRST' || assetsRouting === 'WORKER_FIRST') {
         out.assetsFirst = true
         if (assetsRouting === 'WORKER_FIRST') {
@@ -983,7 +985,8 @@ export function buildComputeDesiredPayload(input: {
               binding,
               worker.workerId,
               worker.assetsRouting ?? null,
-              worker.assetsRunWorkerFirst ?? []
+              worker.assetsRunWorkerFirst ?? [],
+              worker.assetsBasePath ?? null
             )
             // CF Flagship: a `FLAGSHIP` binding names an appId that must be
             // one of THIS tenant's `flagshipApps` — the wrapped `innerBinding`

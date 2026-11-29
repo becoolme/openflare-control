@@ -99,6 +99,7 @@ export interface VrtStoreVersion {
   readonly assetsRouting: 'ASSETS_FIRST' | 'WORKER_FIRST' | null
   /** T31c: `run_worker_first` glob rules (bounded at deploy). */
   readonly assetsRunWorkerFirst: readonly string[]
+  readonly assetsBasePath: string | null
   /** W3-r2: class names the bundle exported at deploy — persisted so
    * rollback revalidates declarations against metadata, never bundle
    * bytes (T15/B2). `null` = row predates W3-r2 → the
@@ -204,6 +205,7 @@ export interface VrtCreateVersionInput {
   readonly assetsRouting?: 'ASSETS_FIRST' | 'WORKER_FIRST' | null
   /** T31c: `run_worker_first` glob rules (zod-bounded at deploy). */
   readonly assetsRunWorkerFirst?: readonly string[]
+  readonly assetsBasePath?: string | null
   /** W3-r2: exports extracted from the in-memory bundle at deploy —
    * persisted metadata for bundle-free rollback revalidation. */
   readonly exportedClassNames?: readonly string[]

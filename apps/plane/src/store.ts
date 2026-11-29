@@ -233,6 +233,7 @@ export class PlaneStore {
       runtimeConfigDigest: input.runtimeConfigDigest,
       assetsRouting: input.assetsRouting ?? null,
       assetsRunWorkerFirst: input.assetsRunWorkerFirst ?? [],
+      assetsBasePath: input.assetsBasePath ?? null,
       exportedClassNames: input.exportedClassNames ?? null,
       status: 'UPLOADED',
       statusReason: null,
@@ -1010,6 +1011,7 @@ class PlaneCellTx {
         quotas: version.quotas,
         assetsRouting: version.assetsRouting ?? null,
         assetsRunWorkerFirst: version.assetsRunWorkerFirst ?? [],
+        assetsBasePath: version.assetsBasePath ?? null,
         changedAt:
           version.createdAt instanceof Date ? version.createdAt : new Date(version.createdAt),
       } as VrtCellWorkerView)
