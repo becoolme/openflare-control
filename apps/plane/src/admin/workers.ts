@@ -93,6 +93,9 @@ const versionBody = z
       .strict()
       .nullable()
       .optional(),
+    // CF deploy `--tag`: user label exposed through versionMetadata.
+    // Bounded because it becomes part of the immutable version record.
+    tag: z.string().max(128).optional(),
     // CF `[version_metadata]`: env binding name for `{id, tag, timestamp}`.
     versionMetadata: key.nullable().optional(),
     // Tail consumers are resolved worker ids (`team:name`), same team/cell.
@@ -473,6 +476,7 @@ async function createVersion(
       queueConsumers,
       tailConsumers,
       streamingTailConsumers,
+      tag: body.tag ?? '',
       versionMetadata: body.versionMetadata ?? null,
       observability: body.observability ?? null,
       cache: body.cache ?? null,
@@ -502,6 +506,7 @@ async function createVersion(
     queueConsumers,
     tailConsumers: tailConsumers.length > 0 ? tailConsumers : undefined,
     streamingTailConsumers: streamingTailConsumers.length > 0 ? streamingTailConsumers : undefined,
+    tag: body.tag ?? '',
     versionMetadata: body.versionMetadata ?? null,
     observability: body.observability ?? null,
     cache: body.cache ?? null,
