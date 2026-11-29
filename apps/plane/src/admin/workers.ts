@@ -466,6 +466,10 @@ async function createVersion(
     claimEnvName(String(workflow.binding), 'workflow')
   }
 
+  if ((body.assetsBasePath ?? '/') !== '/' && body.assetsRouting == null) {
+    throw new VrtControlError(400, 'assetsBasePath requires assets routing')
+  }
+
   const fp = sha256(
     JSON.stringify({
       bindings: body.bindings,
