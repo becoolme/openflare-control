@@ -48,12 +48,12 @@ installer_main() {
   installer_init_defaults
   installer_parse_args "$@"
   installer_resolve_derived_paths
+  legacy_checkout_env_migration_hook
+  validate_existing_env_keys_or_die
   reconfigure_load_existing_nonsecrets
   load_existing_cloudflare_tokens
   installer_prompt_missing_inputs
   validate_input_configuration
-  validate_existing_env_keys_or_die
-  legacy_checkout_env_migration_hook
   preflight_platform_gate
 
   if [[ $INSTALLER_SKIP_DNS_CHECK == 1 ]]; then

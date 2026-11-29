@@ -37,8 +37,81 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_CLOUDFLARE_EDGE_MODE OPENFLARE_TRAEFIK_TRUSTED_IPS
 )
 
+# Keys the installer can translate into the external one-click env without
+# changing their meaning. Deliberately absent keys are not ignored: an active
+# legacy entry such as VRT_BIND or OPENFLARE_REGISTRY is a custom compose
+# override and must stop migration instead of being silently dropped.
+INSTALLER_LEGACY_ENV_SUPPORTED_KEY_LIST=(
+  OPENFLARE_VERSION OPENFLARE_IMAGE_TAG
+  OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN WORKERS_DOMAIN
+  OPENFLARE_CONSOLE_HOST CONSOLE_HOST OPENFLARE_API_HOST PLANE_API_HOST
+  OPENFLARE_ACME_EMAIL VRT_TLS_EMAIL
+  OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME
+  TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS
+  OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY
+  PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
+)
+
+INSTALLER_LEGACY_MIGRATION_ACTIVE=0
+INSTALLER_LEGACY_ENV_PATH=''
+LEGACY_MIGRATION_VALUE=''
+DOTENV_ALIAS_VALUE=''
+LEGACY_MIGRATION_PROFILE_UPDATE_ENABLED=0
+LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED=0
+
 trim_dotenv_whitespace() {
   sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
+# Compose dotenv permits an inline comment after whitespace for unquoted
+# values, or after the closing quote for quoted values. Strip only those two
+# forms; leave malformed quoting/trailing text intact so strict validation
+# rejects it instead of guessing.
+strip_dotenv_inline_comment() {
+  local value=$1
+  local quote=${value:0:1}
+  local i char previous closing=-1 escaped=0 rest
+
+  if [[ $quote != '"' && $quote != "'" ]]; then
+    for ((i=0; i<${#value}; i++)); do
+      char=${value:i:1}
+      [[ $char == '#' ]] || continue
+      ((i > 0)) || continue
+      previous=${value:i-1:1}
+      if [[ $previous == ' ' || $previous == $'\t' ]]; then
+        printf '%s' "${value:0:i}"
+        return 0
+      fi
+    done
+    printf '%s' "$value"
+    return 0
+  fi
+
+  for ((i=1; i<${#value}; i++)); do
+    char=${value:i:1}
+    if ((escaped)); then
+      escaped=0
+      continue
+    fi
+    if [[ $char == '\' ]]; then
+      escaped=1
+      continue
+    fi
+    if [[ $char == "$quote" ]]; then
+      closing=$i
+      break
+    fi
+  done
+
+  if ((closing >= 0)); then
+    rest=${value:closing+1}
+    rest=$(printf '%s' "$rest" | trim_dotenv_whitespace)
+    if [[ -z $rest || $rest == '#'* ]]; then
+      printf '%s' "${value:0:closing+1}"
+      return 0
+    fi
+  fi
+  printf '%s' "$value"
 }
 
 # Reads without executing dotenv syntax. Returns:
@@ -62,6 +135,8 @@ dotenv_get() {
     key=${line%%=*}
     value=${line#*=}
     key=$(printf '%s' "$key" | tr -d '[:space:]')
+    value=$(printf '%s' "$value" | trim_dotenv_whitespace)
+    value=$(strip_dotenv_inline_comment "$value")
     value=$(printf '%s' "$value" | trim_dotenv_whitespace)
     [[ $key == "$wanted_key" ]] || continue
     count=$((count + 1))
@@ -133,14 +208,332 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_WEBHOOK_HOST
 }
 
+installer_legacy_env_key_is_supported() {
+  local wanted=$1
+  local key
+  for key in "${INSTALLER_LEGACY_ENV_SUPPORTED_KEY_LIST[@]}" "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    [[ $key == "$wanted" ]] && return 0
+  done
+  return 1
+}
+
+legacy_migration_reset_state() {
+  local key var_name
+  INSTALLER_LEGACY_MIGRATION_ACTIVE=0
+  INSTALLER_LEGACY_ENV_PATH=''
+  LEGACY_MIGRATION_VALUE=''
+  DOTENV_ALIAS_VALUE=''
+  LEGACY_MIGRATION_PROFILE_UPDATE_ENABLED=0
+  LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED=0
+  for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    var_name="INSTALLER_LEGACY_SECRET_$key"
+    unset "$var_name"
+  done
+}
+
+validate_legacy_checkout_env_or_die() {
+  local file=$1
+  local line key seen='|'
+
+  [[ ! -L $file ]] || \
+    die_input 'E_LEGACY_ENV' "legacy env must not be a symlink: $file"
+  [[ -f $file && -r $file ]] || \
+    die_input 'E_LEGACY_ENV' "legacy env is not a readable regular file: $file"
+
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line =~ ^[[:space:]]*$ ]] && continue
+    [[ $line =~ ^[[:space:]]*# ]] && continue
+    if [[ $line =~ ^[[:space:]]*export[[:space:]]+ ]]; then
+      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=${line#export}
+      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+    fi
+    [[ $line == *=* ]] || \
+      die_input 'E_LEGACY_ENV' "unsupported dotenv line in $file; use plain KEY=value lines or reconcile it manually"
+    key=${line%%=*}
+    key=$(printf '%s' "$key" | tr -d '[:space:]')
+    [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || \
+      die_input 'E_LEGACY_ENV' "unsupported dotenv key in $file: $key"
+    case $seen in
+      *"|$key|"*) die_input 'E_LEGACY_ENV' "$file contains duplicate active $key entries" ;;
+    esac
+    seen+="$key|"
+    if ! installer_legacy_env_key_is_supported "$key"; then
+      die_input 'E_LEGACY_ENV' \
+        "$file has unknown or unsupported active key $key; reconcile that compose override manually before migration; refusing to drop it automatically"
+    fi
+  done <"$file"
+}
+
+# Resolve a canonical key and its legacy alias without executing dotenv syntax.
+# Returns 0 when present and stores the value in DOTENV_ALIAS_VALUE. Divergent
+# active aliases are ambiguous and therefore fatal.
+dotenv_alias_value_or_die() {
+  local file=$1
+  local primary=$2
+  local alias=${3:-}
+  local error_code=$4
+  local primary_present=0 alias_present=0 primary_value='' alias_value='' rc
+
+  if dotenv_get "$file" "$primary"; then
+    primary_present=1
+    primary_value=$DOTENV_VALUE
+  else
+    rc=$?
+    [[ $rc == 1 ]] || die_input "$error_code" "$file contains duplicate active $primary entries"
+  fi
+
+  if [[ -n $alias ]]; then
+    if dotenv_get "$file" "$alias"; then
+      alias_present=1
+      alias_value=$DOTENV_VALUE
+    else
+      rc=$?
+      [[ $rc == 1 ]] || die_input "$error_code" "$file contains duplicate active $alias entries"
+    fi
+  fi
+
+  if ((primary_present && alias_present)) && [[ $primary_value != "$alias_value" ]]; then
+    die_input "$error_code" "$primary and $alias disagree in $file; reconcile them explicitly before migration"
+  fi
+
+  if ((primary_present)); then
+    DOTENV_ALIAS_VALUE=$primary_value
+    return 0
+  fi
+  if ((alias_present)); then
+    DOTENV_ALIAS_VALUE=$alias_value
+    return 0
+  fi
+  DOTENV_ALIAS_VALUE=''
+  return 1
+}
+
+# Migration precedence for non-secret settings is:
+#   explicit CLI/environment input > existing external env > legacy checkout env.
+# The external file is already the new authority, so a value there wins; a
+# missing value may still be imported from the legacy file.
+legacy_migration_resolve_value_or_die() {
+  local key=$1
+  local alias=${2:-}
+  local found=0
+  local value=''
+
+  if dotenv_alias_value_or_die "$INSTALLER_LEGACY_ENV_PATH" "$key" "$alias" 'E_LEGACY_ENV'; then
+    found=1
+    value=$DOTENV_ALIAS_VALUE
+  fi
+  if [[ -f $OPENFLARE_ENV_FILE ]]; then
+    if dotenv_alias_value_or_die "$OPENFLARE_ENV_FILE" "$key" "$alias" 'E_ENV_FILE'; then
+      found=1
+      value=$DOTENV_ALIAS_VALUE
+    fi
+  fi
+
+  LEGACY_MIGRATION_VALUE=$value
+  if ((found)); then
+    return 0
+  fi
+  return 1
+}
+
+legacy_migration_import_input() {
+  local var_name=$1
+  local key=$2
+  local alias=${3:-}
+
+  input_is_explicit "$var_name" && return 0
+  if legacy_migration_resolve_value_or_die "$key" "$alias"; then
+    printf -v "$var_name" '%s' "$LEGACY_MIGRATION_VALUE"
+  fi
+}
+
+legacy_migration_import_inputs() {
+  legacy_migration_import_input OPENFLARE_VERSION OPENFLARE_VERSION OPENFLARE_IMAGE_TAG
+  legacy_migration_import_input OPENFLARE_BASE_DOMAIN OPENFLARE_BASE_DOMAIN
+  legacy_migration_import_input OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN WORKERS_DOMAIN
+  legacy_migration_import_input OPENFLARE_CONSOLE_HOST OPENFLARE_CONSOLE_HOST CONSOLE_HOST
+  legacy_migration_import_input OPENFLARE_API_HOST OPENFLARE_API_HOST PLANE_API_HOST
+  legacy_migration_import_input OPENFLARE_ACME_EMAIL OPENFLARE_ACME_EMAIL VRT_TLS_EMAIL
+  legacy_migration_import_input OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_SERVER
+  legacy_migration_import_input OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_CERTIFICATES
+  legacy_migration_import_input OPENFLARE_ACME_CA_SERVER_NAME OPENFLARE_ACME_CA_SERVER_NAME
+  legacy_migration_import_input TRAEFIK_LOG_LEVEL TRAEFIK_LOG_LEVEL
+  legacy_migration_import_input OPENFLARE_PUBLIC_IPV4 OPENFLARE_PUBLIC_IPV4
+  legacy_migration_import_input OPENFLARE_CREATE_DNS_RECORDS OPENFLARE_CREATE_DNS_RECORDS
+  legacy_migration_import_input OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_UPDATER
+  legacy_migration_import_input OPENFLARE_ENABLE_GIT_DEPLOY OPENFLARE_ENABLE_GIT_DEPLOY
+  legacy_migration_import_input PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
+}
+
+legacy_migration_parse_compose_profiles_or_die() {
+  local profiles=$1
+  local error_code=$2
+  local profile rest
+
+  LEGACY_MIGRATION_PROFILE_UPDATE_ENABLED=0
+  LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED=0
+  [[ $profiles != *[[:space:]]* ]] || \
+    die_input "$error_code" 'COMPOSE_PROFILES must not contain whitespace during legacy env migration'
+  [[ $profiles != *, ]] || \
+    die_input "$error_code" 'COMPOSE_PROFILES contains an empty profile during legacy env migration'
+
+  rest=$profiles
+  while [[ -n $rest ]]; do
+    case $rest in
+      *,*)
+        profile=${rest%%,*}
+        rest=${rest#*,}
+        ;;
+      *)
+        profile=$rest
+        rest=''
+        ;;
+    esac
+    [[ -n $profile ]] || \
+      die_input "$error_code" 'COMPOSE_PROFILES contains an empty profile during legacy env migration'
+    case $profile in
+      tls)
+        ;;
+      update)
+        LEGACY_MIGRATION_PROFILE_UPDATE_ENABLED=1
+        ;;
+      gitdeploy)
+        LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED=1
+        ;;
+      *)
+        die_input "$error_code" \
+          "COMPOSE_PROFILES has unsupported profile $profile; only tls, update, and gitdeploy can be migrated safely"
+        ;;
+    esac
+  done
+}
+
+legacy_migration_validate_compose_profiles_or_die() {
+  local file=$1
+  local error_code=$2
+  local profiles rc
+
+  if dotenv_get "$file" COMPOSE_PROFILES; then
+    profiles=$DOTENV_VALUE
+  else
+    rc=$?
+    [[ $rc == 1 ]] && return 0
+    die_input "$error_code" "$file contains duplicate active COMPOSE_PROFILES entries"
+  fi
+
+  legacy_migration_parse_compose_profiles_or_die "$profiles" "$error_code"
+}
+
+# COMPOSE_PROFILES is the legacy indirect representation. A direct
+# OPENFLARE_ENABLE_* value is canonical installer input and wins over the
+# profile-derived default; explicit CLI/environment input still wins over both.
+legacy_migration_import_compose_profiles() {
+  local profiles update_enabled gitdeploy_enabled
+
+  legacy_migration_resolve_value_or_die COMPOSE_PROFILES || return 0
+  profiles=$LEGACY_MIGRATION_VALUE
+  legacy_migration_parse_compose_profiles_or_die "$profiles" 'E_LEGACY_ENV'
+  update_enabled=$LEGACY_MIGRATION_PROFILE_UPDATE_ENABLED
+  gitdeploy_enabled=$LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED
+
+  if ! input_is_explicit OPENFLARE_ENABLE_UPDATER && \
+     ! legacy_migration_resolve_value_or_die OPENFLARE_ENABLE_UPDATER; then
+    OPENFLARE_ENABLE_UPDATER=$update_enabled
+  fi
+  if ! input_is_explicit OPENFLARE_ENABLE_GIT_DEPLOY && \
+     ! legacy_migration_resolve_value_or_die OPENFLARE_ENABLE_GIT_DEPLOY; then
+    OPENFLARE_ENABLE_GIT_DEPLOY=$gitdeploy_enabled
+  fi
+}
+
+legacy_migration_import_secrets() {
+  local key value legacy_present external_present external_value rc minimum var_name
+
+  for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    value=''
+    external_value=''
+    legacy_present=0
+    external_present=0
+
+    if dotenv_get "$INSTALLER_LEGACY_ENV_PATH" "$key"; then
+      legacy_present=1
+      value=$DOTENV_VALUE
+    else
+      rc=$?
+      [[ $rc == 1 ]] || die_input 'E_LEGACY_ENV' "$INSTALLER_LEGACY_ENV_PATH contains duplicate active $key entries"
+    fi
+
+    if [[ -f $OPENFLARE_ENV_FILE ]]; then
+      if dotenv_get "$OPENFLARE_ENV_FILE" "$key"; then
+        external_present=1
+        external_value=$DOTENV_VALUE
+      else
+        rc=$?
+        [[ $rc == 1 ]] || die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate active $key entries"
+      fi
+    fi
+
+    if ((legacy_present && external_present)) && [[ $value != "$external_value" ]]; then
+      die_input 'E_LEGACY_ENV' \
+        "legacy and external env files differ for secret $key; refusing to choose a value or rotate it automatically"
+    fi
+
+    if ((legacy_present)); then
+      minimum=$(secret_minimum_length "$key")
+      validate_secret_material_or_die "$key" "$value" "$minimum"
+      var_name="INSTALLER_LEGACY_SECRET_$key"
+      printf -v "$var_name" '%s' "$value"
+      register_secret_value "$value"
+    fi
+  done
+}
+
+validate_legacy_migration_paths_or_die() {
+  validate_absolute_env_path_or_die OPENFLARE_INSTALL_DIR "$OPENFLARE_INSTALL_DIR"
+  validate_absolute_env_path_or_die OPENFLARE_CONFIG_ROOT "$OPENFLARE_CONFIG_ROOT"
+  validate_absolute_env_path_or_die OPENFLARE_ENV_FILE "$OPENFLARE_ENV_FILE"
+  [[ $OPENFLARE_INSTALL_DIR != / && $OPENFLARE_CONFIG_ROOT != / ]] || \
+    die_input 'E_CONFIG_PATH' 'install directory and config root must not be /'
+  [[ ! -L $OPENFLARE_INSTALL_DIR && ! -L $OPENFLARE_CONFIG_ROOT && ! -L $OPENFLARE_ENV_FILE ]] || \
+    die_input 'E_CONFIG_PATH' 'install directory, config root, and env file must not be symlinks'
+  if path_is_within "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_INSTALL_DIR"; then
+    die_input 'E_CONFIG_PATH' 'OPENFLARE_CONFIG_ROOT must be outside the exact release checkout'
+  fi
+  if [[ $OPENFLARE_ENV_FILE == "$OPENFLARE_CONFIG_ROOT" ]] || ! path_is_within "$OPENFLARE_ENV_FILE" "$OPENFLARE_CONFIG_ROOT"; then
+    die_input 'E_CONFIG_PATH' 'OPENFLARE_ENV_FILE must be inside OPENFLARE_CONFIG_ROOT so the updater container can read and atomically replace it'
+  fi
+  if path_is_within "$OPENFLARE_ENV_FILE" "$OPENFLARE_INSTALL_DIR"; then
+    die_input 'E_CONFIG_PATH' 'generated env configuration must be outside the exact release checkout'
+  fi
+}
+
 legacy_checkout_env_migration_hook() {
   local legacy_env="$OPENFLARE_INSTALL_DIR/.env"
+
+  validate_legacy_migration_paths_or_die
+  legacy_migration_reset_state
   [[ $legacy_env != "$OPENFLARE_ENV_FILE" ]] || return 0
   [[ -e $legacy_env || -L $legacy_env ]] || return 0
-  integration_gap \
-    'legacy checkout .env migration and compose-validated reconcile' \
-    'M5' \
-    "found $legacy_env; refusing to ignore or rewrite legacy installation state"
+
+  if [[ -e $OPENFLARE_ENV_FILE || -L $OPENFLARE_ENV_FILE ]]; then
+    [[ ! -L $OPENFLARE_ENV_FILE ]] || \
+      die_input 'E_CONFIG_PATH' "refusing symlink env file: $OPENFLARE_ENV_FILE"
+    [[ -f $OPENFLARE_ENV_FILE && -r $OPENFLARE_ENV_FILE ]] || \
+      die_input 'E_ENV_FILE' "env file is not readable: $OPENFLARE_ENV_FILE"
+    validate_existing_env_keys_or_die
+    legacy_migration_validate_compose_profiles_or_die "$OPENFLARE_ENV_FILE" 'E_ENV_FILE'
+  fi
+
+  validate_legacy_checkout_env_or_die "$legacy_env"
+  legacy_migration_validate_compose_profiles_or_die "$legacy_env" 'E_LEGACY_ENV'
+  INSTALLER_LEGACY_ENV_PATH=$legacy_env
+  legacy_migration_import_inputs
+  legacy_migration_import_compose_profiles
+  legacy_migration_import_secrets
+  INSTALLER_LEGACY_MIGRATION_ACTIVE=1
+  log_info "legacy env migration: imported supported values from $legacy_env; leaving it unchanged"
 }
 
 load_existing_cloudflare_tokens() {
@@ -222,10 +615,12 @@ secret_minimum_length() {
 }
 
 collect_or_generate_secrets() {
-  local key var_name value minimum rc
+  local key var_name value minimum rc legacy_var_name legacy_value
   validate_existing_env_keys_or_die
   for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
     var_name="SECRET_$key"
+    legacy_var_name="INSTALLER_LEGACY_SECRET_$key"
+    legacy_value=${!legacy_var_name:-}
     value=''
 
     if [[ -f $OPENFLARE_ENV_FILE ]]; then
@@ -245,6 +640,17 @@ collect_or_generate_secrets() {
           die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate $key entries"
           ;;
       esac
+    fi
+
+    if [[ -n $legacy_value ]]; then
+      if [[ -n $value && $value != "$legacy_value" ]]; then
+        die_input 'E_LEGACY_ENV' \
+          "legacy and external env files differ for secret $key; refusing to choose a value or rotate it automatically"
+      fi
+      if [[ -z $value ]]; then
+        value=$legacy_value
+        log_verbose "using migrated legacy secret: $key"
+      fi
     fi
 
     if [[ -z $value ]]; then

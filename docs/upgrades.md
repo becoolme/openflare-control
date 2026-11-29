@@ -378,11 +378,10 @@ bash scripts/updater-drill.sh
 
 ## Current integration boundary
 
-This document describes the updater-side contract now implemented in
-`apps/updater`. Full one-click operation additionally requires the compose
-file/installer to pass and mount `OPENFLARE_ENV_FILE` and
-`OPENFLARE_CONFIG_ROOT`, migrate legacy checkout env files, render generated
-Traefik configuration, and ship the real `scripts/all-in-one-reconcile.mjs`.
-Those integration pieces must also extend the manifest whenever they introduce
-new required inputs or release-train images (including the future gitdeploy
-services).
+This document describes the updater-side contract implemented in
+`apps/updater`. The compose file and one-click installer now pass and mount
+`OPENFLARE_ENV_FILE` and `OPENFLARE_CONFIG_ROOT`, migrate supported legacy
+checkout env files, render generated Traefik configuration, and ship
+`scripts/all-in-one-reconcile.mjs`. Future integration pieces must extend the
+manifest whenever they introduce new required inputs or release-train images
+(including the future gitdeploy services).
