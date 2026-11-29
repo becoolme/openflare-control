@@ -178,6 +178,15 @@ describe('containers wire emission', () => {
           imageName: 'registry.example.com/vrt/app:latest',
         },
       ],
+      [
+        {
+          className: 'Counter',
+          schedulingPolicy: 'default',
+          // Rust validates the 512-byte cap in bytes; UTF-16 length alone
+          // must not let an oversized non-ASCII reference through.
+          imageName: `${'镜'.repeat(170)}@sha256:${'c'.repeat(64)}`,
+        },
+      ],
     ] as const) {
       const built = build([containerView({ containers: containers as never })])
       expect(built.payload.tenants[0]!.workers).toEqual([])
@@ -219,5 +228,18 @@ describe('containers wire emission', () => {
       }),
     ])
     expect(dup.excluded).toHaveLength(1)
+
+    const oversizedUtf8Name = build([
+      containerView({
+        containers: [
+          {
+            className: 'Counter',
+            schedulingPolicy: 'durable_object',
+            namedImages: [{ name: '镜'.repeat(43), image }],
+          },
+        ],
+      }),
+    ])
+    expect(oversizedUtf8Name.excluded).toHaveLength(1)
   })
 })
