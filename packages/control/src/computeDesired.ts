@@ -196,7 +196,7 @@ export interface WorkerDesired {
 function validContainerImageReference(value: string): boolean {
   if (
     value.length === 0 ||
-    value.length > 512 ||
+    Buffer.byteLength(value, 'utf8') > 512 ||
     value.includes('://') ||
     [...value].some((ch) => {
       const c = ch.charCodeAt(0)
@@ -213,7 +213,7 @@ function validContainerImageReference(value: string): boolean {
 function validContainerImageName(value: string): boolean {
   return (
     value.length > 0 &&
-    value.length <= 128 &&
+    Buffer.byteLength(value, 'utf8') <= 128 &&
     [...value].every((ch) => {
       const c = ch.charCodeAt(0)
       return c >= 0x20 && c !== 0x7f
