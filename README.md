@@ -123,15 +123,16 @@ Details:
 linux/amd64 …` first, then compose uses the local images) or build for
   your arch with the dev override.
 - **In-panel updates**: the console has a read/write updater integration,
-  but the privileged updater sidecar is opt-in. Uncomment
-  `COMPOSE_PROFILES=update` in the generated `.env`, run `docker compose -f
-docker-compose.all-in-one.yml up -d`, then open **Settings** in the console
-  to check the release train and start an upgrade. The console never mounts
-  the Docker socket; only the narrow internal updater service does. See
-  [docs/upgrades.md](docs/upgrades.md) for how upgrades, rollback and
-  recovery work.
-- **Public exposure**: `--profile tls` adds Traefik on :80/:443 with
-  per-hostname Let's Encrypt certificates; see the compose file header.
+  but the privileged updater sidecar is opt-in and requires the external
+  config contract (`OPENFLARE_ENV_FILE` and `OPENFLARE_CONFIG_ROOT`, normally
+  under `/var/lib/openflare`). The console never mounts the Docker socket;
+  only the narrow internal updater service does. See
+  [docs/upgrades.md](docs/upgrades.md) for setup, upgrades, rollback and
+  recovery.
+- **Public exposure**: `--profile tls` adds Traefik on :80/:443 as a
+  file-provider edge. Routes and Cloudflare DNS-01 certificate configuration
+  must be rendered first; see
+  [the all-in-one TLS guide](deploy/docker/all-in-one/README.md#tls-file-provider).
   Without it everything stays on loopback (trusted-network dev mode).
 - **Building from source** instead of pulling: layer the dev override —
   `docker compose -f docker-compose.all-in-one.yml -f docker-compose.all-in-one.dev.yml up -d --build`
