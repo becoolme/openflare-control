@@ -8,6 +8,7 @@ import {
   VrtControlError,
   missingCapabilities,
   serializeBinding,
+  validAssetsBasePath,
   requiredCapabilities,
   workerDoClassNameSchema,
   bundleKeyFor,
@@ -137,6 +138,7 @@ const versionBody = z
       .optional(),
     assetsRouting: z.enum(['ASSETS_FIRST', 'WORKER_FIRST']).nullable().optional(),
     assetsRunWorkerFirst: z.array(z.string()).optional(),
+    assetsBasePath: z.string().max(1024).refine(validAssetsBasePath).nullable().optional(),
     exportedClassNames: z.array(workerDoClassNameSchema).optional(),
   })
   .strict()
@@ -372,13 +374,16 @@ async function createVersion(
     if (!secret) throw new VrtControlError(400, 'Secrets Store secret is not declared')
   }
 
+  const assetsBasePath = (body.assetsBasePath ?? '/') === '/' ? null : (body.assetsBasePath ?? null)
+
   for (const binding of body.bindings) {
     try {
       serializeBinding(
         binding as unknown as VrtBindingRecord,
         workerId,
         body.assetsRouting ?? null,
-        body.assetsRunWorkerFirst ?? []
+        body.assetsRunWorkerFirst ?? [],
+        assetsBasePath
       )
     } catch (error) {
       throw new VrtControlError(
@@ -463,6 +468,10 @@ async function createVersion(
     claimEnvName(String(workflow.binding), 'workflow')
   }
 
+  if (assetsBasePath !== null && body.assetsRouting == null) {
+    throw new VrtControlError(400, 'assetsBasePath requires assets routing')
+  }
+
   const fp = sha256(
     JSON.stringify({
       bindings: body.bindings,
@@ -483,6 +492,7 @@ async function createVersion(
       jsonVars,
       assetsRouting: body.assetsRouting ?? null,
       assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
+      assetsBasePath,
       exportedClassNames: body.exportedClassNames ?? [],
     })
   )
@@ -513,6 +523,7 @@ async function createVersion(
     jsonVars: Object.keys(jsonVars).length > 0 ? jsonVars : null,
     assetsRouting: body.assetsRouting ?? null,
     assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
+    assetsBasePath,
     exportedClassNames: body.exportedClassNames,
     createdById: 'plane-api',
   }
