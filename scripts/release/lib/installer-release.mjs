@@ -1,0 +1,465 @@
+// Installer release packaging and verification primitives.
+//
+// Contract (docs/one-click-installation.zh-CN.md §11.1/§17): every stable
+// release publishes a self-contained `install.sh` plus `install.sh.sha256`.
+// `scripts/install.sh` in the repository is only an entrypoint — it resolves
+// and sources scripts/install/lib/*.sh at runtime, which a curl-downloaded
+// single file cannot do. The bundle built here embeds every module verbatim
+// so the published asset is one self-contained bash script, with
+// OPENFLARE_INSTALLER_RELEASE_TAG set to exactly the release tag.
+//
+// Honesty boundaries, deliberately enforced here:
+//   - bundling is pure text assembly: installer code is never executed;
+//   - the only execution is `bash -n`, which parses without running;
+//   - sha256 is a transport/TOFU check (corruption, asset mismatch), never
+//     a supply-chain signature;
+//   - if scripts/install.sh stops matching the structural shape this parser
+//     understands, packaging fails loudly instead of guessing.
+
+import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+
+export class InstallerReleaseError extends Error {
+  constructor(code, message) {
+    super(message)
+    this.code = code
+  }
+}
+
+const fail = (code, message) => {
+  throw new InstallerReleaseError(code, message)
+}
+
+// Same strictness as the updater's release train: vMAJOR.MINOR.PATCH, no
+// prerelease/build suffix, no leading zeroes. Because the tag is embedded
+// into a single-quoted shell assignment, this strict shape is also what makes
+// the substitution injection-proof by construction.
+const STABLE_TAG_RE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+
+export function isStableReleaseTag(tag) {
+  return typeof tag === 'string' && STABLE_TAG_RE.test(tag)
+}
+
+export function assertStableReleaseTag(tag) {
+  if (!isStableReleaseTag(tag)) {
+    fail(
+      'E_TAG',
+      `${JSON.stringify(tag)} is not a strict stable release tag (vX.Y.Z, no prerelease/build, no leading zeroes)`
+    )
+  }
+  return tag
+}
+
+// --------------------------------------------------------------------------
+// Entrypoint structural parsing
+// --------------------------------------------------------------------------
+
+const DEV_MARKER_LINE = "OPENFLARE_INSTALLER_RELEASE_TAG='dev'"
+const MACHINERY_START_LINE = 'installer_script_dir() {'
+const FINALE_LINE = 'installer_main "$@"'
+const MODULE_LOOP_RE = /^for installer_module in ([a-z0-9_ ]+); do$/
+
+// The loader machinery between the prelude and the finale is stripped from
+// the bundle (a self-contained file must not resolve external modules). The
+// bundler only strips what it can account for line by line: comments, blank
+// lines, control-flow keywords, the known loader variables, the module
+// sourcing loop and its package-error diagnostics. Anything else means
+// scripts/install.sh grew behavior the bundle would silently lose — packaging
+// must fail and this inventory must be reviewed, never widened blindly.
+const LOADER_VARIABLES = new Set([
+  'INSTALLER_SCRIPT_DIR',
+  'INSTALLER_LIB_DIR',
+  'source_path',
+  'dir',
+  'link',
+  'installer_module_file',
+])
+const MACHINERY_LINE_RE = [
+  /^installer_script_dir\(\) \{$/,
+  /^}$/,
+  /^local\s+[a-z_][a-z0-9_ ]*(=[^\s]*)?$/i,
+  /^(if|elif|while|until) .+; (then|do)$/,
+  /^(else|fi|done|do)$/,
+  /^cd -- .+$/,
+  /^printf 'error\[E_INSTALLER_PACKAGE\].*$/,
+  /^exit 69$/,
+  /^\. "\$installer_module_file"$/,
+  /^unset installer_module installer_module_file$/,
+  /^return [01]$/,
+  /^\|\| return [01]$/,
+]
+
+function isMachineryLine(line) {
+  const trimmed = line.trim()
+  if (trimmed === '' || trimmed.startsWith('#')) return true
+  if (MODULE_LOOP_RE.test(trimmed)) return true
+  if (MACHINERY_LINE_RE.some((re) => re.test(trimmed))) return true
+  // assignments to known loader variables, optionally with a || return guard
+  const assign = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)=.*/)
+  if (assign && LOADER_VARIABLES.has(assign[1])) return true
+  // lines that only continue a loader-variable assignment with a fallback,
+  // e.g. `dir=$(cd ...) || return 1` is covered above; `|| return 1` alone
+  // is covered by the regex list.
+  return false
+}
+
+// Parse scripts/install.sh into { prelude, moduleNames, finale }.
+//   prelude     — everything before the loader machinery, kept verbatim
+//                 except the dev-marker substitution;
+//   moduleNames — the sourcing order, extracted from the loader's own
+//                 for-loop so packaging follows the entrypoint rather than
+//                 duplicating the order;
+//   finale      — the trailing `installer_main "$@"` invocation.
+export function parseEntrypoint(source) {
+  if (typeof source !== 'string' || source.length === 0) {
+    fail('E_ENTRYPOINT', 'install.sh entrypoint is empty')
+  }
+  if (source.includes('\r')) {
+    fail('E_ENTRYPOINT', 'install.sh contains CR characters — the bundle must stay LF-only')
+  }
+  const lines = source.split('\n')
+
+  const machineryStart = lines.indexOf(MACHINERY_START_LINE)
+  if (machineryStart === -1) {
+    fail(
+      'E_ENTRYPOINT_SHAPE',
+      `install.sh no longer contains the loader anchor ${JSON.stringify(MACHINERY_START_LINE)} — review the bundler contract`
+    )
+  }
+
+  // The finale must be exactly the last non-empty line.
+  let finaleIndex = -1
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].trim() !== '') {
+      finaleIndex = i
+      break
+    }
+  }
+  if (finaleIndex === -1 || lines[finaleIndex] !== FINALE_LINE) {
+    fail(
+      'E_ENTRYPOINT_SHAPE',
+      `install.sh must end with exactly ${JSON.stringify(FINALE_LINE)} as its last non-empty line`
+    )
+  }
+  if (lines.indexOf(FINALE_LINE) !== finaleIndex) {
+    fail(
+      'E_ENTRYPOINT_SHAPE',
+      `${JSON.stringify(FINALE_LINE)} appears more than once in install.sh`
+    )
+  }
+
+  const machineryLines = lines.slice(machineryStart, finaleIndex)
+  const loopLine = machineryLines.find((line) => MODULE_LOOP_RE.test(line.trim()))
+  if (!loopLine) {
+    fail(
+      'E_ENTRYPOINT_SHAPE',
+      'install.sh loader no longer declares its module order in a `for installer_module in …` loop'
+    )
+  }
+  const moduleNames = MODULE_LOOP_RE.exec(loopLine.trim())[1].split(/\s+/).filter(Boolean)
+  if (moduleNames.length === 0 || moduleNames.some((name) => !/^[a-z][a-z0-9_]*$/.test(name))) {
+    fail('E_ENTRYPOINT_SHAPE', `unexpected module list in install.sh loader: ${moduleNames}`)
+  }
+
+  const unrecognized = machineryLines.filter((line) => !isMachineryLine(line))
+  if (unrecognized.length > 0) {
+    fail(
+      'E_ENTRYPOINT_SHAPE',
+      'install.sh loader region contains line(s) the bundler cannot account for as module loading; ' +
+        'the bundle would silently drop them. Review scripts/release/lib/installer-release.mjs:\n' +
+        unrecognized.map((line) => `  ${line.trim()}`).join('\n')
+    )
+  }
+
+  const prelude = lines.slice(0, machineryStart).join('\n')
+  const devMarkerCount = prelude.split(DEV_MARKER_LINE).length - 1
+  if (devMarkerCount !== 1) {
+    fail(
+      'E_ENTRYPOINT_SHAPE',
+      `install.sh prelude must contain exactly one ${JSON.stringify(DEV_MARKER_LINE)} dev marker, found ${devMarkerCount}`
+    )
+  }
+
+  return { prelude, moduleNames, finale: FINALE_LINE }
+}
+
+// --------------------------------------------------------------------------
+// Bundle assembly
+// --------------------------------------------------------------------------
+
+// Build the self-contained installer bundle. Pure text assembly — nothing
+// here executes installer code. `moduleSources` maps module name → content
+// for every name in the entrypoint's own sourcing order.
+export function buildInstallerBundle({ entrypointSource, moduleSources, tag }) {
+  assertStableReleaseTag(tag)
+  const { prelude, moduleNames, finale } = parseEntrypoint(entrypointSource)
+
+  for (const name of moduleNames) {
+    const content = moduleSources?.[name]
+    if (typeof content !== 'string' || content.length === 0) {
+      fail('E_MODULE', `installer module is missing or empty: install/lib/${name}.sh`)
+    }
+    if (content.includes('\r')) {
+      fail(
+        'E_MODULE',
+        `install/lib/${name}.sh contains CR characters — the bundle must stay LF-only`
+      )
+    }
+    if (!content.endsWith('\n')) {
+      fail('E_MODULE', `install/lib/${name}.sh must end with exactly one newline`)
+    }
+  }
+
+  const taggedPrelude = prelude.replace(DEV_MARKER_LINE, `OPENFLARE_INSTALLER_RELEASE_TAG='${tag}'`)
+  if (taggedPrelude === prelude) {
+    fail('E_ENTRYPOINT_SHAPE', 'dev marker substitution did not apply — this is a bug')
+  }
+
+  const parts = [
+    taggedPrelude,
+    '\n# --------------------------------------------------------------------------',
+    `# Self-contained installer bundle for OpenFlare ${tag}.`,
+    "# Every install/lib module is embedded verbatim below in the entrypoint's",
+    '# own sourcing order; this file never reads scripts/install/lib at runtime.',
+    '# Regenerate with scripts/release/package-installer.mjs — do not edit.',
+    '',
+  ]
+  for (const name of moduleNames) {
+    parts.push(`# ---- begin bundled module: install/lib/${name}.sh ----`)
+    parts.push(moduleSources[name].replace(/\n$/, ''))
+    parts.push(`# ---- end bundled module: install/lib/${name}.sh ----`)
+    parts.push('')
+  }
+  parts.push(finale)
+  parts.push('')
+  return parts.join('\n')
+}
+
+// Static invariants the bundle must satisfy. These complement (never
+// replace) `bash -n` and behavioral smoke tests.
+export function validateBundleStatics(bundle, tag) {
+  const problems = []
+  const tagLine = `OPENFLARE_INSTALLER_RELEASE_TAG='${tag}'`
+  const tagCount = bundle.split(tagLine).length - 1
+  if (tagCount !== 1) problems.push(`expected exactly one ${tagLine}, found ${tagCount}`)
+  if (bundle.includes(DEV_MARKER_LINE)) problems.push('dev marker survived packaging')
+  for (const remnant of ['INSTALLER_LIB_DIR', 'installer_module_file', 'E_INSTALLER_PACKAGE']) {
+    if (bundle.includes(remnant)) {
+      problems.push(`loader machinery remnant survived stripping: ${remnant}`)
+    }
+  }
+  if (!bundle.startsWith('#!/usr/bin/env bash\n')) problems.push('bundle lost the bash shebang')
+  if (!bundle.endsWith('installer_main "$@"\n'))
+    problems.push('bundle lost the installer_main finale')
+  if (problems.length > 0) {
+    fail(
+      'E_BUNDLE',
+      `bundle invariant violation(s):\n${problems.map((p) => `  - ${p}`).join('\n')}`
+    )
+  }
+  return true
+}
+
+// `bash -n` parses without executing — the strongest check we may run here,
+// because executing the bundle is deliberately out of bounds for packaging.
+export function bashSyntaxCheck(bundle, { spawnImpl = spawnSync } = {}) {
+  const result = spawnImpl('bash', ['-n', '/dev/stdin'], {
+    input: bundle,
+    encoding: 'utf8',
+  })
+  if (result.error) {
+    fail('E_BASH', `unable to run bash -n: ${result.error.message}`)
+  }
+  if (result.status !== 0) {
+    fail('E_BASH', `bash -n rejected the bundle:\n${result.stderr}`)
+  }
+  return true
+}
+
+export function extractEmbeddedReleaseTag(bundle) {
+  const matches = [...bundle.matchAll(/^OPENFLARE_INSTALLER_RELEASE_TAG='([^']*)'$/gm)]
+  if (matches.length !== 1) {
+    fail(
+      'E_BUNDLE',
+      `expected exactly one embedded OPENFLARE_INSTALLER_RELEASE_TAG assignment, found ${matches.length}`
+    )
+  }
+  return matches[0][1]
+}
+
+// --------------------------------------------------------------------------
+// sha256 asset format — transport/TOFU verification only, never a
+// supply-chain signature. The format is coreutils-compatible so users can
+// verify with `sha256sum -c install.sh.sha256` in the download directory.
+// --------------------------------------------------------------------------
+
+export function sha256Hex(content) {
+  return createHash('sha256').update(content).digest('hex')
+}
+
+export function formatSha256Asset(hash, filename = 'install.sh') {
+  if (!/^[0-9a-f]{64}$/.test(hash)) fail('E_SHA256', `invalid sha256 hex: ${hash}`)
+  return `${hash}  ${filename}\n`
+}
+
+export function parseSha256Asset(text) {
+  const trimmed = typeof text === 'string' ? text.trim() : ''
+  const match = /^([0-9a-f]{64}) [ *](\S+)$/.exec(trimmed)
+  if (!match) {
+    fail('E_SHA256', 'install.sh.sha256 is not in `<sha256>  install.sh` format')
+  }
+  return { hash: match[1], filename: match[2] }
+}
+
+// Verify a downloaded asset pair against the release contract. Pure — the
+// caller supplies the bytes. Returns a report; throws InstallerReleaseError
+// on hard misalignment. `expectedBundle` is the locally repackaged bundle
+// when available: the build is deterministic, so any byte difference means
+// the published asset is not what this tag produces.
+export function verifyInstallerAssetPair({ installSh, sha256Asset, tag, expectedBundle = null }) {
+  assertStableReleaseTag(tag)
+  const errors = []
+  const warnings = []
+
+  let parsed = null
+  try {
+    parsed = parseSha256Asset(sha256Asset)
+  } catch (error) {
+    errors.push(error.message)
+  }
+  if (parsed && parsed.filename !== 'install.sh') {
+    errors.push(`install.sh.sha256 references ${parsed.filename}, not install.sh`)
+  }
+
+  const actualHash = sha256Hex(installSh)
+  if (parsed && parsed.hash !== actualHash) {
+    errors.push(
+      `published install.sh does not match its published sha256 (asset ${parsed.hash}, actual ${actualHash})`
+    )
+  }
+
+  let embedded = null
+  try {
+    embedded = extractEmbeddedReleaseTag(installSh)
+  } catch (error) {
+    errors.push(error.message)
+  }
+  if (embedded && embedded !== tag) {
+    errors.push(
+      `installer embeds release tag ${embedded}, not ${tag} — installer/release misalignment`
+    )
+  }
+
+  if (expectedBundle !== null) {
+    if (expectedBundle === installSh) {
+      // byte-identical reproduction from the release tag's own content
+    } else {
+      errors.push(
+        'published install.sh is not byte-identical to a local repackaging of the same tag — ' +
+          'either the deterministic build is broken or the asset was replaced after publication'
+      )
+    }
+  } else {
+    warnings.push('no local repackaging supplied — byte reproducibility not verified')
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    sha256: actualHash,
+    embeddedTag: embedded,
+  }
+}
+
+// --------------------------------------------------------------------------
+// GitHub release asset retrieval — plain downloads, no API rate-limit
+// surface. fetchImpl is injectable so tests never touch the network.
+// --------------------------------------------------------------------------
+
+export function releaseAssetUrl({ owner, repo, tag, asset }) {
+  return `https://github.com/${owner}/${repo}/releases/download/${tag}/${asset}`
+}
+
+export function parseGitHubRemote(remoteUrl) {
+  const url = String(remoteUrl ?? '').trim()
+  const ssh = /^git@github\.com:([^/]+)\/([^/]+?)(?:\.git)?$/.exec(url)
+  if (ssh) return { owner: ssh[1], repo: ssh[2] }
+  const https = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?$/.exec(url)
+  if (https) return { owner: https[1], repo: https[2] }
+  return null
+}
+
+async function downloadAsset({ owner, repo, tag, asset, fetchImpl }) {
+  const url = releaseAssetUrl({ owner, repo, tag, asset })
+  const response = await fetchImpl(url, { redirect: 'follow' })
+  if (response.status === 404) return { missing: true, url }
+  if (!response.ok) {
+    throw new InstallerReleaseError(
+      'E_DOWNLOAD',
+      `${asset}: unexpected HTTP ${response.status} from ${url}`
+    )
+  }
+  return { missing: false, url, text: await response.text() }
+}
+
+// Verify the installer asset contract of a published GitHub release.
+// Hard failures: missing install.sh / install.sh.sha256, sha256 mismatch,
+// embedded-tag mismatch, byte-reproducibility mismatch. The image digest
+// record is informational — its absence warns but does not fail.
+export async function verifyReleaseInstallerAssets({
+  owner,
+  repo,
+  tag,
+  fetchImpl = fetch,
+  expectedBundle = null,
+}) {
+  assertStableReleaseTag(tag)
+  const errors = []
+  const warnings = []
+
+  const installSh = await downloadAsset({ owner, repo, tag, asset: 'install.sh', fetchImpl })
+  const sha256Asset = await downloadAsset({
+    owner,
+    repo,
+    tag,
+    asset: 'install.sh.sha256',
+    fetchImpl,
+  })
+  for (const result of [installSh, sha256Asset]) {
+    if (result.missing) {
+      errors.push(
+        `release ${tag} is missing ${result.url.split('/').pop()} — the installer asset contract is not published`
+      )
+    }
+  }
+
+  let pairReport = null
+  if (!installSh.missing && !sha256Asset.missing) {
+    pairReport = verifyInstallerAssetPair({
+      installSh: installSh.text,
+      sha256Asset: sha256Asset.text,
+      tag,
+      expectedBundle,
+    })
+    errors.push(...pairReport.errors)
+    warnings.push(...pairReport.warnings)
+  }
+
+  const digests = await downloadAsset({ owner, repo, tag, asset: 'image-digests.txt', fetchImpl })
+  let digestCount = 0
+  if (digests.missing) {
+    warnings.push('release carries no image-digests.txt — build-time digests were not recorded')
+  } else {
+    digestCount = digests.text.split('\n').filter((line) => line.includes('@sha256:')).length
+    if (digestCount === 0) warnings.push('image-digests.txt records no image digests')
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    sha256: pairReport?.sha256 ?? null,
+    digestCount,
+  }
+}

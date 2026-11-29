@@ -15,6 +15,7 @@ test('the checked-in release requirements manifest is valid schema v1', async ()
   assert.equal(manifest.schemaVersion, 1)
   assert.ok(manifest.requiredEnv.some((entry) => entry.key === 'OPENFLARE_ENV_FILE'))
   assert.equal(manifest.reconcile.script, 'scripts/all-in-one-reconcile.mjs')
+  assert.equal(manifest.reconcile.required, true)
 })
 
 test('manifest parsing is strict and deterministic', () => {
