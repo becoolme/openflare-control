@@ -1,0 +1,506 @@
+# shellcheck shell=bash
+# CLI/environment parsing, defaults, and interactive input collection.
+
+if [[ -n ${OPENFLARE_INSTALL_ARGS_SH:-} ]]; then
+  return 0
+fi
+OPENFLARE_INSTALL_ARGS_SH=1
+
+installer_usage() {
+  cat <<'USAGE'
+Usage: install.sh --release-tag vX.Y.Z --base-domain example.com --acme-email admin@example.com [options]
+
+Required unless supplied by environment:
+  --release-tag TAG             exact release tag (env OPENFLARE_VERSION)
+  --base-domain DOMAIN          installation base domain
+  --acme-email EMAIL            ACME account email
+  --cloudflare-zone-api-token T  Zone Read token (env preferred)
+  --cloudflare-dns-api-token T   DNS Edit token (env preferred)
+
+Common options:
+  --worker-base-domain DOMAIN   default: base domain
+  --console-host HOST           default: console.<base-domain>
+  --api-host HOST | --no-api-host
+  --public-ipv4 ADDRESS         override public IPv4 detection
+  --install-dir PATH            default: /opt/openflare
+  --config-root PATH            default: /var/lib/openflare
+  --env-file PATH               default: <config-root>/.env
+  --create-dns | --create-dns-records | --no-create-dns-records
+  --enable-updater | --disable-updater
+  --enable-git-deploy | --disable-git-deploy
+  --reconfigure                 update non-secret configuration only
+  --skip-dns-check              mark result DNS_CHECK_SKIPPED
+  --install-docker              allow Docker installation on supported Debian/Ubuntu
+  --stage STAGE                 preflight, checkout, configure, install (default)
+  --preflight-only              equivalent to --stage preflight
+  --configure-only              equivalent to --stage configure
+  --dry-run                     print writes/commands without changing the host
+  --verbose                     debug logging
+  --non-interactive             never prompt
+  --installer-version           print installer build
+  --help                        show this help
+
+Advanced options:
+  --repo-url URL                release git remote
+  --traefik-static-config PATH
+  --traefik-dynamic-dir PATH
+  --acme-ca-server URL
+  --reserved-worker-labels LIST
+  --github-webhook-host HOST
+  --github-app-id ID
+  --github-app-private-key-path PATH
+  --github-webhook-secret-path PATH
+
+Flags override environment variables. Secret tokens should be supplied through
+the environment rather than command-line arguments.
+USAGE
+}
+
+installer_mark_environment_inputs() {
+  local var explicit_var
+  local tracked=(
+    OPENFLARE_VERSION OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN
+    OPENFLARE_CONSOLE_HOST OPENFLARE_API_HOST OPENFLARE_ACME_EMAIL
+    OPENFLARE_ACME_CA_SERVER OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS
+    OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST
+  )
+
+  for var in "${tracked[@]}"; do
+    explicit_var="INPUT_EXPLICIT_$var"
+    if declare -p "$var" >/dev/null 2>&1; then
+      printf -v "$explicit_var" '%s' 1
+    else
+      printf -v "$explicit_var" '%s' 0
+    fi
+  done
+}
+
+installer_init_defaults() {
+  installer_mark_environment_inputs
+  INSTALLER_DRY_RUN=${OPENFLARE_INSTALLER_DRY_RUN:-0}
+  INSTALLER_VERBOSE=${OPENFLARE_INSTALLER_VERBOSE:-0}
+  INSTALLER_NON_INTERACTIVE=${OPENFLARE_INSTALLER_NON_INTERACTIVE:-0}
+  INSTALLER_RECONFIGURE=${OPENFLARE_RECONFIGURE:-0}
+  INSTALLER_STAGE=${OPENFLARE_INSTALLER_STAGE:-install}
+  INSTALLER_SKIP_DNS_CHECK=${OPENFLARE_SKIP_DNS_CHECK:-0}
+  INSTALLER_DNS_CHECK_SKIPPED=0
+
+  OPENFLARE_INSTALL_DIR=${OPENFLARE_INSTALL_DIR:-/opt/openflare}
+  OPENFLARE_REPO_URL=${OPENFLARE_REPO_URL:-https://github.com/becoolme/openflare-control.git}
+  OPENFLARE_CONFIG_ROOT=${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+  OPENFLARE_INSTALL_DOCKER=${OPENFLARE_INSTALL_DOCKER:-0}
+  OPENFLARE_CREATE_DNS_RECORDS=${OPENFLARE_CREATE_DNS_RECORDS:-0}
+  OPENFLARE_ENABLE_UPDATER=${OPENFLARE_ENABLE_UPDATER:-0}
+  OPENFLARE_ENABLE_GIT_DEPLOY=${OPENFLARE_ENABLE_GIT_DEPLOY:-0}
+  OPENFLARE_ACME_CA_SERVER=${OPENFLARE_ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
+  PLANE_RESERVED_WORKER_LABELS=${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
+
+  INSTALLER_ENV_FILE_EXPLICIT=0
+  INSTALLER_TRAEFIK_STATIC_EXPLICIT=0
+  INSTALLER_TRAEFIK_DYNAMIC_EXPLICIT=0
+  if [[ -n ${OPENFLARE_ENV_FILE+x} ]]; then
+    INSTALLER_ENV_FILE_EXPLICIT=1
+  fi
+  if [[ -n ${OPENFLARE_TRAEFIK_STATIC_CONFIG+x} ]]; then
+    INSTALLER_TRAEFIK_STATIC_EXPLICIT=1
+  fi
+  if [[ -n ${OPENFLARE_TRAEFIK_DYNAMIC_DIR+x} ]]; then
+    INSTALLER_TRAEFIK_DYNAMIC_EXPLICIT=1
+  fi
+
+  INSTALLER_PUBLIC_IPV4_EXPLICIT=0
+  if [[ -n ${OPENFLARE_PUBLIC_IPV4:-} ]]; then
+    INSTALLER_PUBLIC_IPV4_EXPLICIT=1
+  fi
+}
+
+installer_resolve_derived_paths() {
+  if [[ $INSTALLER_ENV_FILE_EXPLICIT == 0 ]]; then
+    OPENFLARE_ENV_FILE="$OPENFLARE_CONFIG_ROOT/.env"
+  fi
+  if [[ $INSTALLER_TRAEFIK_STATIC_EXPLICIT == 0 ]]; then
+    OPENFLARE_TRAEFIK_STATIC_CONFIG="$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
+  fi
+  if [[ $INSTALLER_TRAEFIK_DYNAMIC_EXPLICIT == 0 ]]; then
+    OPENFLARE_TRAEFIK_DYNAMIC_DIR="$OPENFLARE_CONFIG_ROOT/config/traefik-dynamic"
+  fi
+}
+
+installer_mark_cli_inputs() {
+  local arg
+  for arg in "$@"; do
+    case $arg in
+      --release-tag|--release-tag=*|--openflare-version|--openflare-version=*)
+        INPUT_EXPLICIT_OPENFLARE_VERSION=1 ;;
+      --base-domain|--base-domain=*)
+        INPUT_EXPLICIT_OPENFLARE_BASE_DOMAIN=1 ;;
+      --worker-base-domain|--worker-base-domain=*)
+        INPUT_EXPLICIT_OPENFLARE_WORKER_BASE_DOMAIN=1 ;;
+      --console-host|--console-host=*)
+        INPUT_EXPLICIT_OPENFLARE_CONSOLE_HOST=1 ;;
+      --api-host|--api-host=*|--no-api-host)
+        INPUT_EXPLICIT_OPENFLARE_API_HOST=1 ;;
+      --acme-email|--acme-email=*)
+        INPUT_EXPLICIT_OPENFLARE_ACME_EMAIL=1 ;;
+      --acme-ca-server|--acme-ca-server=*)
+        INPUT_EXPLICIT_OPENFLARE_ACME_CA_SERVER=1 ;;
+      --public-ipv4|--public-ipv4=*)
+        INPUT_EXPLICIT_OPENFLARE_PUBLIC_IPV4=1 ;;
+      --create-dns|--create-dns-records|--no-create-dns-records)
+        INPUT_EXPLICIT_OPENFLARE_CREATE_DNS_RECORDS=1 ;;
+      --enable-updater|--disable-updater)
+        INPUT_EXPLICIT_OPENFLARE_ENABLE_UPDATER=1 ;;
+      --enable-git-deploy|--disable-git-deploy)
+        INPUT_EXPLICIT_OPENFLARE_ENABLE_GIT_DEPLOY=1 ;;
+      --reserved-worker-labels|--reserved-worker-labels=*)
+        INPUT_EXPLICIT_PLANE_RESERVED_WORKER_LABELS=1 ;;
+      --github-webhook-host|--github-webhook-host=*)
+        INPUT_EXPLICIT_OPENFLARE_GITHUB_WEBHOOK_HOST=1 ;;
+    esac
+  done
+}
+
+installer_parse_args() {
+  installer_mark_cli_inputs "$@"
+  while (($#)); do
+    local arg=$1
+    case $arg in
+      --help|-h)
+        installer_usage
+        exit 0
+        ;;
+      --installer-version)
+        printf '%s\n' "${OPENFLARE_INSTALLER_VERSION:-dev}"
+        exit 0
+        ;;
+      --release-tag|--openflare-version)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_VERSION=$1
+        ;;
+      --release-tag=*|--openflare-version=*)
+        OPENFLARE_VERSION=${arg#*=}
+        ;;
+      --install-dir)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_INSTALL_DIR=$1
+        ;;
+      --install-dir=*)
+        OPENFLARE_INSTALL_DIR=${arg#*=}
+        ;;
+      --config-root)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_CONFIG_ROOT=$1
+        ;;
+      --config-root=*)
+        OPENFLARE_CONFIG_ROOT=${arg#*=}
+        ;;
+      --env-file)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_ENV_FILE=$1
+        INSTALLER_ENV_FILE_EXPLICIT=1
+        ;;
+      --env-file=*)
+        OPENFLARE_ENV_FILE=${arg#*=}
+        INSTALLER_ENV_FILE_EXPLICIT=1
+        ;;
+      --traefik-static-config)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_TRAEFIK_STATIC_CONFIG=$1
+        INSTALLER_TRAEFIK_STATIC_EXPLICIT=1
+        ;;
+      --traefik-static-config=*)
+        OPENFLARE_TRAEFIK_STATIC_CONFIG=${arg#*=}
+        INSTALLER_TRAEFIK_STATIC_EXPLICIT=1
+        ;;
+      --traefik-dynamic-dir)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_TRAEFIK_DYNAMIC_DIR=$1
+        INSTALLER_TRAEFIK_DYNAMIC_EXPLICIT=1
+        ;;
+      --traefik-dynamic-dir=*)
+        OPENFLARE_TRAEFIK_DYNAMIC_DIR=${arg#*=}
+        INSTALLER_TRAEFIK_DYNAMIC_EXPLICIT=1
+        ;;
+      --base-domain)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_BASE_DOMAIN=$1
+        ;;
+      --base-domain=*)
+        OPENFLARE_BASE_DOMAIN=${arg#*=}
+        ;;
+      --worker-base-domain)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_WORKER_BASE_DOMAIN=$1
+        ;;
+      --worker-base-domain=*)
+        OPENFLARE_WORKER_BASE_DOMAIN=${arg#*=}
+        ;;
+      --console-host)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_CONSOLE_HOST=$1
+        ;;
+      --console-host=*)
+        OPENFLARE_CONSOLE_HOST=${arg#*=}
+        ;;
+      --api-host)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_API_HOST=$1
+        ;;
+      --api-host=*)
+        OPENFLARE_API_HOST=${arg#*=}
+        ;;
+      --no-api-host)
+        OPENFLARE_API_HOST=''
+        ;;
+      --acme-email)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_ACME_EMAIL=$1
+        ;;
+      --acme-email=*)
+        OPENFLARE_ACME_EMAIL=${arg#*=}
+        ;;
+      --acme-ca-server)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_ACME_CA_SERVER=$1
+        ;;
+      --acme-ca-server=*)
+        OPENFLARE_ACME_CA_SERVER=${arg#*=}
+        ;;
+      --public-ipv4)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_PUBLIC_IPV4=$1
+        INSTALLER_PUBLIC_IPV4_EXPLICIT=1
+        ;;
+      --public-ipv4=*)
+        OPENFLARE_PUBLIC_IPV4=${arg#*=}
+        INSTALLER_PUBLIC_IPV4_EXPLICIT=1
+        ;;
+      --cloudflare-zone-api-token)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=$1
+        ;;
+      --cloudflare-zone-api-token=*)
+        OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=${arg#*=}
+        ;;
+      --cloudflare-dns-api-token)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=$1
+        ;;
+      --cloudflare-dns-api-token=*)
+        OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=${arg#*=}
+        ;;
+      --create-dns|--create-dns-records)
+        OPENFLARE_CREATE_DNS_RECORDS=1
+        ;;
+      --no-create-dns-records)
+        OPENFLARE_CREATE_DNS_RECORDS=0
+        ;;
+      --enable-updater)
+        OPENFLARE_ENABLE_UPDATER=1
+        ;;
+      --disable-updater)
+        OPENFLARE_ENABLE_UPDATER=0
+        ;;
+      --enable-git-deploy)
+        OPENFLARE_ENABLE_GIT_DEPLOY=1
+        ;;
+      --disable-git-deploy)
+        OPENFLARE_ENABLE_GIT_DEPLOY=0
+        ;;
+      --github-webhook-host)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_GITHUB_WEBHOOK_HOST=$1
+        ;;
+      --github-webhook-host=*)
+        OPENFLARE_GITHUB_WEBHOOK_HOST=${arg#*=}
+        ;;
+      --github-app-id)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_GITHUB_APP_ID=$1
+        ;;
+      --github-app-id=*)
+        OPENFLARE_GITHUB_APP_ID=${arg#*=}
+        ;;
+      --github-app-private-key-path)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=$1
+        ;;
+      --github-app-private-key-path=*)
+        OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=${arg#*=}
+        ;;
+      --github-webhook-secret-path)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=$1
+        ;;
+      --github-webhook-secret-path=*)
+        OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=${arg#*=}
+        ;;
+      --reserved-worker-labels)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        PLANE_RESERVED_WORKER_LABELS=$1
+        ;;
+      --reserved-worker-labels=*)
+        PLANE_RESERVED_WORKER_LABELS=${arg#*=}
+        ;;
+      --repo-url)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_REPO_URL=$1
+        ;;
+      --repo-url=*)
+        OPENFLARE_REPO_URL=${arg#*=}
+        ;;
+      --stage)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        INSTALLER_STAGE=$1
+        ;;
+      --stage=*)
+        INSTALLER_STAGE=${arg#*=}
+        ;;
+      --preflight-only)
+        INSTALLER_STAGE=preflight
+        ;;
+      --configure-only)
+        INSTALLER_STAGE=configure
+        ;;
+      --reconfigure)
+        INSTALLER_RECONFIGURE=1
+        ;;
+      --skip-dns-check)
+        INSTALLER_SKIP_DNS_CHECK=1
+        ;;
+      --install-docker)
+        OPENFLARE_INSTALL_DOCKER=1
+        ;;
+      --no-install-docker)
+        OPENFLARE_INSTALL_DOCKER=0
+        ;;
+      --dry-run)
+        INSTALLER_DRY_RUN=1
+        ;;
+      --verbose|-v)
+        INSTALLER_VERBOSE=1
+        ;;
+      --non-interactive)
+        INSTALLER_NON_INTERACTIVE=1
+        ;;
+      --)
+        shift
+        (($# == 0)) || die_usage 'E_CLI' "unexpected positional argument: $1"
+        break
+        ;;
+      --*)
+        die_usage 'E_CLI' "unknown option: $arg"
+        ;;
+      *)
+        die_usage 'E_CLI' "unexpected positional argument: $arg"
+        ;;
+    esac
+    shift
+  done
+}
+
+installer_is_interactive() {
+  [[ $INSTALLER_NON_INTERACTIVE != 1 ]] || return 1
+  [[ -t 0 || -t 1 || -t 2 ]] || return 1
+  [[ -r /dev/tty && -w /dev/tty ]] || return 1
+  return 0
+}
+
+installer_prompt_value() {
+  local var_name=$1
+  local label=$2
+  local default_value=${3:-}
+  local secret=${4:-0}
+  local current input prompt
+
+  current=${!var_name:-}
+  [[ -z $current ]] || return 0
+
+  prompt="$label"
+  if [[ -n $default_value ]]; then
+    prompt="$prompt [$default_value]"
+  fi
+  prompt="$prompt: "
+
+  printf '%s' "$prompt" >/dev/tty
+  if [[ $secret == 1 ]]; then
+    IFS= read -r -s input </dev/tty || return 1
+    printf '\n' >/dev/tty
+  else
+    IFS= read -r input </dev/tty || return 1
+  fi
+  if [[ -z $input ]]; then
+    input=$default_value
+  fi
+  printf -v "$var_name" '%s' "$input"
+  return 0
+}
+
+installer_prompt_missing_inputs() {
+  if ! installer_is_interactive; then
+    local missing=()
+    [[ -n ${OPENFLARE_VERSION:-} ]] || missing+=(OPENFLARE_VERSION)
+    [[ -n ${OPENFLARE_BASE_DOMAIN:-} ]] || missing+=(OPENFLARE_BASE_DOMAIN)
+    [[ -n ${OPENFLARE_ACME_EMAIL:-} ]] || missing+=(OPENFLARE_ACME_EMAIL)
+    [[ -n ${OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN:-} ]] || missing+=(OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN)
+    [[ -n ${OPENFLARE_CLOUDFLARE_DNS_API_TOKEN:-} ]] || missing+=(OPENFLARE_CLOUDFLARE_DNS_API_TOKEN)
+
+    if ((${#missing[@]})); then
+      local joined
+      joined=$(printf '%s ' "${missing[@]}")
+      die_input 'E_INPUT_REQUIRED' "missing required input: ${joined% }" "$INSTALLER_EXIT_NOINPUT"
+    fi
+    return 0
+  fi
+
+  installer_prompt_value OPENFLARE_VERSION 'Release tag' '' 0 || \
+    die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_VERSION' "$INSTALLER_EXIT_NOINPUT"
+  installer_prompt_value OPENFLARE_BASE_DOMAIN 'Base domain' '' 0 || \
+    die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_BASE_DOMAIN' "$INSTALLER_EXIT_NOINPUT"
+
+  local default_worker=${OPENFLARE_WORKER_BASE_DOMAIN:-${OPENFLARE_BASE_DOMAIN:-}}
+  installer_prompt_value OPENFLARE_WORKER_BASE_DOMAIN 'Worker base domain' "$default_worker" 0 || \
+    die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_WORKER_BASE_DOMAIN' "$INSTALLER_EXIT_NOINPUT"
+
+  local default_console=${OPENFLARE_CONSOLE_HOST:-}
+  if [[ -z $default_console && -n ${OPENFLARE_BASE_DOMAIN:-} ]]; then
+    default_console="console.${OPENFLARE_BASE_DOMAIN}"
+  fi
+  installer_prompt_value OPENFLARE_CONSOLE_HOST 'Console host' "$default_console" 0 || \
+    die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_CONSOLE_HOST' "$INSTALLER_EXIT_NOINPUT"
+
+  local default_email=''
+  if [[ -n ${OPENFLARE_BASE_DOMAIN:-} ]]; then
+    default_email="admin@${OPENFLARE_BASE_DOMAIN}"
+  fi
+  installer_prompt_value OPENFLARE_ACME_EMAIL 'ACME email' "$default_email" 0 || \
+    die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_ACME_EMAIL' "$INSTALLER_EXIT_NOINPUT"
+
+  installer_prompt_value OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN 'Cloudflare Zone Read token' '' 1 || \
+    die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN' "$INSTALLER_EXIT_NOINPUT"
+  installer_prompt_value OPENFLARE_CLOUDFLARE_DNS_API_TOKEN 'Cloudflare DNS Edit token' '' 1 || \
+    die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_CLOUDFLARE_DNS_API_TOKEN' "$INSTALLER_EXIT_NOINPUT"
+}
