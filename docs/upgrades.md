@@ -123,6 +123,24 @@ error text and log state explicitly whether the rollback completed:
   noise. Zero-downtime is a multi-cell draining concern, not a single-node
   compose concern.
 
+## Bootstrap: the first upgrade is manual
+
+The updater itself first ships in the release that introduces it. A
+deployment pinned to an older release has no updater service in its compose
+file at all, so the panel cannot drive the upgrade **into** that first
+updater-bearing release — there is nothing running that could perform it.
+
+The path is therefore:
+
+1. upgrade **manually once** (fetch tags, checkout the new release, pin
+   `OPENFLARE_IMAGE_TAG`, `docker compose -f docker-compose.all-in-one.yml
+up -d` — the same sequence the updater automates), opting into the
+   `update` profile;
+2. every upgrade after that is panel-driven.
+
+New installations that start on an updater-bearing release never see this
+step.
+
 ## Requirements and fail-closed cases
 
 The updater refuses to start (with the reason shown in the UI) when:
