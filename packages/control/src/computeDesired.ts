@@ -1017,7 +1017,7 @@ export function buildComputeDesiredPayload(input: {
             name: worker.versionMetadata,
             value: JSON.stringify({
               id: worker.versionId,
-              tag: '',
+              tag: worker.tag ?? '',
               timestamp: String(worker.changedAt?.getTime() ?? 0),
             }),
           })
