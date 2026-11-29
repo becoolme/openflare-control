@@ -172,7 +172,13 @@ cell channel:
 `GET /api/internal/clusters/{cell}/vrt/assets/{manifests,objects}/{digest}`.
 The cell pulls only digests referenced by its retained publications.
 `ASSETS` bindings reference the manifest digest, and `assetsRouting` /
-`assetsRunWorkerFirst` control assets-first routing.
+`assetsRunWorkerFirst` control assets-first routing. Routing is version-scoped
+and requires exactly one `ASSETS` binding; multiple unrouted asset bindings
+remain valid. Rule lists are valid only with `ASSETS_FIRST` routing and must
+use the runtime grammar (`/` or `!/` prefixes, no duplicates, bounded count
+and length). `WORKER_FIRST` already means worker-first for all paths, so it
+cannot carry a rule list. Invalid combinations are rejected at version
+creation rather than stored as no-op routing state.
 
 ### Durable Object classes
 

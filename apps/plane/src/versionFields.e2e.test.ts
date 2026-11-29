@@ -286,6 +286,75 @@ maybe('version-scoped fields', () => {
     })
     expect((await stillServing.json()).tenants[team].vars.GREETING).toBe('hi')
 
+    const multiAssetBindings = [
+      {
+        name: 'ASSETS',
+        type: 'ASSETS',
+        resourceId: 'a'.repeat(64),
+        permissionRead: true,
+        permissionWrite: false,
+      },
+      {
+        name: 'PRECOMPUTED',
+        type: 'ASSETS',
+        resourceId: 'b'.repeat(64),
+        permissionRead: true,
+        permissionWrite: false,
+      },
+    ]
+    expect(
+      (
+        await create(`multi-assets-${suffix}`, {
+          queueConsumers: [],
+          bindings: multiAssetBindings,
+          assetsRouting: null,
+          assetsRunWorkerFirst: [],
+          assetsBasePath: null,
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await create(`multi-assets-routing-${suffix}`, {
+          queueConsumers: [],
+          bindings: multiAssetBindings,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`routing-without-assets-${suffix}`, {
+          queueConsumers: [],
+          bindings: [],
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`rules-without-routing-${suffix}`, {
+          queueConsumers: [],
+          assetsRouting: null,
+          assetsBasePath: null,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`worker-first-rules-${suffix}`, {
+          queueConsumers: [],
+          assetsRouting: 'WORKER_FIRST',
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`duplicate-rules-${suffix}`, {
+          queueConsumers: [],
+          assetsRunWorkerFirst: ['/api/*', '/api/*'],
+        })
+      ).status
+    ).toBe(400)
+
     // Fail-fast edges.
     expect(
       (
