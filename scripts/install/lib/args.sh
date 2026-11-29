@@ -26,6 +26,7 @@ Common options:
   --config-root PATH            default: /var/lib/openflare
   --env-file PATH               default: <config-root>/.env
   --create-dns | --create-dns-records | --no-create-dns-records
+  --yes                         confirm DNS mutation in non-interactive mode
   --enable-updater | --disable-updater
   --enable-git-deploy | --disable-git-deploy
   --reconfigure                 update non-secret configuration only
@@ -45,6 +46,9 @@ Advanced options:
   --traefik-static-config PATH
   --traefik-dynamic-dir PATH
   --acme-ca-server URL
+  --acme-ca-certificates LIST   comma-separated container PEM paths for test CAs
+  --acme-ca-server-name HOST    TLS server name override for a private/test CA
+  --traefik-log-level LEVEL     DEBUG, INFO, WARN, or ERROR (default WARN)
   --reserved-worker-labels LIST
   --github-webhook-host HOST
   --github-app-id ID
@@ -61,7 +65,8 @@ installer_mark_environment_inputs() {
   local tracked=(
     OPENFLARE_VERSION OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN
     OPENFLARE_CONSOLE_HOST OPENFLARE_API_HOST OPENFLARE_ACME_EMAIL
-    OPENFLARE_ACME_CA_SERVER OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS
+    OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME
+    TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST
   )
@@ -84,7 +89,10 @@ installer_init_defaults() {
   INSTALLER_RECONFIGURE=${OPENFLARE_RECONFIGURE:-0}
   INSTALLER_STAGE=${OPENFLARE_INSTALLER_STAGE:-install}
   INSTALLER_SKIP_DNS_CHECK=${OPENFLARE_SKIP_DNS_CHECK:-0}
+  INSTALLER_ASSUME_YES=${OPENFLARE_INSTALLER_ASSUME_YES:-0}
   INSTALLER_DNS_CHECK_SKIPPED=0
+  INSTALLER_ACME_CA_CERTIFICATES=()
+  INSTALLER_TRAEFIK_TRUSTED_IPS=()
 
   OPENFLARE_INSTALL_DIR=${OPENFLARE_INSTALL_DIR:-/opt/openflare}
   OPENFLARE_REPO_URL=${OPENFLARE_REPO_URL:-https://github.com/becoolme/openflare-control.git}
@@ -94,6 +102,9 @@ installer_init_defaults() {
   OPENFLARE_ENABLE_UPDATER=${OPENFLARE_ENABLE_UPDATER:-0}
   OPENFLARE_ENABLE_GIT_DEPLOY=${OPENFLARE_ENABLE_GIT_DEPLOY:-0}
   OPENFLARE_ACME_CA_SERVER=${OPENFLARE_ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
+  OPENFLARE_ACME_CA_CERTIFICATES=${OPENFLARE_ACME_CA_CERTIFICATES:-}
+  OPENFLARE_ACME_CA_SERVER_NAME=${OPENFLARE_ACME_CA_SERVER_NAME:-}
+  TRAEFIK_LOG_LEVEL=${TRAEFIK_LOG_LEVEL:-WARN}
   PLANE_RESERVED_WORKER_LABELS=${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
 
   INSTALLER_ENV_FILE_EXPLICIT=0
@@ -145,6 +156,12 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_ACME_EMAIL=1 ;;
       --acme-ca-server|--acme-ca-server=*)
         INPUT_EXPLICIT_OPENFLARE_ACME_CA_SERVER=1 ;;
+      --acme-ca-certificates|--acme-ca-certificates=*)
+        INPUT_EXPLICIT_OPENFLARE_ACME_CA_CERTIFICATES=1 ;;
+      --acme-ca-server-name|--acme-ca-server-name=*)
+        INPUT_EXPLICIT_OPENFLARE_ACME_CA_SERVER_NAME=1 ;;
+      --traefik-log-level|--traefik-log-level=*)
+        INPUT_EXPLICIT_TRAEFIK_LOG_LEVEL=1 ;;
       --public-ipv4|--public-ipv4=*)
         INPUT_EXPLICIT_OPENFLARE_PUBLIC_IPV4=1 ;;
       --create-dns|--create-dns-records|--no-create-dns-records)
@@ -279,6 +296,30 @@ installer_parse_args() {
       --acme-ca-server=*)
         OPENFLARE_ACME_CA_SERVER=${arg#*=}
         ;;
+      --acme-ca-certificates)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_ACME_CA_CERTIFICATES=$1
+        ;;
+      --acme-ca-certificates=*)
+        OPENFLARE_ACME_CA_CERTIFICATES=${arg#*=}
+        ;;
+      --acme-ca-server-name)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_ACME_CA_SERVER_NAME=$1
+        ;;
+      --acme-ca-server-name=*)
+        OPENFLARE_ACME_CA_SERVER_NAME=${arg#*=}
+        ;;
+      --traefik-log-level)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        TRAEFIK_LOG_LEVEL=$1
+        ;;
+      --traefik-log-level=*)
+        TRAEFIK_LOG_LEVEL=${arg#*=}
+        ;;
       --public-ipv4)
         shift
         (($#)) || die_usage 'E_CLI' "$arg requires a value"
@@ -310,6 +351,9 @@ installer_parse_args() {
         ;;
       --no-create-dns-records)
         OPENFLARE_CREATE_DNS_RECORDS=0
+        ;;
+      --yes|--assume-yes)
+        INSTALLER_ASSUME_YES=1
         ;;
       --enable-updater)
         OPENFLARE_ENABLE_UPDATER=1

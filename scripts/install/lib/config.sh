@@ -26,7 +26,8 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_VERSION OPENFLARE_IMAGE_TAG OPENFLARE_INSTALL_DIR OPENFLARE_CONFIG_ROOT
   OPENFLARE_ENV_FILE OPENFLARE_TRAEFIK_STATIC_CONFIG OPENFLARE_TRAEFIK_DYNAMIC_DIR
   OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_PUBLIC_IPV4
-  OPENFLARE_ACME_EMAIL OPENFLARE_ACME_CA_SERVER OPENFLARE_CREATE_DNS_RECORDS
+  OPENFLARE_ACME_EMAIL OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES
+  OPENFLARE_ACME_CA_SERVER_NAME TRAEFIK_LOG_LEVEL OPENFLARE_CREATE_DNS_RECORDS
   OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY
   WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST OPENFLARE_API_HOST PLANE_API_HOST
   VRT_TLS_EMAIL PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
@@ -120,6 +121,9 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_API_HOST OPENFLARE_API_HOST
   reconfigure_load_env_key OPENFLARE_ACME_EMAIL OPENFLARE_ACME_EMAIL
   reconfigure_load_env_key OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_SERVER
+  reconfigure_load_env_key OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_CERTIFICATES
+  reconfigure_load_env_key OPENFLARE_ACME_CA_SERVER_NAME OPENFLARE_ACME_CA_SERVER_NAME
+  reconfigure_load_env_key TRAEFIK_LOG_LEVEL TRAEFIK_LOG_LEVEL
   reconfigure_load_env_key OPENFLARE_PUBLIC_IPV4 OPENFLARE_PUBLIC_IPV4
   reconfigure_load_env_key OPENFLARE_CREATE_DNS_RECORDS OPENFLARE_CREATE_DNS_RECORDS
   reconfigure_load_env_key OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_UPDATER
@@ -278,6 +282,13 @@ render_env_content() {
   content+="OPENFLARE_PUBLIC_IPV4=$OPENFLARE_PUBLIC_IPV4"$'\n'
   content+="OPENFLARE_ACME_EMAIL=$OPENFLARE_ACME_EMAIL"$'\n'
   content+="OPENFLARE_ACME_CA_SERVER=$OPENFLARE_ACME_CA_SERVER"$'\n'
+  if [[ -n ${OPENFLARE_ACME_CA_CERTIFICATES:-} ]]; then
+    content+="OPENFLARE_ACME_CA_CERTIFICATES=$OPENFLARE_ACME_CA_CERTIFICATES"$'\n'
+  fi
+  if [[ -n ${OPENFLARE_ACME_CA_SERVER_NAME:-} ]]; then
+    content+="OPENFLARE_ACME_CA_SERVER_NAME=$OPENFLARE_ACME_CA_SERVER_NAME"$'\n'
+  fi
+  content+="TRAEFIK_LOG_LEVEL=$TRAEFIK_LOG_LEVEL"$'\n'
   content+="OPENFLARE_CREATE_DNS_RECORDS=$OPENFLARE_CREATE_DNS_RECORDS"$'\n'
   content+="OPENFLARE_ENABLE_UPDATER=$OPENFLARE_ENABLE_UPDATER"$'\n'
   content+="OPENFLARE_ENABLE_GIT_DEPLOY=$OPENFLARE_ENABLE_GIT_DEPLOY"$'\n'
@@ -417,14 +428,6 @@ write_env_configuration() {
   write_github_secret_files
 }
 
-render_traefik_configuration_hook() {
-  release_assert_m3_template_inputs
-  integration_gap \
-    'Traefik static/dynamic configuration rendering' \
-    'M3' \
-    'edge routes are never generated from legacy docker-provider labels by this installer'
-}
-
 assert_installer_release_alignment() {
   if [[ ${OPENFLARE_INSTALLER_RELEASE_TAG:-dev} != "$OPENFLARE_VERSION" ]]; then
     integration_gap \
@@ -434,14 +437,6 @@ assert_installer_release_alignment() {
   fi
 }
 
-assert_traefik_renderer_integration() {
-  integration_gap \
-    'Traefik static/dynamic configuration rendering' \
-    'M3' \
-    'full installation is blocked before host mutation rather than starting a legacy/incomplete edge'
-}
-
 assert_full_install_integrations() {
   assert_installer_release_alignment
-  assert_traefik_renderer_integration
 }

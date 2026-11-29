@@ -9,7 +9,7 @@ umask 077
 TEST_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)
 INSTALLER_ROOT=$(cd -- "$TEST_DIR/../.." >/dev/null 2>&1 && pwd -P)
 # shellcheck source=/dev/null
-for module in core args validation preflight network cloudflare release config compose flow; do
+for module in core args validation preflight network cloudflare release config renderer compose flow; do
   . "$INSTALLER_ROOT/install/lib/$module.sh"
 done
 
@@ -42,7 +42,7 @@ assert_eq() {
 assert_file_line() {
   local file=$1
   local line=$2
-  if ! grep -Fqx "$line" "$file"; then
+  if ! grep -Fqx -- "$line" "$file"; then
     test_fail "missing line in $file: $line"
     return 1
   fi
@@ -51,7 +51,7 @@ assert_file_line() {
 assert_content_line() {
   local content=$1
   local line=$2
-  if ! printf '%s\n' "$content" | grep -Fqx "$line"; then
+  if ! printf '%s\n' "$content" | grep -Fqx -- "$line"; then
     test_fail "missing rendered line: $line"
     return 1
   fi
@@ -70,7 +70,7 @@ expect_failure_with() {
   else
     rc=$?
   fi
-  if ! grep -Fq "$expected" "$err"; then
+  if ! grep -Fq -- "$expected" "$err"; then
     test_fail "expected stderr containing [$expected]; rc=$rc stderr=$(cat "$err")"
     return 1
   fi
@@ -90,7 +90,8 @@ reset_tracked_input_marks() {
   for var in \
     OPENFLARE_VERSION OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN \
     OPENFLARE_CONSOLE_HOST OPENFLARE_API_HOST OPENFLARE_ACME_EMAIL \
-    OPENFLARE_ACME_CA_SERVER OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
+    OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME \
+    TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
@@ -104,6 +105,7 @@ set_valid_inputs() {
   INSTALLER_RECONFIGURE=0
   INSTALLER_SKIP_DNS_CHECK=0
   INSTALLER_DNS_CHECK_SKIPPED=0
+  INSTALLER_ASSUME_YES=0
   INSTALLER_STAGE=configure
   OPENFLARE_INSTALL_DOCKER=0
   OPENFLARE_CREATE_DNS_RECORDS=0
@@ -116,6 +118,11 @@ set_valid_inputs() {
   OPENFLARE_API_HOST=api.example.com
   OPENFLARE_ACME_EMAIL=admin@example.com
   OPENFLARE_ACME_CA_SERVER=https://acme-v02.api.letsencrypt.org/directory
+  OPENFLARE_ACME_CA_CERTIFICATES=''
+  OPENFLARE_ACME_CA_SERVER_NAME=''
+  TRAEFIK_LOG_LEVEL=WARN
+  INSTALLER_ACME_CA_CERTIFICATES=()
+  INSTALLER_TRAEFIK_TRUSTED_IPS=()
   OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=zone_token_abcdefghijklmnopqrstuvwxyz
   OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=dns_token_abcdefghijklmnopqrstuvwxyz
   OPENFLARE_PUBLIC_IPV4=8.8.8.8
@@ -131,11 +138,18 @@ test_cli_precedence() {
   test_begin 'CLI flags override environment values'
   OPENFLARE_BASE_DOMAIN=env.example
   installer_init_defaults
-  installer_parse_args --base-domain flag.example --api-host api.flag.example --create-dns --dry-run --
+  installer_parse_args \
+    --base-domain flag.example --api-host api.flag.example --create-dns --dry-run \
+    --acme-ca-certificates /run/secrets/a.pem,/run/secrets/b.pem \
+    --acme-ca-server-name pebble --traefik-log-level debug --yes --
   assert_eq flag.example "$OPENFLARE_BASE_DOMAIN" 'base domain precedence' || return 1
   assert_eq api.flag.example "$OPENFLARE_API_HOST" 'API host parsing' || return 1
   assert_eq 1 "$OPENFLARE_CREATE_DNS_RECORDS" 'create-dns alias parsing' || return 1
   assert_eq 1 "$INSTALLER_DRY_RUN" 'dry-run parsing' || return 1
+  assert_eq /run/secrets/a.pem,/run/secrets/b.pem "$OPENFLARE_ACME_CA_CERTIFICATES" 'ACME CA certificate list parsing' || return 1
+  assert_eq pebble "$OPENFLARE_ACME_CA_SERVER_NAME" 'ACME CA server name parsing' || return 1
+  assert_eq debug "$TRAEFIK_LOG_LEVEL" 'Traefik log level parsing before normalization' || return 1
+  assert_eq 1 "$INSTALLER_ASSUME_YES" 'assume-yes parsing' || return 1
   unset OPENFLARE_BASE_DOMAIN OPENFLARE_API_HOST
 }
 
@@ -167,6 +181,23 @@ test_validation_and_normalization() {
   set_valid_inputs
   OPENFLARE_BASE_DOMAIN=localhost
   expect_failure_with 'E_HOSTNAME' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_ACME_CA_CERTIFICATES=relative.pem
+  expect_failure_with 'E_CONFIG_PATH' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_ACME_CA_CERTIFICATES='/run/secrets/a.pem,,/run/secrets/b.pem'
+  expect_failure_with 'empty path' validate_input_configuration || return 1
+
+  set_valid_inputs
+  TRAEFIK_LOG_LEVEL=verbose
+  expect_failure_with 'E_TRAEFIK_INPUT' validate_input_configuration || return 1
+
+  set_valid_inputs
+  TRAEFIK_LOG_LEVEL=debug
+  validate_input_configuration
+  assert_eq DEBUG "$TRAEFIK_LOG_LEVEL" 'Traefik log level normalization' || return 1
 
   set_valid_inputs
   OPENFLARE_CONFIG_ROOT="$OPENFLARE_INSTALL_DIR/generated"
@@ -324,6 +355,8 @@ run_mocked_full_dry_run() {
   preflight_all() { :; }
   detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
   cloudflare_validate_and_verify() { :; }
+  cloudflare_zone_records_ssl_hook() { :; }
+  dns_validation_hook() { :; }
   ensure_exact_release_checkout() { :; }
   installer_main --non-interactive --dry-run
 }
@@ -335,6 +368,11 @@ test_full_dry_run_enumerates_integration_gaps() {
   INSTALLER_DRY_RUN=1
   OPENFLARE_INSTALLER_RELEASE_TAG=dev
   INTEGRATION_GAPS=()
+  mkdir -p "$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik"
+  cp "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/traefik.template.yml" \
+    "$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik/traefik.template.yml"
+  cp "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/edge-routes.template.yml" \
+    "$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik/edge-routes.template.yml"
 
   local out="$TEST_TMP/full-dry-run.out"
   local err="$TEST_TMP/full-dry-run.err"
@@ -345,14 +383,551 @@ test_full_dry_run_enumerates_integration_gaps() {
   for expected in \
     'dry-run plan is incomplete' \
     'M5: installer/compose/image release-version alignment' \
-    'M3: Traefik static/dynamic configuration rendering' \
-    'M4: Cloudflare zone state, permission, record, CAA, Universal SSL, and SSL-mode validation' \
-    'M3: file-provider Traefik templates'; do
+    'M3: ACME-storage verification, edge HTTPS probe-worker post-check'; do
     if ! grep -Fq -- "$expected" "$err"; then
       test_fail "missing dry-run integration gap: $expected"
       return 1
     fi
   done
+  for unexpected in \
+    'M3: Traefik static/dynamic configuration rendering' \
+    'M4: Cloudflare zone state, permission, record, CAA, Universal SSL, and SSL-mode validation' \
+    'M3: file-provider Traefik templates'; do
+    if grep -Fq -- "$unexpected" "$err"; then
+      test_fail "removed integration gap is still emitted: $unexpected"
+      return 1
+    fi
+  done
+}
+
+
+render_fixture_case() {
+  local case_name=$1
+  local outdir=$2
+  (
+    set_valid_inputs
+    INSTALLER_DRY_RUN=0
+    INSTALLER_TMPDIR="$outdir/tmp"
+    mkdir -p "$INSTALLER_TMPDIR"
+    OPENFLARE_INSTALL_DIR=$(cd "$INSTALLER_ROOT/.." && pwd -P)
+    OPENFLARE_TRAEFIK_STATIC_CONFIG="$outdir/traefik.yml"
+    OPENFLARE_TRAEFIK_DYNAMIC_DIR="$outdir/dynamic"
+    mkdir -p "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+
+    case $case_name in
+      proxiedWithApi)
+        INSTALLER_TRAEFIK_TRUSTED_IPS=(
+          173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22
+          141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20
+          197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13
+          104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32
+          2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32
+          2a06:98c0::/29 2c0f:f248::/32
+        )
+        ;;
+      dnsOnlyNoApiIndependentWorkerZone)
+        OPENFLARE_API_HOST=''
+        OPENFLARE_WORKER_BASE_DOMAIN=exampleapps.com
+        ;;
+      pebbleTestCa)
+        OPENFLARE_ACME_CA_SERVER=https://pebble:14000/dir
+        INSTALLER_ACME_CA_CERTIFICATES=(/run/secrets/pebble-ca.pem)
+        OPENFLARE_ACME_CA_SERVER_NAME=pebble
+        TRAEFIK_LOG_LEVEL=DEBUG
+        ;;
+      *)
+        return 2
+        ;;
+    esac
+    render_traefik_configuration
+  )
+}
+
+test_traefik_renderer_fixture_parity() {
+  test_begin 'pure-Bash Traefik renderer matches Node fixture output byte-for-byte'
+  if ! command_exists node; then
+    test_fail 'node is required for fixture parity tests'
+    return 1
+  fi
+  local node_out="$TEST_TMP/node-rendered"
+  local bash_out="$TEST_TMP/bash-rendered"
+  mkdir -p "$node_out" "$bash_out"
+  if ! node "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/validate-templates.mjs" --emit "$node_out" >"$TEST_TMP/node-render.out" 2>"$TEST_TMP/node-render.err"; then
+    test_fail 'Node fixture renderer failed'
+    return 1
+  fi
+
+  local case_name file_pair expected actual
+  for case_name in proxiedWithApi dnsOnlyNoApiIndependentWorkerZone pebbleTestCa; do
+    mkdir -p "$bash_out/$case_name"
+    if ! render_fixture_case "$case_name" "$bash_out/$case_name" 2>"$TEST_TMP/render-$case_name.err"; then
+      test_fail "Bash renderer failed for $case_name: $(cat "$TEST_TMP/render-$case_name.err")"
+      return 1
+    fi
+    local relative_output
+    for relative_output in traefik.yml edge-routes.yml; do
+      if [[ $relative_output == edge-routes.yml ]]; then
+        actual="$bash_out/$case_name/dynamic/edge-routes.yml"
+      else
+        actual="$bash_out/$case_name/traefik.yml"
+      fi
+      expected="$node_out/$case_name/$relative_output"
+      if ! cmp -s "$expected" "$actual"; then
+        test_fail "rendered output differs for $case_name/$relative_output"
+        diff -u "$expected" "$actual" >&2 || true
+        return 1
+      fi
+    done
+  done
+}
+
+test_template_renderer_escaping_and_fail_closed() {
+  test_begin 'template renderer escapes scalars and fails closed on malformed input'
+  local dir="$TEST_TMP/template-engine"
+  local template="$dir/input.yml"
+  local output="$dir/output.yml"
+  mkdir -p "$dir"
+  cat >"$template" <<'EOF'
+scalar: '{{OPENFLARE_API_HOST}}'
+# @template:if OPENFLARE_ACME_CA_SERVER_NAME
+server_name: '{{OPENFLARE_ACME_CA_SERVER_NAME}}'
+# @template:endif OPENFLARE_ACME_CA_SERVER_NAME
+# @template:each OPENFLARE_ACME_CA_CERTIFICATES
+cert: '{{.}}'
+# @template:endeach OPENFLARE_ACME_CA_CERTIFICATES
+EOF
+
+  template_reset_values
+  template_set_scalar OPENFLARE_API_HOST "api'quote"
+  template_set_scalar OPENFLARE_ACME_CA_SERVER_NAME pebble
+  template_set_array OPENFLARE_ACME_CA_CERTIFICATES /run/secrets/a.pem /run/secrets/b.pem
+  template_render_file_or_die "$template" "$output"
+  assert_file_line "$output" "scalar: 'api''quote'" || return 1
+  assert_file_line "$output" "server_name: 'pebble'" || return 1
+  assert_file_line "$output" "cert: '/run/secrets/a.pem'" || return 1
+  assert_file_line "$output" "cert: '/run/secrets/b.pem'" || return 1
+  if grep -Fq '@template:' "$output"; then
+    test_fail 'template marker emitted in output'
+    return 1
+  fi
+
+  template_reset_values
+  template_set_scalar OPENFLARE_API_HOST $'bad\nvalue'
+  template_set_scalar OPENFLARE_ACME_CA_SERVER_NAME pebble
+  template_set_array OPENFLARE_ACME_CA_CERTIFICATES /run/secrets/a.pem
+  expect_failure_with 'control character' template_render_file_or_die "$template" "$output" || return 1
+
+  template_reset_values
+  template_set_scalar OPENFLARE_API_HOST api.example.com
+  template_set_array OPENFLARE_ACME_CA_CERTIFICATES /run/secrets/a.pem
+  expect_failure_with 'missing template value: OPENFLARE_ACME_CA_SERVER_NAME' template_render_file_or_die "$template" "$output" || return 1
+
+  cat >"$template" <<'EOF'
+# @template:if OPENFLARE_API_HOST
+value: '{{OPENFLARE_API_HOST}}'
+EOF
+  template_reset_values
+  template_set_scalar OPENFLARE_API_HOST api.example.com
+  expect_failure_with 'unclosed template block' template_render_file_or_die "$template" "$output" || return 1
+  template_reset_values
+}
+
+test_traefik_exclusion_suffix_order_and_dedupe() {
+  test_begin 'tenant host exclusions preserve contract order and dedupe exact hosts'
+  set_valid_inputs
+  validate_input_configuration
+  build_tenant_host_exclusions
+  local expected=' && !Host(`console.example.com`) && !Host(`api.example.com`) && !Host(`www.example.com`) && !Host(`mail.example.com`)'
+  # The default reserved list contains console/api first; because those exact
+  # hosts are already inserted in positions one and two, dedupe preserves the
+  # first occurrence rather than repeating them.
+  expected+=' && !Host(`smtp.example.com`) && !Host(`imap.example.com`) && !Host(`pop.example.com`)'
+  expected+=' && !Host(`auth.example.com`) && !Host(`admin.example.com`) && !Host(`status.example.com`)'
+  expected+=' && !Host(`traefik.example.com`) && !Host(`dashboard.example.com`) && !Host(`hooks.example.com`)'
+  assert_eq "$expected" "$OPENFLARE_TENANT_HOST_EXCLUSIONS" 'tenant exclusion suffix' || return 1
+}
+
+
+cf_mock_write_json() {
+  local body=$1
+  local status=${2:-200}
+  printf '%s' "$body" >"$CF_MOCK_OUTFILE"
+  printf '%s' "$status"
+}
+
+cf_mock_curl_common_args() {
+  CF_MOCK_OUTFILE=''
+  CF_MOCK_URL=''
+  CF_MOCK_METHOD=GET
+  local -a args=("$@")
+  local index
+  for ((index = 0; index < ${#args[@]}; index++)); do
+    case ${args[$index]} in
+      -o)
+        index=$((index + 1))
+        CF_MOCK_OUTFILE=${args[$index]}
+        ;;
+      --request)
+        index=$((index + 1))
+        CF_MOCK_METHOD=${args[$index]}
+        ;;
+      --data-binary)
+        index=$((index + 1))
+        CF_MOCK_DATA_FILE=${args[$index]#@}
+        ;;
+      http://*|https://*)
+        CF_MOCK_URL=${args[$index]}
+        ;;
+    esac
+  done
+  [[ -n $CF_MOCK_OUTFILE ]] || return 2
+  printf '%s %s\n' "$CF_MOCK_METHOD" "$CF_MOCK_URL" >>"$CF_MOCK_LOG"
+}
+
+cf_mock_verify_response() {
+  cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"abc","status":"active"}}'
+}
+
+cf_mock_dns_empty() {
+  cf_mock_write_json '{"success":true,"errors":[],"result":[],"result_info":{"total_count":0}}'
+}
+
+cf_mock_a_record_json() {
+  local id=$1
+  local name=$2
+  local content=$3
+  local proxied=$4
+  local ttl=${5:-1}
+  printf '{"success":true,"errors":[],"result":[{"id":"%s","type":"A","name":"%s","content":"%s","ttl":%s,"proxied":%s}],"result_info":{"total_count":1}}' \
+    "$id" "$name" "$content" "$ttl" "$proxied"
+}
+
+cf_mock_zone_json() {
+  local id=$1
+  local name=$2
+  printf '{"success":true,"errors":[],"result":[{"id":"%s","name":"%s","status":"active","type":"full","paused":false,"name_servers":["ada.ns.cloudflare.com","bob.ns.cloudflare.com"]}]}' \
+    "$id" "$name"
+}
+
+cf_mock_prepare_common_inputs() {
+  INSTALLER_DRY_RUN=0
+  INSTALLER_VERBOSE=0
+  INSTALLER_NON_INTERACTIVE=1
+  INSTALLER_ASSUME_YES=0
+  OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=zone_token_abcdefghijklmnopqrstuvwxyz
+  OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=dns_token_abcdefghijklmnopqrstuvwxyz
+  OPENFLARE_BASE_DOMAIN=example.com
+  OPENFLARE_WORKER_BASE_DOMAIN=example.com
+  OPENFLARE_CONSOLE_HOST=console.example.com
+  OPENFLARE_API_HOST=''
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  OPENFLARE_CREATE_DNS_RECORDS=0
+  OPENFLARE_ACME_CA_SERVER=https://acme-v02.api.letsencrypt.org/directory
+  INSTALLER_ACME_CA_CERTIFICATES=()
+  INSTALLER_TRAEFIK_TRUSTED_IPS=()
+  CF_MOCK_LOG="$INSTALLER_TMPDIR/cf-mock-urls.log"
+  : >"$CF_MOCK_LOG"
+}
+
+run_cloudflare_mock_dns_only() {
+  cf_mock_prepare_common_inputs
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    case $CF_MOCK_URL in
+      *'/user/tokens/verify') cf_mock_verify_response ;;
+      *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+      *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*|*'/dns_records?type=CAA'*) cf_mock_dns_empty ;;
+      *'/dns_records?type=A&name.exact=%2A.example.com'*)
+        cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)" ;;
+      *'/dns_records?type=A&name.exact=console.example.com'*)
+        cf_mock_write_json "$(cf_mock_a_record_json bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb console.example.com 8.8.8.8 false)" ;;
+      *'cloudflare-dns.com/dns-query?'*)
+        cf_mock_write_json '{"Status":0,"Answer":[{"type":1,"data":"8.8.8.8"}]}' ;;
+      *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  dig() { printf '%s. 300 IN A 8.8.8.8\n' "$1"; }
+  cloudflare_validate_and_verify
+  cloudflare_zone_records_ssl_hook
+  printf 'mode=%s trusted=%s wildcard=%s console=%s\n' \
+    "$INSTALLER_CLOUDFLARE_EDGE_MODE" "${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]}" \
+    "$CF_WILDCARD_PROXIED" "$CF_CONSOLE_PROXIED"
+  dns_validation_hook
+  printf 'dns-probe-ok\n'
+}
+
+run_cloudflare_mock_proxied() {
+  cf_mock_prepare_common_inputs
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    case $CF_MOCK_URL in
+      *'/user/tokens/verify') cf_mock_verify_response ;;
+      *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+      *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*|*'/dns_records?type=CAA'*) cf_mock_dns_empty ;;
+      *'/dns_records?type=A&name.exact=%2A.example.com'*)
+        cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 true)" ;;
+      *'/dns_records?type=A&name.exact=console.example.com'*)
+        cf_mock_write_json "$(cf_mock_a_record_json bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb console.example.com 8.8.8.8 true)" ;;
+      *'/ssl/universal/settings')
+        cf_mock_write_json '{"success":true,"errors":[],"result":{"enabled":true}}' ;;
+      *'/ssl/certificate_packs?'*)
+        cf_mock_write_json '{"success":true,"errors":[],"result":[{"type":"universal","status":"active"}]}' ;;
+      *'/settings/ssl')
+        cf_mock_write_json '{"success":true,"errors":[],"result":{"value":"strict"}}' ;;
+      'https://www.cloudflare.com/ips-v4')
+        printf '173.245.48.0/20\n104.16.0.0/13\n' >"$CF_MOCK_OUTFILE" ;;
+      'https://www.cloudflare.com/ips-v6')
+        printf '2400:cb00::/32\n2c0f:f248::/32\n' >"$CF_MOCK_OUTFILE" ;;
+      *'cloudflare-dns.com/dns-query?'*)
+        cf_mock_write_json '{"Status":0,"Answer":[{"type":1,"data":"104.16.1.1"}]}' ;;
+      *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  dig() { printf '%s. 300 IN A 104.16.1.1\n' "$1"; }
+  cloudflare_validate_and_verify
+  cloudflare_zone_records_ssl_hook
+  printf 'mode=%s trusted=%s wildcard=%s console=%s\n' \
+    "$INSTALLER_CLOUDFLARE_EDGE_MODE" "${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]}" \
+    "$CF_WILDCARD_PROXIED" "$CF_CONSOLE_PROXIED"
+  dns_validation_hook
+  printf 'dns-probe-ok\n'
+}
+
+test_cloudflare_mocked_dns_only_and_proxied_preflight() {
+  test_begin 'mocked Cloudflare preflight handles DNS-only and proxied modes'
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mock-dns-only"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local out="$TEST_TMP/cf-dns-only.out"
+  local err="$TEST_TMP/cf-dns-only.err"
+  if ! ( run_cloudflare_mock_dns_only ) >"$out" 2>"$err"; then
+    test_fail "DNS-only Cloudflare mock failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mode=dns-only trusted=0 wildcard=false console=false' || return 1
+  assert_content_line "$(cat "$out")" 'dns-probe-ok' || return 1
+
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mock-proxied"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-proxied.out"
+  err="$TEST_TMP/cf-proxied.err"
+  if ! ( run_cloudflare_mock_proxied ) >"$out" 2>"$err"; then
+    test_fail "proxied Cloudflare mock failed: $(cat "$err")"
+    return 1
+  fi
+  if ! printf '%s\n' "$(cat "$out")" | grep -Fqx 'mode=proxied trusted=4 wildcard=true console=true'; then
+    test_fail "unexpected proxied result: $(cat "$out")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'dns-probe-ok' || return 1
+}
+
+test_cloudflare_caa_fail_closed() {
+  test_begin 'CAA restrictions fail closed unless the ACME CA is authorized'
+  CF_DNS_QUERY_COUNT=1
+  CF_DNS_QUERY_IDS=(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+  CF_DNS_QUERY_TYPES=(CAA)
+  CF_DNS_QUERY_NAMES=(example.com)
+  CF_DNS_QUERY_CONTENTS=('0 issue "other-ca.example"')
+  CF_DNS_QUERY_PROXIED=('')
+  CF_DNS_QUERY_FLAT="$TEST_TMP/caa.flat"
+  cat >"$CF_DNS_QUERY_FLAT" <<'EOF'
+/result	array
+/result/0	object
+/result/0/data	object
+/result/0/data/flags	number	0
+/result/0/data/tag	string	issue
+/result/0/data/value	string	other-ca.example
+EOF
+  expect_failure_with 'E_CLOUDFLARE_CAA' cloudflare_process_caa_rrset_or_die example.com 1 letsencrypt.org || return 1
+
+  sed -i '' 's/other-ca.example/letsencrypt.org/g' "$CF_DNS_QUERY_FLAT" 2>/dev/null || \
+    sed -i 's/other-ca.example/letsencrypt.org/g' "$CF_DNS_QUERY_FLAT"
+  if ! cloudflare_process_caa_rrset_or_die example.com 1 letsencrypt.org 2>"$TEST_TMP/caa-ok.err"; then
+    test_fail "matching CAA policy failed: $(cat "$TEST_TMP/caa-ok.err")"
+    return 1
+  fi
+
+  CF_DNS_QUERY_FLAT="$TEST_TMP/caa-critical.flat"
+  cat >"$CF_DNS_QUERY_FLAT" <<'EOF'
+/result	array
+/result/0	object
+/result/0/data	object
+/result/0/data/flags	number	128
+/result/0/data/tag	string	tbs
+/result/0/data/value	string	x
+EOF
+  expect_failure_with 'critical unknown tag' cloudflare_process_caa_rrset_or_die example.com 1 letsencrypt.org || return 1
+}
+
+
+test_cloudflare_response_and_dns_answer_negative_paths() {
+  test_begin 'Cloudflare API and recursive DNS answers fail closed precisely'
+  local body="$TEST_TMP/cf-error.json"
+  local flat="$TEST_TMP/cf-error.flat"
+  printf '%s' '{"success":false,"errors":[{"code":9109,"message":"cannot access zone"}]}' >"$body"
+  CF_HTTP_STATUS=403
+  expect_failure_with 'E_CLOUDFLARE_PERMISSION' \
+    cloudflare_response_flat_or_die "$body" 'test context' "$flat" 'DNS Read or DNS Write' || return 1
+
+  printf '%s' '<html>not json</html>' >"$body"
+  CF_HTTP_STATUS=200
+  expect_failure_with 'malformed JSON' \
+    cloudflare_response_flat_or_die "$body" 'test context' "$flat" || return 1
+
+  local doh_flat="$TEST_TMP/doh.flat"
+  cat >"$doh_flat" <<'EOF'
+	object
+/Status	number	0
+/Answer	array
+/Answer/0	object
+/Answer/0/type	number	1
+/Answer/0/data	string	9.9.9.9
+EOF
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  expect_failure_with 'does not resolve exactly' \
+    cloudflare_validate_dns_answer_or_die "$doh_flat" console.example.com false test || return 1
+  sed -i '' 's/9[.]9[.]9[.]9/8.8.8.8/' "$doh_flat" 2>/dev/null || \
+    sed -i 's/9[.]9[.]9[.]9/8.8.8.8/' "$doh_flat"
+  INSTALLER_TRAEFIK_TRUSTED_IPS=(104.16.0.0/13)
+  expect_failure_with 'resolves to the origin IPv4' \
+    cloudflare_validate_dns_answer_or_die "$doh_flat" console.example.com true test || return 1
+
+  cat >"$doh_flat" <<'EOF'
+	object
+/Status	number	3
+EOF
+  expect_failure_with 'DNS status 3' \
+    cloudflare_validate_dns_answer_or_die "$doh_flat" console.example.com false test || return 1
+}
+
+test_cloudflare_api_rate_limit_retry() {
+  test_begin 'Cloudflare GET requests retry rate limits with bounded backoff'
+  local out="$TEST_TMP/cf-retry.out"
+  local err="$TEST_TMP/cf-retry.err"
+  if ! (
+    sleep() { :; }
+    curl() {
+      local -a args=("$@")
+      local index output=''
+      for ((index = 0; index < ${#args[@]}; index++)); do
+        if [[ ${args[$index]} == -o ]]; then
+          index=$((index + 1))
+          output=${args[$index]}
+        fi
+      done
+      local count_file="$INSTALLER_TMPDIR/retry-count"
+      local count=0
+      [[ -f $count_file ]] && count=$(cat "$count_file")
+      count=$((count + 1))
+      printf '%s' "$count" >"$count_file"
+      if ((count == 1)); then
+        printf '%s' '{"success":false,"errors":[{"code":429,"message":"slow down"}]}' >"$output"
+        printf '429'
+      else
+        printf '%s' '{"success":true,"errors":[],"result":{}}' >"$output"
+        printf '200'
+      fi
+    }
+    cloudflare_api_request token GET '/test' "$INSTALLER_TMPDIR/retry.json"
+    printf 'status=%s count=%s\n' "$CF_HTTP_STATUS" "$(cat "$INSTALLER_TMPDIR/retry-count")"
+  ) >"$out" 2>"$err"; then
+    test_fail "retry mock failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'status=200 count=2' || return 1
+}
+
+run_cloudflare_create_dns_mock() {
+  cf_mock_prepare_common_inputs
+  OPENFLARE_CREATE_DNS_RECORDS=1
+  CF_WORKER_ZONE_ID=11111111111111111111111111111111
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    case $CF_MOCK_URL in
+      *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*) cf_mock_dns_empty ;;
+      *'/dns_records?type=A&name.exact=%2A.example.com'*)
+        if [[ -f "$INSTALLER_TMPDIR/cf-record-created" ]]; then
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)"
+        else
+          cf_mock_dns_empty
+        fi
+        ;;
+      *'/zones/11111111111111111111111111111111/dns_records')
+        [[ $CF_MOCK_METHOD == POST ]] || return 2
+        cp "$CF_MOCK_DATA_FILE" "$INSTALLER_TMPDIR/cf-post-body"
+        : >"$INSTALLER_TMPDIR/cf-record-created"
+        cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' ;;
+      *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  expect_failure_with '--create-dns in non-interactive mode requires --yes' cloudflare_reconcile_wildcard_or_die || return 1
+  [[ ! -f $INSTALLER_TMPDIR/cf-post-body ]] || return 1
+  INSTALLER_ASSUME_YES=1
+  cloudflare_reconcile_wildcard_or_die 2>/dev/null
+  printf 'post-body=%s\n' "$(cat "$INSTALLER_TMPDIR/cf-post-body")"
+  printf 'proxied=%s\n' "$CF_WILDCARD_PROXIED"
+}
+
+
+run_cloudflare_update_dns_mock() {
+  cf_mock_prepare_common_inputs
+  OPENFLARE_CREATE_DNS_RECORDS=1
+  INSTALLER_ASSUME_YES=1
+  CF_WORKER_ZONE_ID=11111111111111111111111111111111
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    case $CF_MOCK_URL in
+      *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*) cf_mock_dns_empty ;;
+      *'/dns_records?type=A&name.exact=%2A.example.com'*)
+        if [[ -f "$INSTALLER_TMPDIR/cf-record-updated" ]]; then
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 true 3600)"
+        else
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 9.9.9.9 true 3600)"
+        fi
+        ;;
+      *'/zones/11111111111111111111111111111111/dns_records/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+        [[ $CF_MOCK_METHOD == PATCH ]] || return 2
+        cp "$CF_MOCK_DATA_FILE" "$INSTALLER_TMPDIR/cf-patch-body"
+        : >"$INSTALLER_TMPDIR/cf-record-updated"
+        cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' ;;
+      *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  cloudflare_reconcile_wildcard_or_die 2>/dev/null
+  printf 'patch-body=%s\n' "$(cat "$INSTALLER_TMPDIR/cf-patch-body")"
+  printf 'proxied=%s\n' "$CF_WILDCARD_PROXIED"
+}
+
+test_cloudflare_update_dns_preserves_proxy_and_ttl() {
+  test_begin '--create-dns update preserves proxied state and TTL'
+  INSTALLER_TMPDIR="$TEST_TMP/cf-update-dns"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local out="$TEST_TMP/cf-update.out"
+  local err="$TEST_TMP/cf-update.err"
+  if ! ( run_cloudflare_update_dns_mock ) >"$out" 2>"$err"; then
+    test_fail "update-dns mock failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'patch-body={"type":"A","name":"*.example.com","content":"8.8.8.8","ttl":3600,"proxied":true}' || return 1
+  assert_content_line "$(cat "$out")" 'proxied=true' || return 1
+}
+
+test_cloudflare_create_dns_confirmation_and_scope() {
+  test_begin '--create-dns requires explicit confirmation and only mutates the wildcard A record'
+  INSTALLER_TMPDIR="$TEST_TMP/cf-create-dns"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local out="$TEST_TMP/cf-create.out"
+  local err="$TEST_TMP/cf-create.err"
+  if ! ( run_cloudflare_create_dns_mock ) >"$out" 2>"$err"; then
+    test_fail "create-dns mock failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'post-body={"type":"A","name":"*.example.com","content":"8.8.8.8","ttl":1,"proxied":false}' || return 1
+  assert_content_line "$(cat "$out")" 'proxied=false' || return 1
+  if grep -F 'console.example.com' "$INSTALLER_TMPDIR/cf-mock-urls.log" >/dev/null 2>&1; then
+    test_fail 'create-dns reconciliation touched an exact console record'
+    return 1
+  fi
 }
 
 test_exact_release_checkout() {
@@ -397,6 +972,15 @@ main() {
   test_env_and_secret_file_writing
   test_integration_gap_fails_closed
   test_full_dry_run_enumerates_integration_gaps
+  test_traefik_renderer_fixture_parity
+  test_template_renderer_escaping_and_fail_closed
+  test_traefik_exclusion_suffix_order_and_dedupe
+  test_cloudflare_mocked_dns_only_and_proxied_preflight
+  test_cloudflare_caa_fail_closed
+  test_cloudflare_response_and_dns_answer_negative_paths
+  test_cloudflare_api_rate_limit_retry
+  test_cloudflare_update_dns_preserves_proxy_and_ttl
+  test_cloudflare_create_dns_confirmation_and_scope
   test_exact_release_checkout
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"

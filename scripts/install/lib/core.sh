@@ -238,6 +238,14 @@ atomic_write_stdin() {
     rm -f -- "$tmp" 2>/dev/null || true
     die_unavailable 'E_CONFIG_WRITE' "unable to chmod temporary file for $path"
   fi
+  # Flush file data and metadata before publish. dd is available in the
+  # installer baseline on Debian/Ubuntu and macOS test environments; opening
+  # with notrunc avoids modifying content while conv=fsync requests an fsync
+  # when the descriptor closes.
+  if ! dd if=/dev/null of="$tmp" conv=notrunc,fsync >/dev/null 2>&1; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die_unavailable 'E_CONFIG_WRITE' "unable to fsync temporary file for $path"
+  fi
   if ! mv -f -- "$tmp" "$path"; then
     rm -f -- "$tmp" 2>/dev/null || true
     die_unavailable 'E_CONFIG_WRITE' "unable to atomically replace $path"
@@ -289,6 +297,10 @@ atomic_copy_file() {
   if ! chmod "$mode" "$tmp"; then
     rm -f -- "$tmp" 2>/dev/null || true
     die_unavailable 'E_CONFIG_WRITE' "unable to chmod copied file $path"
+  fi
+  if ! dd if=/dev/null of="$tmp" conv=notrunc,fsync >/dev/null 2>&1; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die_unavailable 'E_CONFIG_WRITE' "unable to fsync copied temporary file for $path"
   fi
   if ! mv -f -- "$tmp" "$path"; then
     rm -f -- "$tmp" 2>/dev/null || true

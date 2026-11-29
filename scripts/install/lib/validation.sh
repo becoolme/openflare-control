@@ -253,12 +253,43 @@ validate_stage_or_die() {
   esac
 }
 
+validate_acme_test_ca_inputs_or_die() {
+  local list=${OPENFLARE_ACME_CA_CERTIFICATES:-}
+  local -a certificate_paths=()
+  local certificate_path
+
+  INSTALLER_ACME_CA_CERTIFICATES=()
+  if [[ -n $list ]]; then
+    [[ $list != *[[:space:]]* ]] || \
+      die_input 'E_ACME_INPUT' 'OPENFLARE_ACME_CA_CERTIFICATES must not contain whitespace'
+    IFS=',' read -r -a certificate_paths <<<"$list"
+    for certificate_path in "${certificate_paths[@]}"; do
+      [[ -n $certificate_path ]] || \
+        die_input 'E_ACME_INPUT' 'OPENFLARE_ACME_CA_CERTIFICATES contains an empty path'
+      validate_absolute_env_path_or_die OPENFLARE_ACME_CA_CERTIFICATES "$certificate_path"
+      INSTALLER_ACME_CA_CERTIFICATES+=("$certificate_path")
+    done
+  fi
+
+  if [[ -n ${OPENFLARE_ACME_CA_SERVER_NAME:-} ]]; then
+    normalize_hostname_or_die "$OPENFLARE_ACME_CA_SERVER_NAME" OPENFLARE_ACME_CA_SERVER_NAME
+    OPENFLARE_ACME_CA_SERVER_NAME=$NORMALIZED_HOSTNAME
+  fi
+
+  TRAEFIK_LOG_LEVEL=$(printf '%s' "$TRAEFIK_LOG_LEVEL" | tr '[:lower:]' '[:upper:]')
+  case $TRAEFIK_LOG_LEVEL in
+    DEBUG|INFO|WARN|ERROR) ;;
+    *) die_input 'E_TRAEFIK_INPUT' 'TRAEFIK_LOG_LEVEL must be DEBUG, INFO, WARN, or ERROR' ;;
+  esac
+}
+
 validate_modes_or_die() {
   validate_bool_or_die OPENFLARE_INSTALLER_DRY_RUN "$INSTALLER_DRY_RUN"
   validate_bool_or_die OPENFLARE_INSTALLER_VERBOSE "$INSTALLER_VERBOSE"
   validate_bool_or_die OPENFLARE_INSTALLER_NON_INTERACTIVE "$INSTALLER_NON_INTERACTIVE"
   validate_bool_or_die OPENFLARE_RECONFIGURE "$INSTALLER_RECONFIGURE"
   validate_bool_or_die OPENFLARE_SKIP_DNS_CHECK "$INSTALLER_SKIP_DNS_CHECK"
+  validate_bool_or_die OPENFLARE_INSTALLER_ASSUME_YES "$INSTALLER_ASSUME_YES"
   validate_bool_or_die OPENFLARE_INSTALL_DOCKER "$OPENFLARE_INSTALL_DOCKER"
   validate_bool_or_die OPENFLARE_CREATE_DNS_RECORDS "$OPENFLARE_CREATE_DNS_RECORDS"
   validate_bool_or_die OPENFLARE_ENABLE_UPDATER "$OPENFLARE_ENABLE_UPDATER"
@@ -359,6 +390,7 @@ validate_input_configuration() {
   [[ -n ${OPENFLARE_ACME_EMAIL:-} ]] || die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_ACME_EMAIL' "$INSTALLER_EXIT_NOINPUT"
   validate_email_or_die "$OPENFLARE_ACME_EMAIL"
   validate_https_url_or_die OPENFLARE_ACME_CA_SERVER "$OPENFLARE_ACME_CA_SERVER"
+  validate_acme_test_ca_inputs_or_die
 
   validate_cloudflare_token_or_die OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN "${OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN:-}"
   validate_cloudflare_token_or_die OPENFLARE_CLOUDFLARE_DNS_API_TOKEN "${OPENFLARE_CLOUDFLARE_DNS_API_TOKEN:-}"
