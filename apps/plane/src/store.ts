@@ -26,6 +26,7 @@ import {
   type VrtStoreVersion,
   type VrtStoreWorker,
 } from 'openflare-control'
+import { claimHostname, normalizeHostname } from './hostnames.js'
 
 type Row = Record<string, unknown>
 
@@ -192,9 +193,12 @@ export class PlaneStore {
   }
 
   async isHostnameTaken(hostname: string, opts: { excludeWorkerId?: string } = {}) {
+    // Callers validate first, but hostnames are case-insensitive at the DNS
+    // layer; never let a raw mixed-case probe miss the canonical row.
+    const normalized = normalizeHostname(hostname)
     const rows = await this.rows(
       'select 1 from plane_hostnames where hostname=$1 and ($2::text is null or worker_id <> $2)',
-      [hostname, opts.excludeWorkerId ?? null]
+      [normalized, opts.excludeWorkerId ?? null]
     )
     return rows.length > 0
   }
@@ -789,43 +793,51 @@ class PlaneCellTx {
   async insertHostname(input: {
     hostname: string
     workerId: string
-    status: VrtStoreHostname['status']
-    kind: VrtStoreHostname['kind']
+    status?: VrtStoreHostname['status']
+    kind?: VrtStoreHostname['kind']
   }): Promise<VrtStoreHostname> {
-    const id = randomUUID()
-    await this.client.query(
-      'insert into plane_hostnames (id, hostname, worker_id, status, kind) values ($1,$2,$3,$4,$5)',
-      [id, input.hostname, input.workerId, input.status, input.kind]
-    )
-    return { id, hostname: input.hostname, status: input.status, kind: input.kind }
+    const claim = await claimHostname(this.client, input)
+    return {
+      id: claim.id,
+      hostname: claim.hostname,
+      status: claim.status,
+      kind: claim.kind,
+    }
   }
 
   async promoteHostnameToManaged(
-    hostname: string,
-    workerId: string
+    hostnameOrInput: string | { workerId: string; hostname: string },
+    positionalWorkerId?: string
   ): Promise<VrtStoreHostname | null> {
-    await this.client.query(
-      `update plane_hostnames set kind='MANAGED', status='VERIFIED' where hostname=$1 and worker_id=$2`,
-      [hostname, workerId]
+    const input =
+      typeof hostnameOrInput === 'string'
+        ? { hostname: hostnameOrInput, workerId: positionalWorkerId }
+        : hostnameOrInput
+    if (!input.workerId) throw new VrtControlError(500, 'workerId is required')
+    const normalized = normalizeHostname(input.hostname)
+    const [existing] = await this.rows(
+      'select 1 from plane_hostnames where hostname=$1 and worker_id=$2',
+      [normalized, input.workerId]
     )
-    const [r] = await this.rows(
-      'select * from plane_hostnames where hostname=$1 and worker_id=$2',
-      [hostname, workerId]
-    )
-    return r
-      ? {
-          id: r.id as string,
-          hostname: r.hostname as string,
-          status: r.status as VrtStoreHostname['status'],
-          kind: r.kind as VrtStoreHostname['kind'],
-        }
-      : null
+    if (!existing) return null
+    const claim = await claimHostname(this.client, {
+      workerId: input.workerId,
+      hostname: normalized,
+      status: 'VERIFIED',
+      kind: 'MANAGED',
+    })
+    return {
+      id: claim.id,
+      hostname: claim.hostname,
+      status: claim.status,
+      kind: claim.kind,
+    }
   }
 
   async deleteHostname(hostname: string, workerId: string): Promise<boolean> {
     const res = await this.client.query(
       'delete from plane_hostnames where hostname=$1 and worker_id=$2',
-      [hostname, workerId]
+      [normalizeHostname(hostname), workerId]
     )
     return (res.rowCount ?? 0) > 0
   }

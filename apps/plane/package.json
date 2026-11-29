@@ -11,6 +11,7 @@
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
     "migrate": "tsx src/migrate.ts",
+    "migrate:hostnames": "tsx src/migrateHostnames.ts",
     "seed": "tsx src/seed.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",

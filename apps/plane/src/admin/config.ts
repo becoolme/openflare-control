@@ -2,7 +2,18 @@ import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
-import { type AdminDeps, hostname, key, parse, readJson, rows, workerId } from './context.js'
+import {
+  type AdminDeps,
+  claimHostname,
+  hostname,
+  key,
+  normalizeHostname,
+  parse,
+  readJson,
+  rows,
+  validateCustomHostname,
+  workerId,
+} from './context.js'
 import { autoPublishCell } from '../publish.js'
 
 async function assertEnvNameAvailable(
@@ -177,23 +188,45 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     ])
     if (!row) throw new VrtControlError(404, 'Worker not found')
     const body = parse(z.object({ hostname }).strict(), await readJson(c))
-    if (await deps.store.isHostnameTaken(body.hostname, { excludeWorkerId: id })) {
+    const normalized = validateCustomHostname(body.hostname, {
+      workerBaseDomain: deps.defaultWorkerDomain,
+      reservedWorkerLabels: deps.reservedWorkerLabels,
+    })
+    // Friendly pre-check only. Correctness comes from claimHostname's
+    // transaction-scoped advisory serialization plus the database unique
+    // constraint; this SELECT cannot close the TOCTOU race by itself.
+    if (await deps.store.isHostnameTaken(normalized, { excludeWorkerId: id })) {
       throw new VrtControlError(409, 'Hostname already claimed', 'VRT_HOSTNAME_TAKEN')
     }
-    await deps.pool.query(
-      `insert into plane_hostnames (id, hostname, worker_id) values ($1,$2,$3)
-       on conflict (hostname, worker_id) do nothing`,
-      [`${id}:${body.hostname}`, body.hostname, id]
-    )
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      await claimHostname(client, {
+        workerId: id,
+        hostname: normalized,
+        status: 'VERIFIED',
+        kind: 'CUSTOM',
+      })
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
     const revision = await autoPublishCell(deps, cell, 'CONFIG', id)
-    return c.json({ data: { hostname: body.hostname, revision } }, 201)
+    return c.json({ data: { hostname: normalized, revision } }, 201)
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames/:hostname', async (c) => {
     await assertWorkerOnCell(c)
+    // Deletion is not a new claim: canonicalize the lookup without applying
+    // create-time reserved-label policy, so a legacy reserved row can still
+    // be removed through the same API.
+    const normalized = normalizeHostname(c.req.param('hostname'))
     const deleted = await deps.pool.query(
       'delete from plane_hostnames where worker_id=$1 and hostname=$2',
-      [worker(c), c.req.param('hostname')]
+      [worker(c), normalized]
     )
     if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hostname not found')
     const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))

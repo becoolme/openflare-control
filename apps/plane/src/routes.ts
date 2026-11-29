@@ -63,6 +63,8 @@ export interface AppDeps {
   /** When set, worker creation auto-attaches `<name>.<domain>` as a MANAGED
       hostname — a fresh worker is browsable with zero extra steps. */
   defaultWorkerDomain?: string
+  /** Replacement reserved-label set. Undefined uses the secure default set. */
+  reservedWorkerLabels?: readonly string[]
   /** Optional content-addressed asset store (shared with the cell provider). */
   assetStore?: import('./assetStore.js').AssetStore
 }

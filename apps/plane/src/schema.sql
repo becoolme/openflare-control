@@ -122,8 +122,18 @@ create table if not exists plane_hostnames (
   worker_id text not null references plane_workers(id) on delete cascade,
   status text not null default 'VERIFIED',
   kind text not null default 'CUSTOM',
+  -- Reserved for the custom-domain verification lifecycle (M7). They are
+  -- nullable because rows written before that state machine exists have no
+  -- honest verification timestamps or errors to backfill.
+  verification_error text,
+  verified_at timestamptz,
+  last_checked_at timestamptz,
   unique (hostname, worker_id)
 );
+
+alter table plane_hostnames add column if not exists verification_error text;
+alter table plane_hostnames add column if not exists verified_at timestamptz;
+alter table plane_hostnames add column if not exists last_checked_at timestamptz;
 
 create table if not exists plane_asset_objects (
   team_id text not null,
@@ -364,3 +374,60 @@ create table if not exists plane_cell_resources (
   payload jsonb not null,
   updated_at timestamptz not null default now()
 );
+
+-- Older deployments constrained only (hostname, worker_id), so a global
+-- unique index cannot be created unconditionally at boot: doing so would make
+-- a database with legacy duplicates unable to start. Clean databases receive
+-- the final database defense here. Dirty databases remain bootable, emit a
+-- plane warning, and require the explicit migrateHostnames operator flow;
+-- that flow audits canonical duplicates and never deletes user data.
+--
+-- This block is intentionally near the end of schema application. PostgreSQL
+-- table locks are transaction-scoped, so keeping the critical section here
+-- minimizes how long legacy/API writers are blocked while still closing the
+-- race between representation checks and exact-index creation.
+do $$
+begin
+  -- Keep row writers out while checking representation and creating the
+  -- exact-column index. SHARE conflicts with writers' ROW EXCLUSIVE lock but
+  -- not with the CREATE INDEX performed by this same transaction.
+  execute 'lock table plane_hostnames in share mode';
+
+  -- SQL cannot implement the migration module's IDNA/punycode conversion. It
+  -- therefore recognizes only rows already stored in canonical ASCII LDH form
+  -- (lowercase labels, no root dot, valid label edges/lengths). Uppercase or
+  -- trailing-dot rows are representation-only updates; Unicode rows may be
+  -- representation-only too, but only the TypeScript canonicalizer can decide.
+  -- Invalid ASCII rows are treated just as conservatively: defer enforcement
+  -- and let the explicit operator migration diagnose them.
+  if exists (
+    select 1
+      from plane_hostnames
+     where length(hostname) > 253
+        or hostname !~ '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+  ) then
+    raise warning 'plane_hostnames contains non-canonical or invalid hostnames; global unique index deferred';
+  elsif exists (
+    select 1
+      from (
+        -- Once every row is canonical, lower/rtrim is identical to the exact
+        -- hostname. Keeping this defensive form also makes the duplicate
+        -- precheck conservative if the shape check above is ever loosened.
+        select lower(rtrim(hostname, '.')) as hostname_key
+          from plane_hostnames
+         group by lower(rtrim(hostname, '.'))
+        having count(*) > 1
+      ) duplicates
+  ) then
+    raise warning 'plane_hostnames contains duplicate hostnames; global unique index deferred';
+  else
+    begin
+      execute 'create unique index if not exists plane_hostnames_hostname_unique on plane_hostnames(hostname)';
+    exception
+      when unique_violation then
+        -- Defensive catch for an unexpected writer/lock ordering failure.
+        -- Deferral is safer than making the plane unbootable.
+        raise warning 'plane_hostnames duplicate raced schema migration; global unique index deferred';
+    end;
+  end if;
+end $$;

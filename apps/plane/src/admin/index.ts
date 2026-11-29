@@ -1,5 +1,11 @@
 import { Hono } from 'hono'
-import { type AdminDeps, requireAdmin } from './context.js'
+import {
+  DEFAULT_RESERVED_WORKER_LABELS,
+  type AdminDeps,
+  normalizeBaseDomain,
+  normalizeReservedWorkerLabels,
+  requireAdmin,
+} from './context.js'
 import { registerAssets } from './assets.js'
 import { registerBundles } from './bundles.js'
 import { registerDoClasses } from './doClasses.js'
@@ -24,30 +30,43 @@ export type { AdminDeps } from './context.js'
  */
 export function createAdminApp(deps: AdminDeps): Hono {
   const app = new Hono()
+  // Normalize operator configuration once at composition time. Invalid base
+  // domains/labels fail process startup instead of surfacing later as a
+  // per-request 500 or as inconsistently interpreted hostnames.
+  const normalizedDeps: AdminDeps = {
+    ...deps,
+    defaultWorkerDomain:
+      deps.defaultWorkerDomain === undefined
+        ? undefined
+        : normalizeBaseDomain(deps.defaultWorkerDomain),
+    reservedWorkerLabels: normalizeReservedWorkerLabels(
+      deps.reservedWorkerLabels ?? DEFAULT_RESERVED_WORKER_LABELS
+    ),
+  }
   // No cell-token fallback: main.ts refuses to boot without a distinct
   // PLANE_ADMIN_TOKEN, so an absent adminToken means a test wired the app
   // directly — fail closed rather than widen the management surface.
-  const expected = deps.adminToken ?? ''
+  const expected = normalizedDeps.adminToken ?? ''
   app.use('/api/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     requireAdmin(c, expected)
     await next()
   })
 
-  registerCells(app, deps)
-  registerTeams(app, deps)
-  registerWorkers(app, deps)
-  registerConfig(app, deps)
-  registerAssets(app, deps)
-  registerBundles(app, deps)
-  registerDoClasses(app, deps)
-  registerFlagship(app, deps)
-  registerSecretsStore(app, deps)
-  registerPublications(app, deps)
-  registerServices(app, deps)
-  registerDoAlarmService(app, deps)
-  registerStats(app, deps)
-  registerOps(app, deps)
-  registerLogs(app, deps)
+  registerCells(app, normalizedDeps)
+  registerTeams(app, normalizedDeps)
+  registerWorkers(app, normalizedDeps)
+  registerConfig(app, normalizedDeps)
+  registerAssets(app, normalizedDeps)
+  registerBundles(app, normalizedDeps)
+  registerDoClasses(app, normalizedDeps)
+  registerFlagship(app, normalizedDeps)
+  registerSecretsStore(app, normalizedDeps)
+  registerPublications(app, normalizedDeps)
+  registerServices(app, normalizedDeps)
+  registerDoAlarmService(app, normalizedDeps)
+  registerStats(app, normalizedDeps)
+  registerOps(app, normalizedDeps)
+  registerLogs(app, normalizedDeps)
   return app
 }
