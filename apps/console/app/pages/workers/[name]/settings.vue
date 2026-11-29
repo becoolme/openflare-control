@@ -76,11 +76,14 @@ async function removeSecret(key: string) {
 }
 
 /* hostnames */
+const { copy } = useCopy()
 const newHostname = ref('')
+const hostError = ref<string | null>(null)
 async function addHostname() {
+  hostError.value = null
   const host = newHostname.value.trim().toLowerCase()
   if (!/^[a-z0-9][a-z0-9.-]{1,252}[a-z0-9]$/.test(host) || !host.includes('.')) {
-    useToasts().err('Enter a valid hostname like api.example.com')
+    hostError.value = 'Enter a valid hostname like api.example.com'
     return
   }
   const done = await action.run(
@@ -90,14 +93,21 @@ async function addHostname() {
   if (done !== undefined) {
     newHostname.value = ''
     await refresh()
+  } else {
+    hostError.value = action.error.value
   }
 }
 async function removeHostname(host: string) {
+  hostError.value = null
   const done = await action.run(
     () => consoleApi(`${wpath()}/hostnames/${encodeURIComponent(host)}`, { method: 'DELETE' }),
     { success: `hostname ${host} detached` }
   )
   if (done !== undefined) await refresh()
+  else hostError.value = action.error.value
+}
+async function copyHostname(host: string) {
+  await copy(workerUrl(host))
 }
 
 const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none'
@@ -145,23 +155,15 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
       </table>
     </section>
 
-    <section class="card" style="padding: 0">
-      <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Hostnames</span><span class="mono dim" style="font-size: 12px; margin-left: 8px">{{ hostnames.length }}</span><span class="muted" style="font-size: 12px; margin-left: 8px">ingress routes requests by Host header</span></div>
-      <table class="tbl">
-        <tbody>
-          <tr v-if="hostnames.length === 0"><td class="muted" style="padding: 14px 16px">No hostnames — the worker is unreachable from the ingress.</td></tr>
-          <tr v-for="h in hostnames" :key="h.hostname">
-            <td class="mono">{{ h.hostname }}</td>
-            <td style="width: 100px"><UiBadge :tone="h.status === 'ACTIVE' ? 'ok' : 'neu'" dot>{{ h.status }}</UiBadge></td>
-            <td style="text-align: right; width: 80px"><UiButton variant="secondary" size="sm" @click="removeHostname(h.hostname)">Remove</UiButton></td>
-          </tr>
-          <tr>
-            <td colspan="2"><input v-model="newHostname" placeholder="api.example.com" :style="inpStyle" style="width: 100%" class="mono" @keydown.enter="addHostname" /></td>
-            <td style="text-align: right"><UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="addHostname">Attach</UiButton></td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
+    <WorkerHostnames
+      v-model:draft="newHostname"
+      :hostnames="hostnames"
+      :error="hostError"
+      :pending="action.pending.value"
+      @add="addHostname"
+      @remove="removeHostname"
+      @copy="copyHostname"
+    />
 
   </div>
 </template>

@@ -22,20 +22,22 @@ const tabs = [
 ].map((tab) => ({ ...tab, to: `/workers/${name.value}${tab.path}` }))
 
 const worker = computed(() => detail.value?.worker ?? null)
-const primaryHostname = computed(() => detail.value?.hostnames?.[0]?.hostname ?? null)
+const primaryHostname = computed(
+  () => canonicalHostname(detail.value?.hostnames ?? [])?.hostname ?? null
+)
 const statusTone = computed(() => {
   const s = worker.value?.status ?? ''
   return s === 'ACTIVE' ? 'ok' : s === 'FAILED' ? 'err' : 'neu'
 })
 
+const { copy } = useCopy()
 async function copyUrl() {
   if (!primaryHostname.value) return
-  await navigator.clipboard.writeText(primaryHostname.value)
-  useToasts().ok(`copied ${primaryHostname.value}`)
+  await copy(workerUrl(primaryHostname.value))
 }
 function visit() {
   if (!primaryHostname.value) return
-  window.open(`http://${primaryHostname.value}`, '_blank', 'noopener')
+  window.open(workerUrl(primaryHostname.value), '_blank', 'noopener')
 }
 
 /* deploy dialog: paste or edit worker source, deploys through deploy-source */

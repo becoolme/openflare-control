@@ -70,6 +70,9 @@ export async function bootHarness(): Promise<Harness> {
     adminToken: TOKEN,
     secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
     signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
+    // Mirror the one-click deployment: worker creation auto-attaches
+    // `<name>.<domain>` as the MANAGED hostname the console renders.
+    defaultWorkerDomain: 'workers.example.com',
   })
   const planeServer = createServer((req, res) => {
     app

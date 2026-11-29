@@ -1,0 +1,121 @@
+import { mount } from '@vue/test-utils'
+import { describe, expect, it } from 'vitest'
+import { defineComponent, h } from 'vue'
+import WorkerHostnames from '~/components/WorkerHostnames.vue'
+import Badge from '~/components/ui/Badge.vue'
+import Button from '~/components/ui/Button.vue'
+import Icon from '~/components/ui/Icon.vue'
+import IconButton from '~/components/ui/IconButton.vue'
+import { canonicalHostname, hostnameTone, workerUrl } from '~/utils/hostnames'
+
+/** Renders NuxtLink as a plain anchor so tests do not need a router. */
+const NuxtLink = defineComponent({
+  inheritAttrs: false,
+  props: { to: { type: [String, Object], required: true } },
+  setup(props, { slots, attrs }) {
+    return () => h('a', { ...attrs, href: String(props.to), 'data-link': '' }, slots.default?.())
+  },
+})
+const global = {
+  components: {
+    NuxtLink,
+    UiBadge: Badge,
+    UiButton: Button,
+    UiIcon: Icon,
+    UiIconButton: IconButton,
+  },
+}
+
+const rows = [
+  { hostname: 'demo.example.com', status: 'VERIFIED', kind: 'MANAGED' },
+  { hostname: 'api.example.com', status: 'PENDING', kind: 'CUSTOM' },
+]
+
+function setup(props: Record<string, unknown> = {}) {
+  return mount(WorkerHostnames, {
+    props: { hostnames: rows, error: null, pending: false, draft: '', ...props },
+    global,
+  })
+}
+
+describe('hostname helpers', () => {
+  it('maps the plane lifecycle onto badge tones — only VERIFIED routes', () => {
+    expect(hostnameTone('VERIFIED')).toBe('ok')
+    expect(hostnameTone('FAILED')).toBe('err')
+    expect(hostnameTone('PENDING')).toBe('warn')
+    expect(hostnameTone('anything-else')).toBe('neu')
+  })
+
+  it('builds the canonical worker URL with the https scheme', () => {
+    expect(workerUrl('demo.example.com')).toBe('https://demo.example.com')
+  })
+
+  it('prefers the platform-managed hostname as canonical', () => {
+    expect(canonicalHostname(rows)?.hostname).toBe('demo.example.com')
+    expect(canonicalHostname([rows[1]!])?.hostname).toBe('api.example.com')
+    expect(canonicalHostname([])).toBeNull()
+  })
+})
+
+describe('WorkerHostnames', () => {
+  it('renders each hostname as an https link with kind and status badges', () => {
+    const w = setup()
+    const links = w.findAll('tbody tr a')
+    expect(links[0]!.attributes('href')).toBe('https://demo.example.com')
+    expect(links[0]!.attributes('target')).toBe('_blank')
+    expect(links[0]!.text()).toBe('demo.example.com')
+    const badges = w.findAll('.badge')
+    expect(badges.map((b) => b.text())).toEqual(['MANAGED', 'VERIFIED', 'CUSTOM', 'PENDING'])
+    expect(badges[0]!.classes()).toContain('b-neu')
+    expect(badges[1]!.classes()).toContain('b-ok')
+    expect(badges[3]!.classes()).toContain('b-warn')
+  })
+
+  it('shows the empty state when no hostnames are attached', () => {
+    const w = setup({ hostnames: [] })
+    expect(w.text()).toContain('unreachable from the ingress')
+    expect(w.findAll('tbody tr a')).toHaveLength(0)
+  })
+
+  it('emits copy with the hostname when the copy button is clicked', async () => {
+    const w = setup()
+    await w.get('[aria-label="Copy demo.example.com URL"]').trigger('click')
+    expect(w.emitted('copy')).toEqual([['demo.example.com']])
+  })
+
+  it('emits remove with the hostname', async () => {
+    const w = setup()
+    const remove = w.findAll('button').find((b) => b.text() === 'Remove')!
+    await remove.trigger('click')
+    expect(w.emitted('remove')).toEqual([['demo.example.com']])
+  })
+
+  it('emits add from the button and from enter, keeping the draft in the model', async () => {
+    const w = setup({ draft: 'api.example.com' })
+    const attach = w.findAll('button').find((b) => b.text() === 'Attach')!
+    await attach.trigger('click')
+    expect(w.emitted('add')).toHaveLength(1)
+    await w.get('input').trigger('keydown.enter')
+    expect(w.emitted('add')).toHaveLength(2)
+  })
+
+  it('writes input edits back into the draft model', async () => {
+    const w = setup()
+    await w.get('input').setValue('New.Example.com')
+    expect(w.emitted('update:draft')).toEqual([['New.Example.com']])
+  })
+
+  it('disables mutation buttons while a mutation is pending', () => {
+    const w = setup({ pending: true })
+    const buttons = w.findAll('button').filter((b) => ['Remove', 'Attach'].includes(b.text()))
+    expect(buttons.length).toBeGreaterThan(0)
+    for (const b of buttons) expect(b.attributes('disabled')).toBeDefined()
+  })
+
+  it('shows the inline error inside the section and hides it when clear', () => {
+    const conflicted = setup({ error: 'Hostname already claimed' })
+    const alert = conflicted.get('[role="alert"]')
+    expect(alert.text()).toBe('Hostname already claimed')
+    expect(setup().find('[role="alert"]').exists()).toBe(false)
+  })
+})

@@ -8,6 +8,7 @@ const overlays = useOverlays(['create', 'confirmDelete'] as const)
 const { activeCell } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
+const { copy } = useCopy()
 
 const { data, pending, error, refresh } = await useAsyncData(
   () => `workers:${activeCell.value}`,
@@ -165,7 +166,9 @@ async function submitCreate() {
     { silent: true }
   )
   if (!created) {
-    createError.value = 'Could not create the worker (name may already exist).'
+    // The plane error is the honest cause — a taken name, a managed-hostname
+    // conflict (VRT_HOSTNAME_TAKEN) or a reserved label all land here.
+    createError.value = action.error.value ?? 'Could not create the worker.'
     return
   }
   const deployed = await action.run(
@@ -199,7 +202,7 @@ function openRowMenu(event: MouseEvent, worker: WorkerInfo) {
 }
 const rowActions = [
   { key: 'open', label: 'Open details', icon: 'chev' },
-  { key: 'copy-url', label: 'Copy ingress hostname', icon: 'copy' },
+  { key: 'copy-url', label: 'Copy URL', icon: 'copy' },
   { key: 'delete', label: 'Delete worker', icon: 'trash', danger: true },
 ]
 const router = useRouter()
@@ -217,22 +220,22 @@ async function pickRowAction(key: string) {
   }
 }
 
-/* ingress hostname lookup for copy: hostnames live on the worker detail API */
+/* canonical hostname lookup for copy: hostnames live on the worker detail
+ * aggregate — there is no standalone hostnames listing endpoint. */
 async function copyIngress(w: WorkerInfo) {
   const detail = await action.run(
     () =>
-      consoleApi<{ hostnames: { hostname: string }[] }>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/hostnames`
+      consoleApi<WorkerDetail>(
+        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}`
       ),
     { silent: true }
   )
-  const host = detail?.hostnames?.[0]?.hostname
+  const host = canonicalHostname(detail?.hostnames ?? [])?.hostname
   if (!host) {
     useToasts().err(`${w.name} has no ingress hostname yet`)
     return
   }
-  await navigator.clipboard.writeText(host)
-  useToasts().ok(`copied ${host}`)
+  await copy(workerUrl(host))
 }
 
 /* ---------- delete (real, confirmed) ---------- */

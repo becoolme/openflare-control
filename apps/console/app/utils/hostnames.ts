@@ -1,0 +1,37 @@
+/** Worker hostname presentation rules shared by the worker pages. */
+
+export interface WorkerHostname {
+  hostname: string
+  status: string
+  kind: string
+}
+
+type Tone = 'ok' | 'warn' | 'err' | 'info' | 'neu'
+
+/**
+ * Badge tone for the plane hostname lifecycle. Only VERIFIED rows route
+ * (RV-R61); PENDING is pre-verification, everything unknown stays neutral.
+ */
+export function hostnameTone(status: string): Tone {
+  if (status === 'VERIFIED') return 'ok'
+  if (status === 'FAILED') return 'err'
+  if (status === 'PENDING') return 'warn'
+  return 'neu'
+}
+
+/**
+ * Canonical worker URL. The one-click edge terminates TLS and redirects
+ * http to https permanently, so https is the only scheme the console shows.
+ */
+export function workerUrl(hostname: string): string {
+  return `https://${hostname}`
+}
+
+/**
+ * The canonical hostname of a worker: the platform-managed one when present,
+ * otherwise the first attached. The detail API does not order hostnames, so
+ * callers must never index [0] directly.
+ */
+export function canonicalHostname(hostnames: readonly WorkerHostname[]): WorkerHostname | null {
+  return hostnames.find((h) => h.kind === 'MANAGED') ?? hostnames[0] ?? null
+}
