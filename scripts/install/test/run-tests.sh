@@ -201,6 +201,10 @@ test_validation_and_normalization() {
   assert_eq DEBUG "$TRAEFIK_LOG_LEVEL" 'Traefik log level normalization' || return 1
 
   set_valid_inputs
+  OPENFLARE_ENV_FILE="$TEST_TMP/outside.env"
+  expect_failure_with 'inside OPENFLARE_CONFIG_ROOT' validate_input_configuration || return 1
+
+  set_valid_inputs
   OPENFLARE_CONFIG_ROOT="$OPENFLARE_INSTALL_DIR/generated"
   OPENFLARE_ENV_FILE="$OPENFLARE_CONFIG_ROOT/.env"
   OPENFLARE_TRAEFIK_STATIC_CONFIG="$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
