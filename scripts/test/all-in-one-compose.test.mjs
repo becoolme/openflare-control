@@ -53,6 +53,7 @@ function writeFixture({ withRenderedFiles = true } = {}) {
       'REDIS_PASSWORD=fixture-redis-password',
       'OPENFLARE_UPDATER_TOKEN=fixture-updater-token-0123456789ab',
       `OPENFLARE_CONFIG_ROOT=${configRoot}`,
+      `OPENFLARE_ENV_FILE=${envFile}`,
       `OPENFLARE_TRAEFIK_STATIC_CONFIG=${staticConfig}`,
       `OPENFLARE_TRAEFIK_DYNAMIC_DIR=${dynamicDir}`,
       'WORKERS_DOMAIN=example.com',
@@ -343,7 +344,7 @@ test(
 )
 
 test(
-  'tls+update profiles render together with the updater unchanged',
+  'tls+update profiles render together with the external-state updater',
   { skip: skipCompose },
   () => {
     const fixture = writeFixture()
@@ -351,11 +352,20 @@ test(
     const updater = model.services.updater
     assert.ok(updater, 'updater missing from update profile render')
     assert.equal(model.secrets?.openflare_updater_token?.environment, 'OPENFLARE_UPDATER_TOKEN')
-    // The updater is the only service that may touch the Docker socket, and
-    // that shape is intentionally out of scope for the edge redesign.
+    // The updater is the only service that may touch the Docker socket. It
+    // also receives the external env/config contract at the same absolute
+    // path so atomic env-file replacement remains visible.
     assert.ok(
       (updater.volumes ?? []).some((volume) => String(volume.source).includes('docker.sock')),
       'updater keeps its existing docker socket mount'
+    )
+    assert.equal(updater.environment?.OPENFLARE_ENV_FILE, fixture.envFile)
+    assert.equal(updater.environment?.OPENFLARE_CONFIG_ROOT, fixture.configRoot)
+    assert.ok(
+      (updater.volumes ?? []).some(
+        (volume) => volume.source === fixture.configRoot && volume.target === fixture.configRoot
+      ),
+      'updater mounts config root at the same absolute path'
     )
     assert.equal(model.services.traefik.image, 'traefik:v3.7.20')
   }
