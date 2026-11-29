@@ -19,13 +19,15 @@ test('env image tag wins over the compose default and validity is explicit', asy
       join(dir, 'docker-compose.all-in-one.yml'),
       'image: x:${OPENFLARE_IMAGE_TAG:-v0.7.4}\n'
     )
-    assert.deepEqual(await detectConfiguredVersion(dir), {
+    const envFile = join(dir, 'external.env')
+    await writeFile(envFile, '')
+    assert.deepEqual(await detectConfiguredVersion(dir, undefined, envFile), {
       version: 'v0.7.4',
       source: 'compose-default',
       valid: true,
     })
-    await writeFile(join(dir, '.env'), 'OPENFLARE_IMAGE_TAG=dev-local\n')
-    assert.deepEqual(await detectConfiguredVersion(dir), {
+    await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=dev-local\n')
+    assert.deepEqual(await detectConfiguredVersion(dir, undefined, envFile), {
       version: 'dev-local',
       source: 'env',
       valid: false,

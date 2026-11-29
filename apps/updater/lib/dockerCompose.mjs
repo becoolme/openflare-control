@@ -15,17 +15,14 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
   'vrt-provider',
   'vrt-sql',
   'vrt-sql-follower',
+  // Present only when the optional gitdeploy profile exists in the target
+  // compose file; filtering below makes this a no-op on releases without it.
+  'git-runner',
 ])
 
-export function composeArgs(repoDir, composeFile = 'docker-compose.all-in-one.yml') {
-  return [
-    '--project-directory',
-    repoDir,
-    '--env-file',
-    `${repoDir}/.env`,
-    '-f',
-    `${repoDir}/${composeFile}`,
-  ]
+export function composeArgs(repoDir, composeFile = 'docker-compose.all-in-one.yml', envFile) {
+  if (!envFile) throw new Error('composeArgs requires the explicit authoritative env file')
+  return ['--project-directory', repoDir, '--env-file', envFile, '-f', `${repoDir}/${composeFile}`]
 }
 
 /** Docker Compose resolves bind sources on the client filesystem, while the
@@ -33,20 +30,28 @@ export function composeArgs(repoDir, composeFile = 'docker-compose.all-in-one.ym
  *  container, those filesystems differ. Inspect this container's /openflare
  *  bind mount to recover the host path, then create an inside-container
  *  symlink at that same absolute path so one path is valid for both sides. */
-export async function resolveDaemonRepoPath({ containerPath, hostname, execTextImpl }) {
+export async function inspectDaemonMounts({ hostname, execTextImpl }) {
   const { stdout } = await execTextImpl('docker', [
     'inspect',
     '--format',
     '{{json .Mounts}}',
     hostname,
   ])
-  let mounts
   try {
-    mounts = JSON.parse(stdout)
+    return JSON.parse(stdout)
   } catch {
     throw new Error('could not parse updater container mounts')
   }
-  const mount = mounts.find((m) => m?.Destination === containerPath && m?.Type === 'bind')
+}
+
+export async function resolveDaemonRepoPath({
+  containerPath,
+  hostname,
+  execTextImpl,
+  mounts = null,
+}) {
+  const allMounts = mounts ?? (await inspectDaemonMounts({ hostname, execTextImpl }))
+  const mount = allMounts.find((m) => m?.Destination === containerPath && m?.Type === 'bind')
   if (!mount?.Source) {
     throw new Error(`updater container has no bind mount at ${containerPath}`)
   }
@@ -70,6 +75,7 @@ export function profilesForExistingServices(existingServices) {
   if (existing.has(UPDATER_SERVICE)) profiles.push('update')
   if (existing.has('traefik') || existing.has('docker-socket-proxy')) profiles.push('tls')
   if (existing.has('vrt-sql-follower')) profiles.push('failover')
+  if (existing.has('git-runner')) profiles.push('gitdeploy')
   return [...new Set(profiles)]
 }
 
