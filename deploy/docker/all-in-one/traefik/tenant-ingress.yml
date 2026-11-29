@@ -1,9 +1,10 @@
-# Tenant traffic — every HTTPS request that does not match a more
-# specific Host rule lands on vrt-host's ingress, which routes workers
-# by Host header. certResolver issues one LE cert per SNI at first
-# handshake, so `of`/`/api/v1` hostnames and preview subdomains need no
-# reload. To restrict issuance to your base domain, replace the rule:
-#   rule: "HostSuffix(`.apps.example.com`)"
+# Tenant traffic — legacy experimental shape, not production TLS.
+# WARNING: this catch-all PathPrefix('/') router does NOT give Traefik
+# a hostname for ACME, and Traefik v3 does not issue arbitrary per-SNI
+# certificates at first handshake. HostSuffix is not a valid matcher.
+# Do not rely on this file for worker certificates; the replacement is
+# the generated single-level wildcard + DNS-01 design documented in
+# docs/one-click-installation.zh-CN.md.
 http:
   routers:
     tenant-ingress:
