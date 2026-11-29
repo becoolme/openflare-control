@@ -176,6 +176,10 @@ export interface VrtCellWorkerView {
   readonly tailConsumers?: readonly string[]
   /** Streaming Tail Workers: resolved consumer workerIds. */
   readonly streamingTailConsumers?: readonly string[]
+  /** CF deploy `--tag`; absent/empty = untagged. Input-only view metadata:
+   * computeDesired renders it into the versionMetadata json binding, so the
+   * signed worker wire shape does not change. */
+  readonly tag?: string
   /** CF `[version_metadata]`: env binding name for `{id, tag, timestamp}`. */
   readonly versionMetadata?: string | null
   /** CF `[observability]`: gates + sampling; absent ⇒ defaults. */
