@@ -374,6 +374,8 @@ async function createVersion(
     if (!secret) throw new VrtControlError(400, 'Secrets Store secret is not declared')
   }
 
+  const assetsBasePath = (body.assetsBasePath ?? '/') === '/' ? null : (body.assetsBasePath ?? null)
+
   for (const binding of body.bindings) {
     try {
       serializeBinding(
@@ -381,7 +383,7 @@ async function createVersion(
         workerId,
         body.assetsRouting ?? null,
         body.assetsRunWorkerFirst ?? [],
-        body.assetsBasePath ?? null
+        assetsBasePath
       )
     } catch (error) {
       throw new VrtControlError(
@@ -466,7 +468,7 @@ async function createVersion(
     claimEnvName(String(workflow.binding), 'workflow')
   }
 
-  if ((body.assetsBasePath ?? '/') !== '/' && body.assetsRouting == null) {
+  if (assetsBasePath !== null && body.assetsRouting == null) {
     throw new VrtControlError(400, 'assetsBasePath requires assets routing')
   }
 
@@ -490,7 +492,7 @@ async function createVersion(
       jsonVars,
       assetsRouting: body.assetsRouting ?? null,
       assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
-      assetsBasePath: body.assetsBasePath ?? null,
+      assetsBasePath,
       exportedClassNames: body.exportedClassNames ?? [],
     })
   )
@@ -521,7 +523,7 @@ async function createVersion(
     jsonVars: Object.keys(jsonVars).length > 0 ? jsonVars : null,
     assetsRouting: body.assetsRouting ?? null,
     assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
-    assetsBasePath: body.assetsBasePath ?? null,
+    assetsBasePath,
     exportedClassNames: body.exportedClassNames,
     createdById: 'plane-api',
   }

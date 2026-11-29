@@ -266,6 +266,17 @@ maybe('version-scoped fields', () => {
     const same = await create(`v3-${suffix}`, { queueConsumers: [] })
     expect(same.status).toBe(200)
     expect(same.body.data.created).toBe(false)
+    const rootless = await create(`rootless-${suffix}`, {
+      queueConsumers: [],
+      assetsBasePath: null,
+    })
+    expect(rootless.status).toBe(201)
+    const explicitRoot = await create(`explicit-root-${suffix}`, {
+      queueConsumers: [],
+      assetsBasePath: '/',
+    })
+    expect(explicitRoot.status).toBe(200)
+    expect(explicitRoot.body.data.created).toBe(false)
 
     // Staging a version must not mutate the serving version's render-inputs.
     const staged = await create(`staged-${suffix}`, { vars: { GREETING: 'staged' } })
