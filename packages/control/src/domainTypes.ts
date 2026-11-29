@@ -93,6 +93,9 @@ export interface VrtContainerView {
   readonly className: string
   readonly schedulingPolicy: 'default' | 'durable_object'
   readonly instance?: VrtContainerInstanceView
+  /** Default-policy application concurrency ceiling. CF default is 20;
+   * durable_object scheduling must not carry this field. */
+  readonly maxInstances?: number
   readonly imageName?: string
   readonly namedImages?: readonly { readonly name: string; readonly image: string }[]
 }

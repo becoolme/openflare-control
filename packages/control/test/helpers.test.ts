@@ -70,6 +70,7 @@ describe('capability bits', () => {
         cachePurge: false,
         containers: false,
         containerInstanceTypes: false,
+        containerMaxInstances: false,
         cache: false,
       }
     )

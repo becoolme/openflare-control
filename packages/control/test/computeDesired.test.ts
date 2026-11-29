@@ -167,6 +167,31 @@ describe('containers wire emission', () => {
     ])
   })
 
+  it('emits bounded default-policy maxInstances and rejects invalid or durable-object values', () => {
+    const built = build([
+      containerView({
+        containers: [
+          { className: 'Counter', schedulingPolicy: 'default', imageName: image, maxInstances: 7 },
+        ],
+      }),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers[0]!.containers).toEqual([
+      { className: 'Counter', schedulingPolicy: 'default', imageName: image, maxInstances: 7 },
+    ])
+
+    for (const containers of [
+      [{ className: 'Counter', schedulingPolicy: 'default', imageName: image, maxInstances: -1 }],
+      [{ className: 'Counter', schedulingPolicy: 'default', imageName: image, maxInstances: 1025 }],
+      [{ className: 'Counter', schedulingPolicy: 'default', imageName: image, maxInstances: 1.5 }],
+      [{ className: 'Counter', schedulingPolicy: 'durable_object', maxInstances: 1 }],
+    ] as const) {
+      const rejected = build([containerView({ containers: containers as never })])
+      expect(rejected.payload.tenants[0]!.workers).toEqual([])
+      expect(rejected.excluded).toHaveLength(1)
+    }
+  })
+
   it('omits the field when empty and rejects mutable or undeclared linkage', () => {
     expect(JSON.stringify(build([view()]).payload)).not.toContain('containers')
     for (const containers of [
