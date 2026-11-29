@@ -127,7 +127,9 @@ linux/amd64 …` first, then compose uses the local images) or build for
   `COMPOSE_PROFILES=update` in the generated `.env`, run `docker compose -f
 docker-compose.all-in-one.yml up -d`, then open **Settings** in the console
   to check the release train and start an upgrade. The console never mounts
-  the Docker socket; only the narrow internal updater service does.
+  the Docker socket; only the narrow internal updater service does. See
+  [docs/upgrades.md](docs/upgrades.md) for how upgrades, rollback and
+  recovery work.
 - **Public exposure**: `--profile tls` adds Traefik on :80/:443 with
   per-hostname Let's Encrypt certificates; see the compose file header.
   Without it everything stays on loopback (trusted-network dev mode).

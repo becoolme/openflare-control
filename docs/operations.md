@@ -107,6 +107,10 @@ deadline-passed ops that can never be dispatched) so the action is observable.
 
 ## Upgrades
 
+See [upgrades.md](upgrades.md) for the full upgrade architecture, the staged
+rollout state machine, interruption windows, rollback semantics, the operator
+runbook and the end-to-end upgrade drill.
+
 ### Docker all-in-one in-panel upgrades
 
 The console **Settings** page can check GHCR for a newer stable release and

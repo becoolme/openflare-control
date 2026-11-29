@@ -227,7 +227,7 @@ export async function performUpdate(job, store, config) {
     const waitHealthy = async (services, label) => {
       const deadline = Date.now() + verifyTimeoutMs
       for (;;) {
-        const ps = await compose(['ps', '--format', 'json'], { env: composeEnv })
+        const ps = await compose(['ps', '--all', '--format', 'json'], { env: composeEnv })
         const state = convergenceState(parseComposePs(ps.stdout), services)
         if (state.done) return
         // An exited/dead long-running service does not recover by waiting;
