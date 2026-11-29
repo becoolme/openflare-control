@@ -48,6 +48,7 @@ if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
 const app = createApp({
+  defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN || undefined,
   store,
   pool,
   bundleStore: new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles')),
