@@ -18,12 +18,14 @@
 # Required secrets: PLANE_ADMIN_TOKEN, PLANE_SIGNING_SECRET, PLANE_SECRETS_KEY,
 # CONSOLE_AUTH_PASSWORD, POSTGRES_PASSWORD, REDIS_PASSWORD (no defaults).
 #
-# TLS: `--profile tls` adds Traefik on :80/:443 — per-hostname LE certs
-# at first handshake (Dokploy-style; VRT_TLS_EMAIL optional, enables
-# expiry notices). Console on ${CONSOLE_HOST}, every
-# worker hostname + preview subdomain terminates on vrt-host via the
-# catch-all router. Without the profile: console/plane/ingress stay on
-# their loopback ${*_BIND} ports (trusted-network dev mode).
+# TLS: `--profile tls` adds Traefik on :80/:443. WARNING: the current
+# tenant catch-all router is not a working ACME design — Traefik cannot
+# infer certificate domains from PathPrefix('/') and does not issue
+# arbitrary per-SNI certificates at first handshake. Console can use an
+# exact Host() certificate; worker wildcard TLS requires the generated
+# file-provider/DNS-01 design in docs/one-click-installation.zh-CN.md.
+# Without the profile: console/plane/ingress stay on their loopback
+# ${*_BIND} ports (trusted-network dev mode).
 
 name: openflare-all-in-one
 

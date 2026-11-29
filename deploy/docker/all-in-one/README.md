@@ -34,11 +34,12 @@ export OPENFLARE_DIR=../openflare # sibling checkout with the cell Dockerfiles
 # 3. Dev (loopback only):  console :8788, plane :8787, ingress :8080
 docker compose -f docker-compose.all-in-one.yml up --build
 
-# 4. Public (TLS): Traefik owns :80/:443 and issues one Let's Encrypt
-#    cert per hostname at first handshake.
+# 4. Public (TLS): experimental. Traefik owns :80/:443 and can issue an
+#    exact-host Let's Encrypt certificate for the console, but the current
+#    worker catch-all router does not support automatic per-SNI issuance.
 export CONSOLE_HOST=console.example.com
 export VRT_TLS_EMAIL=you@example.com  # optional — LE expiry notices
-#    DNS: console.example.com + every worker hostname + *.preview-domain → this host
+#    DNS: console.example.com → this host
 docker compose -f docker-compose.all-in-one.yml --profile tls up --build
 ```
 
@@ -56,7 +57,7 @@ are never overwritten — re-running `up` never rotates credentials.
 | KV                                                                   | ✅ via bundled, **password-protected** `redis` (override `VRT_KVROCKS_URL`; M10) |
 | R2                                                                   | ✅ via bundled `silo` (maintained MinIO fork; `VRT_R2_*` → real S3)              |
 | Hyperdrive/pg                                                        | ✅ register origin via admin API; worker connects through `pgProxy`              |
-| TLS                                                                  | Traefik profile; cert per SNI hostname on first handshake                        |
+| TLS                                                                  | Experimental console exact-host cert; worker wildcard TLS is not yet implemented |
 
 ## Hyperdrive
 
