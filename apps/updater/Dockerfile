@@ -1,0 +1,37 @@
+# The updater needs three tools in one small image: node for the narrow HTTP
+# API, git for release-checkout updates, and docker+compose for the fixed
+# reconciliation workflow. docker:cli supplies the compose plugin; node:alpine
+# supplies the runtime. Both base images are digest-pinned.
+FROM docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c AS dockercli
+
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+ARG OPENFLARE_VERSION=dev
+ARG OPENFLARE_REVISION=dev
+ARG OPENFLARE_CONTRACT_REV=dev
+LABEL org.opencontainers.image.title="openflare-updater" \
+      org.opencontainers.image.version="${OPENFLARE_VERSION}" \
+      org.opencontainers.image.revision="${OPENFLARE_REVISION}" \
+      org.opencontainers.image.source="https://github.com/becoolme/openflare-control" \
+      openflare.contract_rev="${OPENFLARE_CONTRACT_REV}"
+
+RUN apk add --no-cache git
+COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+
+WORKDIR /app
+ENV NODE_ENV=production \
+    UPDATER_PORT=8790 \
+    OPENFLARE_REPO_DIR=/openflare \
+    OPENFLARE_STATE_DIR=/state
+COPY apps/updater/package.json ./package.json
+COPY apps/updater/server.mjs ./server.mjs
+COPY apps/updater/lib ./lib
+
+# The process is root because it must create the host-path alias used for
+# docker-in-docker compose path translation. This is not a meaningful extra
+# privilege here: access to /var/run/docker.sock is already host-root
+# equivalent, which is why the API surface is deliberately narrow and internal.
+EXPOSE 8790
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+  CMD node -e "fetch('http://127.0.0.1:8790/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["node", "server.mjs"]

@@ -317,6 +317,72 @@ export async function waitForOp(cellId: string, opId: string, timeoutMs = 15_000
   }
 }
 
+/* ---------- in-panel platform update ----------
+ * These endpoints are served by the console server and forwarded to the
+ * internal updater sidecar. They are not plane management APIs.
+ */
+export type UpdateJobStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED'
+
+export interface UpdateJob {
+  id: string
+  targetVersion: string
+  status: UpdateJobStatus
+  step: string
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  error: string | null
+  log: string[]
+}
+
+export interface UpdateStatus {
+  enabled: boolean
+  mode: string
+  registry: string
+  currentVersion: string | null
+  currentVersionSource: string
+  currentVersionValid: boolean
+  latestVersion: string | null
+  updateAvailable: boolean
+  incompleteVersion: string | null
+  checkedAt: string | null
+  support: { supported: boolean; reason: string | null }
+  job: Omit<UpdateJob, 'log'> | null
+}
+
+export interface UpdateCheck {
+  currentVersion: string | null
+  latestVersion: string | null
+  updateAvailable: boolean
+  incompleteVersion: string | null
+  checkedAt?: string
+}
+
+const UPDATE_REQUEST_HEADERS = { 'x-openflare-console-request': '1' }
+
+export function apiUpdateStatus() {
+  return consoleApi<UpdateStatus>('/api/update/status')
+}
+
+export function apiUpdateCheck() {
+  return consoleApi<UpdateCheck>('/api/update/check', {
+    method: 'POST',
+    headers: UPDATE_REQUEST_HEADERS,
+  })
+}
+
+export function apiStartUpdate(targetVersion: string) {
+  return consoleApi<{ job: UpdateJob }>('/api/update/start', {
+    method: 'POST',
+    headers: UPDATE_REQUEST_HEADERS,
+    body: { targetVersion, confirmTarget: targetVersion },
+  })
+}
+
+export function apiUpdateJob(jobId: string) {
+  return consoleApi<{ job: UpdateJob }>(`/api/update/jobs/${encodeURIComponent(jobId)}`)
+}
+
 /* ---------- typed mutation helpers ----------
  * One helper per plane mutation the console drives. They exist so pages
  * never hand-assemble paths or bodies, and so the e2e tests exercise the

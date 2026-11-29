@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-11-28 — unreleased: in-panel Docker all-in-one updates
+
+- The console gains a **Settings** page that checks GHCR for the newest
+  complete stable release train and can start a confirmed one-click upgrade.
+  Upgrade jobs poll through console restarts and show step/log progress.
+- Adds the opt-in `openflare-updater` Compose sidecar. It is the only service
+  with the Docker socket, is not published on a host port, and exposes only
+  fixed status/check/start/job operations behind a server-side token; the
+  console itself never mounts `/var/run/docker.sock`.
+- Updates verify that the target tag exists on every release image, refuse
+  dirty/non-release/source-build deployments, dump Postgres into the
+  `updater-state` volume, check out the target release tag, pin
+  `OPENFLARE_IMAGE_TAG`, preserve active Compose profiles, converge the core
+  services, and only then refresh the updater sidecar itself.
+- `scripts/all-in-one-setup.mjs --upgrade-env` adds the updater key to an
+  existing `.env` without rotating the secrets that protect plane state.
+- The release workflow publishes `openflare-updater` with the rest of the
+  release train and writes OCI version/revision/contract metadata into the
+  plane, console, updater and cell images.
+
 ## 2026-11-27 — 0.7.4: prebuilt release images + one-command all-in-one
 
 - The `Release images` workflow now triggers on `v*` tags (previously manual

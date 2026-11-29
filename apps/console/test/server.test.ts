@@ -21,4 +21,12 @@ describe('console proxy surface', () => {
     expect(source).not.toContain('readBody(')
     expect(proxySource).toContain("duplex = 'half'")
   })
+
+  it('proxies update control only through the internal updater with a server-side token', () => {
+    expect(source).toContain("from './updatePath.mjs'")
+    expect(source).toContain('OPENFLARE_UPDATER_TOKEN')
+    expect(source).toContain("unavailableCode: 'UPDATER_UNAVAILABLE'")
+    expect(source).toContain('x-openflare-console-request')
+    expect(source).not.toContain('/var/run/docker.sock')
+  })
 })

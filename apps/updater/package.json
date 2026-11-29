@@ -1,0 +1,15 @@
+{
+  "name": "openflare-updater",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Narrow in-panel update agent for the OpenFlare all-in-one Docker deployment",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
