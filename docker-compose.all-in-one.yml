@@ -18,14 +18,18 @@
 # Required secrets: PLANE_ADMIN_TOKEN, PLANE_SIGNING_SECRET, PLANE_SECRETS_KEY,
 # CONSOLE_AUTH_PASSWORD, POSTGRES_PASSWORD, REDIS_PASSWORD (no defaults).
 #
-# TLS: `--profile tls` adds Traefik on :80/:443. WARNING: the current
-# tenant catch-all router is not a working ACME design — Traefik cannot
-# infer certificate domains from PathPrefix('/') and does not issue
-# arbitrary per-SNI certificates at first handshake. Console can use an
-# exact Host() certificate; worker wildcard TLS requires the generated
-# file-provider/DNS-01 design in docs/one-click-installation.zh-CN.md.
-# Without the profile: console/plane/ingress stay on their loopback
-# ${*_BIND} ports (trusted-network dev mode).
+# TLS: `--profile tls` adds Traefik on :80/:443 as a pure file-provider
+# edge — no Docker API access, no Docker provider labels, no socket
+# proxy. Every edge route is rendered beforehand from the templates in
+# deploy/docker/all-in-one/traefik/ (see docs/one-click-installation.zh-CN.md):
+# the installer writes a static config and a dynamic directory under
+# OPENFLARE_CONFIG_ROOT (normally /var/lib/openflare) and this file
+# bind-mounts them read-only; both mounts fail closed when absent.
+# Cloudflare DNS-01 credentials reach Traefik as file-backed compose
+# secrets (CF_ZONE_API_TOKEN_FILE / CF_DNS_API_TOKEN_FILE), never as
+# interpolated environment. Without the profile: console/plane/ingress
+# stay on their loopback ${*_BIND} ports (trusted-network dev mode) and
+# none of the TLS material has to exist.
 
 name: openflare-all-in-one
 
@@ -56,6 +60,11 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      # WORKERS_DOMAIN is the single compose-level source for the worker
+      # base domain (plane default worker domain, worker-dns zone). The
+      # one-click installer derives it from OPENFLARE_WORKER_BASE_DOMAIN
+      # and renders the tenant wildcard route from the same value — the
+      # three must never drift apart.
       PLANE_DEFAULT_WORKER_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
       DATABASE_URL: postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane
       # M9: secrets arrive as files (compose secrets), never container env.
@@ -84,20 +93,12 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
-    labels:
-      # Remote cells pull desired-state/bundles over HTTPS here. Opt-in:
-      # the default `api.invalid` TLD never resolves, so no route exists
-      # until PLANE_API_HOST is set. /api/v1 wants PLANE_ADMIN_TOKEN and
-      # /api/internal wants a per-cell token — bearer auth rides inside
-      # TLS either way.
-      traefik.enable: 'true'
-      # M11: the public router serves ONLY the remote-cell API. The
-      # management API (/api/v1) is never published: use the loopback
-      # PLANE_BIND, or an explicit allowlist/mTLS reverse proxy in front.
-      traefik.http.routers.plane-api.rule: Host(`${PLANE_API_HOST:-api.invalid}`) && PathPrefix(`/api/internal/`)
-      traefik.http.routers.plane-api.entrypoints: websecure
-      traefik.http.routers.plane-api.tls.certresolver: le
-      traefik.http.services.plane-api.loadbalancer.server.port: '8787'
+    # No Traefik labels: edge routing is file-provider only. Remote cells
+    # pull desired-state/bundles over HTTPS through the rendered plane-api
+    # route (OPENFLARE_API_HOST at render time), which publishes ONLY
+    # /api/internal/ (M11). The management API (/api/v1) is never published:
+    # use the loopback PLANE_BIND, or an explicit allowlist/mTLS reverse
+    # proxy in front.
 
   console:
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.7.4}
@@ -125,13 +126,10 @@ services:
     # C1: reaches the plane on `backend`; published by Traefik on `default`.
     # `updatectl` is the narrow console<->updater control network only.
     networks: ['default', 'backend', 'updatectl']
-    labels:
-      # Traefik (tls profile) publishes the management UI here.
-      traefik.enable: 'true'
-      traefik.http.routers.console.rule: Host(`${CONSOLE_HOST:-localhost}`)
-      traefik.http.routers.console.entrypoints: websecure
-      traefik.http.routers.console.tls.certresolver: le
-      traefik.http.services.console.loadbalancer.server.port: '8788'
+    # No Traefik labels: the tls profile publishes the management UI
+    # through the rendered exact-host console route instead. The console
+    # hostname is fixed at render time (OPENFLARE_CONSOLE_HOST); there is
+    # no compose-time localhost fallback.
 
   # Optional in-panel update agent (profile `update`, explicitly enabled in
   # .env). This is the only service with write access to the Docker socket.
@@ -457,34 +455,58 @@ services:
         (mc admin user add local "$$VRT_R2_BINDING_ACCESS_KEY" "$$VRT_R2_BINDING_SECRET_KEY" || true) &&
         mc admin policy attach local vrt-r2-binding --user "$$VRT_R2_BINDING_ACCESS_KEY"
 
-  # ---- public TLS entry (Dokploy-style) ----
+  # ---- public TLS entry (file-provider only) ----
+  # Traefik never touches the Docker API: every edge route is rendered
+  # beforehand into the host files mounted below. There is no Docker
+  # provider, no socket proxy and no socket mount — the ACME-facing proxy
+  # has no container-runtime attack surface at all.
+  #
+  # Before starting this profile, render the templates in
+  # deploy/docker/all-in-one/traefik/ (the one-click installer does this):
+  #   static config  -> $OPENFLARE_TRAEFIK_STATIC_CONFIG
+  #   dynamic routes -> $OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml
+  # Both bind mounts use create_host_path: false, so a missing render
+  # fails `compose up` with "bind source path does not exist" instead of
+  # silently creating empty host directories. Honoring that flag needs
+  # Docker Engine v23+; the one-click installer installs a current engine.
   traefik:
     profiles: ['tls']
-    image: ${TRAEFIK_IMAGE:-traefik:v3.3}
+    # v3.7.0 is the first release whose Host() matcher supports the
+    # single-level wildcard the tenant router needs; the pin is a
+    # verified patch release, never a floating tag.
+    image: ${TRAEFIK_IMAGE:-traefik:v3.7.20}
     restart: unless-stopped
-    command:
-      - --entrypoints.web.address=:80
-      - --entrypoints.web.http.redirections.entrypoint.to=websecure
-      - --entrypoints.web.http.redirections.entrypoint.scheme=https
-      - --entrypoints.websecure.address=:443
-      # H3: never mount the raw Docker socket into the ACME-facing proxy.
-      # A filtered read-only socket-proxy is the only Docker API access.
-      - --providers.docker.endpoint=tcp://docker-socket-proxy:2375
-      - --providers.docker=true
-      - --providers.docker.exposedByDefault=false
-      - --providers.file.directory=/dynamic
-      - --providers.file.watch=true
-      - --certificatesresolvers.le.acme.tlschallenge=true
-      - --certificatesresolvers.le.acme.email=${VRT_TLS_EMAIL:-}
-      - --certificatesresolvers.le.acme.storage=/acme/acme.json
-      - --certificatesresolvers.le.acme.caserver=${VRT_TLS_CA:-https://acme-v02.api.letsencrypt.org/directory}
-      - --api=false
-      - --log.level=${TRAEFIK_LOG_LEVEL:-WARN}
+    # The rendered static config is the single source of truth — exactly
+    # one flag, no duplicated entrypoint/provider/resolver/log CLI flags.
+    command: ['--configFile=/etc/traefik/traefik.yml']
+    environment:
+      # lego (cloudflare DNS-01) reads these _FILE paths at challenge
+      # time. Token contents never pass through env interpolation or the
+      # compose model — the files live under OPENFLARE_CONFIG_ROOT and
+      # arrive as read-only compose secrets.
+      CF_ZONE_API_TOKEN_FILE: /run/secrets/cloudflare_zone_api_token
+      CF_DNS_API_TOKEN_FILE: /run/secrets/cloudflare_dns_api_token
+    secrets:
+      - cloudflare_zone_api_token
+      - cloudflare_dns_api_token
     ports:
       - '${VRT_TLS_BIND:-0.0.0.0}:80:80'
       - '${VRT_TLS_BIND:-0.0.0.0}:443:443'
     volumes:
-      - ./deploy/docker/all-in-one/traefik:/dynamic:ro
+      - type: bind
+        source: ${OPENFLARE_TRAEFIK_STATIC_CONFIG:-/var/lib/openflare/config/traefik.yml}
+        target: /etc/traefik/traefik.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPENFLARE_TRAEFIK_DYNAMIC_DIR:-/var/lib/openflare/config/traefik-dynamic}
+        target: /dynamic
+        read_only: true
+        bind:
+          create_host_path: false
+      # ACME account key + issued certificates. Traefik creates acme.json
+      # (mode 0600) on first boot; never delete this volume on upgrade.
       - traefik-acme:/acme
     # Pinned inside VRT_NET_SUBNET so vrt-host can trust X-Forwarded-For
     # from exactly this /32 — not the whole compose net, where any
@@ -492,35 +514,11 @@ services:
     networks:
       default:
         ipv4_address: ${VRT_TRAEFIK_IP:-172.31.42.250}
-      socketproxy: {}
     depends_on:
       console:
         condition: service_started
       vrt-host:
         condition: service_started
-      docker-socket-proxy:
-        condition: service_started
-
-  # H3: read-only, filtered Docker API for Traefik. Only the endpoints the
-  # docker provider needs are enabled; POST is disabled. The raw socket is
-  # never mounted into an internet-facing container.
-  docker-socket-proxy:
-    profiles: ['tls']
-    image: ${DOCKER_SOCKET_PROXY_IMAGE:-tecnativa/docker-socket-proxy:0.2.0}
-    restart: unless-stopped
-    environment:
-      CONTAINERS: '1'
-      EVENTS: '1'
-      INFO: '1'
-      NETWORKS: '1'
-      PING: '1'
-      SERVICES: '1'
-      TASKS: '1'
-      VERSION: '1'
-      POST: '0'
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks: ['socketproxy']
 
 secrets:
   # M9: sourced from the operator's host env at `compose up` time, but exposed
@@ -535,6 +533,16 @@ secrets:
     environment: CONSOLE_AUTH_PASSWORD
   openflare_updater_token:
     environment: OPENFLARE_UPDATER_TOKEN
+  # Cloudflare DNS-01 tokens for Traefik/lego (tls profile only). Unlike the
+  # environment-backed secrets above these are file-backed: the installer
+  # writes them mode 0600 under OPENFLARE_CONFIG_ROOT/secrets and compose
+  # bind-mounts the files read-only, so the token values never pass through
+  # environment interpolation or appear in `docker compose config` output.
+  # A missing file fails `compose up` closed (bind source does not exist).
+  cloudflare_zone_api_token:
+    file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/cloudflare_zone_api_token
+  cloudflare_dns_api_token:
+    file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/cloudflare_dns_api_token
 
 volumes:
   plane-db:
@@ -550,10 +558,6 @@ volumes:
   updater-state:
 
 networks:
-  # H3: Traefik <-> docker-socket-proxy only. Internal: no egress, and no
-  # tenant/cell container joins it.
-  socketproxy:
-    internal: true
   # C1: control-plane persistence network. `internal` blocks egress; only
   # postgres/plane/console/cell-init join it, so a tenant escaping the
   # cell netns cannot reach the control-plane database.

@@ -1,0 +1,362 @@
+// Static validation of docker-compose.all-in-one.yml against the one-click
+// file-provider TLS contract in docs/one-click-installation.zh-CN.md.
+// Runs `docker compose config` renders with fixture env files — no containers
+// are started and no real secrets are involved. Skips when Docker Compose is
+// unavailable.
+//
+//   node --test scripts/test/all-in-one-compose.test.mjs
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse as parseYaml } from 'yaml'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const composeFile = join(root, 'docker-compose.all-in-one.yml')
+
+const hasCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0
+const skipCompose = !hasCompose && 'docker compose unavailable'
+
+// Sentinel token values: they must reach containers exclusively as mounted
+// files, so their contents may never appear in the rendered compose model.
+const ZONE_TOKEN_SENTINEL = 'zone-token-sentinel-7f3a9c1e-never-in-config'
+const DNS_TOKEN_SENTINEL = 'dns-token-sentinel-2b8d4f6a-never-in-config'
+
+function writeFixture({ withRenderedFiles = true } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-compose-test-'))
+  const configRoot = join(dir, 'config-root')
+  mkdirSync(join(configRoot, 'secrets'), { recursive: true })
+  writeFileSync(join(configRoot, 'secrets', 'cloudflare_zone_api_token'), ZONE_TOKEN_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'cloudflare_dns_api_token'), DNS_TOKEN_SENTINEL)
+
+  const staticConfig = join(configRoot, 'config', 'traefik.yml')
+  const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
+  if (withRenderedFiles) {
+    mkdirSync(dynamicDir, { recursive: true })
+    writeFileSync(staticConfig, '# fixture static config placeholder\n')
+    writeFileSync(join(dynamicDir, 'edge-routes.yml'), '# fixture routes placeholder\n')
+  }
+
+  const envFile = join(dir, 'env')
+  writeFileSync(
+    envFile,
+    [
+      'PLANE_ADMIN_TOKEN=fixture-admin-token-0123456789abcdef',
+      'PLANE_SIGNING_SECRET=fixture-signing-secret-0123456789ab',
+      'PLANE_SECRETS_KEY=fixture-secrets-key-0123456789abcdef',
+      'CONSOLE_AUTH_PASSWORD=fixture-console-password',
+      'POSTGRES_PASSWORD=fixture-postgres-password',
+      'REDIS_PASSWORD=fixture-redis-password',
+      'OPENFLARE_UPDATER_TOKEN=fixture-updater-token-0123456789ab',
+      `OPENFLARE_CONFIG_ROOT=${configRoot}`,
+      `OPENFLARE_TRAEFIK_STATIC_CONFIG=${staticConfig}`,
+      `OPENFLARE_TRAEFIK_DYNAMIC_DIR=${dynamicDir}`,
+      'WORKERS_DOMAIN=example.com',
+      'CONSOLE_HOST=console.example.com',
+      '',
+    ].join('\n')
+  )
+  return { dir, envFile, configRoot, staticConfig, dynamicDir }
+}
+
+function renderCompose(envFile, profiles = []) {
+  const args = ['compose', '--env-file', envFile, '-f', composeFile]
+  for (const profile of profiles) args.push('--profile', profile)
+  args.push('config')
+  const result = spawnSync('docker', args, { encoding: 'utf8' })
+  assert.equal(result.status, 0, `compose config failed:\n${result.stderr}`)
+  return { text: result.stdout, model: parseYaml(result.stdout) }
+}
+
+const forbiddenPatterns = [
+  [/api\.invalid/, 'api.invalid placeholder TLD'],
+  [/docker-socket-proxy/, 'docker-socket-proxy service'],
+  [/socketproxy/, 'socketproxy network'],
+  [/--providers\.docker/, 'docker provider CLI flag'],
+  [/--entrypoints\./, 'entrypoint CLI flags (static config owns them)'],
+  [/--certificatesresolvers\./, 'certresolver CLI flags (static config owns them)'],
+  [/--log\.level/, 'log CLI flag (static config owns it)'],
+  [/--api=/, 'api CLI flag'],
+  [/tlschallenge/i, 'TLS-ALPN challenge (DNS-01 is the only challenge)'],
+  [/PathPrefix\(`\/`\)/, 'tenant catch-all route'],
+  [/Host\(`localhost`\)/, 'localhost hostname fallback'],
+]
+
+test(
+  'tls render contains no legacy Docker-provider or catch-all artifacts',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { text } = renderCompose(fixture.envFile, ['tls'])
+    for (const [pattern, label] of forbiddenPatterns) {
+      assert.equal(pattern.test(text), false, `rendered compose contains ${label}`)
+    }
+    assert.equal(text.includes('/var/run/docker.sock'), false, 'no Docker socket anywhere')
+  }
+)
+
+test('tls render token contents never appear in the compose model', { skip: skipCompose }, () => {
+  const fixture = writeFixture()
+  const { text } = renderCompose(fixture.envFile, ['tls'])
+  assert.equal(text.includes(ZONE_TOKEN_SENTINEL), false, 'zone token content leaked into config')
+  assert.equal(text.includes(DNS_TOKEN_SENTINEL), false, 'dns token content leaked into config')
+})
+
+test('traefik service shape matches the file-provider contract', { skip: skipCompose }, () => {
+  const fixture = writeFixture()
+  const { model } = renderCompose(fixture.envFile, ['tls'])
+  const traefik = model.services.traefik
+  assert.ok(traefik, 'traefik service missing from tls render')
+
+  assert.equal(traefik.image, 'traefik:v3.7.20', 'default image pin')
+  assert.deepEqual(
+    traefik.command,
+    ['--configFile=/etc/traefik/traefik.yml'],
+    'exactly one static-config flag'
+  )
+
+  assert.equal(
+    traefik.environment?.CF_ZONE_API_TOKEN_FILE,
+    '/run/secrets/cloudflare_zone_api_token'
+  )
+  assert.equal(traefik.environment?.CF_DNS_API_TOKEN_FILE, '/run/secrets/cloudflare_dns_api_token')
+  assert.equal(
+    Object.keys(traefik.environment).length,
+    2,
+    'no other environment entries on the edge'
+  )
+
+  const secretTargets = (traefik.secrets ?? []).map((secret) => secret.target).sort()
+  assert.deepEqual(secretTargets, [
+    '/run/secrets/cloudflare_dns_api_token',
+    '/run/secrets/cloudflare_zone_api_token',
+  ])
+
+  const binds = Object.fromEntries((traefik.volumes ?? []).map((volume) => [volume.target, volume]))
+  const staticMount = binds['/etc/traefik/traefik.yml']
+  assert.ok(staticMount, 'static config mount missing')
+  assert.equal(staticMount.type, 'bind')
+  assert.equal(staticMount.source, fixture.staticConfig)
+  assert.equal(staticMount.read_only, true)
+
+  const dynamicMount = binds['/dynamic']
+  assert.ok(dynamicMount, 'dynamic dir mount missing')
+  assert.equal(dynamicMount.type, 'bind')
+  assert.equal(dynamicMount.source, fixture.dynamicDir)
+  assert.equal(dynamicMount.read_only, true)
+
+  const acmeMount = binds['/acme']
+  assert.ok(acmeMount, 'ACME storage mount missing')
+  assert.equal(acmeMount.type, 'volume')
+  assert.equal(acmeMount.source, 'traefik-acme')
+
+  assert.equal(
+    (traefik.volumes ?? []).some((volume) => String(volume.source).includes('docker.sock')),
+    false,
+    'traefik must not mount the Docker socket'
+  )
+  assert.equal(traefik.labels, undefined, 'file-provider edge carries no Docker labels')
+
+  const dependsOn = Object.keys(traefik.depends_on ?? {})
+  assert.deepEqual(dependsOn.sort(), ['console', 'vrt-host'], 'no socket-proxy dependency')
+
+  const networks = Object.keys(traefik.networks ?? {})
+  assert.deepEqual(networks, ['default'], 'no socketproxy network attachment')
+})
+
+test(
+  'file-backed Cloudflare secrets resolve under OPENFLARE_CONFIG_ROOT',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { model } = renderCompose(fixture.envFile, ['tls'])
+    const zone = model.secrets?.cloudflare_zone_api_token
+    const dns = model.secrets?.cloudflare_dns_api_token
+    assert.equal(zone?.file, join(fixture.configRoot, 'secrets', 'cloudflare_zone_api_token'))
+    assert.equal(dns?.file, join(fixture.configRoot, 'secrets', 'cloudflare_dns_api_token'))
+    assert.equal(zone?.environment, undefined, 'zone token must not be environment-backed')
+    assert.equal(dns?.environment, undefined, 'dns token must not be environment-backed')
+  }
+)
+
+test(
+  'plane/console keep env-backed secrets and drop Docker provider labels',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { model } = renderCompose(fixture.envFile, ['tls'])
+
+    for (const serviceName of ['plane', 'console']) {
+      const service = model.services[serviceName]
+      const labelKeys = Object.keys(service.labels ?? {})
+      assert.equal(
+        labelKeys.some((key) => key.startsWith('traefik')),
+        false,
+        `${serviceName} must not carry traefik labels`
+      )
+    }
+
+    assert.equal(model.secrets?.plane_admin_token?.environment, 'PLANE_ADMIN_TOKEN')
+    assert.equal(model.secrets?.console_auth_password?.environment, 'CONSOLE_AUTH_PASSWORD')
+    assert.equal(model.secrets?.plane_admin_token?.file, undefined)
+    assert.ok(model.services.plane.secrets?.some((secret) => secret.source === 'plane_admin_token'))
+  }
+)
+
+test(
+  'worker base domain stays aligned through the single WORKERS_DOMAIN variable',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { model } = renderCompose(fixture.envFile, ['tls'])
+    assert.equal(model.services.plane.environment?.PLANE_DEFAULT_WORKER_DOMAIN, 'example.com')
+    assert.equal(model.services['worker-dns'].environment?.WORKERS_DOMAIN, 'example.com')
+  }
+)
+
+test('compose source never interpolates render-time host variables', () => {
+  const source = readFileSync(composeFile, 'utf8')
+  assert.equal(
+    source.includes('${PLANE_API_HOST'),
+    false,
+    'PLANE_API_HOST is render-time only — no compose interpolation, no api.invalid fallback'
+  )
+  assert.equal(
+    source.includes('${CONSOLE_HOST'),
+    false,
+    'CONSOLE_HOST is render-time only — no compose interpolation, no localhost fallback'
+  )
+  assert.equal(source.includes('${VRT_TLS_EMAIL'), false, 'ACME email renders into the template')
+  assert.equal(
+    source.includes('deploy/docker/all-in-one/traefik:/dynamic'),
+    false,
+    'the raw template source directory must never be mounted'
+  )
+})
+
+test('compose source declares fail-closed mounts and file-backed secrets', () => {
+  // These attributes are asserted on the compose source rather than the
+  // rendered model: create_host_path is honored at container-create time
+  // across compose v2/v5 but older compose v2 releases do not serialize it
+  // back into `config` output (verified against v2.32.4 and v5.1.2).
+  const source = parseYaml(readFileSync(composeFile, 'utf8'))
+  const volumes = source.services.traefik.volumes
+  const byTarget = Object.fromEntries(volumes.map((volume) => [volume.target, volume]))
+
+  for (const target of ['/etc/traefik/traefik.yml', '/dynamic']) {
+    const mount = byTarget[target]
+    assert.ok(mount, `${target} mount missing from compose source`)
+    assert.equal(mount.type, 'bind')
+    assert.equal(mount.read_only, true)
+    assert.equal(mount.bind?.create_host_path, false, `${target} must fail closed when absent`)
+  }
+  assert.match(
+    byTarget['/etc/traefik/traefik.yml'].source,
+    /^\$\{OPENFLARE_TRAEFIK_STATIC_CONFIG:-/,
+    'static config source is the external host path with a render-safe default'
+  )
+  assert.match(
+    byTarget['/dynamic'].source,
+    /^\$\{OPENFLARE_TRAEFIK_DYNAMIC_DIR:-/,
+    'dynamic dir source is the external host path with a render-safe default'
+  )
+
+  const zone = source.secrets.cloudflare_zone_api_token
+  const dns = source.secrets.cloudflare_dns_api_token
+  assert.match(
+    zone.file,
+    /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/secrets\/cloudflare_zone_api_token$/
+  )
+  assert.match(dns.file, /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/secrets\/cloudflare_dns_api_token$/)
+  assert.equal(zone.environment, undefined)
+  assert.equal(dns.environment, undefined)
+
+  assert.equal(source.services['docker-socket-proxy'], undefined)
+  assert.equal(source.networks.socketproxy, undefined)
+  assert.deepEqual(source.services.traefik.command, ['--configFile=/etc/traefik/traefik.yml'])
+  assert.match(source.services.traefik.image, /traefik:v3\.7\.20/)
+})
+
+test(
+  'non-tls render keeps loopback dev mode working without any TLS material',
+  { skip: skipCompose },
+  () => {
+    // No rendered files at all — even the config root is missing — and the
+    // default profile still renders: profile-inactive services are pruned
+    // before mount/secret resolution.
+    const fixture = writeFixture({ withRenderedFiles: false })
+    const { text, model } = renderCompose(fixture.envFile)
+    assert.equal(model.services.traefik, undefined, 'traefik must be inactive without the profile')
+    assert.equal(model.secrets?.cloudflare_zone_api_token, undefined)
+    assert.equal(model.secrets?.cloudflare_dns_api_token, undefined)
+    for (const [pattern, label] of forbiddenPatterns) {
+      assert.equal(pattern.test(text), false, `non-tls render contains ${label}`)
+    }
+
+    const plane = model.services.plane
+    assert.ok(
+      (plane.ports ?? []).some((port) => port.host_ip === '127.0.0.1'),
+      'plane loopback bind'
+    )
+    const consoleService = model.services.console
+    assert.ok(
+      (consoleService.ports ?? []).some((port) => port.host_ip === '127.0.0.1'),
+      'console loopback bind'
+    )
+    const host = model.services['vrt-host']
+    assert.ok(
+      (host.ports ?? []).some((port) => port.host_ip === '127.0.0.1'),
+      'ingress loopback bind'
+    )
+  }
+)
+
+test(
+  'tls render succeeds even before the rendered files exist (installer pre-validation)',
+  { skip: skipCompose },
+  () => {
+    // `docker compose config` is a pure model render: it must not stat the
+    // bind/secret sources, so the installer can statically validate before
+    // or after rendering. `compose up` is the fail-closed gate instead.
+    const fixture = writeFixture({ withRenderedFiles: false })
+    const result = spawnSync(
+      'docker',
+      [
+        'compose',
+        '--env-file',
+        fixture.envFile,
+        '-f',
+        composeFile,
+        '--profile',
+        'tls',
+        'config',
+        '-q',
+      ],
+      { encoding: 'utf8' }
+    )
+    assert.equal(result.status, 0, `config render failed:\n${result.stderr}`)
+  }
+)
+
+test(
+  'tls+update profiles render together with the updater unchanged',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { model } = renderCompose(fixture.envFile, ['tls', 'update'])
+    const updater = model.services.updater
+    assert.ok(updater, 'updater missing from update profile render')
+    assert.equal(model.secrets?.openflare_updater_token?.environment, 'OPENFLARE_UPDATER_TOKEN')
+    // The updater is the only service that may touch the Docker socket, and
+    // that shape is intentionally out of scope for the edge redesign.
+    assert.ok(
+      (updater.volumes ?? []).some((volume) => String(volume.source).includes('docker.sock')),
+      'updater keeps its existing docker socket mount'
+    )
+    assert.equal(model.services.traefik.image, 'traefik:v3.7.20')
+  }
+)
