@@ -69,6 +69,7 @@ describe('capability bits', () => {
         browser: false,
         cachePurge: false,
         containers: false,
+        containerInstanceTypes: false,
         cache: false,
       }
     )

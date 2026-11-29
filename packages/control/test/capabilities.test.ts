@@ -100,4 +100,15 @@ describe('capability requirements', () => {
     expect(missingCapabilities(required, { containers: true })).toEqual([])
     expect(missingCapabilities(required, null)).toEqual(['containers'])
   })
+
+  it('requires the instance-types sub-bit only for explicit container instance ceilings', () => {
+    const required = requiredCapabilities(
+      needs({ containersDeclared: true, containerInstanceTypesDeclared: true })
+    )
+    expect(required).toEqual(['containers', 'containerInstanceTypes'])
+    expect(missingCapabilities(required, { containers: true })).toEqual(['containerInstanceTypes'])
+    expect(
+      missingCapabilities(required, { containers: true, containerInstanceTypes: true })
+    ).toEqual([])
+  })
 })
