@@ -21,8 +21,14 @@ OPENFLARE_DIR=../openflare node scripts/vrt-k8s-check.mjs deploy/k8s/overlays/ex
 
 The gate renders the overlay and fails on: residual placeholders, tag-only
 images, an ingress other than `:8080`, a missing egress allowlist, a
-Kvrocks/S3 asymmetry between provider and cell-controller, or a
-`vrt-sql` persistence backend without its egress rule.
+Kvrocks/S3 asymmetry between provider and cell-controller, a half-wired
+cache purge or upper-tier pair, or a `vrt-sql` persistence backend without
+its egress rule.
+
+The optional shared cache upper tier is the same switch as in the Docker
+form: uncomment `[cacheUpper]` in the host config and set
+`VRT_CACHE_UPPER_URL` on the `vrt-host` container (default off, local-only
+degradation). See the README's Workers Cache section.
 
 ## Networking
 

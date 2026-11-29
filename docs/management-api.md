@@ -124,8 +124,10 @@ shape the query-string part of the cache key (`exclude` always wins, empty
 `include` means all). Deploying with `enabled: true` requires the cell's
 `cache` capability — a pre-cache cell would reject the unknown worker field
 and stall the whole publication, so the plane fails closed with
-`409 VRT_CELL_CAPABILITY_MISSING` instead. Cache entries are pod-local; use
-the cache-purge endpoint to invalidate them.
+`409 VRT_CELL_CAPABILITY_MISSING` instead. Cache entries are pod-local unless
+the host enables the optional shared upper tier (`[cacheUpper]` +
+`VRT_CACHE_UPPER_URL`, off by default); the cache-purge endpoint clears both
+tiers.
 
 `vars` accepts strings and JSON values. Strings stay worker-scoped and are
 served through `render-inputs`; non-strings become version-scoped
