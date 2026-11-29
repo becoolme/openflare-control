@@ -57,6 +57,7 @@ function writeFixture({ withRenderedFiles = true } = {}) {
       `OPENFLARE_TRAEFIK_STATIC_CONFIG=${staticConfig}`,
       `OPENFLARE_TRAEFIK_DYNAMIC_DIR=${dynamicDir}`,
       'WORKERS_DOMAIN=example.com',
+      'PLANE_RESERVED_WORKER_LABELS=console,api,hooks',
       'CONSOLE_HOST=console.example.com',
       '',
     ].join('\n')
@@ -216,6 +217,7 @@ test(
     const { model } = renderCompose(fixture.envFile, ['tls'])
     assert.equal(model.services.plane.environment?.PLANE_DEFAULT_WORKER_DOMAIN, 'example.com')
     assert.equal(model.services['worker-dns'].environment?.WORKERS_DOMAIN, 'example.com')
+    assert.equal(model.services.plane.environment?.PLANE_RESERVED_WORKER_LABELS, 'console,api,hooks')
   }
 )
 
