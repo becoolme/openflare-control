@@ -145,7 +145,11 @@ services:
       UPDATER_PORT: '8790'
       OPENFLARE_REGISTRY: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}
       OPENFLARE_REPO_DIR: /openflare
+      # Container-internal job state only; host configuration lives in the
+      # external config root below. Keep these names distinct.
       OPENFLARE_STATE_DIR: /state
+      OPENFLARE_ENV_FILE: ${OPENFLARE_ENV_FILE:-/var/lib/openflare/.env}
+      OPENFLARE_CONFIG_ROOT: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
       OPENFLARE_UPDATER_TOKEN_FILE: /run/secrets/openflare_updater_token
     secrets:
       - openflare_updater_token
@@ -157,6 +161,13 @@ services:
       # The updater inspects this bind mount to translate client paths into
       # daemon-visible host paths before running compose.
       - .:/openflare:rw
+      # Mount the external config root at the same absolute path inside the
+      # updater container. The updater writes the env pin atomically and runs
+      # reconcile hooks; mounting the directory (never just the env file)
+      # keeps atomic rename semantics visible to both updater and daemon.
+      - type: bind
+        source: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+        target: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
       - updater-state:/state
     networks: ['updatectl']
     healthcheck:
