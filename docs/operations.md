@@ -91,28 +91,33 @@ deadline-passed ops that can never be dispatched) so the action is observable.
 
 ## Cutting a release
 
-1. Land the changes on `main`, bump `packages/control`'s version and add the
-   CHANGELOG entry in the final PR.
-2. Update the compose default: `OPENFLARE_IMAGE_TAG` in
-   `docker-compose.all-in-one.yml` must name the tag being cut — the
-   prebuilt path is only coherent when the two move together.
-3. `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag trigger runs
-   `Release images`, publishing every `openflare-*` release-train image under
-   that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
-4. After the first release that ships a **new** image repository (e.g.
-   `openflare-updater`), verify anonymous pull access — the update check is
-   anonymous, so a private package breaks it for everyone:
+1. Land the changes on `main` in the final PR: bump `packages/control`'s
+   version to the release version, turn the CHANGELOG `unreleased` entry
+   into `— X.Y.Z:`, and update the compose default — `OPENFLARE_IMAGE_TAG`
+   in `docker-compose.all-in-one.yml` must name the tag being cut, because
+   the prebuilt path is only coherent when the two move together.
+2. Cut and verify with the executable checklist:
 
    ```sh
-   curl -sf "https://ghcr.io/token?scope=repository:becoolme/openflare-updater:pull"
+   node scripts/cut-release.mjs vX.Y.Z # validate everything, tag, push
+   node scripts/cut-release.mjs vX.Y.Z --verify # after the publish workflow finishes
    ```
 
-   A 403 means the package is private: flip it to public under the org's
-   package settings. (In practice packages pushed from a public repo's
-   workflow were anonymously readable immediately in the rehearsal, but
-   verify — the one-time flip is cheap insurance.)
+   The script refuses to tag unless main is clean and synced, the tag is a
+   strict newer semver, the control version and CHANGELOG document it, and
+   every compose service defaults to it. The pushed tag triggers
+   `Release images`, publishing every `openflare-*` release-train image
+   under that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
 
-5. For `linux/arm64` images, dispatch the workflow manually with
+3. `--verify` anonymously checks that every image carries the tag and prints
+   exactly what in-panel update checks will resolve to. This matters most
+   for the first release shipping a **new** image repository (e.g.
+   `openflare-updater`): the update check is anonymous, so a private package
+   breaks it for everyone. If verification reports a registry error, flip
+   the package to public under the org's package settings — a one-time step.
+   (In the rehearsal, packages pushed from a public repo's workflow were
+   anonymously readable immediately, but verify rather than assume.)
+4. For `linux/arm64` images, dispatch the workflow manually with
    `platform=linux/arm64`; the tag default publishes amd64 only.
 
 ## Upgrades
