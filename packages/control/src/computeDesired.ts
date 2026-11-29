@@ -179,6 +179,9 @@ export interface WorkerDesired {
    * entirely when empty so old cells (deny_unknown_fields) keep
    * accepting non-DO snapshots. */
   readonly durableObjectClasses?: readonly Record<string, unknown>[]
+  /** M2.2: container-enabled DO classes. Omitted when empty so old cells
+   * keep accepting non-container snapshots. */
+  readonly containers?: readonly Record<string, unknown>[]
   /** W2: declared workflows → engine-DO binding + durableObject
    * namespace in capnp. Optional: omitted when empty so old cells
    * (deny_unknown_fields) keep accepting non-workflow snapshots —
@@ -188,6 +191,34 @@ export interface WorkerDesired {
    * for deterministic "most recently changed first" budget eviction
    * (T11/F1). Optional only so legacy test fixtures keep compiling. */
   readonly changedAt?: Date
+}
+
+function validContainerImageReference(value: string): boolean {
+  if (
+    value.length === 0 ||
+    value.length > 512 ||
+    value.includes('://') ||
+    [...value].some((ch) => {
+      const c = ch.charCodeAt(0)
+      return c <= 0x20 || c === 0x7f || ch === '"' || ch === '\\'
+    })
+  ) {
+    return false
+  }
+  const parts = value.split('@')
+  if (parts.length !== 2 || parts[0]!.length === 0) return false
+  return /^sha256:[0-9a-f]{64}$/.test(parts[1]!)
+}
+
+function validContainerImageName(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.length <= 128 &&
+    [...value].every((ch) => {
+      const c = ch.charCodeAt(0)
+      return c >= 0x20 && c !== 0x7f
+    })
+  )
 }
 
 function invalid(detail: string): Error {
@@ -1176,6 +1207,68 @@ export function buildComputeDesiredPayload(input: {
           })
         if (durableObjectClasses.length > 64) throw invalid('durableObjectClasses capacity')
 
+        // M2.2: containers — same invariants as the Rust validator. The
+        // signed wire carries immutable digest references only and never
+        // carries Docker privileges, rollout policy, or sizing fields.
+        const declaredClassRows = new Map(
+          (worker.durableObjectClasses ?? []).map((c) => [c.className, c] as const)
+        )
+        const seenContainerClasses = new Set<string>()
+        if ((worker.containers ?? []).length > 32) throw invalid('containers capacity')
+        const containers = [...(worker.containers ?? [])]
+          .sort((a, b) => (a.className < b.className ? -1 : a.className > b.className ? 1 : 0))
+          .map((c) => {
+            for (const key of Object.keys(c)) {
+              if (!['className', 'schedulingPolicy', 'imageName', 'namedImages'].includes(key)) {
+                throw invalid('containers unknown field')
+              }
+            }
+            if (!validDoClassName(c.className)) throw invalid('containers.className')
+            if (seenContainerClasses.has(c.className)) throw invalid('containers.className')
+            seenContainerClasses.add(c.className)
+            const declared = declaredClassRows.get(c.className)
+            if (!declared || declared.enableSql !== true) throw invalid('containers.className')
+            if (c.schedulingPolicy === 'default') {
+              if (typeof c.imageName !== 'string' || !validContainerImageReference(c.imageName)) {
+                throw invalid('containers.imageName')
+              }
+              if ((c.namedImages ?? []).length > 0) throw invalid('containers.namedImages')
+              return {
+                className: c.className,
+                schedulingPolicy: c.schedulingPolicy,
+                imageName: c.imageName,
+              }
+            }
+            if (c.schedulingPolicy !== 'durable_object')
+              throw invalid('containers.schedulingPolicy')
+            if (c.imageName !== undefined) throw invalid('containers.imageName')
+            if ((c.namedImages ?? []).length > 100) throw invalid('containers.namedImages capacity')
+            const named = [...(c.namedImages ?? [])]
+              .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+              .map((image) => {
+                for (const key of Object.keys(image)) {
+                  if (!['name', 'image'].includes(key)) throw invalid('containers.namedImages')
+                }
+                if (!validContainerImageName(image.name)) {
+                  throw invalid('containers.namedImages.name')
+                }
+                if (!validContainerImageReference(image.image)) {
+                  throw invalid('containers.namedImages.image')
+                }
+                return { name: image.name, image: image.image }
+              })
+            if (named.length > 100) throw invalid('containers.namedImages capacity')
+            if (new Set(named.map((image) => image.name)).size !== named.length) {
+              throw invalid('containers.namedImages.name')
+            }
+            return {
+              className: c.className,
+              schedulingPolicy: c.schedulingPolicy,
+              ...(named.length ? { namedImages: named } : {}),
+            }
+          })
+        if (containers.length > 32) throw invalid('containers capacity')
+
         // W2: declared workflows — validated like the Rust
         // `validate_workflows` (name ^[A-Za-z0-9_-]{1,64}$, binding /
         // class_name JS ident <=64, uniqueKey exactly-64 lower-hex,
@@ -1312,6 +1405,7 @@ export function buildComputeDesiredPayload(input: {
           // capnp fields are meaningless to an old binary). New cells
           // read old snapshots fine (`#[serde(default)]`).
           ...(durableObjectClasses.length ? { durableObjectClasses } : {}),
+          ...(containers.length ? { containers } : {}),
           ...(workflows.length ? { workflows } : {}),
         })
         workerIds.add(worker.workerId)
