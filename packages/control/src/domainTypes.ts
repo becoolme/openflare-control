@@ -83,9 +83,16 @@ export interface VrtDoClassView {
 /** M2.2: one container-enabled DO class in the signed runtime wire.
  * Images are immutable digest references only; Dockerfile paths and mutable
  * tags must be resolved by the deploy supply chain before publication. */
+export interface VrtContainerInstanceView {
+  readonly vcpuMicros: number
+  readonly memoryMib: number
+  readonly diskMb: number
+}
+
 export interface VrtContainerView {
   readonly className: string
   readonly schedulingPolicy: 'default' | 'durable_object'
+  readonly instance?: VrtContainerInstanceView
   readonly imageName?: string
   readonly namedImages?: readonly { readonly name: string; readonly image: string }[]
 }

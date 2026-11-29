@@ -221,6 +221,23 @@ function validContainerImageName(value: string): boolean {
   )
 }
 
+function validContainerInstance(value: unknown): value is { vcpu: number; memoryMib: number; diskMb: number } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const row = value as Record<string, unknown>
+  if (!Object.keys(row).every((key) => ['vcpuMicros', 'memoryMib', 'diskMb'].includes(key))) return false
+  return (
+    Number.isInteger(row.vcpuMicros) &&
+    (row.vcpuMicros as number) >= 62_500 &&
+    (row.vcpuMicros as number) <= 4_000_000 &&
+    Number.isInteger(row.memoryMib) &&
+    (row.memoryMib as number) >= 256 &&
+    (row.memoryMib as number) <= 12_288 &&
+    Number.isInteger(row.diskMb) &&
+    (row.diskMb as number) >= 2_000 &&
+    (row.diskMb as number) <= 20_000
+  )
+}
+
 function invalid(detail: string): Error {
   // Publishing-time validation failures are a control-plane bug or corrupted
   // state — a generic Error surfaces as a logged 500, never a silent pass.
@@ -1219,7 +1236,7 @@ export function buildComputeDesiredPayload(input: {
           .sort((a, b) => (a.className < b.className ? -1 : a.className > b.className ? 1 : 0))
           .map((c) => {
             for (const key of Object.keys(c)) {
-              if (!['className', 'schedulingPolicy', 'imageName', 'namedImages'].includes(key)) {
+              if (!['className', 'schedulingPolicy', 'instance', 'imageName', 'namedImages'].includes(key)) {
                 throw invalid('containers unknown field')
               }
             }
@@ -1233,15 +1250,28 @@ export function buildComputeDesiredPayload(input: {
                 throw invalid('containers.imageName')
               }
               if ((c.namedImages ?? []).length > 0) throw invalid('containers.namedImages')
+              if (c.instance !== undefined && !validContainerInstance(c.instance)) {
+                throw invalid('containers.instance')
+              }
               return {
                 className: c.className,
                 schedulingPolicy: c.schedulingPolicy,
+                ...(c.instance !== undefined
+                  ? {
+                      instance: {
+                        vcpuMicros: c.instance.vcpuMicros,
+                        memoryMib: c.instance.memoryMib,
+                        diskMb: c.instance.diskMb,
+                      },
+                    }
+                  : {}),
                 imageName: c.imageName,
               }
             }
             if (c.schedulingPolicy !== 'durable_object')
               throw invalid('containers.schedulingPolicy')
             if (c.imageName !== undefined) throw invalid('containers.imageName')
+            if (c.instance !== undefined) throw invalid('containers.instance')
             if ((c.namedImages ?? []).length > 100) throw invalid('containers.namedImages capacity')
             const named = [...(c.namedImages ?? [])]
               .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
