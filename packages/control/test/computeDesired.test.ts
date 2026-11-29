@@ -148,3 +148,76 @@ describe('compute.desired validation and eviction', () => {
     expect(built.payload.deletions).toHaveLength(1)
   })
 })
+
+describe('containers wire emission', () => {
+  const key = 'a'.repeat(64)
+  const image = `registry.example.com/vrt/app@sha256:${'c'.repeat(64)}`
+  const containerView = (over: Partial<VrtCellWorkerView> = {}) =>
+    view({
+      durableObjectClasses: [{ className: 'Counter', uniqueKey: key, enableSql: true }],
+      containers: [{ className: 'Counter', schedulingPolicy: 'default', imageName: image }],
+      ...over,
+    })
+
+  it('emits typed digest-pinned containers only for SQLite DO classes', () => {
+    const built = build([containerView()])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers[0]!.containers).toEqual([
+      { className: 'Counter', schedulingPolicy: 'default', imageName: image },
+    ])
+  })
+
+  it('omits the field when empty and rejects mutable or undeclared linkage', () => {
+    expect(JSON.stringify(build([view()]).payload)).not.toContain('containers')
+    for (const containers of [
+      [{ className: 'Ghost', schedulingPolicy: 'default', imageName: image }],
+      [
+        {
+          className: 'Counter',
+          schedulingPolicy: 'default',
+          imageName: 'registry.example.com/vrt/app:latest',
+        },
+      ],
+    ] as const) {
+      const built = build([containerView({ containers: containers as never })])
+      expect(built.payload.tenants[0]!.workers).toEqual([])
+      expect(built.excluded).toHaveLength(1)
+    }
+  })
+
+  it('canonicalizes named images and rejects duplicate names', () => {
+    const namedImages = [
+      { name: 'z', image },
+      { name: 'a', image },
+    ]
+    const built = build([
+      containerView({
+        containers: [{ className: 'Counter', schedulingPolicy: 'durable_object', namedImages }],
+      }),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(
+      (
+        built.payload.tenants[0]!.workers[0]!.containers as readonly {
+          namedImages: readonly { name: string }[]
+        }[]
+      )[0]!.namedImages.map((x) => x.name)
+    ).toEqual(['a', 'z'])
+
+    const dup = build([
+      containerView({
+        containers: [
+          {
+            className: 'Counter',
+            schedulingPolicy: 'durable_object',
+            namedImages: [
+              { name: 'a', image },
+              { name: 'a', image },
+            ],
+          },
+        ],
+      }),
+    ])
+    expect(dup.excluded).toHaveLength(1)
+  })
+})
