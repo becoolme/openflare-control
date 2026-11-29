@@ -1,25 +1,102 @@
 {
   "schemaVersion": 1,
   "requiredEnv": [
-    { "key": "OPENFLARE_IMAGE_TAG" },
-    { "key": "OPENFLARE_CONFIG_ROOT" },
-    { "key": "OPENFLARE_ENV_FILE" },
-    { "key": "POSTGRES_PASSWORD", "secret": true },
-    { "key": "REDIS_PASSWORD", "secret": true },
-    { "key": "PLANE_ADMIN_TOKEN", "secret": true },
-    { "key": "PLANE_SIGNING_SECRET", "secret": true },
-    { "key": "PLANE_SECRETS_KEY", "secret": true },
-    { "key": "CONSOLE_AUTH_PASSWORD", "secret": true },
-    { "key": "OPENFLARE_UPDATER_TOKEN", "secret": true, "profiles": ["update"] }
+    {
+      "key": "OPENFLARE_IMAGE_TAG"
+    },
+    {
+      "key": "OPENFLARE_CONFIG_ROOT"
+    },
+    {
+      "key": "OPENFLARE_ENV_FILE"
+    },
+    {
+      "key": "OPENFLARE_BASE_DOMAIN"
+    },
+    {
+      "key": "OPENFLARE_WORKER_BASE_DOMAIN",
+      "profiles": ["tls"]
+    },
+    {
+      "key": "OPENFLARE_CONSOLE_HOST",
+      "profiles": ["tls"]
+    },
+    {
+      "key": "OPENFLARE_ACME_EMAIL",
+      "profiles": ["tls"]
+    },
+    {
+      "key": "OPENFLARE_ACME_CA_SERVER",
+      "profiles": ["tls"]
+    },
+    {
+      "key": "TRAEFIK_LOG_LEVEL",
+      "profiles": ["tls"]
+    },
+    {
+      "key": "PLANE_RESERVED_WORKER_LABELS",
+      "profiles": ["tls"]
+    },
+    {
+      "key": "COMPOSE_PROFILES"
+    },
+    {
+      "key": "OPENFLARE_CLOUDFLARE_EDGE_MODE",
+      "profiles": ["tls"]
+    },
+    {
+      "key": "POSTGRES_PASSWORD",
+      "secret": true
+    },
+    {
+      "key": "REDIS_PASSWORD",
+      "secret": true
+    },
+    {
+      "key": "PLANE_ADMIN_TOKEN",
+      "secret": true
+    },
+    {
+      "key": "PLANE_SIGNING_SECRET",
+      "secret": true
+    },
+    {
+      "key": "PLANE_SECRETS_KEY",
+      "secret": true
+    },
+    {
+      "key": "CONSOLE_AUTH_PASSWORD",
+      "secret": true
+    },
+    {
+      "key": "OPENFLARE_UPDATER_TOKEN",
+      "secret": true,
+      "profiles": ["update"]
+    }
   ],
   "requiredFiles": [
-    { "path": "${OPENFLARE_TRAEFIK_STATIC_CONFIG}", "profiles": ["tls"] },
-    { "path": "${OPENFLARE_TRAEFIK_DYNAMIC_DIR}", "type": "directory", "profiles": ["tls"] },
-    { "path": "secrets/cloudflare_zone_api_token", "secret": true, "profiles": ["tls"] },
-    { "path": "secrets/cloudflare_dns_api_token", "secret": true, "profiles": ["tls"] }
+    {
+      "path": "${OPENFLARE_TRAEFIK_STATIC_CONFIG}",
+      "profiles": ["tls"]
+    },
+    {
+      "path": "${OPENFLARE_TRAEFIK_DYNAMIC_DIR}",
+      "type": "directory",
+      "profiles": ["tls"]
+    },
+    {
+      "path": "secrets/cloudflare_zone_api_token",
+      "secret": true,
+      "profiles": ["tls"]
+    },
+    {
+      "path": "secrets/cloudflare_dns_api_token",
+      "secret": true,
+      "profiles": ["tls"]
+    }
   ],
   "reconcile": {
     "script": "scripts/all-in-one-reconcile.mjs",
-    "required": false
+    "required": true
   }
 }

@@ -105,11 +105,24 @@ deadline-passed ops that can never be dispatched) so the action is observable.
 
    The script refuses to tag unless main is clean and synced, the tag is a
    strict newer semver, the control version and CHANGELOG document it, and
-   every compose service defaults to it. The pushed tag triggers
+   every compose service defaults to it. It also refuses when the installer
+   cannot be packaged for the tag or when the release workflow no longer
+   publishes installer assets. The pushed tag triggers
    `Release images`, publishing every `openflare-*` release-train image
    under that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
+   Once the images are out, the workflow's `release-assets` job publishes the
+   self-contained `install.sh`, `install.sh.sha256` and `image-digests.txt`
+   onto the GitHub release — the installer bundle embeds exactly this tag in
+   `OPENFLARE_INSTALLER_RELEASE_TAG`, so installer, compose, images and
+   updater expectations cannot drift apart. The sha256 asset is a
+   transport/TOFU integrity check, not a supply-chain signature.
 
-3. `--verify` anonymously checks that every image carries the tag and prints
+3. `--verify` anonymously checks that every image carries the tag, then checks
+   the installer asset contract on the release: both assets present, published
+   sha256 matching the asset, embedded tag equal to the release tag, and —
+   when the tag's git objects are available locally — byte-identical
+   reproduction of the deterministic bundle. Missing or misaligned installer
+   assets fail the verification. Finally it prints
    exactly what in-panel update checks will resolve to. This matters most
    for the first release shipping a **new** image repository (e.g.
    `openflare-updater`): the update check is anonymous, so a private package

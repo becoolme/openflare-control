@@ -1,0 +1,532 @@
+// Focused tests for the release/installer alignment slice:
+//   - scripts/release/package-installer.mjs (deterministic bundling, exact
+//     tag embedding, bash -n validation, sha256 asset contract)
+//   - scripts/release/lib/installer-release.mjs (parsing, verification)
+//   - the release-images.yml asset publication wiring (static contract)
+//
+// Everything runs against fixture release tags and fixture remotes — no
+// network, no Docker, no root. Bash is required for the syntax/smoke tests
+// (the installer targets bash); those tests skip when it is absent.
+//
+//   node --test scripts/test/installer-release.test.mjs
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync, execFileSync } from 'node:child_process'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse as parseYaml } from 'yaml'
+import {
+  parseEntrypoint,
+  buildInstallerBundle,
+  validateBundleStatics,
+  extractEmbeddedReleaseTag,
+  sha256Hex,
+  formatSha256Asset,
+  parseSha256Asset,
+  verifyInstallerAssetPair,
+  verifyReleaseInstallerAssets,
+  parseGitHubRemote,
+  releaseAssetUrl,
+  InstallerReleaseError,
+} from '../release/lib/installer-release.mjs'
+import { packageInstaller } from '../release/package-installer.mjs'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const installerRoot = join(root, 'scripts')
+const cliPath = join(root, 'scripts', 'release', 'package-installer.mjs')
+
+const FIXTURE_TAG = 'v9.9.9'
+const hasBash = spawnSync('bash', ['--version'], { encoding: 'utf8' }).status === 0
+const hasGit = spawnSync('git', ['--version'], { encoding: 'utf8' }).status === 0
+
+function readRealInstaller() {
+  const entrypointSource = readFileSync(join(installerRoot, 'install.sh'), 'utf8')
+  const { moduleNames } = parseEntrypoint(entrypointSource)
+  const moduleSources = {}
+  for (const name of moduleNames) {
+    moduleSources[name] = readFileSync(join(installerRoot, 'install', 'lib', `${name}.sh`), 'utf8')
+  }
+  return { entrypointSource, moduleSources, moduleNames }
+}
+
+function copyRealInstallerTree() {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-installer-fixture-'))
+  cpSync(join(installerRoot, 'install.sh'), join(dir, 'install.sh'))
+  cpSync(join(installerRoot, 'install'), join(dir, 'install'), { recursive: true })
+  return dir
+}
+
+function makeBundle(tag = FIXTURE_TAG) {
+  const { entrypointSource, moduleSources } = readRealInstaller()
+  return buildInstallerBundle({ entrypointSource, moduleSources, tag })
+}
+
+// ---------------------------------------------------------------- bundle
+
+test('the bundle embeds the exact release tag exactly once and drops the dev marker', () => {
+  const bundle = makeBundle()
+  assert.equal(extractEmbeddedReleaseTag(bundle), FIXTURE_TAG)
+  assert.equal(bundle.split(`OPENFLARE_INSTALLER_RELEASE_TAG='${FIXTURE_TAG}'`).length - 1, 1)
+  assert.ok(!bundle.includes("OPENFLARE_INSTALLER_RELEASE_TAG='dev'"), 'dev marker survived')
+  validateBundleStatics(bundle, FIXTURE_TAG)
+})
+
+test('modules are embedded in the entrypoint sourcing order, verbatim', () => {
+  const { moduleNames, moduleSources } = readRealInstaller()
+  const bundle = makeBundle()
+  let position = -1
+  for (const name of moduleNames) {
+    const begin = bundle.indexOf(`# ---- begin bundled module: install/lib/${name}.sh ----`)
+    assert.ok(begin > position, `module ${name} missing or out of order`)
+    position = begin
+    const body = moduleSources[name].replace(/\n$/, '')
+    assert.ok(bundle.includes(body), `module ${name} content is not embedded verbatim`)
+  }
+  assert.deepEqual(
+    moduleNames,
+    'core args validation preflight network cloudflare release config renderer compose flow'.split(
+      ' '
+    ),
+    'the entrypoint module order changed — confirm the bundle still assembles correctly'
+  )
+})
+
+test('the bundle carries no loader machinery or external-file references', () => {
+  const bundle = makeBundle()
+  for (const remnant of [
+    'INSTALLER_LIB_DIR',
+    'installer_module_file',
+    'E_INSTALLER_PACKAGE',
+    'installer_script_dir',
+  ]) {
+    assert.ok(!bundle.includes(remnant), `loader remnant in bundle: ${remnant}`)
+  }
+  assert.ok(bundle.startsWith('#!/usr/bin/env bash\n'), 'shebang lost')
+  assert.ok(bundle.endsWith('installer_main "$@"\n'), 'finale lost')
+})
+
+test('bash -n accepts the bundle', { skip: !hasBash && 'bash unavailable' }, () => {
+  const result = spawnSync('bash', ['-n', '/dev/stdin'], { input: makeBundle(), encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+})
+
+test('embedded modules round-trip byte-identically out of the bundle', () => {
+  const { moduleNames, moduleSources } = readRealInstaller()
+  const bundle = makeBundle()
+  for (const name of moduleNames) {
+    const beginMarker = `# ---- begin bundled module: install/lib/${name}.sh ----\n`
+    const endMarker = `\n# ---- end bundled module: install/lib/${name}.sh ----`
+    const begin = bundle.indexOf(beginMarker)
+    const end = bundle.indexOf(endMarker)
+    assert.ok(
+      begin !== -1 && end !== -1 && end > begin,
+      `markers for ${name} missing or misordered`
+    )
+    const extracted = `${bundle.slice(begin + beginMarker.length, end)}\n`
+    assert.equal(
+      extracted,
+      moduleSources[name],
+      `module ${name} does not round-trip byte-identically`
+    )
+  }
+})
+
+test(
+  'the bundle is self-contained: it runs standalone in an empty directory',
+  {
+    skip: !hasBash && 'bash unavailable',
+  },
+  () => {
+    // Premise: the unbundled entrypoint alone in an empty directory cannot run
+    // — it resolves scripts/install/lib relative to its own path and exits 69.
+    const premiseDir = mkdtempSync(join(tmpdir(), 'openflare-entrypoint-alone-'))
+    cpSync(join(installerRoot, 'install.sh'), join(premiseDir, 'install.sh'))
+    const unbundled = spawnSync('bash', ['./install.sh', '--help'], {
+      encoding: 'utf8',
+      cwd: premiseDir,
+    })
+    assert.notEqual(
+      unbundled.status,
+      0,
+      'test premise broken: unbundled entrypoint did not need lib/'
+    )
+    assert.match(unbundled.stderr, /E_INSTALLER_PACKAGE/)
+
+    const dir = mkdtempSync(join(tmpdir(), 'openflare-bundle-standalone-'))
+    writeFileSync(join(dir, 'install.sh'), makeBundle())
+    const version = spawnSync('bash', ['./install.sh', '--installer-version'], {
+      encoding: 'utf8',
+      cwd: dir,
+    })
+    assert.equal(version.status, 0, version.stderr)
+    assert.match(version.stdout, /\S+/)
+    assert.ok(!version.stderr.includes('E_INSTALLER_PACKAGE'), 'bundle looked for external modules')
+
+    const help = spawnSync('bash', ['./install.sh', '--help'], { encoding: 'utf8', cwd: dir })
+    assert.equal(help.status, 0, help.stderr)
+
+    // behavioral equivalence with the unbundled installer on static paths
+    const reference = spawnSync('bash', [join(installerRoot, 'install.sh'), '--help'], {
+      encoding: 'utf8',
+      cwd: installerRoot,
+    })
+    assert.equal(help.stdout, reference.stdout, '--help output drifted between bundle and source')
+  }
+)
+
+// ---------------------------------------------------------------- packaging CLI pipeline
+
+test('packageInstaller writes both assets with a sha256sum-compatible checksum file', () => {
+  const out = mkdtempSync(join(tmpdir(), 'openflare-package-test-'))
+  const result = packageInstaller({ tag: FIXTURE_TAG, outDir: out })
+  const asset = readFileSync(result.assetPath, 'utf8')
+  const shaAsset = readFileSync(result.sha256AssetPath, 'utf8')
+  assert.match(shaAsset, /^[0-9a-f]{64} {2}install\.sh\n$/)
+  assert.equal(parseSha256Asset(shaAsset).hash, sha256Hex(asset))
+  assert.equal(result.sha256, sha256Hex(asset))
+  // executable by the owner: the asset is meant to be run, not sourced
+  assert.ok(statSync(result.assetPath).mode & 0o100, 'install.sh is not executable')
+})
+
+test('packaging is deterministic across runs', () => {
+  const a = packageInstaller({ tag: FIXTURE_TAG })
+  const b = packageInstaller({ tag: FIXTURE_TAG })
+  assert.equal(a.sha256, b.sha256)
+  assert.equal(a.bundle, b.bundle)
+})
+
+test('different release tags produce different bundles differing only in the tag line', () => {
+  const a = packageInstaller({ tag: 'v9.9.9' })
+  const b = packageInstaller({ tag: 'v9.9.10' })
+  assert.notEqual(a.sha256, b.sha256)
+  const normalize = (bundle) =>
+    bundle
+      .replace(/OPENFLARE_INSTALLER_RELEASE_TAG='[^']*'/, "OPENFLARE_INSTALLER_RELEASE_TAG='X'")
+      .replace(
+        /Self-contained installer bundle for OpenFlare v[^\s]+\./,
+        'Self-contained installer bundle for OpenFlare X.'
+      )
+  assert.equal(normalize(a.bundle), normalize(b.bundle))
+})
+
+test('non-stable and injection-shaped tags are refused', () => {
+  for (const bad of [
+    'v1.2',
+    '1.2.3',
+    'v1.2.3-rc.1',
+    'v01.2.3',
+    'v1.2.3+build',
+    "v1.2.3';exit 1;'",
+  ]) {
+    assert.throws(() => packageInstaller({ tag: bad }), InstallerReleaseError, `accepted ${bad}`)
+  }
+})
+
+test('a missing module file fails packaging loudly', () => {
+  const fixture = copyRealInstallerTree()
+  const { moduleNames } = parseEntrypoint(readFileSync(join(fixture, 'install.sh'), 'utf8'))
+  const victim = moduleNames[moduleNames.length - 1]
+  writeFileSync(join(fixture, 'install', 'lib', `${victim}.sh`), '')
+  assert.throws(
+    () => packageInstaller({ tag: FIXTURE_TAG, installerRoot: fixture }),
+    (error) => {
+      assert.match(error.message, new RegExp(`install/lib/${victim}.sh`))
+      return true
+    }
+  )
+})
+
+test('foreign behavior in the loader region fails packaging instead of being dropped', () => {
+  const fixture = copyRealInstallerTree()
+  const installSh = join(fixture, 'install.sh')
+  const original = readFileSync(installSh, 'utf8')
+  const poisoned = original.replace(
+    'unset installer_module installer_module_file',
+    'IMPORTANT_RUNTIME_SETTING=1\nunset installer_module installer_module_file'
+  )
+  assert.notEqual(poisoned, original, 'fixture mutation did not apply')
+  writeFileSync(installSh, poisoned)
+  assert.throws(
+    () => packageInstaller({ tag: FIXTURE_TAG, installerRoot: fixture }),
+    (error) => {
+      assert.match(error.message, /cannot account for as module loading/)
+      return true
+    },
+    'packaging silently dropped foreign loader behavior'
+  )
+})
+
+test('an entrypoint without the installer_main finale fails packaging', () => {
+  const fixture = copyRealInstallerTree()
+  const installSh = join(fixture, 'install.sh')
+  const original = readFileSync(installSh, 'utf8')
+  writeFileSync(installSh, original.replace('installer_main "$@"\n', ''))
+  assert.throws(
+    () => packageInstaller({ tag: FIXTURE_TAG, installerRoot: fixture }),
+    /installer_main/
+  )
+})
+
+test('an entrypoint without the dev marker fails packaging', () => {
+  const fixture = copyRealInstallerTree()
+  const installSh = join(fixture, 'install.sh')
+  const original = readFileSync(installSh, 'utf8')
+  writeFileSync(installSh, original.replace("OPENFLARE_INSTALLER_RELEASE_TAG='dev'", ''))
+  assert.throws(() => packageInstaller({ tag: FIXTURE_TAG, installerRoot: fixture }), /dev marker/)
+})
+
+// ---------------------------------------------------------------- git-ref mode
+
+test(
+  '--git-ref reads tagged blobs, not working-tree drift',
+  {
+    skip: !hasGit && 'git unavailable',
+  },
+  () => {
+    // Fixture repo: commit the real installer, then drift the working tree.
+    const repo = mkdtempSync(join(tmpdir(), 'openflare-gitref-fixture-'))
+    mkdirSync(join(repo, 'scripts'), { recursive: true })
+    cpSync(join(installerRoot, 'install.sh'), join(repo, 'scripts', 'install.sh'))
+    cpSync(join(installerRoot, 'install'), join(repo, 'scripts', 'install'), { recursive: true })
+    const git = (args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
+    git(['init', '-q'])
+    git(['add', 'scripts'])
+    git(['-c', 'user.email=test@example.com', '-c', 'user.name=test', 'commit', '-qm', 'fixture'])
+    git(['tag', 'v1.0.0'])
+
+    const drifted = 'config.sh'
+    const victimPath = join(repo, 'scripts', 'install', 'lib', drifted)
+    const committed = readFileSync(victimPath, 'utf8')
+    writeFileSync(victimPath, `${committed}\n# working-tree drift marker\n`)
+
+    const fromRef = packageInstaller({ tag: FIXTURE_TAG, gitRef: 'v1.0.0', repoRoot: repo })
+    assert.ok(
+      !fromRef.bundle.includes('working-tree drift marker'),
+      '--git-ref picked up dirty working-tree content'
+    )
+    const installerFixtureRoot = join(repo, 'scripts')
+    const fromTree = packageInstaller({ tag: FIXTURE_TAG, installerRoot: installerFixtureRoot })
+    assert.ok(
+      fromTree.bundle.includes('working-tree drift marker'),
+      'working-tree mode ignored working-tree content'
+    )
+    assert.notEqual(fromRef.sha256, fromTree.sha256)
+  }
+)
+
+// ---------------------------------------------------------------- asset verification
+
+test('verifyInstallerAssetPair accepts the honest asset pair', () => {
+  const { bundle, sha256 } = packageInstaller({ tag: FIXTURE_TAG })
+  const report = verifyInstallerAssetPair({
+    installSh: bundle,
+    sha256Asset: formatSha256Asset(sha256),
+    tag: FIXTURE_TAG,
+    expectedBundle: bundle,
+  })
+  assert.equal(report.ok, true, report.errors.join('; '))
+  assert.equal(report.embeddedTag, FIXTURE_TAG)
+})
+
+test('verifyInstallerAssetPair fails sha256 mismatch, tag mismatch and tampered bytes', () => {
+  const { bundle, sha256 } = packageInstaller({ tag: FIXTURE_TAG })
+  const sha256Asset = formatSha256Asset(sha256)
+
+  const corrupted = verifyInstallerAssetPair({
+    installSh: `${bundle}\n# tampered\n`,
+    sha256Asset,
+    tag: FIXTURE_TAG,
+  })
+  assert.equal(corrupted.ok, false)
+  assert.ok(corrupted.errors.some((e) => e.includes('does not match its published sha256')))
+
+  const otherTag = packageInstaller({ tag: 'v9.9.10' })
+  const misaligned = verifyInstallerAssetPair({
+    installSh: otherTag.bundle,
+    sha256Asset: formatSha256Asset(otherTag.sha256),
+    tag: FIXTURE_TAG,
+  })
+  assert.equal(misaligned.ok, false)
+  assert.ok(misaligned.errors.some((e) => e.includes('misalignment')))
+
+  const repackagedOther = verifyInstallerAssetPair({
+    installSh: bundle,
+    sha256Asset,
+    tag: FIXTURE_TAG,
+    expectedBundle: `${bundle}\n# different local build\n`,
+  })
+  assert.equal(repackagedOther.ok, false)
+  assert.ok(repackagedOther.errors.some((e) => e.includes('byte-identical')))
+})
+
+// ---------------------------------------------------------------- remote verification (fixture fetch)
+
+function fixtureFetch(assets) {
+  return async (url) => {
+    for (const [name, content] of Object.entries(assets)) {
+      if (url.endsWith(`/${name}`)) {
+        return { ok: true, status: 200, text: async () => content }
+      }
+    }
+    return { ok: false, status: 404, text: async () => 'not found' }
+  }
+}
+
+const remoteArgs = () => {
+  const { bundle, sha256 } = packageInstaller({ tag: FIXTURE_TAG })
+  return {
+    bundle,
+    assets: {
+      'install.sh': bundle,
+      'install.sh.sha256': formatSha256Asset(sha256),
+      'image-digests.txt':
+        '# fixture\nghcr.io/fixture/openflare-plane@sha256:' + 'a'.repeat(64) + '\n',
+    },
+  }
+}
+
+test('verifyReleaseInstallerAssets passes a complete fixture release', async () => {
+  const { bundle, assets } = remoteArgs()
+  const report = await verifyReleaseInstallerAssets({
+    owner: 'fixture',
+    repo: 'fixture',
+    tag: FIXTURE_TAG,
+    fetchImpl: fixtureFetch(assets),
+    expectedBundle: bundle,
+  })
+  assert.equal(report.ok, true, report.errors.join('; '))
+  assert.equal(report.digestCount, 1)
+})
+
+test('verifyReleaseInstallerAssets fails when install.sh or its sha256 is missing', async () => {
+  const { bundle, assets } = remoteArgs()
+  for (const drop of ['install.sh', 'install.sh.sha256']) {
+    const incomplete = { ...assets }
+    delete incomplete[drop]
+    const report = await verifyReleaseInstallerAssets({
+      owner: 'fixture',
+      repo: 'fixture',
+      tag: FIXTURE_TAG,
+      fetchImpl: fixtureFetch(incomplete),
+      expectedBundle: bundle,
+    })
+    assert.equal(report.ok, false)
+    assert.ok(
+      report.errors.some((e) => e.includes(drop)),
+      `missing ${drop} was not reported: ${report.errors.join('; ')}`
+    )
+  }
+})
+
+test('verifyReleaseInstallerAssets fails on byte divergence and warns on missing digests', async () => {
+  const { assets } = remoteArgs()
+  const noDigests = { ...assets }
+  delete noDigests['image-digests.txt']
+  const report = await verifyReleaseInstallerAssets({
+    owner: 'fixture',
+    repo: 'fixture',
+    tag: FIXTURE_TAG,
+    fetchImpl: fixtureFetch(noDigests),
+    expectedBundle: `${assets['install.sh']}# drift\n`,
+  })
+  assert.equal(report.ok, false)
+  assert.ok(report.errors.some((e) => e.includes('byte-identical')))
+  assert.ok(report.warnings.some((w) => w.includes('image-digests.txt')))
+})
+
+test('release asset URLs and github remote parsing cover the repo shapes', () => {
+  assert.equal(
+    releaseAssetUrl({
+      owner: 'becoolme',
+      repo: 'openflare-control',
+      tag: 'v1.2.3',
+      asset: 'install.sh',
+    }),
+    'https://github.com/becoolme/openflare-control/releases/download/v1.2.3/install.sh'
+  )
+  assert.deepEqual(parseGitHubRemote('git@github.com:becoolme/openflare-control.git'), {
+    owner: 'becoolme',
+    repo: 'openflare-control',
+  })
+  assert.deepEqual(parseGitHubRemote('https://github.com/becoolme/openflare-control.git'), {
+    owner: 'becoolme',
+    repo: 'openflare-control',
+  })
+  assert.deepEqual(parseGitHubRemote('https://github.com/becoolme/openflare-control'), {
+    owner: 'becoolme',
+    repo: 'openflare-control',
+  })
+  assert.equal(parseGitHubRemote('https://git.example.com/becoolme/openflare-control.git'), null)
+})
+
+// ---------------------------------------------------------------- CLI end-to-end
+
+test('the packaging CLI emits both assets and machine-readable output', () => {
+  const out = mkdtempSync(join(tmpdir(), 'openflare-cli-test-'))
+  const result = spawnSync(process.execPath, [cliPath, '--tag', FIXTURE_TAG, '--out', out], {
+    encoding: 'utf8',
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /INSTALLER_SHA256=[0-9a-f]{64}/)
+  const shaAsset = readFileSync(join(out, 'install.sh.sha256'), 'utf8')
+  assert.match(shaAsset, /^[0-9a-f]{64} {2}install\.sh\n$/)
+})
+
+test('the packaging CLI refuses a non-stable tag with a nonzero exit', () => {
+  const result = spawnSync(process.execPath, [cliPath, '--tag', 'v1.2', '--out', '/tmp/unused'], {
+    encoding: 'utf8',
+  })
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /not a strict stable release tag/)
+})
+
+// ---------------------------------------------------------------- workflow contract
+
+test('release-images.yml publishes the installer asset contract after the images', () => {
+  const source = readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  const doc = parseYaml(source)
+
+  const assets = doc.jobs['release-assets']
+  assert.ok(assets, 'release-assets job missing')
+  assert.equal(assets.needs, 'images', 'assets must publish strictly after image publication')
+  assert.match(assets.if, /github\.ref_type == 'tag'/, 'assets must be limited to tag builds')
+  assert.match(assets.if, /linux\/amd64/, 'arm64 auxiliary builds must not republish assets')
+  assert.match(
+    assets.if,
+    /needs\.images\.outputs\.tag == github\.ref_name/,
+    'a dispatch overriding the image tag must not publish a misaligned installer'
+  )
+  assert.match(
+    assets.if,
+    /registry == 'ghcr\.io\/becoolme'/,
+    'custom-registry builds must not clobber the canonical release assets'
+  )
+  assert.equal(assets.permissions?.contents, 'write')
+  assert.ok(!assets.permissions?.packages, 'the release-asset job has no business writing packages')
+
+  const runSteps = assets.steps.map((step) => step.run ?? '').join('\n')
+  assert.match(runSteps, /scripts\/release\/package-installer\.mjs/, 'packaging step missing')
+  assert.match(runSteps, /--git-ref/, 'the bundle must build from the tagged git blobs')
+  assert.match(runSteps, /gh release upload/, 'asset upload missing')
+  for (const asset of ['install.sh', 'install.sh.sha256', 'image-digests.txt']) {
+    assert.ok(runSteps.includes(asset), `${asset} is not part of the upload`)
+  }
+
+  // the sha256 asset is the transport/TOFU contract — and the workflow must
+  // not claim more supply-chain proof than exists
+  assert.ok(!/cosign/i.test(source), 'workflow must not claim cosign support')
+
+  // image verification behavior is preserved: the build still refuses
+  // mutable-tag digest re-resolution
+  const imageSteps = doc.jobs.images.steps.map((step) => step.run ?? '').join('\n')
+  assert.match(imageSteps, /metadata-file/, 'buildx metadata capture regressed')
+  assert.match(imageSteps, /release-digests\/images\.txt/, 'digest recording missing')
+})
+
+test('ci still runs the script test suite that includes this file', () => {
+  const ci = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8')
+  assert.match(ci, /node --test scripts\/test\/\*\.test\.mjs/)
+})
