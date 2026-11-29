@@ -1,0 +1,371 @@
+<script setup lang="ts">
+import {
+  apiStartUpdate,
+  apiUpdateCheck,
+  apiUpdateJob,
+  apiUpdateStatus,
+  type UpdateJob,
+  type UpdateStatus,
+} from '~/composables/useConsoleApi'
+import { useToasts } from '~/composables/useToast'
+
+definePageMeta({
+  nav: 'Settings',
+  crumbs: () => [{ label: 'settings' }],
+})
+
+const status = ref<UpdateStatus | null>(null)
+const job = ref<UpdateJob | null>(null)
+const loading = ref(true)
+const checking = ref(false)
+const starting = ref(false)
+const loadError = ref<string | null>(null)
+const checkError = ref<string | null>(null)
+const pollError = ref<string | null>(null)
+const confirmOpen = ref(false)
+const confirmText = ref('')
+const toasts = useToasts()
+
+const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
+const latestVersion = computed(() => status.value?.latestVersion ?? null)
+const updateAvailable = computed(() => Boolean(status.value?.updateAvailable))
+const supported = computed(() => Boolean(status.value?.support.supported))
+const jobActive = computed(() => job.value?.status === 'QUEUED' || job.value?.status === 'RUNNING')
+const canUpgrade = computed(
+  () =>
+    supported.value &&
+    updateAvailable.value &&
+    Boolean(latestVersion.value) &&
+    !jobActive.value &&
+    !starting.value
+)
+const statusTone = computed(() => {
+  if (jobActive.value) return 'info' as const
+  if (job.value?.status === 'FAILED' || job.value?.status === 'INTERRUPTED') return 'err' as const
+  if (updateAvailable.value) return 'warn' as const
+  return 'ok' as const
+})
+const statusText = computed(() => {
+  if (jobActive.value) return `updating to ${job.value?.targetVersion}`
+  if (job.value?.status === 'FAILED') return 'last update failed'
+  if (job.value?.status === 'INTERRUPTED') return 'last update interrupted'
+  if (updateAvailable.value) return 'update available'
+  if (!supported.value) return 'manual update required'
+  return 'up to date'
+})
+
+const STEP_ORDER = [
+  'preflight',
+  'backup',
+  'checkout',
+  'env',
+  'plan',
+  'pull',
+  'control',
+  'runtime',
+  'console',
+  'verify',
+  'done',
+]
+
+/** Honest per-stage service impact. The point of the staged rollout is that
+ *  only one stage interrupts tenant traffic — the UI must say exactly when
+ *  that window is happening instead of hiding behind a single progress bar. */
+const STEP_INFO: Record<string, { label: string; impact: 'none' | 'management' | 'tenant' }> = {
+  queued: { label: 'queued', impact: 'none' },
+  preflight: { label: 'preflight checks', impact: 'none' },
+  backup: { label: 'postgres backup', impact: 'none' },
+  checkout: { label: 'release checkout', impact: 'none' },
+  env: { label: 'pinning image tag', impact: 'none' },
+  plan: { label: 'planning reconciliation', impact: 'none' },
+  pull: { label: 'pulling images', impact: 'none' },
+  control: { label: 'updating control plane', impact: 'management' },
+  runtime: { label: 'updating worker runtime', impact: 'tenant' },
+  console: { label: 'updating console', impact: 'management' },
+  verify: { label: 'verifying release', impact: 'none' },
+  rollback: { label: 'rolling back to previous release', impact: 'tenant' },
+  done: { label: 'done', impact: 'none' },
+}
+const stepInfo = computed(() => STEP_INFO[job.value?.step ?? ''] ?? { label: job.value?.step ?? '', impact: 'none' })
+const impactTone = computed(() => {
+  if (stepInfo.value.impact === 'tenant') return 'err'
+  if (stepInfo.value.impact === 'management') return 'warn'
+  return 'neu'
+})
+const impactText = computed(() => {
+  if (stepInfo.value.impact === 'tenant') return 'tenant traffic interruption window'
+  if (stepInfo.value.impact === 'management') return 'management-only interruption · tenants unaffected'
+  return 'no service impact'
+})
+const progress = computed(() => {
+  if (!job.value) return 0
+  if (job.value.status === 'SUCCEEDED') return 100
+  if (job.value.step === 'rollback') return 85
+  const index = STEP_ORDER.indexOf(job.value.step)
+  if (index < 0) return 8
+  return Math.max(5, Math.round((index / (STEP_ORDER.length - 1)) * 100))
+})
+
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+function stopPolling() {
+  if (pollTimer) clearTimeout(pollTimer)
+  pollTimer = null
+}
+
+async function refreshStatus() {
+  loadError.value = null
+  try {
+    status.value = await apiUpdateStatus()
+    const summary = status.value.job
+    if (!summary) return
+    const active = summary.status === 'QUEUED' || summary.status === 'RUNNING'
+    if (active && job.value?.id !== summary.id) {
+      void pollJob(summary.id)
+    } else if (!active && job.value?.id !== summary.id) {
+      job.value = { ...summary, log: [] }
+    }
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function checkUpdates(silent = false) {
+  if (checking.value) return
+  checking.value = true
+  checkError.value = null
+  try {
+    await apiUpdateCheck()
+    await refreshStatus()
+    if (!silent) toasts.ok('release check complete')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    checkError.value = message
+    if (!silent) toasts.err(message)
+  } finally {
+    checking.value = false
+  }
+}
+
+function openConfirm() {
+  confirmText.value = ''
+  confirmOpen.value = true
+}
+
+async function submitUpdate() {
+  const target = latestVersion.value
+  if (!target || confirmText.value !== target || starting.value) return
+  starting.value = true
+  try {
+    const started = await apiStartUpdate(target)
+    job.value = started.job
+    confirmOpen.value = false
+    toasts.ok(`update to ${target} started`)
+    void pollJob(started.job.id)
+  } catch (error) {
+    toasts.err(error instanceof Error ? error.message : String(error))
+  } finally {
+    starting.value = false
+  }
+}
+
+async function pollJob(jobId: string) {
+  stopPolling()
+  const tick = async () => {
+    try {
+      const found = await apiUpdateJob(jobId)
+      pollError.value = null
+      job.value = found.job
+      if (found.job.status === 'SUCCEEDED') {
+        toasts.ok(`platform updated to ${found.job.targetVersion}`)
+        stopPolling()
+        await refreshStatus()
+        return
+      }
+      if (found.job.status === 'FAILED' || found.job.status === 'INTERRUPTED') {
+        toasts.err(found.job.error ?? `update ${found.job.status.toLowerCase()}`)
+        stopPolling()
+        await refreshStatus()
+        return
+      }
+    } catch (error) {
+      // The console container itself is recreated during a real upgrade. Keep
+      // polling through that window instead of declaring the job lost.
+      pollError.value = error instanceof Error ? error.message : String(error)
+    }
+    pollTimer = setTimeout(tick, 1500)
+  }
+  void tick()
+}
+
+function reloadConsole() {
+  window.location.reload()
+}
+
+onMounted(async () => {
+  await refreshStatus()
+  // Backend check on page entry, but do not toast interrupt the operator if
+  // the registry or updater sidecar is unavailable.
+  const active = status.value?.job
+  const activeRunning = active?.status === 'QUEUED' || active?.status === 'RUNNING'
+  if (status.value?.support.supported && !activeRunning) void checkUpdates(true)
+})
+onBeforeUnmount(stopPolling)
+</script>
+
+<template>
+  <div class="wrap pg-settings" style="display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">Platform</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Settings</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
+          Release status and controlled updates for this all-in-one Docker deployment.
+        </p>
+      </div>
+      <UiButton variant="secondary" :disabled="checking || loading" @click="checkUpdates()">
+        <UiIcon name="redo" />{{ checking ? 'Checking…' : 'Check for updates' }}
+      </UiButton>
+    </div>
+
+    <UiBanner v-if="loadError" tone="err" icon="warn">{{ loadError }}</UiBanner>
+    <UiBanner v-else-if="status && !status.support.supported" tone="warn" icon="lock">
+      {{ status.support.reason }}
+    </UiBanner>
+    <UiBanner v-else-if="checkError" tone="warn" icon="warn">{{ checkError }}</UiBanner>
+    <UiBanner v-else-if="status?.incompleteVersion" tone="info" icon="info">
+      {{ status.incompleteVersion }} exists for some images but not the complete release train, so it is not offered.
+    </UiBanner>
+
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <UiMetricCard label="Current release">
+        <template #value><span class="mono">{{ currentVersion }}</span></template>
+        <UiMetricFoot>{{ status?.currentVersionSource ?? 'unavailable' }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard label="Latest stable">
+        <template #value><span class="mono">{{ latestVersion ?? '—' }}</span></template>
+        <UiMetricFoot>{{ status?.checkedAt ? new Date(status.checkedAt).toLocaleString() : 'not checked yet' }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard label="Update state">
+        <template #value><UiBadge :tone="statusTone" dot>{{ statusText }}</UiBadge></template>
+        <UiMetricFoot>single release train · no latest tag</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard label="Registry">
+        <template #value><span class="mono" style="font-size: 13px">{{ status?.registry ?? '—' }}</span></template>
+        <UiMetricFoot>{{ status?.mode ?? 'updater unavailable' }}</UiMetricFoot>
+      </UiMetricCard>
+    </div>
+
+    <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <div class="ch-h">
+        <span class="t">Platform update</span>
+        <span class="muted" style="font-size: 12.5px">plane + console + cell images move together</span>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 14px; font-weight: 600">
+            <template v-if="updateAvailable && latestVersion">{{ currentVersion }} → {{ latestVersion }}</template>
+            <template v-else-if="jobActive">Update to {{ job?.targetVersion }} in progress</template>
+            <template v-else>No supported update is currently offered</template>
+          </div>
+          <div class="muted" style="font-size: 12.5px">
+            The updater verifies that the target tag exists for every published OpenFlare image before offering it.
+          </div>
+        </div>
+        <UiButton v-if="updateAvailable" variant="primary" :disabled="!canUpgrade" @click="openConfirm">
+          <UiIcon name="arrup" />Upgrade to {{ latestVersion }}
+        </UiButton>
+      </div>
+
+      <div v-if="job" class="update-job" style="border-top: 1px solid var(--b1); padding-top: 14px">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <UiBadge :tone="statusTone" dot>{{ job.status }}</UiBadge>
+            <span class="mono" style="font-size: 12.5px">{{ job.id }}</span>
+            <span class="muted" style="font-size: 12.5px">target {{ job.targetVersion }}</span>
+          </div>
+          <UiButton v-if="job.status === 'SUCCEEDED'" variant="secondary" size="sm" @click="reloadConsole">
+            Reload console
+          </UiButton>
+        </div>
+        <div class="progress" style="margin-top: 12px"><i :style="{ width: `${progress}%` }"></i></div>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 12px" class="muted">
+          <span style="display: flex; align-items: center; gap: 8px">
+            <span>{{ stepInfo.label }} <span class="mono" style="opacity: 0.7">({{ job.step }})</span></span>
+            <UiBadge v-if="job.status === 'RUNNING' || job.status === 'QUEUED'" :tone="impactTone" dot>{{ impactText }}</UiBadge>
+          </span>
+          <span>{{ progress }}%</span>
+        </div>
+        <UiBanner v-if="job.error" tone="err" icon="warn" style="margin-top: 10px">{{ job.error }}</UiBanner>
+        <UiBanner v-else-if="pollError && jobActive" tone="info" icon="redo" style="margin-top: 10px">
+          Console is reconnecting while containers are recreated…
+        </UiBanner>
+        <pre v-if="job.log?.length" class="update-log">{{ job.log.join('\n') }}</pre>
+      </div>
+    </section>
+
+    <Teleport to="body">
+      <div v-if="confirmOpen" class="dlg-backdrop" @click.self="confirmOpen = false">
+        <div class="dlg" role="alertdialog" aria-label="Upgrade platform" style="width: 470px">
+          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">
+            Upgrade platform to {{ latestVersion }}?
+          </div>
+          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitUpdate">
+            <p class="muted" style="font-size: 13px; margin: 0">
+              This updates the whole OpenFlare release train on this Docker host. The updater first creates a Postgres backup in its state volume, then pulls the new images and recreates the deployment. The console may disconnect briefly while it is recreated.
+            </p>
+            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+              <span class="muted">Type <span class="mono">{{ latestVersion }}</span> to confirm</span>
+              <input
+                v-model="confirmText"
+                style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none"
+                :placeholder="latestVersion ?? ''"
+                autofocus
+              />
+            </label>
+            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px">
+              <UiButton variant="secondary" type="button" @click="confirmOpen = false">Cancel</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
+                {{ starting ? 'Starting…' : 'Start upgrade' }}
+              </UiButton>
+            </div>
+          </form>
+        </div>
+      </div>
+    </Teleport>
+  </div>
+</template>
+
+<style>
+.pg-settings .mono {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+.pg-settings .progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--s2);
+  overflow: hidden;
+}
+.pg-settings .progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--acc, #6e8cff);
+  transition: width 0.35s ease;
+}
+.pg-settings .update-log {
+  margin: 12px 0 0;
+  max-height: 280px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  color: var(--t2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+</style>

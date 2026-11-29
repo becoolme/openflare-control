@@ -16,6 +16,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createProxy } from './proxy.mjs'
 import { proxyTarget } from './proxyPath.mjs'
+import { updateTarget } from './updatePath.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const built = resolve(here, '../public')
@@ -34,6 +35,19 @@ const secret = (name) => {
 }
 const adminToken = secret('PLANE_ADMIN_TOKEN')
 if (!adminToken) throw new Error('PLANE_ADMIN_TOKEN is required')
+// Optional updater sidecar credential. Unlike the required console secrets,
+// an empty/missing updater secret must not stop the console: deployments that
+// did not opt into the `update` compose profile simply show in-panel update
+// as unavailable.
+const optionalSecret = (name) => {
+  try {
+    return secret(name)
+  } catch {
+    return ''
+  }
+}
+const updaterUrl = (process.env.OPENFLARE_UPDATER_URL ?? '').replace(/\/$/, '')
+const updaterToken = optionalSecret('OPENFLARE_UPDATER_TOKEN')
 // The proxy injects the admin credential for ANY caller, so the console is a
 // full management gateway — it must never serve an unauthenticated request.
 // HTTP Basic is enough for an ops console: the browser holds the prompt and
@@ -93,6 +107,16 @@ function sendFile(req, res, file, status = 200) {
 }
 
 const proxy = createProxy({ planeUrl, adminToken })
+const updateProxy =
+  updaterUrl && updaterToken
+    ? createProxy({
+        planeUrl: updaterUrl,
+        adminToken: updaterToken,
+        unavailableCode: 'UPDATER_UNAVAILABLE',
+        unavailableMessage:
+          'updater service is unavailable; enable the update compose profile and recreate the deployment',
+      })
+    : null
 
 const server = createServer(async (req, res) => {
   try {
@@ -105,6 +129,35 @@ const server = createServer(async (req, res) => {
       res
         .writeHead(401, { 'www-authenticate': 'Basic realm="openflare-console"' })
         .end('unauthorized')
+      return
+    }
+    const update = updateTarget(url, req.method ?? 'GET')
+    if (update) {
+      // Basic-auth browsers resend credentials cross-site. A custom header is
+      // not something a simple cross-site form can add, so requiring it keeps
+      // the privileged update mutation non-ambient; the target itself still
+      // requires exact release confirmation server-side.
+      if (update.mutation && req.headers['x-openflare-console-request'] !== '1') {
+        res.writeHead(403, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            error: { code: 'CSRF_REQUIRED', message: 'missing console request header' },
+          })
+        )
+        return
+      }
+      if (!updateProxy) {
+        res.writeHead(503, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            error: {
+              code: 'UPDATE_UNAVAILABLE',
+              message:
+                'in-panel update is not configured; enable the update compose profile and OPENFLARE_UPDATER_TOKEN',
+            },
+          })
+        )
+        return
+      }
+      await updateProxy(req, res, update.upstream)
       return
     }
     const target = proxyTarget(url)

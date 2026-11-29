@@ -23,7 +23,12 @@ const HOP_BY_HOP = new Set([
   'expect',
 ])
 
-export function createProxy({ planeUrl, adminToken }) {
+export function createProxy({
+  planeUrl,
+  adminToken,
+  unavailableCode = 'PLANE_UNAVAILABLE',
+  unavailableMessage,
+}) {
   const base = planeUrl.replace(/\/$/, '')
   return async function proxy(req, res, target) {
     const headers = {}
@@ -47,7 +52,10 @@ export function createProxy({ planeUrl, adminToken }) {
     } catch (error) {
       res.writeHead(502, { 'content-type': 'application/json' })
       res.end(
-        JSON.stringify({ data: null, error: { code: 'PLANE_UNAVAILABLE', message: String(error) } })
+        JSON.stringify({
+          data: null,
+          error: { code: unavailableCode, message: unavailableMessage ?? String(error) },
+        })
       )
       return
     }

@@ -70,6 +70,10 @@ if ! DIRTY="$(git -C "$CTX" status --porcelain --untracked-files=all 2>/dev/null
   echo "FATAL: cannot determine git working-tree state of ${CTX}" >&2
   exit 2
 fi
+if ! SOURCE_SHA="$(git -C "$CTX" rev-parse --short=12 HEAD 2>/dev/null)"; then
+  echo "FATAL: cannot resolve git HEAD of ${CTX}" >&2
+  exit 2
+fi
 DIRTY_SUFFIX=""
 if [ -n "$DIRTY" ]; then
   if [ "$ALLOW_DIRTY" -ne 1 ]; then
@@ -150,6 +154,12 @@ build_one() {
   local image="${REGISTRY}/${name}:${TAG}"
   local meta="${META_DIR}/${name}.json"
   local args=(--platform "$PLATFORM" -f "${CTX}/deploy/docker/${dockerfile}" -t "$image" --metadata-file "$meta")
+  args+=(
+    --label "org.opencontainers.image.version=${TAG}"
+    --label "org.opencontainers.image.revision=${SOURCE_SHA}"
+    --label "org.opencontainers.image.source=https://github.com/becoolme/openflare"
+    --label "openflare.contract_rev=${SOURCE_SHA}"
+  )
   if [ "$PUSH" -eq 1 ]; then args+=(--push); else args+=(--load); fi
   args+=("$@")
   [ -n "$RUST_IMAGE_ARG" ] && args+=(--build-arg "RUST_IMAGE=${RUST_IMAGE_ARG}")

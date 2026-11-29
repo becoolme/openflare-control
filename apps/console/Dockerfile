@@ -11,6 +11,14 @@ COPY apps/console apps/console
 RUN pnpm --filter openflare-console build
 
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+ARG OPENFLARE_VERSION=dev
+ARG OPENFLARE_REVISION=dev
+ARG OPENFLARE_CONTRACT_REV=dev
+LABEL org.opencontainers.image.title="openflare-console" \
+      org.opencontainers.image.version="${OPENFLARE_VERSION}" \
+      org.opencontainers.image.revision="${OPENFLARE_REVISION}" \
+      org.opencontainers.image.source="https://github.com/becoolme/openflare-control" \
+      openflare.contract_rev="${OPENFLARE_CONTRACT_REV}"
 WORKDIR /app
 ENV NODE_ENV=production PORT=8788
 COPY --from=build /src/apps/console/.output/public ./public

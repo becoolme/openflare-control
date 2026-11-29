@@ -97,15 +97,89 @@ deadline-passed ops that can never be dispatched) so the action is observable.
    `docker-compose.all-in-one.yml` must name the tag being cut — the
    prebuilt path is only coherent when the two move together.
 3. `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag trigger runs
-   `Release images`, publishing all six `openflare-*` images under that tag
-   (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
+   `Release images`, publishing every `openflare-*` release-train image under
+   that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
 4. First release only: the ghcr packages are created private — flip each of
-   the six to public under the org's package settings, or external users
-   cannot pull. (One-time per package, not per release.)
+   them to public under the org's package settings, or external users cannot
+   pull. (One-time per package, not per release.)
 5. For `linux/arm64` images, dispatch the workflow manually with
    `platform=linux/arm64`; the tag default publishes amd64 only.
 
 ## Upgrades
+
+See [upgrades.md](upgrades.md) for the full upgrade architecture, the staged
+rollout state machine, interruption windows, rollback semantics, the operator
+runbook and the end-to-end upgrade drill.
+
+### Docker all-in-one in-panel upgrades
+
+The console **Settings** page can check GHCR for a newer stable release and
+start a one-click upgrade when the optional `update` compose profile is
+enabled. New installations generate `OPENFLARE_UPDATER_TOKEN`; opt in by
+uncommenting `COMPOSE_PROFILES=update` in `.env` and running:
+
+```sh
+docker compose -f docker-compose.all-in-one.yml up -d
+```
+
+The update boundary is deliberate: the console never mounts
+`/var/run/docker.sock`. It proxies a fixed status/check/start/job API to the
+internal `updater` service with a server-side token. The updater verifies
+that the target tag exists for every release image, requires the operator to
+confirm the exact tag, dumps Postgres into the `updater-state` volume,
+checks out the matching release tag in the deployment checkout, pins
+`OPENFLARE_IMAGE_TAG`, pulls only the OpenFlare release-train images, and
+reconciles the compose services in stages. It never recreates the updater
+service halfway through its own job.
+
+### Staged rollout, interruption windows and rollback
+
+Compose recreation is not transactional: a container whose replacement fails
+to start is down, not degraded. The updater therefore orders the rollout to
+minimize blast radius and gates each stage on health before proceeding:
+
+1. **control** — plane first. Tenant traffic never touches plane, so a
+   control-plane failure here leaves tenants completely unaffected.
+2. **runtime** — the vrt-* chain. This is the only stage with a tenant-facing
+   interruption window (seconds, since images are already pulled).
+3. **console** — the management UI last.
+
+The console Settings page labels each stage with its real service impact
+instead of hiding behind a single progress bar.
+
+If any post-checkout stage fails, the updater attempts **one automatic
+rollback**: it checks out the previous release tag, re-pins
+`OPENFLARE_IMAGE_TAG`, and reconciles back to the previous (still local,
+immutable) images. Rollback is symmetric because the git checkout restore
+covers compose file, config templates and image pin together. Two honest
+caveats:
+
+- rollback of the plane relies on the project's additive-only schema
+  convention (old binary tolerates a newer, strictly additive schema). A
+  release that breaks this convention must say so in its release notes and
+  disable in-panel upgrades to it.
+- if the rollback itself fails, the job says so explicitly and the Postgres
+  backup in the `updater-state` volume is the recovery point. A backup is a
+  data recovery tool, not an availability mechanism: the correct posture is
+  that upgrades are operator-triggered maintenance events.
+
+Existing installations can add only the new updater key without rotating the
+secrets that encrypt plane state:
+
+```sh
+node scripts/all-in-one-setup.mjs --upgrade-env
+# then uncomment COMPOSE_PROFILES=update in .env
+docker compose -f docker-compose.all-in-one.yml up -d
+```
+
+In-panel updates require a normal git checkout with no tracked local
+modifications and a stable `vX.Y.Z` deployment tag. Source builds, custom
+registries and dirty checkouts fail closed and must be updated manually. The
+database backup is a safety point, not a general downgrade mechanism: rolling
+back across schema changes may still require restoring the backup. The core
+services converge before the updater sidecar refreshes itself; if that final
+self-refresh fails, the completed platform update is still valid and the old
+updater can be recreated manually with `docker compose ... up -d updater`.
 
 The plane applies `src/schema.sql` at boot by default
 (`PLANE_MIGRATE_ON_BOOT=0` disables it for least-privilege DB roles); the
