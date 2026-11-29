@@ -286,6 +286,9 @@ maybe('version-scoped fields', () => {
     expect((await create(`collision-${suffix}`, { versionMetadata: 'GREETING' })).status).toBe(400)
     expect((await create(`long-tag-${suffix}`, { tag: 'x'.repeat(129) })).status).toBe(400)
     expect((await create(`bad-base-${suffix}`, { assetsBasePath: '/blog' })).status).toBe(400)
+    expect((await create(`escaped-base-${suffix}`, { assetsBasePath: '/%62log/' })).status).toBe(
+      400
+    )
     expect(
       (await create(`bad-tail-${suffix}`, { tailConsumers: [`other-team:${tail}`] })).status
     ).toBe(400)

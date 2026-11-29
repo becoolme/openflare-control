@@ -8,6 +8,7 @@ import {
   VrtControlError,
   missingCapabilities,
   serializeBinding,
+  validAssetsBasePath,
   requiredCapabilities,
   workerDoClassNameSchema,
   bundleKeyFor,
@@ -137,21 +138,7 @@ const versionBody = z
       .optional(),
     assetsRouting: z.enum(['ASSETS_FIRST', 'WORKER_FIRST']).nullable().optional(),
     assetsRunWorkerFirst: z.array(z.string()).optional(),
-    assetsBasePath: z
-      .string()
-      .max(1024)
-      .refine(
-        (v) =>
-          v === '/' ||
-          (v.startsWith('/') &&
-            v.endsWith('/') &&
-            v
-              .slice(1, -1)
-              .split('/')
-              .every((seg) => seg !== '' && seg !== '.' && seg !== '..'))
-      )
-      .nullable()
-      .optional(),
+    assetsBasePath: z.string().max(1024).refine(validAssetsBasePath).nullable().optional(),
     exportedClassNames: z.array(workerDoClassNameSchema).optional(),
   })
   .strict()
