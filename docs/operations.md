@@ -99,9 +99,19 @@ deadline-passed ops that can never be dispatched) so the action is observable.
 3. `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag trigger runs
    `Release images`, publishing every `openflare-*` release-train image under
    that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
-4. First release only: the ghcr packages are created private — flip each of
-   them to public under the org's package settings, or external users cannot
-   pull. (One-time per package, not per release.)
+4. After the first release that ships a **new** image repository (e.g.
+   `openflare-updater`), verify anonymous pull access — the update check is
+   anonymous, so a private package breaks it for everyone:
+
+   ```sh
+   curl -sf "https://ghcr.io/token?scope=repository:becoolme/openflare-updater:pull"
+   ```
+
+   A 403 means the package is private: flip it to public under the org's
+   package settings. (In practice packages pushed from a public repo's
+   workflow were anonymously readable immediately in the rehearsal, but
+   verify — the one-time flip is cheap insurance.)
+
 5. For `linux/arm64` images, dispatch the workflow manually with
    `platform=linux/arm64`; the tag default publishes amd64 only.
 
