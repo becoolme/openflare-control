@@ -63,7 +63,21 @@ docker compose -f docker-compose.all-in-one.yml up -d
 ```
 
 `cell-init` provisions the cell, issues its pull token, renders every config
-and seeds the shared secrets — all idempotent. Two or three minutes later:
+and seeds the shared secrets — all idempotent. To browse worker hostnames
+without per-host `/etc/hosts` entries, install the local per-domain resolver
+once after the stack is up:
+
+```sh
+node scripts/all-in-one-local-dns.mjs   # sudo on macOS; only *.workers.local
+```
+
+This is local-development-only routing: macOS sends just the `workers.local`
+suffix to the compose `worker-dns` container on loopback, and that container
+answers `127.0.0.1`. It is not a general resolver and does not affect other
+domains. See [the all-in-one guide](deploy/docker/all-in-one/README.md#local-worker-hostnames)
+for ports, verification, removal and custom-domain setup.
+
+Two or three minutes later:
 
 ```sh
 node scripts/hello-all-in-one.mjs
@@ -78,7 +92,15 @@ the worker through the tenant ingress. You should end with:
 worker response: hello from openflare: one click works
 ```
 
-Invoke it yourself — the ingress routes on the Host header:
+Invoke it yourself — the ingress routes on the Host header. With the local
+resolver installed, use the printed hostname directly. The default ingress
+port is `8080`; if `.env` sets `VRT_PORT`, use that port instead:
+
+```sh
+curl http://<hostname-printed-by-hello>:8080/
+```
+
+Without the resolver, the same check works through an explicit Host header:
 
 ```sh
 curl -H "Host: <hostname-printed-by-hello>" http://127.0.0.1:8080/
