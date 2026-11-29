@@ -1,4 +1,3 @@
-
 ## CLI direction (decided 2026-11-28)
 
 The `of` CLI stays in **Rust** — extend `vrt-local/src/bin/of.rs` in becool/openflare,
