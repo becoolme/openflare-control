@@ -23,11 +23,13 @@ export class JobStore {
     this.root = root
     this.jobsDir = join(root, 'jobs')
     this.backupsDir = join(root, 'backups')
+    this.imageDigestsDir = join(root, 'image-digests')
   }
 
   async init() {
     await mkdir(this.jobsDir, { recursive: true, mode: 0o700 })
     await mkdir(this.backupsDir, { recursive: true, mode: 0o700 })
+    await mkdir(this.imageDigestsDir, { recursive: true, mode: 0o700 })
     // If the updater itself was restarted, a job marked running may or may not
     // have completed its compose command. Do not silently resume a partially
     // applied release train; expose it as interrupted and let the operator
@@ -124,6 +126,9 @@ export class JobStore {
 export function serializeJob(job, { logTail = 200 } = {}) {
   return {
     ...jobSummary(job),
+    result: job?.result ?? null,
+    imageDigests: job?.imageDigests ?? null,
+    rollback: job?.rollback ?? null,
     log: (job?.log ?? []).slice(-logTail),
   }
 }

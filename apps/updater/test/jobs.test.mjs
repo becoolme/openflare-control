@@ -18,7 +18,17 @@ test('job store persists and summarizes jobs', async () => {
     assert.equal(loaded.status, 'RUNNING')
     assert.equal(loaded.log.length, 1)
     assert.equal(jobSummary(loaded).id, job.id)
-    assert.equal(serializeJob(loaded).log.length, 1)
+    loaded.result = { verifiedServices: ['plane'] }
+    loaded.imageDigests = {
+      target: { entries: [{ image: 'example/app:v1', digest: 'sha256:abc' }] },
+    }
+    loaded.rollback = { verified: true }
+    await store.save(loaded)
+    const serialized = serializeJob(await store.get(job.id))
+    assert.equal(serialized.log.length, 1)
+    assert.deepEqual(serialized.result, { verifiedServices: ['plane'] })
+    assert.equal(serialized.imageDigests.target.entries[0].image, 'example/app:v1')
+    assert.equal(serialized.rollback.verified, true)
     assert.equal((await store.active()).id, job.id)
   } finally {
     await rm(dir, { recursive: true, force: true })

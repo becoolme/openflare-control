@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { access, mkdtemp, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { access, mkdtemp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore } from '../lib/jobs.mjs'
@@ -32,15 +34,23 @@ const existingServices = [
 ]
 
 function healthyRows({ failed = [] } = {}) {
-  return JSON.stringify(
-    ['plane', 'console', 'vrt-host', 'cell-controller', 'vrt-provider', 'vrt-sql'].map(
-      (service) => ({
-        Service: service,
-        State: failed.includes(service) ? 'exited' : 'running',
-        Health: failed.includes(service) ? '' : 'healthy',
-      })
-    )
-  )
+  const longRunning = [
+    'plane',
+    'console',
+    'vrt-host',
+    'cell-controller',
+    'vrt-provider',
+    'vrt-sql',
+  ].map((service) => ({
+    Service: service,
+    State: failed.includes(service) ? 'exited' : 'running',
+    Health: failed.includes(service) ? '' : 'healthy',
+    ExitCode: failed.includes(service) ? 1 : 0,
+  }))
+  return JSON.stringify([
+    ...longRunning,
+    { Service: 'cell-init', State: 'exited', Health: '', ExitCode: 0 },
+  ])
 }
 
 function requirementsText({ extraEnv = [], requiredFiles = [], reconcileRequired = true } = {}) {
@@ -105,11 +115,73 @@ async function makeDeployment({ requirements = requirementsText(), reconcileScri
     )
   }
   await writeFile(envFile, deploymentEnv(configRoot, envFile), { mode: 0o600 })
+  const initialDigestLines = [
+    ...new Set(existingServices.map((service) => fixtureImage(service, 'v0.7.4'))),
+  ].map((image) => {
+    const digest = createHash('sha256').update(image).digest('hex')
+    return `${image} ${imageRepositoryForTest(image)}@sha256:${digest}`
+  })
+  await writeFile(join(configRoot, 'image-digests.txt'), `${initialDigestLines.join('\n')}\n`, {
+    mode: 0o644,
+  })
   await writeFile(
     join(repo, 'docker-compose.all-in-one.yml'),
     'services:\n  plane:\n    image: example/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.7.4}\n'
   )
   return { repo, configRoot, envFile, requirements }
+}
+
+function imageRepositoryForTest(reference) {
+  let name = reference.split('@')[0]
+  const slash = name.lastIndexOf('/')
+  const colon = name.lastIndexOf(':')
+  if (colon > slash) name = name.slice(0, colon)
+  return name
+}
+
+function fixtureImage(service, tag) {
+  if (service === 'postgres') return 'postgres:16'
+  if (service === 'redis') return 'redis:7-alpine'
+  const roles = {
+    plane: 'plane',
+    console: 'console',
+    updater: 'updater',
+    'cell-init': 'plane',
+    'vrt-host': 'host',
+    'cell-controller': 'cell-controller',
+    'vrt-provider': 'provider',
+    'vrt-sql': 'sql',
+  }
+  return `localhost:5555/openflare-${roles[service] ?? 'plane'}:${tag}`
+}
+
+function fixtureComposeModel(services, tag) {
+  const completionDependent = new Set(['vrt-host', 'vrt-provider', 'vrt-sql'])
+  return {
+    services: Object.fromEntries(
+      services.map((service) => [
+        service,
+        {
+          image: fixtureImage(service, tag),
+          ...(completionDependent.has(service)
+            ? {
+                depends_on: {
+                  'cell-init': { condition: 'service_completed_successfully', required: true },
+                },
+              }
+            : {}),
+        },
+      ])
+    ),
+  }
+}
+
+function fixtureTagFromEnvFile(envFile) {
+  try {
+    return readFileSync(envFile, 'utf8').match(/^OPENFLARE_IMAGE_TAG=(.+)$/m)?.[1] ?? 'v0.7.4'
+  } catch {
+    return 'v0.7.4'
+  }
 }
 
 function makeExecMock(repo, { psRows = healthyRows(), requirements, extraMounts = [] } = {}) {
@@ -118,6 +190,14 @@ function makeExecMock(repo, { psRows = healthyRows(), requirements, extraMounts 
     calls.push({ cmd, args, env: options.env ?? {} })
     if (cmd === 'node') {
       return { stdout: 'reconcile fixture ok\n', stderr: '' }
+    }
+    if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') {
+      const image = args[2]
+      const digest = createHash('sha256').update(image).digest('hex')
+      return {
+        stdout: `${JSON.stringify([`${imageRepositoryForTest(image)}@sha256:${digest}`])}\n`,
+        stderr: '',
+      }
     }
     if (cmd === 'docker' && args[0] === 'inspect' && args.includes('{{json .Mounts}}')) {
       return {
@@ -149,8 +229,13 @@ function makeExecMock(repo, { psRows = healthyRows(), requirements, extraMounts 
         const services = options.env?.COMPOSE_PROFILES === '' ? baseServices : targetServices
         return { stdout: `${services.join('\n')}\n`, stderr: '' }
       }
+      if (rest[0] === 'config' && rest.includes('--format')) {
+        const services = options.env?.COMPOSE_PROFILES === '' ? baseServices : targetServices
+        const tag = fixtureTagFromEnvFile(options.env?.OPENFLARE_ENV_FILE)
+        return { stdout: `${JSON.stringify(fixtureComposeModel(services, tag))}\n`, stderr: '' }
+      }
       if (rest[0] === 'ps' && rest.includes('--format')) {
-        return { stdout: `${typeof psRows === 'function' ? psRows() : psRows}\n`, stderr: '' }
+        return { stdout: `${typeof psRows === 'function' ? psRows(calls) : psRows}\n`, stderr: '' }
       }
       return { stdout: '', stderr: '' }
     }
@@ -189,7 +274,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
 test('performUpdate uses the external env file, validates requirements, reconciles, then self-refreshes', async () => {
   const deployment = await makeDeployment()
   const { repo, configRoot, envFile } = deployment
-  const { job: finished, mock } = await runUpdate(deployment)
+  const { job: finished, mock, state } = await runUpdate(deployment)
   const { calls } = mock
 
   assert.equal(finished.status, 'SUCCEEDED')
@@ -200,6 +285,74 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.match(finalEnv, /^UNRELATED_OPERATOR_KEY=preserve-me$/m)
   assert.equal((await stat(envFile)).mode & 0o777, 0o600)
   await assert.rejects(access(join(repo, '.env')), /ENOENT/)
+
+  assert.deepEqual(finished.result.pulledServices, [
+    'plane',
+    'console',
+    'cell-init',
+    'vrt-host',
+    'cell-controller',
+    'vrt-provider',
+    'vrt-sql',
+    'updater',
+  ])
+  assert.ok(finished.result.verifiedServices.includes('cell-init'))
+  assert.equal(finished.imageDigests.previous.version, 'v0.7.4')
+  assert.equal(finished.imageDigests.target.version, 'v0.8.0')
+  assert.equal(finished.imageDigests.converged.version, 'v0.8.0')
+  assert.equal(finished.imageDigests.canonical.version, 'v0.8.0')
+  assert.equal(finished.imageDigests.canonicalRecordPath, join(configRoot, 'image-digests.txt'))
+  for (const phase of ['previous', 'target', 'converged']) {
+    assert.ok(
+      finished.imageDigests[phase].entries.length > 0,
+      `${phase} digest evidence is present`
+    )
+    for (const entry of finished.imageDigests[phase].entries) {
+      assert.match(entry.digest, /^sha256:[a-f0-9]{64}$/)
+      assert.ok(entry.repositoryDigest.endsWith(`@${entry.digest}`))
+    }
+  }
+  assert.ok(
+    finished.imageDigests.target.services.includes('updater'),
+    'target pull evidence covers the complete OpenFlare release train'
+  )
+  assert.ok(!finished.imageDigests.target.services.includes('postgres'))
+
+  const targetPlaneImage = fixtureImage('plane', 'v0.8.0')
+  const targetPlaneDigest = createHash('sha256').update(targetPlaneImage).digest('hex')
+  const targetPlaneLine = `${targetPlaneImage} localhost:5555/openflare-plane@sha256:${targetPlaneDigest}`
+  const canonicalRecord = await readFile(join(configRoot, 'image-digests.txt'), 'utf8')
+  assert.ok(canonicalRecord.includes(targetPlaneLine))
+  assert.ok(canonicalRecord.includes(fixtureImage('updater', 'v0.8.0')))
+  assert.match(canonicalRecord, /^postgres:16 postgres@sha256:[a-f0-9]{64}$/m)
+  assert.doesNotMatch(canonicalRecord, /openflare-plane:v0\.7\.4/)
+  assert.equal((await stat(join(configRoot, 'image-digests.txt'))).mode & 0o777, 0o644)
+
+  const evidenceFiles = await readdir(join(state, 'image-digests'))
+  assert.deepEqual(
+    evidenceFiles.sort(),
+    [
+      `${finished.id}-previous-image-digests.txt`,
+      `${finished.id}-target-image-digests.txt`,
+      `${finished.id}-converged-image-digests.txt`,
+    ].sort()
+  )
+  assert.ok(
+    (await readFile(finished.imageDigests.target.file, 'utf8')).includes(targetPlaneLine),
+    'job-scoped target evidence is durable before canonical record promotion'
+  )
+  const serializedJob = JSON.stringify(finished)
+  for (const secret of [
+    'postgres-secret',
+    'redis-secret',
+    'plane-admin-secret',
+    'plane-signing-secret',
+    'plane-secrets-key',
+    'console-password',
+    'updater-token',
+  ]) {
+    assert.equal(serializedJob.includes(secret), false, `job state must not contain ${secret}`)
+  }
 
   const rawComposeCalls = calls.filter(
     (call) => call.cmd === 'docker' && call.args[0] === 'compose'
@@ -228,9 +381,20 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   }
 
   const composeCalls = rawComposeCalls.map((call) => call.args.slice(7))
-  const configCalls = rawComposeCalls.filter((call) => call.args.slice(7)[0] === 'config')
-  assert.equal(configCalls[0].env.COMPOSE_PROFILES, '')
-  assert.equal(configCalls[1].env.COMPOSE_PROFILES, 'update,customfuture')
+  const serviceConfigCalls = rawComposeCalls.filter((call) => {
+    const args = call.args.slice(7)
+    return args[0] === 'config' && args.includes('--services')
+  })
+  assert.equal(serviceConfigCalls[0].env.COMPOSE_PROFILES, '')
+  assert.equal(serviceConfigCalls[1].env.COMPOSE_PROFILES, 'update,customfuture')
+  const modelConfigCalls = rawComposeCalls.filter((call) => {
+    const args = call.args.slice(7)
+    return args[0] === 'config' && args.includes('--format')
+  })
+  assert.ok(
+    modelConfigCalls.length >= 2,
+    'upgrade and evidence planning use resolved compose models'
+  )
   const ups = composeCalls.filter((args) => args[0] === 'up')
   // Staged rollout: control plane alone first, runtime chain second, console
   // last — never one big-bang recreate, and never the updater.
@@ -257,12 +421,15 @@ test('performUpdate uses the external env file, validates requirements, reconcil
 
   const corePull = composeCalls.find((args) => args[0] === 'pull' && args.includes('plane'))
   assert.ok(corePull)
-  assert.ok(!corePull.includes('updater'))
+  assert.ok(
+    corePull.includes('updater'),
+    'the updater image is pulled without recreating the running updater, completing digest evidence before rollout'
+  )
   assert.ok(corePull.includes('console'))
   assert.ok(!corePull.includes('postgres'), 'third-party dependencies are not pulled blindly')
 
   const selfPull = composeCalls.filter((args) => args[0] === 'pull' && args.includes('updater'))
-  assert.equal(selfPull.length, 1)
+  assert.equal(selfPull.length, 1, 'the pre-pulled updater image needs no second self-pull')
   assert.equal(
     composeCalls.filter(
       (args) => args[0] === 'up' && args.includes('updater') && !args.includes('plane')
@@ -325,17 +492,32 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   }
 })
 
-test('a runtime health failure rolls back env, checkout, reconcile state and services', async () => {
+test('a runtime health failure rolls back env, checkout, reconcile state and verifies services', async () => {
   const deployment = await makeDeployment()
   const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
-    psRows: healthyRows({ failed: ['vrt-host'] }),
+    psRows: (execCalls) =>
+      healthyRows({
+        failed: execCalls.some(
+          (call) =>
+            call.cmd === 'git' &&
+            call.args.includes('checkout') &&
+            call.args.at(-1) === 'refs/tags/v0.7.4'
+        )
+          ? []
+          : ['vrt-host'],
+      }),
   })
   const { calls } = mock
 
   assert.equal(finished.status, 'FAILED')
   assert.equal(finished.step, 'runtime')
   assert.match(finished.error, /vrt-host/)
-  assert.match(finished.error, /rollback to v0\.7\.4/)
+  assert.match(finished.error, /rollback to v0\.7\.4 verified healthy/)
+  assert.equal(finished.rollback.verified, true)
+  assert.equal(finished.rollback.targetVersion, 'v0.7.4')
+  assert.ok(finished.rollback.verifiedServices.includes('cell-init'))
+  assert.equal(finished.rollback.digestRecordRestored, true)
+  assert.equal(finished.imageDigests.rollback.canonicalRecordRestored, true)
 
   assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
   const checkouts = calls
@@ -352,12 +534,104 @@ test('a runtime health failure rolls back env, checkout, reconcile state and ser
     'rollback re-runs the checked-out release reconcile hook before compose up'
   )
 
-  const upsAfterFailure = calls
+  const rollbackCheckoutIndex = calls.findIndex(
+    (call) =>
+      call.cmd === 'git' &&
+      call.args.includes('checkout') &&
+      call.args.at(-1) === 'refs/tags/v0.7.4'
+  )
+  const rollbackComposeCalls = calls
+    .slice(rollbackCheckoutIndex)
     .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
     .map((call) => call.args.slice(7))
-    .filter((args) => args[0] === 'up')
-  assert.ok(upsAfterFailure.length >= 3, 'expected rollback up after the failed stages')
-  for (const up of upsAfterFailure) assert.ok(!up.includes('updater'))
+  const rollbackUps = rollbackComposeCalls.filter((args) => args[0] === 'up')
+  assert.equal(rollbackUps.length, 3, 'rollback uses the same control/runtime/console stages')
+  assert.deepEqual(
+    rollbackUps[0].filter((arg) => !arg.startsWith('-')),
+    ['up', 'plane']
+  )
+  assert.ok(rollbackUps[1].includes('cell-init'))
+  assert.ok(rollbackUps[1].includes('vrt-host'))
+  assert.deepEqual(
+    rollbackUps[2].filter((arg) => !arg.startsWith('-')),
+    ['up', 'console']
+  )
+  for (const up of rollbackUps) assert.ok(!up.includes('updater'))
+  assert.ok(
+    rollbackComposeCalls.filter((args) => args[0] === 'ps' && args.includes('--format')).length >=
+      3,
+    'each rollback stage is health/convergence checked'
+  )
+
+  const canonicalRecord = await readFile(join(deployment.configRoot, 'image-digests.txt'), 'utf8')
+  assert.match(canonicalRecord, /openflare-plane:v0\.7\.4/)
+  assert.doesNotMatch(canonicalRecord, /openflare-plane:v0\.8\.0/)
+  assert.match(
+    await readFile(finished.imageDigests.target.file, 'utf8'),
+    /openflare-plane:v0\.8\.0/,
+    'target digest evidence remains durable even though it was not promoted'
+  )
+})
+
+test('a rollback convergence failure is explicit in job state and error', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    psRows: healthyRows({ failed: ['vrt-host'] }),
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'runtime')
+  assert.match(finished.error, /ROLLBACK FAILED/)
+  assert.match(finished.error, /rollback verification did not complete/)
+  assert.match(finished.error, /rollback runtime: services failed convergence: vrt-host/)
+  assert.equal(finished.rollback.verified, false)
+  assert.equal(finished.rollback.targetVersion, 'v0.7.4')
+  assert.match(finished.rollback.error, /rollback runtime: services failed convergence: vrt-host/)
+  assert.equal(
+    finished.imageDigests.rollback,
+    undefined,
+    'digest evidence is not marked restored when rollback verification fails'
+  )
+  const canonicalRecord = await readFile(join(deployment.configRoot, 'image-digests.txt'), 'utf8')
+  assert.doesNotMatch(canonicalRecord, /openflare-plane:v0\.8\.0/)
+})
+
+test('compose model render failures do not leak interpolated secrets into job state', async () => {
+  const deployment = await makeDeployment()
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(deployment.repo, { requirements: deployment.requirements })
+  const execTextImpl = async (cmd, args, options = {}) => {
+    if (cmd === 'docker' && args[0] === 'compose' && args.includes('--format')) {
+      const error = new Error(
+        'docker compose failed: POSTGRES_PASSWORD=postgres-secret PLANE_ADMIN_TOKEN=plane-admin-secret'
+      )
+      error.code = 1
+      throw error
+    }
+    return mock.execTextImpl(cmd, args, options)
+  }
+
+  await performUpdate(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+
+  const finished = await store.get(job.id)
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /unable to resolve the compose model/)
+  const serialized = JSON.stringify(finished)
+  assert.equal(serialized.includes('postgres-secret'), false)
+  assert.equal(serialized.includes('plane-admin-secret'), false)
 })
 
 test('a failure before checkout performs no rollback writes', async () => {

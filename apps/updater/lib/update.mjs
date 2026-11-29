@@ -4,14 +4,18 @@ import {
   composeArgs,
   convergenceState,
   ensureDaemonPathAlias,
+  imagesForComposeServices,
   inspectDaemonMounts,
+  oneShotServicesFromComposeModel,
   parseComposePs,
   profilesForExistingServices,
   resolveDaemonRepoPath,
   selectPullServices,
   selectUpdateServices,
+  UPDATER_SERVICE,
 } from './dockerCompose.mjs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
+import { inspectImageDigestEvidence, writeImageDigestRecordAtomic } from './imageDigests.mjs'
 import { execText, execToFile } from './proc.mjs'
 import {
   evaluateReleaseRequirements,
@@ -234,6 +238,138 @@ async function validateReconciledRelease({
   }
 }
 
+function rolloutStagePlan(services, composeModel) {
+  const oneShotServices = oneShotServicesFromComposeModel(composeModel, services)
+  const runtimeServices = services.filter((service) => service !== 'plane' && service !== 'console')
+  const waitFor = (upServices) => {
+    const required = REQUIRED_HEALTHY_SERVICES.filter((service) => upServices.includes(service))
+    for (const service of oneShotServices) {
+      if (upServices.includes(service) && !required.includes(service)) required.push(service)
+    }
+    return required
+  }
+  const stages = [
+    { name: 'control', upServices: services.includes('plane') ? ['plane'] : [] },
+    { name: 'runtime', upServices: runtimeServices },
+    { name: 'console', upServices: services.includes('console') ? ['console'] : [] },
+  ]
+  return stages
+    .filter((stage) => stage.upServices.length > 0)
+    .map((stage) => ({
+      ...stage,
+      oneShotServices: oneShotServices.filter((service) => stage.upServices.includes(service)),
+      waitServices: waitFor(stage.upServices),
+    }))
+}
+
+async function waitForServiceConvergence({
+  compose,
+  composeEnv,
+  services,
+  oneShotServices,
+  label,
+  step,
+  verifyTimeoutMs,
+  pollIntervalMs,
+}) {
+  const deadline = Date.now() + verifyTimeoutMs
+  for (;;) {
+    const ps = await compose(['ps', '--all', '--format', 'json'], { env: composeEnv })
+    const state = convergenceState(parseComposePs(ps.stdout), services, { oneShotServices })
+    if (state.done) return state
+    // An exited/dead long-running service — or a one-shot init service that
+    // exited non-zero — does not recover by waiting. Fail fast so rollback
+    // starts seconds earlier.
+    if (state.failed.length) {
+      throw new UpdateFailed(
+        step,
+        `${label}: services failed convergence: ${state.failed.join(', ')}`
+      )
+    }
+    if (Date.now() > deadline) {
+      throw new UpdateFailed(
+        step,
+        `${label}: timed out waiting for service convergence: ${JSON.stringify(state)}`
+      )
+    }
+    await sleep(pollIntervalMs)
+  }
+}
+
+function stageMessage(rollback, stage, phase) {
+  if (rollback) {
+    const messages = {
+      control: {
+        start: 'rollback control: restoring plane',
+        success: 'rollback control: plane verified healthy on the rollback version',
+      },
+      runtime: {
+        start: 'rollback runtime: restoring the worker runtime chain',
+        success: 'rollback runtime: runtime chain verified healthy; tenant traffic restored',
+      },
+      console: {
+        start: 'rollback console: restoring console',
+        success: 'rollback console: console verified healthy on the rollback version',
+      },
+    }
+    return messages[stage][phase]
+  }
+  const messages = {
+    control: {
+      start: 'control: updating plane (tenant traffic is not affected by this stage)',
+      success: 'control: plane is healthy on the target version',
+    },
+    runtime: {
+      start:
+        'runtime: updating the worker runtime chain — this is the tenant-facing interruption window',
+      success: 'runtime: runtime chain healthy; tenant traffic restored',
+    },
+    console: {
+      start: 'console: updating console',
+      success: 'console: console is healthy on the target version',
+    },
+  }
+  return messages[stage][phase]
+}
+
+/** Execute the fixed control -> runtime -> console rollout and health gates.
+ *  Upgrade and rollback deliberately share this helper so rollback is verified
+ *  with the same convergence semantics instead of merely requested. */
+async function executeRolloutStages({
+  compose,
+  composeEnv,
+  services,
+  composeModel,
+  verifyTimeoutMs,
+  pollIntervalMs,
+  log,
+  rollback = false,
+  onStage = null,
+}) {
+  const stages = rolloutStagePlan(services, composeModel)
+  const verifiedServices = []
+  const oneShotServices = [...new Set(stages.flatMap((stage) => stage.oneShotServices))]
+  for (const stage of stages) {
+    await onStage?.(stage)
+    const label = rollback ? `rollback ${stage.name}` : stage.name
+    await log(stageMessage(rollback, stage.name, 'start'))
+    await compose(['up', '-d', ...stage.upServices], { env: composeEnv })
+    await waitForServiceConvergence({
+      compose,
+      composeEnv,
+      services: stage.waitServices,
+      oneShotServices: stage.oneShotServices,
+      label,
+      step: rollback ? 'rollback' : stage.name,
+      verifyTimeoutMs,
+      pollIntervalMs,
+    })
+    await log(stageMessage(rollback, stage.name, 'success'))
+    verifiedServices.push(...stage.waitServices)
+  }
+  return { verifiedServices: [...new Set(verifiedServices)], oneShotServices }
+}
+
 export class UpdateFailed extends Error {
   constructor(step, message, cause = undefined) {
     super(message)
@@ -278,6 +414,53 @@ export async function performUpdate(job, store, config) {
   let updateServices = []
   let targetRequirements = null
   let configRoot = explicitConfigRoot ?? dirname(envFile)
+  let digestRecordPath = null
+  let rollbackState = null
+  const digestEvidence = {}
+
+  const persistJobEvidence = async () => {
+    if (Object.keys(digestEvidence).length) job.imageDigests = digestEvidence
+    if (rollbackState) job.rollback = rollbackState
+    await store.save(job)
+  }
+
+  const readComposeModel = async () => {
+    let rendered
+    try {
+      rendered = await compose(['config', '--format', 'json'], { env: composeEnv })
+    } catch (error) {
+      // The resolved compose model contains interpolated secrets. Never copy
+      // stdout/stderr from a failed render into durable job state.
+      const exit = error instanceof Error && 'code' in error ? ` exit ${error.code}` : ''
+      throw new Error(`unable to resolve the compose model${exit}`)
+    }
+    try {
+      return JSON.parse(rendered.stdout)
+    } catch {
+      throw new Error('docker compose config --format json did not return valid JSON')
+    }
+  }
+
+  const captureImageDigests = async ({ phase, version, services, composeModel }) => {
+    const images = imagesForComposeServices(composeModel, services)
+    if (images.length === 0) {
+      throw new Error(`no compose images available for ${phase} digest evidence`)
+    }
+    const entries = await inspectImageDigestEvidence(images, execTextImpl)
+    const file = join(store.imageDigestsDir, `${job.id}-${phase}-image-digests.txt`)
+    await writeImageDigestRecordAtomic(file, entries)
+    digestEvidence[phase] = {
+      version,
+      services: [...new Set(services)],
+      images,
+      entries,
+      file,
+      recordedAt: new Date().toISOString(),
+    }
+    await persistJobEvidence()
+    return digestEvidence[phase]
+  }
+
   try {
     if (!isStableVersion(target)) {
       throw new UpdateFailed(step, `target must be a stable release tag, got ${target}`)
@@ -326,6 +509,8 @@ export async function performUpdate(job, store, config) {
     }
     const declaredConfigRoot = readEnvValue(envText, 'OPENFLARE_CONFIG_ROOT')
     configRoot = explicitConfigRoot ?? declaredConfigRoot ?? dirname(envFile)
+    digestRecordPath = join(configRoot, 'image-digests.txt')
+    digestEvidence.canonicalRecordPath = digestRecordPath
     await assertExternalConfigLayout({ envFile, configRoot, repoDir: repo })
     validateDeclaredLocations({ envText, envFile, configRoot })
     await log(`preflight: authoritative env file ${envFile}; config root ${configRoot}`)
@@ -414,6 +599,24 @@ export async function performUpdate(job, store, config) {
     }
     await log('preflight: target release required configuration is present')
 
+    // Capture the rollback point before any mutation. This evidence is
+    // inspected from the local Docker daemon rather than trusting the prior
+    // canonical file, so it describes the images actually available to the
+    // automatic rollback path.
+    const currentComposeModel = await readComposeModel()
+    const currentDigestServices = Object.keys(currentComposeModel.services ?? {}).filter(
+      (service) => existingServices.includes(service)
+    )
+    const previousDigestEvidence = await captureImageDigests({
+      phase: 'previous',
+      version: previousVersion,
+      services: currentDigestServices,
+      composeModel: currentComposeModel,
+    })
+    await log(
+      `preflight: recorded current image digest evidence (${previousDigestEvidence.entries.length} images)`
+    )
+
     step = 'backup'
     await store.transition(job, 'RUNNING', step)
     const backupFile = join(store.backupsDir, `${job.id}-postgres.sql`)
@@ -473,8 +676,17 @@ export async function performUpdate(job, store, config) {
       (await compose(['config', '--services'], { env: noProfileEnv })).stdout
     )
     targetServices = lines((await compose(['config', '--services'], { env: composeEnv })).stdout)
+    const targetComposeModel = await readComposeModel()
     updateServices = selectUpdateServices({ baseServices, targetServices, existingServices })
     const pullServices = selectPullServices(updateServices)
+    // Pulling the updater image is safe: unlike recreating the service, a pull
+    // does not disturb the process performing the job. Including it here makes
+    // the complete release train available for digest evidence before the first
+    // container is recreated; the actual self-refresh still happens only after
+    // the core platform has converged and the job is durable.
+    if (targetServices.includes(UPDATER_SERVICE) && !pullServices.includes(UPDATER_SERVICE)) {
+      pullServices.push(UPDATER_SERVICE)
+    }
     if (pullServices.length === 0 || updateServices.length === 0) {
       throw new UpdateFailed(step, 'target compose file produced an empty update plan')
     }
@@ -485,6 +697,15 @@ export async function performUpdate(job, store, config) {
     await store.transition(job, 'RUNNING', step)
     await compose(['pull', ...pullServices], { env: composeEnv })
     await log('pull: OpenFlare release images are local')
+    const targetDigestEvidence = await captureImageDigests({
+      phase: 'target',
+      version: target,
+      services: pullServices,
+      composeModel: targetComposeModel,
+    })
+    await log(
+      `pull: recorded target image digest evidence (${targetDigestEvidence.entries.length} images)`
+    )
 
     // Staged rollout with health gates. Compose recreate is NOT transactional
     // — once a container is stopped its replacement must start or the service
@@ -496,71 +717,59 @@ export async function performUpdate(job, store, config) {
     //      tenant-facing interruption window.
     //   3. console: management UI last — least important, and it confirms the
     //      update API's own host is back.
-    const waitHealthy = async (services, label) => {
-      const deadline = Date.now() + verifyTimeoutMs
-      for (;;) {
-        const ps = await compose(['ps', '--all', '--format', 'json'], { env: composeEnv })
-        const state = convergenceState(parseComposePs(ps.stdout), services)
-        if (state.done) return
-        // An exited/dead long-running service does not recover by waiting;
-        // fail fast so the rollback starts seconds earlier.
-        if (state.failed.length) {
-          throw new UpdateFailed(
-            step,
-            `${label}: services failed to stay up: ${state.failed.join(', ')}`
-          )
-        }
-        if (Date.now() > deadline) {
-          throw new UpdateFailed(
-            step,
-            `${label}: timed out waiting for healthy services: ${JSON.stringify(state)}`
-          )
-        }
-        await sleep(pollIntervalMs)
-      }
-    }
-
-    const runtimeServices = updateServices.filter(
-      (service) => service !== 'plane' && service !== 'console'
-    )
-    step = 'control'
-    await store.transition(job, 'RUNNING', step)
-    await log('control: updating plane (tenant traffic is not affected by this stage)')
-    await compose(['up', '-d', 'plane'], { env: composeEnv })
-    await waitHealthy(['plane'], 'control')
-    await log('control: plane is healthy on the target version')
-
-    step = 'runtime'
-    await store.transition(job, 'RUNNING', step)
-    await log(
-      'runtime: updating the worker runtime chain — this is the tenant-facing interruption window'
-    )
-    if (runtimeServices.length) {
-      await compose(['up', '-d', ...runtimeServices], { env: composeEnv })
-    }
-    const requiredRuntime = REQUIRED_HEALTHY_SERVICES.filter(
-      (service) => service !== 'plane' && service !== 'console' && runtimeServices.includes(service)
-    )
-    await waitHealthy(requiredRuntime, 'runtime')
-    await log('runtime: runtime chain healthy; tenant traffic restored')
-
-    step = 'console'
-    await store.transition(job, 'RUNNING', step)
-    await compose(['up', '-d', 'console'], { env: composeEnv })
-    await waitHealthy(['console'], 'console')
-    await log('console: console is healthy on the target version')
+    const rollout = await executeRolloutStages({
+      compose,
+      composeEnv,
+      services: updateServices,
+      composeModel: targetComposeModel,
+      verifyTimeoutMs,
+      pollIntervalMs,
+      log,
+      onStage: async (stage) => {
+        step = stage.name
+        await store.transition(job, 'RUNNING', step)
+      },
+    })
 
     step = 'verify'
     await store.transition(job, 'RUNNING', step)
     const detected = await detectConfiguredVersion(repo, composeFile, envFile)
     await log(`verify: healthy; configured version is now ${detected.version}`)
 
+    // The canonical config-root record is the last piece of upgrade state to
+    // move. Until this point it still describes the previous installation, so
+    // a failed rollout never leaves target digests masquerading as the active
+    // deployment. The job-scoped evidence files above remain the durable audit
+    // trail for exactly what was pulled.
+    const convergedDigestServices = [
+      ...new Set([
+        ...updateServices,
+        ...(targetServices.includes(UPDATER_SERVICE) ? [UPDATER_SERVICE] : []),
+      ]),
+    ]
+    const convergedDigestEvidence = await captureImageDigests({
+      phase: 'converged',
+      version: target,
+      services: convergedDigestServices,
+      composeModel: targetComposeModel,
+    })
+    await writeImageDigestRecordAtomic(digestRecordPath, convergedDigestEvidence.entries)
+    digestEvidence.canonical = {
+      path: digestRecordPath,
+      version: target,
+      updatedAt: new Date().toISOString(),
+    }
+    await persistJobEvidence()
+    await log(
+      `verify: updated config-root image digest record (${convergedDigestEvidence.entries.length} images)`
+    )
+
     await store.transition(job, 'SUCCEEDED', 'done', {
       result: {
         backupFile,
         updatedServices: updateServices,
         pulledServices: pullServices,
-        verifiedServices: ['plane', ...requiredRuntime, 'console'],
+        verifiedServices: rollout.verifiedServices,
       },
     })
     await log(`done: updated to ${target}`)
@@ -619,17 +828,64 @@ export async function performUpdate(job, store, config) {
         // Intersect the upgrade's service list with what the OLD compose file
         // actually defines — a service added in the target release does not
         // exist in the rollback compose and would error the whole command.
+        const rollbackComposeModel = await readComposeModel()
         const oldServices = lines(
           (await compose(['config', '--services'], { env: composeEnv })).stdout
         )
         const rollbackServices = (
           updateServices.length ? updateServices : ['plane', 'console']
-        ).filter((service) => service !== 'updater' && oldServices.includes(service))
-        await compose(['up', '-d', ...rollbackServices], { env: composeEnv })
-        rollbackNote = `rollback to ${previousVersion} requested; verify service health before resuming use`
+        ).filter((service) => service !== UPDATER_SERVICE && oldServices.includes(service))
+        if (rollbackServices.length === 0) {
+          throw new Error('rollback compose file produced an empty service restoration plan')
+        }
+        const rollbackRollout = await executeRolloutStages({
+          compose,
+          composeEnv,
+          services: rollbackServices,
+          composeModel: rollbackComposeModel,
+          verifyTimeoutMs,
+          pollIntervalMs,
+          log: async (line) => store.appendLog(job, line),
+          rollback: true,
+        })
+
+        // Services have now demonstrably converged on the rollback version.
+        // Only now is it truthful for the canonical config-root record to
+        // describe the rollback images again; the job-scoped pre-upgrade
+        // evidence is the source and remains intact for audit.
+        const previousDigests = digestEvidence.previous
+        if (!previousDigests?.entries?.length) {
+          throw new Error('pre-upgrade image digest evidence is unavailable')
+        }
+        await writeImageDigestRecordAtomic(digestRecordPath, previousDigests.entries)
+        digestEvidence.rollback = {
+          version: previousVersion,
+          sourceFile: previousDigests.file,
+          canonicalRecordRestored: true,
+          restoredAt: new Date().toISOString(),
+        }
+        rollbackState = {
+          targetVersion: previousVersion,
+          verified: true,
+          verifiedServices: rollbackRollout.verifiedServices,
+          oneShotServices: rollbackRollout.oneShotServices,
+          digestRecordRestored: true,
+          completedAt: new Date().toISOString(),
+        }
+        await persistJobEvidence()
+        rollbackNote = `rollback to ${previousVersion} verified healthy; image digest evidence restored`
         await store.appendLog(job, `rollback: ${rollbackNote}`)
       } catch (rollbackError) {
-        rollbackNote = `ROLLBACK FAILED — manual intervention required; Postgres backup is in the updater-state volume (${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)})`
+        const rollbackMessage =
+          rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+        rollbackState = {
+          targetVersion: previousVersion,
+          verified: false,
+          error: rollbackMessage,
+          failedAt: new Date().toISOString(),
+        }
+        await persistJobEvidence().catch(() => {})
+        rollbackNote = `ROLLBACK FAILED — rollback verification did not complete (${rollbackMessage}); manual intervention required; Postgres backup is in the updater-state volume`
         await store.appendLog(job, `rollback: ${rollbackNote}`).catch(() => {})
       }
     }
@@ -652,7 +908,6 @@ export async function performUpdate(job, store, config) {
         job,
         'updater: refreshing updater sidecar; service may disconnect briefly'
       )
-      await compose(['pull', 'updater'], { env: composeEnv })
       const hostRepo = composeEnvHostRepo
       const selfImage = (
         await execTextImpl('docker', ['inspect', '--format', '{{.Image}}', hostname])
