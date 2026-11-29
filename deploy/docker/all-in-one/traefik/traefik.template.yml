@@ -1,0 +1,109 @@
+# OpenFlare one-click Traefik static configuration template.
+#
+# The unrendered source is not a mountable configuration. Treat every rendered
+# copy as generated output: change installer inputs and re-render; do not
+# hand-edit the copy under OPENFLARE_CONFIG_ROOT.
+#
+# Render target and mount contract:
+# - Render to OPENFLARE_TRAEFIK_STATIC_CONFIG (normally
+#   /var/lib/openflare/config/traefik.yml).
+# - Mount that file in the Traefik container at /etc/traefik/traefik.yml and
+#   start Traefik with exactly --configFile=/etc/traefik/traefik.yml for
+#   static configuration. Do not duplicate these settings with CLI flags.
+# - Bind-mount OPENFLARE_TRAEFIK_DYNAMIC_DIR at /dynamic read-only. That
+#   directory must contain rendered routing files only, never this source
+#   directory or the legacy tenant-ingress.yml example.
+# - Write rendered files atomically (same-directory temporary file, fsync,
+#   then rename) because the file provider watches /dynamic.
+#
+# Template rendering contract:
+# - Double-brace placeholders are replaced only after installer validation.
+#   Every placeholder appears inside a YAML single-quoted scalar; escape a
+#   single quote by doubling it and reject control whitespace before rendering.
+# - Hostnames must already be lowercase ASCII/punycode, have no trailing dot,
+#   and contain no scheme, port, path, whitespace, wildcard, or underscore.
+# - Indented lines of the form `# @template:if <NAME>` through
+#   `# @template:endif <NAME>` are emitted only when the named value is
+#   non-empty. Marker lines themselves are never emitted.
+# - Indented lines of the form `# @template:each <NAME>` through
+#   `# @template:endeach <NAME>` repeat their contents once for every item in
+#   the named array; the current item is available as the dot placeholder.
+# - Rendering must fail if any placeholder or marker remains unresolved.
+#
+# Values:
+# - OPENFLARE_ACME_EMAIL: required ACME account contact email.
+# - OPENFLARE_ACME_CA_SERVER: required ACME directory URL. Use the Let's
+#   Encrypt production directory by default; staging or Pebble must be an
+#   explicit installer/test choice.
+# - OPENFLARE_ACME_CA_CERTIFICATES: optional array of PEM file paths as seen
+#   inside the Traefik container. Render only for a private/test CA such as
+#   Pebble; the installer must mount those files separately.
+# - OPENFLARE_ACME_CA_SERVER_NAME: optional TLS server name override for a
+#   private/test CA. Normally empty for Let's Encrypt.
+# - OPENFLARE_TRAEFIK_TRUSTED_IPS: optional array of trusted proxy CIDRs. In
+#   Cloudflare proxied mode the installer renders the complete current IPv4
+#   and IPv6 Cloudflare edge ranges. In DNS-only/direct mode it must be empty;
+#   trusting internet-supplied forwarding headers would allow client-IP
+#   spoofing. Never render 0.0.0.0/0 or ::/0 here.
+# - TRAEFIK_LOG_LEVEL: WARN by default; DEBUG/INFO may be selected explicitly
+#   for diagnosis.
+#
+# Security contract:
+# - The file provider is the only configuration provider. Do not add a
+#   container-runtime provider, Docker API endpoint, or Docker socket mount.
+# - DNS-01 is the only ACME challenge. The Traefik container environment must
+#   supply CF_ZONE_API_TOKEN_FILE and CF_DNS_API_TOKEN_FILE paths backed by
+#   compose file secrets; token contents never belong in this file.
+# - The Traefik API/dashboard remains disabled by omission. Do not expose it
+#   on the public edge.
+
+entryPoints:
+  web:
+    address: ':80'
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+
+  websecure:
+    address: ':443'
+    # @template:if OPENFLARE_TRAEFIK_TRUSTED_IPS
+    forwardedHeaders:
+      trustedIPs:
+        # @template:each OPENFLARE_TRAEFIK_TRUSTED_IPS
+        - '{{.}}'
+        # @template:endeach OPENFLARE_TRAEFIK_TRUSTED_IPS
+    # @template:endif OPENFLARE_TRAEFIK_TRUSTED_IPS
+
+providers:
+  file:
+    directory: '/dynamic'
+    watch: true
+
+certificatesResolvers:
+  le:
+    acme:
+      email: '{{OPENFLARE_ACME_EMAIL}}'
+      storage: '/acme/acme.json'
+      caServer: '{{OPENFLARE_ACME_CA_SERVER}}'
+      # @template:if OPENFLARE_ACME_CA_CERTIFICATES
+      caCertificates:
+        # @template:each OPENFLARE_ACME_CA_CERTIFICATES
+        - '{{.}}'
+        # @template:endeach OPENFLARE_ACME_CA_CERTIFICATES
+      # @template:endif OPENFLARE_ACME_CA_CERTIFICATES
+      # @template:if OPENFLARE_ACME_CA_SERVER_NAME
+      caServerName: '{{OPENFLARE_ACME_CA_SERVER_NAME}}'
+      # @template:endif OPENFLARE_ACME_CA_SERVER_NAME
+      dnsChallenge:
+        provider: 'cloudflare'
+
+log:
+  level: '{{TRAEFIK_LOG_LEVEL}}'
+
+# core.defaultRuleSyntax is deliberately omitted. Traefik v3.7+ already
+# defaults to the v3 syntax required for wildcard Host() rules, while setting
+# the option explicitly (even to v3) emits a deprecation warning. Never render
+# v2 compatibility mode.

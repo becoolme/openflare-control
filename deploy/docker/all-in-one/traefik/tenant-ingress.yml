@@ -1,10 +1,11 @@
-# Tenant traffic — legacy experimental shape, not production TLS.
+# Tenant traffic — LEGACY anti-pattern example, not production TLS.
 # WARNING: this catch-all PathPrefix('/') router does NOT give Traefik
 # a hostname for ACME, and Traefik v3 does not issue arbitrary per-SNI
 # certificates at first handshake. HostSuffix is not a valid matcher.
-# Do not rely on this file for worker certificates; the replacement is
-# the generated single-level wildcard + DNS-01 design documented in
-# docs/one-click-installation.zh-CN.md.
+# Do not copy or mount this file into OPENFLARE_TRAEFIK_DYNAMIC_DIR and
+# do not rely on it for worker certificates; the replacement is the
+# generated single-level wildcard + DNS-01 file-provider design in
+# edge-routes.template.yml and docs/one-click-installation.zh-CN.md.
 http:
   routers:
     tenant-ingress:
