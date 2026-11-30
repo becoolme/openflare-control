@@ -31,6 +31,7 @@ import {
   rows,
   sha256,
   withAdvisoryLocks,
+  doClassLockKey,
   teamId,
   workerId,
   workerName,
@@ -142,6 +143,20 @@ const versionBody = z
     assetsRunWorkerFirst: z.array(z.string()).optional(),
     assetsBasePath: z.string().max(1024).refine(validAssetsBasePath).nullable().optional(),
     exportedClassNames: z.array(workerDoClassNameSchema).optional(),
+    // Additive Durable Object declarations for this worker. Deploy may
+    // create missing classes, but never rewrites an existing storage key or
+    // flips the storage surface of a class already declared plane-side.
+    durableObjectClasses: z
+      .array(
+        z
+          .object({
+            className: workerDoClassNameSchema,
+            enableSql: z.boolean(),
+          })
+          .strict()
+      )
+      .max(64)
+      .optional(),
   })
   .strict()
 
@@ -192,7 +207,17 @@ async function createVersion(
   const k2LockKeys = body.bindings
     .filter((binding) => binding.type === 'K2' && typeof binding.resourceId === 'string')
     .map((binding) => `k2-stream:${binding.resourceId}`)
-  return withAdvisoryLocks(deps, k2LockKeys, () => createVersionWithLocks(deps, workerId, body))
+  const doLockKeys = body.bindings
+    .filter((binding) => binding.type === 'DO' && typeof binding.resourceId === 'string')
+    .map((binding) => doClassLockKey(String(binding.resourceId)))
+    .concat(
+      (body.durableObjectClasses ?? []).map((declaration) =>
+        doClassLockKey(`${workerId}:${declaration.className}`)
+      )
+    )
+  return withAdvisoryLocks(deps, [...k2LockKeys, ...doLockKeys], () =>
+    createVersionWithLocks(deps, workerId, body)
+  )
 }
 
 async function createVersionWithLocks(
@@ -348,6 +373,41 @@ async function createVersionWithLocks(
     }
   }
 
+  const declaredDoClasses = body.durableObjectClasses ?? []
+  if (new Set(declaredDoClasses.map((row) => row.className)).size !== declaredDoClasses.length) {
+    throw new VrtControlError(400, 'Durable Object class is declared more than once')
+  }
+  const declaredMode = new Map(declaredDoClasses.map((row) => [row.className, row.enableSql]))
+  for (const className of body.exportedClassNames ?? []) {
+    if (declaredMode.get(className) === false) {
+      throw new VrtControlError(
+        400,
+        `Durable Object class storage mode is contradictory: ${className}`
+      )
+    }
+  }
+  for (const declaration of declaredDoClasses) {
+    await deps.pool.query(
+      `insert into plane_do_classes (worker_id, class_name, unique_key, enable_sql)
+       values ($1,$2,$3,$4) on conflict (worker_id, class_name) do nothing`,
+      [workerId, declaration.className, randomBytes(32).toString('hex'), declaration.enableSql]
+    )
+    const [stored] = await rows(
+      deps,
+      `select enable_sql from plane_do_classes where worker_id=$1 and class_name=$2`,
+      [workerId, declaration.className]
+    )
+    if (!stored) {
+      throw new VrtControlError(500, 'Durable Object class declaration was not persisted')
+    }
+    if ((stored.enable_sql === true) !== declaration.enableSql) {
+      throw new VrtControlError(
+        409,
+        `Durable Object class storage mode does not match the declared class: ${declaration.className}`
+      )
+    }
+  }
+
   // `exportedClassNames` predates the class resource API. Keep it as an
   // alias that declares the classes instead of silently ignoring it.
   for (const className of body.exportedClassNames ?? []) {
@@ -365,11 +425,18 @@ async function createVersionWithLocks(
     const className = sep === -1 ? '' : binding.resourceId.slice(sep + 1)
     const [declaringWorker] = await rows(
       deps,
-      'select id from plane_workers where id=$1 and team_id=$2 and cluster_id=$3',
+      `select id, status, active_version_id from plane_workers
+        where id=$1 and team_id=$2 and cluster_id=$3`,
       [declaringId, owner.team_id, owner.cluster_id]
     )
     if (!declaringWorker) {
       throw new VrtControlError(400, 'DO binding declaring worker is not in this team/cell')
+    }
+    if (
+      declaringId !== workerId &&
+      (declaringWorker.status !== 'ACTIVE' || declaringWorker.active_version_id == null)
+    ) {
+      throw new VrtControlError(400, 'DO binding target worker is not active')
     }
     const [declared] = await rows(
       deps,
