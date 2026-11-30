@@ -122,9 +122,26 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId', async (c) => {
+    const cell = c.req.param('cellId')
+    const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
+    const [referenced] = await rows(
+      deps,
+      `select 1
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and binding->>'type'='HYPERDRIVE'
+          and binding->>'resourceId'=$2
+        limit 1`,
+      [cell, `vrtdb:${hyperdriveId}`]
+    )
+    if (referenced) throw new VrtControlError(409, 'Hyperdrive is referenced by a version')
     const deleted = await deps.pool.query(
       'delete from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
-      [parse(resourceId, c.req.param('hyperdriveId')), c.req.param('cellId')]
+      [hyperdriveId, cell]
     )
     if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hyperdrive not found')
     return c.json({ data: { deleted: true } })
