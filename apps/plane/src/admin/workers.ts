@@ -12,6 +12,7 @@ import {
   workerDoClassNameSchema,
   bundleKeyFor,
   type VrtBindingRecord,
+  type VrtCellTx,
   type VrtCreateVersionInput,
   type VrtQueueConsumerDraft,
 } from 'openflare-control'
@@ -35,7 +36,7 @@ import {
   workerName,
 } from './context.js'
 
-const versionBody = z
+export const versionBody = z
   .object({
     versionId: z.string().min(1).max(128),
     bundleSha256: digest,
@@ -169,14 +170,18 @@ const deployBody = versionBody.extend({
   publish: z.boolean().default(false),
 })
 
-type VersionBody = z.output<typeof versionBody>
+export type VersionBody = z.output<typeof versionBody>
 
 /**
  * Create a version only when its content-addressed bundle has actually been
  * uploaded. A version row that references missing bytes would fail later at
  * the cell's bundle fetch; fail closed here instead.
+ *
+ * Exported for the scoped git-runner artifact deploy path: it must run the
+ * same admission validation/fingerprint/resource-reference pipeline as the
+ * management deploy endpoints rather than a divergent copy.
  */
-async function createVersion(
+export async function createVersion(
   deps: AdminDeps,
   workerId: string,
   body: VersionBody
@@ -551,7 +556,7 @@ async function isActiveTailTarget(
 /** Activate a version and replace its render-input vars atomically. The
  * reference plane's `PlaneCellTx` exposes `applyVersionVars`; keep this cast
  * local so the portable VrtCellTx interface stays unchanged. */
-interface ActivatableVersion {
+export interface ActivatableVersion {
   readonly versionId: string
   readonly varValues: Readonly<Record<string, string>>
   readonly bindings?: readonly {
@@ -566,6 +571,36 @@ interface ActivatableVersion {
   readonly streamingTailConsumers?: readonly string[] | null
 }
 
+/**
+ * Activate inside a caller-supplied cell transaction. This is the exact
+ * operation sequence used by the management API; exporting the primitive lets
+ * the git-runner deploy endpoint include activation, publication, and job
+ * fencing in one transaction without copying the validation semantics.
+ */
+export async function activateVersionInTransaction(
+  tx: VrtCellTx,
+  teamIdValue: string,
+  workerIdToActivate: string,
+  version: ActivatableVersion
+): Promise<void> {
+  const referenceTx = tx as unknown as {
+    assertVersionReferences?: (
+      teamId: string,
+      workerIdToActivate: string,
+      version: ActivatableVersion
+    ) => Promise<void>
+    applyVersionVars?: (workerId: string, vars: Readonly<Record<string, string>>) => Promise<void>
+  }
+  if (referenceTx.assertVersionReferences) {
+    await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
+  }
+  await tx.activateVersion(workerIdToActivate, version.versionId)
+  if (typeof referenceTx.applyVersionVars !== 'function') {
+    throw new VrtControlError(501, 'store does not support version vars')
+  }
+  await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
+}
+
 async function activateVersionWithVars(
   deps: AdminDeps,
   cell: string,
@@ -574,22 +609,7 @@ async function activateVersionWithVars(
   version: ActivatableVersion
 ): Promise<void> {
   await deps.store.runCellTransaction(cell, async (tx) => {
-    const referenceTx = tx as unknown as {
-      assertVersionReferences?: (
-        teamId: string,
-        workerIdToActivate: string,
-        version: ActivatableVersion
-      ) => Promise<void>
-      applyVersionVars?: (workerId: string, vars: Readonly<Record<string, string>>) => Promise<void>
-    }
-    if (referenceTx.assertVersionReferences) {
-      await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
-    }
-    await tx.activateVersion(workerIdToActivate, version.versionId)
-    if (typeof referenceTx.applyVersionVars !== 'function') {
-      throw new VrtControlError(501, 'store does not support version vars')
-    }
-    await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
+    await activateVersionInTransaction(tx, teamIdValue, workerIdToActivate, version)
   })
 }
 

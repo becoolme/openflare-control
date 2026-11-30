@@ -616,6 +616,59 @@ async function insertDeploymentEvent(
   )
 }
 
+/** Append an event inside a caller-owned transaction (used by the artifact deploy fence). */
+export async function appendGitDeploymentEvent(
+  client: PoolClient,
+  deploymentId: string,
+  input: EventInput
+): Promise<void> {
+  await insertDeploymentEvent(client, deploymentId, input)
+}
+
+export interface GitDeploymentArtifactAccessOptions {
+  /** States in which the requested artifact operation is meaningful. */
+  statuses: readonly GitDeploymentStatus[]
+  /** Verb used in the invalid-state error, for example `upload artifacts for`. */
+  action: string
+  /** Artifact deploy must reject a prior cancellation before any activation. */
+  rejectCancelRequested?: boolean
+}
+
+/**
+ * Lock one job row and prove runner ownership, a live lease, and an expected
+ * state. The artifact endpoints all use this single fence so a scoped runner
+ * cannot act for another runner, a terminal job, or a job whose lease has
+ * already been lost. The row lock is also the cancellation ordering primitive:
+ * when held through activation, cancellation either commits first (and deploy
+ * rejects) or waits until the activation transaction has committed.
+ */
+export async function lockGitDeploymentForArtifactAccess(
+  client: PoolClient,
+  deploymentId: string,
+  runnerId: string,
+  options: GitDeploymentArtifactAccessOptions
+): Promise<SqlRow> {
+  const row = await deploymentForUpdate(client, deploymentId)
+  const current = text(row.status) as GitDeploymentStatus
+  if (!options.statuses.includes(current)) {
+    throw new VrtControlError(
+      409,
+      `cannot ${options.action} deployment in ${current}`,
+      'VRT_GIT_DEPLOYMENT_INVALID_STATE'
+    )
+  }
+  assertRunner(row, runnerId)
+  assertLeaseActive(row)
+  if (options.rejectCancelRequested && row.cancel_requested_at != null) {
+    throw new VrtControlError(
+      409,
+      'deployment cancellation was requested before activation',
+      'VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED'
+    )
+  }
+  return row
+}
+
 export const GIT_WEBHOOK_OUTCOMES = [
   'ENQUEUED',
   'DEDUPLICATED',
@@ -939,7 +992,7 @@ function assertLeaseActive(row: SqlRow): void {
 
 async function deploymentForUpdate(client: PoolClient, deploymentId: string): Promise<SqlRow> {
   const result = await client.query(
-    `select *, (lease_expires_at is null or lease_expires_at <= now()) as lease_expired
+    `select *, (lease_expires_at is null or lease_expires_at <= clock_timestamp()) as lease_expired
        from plane_git_deployments
       where deployment_id=$1
       for update`,
@@ -1000,7 +1053,7 @@ export async function heartbeatGitDeployment(
     const updated = await client.query(
       `update plane_git_deployments
           set heartbeat_at=now(),
-              lease_expires_at=now() + ($2::int * interval '1 millisecond'),
+              lease_expires_at=clock_timestamp() + ($2::int * interval '1 millisecond'),
               updated_at=now()
         where deployment_id=$1
         returning *`,
@@ -1053,7 +1106,7 @@ export async function transitionGitDeployment(
               heartbeat_at=now(),
               lease_expires_at=case
                 when $6 then lease_expires_at
-                else now() + ($7::int * interval '1 millisecond')
+                else clock_timestamp() + ($7::int * interval '1 millisecond')
               end,
               finished_at=case when $6 then coalesce(finished_at,now()) else finished_at end,
               updated_at=now()
@@ -1105,6 +1158,30 @@ export async function completeGitDeployment(
     }
     assertRunner(row, input.runnerId)
     assertLeaseActive(row)
+    // Once the artifact deploy fence has written the externally visible
+    // activation coordinates, completion may acknowledge them but never
+    // overwrite them with a different result.
+    if (row.version_id != null && text(row.version_id) !== input.versionId) {
+      throw new VrtControlError(
+        409,
+        'completion versionId does not match the deployed job result',
+        'VRT_GIT_DEPLOYMENT_RESULT_MISMATCH'
+      )
+    }
+    if (row.artifact_digest != null && text(row.artifact_digest) !== input.artifactDigest) {
+      throw new VrtControlError(
+        409,
+        'completion artifactDigest does not match the deployed job result',
+        'VRT_GIT_DEPLOYMENT_RESULT_MISMATCH'
+      )
+    }
+    if (row.plane_revision != null && numberValue(row.plane_revision) !== input.planeRevision) {
+      throw new VrtControlError(
+        409,
+        'completion planeRevision does not match the deployed job result',
+        'VRT_GIT_DEPLOYMENT_RESULT_MISMATCH'
+      )
+    }
     const updated = await client.query(
       `update plane_git_deployments
           set status='SUCCEEDED', version_id=$2, artifact_digest=$3, plane_revision=$4,

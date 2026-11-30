@@ -6,33 +6,42 @@
 import {
   signAndRecordCellPublication,
   type SnapshotSigningContext,
+  type VrtCellTx,
   type VrtControlStore,
 } from 'openflare-control'
 
+export interface PublishCellOptions {
+  cellId: string
+  signing: SnapshotSigningContext
+  cause?: string
+  workerId?: string | null
+  versionId?: string
+}
+
+/** Allocate/sign/record a publication inside an existing cell transaction. */
+export async function publishCellInTransaction(
+  tx: VrtCellTx,
+  opts: PublishCellOptions
+): Promise<number> {
+  if (!(await tx.lockCell())) throw new Error(`cell ${opts.cellId} has no state row`)
+  const revision = await tx.allocateRevision()
+  await signAndRecordCellPublication(tx, {
+    revision,
+    cause: opts.cause ?? 'DEPLOY',
+    workerId: opts.workerId ?? null,
+    versionId: opts.versionId,
+    publishedById: null,
+    now: new Date(),
+    signing: opts.signing,
+  })
+  return revision
+}
+
 export async function publishCell(
   store: VrtControlStore,
-  opts: {
-    cellId: string
-    signing: SnapshotSigningContext
-    cause?: string
-    workerId?: string | null
-    versionId?: string
-  }
+  opts: PublishCellOptions
 ): Promise<number> {
-  return store.runCellTransaction(opts.cellId, async (tx) => {
-    if (!(await tx.lockCell())) throw new Error(`cell ${opts.cellId} has no state row`)
-    const revision = await tx.allocateRevision()
-    await signAndRecordCellPublication(tx, {
-      revision,
-      cause: opts.cause ?? 'DEPLOY',
-      workerId: opts.workerId ?? null,
-      versionId: opts.versionId,
-      publishedById: null,
-      now: new Date(),
-      signing: opts.signing,
-    })
-    return revision
-  })
+  return store.runCellTransaction(opts.cellId, async (tx) => publishCellInTransaction(tx, opts))
 }
 
 /**

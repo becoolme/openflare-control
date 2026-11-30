@@ -25,6 +25,7 @@ import {
   transitionGitDeployment,
 } from '../gitDeployments.js'
 import { requireGitRunner } from '../gitRunnerAuth.js'
+import { registerGitDeploymentArtifacts } from './gitDeploymentArtifacts.js'
 import {
   type AdminDeps,
   cellId,
@@ -468,6 +469,8 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     requireGitRunner(c, deps)
     await next()
   })
+
+  registerGitDeploymentArtifacts(app, deps)
 
   app.post('/api/internal/git-deploy/jobs/claim', async (c) => {
     const body = parse(claimBody, await readJson(c, 16 * 1024))
