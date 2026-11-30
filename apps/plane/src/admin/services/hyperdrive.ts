@@ -84,10 +84,10 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     }
     const id = generatedId(`${cell}:${body.teamId}:hyperdrive:${body.name}`)
     await requireTeam(deps, body.teamId)
-    await deps.pool.query(
+    const inserted = await deps.pool.query(
       `insert into plane_hyperdrives
          (hyperdrive_id, team_id, cluster_id, name, origin, caching, credential_user, credential_password)
-       values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (hyperdrive_id) do nothing`,
+       values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict do nothing`,
       [
         id,
         body.teamId,
@@ -99,6 +99,11 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         body.credentials ? deps.secrets.encrypt(body.credentials.password) : null,
       ]
     )
+    // Credentials are write-only, so returning an existing row here would be
+    // a false success: the caller cannot tell whether the credential they
+    // just supplied was applied. Creation is therefore explicitly
+    // non-idempotent; rotation must go through the credential endpoint.
+    if (inserted.rowCount === 0) throw new VrtControlError(409, 'Hyperdrive already exists')
     const [hyperdrive] = await rows(
       deps,
       'select * from plane_hyperdrives where hyperdrive_id=$1',
