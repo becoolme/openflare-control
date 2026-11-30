@@ -1,6 +1,35 @@
 import { conciseText, PlaneApiError } from './errors.mjs'
 
 /**
+ * Decode the plane error envelope out of a non-ok JSON response without ever
+ * copying the response body wholesale into the error.
+ *
+ * @param {number} status HTTP status
+ * @param {unknown} payload decoded JSON payload (or null)
+ * @param {string} step runner step for error context
+ * @returns {PlaneApiError}
+ */
+function planeErrorForResponse(status, payload, step) {
+  const errorObject =
+    payload !== null && typeof payload === 'object' && !Array.isArray(payload)
+      ? /** @type {Record<string, unknown>} */ (payload).error
+      : null
+  const errorRecord =
+    errorObject !== null && typeof errorObject === 'object' && !Array.isArray(errorObject)
+      ? /** @type {Record<string, unknown>} */ (errorObject)
+      : null
+  const planeCode = typeof errorRecord?.code === 'string' ? errorRecord.code : undefined
+  const planeMessage =
+    typeof errorRecord?.message === 'string'
+      ? conciseText(errorRecord.message, 300)
+      : `HTTP ${status}`
+  return new PlaneApiError(status, `plane request rejected: ${planeMessage}`, {
+    planeCode,
+    step,
+  })
+}
+
+/**
  * Narrow client for the trusted-runner queue API. The bearer token is only
  * placed in the Authorization header and is never included in errors.
  */
@@ -16,6 +45,112 @@ export class PlaneClient {
   }
 
   /**
+   * Core request pipeline. The runner timeout always applies; an optional
+   * caller signal is composed so cancellation/lease-loss aborts in-flight
+   * plane I/O promptly instead of waiting for the timeout. An externally
+   * aborted request reports `plane request aborted by runner` rather than the
+   * misleading timeout/network wording.
+   *
+   * @param {string} method
+   * @param {string} path absolute plane path beginning with `/`
+   * @param {{ json?: Record<string, unknown>, bytes?: Uint8Array, headers?: Record<string, string>, signal?: AbortSignal, timeoutMs?: number }} input
+   * @param {string} step runner step for error context
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async requestRaw(method, path, input, step) {
+    const controller = new AbortController()
+    let timedOut = false
+    let externallyAborted = false
+    const external = input.signal
+    const onExternalAbort = () => {
+      externallyAborted = true
+      controller.abort()
+    }
+    if (external?.aborted) {
+      externallyAborted = true
+      controller.abort()
+    } else {
+      external?.addEventListener('abort', onExternalAbort, { once: true })
+    }
+    const timeoutMs =
+      input.timeoutMs !== undefined && input.timeoutMs > this.timeoutMs
+        ? input.timeoutMs
+        : this.timeoutMs
+    const timeout = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
+    const cleanup = () => {
+      clearTimeout(timeout)
+      external?.removeEventListener('abort', onExternalAbort)
+    }
+
+    /** @type {Record<string, string>} */
+    const headers = {
+      accept: 'application/json',
+      authorization: `Bearer ${this.token}`,
+      'user-agent': 'openflare-git-runner',
+      ...(input.headers ?? {}),
+    }
+    /** @type {string | Uint8Array | undefined} */
+    let body
+    if (input.bytes !== undefined) {
+      body = input.bytes
+      headers['content-type'] = 'application/octet-stream'
+    } else if (input.json !== undefined) {
+      body = JSON.stringify(input.json)
+      headers['content-type'] = 'application/json'
+    }
+
+    let response
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        // Uint8Array is a valid undici BodyInit; the DOM lib type narrows
+        // ArrayBufferView to ArrayBuffer-backed views only, so cast here.
+        body: /** @type {BodyInit | undefined} */ (/** @type {unknown} */ (body)),
+        signal: controller.signal,
+      })
+    } catch (cause) {
+      cleanup()
+      throw new PlaneApiError(
+        0,
+        externallyAborted
+          ? 'plane request aborted by runner'
+          : timedOut
+            ? 'plane request timed out'
+            : 'plane request failed',
+        { cause, step }
+      )
+    }
+
+    let payload = null
+    try {
+      payload = await response.json()
+    } catch (cause) {
+      if (externallyAborted) {
+        cleanup()
+        throw new PlaneApiError(0, 'plane request aborted by runner', { cause, step })
+      }
+      if (timedOut) {
+        cleanup()
+        throw new PlaneApiError(0, 'plane request timed out', { cause, step })
+      }
+      payload = null
+    } finally {
+      cleanup()
+    }
+    if (!response.ok) {
+      throw planeErrorForResponse(response.status, payload, step)
+    }
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new PlaneApiError(response.status, 'plane returned an invalid JSON response', { step })
+    }
+    return /** @type {Record<string, unknown>} */ (payload)
+  }
+
+  /**
    * @param {string} method
    * @param {string} path absolute plane path beginning with `/`
    * @param {Record<string, unknown>} body
@@ -23,67 +158,7 @@ export class PlaneClient {
    * @returns {Promise<Record<string, unknown>>}
    */
   async request(method, path, body, step) {
-    const controller = new AbortController()
-    let timedOut = false
-    const timeout = setTimeout(() => {
-      timedOut = true
-      controller.abort()
-    }, this.timeoutMs)
-    let response
-    try {
-      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-        method,
-        headers: {
-          accept: 'application/json',
-          authorization: `Bearer ${this.token}`,
-          'content-type': 'application/json',
-          'user-agent': 'openflare-git-runner',
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      })
-    } catch (cause) {
-      clearTimeout(timeout)
-      throw new PlaneApiError(0, timedOut ? 'plane request timed out' : 'plane request failed', {
-        cause,
-        step,
-      })
-    }
-
-    let payload = null
-    try {
-      payload = await response.json()
-    } catch (cause) {
-      if (timedOut) {
-        throw new PlaneApiError(0, 'plane request timed out', { cause, step })
-      }
-      payload = null
-    } finally {
-      clearTimeout(timeout)
-    }
-    if (!response.ok) {
-      const errorObject =
-        payload !== null && typeof payload === 'object' && !Array.isArray(payload)
-          ? /** @type {Record<string, unknown>} */ (payload).error
-          : null
-      const errorRecord =
-        errorObject !== null && typeof errorObject === 'object' && !Array.isArray(errorObject)
-          ? /** @type {Record<string, unknown>} */ (errorObject)
-          : null
-      const planeCode = typeof errorRecord?.code === 'string' ? errorRecord.code : undefined
-      const planeMessage =
-        typeof errorRecord?.message === 'string'
-          ? conciseText(errorRecord.message, 300)
-          : `HTTP ${response.status}`
-      throw new PlaneApiError(response.status, `plane request rejected: ${planeMessage}`, {
-        planeCode,
-        step,
-      })
-    }
-    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
-      throw new PlaneApiError(response.status, 'plane returned an invalid JSON response', { step })
-    }
-    return /** @type {Record<string, unknown>} */ (payload)
+    return this.requestRaw(method, path, { json: body }, step)
   }
 
   /**
@@ -175,5 +250,92 @@ export class PlaneClient {
       failure.step ?? 'fail'
     )
     return this.dataObject(payload, failure.step ?? 'fail').job
+  }
+
+  /**
+   * Job-scoped artifact object upload. The runner identity travels in the
+   * `x-git-runner-id` header exactly as the scoped plane API requires; the
+   * body is the canonical object byte set, nothing else.
+   *
+   * @param {string} jobId
+   * @param {string} runnerId
+   * @param {'bundles' | 'assets/objects' | 'assets/manifests'} kind object family path segment
+   * @param {string} digest lowercase hex sha256/runtime digest already bound to the bytes
+   * @param {Uint8Array} bytes exact canonical object bytes
+   * @param {AbortSignal} [signal] job abort signal composed with the runner timeout
+   * @returns {Promise<Record<string, unknown>>} decoded data object
+   */
+  async uploadArtifactObject(jobId, runnerId, kind, digest, bytes, signal) {
+    // The runner timeout exists to bound hung connections, not transfer time:
+    // a large object on a slow link legitimately exceeds it. Scale the upload
+    // budget at a floor rate of 1 MiB/s plus the base timeout as margin,
+    // capped at ten minutes per object.
+    const transferMs = Math.ceil(bytes.byteLength / (1024 * 1024)) * 1000
+    const timeoutMs = Math.min(10 * 60_000, this.timeoutMs + transferMs)
+    const payload = await this.requestRaw(
+      'PUT',
+      `/api/internal/git-deploy/jobs/${encodeURIComponent(jobId)}/artifacts/${kind}/${encodeURIComponent(digest)}`,
+      {
+        bytes,
+        headers: { 'x-git-runner-id': runnerId },
+        timeoutMs,
+        ...(signal ? { signal } : {}),
+      },
+      'upload'
+    )
+    return this.dataObject(payload, 'upload')
+  }
+
+  /**
+   * Resolve the artifact's exact logical deployment references against the
+   * job's cell/team/worker scope. The runner identity is a body field by
+   * plane contract; no secret values ever cross this API in either direction.
+   *
+   * @param {string} jobId
+   * @param {string} runnerId
+   * @param {{ bindings: Record<string, unknown>, queueConsumers: unknown[], tailConsumers: unknown[], streamingTailConsumers: unknown[] }} logical exact artifact logical fields
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Record<string, unknown>>} decoded data object
+   */
+  async resolveJobResources(jobId, runnerId, logical, signal) {
+    const payload = await this.requestRaw(
+      'POST',
+      `/api/internal/git-deploy/jobs/${encodeURIComponent(jobId)}/resources/resolve`,
+      {
+        json: {
+          runnerId,
+          bindings: logical.bindings,
+          queueConsumers: logical.queueConsumers,
+          tailConsumers: logical.tailConsumers,
+          streamingTailConsumers: logical.streamingTailConsumers,
+        },
+        ...(signal ? { signal } : {}),
+      },
+      'resolve'
+    )
+    return this.dataObject(payload, 'resolve')
+  }
+
+  /**
+   * Atomic artifact activation. This is the point-of-no-return plane call:
+   * version creation/validation plus worker activation, signed publication,
+   * and the DEPLOYING→VERIFYING job fence commit in one transaction.
+   *
+   * @param {string} jobId
+   * @param {Record<string, unknown>} body exact strict deploy body (runnerId included)
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Record<string, unknown>>} decoded data object
+   */
+  async deployJobArtifact(jobId, body, signal) {
+    const payload = await this.requestRaw(
+      'POST',
+      `/api/internal/git-deploy/jobs/${encodeURIComponent(jobId)}/deploy`,
+      {
+        json: body,
+        ...(signal ? { signal } : {}),
+      },
+      'deploy'
+    )
+    return this.dataObject(payload, 'deploy')
   }
 }

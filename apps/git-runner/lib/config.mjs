@@ -24,6 +24,11 @@ import { hasControlCharacters } from './text.mjs'
  * @property {number} cloneTimeoutMs
  * @property {string} builderImage
  * @property {string} dockerBinary
+ * @property {string} ofBinary
+ * @property {number} artifactVerifyTimeoutMs
+ * @property {string | null} workerBaseDomain
+ * @property {number} verifyProbeTimeoutMs
+ * @property {number} verifyProbeWindowMs
  * @property {object} build
  * @property {string} build.cpus
  * @property {string} build.memory
@@ -105,6 +110,55 @@ function validateBuilderImage(value) {
     !/^[A-Za-z0-9][A-Za-z0-9._/:@+-]*$/.test(value)
   ) {
     throw new Error('GIT_BUILDER_IMAGE has an invalid image reference shape')
+  }
+  return value
+}
+
+/**
+ * Operator-configured worker base domain used only for the post-deploy HTTPS
+ * reachability probe. Canonical form: lowercase ASCII labels, no trailing
+ * root dot, never an IP literal. A single label is accepted for parity with
+ * the plane's base-domain normalization (local/dev zones).
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+function validateWorkerBaseDomain(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 253) {
+    throw new Error('GIT_RUNNER_WORKER_BASE_DOMAIN must be a DNS name of at most 253 characters')
+  }
+  if (/\s/.test(value) || value.includes(':') || value.includes('/') || value.includes('\\')) {
+    throw new Error('GIT_RUNNER_WORKER_BASE_DOMAIN must not include a scheme, port, path, or whitespace')
+  }
+  const input = value.endsWith('.') ? value.slice(0, -1) : value
+  const normalized = input.toLowerCase()
+  if (!normalized || normalized.endsWith('.')) {
+    throw new Error('GIT_RUNNER_WORKER_BASE_DOMAIN has an empty label')
+  }
+  for (const label of normalized.split('.')) {
+    if (
+      label.length < 1 ||
+      label.length > 63 ||
+      !/^[a-z0-9-]+$/.test(label) ||
+      label.startsWith('-') ||
+      label.endsWith('-')
+    ) {
+      throw new Error('GIT_RUNNER_WORKER_BASE_DOMAIN labels must be 1-63 lowercase letters, digits, or hyphens')
+    }
+  }
+  if (/^[0-9.]+$/.test(normalized) && normalized.includes('.')) {
+    throw new Error('GIT_RUNNER_WORKER_BASE_DOMAIN must not be an IP address')
+  }
+  return normalized
+}
+
+/** @param {string} value */
+function validateOfBinary(value) {
+  if (!isAbsolute(value)) {
+    throw new Error('GIT_RUNNER_OF_BIN must be an absolute path so the trusted verifier identity is unambiguous')
+  }
+  if (!/^[!-~]+$/.test(value) || value.includes('\0')) {
+    throw new Error('GIT_RUNNER_OF_BIN must be printable ASCII without whitespace')
   }
   return value
 }
@@ -265,6 +319,35 @@ export function loadConfig(env = process.env) {
     ),
     builderImage: validateBuilderImage(printable(builderImage, 'GIT_BUILDER_IMAGE')),
     dockerBinary: printable(env.DOCKER_BINARY ?? 'docker', 'DOCKER_BINARY'),
+    // Trusted `of` binary used for artifact verification. This is the
+    // runner-operator-pinned verifier identity; builder-supplied executables
+    // are never consulted.
+    ofBinary: validateOfBinary(env.GIT_RUNNER_OF_BIN ?? '/usr/local/bin/of'),
+    artifactVerifyTimeoutMs: integerInRange(
+      env.GIT_RUNNER_ARTIFACT_VERIFY_TIMEOUT_MS,
+      'GIT_RUNNER_ARTIFACT_VERIFY_TIMEOUT_MS',
+      120_000,
+      5000,
+      10 * 60_000
+    ),
+    workerBaseDomain:
+      env.GIT_RUNNER_WORKER_BASE_DOMAIN !== undefined && env.GIT_RUNNER_WORKER_BASE_DOMAIN !== ''
+        ? validateWorkerBaseDomain(env.GIT_RUNNER_WORKER_BASE_DOMAIN)
+        : null,
+    verifyProbeTimeoutMs: integerInRange(
+      env.GIT_RUNNER_VERIFY_PROBE_TIMEOUT_MS,
+      'GIT_RUNNER_VERIFY_PROBE_TIMEOUT_MS',
+      5000,
+      500,
+      30_000
+    ),
+    verifyProbeWindowMs: integerInRange(
+      env.GIT_RUNNER_VERIFY_PROBE_WINDOW_MS,
+      'GIT_RUNNER_VERIFY_PROBE_WINDOW_MS',
+      60_000,
+      0,
+      5 * 60_000
+    ),
     build: {
       cpus,
       memory,

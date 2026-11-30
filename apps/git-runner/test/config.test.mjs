@@ -194,3 +194,71 @@ test('config validates security-relevant build and URL inputs', () => {
   )
   assert.throws(() => loadConfig(baseEnv({ GIT_BUILDER_IMAGE: '-bad' })), /GIT_BUILDER_IMAGE/)
 })
+
+test('trusted verifier binary must be an unambiguous absolute printable path', () => {
+  const config = loadConfig(baseEnv())
+  assert.equal(config.ofBinary, '/usr/local/bin/of')
+  assert.equal(loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: '/opt/openflare/bin/of' })).ofBinary, '/opt/openflare/bin/of')
+  assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: 'of' })), /GIT_RUNNER_OF_BIN.*absolute/)
+  assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: 'bin/of' })), /GIT_RUNNER_OF_BIN/)
+  assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: '/opt/of bin/of' })), /GIT_RUNNER_OF_BIN/)
+})
+
+test('worker base domain normalization and validation feed only the probe', () => {
+  assert.equal(loadConfig(baseEnv()).workerBaseDomain, null)
+  assert.equal(
+    loadConfig(baseEnv({ GIT_RUNNER_WORKER_BASE_DOMAIN: 'Workers.Example.COM' })).workerBaseDomain,
+    'workers.example.com'
+  )
+  assert.equal(
+    loadConfig(baseEnv({ GIT_RUNNER_WORKER_BASE_DOMAIN: 'workers.example.com.' })).workerBaseDomain,
+    'workers.example.com'
+  )
+  // Single-label zones are valid for local/dev parity with the plane.
+  assert.equal(loadConfig(baseEnv({ GIT_RUNNER_WORKER_BASE_DOMAIN: 'internal' })).workerBaseDomain, 'internal')
+  for (const bad of [
+    'https://workers.example.com',
+    'workers.example.com:443',
+    'workers.example.com/path',
+    'workers..example.com',
+    '-workers.example.com',
+    'workers.example.com-',
+    '192.168.0.1',
+    'bad label.example.com',
+    `${'a'.repeat(64)}.example.com`,
+  ]) {
+    assert.throws(() =>
+      loadConfig(baseEnv({ GIT_RUNNER_WORKER_BASE_DOMAIN: bad })),
+      /GIT_RUNNER_WORKER_BASE_DOMAIN/
+    )
+  }
+})
+
+test('verify and probe timeouts are bounded integers with safe defaults', () => {
+  const config = loadConfig(baseEnv())
+  assert.equal(config.artifactVerifyTimeoutMs, 120_000)
+  assert.equal(config.verifyProbeTimeoutMs, 5000)
+  assert.equal(config.verifyProbeWindowMs, 60_000)
+  const custom = loadConfig(
+    baseEnv({
+      GIT_RUNNER_ARTIFACT_VERIFY_TIMEOUT_MS: '30000',
+      GIT_RUNNER_VERIFY_PROBE_TIMEOUT_MS: '1000',
+      GIT_RUNNER_VERIFY_PROBE_WINDOW_MS: '0',
+    })
+  )
+  assert.equal(custom.artifactVerifyTimeoutMs, 30_000)
+  assert.equal(custom.verifyProbeTimeoutMs, 1000)
+  assert.equal(custom.verifyProbeWindowMs, 0)
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_ARTIFACT_VERIFY_TIMEOUT_MS: '100' })),
+    /GIT_RUNNER_ARTIFACT_VERIFY_TIMEOUT_MS/
+  )
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_VERIFY_PROBE_TIMEOUT_MS: '60000' })),
+    /GIT_RUNNER_VERIFY_PROBE_TIMEOUT_MS/
+  )
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_VERIFY_PROBE_WINDOW_MS: '600001' })),
+    /GIT_RUNNER_VERIFY_PROBE_WINDOW_MS/
+  )
+})
