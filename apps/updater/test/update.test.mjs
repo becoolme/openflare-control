@@ -214,6 +214,7 @@ function makeExecMock(
     psRows = healthyRows(),
     requirements,
     extraMounts = [],
+    stateDir = null,
     target = 'v0.8.0',
     addedInTarget = [],
     removedInTarget = [],
@@ -222,6 +223,16 @@ function makeExecMock(
 ) {
   const calls = []
   const currentExisting = [...existingServices, ...extraExisting]
+  const stateMount = stateDir
+    ? [
+        {
+          Type: 'volume',
+          Name: 'openflare-all-in-one_updater-state',
+          Source: `/var/lib/docker/volumes/openflare-all-in-one_updater-state/_data`,
+          Destination: stateDir,
+        },
+      ]
+    : []
   // The compose file in effect depends on which release tag the checkout is
   // currently detached at: before the upgrade checkout (and again after a
   // rollback checkout) it describes the OLD release, in between the target.
@@ -248,7 +259,11 @@ function makeExecMock(
     }
     if (cmd === 'docker' && args[0] === 'inspect' && args.includes('{{json .Mounts}}')) {
       return {
-        stdout: JSON.stringify([{ Type: 'bind', Source: repo, Destination: repo }, ...extraMounts]),
+        stdout: JSON.stringify([
+          { Type: 'bind', Source: repo, Destination: repo },
+          ...stateMount,
+          ...extraMounts,
+        ]),
         stderr: '',
       }
     }
@@ -312,6 +327,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
   const mock = makeExecMock(deployment.repo, {
     requirements: deployment.requirements,
     target,
+    stateDir: state,
     ...mockOptions,
   })
 
@@ -553,15 +569,21 @@ test('performUpdate uses the external env file, validates requirements, reconcil
 
   // Self-refresh is delegated to a detached one-shot helper container that
   // lives outside the compose project, so killing the updater mid-recreate
-  // cannot strand it between stop and create.
+  // cannot strand it between stop and create. The helper runs the updater
+  // image's own selfRefreshHelper entrypoint so the compose recreate is
+  // driven — and its outcome evidenced — from outside the dying container.
   const helper = calls.find((call) => call.cmd === 'docker' && call.args[0] === 'run')
   assert.ok(helper, 'expected a detached docker run helper')
   const hargs = helper.args
   assert.ok(hargs.includes('-d'))
   assert.ok(hargs.includes('--rm'))
+  assert.equal(hargs[hargs.indexOf('--entrypoint') + 1], 'node')
   assert.ok(hargs.includes('sha256:beefbeefbeef'), 'helper uses the updater image already local')
-  assert.ok(hargs.includes('updater'))
-  assert.ok(hargs.includes('up'))
+  assert.equal(
+    hargs.at(-1),
+    '/app/lib/selfRefreshHelper.mjs',
+    'the helper runs the self-refresh entrypoint shipped in the updater image'
+  )
   const volumes = hargs.flatMap((arg, index) => (arg === '-v' ? [hargs[index + 1]] : []))
   assert.ok(volumes.includes('/var/run/docker.sock:/var/run/docker.sock'))
   assert.ok(volumes.includes(`${repo}:${repo}`), 'helper sees the repo at the daemon path')
@@ -569,10 +591,30 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     volumes.includes(`${configRoot}:${configRoot}:ro`),
     'helper sees the atomic env parent/config root at the same path'
   )
+  assert.ok(
+    volumes.includes(`openflare-all-in-one_updater-state:${state}`),
+    'helper can write its completion marker into the shared updater-state volume'
+  )
   assert.ok(hargs.includes(`OPENFLARE_ENV_FILE=${envFile}`))
   assert.ok(hargs.includes(`OPENFLARE_CONFIG_ROOT=${configRoot}`))
-  const helperEnvFile = hargs[hargs.indexOf('--env-file') + 1]
-  assert.equal(helperEnvFile, envFile)
+  const helperEnv = (name) =>
+    hargs.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? null
+  const recreateArgs = JSON.parse(helperEnv('OPENFLARE_SELF_REFRESH_COMPOSE_ARGS'))
+  assert.equal(recreateArgs[0], 'compose')
+  assert.deepEqual(recreateArgs.slice(-3), ['up', '-d', 'updater'])
+  assert.equal(
+    recreateArgs[recreateArgs.indexOf('--env-file') + 1],
+    envFile,
+    'the helper recreate uses the exact authoritative env file'
+  )
+  // The verification contract: pending state is durably recorded, pointing at
+  // the marker the helper will write into the state volume.
+  assert.equal(finished.updaterRefresh.state, 'pending')
+  assert.equal(finished.updaterRefresh.image, 'sha256:beefbeefbeef')
+  assert.equal(finished.updaterRefresh.markerFile, join(state, `${finished.id}-self-refresh.json`))
+  assert.ok(finished.updaterRefresh.startedAt)
+  assert.equal(helperEnv('OPENFLARE_SELF_REFRESH_JOB_ID'), finished.id)
+  assert.equal(helperEnv('OPENFLARE_SELF_REFRESH_MARKER'), finished.updaterRefresh.markerFile)
   assert.ok(
     composeCalls.indexOf(consoleUp) < calls.indexOf(helper),
     'updater self-refresh happens after the core release train converges'
@@ -1192,4 +1234,116 @@ test('a rollback cleanup failure does not block restoring the old services', asy
     ),
     'the cleanup failure is surfaced as an explicit warning in the job log'
   )
+})
+
+test('the self-refresh pending state is durable before the helper container starts', async () => {
+  const deployment = await makeDeployment()
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(deployment.repo, {
+    requirements: deployment.requirements,
+    stateDir: state,
+  })
+  let jobFileAtHelperStart = null
+  const execTextImpl = async (cmd, args, options = {}) => {
+    if (cmd === 'docker' && args[0] === 'run' && jobFileAtHelperStart === null) {
+      jobFileAtHelperStart = JSON.parse(
+        await readFile(join(state, 'jobs', `${job.id}.json`), 'utf8')
+      )
+    }
+    return mock.execTextImpl(cmd, args, options)
+  }
+
+  await performUpdate(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+
+  assert.ok(jobFileAtHelperStart, 'the helper start was observed')
+  assert.equal(
+    jobFileAtHelperStart.updaterRefresh?.state,
+    'pending',
+    'pending evidence is durable BEFORE the helper is launched — a crash between launch and recreate can never look like a verified handoff'
+  )
+  assert.equal(jobFileAtHelperStart.status, 'SUCCEEDED', 'the core train is already complete')
+  assert.ok(jobFileAtHelperStart.updaterRefresh.markerFile.endsWith(`${job.id}-self-refresh.json`))
+})
+
+test('a helper that fails to start is recorded as start-failed without failing the job', async () => {
+  const deployment = await makeDeployment()
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(deployment.repo, {
+    requirements: deployment.requirements,
+    stateDir: state,
+  })
+  const execTextImpl = async (cmd, args, options = {}) => {
+    if (cmd === 'docker' && args[0] === 'run') {
+      throw new Error('docker daemon cannot allocate the helper container')
+    }
+    return mock.execTextImpl(cmd, args, options)
+  }
+
+  await performUpdate(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+
+  const finished = await store.get(job.id)
+  assert.equal(finished.status, 'SUCCEEDED', 'the platform update result is not rewritten')
+  assert.equal(finished.updaterRefresh.state, 'start-failed')
+  assert.match(finished.updaterRefresh.error, /cannot allocate the helper/)
+  assert.ok(
+    finished.log.some((line) => line.includes('self-refresh did not complete')),
+    'the failure is visible in the job log'
+  )
+})
+
+test('without a mounted state volume no unverifiable pending state is recorded', async () => {
+  const deployment = await makeDeployment()
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  // Deliberately no stateDir: the container's state directory is not a mount,
+  // so nothing there could survive the recreate — recording 'pending' would
+  // be a lie the boot-time evaluation later misreads as 'missing'.
+  const mock = makeExecMock(deployment.repo, { requirements: deployment.requirements })
+
+  await performUpdate(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl: mock.execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+
+  const finished = await store.get(job.id)
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.equal(finished.updaterRefresh, undefined)
+  assert.ok(
+    finished.log.some((line) => line.includes('cannot be verified')),
+    'the unverifiable configuration is honestly visible in the job log'
+  )
+  // The best-effort recreate itself is still attempted.
+  assert.ok(mock.calls.some((call) => call.cmd === 'docker' && call.args[0] === 'run'))
 })

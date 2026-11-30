@@ -15,6 +15,7 @@ export function jobSummary(job) {
     startedAt: job.startedAt ?? null,
     finishedAt: job.finishedAt ?? null,
     error: job.error ?? null,
+    interruptionAcknowledgedAt: job.interruptionAcknowledgedAt ?? null,
   }
 }
 
@@ -169,6 +170,34 @@ export class JobStore {
   async active() {
     return (await this.list()).find((job) => !TERMINAL.has(job.status)) ?? null
   }
+
+  /** An interrupted job records a deployment that may be half-applied. It
+   *  blocks further updates until the operator explicitly acknowledges it —
+   *  the acknowledgment is the operator's assertion that they inspected and
+   *  repaired the deployment manually. History stays truthful: the job keeps
+   *  its INTERRUPTED status forever; only the blocking effect is lifted. */
+  interruptedBlocking(job) {
+    return Boolean(job && job.status === 'INTERRUPTED' && !job.interruptionAcknowledgedAt)
+  }
+
+  /** The mutating-update gate: only the newest job matters. Older interrupted
+   *  jobs are superseded history once a newer job exists — a newer job could
+   *  only have started after the newest interruption was acknowledged. */
+  async interruptedBlockingJob() {
+    const latest = await this.latest()
+    return this.interruptedBlocking(latest) ? latest : null
+  }
+
+  async acknowledgeInterruption(job) {
+    if (job.status !== 'INTERRUPTED') {
+      throw new Error(`job ${job.id} is not interrupted`)
+    }
+    if (!job.interruptionAcknowledgedAt) {
+      job.interruptionAcknowledgedAt = new Date().toISOString()
+      await this.save(job)
+    }
+    return job
+  }
 }
 
 export function serializeJob(job, { logTail = 200 } = {}) {
@@ -177,6 +206,7 @@ export function serializeJob(job, { logTail = 200 } = {}) {
     result: job?.result ?? null,
     imageDigests: job?.imageDigests ?? null,
     rollback: job?.rollback ?? null,
+    updaterRefresh: job?.updaterRefresh ?? null,
     log: (job?.log ?? []).slice(-logTail),
   }
 }

@@ -25,6 +25,7 @@ import {
   readCheckedOutReleaseRequirements,
   readTargetReleaseRequirements,
 } from './releaseRequirements.mjs'
+import { selfRefreshMarkerName } from './selfRefresh.mjs'
 import { isStableVersion } from './semver.mjs'
 import { detectConfiguredVersion } from './version.mjs'
 
@@ -1145,6 +1146,13 @@ export async function performUpdate(job, store, config) {
   // container (the same image, which carries docker+compose) runs the recreate
   // from outside the compose project. The helper image id comes from this very
   // container, so no registry reference is needed and it is guaranteed local.
+  //
+  // Verification contract: before the helper is launched the job records
+  // updaterRefresh.state='pending' with the marker path; the helper writes a
+  // completion marker into the shared updater-state volume on success AND on
+  // failure; the next updater process evaluates it and surfaces the outcome
+  // in /v1/status. There is no automated recovery — the surfacing is the
+  // feature, the repair is a deliberate operator action.
   if (completed && compose && targetServices.includes('updater')) {
     try {
       await store.appendLog(
@@ -1160,12 +1168,61 @@ export async function performUpdate(job, store, config) {
       if (!selfImage) {
         throw new Error('could not resolve updater container image for the self-refresh helper')
       }
+
+      // Resolve how the updater-state directory reaches this container so the
+      // helper can write its completion marker into the same volume. Volume
+      // mounts are referenced by name, host binds by source path. Without any
+      // mount the state directory is container-local and job state itself
+      // does not survive the recreate — nothing could ever be verified there,
+      // so no pending state is recorded (which honestly means: unverifiable).
+      const stripTrailing = (path) => String(path ?? '').replace(/\/+$/, '')
+      const selfMounts = await inspectDaemonMounts({
+        hostname,
+        execTextImpl,
+        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      })
+      const stateMount = selfMounts.find(
+        (mount) => stripTrailing(mount?.Destination) === stripTrailing(store.root)
+      )
+      let stateSource = null
+      if (stateMount?.Type === 'volume' && typeof stateMount.Name === 'string' && stateMount.Name) {
+        stateSource = stateMount.Name
+      } else if (
+        stateMount?.Type === 'bind' &&
+        typeof stateMount.Source === 'string' &&
+        stateMount.Source
+      ) {
+        stateSource = stateMount.Source
+      }
+      const markerFile = stateSource ? join(store.root, selfRefreshMarkerName(job.id)) : null
+      if (markerFile) {
+        job.updaterRefresh = {
+          state: 'pending',
+          markerFile,
+          image: selfImage,
+          startedAt: new Date().toISOString(),
+        }
+        await store.save(job)
+      } else {
+        await store.appendLog(
+          job,
+          `updater: WARNING — ${store.root} is not a mounted volume/bind in this container; the self-refresh outcome cannot be verified`
+        )
+      }
+
+      const recreateArgs = [
+        'compose',
+        ...composeArgs(hostRepo, composeFile, envFile),
+        'up',
+        '-d',
+        'updater',
+      ]
       const helperArgs = [
         'run',
         '-d',
         '--rm',
         '--entrypoint',
-        'docker',
+        'node',
         '-v',
         '/var/run/docker.sock:/var/run/docker.sock',
         '-v',
@@ -1178,6 +1235,9 @@ export async function performUpdate(job, store, config) {
       for (const mountDir of helperConfigMountDirs(configRoot, envFile)) {
         helperArgs.push('-v', `${mountDir}:${mountDir}:ro`)
       }
+      if (stateSource) {
+        helperArgs.push('-v', `${stateSource}:${stripTrailing(store.root)}`)
+      }
       helperArgs.push(
         '-e',
         `COMPOSE_PROFILES=${profiles.join(',')}`,
@@ -1185,24 +1245,39 @@ export async function performUpdate(job, store, config) {
         `OPENFLARE_ENV_FILE=${envFile}`,
         '-e',
         `OPENFLARE_CONFIG_ROOT=${configRoot}`,
-        selfImage,
-        'compose',
-        ...composeArgs(hostRepo, composeFile, envFile),
-        'up',
-        '-d',
-        'updater'
+        '-e',
+        `OPENFLARE_SELF_REFRESH_COMPOSE_ARGS=${JSON.stringify(recreateArgs)}`
       )
+      if (markerFile) {
+        helperArgs.push(
+          '-e',
+          `OPENFLARE_SELF_REFRESH_MARKER=${markerFile}`,
+          '-e',
+          `OPENFLARE_SELF_REFRESH_JOB_ID=${job.id}`
+        )
+      }
+      helperArgs.push(selfImage, '/app/lib/selfRefreshHelper.mjs')
       await execTextImpl('docker', helperArgs, { timeoutMs: DOCKER_QUERY_TIMEOUT_MS })
       await store.appendLog(job, 'updater: detached self-refresh helper started')
     } catch (error) {
       // A failed self-refresh must not convert the completed platform update
       // into a failed job; the old sidecar remains operable and can be updated
-      // manually or on the next release.
+      // manually or on the next release. When the helper never even started,
+      // say so in durable job state — the boot-time evaluation can then
+      // surface 'start-failed' immediately instead of waiting out the grace
+      // window for a marker that can never arrive.
+      const message = error instanceof Error ? error.message : String(error)
+      if (job.updaterRefresh?.state === 'pending') {
+        job.updaterRefresh = {
+          ...job.updaterRefresh,
+          state: 'start-failed',
+          error: message,
+          failedAt: new Date().toISOString(),
+        }
+        await store.save(job).catch(() => {})
+      }
       await store
-        .appendLog(
-          job,
-          `updater: self-refresh did not complete (${error instanceof Error ? error.message : String(error)})`
-        )
+        .appendLog(job, `updater: self-refresh did not complete (${message})`)
         .catch(() => {})
     }
   }

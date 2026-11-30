@@ -161,10 +161,15 @@ updater treats "a tag that exists on every release image" as the only thing
 it will ever offer. A tag missing from any single image — a half-failed
 release publish — is reported as incomplete and never installed.
 
-The update check queries GHCR anonymously, filters strict stable semver
-(`vX.Y.Z`, no prereleases), sorts numerically, and intersects across all
-image repositories. Before a mutation starts, the target is re-verified
-against the registry — a stale UI can never start a half-release.
+The update check queries GHCR anonymously, paginating the full tag list of
+every release image (`?n=100` pages, following `rel="next"` Link headers or
+the `last` cursor), filters strict stable semver (`vX.Y.Z`, no prereleases),
+sorts numerically, and intersects across all image repositories. Pagination
+fails closed: a looping/duplicate page, an off-host continuation link, or
+more than 50 pages errors the check rather than silently truncating it — a
+truncated list would make newer releases permanently invisible. Before a
+mutation starts, the target is re-verified against the registry — a stale UI
+can never start a half-release.
 
 ## The upgrade state machine
 
@@ -213,6 +218,44 @@ same-path config-root directory mounts. It does not receive
 `OPENFLARE_IMAGE_TAG` as a process environment variable; the env file remains
 the single authority.
 
+### Verifying the handoff
+
+Nobody waits for the helper: the job is already `SUCCEEDED` when it starts,
+and the process that launched it is exactly the container being replaced.
+Because an unverified handoff would mean the panel update surface could
+silently die (or stay on the old version) while the job claims success, the
+handoff carries evidence:
+
+1. **Before** launching the helper, the job durably records
+   `updaterRefresh: { state: "pending", markerFile, ... }`. A crash between
+   launch and recreate can therefore never look like a verified handoff.
+2. The helper runs `/app/lib/selfRefreshHelper.mjs` from the updater image.
+   It performs the compose recreate and then writes a completion marker
+   (`<job-id>-self-refresh.json`) into the shared `updater-state` volume —
+   **on failure as well as success**, with exit code and bounded output. If
+   `docker run` itself fails, the job instead records `state: "start-failed"`
+   immediately.
+3. The next updater process evaluates the marker against the pending record
+   and surfaces the verdict in `GET /v1/status` as `updaterSelfRefresh`:
+
+   | state          | meaning                                                                                                                   |
+   | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+   | `verified`     | the helper completed the recreate successfully                                                                            |
+   | `failed`       | the helper ran but the recreate failed — exit code/output included; the running updater may still be the previous version |
+   | `start-failed` | the helper container never even launched; the updater is still the previous version                                       |
+   | `pending`      | inside a generous 10-minute completion window, no marker yet — usually the handoff simply completing                      |
+   | `missing`      | the window passed with no marker; the recreate most likely did not complete — treat the updater as unverified             |
+
+   A corrupt/unreadable marker is reported as `failed` with an explicit
+   "outcome unknown" note. Deployments whose state directory is not a mounted
+   volume record no pending state at all — job state itself cannot survive
+   there, so claiming verifiability would be a lie; the job log says so.
+
+There is deliberately **no automated recovery**: surfacing the truth is the
+feature. The repair is a one-line operator action (see the runbook), and it
+is safe precisely because the recreate is idempotent — `compose up -d
+updater` either converges the service or reports why not.
+
 ## Failure handling and automatic rollback
 
 If any post-checkout stage fails, the updater performs **one** best-effort
@@ -253,6 +296,49 @@ and log state explicitly whether the rollback completed:
   upgrade and rollback of adjacent releases. A release that cannot satisfy
   this must document a manual migration gate.
 
+## Interrupted jobs and the acknowledgment gate
+
+If the updater process dies while a job is active — host reboot, daemon
+restart, container removal, OOM — the job's compose command may or may not
+have completed. Nothing can know from inside, so on the next boot the updater
+marks the job `INTERRUPTED` rather than silently resuming a possibly
+half-applied release train.
+
+An unacknowledged `INTERRUPTED` newest job **blocks every new update**:
+`POST /v1/update` fails with `409 INTERRUPTED_JOB_UNRESOLVED` naming the
+blocking job. This is deliberate fail-closed behavior — starting a second
+mutating update on top of a half-applied one is how installations become
+unrecoverable.
+
+The resolution is a deliberate operator act, not automation:
+
+```text
+POST /v1/jobs/<job-id>/acknowledge-interrupted
+{ "confirmJobId": "<job-id>" }
+```
+
+Semantics, exactly:
+
+- the endpoint requires the same bearer token as every other updater
+  endpoint, and `confirmJobId` must exactly match the interrupted job's id —
+  the operator cannot acknowledge "whatever is blocking" blindly;
+- by acknowledging, the operator **asserts that they have manually inspected
+  the deployment and repaired or verified its state** — the updater does not
+  and cannot verify that assertion. There is no automatic resume and no
+  automatic rollback of the interrupted job;
+- the job keeps its `INTERRUPTED` status forever — history stays truthful.
+  Only the blocking effect is lifted, recorded as
+  `interruptionAcknowledgedAt` on the job;
+- only the **newest** job gates. Older interrupted jobs are superseded
+  history: a newer job could only have been started after the newest
+  interruption was resolved.
+
+What "inspected and repaired" means concretely: check which step the job
+reached in its log, then verify the deployment matches either the old or the
+new release — checkout revision, `OPENFLARE_IMAGE_TAG` pin, running container
+versions and health — and repair divergences with the manual recovery
+procedure below before acknowledging.
+
 ## Bootstrap and migration
 
 The updater itself first shipped in the release that introduced it. A
@@ -285,8 +371,10 @@ The updater refuses to start (with the reason shown in the UI) when:
   env key/config path/secret is missing;
 - the checkout has tracked local modifications, is not a git checkout, or
   the target tag cannot be fetched;
-- another update job is active, or a previous job was interrupted (updater
-  restarted mid-job) — interrupted jobs are never silently resumed;
+- another update job is active, or the newest job is `INTERRUPTED` (updater
+  restarted mid-job) and not yet acknowledged — interrupted jobs are never
+  silently resumed, and the block lifts only through the explicit operator
+  acknowledgment described above;
 - the confirmation does not exactly match the target version.
 
 ## Operator runbook
@@ -314,6 +402,48 @@ made no mutation.
 **If the job fails with rollback succeeded:** services are on the old
 release. Read the job log in the UI, fix the cause (often environmental —
 disk, network), and retry when ready.
+
+**If the updater restarted mid-job (job `INTERRUPTED`, updates blocked):**
+inspect before acknowledging. Check which step the job reached, then verify
+the checkout (`git -C /opt/openflare describe --tags`), the
+`OPENFLARE_IMAGE_TAG` pin in `/var/lib/openflare/.env` and the actually
+running container images/health tell one consistent story — repair with the
+manual recovery procedure below if they do not. Only then acknowledge the
+interruption, asserting you did that inspection:
+
+```sh
+docker compose \
+  --project-directory /opt/openflare \
+  --env-file /var/lib/openflare/.env \
+  -f /opt/openflare/docker-compose.all-in-one.yml \
+  exec updater node -e '
+    const token = require("fs").readFileSync("/run/secrets/openflare_updater_token", "utf8").trim()
+    const id = "<job-id>"
+    fetch(`http://127.0.0.1:8790/v1/jobs/${id}/acknowledge-interrupted`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ confirmJobId: id }),
+    }).then(async (r) => console.log(r.status, await r.text()))
+  '
+```
+
+**If `updaterSelfRefresh` in the status payload is not `verified`:** the core
+platform is fine — this is only about the updater sidecar itself. Confirm
+what is running with
+`docker inspect --format '{{.Image}}' $(docker compose --project-directory /opt/openflare -f /opt/openflare/docker-compose.all-in-one.yml ps -q updater)`.
+Then recreate it manually — the operation is idempotent:
+
+```sh
+docker compose \
+  --project-directory /opt/openflare \
+  --env-file /var/lib/openflare/.env \
+  -f /opt/openflare/docker-compose.all-in-one.yml \
+  up -d updater
+```
+
+If `up -d` reports an error, the `failed` state's captured output in the
+status payload is the starting point; the updater-state volume's
+`<job-id>-self-refresh.json` marker carries the same evidence.
 
 **If rollback failed:** the platform may be partially on the new release.
 Recovery path, in order:

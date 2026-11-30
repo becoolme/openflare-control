@@ -15,6 +15,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { setImmediate } from 'node:timers'
 import { JobStore, jobSummary, serializeJob } from './lib/jobs.mjs'
 import { queryReleaseUpdate, UpdateCheckError } from './lib/registry.mjs'
+import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
 import { compareStableVersions, isStableVersion } from './lib/semver.mjs'
 import { performUpdate } from './lib/update.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
@@ -53,6 +54,33 @@ const store = new JobStore(stateDir)
 await mkdir(stateDir, { recursive: true, mode: 0o700 })
 await store.init()
 const lastCheckFile = join(stateDir, 'last-check.json')
+
+/** The self-refresh handoff is deliberately not waited on by the job that
+ *  launches it, so the truth about it is evaluated from durable evidence:
+ *  the newest job that recorded updaterRefresh state, plus the completion
+ *  marker the helper writes into this same state volume. */
+async function selfRefreshStatus() {
+  const refreshJob = (await store.list()).find((job) => job?.updaterRefresh)
+  if (!refreshJob) return null
+  const evaluation = await evaluateSelfRefresh(refreshJob.updaterRefresh)
+  if (!evaluation) return null
+  return { jobId: refreshJob.id, targetVersion: refreshJob.targetVersion, ...evaluation }
+}
+
+// Boot-time surfacing: the first truth about the handoff is told in the
+// container log even before anyone polls the API. A non-verified state is
+// a warning, not a crash — the update surface must stay up to show it.
+try {
+  const bootRefresh = await selfRefreshStatus()
+  if (bootRefresh && bootRefresh.state !== 'verified' && bootRefresh.state !== 'pending') {
+    console.error(`[openflare-updater] WARNING — ${bootRefresh.summary} (job ${bootRefresh.jobId})`)
+  }
+} catch (error) {
+  console.error(
+    '[openflare-updater] self-refresh evaluation failed (non-fatal):',
+    error instanceof Error ? error.message : error
+  )
+}
 
 const expectedAuth = Buffer.from(`Bearer ${token}`)
 const authorized = (req) => {
@@ -159,6 +187,7 @@ async function statusPayload() {
     checkedAt: lastCheck?.checkedAt ?? null,
     support: supportFor(versionInfo),
     job: jobSummary(job),
+    updaterSelfRefresh: await selfRefreshStatus(),
   }
 }
 
@@ -211,8 +240,61 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    const acknowledgeMatch = /^\/v1\/jobs\/([a-z0-9-]+)\/acknowledge-interrupted$/.exec(
+      url.pathname
+    )
+    if (req.method === 'POST' && acknowledgeMatch) {
+      const body = await readJsonBody(req)
+      const job = await store.get(acknowledgeMatch[1])
+      if (!job) {
+        fail(res, 404, 'JOB_NOT_FOUND', 'update job not found')
+        return
+      }
+      if (job.status !== 'INTERRUPTED') {
+        fail(
+          res,
+          409,
+          'JOB_NOT_INTERRUPTED',
+          `update job ${job.id} is ${job.status}, not INTERRUPTED — there is no interruption to acknowledge`
+        )
+        return
+      }
+      if (body.confirmJobId !== job.id) {
+        fail(
+          res,
+          400,
+          'CONFIRMATION_REQUIRED',
+          'confirmJobId must exactly match the id of the interrupted job being acknowledged'
+        )
+        return
+      }
+      await store.acknowledgeInterruption(job)
+      ok(res, {
+        job: serializeJob(await store.get(job.id)),
+        notice:
+          'interruption acknowledged: by this acknowledgment the operator asserts they have manually inspected the deployment and repaired or verified its state; the updater does not and cannot verify that. The job keeps its INTERRUPTED status as truthful history but no longer blocks new updates.',
+      })
+      return
+    }
+
     if (req.method === 'POST' && url.pathname === '/v1/update') {
       const body = await readJsonBody(req)
+      // Fail closed on an unresolved interruption before any other check: a
+      // job interrupted mid-update means the deployment may be half-applied,
+      // and no mutating update may start until the operator has inspected the
+      // deployment and explicitly acknowledged the interruption. This gate is
+      // deliberately ahead of the support/target validation so the block is
+      // never masked by a secondary error.
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} (target ${interrupted.targetVersion}) was interrupted mid-update — the updater restarted while it was active — so the deployment may be in a half-applied state. Inspect and repair the deployment manually, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before starting another update. Acknowledgment is the operator's assertion that manual inspection/repair happened; it is not verified.`
+        )
+        return
+      }
       const versionInfo = await currentVersionInfo()
       const support = supportFor(versionInfo)
       if (!support.supported) {
