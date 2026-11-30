@@ -166,7 +166,7 @@ test('executor creates and removes a per-job network and never passes secrets to
   assert.deepEqual(result, { stdoutTail: '', stderrTail: '', outputTruncated: false })
   assert.deepEqual(
     runner.calls.map((call) => call.args[0]),
-    ['network', 'run', 'rm', 'network']
+    ['rm', 'network', 'network', 'run', 'rm', 'network']
   )
   const runCall = runner.calls.find((call) => call.args[0] === 'run')
   assert.ok(runCall)
@@ -192,7 +192,7 @@ test('build timeout is typed and cleanup still runs', async () => {
   }
   assert.deepEqual(
     runner.calls.map((call) => call.args[0]),
-    ['network', 'run', 'rm', 'network']
+    ['rm', 'network', 'network', 'run', 'rm', 'network']
   )
 })
 
@@ -217,7 +217,7 @@ test('nonzero build output is redacted in the typed failure and cleanup still ru
   }
   assert.deepEqual(
     runner.calls.map((call) => call.args[0]),
-    ['network', 'run', 'rm', 'network']
+    ['rm', 'network', 'network', 'run', 'rm', 'network']
   )
 })
 
@@ -263,7 +263,7 @@ test('runner shutdown aborts the build process but still removes container and n
   }
   assert.deepEqual(
     runner.calls.map((call) => call.args[0]),
-    ['network', 'run', 'rm', 'network']
+    ['rm', 'network', 'network', 'run', 'rm', 'network']
   )
   const cleanupNetwork = runner.calls.at(-1)
   assert.equal(cleanupNetwork?.options.signal, undefined, 'cleanup is not canceled by shutdown')
