@@ -232,9 +232,28 @@ polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 | R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                              | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                        |
 | KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                          | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`        |
 | Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                  | metadata only; producers/consumers are worker bindings (queue send stays on the data plane)           |
+| K2         | `GET/POST /k2/streams`, `GET/DELETE /k2/streams/{id}`                            | `GET .../{id}/binding`; produce stays on the worker binding data plane                                |
 | Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                            | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                  |
 | Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                        |
 | Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs      |
+
+K2 streams are cell/team-scoped ownership records. The wrangler-facing
+stream name is display-only; version bindings must carry the server-minted
+32-hex `stream_id`, and missing or cross-team/cell references fail version
+creation. Creating an already-existing stream name is idempotent and returns
+the existing row. Delete submits a generic-cell `DROP` op with payload kind
+`k2`; the row remains until the DONE ack, repeated deletes reuse the same
+pending op, new version bindings are rejected while purge is pending, and
+re-create after completion mints a fresh random id. Version creation and
+purge enqueueing serialize on a per-stream PostgreSQL advisory lock, so a
+concurrent deploy/delete cannot leave a version pointing at purged storage:
+either the version commits first and delete returns 409, or the delete wins
+and the version fails closed. Only a DONE ack whose vrt-sql result is
+successful retires the catalog row; a contradictory DONE+failure ack leaves
+the row in place so deletion can be retried. A FAILED purge likewise leaves
+the row in place. Cells without the generic D1 op channel return 409 rather
+than silently orphaning storage. Deleting a stream referenced by any version
+returns 409.
 
 Hyperdrive rows are cell/team-scoped. Creation is not idempotent: a duplicate
 name returns 409 because the write-only credential cannot prove whether a

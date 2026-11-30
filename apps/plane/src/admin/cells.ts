@@ -96,6 +96,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_r2_buckets where cluster_id=$1', [cell])
       await client.query('delete from plane_kv_namespaces where cluster_id=$1', [cell])
       await client.query('delete from plane_queues where cluster_id=$1', [cell])
+      await client.query('delete from plane_k2_streams where cluster_id=$1', [cell])
       await client.query('delete from plane_cell_metrics where cell_id=$1', [cell])
       await client.query('delete from plane_cell_resources where cell_id=$1', [cell])
       const deleted = await client.query('delete from plane_cells where cell_id=$1', [cell])
