@@ -1013,6 +1013,31 @@ test('conditional trusted-IP requirement matches the reconcile edge-mode contrac
   )
 })
 
+// A complete gitdeploy installation input set, mirroring exactly what the
+// installer writes when the feature is enabled: every nonsecret gitdeploy env
+// key plus the three secret files. Tests then vary one dimension at a time.
+function gitdeployOverrides(fixture) {
+  for (const name of ['github_app_private_key', 'github_webhook_secret', 'git_runner_token']) {
+    writeFileSync(join(fixture.configRoot, 'secrets', name), `${name}-fixture`, { mode: 0o600 })
+    chmodSync(join(fixture.configRoot, 'secrets', name), 0o600)
+  }
+  return {
+    OPENFLARE_ENABLE_GIT_DEPLOY: '1',
+    OPENFLARE_GITHUB_WEBHOOK_HOST: 'hooks.example.com',
+    OPENFLARE_GITHUB_APP_ID: '123456',
+    OPENFLARE_GIT_RUNNER_TOKEN_SOURCE: join(fixture.configRoot, 'secrets', 'git_runner_token'),
+    OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE: join(fixture.dir, 'gitrunner-workspace'),
+    PLANE_GIT_RUNNER_TOKEN_FILE: '/run/secrets/git_runner_token',
+    GIT_RUNNER_TOKEN_FILE: '/run/secrets/git_runner_token',
+    GIT_BUILDER_EGRESS: 'internal',
+    GIT_BUILDER_CPUS: '1',
+    GIT_BUILDER_MEMORY: '512m',
+    GIT_BUILDER_PIDS_LIMIT: '128',
+    GIT_BUILDER_TIMEOUT_MS: '600000',
+    GIT_RUNNER_VERIFY_PROBE: 'public',
+  }
+}
+
 test('conditional webhook-host requirement matches the reconcile gitdeploy contract', async () => {
   const fixture = contractFixture()
   const manifest = contractManifest()
@@ -1092,8 +1117,11 @@ test('conditional webhook-host requirement matches the reconcile gitdeploy contr
   // With the gitdeploy profile active the preflight fails closed without the
   // host and passes with it; without the profile the key is never demanded.
   const gitdeployProfiles = ['tls', 'update', 'gitdeploy']
+  const complete = gitdeployOverrides(fixture)
+  const withoutHost = { ...complete }
+  delete withoutHost.OPENFLARE_GITHUB_WEBHOOK_HOST
   const missing = await evaluateManifest(fixture, {
-    overrides: { OPENFLARE_ENABLE_GIT_DEPLOY: '1' },
+    overrides: withoutHost,
     activeProfiles: gitdeployProfiles,
   })
   assert.ok(
@@ -1101,11 +1129,13 @@ test('conditional webhook-host requirement matches the reconcile gitdeploy contr
     'manifest fails closed for gitdeploy without the webhook host'
   )
   assert.deepEqual(
+    missing.filter((problem) => problem.key !== 'OPENFLARE_GITHUB_WEBHOOK_HOST'),
+    [],
+    'the webhook host is the only missing input in a complete gitdeploy env'
+  )
+  assert.deepEqual(
     await evaluateManifest(fixture, {
-      overrides: {
-        OPENFLARE_ENABLE_GIT_DEPLOY: '1',
-        OPENFLARE_GITHUB_WEBHOOK_HOST: 'hooks.example.com',
-      },
+      overrides: complete,
       activeProfiles: gitdeployProfiles,
     }),
     [],

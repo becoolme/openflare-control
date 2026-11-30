@@ -98,6 +98,10 @@
       "profiles": ["gitdeploy"]
     },
     {
+      "key": "GIT_RUNNER_VERIFY_PROBE",
+      "profiles": ["gitdeploy"]
+    },
+    {
       "key": "POSTGRES_PASSWORD",
       "secret": true
     },
