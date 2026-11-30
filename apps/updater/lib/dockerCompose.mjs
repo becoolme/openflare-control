@@ -30,13 +30,12 @@ export function composeArgs(repoDir, composeFile = 'docker-compose.all-in-one.ym
  *  container, those filesystems differ. Inspect this container's /openflare
  *  bind mount to recover the host path, then create an inside-container
  *  symlink at that same absolute path so one path is valid for both sides. */
-export async function inspectDaemonMounts({ hostname, execTextImpl }) {
-  const { stdout } = await execTextImpl('docker', [
-    'inspect',
-    '--format',
-    '{{json .Mounts}}',
-    hostname,
-  ])
+export async function inspectDaemonMounts({ hostname, execTextImpl, timeoutMs }) {
+  const { stdout } = await execTextImpl(
+    'docker',
+    ['inspect', '--format', '{{json .Mounts}}', hostname],
+    { timeoutMs }
+  )
   try {
     return JSON.parse(stdout)
   } catch {
@@ -49,8 +48,9 @@ export async function resolveDaemonRepoPath({
   hostname,
   execTextImpl,
   mounts = null,
+  timeoutMs,
 }) {
-  const allMounts = mounts ?? (await inspectDaemonMounts({ hostname, execTextImpl }))
+  const allMounts = mounts ?? (await inspectDaemonMounts({ hostname, execTextImpl, timeoutMs }))
   const mount = allMounts.find((m) => m?.Destination === containerPath && m?.Type === 'bind')
   if (!mount?.Source) {
     throw new Error(`updater container has no bind mount at ${containerPath}`)
@@ -131,7 +131,6 @@ export function imagesForComposeServices(model, services) {
   }
   return images
 }
-
 
 /** Read the builder image pinned on the git-runner service in a resolved
  * compose model. The builder is deliberately not a compose service: it is pulled

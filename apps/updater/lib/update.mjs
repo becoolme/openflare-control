@@ -37,6 +37,39 @@ const REQUIRED_HEALTHY_SERVICES = Object.freeze([
   'vrt-sql',
 ])
 
+/** Subprocess deadlines in milliseconds. Every external command the updater
+ *  spawns must complete inside one of these bounds: before they existed, a
+ *  single wedged child (pg_dump, a registry pull, git fetch) blocked the job
+ *  — and therefore every future update — forever, with no recovery path.
+ *  Expiry kills the child's whole process group and rejects with an
+ *  ExecTimeoutError, which performUpdate treats like any other step failure,
+ *  so the rollback path still runs. Bounds are sized far above healthy
+ *  operation latency; they exist to bound the wedged case, not to police
+ *  slow-but-working operations. */
+// pg_dump piped through docker compose exec: seconds for a healthy plane
+// database; two minutes absorbs large installations while bounding a wedge.
+const PG_DUMP_TIMEOUT_MS = 120_000
+// Registry pulls of the release train dominate wall-clock time on slow
+// links; applies to both `compose pull` and direct `docker pull` of
+// non-service evidence images (same operation class).
+const COMPOSE_PULL_TIMEOUT_MS = 600_000
+// A single staged `compose up -d`: container create/start is fast because
+// images are pre-pulled; health convergence is bounded separately by
+// verifyTimeoutMs inside the convergence loop.
+const COMPOSE_UP_TIMEOUT_MS = 300_000
+// git fetch/checkout/rev-parse/status/show against origin or the local
+// checkout; dominated by the network for fetch.
+const GIT_OPERATION_TIMEOUT_MS = 120_000
+// The release reconcile hook renders generated configuration; it is
+// deliberately small and deterministic, so three minutes is generous.
+const RECONCILE_TIMEOUT_MS = 180_000
+// Daemon-local metadata lookups: docker inspect, docker image inspect,
+// compose config/ps, and the detached self-refresh helper start.
+const DOCKER_QUERY_TIMEOUT_MS = 30_000
+// Retired-service cleanup: `docker stop` includes per-container stop grace
+// for the removed daemons; `docker rm` is instant.
+const CONTAINER_REMOVE_TIMEOUT_MS = 60_000
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const lines = (text) =>
   text
@@ -207,6 +240,7 @@ async function runReconcileHook({
         OPENFLARE_REPO_DIR: repo,
         OPENFLARE_TARGET_VERSION: targetVersion,
       },
+      timeoutMs: RECONCILE_TIMEOUT_MS,
     }
   )
   return true
@@ -275,7 +309,10 @@ async function waitForServiceConvergence({
 }) {
   const deadline = Date.now() + verifyTimeoutMs
   for (;;) {
-    const ps = await compose(['ps', '--all', '--format', 'json'], { env: composeEnv })
+    const ps = await compose(['ps', '--all', '--format', 'json'], {
+      env: composeEnv,
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
     const state = convergenceState(parseComposePs(ps.stdout), services, { oneShotServices })
     if (state.done) return state
     // An exited/dead long-running service — or a one-shot init service that
@@ -354,7 +391,10 @@ async function executeRolloutStages({
     await onStage?.(stage)
     const label = rollback ? `rollback ${stage.name}` : stage.name
     await log(stageMessage(rollback, stage.name, 'start'))
-    await compose(['up', '-d', ...stage.upServices], { env: composeEnv })
+    await compose(['up', '-d', ...stage.upServices], {
+      env: composeEnv,
+      timeoutMs: COMPOSE_UP_TIMEOUT_MS,
+    })
     await waitForServiceConvergence({
       compose,
       composeEnv,
@@ -369,6 +409,51 @@ async function executeRolloutStages({
     verifiedServices.push(...stage.waitServices)
   }
   return { verifiedServices: [...new Set(verifiedServices)], oneShotServices }
+}
+
+/** Stop and remove the containers of retired services, scoped strictly to
+ *  this compose project. `docker compose rm` cannot do this job: it errors
+ *  with "no such service" for exactly the services at stake here — they are
+ *  absent from the compose file in effect when cleanup runs. Instead the
+ *  containers are enumerated through `compose ps`, which resolves the project
+ *  itself (so unrelated containers are never touched) and — with orphans
+ *  explicitly included — still lists containers whose service no longer
+ *  exists in the compose file. Removal then uses plain docker stop+rm on the
+ *  enumerated container ids. The updater itself is always excluded: it is the
+ *  process performing the job, and removing it mid-flight would orphan the
+ *  job exactly like recreating it would. */
+async function removeProjectServiceContainers({
+  compose,
+  composeEnv,
+  services,
+  execTextImpl,
+  log,
+  label,
+}) {
+  const retired = services.filter((service) => service !== UPDATER_SERVICE)
+  if (!retired.length) return []
+  const ps = await compose(['ps', '--all', '--orphans=true', '--format', 'json'], {
+    env: composeEnv,
+    timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+  })
+  const wanted = new Set(retired)
+  const rows = parseComposePs(ps.stdout).filter((row) => wanted.has(row.Service))
+  const handles = [...new Set(rows.map((row) => row.ID ?? row.Name).filter(Boolean))]
+  if (!handles.length) {
+    await log(`${label}: no leftover containers for retired services: ${retired.join(', ')}`)
+    return []
+  }
+  const affected = [...new Set(rows.map((row) => row.Service))]
+  await log(`${label}: stopping and removing retired service containers: ${affected.join(', ')}`)
+  await execTextImpl('docker', ['stop', ...handles], {
+    env: composeEnv,
+    timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
+  })
+  await execTextImpl('docker', ['rm', ...handles], {
+    env: composeEnv,
+    timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
+  })
+  return affected
 }
 
 export class UpdateFailed extends Error {
@@ -406,6 +491,7 @@ export async function performUpdate(job, store, config) {
   let step = 'preflight'
   let completed = false
   let targetServices = []
+  let oldComposeServices = []
   let compose = null
   let composeEnv = process.env
   let profiles = []
@@ -429,10 +515,16 @@ export async function performUpdate(job, store, config) {
   const readComposeModel = async () => {
     let rendered
     try {
-      rendered = await compose(['config', '--format', 'json'], { env: composeEnv })
+      rendered = await compose(['config', '--format', 'json'], {
+        env: composeEnv,
+        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      })
     } catch (error) {
       // The resolved compose model contains interpolated secrets. Never copy
       // stdout/stderr from a failed render into durable job state.
+      if (error instanceof Error && error.code === 'EXEC_TIMEOUT') {
+        throw new Error('unable to resolve the compose model: docker compose config timed out')
+      }
       const exit = error instanceof Error && 'code' in error ? ` exit ${error.code}` : ''
       throw new Error(`unable to resolve the compose model${exit}`)
     }
@@ -443,12 +535,22 @@ export async function performUpdate(job, store, config) {
     }
   }
 
-  const captureImageDigests = async ({ phase, version, services, composeModel, extraImages = [] }) => {
-    const images = [...new Set([...imagesForComposeServices(composeModel, services), ...extraImages])]
+  const captureImageDigests = async ({
+    phase,
+    version,
+    services,
+    composeModel,
+    extraImages = [],
+  }) => {
+    const images = [
+      ...new Set([...imagesForComposeServices(composeModel, services), ...extraImages]),
+    ]
     if (images.length === 0) {
       throw new Error(`no compose images available for ${phase} digest evidence`)
     }
-    const entries = await inspectImageDigestEvidence(images, execTextImpl)
+    const entries = await inspectImageDigestEvidence(images, execTextImpl, {
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
     const file = join(store.imageDigestsDir, `${job.id}-${phase}-image-digests.txt`)
     await writeImageDigestRecordAtomic(file, entries)
     digestEvidence[phase] = {
@@ -472,12 +574,17 @@ export async function performUpdate(job, store, config) {
 
     // Docker-in-Docker path translation: compose must read the same absolute
     // path that the daemon will use for bind-mount sources.
-    const daemonMounts = await inspectDaemonMounts({ hostname, execTextImpl })
+    const daemonMounts = await inspectDaemonMounts({
+      hostname,
+      execTextImpl,
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
     const hostRepoDir = await resolveDaemonRepoPath({
       containerPath: repoDir,
       hostname,
       execTextImpl,
       mounts: daemonMounts,
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
     })
     await ensureDaemonPathAlias(hostRepoDir, repoDir)
     const repo = hostRepoDir
@@ -530,7 +637,10 @@ export async function performUpdate(job, store, config) {
     // checkout belongs to the host user. Git >=2.35 refuses such "dubious
     // ownership" repositories outright; scoping safe.directory to this one
     // path per invocation avoids a global container config mutation.
-    const git = (args) => execTextImpl('git', ['-c', `safe.directory=${repo}`, '-C', repo, ...args])
+    const git = (args) =>
+      execTextImpl('git', ['-c', `safe.directory=${repo}`, '-C', repo, ...args], {
+        timeoutMs: GIT_OPERATION_TIMEOUT_MS,
+      })
     const inside = await git(['rev-parse', '--is-inside-work-tree'])
     if (inside.stdout.trim() !== 'true') {
       throw new UpdateFailed(step, 'deployment directory is not a git checkout')
@@ -549,7 +659,9 @@ export async function performUpdate(job, store, config) {
     await git(['rev-parse', '--verify', tagRef])
 
     await log('preflight: discovering the running compose services')
-    const existingServices = lines((await compose(['ps', '--services', '-a'])).stdout)
+    const existingServices = lines(
+      (await compose(['ps', '--services', '-a'], { timeoutMs: DOCKER_QUERY_TIMEOUT_MS })).stdout
+    )
     if (!existingServices.includes('plane') || !existingServices.includes('console')) {
       throw new UpdateFailed(
         step,
@@ -573,6 +685,19 @@ export async function performUpdate(job, store, config) {
     composeEnv = controlledComposeEnvironment({ profiles, envFile, configRoot })
     await log(
       `preflight: preserving active profiles ${profiles.length ? profiles.join(',') : '(none)'}`
+    )
+    // The OLD release's compose service set is the diff baseline for retired
+    // service cleanup in both directions: services the target drops must not
+    // be left running after a successful upgrade, and services the target
+    // adds must not survive a rollback. It must be captured now — once the
+    // checkout moves to the target tag this information is unrecoverable.
+    oldComposeServices = lines(
+      (
+        await compose(['config', '--services'], {
+          env: composeEnv,
+          timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+        })
+      ).stdout
     )
     const previous = await detectConfiguredVersion(repo, composeFile, envFile)
     previousVersion = previous.valid ? previous.version : null
@@ -632,7 +757,7 @@ export async function performUpdate(job, store, config) {
       'docker',
       composeArgv(['exec', '-T', 'postgres', 'pg_dump', '-U', 'vrt', 'vrt_plane']),
       backupFile,
-      { env: composeEnv }
+      { env: composeEnv, timeoutMs: PG_DUMP_TIMEOUT_MS }
     )
     const backupStat = await stat(backupFile)
     if (backupStat.size < 128) {
@@ -680,9 +805,21 @@ export async function performUpdate(job, store, config) {
     await store.transition(job, 'RUNNING', step)
     const noProfileEnv = { ...composeEnv, COMPOSE_PROFILES: '' }
     const baseServices = lines(
-      (await compose(['config', '--services'], { env: noProfileEnv })).stdout
+      (
+        await compose(['config', '--services'], {
+          env: noProfileEnv,
+          timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+        })
+      ).stdout
     )
-    targetServices = lines((await compose(['config', '--services'], { env: composeEnv })).stdout)
+    targetServices = lines(
+      (
+        await compose(['config', '--services'], {
+          env: composeEnv,
+          timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+        })
+      ).stdout
+    )
     const targetComposeModel = await readComposeModel()
     // An explicitly enabled gitdeploy profile must be able to introduce the
     // runner during this update; failover-style emergency profiles remain
@@ -701,7 +838,10 @@ export async function performUpdate(job, store, config) {
     if (profiles.includes('gitdeploy') && targetServices.includes('git-runner')) {
       const builderImage = gitBuilderImageFromComposeModel(targetComposeModel)
       if (!/(^|\/)openflare-git-builder:[^\s]+$/.test(builderImage)) {
-        throw new UpdateFailed(step, 'git builder image pin must name the openflare-git-builder release image')
+        throw new UpdateFailed(
+          step,
+          'git builder image pin must name the openflare-git-builder release image'
+        )
       }
       if (!builderImage.endsWith(`:${target}`)) {
         throw new UpdateFailed(
@@ -727,9 +867,15 @@ export async function performUpdate(job, store, config) {
 
     step = 'pull'
     await store.transition(job, 'RUNNING', step)
-    await compose(['pull', ...pullServices], { env: composeEnv })
+    await compose(['pull', ...pullServices], {
+      env: composeEnv,
+      timeoutMs: COMPOSE_PULL_TIMEOUT_MS,
+    })
     for (const image of pullOnlyImages) {
-      await execTextImpl('docker', ['pull', image], { env: composeEnv })
+      await execTextImpl('docker', ['pull', image], {
+        env: composeEnv,
+        timeoutMs: COMPOSE_PULL_TIMEOUT_MS,
+      })
     }
     await log('pull: OpenFlare release images are local')
     const targetDigestEvidence = await captureImageDigests({
@@ -834,7 +980,9 @@ export async function performUpdate(job, store, config) {
         await store.appendLog(job, `rollback: restoring ${previousVersion}`)
         const hostRepo = composeEnvHostRepo
         const git = (args) =>
-          execTextImpl('git', ['-c', `safe.directory=${hostRepo}`, '-C', hostRepo, ...args])
+          execTextImpl('git', ['-c', `safe.directory=${hostRepo}`, '-C', hostRepo, ...args], {
+            timeoutMs: GIT_OPERATION_TIMEOUT_MS,
+          })
         await git(['checkout', '--detach', `refs/tags/${previousVersion}`])
         const rollbackEnvText = await readFile(envFile, 'utf8')
         await writeEnvAtomic(
@@ -867,13 +1015,43 @@ export async function performUpdate(job, store, config) {
         // exist in the rollback compose and would error the whole command.
         const rollbackComposeModel = await readComposeModel()
         const oldServices = lines(
-          (await compose(['config', '--services'], { env: composeEnv })).stdout
+          (
+            await compose(['config', '--services'], {
+              env: composeEnv,
+              timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+            })
+          ).stdout
         )
         const rollbackServices = (
           updateServices.length ? updateServices : ['plane', 'console']
         ).filter((service) => service !== UPDATER_SERVICE && oldServices.includes(service))
         if (rollbackServices.length === 0) {
           throw new Error('rollback compose file produced an empty service restoration plan')
+        }
+        // Services the target release introduced have no place in the
+        // rolled-back platform, and the rollback `up` cannot reconcile them
+        // because they do not exist in the old compose file. A target-only
+        // daemon with restart:unless-stopped would otherwise keep running
+        // against the rolled-back plane forever. Remove those containers
+        // before restoring the old services — best-effort, because a cleanup
+        // hiccup must not block the restoration itself.
+        const targetOnlyServices = targetServices.filter(
+          (service) => !oldComposeServices.includes(service)
+        )
+        try {
+          await removeProjectServiceContainers({
+            compose,
+            composeEnv,
+            services: targetOnlyServices,
+            execTextImpl,
+            log: async (line) => store.appendLog(job, line),
+            label: 'rollback cleanup',
+          })
+        } catch (cleanupError) {
+          await store.appendLog(
+            job,
+            `rollback cleanup: WARNING — could not remove target-only service containers (${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}); continuing rollback`
+          )
         }
         const rollbackRollout = await executeRolloutStages({
           compose,
@@ -931,6 +1109,34 @@ export async function performUpdate(job, store, config) {
     })
   }
 
+  // Inverse cleanup direction: services the target release removed no longer
+  // have a compose definition, so nothing ever stops their leftover old
+  // containers — with restart:unless-stopped they would leak forever. The
+  // platform has already converged without them, so removal is best-effort
+  // and must not convert the completed update into a failure.
+  if (completed && compose) {
+    const removedServices = oldComposeServices.filter(
+      (service) => !targetServices.includes(service)
+    )
+    try {
+      await removeProjectServiceContainers({
+        compose,
+        composeEnv,
+        services: removedServices,
+        execTextImpl,
+        log: async (line) => store.appendLog(job, line),
+        label: 'post-update cleanup',
+      })
+    } catch (error) {
+      await store
+        .appendLog(
+          job,
+          `post-update cleanup: WARNING — could not remove retired service containers (${error instanceof Error ? error.message : String(error)})`
+        )
+        .catch(() => {})
+    }
+  }
+
   // The core release train is already marked complete before refreshing the
   // updater itself. The recreate must NOT be driven by a compose client inside
   // the updater container: compose recreates imperatively (stop -> rm -> create
@@ -947,7 +1153,9 @@ export async function performUpdate(job, store, config) {
       )
       const hostRepo = composeEnvHostRepo
       const selfImage = (
-        await execTextImpl('docker', ['inspect', '--format', '{{.Image}}', hostname])
+        await execTextImpl('docker', ['inspect', '--format', '{{.Image}}', hostname], {
+          timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+        })
       ).stdout.trim()
       if (!selfImage) {
         throw new Error('could not resolve updater container image for the self-refresh helper')
@@ -984,7 +1192,7 @@ export async function performUpdate(job, store, config) {
         '-d',
         'updater'
       )
-      await execTextImpl('docker', helperArgs)
+      await execTextImpl('docker', helperArgs, { timeoutMs: DOCKER_QUERY_TIMEOUT_MS })
       await store.appendLog(job, 'updater: detached self-refresh helper started')
     } catch (error) {
       // A failed self-refresh must not convert the completed platform update
@@ -1001,5 +1209,4 @@ export async function performUpdate(job, store, config) {
   // Bounded retention: full Postgres dumps and job records accumulate
   // otherwise. Best-effort — pruning failure must never fail the update.
   await store.pruneArtifacts().catch(() => {})
-
 }

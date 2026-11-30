@@ -33,7 +33,7 @@ const existingServices = [
   'updater',
 ]
 
-function healthyRows({ failed = [] } = {}) {
+function healthyRows({ failed = [], extraRows = [] } = {}) {
   const longRunning = [
     'plane',
     'console',
@@ -42,6 +42,9 @@ function healthyRows({ failed = [] } = {}) {
     'vrt-provider',
     'vrt-sql',
   ].map((service) => ({
+    ID: `id-${service}`,
+    Name: `openflare-all-in-one-${service}-1`,
+    Project: 'openflare-all-in-one',
     Service: service,
     State: failed.includes(service) ? 'exited' : 'running',
     Health: failed.includes(service) ? '' : 'healthy',
@@ -49,8 +52,29 @@ function healthyRows({ failed = [] } = {}) {
   }))
   return JSON.stringify([
     ...longRunning,
-    { Service: 'cell-init', State: 'exited', Health: '', ExitCode: 0 },
+    {
+      ID: 'id-cell-init',
+      Name: 'openflare-all-in-one-cell-init-1',
+      Project: 'openflare-all-in-one',
+      Service: 'cell-init',
+      State: 'exited',
+      Health: '',
+      ExitCode: 0,
+    },
+    ...extraRows,
   ])
+}
+
+function containerRow(service, { state = 'running', exitCode = 0 } = {}) {
+  return {
+    ID: `id-${service}`,
+    Name: `openflare-all-in-one-${service}-1`,
+    Project: 'openflare-all-in-one',
+    Service: service,
+    State: state,
+    Health: '',
+    ExitCode: exitCode,
+  }
 }
 
 function requirementsText({ extraEnv = [], requiredFiles = [], reconcileRequired = true } = {}) {
@@ -184,10 +208,33 @@ function fixtureTagFromEnvFile(envFile) {
   }
 }
 
-function makeExecMock(repo, { psRows = healthyRows(), requirements, extraMounts = [] } = {}) {
+function makeExecMock(
+  repo,
+  {
+    psRows = healthyRows(),
+    requirements,
+    extraMounts = [],
+    target = 'v0.8.0',
+    addedInTarget = [],
+    removedInTarget = [],
+    extraExisting = [],
+  } = {}
+) {
   const calls = []
+  const currentExisting = [...existingServices, ...extraExisting]
+  // The compose file in effect depends on which release tag the checkout is
+  // currently detached at: before the upgrade checkout (and again after a
+  // rollback checkout) it describes the OLD release, in between the target.
+  const checkedOutRef = () => {
+    const checkouts = calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout'))
+    return checkouts.length ? checkouts.at(-1).args.at(-1) : null
+  }
+  const servicesForCheckout = () =>
+    checkedOutRef() === `refs/tags/${target}`
+      ? [...targetServices, ...addedInTarget]
+      : [...targetServices, ...removedInTarget]
   const execTextImpl = async (cmd, args, options = {}) => {
-    calls.push({ cmd, args, env: options.env ?? {} })
+    calls.push({ cmd, args, env: options.env ?? {}, timeoutMs: options.timeoutMs })
     if (cmd === 'node') {
       return { stdout: 'reconcile fixture ok\n', stderr: '' }
     }
@@ -211,6 +258,9 @@ function makeExecMock(repo, { psRows = healthyRows(), requirements, extraMounts 
     if (cmd === 'docker' && args[0] === 'run') {
       return { stdout: 'helper-container-id\n', stderr: '' }
     }
+    if (cmd === 'docker' && (args[0] === 'stop' || args[0] === 'rm')) {
+      return { stdout: `${args.slice(1).join('\n')}\n`, stderr: '' }
+    }
     if (cmd === 'git') {
       if (args.includes('cat-file')) return { stdout: '', stderr: '' }
       if (args.includes('show')) return { stdout: requirements ?? '', stderr: '' }
@@ -223,14 +273,14 @@ function makeExecMock(repo, { psRows = healthyRows(), requirements, extraMounts 
     if (cmd === 'docker' && args[0] === 'compose') {
       const rest = args.slice(7)
       if (rest[0] === 'ps' && rest.includes('--services')) {
-        return { stdout: `${existingServices.join('\n')}\n`, stderr: '' }
+        return { stdout: `${currentExisting.join('\n')}\n`, stderr: '' }
       }
       if (rest[0] === 'config' && rest.includes('--services')) {
-        const services = options.env?.COMPOSE_PROFILES === '' ? baseServices : targetServices
+        const services = options.env?.COMPOSE_PROFILES === '' ? baseServices : servicesForCheckout()
         return { stdout: `${services.join('\n')}\n`, stderr: '' }
       }
       if (rest[0] === 'config' && rest.includes('--format')) {
-        const services = options.env?.COMPOSE_PROFILES === '' ? baseServices : targetServices
+        const services = options.env?.COMPOSE_PROFILES === '' ? baseServices : servicesForCheckout()
         const tag = fixtureTagFromEnvFile(options.env?.OPENFLARE_ENV_FILE)
         return { stdout: `${JSON.stringify(fixtureComposeModel(services, tag))}\n`, stderr: '' }
       }
@@ -242,7 +292,13 @@ function makeExecMock(repo, { psRows = healthyRows(), requirements, extraMounts 
     throw new Error(`unexpected exec: ${cmd} ${args.join(' ')}`)
   }
   const execToFileImpl = async (cmd, args, file, options = {}) => {
-    calls.push({ cmd, args, env: options.env ?? {}, outputFile: file })
+    calls.push({
+      cmd,
+      args,
+      env: options.env ?? {},
+      outputFile: file,
+      timeoutMs: options.timeoutMs,
+    })
     await writeFile(file, 'x'.repeat(256), { mode: 0o600 })
   }
   return { calls, execTextImpl, execToFileImpl }
@@ -255,6 +311,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
   const job = await store.create(target)
   const mock = makeExecMock(deployment.repo, {
     requirements: deployment.requirements,
+    target,
     ...mockOptions,
   })
 
@@ -385,8 +442,13 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     const args = call.args.slice(7)
     return args[0] === 'config' && args.includes('--services')
   })
-  assert.equal(serviceConfigCalls[0].env.COMPOSE_PROFILES, '')
-  assert.equal(serviceConfigCalls[1].env.COMPOSE_PROFILES, 'update,customfuture')
+  // The first service-set capture is the OLD release baseline, read with the
+  // active profiles before the checkout mutates the working tree; the plan
+  // step then reads the base (profile-less) and target sets.
+  assert.equal(serviceConfigCalls.length, 3)
+  assert.equal(serviceConfigCalls[0].env.COMPOSE_PROFILES, 'update,customfuture')
+  assert.equal(serviceConfigCalls[1].env.COMPOSE_PROFILES, '')
+  assert.equal(serviceConfigCalls[2].env.COMPOSE_PROFILES, 'update,customfuture')
   const modelConfigCalls = rawComposeCalls.filter((call) => {
     const args = call.args.slice(7)
     return args[0] === 'config' && args.includes('--format')
@@ -446,6 +508,39 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.ok(showIndex !== -1, 'target manifest is read through git show')
   assert.ok(showIndex < checkoutIndex, 'requirements are checked before checkout')
   assert.ok(showIndex < backupIndex, 'requirements are checked before the mutating backup stage')
+  assert.ok(
+    calls.indexOf(serviceConfigCalls[0]) < checkoutIndex,
+    'the old release service set is captured before checkout makes it unrecoverable'
+  )
+
+  // Every subprocess the update spawns carries a documented deadline — an
+  // unbounded child used to block this and every future update forever.
+  for (const call of calls) {
+    assert.ok(
+      typeof call.timeoutMs === 'number' && call.timeoutMs > 0,
+      `subprocess must be deadline-bounded: ${call.cmd} ${call.args.join(' ')}`
+    )
+  }
+  assert.equal(calls[backupIndex].timeoutMs, 120_000, 'pg_dump is bounded at ~120s')
+  const pullCall = rawComposeCalls.find((call) => call.args.slice(7)[0] === 'pull')
+  assert.equal(pullCall.timeoutMs, 600_000, 'compose pull is bounded at ~600s')
+  for (const call of rawComposeCalls.filter((c) => c.args.slice(7)[0] === 'up')) {
+    assert.equal(call.timeoutMs, 300_000, 'compose up is bounded at ~300s')
+  }
+  for (const call of calls.filter((c) => c.cmd === 'git')) {
+    assert.equal(call.timeoutMs, 120_000, 'git operations are bounded at ~120s')
+  }
+  for (const call of calls.filter((c) => c.cmd === 'node')) {
+    assert.equal(call.timeoutMs, 180_000, 'reconcile execution is bounded at ~180s')
+  }
+  for (const call of rawComposeCalls.filter((c) => ['config', 'ps'].includes(c.args.slice(7)[0]))) {
+    assert.equal(call.timeoutMs, 30_000, 'compose config/ps queries are bounded at ~30s')
+  }
+  for (const call of calls.filter(
+    (c) => c.cmd === 'docker' && (c.args[0] === 'inspect' || c.args[0] === 'image')
+  )) {
+    assert.equal(call.timeoutMs, 30_000, 'docker inspect queries are bounded at ~30s')
+  }
 
   const reconcileCalls = calls.filter((call) => call.cmd === 'node')
   assert.equal(reconcileCalls.length, 1)
@@ -871,5 +966,230 @@ test('a checkout-local .env is rejected as the authoritative file', async () => 
     mock.calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'compose').length,
     0,
     'compose is never invoked with a checkout-local env file'
+  )
+})
+
+test('services removed in the target release are stopped and removed after a successful upgrade', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    removedInTarget: ['legacy-daemon'],
+    extraExisting: ['legacy-daemon'],
+    psRows: healthyRows({ extraRows: [containerRow('legacy-daemon')] }),
+  })
+  const { calls } = mock
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const stops = calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'stop')
+  const rms = calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'rm')
+  assert.equal(stops.length, 1, 'exactly one project-scoped stop batch runs')
+  assert.deepEqual(
+    stops[0].args.slice(1),
+    ['id-legacy-daemon'],
+    'only the retired service container is stopped — never a surviving service'
+  )
+  assert.equal(rms.length, 1, 'exactly one project-scoped rm batch runs')
+  assert.deepEqual(rms[0].args.slice(1), ['id-legacy-daemon'])
+  assert.ok(calls.indexOf(stops[0]) < calls.indexOf(rms[0]), 'stop precedes rm')
+  assert.equal(stops[0].timeoutMs, 60_000, 'container removal is deadline-bounded')
+
+  const composeUps = calls.filter(
+    (call) => call.cmd === 'docker' && call.args[0] === 'compose' && call.args.slice(7)[0] === 'up'
+  )
+  const lastUpIndex = calls.indexOf(composeUps.at(-1))
+  assert.ok(
+    calls.indexOf(stops[0]) > lastUpIndex,
+    'retired containers are removed only after the target release has converged'
+  )
+  const orphanPs = calls.filter(
+    (call) =>
+      call.cmd === 'docker' && call.args[0] === 'compose' && call.args.includes('--orphans=true')
+  )
+  assert.ok(orphanPs.length > 0, 'cleanup enumerates orphaned containers explicitly')
+  assert.ok(
+    finished.log.some(
+      (line) => line.includes('post-update cleanup') && line.includes('legacy-daemon')
+    ),
+    'the cleanup is visible in the job log'
+  )
+})
+
+test('a target-only service container is stopped and removed during rollback', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    addedInTarget: ['new-daemon'],
+    psRows: (execCalls) =>
+      healthyRows({
+        failed: execCalls.some(
+          (call) =>
+            call.cmd === 'git' &&
+            call.args.includes('checkout') &&
+            call.args.at(-1) === 'refs/tags/v0.7.4'
+        )
+          ? []
+          : ['vrt-host'],
+        extraRows: [containerRow('new-daemon')],
+      }),
+  })
+  const { calls } = mock
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.rollback.verified, true)
+  const stops = calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'stop')
+  const rms = calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'rm')
+  assert.equal(stops.length, 1, 'exactly one project-scoped stop batch runs')
+  assert.deepEqual(
+    stops[0].args.slice(1),
+    ['id-new-daemon'],
+    'only the target-only service container is stopped — never a rollback service'
+  )
+  assert.equal(rms.length, 1)
+  assert.deepEqual(rms[0].args.slice(1), ['id-new-daemon'])
+  assert.ok(calls.indexOf(stops[0]) < calls.indexOf(rms[0]), 'stop precedes rm')
+
+  const rollbackCheckoutIndex = calls.findIndex(
+    (call) =>
+      call.cmd === 'git' &&
+      call.args.includes('checkout') &&
+      call.args.at(-1) === 'refs/tags/v0.7.4'
+  )
+  assert.ok(
+    calls.indexOf(stops[0]) > rollbackCheckoutIndex,
+    'cleanup runs inside the rollback, not the upgrade'
+  )
+  const firstRollbackUpIndex = calls.findIndex(
+    (call, index) =>
+      index > rollbackCheckoutIndex &&
+      call.cmd === 'docker' &&
+      call.args[0] === 'compose' &&
+      call.args.slice(7)[0] === 'up'
+  )
+  assert.ok(firstRollbackUpIndex !== -1)
+  assert.ok(
+    calls.indexOf(stops[0]) < firstRollbackUpIndex,
+    'target-only containers are removed before the old services are restored'
+  )
+  assert.ok(
+    finished.log.some((line) => line.includes('rollback cleanup') && line.includes('new-daemon')),
+    'the rollback cleanup is visible in the job log'
+  )
+})
+
+test('no cleanup commands fire when the release train service set is unchanged', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished, mock } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'stop').length,
+    0,
+    'no service is retired by an unchanged service set'
+  )
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'rm').length,
+    0
+  )
+})
+
+test('a subprocess deadline expiry is a normal step failure and rollback still runs', async () => {
+  const deployment = await makeDeployment()
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(deployment.repo, { requirements: deployment.requirements })
+  const execTextImpl = async (cmd, args, options = {}) => {
+    const rollbackStarted = mock.calls.some(
+      (call) =>
+        call.cmd === 'git' &&
+        call.args.includes('checkout') &&
+        call.args.at(-1) === 'refs/tags/v0.7.4'
+    )
+    if (
+      !rollbackStarted &&
+      cmd === 'docker' &&
+      args[0] === 'compose' &&
+      args.slice(7)[0] === 'up' &&
+      args.includes('vrt-host')
+    ) {
+      const error = new Error(`docker ${args.join(' ')} timed out after 300000ms`)
+      error.code = 'EXEC_TIMEOUT'
+      error.timeoutMs = 300_000
+      throw error
+    }
+    return mock.execTextImpl(cmd, args, options)
+  }
+
+  await performUpdate(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+
+  const finished = await store.get(job.id)
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'runtime')
+  assert.match(finished.error, /timed out after 300000ms/)
+  assert.match(finished.error, /rollback to v0\.7\.4 verified healthy/)
+  assert.equal(finished.rollback.verified, true)
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+})
+
+test('a rollback cleanup failure does not block restoring the old services', async () => {
+  const deployment = await makeDeployment()
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(deployment.repo, {
+    requirements: deployment.requirements,
+    addedInTarget: ['new-daemon'],
+    psRows: (execCalls) =>
+      healthyRows({
+        failed: execCalls.some(
+          (call) =>
+            call.cmd === 'git' &&
+            call.args.includes('checkout') &&
+            call.args.at(-1) === 'refs/tags/v0.7.4'
+        )
+          ? []
+          : ['vrt-host'],
+        extraRows: [containerRow('new-daemon')],
+      }),
+  })
+  const execTextImpl = async (cmd, args, options = {}) => {
+    if (cmd === 'docker' && args[0] === 'stop') {
+      throw new Error('daemon is temporarily unable to stop the container')
+    }
+    return mock.execTextImpl(cmd, args, options)
+  }
+
+  await performUpdate(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+
+  const finished = await store.get(job.id)
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(
+    finished.rollback.verified,
+    true,
+    'rollback restoration completes even when target-only cleanup fails'
+  )
+  assert.ok(
+    finished.log.some(
+      (line) => line.includes('rollback cleanup: WARNING') && line.includes('continuing rollback')
+    ),
+    'the cleanup failure is surfaced as an explicit warning in the job log'
   )
 })
