@@ -93,7 +93,7 @@ reset_tracked_input_marks() {
     OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME \
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
-    PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST; do
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -120,6 +120,10 @@ set_valid_inputs() {
   OPENFLARE_CREATE_DNS_RECORDS=0
   OPENFLARE_ENABLE_UPDATER=0
   OPENFLARE_ENABLE_GIT_DEPLOY=0
+  OPENFLARE_GITHUB_WEBHOOK_HOST=''
+  OPENFLARE_GITHUB_APP_ID=''
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
   OPENFLARE_VERSION=v1.2.3
   OPENFLARE_BASE_DOMAIN=example.com
   OPENFLARE_WORKER_BASE_DOMAIN=example.com
@@ -222,6 +226,40 @@ test_validation_and_normalization() {
   expect_failure_with 'E_CONFIG_PATH' validate_input_configuration || return 1
 }
 
+test_gitdeploy_input_validation() {
+  test_begin 'gitdeploy input validation derives the exact hooks host and rejects unsafe secret files'
+  set_valid_inputs
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  expect_failure_with 'OPENFLARE_GITHUB_APP_ID' validate_input_configuration || return 1
+
+  OPENFLARE_GITHUB_APP_ID=123456
+  expect_failure_with 'OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH' validate_input_configuration || return 1
+
+  mkdir -p "$TEST_TMP/gitdeploy-input"
+  printf '%s\n' 'fixture-github-app-private-key' >"$TEST_TMP/gitdeploy-input/app.pem"
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-input/app.pem"
+  expect_failure_with 'OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH' validate_input_configuration || return 1
+
+  printf '%s\n' 'fixture-github-webhook-secret-0123456789' >"$TEST_TMP/gitdeploy-input/webhook-secret"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/webhook-secret"
+  validate_input_configuration
+  assert_eq hooks.example.com "$OPENFLARE_GITHUB_WEBHOOK_HOST" 'default hooks host derivation' || return 1
+  build_tenant_host_exclusions
+  printf '%s' "$OPENFLARE_TENANT_HOST_EXCLUSIONS" | grep -Fq '&& !Host(`hooks.example.com`)' || {
+    test_fail 'tenant exclusions do not protect the exact hooks host'
+    return 1
+  }
+
+  ln -s "$TEST_TMP/gitdeploy-input/webhook-secret" "$TEST_TMP/gitdeploy-input/webhook-link"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/webhook-link"
+  expect_failure_with 'must not be symlinks' validate_input_configuration || return 1
+
+  : >"$TEST_TMP/gitdeploy-input/empty-webhook-secret"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/empty-webhook-secret"
+  expect_failure_with 'webhook secret must not be empty' validate_input_configuration || return 1
+  set_valid_inputs
+}
+
 test_env_rendering() {
   test_begin 'env rendering writes compose mapping without raw Cloudflare tokens'
   set_valid_inputs
@@ -247,6 +285,10 @@ test_env_rendering() {
   fi
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"; then
     test_fail 'raw DNS token present in rendered env'
+    return 1
+  fi
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_GITHUB_|GITHUB_)'; then
+    test_fail 'GitHub integration keys rendered while gitdeploy is disabled'
     return 1
   fi
 
@@ -637,6 +679,49 @@ test_env_and_secret_file_writing() {
   expect_failure_with 'E_SECRET_ROTATION' write_cloudflare_secret_files || return 1
 }
 
+test_gitdeploy_env_and_secret_files() {
+  test_begin 'gitdeploy env mapping and external secret files are file-backed and rotation-safe'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  OPENFLARE_GITHUB_APP_ID=123456
+  mkdir -p "$TEST_TMP/gitdeploy-secrets"
+  printf '%s\n' 'fixture-github-app-private-key' >"$TEST_TMP/gitdeploy-secrets/app.pem"
+  printf '%s\n' 'fixture-github-webhook-secret-0123456789' >"$TEST_TMP/gitdeploy-secrets/webhook-secret"
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-secrets/app.pem"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-secrets/webhook-secret"
+
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+
+  assert_file_line "$OPENFLARE_ENV_FILE" 'COMPOSE_PROFILES=tls,gitdeploy' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_GITHUB_WEBHOOK_HOST=hooks.example.com' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_GITHUB_APP_ID=123456' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret' || return 1
+
+  local key_copy="$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
+  local webhook_copy="$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
+  assert_eq 600 "$(file_mode "$key_copy")" 'GitHub App key copy mode' || return 1
+  assert_eq 600 "$(file_mode "$webhook_copy")" 'GitHub webhook secret copy mode' || return 1
+  cmp -s "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" "$key_copy" || {
+    test_fail 'GitHub App key copy content differs'; return 1; }
+  cmp -s "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" "$webhook_copy" || {
+    test_fail 'GitHub webhook secret copy content differs'; return 1; }
+
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/gitdeploy-env-before-repeat"
+  write_env_configuration
+  cmp -s "$TEST_TMP/gitdeploy-env-before-repeat" "$OPENFLARE_ENV_FILE" || {
+    test_fail 'repeated gitdeploy env write was not idempotent'; return 1; }
+
+  printf '%s\n' 'rotated-webhook-secret' >"$TEST_TMP/gitdeploy-secrets/webhook-secret"
+  expect_failure_with 'E_SECRET_ROTATION' write_github_secret_files || return 1
+  set_valid_inputs
+}
+
 write_test_ca_pem() {
   local path=$1
   openssl req -x509 -newkey rsa:2048 -keyout /dev/null -out "$path" \
@@ -850,6 +935,14 @@ test_integration_gap_fails_closed() {
   assert_eq 1 "${#INTEGRATION_GAPS[@]}" 'dry-run integration gap recording' || return 1
   expect_failure_with 'dry-run plan is incomplete' integration_gaps_fail || return 1
   INTEGRATION_GAPS=()
+
+  # Ingress preparation must not masquerade as end-to-end push deployment:
+  # without git-runner and the isolated build service the feature remains
+  # fail-closed even though the webhook route/secret contract can be rendered.
+  INSTALLER_DRY_RUN=0
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  expect_failure_with 'git-runner/build execution integration' assert_requested_feature_hooks || return 1
+  OPENFLARE_ENABLE_GIT_DEPLOY=0
 }
 
 run_mocked_full_dry_run() {
@@ -930,6 +1023,10 @@ render_fixture_case() {
         OPENFLARE_API_HOST=''
         OPENFLARE_WORKER_BASE_DOMAIN=exampleapps.com
         ;;
+      gitDeployWebhook)
+        OPENFLARE_ENABLE_GIT_DEPLOY=1
+        OPENFLARE_GITHUB_WEBHOOK_HOST=ghooks.example.com
+        ;;
       pebbleTestCa)
         OPENFLARE_ACME_CA_SERVER=https://pebble:14000/dir
         INSTALLER_ACME_CA_CERTIFICATES=(/acme-ca/ca-0.pem)
@@ -959,20 +1056,30 @@ test_traefik_renderer_fixture_parity() {
   fi
 
   local case_name file_pair expected actual
-  for case_name in proxiedWithApi dnsOnlyNoApiIndependentWorkerZone pebbleTestCa; do
+  for case_name in proxiedWithApi dnsOnlyNoApiIndependentWorkerZone gitDeployWebhook pebbleTestCa; do
     mkdir -p "$bash_out/$case_name"
     if ! render_fixture_case "$case_name" "$bash_out/$case_name" 2>"$TEST_TMP/render-$case_name.err"; then
       test_fail "Bash renderer failed for $case_name: $(cat "$TEST_TMP/render-$case_name.err")"
       return 1
     fi
     local relative_output
-    for relative_output in traefik.yml edge-routes.yml; do
-      if [[ $relative_output == edge-routes.yml ]]; then
-        actual="$bash_out/$case_name/dynamic/edge-routes.yml"
-      else
-        actual="$bash_out/$case_name/traefik.yml"
-      fi
+    for relative_output in traefik.yml edge-routes.yml github-webhook.yml; do
+      case $relative_output in
+        traefik.yml)
+          actual="$bash_out/$case_name/traefik.yml"
+          ;;
+        edge-routes.yml|github-webhook.yml)
+          actual="$bash_out/$case_name/dynamic/$relative_output"
+          ;;
+      esac
       expected="$node_out/$case_name/$relative_output"
+      if [[ ! -e $expected ]]; then
+        if [[ -e $actual ]]; then
+          test_fail "unexpected rendered output exists for $case_name/$relative_output"
+          return 1
+        fi
+        continue
+      fi
       if ! cmp -s "$expected" "$actual"; then
         test_fail "rendered output differs for $case_name/$relative_output"
         diff -u "$expected" "$actual" >&2 || true
@@ -980,6 +1087,37 @@ test_traefik_renderer_fixture_parity() {
       fi
     done
   done
+}
+
+test_github_webhook_route_rendering_and_disable_cleanup() {
+  test_begin 'GitHub webhook route is exact-host exact-path POST-only and removed when disabled'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  INSTALLER_TMPDIR="$TEST_TMP/github-webhook-render-tmp"
+  mkdir -p "$INSTALLER_TMPDIR"
+  use_isolated_install_paths github-webhook-render
+  OPENFLARE_INSTALL_DIR=$(cd "$INSTALLER_ROOT/.." && pwd -P)
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/config" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  OPENFLARE_GITHUB_WEBHOOK_HOST=ghooks.example.com
+
+  render_traefik_configuration
+  local route_file="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml"
+  local edge_file="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
+  [[ -f $route_file ]] || { test_fail 'enabled webhook route was not rendered'; return 1; }
+  grep -Fq 'Host(`ghooks.example.com`) && Path(`/api/integrations/github/webhook`) && Method(`POST`)' "$route_file" || {
+    test_fail 'webhook route is not exact-host/exact-path/POST-only'; return 1; }
+  grep -Fq '/api/v1' "$route_file" && {
+    test_fail 'webhook route exposes the management API path'; return 1; }
+  grep -Fq 'PathPrefix(' "$route_file" && {
+    test_fail 'webhook route uses a prefix match'; return 1; }
+  grep -Fq '&& !Host(`ghooks.example.com`)' "$edge_file" || {
+    test_fail 'tenant wildcard does not exclude the exact hooks host'; return 1; }
+
+  OPENFLARE_ENABLE_GIT_DEPLOY=0
+  render_traefik_configuration
+  [[ ! -e $route_file ]] || { test_fail 'disabled webhook route was not removed'; return 1; }
+  set_valid_inputs
 }
 
 test_template_renderer_escaping_and_fail_closed() {
@@ -2093,6 +2231,7 @@ test_edge_postcheck_hairpin_fallback_is_explicit() {
 main() {
   test_cli_precedence
   test_validation_and_normalization
+  test_gitdeploy_input_validation
   test_env_rendering
   test_atomic_writes
   test_dotenv_secret_preservation
@@ -2103,6 +2242,7 @@ main() {
   test_legacy_checkout_env_migration_secret_conflict_fail_closed
   test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state
   test_env_and_secret_file_writing
+  test_gitdeploy_env_and_secret_files
   test_acme_ca_pem_copy_pipeline
   test_acme_ca_pem_managed_reference_reconfigure
   test_acme_ca_pem_fail_closed
@@ -2111,6 +2251,7 @@ main() {
   test_integration_gap_fails_closed
   test_full_dry_run_enumerates_integration_gaps
   test_traefik_renderer_fixture_parity
+  test_github_webhook_route_rendering_and_disable_cleanup
   test_template_renderer_escaping_and_fail_closed
   test_traefik_exclusion_suffix_order_and_dedupe
   test_cloudflare_mocked_dns_only_and_proxied_preflight

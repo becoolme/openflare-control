@@ -15,6 +15,10 @@ import { parse as parseYaml } from 'yaml'
 
 const staticTemplate = readFileSync(new URL('./traefik.template.yml', import.meta.url), 'utf8')
 const edgeTemplate = readFileSync(new URL('./edge-routes.template.yml', import.meta.url), 'utf8')
+const githubWebhookTemplate = readFileSync(
+  new URL('./github-webhook.template.yml', import.meta.url),
+  'utf8'
+)
 const legacyTenant = readFileSync(new URL('./tenant-ingress.yml', import.meta.url), 'utf8')
 const renderCases = JSON.parse(
   readFileSync(new URL('./test-fixtures/render-cases.json', import.meta.url), 'utf8')
@@ -154,6 +158,13 @@ function isValidCidr(cidr) {
   return prefix >= 0 && prefix <= (version === 4 ? 32 : 128)
 }
 
+function hostSingleLabelUnderDomain(host, domain) {
+  const suffix = `.${domain}`
+  if (!host.endsWith(suffix)) return false
+  const prefix = host.slice(0, -suffix.length)
+  return prefix.length > 0 && !prefix.includes('.')
+}
+
 function assertValidInput(input) {
   assert.equal(typeof input.acmeEmail, 'string')
   assert.equal(input.acmeEmail.trim(), input.acmeEmail, 'ACME email must be pre-normalized')
@@ -180,6 +191,28 @@ function assertValidInput(input) {
   if (input.apiHost) {
     assert.ok(isValidHostname(input.apiHost), `invalid API host: ${input.apiHost}`)
     assert.notEqual(input.apiHost, input.consoleHost, 'console and API hosts must differ')
+  }
+  const githubWebhookHost = input.githubWebhookHost ?? ''
+  if (githubWebhookHost) {
+    assert.ok(
+      isValidHostname(githubWebhookHost),
+      `invalid GitHub webhook host: ${githubWebhookHost}`
+    )
+    assert.notEqual(githubWebhookHost, input.consoleHost, 'webhook and console hosts must differ')
+    if (input.apiHost) {
+      assert.notEqual(githubWebhookHost, input.apiHost, 'webhook and API hosts must differ')
+    }
+    assert.notEqual(
+      githubWebhookHost,
+      input.workerBaseDomain,
+      'webhook host must not be the worker base domain'
+    )
+    if (
+      githubWebhookHost.endsWith(`.${input.workerBaseDomain}`) &&
+      !hostSingleLabelUnderDomain(githubWebhookHost, input.workerBaseDomain)
+    ) {
+      assert.fail('webhook host must not be a multi-level name below the worker base domain')
+    }
   }
   assert.ok(
     isValidHostname(input.workerBaseDomain),
@@ -208,6 +241,7 @@ function tenantHostExclusions(input) {
 
   add(input.consoleHost)
   add(input.apiHost)
+  add(input.githubWebhookHost ?? '')
   for (const label of input.reservedWorkerLabels) {
     add(`${label}.${input.workerBaseDomain}`)
   }
@@ -226,6 +260,7 @@ function templateValues(input) {
     TRAEFIK_LOG_LEVEL: input.traefikLogLevel,
     OPENFLARE_CONSOLE_HOST: input.consoleHost,
     OPENFLARE_API_HOST: input.apiHost,
+    OPENFLARE_GITHUB_WEBHOOK_HOST: input.githubWebhookHost ?? '',
     OPENFLARE_WORKER_BASE_DOMAIN: input.workerBaseDomain,
     OPENFLARE_TENANT_HOST_EXCLUSIONS: tenantHostExclusions(input),
   }
@@ -307,6 +342,28 @@ function validateService(service, expectedUrl) {
   assert.deepEqual(service?.loadBalancer?.servers, [{ url: expectedUrl }])
 }
 
+function validateGithubWebhookConfig(config, input) {
+  const host = input.githubWebhookHost ?? ''
+  assert.ok(host, 'GitHub webhook config requires an exact host')
+  const routers = config.http?.routers ?? {}
+  const services = config.http?.services ?? {}
+  assert.deepEqual(Object.keys(routers), ['github-webhook'])
+  assert.deepEqual(Object.keys(services), ['plane-github-webhook'])
+
+  const router = routers['github-webhook']
+  assert.equal(
+    router.rule,
+    `Host(\`${host}\`) && Path(\`/api/integrations/github/webhook\`) && Method(\`POST\`)`
+  )
+  assert.equal(router.rule.includes('/api/v1'), false, 'management API must not be exposed')
+  assert.equal(router.rule.includes('PathPrefix('), false, 'webhook route must not use a prefix')
+  assert.deepEqual(router.entryPoints, ['websecure'])
+  assert.equal(router.service, 'plane-github-webhook')
+  assert.equal(router.tls?.certResolver, 'le')
+  assert.equal(router.tls?.domains, undefined, 'webhook exact certificate is inferred from Host()')
+  validateService(services['plane-github-webhook'], 'http://plane:8787')
+}
+
 function validateDynamicConfig(config, input) {
   const routers = config.http?.routers ?? {}
   const services = config.http?.services ?? {}
@@ -362,6 +419,12 @@ function validateDynamicConfig(config, input) {
   validateService(services['tenant-ingress'], 'http://vrt-host:8080')
 
   const exclusions = tenantHostExclusions(input)
+  if (input.githubWebhookHost) {
+    assert.ok(
+      exclusions.includes(hostExclusion(input.githubWebhookHost)),
+      'missing exact GitHub webhook host exclusion'
+    )
+  }
   for (const label of input.reservedWorkerLabels) {
     const host = `${label}.${input.workerBaseDomain}`
     assert.ok(exclusions.includes(hostExclusion(host)), `missing reserved-label exclusion: ${host}`)
@@ -373,6 +436,9 @@ function renderCase(input) {
   return {
     staticConfig: renderTemplate(staticTemplate, values),
     dynamicConfig: renderTemplate(edgeTemplate, values),
+    githubWebhookConfig: input.githubWebhookHost
+      ? renderTemplate(githubWebhookTemplate, values)
+      : null,
   }
 }
 
@@ -384,6 +450,9 @@ async function emitRenderedCases(outputRoot) {
     await mkdir(directory, { recursive: true })
     await writeFile(new URL('./traefik.yml', directory), rendered.staticConfig)
     await writeFile(new URL('./edge-routes.yml', directory), rendered.dynamicConfig)
+    if (rendered.githubWebhookConfig !== null) {
+      await writeFile(new URL('./github-webhook.yml', directory), rendered.githubWebhookConfig)
+    }
   }
 }
 
@@ -401,6 +470,16 @@ if (emitIndex !== -1) {
       validateRenderedText(rendered.dynamicConfig, `${caseName} dynamic`)
       validateStaticConfig(parseYaml(rendered.staticConfig), input)
       validateDynamicConfig(parseYaml(rendered.dynamicConfig), input)
+      if (rendered.githubWebhookConfig === null) {
+        assert.equal(
+          input.githubWebhookHost ?? '',
+          '',
+          'GitHub webhook render must be absent without an exact host'
+        )
+      } else {
+        validateRenderedText(rendered.githubWebhookConfig, `${caseName} GitHub webhook`)
+        validateGithubWebhookConfig(parseYaml(rendered.githubWebhookConfig), input)
+      }
     })
   }
 
@@ -416,6 +495,7 @@ if (emitIndex !== -1) {
   test('template sources remain YAML-parseable before rendering', () => {
     assert.ok(parseYaml(staticTemplate)?.entryPoints)
     assert.ok(parseYaml(edgeTemplate)?.http)
+    assert.ok(parseYaml(githubWebhookTemplate)?.http)
   })
 
   test('legacy tenant ingress remains explicitly non-production and non-mountable', () => {

@@ -9,9 +9,9 @@ OPENFLARE_INSTALL_FLOW_SH=1
 assert_requested_feature_hooks() {
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
     integration_gap \
-      'GitHub push auto-deploy compose integration' \
+      'GitHub push auto-deploy git-runner/build execution integration' \
       'M6' \
-      'OPENFLARE_ENABLE_GIT_DEPLOY=1 cannot be honored by this build'
+      'webhook ingress preparation exists, but this build has no safe git-runner or isolated build service; OPENFLARE_ENABLE_GIT_DEPLOY=1 remains fail-closed'
   fi
 }
 

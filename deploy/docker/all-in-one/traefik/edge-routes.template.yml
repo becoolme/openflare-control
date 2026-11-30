@@ -5,6 +5,8 @@
 # is the only directory Traefik may mount at /dynamic. Do not copy or mount
 # tenant-ingress.yml; that file is a legacy anti-pattern example only. Write
 # the rendered file atomically because Traefik watches this directory live.
+# The optional github-webhook.yml route is rendered separately from
+# github-webhook.template.yml and is absent unless gitdeploy is enabled.
 #
 # This file uses the same double-brace placeholder and indented template
 # marker contract as traefik.template.yml. Rendering must fail rather than
@@ -28,7 +30,9 @@
 #   may be built only from validated ASCII hostnames. Build it in this order:
 #     1. one exclusion for OPENFLARE_CONSOLE_HOST;
 #     2. one exclusion for OPENFLARE_API_HOST when the API router is enabled;
-#     3. one exclusion for every normalized PLANE_RESERVED_WORKER_LABELS
+#     3. one exclusion for OPENFLARE_GITHUB_WEBHOOK_HOST when gitdeploy
+#        ingress preparation is enabled;
+#     4. one exclusion for every normalized PLANE_RESERVED_WORKER_LABELS
 #        entry, rendered as <label>.<worker-base-domain> in configured order.
 #   Each item is exactly the following rule text, including the leading
 #   separator space:

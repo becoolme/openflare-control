@@ -233,6 +233,22 @@ test('reconcile renders Traefik config, validates compose, and preserves the env
   assert.match(dynamicRendered, /Host\(`console\.example\.com`\)/)
   assert.match(dynamicRendered, /Host`\*\.example\.com`|Host\(`\*\.example\.com`\)/)
   assert.match(dynamicRendered, /PathPrefix\(`\/api\/internal\/`\)/)
+  const dynamicRules = dynamicRendered.split('\n').filter((line) => /^\s*rule:/.test(line))
+  assert.equal(
+    dynamicRules.some((line) => line.includes('/api/integrations/github/webhook')),
+    false,
+    'baseline reconcile must not emit webhook ingress'
+  )
+  assert.equal(
+    dynamicRules.some((line) => line.includes('/api/v1')),
+    false,
+    'no rendered router may expose the plane management API'
+  )
+  assert.equal(
+    existsSync(join(fixture.dynamicDir, 'github-webhook.yml')),
+    false,
+    'baseline reconcile must not create webhook ingress while gitdeploy end-to-end is unavailable'
+  )
   assert.equal(readFileSync(fixture.envFile, 'utf8'), beforeEnv, 'env byte content is untouched')
   assert.equal(fileMode(fixture.envFile), '600')
   assert.equal(fileMode(fixture.staticConfig), '644')

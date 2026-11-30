@@ -33,6 +33,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   VRT_TLS_EMAIL PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
   CF_ZONE_API_TOKEN_FILE CF_DNS_API_TOKEN_FILE
   OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
   GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
   OPENFLARE_CLOUDFLARE_EDGE_MODE OPENFLARE_TRAEFIK_TRUSTED_IPS
 )
@@ -206,6 +207,7 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_ENABLE_GIT_DEPLOY OPENFLARE_ENABLE_GIT_DEPLOY
   reconfigure_load_env_key PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
   reconfigure_load_env_key OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_WEBHOOK_HOST
+  reconfigure_load_env_key OPENFLARE_GITHUB_APP_ID OPENFLARE_GITHUB_APP_ID
 }
 
 installer_legacy_env_key_is_supported() {
@@ -753,6 +755,11 @@ render_env_content() {
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
     content+="OPENFLARE_GITHUB_WEBHOOK_HOST=$OPENFLARE_GITHUB_WEBHOOK_HOST"$'\n'
     content+="OPENFLARE_GITHUB_APP_ID=$OPENFLARE_GITHUB_APP_ID"$'\n'
+    # Compose resolves these host paths when attaching file-backed secrets.
+    # They deliberately differ from the container paths below: secret bytes
+    # stay outside the checkout and never become interpolated env values.
+    content+="OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"$'\n'
+    content+="OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"$'\n'
     content+='GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key'$'\n'
     content+='GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret'$'\n'
   fi
@@ -778,6 +785,13 @@ validate_rendered_env_or_die() {
     PLANE_ADMIN_TOKEN PLANE_SIGNING_SECRET PLANE_SECRETS_KEY CONSOLE_AUTH_PASSWORD
     POSTGRES_PASSWORD REDIS_PASSWORD OPENFLARE_UPDATER_TOKEN
   )
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
+    required_keys+=(
+      OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
+      OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
+      GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
+    )
+  fi
 
   for key in "${required_keys[@]}"; do
     if ! printf '%s\n' "$content" | grep -Eq "^${key}=.+$"; then
@@ -843,10 +857,45 @@ write_cloudflare_secret_files() {
   write_secret_atomically "$dns_file" "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"
 }
 
+github_secret_copy_must_match_if_present() {
+  local source=$1
+  local target=$2
+  local label=$3
+
+  [[ ! -L $source ]] || die_input 'E_GITDEPLOY_INPUT' "$label input must not be a symlink: $source"
+  [[ -f $source && -r $source ]] || die_input 'E_GITDEPLOY_INPUT' "$label input is not a readable regular file: $source"
+  LC_ALL=C grep -q '[^[:space:]]' "$source" 2>/dev/null || \
+    die_input 'E_GITDEPLOY_INPUT' "$label input must not be empty: $source"
+
+  if [[ ! -e $target && ! -L $target ]]; then
+    return 0
+  fi
+  [[ ! -L $target ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $target"
+  [[ -f $target && -r $target ]] || die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $target"
+  if ! cmp -s -- "$source" "$target"; then
+    die_input 'E_SECRET_ROTATION' "$target already exists and differs; automatic secret rotation is not supported"
+  fi
+}
+
+preflight_github_secret_files() {
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  github_secret_copy_must_match_if_present \
+    "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
+    "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
+    'GitHub App private key'
+  github_secret_copy_must_match_if_present \
+    "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
+    "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
+    'GitHub webhook secret'
+}
+
 write_github_secret_files() {
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
     return 0
   fi
+  preflight_github_secret_files
   atomic_copy_file \
     "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
     "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
@@ -906,6 +955,7 @@ write_env_configuration() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   preflight_cloudflare_secret_files
+  preflight_github_secret_files
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     log_info "dry-run: would write $OPENFLARE_ENV_FILE (mode 0600)"

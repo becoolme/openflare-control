@@ -77,6 +77,15 @@ services:
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       PLANE_SIGNING_SECRET_FILE: /run/secrets/plane_signing_secret
       PLANE_SECRETS_KEY_FILE: /run/secrets/plane_secrets_key
+      # Optional GitHub webhook ingress preparation. Empty means disabled;
+      # the installer writes these exact container paths only when the
+      # operator explicitly opts into gitdeploy. Compose has no per-service
+      # conditional secrets, so the disabled mount source is a zero-byte
+      # regular file. If someone points these variables at that placeholder,
+      # envSecret fails closed on the empty file instead of enabling a known
+      # webhook secret.
+      GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-}
+      GITHUB_WEBHOOK_SECRET_FILE: ${GITHUB_WEBHOOK_SECRET_FILE:-}
       PLANE_BUNDLE_DIR: /data/bundles
       PORT: '8787'
       # Cosmetic: hello.js prints the host-side curl with this port.
@@ -85,6 +94,8 @@ services:
       - plane_admin_token
       - plane_signing_secret
       - plane_secrets_key
+      - github_app_private_key
+      - github_webhook_secret
     ports: ['${PLANE_BIND:-127.0.0.1}:8787:8787']
     volumes: ['plane-bundles:/data/bundles']
     # C1: DB access on `backend`; Traefik/remote-cell access on `default`.
@@ -572,6 +583,19 @@ secrets:
     file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/cloudflare_zone_api_token
   cloudflare_dns_api_token:
     file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/cloudflare_dns_api_token
+  # Optional GitHub integration material. Docker Compose cannot attach a
+  # secret to an always-on service only when a profile is enabled, so the
+  # disabled default is the checked-in zero-byte regular file
+  # scripts/install/gitdeploy-disabled-empty-secret. The plane's
+  # GITHUB_*_FILE variables are empty in that state and never read it. The
+  # one-click installer rewrites these source variables to files under
+  # OPENFLARE_CONFIG_ROOT/secrets only for an explicit gitdeploy install;
+  # secret contents never pass through environment interpolation or the
+  # rendered compose model.
+  github_app_private_key:
+    file: ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE:-./scripts/install/gitdeploy-disabled-empty-secret}
+  github_webhook_secret:
+    file: ${OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE:-./scripts/install/gitdeploy-disabled-empty-secret}
 
 volumes:
   plane-db:

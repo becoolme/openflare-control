@@ -724,6 +724,8 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 # OPENFLARE_ACME_CA_SERVER_NAME=pebble
 ```
 
+当前实现状态：`OPENFLARE_ENABLE_GIT_DEPLOY=1` 仍会返回 `E_INTEGRATION_GAP`。installer、compose 和 edge 只落地 webhook ingress/secret 契约；没有 `git-runner` 和隔离 build service 前，GitHub push auto-deploy 不是可用安装功能。
+
 `OPENFLARE_ACME_CA_CERTIFICATES` 是逗号分隔的**宿主机 PEM 路径**（对应 `--acme-ca-certificates`）。installer 不假定这些路径在容器内可见：
 
 - 安装前 fail-closed 校验：文件必须存在、非 symlink、可读，内容是可解析的 PEM 证书 bundle，且不包含私钥材料；
@@ -744,8 +746,8 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 | `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN` | `CF_DNS_API_TOKEN` secret 文件 |
 | `OPENFLARE_VERSION` | `OPENFLARE_IMAGE_TAG` |
 | `OPENFLARE_ENABLE_UPDATER=1` | `COMPOSE_PROFILES` 加入 `update`，并确保 `OPENFLARE_UPDATER_TOKEN` 存在 |
-| `OPENFLARE_ENABLE_GIT_DEPLOY=1` | `COMPOSE_PROFILES` 加入 `gitdeploy`，并确保 GitHub App secret files 存在 |
-| `OPENFLARE_GITHUB_WEBHOOK_HOST` | 渲染 hooks exact route；未启用 gitdeploy 时不生成 |
+| `OPENFLARE_ENABLE_GIT_DEPLOY=1` | 当前仍 fail-closed；目标映射是 `COMPOSE_PROFILES` 加入 `gitdeploy`，并确保 GitHub App secret files 存在 |
+| `OPENFLARE_GITHUB_WEBHOOK_HOST` | 渲染 `github-webhook.yml` 中的 hooks exact route；未启用 gitdeploy 时该文件不存在 |
 | `OPENFLARE_GITHUB_APP_ID` | plane GitHub App 配置 |
 | `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载 |
 | `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载 |
@@ -927,7 +929,7 @@ NAT/split-horizon 环境必须允许手动指定。
 - `https://<probe>.<worker-base-domain>` 返回预期响应；
 - unknown subdomain 不触发新证书，并返回 404/502；
 - `api.<base>/api/v1/*` 不可达；
-- 启用 gitdeploy 时，`hooks.<base>` 只接受 webhook path 的 POST，错误签名返回 401/403，其他 path 不可达；
+- 当前 `gitdeploy` end-to-end 仍 fail-closed，因此 hooks 验证不是可执行安装 post-check；M6 目标行为是 `hooks.<base>` 只接受 webhook path 的 POST，错误签名返回 401/403，其他 path 不可达；
 - proxied 模式下，源站直连检查：
 
   ```sh
@@ -1145,7 +1147,7 @@ hooks.example.com  ──exact route──▶ plane webhook endpoint
 hooks.example.com
 ```
 
-它仍是一级子域名，因此一条 `*.example.com` DNS 记录和现有证书模型可以覆盖；第一版按 console/api 一样使用 exact certificate。启用 GitHub 自动部署时生成路由：
+它仍是一级子域名，因此一条 `*.example.com` DNS 记录和现有证书模型可以覆盖；第一版按 console/api 一样使用 exact certificate。启用 GitHub ingress preparation 时，installer 在 Traefik dynamic directory 中单独生成 `github-webhook.yml`：
 
 ```yaml
 rule: 'Host(`hooks.example.com`) && Path(`/api/integrations/github/webhook`) && Method(`POST`)'
@@ -1153,8 +1155,8 @@ rule: 'Host(`hooks.example.com`) && Path(`/api/integrations/github/webhook`) && 
 
 要求：
 
-- 未启用 GitHub integration 时不生成该 router；
-- 其他 path 一律不可达；
+- 未启用 GitHub integration 时不生成该 router 或 `github-webhook.yml`；
+- 其他 path 一律不可达，plane 管理 API 不得暴露；
 - 必须使用 raw body 校验 `X-Hub-Signature-256`；
 - `X-GitHub-Delivery` 作为 idempotency key 唯一存储；
 - webhook endpoint 不依赖 console Basic Auth，但也不能泄露 plane admin token；
@@ -1178,6 +1180,8 @@ private key 使用：
 GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key
 GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret
 ```
+
+当前 compose 实现中，Docker Compose 不能按 profile 条件化 always-on plane 的 secret mount；禁用时 source 是零字节占位文件且上述变量为空，启用时 installer 才把 source 指到 `$OPENFLARE_CONFIG_ROOT/secrets` 下的外部文件。secret 内容不进入 `.env` 或 `docker compose config` 输出。
 
 plane 用 App private key mint 短期 installation token。token 只交给 `git-runner` 做 clone/status，不进入 build container，不持久化到 job 日志。
 
@@ -1330,14 +1334,16 @@ GitHub commit status：
 COMPOSE_PROFILES=tls,update,gitdeploy
 ```
 
-新增服务/镜像：
+目标服务/镜像：
 
 ```text
 openflare-git-runner    # job executor
 openflare-git-builder   # ephemeral build image
 ```
 
-要求：
+当前 compose 尚未包含这两个服务/镜像；仅包含 plane 的 GitHub secret mount 和 hooks ingress preparation。updater reconcile 当前也只管理 `edge-routes.yml`，不管理可选的 `github-webhook.yml`。因此 `gitdeploy` end-to-end 仍必须 fail closed，不得把 webhook 入队能力宣传为完整自动部署。
+
+目标要求：
 
 - `gitdeploy` 默认关闭；
 - 在 gitdeploy 组件中只有 runner 需要 Docker socket；除 updater 外不得新增其他常驻高权限服务，且必须在 UI/docs 明确这一点；

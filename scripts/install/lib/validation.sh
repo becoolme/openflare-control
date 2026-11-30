@@ -420,10 +420,18 @@ validate_input_configuration() {
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH is required when gitdeploy is enabled'
     validate_absolute_env_path_or_die OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
     validate_absolute_env_path_or_die OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
+    [[ ! -L $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH && ! -L $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'GitHub App secret input paths must not be symlinks'
     [[ -f $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH && -r $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH ]] || \
       die_input 'E_GITDEPLOY_INPUT' "GitHub App private key is not readable: $OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH"
     [[ -f $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH && -r $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH ]] || \
       die_input 'E_GITDEPLOY_INPUT' "GitHub webhook secret is not readable: $OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH"
+    LC_ALL=C grep -q '[^[:space:]]' "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 2>/dev/null || \
+      die_input 'E_GITDEPLOY_INPUT' 'GitHub App private key must not be empty'
+    LC_ALL=C grep -q '[^[:space:]]' "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 2>/dev/null || \
+      die_input 'E_GITDEPLOY_INPUT' 'GitHub webhook secret must not be empty'
+    register_secret_value "$(cat "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH")"
+    register_secret_value "$(cat "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH")"
   fi
 
   # Exact management routes must not be swallowed by the tenant wildcard.
