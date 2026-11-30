@@ -115,6 +115,23 @@ export class PlaneClient {
   }
 
   /**
+   * Extend the execution lease without a state event. The returned job DTO
+   * carries the fresh lease plus any operator cancellation request.
+   *
+   * @param {string} jobId
+   * @param {string} runnerId
+   */
+  async heartbeatJob(jobId, runnerId) {
+    const payload = await this.request(
+      'POST',
+      `/api/internal/git-deploy/jobs/${encodeURIComponent(jobId)}/heartbeat`,
+      { runnerId },
+      'heartbeat'
+    )
+    return this.dataObject(payload, 'heartbeat').job
+  }
+
+  /**
    * @param {string} jobId
    * @param {string} runnerId
    * @param {'BUILDING' | 'UPLOADING' | 'DEPLOYING' | 'VERIFYING'} state

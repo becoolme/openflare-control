@@ -67,6 +67,62 @@ test('plane client calls claim/state/complete/fail with bearer auth and exact bo
   })
 })
 
+test('plane client heartbeat posts the owning runner and decodes the lease response', async () => {
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  const jobDto = {
+    deploymentId: testDeploymentId,
+    status: 'BUILDING',
+    leaseExpiresAt: '2026-01-01T00:15:00.000Z',
+    heartbeatAt: '2026-01-01T00:00:10.000Z',
+    cancelRequestedAt: null,
+  }
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    timeoutMs: 1000,
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(200, { data: { job: jobDto } })
+    },
+  })
+
+  const job = await client.heartbeatJob(testDeploymentId, 'runner-test')
+  assert.deepEqual(job, jobDto)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0]?.init.method, 'POST')
+  assert.equal(
+    calls[0]?.url,
+    `http://plane.test/api/internal/git-deploy/jobs/${testDeploymentId}/heartbeat`
+  )
+  assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), { runnerId: 'runner-test' })
+  const headers = /** @type {Record<string, string>} */ (calls[0]?.init.headers)
+  assert.equal(headers.authorization, `Bearer ${testToken}`)
+})
+
+test('heartbeat fencing rejections surface the plane code for supervision decisions', async () => {
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    fetchImpl: async () =>
+      jsonResponse(409, {
+        data: null,
+        error: {
+          code: 'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED',
+          message: 'deployment runner lease has expired',
+        },
+      }),
+  })
+  try {
+    await client.heartbeatJob(testDeploymentId, 'runner-test')
+    assert.fail('expected heartbeat rejection')
+  } catch (error) {
+    const object = /** @type {{ status?: number, planeCode?: string }} */ (error)
+    assert.equal(object.status, 409)
+    assert.equal(object.planeCode, 'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+  }
+})
+
 test('plane API errors expose status and plane code without copying the bearer token', async () => {
   const client = new PlaneClient({
     baseUrl: 'http://plane.test',

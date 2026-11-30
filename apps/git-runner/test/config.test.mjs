@@ -73,6 +73,94 @@ test('plane admin token is only the documented transitional fallback', () => {
   assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_TOKEN: '' })), /TOKEN.*required/)
 })
 
+test('the narrow runner token always wins over a simultaneously configured admin token', () => {
+  const narrow = 'narrow-runner-token-0123456789abcdef'
+  const admin = 'plane-admin-token-0123456789abcdef'
+  const config = loadConfig(
+    baseEnv({
+      GIT_RUNNER_TOKEN: narrow,
+      PLANE_ADMIN_TOKEN: admin,
+    })
+  )
+  assert.equal(config.bearerToken, narrow)
+  assert.equal(config.bearerTokenName, 'GIT_RUNNER_TOKEN')
+})
+
+test('identical runner and admin tokens fail closed without leaking either value', () => {
+  const shared = 'shared-credential-0123456789abcdef'
+  try {
+    loadConfig(
+      baseEnv({
+        GIT_RUNNER_TOKEN: shared,
+        PLANE_ADMIN_TOKEN: shared,
+      })
+    )
+    assert.fail('expected identical credentials to be rejected')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    assert.match(message, /must differ/)
+    assert.equal(
+      message.includes(shared),
+      false,
+      'the validation error must never copy credential material'
+    )
+  }
+})
+
+test('identical file-based runner token and env admin token are also rejected', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ofgit-tokens-'))
+  try {
+    const shared = 'shared-credential-0123456789abcdef'
+    const tokenFile = join(dir, 'runner-token')
+    await writeFile(tokenFile, `${shared}\n`)
+    assert.throws(
+      () =>
+        loadConfig(
+          baseEnv({
+            GIT_RUNNER_TOKEN: '',
+            GIT_RUNNER_TOKEN_FILE: tokenFile,
+            PLANE_ADMIN_TOKEN: shared,
+          })
+        ),
+      /must differ/
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('heartbeat interval and lease margin are configurable with bounded validation', () => {
+  const config = loadConfig(baseEnv())
+  assert.equal(config.heartbeatIntervalMs, 10_000)
+  assert.equal(config.leaseMarginMs, 5_000)
+
+  const custom = loadConfig(
+    baseEnv({
+      GIT_RUNNER_HEARTBEAT_INTERVAL_MS: '2000',
+      GIT_RUNNER_LEASE_MARGIN_MS: '1500',
+    })
+  )
+  assert.equal(custom.heartbeatIntervalMs, 2000)
+  assert.equal(custom.leaseMarginMs, 1500)
+
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_HEARTBEAT_INTERVAL_MS: '100' })),
+    /GIT_RUNNER_HEARTBEAT_INTERVAL_MS/
+  )
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_HEARTBEAT_INTERVAL_MS: '120000' })),
+    /GIT_RUNNER_HEARTBEAT_INTERVAL_MS/
+  )
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_LEASE_MARGIN_MS: '-1' })),
+    /GIT_RUNNER_LEASE_MARGIN_MS/
+  )
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_LEASE_MARGIN_MS: 'abc' })),
+    /GIT_RUNNER_LEASE_MARGIN_MS/
+  )
+})
+
 test('config validates security-relevant build and URL inputs', () => {
   const config = loadConfig(baseEnv())
   assert.equal(config.build.networkEgress, 'internal')

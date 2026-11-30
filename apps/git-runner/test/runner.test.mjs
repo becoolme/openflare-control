@@ -29,6 +29,14 @@ function planeMock(options = {}) {
     /**
      * @param {string} jobId
      * @param {string} runnerId
+     */
+    async heartbeatJob(jobId, runnerId) {
+      calls.push({ type: 'heartbeat', jobId, runnerId })
+      return {}
+    },
+    /**
+     * @param {string} jobId
+     * @param {string} runnerId
      * @param {string} state
      * @param {Record<string, unknown>} patch
      */
