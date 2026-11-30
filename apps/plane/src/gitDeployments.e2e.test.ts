@@ -281,6 +281,30 @@ maybe('GitHub git-deploy plane foundation', () => {
     )
   }
 
+  /**
+   * Emulate exactly what the atomic artifact deploy fence writes: the
+   * VERIFYING transition plus activation coordinates in one mutation. The
+   * real fence is covered end-to-end in gitDeploymentArtifacts.e2e.test.ts;
+   * foundation tests use this to reach VERIFYING honestly.
+   */
+  async function simulateDeployFence(
+    deploymentId: string,
+    coordinates: { versionId: string; artifactDigest: string; planeRevision: number }
+  ): Promise<void> {
+    await pool.query(
+      `update plane_git_deployments
+          set status='VERIFYING', version_id=$2, artifact_digest=$3, plane_revision=$4,
+              lease_expires_at=now() + interval '15 minutes', updated_at=now()
+        where deployment_id=$1 and status='DEPLOYING'`,
+      [deploymentId, coordinates.versionId, coordinates.artifactDigest, coordinates.planeRevision]
+    )
+    await pool.query(
+      `insert into plane_git_deployment_events (deployment_id, state, step, message)
+       values ($1, 'VERIFYING', 'deploy', 'artifact version activated and published')`,
+      [deploymentId]
+    )
+  }
+
   async function eventsFor(deploymentId: string): Promise<any[]> {
     const result = await pool.query(
       'select * from plane_git_deployment_events where deployment_id=$1 order by event_id asc',
@@ -930,7 +954,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       ).status
     ).toBe(400)
 
-    for (const state of ['BUILDING', 'UPLOADING', 'DEPLOYING', 'VERIFYING'] as const) {
+    for (const state of ['BUILDING', 'UPLOADING', 'DEPLOYING'] as const) {
       const updated = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/state`, {
         runnerId: 'runner-a',
         state,
@@ -941,7 +965,49 @@ maybe('GitHub git-deploy plane foundation', () => {
       expect(updated.body.data.job.status).toBe(state)
     }
 
+    // The runner-driven endpoint must never enter VERIFYING: only the atomic
+    // artifact deploy fence may, or completion coordinates could be fabricated.
+    const fenceBypass = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/state`, {
+      runnerId: 'runner-a',
+      state: 'VERIFYING',
+    })
+    expect(fenceBypass.status).toBe(409)
+    expect(fenceBypass.body.error.code).toBe('VRT_GIT_DEPLOYMENT_INVALID_TRANSITION')
+
+    // Completion is impossible before VERIFYING at all.
     const digest = artifactDigest()
+    const unfenced = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/complete`, {
+      runnerId: 'runner-a',
+      versionId: 'fabricated',
+      artifactDigest: digest,
+      planeRevision: 1,
+    })
+    expect(unfenced.status).toBe(409)
+    expect(unfenced.body.error.code).toBe('VRT_GIT_DEPLOYMENT_INVALID_TRANSITION')
+
+    // Defense in depth: even if a row ever reached VERIFYING without
+    // coordinates, completion must not fabricate them.
+    await pool.query(
+      `update plane_git_deployments set status='VERIFYING' where deployment_id=$1`,
+      [deploymentId]
+    )
+    const coordinateless = await api(
+      'POST',
+      `/api/internal/git-deploy/jobs/${deploymentId}/complete`,
+      { runnerId: 'runner-a', versionId: 'fabricated', artifactDigest: digest, planeRevision: 1 }
+    )
+    expect(coordinateless.status).toBe(409)
+    expect(coordinateless.body.error.code).toBe('VRT_GIT_DEPLOYMENT_NOT_DEPLOYED')
+    await pool.query(
+      `update plane_git_deployments set status='DEPLOYING' where deployment_id=$1`,
+      [deploymentId]
+    )
+
+    await simulateDeployFence(deploymentId, {
+      versionId: 'version-1',
+      artifactDigest: digest,
+      planeRevision: 42,
+    })
     const complete = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/complete`, {
       runnerId: 'runner-a',
       versionId: 'version-1',
@@ -1114,13 +1180,18 @@ maybe('GitHub git-deploy plane foundation', () => {
     const enqueued = await webhook(payloadFor(fixture, commitSha()))
     const deploymentId = enqueued.body.data.deploymentId
     await api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-a' })
-    for (const state of ['BUILDING', 'UPLOADING', 'DEPLOYING', 'VERIFYING'] as const) {
+    for (const state of ['BUILDING', 'UPLOADING', 'DEPLOYING'] as const) {
       const updated = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/state`, {
         runnerId: 'runner-a',
         state,
       })
       expect(updated.status).toBe(200)
     }
+    await simulateDeployFence(deploymentId, {
+      versionId: 'version-expiry',
+      artifactDigest: artifactDigest(),
+      planeRevision: 1,
+    })
     await expireLease(deploymentId)
 
     // Even a well-formed completion is fenced off after ownership expires:

@@ -71,8 +71,17 @@ const TRANSITIONS: Record<GitDeploymentStatus, readonly GitDeploymentStatus[]> =
   CLONING: ['BUILDING', 'FAILED', 'CANCELED'],
   BUILDING: ['UPLOADING', 'FAILED', 'CANCELED'],
   UPLOADING: ['DEPLOYING', 'FAILED', 'CANCELED'],
-  DEPLOYING: ['VERIFYING', 'FAILED', 'CANCELED'],
-  VERIFYING: ['SUCCEEDED', 'FAILED', 'CANCELED'],
+  // VERIFYING is deliberately absent here: the only writer of
+  // DEPLOYING→VERIFYING is the atomic artifact-deploy fence, which performs
+  // the transition inside its own activation/publication transaction. If the
+  // runner-driven endpoint could enter VERIFYING, it could then complete with
+  // fabricated coordinates — defeating the fence.
+  DEPLOYING: ['FAILED', 'CANCELED'],
+  // CANCELED is deliberately absent here: reaching VERIFYING is atomic proof
+  // that activation committed, so an exact pre-activation cancellation can no
+  // longer exist. Post-activation cancellation is an honest manual-review
+  // failure instead.
+  VERIFYING: ['SUCCEEDED', 'FAILED'],
   SUCCEEDED: [],
   FAILED: [],
   SUPERSEDED: [],
@@ -612,10 +621,13 @@ async function expireGitDeploymentLeasesWithClient(
       attemptCount < GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS &&
       !hasQueuedReplacement
 
-    if (canRequeue && cancelRequested) {
-      // Cancellation of a still-local attempt is immediate once the crashed
-      // owner loses the lease; there is no external deployment side effect to
-      // misrepresent. The cancel request is therefore not carried into a retry.
+    if (cancelRequested && status !== 'VERIFYING') {
+      // Exact cancellation is sound for every pre-VERIFYING state, not just
+      // the reclaimable ones: the activation fence and the VERIFYING
+      // transition commit in one atomic transaction, and the fence rejects
+      // cancel-requested jobs — so observing any earlier state is proof that
+      // no activation ever committed. This holds regardless of whether the
+      // attempt would otherwise have been requeued.
       await client.query(
         `update plane_git_deployments
             set status='CANCELED', error_code='CANCELED',
@@ -1269,24 +1281,33 @@ export async function completeGitDeployment(
     }
     assertRunner(row, input.runnerId)
     assertLeaseActive(row)
-    // Once the artifact deploy fence has written the externally visible
-    // activation coordinates, completion may acknowledge them but never
-    // overwrite them with a different result.
-    if (row.version_id != null && text(row.version_id) !== input.versionId) {
+    // The artifact deploy fence writes the externally visible activation
+    // coordinates atomically with the VERIFYING transition — the only legal
+    // way to enter this state. Completion therefore always acknowledges
+    // pre-existing coordinates; if they are absent the job never activated
+    // and the caller is attempting to fabricate a deployment result.
+    if (row.version_id == null || row.artifact_digest == null || row.plane_revision == null) {
+      throw new VrtControlError(
+        409,
+        'deployment has no activated coordinates; completion without the artifact deploy fence is not possible',
+        'VRT_GIT_DEPLOYMENT_NOT_DEPLOYED'
+      )
+    }
+    if (text(row.version_id) !== input.versionId) {
       throw new VrtControlError(
         409,
         'completion versionId does not match the deployed job result',
         'VRT_GIT_DEPLOYMENT_RESULT_MISMATCH'
       )
     }
-    if (row.artifact_digest != null && text(row.artifact_digest) !== input.artifactDigest) {
+    if (text(row.artifact_digest) !== input.artifactDigest) {
       throw new VrtControlError(
         409,
         'completion artifactDigest does not match the deployed job result',
         'VRT_GIT_DEPLOYMENT_RESULT_MISMATCH'
       )
     }
-    if (row.plane_revision != null && numberValue(row.plane_revision) !== input.planeRevision) {
+    if (numberValue(row.plane_revision) !== input.planeRevision) {
       throw new VrtControlError(
         409,
         'completion planeRevision does not match the deployed job result',
@@ -1361,6 +1382,17 @@ export async function failGitDeployment(
     assertRunner(row, input.runnerId)
     assertLeaseActive(row)
     const cancellationAcknowledged = input.errorCode === 'CANCELED'
+    if (cancellationAcknowledged && current === 'VERIFYING') {
+      // VERIFYING is reachable only through the atomic activation fence, so
+      // the deployment is already live and an exact pre-activation outcome no
+      // longer exists. The honest outcome is a manual-review failure code
+      // that retains the activation truth.
+      throw new VrtControlError(
+        409,
+        'deployment already activated; exact cancellation is impossible after activation',
+        'VRT_GIT_DEPLOYMENT_ACTIVATION_COMMITTED'
+      )
+    }
     if (cancellationAcknowledged && row.cancel_requested_at == null) {
       throw new VrtControlError(
         409,
