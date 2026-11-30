@@ -24,7 +24,7 @@ import {
  * tests can assert the precise API sequence and the exact bytes/bodies that
  * crossed the trust boundary.
  *
- * @param {{ claimJob?: unknown, resolveResponse?: Record<string, unknown>, cancelOnStates?: Set<string>, probeStatus?: number, probeHeaders?: Record<string, string>, probeFail?: boolean, deployFencingReject?: boolean, deployAmbiguousFailure?: boolean, uploadFencingReject?: boolean }} [options]
+ * @param {{ claimJob?: unknown, resolveResponse?: Record<string, unknown>, cancelOnStates?: Set<string>, probeStatus?: number, probeHeaders?: Record<string, string>, probeFail?: boolean, probeHangs?: boolean, deployFencingReject?: boolean, deployAmbiguousFailure?: boolean, uploadFencingReject?: boolean }} [options]
  */
 function planeHttpDouble(options = {}) {
   /** @type {{ method: string, path: string, body: unknown, bytes: Uint8Array | null, headers: Record<string, string> }[]} */
@@ -56,12 +56,24 @@ function planeHttpDouble(options = {}) {
       headers: { 'content-type': 'application/json' },
     })
 
+  /** @type {string | null} */
+  let cancelRevealedAt = null
   /** @type {typeof fetch} */
   const fetchImpl = async (url, init) => {
     const target = new URL(String(url))
     // The verification probe is the only non-plane traffic.
     if (!target.hostname.endsWith('plane.test')) {
       if (options.probeFail) throw new Error('connect ECONNREFUSED')
+      if (options.probeHangs) {
+        return new Promise((resolve, reject) => {
+          const signal = init?.signal
+          if (signal?.aborted) {
+            reject(new Error('aborted'))
+            return
+          }
+          signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+      }
       return new Response('worker response', {
         status: options.probeStatus ?? 200,
         headers: options.probeHeaders ?? {},
@@ -93,6 +105,7 @@ function planeHttpDouble(options = {}) {
     if (stateMatch) {
       const state = /** @type {Record<string, unknown>} */ (body).state
       const cancel = options.cancelOnStates?.has(/** @type {string} */ (state))
+      if (cancel) cancelRevealedAt = '2026-01-01T00:00:00.000Z'
       return json({
         data: {
           job: planeJobDto({
@@ -103,7 +116,7 @@ function planeHttpDouble(options = {}) {
       })
     }
     if (path.endsWith('/heartbeat')) {
-      return json({ data: { job: planeJobDto() } })
+      return json({ data: { job: planeJobDto({ cancelRequestedAt: cancelRevealedAt }) } })
     }
     if (path.endsWith('/resources/resolve')) {
       return json({ data: resolution })
@@ -125,6 +138,9 @@ function planeHttpDouble(options = {}) {
       return json({ data: { digest: uploadMatch[2] } }, 201)
     }
     if (path.endsWith('/deploy')) {
+      if (options.cancelOnStates?.has('VERIFYING')) {
+        cancelRevealedAt = '2026-01-01T00:00:00.000Z'
+      }
       if (options.deployFencingReject) {
         return json(
           {
@@ -242,7 +258,7 @@ async function integrationFixture(options = {}) {
   /** @type {Record<string, unknown>[]} */
   const buildCalls = []
   const service = new GitRunnerService({
-    config: testConfig({ runnerId: 'runner-test' }),
+    config: testConfig({ runnerId: 'runner-test', ...(options.config ?? {}) }),
     planeClient,
     githubClient: /** @type {never} */ ({
       async createInstallationToken() {
@@ -329,7 +345,6 @@ test('full real-pipeline execution: exact API sequence, exact bytes, honest comp
       'upload:manifest',
       'state:DEPLOYING',
       'deploy',
-      'state:VERIFYING',
       'complete',
     ])
 
@@ -432,7 +447,8 @@ test('cancellation revealed before the deploy boundary is exact CANCELED even wi
 
 test('cancellation after activation is a typed manual-review failure carrying live coordinates', async () => {
   const harness = await integrationFixture({
-    plane: { claimJob: testJob(), cancelOnStates: new Set(['VERIFYING']) },
+    config: { heartbeatIntervalMs: 5 },
+    plane: { claimJob: testJob(), cancelOnStates: new Set(['VERIFYING']), probeHangs: true },
   })
   try {
     const result = await harness.service.runOnce()

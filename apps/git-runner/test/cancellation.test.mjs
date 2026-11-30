@@ -624,7 +624,7 @@ test('an uncanceled job with a cooperative pipeline still succeeds end to end', 
   assert.equal(result.outcome, 'succeeded')
   assert.deepEqual(
     planeCallSequence(fixture.plane.calls).filter((entry) => entry !== 'heartbeat'),
-    ['claim', 'BUILDING', 'UPLOADING', 'DEPLOYING', 'VERIFYING', 'complete']
+    ['claim', 'BUILDING', 'UPLOADING', 'DEPLOYING', 'complete']
   )
   assert.equal(fixture.workspaceState.cleaned, 1)
 })

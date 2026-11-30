@@ -181,7 +181,7 @@ test('successful execution claims once, transitions in order, completes with dep
 
   assert.deepEqual(
     fixture.plane.calls.map((call) => (call.type === 'state' ? call.state : call.type)),
-    ['claim', 'BUILDING', 'UPLOADING', 'DEPLOYING', 'VERIFYING', 'complete']
+    ['claim', 'BUILDING', 'UPLOADING', 'DEPLOYING', 'complete']
   )
   for (const call of fixture.plane.calls) {
     if (call.type !== 'claim') assert.equal(call.runnerId, 'runner-test')
