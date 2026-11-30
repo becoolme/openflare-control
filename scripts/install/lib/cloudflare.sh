@@ -665,6 +665,28 @@ cloudflare_confirm_dns_mutation_or_die() {
     die_input 'E_DNS_CONFIRMATION' '--create-dns in non-interactive mode requires --yes' "$INSTALLER_EXIT_NOINPUT"
 }
 
+# Re-reads the wildcard A record state after an ambiguous mutation response
+# and classifies it against the desired end state. A mutation response is
+# ambiguous when the request may have been applied without the installer
+# observing the result (network failure, or a 429/5xx that Cloudflare may
+# have processed partially). Retrying blindly could duplicate a create or
+# fight a concurrent operator change, so every retry decision is based on
+# freshly re-read record state.
+cloudflare_classify_wildcard_state() {
+  local desired_proxied=$1
+
+  cloudflare_query_dns_type_or_die "$CF_WORKER_ZONE_ID" A "$CF_WILDCARD_NAME"
+  if ((CF_DNS_QUERY_COUNT == 0)); then
+    CF_WILDCARD_STATE=absent
+  elif ((CF_DNS_QUERY_COUNT > 1)); then
+    CF_WILDCARD_STATE=ambiguous
+  elif [[ ${CF_DNS_QUERY_CONTENTS[0]} == "$OPENFLARE_PUBLIC_IPV4" && ${CF_DNS_QUERY_PROXIED[0]} == "$desired_proxied" ]]; then
+    CF_WILDCARD_STATE=converged
+  else
+    CF_WILDCARD_STATE=diverged
+  fi
+}
+
 cloudflare_apply_wildcard_mutation_or_die() {
   local action=$1
   local record_id=${2:-}
@@ -674,6 +696,7 @@ cloudflare_apply_wildcard_mutation_or_die() {
   local response="$INSTALLER_TMPDIR/cloudflare-dns-mutation-response.json"
   local flat="$INSTALLER_TMPDIR/cloudflare-dns-mutation-response.flat"
   local path method diff
+  local attempt max_attempts=3 ambiguous sleep_seconds
 
   if [[ $action == create ]]; then
     method=POST
@@ -702,17 +725,79 @@ cloudflare_apply_wildcard_mutation_or_die() {
       "$CF_WILDCARD_NAME" "$OPENFLARE_PUBLIC_IPV4" "$ttl" "$proxied" >"$body_file"
   fi
 
-  if ! cloudflare_api_request "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN" "$method" "$path" "$response" "$body_file"; then
-    die_unavailable 'E_CLOUDFLARE_API' "unable to reach Cloudflare API while applying wildcard DNS mutation for $CF_WILDCARD_NAME"
-  fi
-  cloudflare_response_flat_or_die "$response" "wildcard DNS mutation for $CF_WILDCARD_NAME" "$flat" 'DNS Write'
-  log_verbose 'Cloudflare wildcard DNS change applied; re-reading authoritative record state'
+  for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+    ambiguous=0
+    if cloudflare_api_request "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN" "$method" "$path" "$response" "$body_file"; then
+      case $CF_HTTP_STATUS in
+        429|5[0-9][0-9])
+          # The request may still have been applied server-side; the response
+          # body cannot be trusted as the final word, so re-read first.
+          ambiguous=1
+          ;;
+        *)
+          # A deterministic API response: either success or a precise,
+          # non-retryable error taxonomy (permission, validation, ...).
+          cloudflare_response_flat_or_die "$response" "wildcard DNS mutation for $CF_WILDCARD_NAME" "$flat" 'DNS Write'
+          log_verbose 'Cloudflare wildcard DNS change applied; re-reading authoritative record state'
+          return 0
+          ;;
+      esac
+    else
+      # Network failure: the mutation may or may not have been applied.
+      ambiguous=1
+    fi
+
+    ((ambiguous == 1)) || die_input 'E_CLOUDFLARE_DNS' 'internal mutation retry state error'
+    cloudflare_classify_wildcard_state "$proxied"
+    case $CF_WILDCARD_STATE in
+      converged)
+        log_verbose 'wildcard DNS mutation already converged; treating the ambiguous response as success'
+        return 0
+        ;;
+      absent)
+        if [[ $action == update ]]; then
+          die_input 'E_CLOUDFLARE_DNS' "wildcard A record for $CF_WILDCARD_NAME disappeared during mutation; refusing to recreate it implicitly"
+        fi
+        # create: the record is still absent, so re-posting cannot duplicate.
+        ;;
+      diverged)
+        if [[ $action == create ]]; then
+          die_input 'E_CLOUDFLARE_DNS' "a conflicting A record appeared for $CF_WILDCARD_NAME during creation; refusing to retry blindly"
+        fi
+        # update: PATCH re-asserts the exact same desired state, so repeating
+        # it against a diverged record is idempotent.
+        ;;
+      ambiguous)
+        die_input 'E_CLOUDFLARE_DNS' "multiple A records exist for $CF_WILDCARD_NAME after an ambiguous mutation response; refusing to retry"
+        ;;
+    esac
+
+    if ((attempt < max_attempts)); then
+      sleep_seconds=$((1 << (attempt - 1)))
+      log_verbose "wildcard DNS $action ambiguous after attempt $attempt/$max_attempts; retrying in ${sleep_seconds}s"
+      sleep "$sleep_seconds"
+    fi
+  done
+
+  die_unavailable 'E_CLOUDFLARE_API' "wildcard DNS $action for $CF_WILDCARD_NAME did not complete after $max_attempts attempts; re-run the installer to reconcile"
+}
+
+# This release is deliberately IPv4-only at the edge: Traefik publishes
+# 0.0.0.0 port bindings and the installer validates exactly one wildcard A
+# record. A wildcard or exact AAAA record would steer happy-eyeballs IPv6
+# clients (and Cloudflare edge origin connections in proxied mode) at an
+# address family the installation cannot serve, so its presence is a
+# deliberate operator-actionable failure rather than an internal-looking one.
+cloudflare_ipv6_unsupported_or_die() {
+  local name=$1
+  die_input 'E_IPV6_UNSUPPORTED' \
+    "AAAA record exists for $name, but this release is IPv4-only; remove the AAAA record and re-run, or wait for dual-stack support"
 }
 
 cloudflare_validate_wildcard_state_or_die() {
   cloudflare_query_dns_type_or_die "$CF_WORKER_ZONE_ID" AAAA "$CF_WILDCARD_NAME"
   if ((CF_DNS_QUERY_COUNT > 0)); then
-    die_input 'E_CLOUDFLARE_DNS' "AAAA record exists for $CF_WILDCARD_NAME, but this installer validates IPv4 only; remove it or reconcile IPv6 manually"
+    cloudflare_ipv6_unsupported_or_die "$CF_WILDCARD_NAME"
   fi
   cloudflare_query_dns_type_or_die "$CF_WORKER_ZONE_ID" CNAME "$CF_WILDCARD_NAME"
   if ((CF_DNS_QUERY_COUNT > 0)); then
@@ -738,7 +823,7 @@ cloudflare_reconcile_wildcard_or_die() {
 
   cloudflare_query_dns_type_or_die "$CF_WORKER_ZONE_ID" AAAA "$CF_WILDCARD_NAME"
   if ((CF_DNS_QUERY_COUNT > 0)); then
-    die_input 'E_CLOUDFLARE_DNS' "AAAA record exists for $CF_WILDCARD_NAME, but this installer validates IPv4 only; remove it or reconcile IPv6 manually"
+    cloudflare_ipv6_unsupported_or_die "$CF_WILDCARD_NAME"
   fi
   cloudflare_query_dns_type_or_die "$CF_WORKER_ZONE_ID" CNAME "$CF_WILDCARD_NAME"
   if ((CF_DNS_QUERY_COUNT > 0)); then
@@ -791,8 +876,11 @@ cloudflare_inspect_exact_host_or_die() {
   aaaa_count=$CF_DNS_QUERY_COUNT
   cloudflare_query_dns_type_or_die "$zone_id" CNAME "$host"
   cname_count=$CF_DNS_QUERY_COUNT
-  if ((aaaa_count > 0 || cname_count > 0)); then
-    die_input 'E_CLOUDFLARE_DNS' "$host has an exact AAAA/CNAME record that shadows wildcard coverage; this installer requires one exact IPv4 A record or wildcard-only coverage"
+  if ((aaaa_count > 0)); then
+    cloudflare_ipv6_unsupported_or_die "$host"
+  fi
+  if ((cname_count > 0)); then
+    die_input 'E_CLOUDFLARE_DNS' "$host has an exact CNAME record that shadows wildcard coverage; this installer requires one exact IPv4 A record or wildcard-only coverage"
   fi
 
   cloudflare_query_dns_type_or_die "$zone_id" A "$host"
@@ -1292,17 +1380,40 @@ cloudflare_dig_authoritative_probe() {
   return 0
 }
 
+# Probes one DNS name with bounded propagation polling. Freshly mutated
+# records need time to reach authoritative nameservers and recursive caches,
+# so both probes retry a few times instead of treating the first inconsistent
+# answer as final. Once the attempts are exhausted the exact error semantics
+# of the underlying probe are preserved byte-for-byte: the subshell-captured
+# die message is replayed and the same exit status is reproduced.
 cloudflare_probe_dns_name_or_die() {
   local name=$1
   local proxied=$2
   local name_servers=$3
-  local body="$INSTALLER_TMPDIR/dns-probe-$RANDOM.json"
-  local flat="$INSTALLER_TMPDIR/dns-probe-$RANDOM.flat"
-  local dig_rc=0
+  local probe_id="$$-$RANDOM"
+  local body="$INSTALLER_TMPDIR/dns-probe-$probe_id.json"
+  local flat="$INSTALLER_TMPDIR/dns-probe-$probe_id.flat"
+  local validate_err="$INSTALLER_TMPDIR/dns-probe-$probe_id.err"
+  local dig_rc=0 dig_attempt dig_max_attempts=4 dig_interval=2
+  local attempt max_attempts=6 interval=5 probe_rc probe_status
 
   if command_exists dig; then
-    cloudflare_dig_authoritative_probe "$name" "$proxied" "$name_servers"
-    dig_rc=$?
+    dig_rc=1
+    for ((dig_attempt = 1; dig_attempt <= dig_max_attempts; dig_attempt++)); do
+      # The probe result is a status, not a fatal error: it must be captured
+      # through a condition context so set -e does not abort the installer
+      # before the polling loop can decide.
+      if cloudflare_dig_authoritative_probe "$name" "$proxied" "$name_servers"; then
+        dig_rc=0
+      else
+        dig_rc=$?
+      fi
+      ((dig_rc == 0)) && break
+      if ((dig_attempt < dig_max_attempts)); then
+        log_verbose "authoritative DNS probe for $name not yet consistent (attempt $dig_attempt/$dig_max_attempts); retrying in ${dig_interval}s"
+        sleep "$dig_interval"
+      fi
+    done
     case $dig_rc in
       0) log_verbose "authoritative DNS probe passed for $name" ;;
       1) die_unavailable 'E_DNS_PROBE' "unable to obtain an authoritative A answer for $name from Cloudflare nameservers" ;;
@@ -1312,8 +1423,35 @@ cloudflare_probe_dns_name_or_die() {
     log_verbose 'dig is unavailable; Cloudflare API remains the authoritative record check and only recursive propagation is probed'
   fi
 
-  cloudflare_doh_query_a_or_die "$name" "$body" "$flat"
-  cloudflare_validate_dns_answer_or_die "$flat" "$name" "$proxied" 'public recursive probe'
+  probe_rc=1
+  probe_status=1
+  for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+    # Same set -e constraint as the authoritative probe: the subshell carries
+    # the die-ing validation, so its status must be captured in a condition
+    # context for the polling loop to survive individual failures.
+    if (
+      cloudflare_doh_query_a_or_die "$name" "$body" "$flat"
+      cloudflare_validate_dns_answer_or_die "$flat" "$name" "$proxied" 'public recursive probe'
+    ) 2>"$validate_err"; then
+      probe_status=0
+    else
+      probe_status=$?
+    fi
+    if ((probe_status == 0)); then
+      probe_rc=0
+      break
+    fi
+    if ((attempt < max_attempts)); then
+      log_verbose "recursive DNS probe for $name not yet consistent (attempt $attempt/$max_attempts); retrying in ${interval}s"
+      sleep "$interval"
+    fi
+  done
+  if ((probe_rc != 0)); then
+    # Replay the final probe failure exactly as the underlying validation
+    # produced it, preserving the precise error code, message, and exit status.
+    cat "$validate_err" >&2
+    exit "$probe_status"
+  fi
 }
 
 dns_validation_hook() {

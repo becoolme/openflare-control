@@ -253,21 +253,84 @@ validate_stage_or_die() {
   esac
 }
 
+# A custom/private ACME CA certificate must be a readable PEM bundle in which
+# every certificate block parses. openssl crl2pkcs7 reads all certificates in
+# the file and fails on any malformed block, but silently accepts input with
+# no certificate blocks at all, so the presence check is a separate gate.
+validate_acme_ca_pem_file_or_die() {
+  local name=$1
+  local path=$2
+  local openssl_err
+
+  [[ -e $path || -L $path ]] || die_input 'E_ACME_INPUT' "$name does not exist: $path"
+  [[ -f $path && -r $path ]] || \
+    die_input 'E_ACME_INPUT' "$name is not a readable regular file: $path"
+  if ! grep -q -- '-----BEGIN CERTIFICATE-----' "$path" 2>/dev/null; then
+    die_input 'E_ACME_INPUT' "$name contains no PEM certificate block: $path"
+  fi
+  if grep -q -- 'PRIVATE KEY-----' "$path" 2>/dev/null; then
+    die_input 'E_ACME_INPUT' "$name contains private key material; pass the CA certificate bundle only: $path"
+  fi
+  if ! command_exists openssl; then
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'openssl is required to validate ACME CA certificates'
+  fi
+  if ! openssl_err=$(openssl crl2pkcs7 -nocrl -certfile "$path" 2>&1 >/dev/null); then
+    log_verbose "openssl rejected $path: ${openssl_err//$'\n'/ }"
+    die_input 'E_ACME_INPUT' "$name is not a parseable PEM certificate bundle: $path"
+  fi
+}
+
+# OPENFLARE_ACME_CA_CERTIFICATES input is a comma-separated list of operator
+# host PEM paths. The installer copies them into the config root and exposes
+# them to Traefik at stable installer-managed container paths; only those
+# container paths reach the renderer and the generated env file.
+#
+# A generated env file stores those container paths, so reconfiguration loads
+# them back as installer-managed references instead of host paths. Such a
+# reference is only honored for non-explicit input (never CLI/environment
+# input), must align with its list position, and requires the previously
+# copied PEM in the config root to still exist and parse.
 validate_acme_test_ca_inputs_or_die() {
   local list=${OPENFLARE_ACME_CA_CERTIFICATES:-}
   local -a certificate_paths=()
-  local certificate_path
+  local certificate_path index=0 managed_copy input_explicit=0
+
+  if input_is_explicit OPENFLARE_ACME_CA_CERTIFICATES; then
+    input_explicit=1
+  fi
 
   INSTALLER_ACME_CA_CERTIFICATES=()
+  INSTALLER_ACME_CA_HOST_CERTIFICATES=()
   if [[ -n $list ]]; then
     [[ $list != *[[:space:]]* ]] || \
       die_input 'E_ACME_INPUT' 'OPENFLARE_ACME_CA_CERTIFICATES must not contain whitespace'
     IFS=',' read -r -a certificate_paths <<<"$list"
+    # Shape checks come before file-content checks so a malformed list fails
+    # with the precise input error instead of an unrelated file error.
     for certificate_path in "${certificate_paths[@]}"; do
       [[ -n $certificate_path ]] || \
         die_input 'E_ACME_INPUT' 'OPENFLARE_ACME_CA_CERTIFICATES contains an empty path'
       validate_absolute_env_path_or_die OPENFLARE_ACME_CA_CERTIFICATES "$certificate_path"
-      INSTALLER_ACME_CA_CERTIFICATES+=("$certificate_path")
+    done
+    for certificate_path in "${certificate_paths[@]}"; do
+      if [[ $input_explicit == 0 && $certificate_path =~ ^/acme-ca/ca-([0-9]+)\.pem$ ]]; then
+        if ((10#${BASH_REMATCH[1]} != index)); then
+          die_input 'E_ACME_INPUT' \
+            "installer-managed ACME CA certificate reference is out of sequence: $certificate_path; re-supply the host PEM path with --acme-ca-certificates"
+        fi
+        managed_copy="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-$index.pem"
+        if [[ ! -e $managed_copy ]]; then
+          die_input 'E_ACME_INPUT' \
+            "installer-copied ACME CA certificate is missing: $managed_copy; re-supply the host PEM path with --acme-ca-certificates"
+        fi
+        validate_acme_ca_pem_file_or_die OPENFLARE_ACME_CA_CERTIFICATES "$managed_copy"
+        INSTALLER_ACME_CA_HOST_CERTIFICATES+=("$managed_copy")
+      else
+        validate_acme_ca_pem_file_or_die OPENFLARE_ACME_CA_CERTIFICATES "$certificate_path"
+        INSTALLER_ACME_CA_HOST_CERTIFICATES+=("$certificate_path")
+      fi
+      INSTALLER_ACME_CA_CERTIFICATES+=("/acme-ca/ca-$index.pem")
+      index=$((index + 1))
     done
   fi
 

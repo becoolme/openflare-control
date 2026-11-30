@@ -151,6 +151,12 @@ test('traefik service shape matches the file-provider contract', { skip: skipCom
   assert.equal(dynamicMount.source, fixture.dynamicDir)
   assert.equal(dynamicMount.read_only, true)
 
+  const acmeCaMount = binds['/acme-ca']
+  assert.ok(acmeCaMount, 'custom ACME CA certificate dir mount missing')
+  assert.equal(acmeCaMount.type, 'bind')
+  assert.equal(acmeCaMount.source, join(fixture.configRoot, 'acme-ca'))
+  assert.equal(acmeCaMount.read_only, true)
+
   const acmeMount = binds['/acme']
   assert.ok(acmeMount, 'ACME storage mount missing')
   assert.equal(acmeMount.type, 'volume')
@@ -250,13 +256,18 @@ test('compose source declares fail-closed mounts and file-backed secrets', () =>
   const volumes = source.services.traefik.volumes
   const byTarget = Object.fromEntries(volumes.map((volume) => [volume.target, volume]))
 
-  for (const target of ['/etc/traefik/traefik.yml', '/dynamic']) {
+  for (const target of ['/etc/traefik/traefik.yml', '/dynamic', '/acme-ca']) {
     const mount = byTarget[target]
     assert.ok(mount, `${target} mount missing from compose source`)
     assert.equal(mount.type, 'bind')
     assert.equal(mount.read_only, true)
     assert.equal(mount.bind?.create_host_path, false, `${target} must fail closed when absent`)
   }
+  assert.match(
+    byTarget['/acme-ca'].source,
+    /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/acme-ca$/,
+    'custom ACME CA dir source is derived from the config root'
+  )
   assert.match(
     byTarget['/etc/traefik/traefik.yml'].source,
     /^\$\{OPENFLARE_TRAEFIK_STATIC_CONFIG:-/,

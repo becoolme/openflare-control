@@ -260,11 +260,11 @@ unique (hostname, worker_id)
 | --- | --- | --- | --- |
 | `A` | `*` | 服务器 IPv4 | Proxied 或 DNS only |
 
-如果使用 IPv6，还需要：
+第一版明确只支持 IPv4：
 
-| 类型 | 名称 | 值 | 代理状态 |
-| --- | --- | --- | --- |
-| `AAAA` | `*` | 服务器 IPv6 | Proxied 或 DNS only |
+- Traefik 只发布 `0.0.0.0` 的 80/443 绑定，installer 只验证 wildcard `A` 记录；
+- 如果 wildcard 或 console/api 精确 host 上已存在 `AAAA` 记录，IPv6 客户端（以及 proxied 模式下 Cloudflare 边缘回源）会被导向安装无法服务的地址族，installer 会以 `E_IPV6_UNSUPPORTED` 明确失败，提示先删除 `AAAA` 记录，而不是给出内部错误；
+- 不支持 IPv6-only / NAT64 环境；双栈支持留待后续版本单独设计和实测。
 
 说明：
 
@@ -368,7 +368,8 @@ token 只写入服务器本地 secret 文件，权限 `0600`，不得写入日�
 installer 调用 Cloudflare API 验证：
 
 - zone 存在且 active；
-- wildcard `A`/`AAAA` 记录存在；
+- wildcard `A` 记录存在且唯一；
+- wildcard 或精确 host 上不得存在 `AAAA` 记录（IPv4-only，见 §7.1）；
 - 记录值等于 installer 探测到的公网 IP；
 - `proxied` 状态明确；
 - console/api host 若使用精确记录，也逐一检查；
@@ -397,6 +398,12 @@ installer 可以创建或更新目标 `*` 记录。边界必须固定：
 - TTY 下要求确认，非交互模式需要显式 `--yes`；
 - 操作写入安装日志，但不得记录 token。
 
+变更请求的重试必须是有界且安全的，绝不盲目重试歧义变更：
+
+- GET 请求遇到 429/5xx/网络失败时按有界指数退避重试；
+- 变更（POST/PATCH）响应歧义时——网络失败，或 429/5xx 等 Cloudflare 可能已部分处理的状态——先重新读取记录状态再决策：已收敛到目标状态则视为成功；create 仅在记录仍不存在时重试（避免重复创建）；update 重复同一目标状态的 PATCH 是幂等的；出现冲突或多条记录时 fail closed；
+- 重试次数有上限，耗尽后给出明确错误，提示重新运行 installer reconcile，而不是无限循环或静默成功。
+
 ### 7.7 DNS propagation 和负路径
 
 DNS 检查需要考虑：
@@ -405,9 +412,10 @@ DNS 检查需要考虑：
 - 随机 wildcard probe；
 - console/api 精确 host probe；
 - split-horizon DNS；
-- IPv6-only 或 NAT64 环境；
 - 动态公网 IP；
 - hairpin NAT 不可用时，服务器内部访问公网域名可能失败。
+
+刚变更的记录需要时间到达权威 nameserver 和递归缓存，因此 DNS probe 不做单次检查：权威 `dig` probe 和递归 resolver probe 都按有界次数和间隔轮询（秒级间隔、总时长约半分钟上限），收敛即通过；耗尽后报出与单次检查完全一致的精确错误——刚创建的 wildcard 记录传播滞后是暂时现象，但 TTL 较长的旧记录缓存可能超出轮询窗口，此时失败信息必须让 operator 能判断是传播未完成还是配置错误。
 
 proxied 模式下，解析到 Cloudflare IP 是预期行为，权威判断以 Cloudflare API 中的 origin 内容和 proxy 状态为准。
 
@@ -710,7 +718,18 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 # OPENFLARE_GITHUB_APP_ID=123456
 # OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=/secure/github-app.pem
 # OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=/secure/github-webhook-secret
+# 私有/测试 ACME CA（如 Pebble），生产 Let's Encrypt 不需要：
+# OPENFLARE_ACME_CA_SERVER=https://pebble.example.internal:14000/dir
+# OPENFLARE_ACME_CA_CERTIFICATES=/secure/pebble-ca.pem
+# OPENFLARE_ACME_CA_SERVER_NAME=pebble
 ```
+
+`OPENFLARE_ACME_CA_CERTIFICATES` 是逗号分隔的**宿主机 PEM 路径**（对应 `--acme-ca-certificates`）。installer 不假定这些路径在容器内可见：
+
+- 安装前 fail-closed 校验：文件必须存在、非 symlink、可读，内容是可解析的 PEM 证书 bundle，且不包含私钥材料；
+- installer 用原子写入把 PEM 复制到 `$OPENFLARE_CONFIG_ROOT/acme-ca/ca-<index>.pem`（目录 `0700`、文件 `0600`），多余的旧 index 副本会被清理，operator 自己放的其他文件不受影响；
+- compose 把该目录只读挂载到 Traefik 的 `/acme-ca`（`create_host_path: false`，缺失时 fail closed）；渲染器只接受 `/acme-ca/ca-N.pem` 形式的 installer 托管路径，operator 主机路径永远不会进入渲染配置或 `.env`；
+- `.env` 中持久化的是容器路径，reconfigure/重复安装不显式传参时会沿用已复制的副本；副本被人工删除时 fail closed，提示用 `--acme-ca-certificates` 重新提供主机 PEM 路径。
 
 ### 10.2 installer → compose/Traefik 映射
 
@@ -813,13 +832,13 @@ flags 优先于环境变量；非交互模式缺必填项时 fail fast。
 - root 或 sudo；
 - `uname -m`；
 - 内存、磁盘；
-- 80/443 是否空闲；
+- 80/443 是否空闲——若已被 openflare-all-in-one compose project 自己占用（重复安装/reconfigure），不算冲突；被其他进程或无关容器占用则 fail closed 并显示占用者；
 - git/curl/openssl/ca-certificates 是否存在；
 - 系统时钟是否明显偏移；
 - 是否能访问 GitHub/GHCR/Cloudflare API/Let’s Encrypt；
 - 是否在 LXC/container 中运行；
 - 防火墙/安全组是否允许入站 80/443；
-- IPv6-only、动态 IP 和 NAT 环境必须有显式 override。
+- 动态 IP 和 NAT 环境必须有显式 override；IPv6-only 环境明确不支持（见 §7.1）。
 
 第一版只承诺 `linux/amd64`。在最开始检测 `uname -m`；非 amd64 直接退出，不能装到一半才失败。
 
@@ -1419,7 +1438,7 @@ install.sh.sha256
 CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 
 1. 启动 Pebble；
-2. 配置 Traefik CA server/CA cert；
+2. 通过 `--acme-ca-server`/`--acme-ca-certificates` 传入宿主机 PEM 路径，验证 installer 复制、渲染和 `/acme-ca` 挂载链路（见 §10.1）；
 3. 注入测试 DNS provider/validation hook；
 4. 启动 all-in-one；
 5. 创建 probe worker；
@@ -1427,7 +1446,8 @@ CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 7. 断言证书 SAN 是 wildcard；
 8. 断言未知 subdomain 不触发额外证书请求；
 9. 断言 console exact cert 行为符合第一版设计；
-10. 分别测试干净 ACME storage 和已有 wildcard 两种启动顺序。
+10. 分别测试干净 ACME storage 和已有 wildcard 两种启动顺序；
+11. 负路径：缺失/畸形/含私钥的 PEM fail closed，渲染配置只出现 `/acme-ca/ca-N.pem` 托管路径。
 
 真实 Cloudflare + Let’s Encrypt staging 作为手动 release verification。
 
@@ -1485,14 +1505,15 @@ CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 
 | 场景 | 行为 |
 | --- | --- |
-| wildcard DNS 不存在 | 安装器停止，打印需要添加的 `A`/`AAAA` 记录 |
+| wildcard DNS 不存在 | 安装器停止，打印需要添加的 `A` 记录 |
+| wildcard/精确 host 存在 `AAAA` 记录 | `E_IPV6_UNSUPPORTED` 明确失败，提示先删除记录（第一版 IPv4-only） |
 | DNS 指向错误 IP | 安装器停止或等待，不启动假成功状态 |
 | Cloudflare token 无权限 | fail fast，说明需要的最小权限 |
-| Cloudflare API 429 | 指数退避，最终给出明确错误 |
+| Cloudflare API 429/5xx/网络失败 | GET 有界指数退避；歧义变更先重读记录状态再决定安全重试，耗尽后给出明确错误 |
 | Proxied 但 SSL mode 不是 Full (strict) | fail closed 或要求人工确认，不得默认成功 |
 | partial/CNAME setup | 明确不支持 proxied wildcard |
 | CAA 不允许 Let’s Encrypt | 安装前提示/失败 |
-| 80/443 被占用 | 安装前失败，显示占用进程 |
+| 80/443 被占用 | 安装前失败，显示占用进程；重复安装时端口若已被 openflare-all-in-one compose project 自己占用则不算冲突 |
 | worker 名称是保留 label | plane 返回 400/409，不创建 worker |
 | worker hostname 冲突 | plane 返回 409，不覆盖已有 hostname |
 | ACME 失败 | Traefik 日志可见，安装器不宣称 HTTPS ready |
@@ -1593,7 +1614,7 @@ CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 7. 是否未来支持 apex→console redirect；
 8. console/api 是否在后续版本复用 wildcard certificate；
 9. 不可信多租户是否强制拆 worker 根域；
-10. 第一版是否支持 IPv6-only / 动态公网 IP；
+10. 第一版是否支持 IPv6-only / 动态公网 IP（已决定：不支持——第一版 IPv4-only，已有 `AAAA` 记录按 §7.1 fail closed，双栈留待后续单独设计）；
 11. 是否允许 installer 自动修改 Cloudflare SSL/TLS mode；
 12. 是否使用 Cloudflare Origin CA 作为 proxied-only 替代路径；
 13. 是否需要保留 hello worker，还是完全改用随机 probe worker；

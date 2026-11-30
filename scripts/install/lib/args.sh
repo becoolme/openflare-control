@@ -46,7 +46,8 @@ Advanced options:
   --traefik-static-config PATH
   --traefik-dynamic-dir PATH
   --acme-ca-server URL
-  --acme-ca-certificates LIST   comma-separated container PEM paths for test CAs
+  --acme-ca-certificates LIST   comma-separated host PEM paths copied into the
+                                installation for a private/test CA
   --acme-ca-server-name HOST    TLS server name override for a private/test CA
   --traefik-log-level LEVEL     DEBUG, INFO, WARN, or ERROR (default WARN)
   --reserved-worker-labels LIST
@@ -92,6 +93,7 @@ installer_init_defaults() {
   INSTALLER_ASSUME_YES=${OPENFLARE_INSTALLER_ASSUME_YES:-0}
   INSTALLER_DNS_CHECK_SKIPPED=0
   INSTALLER_ACME_CA_CERTIFICATES=()
+  INSTALLER_ACME_CA_HOST_CERTIFICATES=()
   INSTALLER_TRAEFIK_TRUSTED_IPS=()
 
   OPENFLARE_INSTALL_DIR=${OPENFLARE_INSTALL_DIR:-/opt/openflare}

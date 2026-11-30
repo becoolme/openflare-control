@@ -523,6 +523,17 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Custom/private ACME CA certificates (Pebble and similar test CAs).
+      # The installer copies operator PEMs into this config-root directory
+      # atomically and the rendered static config references only the stable
+      # container paths /acme-ca/ca-<index>.pem. The directory stays empty
+      # when the production Let's Encrypt trust chain is used.
+      - type: bind
+        source: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/acme-ca
+        target: /acme-ca
+        read_only: true
+        bind:
+          create_host_path: false
       # ACME account key + issued certificates. Traefik creates acme.json
       # (mode 0600) on first boot; never delete this volume on upgrade.
       - traefik-acme:/acme
