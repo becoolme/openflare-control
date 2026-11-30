@@ -182,6 +182,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
                    union all select index_id from plane_vectorize_indexes where team_id=$1
                    union all select queue_id from plane_queues where team_id=$1
                    union all select hyperdrive_id from plane_hyperdrives where team_id=$1
+                   union all select stream_id from plane_k2_streams where team_id=$1
                  ))`,
         [id]
       )
@@ -193,6 +194,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_r2_buckets where team_id=$1', [id])
       await client.query('delete from plane_kv_namespaces where team_id=$1', [id])
       await client.query('delete from plane_queues where team_id=$1', [id])
+      await client.query('delete from plane_k2_streams where team_id=$1', [id])
       await client.query('delete from plane_asset_manifests where team_id=$1', [id])
       await client.query('delete from plane_asset_objects where team_id=$1', [id])
       const deleted = await client.query('delete from plane_teams where team_id=$1', [id])

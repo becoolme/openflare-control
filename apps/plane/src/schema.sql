@@ -246,6 +246,15 @@ create table if not exists plane_queues (
   unique (team_id, cluster_id, name)
 );
 
+create table if not exists plane_k2_streams (
+  stream_id text primary key,
+  team_id text not null,
+  cluster_id text not null,
+  name text not null,
+  created_at timestamptz not null default now(),
+  unique (team_id, cluster_id, name)
+);
+
 create table if not exists plane_do_classes (
   worker_id text not null references plane_workers(id) on delete cascade,
   class_name text not null,
