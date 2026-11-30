@@ -439,6 +439,8 @@ validate_input_configuration() {
       die_input 'E_GITDEPLOY_INPUT' 'GitHub webhook secret must not be empty'
     register_secret_value "$(cat "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH")"
     register_secret_value "$(cat "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH")"
+    [[ $OPENFLARE_GIT_VERIFY_PROBE == public || $OPENFLARE_GIT_VERIFY_PROBE == off ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_VERIFY_PROBE must be public or off'
     [[ $OPENFLARE_GIT_BUILDER_EGRESS == internal || $OPENFLARE_GIT_BUILDER_EGRESS == bridge ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_EGRESS must be internal or bridge'
     [[ $OPENFLARE_GIT_BUILDER_CPUS =~ ^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$ ]] || \

@@ -60,6 +60,7 @@ Advanced options:
   --git-builder-memory LIMIT      default 512m
   --git-builder-pids-limit N      default 128
   --git-builder-timeout-ms MS     default 600000
+  --git-verify-probe MODE       public (default) or off
 
 Flags override environment variables. Secret tokens should be supplied through
 the environment rather than command-line arguments.
@@ -76,7 +77,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
-    OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS
+    OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE
   )
 
   for var in "${tracked[@]}"; do
@@ -116,6 +117,7 @@ installer_init_defaults() {
   OPENFLARE_GIT_BUILDER_MEMORY=${OPENFLARE_GIT_BUILDER_MEMORY:-512m}
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=${OPENFLARE_GIT_BUILDER_PIDS_LIMIT:-128}
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=${OPENFLARE_GIT_BUILDER_TIMEOUT_MS:-600000}
+  OPENFLARE_GIT_VERIFY_PROBE=${OPENFLARE_GIT_VERIFY_PROBE:-public}
   OPENFLARE_ACME_CA_SERVER=${OPENFLARE_ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
   OPENFLARE_ACME_CA_CERTIFICATES=${OPENFLARE_ACME_CA_CERTIFICATES:-}
   OPENFLARE_ACME_CA_SERVER_NAME=${OPENFLARE_ACME_CA_SERVER_NAME:-}
@@ -201,6 +203,8 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_GIT_BUILDER_PIDS_LIMIT=1 ;;
       --git-builder-timeout-ms|--git-builder-timeout-ms=*)
         INPUT_EXPLICIT_OPENFLARE_GIT_BUILDER_TIMEOUT_MS=1 ;;
+      --git-verify-probe|--git-verify-probe=*)
+        INPUT_EXPLICIT_OPENFLARE_GIT_VERIFY_PROBE=1 ;;
     esac
   done
 }
@@ -465,6 +469,14 @@ installer_parse_args() {
         ;;
       --git-builder-timeout-ms=*)
         OPENFLARE_GIT_BUILDER_TIMEOUT_MS=${arg#*=}
+        ;;
+      --git-verify-probe)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_GIT_VERIFY_PROBE=$1
+        ;;
+      --git-verify-probe=*)
+        OPENFLARE_GIT_VERIFY_PROBE=${arg#*=}
         ;;
       --reserved-worker-labels)
         shift

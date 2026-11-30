@@ -27,6 +27,7 @@ import { hasControlCharacters } from './text.mjs'
  * @property {string} ofBinary
  * @property {number} artifactVerifyTimeoutMs
  * @property {string | null} workerBaseDomain
+ * @property {'public' | 'off'} verifyProbeMode
  * @property {number} verifyProbeTimeoutMs
  * @property {number} verifyProbeWindowMs
  * @property {object} build
@@ -150,6 +151,23 @@ function validateWorkerBaseDomain(value) {
     throw new Error('GIT_RUNNER_WORKER_BASE_DOMAIN must not be an IP address')
   }
   return normalized
+}
+
+/**
+ * Operator-controlled verification probe mode. `public` is the default HTTPS
+ * reachability probe; `off` is the deliberate escape hatch for hosts where no
+ * public path back to the managed ingress exists. Any other value fails
+ * closed at startup rather than silently picking a behavior.
+ *
+ * @param {string | undefined} value
+ * @returns {'public' | 'off'}
+ */
+function validateVerifyProbeMode(value) {
+  if (value === undefined || value === '') return 'public'
+  if (value !== 'public' && value !== 'off') {
+    throw new Error('GIT_RUNNER_VERIFY_PROBE must be public or off')
+  }
+  return value
 }
 
 /** @param {string} value */
@@ -334,6 +352,12 @@ export function loadConfig(env = process.env) {
       env.GIT_RUNNER_WORKER_BASE_DOMAIN !== undefined && env.GIT_RUNNER_WORKER_BASE_DOMAIN !== ''
         ? validateWorkerBaseDomain(env.GIT_RUNNER_WORKER_BASE_DOMAIN)
         : null,
+    // Deliberate operator escape hatch for NAT/hairpin-restricted hosts where
+    // the public HTTPS probe cannot succeed even though activation committed.
+    // `off` never fabricates reachability: verification records state the
+    // probe was disabled. The default stays the honest public probe; nothing
+    // auto-disables it on failure.
+    verifyProbeMode: validateVerifyProbeMode(env.GIT_RUNNER_VERIFY_PROBE),
     verifyProbeTimeoutMs: integerInRange(
       env.GIT_RUNNER_VERIFY_PROBE_TIMEOUT_MS,
       'GIT_RUNNER_VERIFY_PROBE_TIMEOUT_MS',

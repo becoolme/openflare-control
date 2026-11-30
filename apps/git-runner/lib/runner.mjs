@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { conciseText, failurePayloadForError, PlaneApiError, RunnerError } from './errors.mjs'
 import { validateArtifactDeploymentResult, validateGitDeploymentJob } from './job.mjs'
+import { buildLogTailMetadata } from './logTail.mjs'
 import { CANCELED_ERROR_CODE, LeaseSupervisor, systemClock } from './supervision.mjs'
 
 /** @param {number} ms */
@@ -359,7 +360,10 @@ export class GitRunnerService {
         step: 'build',
         message: 'build started',
       })
-      await this.buildExecutor.execute({
+      // The bounded redacted tails the executor returns are carried into the
+      // completion metadata below. They are never a complete build log; the
+      // hard serialized cap is enforced when the metadata object is assembled.
+      const buildOutcome = await this.buildExecutor.execute({
         job,
         repoDir: workspace.repoDir,
         artifactDir: workspace.artifactDir,
@@ -427,10 +431,32 @@ export class GitRunnerService {
       // terminal job cannot be canceled.
       supervisor.assertActive('complete')
       supervisor.stop()
+      // The bounded tail is recorded only when the executor actually produced
+      // tail data; an executor result without tail fields must not fabricate
+      // empty-output evidence. When present the object is hard-capped in
+      // serialized form inside buildLogTailMetadata and redacted again with
+      // the rest of the completion metadata.
+      const outcomeRecord =
+        buildOutcome !== null && typeof buildOutcome === 'object'
+          ? /** @type {Record<string, unknown>} */ (buildOutcome)
+          : null
+      const hasTailData =
+        outcomeRecord !== null &&
+        (typeof outcomeRecord.stdoutTail === 'string' ||
+          typeof outcomeRecord.stderrTail === 'string')
       const metadata = redactedJsonObject(
         {
           artifact: deployed.metadata ?? {},
           verification: verification ?? null,
+          ...(hasTailData
+            ? {
+                buildLogTail: buildLogTailMetadata(
+                  /** @type {{ stdoutTail?: unknown, stderrTail?: unknown, outputTruncated?: unknown }} */ (
+                    outcomeRecord
+                  )
+                ),
+              }
+            : {}),
         },
         this.redactor
       )

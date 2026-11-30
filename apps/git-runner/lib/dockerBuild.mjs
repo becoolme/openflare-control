@@ -1,6 +1,7 @@
 import { isAbsolute } from 'node:path'
 import { conciseText, RunnerError } from './errors.mjs'
 import { isValidRootDirectory } from './job.mjs'
+import { buildLogTailMetadata, redactedLogTail } from './logTail.mjs'
 import { hasControlCharacters } from './text.mjs'
 
 /**
@@ -282,6 +283,25 @@ export class DockerBuildExecutor {
   }
 
   /**
+   * Bounded redacted genuine tails of the build process output. These are
+   * never a complete log: the process capture itself is byte-capped (and may
+   * already be truncated, as flagged), ANSI/control sequences are
+   * neutralized, registered control-plane/GitHub credentials are redacted,
+   * and only the end of each stream is kept because that is where build
+   * failures explain themselves.
+   *
+   * @param {import('./process.mjs').ProcessResult} result
+   * @returns {{ stdoutTail: string, stderrTail: string, outputTruncated: boolean }}
+   */
+  logTails(result) {
+    return {
+      stdoutTail: redactedLogTail(result.stdout, this.redactor),
+      stderrTail: redactedLogTail(result.stderr, this.redactor),
+      outputTruncated: result.outputTruncated,
+    }
+  }
+
+  /**
    * Execute one untrusted build inside a one-shot container on a per-job
    * network. Cleanup of both container and network is unconditional.
    *
@@ -353,18 +373,16 @@ export class DockerBuildExecutor {
       if (result.timedOut) {
         throw new RunnerError('BUILD_TIMEOUT', 'build exceeded the configured timeout', {
           step: 'build',
+          metadata: { buildLogTail: buildLogTailMetadata(this.logTails(result)) },
         })
       }
       if (result.code !== 0) {
         throw new RunnerError('BUILD_FAILED', this.failureDetail(result, 'build'), {
           step: 'build',
+          metadata: { buildLogTail: buildLogTailMetadata(this.logTails(result)) },
         })
       }
-      outcome = {
-        stdoutTail: conciseText(this.redactor?.redact(result.stdout) ?? '', 1000),
-        stderrTail: conciseText(this.redactor?.redact(result.stderr) ?? '', 1000),
-        outputTruncated: result.outputTruncated,
-      }
+      outcome = this.logTails(result)
     } catch (error) {
       primaryError = error
     }

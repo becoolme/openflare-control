@@ -205,13 +205,17 @@ maybe('git push to deployment: real runner against real plane', () => {
   })
 
   afterAll(async () => {
-    const nodeServer = server as unknown as {
-      close: (cb: () => void) => void
-      closeIdleConnections?: () => void
+    // beforeAll may have failed before the server or pool existed (for example
+    // a missing scratch database); teardown must never mask the real error.
+    if (server) {
+      const nodeServer = server as unknown as {
+        close: (cb: () => void) => void
+        closeIdleConnections?: () => void
+      }
+      nodeServer.closeIdleConnections?.()
+      await new Promise<void>((resolveClose) => nodeServer.close(() => resolveClose()))
     }
-    nodeServer.closeIdleConnections?.()
-    await new Promise<void>((resolveClose) => nodeServer.close(() => resolveClose()))
-    await pool.end()
+    if (pool) await pool.end()
     for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
   })
 

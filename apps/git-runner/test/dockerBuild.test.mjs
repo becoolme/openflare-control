@@ -268,3 +268,97 @@ test('runner shutdown aborts the build process but still removes container and n
   const cleanupNetwork = runner.calls.at(-1)
   assert.equal(cleanupNetwork?.options.signal, undefined, 'cleanup is not canceled by shutdown')
 })
+
+test('successful build returns genuine bounded tails keeping the end of each stream', async () => {
+  const longStdout = `build-start-${'x'.repeat(2000)}\nfinal-stdout-line`
+  const runner = fakeDockerRunner({
+    runResult: { code: 0, stdout: longStdout, stderr: 'warning: minor\nend-of-stderr' },
+  })
+  const executor = executorWith(runner)
+  const result = await executor.execute({
+    job: testJob(),
+    repoDir: '/tmp/ofgit-job/repo',
+    artifactDir: '/tmp/ofgit-job/artifact',
+  })
+  assert.equal(result.stdoutTail.endsWith('final-stdout-line'), true)
+  assert.equal(result.stdoutTail.startsWith('…'), true, 'oversized output is tail-cut with a marker')
+  assert.equal(result.stdoutTail.includes('build-start-'), false, 'the head is cut away')
+  assert.equal(result.stderrTail, 'warning: minor\nend-of-stderr')
+  assert.equal(result.outputTruncated, false)
+})
+
+test('tails are redacted and ANSI/control sequences never reach the stored output', async () => {
+  const redactor = new Redactor([testInstallationToken])
+  const runner = fakeDockerRunner({
+    runResult: {
+      code: 0,
+      stdout: `[32mok[0m leaked ${testInstallationToken}\tdone`,
+      stderr: '',
+    },
+  })
+  const executor = executorWith(runner, redactor)
+  const result = await executor.execute({
+    job: testJob(),
+    repoDir: '/tmp/ofgit-job/repo',
+    artifactDir: '/tmp/ofgit-job/artifact',
+  })
+  assert.equal(result.stdoutTail.includes(testInstallationToken), false)
+  assert.equal(result.stdoutTail.includes(''), false, 'no raw escape bytes survive')
+  assert.equal(result.stdoutTail.includes('\t'), false, 'control characters are neutralized')
+  assert.match(result.stdoutTail, /ok leaked \[redacted/)
+})
+
+test('build failure metadata carries the bounded redacted tail in honest tail-only shape', async () => {
+  const redactor = new Redactor([testInstallationToken])
+  const runner = fakeDockerRunner({
+    runResult: {
+      code: 17,
+      stdout: 'compile step output',
+      stderr: `error: token ${testInstallationToken} rejected\nfinal-error`,
+    },
+  })
+  const executor = executorWith(runner, redactor)
+  try {
+    await executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    })
+    assert.fail('expected build failure')
+  } catch (error) {
+    const object = /** @type {{ code?: string, metadata?: Record<string, unknown> }} */ (error)
+    assert.equal(object.code, 'BUILD_FAILED')
+    const tail = /** @type {Record<string, unknown>} */ (object.metadata?.buildLogTail)
+    assert.ok(tail, 'build failure metadata carries the log tail')
+    assert.equal(tail.complete, false)
+    assert.equal(tail.stdout, 'compile step output')
+    assert.equal(String(tail.stderr).includes(testInstallationToken), false)
+    assert.equal(String(tail.stderr).endsWith('final-error'), true)
+    assert.equal(
+      Buffer.byteLength(JSON.stringify(tail), 'utf8') <= 3072,
+      true,
+      'failure tail metadata respects the serialized hard cap'
+    )
+  }
+})
+
+test('build timeout metadata carries the partial bounded tail', async () => {
+  const runner = fakeDockerRunner({
+    runResult: { timedOut: true, code: null, signal: 'SIGTERM', stdout: 'partial work', stderr: '' },
+  })
+  const executor = executorWith(runner)
+  try {
+    await executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    })
+    assert.fail('expected build timeout')
+  } catch (error) {
+    const object = /** @type {{ code?: string, metadata?: Record<string, unknown> }} */ (error)
+    assert.equal(object.code, 'BUILD_TIMEOUT')
+    const tail = /** @type {Record<string, unknown>} */ (object.metadata?.buildLogTail)
+    assert.equal(tail?.stdout, 'partial work')
+    assert.equal(tail?.complete, false)
+  }
+})

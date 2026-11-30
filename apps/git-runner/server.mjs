@@ -60,6 +60,7 @@ try {
       processRunner,
       verifyTimeoutMs: config.artifactVerifyTimeoutMs,
       workerBaseDomain: config.workerBaseDomain,
+      probeMode: config.verifyProbeMode,
       probeTimeoutMs: config.verifyProbeTimeoutMs,
       probeWindowMs: config.verifyProbeWindowMs,
       redactor,
