@@ -33,7 +33,9 @@ function validTcpOrigin(origin: string): boolean {
     return (
       (url.protocol === 'postgres:' || url.protocol === 'postgresql:') &&
       url.hostname.length > 0 &&
-      url.pathname.length > 1
+      url.pathname.length > 1 &&
+      url.search.length === 0 &&
+      url.hash.length === 0
     )
   } catch {
     return false
