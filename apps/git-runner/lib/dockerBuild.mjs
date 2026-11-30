@@ -182,6 +182,10 @@ export function dockerRunArguments(spec) {
     '--rm',
     `--name=${spec.containerName}`,
     `--network=${spec.networkName}`,
+    '--label',
+    'openflare.component=git-build',
+    '--label',
+    `openflare.deployment=${spec.deploymentId}`,
     '--read-only',
     '--cap-drop=ALL',
     '--security-opt=no-new-privileges',
@@ -326,6 +330,34 @@ export class DockerBuildExecutor {
     let outcome = null
     /** @type {unknown} */
     let primaryError = null
+
+    // Pre-attempt reconciliation: a crashed runner can leak the fixed-name
+    // container/network, and a hung build container survives the process that
+    // owned its timeout. Remove leftovers before creating; genuine removal
+    // failures fail the attempt honestly instead of colliding later.
+    for (const args of [
+      ['rm', '--force', spec.containerName],
+      ['network', 'rm', spec.networkName],
+    ]) {
+      try {
+        const pre = await this.runDocker(args, 15_000)
+        const missing = /no such container|not found|no such network/i.test(pre.stderr)
+        if ((pre.code !== 0 || pre.timedOut) && !missing) {
+          throw new RunnerError(
+            'BUILD_INFRASTRUCTURE_FAILED',
+            `stale build ${args[0] === 'rm' ? 'container' : 'network'} could not be removed before retry`,
+            { step: 'build' }
+          )
+        }
+      } catch (cause) {
+        if (cause instanceof RunnerError) throw cause
+        throw new RunnerError(
+          'BUILD_INFRASTRUCTURE_FAILED',
+          'stale build resource cleanup could not be executed',
+          { cause, step: 'build' }
+        )
+      }
+    }
 
     try {
       let network
