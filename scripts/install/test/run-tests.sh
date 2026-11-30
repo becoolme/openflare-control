@@ -93,7 +93,9 @@ reset_tracked_input_marks() {
     OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME \
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
-    PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID; do
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
+    OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
+    OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -124,6 +126,12 @@ set_valid_inputs() {
   OPENFLARE_GITHUB_APP_ID=''
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
+  OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$TEST_TMP/gitrunner-workspace"
+  OPENFLARE_GIT_BUILDER_EGRESS=internal
+  OPENFLARE_GIT_BUILDER_CPUS=1
+  OPENFLARE_GIT_BUILDER_MEMORY=512m
+  OPENFLARE_GIT_BUILDER_PIDS_LIMIT=128
+  OPENFLARE_GIT_BUILDER_TIMEOUT_MS=600000
   OPENFLARE_VERSION=v1.2.3
   OPENFLARE_BASE_DOMAIN=example.com
   OPENFLARE_WORKER_BASE_DOMAIN=example.com
@@ -702,6 +710,15 @@ test_gitdeploy_env_and_secret_files() {
   assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_BUILDER_EGRESS=internal' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_BUILDER_MEMORY=512m' || return 1
+  if grep -Eq '^GIT_RUNNER_TOKEN=|^PLANE_GIT_RUNNER_TOKEN=' "$OPENFLARE_ENV_FILE"; then
+    test_fail 'raw scoped runner token rendered into env file'
+    return 1
+  fi
 
   local key_copy="$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
   local webhook_copy="$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
@@ -711,6 +728,12 @@ test_gitdeploy_env_and_secret_files() {
     test_fail 'GitHub App key copy content differs'; return 1; }
   cmp -s "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" "$webhook_copy" || {
     test_fail 'GitHub webhook secret copy content differs'; return 1; }
+
+  local runner_token_copy="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
+  assert_eq 600 "$(file_mode "$runner_token_copy")" 'git runner token file mode' || return 1
+  local runner_token_value
+  runner_token_value=$(cat "$runner_token_copy")
+  ((${#runner_token_value} >= 32)) || { test_fail 'generated git runner token is too short'; return 1; }
 
   cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/gitdeploy-env-before-repeat"
   write_env_configuration
@@ -936,12 +959,11 @@ test_integration_gap_fails_closed() {
   expect_failure_with 'dry-run plan is incomplete' integration_gaps_fail || return 1
   INTEGRATION_GAPS=()
 
-  # Ingress preparation must not masquerade as end-to-end push deployment:
-  # without git-runner and the isolated build service the feature remains
-  # fail-closed even though the webhook route/secret contract can be rendered.
+  # The runner/build service contract is wired; requesting gitdeploy must no
+  # longer be rejected as the old M6 missing-service integration gap.
   INSTALLER_DRY_RUN=0
   OPENFLARE_ENABLE_GIT_DEPLOY=1
-  expect_failure_with 'git-runner/build execution integration' assert_requested_feature_hooks || return 1
+  assert_requested_feature_hooks
   OPENFLARE_ENABLE_GIT_DEPLOY=0
 }
 

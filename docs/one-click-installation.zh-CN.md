@@ -724,7 +724,7 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 # OPENFLARE_ACME_CA_SERVER_NAME=pebble
 ```
 
-当前实现状态：`OPENFLARE_ENABLE_GIT_DEPLOY=1` 仍会返回 `E_INTEGRATION_GAP`。installer、compose 和 edge 只落地 webhook ingress/secret 契约；没有 `git-runner` 和隔离 build service 前，GitHub push auto-deploy 不是可用安装功能。
+当前实现状态：compose/installer 已接入 `git-runner` 与 `openflare-git-builder` 镜像，但 artifact-capable `of` 的上游 pin 仍标记为 `pending-upstream-merge`。在该 pin 变为公开可获取前，release workflow、`cut-release --check` 和镜像拉取都会 fail closed；不得把本安装路径宣传为已完成供应链验证。
 
 `OPENFLARE_ACME_CA_CERTIFICATES` 是逗号分隔的**宿主机 PEM 路径**（对应 `--acme-ca-certificates`）。installer 不假定这些路径在容器内可见：
 
@@ -746,11 +746,14 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 | `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN` | `CF_DNS_API_TOKEN` secret 文件 |
 | `OPENFLARE_VERSION` | `OPENFLARE_IMAGE_TAG` |
 | `OPENFLARE_ENABLE_UPDATER=1` | `COMPOSE_PROFILES` 加入 `update`，并确保 `OPENFLARE_UPDATER_TOKEN` 存在 |
-| `OPENFLARE_ENABLE_GIT_DEPLOY=1` | 当前仍 fail-closed；目标映射是 `COMPOSE_PROFILES` 加入 `gitdeploy`，并确保 GitHub App secret files 存在 |
+| `OPENFLARE_ENABLE_GIT_DEPLOY=1` | `COMPOSE_PROFILES` 加入 `gitdeploy`；写入 GitHub/受控 runner secret 文件路径、workspace 路径和 builder 资源/egress 配置 |
 | `OPENFLARE_GITHUB_WEBHOOK_HOST` | 渲染 `github-webhook.yml` 中的 hooks exact route；未启用 gitdeploy 时该文件不存在 |
 | `OPENFLARE_GITHUB_APP_ID` | plane GitHub App 配置 |
 | `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载 |
 | `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载 |
+| `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | runner job workspace；宿主机与容器内使用同一绝对路径，默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700` |
+| `OPENFLARE_GIT_BUILDER_EGRESS` | `internal`（默认，无出口）或 `bridge`（允许普通 bridge 出口）；无 per-domain allowlist |
+| `OPENFLARE_GIT_BUILDER_CPUS/MEMORY/PIDS_LIMIT/TIMEOUT_MS` | ephemeral build 容器资源/超时上限，默认值分别为 `1`、`512m`、`128`、`600000` |
 | `OPENFLARE_CONFIG_ROOT` | `/var/lib/openflare` |
 | `OPENFLARE_ENV_FILE` | `/var/lib/openflare/.env` |
 | `OPENFLARE_TRAEFIK_STATIC_CONFIG` | compose mount 路径 |
@@ -1341,15 +1344,22 @@ openflare-git-runner    # job executor
 openflare-git-builder   # ephemeral build image
 ```
 
-当前 compose 尚未包含这两个服务/镜像；仅包含 plane 的 GitHub secret mount 和 hooks ingress preparation。updater reconcile 已能按 installer 契约渲染、发布、清理和回滚可选的 `github-webhook.yml`，但尚不能执行构建/部署。因此 `gitdeploy` end-to-end 仍必须 fail closed，不得把 webhook 入队能力宣传为完整自动部署。
+当前 compose 已包含 `git-runner` 服务；`git-builder` 不是 compose 服务，而是由 runner 为每个 job 启动的短生命周期镜像。实际架构：
 
-目标要求：
+- plane 与 runner 共享同一个 file-backed scoped token：plane 读 `PLANE_GIT_RUNNER_TOKEN_FILE`，runner 读 `GIT_RUNNER_TOKEN_FILE`，两者都指向 `/run/secrets/git_runner_token`。plane 只接受该 scoped token；raw token 不进入 `.env`、日志或 compose model。
+- token 文件由 installer 在 `$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token` 生成/复用（至少 32 字符、`0600`、非 symlink、非空）。自动 rotation 不支持；已存在但内容不同即 `E_SECRET_ROTATION`。GitHub App private key/webhook secret 同样采用宿主机输入文件 → config root `0600` 副本 → compose file secret 的模式。
+- runner 无发布端口，只加入私有 `gitdeploy` network 轮询 plane；它不监听公共 HTTP API。runner 是 gitdeploy 中唯一挂载 `/var/run/docker.sock` 的服务。updater 是另一个独立、显式 opt-in 的高权限服务；二者不是同一个信任域，也不因启用 gitdeploy 自动启用 updater。
+- Docker socket 的 bind source 由宿主机 daemon 解释，因此 workspace 不能只用普通 named volume。installer 创建 `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE`（默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700`），compose 把同一绝对路径绑定到 runner 内的 `GIT_RUNNER_WORKSPACE_ROOT`；runner 再用同一路径为每个 job 创建 `repo/`、`artifact/`、`home/`。
+- runner 为每个 job 创建独立 Docker network 和容器。build 容器只挂载该 job 的 `repo:/work/repo` 与 `artifact:/out`，环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
+- `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
+- artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
+- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `6603ab91f6fb7be1d837f460c243abd57cdf669a`（`feat/openflare-artifact`）且标记 `pending-upstream-merge`；上游合并并把锁改为 `upstream-fetchable` 前，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
+- updater 的 release image intersection 覆盖 `openflare-git-runner` 与 `openflare-git-builder`。builder 不作为常驻 compose service rollout；updater 在启用 `gitdeploy` 时直接 pull 该镜像，并把 builder/runner digest 一并写入 target/converged/canonical `image-digests.txt` evidence。
 
-- `gitdeploy` 默认关闭；
-- 在 gitdeploy 组件中只有 runner 需要 Docker socket；除 updater 外不得新增其他常驻高权限服务，且必须在 UI/docs 明确这一点；
-- updater 的 release image list 和 preflight 必须覆盖这两个镜像；
-- build image 必须和 `of`/`of-bundler` 的 contract revision 锁步；
-- installer 只有显式传入 `OPENFLARE_ENABLE_GIT_DEPLOY=1` 才配置 GitHub integration；启用但缺 App ID/private key/webhook secret 时 fail closed。
+启用要求：
+
+- `gitdeploy` 默认关闭；只有显式传入 `OPENFLARE_ENABLE_GIT_DEPLOY=1` 才配置 GitHub integration；启用但缺 App ID/private key/webhook secret 时 fail closed。
+- builder 资源输入只允许有界正数；workspace 必须在 `/opt/openflare` 与 `/var/lib/openflare` 之外，避免把 release checkout 或控制面配置根直接暴露给 job。
 
 ### 16.13 与域名/证书的关系
 

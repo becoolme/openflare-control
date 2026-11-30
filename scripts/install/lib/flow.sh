@@ -7,12 +7,10 @@ fi
 OPENFLARE_INSTALL_FLOW_SH=1
 
 assert_requested_feature_hooks() {
-  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
-    integration_gap \
-      'GitHub push auto-deploy git-runner/build execution integration' \
-      'M6' \
-      'webhook ingress preparation exists, but this build has no safe git-runner or isolated build service; OPENFLARE_ENABLE_GIT_DEPLOY=1 remains fail-closed'
-  fi
+  # The gitdeploy service contract is wired in this installer build. Supply-chain
+  # availability of the artifact-capable CLI pin is enforced by the release image
+  # build/pull path, not by pretending the compose/runner integration is absent.
+  return 0
 }
 
 finish_stage() {

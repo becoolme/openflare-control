@@ -35,6 +35,10 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
   GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
+  OPENFLARE_GIT_RUNNER_TOKEN_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE GIT_RUNNER_WORKSPACE_ROOT PLANE_GIT_RUNNER_TOKEN_FILE GIT_RUNNER_TOKEN_FILE
+  GIT_BUILDER_EGRESS GIT_BUILDER_CPUS GIT_BUILDER_MEMORY GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_TIMEOUT_MS
+  OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
+  OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS
   OPENFLARE_CLOUDFLARE_EDGE_MODE OPENFLARE_TRAEFIK_TRUSTED_IPS
 )
 
@@ -208,6 +212,12 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
   reconfigure_load_env_key OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_WEBHOOK_HOST
   reconfigure_load_env_key OPENFLARE_GITHUB_APP_ID OPENFLARE_GITHUB_APP_ID
+  reconfigure_load_env_key OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE
+  reconfigure_load_env_key OPENFLARE_GIT_BUILDER_EGRESS GIT_BUILDER_EGRESS
+  reconfigure_load_env_key OPENFLARE_GIT_BUILDER_CPUS GIT_BUILDER_CPUS
+  reconfigure_load_env_key OPENFLARE_GIT_BUILDER_MEMORY GIT_BUILDER_MEMORY
+  reconfigure_load_env_key OPENFLARE_GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_PIDS_LIMIT
+  reconfigure_load_env_key OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_BUILDER_TIMEOUT_MS
 }
 
 installer_legacy_env_key_is_supported() {
@@ -762,6 +772,16 @@ render_env_content() {
     content+="OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"$'\n'
     content+='GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key'$'\n'
     content+='GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret'$'\n'
+    content+="OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"$'\n'
+    content+="OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"$'\n'
+    content+="GIT_RUNNER_WORKSPACE_ROOT=$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"$'\n'
+    content+='PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token'$'\n'
+    content+='GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token'$'\n'
+    content+="GIT_BUILDER_EGRESS=$OPENFLARE_GIT_BUILDER_EGRESS"$'\n'
+    content+="GIT_BUILDER_CPUS=$OPENFLARE_GIT_BUILDER_CPUS"$'\n'
+    content+="GIT_BUILDER_MEMORY=$OPENFLARE_GIT_BUILDER_MEMORY"$'\n'
+    content+="GIT_BUILDER_PIDS_LIMIT=$OPENFLARE_GIT_BUILDER_PIDS_LIMIT"$'\n'
+    content+="GIT_BUILDER_TIMEOUT_MS=$OPENFLARE_GIT_BUILDER_TIMEOUT_MS"$'\n'
   fi
 
   for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
@@ -790,6 +810,8 @@ validate_rendered_env_or_die() {
       OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
       OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
       GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
+      OPENFLARE_GIT_RUNNER_TOKEN_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE GIT_RUNNER_WORKSPACE_ROOT PLANE_GIT_RUNNER_TOKEN_FILE GIT_RUNNER_TOKEN_FILE
+      GIT_BUILDER_EGRESS GIT_BUILDER_CPUS GIT_BUILDER_MEMORY GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_TIMEOUT_MS
     )
   fi
 
@@ -812,6 +834,21 @@ validate_rendered_env_or_die() {
   ((line_count > 20)) || die_input 'E_ENV_RENDER' 'rendered env is unexpectedly short'
 }
 
+prepare_git_runner_workspace() {
+  local path=$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would create git runner workspace $path (mode 0700)"
+    return 0
+  fi
+  [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink git runner workspace: $path"
+  mkdir -p -- "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to create git runner workspace: $path"
+  [[ -d $path ]] || die_input 'E_CONFIG_PATH' "git runner workspace is not a directory: $path"
+  chmod 0700 "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to chmod git runner workspace: $path"
+}
+
 prepare_config_layout() {
   local static_parent=${OPENFLARE_TRAEFIK_STATIC_CONFIG%/*}
   [[ -n $static_parent ]] || static_parent=/
@@ -821,6 +858,7 @@ prepare_config_layout() {
   ensure_dir "$OPENFLARE_CONFIG_ROOT/acme-ca" 0700
   ensure_dir "$static_parent" 0755
   ensure_dir "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" 0755
+  prepare_git_runner_workspace
 }
 
 secret_file_must_match_if_present() {
@@ -855,6 +893,60 @@ write_cloudflare_secret_files() {
   secret_file_must_match_if_present "$dns_file" "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"
   write_secret_atomically "$zone_file" "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"
   write_secret_atomically "$dns_file" "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"
+}
+
+validate_git_runner_token_material_or_die() {
+  local value=$1
+  ((${#value} >= 32)) || \
+    die_input 'E_GITDEPLOY_INPUT' 'git runner token must be at least 32 characters'
+  [[ $value != *[[:space:]]* ]] || \
+    die_input 'E_GITDEPLOY_INPUT' 'git runner token must be a single printable token without whitespace'
+  [[ $value =~ ^[!-~]+$ ]] || \
+    die_input 'E_GITDEPLOY_INPUT' 'git runner token must contain printable ASCII only'
+}
+
+collect_git_runner_token() {
+  local path="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
+  INSTALLER_GIT_RUNNER_TOKEN=''
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  if [[ -e $path || -L $path ]]; then
+    [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $path"
+    [[ -f $path && -r $path ]] || die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $path"
+    INSTALLER_GIT_RUNNER_TOKEN=$(cat "$path") || \
+      die_unavailable 'E_SECRET_FILE' "unable to read existing secret file: $path"
+  else
+    INSTALLER_GIT_RUNNER_TOKEN=$(random_hex 32)
+    log_verbose 'generated missing secret: git runner token file'
+  fi
+  validate_git_runner_token_material_or_die "$INSTALLER_GIT_RUNNER_TOKEN"
+  register_secret_value "$INSTALLER_GIT_RUNNER_TOKEN"
+}
+
+preflight_git_runner_token_file() {
+  local path="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  if [[ -e $path || -L $path ]]; then
+    [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $path"
+    [[ -f $path && -r $path ]] || die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $path"
+    local current
+    current=$(cat "$path") || die_unavailable 'E_SECRET_FILE' "unable to read existing secret file: $path"
+    if [[ $current != "$INSTALLER_GIT_RUNNER_TOKEN" ]]; then
+      die_input 'E_SECRET_ROTATION' "$path already exists and differs; automatic secret rotation is not supported"
+    fi
+  fi
+}
+
+write_git_runner_token_file() {
+  local path="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  preflight_git_runner_token_file
+  write_secret_atomically "$path" "$INSTALLER_GIT_RUNNER_TOKEN"
 }
 
 github_secret_copy_must_match_if_present() {
@@ -952,10 +1044,12 @@ write_acme_ca_certificate_files() {
 write_env_configuration() {
   local content
   collect_or_generate_secrets
+  collect_git_runner_token
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   preflight_cloudflare_secret_files
   preflight_github_secret_files
+  preflight_git_runner_token_file
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     log_info "dry-run: would write $OPENFLARE_ENV_FILE (mode 0600)"
@@ -965,6 +1059,7 @@ write_env_configuration() {
 
   write_cloudflare_secret_files
   write_github_secret_files
+  write_git_runner_token_file
   write_acme_ca_certificate_files
 }
 

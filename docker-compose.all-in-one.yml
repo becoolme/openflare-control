@@ -86,6 +86,10 @@ services:
       # webhook secret.
       GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-}
       GITHUB_WEBHOOK_SECRET_FILE: ${GITHUB_WEBHOOK_SECRET_FILE:-}
+      # Scoped runner credential. Empty means the pre-split admin fallback is
+      # still tolerated; the installer always writes the file path when the
+      # gitdeploy profile is enabled, after which plane accepts only this token.
+      PLANE_GIT_RUNNER_TOKEN_FILE: ${PLANE_GIT_RUNNER_TOKEN_FILE:-}
       PLANE_BUNDLE_DIR: /data/bundles
       PORT: '8787'
       # Cosmetic: hello.js prints the host-side curl with this port.
@@ -96,10 +100,12 @@ services:
       - plane_secrets_key
       - github_app_private_key
       - github_webhook_secret
+      - git_runner_token
     ports: ['${PLANE_BIND:-127.0.0.1}:8787:8787']
     volumes: ['plane-bundles:/data/bundles']
     # C1: DB access on `backend`; Traefik/remote-cell access on `default`.
-    networks: ['default', 'backend']
+    # `gitdeploy` is the narrow runner<->plane control network.
+    networks: ['default', 'backend', 'gitdeploy']
     healthcheck:
       # node:slim has no curl — use the runtime itself.
       test:
@@ -149,12 +155,59 @@ services:
     # hostname is fixed at render time (OPENFLARE_CONSOLE_HOST); there is
     # no compose-time localhost fallback.
 
+  # Optional GitHub deployment executor (profile `gitdeploy`, explicitly
+  # enabled in .env). It is private: no published port and no HTTP listener.
+  # Within gitdeploy this is the only service with Docker socket access; the
+  # updater is a separate high-privilege opt-in service, not part of gitdeploy.
+  # Ephemeral build containers are started by this runner with neither the
+  # socket nor plane/GitHub credentials.
+  git-runner:
+    profiles: ['gitdeploy']
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    restart: unless-stopped
+    depends_on:
+      plane:
+        condition: service_healthy
+    environment:
+      GIT_RUNNER_PLANE_URL: http://plane:8787
+      GIT_RUNNER_ID: ${GIT_RUNNER_ID:-all-in-one}
+      GIT_RUNNER_TOKEN_FILE: ${GIT_RUNNER_TOKEN_FILE:-/run/secrets/git_runner_token}
+      GITHUB_APP_ID: ${OPENFLARE_GITHUB_APP_ID:-}
+      GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-/run/secrets/github_app_private_key}
+      GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+      GIT_RUNNER_WORKER_BASE_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
+      GIT_BUILDER_EGRESS: ${GIT_BUILDER_EGRESS:-internal}
+      GIT_BUILDER_CPUS: ${GIT_BUILDER_CPUS:-1}
+      GIT_BUILDER_MEMORY: ${GIT_BUILDER_MEMORY:-512m}
+      GIT_BUILDER_PIDS_LIMIT: ${GIT_BUILDER_PIDS_LIMIT:-128}
+      GIT_BUILDER_TIMEOUT_MS: ${GIT_BUILDER_TIMEOUT_MS:-600000}
+      GIT_RUNNER_COMMIT_STATUS: ${GIT_RUNNER_COMMIT_STATUS:-1}
+      GIT_RUNNER_WORKSPACE_ROOT: ${GIT_RUNNER_WORKSPACE_ROOT:-/var/lib/openflare-gitrunner/workspace}
+      CONSOLE_BASE_URL: https://${OPENFLARE_CONSOLE_HOST:-console.local}
+    secrets:
+      - git_runner_token
+      - github_app_private_key
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Docker-in-Docker source paths are interpreted by the host daemon, so
+      # the workspace must exist at the same absolute path inside and outside
+      # the runner. The installer creates it mode 0700 outside the config root.
+      - ${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}:${GIT_RUNNER_WORKSPACE_ROOT:-/var/lib/openflare-gitrunner/workspace}
+    networks: ['gitdeploy']
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+          pids: 256
+
   # Optional in-panel update agent (profile `update`, explicitly enabled in
-  # .env). This is the only service with write access to the Docker socket.
-  # It is never published on a host port and exposes only fixed release
-  # check/update/job operations behind OPENFLARE_UPDATER_TOKEN. The update
-  # workflow intentionally excludes this service itself so the actor is not
-  # recreated halfway through its own job.
+  # .env). This service is independent of gitdeploy and is the other
+  # high-privilege service with write access to the Docker socket. It is never
+  # published on a host port and exposes only fixed release check/update/job
+  # operations behind OPENFLARE_UPDATER_TOKEN. The update workflow intentionally
+  # excludes this service itself so the actor is not recreated halfway through
+  # its own job.
   updater:
     profiles: ['update']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.7.4}
@@ -596,6 +649,11 @@ secrets:
     file: ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE:-./scripts/install/gitdeploy-disabled-empty-secret}
   github_webhook_secret:
     file: ${OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE:-./scripts/install/gitdeploy-disabled-empty-secret}
+  # Shared scoped plane<->runner credential. Same placeholder strategy as the
+  # GitHub secrets: disabled installs need no real credential, while enabling
+  # gitdeploy rewrites the source to the installer-managed non-empty file.
+  git_runner_token:
+    file: ${OPENFLARE_GIT_RUNNER_TOKEN_SOURCE:-./scripts/install/gitdeploy-disabled-empty-secret}
 
 volumes:
   plane-db:
@@ -619,6 +677,10 @@ networks:
   # Console<->updater control network. Not internal: the updater needs egress
   # to query ghcr release tags. Tenant/cell containers do not join it.
   updatectl:
+  # Narrow plane<->git-runner control network. Not internal because the runner
+  # must reach GitHub and the post-deploy HTTPS probe target; no host port is
+  # published and tenant/cell containers do not join it.
+  gitdeploy:
   default:
     ipam:
       config:

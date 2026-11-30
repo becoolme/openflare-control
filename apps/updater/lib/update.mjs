@@ -4,6 +4,7 @@ import {
   composeArgs,
   convergenceState,
   ensureDaemonPathAlias,
+  gitBuilderImageFromComposeModel,
   imagesForComposeServices,
   inspectDaemonMounts,
   oneShotServicesFromComposeModel,
@@ -416,6 +417,7 @@ export async function performUpdate(job, store, config) {
   let configRoot = explicitConfigRoot ?? dirname(envFile)
   let digestRecordPath = null
   let rollbackState = null
+  let pullOnlyImages = []
   const digestEvidence = {}
 
   const persistJobEvidence = async () => {
@@ -441,8 +443,8 @@ export async function performUpdate(job, store, config) {
     }
   }
 
-  const captureImageDigests = async ({ phase, version, services, composeModel }) => {
-    const images = imagesForComposeServices(composeModel, services)
+  const captureImageDigests = async ({ phase, version, services, composeModel, extraImages = [] }) => {
+    const images = [...new Set([...imagesForComposeServices(composeModel, services), ...extraImages])]
     if (images.length === 0) {
       throw new Error(`no compose images available for ${phase} digest evidence`)
     }
@@ -607,11 +609,16 @@ export async function performUpdate(job, store, config) {
     const currentDigestServices = Object.keys(currentComposeModel.services ?? {}).filter(
       (service) => existingServices.includes(service)
     )
+    const currentPullOnlyImages =
+      profiles.includes('gitdeploy') && currentDigestServices.includes('git-runner')
+        ? [gitBuilderImageFromComposeModel(currentComposeModel)]
+        : []
     const previousDigestEvidence = await captureImageDigests({
       phase: 'previous',
       version: previousVersion,
       services: currentDigestServices,
       composeModel: currentComposeModel,
+      extraImages: currentPullOnlyImages,
     })
     await log(
       `preflight: recorded current image digest evidence (${previousDigestEvidence.entries.length} images)`
@@ -677,8 +684,33 @@ export async function performUpdate(job, store, config) {
     )
     targetServices = lines((await compose(['config', '--services'], { env: composeEnv })).stdout)
     const targetComposeModel = await readComposeModel()
-    updateServices = selectUpdateServices({ baseServices, targetServices, existingServices })
+    // An explicitly enabled gitdeploy profile must be able to introduce the
+    // runner during this update; failover-style emergency profiles remain
+    // existing-container-only and are not auto-enabled here.
+    const updateSelectionExisting = [...existingServices]
+    if (profiles.includes('gitdeploy') && !updateSelectionExisting.includes('git-runner')) {
+      updateSelectionExisting.push('git-runner')
+    }
+    updateServices = selectUpdateServices({
+      baseServices,
+      targetServices,
+      existingServices: updateSelectionExisting,
+    })
     const pullServices = selectPullServices(updateServices)
+    pullOnlyImages = []
+    if (profiles.includes('gitdeploy') && targetServices.includes('git-runner')) {
+      const builderImage = gitBuilderImageFromComposeModel(targetComposeModel)
+      if (!/(^|\/)openflare-git-builder:[^\s]+$/.test(builderImage)) {
+        throw new UpdateFailed(step, 'git builder image pin must name the openflare-git-builder release image')
+      }
+      if (!builderImage.endsWith(`:${target}`)) {
+        throw new UpdateFailed(
+          step,
+          `git builder image pin ${builderImage} does not match target release ${target}`
+        )
+      }
+      pullOnlyImages.push(builderImage)
+    }
     // Pulling the updater image is safe: unlike recreating the service, a pull
     // does not disturb the process performing the job. Including it here makes
     // the complete release train available for digest evidence before the first
@@ -696,12 +728,16 @@ export async function performUpdate(job, store, config) {
     step = 'pull'
     await store.transition(job, 'RUNNING', step)
     await compose(['pull', ...pullServices], { env: composeEnv })
+    for (const image of pullOnlyImages) {
+      await execTextImpl('docker', ['pull', image], { env: composeEnv })
+    }
     await log('pull: OpenFlare release images are local')
     const targetDigestEvidence = await captureImageDigests({
       phase: 'target',
       version: target,
       services: pullServices,
       composeModel: targetComposeModel,
+      extraImages: pullOnlyImages,
     })
     await log(
       `pull: recorded target image digest evidence (${targetDigestEvidence.entries.length} images)`
@@ -752,6 +788,7 @@ export async function performUpdate(job, store, config) {
       version: target,
       services: convergedDigestServices,
       composeModel: targetComposeModel,
+      extraImages: pullOnlyImages,
     })
     await writeImageDigestRecordAtomic(digestRecordPath, convergedDigestEvidence.entries)
     digestEvidence.canonical = {

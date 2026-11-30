@@ -34,6 +34,7 @@ import {
   parseGitHubRemote,
   verifyReleaseInstallerAssets,
 } from './release/lib/installer-release.mjs'
+import { readOpenflareCliPin } from './release/resolve-openflare-cli-pin.mjs'
 
 const REGISTRY = 'ghcr.io/becoolme'
 
@@ -190,6 +191,22 @@ if (unique[0] !== tag) {
   )
 }
 ok(`compose default tag is ${tag} across all ${defaults.length} services`)
+
+// gitdeploy image publication is part of the same release train. Validate the
+// exact artifact-capable CLI pin before tagging so a pending upstream pin fails
+// here, not after a partially published release workflow run.
+try {
+  const cliPin = readOpenflareCliPin(process.cwd())
+  if (cliPin.OPENFLARE_CLI_AVAILABILITY !== 'upstream-fetchable') {
+    fail(
+      `artifact-capable of CLI pin ${cliPin.OPENFLARE_CLI_COMMIT} is marked ${cliPin.OPENFLARE_CLI_AVAILABILITY}; land the upstream openflare branch and flip the lock before cutting a release`
+    )
+  }
+  ok(`artifact-capable of CLI pin is explicit and upstream-fetchable (${cliPin.OPENFLARE_CLI_COMMIT})`)
+} catch (error) {
+  if (String(error?.message ?? error).startsWith('artifact-capable of CLI pin')) throw error
+  fail(`artifact-capable of CLI lock is invalid: ${error instanceof Error ? error.message : String(error)}`)
+}
 
 // Installer asset contract (docs/one-click-installation.zh-CN.md §11.1/§17):
 // this tag must be able to publish a self-contained install.sh whose embedded
