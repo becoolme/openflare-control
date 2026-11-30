@@ -236,13 +236,15 @@ polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 | Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                        |
 | Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs      |
 
-Hyperdrive rows are cell/team-scoped. A version binding must reference
-`vrtdb:<server-minted-id>` owned by the same team and cell, and the resource
-must already have a write-only credential; missing, cross-team, or
-credential-less references fail version creation. Deleting a Hyperdrive row
-referenced by any version returns 409. Credential rotation increments
-`credential_version` and is reflected only in cell render-inputs, never in
-desired state or admin reads.
+Hyperdrive rows are cell/team-scoped. Creation is not idempotent: a duplicate
+name returns 409 because the write-only credential cannot prove whether a
+resubmitted password was applied; use the credential endpoint intentionally
+for rotation. A version binding must reference `vrtdb:<server-minted-id>`
+owned by the same team and cell, and the resource must already have a
+write-only credential; missing, cross-team, or credential-less references
+fail version creation. Deleting a Hyperdrive row referenced by any version
+returns 409. Credential rotation increments `credential_version` and is
+reflected only in cell render-inputs, never in desired state or admin reads.
 
 Vectorize indexes are cell/team-scoped; `GET .../{id}/binding` returns a
 ready binding. `index_id` includes a per-incarnation component, so deleting

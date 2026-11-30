@@ -91,6 +91,13 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     expect(created.body.data.hyperdrive.credential_user).toBeUndefined()
     expect(created.body.data.hyperdrive.credential_password).toBeUndefined()
     expect(JSON.stringify(created.body)).not.toContain('hd-pass-1')
+    const duplicate = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'pg',
+      origin: 'postgres://db.internal:5432/app',
+      credentials: { user: 'hduser', password: 'hd-pass-1' },
+    })
+    expect(duplicate.status).toBe(409)
 
     const stored = await pool.query(
       'select credential_user, credential_password, credential_version from plane_hyperdrives where hyperdrive_id=$1',
