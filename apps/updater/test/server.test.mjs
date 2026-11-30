@@ -1,0 +1,295 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createServer as createNetServer } from 'node:net'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { JobStore } from '../lib/jobs.mjs'
+
+const serverPath = fileURLToPath(new URL('../server.mjs', import.meta.url))
+const TOKEN = 'test-token-with-at-least-32-characters'
+
+async function freePort() {
+  const server = createNetServer()
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const { port } = server.address()
+  await new Promise((resolve) => server.close(resolve))
+  return port
+}
+
+/** Boot the real updater HTTP server as a child process against a temporary
+ *  state directory. The update execution path is never reached in these
+ *  tests (there is no real deployment), so no docker socket is needed. */
+async function startServer(t, { stateDir } = {}) {
+  const state = stateDir ?? (await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-')))
+  const port = await freePort()
+  const child = spawn(process.execPath, [serverPath], {
+    env: {
+      ...process.env,
+      UPDATER_PORT: String(port),
+      OPENFLARE_UPDATER_TOKEN: TOKEN,
+      OPENFLARE_STATE_DIR: state,
+      OPENFLARE_REPO_DIR: await mkdtemp(join(tmpdir(), 'openflare-updater-server-repo-')),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stderr = ''
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk
+  })
+  t.after(async () => {
+    child.kill('SIGKILL')
+    await new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode) return resolve()
+      child.once('exit', resolve)
+      setTimeout(resolve, 2000)
+    })
+    await rm(state, { recursive: true, force: true }).catch(() => {})
+  })
+  const base = `http://127.0.0.1:${port}`
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    if (child.exitCode !== null) {
+      throw new Error(`updater server exited early with ${child.exitCode}: ${stderr}`)
+    }
+    try {
+      const res = await fetch(`${base}/healthz`)
+      if (res.ok) break
+    } catch {
+      // not up yet
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`updater server did not become ready: ${stderr}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return { base, state, child }
+}
+
+async function api(base, method, path, { body, token = TOKEN } = {}) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(body ? { 'content-type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  return { status: res.status, body: await res.json() }
+}
+
+async function seedInterruptedJob(stateDir, targetVersion = 'v9.9.9') {
+  const store = new JobStore(stateDir)
+  await store.init()
+  const job = await store.create(targetVersion)
+  job.status = 'INTERRUPTED'
+  job.step = 'runtime'
+  job.error = 'updater restarted while the job was active'
+  job.finishedAt = new Date().toISOString()
+  await store.save(job)
+  return job
+}
+
+test('an unresolved interrupted newest job blocks POST /v1/update with 409', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const job = await seedInterruptedJob(state)
+  const { base } = await startServer(t, { stateDir: state })
+
+  const res = await api(base, 'POST', '/v1/update', {
+    body: { targetVersion: 'v9.9.9', confirmTarget: 'v9.9.9' },
+  })
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error.code, 'INTERRUPTED_JOB_UNRESOLVED')
+  assert.ok(res.body.error.message.includes(job.id), 'the message names the blocking job')
+  assert.ok(
+    res.body.error.message.includes('acknowledge-interrupted'),
+    'the message names the resolution endpoint'
+  )
+  assert.ok(
+    res.body.error.message.includes('half-applied'),
+    'the message is honest about the deployment state'
+  )
+})
+
+test('acknowledge-interrupted requires auth, a matching confirm body and an interrupted job', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const job = await seedInterruptedJob(state)
+  const { base } = await startServer(t, { stateDir: state })
+
+  const unauthenticated = await api(base, 'POST', `/v1/jobs/${job.id}/acknowledge-interrupted`, {
+    body: { confirmJobId: job.id },
+    token: null,
+  })
+  assert.equal(unauthenticated.status, 401)
+
+  const missing = await api(base, 'POST', '/v1/jobs/nosuchjob/acknowledge-interrupted', {
+    body: { confirmJobId: 'nosuchjob' },
+  })
+  assert.equal(missing.status, 404)
+  assert.equal(missing.body.error.code, 'JOB_NOT_FOUND')
+
+  const wrongConfirm = await api(base, 'POST', `/v1/jobs/${job.id}/acknowledge-interrupted`, {
+    body: { confirmJobId: 'something-else' },
+  })
+  assert.equal(wrongConfirm.status, 400)
+  assert.equal(wrongConfirm.body.error.code, 'CONFIRMATION_REQUIRED')
+
+  // Nothing was acknowledged by the failed attempts.
+  const stillBlocked = await api(base, 'POST', '/v1/update', {
+    body: { targetVersion: 'v9.9.9', confirmTarget: 'v9.9.9' },
+  })
+  assert.equal(stillBlocked.body.error.code, 'INTERRUPTED_JOB_UNRESOLVED')
+
+  const acked = await api(base, 'POST', `/v1/jobs/${job.id}/acknowledge-interrupted`, {
+    body: { confirmJobId: job.id },
+  })
+  assert.equal(acked.status, 200)
+  assert.equal(acked.body.data.job.status, 'INTERRUPTED', 'history stays INTERRUPTED')
+  assert.ok(acked.body.data.job.interruptionAcknowledgedAt, 'acknowledgment is recorded')
+  assert.ok(
+    acked.body.data.notice.includes('manually inspected'),
+    'the response is honest about what the operator asserted'
+  )
+
+  // Idempotent: a retried acknowledgment succeeds with the same outcome.
+  const ackedAgain = await api(base, 'POST', `/v1/jobs/${job.id}/acknowledge-interrupted`, {
+    body: { confirmJobId: job.id },
+  })
+  assert.equal(ackedAgain.status, 200)
+
+  // After acknowledgment the update endpoint is no longer blocked by the
+  // interruption. It still fails — there is no real deployment here — but for
+  // a different, honest reason.
+  const unblocked = await api(base, 'POST', '/v1/update', {
+    body: { targetVersion: 'v9.9.9', confirmTarget: 'v9.9.9' },
+  })
+  assert.notEqual(unblocked.body.error?.code, 'INTERRUPTED_JOB_UNRESOLVED')
+  assert.equal(unblocked.body.error.code, 'UPDATE_UNSUPPORTED')
+
+  // Acknowledging a job that is not interrupted is a conflict.
+  const reloaded = await api(base, 'GET', `/v1/jobs/${job.id}`, {})
+  assert.equal(reloaded.status, 200)
+})
+
+test('acknowledging a non-interrupted job is a 409 conflict', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v1.0.0')
+  await store.transition(job, 'SUCCEEDED', 'done')
+  const { base } = await startServer(t, { stateDir: state })
+
+  const res = await api(base, 'POST', `/v1/jobs/${job.id}/acknowledge-interrupted`, {
+    body: { confirmJobId: job.id },
+  })
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error.code, 'JOB_NOT_INTERRUPTED')
+})
+
+test('the interruption acknowledgment survives an updater restart', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const job = await seedInterruptedJob(state)
+  const first = await startServer(t, { stateDir: state })
+  const acked = await api(first.base, 'POST', `/v1/jobs/${job.id}/acknowledge-interrupted`, {
+    body: { confirmJobId: job.id },
+  })
+  assert.equal(acked.status, 200)
+  first.child.kill('SIGKILL')
+  await new Promise((resolve) => first.child.once('exit', resolve))
+
+  // A fresh server process over the same state dir (the post-restart
+  // updater) must not resurrect the block.
+  const second = await startServer(t, { stateDir: state })
+  const res = await api(second.base, 'POST', '/v1/update', {
+    body: { targetVersion: 'v9.9.9', confirmTarget: 'v9.9.9' },
+  })
+  assert.notEqual(res.body.error?.code, 'INTERRUPTED_JOB_UNRESOLVED')
+  const status = await api(second.base, 'GET', '/v1/status', {})
+  assert.equal(status.body.data.job.status, 'INTERRUPTED')
+  assert.ok(status.body.data.job.interruptionAcknowledgedAt)
+})
+
+async function seedRefreshJob(stateDir, { refresh, marker = null, targetVersion = 'v9.9.9' }) {
+  const store = new JobStore(stateDir)
+  await store.init()
+  const job = await store.create(targetVersion)
+  job.status = 'SUCCEEDED'
+  job.step = 'done'
+  job.finishedAt = new Date().toISOString()
+  job.updaterRefresh = refresh
+  await store.save(job)
+  if (marker !== null) {
+    await writeFile(refresh.markerFile, marker, { mode: 0o600 })
+  }
+  return job
+}
+
+test('status surfaces a missing self-refresh marker honestly after the grace window', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  await seedRefreshJob(state, {
+    refresh: {
+      state: 'pending',
+      markerFile: join(state, 'x-self-refresh.json'),
+      startedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    },
+  })
+  const { base } = await startServer(t, { stateDir: state })
+
+  const status = await api(base, 'GET', '/v1/status', {})
+  assert.equal(status.status, 200)
+  assert.equal(status.body.data.updaterSelfRefresh.state, 'missing')
+  assert.match(status.body.data.updaterSelfRefresh.summary, /unverified/)
+  assert.match(status.body.data.updaterSelfRefresh.summary, /manually/)
+})
+
+test('status surfaces verified self-refresh and failure evidence from the marker', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const markerFile = join(state, 'x-self-refresh.json')
+  await seedRefreshJob(state, {
+    refresh: {
+      state: 'pending',
+      markerFile,
+      startedAt: new Date().toISOString(),
+    },
+    marker: JSON.stringify({
+      jobId: 'x',
+      ok: true,
+      exitCode: 0,
+      finishedAt: new Date().toISOString(),
+    }),
+  })
+  const { base } = await startServer(t, { stateDir: state })
+
+  const status = await api(base, 'GET', '/v1/status', {})
+  assert.equal(status.body.data.updaterSelfRefresh.state, 'verified')
+
+  const failedState = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const failedMarker = join(failedState, 'y-self-refresh.json')
+  await seedRefreshJob(failedState, {
+    refresh: { state: 'pending', markerFile: failedMarker, startedAt: new Date().toISOString() },
+    marker: JSON.stringify({
+      jobId: 'y',
+      ok: false,
+      exitCode: 1,
+      output: 'compose up exploded',
+      finishedAt: new Date().toISOString(),
+    }),
+  })
+  const second = await startServer(t, { stateDir: failedState })
+  const failedStatus = await api(second.base, 'GET', '/v1/status', {})
+  assert.equal(failedStatus.body.data.updaterSelfRefresh.state, 'failed')
+  assert.equal(failedStatus.body.data.updaterSelfRefresh.exitCode, 1)
+  assert.match(failedStatus.body.data.updaterSelfRefresh.output, /exploded/)
+})
+
+test('status is null for self-refresh when no job ever recorded it', async (t) => {
+  const { base } = await startServer(t, {})
+  const status = await api(base, 'GET', '/v1/status', {})
+  assert.equal(status.status, 200)
+  assert.equal(status.body.data.updaterSelfRefresh, null)
+})

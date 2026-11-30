@@ -51,6 +51,71 @@ test('init marks interrupted jobs instead of silently resuming them', async () =
   }
 })
 
+test('an interrupted job blocks until acknowledged, and acknowledgment keeps truthful history', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-updater-jobs-'))
+  try {
+    const store = new JobStore(dir)
+    await store.init()
+    const job = await store.create('v1.2.3')
+    await store.transition(job, 'RUNNING', 'pull')
+    // Simulate the updater restarting mid-job.
+    const restarted = new JobStore(dir)
+    await restarted.init()
+    const interrupted = await restarted.get(job.id)
+    assert.equal(interrupted.status, 'INTERRUPTED')
+    assert.equal((await restarted.interruptedBlockingJob()).id, job.id)
+
+    const acknowledged = await restarted.acknowledgeInterruption(interrupted)
+    assert.equal(acknowledged.status, 'INTERRUPTED', 'history stays truthful')
+    assert.ok(acknowledged.interruptionAcknowledgedAt)
+    assert.equal(await restarted.interruptedBlockingJob(), null, 'blocking effect is lifted')
+
+    // The acknowledgment is durable across restarts and idempotent.
+    const third = new JobStore(dir)
+    await third.init()
+    const reloaded = await third.get(job.id)
+    assert.ok(reloaded.interruptionAcknowledgedAt)
+    assert.equal(await third.interruptedBlockingJob(), null)
+    const again = await third.acknowledgeInterruption(reloaded)
+    assert.equal(again.interruptionAcknowledgedAt, reloaded.interruptionAcknowledgedAt)
+    assert.equal(
+      jobSummary(reloaded).interruptionAcknowledgedAt,
+      reloaded.interruptionAcknowledgedAt
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('acknowledging a non-interrupted job is an error, and only the newest job gates', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-updater-jobs-'))
+  try {
+    const store = new JobStore(dir)
+    await store.init()
+    const okJob = await store.create('v1.0.0')
+    okJob.createdAt = '2025-01-01T00:00:00.000Z'
+    await store.transition(okJob, 'SUCCEEDED', 'done')
+    await assert.rejects(store.acknowledgeInterruption(okJob), /not interrupted/)
+    assert.equal(await store.interruptedBlockingJob(), null)
+
+    // An older interrupted job does not block when a newer job exists: a
+    // newer job could only have been started after resolving the interruption.
+    const interrupted = await store.create('v1.1.0')
+    interrupted.status = 'INTERRUPTED'
+    interrupted.createdAt = '2025-01-02T00:00:00.000Z'
+    interrupted.finishedAt = '2025-01-02T00:01:00.000Z'
+    await store.save(interrupted)
+    assert.equal((await store.interruptedBlockingJob()).id, interrupted.id)
+    // A newer terminal job supersedes it.
+    const newer = await store.create('v1.2.0')
+    newer.createdAt = '2025-01-03T00:00:00.000Z'
+    await store.transition(newer, 'FAILED', 'preflight')
+    assert.equal(await store.interruptedBlockingJob(), null)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('pruneArtifacts keeps bounded backups and terminal jobs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'updater-jobs-'))
   const store = new JobStore(root)
