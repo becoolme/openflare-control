@@ -146,10 +146,12 @@ export async function api(
   path: string,
   body?: unknown
 ): Promise<{ status: number; body: { data?: never; error?: { message: string } } }> {
+  const mutation = !['GET', 'HEAD'].includes(method.toUpperCase())
   const res = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
     method,
     headers: {
       authorization: AUTH,
+      ...(mutation ? { 'x-openflare-console-request': '1' } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),

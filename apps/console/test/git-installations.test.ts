@@ -168,10 +168,15 @@ describe('apiPutGitInstallation', () => {
     const input: GitInstallationInput = gitInstallationInputFrom(installation)
     fetchMock.mockResolvedValue({ data: { installation } })
     await expect(apiPutGitInstallation('12345', input)).resolves.toEqual({ installation })
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/git-deploy/installations/12345', {
-      method: 'PUT',
-      body: input,
-    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/git-deploy/installations/12345',
+      expect.objectContaining({
+        method: 'PUT',
+        body: input,
+      })
+    )
+    const options = fetchMock.mock.calls[0]?.[1] as { headers: Headers }
+    expect(options.headers.get('x-openflare-console-request')).toBe('1')
     expect(input).not.toHaveProperty('installationId')
   })
 
@@ -247,6 +252,12 @@ describe('GitInstallations', () => {
     )
     const errored = mountManager({ error: 'database unavailable' })
     expect(errored.get('[role="alert"]').text()).toBe('database unavailable')
+    const coded = mountManager({
+      error: 'database unavailable',
+      errorCode: 'VRT_GITHUB_INSTALLATION_INACTIVE',
+    })
+    expect(coded.get('[role="alert"]').text()).toContain('database unavailable')
+    expect(coded.get('[role="alert"] span.mono').text()).toBe('VRT_GITHUB_INSTALLATION_INACTIVE')
   })
 
   it('renders the registration form with external references only and emits input/save/cancel', async () => {
@@ -300,6 +311,12 @@ describe('GitInstallations', () => {
   it('shows form validation and server errors inside the dialog', () => {
     const wrapper = mountManager({ dialogOpen: true, formError: 'Invalid request: appId' })
     expect(wrapper.get('form [role="alert"]').text()).toBe('Invalid request: appId')
+    const coded = mountManager({
+      dialogOpen: true,
+      formError: 'Invalid request: appId',
+      formErrorCode: 'VRT_BAD_REQUEST',
+    })
+    expect(coded.get('form [role="alert"] span.mono').text()).toBe('VRT_BAD_REQUEST')
   })
 })
 

@@ -107,6 +107,20 @@ function sendFile(req, res, file, status = 200) {
 }
 
 const proxy = createProxy({ planeUrl, adminToken })
+
+// Basic-auth browsers resend credentials cross-site. A custom header is not
+// something a simple cross-site form can add, so every ambient-privileged
+// mutation through the console must explicitly mark itself as console-issued.
+const hasConsoleRequestHeader = (req) => req.headers['x-openflare-console-request'] === '1'
+const mutationMethod = (req) => !['GET', 'HEAD'].includes((req.method ?? 'GET').toUpperCase())
+const sendCsrfRequired = (res) => {
+  res.writeHead(403, { 'content-type': 'application/json' }).end(
+    JSON.stringify({
+      error: { code: 'CSRF_REQUIRED', message: 'missing console request header' },
+    })
+  )
+}
+
 const updateProxy =
   updaterUrl && updaterToken
     ? createProxy({
@@ -133,16 +147,10 @@ const server = createServer(async (req, res) => {
     }
     const update = updateTarget(url, req.method ?? 'GET')
     if (update) {
-      // Basic-auth browsers resend credentials cross-site. A custom header is
-      // not something a simple cross-site form can add, so requiring it keeps
-      // the privileged update mutation non-ambient; the target itself still
-      // requires exact release confirmation server-side.
-      if (update.mutation && req.headers['x-openflare-console-request'] !== '1') {
-        res.writeHead(403, { 'content-type': 'application/json' }).end(
-          JSON.stringify({
-            error: { code: 'CSRF_REQUIRED', message: 'missing console request header' },
-          })
-        )
+      // The update target itself still requires exact release confirmation
+      // server-side; the custom header keeps the proxied mutation non-ambient.
+      if (update.mutation && !hasConsoleRequestHeader(req)) {
+        sendCsrfRequired(res)
         return
       }
       if (!updateProxy) {
@@ -162,6 +170,10 @@ const server = createServer(async (req, res) => {
     }
     const target = proxyTarget(url)
     if (target) {
+      if (mutationMethod(req) && !hasConsoleRequestHeader(req)) {
+        sendCsrfRequired(res)
+        return
+      }
       await proxy(req, res, target)
       return
     }

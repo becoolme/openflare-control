@@ -11,10 +11,12 @@ const props = defineProps<{
   loading: boolean
   unavailable: boolean
   error: string | null
+  errorCode?: string | null
   pending: boolean
   dialogOpen: boolean
   editing: boolean
   formError: string | null
+  formErrorCode?: string | null
 }>()
 
 const installationId = defineModel<string>('installationId', { required: true })
@@ -160,6 +162,9 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
       "
     >
       {{ props.error }}
+      <span v-if="props.errorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
+        {{ props.errorCode }}
+      </span>
     </div>
 
     <Teleport to="body">
@@ -244,6 +249,9 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
             </label>
             <div v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
               {{ formError }}
+              <span v-if="formErrorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
+                {{ formErrorCode }}
+              </span>
             </div>
             <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px">
               <UiButton

@@ -223,6 +223,58 @@ describe('GitDeploymentSummary', () => {
     expect(wrapper.text()).toContain('Finished')
   })
 
+  it('renders labeled bounded stdout/stderr tails without calling them complete', () => {
+    const wrapper = mount(GitDeploymentSummary, {
+      props: {
+        job: {
+          ...job,
+          metadata: {
+            buildLogTail: {
+              stdout: '<script>alert("x")</script>\nbuild done',
+              stderr: 'compiler warning',
+              outputTruncated: true,
+              complete: false,
+            },
+          },
+        },
+      },
+      global,
+    })
+    expect(wrapper.text()).toContain('Build output tail · partial · truncated')
+    expect(wrapper.text()).toContain('stdout')
+    expect(wrapper.text()).toContain('stderr')
+    expect(wrapper.text()).not.toContain('complete log')
+    const pres = wrapper.findAll('pre.build-log-tail')
+    expect(pres).toHaveLength(2)
+    expect(pres[0]!.text()).toContain('<script>alert("x")</script>')
+    expect(pres[0]!.element.innerHTML).toContain('&lt;script&gt;')
+  })
+
+  it('renders an explicit omission marker and no tail when metadata omits output', () => {
+    const wrapper = mount(GitDeploymentSummary, {
+      props: {
+        job: {
+          ...job,
+          metadata: {
+            buildLogTail: { omitted: 'too-large' as const, outputTruncated: true, complete: false },
+          },
+        },
+      },
+      global,
+    })
+    expect(wrapper.text()).toContain('Build output tail · partial · truncated')
+    expect(wrapper.text()).toContain('Output omitted')
+    expect(wrapper.find('pre').exists()).toBe(false)
+
+    const absent = mount(GitDeploymentSummary, { props: { job }, global })
+    expect(absent.text()).not.toContain('Build output tail')
+    const malformed = mount(GitDeploymentSummary, {
+      props: { job: { ...job, metadata: { buildLogTail: {} } } },
+      global,
+    })
+    expect(malformed.text()).not.toContain('Build output tail')
+  })
+
   it('renders not-configured, empty and inline error states', () => {
     expect(
       mount(GitDeploymentSummary, { props: { job: null, unavailable: true }, global }).text()
@@ -362,6 +414,11 @@ describe('WorkerGitDeploy', () => {
     expect(errored.get('[role="alert"]').text()).toBe(
       'repository branch is already bound to a worker'
     )
+    const coded = mountManager({
+      error: 'repository branch is already bound to a worker',
+      errorCode: 'VRT_GIT_REPOSITORY_BOUND',
+    })
+    expect(coded.get('[role="alert"] span.mono').text()).toBe('VRT_GIT_REPOSITORY_BOUND')
   })
 
   it('links into installation settings when binding has nothing to select', () => {
@@ -401,6 +458,30 @@ describe('WorkerGitDeploy', () => {
       latestJob: job,
     })
     expect(disabled.findAll('button').some((button) => button.text() === 'Redeploy')).toBe(false)
+  })
+
+  it('blocks redeploy and disconnect with an inline explanation when installation is not active', async () => {
+    const withCommit = {
+      ...binding,
+      latestDeploymentId: job.deploymentId,
+      latestCommitSha: job.commitSha,
+    }
+    const suspended = { ...installation, status: 'SUSPENDED' as const }
+    const wrapper = mountManager({
+      installations: [suspended],
+      binding: withCommit,
+      latestJob: job,
+    })
+    expect(wrapper.text()).toContain('GitHub installation is not active.')
+
+    const redeploy = wrapper.findAll('button').find((button) => button.text() === 'Redeploy')!
+    const disconnect = wrapper.findAll('button').find((button) => button.text() === 'Disconnect')!
+    expect(redeploy.attributes('disabled')).toBeDefined()
+    expect(disconnect.attributes('disabled')).toBeDefined()
+    await redeploy.trigger('click')
+    await disconnect.trigger('click')
+    expect(wrapper.emitted('redeploy')).toBeUndefined()
+    expect(wrapper.emitted('disconnect')).toBeUndefined()
   })
 
   it('forwards the summary cancel as cancelJob', async () => {

@@ -143,10 +143,12 @@ maybe('console backend e2e (real plane + real console server)', () => {
   })
 
   async function api(method: string, path: string, body?: unknown) {
+    const mutation = !['GET', 'HEAD'].includes(method.toUpperCase())
     const res = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
       method,
       headers: {
         authorization: AUTH,
+        ...(mutation ? { 'x-openflare-console-request': '1' } : {}),
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -164,6 +166,38 @@ maybe('console backend e2e (real plane + real console server)', () => {
   it('rejects unauthenticated requests (fail closed)', async () => {
     const res = await fetch(`http://127.0.0.1:${consolePort}/api/v1/cells`)
     expect(res.status).toBe(401)
+  })
+
+  it('requires the console CSRF header for proxied management mutations only', async () => {
+    const raw = async (method: string, path: string, csrf: boolean, body?: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
+        method,
+        headers: {
+          authorization: AUTH,
+          ...(csrf ? { 'x-openflare-console-request': '1' } : {}),
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      await res.text()
+      return res.status
+    }
+
+    const cases = [
+      ['POST', '/api/v1/cells', {}, 400],
+      ['PUT', '/api/v1/git-deploy/installations/123456', {}, 400],
+      ['DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/csrf-missing-worker`, undefined, 404],
+    ] as const
+    for (const [method, path, body, proxiedStatus] of cases) {
+      expect(await raw(method, path, false, body)).toBe(403)
+      // With the header the request reaches the plane; these deliberately
+      // invalid/scoped-out requests prove that by surfacing plane statuses.
+      expect(await raw(method, path, true, body)).toBe(proxiedStatus)
+    }
+
+    // Reads remain exempt from the mutation-only CSRF proof.
+    expect(await raw('GET', '/api/v1/cells', false)).not.toBe(403)
+    expect(await raw('HEAD', '/api/v1/cells', false)).not.toBe(403)
   })
 
   it('drives the full worker lifecycle through the console proxy', async () => {

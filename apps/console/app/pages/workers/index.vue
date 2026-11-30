@@ -22,7 +22,7 @@ const { data, pending, error, refresh } = await useAsyncData(
 )
 const workers = computed(() => data.value?.workers ?? [])
 
-const { data: metrics } = await useAsyncData(
+const { data: metrics, error: metricsError } = await useAsyncData(
   () => `metrics:${activeCell.value}`,
   () =>
     activeCell.value
@@ -41,6 +41,7 @@ const fmtDeployed = (iso: string | null | undefined) => (iso ? new Date(iso).toL
 const workerMetrics = computed<Record<string, WorkerMetricsInfo>>(() =>
   Object.fromEntries((metrics.value?.workers ?? []).map((w) => [w.workerId, w]))
 )
+const metricsUnavailable = computed(() => Boolean(metricsError.value))
 const tone = (s: string) => (s === 'ACTIVE' ? 'ok' : s === 'FAILED' ? 'err' : 'neu')
 
 /* ---------- real search / status filter / sort / pagination ---------- */
@@ -272,10 +273,10 @@ onMounted(() => {
 
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard label="Workers"><template #value>{{ workers.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Requests" hint="24h"><template #value>{{ metrics?.requests ?? 0 }}</template><UiMetricFoot>from the {{ metrics?.source ?? 'logs' }} source</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Error rate" hint="24h"><template #value>{{ errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metrics?.errors ?? 0 }} errors</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Latency p50 / p99" hint="24h"><template #value>{{ fmtMs(metrics?.latency.p50) }} / {{ fmtMs(metrics?.latency.p99) }}</template><UiMetricFoot>worker wall time</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="CPU / wakes" hint="24h"><template #value>{{ metrics?.cpuMs === null || metrics?.cpuMs === undefined ? '—' : metrics.cpuMs + ' ms' }}</template><UiMetricFoot>{{ metrics?.launches?.ready ?? 0 }} launches · {{ metrics?.coldStarts ?? 0 }} wakes</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Requests" hint="24h"><template #value>{{ metricsUnavailable ? '—' : metrics?.requests ?? '—' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : metrics ? `from the ${metrics.source} source` : 'metrics unavailable' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Error rate" hint="24h"><template #value>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${metrics?.errors ?? '—'} errors` }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Latency p50 / p99" hint="24h"><template #value>{{ metricsUnavailable ? '—' : `${fmtMs(metrics?.latency.p50)} / ${fmtMs(metrics?.latency.p99)}` }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'worker wall time' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="CPU / wakes" hint="24h"><template #value>{{ metricsUnavailable || metrics?.cpuMs === null || metrics?.cpuMs === undefined ? '—' : metrics.cpuMs + ' ms' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${metrics?.launches?.ready ?? '—'} launches · ${metrics?.coldStarts ?? '—'} wakes` }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <section class="card" style="padding: 0; position: relative">

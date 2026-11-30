@@ -76,6 +76,22 @@ export interface GitRepositoryBindingInfo {
   latestCommitSha?: string | null
 }
 
+/** Bounded, redacted build output recorded by the git runner. This is never
+ * a complete log: the runner always emits `complete: false`, and may omit the
+ * tail entirely when even an empty tail object would exceed its metadata cap. */
+export interface GitDeploymentBuildLogTail {
+  stdout?: string
+  stderr?: string
+  outputTruncated?: boolean
+  complete?: false
+  omitted?: 'too-large'
+}
+
+export interface GitDeploymentJobMetadata {
+  buildLogTail?: GitDeploymentBuildLogTail
+  [key: string]: unknown
+}
+
 export interface GitDeploymentJobInfo {
   deploymentId: string
   bindingId: string | null
@@ -103,7 +119,7 @@ export interface GitDeploymentJobInfo {
   versionId: string | null
   planeRevision: number | null
   logRef: string | null
-  metadata: unknown
+  metadata: GitDeploymentJobMetadata | null
   runnerId: string | null
   attemptCount: number
   supersededByDeploymentId: string | null
@@ -347,13 +363,18 @@ export class ConsoleApiError extends Error {
   }
 }
 
-/** Unwrap `{data}` and turn the plane's typed envelope into an Error. */
+/** Unwrap `{data}` and turn the plane's typed envelope into an Error.
+ *  Mutations carry a console-only custom header: the proxy injects ambient
+ *  management credentials, and the server uses this header as its CSRF proof. */
 export async function consoleApi<T>(
   path: string,
   options: Record<string, unknown> = {}
 ): Promise<T> {
+  const method = String(options.method ?? 'GET').toUpperCase()
+  const headers = new Headers(options.headers as HeadersInit | undefined)
+  if (method !== 'GET' && method !== 'HEAD') headers.set('x-openflare-console-request', '1')
   try {
-    const response = await $fetch<{ data: T }>(path, options)
+    const response = await $fetch<{ data: T }>(path, { ...options, headers })
     return response.data
   } catch (error) {
     const e = error as {
@@ -451,23 +472,17 @@ export interface UpdateCheck {
   checkedAt?: string
 }
 
-const UPDATE_REQUEST_HEADERS = { 'x-openflare-console-request': '1' }
-
 export function apiUpdateStatus() {
   return consoleApi<UpdateStatus>('/api/update/status')
 }
 
 export function apiUpdateCheck() {
-  return consoleApi<UpdateCheck>('/api/update/check', {
-    method: 'POST',
-    headers: UPDATE_REQUEST_HEADERS,
-  })
+  return consoleApi<UpdateCheck>('/api/update/check', { method: 'POST' })
 }
 
 export function apiStartUpdate(targetVersion: string) {
   return consoleApi<{ job: UpdateJob }>('/api/update/start', {
     method: 'POST',
-    headers: UPDATE_REQUEST_HEADERS,
     body: { targetVersion, confirmTarget: targetVersion },
   })
 }
@@ -734,35 +749,83 @@ export interface WorkerDetail {
  * and the console route is not, so resolution goes through the cell-wide
  * worker list (teamId is on every row).
  */
+interface WorkerDetailState {
+  detail: WorkerDetail | null
+  pending: boolean
+  error: string | null
+  notFound: boolean
+  /** Generation within this cell/worker scope; stale same-scope reads never commit. */
+  seq: number
+}
+
+const emptyWorkerDetailState = (): WorkerDetailState => ({
+  detail: null,
+  pending: false,
+  error: null,
+  notFound: false,
+  seq: 0,
+})
+
 export function useWorkerDetail(name: Ref<string>) {
   const { activeCell } = useCellSelection()
-  const detail = useState<WorkerDetail | null>('console-worker-detail', () => null)
-  const pending = useState('console-worker-detail-pending', () => false)
-  const error = useState<string | null>('console-worker-detail-error', () => null)
-  const notFound = useState('console-worker-detail-404', () => false)
+  // Parent shells and tab pages both consume the same worker aggregate, so the
+  // shared cache is intentional — but it is scoped by cell+worker. Navigating
+  // between workers therefore starts from an empty scope instead of briefly
+  // rendering the previous worker as the new one.
+  const states = useState<Record<string, WorkerDetailState>>(
+    'console-worker-detail-by-scope',
+    () => ({})
+  )
+  const keyFor = (cell: string, worker: string) => `${cell}/${worker}`
+  const scopeKey = computed(() =>
+    activeCell.value && name.value ? keyFor(activeCell.value, name.value) : ''
+  )
+  const currentState = computed(
+    () => (scopeKey.value ? states.value[scopeKey.value] : undefined) ?? emptyWorkerDetailState()
+  )
+  const detail = computed(() => currentState.value.detail)
+  const pending = computed(() => currentState.value.pending)
+  const error = computed(() => currentState.value.error)
+  const notFound = computed(() => currentState.value.notFound)
 
   async function refresh() {
-    if (!activeCell.value) return
-    pending.value = true
-    error.value = null
-    notFound.value = false
+    const cell = activeCell.value
+    const workerName = name.value
+    if (!cell || !workerName) return
+    const key = keyFor(cell, workerName)
+    const prior = states.value[key] ?? emptyWorkerDetailState()
+    const seq = prior.seq + 1
+    states.value[key] = {
+      ...prior,
+      seq,
+      pending: true,
+      error: null,
+      notFound: false,
+    }
+    const isCurrent = () => states.value[key]?.seq === seq
+    const commit = (patch: Partial<Omit<WorkerDetailState, 'seq'>>): boolean => {
+      const latest = states.value[key]
+      if (!latest || latest.seq !== seq) return false
+      states.value[key] = { ...latest, ...patch }
+      return true
+    }
+
     try {
       const list = await consoleApi<{ workers: WorkerInfo[] }>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/workers`
+        `/api/v1/cells/${encodeURIComponent(cell)}/workers`
       )
-      const found = list.workers.find((w) => w.name === name.value)
+      if (!isCurrent()) return
+      const found = list.workers.find((w) => w.name === workerName)
       if (!found) {
-        notFound.value = true
-        detail.value = null
+        commit({ detail: null, notFound: true, pending: false })
         return
       }
-      detail.value = await consoleApi<WorkerDetail>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(found.teamId)}/workers/${encodeURIComponent(found.name)}`
+      const nextDetail = await consoleApi<WorkerDetail>(
+        `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(found.teamId)}/workers/${encodeURIComponent(found.name)}`
       )
+      commit({ detail: nextDetail, notFound: false, pending: false })
     } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e)
-    } finally {
-      pending.value = false
+      commit({ error: e instanceof Error ? e.message : String(e), pending: false })
     }
   }
 

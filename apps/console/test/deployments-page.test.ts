@@ -1,0 +1,158 @@
+import { mount } from '@vue/test-utils'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import DeploymentsPage from '~/pages/workers/[name]/deployments.vue'
+import Badge from '~/components/ui/Badge.vue'
+import Button from '~/components/ui/Button.vue'
+import type { WorkerDetail } from '~/composables/useConsoleApi'
+
+vi.stubGlobal('computed', computed)
+vi.stubGlobal('ref', ref)
+vi.stubGlobal('watch', watch)
+vi.stubGlobal('onMounted', onMounted)
+vi.stubGlobal('definePageMeta', () => undefined)
+
+const consoleApiMock = vi.fn()
+const useWorkerDetailMock = vi.fn()
+const useCellSelectionMock = vi.fn()
+const useActionMock = vi.fn()
+vi.stubGlobal('consoleApi', consoleApiMock)
+vi.stubGlobal('useWorkerDetail', useWorkerDetailMock)
+vi.stubGlobal('useCellSelection', useCellSelectionMock)
+vi.stubGlobal('useAction', useActionMock)
+vi.stubGlobal('useRoute', () => ({ params: { name: 'worker-a' } }))
+
+const detail = ref<WorkerDetail | null>(null)
+const detailPending = ref(false)
+const refreshDetail = vi.fn()
+const activeCell = ref('cell-1')
+const actionPending = ref(false)
+
+const workerDetail: WorkerDetail = {
+  worker: {
+    workerId: 'team-1:worker-a',
+    teamId: 'team-1',
+    name: 'worker-a',
+    status: 'ACTIVE',
+    activeVersionId: null,
+    entrypoint: 'main.js',
+    compatibilityDate: '2026-01-01',
+    statusReason: null,
+    deployedAt: null,
+  },
+  versions: [{ versionId: 'version-1', status: 'ACTIVE', createdAt: '2026-01-01T00:00:00.000Z' }],
+  vars: [],
+  jsonVars: null,
+  observability: null,
+  cache: null,
+  secretKeys: [],
+  hostnames: [],
+  queueConsumers: [],
+  tailConsumers: [],
+}
+
+const publication = {
+  revision: 7,
+  ackStatus: 'APPLIED',
+  cause: 'ACTIVATE',
+  workerId: 'team-1:worker-a',
+  versionId: 'version-1',
+  ackReason: null,
+  ackTenantFailures: [],
+  issuedAt: '2026-01-01T00:00:01.000Z',
+}
+
+async function flush() {
+  for (let index = 0; index < 10; index++) await Promise.resolve()
+  await nextTick()
+}
+
+function mountPage() {
+  return mount(DeploymentsPage, {
+    global: {
+      components: {
+        NuxtLink: { props: ['to'], template: '<a><slot /></a>' },
+        UiBadge: Badge,
+        UiButton: Button,
+      },
+    },
+  })
+}
+
+describe('worker deployments publications', () => {
+  beforeEach(() => {
+    detail.value = null
+    detailPending.value = false
+    activeCell.value = 'cell-1'
+    consoleApiMock.mockReset()
+    refreshDetail.mockReset()
+    useWorkerDetailMock.mockReturnValue({
+      detail,
+      pending: detailPending,
+      refresh: refreshDetail,
+    })
+    useCellSelectionMock.mockReturnValue({ activeCell })
+    useActionMock.mockReturnValue({
+      pending: actionPending,
+      error: ref(null),
+      run: async (fn: () => Promise<unknown>) => fn(),
+    })
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) return Promise.resolve({ publications: [publication] })
+      if (path.includes('/activate')) return Promise.resolve({})
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+  })
+
+  it('fetches publications before worker detail is ready and renders the unwrapped state', async () => {
+    const wrapper = mountPage()
+    await flush()
+    expect(consoleApiMock).toHaveBeenCalledWith('/api/v1/cells/cell-1/publications?limit=20')
+    expect(consoleApiMock.mock.calls[0]?.[0]).toContain('/publications')
+
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-1' },
+    }
+    await flush()
+    expect(wrapper.text()).toContain('applied · rev 7')
+    expect(wrapper.text()).toContain('ACTIVE')
+    expect(wrapper.text()).not.toContain('LIVE')
+  })
+
+  it('surfaces publication fetch failure instead of silently rendering an empty list', async () => {
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) return Promise.reject(new Error('plane unavailable'))
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    detail.value = workerDetail
+    const wrapper = mountPage()
+    await flush()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Publication state unavailable')
+    expect(wrapper.text()).toContain('unavailable')
+  })
+
+  it('refreshes publications after activation', async () => {
+    detail.value = workerDetail
+    const wrapper = mountPage()
+    await flush()
+    const publicationCalls = () =>
+      consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/publications')).length
+    expect(publicationCalls()).toBe(1)
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Activate')!
+      .trigger('click')
+    await flush()
+    expect(consoleApiMock.mock.calls.some(([path]) => String(path).includes('/activate'))).toBe(
+      true
+    )
+    expect(refreshDetail).toHaveBeenCalled()
+    expect(publicationCalls()).toBe(2)
+  })
+})
+
+afterAll(() => {
+  vi.unstubAllGlobals()
+})

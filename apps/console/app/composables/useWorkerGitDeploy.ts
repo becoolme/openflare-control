@@ -1,3 +1,4 @@
+import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue'
 import {
   ConsoleApiError,
   apiGitBinding,
@@ -10,6 +11,7 @@ import type {
   GitRepositoryBindingInfo,
   WorkerInfo,
 } from '~/composables/useConsoleApi'
+import { isTerminalGitDeploymentStatus } from '~/utils/gitDeploy'
 
 type Settled<T> = { value: T; error?: undefined } | { value?: undefined; error: unknown }
 
@@ -43,8 +45,71 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
   const error = ref<string | null>(null)
   let refreshSeq = 0
   let loadedScope = ''
+  let pollTimer: ReturnType<typeof setTimeout> | null = null
+  let terminalRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  let terminalRefreshJobId: string | null = null
+  let consecutiveRefreshErrors = 0
+  let disposed = false
+
+  const POLL_MS = 1500
+  const TERMINAL_REFRESH_MS = 1200
+  const MAX_ERROR_POLLS = 4
+
+  function clearPollTimer() {
+    if (pollTimer) clearTimeout(pollTimer)
+    pollTimer = null
+  }
+
+  function clearTerminalRefresh() {
+    if (terminalRefreshTimer) clearTimeout(terminalRefreshTimer)
+    terminalRefreshTimer = null
+    terminalRefreshJobId = null
+  }
+
+  function stopPolling() {
+    clearPollTimer()
+    clearTerminalRefresh()
+  }
+
+  function syncPolling() {
+    clearPollTimer()
+    if (disposed || consecutiveRefreshErrors >= MAX_ERROR_POLLS) return
+    const job = latestJob.value
+    if (!job || isTerminalGitDeploymentStatus(job.status)) return
+    // Repeated transport/server failures back off exponentially and then stop;
+    // a manual action/refresh restarts the loop through the same path.
+    const delay = POLL_MS * 2 ** Math.min(consecutiveRefreshErrors, 3)
+    pollTimer = setTimeout(() => {
+      pollTimer = null
+      if (typeof document !== 'undefined' && document.hidden) {
+        syncPolling()
+        return
+      }
+      void refresh()
+    }, delay)
+  }
+
+  function noteRefreshOutcome() {
+    if (error.value || unavailable.value) {
+      consecutiveRefreshErrors = Math.min(consecutiveRefreshErrors + 1, MAX_ERROR_POLLS)
+    } else {
+      consecutiveRefreshErrors = 0
+    }
+  }
+
+  function scheduleTerminalRefresh(jobId: string) {
+    if (terminalRefreshJobId === jobId && terminalRefreshTimer) return
+    clearTerminalRefresh()
+    terminalRefreshJobId = jobId
+    terminalRefreshTimer = setTimeout(() => {
+      terminalRefreshTimer = null
+      if (!disposed) void refresh()
+    }, TERMINAL_REFRESH_MS)
+  }
 
   function clear() {
+    stopPolling()
+    consecutiveRefreshErrors = 0
     installations.value = []
     binding.value = null
     latestJob.value = null
@@ -55,6 +120,7 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
   }
 
   async function refresh() {
+    if (disposed) return
     const seq = ++refreshSeq
     const current = worker.value
     const cell = activeCell.value
@@ -64,6 +130,9 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
     }
     const scopeKey = `${cell}/${current.teamId}/${current.name}`
     if (loadedScope !== scopeKey) {
+      clearPollTimer()
+      clearTerminalRefresh()
+      consecutiveRefreshErrors = 0
       binding.value = null
       latestJob.value = null
       loadedScope = scopeKey
@@ -74,10 +143,10 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
 
     try {
       const data = await apiGitInstallations()
-      if (seq !== refreshSeq) return
+      if (disposed || seq !== refreshSeq) return
       installations.value = data.installations
     } catch (installationsError) {
-      if (seq !== refreshSeq) return
+      if (disposed || seq !== refreshSeq) return
       installations.value = []
       binding.value = null
       latestJob.value = null
@@ -89,15 +158,18 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
         error.value = messageOf(installationsError)
       }
       pending.value = false
+      noteRefreshOutcome()
+      syncPolling()
       return
     }
 
     const scope = { cell, teamId: current.teamId, name: current.name }
+    const priorJob = latestJob.value
     const [bindingResult, jobsResult] = await Promise.all([
       settle(apiGitBinding(scope.cell, scope.teamId, scope.name)),
       settle(apiGitDeploymentJobs(scope.cell, scope.teamId, scope.name, 1)),
     ])
-    if (seq !== refreshSeq) return
+    if (disposed || seq !== refreshSeq) return
 
     if (bindingResult.value) {
       binding.value = bindingResult.value.binding
@@ -114,12 +186,25 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
       binding.value = null
       unavailable.value = true
     } else {
-      binding.value = null
+      // Keep the last factual binding visible next to the error; dropping it
+      // would make a transient read failure look like a disconnected worker.
       error.value = messageOf(bindingResult.error)
     }
 
     if (jobsResult.value) {
-      latestJob.value = jobsResult.value.jobs[0] ?? null
+      const nextJob = jobsResult.value.jobs[0] ?? null
+      latestJob.value = nextJob
+      if (
+        priorJob &&
+        nextJob &&
+        priorJob.deploymentId === nextJob.deploymentId &&
+        !isTerminalGitDeploymentStatus(priorJob.status) &&
+        isTerminalGitDeploymentStatus(nextJob.status)
+      ) {
+        // The terminal row is already factual; one trailing read picks up any
+        // post-completion fields without continuing the active-job poll loop.
+        scheduleTerminalRefresh(nextJob.deploymentId)
+      }
     } else if (jobsResult.error instanceof ConsoleApiError && jobsResult.error.status === 404) {
       latestJob.value = null
       unavailable.value = true
@@ -127,11 +212,21 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
       latestJob.value = null
       unavailable.value = true
     } else {
-      latestJob.value = null
+      // Preserve the last known job on a read error. It is clearly paired with
+      // the inline error, while wiping it would fabricate "no deployments".
       error.value ??= messageOf(jobsResult.error)
     }
 
     pending.value = false
+    noteRefreshOutcome()
+    syncPolling()
+  }
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      disposed = true
+      stopPolling()
+    })
   }
 
   watch([worker, activeCell], () => void refresh(), { immediate: true })
@@ -149,5 +244,6 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
     unavailable,
     error,
     refresh,
+    stopPolling,
   }
 }

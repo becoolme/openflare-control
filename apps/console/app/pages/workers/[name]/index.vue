@@ -37,7 +37,7 @@ async function cancelGitJob() {
   await git.refresh()
 }
 
-const { data: metrics } = await useAsyncData(
+const { data: metrics, error: metricsError } = await useAsyncData(
   () => `metrics:${activeCell.value}`,
   () =>
     activeCell.value
@@ -48,6 +48,7 @@ const { data: metrics } = await useAsyncData(
 const workerMetrics = computed(() =>
   (metrics.value?.workers ?? []).find((w) => w.workerId === worker.value?.workerId) ?? null
 )
+const metricsUnavailable = computed(() => Boolean(metricsError.value))
 const fmtMs = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${v} ms`)
 const errRate = computed(() => {
   const m = workerMetrics.value
@@ -61,10 +62,10 @@ const errRate = computed(() => {
   <div v-else-if="worker" style="display: flex; flex-direction: column; gap: 16px">
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard label="Requests" hint="24h"><template #value>{{ workerMetrics?.requests ?? 0 }}</template><UiMetricFoot>this worker</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Errors" hint="24h"><template #value>{{ workerMetrics?.errors ?? 0 }}</template><UiMetricFoot>{{ errRate ?? 'no traffic yet' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="p50 / p99" hint="24h"><template #value>{{ fmtMs(workerMetrics?.latency.p50) }} / {{ fmtMs(workerMetrics?.latency.p99) }}</template><UiMetricFoot>worker wall time</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Versions"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ worker.activeVersionId ? `live ${worker.activeVersionId.slice(0, 24)}` : 'none active' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Requests" hint="24h"><template #value>{{ metricsUnavailable ? '—' : workerMetrics?.requests ?? 0 }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'this worker' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Errors" hint="24h"><template #value>{{ metricsUnavailable ? '—' : workerMetrics?.errors ?? 0 }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : errRate ?? 'no traffic yet' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="p50 / p99" hint="24h"><template #value>{{ metricsUnavailable ? '—' : `${fmtMs(workerMetrics?.latency.p50)} / ${fmtMs(workerMetrics?.latency.p99)}` }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'worker wall time' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Versions"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ worker.activeVersionId ? `active ${worker.activeVersionId.slice(0, 24)}` : 'none active' }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
@@ -109,6 +110,13 @@ const errRate = computed(() => {
         style="margin-top: 8px; color: var(--err); font-size: 12.5px"
       >
         {{ gitAction.error.value }}
+        <span
+          v-if="gitAction.errorDetail.value?.code"
+          class="mono dim"
+          style="margin-left: 6px; font-size: 11px"
+        >
+          {{ gitAction.errorDetail.value.code }}
+        </span>
       </div>
     </section>
 
