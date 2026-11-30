@@ -1,0 +1,395 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { UnimplementedArtifactPipeline } from '../lib/artifactPipeline.mjs'
+import { RunnerError } from '../lib/errors.mjs'
+import { Redactor } from '../lib/redaction.mjs'
+import { GitRunnerService } from '../lib/runner.mjs'
+import {
+  memoryLogger,
+  sha256Hex,
+  testCommitSha,
+  testConfig,
+  testDeploymentId,
+  testInstallationToken,
+  testJob,
+  testToken,
+} from './helpers.mjs'
+
+/** @param {{ claim?: unknown, failThrows?: boolean }} [options] */
+function planeMock(options = {}) {
+  /** @type {Record<string, unknown>[]} */
+  const calls = []
+  return {
+    calls,
+    /** @param {string} runnerId */
+    async claimJob(runnerId) {
+      calls.push({ type: 'claim', runnerId })
+      return options.claim ?? null
+    },
+    /**
+     * @param {string} jobId
+     * @param {string} runnerId
+     * @param {string} state
+     * @param {Record<string, unknown>} patch
+     */
+    async transitionJob(jobId, runnerId, state, patch) {
+      calls.push({ type: 'state', jobId, runnerId, state, patch })
+      return {}
+    },
+    /**
+     * @param {string} jobId
+     * @param {string} runnerId
+     * @param {Record<string, unknown>} result
+     */
+    async completeJob(jobId, runnerId, result) {
+      calls.push({ type: 'complete', jobId, runnerId, result })
+      return {}
+    },
+    /**
+     * @param {string} jobId
+     * @param {string} runnerId
+     * @param {Record<string, unknown>} failure
+     */
+    async failJob(jobId, runnerId, failure) {
+      calls.push({ type: 'fail', jobId, runnerId, failure })
+      if (options.failThrows) throw new Error('plane unavailable')
+      return {}
+    },
+  }
+}
+
+/** @param {{ statusThrows?: boolean }} [options] */
+function githubMock(options = {}) {
+  /** @type {Record<string, unknown>[]} */
+  const calls = []
+  return {
+    calls,
+    /** @param {string} installationId */
+    async createInstallationToken(installationId) {
+      calls.push({ type: 'token', installationId })
+      return { token: testInstallationToken, expiresAt: null }
+    },
+    /** @param {Record<string, unknown>} input */
+    async createCommitStatus(input) {
+      calls.push({ type: 'status', input })
+      if (options.statusThrows) throw new Error('status unavailable')
+    },
+  }
+}
+
+function workspaceMock() {
+  const state = { created: 0, cleaned: 0 }
+  return {
+    state,
+    /** @param {string} deploymentId */
+    async create(deploymentId) {
+      state.created += 1
+      return {
+        rootDir: `/tmp/ofgit/${deploymentId}`,
+        repoDir: `/tmp/ofgit/${deploymentId}/repo`,
+        artifactDir: `/tmp/ofgit/${deploymentId}/artifact`,
+        homeDir: `/tmp/ofgit/${deploymentId}/home`,
+        async cleanup() {
+          state.cleaned += 1
+        },
+      }
+    },
+  }
+}
+
+/** @param {Record<string, unknown>} [overrides] */
+function serviceFixture(overrides = {}) {
+  const plane = /** @type {ReturnType<typeof planeMock>} */ (overrides.plane ?? planeMock())
+  const github = /** @type {ReturnType<typeof githubMock>} */ (overrides.github ?? githubMock())
+  const workspace = /** @type {ReturnType<typeof workspaceMock>} */ (
+    overrides.workspace ?? workspaceMock()
+  )
+  const logger = memoryLogger()
+  const redactor = new Redactor([testToken])
+  /** @type {Record<string, unknown>[]} */
+  const cloneCalls = []
+  /** @type {Record<string, unknown>[]} */
+  const buildCalls = []
+  const artifactPipeline = overrides.artifactPipeline ?? {
+    /** @param {Record<string, unknown>} input */
+    async validateArtifact(input) {
+      return { validated: true, input }
+    },
+    /** @param {Record<string, unknown>} input */
+    async uploadArtifact(input) {
+      return { uploaded: true, input }
+    },
+    /** @param {Record<string, unknown>} _input */
+    async deployArtifact(_input) {
+      void _input
+      return {
+        versionId: 'version-1',
+        artifactDigest: sha256Hex(),
+        planeRevision: 42,
+        metadata: { producer: 'test' },
+      }
+    },
+    /** @param {Record<string, unknown>} _input */
+    async verifyDeployment(_input) {
+      void _input
+      return { probe: 'ok' }
+    },
+  }
+  const service = new GitRunnerService({
+    config: testConfig(),
+    planeClient: /** @type {never} */ (plane),
+    githubClient: /** @type {never} */ (github),
+    cloner: {
+      /** @param {Record<string, unknown>} input */
+      async cloneExactCommit(input) {
+        cloneCalls.push(input)
+        if (overrides.cloneError) throw overrides.cloneError
+      },
+    },
+    buildExecutor: {
+      /** @param {Record<string, unknown>} input */
+      async execute(input) {
+        buildCalls.push(input)
+        if (typeof overrides.onBuild === 'function') overrides.onBuild(input)
+        if (overrides.buildError) throw overrides.buildError
+        return {}
+      },
+    },
+    artifactPipeline: /** @type {never} */ (artifactPipeline),
+    workspaceManager: /** @type {never} */ (workspace),
+    redactor,
+    logger,
+    sleep: async () => {},
+  })
+  return { service, plane, github, workspace, logger, redactor, cloneCalls, buildCalls }
+}
+
+test('successful execution claims once, transitions in order, completes with deploy references, and cleans workspace', async () => {
+  const job = testJob()
+  const plane = planeMock({ claim: job })
+  const fixture = serviceFixture({ plane })
+  const result = await fixture.service.runOnce()
+  assert.deepEqual(result, { claimed: true, outcome: 'succeeded', deploymentId: testDeploymentId })
+
+  assert.deepEqual(
+    fixture.plane.calls.map((call) => (call.type === 'state' ? call.state : call.type)),
+    ['claim', 'BUILDING', 'UPLOADING', 'DEPLOYING', 'VERIFYING', 'complete']
+  )
+  for (const call of fixture.plane.calls) {
+    if (call.type !== 'claim') assert.equal(call.runnerId, 'runner-test')
+  }
+  const complete = fixture.plane.calls.find((call) => call.type === 'complete')
+  const completeResult = /** @type {Record<string, unknown>} */ (complete?.result)
+  assert.equal(completeResult.versionId, 'version-1')
+  assert.equal(completeResult.artifactDigest, sha256Hex())
+  assert.equal(completeResult.planeRevision, 42)
+  assert.deepEqual(completeResult.metadata, {
+    artifact: { producer: 'test' },
+    verification: { probe: 'ok' },
+  })
+
+  assert.equal(fixture.cloneCalls.length, 1)
+  assert.equal(fixture.cloneCalls[0]?.installationToken, testInstallationToken)
+  assert.equal(fixture.cloneCalls[0]?.commitSha, testCommitSha)
+  assert.equal(fixture.buildCalls.length, 1)
+  assert.equal(JSON.stringify(fixture.buildCalls[0]).includes(testInstallationToken), false)
+  assert.equal(JSON.stringify(fixture.buildCalls[0]).includes(testToken), false)
+  assert.equal(fixture.workspace.state.cleaned, 1)
+
+  const states = fixture.github.calls
+    .filter((call) => call.type === 'status')
+    .map((call) => {
+      const input = /** @type {Record<string, unknown>} */ (call.input)
+      return input.state
+    })
+  assert.deepEqual(states, ['pending', 'success'])
+  const pending = fixture.github.calls.find((call) => call.type === 'status')
+  const pendingInput = /** @type {Record<string, unknown>} */ (pending?.input)
+  assert.equal(pendingInput.targetUrl, 'https://console.example.test/workers/demo-worker')
+})
+
+test('unimplemented artifact boundary fails clearly after UPLOADING and does not fake deploy/verify', async () => {
+  const plane = planeMock({ claim: testJob() })
+  const fixture = serviceFixture({ plane, artifactPipeline: new UnimplementedArtifactPipeline() })
+  const result = await fixture.service.runOnce()
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'ARTIFACT_DEPLOY_UNIMPLEMENTED')
+  assert.equal(result.failureReported, true)
+  assert.deepEqual(
+    fixture.plane.calls.map((call) => (call.type === 'state' ? call.state : call.type)),
+    ['claim', 'BUILDING', 'UPLOADING', 'fail']
+  )
+  const failure = fixture.plane.calls.find((call) => call.type === 'fail')
+  const failureBody = /** @type {Record<string, unknown>} */ (failure?.failure)
+  assert.equal(failureBody.errorCode, 'ARTIFACT_DEPLOY_UNIMPLEMENTED')
+  assert.match(String(failureBody.errorMessage), /artifact validation is not implemented/)
+  assert.equal(
+    /** @type {{ boundary?: string }} */ (failureBody.metadata).boundary,
+    'artifact-validation'
+  )
+  assert.equal(fixture.workspace.state.cleaned, 1)
+})
+
+test('build failure propagates with runner ownership, concise error, redaction, and cleanup', async () => {
+  const plane = planeMock({ claim: testJob() })
+  const fixture = serviceFixture({
+    plane,
+    buildError: new RunnerError(
+      'BUILD_FAILED',
+      `build failed with ${testInstallationToken} and ${testToken}`,
+      { step: 'build' }
+    ),
+  })
+  const result = await fixture.service.runOnce()
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'BUILD_FAILED')
+  const failure = fixture.plane.calls.find((call) => call.type === 'fail')
+  const failureBody = /** @type {Record<string, unknown>} */ (failure?.failure)
+  assert.equal(failure?.runnerId, 'runner-test')
+  assert.equal(JSON.stringify(failureBody).includes(testInstallationToken), false)
+  assert.equal(JSON.stringify(failureBody).includes(testToken), false)
+  assert.equal(failureBody.errorMessage, 'build failed with [redacted] and [redacted]')
+  assert.equal(
+    fixture.logger.entries.every(
+      (entry) =>
+        !entry.message.includes(testInstallationToken) && !entry.message.includes(testToken)
+    ),
+    true,
+    'runner logs must not contain either secret'
+  )
+  assert.equal(fixture.workspace.state.cleaned, 1)
+})
+
+test('clone failure happens before BUILDING and is still reported as terminal failure', async () => {
+  const plane = planeMock({ claim: testJob() })
+  const fixture = serviceFixture({
+    plane,
+    cloneError: new RunnerError('GIT_CLONE_FAILED', 'clone failed', { step: 'clone' }),
+  })
+  const result = await fixture.service.runOnce()
+  assert.equal(result.errorCode, 'GIT_CLONE_FAILED')
+  assert.deepEqual(
+    fixture.plane.calls.map((call) => (call.type === 'state' ? call.state : call.type)),
+    ['claim', 'fail']
+  )
+  assert.equal(fixture.workspace.state.cleaned, 1)
+})
+
+test('failure-reporting errors are logged and surfaced without throwing over the original failure', async () => {
+  const plane = planeMock({ claim: testJob(), failThrows: true })
+  const fixture = serviceFixture({
+    plane,
+    buildError: new RunnerError('BUILD_FAILED', 'build failed', { step: 'build' }),
+  })
+  const result = await fixture.service.runOnce()
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.failureReported, false)
+  assert.equal(
+    fixture.logger.entries.some(
+      (entry) =>
+        entry.level === 'error' && entry.message.includes('failed to report deployment failure')
+    ),
+    true
+  )
+  assert.equal(fixture.workspace.state.cleaned, 1)
+})
+
+test('malformed claimed jobs are failed as poisoned jobs when their id is well formed', async () => {
+  const malformed = testJob({ rootDirectory: '../escape' })
+  const plane = planeMock({ claim: malformed })
+  const fixture = serviceFixture({ plane })
+  const result = await fixture.service.runOnce()
+  assert.equal(result.claimed, true)
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'PLANE_JOB_INVALID')
+  const failure = fixture.plane.calls.find((call) => call.type === 'fail')
+  assert.ok(failure)
+  assert.equal(fixture.workspace.state.created, 0, 'no workspace is created for malformed jobs')
+})
+
+test('empty claim is a quiet poll result', async () => {
+  const fixture = serviceFixture()
+  const result = await fixture.service.runOnce()
+  assert.deepEqual(result, { claimed: false })
+  assert.equal(fixture.plane.calls.length, 1)
+  assert.equal(fixture.workspace.state.created, 0)
+})
+
+test('continuous poll loop retries empty claims and stops cleanly', async () => {
+  const plane = planeMock()
+  const fixture = serviceFixture({ plane })
+  let sleeps = 0
+  fixture.service.sleep = async () => {
+    sleeps += 1
+    if (sleeps === 2) fixture.service.stop()
+  }
+  await fixture.service.run()
+  assert.equal(fixture.plane.calls.filter((call) => call.type === 'claim').length, 2)
+  assert.equal(sleeps, 2)
+  assert.equal(fixture.workspace.state.created, 0)
+})
+
+test('continuous poll loop logs claim failures and backs off instead of tight-looping', async () => {
+  const plane = planeMock()
+  plane.claimJob = async (runnerId) => {
+    plane.calls.push({ type: 'claim', runnerId })
+    throw new RunnerError('PLANE_API_ERROR', 'plane unavailable', { step: 'claim' })
+  }
+  const fixture = serviceFixture({ plane })
+  let sleeps = 0
+  fixture.service.sleep = async () => {
+    sleeps += 1
+    fixture.service.stop()
+  }
+  await fixture.service.run()
+  assert.equal(sleeps, 1)
+  assert.equal(
+    fixture.logger.entries.some(
+      (entry) => entry.level === 'error' && entry.message.includes('PLANE_API_ERROR')
+    ),
+    true
+  )
+})
+
+test('GitHub commit status errors are advisory and never replace the job failure boundary', async () => {
+  const github = githubMock({ statusThrows: true })
+  const plane = planeMock({ claim: testJob() })
+  const fixture = serviceFixture({
+    plane,
+    github,
+    artifactPipeline: new UnimplementedArtifactPipeline(),
+  })
+  const result = await fixture.service.runOnce()
+  assert.equal(result.errorCode, 'ARTIFACT_DEPLOY_UNIMPLEMENTED')
+  assert.equal(
+    fixture.logger.entries.some(
+      (entry) =>
+        entry.level === 'warn' && entry.message.includes('GitHub commit status update failed')
+    ),
+    true
+  )
+})
+
+test('service stop aborts an in-flight build and still reports terminal failure plus cleanup', async () => {
+  const plane = planeMock({ claim: testJob() })
+  /** @type {GitRunnerService | null} */
+  let service = null
+  const fixture = serviceFixture({
+    plane,
+    /** @param {Record<string, unknown>} input */
+    onBuild: (input) => {
+      service?.stop()
+      const signal = /** @type {AbortSignal | undefined} */ (input.signal)
+      assert.equal(signal?.aborted, true, 'build receives the service shutdown abort signal')
+      throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {
+        step: 'build',
+      })
+    },
+  })
+  service = fixture.service
+  const result = await fixture.service.runOnce()
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'BUILD_CANCELED')
+  assert.equal(result.failureReported, true)
+  assert.equal(fixture.workspace.state.cleaned, 1)
+})

@@ -1,0 +1,266 @@
+import { hostname, tmpdir } from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
+import { envSecret } from './secrets.mjs'
+import { hasControlCharacters } from './text.mjs'
+
+/**
+ * @typedef {object} GitRunnerConfig
+ * @property {string} planeUrl
+ * @property {string} bearerToken
+ * @property {'GIT_RUNNER_TOKEN' | 'PLANE_ADMIN_TOKEN'} bearerTokenName
+ * @property {string} runnerId
+ * @property {number} pollIntervalMs
+ * @property {number} planeTimeoutMs
+ * @property {number} githubTimeoutMs
+ * @property {string} githubAppId
+ * @property {string} githubPrivateKey
+ * @property {string} githubApiUrl
+ * @property {boolean} commitStatusEnabled
+ * @property {string | null} consoleBaseUrl
+ * @property {string} workspaceRoot
+ * @property {string} gitBinary
+ * @property {number} cloneTimeoutMs
+ * @property {string} builderImage
+ * @property {string} dockerBinary
+ * @property {object} build
+ * @property {string} build.cpus
+ * @property {string} build.memory
+ * @property {number} build.pidsLimit
+ * @property {number} build.timeoutMs
+ * @property {number} build.outputLimitBytes
+ * @property {'internal' | 'bridge'} build.networkEgress
+ * @property {string | null} build.user
+ */
+
+/** @param {string} value @param {string} name */
+function parseUrl(value, name) {
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    throw new Error(`${name} must be a valid URL`)
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`${name} must use http or https`)
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error(`${name} must not contain credentials, query, or fragment`)
+  }
+  return url.toString().replace(/\/+$/, '')
+}
+
+/** @param {string} value @param {string} name */
+function parseGitHubApiUrl(value, name) {
+  const parsed = parseUrl(value, name)
+  const url = new URL(parsed)
+  const loopback =
+    url.hostname === 'localhost' ||
+    url.hostname === '127.0.0.1' ||
+    url.hostname === '::1' ||
+    url.hostname === '[::1]'
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+    throw new Error(`${name} must use https outside loopback test doubles`)
+  }
+  return parsed
+}
+
+/** @param {string | undefined} value @param {string} name @param {number} fallback @param {number} min @param {number} max */
+function integerInRange(value, name, fallback, min, max) {
+  if (value === undefined || value === '') return fallback
+  if (!/^[0-9]+$/.test(value)) throw new Error(`${name} must be an integer`)
+  const parsed = Number(value)
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${name} must be between ${min} and ${max}`)
+  }
+  return parsed
+}
+
+/** @returns {string} */
+function defaultRunnerId() {
+  const host = hostname()
+    .toLowerCase()
+    .replace(/[^a-z0-9_.:-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return `git-runner-${host || 'local'}-${process.pid}`.slice(0, 128)
+}
+
+/** @param {string} value */
+function validRunnerId(value) {
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value)
+}
+
+/** @param {string} value @param {string} name */
+function printable(value, name) {
+  if (!/^[!-~]+$/.test(value)) throw new Error(`${name} must be printable ASCII without whitespace`)
+  return value
+}
+
+/** @param {string} value */
+function validateBuilderImage(value) {
+  if (
+    value.length > 255 ||
+    value.startsWith('-') ||
+    !/^[A-Za-z0-9][A-Za-z0-9._/:@+-]*$/.test(value)
+  ) {
+    throw new Error('GIT_BUILDER_IMAGE has an invalid image reference shape')
+  }
+  return value
+}
+
+/** @param {string} value */
+function validateWorkspaceRoot(value) {
+  const absolute = isAbsolute(value) ? value : resolve(value)
+  if (hasControlCharacters(absolute) || absolute.includes(',')) {
+    throw new Error('GIT_RUNNER_WORKSPACE_ROOT must not contain control characters or commas')
+  }
+  for (const forbidden of ['/opt/openflare', '/var/lib/openflare', '/var/run/docker.sock']) {
+    if (absolute === forbidden || absolute.startsWith(`${forbidden}/`)) {
+      throw new Error(`GIT_RUNNER_WORKSPACE_ROOT must not be inside ${forbidden}`)
+    }
+  }
+  return absolute
+}
+
+/**
+ * Load runner configuration. Secrets are file-first. `GIT_RUNNER_TOKEN` is the
+ * intended narrow credential; because the current plane internal API is still
+ * admin-bearer protected, `PLANE_ADMIN_TOKEN` is accepted as the documented
+ * transitional fallback.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {GitRunnerConfig}
+ */
+export function loadConfig(env = process.env) {
+  const planeUrl = parseUrl(
+    env.GIT_RUNNER_PLANE_URL ?? env.PLANE_URL ?? 'http://plane:8787',
+    'PLANE_URL'
+  )
+
+  const runnerToken = envSecret('GIT_RUNNER_TOKEN', { env })
+  const adminToken = runnerToken ? undefined : envSecret('PLANE_ADMIN_TOKEN', { env })
+  const bearerToken = runnerToken ?? adminToken
+  const bearerTokenName = runnerToken ? 'GIT_RUNNER_TOKEN' : 'PLANE_ADMIN_TOKEN'
+  if (!bearerToken) {
+    throw new Error(
+      'GIT_RUNNER_TOKEN_FILE/GIT_RUNNER_TOKEN or PLANE_ADMIN_TOKEN_FILE/PLANE_ADMIN_TOKEN is required'
+    )
+  }
+  if (bearerToken.length < 32) throw new Error(`${bearerTokenName} must be at least 32 characters`)
+
+  const runnerId = env.GIT_RUNNER_ID ?? defaultRunnerId()
+  if (!validRunnerId(runnerId)) throw new Error('GIT_RUNNER_ID has an invalid shape')
+
+  const githubAppId = env.GITHUB_APP_ID ?? ''
+  if (!/^[0-9]{1,39}$/.test(githubAppId)) throw new Error('GITHUB_APP_ID must be numeric')
+  const githubPrivateKey = envSecret('GITHUB_APP_PRIVATE_KEY', { env })
+  if (!githubPrivateKey) {
+    throw new Error('GITHUB_APP_PRIVATE_KEY_FILE/GITHUB_APP_PRIVATE_KEY is required')
+  }
+
+  const builderImage = env.GIT_BUILDER_IMAGE ?? ''
+  if (!builderImage) throw new Error('GIT_BUILDER_IMAGE is required')
+
+  const egress = env.GIT_BUILDER_EGRESS ?? 'internal'
+  if (egress !== 'internal' && egress !== 'bridge') {
+    throw new Error('GIT_BUILDER_EGRESS must be internal or bridge')
+  }
+
+  const cpus = env.GIT_BUILDER_CPUS ?? '1'
+  if (!/^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$/.test(cpus) || Number(cpus) > 16) {
+    throw new Error('GIT_BUILDER_CPUS must be a positive decimal no greater than 16')
+  }
+  const memory = env.GIT_BUILDER_MEMORY ?? '512m'
+  if (!/^[1-9][0-9]*[bkmg]$/i.test(memory)) {
+    throw new Error('GIT_BUILDER_MEMORY must be a Docker byte limit such as 512m or 1g')
+  }
+
+  const user = env.GIT_BUILDER_USER ?? null
+  if (user !== null && !/^[0-9]+(:[0-9]+)?$/.test(user)) {
+    throw new Error('GIT_BUILDER_USER must be numeric uid or uid:gid')
+  }
+
+  const workspaceRoot = validateWorkspaceRoot(
+    env.GIT_RUNNER_WORKSPACE_ROOT ?? join(tmpdir(), `openflare-git-runner-${process.pid}`)
+  )
+  const commitStatusValue = (env.GIT_RUNNER_COMMIT_STATUS ?? '1').toLowerCase()
+  if (!['0', '1', 'false', 'true'].includes(commitStatusValue)) {
+    throw new Error('GIT_RUNNER_COMMIT_STATUS must be 0/1 or false/true')
+  }
+  const consoleBaseUrl = env.CONSOLE_BASE_URL
+    ? parseUrl(env.CONSOLE_BASE_URL, 'CONSOLE_BASE_URL')
+    : null
+
+  return {
+    planeUrl,
+    bearerToken,
+    bearerTokenName,
+    runnerId,
+    pollIntervalMs: integerInRange(
+      env.GIT_RUNNER_POLL_INTERVAL_MS,
+      'GIT_RUNNER_POLL_INTERVAL_MS',
+      2000,
+      100,
+      60_000
+    ),
+    planeTimeoutMs: integerInRange(
+      env.GIT_RUNNER_PLANE_TIMEOUT_MS,
+      'GIT_RUNNER_PLANE_TIMEOUT_MS',
+      10_000,
+      500,
+      60_000
+    ),
+    githubTimeoutMs: integerInRange(
+      env.GIT_RUNNER_GITHUB_TIMEOUT_MS,
+      'GIT_RUNNER_GITHUB_TIMEOUT_MS',
+      10_000,
+      500,
+      60_000
+    ),
+    githubAppId,
+    githubPrivateKey,
+    githubApiUrl: parseGitHubApiUrl(
+      env.GITHUB_API_URL ?? 'https://api.github.com',
+      'GITHUB_API_URL'
+    ),
+    commitStatusEnabled: commitStatusValue === '1' || commitStatusValue === 'true',
+    consoleBaseUrl,
+    workspaceRoot,
+    gitBinary: printable(env.GIT_BINARY ?? 'git', 'GIT_BINARY'),
+    cloneTimeoutMs: integerInRange(
+      env.GIT_CLONE_TIMEOUT_MS,
+      'GIT_CLONE_TIMEOUT_MS',
+      120_000,
+      1000,
+      10 * 60_000
+    ),
+    builderImage: validateBuilderImage(printable(builderImage, 'GIT_BUILDER_IMAGE')),
+    dockerBinary: printable(env.DOCKER_BINARY ?? 'docker', 'DOCKER_BINARY'),
+    build: {
+      cpus,
+      memory,
+      pidsLimit: integerInRange(
+        env.GIT_BUILDER_PIDS_LIMIT,
+        'GIT_BUILDER_PIDS_LIMIT',
+        128,
+        32,
+        4096
+      ),
+      timeoutMs: integerInRange(
+        env.GIT_BUILDER_TIMEOUT_MS,
+        'GIT_BUILDER_TIMEOUT_MS',
+        10 * 60_000,
+        1000,
+        60 * 60_000
+      ),
+      outputLimitBytes: integerInRange(
+        env.GIT_BUILDER_OUTPUT_LIMIT_BYTES,
+        'GIT_BUILDER_OUTPUT_LIMIT_BYTES',
+        256 * 1024,
+        1024,
+        4 * 1024 * 1024
+      ),
+      networkEgress: egress,
+      user,
+    },
+  }
+}
