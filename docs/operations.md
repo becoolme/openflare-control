@@ -34,10 +34,14 @@ must inject them as bindings). Therefore:
 ## Secrets at rest
 
 `PLANE_SECRETS_KEY` (at least 32 characters) roots the AES-256-GCM cipher for
-`plane_secrets.value`. It is required at boot and must not be derived from or
-rotated with the signing key: a signing-key rotation would otherwise make every
-stored secret unreadable. Pre-encryption plaintext rows are re-sealed on their
-first `render-inputs` read.
+`plane_secrets.value`, Secrets Store values, Hyperdrive passwords, and PG
+tenant tokens. It is required at boot and must not be derived from or rotated
+with the signing key: a signing-key rotation would otherwise make every stored
+secret unreadable. Pre-encryption plaintext worker-secret rows are re-sealed
+on their first `render-inputs` read. Rotating `PLANE_SECRETS_KEY` requires a
+decrypt/re-encrypt migration for every encrypted column; simply changing the
+key makes existing credentials unreadable and causes render-inputs to fail
+closed.
 
 ## Signing key
 
