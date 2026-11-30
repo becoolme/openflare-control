@@ -131,6 +131,7 @@ set_valid_inputs() {
   OPENFLARE_ACME_CA_SERVER_NAME=''
   TRAEFIK_LOG_LEVEL=WARN
   INSTALLER_ACME_CA_CERTIFICATES=()
+  INSTALLER_ACME_CA_HOST_CERTIFICATES=()
   INSTALLER_TRAEFIK_TRUSTED_IPS=()
   INSTALLER_CLOUDFLARE_EDGE_MODE=dns-only
   OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=zone_token_abcdefghijklmnopqrstuvwxyz
@@ -636,6 +637,207 @@ test_env_and_secret_file_writing() {
   expect_failure_with 'E_SECRET_ROTATION' write_cloudflare_secret_files || return 1
 }
 
+write_test_ca_pem() {
+  local path=$1
+  openssl req -x509 -newkey rsa:2048 -keyout /dev/null -out "$path" \
+    -days 1 -nodes -subj '/CN=openflare-test-ca' >/dev/null 2>&1
+}
+
+test_acme_ca_pem_copy_pipeline() {
+  test_begin 'custom ACME CA PEMs are validated, copied atomically, and rendered as container paths'
+  set_valid_inputs
+  reset_tracked_input_marks
+  INSTALLER_DRY_RUN=0
+  local pem_one="$TEST_TMP/operator-pebble-ca.pem"
+  local pem_two="$TEST_TMP/operator-second-ca.pem"
+  write_test_ca_pem "$pem_one"
+  write_test_ca_pem "$pem_two"
+  OPENFLARE_ACME_CA_CERTIFICATES="$pem_one,$pem_two"
+  INPUT_EXPLICIT_OPENFLARE_ACME_CA_CERTIFICATES=1
+
+  validate_input_configuration
+  assert_eq '/acme-ca/ca-0.pem' "${INSTALLER_ACME_CA_CERTIFICATES[0]}" 'first container path' || return 1
+  assert_eq '/acme-ca/ca-1.pem' "${INSTALLER_ACME_CA_CERTIFICATES[1]}" 'second container path' || return 1
+  assert_eq "$pem_one" "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}" 'first host path' || return 1
+
+  prepare_config_layout
+  write_env_configuration
+
+  local copy_zero="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-0.pem"
+  local copy_one="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-1.pem"
+  [[ -f $copy_zero && -f $copy_one ]] || { test_fail 'PEM copies missing from config root'; return 1; }
+  assert_eq 600 "$(file_mode "$copy_zero")" 'copied PEM mode' || return 1
+  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'acme-ca directory mode' || return 1
+  cmp -s "$pem_one" "$copy_zero" || { test_fail 'copied PEM content differs'; return 1; }
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_ACME_CA_CERTIFICATES=/acme-ca/ca-0.pem,/acme-ca/ca-1.pem' || return 1
+  if grep -Fq "$pem_one" "$OPENFLARE_ENV_FILE"; then
+    test_fail 'operator host PEM path leaked into the generated env'
+    return 1
+  fi
+
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/env-before-ca-repeat"
+  write_env_configuration
+  cmp -s "$TEST_TMP/env-before-ca-repeat" "$OPENFLARE_ENV_FILE" || {
+    test_fail 'repeated CA copy/env write was not idempotent'; return 1; }
+
+  printf 'stale\n' >"$OPENFLARE_CONFIG_ROOT/acme-ca/ca-7.pem"
+  printf 'keep\n' >"$OPENFLARE_CONFIG_ROOT/acme-ca/operator-notes.pem"
+  write_env_configuration
+  [[ ! -e $OPENFLARE_CONFIG_ROOT/acme-ca/ca-7.pem ]] || {
+    test_fail 'stale installer-managed PEM copy was not removed'; return 1; }
+  [[ -f $OPENFLARE_CONFIG_ROOT/acme-ca/operator-notes.pem ]] || {
+    test_fail 'unmanaged file in acme-ca directory was removed'; return 1; }
+}
+
+test_acme_ca_pem_managed_reference_reconfigure() {
+  test_begin 'reconfigure reloads installer-managed CA container references without operator input'
+  set_valid_inputs
+  reset_tracked_input_marks
+  INSTALLER_DRY_RUN=0
+  local pem="$TEST_TMP/reconfigure-ca.pem"
+  write_test_ca_pem "$pem"
+  OPENFLARE_ACME_CA_CERTIFICATES="$pem"
+  INPUT_EXPLICIT_OPENFLARE_ACME_CA_CERTIFICATES=1
+
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+  local copy_zero="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-0.pem"
+  [[ -f $copy_zero ]] || { test_fail 'initial PEM copy missing'; return 1; }
+
+  # Reconfigure without operator input: the env-file container paths are
+  # managed references backed by the existing config-root copies.
+  INPUT_EXPLICIT_OPENFLARE_ACME_CA_CERTIFICATES=0
+  OPENFLARE_ACME_CA_CERTIFICATES=''
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq '/acme-ca/ca-0.pem' "$OPENFLARE_ACME_CA_CERTIFICATES" 'stored container path reloaded' || return 1
+  validate_input_configuration
+  assert_eq "$copy_zero" "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}" 'managed reference resolves to the config-root copy' || return 1
+  write_env_configuration
+  cmp -s "$pem" "$copy_zero" || { test_fail 'managed reference copy content changed'; return 1; }
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_ACME_CA_CERTIFICATES=/acme-ca/ca-0.pem' || return 1
+
+  # A missing backing copy must fail closed with an operator-actionable error.
+  rm -f -- "$copy_zero"
+  OPENFLARE_ACME_CA_CERTIFICATES=''
+  reconfigure_load_existing_nonsecrets
+  expect_failure_with 'installer-copied ACME CA certificate is missing' validate_input_configuration || return 1
+  INSTALLER_RECONFIGURE=0
+}
+
+test_acme_ca_pem_fail_closed() {
+  test_begin 'missing, malformed, and key-bearing ACME CA PEMs fail closed'
+  set_valid_inputs
+  reset_tracked_input_marks
+  INPUT_EXPLICIT_OPENFLARE_ACME_CA_CERTIFICATES=1
+
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/missing-ca.pem"
+  expect_failure_with 'does not exist' validate_input_configuration || return 1
+
+  printf 'not a pem at all\n' >"$TEST_TMP/garbage.pem"
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/garbage.pem"
+  expect_failure_with 'no PEM certificate block' validate_input_configuration || return 1
+
+  cat >"$TEST_TMP/corrupt.pem" <<'EOF'
+-----BEGIN CERTIFICATE-----
+!!!!invalid-base64!!!!
+-----END CERTIFICATE-----
+EOF
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/corrupt.pem"
+  expect_failure_with 'not a parseable PEM certificate bundle' validate_input_configuration || return 1
+
+  openssl req -x509 -newkey rsa:2048 -keyout "$TEST_TMP/ca-key.pem" -out /dev/null \
+    -days 1 -nodes -subj '/CN=key-bearing' >/dev/null 2>&1
+  write_test_ca_pem "$TEST_TMP/cert-only.pem"
+  cat "$TEST_TMP/cert-only.pem" "$TEST_TMP/ca-key.pem" >"$TEST_TMP/cert-with-key.pem"
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/cert-with-key.pem"
+  expect_failure_with 'private key material' validate_input_configuration || return 1
+
+  # Explicit input is always host-path input, even when it happens to look
+  # like an installer-managed container path.
+  OPENFLARE_ACME_CA_CERTIFICATES='/acme-ca/ca-0.pem'
+  expect_failure_with 'does not exist: /acme-ca/ca-0.pem' validate_input_configuration || return 1
+}
+
+test_acme_ca_renderer_rejects_non_managed_paths() {
+  test_begin 'Traefik renderer refuses ACME CA paths outside the managed /acme-ca contract'
+  set_valid_inputs
+  validate_input_configuration
+  INSTALLER_ACME_CA_CERTIFICATES=(/run/secrets/pebble-ca.pem)
+  expect_failure_with 'installer-managed under /acme-ca/' prepare_traefik_template_values_or_die || return 1
+
+  INSTALLER_ACME_CA_CERTIFICATES=(/acme-ca/ca-0.pem)
+  prepare_traefik_template_values_or_die 2>/dev/null || {
+    test_fail 'managed container path rejected by renderer input preparation'; return 1; }
+}
+
+test_preflight_ports_repeat_install_idempotency() {
+  test_begin 'port preflight tolerates same-project ownership without reconfigure and fails foreign owners'
+  local out="$TEST_TMP/ports-repeat.out"
+  local err="$TEST_TMP/ports-repeat.err"
+
+  # Same-project ownership: ports 80/443 bound by the openflare-all-in-one
+  # compose project must not fail a plain repeat install (no --reconfigure).
+  if ! (
+    INSTALLER_RECONFIGURE=0
+    port_in_use() { return 0; }
+    docker() {
+      if [[ ${1:-} == ps ]]; then
+        printf '0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp\n'
+      fi
+    }
+    preflight_ports
+  ) >"$out" 2>"$err"; then
+    test_fail "same-project port ownership failed preflight: $(cat "$err")"
+    return 1
+  fi
+
+  # Foreign owner: no compose project binding — still fatal.
+  if (
+    INSTALLER_RECONFIGURE=0
+    port_in_use() { return 0; }
+    docker() { printf '\n'; }
+    preflight_ports
+  ) >"$out" 2>"$err"; then
+    test_fail 'foreign port owner unexpectedly passed preflight'
+    return 1
+  fi
+  if ! grep -Fq 'E_PORT_BUSY' "$err"; then
+    test_fail "foreign port owner did not fail with E_PORT_BUSY: $(cat "$err")"
+    return 1
+  fi
+
+  # The project exists but does not publish the busy port — a foreign owner
+  # holds it, so preflight must still fail closed.
+  if (
+    INSTALLER_RECONFIGURE=0
+    port_in_use() { return 0; }
+    docker() {
+      if [[ ${1:-} == ps ]]; then
+        printf '127.0.0.1:8787->8787/tcp\n'
+      fi
+    }
+    preflight_ports
+  ) >"$out" 2>"$err"; then
+    test_fail 'port owned outside the compose project unexpectedly passed preflight'
+    return 1
+  fi
+  if ! grep -Fq 'E_PORT_BUSY' "$err"; then
+    test_fail "unpublished project port did not fail with E_PORT_BUSY: $(cat "$err")"
+    return 1
+  fi
+
+  # Free ports pass regardless of Docker state.
+  if ! (
+    port_in_use() { return 1; }
+    preflight_ports
+  ) >"$out" 2>"$err"; then
+    test_fail "free ports failed preflight: $(cat "$err")"
+    return 1
+  fi
+}
+
 test_integration_gap_fails_closed() {
   test_begin 'integration gaps fail closed outside dry-run'
   INSTALLER_DRY_RUN=0
@@ -730,7 +932,7 @@ render_fixture_case() {
         ;;
       pebbleTestCa)
         OPENFLARE_ACME_CA_SERVER=https://pebble:14000/dir
-        INSTALLER_ACME_CA_CERTIFICATES=(/run/secrets/pebble-ca.pem)
+        INSTALLER_ACME_CA_CERTIFICATES=(/acme-ca/ca-0.pem)
         OPENFLARE_ACME_CA_SERVER_NAME=pebble
         TRAEFIK_LOG_LEVEL=DEBUG
         ;;
@@ -923,6 +1125,7 @@ cf_mock_prepare_common_inputs() {
   OPENFLARE_CREATE_DNS_RECORDS=0
   OPENFLARE_ACME_CA_SERVER=https://acme-v02.api.letsencrypt.org/directory
   INSTALLER_ACME_CA_CERTIFICATES=()
+  INSTALLER_ACME_CA_HOST_CERTIFICATES=()
   INSTALLER_TRAEFIK_TRUSTED_IPS=()
   CF_MOCK_LOG="$INSTALLER_TMPDIR/cf-mock-urls.log"
   : >"$CF_MOCK_LOG"
@@ -1099,6 +1302,86 @@ EOF
     cloudflare_validate_dns_answer_or_die "$doh_flat" console.example.com false test || return 1
 }
 
+cf_mock_aaaa_record_json() {
+  local id=$1
+  local name=$2
+  printf '{"success":true,"errors":[],"result":[{"id":"%s","type":"AAAA","name":"%s","content":"2001:db8::1","ttl":1,"proxied":false}],"result_info":{"total_count":1}}' \
+    "$id" "$name"
+}
+
+test_cloudflare_ipv6_unsupported_fail_closed() {
+  test_begin 'wildcard and exact AAAA records fail closed with deliberate E_IPV6_UNSUPPORTED'
+  local out err
+
+  # Case 1: a wildcard AAAA record must fail the preflight deliberately.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-ipv6-wildcard"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-ipv6-wildcard.out"
+  err="$TEST_TMP/cf-ipv6-wildcard.err"
+  if (
+    cf_mock_prepare_common_inputs
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'/user/tokens/verify') cf_mock_verify_response ;;
+        *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+        *'/dns_records?type=AAAA'*) cf_mock_write_json "$(cf_mock_aaaa_record_json cccccccccccccccccccccccccccccccc '*.example.com')" ;;
+        *'/dns_records?type=CNAME'*|*'/dns_records?type=CAA'*) cf_mock_dns_empty ;;
+        *'/dns_records?type=A&name.exact=%2A.example.com'*)
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)" ;;
+        *'/dns_records?type=A'*) cf_mock_dns_empty ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_validate_and_verify
+    cloudflare_zone_records_ssl_hook
+  ) >"$out" 2>"$err"; then
+    test_fail 'wildcard AAAA record unexpectedly passed preflight'
+    return 1
+  fi
+  if ! grep -Fq 'E_IPV6_UNSUPPORTED' "$err"; then
+    test_fail "wildcard AAAA did not fail with E_IPV6_UNSUPPORTED: $(cat "$err")"
+    return 1
+  fi
+
+  # Case 2: the wildcard is clean but the exact console host carries an AAAA
+  # record — same deliberate failure, distinct name in the message.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-ipv6-exact"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-ipv6-exact.out"
+  err="$TEST_TMP/cf-ipv6-exact.err"
+  if (
+    cf_mock_prepare_common_inputs
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'/user/tokens/verify') cf_mock_verify_response ;;
+        *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+        *'/dns_records?type=AAAA&name.exact=console.example.com'*)
+          cf_mock_write_json "$(cf_mock_aaaa_record_json dddddddddddddddddddddddddddddddd console.example.com)" ;;
+        *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*|*'/dns_records?type=CAA'*) cf_mock_dns_empty ;;
+        *'/dns_records?type=A&name.exact=%2A.example.com'*)
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)" ;;
+        *'/dns_records?type=A'*) cf_mock_dns_empty ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_validate_and_verify
+    cloudflare_zone_records_ssl_hook
+  ) >"$out" 2>"$err"; then
+    test_fail 'exact-host AAAA record unexpectedly passed preflight'
+    return 1
+  fi
+  if ! grep -Fq 'E_IPV6_UNSUPPORTED' "$err"; then
+    test_fail "exact-host AAAA did not fail with E_IPV6_UNSUPPORTED: $(cat "$err")"
+    return 1
+  fi
+  if ! grep -Fq 'console.example.com' "$err"; then
+    test_fail "exact-host AAAA error did not name the offending host: $(cat "$err")"
+    return 1
+  fi
+}
+
 test_cloudflare_api_rate_limit_retry() {
   test_begin 'Cloudflare GET requests retry rate limits with bounded backoff'
   local out="$TEST_TMP/cf-retry.out"
@@ -1225,6 +1508,312 @@ test_cloudflare_create_dns_confirmation_and_scope() {
   assert_content_line "$(cat "$out")" 'proxied=false' || return 1
   if grep -F 'console.example.com' "$INSTALLER_TMPDIR/cf-mock-urls.log" >/dev/null 2>&1; then
     test_fail 'create-dns reconciliation touched an exact console record'
+    return 1
+  fi
+}
+
+# Mutation-retry harness. The mock curl runs inside command substitution, so
+# all mutation state lives in files under INSTALLER_TMPDIR:
+#   mm-state      — absent|old|new|conflict, the server-side record state
+#   mm-mutations  — one line per observed mutation attempt
+# CF_MM_BEHAVIOR selects how mutation requests behave; CF_MM_NEW_PROXIED is
+# the proxied value an applied mutation converges to.
+cf_mm_write_state_record() {
+  local state=$1
+  case $state in
+    absent) cf_mock_dns_empty ;;
+    old) cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 9.9.9.9 true 3600)" ;;
+    new) cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 "$CF_MM_NEW_PROXIED" 3600)" ;;
+    conflict) cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 9.9.9.9 false 3600)" ;;
+  esac
+}
+
+cf_mm_mutation_count() {
+  local count=0
+  [[ -f $INSTALLER_TMPDIR/mm-mutations ]] && count=$(wc -l <"$INSTALLER_TMPDIR/mm-mutations" | tr -d ' ')
+  printf '%s' "$count"
+}
+
+cf_mm_mock_curl() {
+  cf_mock_curl_common_args "$@" || return 2
+  local state_file="$INSTALLER_TMPDIR/mm-state"
+  local state
+  state=$(cat "$state_file" 2>/dev/null || printf 'absent')
+  case $CF_MOCK_URL in
+    *'/dns_records?type=A&name.exact=%2A.example.com'*)
+      cf_mm_write_state_record "$state"
+      ;;
+    *'/dns_records'*)
+      if [[ $CF_MOCK_METHOD != PATCH && $CF_MOCK_METHOD != POST ]]; then
+        printf 'unexpected non-mutation dns_records request: %s %s\n' "$CF_MOCK_METHOD" "$CF_MOCK_URL" >&2
+        return 2
+      fi
+      printf '%s\n' "$CF_MOCK_METHOD" >>"$INSTALLER_TMPDIR/mm-mutations"
+      local count
+      count=$(cf_mm_mutation_count)
+      case $CF_MM_BEHAVIOR in
+        fail-once-then-succeed)
+          if ((count == 1)); then
+            return 7
+          fi
+          printf 'new' >"$state_file"
+          cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+          ;;
+        lose-response)
+          # Applied server-side, but the installer never observes the result.
+          if ((count == 1)); then
+            printf 'new' >"$state_file"
+            return 7
+          fi
+          printf 'new' >"$state_file"
+          cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+          ;;
+        apply-error500)
+          printf 'new' >"$state_file"
+          cf_mock_write_json '{"success":false,"errors":[{"code":5000,"message":"server error"}]}' 500
+          ;;
+        conflict-during-create)
+          # A conflicting record appears concurrently while the create
+          # response is lost.
+          printf 'conflict' >"$state_file"
+          return 7
+          ;;
+        always-fail)
+          return 7
+          ;;
+        *)
+          printf 'unknown CF_MM_BEHAVIOR: %s\n' "$CF_MM_BEHAVIOR" >&2
+          return 2
+          ;;
+      esac
+      ;;
+    *)
+      printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2
+      return 2
+      ;;
+  esac
+}
+
+cf_mm_prepare() {
+  local behavior=$1
+  local initial_state=$2
+  local new_proxied=$3
+  cf_mock_prepare_common_inputs
+  INSTALLER_ASSUME_YES=1
+  CF_WORKER_ZONE_ID=11111111111111111111111111111111
+  CF_WILDCARD_NAME='*.example.com'
+  CF_WILDCARD_OLD_CONTENT=9.9.9.9
+  CF_MM_BEHAVIOR=$behavior
+  CF_MM_NEW_PROXIED=$new_proxied
+  printf '%s' "$initial_state" >"$INSTALLER_TMPDIR/mm-state"
+  : >"$INSTALLER_TMPDIR/mm-mutations"
+  sleep() { :; }
+  curl() { cf_mm_mock_curl "$@"; }
+}
+
+test_cloudflare_mutation_retry_re_reads_state() {
+  test_begin 'ambiguous Cloudflare mutations re-read state before bounded retries'
+  local out err rc
+
+  # Update: first PATCH lost in the network without applying; the re-read
+  # shows a diverged record, so the idempotent PATCH is safely repeated.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-update-retry"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-update-retry.out"; err="$TEST_TMP/cf-mm-update-retry.err"
+  if ! (
+    cf_mm_prepare fail-once-then-succeed old true
+    cloudflare_apply_wildcard_mutation_or_die update aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa true 3600
+    printf 'mutations=%s\n' "$(cf_mm_mutation_count)"
+  ) >"$out" 2>"$err"; then
+    test_fail "update retry scenario failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mutations=2' || return 1
+
+  # Update: first PATCH applied server-side but the response was lost; the
+  # re-read proves convergence and no second mutation is sent.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-update-converged"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-update-converged.out"; err="$TEST_TMP/cf-mm-update-converged.err"
+  if ! (
+    cf_mm_prepare lose-response old true
+    cloudflare_apply_wildcard_mutation_or_die update aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa true 3600
+    printf 'mutations=%s\n' "$(cf_mm_mutation_count)"
+  ) >"$out" 2>"$err"; then
+    test_fail "update converged scenario failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mutations=1' || return 1
+
+  # Update: a 500 after the server applied the change is ambiguous; the
+  # re-read proves convergence and the mutation is not repeated.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-update-500"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-update-500.out"; err="$TEST_TMP/cf-mm-update-500.err"
+  if ! (
+    cf_mm_prepare apply-error500 old true
+    cloudflare_apply_wildcard_mutation_or_die update aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa true 3600
+    printf 'mutations=%s\n' "$(cf_mm_mutation_count)"
+  ) >"$out" 2>"$err"; then
+    test_fail "update 500 scenario failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mutations=1' || return 1
+
+  # Create: first POST lost without applying; the record is still absent, so
+  # re-posting cannot duplicate anything.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-create-retry"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-create-retry.out"; err="$TEST_TMP/cf-mm-create-retry.err"
+  if ! (
+    cf_mm_prepare fail-once-then-succeed absent false
+    cloudflare_apply_wildcard_mutation_or_die create '' false
+    printf 'mutations=%s\n' "$(cf_mm_mutation_count)"
+  ) >"$out" 2>"$err"; then
+    test_fail "create retry scenario failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mutations=2' || return 1
+
+  # Create: first POST applied but the response was lost; the re-read proves
+  # convergence and no duplicate create is sent.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-create-converged"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-create-converged.out"; err="$TEST_TMP/cf-mm-create-converged.err"
+  if ! (
+    cf_mm_prepare lose-response absent false
+    cloudflare_apply_wildcard_mutation_or_die create '' false
+    printf 'mutations=%s\n' "$(cf_mm_mutation_count)"
+  ) >"$out" 2>"$err"; then
+    test_fail "create converged scenario failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mutations=1' || return 1
+
+  # Create: a conflicting record appears while the response is lost — retrying
+  # could fight a concurrent operator change, so this fails closed.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-create-conflict"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-create-conflict.out"; err="$TEST_TMP/cf-mm-create-conflict.err"
+  rc=0
+  if (
+    cf_mm_prepare conflict-during-create absent false
+    cloudflare_apply_wildcard_mutation_or_die create '' false
+  ) >"$out" 2>"$err"; then
+    test_fail 'conflicting create unexpectedly succeeded'
+    return 1
+  else
+    rc=$?
+  fi
+  if ! grep -Fq 'conflicting A record appeared' "$err"; then
+    test_fail "conflicting create did not fail closed precisely: $(cat "$err")"
+    return 1
+  fi
+
+  # Update: persistent network failure is bounded and ends in an
+  # operator-actionable error instead of an infinite loop.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-exhausted"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-exhausted.out"; err="$TEST_TMP/cf-mm-exhausted.err"
+  rc=0
+  if (
+    cf_mm_prepare always-fail old true
+    cloudflare_apply_wildcard_mutation_or_die update aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa true 3600
+  ) >"$out" 2>"$err"; then
+    test_fail 'persistently failing mutation unexpectedly succeeded'
+    return 1
+  else
+    rc=$?
+  fi
+  if ! grep -Fq 'did not complete after 3 attempts' "$err"; then
+    test_fail "exhausted mutation did not fail precisely: $(cat "$err")"
+    return 1
+  fi
+}
+
+test_cloudflare_dns_probe_propagation_polling() {
+  test_begin 'DNS probes poll bounded propagation instead of failing on the first stale answer'
+  local out err rc
+
+  # dig answers inconsistently twice before converging; the DoH resolver
+  # serves NXDOMAIN twice before the record propagates. Both must be retried.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-probe-poll"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-probe-poll.out"; err="$TEST_TMP/cf-probe-poll.err"
+  if ! (
+    cf_mock_prepare_common_inputs
+    sleep() { :; }
+    dig() {
+      local count_file="$INSTALLER_TMPDIR/dig-count"
+      local count=0
+      [[ -f $count_file ]] && count=$(cat "$count_file")
+      count=$((count + 1))
+      printf '%s' "$count" >"$count_file"
+      if ((count <= 2)); then
+        printf 'probe.example.com. 300 IN A 9.9.9.9\n'
+      else
+        printf 'probe.example.com. 300 IN A 8.8.8.8\n'
+      fi
+    }
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'cloudflare-dns.com/dns-query?'*)
+          local count_file="$INSTALLER_TMPDIR/doh-count"
+          local count=0
+          [[ -f $count_file ]] && count=$(cat "$count_file")
+          count=$((count + 1))
+          printf '%s' "$count" >"$count_file"
+          if ((count <= 2)); then
+            cf_mock_write_json '{"Status":3}'
+          else
+            cf_mock_write_json '{"Status":0,"Answer":[{"type":1,"data":"8.8.8.8"}]}'
+          fi
+          ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_probe_dns_name_or_die probe.example.com false $'ada.ns.cloudflare.com'
+    printf 'dig=%s doh=%s\n' "$(cat "$INSTALLER_TMPDIR/dig-count")" "$(cat "$INSTALLER_TMPDIR/doh-count")"
+  ) >"$out" 2>"$err"; then
+    test_fail "propagation polling probe failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'dig=3 doh=3' || return 1
+
+  # Persistent NXDOMAIN exhausts the bounded attempts and reproduces the
+  # underlying validation failure exactly: same message, same exit status.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-probe-exhausted"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-probe-exhausted.out"; err="$TEST_TMP/cf-probe-exhausted.err"
+  rc=0
+  if (
+    cf_mock_prepare_common_inputs
+    sleep() { :; }
+    dig() { printf 'probe.example.com. 300 IN A 8.8.8.8\n'; }
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'cloudflare-dns.com/dns-query?'*) cf_mock_write_json '{"Status":3}' ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_probe_dns_name_or_die probe.example.com false $'ada.ns.cloudflare.com'
+  ) >"$out" 2>"$err"; then
+    :
+  else
+    rc=$?
+  fi
+  if ((rc == 0)); then
+    test_fail 'persistently failing probe unexpectedly succeeded'
+    return 1
+  fi
+  if [[ $rc != "$INSTALLER_EXIT_DATAERR" ]]; then
+    test_fail "probe failure exit status changed: got $rc want $INSTALLER_EXIT_DATAERR"
+    return 1
+  fi
+  if ! grep -Fq 'error[E_DNS_PROBE]: probe.example.com recursive resolution failed with DNS status 3 (public recursive probe)' "$err"; then
+    test_fail "probe failure did not preserve exact error semantics: $(cat "$err")"
     return 1
   fi
 }
@@ -1514,6 +2103,11 @@ main() {
   test_legacy_checkout_env_migration_secret_conflict_fail_closed
   test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state
   test_env_and_secret_file_writing
+  test_acme_ca_pem_copy_pipeline
+  test_acme_ca_pem_managed_reference_reconfigure
+  test_acme_ca_pem_fail_closed
+  test_acme_ca_renderer_rejects_non_managed_paths
+  test_preflight_ports_repeat_install_idempotency
   test_integration_gap_fails_closed
   test_full_dry_run_enumerates_integration_gaps
   test_traefik_renderer_fixture_parity
@@ -1522,9 +2116,12 @@ main() {
   test_cloudflare_mocked_dns_only_and_proxied_preflight
   test_cloudflare_caa_fail_closed
   test_cloudflare_response_and_dns_answer_negative_paths
+  test_cloudflare_ipv6_unsupported_fail_closed
   test_cloudflare_api_rate_limit_retry
   test_cloudflare_update_dns_preserves_proxy_and_ttl
   test_cloudflare_create_dns_confirmation_and_scope
+  test_cloudflare_mutation_retry_re_reads_state
+  test_cloudflare_dns_probe_propagation_polling
   test_edge_postcheck_success_and_cleanup
   test_edge_postcheck_probe_failure_still_cleans_up
   test_edge_postcheck_api_exposure_fails_closed

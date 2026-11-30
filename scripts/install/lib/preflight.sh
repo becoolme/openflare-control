@@ -307,7 +307,11 @@ preflight_ports() {
   local port
   for port in 80 443; do
     if port_in_use "$port"; then
-      if [[ $INSTALLER_RECONFIGURE == 1 ]] && openflare_project_owns_port "$port"; then
+      # A port already owned by the openflare-all-in-one compose project is
+      # proof of an existing same-project installation, not a conflict: the
+      # compose project name is fixed, so re-running the installer reconciles
+      # that same stack. Only foreign port owners are fatal.
+      if openflare_project_owns_port "$port"; then
         log_verbose "tcp/$port is owned by the existing OpenFlare compose project"
         continue
       fi

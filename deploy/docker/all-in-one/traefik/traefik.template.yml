@@ -35,9 +35,11 @@
 # - OPENFLARE_ACME_CA_SERVER: required ACME directory URL. Use the Let's
 #   Encrypt production directory by default; staging or Pebble must be an
 #   explicit installer/test choice.
-# - OPENFLARE_ACME_CA_CERTIFICATES: optional array of PEM file paths as seen
-#   inside the Traefik container. Render only for a private/test CA such as
-#   Pebble; the installer must mount those files separately.
+# - OPENFLARE_ACME_CA_CERTIFICATES: optional array of installer-managed PEM
+#   container paths under /acme-ca/. Render only for a private/test CA such as
+#   Pebble. The installer copies operator PEM files into the config root,
+#   validates that they parse, and bind-mounts that directory at /acme-ca; no
+#   other host or container path may be rendered here.
 # - OPENFLARE_ACME_CA_SERVER_NAME: optional TLS server name override for a
 #   private/test CA. Normally empty for Let's Encrypt.
 # - OPENFLARE_TRAEFIK_TRUSTED_IPS: optional array of trusted proxy CIDRs. In

@@ -450,8 +450,13 @@ prepare_traefik_template_values_or_die() {
   for cidr in "${INSTALLER_TRAEFIK_TRUSTED_IPS[@]}"; do
     validate_trusted_proxy_cidr_or_die "$cidr"
   done
+  # Only installer-managed container paths may be rendered. Operator PEMs are
+  # copied into the config root and mounted at /acme-ca; rendering any other
+  # path would reference a file the Traefik container cannot see.
   for certificate in "${INSTALLER_ACME_CA_CERTIFICATES[@]}"; do
     validate_absolute_env_path_or_die OPENFLARE_ACME_CA_CERTIFICATES "$certificate"
+    [[ $certificate =~ ^/acme-ca/ca-[0-9]+\.pem$ ]] || \
+      die_input 'E_ACME_INPUT' "ACME CA certificate container path must be installer-managed under /acme-ca/: $certificate"
   done
 
   build_tenant_host_exclusions

@@ -670,6 +670,7 @@ render_env_content() {
   local profiles='tls'
   local key var_name value
   local trusted_ips=''
+  local ca_certificates='' ca_certificate
 
   case ${INSTALLER_CLOUDFLARE_EDGE_MODE:-unknown} in
     dns-only)
@@ -714,8 +715,18 @@ render_env_content() {
   content+="OPENFLARE_PUBLIC_IPV4=$OPENFLARE_PUBLIC_IPV4"$'\n'
   content+="OPENFLARE_ACME_EMAIL=$OPENFLARE_ACME_EMAIL"$'\n'
   content+="OPENFLARE_ACME_CA_SERVER=$OPENFLARE_ACME_CA_SERVER"$'\n'
-  if [[ -n ${OPENFLARE_ACME_CA_CERTIFICATES:-} ]]; then
-    content+="OPENFLARE_ACME_CA_CERTIFICATES=$OPENFLARE_ACME_CA_CERTIFICATES"$'\n'
+  # The env file is installer-generated output consumed by the updater
+  # reconcile renderer, so it stores the stable container paths — never the
+  # operator host paths the copies were sourced from.
+  if ((${#INSTALLER_ACME_CA_CERTIFICATES[@]})); then
+    for ca_certificate in "${INSTALLER_ACME_CA_CERTIFICATES[@]}"; do
+      if [[ -z $ca_certificates ]]; then
+        ca_certificates=$ca_certificate
+      else
+        ca_certificates+=",$ca_certificate"
+      fi
+    done
+    content+="OPENFLARE_ACME_CA_CERTIFICATES=$ca_certificates"$'\n'
   fi
   if [[ -n ${OPENFLARE_ACME_CA_SERVER_NAME:-} ]]; then
     content+="OPENFLARE_ACME_CA_SERVER_NAME=$OPENFLARE_ACME_CA_SERVER_NAME"$'\n'
@@ -793,6 +804,7 @@ prepare_config_layout() {
   ensure_dir "$OPENFLARE_CONFIG_ROOT" 0700
   ensure_dir "$OPENFLARE_CONFIG_ROOT/secrets" 0700
   ensure_dir "$OPENFLARE_CONFIG_ROOT/config" 0755
+  ensure_dir "$OPENFLARE_CONFIG_ROOT/acme-ca" 0700
   ensure_dir "$static_parent" 0755
   ensure_dir "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" 0755
 }
@@ -845,6 +857,49 @@ write_github_secret_files() {
     0600
 }
 
+# Copy operator-supplied ACME CA PEMs into the config root atomically with
+# restrictive permissions. The Traefik container bind-mounts this directory at
+# /acme-ca read-only, and the rendered static configuration references only
+# these stable container paths. Copies are re-validated so the exact bytes the
+# container will read must parse as a PEM certificate bundle. Files beyond the
+# current input set are installer-managed leftovers from earlier runs and are
+# removed; files outside the ca-<index>.pem naming contract are never touched.
+write_acme_ca_certificate_files() {
+  local dir="$OPENFLARE_CONFIG_ROOT/acme-ca"
+  local index=0 host_path target existing base existing_index
+
+  for host_path in "${INSTALLER_ACME_CA_HOST_CERTIFICATES[@]}"; do
+    target="$dir/ca-$index.pem"
+    # A managed reference reloaded from the generated env file already is the
+    # deployed copy; copying it onto itself would fail and rewrite nothing.
+    if [[ $host_path == "$target" ]]; then
+      log_verbose "ACME CA certificate copy already in place: $target"
+    else
+      atomic_copy_file "$host_path" "$target" 0600
+    fi
+    if [[ ${INSTALLER_DRY_RUN:-0} != 1 ]]; then
+      validate_acme_ca_pem_file_or_die 'copied ACME CA certificate' "$target"
+    fi
+    index=$((index + 1))
+  done
+
+  [[ -d $dir ]] || return 0
+  for existing in "$dir"/ca-*.pem; do
+    [[ -e $existing ]] || continue
+    base=${existing##*/}
+    [[ $base =~ ^ca-([0-9]+)\.pem$ ]] || continue
+    existing_index=${BASH_REMATCH[1]}
+    if ((10#$existing_index >= ${#INSTALLER_ACME_CA_HOST_CERTIFICATES[@]})); then
+      if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+        log_info "dry-run: would remove stale ACME CA certificate copy $existing"
+      else
+        rm -f -- "$existing" || \
+          die_unavailable 'E_CONFIG_WRITE' "unable to remove stale ACME CA certificate copy: $existing"
+      fi
+    fi
+  done
+}
+
 write_env_configuration() {
   local content
   collect_or_generate_secrets
@@ -860,6 +915,7 @@ write_env_configuration() {
 
   write_cloudflare_secret_files
   write_github_secret_files
+  write_acme_ca_certificate_files
 }
 
 assert_installer_release_alignment() {

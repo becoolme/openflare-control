@@ -77,7 +77,7 @@
   "pebbleTestCa": {
     "acmeEmail": "admin@example.com",
     "acmeCaServer": "https://pebble:14000/dir",
-    "acmeCaCertificates": ["/run/secrets/pebble-ca.pem"],
+    "acmeCaCertificates": ["/acme-ca/ca-0.pem"],
     "acmeCaServerName": "pebble",
     "traefikLogLevel": "DEBUG",
     "trustedIps": [],
