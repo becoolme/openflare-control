@@ -408,11 +408,13 @@ export class GitRunnerService {
         })
       )
 
+      // No VERIFYING state report here: the atomic plane deploy fence already
+      // committed the DEPLOYING→VERIFYING edge (with its own audit event) in
+      // the same transaction as the activation, so re-posting the state is an
+      // invalid self-transition the plane must reject. Cancellation/lease
+      // observation continues through the supervision heartbeats that run for
+      // the whole probe window.
       supervisor.assertActive('verify')
-      await transition('VERIFYING', {
-        step: 'verify',
-        message: 'verification started',
-      })
       const verification = await this.artifactPipeline.verifyDeployment({
         job,
         deployed,
