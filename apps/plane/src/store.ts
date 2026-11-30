@@ -395,6 +395,7 @@ export class PlaneStore {
     totalBytes?: number
     quotaBytes?: number
     legacyManifestBytes?: number
+    validateObjects?: () => Promise<void>
   }): Promise<void> {
     const total =
       input.totalBytes ??
@@ -418,6 +419,7 @@ export class PlaneStore {
       ) {
         throw new VrtControlError(409, 'Asset quota exceeded')
       }
+      await input.validateObjects?.()
       await client.query(
         `insert into plane_asset_manifests (team_id, digest, total_bytes, objects)
          values ($1,$2,$3,$4)
