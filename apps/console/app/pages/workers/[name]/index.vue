@@ -15,6 +15,10 @@ const { copy } = useCopy()
 onMounted(() => void refresh())
 
 const worker = computed(() => detail.value?.worker ?? null)
+const git = useWorkerGitDeploy(worker)
+const gitUnavailable = computed(
+  () => git.unavailable.value || (!git.error.value && git.installations.value.length === 0)
+)
 
 const { data: metrics } = await useAsyncData(
   () => `metrics:${activeCell.value}`,
@@ -70,6 +74,17 @@ const errRate = computed(() => {
         </div>
       </section>
     </div>
+
+    <section class="card" style="padding: 16px">
+      <div class="ch-h"><span class="t">GitHub deployment</span><NuxtLink :to="`/workers/${encodeURIComponent(worker.name)}/settings`" class="muted" style="font-size: 12.5px">manage →</NuxtLink></div>
+      <div v-if="git.pending.value && !git.latestJob.value" class="muted" style="font-size: 13px">Loading…</div>
+      <GitDeploymentSummary
+        v-else
+        :job="git.latestJob.value"
+        :unavailable="gitUnavailable"
+        :error="git.error.value"
+      />
+    </section>
 
     <section class="card" style="padding: 16px">
       <div class="ch-h"><span class="t">Traffic series</span></div>
