@@ -58,6 +58,46 @@
       "profiles": ["gitdeploy"]
     },
     {
+      "key": "OPENFLARE_GITHUB_APP_ID",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "PLANE_GIT_RUNNER_TOKEN_FILE",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_RUNNER_TOKEN_FILE",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_BUILDER_EGRESS",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_BUILDER_CPUS",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_BUILDER_MEMORY",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_BUILDER_PIDS_LIMIT",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_BUILDER_TIMEOUT_MS",
+      "profiles": ["gitdeploy"]
+    },
+    {
       "key": "POSTGRES_PASSWORD",
       "secret": true
     },
@@ -102,6 +142,21 @@
     {
       "path": "secrets/cloudflare_dns_api_token",
       "secret": true
+    },
+    {
+      "path": "secrets/github_app_private_key",
+      "secret": true,
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "path": "secrets/github_webhook_secret",
+      "secret": true,
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "path": "secrets/git_runner_token",
+      "secret": true,
+      "profiles": ["gitdeploy"]
     }
   ],
   "reconcile": {

@@ -4,7 +4,7 @@ on:
   push:
     # Cutting a v* tag publishes the matching image set with no further
     # operator action: ghcr.io/<owner>/openflare-{host,provider,sql,
-    # cell-controller,plane,console,updater}:<tag>.
+    # cell-controller,plane,console,updater,git-runner,git-builder}:<tag>.
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -69,6 +69,12 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Read the pinned openflare contract revision
         run: echo "CONTRACT_REV=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_ENV"
+      - name: Resolve the exact artifact-capable CLI pin
+        run: |
+          # This hard gate is the supply-chain boundary: while the pinned commit
+          # is only an intended upstream commit, no release train may be built by
+          # silently substituting a public unversioned `of` binary.
+          node scripts/release/resolve-openflare-cli-pin.mjs --require-fetchable >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           repository: becoolme/openflare
@@ -144,15 +150,41 @@ jobs:
             --push --metadata-file /tmp/updater-meta.json .
           node -e 'const u=require("/tmp/updater-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-updater@${u["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
 
+      - name: Build and push the git builder image
+        run: |
+          docker buildx build --platform "$VRT_PLATFORM" \
+            -f apps/git-runner/Dockerfile.builder \
+            --build-arg "OPENFLARE_VERSION=${VRT_IMAGE_TAG}" \
+            --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}" \
+            --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
+            --build-arg "OPENFLARE_CLI_COMMIT=${OPENFLARE_CLI_COMMIT}" \
+            --build-arg "OPENFLARE_CLI_REPOSITORY=${OPENFLARE_CLI_REPOSITORY}" \
+            -t "${VRT_REGISTRY}/openflare-git-builder:${VRT_IMAGE_TAG}" \
+            --push --metadata-file /tmp/git-builder-meta.json .
+          node -e 'const m=require("/tmp/git-builder-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-git-builder@${m["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
+
+      - name: Build and push the git runner image
+        run: |
+          docker buildx build --platform "$VRT_PLATFORM" \
+            -f apps/git-runner/Dockerfile \
+            --build-arg "OPENFLARE_VERSION=${VRT_IMAGE_TAG}" \
+            --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}" \
+            --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
+            --build-arg "OPENFLARE_CLI_COMMIT=${OPENFLARE_CLI_COMMIT}" \
+            --build-arg "OPENFLARE_CLI_REPOSITORY=${OPENFLARE_CLI_REPOSITORY}" \
+            -t "${VRT_REGISTRY}/openflare-git-runner:${VRT_IMAGE_TAG}" \
+            --push --metadata-file /tmp/git-runner-meta.json .
+          node -e 'const m=require("/tmp/git-runner-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-git-runner@${m["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
+
       - name: Assemble the build digest record
         id: digests
         run: |
-          # Seven images make up the release train: four cell images plus
-          # plane, console and updater. An incomplete record must never
+          # Nine images make up the release train: four cell images plus
+          # plane, console, updater, git-builder and git-runner. An incomplete record must never
           # masquerade as the train's digest list.
           count=$(grep -c '^IMAGE ' release-digests/images.txt || true)
-          if [ "$count" != 7 ]; then
-            echo "FATAL: expected 7 recorded image digests, found $count" >&2
+          if [ "$count" != 9 ]; then
+            echo "FATAL: expected 9 recorded image digests, found $count" >&2
             exit 1
           fi
           {

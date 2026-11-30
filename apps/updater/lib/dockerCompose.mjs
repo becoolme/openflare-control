@@ -132,6 +132,28 @@ export function imagesForComposeServices(model, services) {
   return images
 }
 
+
+/** Read the builder image pinned on the git-runner service in a resolved
+ * compose model. The builder is deliberately not a compose service: it is pulled
+ * as release evidence but never rolled out as a daemon. */
+export function gitBuilderImageFromComposeModel(model) {
+  const runner = composeServiceMap(model)['git-runner']
+  if (!runner) return null
+  let environment = runner.environment
+  if (Array.isArray(environment)) {
+    environment = Object.fromEntries(
+      environment
+        .map((entry) => String(entry).split(/=(.*)/s).slice(0, 2))
+        .filter((pair) => pair.length === 2)
+    )
+  }
+  const image = environment?.GIT_BUILDER_IMAGE
+  if (typeof image !== 'string' || image.length === 0 || /\s/.test(image)) {
+    throw new Error('resolved git-runner service has no valid GIT_BUILDER_IMAGE pin')
+  }
+  return image
+}
+
 /** Infer init/one-shot services from the compose dependency contract rather
  *  than hard-coding release-specific service names. A service another service
  *  waits on with service_completed_successfully is converged when it exits 0,

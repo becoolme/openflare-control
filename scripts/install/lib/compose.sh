@@ -74,8 +74,39 @@ compose_validate_static_or_die() {
   if [[ $found_plane != 1 ]]; then
     die_input 'E_COMPOSE_CONFIG' "compose images do not include openflare-plane:$OPENFLARE_VERSION"
   fi
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
+    local found_runner=0 builder_image=''
+    while IFS= read -r image; do
+      case $image in
+        *openflare-git-runner:"$OPENFLARE_VERSION") found_runner=1 ;;
+      esac
+    done <<<"$images"
+    [[ $found_runner == 1 ]] || \
+      die_input 'E_COMPOSE_CONFIG' "compose images do not include openflare-git-runner:$OPENFLARE_VERSION"
+    builder_image=$(compose_git_builder_image_or_die)
+    log_verbose "git builder image pinned: $builder_image"
+  fi
 
   log_verbose 'docker compose static validation passed'
+}
+
+
+compose_git_builder_image_or_die() {
+  local rendered image err
+  err="$INSTALLER_TMPDIR/compose-builder-image.err"
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 1
+  fi
+  if ! rendered=$(compose_command config 2>"$err"); then
+    print_file_tail_sanitized "$err" 40 >&2
+    die_unavailable 'E_COMPOSE_CONFIG' 'unable to resolve git builder image from compose config'
+  fi
+  image=$(printf '%s\n' "$rendered" | sed -n 's/^[[:space:]]*GIT_BUILDER_IMAGE:[[:space:]]*//p' | head -n 1)
+  [[ -n $image && $image != *[[:space:]]* ]] || \
+    die_input 'E_COMPOSE_CONFIG' 'gitdeploy compose config has no single GIT_BUILDER_IMAGE pin'
+  [[ $image == *openflare-git-builder:"$OPENFLARE_VERSION" ]] || \
+    die_input 'E_COMPOSE_CONFIG' "git builder image is not pinned to openflare-git-builder:$OPENFLARE_VERSION"
+  printf '%s' "$image"
 }
 
 compose_pull_images_or_die() {
@@ -89,6 +120,13 @@ compose_pull_images_or_die() {
     print_file_tail_sanitized "$err" 80 >&2
     compose_print_failure_diagnostics
     die_unavailable 'E_COMPOSE_PULL' 'image pull failed'
+  fi
+  local builder_image
+  if builder_image=$(compose_git_builder_image_or_die); then
+    if ! docker pull "$builder_image" >"$INSTALLER_TMPDIR/compose-builder-pull.out" 2>"$err"; then
+      print_file_tail_sanitized "$err" 80 >&2
+      die_unavailable 'E_COMPOSE_PULL' "git builder image pull failed: $builder_image"
+    fi
   fi
 }
 
@@ -104,6 +142,13 @@ compose_record_image_digests_or_die() {
   if ! images=$(compose_command config --images 2>"$err"); then
     print_file_tail_sanitized "$err" 40 >&2
     die_unavailable 'E_IMAGE_DIGEST' 'unable to list compose images for digest recording'
+  fi
+
+  local builder_image=''
+  if builder_image=$(compose_git_builder_image_or_die); then
+    if ! printf '%s\n' "$images" | grep -Fxq "$builder_image"; then
+      images+=$'\n'"$builder_image"
+    fi
   fi
 
   while IFS= read -r image; do

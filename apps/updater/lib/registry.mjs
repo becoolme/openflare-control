@@ -12,6 +12,8 @@ export const RELEASE_IMAGE_NAMES = Object.freeze([
   'openflare-sql',
   'openflare-cell-controller',
   'openflare-updater',
+  'openflare-git-runner',
+  'openflare-git-builder',
 ])
 
 export class UpdateCheckError extends Error {

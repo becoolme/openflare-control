@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   composeArgs,
   convergenceState,
+  gitBuilderImageFromComposeModel,
   imagesForComposeServices,
   oneShotServicesFromComposeModel,
   parseComposePs,
@@ -124,4 +125,24 @@ test('compose model helpers extract images and completion dependency one-shots',
     'restart=no alone does not make a long-running service a one-shot'
   )
   assert.throws(() => imagesForComposeServices(model, ['missing']), /does not define service/)
+})
+
+test('git builder image is pull evidence only, never a compose rollout service', () => {
+  const model = {
+    services: {
+      'git-runner': {
+        image: 'example/openflare-git-runner:v1',
+        environment: { GIT_BUILDER_IMAGE: 'example/openflare-git-builder:v1' },
+      },
+    },
+  }
+  assert.equal(gitBuilderImageFromComposeModel(model), 'example/openflare-git-builder:v1')
+  assert.equal(gitBuilderImageFromComposeModel({ services: {} }), null)
+  assert.throws(
+    () =>
+      gitBuilderImageFromComposeModel({
+        services: { 'git-runner': { image: 'x', environment: {} } },
+      }),
+    /GIT_BUILDER_IMAGE/
+  )
 })

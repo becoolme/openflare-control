@@ -55,6 +55,11 @@ Advanced options:
   --github-app-id ID
   --github-app-private-key-path PATH
   --github-webhook-secret-path PATH
+  --git-builder-egress MODE       internal (default) or bridge
+  --git-builder-cpus N            default 1, max 16
+  --git-builder-memory LIMIT      default 512m
+  --git-builder-pids-limit N      default 128
+  --git-builder-timeout-ms MS     default 600000
 
 Flags override environment variables. Secret tokens should be supplied through
 the environment rather than command-line arguments.
@@ -70,6 +75,8 @@ installer_mark_environment_inputs() {
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
+    OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
+    OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS
   )
 
   for var in "${tracked[@]}"; do
@@ -103,6 +110,12 @@ installer_init_defaults() {
   OPENFLARE_CREATE_DNS_RECORDS=${OPENFLARE_CREATE_DNS_RECORDS:-0}
   OPENFLARE_ENABLE_UPDATER=${OPENFLARE_ENABLE_UPDATER:-0}
   OPENFLARE_ENABLE_GIT_DEPLOY=${OPENFLARE_ENABLE_GIT_DEPLOY:-0}
+  OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}
+  OPENFLARE_GIT_BUILDER_EGRESS=${OPENFLARE_GIT_BUILDER_EGRESS:-internal}
+  OPENFLARE_GIT_BUILDER_CPUS=${OPENFLARE_GIT_BUILDER_CPUS:-1}
+  OPENFLARE_GIT_BUILDER_MEMORY=${OPENFLARE_GIT_BUILDER_MEMORY:-512m}
+  OPENFLARE_GIT_BUILDER_PIDS_LIMIT=${OPENFLARE_GIT_BUILDER_PIDS_LIMIT:-128}
+  OPENFLARE_GIT_BUILDER_TIMEOUT_MS=${OPENFLARE_GIT_BUILDER_TIMEOUT_MS:-600000}
   OPENFLARE_ACME_CA_SERVER=${OPENFLARE_ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
   OPENFLARE_ACME_CA_CERTIFICATES=${OPENFLARE_ACME_CA_CERTIFICATES:-}
   OPENFLARE_ACME_CA_SERVER_NAME=${OPENFLARE_ACME_CA_SERVER_NAME:-}
@@ -178,6 +191,16 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_GITHUB_WEBHOOK_HOST=1 ;;
       --github-app-id|--github-app-id=*)
         INPUT_EXPLICIT_OPENFLARE_GITHUB_APP_ID=1 ;;
+      --git-builder-egress|--git-builder-egress=*)
+        INPUT_EXPLICIT_OPENFLARE_GIT_BUILDER_EGRESS=1 ;;
+      --git-builder-cpus|--git-builder-cpus=*)
+        INPUT_EXPLICIT_OPENFLARE_GIT_BUILDER_CPUS=1 ;;
+      --git-builder-memory|--git-builder-memory=*)
+        INPUT_EXPLICIT_OPENFLARE_GIT_BUILDER_MEMORY=1 ;;
+      --git-builder-pids-limit|--git-builder-pids-limit=*)
+        INPUT_EXPLICIT_OPENFLARE_GIT_BUILDER_PIDS_LIMIT=1 ;;
+      --git-builder-timeout-ms|--git-builder-timeout-ms=*)
+        INPUT_EXPLICIT_OPENFLARE_GIT_BUILDER_TIMEOUT_MS=1 ;;
     esac
   done
 }
@@ -402,6 +425,46 @@ installer_parse_args() {
         ;;
       --github-webhook-secret-path=*)
         OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=${arg#*=}
+        ;;
+      --git-builder-egress)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_GIT_BUILDER_EGRESS=$1
+        ;;
+      --git-builder-egress=*)
+        OPENFLARE_GIT_BUILDER_EGRESS=${arg#*=}
+        ;;
+      --git-builder-cpus)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_GIT_BUILDER_CPUS=$1
+        ;;
+      --git-builder-cpus=*)
+        OPENFLARE_GIT_BUILDER_CPUS=${arg#*=}
+        ;;
+      --git-builder-memory)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_GIT_BUILDER_MEMORY=$1
+        ;;
+      --git-builder-memory=*)
+        OPENFLARE_GIT_BUILDER_MEMORY=${arg#*=}
+        ;;
+      --git-builder-pids-limit)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_GIT_BUILDER_PIDS_LIMIT=$1
+        ;;
+      --git-builder-pids-limit=*)
+        OPENFLARE_GIT_BUILDER_PIDS_LIMIT=${arg#*=}
+        ;;
+      --git-builder-timeout-ms)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_GIT_BUILDER_TIMEOUT_MS=$1
+        ;;
+      --git-builder-timeout-ms=*)
+        OPENFLARE_GIT_BUILDER_TIMEOUT_MS=${arg#*=}
         ;;
       --reserved-worker-labels)
         shift

@@ -27,6 +27,7 @@ const ZONE_TOKEN_SENTINEL = 'zone-token-sentinel-7f3a9c1e-never-in-config'
 const DNS_TOKEN_SENTINEL = 'dns-token-sentinel-2b8d4f6a-never-in-config'
 const GITHUB_KEY_SENTINEL = 'github-private-key-sentinel-6d2b4f8a-never-in-config'
 const GITHUB_WEBHOOK_SENTINEL = 'github-webhook-secret-sentinel-1c3e5a7b-never-in-config'
+const GIT_RUNNER_TOKEN_SENTINEL = 'git-runner-token-sentinel-9e8d7c6b-never-in-config'
 
 function writeFixture({ withRenderedFiles = true, gitDeploy = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-compose-test-'))
@@ -36,6 +37,7 @@ function writeFixture({ withRenderedFiles = true, gitDeploy = false } = {}) {
   writeFileSync(join(configRoot, 'secrets', 'cloudflare_dns_api_token'), DNS_TOKEN_SENTINEL)
   writeFileSync(join(configRoot, 'secrets', 'github_app_private_key'), GITHUB_KEY_SENTINEL)
   writeFileSync(join(configRoot, 'secrets', 'github_webhook_secret'), GITHUB_WEBHOOK_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'git_runner_token'), GIT_RUNNER_TOKEN_SENTINEL)
 
   const staticConfig = join(configRoot, 'config', 'traefik.yml')
   const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
@@ -68,7 +70,18 @@ function writeFixture({ withRenderedFiles = true, gitDeploy = false } = {}) {
       `OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=${join(configRoot, 'secrets', 'github_app_private_key')}`,
       `OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=${join(configRoot, 'secrets', 'github_webhook_secret')}`,
       'GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key',
-      'GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret'
+      'GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret',
+      `OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=${join(configRoot, 'secrets', 'git_runner_token')}`,
+      'OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=/var/lib/openflare-gitrunner/workspace',
+      'GIT_RUNNER_WORKSPACE_ROOT=/var/lib/openflare-gitrunner/workspace',
+      'PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token',
+      'GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token',
+      'OPENFLARE_GITHUB_APP_ID=123456',
+      'GIT_BUILDER_EGRESS=internal',
+      'GIT_BUILDER_CPUS=1',
+      'GIT_BUILDER_MEMORY=512m',
+      'GIT_BUILDER_PIDS_LIMIT=128',
+      'GIT_BUILDER_TIMEOUT_MS=600000'
     )
   }
   writeFileSync(envFile, `${envLines.join('\n')}\n`)
@@ -225,6 +238,14 @@ test('GitHub secret files stay disabled behind a zero-byte placeholder by defaul
     false,
     'GitHub webhook secret content leaked into config'
   )
+  assert.equal(text.includes(GIT_RUNNER_TOKEN_SENTINEL), false, 'runner token content leaked into config')
+  assert.equal(model.services['git-runner'], undefined, 'git-runner stays absent without the gitdeploy profile')
+  assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '')
+  const runnerPlaceholder = model.secrets?.git_runner_token?.file
+  assert.ok(runnerPlaceholder, 'git_runner_token compose secret missing')
+  assert.ok(runnerPlaceholder.endsWith(join('scripts', 'install', 'gitdeploy-disabled-empty-secret')))
+  assert.equal(statSync(runnerPlaceholder).size, 0)
+  assert.equal(model.secrets?.git_runner_token?.environment, undefined)
 })
 
 test('gitdeploy env binds GitHub secrets from the external config root without exposing values', { skip: skipCompose }, () => {
@@ -250,6 +271,45 @@ test('gitdeploy env binds GitHub secrets from the external config root without e
     false,
     'GitHub webhook secret content leaked into config'
   )
+
+  assert.equal(text.includes(GIT_RUNNER_TOKEN_SENTINEL), false, 'runner token content leaked into config')
+
+  const runner = model.services['git-runner']
+  assert.ok(runner, 'git-runner missing from gitdeploy render')
+  assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.7.4')
+  assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
+  assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
+  assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
+  assert.equal(
+    model.secrets?.git_runner_token?.file,
+    join(fixture.configRoot, 'secrets', 'git_runner_token')
+  )
+  assert.equal(model.secrets?.git_runner_token?.environment, undefined)
+  assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
+  assert.equal(runner.environment?.GIT_BUILDER_IMAGE, 'ghcr.io/becoolme/openflare-git-builder:v0.7.4')
+  assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
+  assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
+  assert.equal(runner.environment?.GIT_BUILDER_MEMORY, '512m')
+  assert.deepEqual(Object.keys(runner.networks ?? {}), ['gitdeploy'])
+  assert.ok((plane.networks ?? {}).gitdeploy !== undefined, 'plane joins the narrow runner network')
+  assert.ok(
+    (runner.volumes ?? []).some((volume) => String(volume.source) === '/var/run/docker.sock'),
+    'runner keeps the only gitdeploy Docker socket mount'
+  )
+  assert.ok(
+    (runner.volumes ?? []).some((volume) => volume.source === '/var/lib/openflare-gitrunner/workspace' && volume.target === '/var/lib/openflare-gitrunner/workspace'),
+    'runner workspace volume missing'
+  )
+  assert.equal(runner.deploy?.resources?.limits?.pids, 256)
+  for (const [name, service] of Object.entries(model.services)) {
+    if (name !== 'git-runner') {
+      assert.equal(
+        (service.volumes ?? []).some((volume) => String(volume.source).includes('docker.sock')),
+        false,
+        `${name} must not mount the Docker socket in the tls+gitdeploy profile`
+      )
+    }
+  }
 })
 
 test(
@@ -359,8 +419,9 @@ test('compose source declares fail-closed mounts and file-backed secrets', () =>
     assert.equal(source.secrets[name].environment, undefined)
   }
 
-  assert.equal(source.services['git-runner'], undefined, 'git-runner is still an explicit M6 gap')
-  assert.equal(source.services['git-builder'], undefined, 'git-builder is still an explicit M6 gap')
+  assert.ok(source.services['git-runner'], 'git-runner service is wired behind the gitdeploy profile')
+  assert.deepEqual(source.services['git-runner'].profiles, ['gitdeploy'])
+  assert.equal(source.services['git-builder'], undefined, 'git-builder is an ephemeral image, never a compose service')
   assert.equal(source.services['docker-socket-proxy'], undefined)
   assert.equal(source.networks.socketproxy, undefined)
   assert.deepEqual(source.services.traefik.command, ['--configFile=/etc/traefik/traefik.yml'])

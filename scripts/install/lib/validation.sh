@@ -414,6 +414,13 @@ validate_input_configuration() {
     fi
     [[ ${OPENFLARE_GITHUB_APP_ID:-} =~ ^[0-9]+$ ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_APP_ID is required and must be numeric when gitdeploy is enabled'
+    validate_absolute_env_path_or_die OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
+    [[ $OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE != *,* && $OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE != *$'\n'* ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE must not contain commas or control characters'
+    if path_is_within "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE" /opt/openflare || \
+       path_is_within "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE" /var/lib/openflare; then
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE must stay outside the release checkout and control-plane config root'
+    fi
     [[ -n ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH is required when gitdeploy is enabled'
     [[ -n ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]] || \
@@ -432,6 +439,18 @@ validate_input_configuration() {
       die_input 'E_GITDEPLOY_INPUT' 'GitHub webhook secret must not be empty'
     register_secret_value "$(cat "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH")"
     register_secret_value "$(cat "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH")"
+    [[ $OPENFLARE_GIT_BUILDER_EGRESS == internal || $OPENFLARE_GIT_BUILDER_EGRESS == bridge ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_EGRESS must be internal or bridge'
+    [[ $OPENFLARE_GIT_BUILDER_CPUS =~ ^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$ ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_CPUS must be a positive decimal'
+    awk -v n="$OPENFLARE_GIT_BUILDER_CPUS" 'BEGIN { exit !(n > 0 && n <= 16) }' || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_CPUS must be no greater than 16'
+    [[ $OPENFLARE_GIT_BUILDER_MEMORY =~ ^[1-9][0-9]*[bkmgBKMG]$ ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_MEMORY must be a Docker byte limit such as 512m or 1g'
+    [[ $OPENFLARE_GIT_BUILDER_PIDS_LIMIT =~ ^[0-9]+$ && $OPENFLARE_GIT_BUILDER_PIDS_LIMIT -ge 32 && $OPENFLARE_GIT_BUILDER_PIDS_LIMIT -le 4096 ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_PIDS_LIMIT must be an integer between 32 and 4096'
+    [[ $OPENFLARE_GIT_BUILDER_TIMEOUT_MS =~ ^[0-9]+$ && $OPENFLARE_GIT_BUILDER_TIMEOUT_MS -ge 1000 && $OPENFLARE_GIT_BUILDER_TIMEOUT_MS -le 3600000 ]] || \
+      die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_TIMEOUT_MS must be an integer between 1000 and 3600000'
   fi
 
   # Exact management routes must not be swallowed by the tenant wildcard.
