@@ -1,5 +1,11 @@
 import { ConsoleApiError } from './useConsoleApi'
 
+export interface ActionErrorInfo {
+  message: string
+  code?: string
+  status?: number
+}
+
 /**
  * Mutation runner: wraps a consoleApi call with pending state and toast
  * feedback. Every button that changes server state goes through this so
@@ -8,8 +14,11 @@ import { ConsoleApiError } from './useConsoleApi'
 export function useAction() {
   const pending = ref(false)
   /** Message of the last failed run — lets forms echo the real server error
-   *  inline (the toast alone is easy to miss while a dialog is open). */
+   *  inline (the toast alone is easy to miss while a dialog is open). Kept as
+   *  a string for existing consumers; `errorDetail` preserves the typed plane
+   *  code/status for consumers that need stable handling or display. */
   const error = ref<string | null>(null)
+  const errorDetail = ref<ActionErrorInfo | null>(null)
   const { ok, err } = useToasts()
 
   async function run<T>(
@@ -19,6 +28,7 @@ export function useAction() {
     if (pending.value) return undefined
     pending.value = true
     error.value = null
+    errorDetail.value = null
     try {
       const result = await fn()
       if (!opts.silent) {
@@ -30,6 +40,10 @@ export function useAction() {
       const msg =
         e instanceof ConsoleApiError ? e.message : e instanceof Error ? e.message : String(e)
       error.value = msg
+      errorDetail.value =
+        e instanceof ConsoleApiError
+          ? { message: msg, code: e.code, status: e.status }
+          : { message: msg }
       err(msg)
       return undefined
     } finally {
@@ -37,5 +51,5 @@ export function useAction() {
     }
   }
 
-  return { pending, error, run }
+  return { pending, error, errorDetail, run }
 }

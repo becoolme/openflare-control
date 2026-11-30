@@ -38,6 +38,9 @@ export function createProxy({
     headers.authorization = `Bearer ${adminToken}`
     delete headers.host
     delete headers.cookie
+    // Request bytes are streamed, so a client-supplied length cannot be
+    // trusted across the proxy hop. undici recomputes valid upstream framing.
+    delete headers['content-length']
     // undici transparently decodes compressed bodies; asking for identity
     // keeps the bytes we forward identical to what the headers describe.
     headers['accept-encoding'] = 'identity'

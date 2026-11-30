@@ -14,6 +14,7 @@ const props = defineProps<{
   loading: boolean
   unavailable: boolean
   error: string | null
+  errorCode?: string | null
   pending: boolean
   editing: boolean
 }>()
@@ -35,14 +36,6 @@ const emit = defineEmits<{
   cancelJob: []
 }>()
 
-/* Redeploy is gated on the binding projection: the plane only exposes
- * latestCommitSha when a commit exists for the current repo/branch, and a
- * disabled binding is rejected server-side — so the button never offers an
- * action the plane is guaranteed to reject. */
-const canRedeploy = computed(
-  () => props.binding?.status === 'ACTIVE' && Boolean(props.binding.latestCommitSha)
-)
-
 const activeInstallations = computed(() =>
   props.installations.filter((installation) => installation.status === 'ACTIVE')
 )
@@ -50,6 +43,23 @@ const bindingInstallation = computed(() =>
   props.installations.find(
     (installation) => installation.installationId === props.binding?.installationId
   )
+)
+const bindingInstallationActive = computed(() => bindingInstallation.value?.status === 'ACTIVE')
+
+/* Redeploy is gated on the binding projection plus installation lifecycle:
+ * the plane only exposes latestCommitSha when a commit exists, and mutations
+ * against a suspended/removed installation are rejected server-side. */
+const canRedeploy = computed(
+  () =>
+    props.binding?.status === 'ACTIVE' &&
+    bindingInstallationActive.value &&
+    Boolean(props.binding.latestCommitSha)
+)
+const canDisconnect = computed(
+  () => props.binding?.status === 'ACTIVE' && bindingInstallationActive.value
+)
+const installationLifecycleBlocked = computed(
+  () => Boolean(props.binding) && !bindingInstallationActive.value
 )
 const showForm = computed(
   () =>
@@ -78,10 +88,10 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
       </UiBadge>
       <div style="flex: 1"></div>
       <UiButton
-        v-if="canRedeploy"
+        v-if="binding?.status === 'ACTIVE' && Boolean(binding.latestCommitSha)"
         variant="secondary"
         size="sm"
-        :disabled="pending"
+        :disabled="pending || !canRedeploy"
         @click="emit('redeploy')"
       >
         Redeploy
@@ -93,7 +103,7 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
         v-if="binding?.status === 'ACTIVE'"
         variant="secondary"
         size="sm"
-        :disabled="pending"
+        :disabled="pending || !canDisconnect"
         @click="emit('disconnect')"
       >
         Disconnect
@@ -113,6 +123,13 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
     <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">Not configured</div>
 
     <template v-else>
+      <div
+        v-if="installationLifecycleBlocked"
+        class="muted"
+        style="padding: 10px 16px; border-bottom: 1px solid var(--b1); font-size: 12.5px"
+      >
+        GitHub installation is not active.
+      </div>
       <div v-if="binding && !editing" style="padding: 12px 16px; font-size: 13px">
         <div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); row-gap: 8px">
           <span class="muted">Repository</span>
@@ -232,6 +249,9 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
       "
     >
       {{ error }}
+      <span v-if="errorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
+        {{ errorCode }}
+      </span>
     </div>
   </section>
 </template>

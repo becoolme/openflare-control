@@ -6,7 +6,12 @@ import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
 import Icon from '~/components/ui/Icon.vue'
 import IconButton from '~/components/ui/IconButton.vue'
-import { canonicalHostname, hostnameTone, workerUrl } from '~/utils/hostnames'
+import {
+  canonicalHostname,
+  hasObviousHostnameInputError,
+  hostnameTone,
+  workerUrl,
+} from '~/utils/hostnames'
 
 /** Renders NuxtLink as a plain anchor so tests do not need a router. */
 const NuxtLink = defineComponent({
@@ -48,6 +53,25 @@ describe('hostname helpers', () => {
 
   it('builds the canonical worker URL with the https scheme', () => {
     expect(workerUrl('demo.example.com')).toBe('https://demo.example.com')
+  })
+
+  it('rejects only obviously invalid input and leaves canonical rules to the plane', () => {
+    for (const invalid of [
+      '',
+      'not a hostname',
+      'https://api.example.com',
+      'api.example.com/path',
+    ]) {
+      expect(hasObviousHostnameInputError(invalid)).toBe(true)
+    }
+    for (const valid of [
+      'api.example.com',
+      'api.example.com.',
+      'bücher.example',
+      'API.EXAMPLE.COM',
+    ]) {
+      expect(hasObviousHostnameInputError(valid)).toBe(false)
+    }
   })
 
   it('prefers the platform-managed hostname as canonical', () => {

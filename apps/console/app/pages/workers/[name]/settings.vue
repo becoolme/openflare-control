@@ -3,7 +3,9 @@ import type {
   GitBindingInput,
   GitRepositoryBindingInfo,
 } from '~/composables/useConsoleApi'
+import type { ActionErrorInfo } from '~/composables/useAction'
 import { normalizeGitBindingDraft, validateGitBindingDraft } from '~/utils/gitDeploy'
+import { hasObviousHostnameInputError } from '~/utils/hostnames'
 
 /** Real settings: vars, secrets and hostnames CRUD against the plane.
  *  Secrets are write-only — the API never returns their values, only keys. */
@@ -28,6 +30,7 @@ const hostnames = computed(() => detail.value?.hostnames ?? [])
 const git = useWorkerGitDeploy(worker)
 const gitEditing = ref(false)
 const gitError = ref<string | null>(null)
+const gitActionError = ref<ActionErrorInfo | null>(null)
 const gitForm = reactive({
   installationId: '',
   repository: '',
@@ -63,11 +66,13 @@ watch(
 function startGitEdit() {
   fillGitForm(git.binding.value)
   gitError.value = null
+  gitActionError.value = null
   gitEditing.value = true
 }
 function cancelGitEdit() {
   fillGitForm(git.binding.value)
   gitError.value = null
+  gitActionError.value = null
   gitEditing.value = false
 }
 
@@ -89,6 +94,7 @@ function bindingInputFrom(
 async function saveGitBinding() {
   const current = worker.value
   if (!current) return
+  gitActionError.value = null
   gitError.value = validateGitBindingDraft(gitForm)
   if (gitError.value) return
   const hadBinding = Boolean(git.binding.value)
@@ -101,7 +107,7 @@ async function saveGitBinding() {
     gitEditing.value = false
     await git.refresh()
   } else {
-    gitError.value = action.error.value
+    gitActionError.value = action.errorDetail.value
   }
 }
 
@@ -110,6 +116,7 @@ async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
   const binding = git.binding.value
   if (!current || !binding) return
   gitError.value = null
+  gitActionError.value = null
   const done = await action.run(
     () =>
       apiPutGitBinding(
@@ -124,7 +131,7 @@ async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
     gitEditing.value = false
     await git.refresh()
   } else {
-    gitError.value = action.error.value
+    gitActionError.value = action.errorDetail.value
   }
 }
 
@@ -135,12 +142,13 @@ async function redeployGit() {
   const current = worker.value
   if (!current) return
   gitError.value = null
+  gitActionError.value = null
   const done = await action.run(
     () => apiGitRedeploy(activeCell.value, current.teamId, current.name),
     { success: 'Redeployment queued' }
   )
   await git.refresh()
-  if (done === undefined) gitError.value = action.error.value
+  if (done === undefined) gitActionError.value = action.errorDetail.value
 }
 
 async function cancelGitJob() {
@@ -148,6 +156,7 @@ async function cancelGitJob() {
   const job = git.latestJob.value
   if (!current || !job) return
   gitError.value = null
+  gitActionError.value = null
   const done = await action.run(
     () =>
       apiGitCancelDeploymentJob(activeCell.value, current.teamId, current.name, job.deploymentId),
@@ -157,10 +166,12 @@ async function cancelGitJob() {
     }
   )
   await git.refresh()
-  if (done === undefined) gitError.value = action.error.value
+  if (done === undefined) gitActionError.value = action.errorDetail.value
 }
 
-const gitInlineError = computed(() => gitError.value ?? git.error.value)
+const gitInlineError = computed(
+  () => gitActionError.value?.message ?? gitError.value ?? git.error.value
+)
 
 const wpath = () => {
   const w = worker.value!
@@ -227,7 +238,7 @@ const hostError = ref<string | null>(null)
 async function addHostname() {
   hostError.value = null
   const host = newHostname.value.trim().toLowerCase()
-  if (!/^[a-z0-9][a-z0-9.-]{1,252}[a-z0-9]$/.test(host) || !host.includes('.')) {
+  if (hasObviousHostnameInputError(newHostname.value)) {
     hostError.value = 'Enter a valid hostname like api.example.com'
     return
   }
@@ -275,6 +286,7 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
       :loading="git.pending.value"
       :unavailable="git.unavailable.value"
       :error="gitInlineError"
+      :error-code="gitActionError?.code ?? null"
       :pending="action.pending.value"
       :editing="gitEditing"
       @edit="startGitEdit"

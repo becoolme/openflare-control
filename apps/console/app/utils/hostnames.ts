@@ -28,6 +28,21 @@ export function workerUrl(hostname: string): string {
 }
 
 /**
+ * Client-side input validation deliberately stops at obviously non-hostname
+ * input. IDN, trailing-dot, label-length and canonicalization rules belong to
+ * the plane, which returns typed errors the form displays unchanged.
+ */
+export function hasObviousHostnameInputError(value: string): boolean {
+  const host = value.trim()
+  return (
+    host.length === 0 ||
+    /\s/.test(host) ||
+    /^[A-Za-z][A-Za-z0-9+.-]*:/.test(host) ||
+    host.includes('/')
+  )
+}
+
+/**
  * The canonical hostname of a worker: the platform-managed one when present,
  * otherwise the first attached. The detail API does not order hostnames, so
  * callers must never index [0] directly.

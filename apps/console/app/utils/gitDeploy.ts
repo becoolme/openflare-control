@@ -1,4 +1,5 @@
 import type {
+  GitDeploymentBuildLogTail,
   GitDeploymentJobInfo,
   GitDeploymentStatus,
   GitInstallationAccountType,
@@ -197,6 +198,35 @@ export function formatGitTimestamp(value: string | null | undefined): string {
 export function gitDeploymentError(job: GitDeploymentJobInfo): string | null {
   if (job.errorCode && job.errorMessage) return `${job.errorCode}: ${job.errorMessage}`
   return job.errorMessage ?? job.errorCode
+}
+
+/** Return the runner-recorded bounded tail only when it has the documented
+ * shape. Unknown metadata must not be rendered as log evidence. */
+export function gitDeploymentBuildLogTail(
+  job: GitDeploymentJobInfo
+): GitDeploymentBuildLogTail | null {
+  const tail = job.metadata?.buildLogTail
+  if (!tail || typeof tail !== 'object' || Array.isArray(tail)) return null
+  const record = tail as Record<string, unknown>
+  const hasStdout = Object.hasOwn(record, 'stdout')
+  const hasStderr = Object.hasOwn(record, 'stderr')
+  const omitted = record.omitted === 'too-large'
+  // Empty strings are real captured output; a bare object is not. Only the
+  // omission marker may stand in for missing stdout/stderr fields.
+  if (!omitted && !hasStdout && !hasStderr) return null
+  if (
+    (hasStdout && typeof record.stdout !== 'string') ||
+    (hasStderr && typeof record.stderr !== 'string')
+  ) {
+    return null
+  }
+  return {
+    stdout: hasStdout ? (record.stdout as string) : '',
+    stderr: hasStderr ? (record.stderr as string) : '',
+    outputTruncated: record.outputTruncated === true,
+    complete: false,
+    ...(omitted ? { omitted: 'too-large' as const } : {}),
+  }
 }
 
 export function gitDeploymentStatusTime(job: GitDeploymentJobInfo): string | null {

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { GitDeploymentJobInfo } from '~/composables/useConsoleApi'
 import {
   formatGitTimestamp,
+  gitDeploymentBuildLogTail,
   gitDeploymentCancelRequested,
   gitDeploymentError,
   gitDeploymentStatusTime,
@@ -30,6 +31,7 @@ const cancellable = computed(
     !gitDeploymentCancelRequested(props.job)
 )
 const cancelRequested = computed(() => props.job !== null && gitDeploymentCancelRequested(props.job))
+const buildLogTail = computed(() => (props.job ? gitDeploymentBuildLogTail(props.job) : null))
 </script>
 
 <template>
@@ -81,5 +83,42 @@ const cancelRequested = computed(() => props.job !== null && gitDeploymentCancel
         <div>{{ formatGitTimestamp(job.finishedAt) }}</div>
       </div>
     </div>
+    <div v-if="buildLogTail" style="display: flex; flex-direction: column; gap: 6px">
+      <div class="muted" style="font-size: 12px">
+        Build output tail · partial<template v-if="buildLogTail.outputTruncated"> · truncated</template>
+      </div>
+      <div v-if="buildLogTail.omitted === 'too-large'" class="muted" style="font-size: 12.5px">
+        Output omitted
+      </div>
+      <template v-else>
+        <div v-if="buildLogTail.stdout">
+          <div class="muted" style="font-size: 12px">stdout</div>
+          <pre class="build-log-tail">{{ buildLogTail.stdout }}</pre>
+        </div>
+        <div v-if="buildLogTail.stderr">
+          <div class="muted" style="font-size: 12px">stderr</div>
+          <pre class="build-log-tail">{{ buildLogTail.stderr }}</pre>
+        </div>
+        <div v-if="!buildLogTail.stdout && !buildLogTail.stderr" class="muted" style="font-size: 12.5px">
+          No output
+        </div>
+      </template>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.build-log-tail {
+  margin: 2px 0 0;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 8px;
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  background: var(--bg2, transparent);
+}
+</style>

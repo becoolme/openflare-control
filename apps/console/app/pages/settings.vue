@@ -13,6 +13,7 @@ import {
   type UpdateStatus,
 } from '~/composables/useConsoleApi'
 import { useToasts } from '~/composables/useToast'
+import type { ActionErrorInfo } from '~/composables/useAction'
 import {
   type GitInstallationDraft,
   gitInstallationInputFrom,
@@ -45,9 +46,11 @@ const gitInstallations = ref<GitInstallationInfo[]>([])
 const gitInstallationsLoading = ref(true)
 const gitInstallationsUnavailable = ref(false)
 const gitInstallationsError = ref<string | null>(null)
+const gitInstallationsActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationDialogOpen = ref(false)
 const gitInstallationEditing = ref(false)
 const gitInstallationFormError = ref<string | null>(null)
+const gitInstallationFormActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationAction = useAction()
 const gitInstallationForm = reactive<GitInstallationDraft>({
   installationId: '',
@@ -72,6 +75,7 @@ function fillGitInstallationForm(installation?: GitInstallationInfo) {
 
 async function refreshGitInstallations() {
   gitInstallationsError.value = null
+  gitInstallationsActionError.value = null
   try {
     const data = await apiGitInstallations()
     gitInstallations.value = data.installations
@@ -95,6 +99,7 @@ function openGitInstallationAdd() {
   fillGitInstallationForm()
   gitInstallationEditing.value = false
   gitInstallationFormError.value = null
+  gitInstallationFormActionError.value = null
   gitInstallationDialogOpen.value = true
 }
 
@@ -102,15 +107,18 @@ function openGitInstallationEdit(installation: GitInstallationInfo) {
   fillGitInstallationForm(installation)
   gitInstallationEditing.value = true
   gitInstallationFormError.value = null
+  gitInstallationFormActionError.value = null
   gitInstallationDialogOpen.value = true
 }
 
 function closeGitInstallationDialog() {
   gitInstallationDialogOpen.value = false
   gitInstallationFormError.value = null
+  gitInstallationFormActionError.value = null
 }
 
 async function saveGitInstallation() {
+  gitInstallationFormActionError.value = null
   gitInstallationFormError.value = validateGitInstallationDraft(gitInstallationForm)
   if (gitInstallationFormError.value) return
   const normalized = normalizeGitInstallationDraft(gitInstallationForm)
@@ -123,7 +131,7 @@ async function saveGitInstallation() {
     closeGitInstallationDialog()
     await refreshGitInstallations()
   } else {
-    gitInstallationFormError.value = gitInstallationAction.error.value
+    gitInstallationFormActionError.value = gitInstallationAction.errorDetail.value
   }
 }
 
@@ -132,6 +140,7 @@ async function transitionGitInstallation(
   target: GitInstallationStatus
 ) {
   gitInstallationsError.value = null
+  gitInstallationsActionError.value = null
   const updated = await gitInstallationAction.run(
     () =>
       apiPutGitInstallation(
@@ -144,8 +153,15 @@ async function transitionGitInstallation(
     }
   )
   if (updated !== undefined) await refreshGitInstallations()
-  else gitInstallationsError.value = gitInstallationAction.error.value
+  else gitInstallationsActionError.value = gitInstallationAction.errorDetail.value
 }
+
+const gitInstallationsDisplayError = computed(
+  () => gitInstallationsActionError.value?.message ?? gitInstallationsError.value
+)
+const gitInstallationFormDisplayError = computed(
+  () => gitInstallationFormActionError.value?.message ?? gitInstallationFormError.value
+)
 
 const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
 const latestVersion = computed(() => status.value?.latestVersion ?? null)
@@ -439,11 +455,13 @@ onBeforeUnmount(stopPolling)
       :installations="gitInstallations"
       :loading="gitInstallationsLoading"
       :unavailable="gitInstallationsUnavailable"
-      :error="gitInstallationsError"
+      :error="gitInstallationsDisplayError"
+      :error-code="gitInstallationsActionError?.code ?? null"
       :pending="gitInstallationAction.pending.value"
       :dialog-open="gitInstallationDialogOpen"
       :editing="gitInstallationEditing"
-      :form-error="gitInstallationFormError"
+      :form-error="gitInstallationFormDisplayError"
+      :form-error-code="gitInstallationFormActionError?.code ?? null"
       @add="openGitInstallationAdd"
       @edit="openGitInstallationEdit"
       @cancel="closeGitInstallationDialog"
