@@ -263,6 +263,7 @@ polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 | Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                            | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                  |
 | Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                        |
 | Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs      |
+| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`           | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs           |
 
 K2 streams are cell/team-scoped ownership records. The wrangler-facing
 stream name is display-only; version bindings must carry the server-minted
@@ -315,6 +316,29 @@ version creation on `hyperdrive:vrtdb:<id>`; a concurrent deploy/delete
 either makes the version first (delete 409) or deletes first (version 400).
 Credential rotation increments `credential_version` and is
 reflected only in cell render-inputs, never in desired state or admin reads.
+
+PG tenant rows are cell/team-scoped catalog entries for the vrt-native HTTP
+Postgres binding. `endpoint` and `tenantSlug` are non-secret connection
+metadata; the token is write-only, encrypted at rest, never returned by admin
+reads, and delivered only through the provider-only `pg` map in cell
+render-inputs. Creation is not idempotent for the same reason as Hyperdrive:
+a duplicate name cannot prove whether a resubmitted write-only token was
+applied, so rotation must use `PUT .../{id}/credential`. `PATCH .../{id}`
+changes endpoint, tenantSlug, or readOnly intentionally; token rotation and
+connection-affecting PATCHes increment `credential_version` so cells observe a
+new credential generation.
+
+A version `PG` binding must reference `vrtpg:<server-minted-id>` owned by the
+same team and cell, and the tenant must already have a credential; malformed,
+missing, cross-team/cell, or credential-less references fail version creation
+closed. Deleting a tenant referenced by any retained version returns 409. PG
+has no cell storage purge because the endpoint is external/platform database
+infrastructure rather than cell-local storage, but the reference scan and
+catalog delete serialize with version creation on `pg:vrtpg:<id>`; a
+concurrent deploy/delete either makes the version first (delete 409) or
+deletes first (version 400). The render-input credential payload is
+`{token, endpoint, tenantSlug, credentialVersion, readOnly}` under
+`vrtpgcred:<tenantId>`; no TCP login is implied by a PG tenant row.
 
 Vectorize indexes are cell/team-scoped; `GET .../{id}/binding` returns a
 ready binding. `index_id` includes a per-incarnation component, so deleting
