@@ -783,7 +783,7 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 支持：
 
 ```sh
-OPENFLARE_VERSION=vX.Y.Z sh install.sh
+OPENFLARE_VERSION=vX.Y.Z bash install.sh
 ```
 
 供应链边界必须写清：

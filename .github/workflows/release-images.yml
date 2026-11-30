@@ -25,7 +25,7 @@ on:
         required: false
         default: 'debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e'
       platform:
-        description: 'linux/amd64 or linux/arm64'
+        description: 'linux/amd64 only — arm64 requires a true multi-arch manifest pipeline (a single-arch build pushed to the canonical tag would overwrite the amd64 manifest)'
         required: false
         default: linux/amd64
 
@@ -57,6 +57,10 @@ jobs:
             # Tag pushes carry no inputs; the ref name is the release tag.
             echo "VRT_IMAGE_TAG=${IN_TAG:-$GITHUB_REF_NAME}"
             echo "VRT_PLATFORM=${IN_PLATFORM:-linux/amd64}"
+            if [ "${IN_PLATFORM:-linux/amd64}" != "linux/amd64" ]; then
+              echo "::error::only linux/amd64 is supported — single-arch arm64 pushes would overwrite the canonical amd64 manifest; multi-arch requires a dedicated pipeline"
+              exit 1
+            fi
             echo "VRT_RUST_IMAGE=${IN_RUST:-rust:1.93.0-bookworm@sha256:d0a4aa3ca2e1088ac0c81690914a0d810f2eee188197034edf366ed010a2b382}"
             echo "VRT_DEBIAN_IMAGE=${IN_DEBIAN:-debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e}"
           } >> "$GITHUB_ENV"

@@ -269,5 +269,4 @@ next:
      (the release-assets job then publishes install.sh, install.sh.sha256
      and image-digests.txt onto the ${tag} release)
   2. when it completes:  node scripts/cut-release.mjs ${tag} --verify
-  3. for arm64:          gh workflow run release-images.yml --ref ${tag} -f platform=linux/arm64
 `)
