@@ -287,6 +287,176 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await page.close()
   }, 60_000)
 
+  /* This is deliberately the first git-deploy browser test in this scratch
+   * database: before it registers one, no installation exists and the worker
+   * card must link into the settings flow instead of dead-ending. */
+  it('settings: manages a GitHub installation and uses it for worker binding', async () => {
+    const worker = `binst-${suffix}`
+    const installationId = String(100_000_000 + Math.floor(Math.random() * 800_000_000))
+    const repo = `browser-flow-${suffix}`
+    expect(
+      (
+        await api(harness.consolePort, 'POST', `/api/v1/cells/${cell}/workers`, {
+          teamId: team,
+          name: worker,
+        })
+      ).status
+    ).toBe(201)
+
+    const page = await openPage(`/workers/${worker}/settings`)
+    await waitText(page, 'body', /github deployments/i)
+    const emptyGitSection = page.locator('section.card', { hasText: 'GitHub deployments' }).first()
+    await waitText(page, 'section.card', /No installations/i)
+    const addInstallationLink = emptyGitSection.getByRole('link', { name: /add installation/i })
+    expect(await addInstallationLink.count()).toBe(1)
+    await addInstallationLink.click()
+    await waitText(page, 'body', /github installations/i)
+    expect(page.url()).toContain('/settings')
+    expect(page.url()).toContain('#github')
+
+    const card = page.locator('#github')
+    const cardTop = await card.evaluate((element) => element.getBoundingClientRect().top)
+    expect(cardTop).toBeGreaterThanOrEqual(0)
+    expect(cardTop).toBeLessThan(720)
+    await waitText(page, '#github', /No installations/i)
+    await card.getByRole('button', { name: /^add installation$/i }).click()
+    await visible(page, '.dlg')
+    const dialog = page.locator('.dlg').first()
+    await dialog.getByLabel(/installation id/i).fill(installationId)
+    await dialog.getByLabel(/app id/i).fill('123456')
+    await dialog.getByLabel(/account login/i).fill('openflare-browser-e2e')
+    await dialog.getByLabel(/account type/i).selectOption('Organization')
+    await dialog
+      .getByLabel(/private key secret reference/i)
+      .fill('-----BEGIN PRIVATE KEY-----not-a-reference')
+    await dialog.getByLabel(/webhook secret reference/i).fill('env-file:GITHUB_WEBHOOK_SECRET_FILE')
+    await dialog.getByRole('button', { name: /^register$/i }).click()
+    await waitText(page, '.dlg [role="alert"]', /invalid private key secret reference/i)
+
+    const readInstallation = async () => {
+      const response = await api(harness.consolePort, 'GET', '/api/v1/git-deploy/installations')
+      const rows =
+        (
+          response.body.data as never as {
+            installations?: (Record<string, unknown> & { installationId: string })[]
+          }
+        )?.installations ?? []
+      return rows.find((row) => row.installationId === installationId)
+    }
+    expect(await readInstallation()).toBeUndefined()
+
+    await dialog
+      .getByLabel(/private key secret reference/i)
+      .fill('file:/run/secrets/github_app_private_key')
+    await dialog.getByRole('button', { name: /^register$/i }).click()
+    let deadline = Date.now() + 12_000
+    let current: Awaited<ReturnType<typeof readInstallation>>
+    while (Date.now() < deadline) {
+      current = await readInstallation()
+      if (current?.status === 'ACTIVE') break
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(current).toMatchObject({
+      installationId,
+      appId: '123456',
+      accountLogin: 'openflare-browser-e2e',
+      accountType: 'Organization',
+      status: 'ACTIVE',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+      bindings: 0,
+    })
+    await waitText(page, '#github', new RegExp(installationId))
+
+    const installationRow = card.locator('tr', { hasText: installationId }).first()
+    await installationRow.getByRole('button', { name: /^suspend$/i }).click()
+    deadline = Date.now() + 12_000
+    while (Date.now() < deadline) {
+      current = await readInstallation()
+      if (current?.status === 'SUSPENDED') break
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(current?.status).toBe('SUSPENDED')
+    await waitText(page, '#github', /SUSPENDED/)
+
+    await installationRow.getByRole('button', { name: /^activate$/i }).click()
+    deadline = Date.now() + 12_000
+    while (Date.now() < deadline) {
+      current = await readInstallation()
+      if (current?.status === 'ACTIVE') break
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(current?.status).toBe('ACTIVE')
+
+    await installationRow.getByRole('button', { name: /^edit$/i }).click()
+    await visible(page, '.dlg')
+    expect(await dialog.getByLabel(/installation id/i).isDisabled()).toBe(true)
+    expect(await dialog.getByLabel(/private key secret reference/i).inputValue()).toBe(
+      'file:/run/secrets/github_app_private_key'
+    )
+    expect(
+      await dialog
+        .getByLabel(/status/i)
+        .locator('option')
+        .allTextContents()
+    ).toEqual(['ACTIVE', 'SUSPENDED', 'REMOVED'])
+    await dialog.getByLabel(/account login/i).fill('openflare-browser-updated')
+    await dialog.getByLabel(/account type/i).selectOption('User')
+    await dialog
+      .getByLabel(/webhook secret reference/i)
+      .fill('file:/run/secrets/github_webhook_secret')
+    await dialog.getByRole('button', { name: /^save$/i }).click()
+    deadline = Date.now() + 12_000
+    while (Date.now() < deadline) {
+      current = await readInstallation()
+      if (
+        current?.accountLogin === 'openflare-browser-updated' &&
+        current.accountType === 'User' &&
+        current.webhookSecretRef === 'file:/run/secrets/github_webhook_secret'
+      ) {
+        break
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(current).toMatchObject({
+      accountLogin: 'openflare-browser-updated',
+      accountType: 'User',
+      status: 'ACTIVE',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    })
+
+    // The registered row now flows back into worker repository selection.
+    await page.goto(`http://127.0.0.1:${harness.consolePort}/workers/${worker}/settings`, {
+      waitUntil: 'networkidle',
+    })
+    await waitText(page, 'body', /github deployments/i)
+    const gitSection = page.locator('section.card', { hasText: 'GitHub deployments' }).first()
+    await gitSection.locator('select').selectOption(installationId)
+    await gitSection.getByPlaceholder('owner/repo').fill(`OpenFlare-Test/${repo}`)
+    await gitSection.getByLabel(/branch/i).fill('main')
+    await gitSection.getByRole('button', { name: /^connect$/i }).click()
+
+    const scoped = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/git-deploy`
+    deadline = Date.now() + 12_000
+    let boundInstallation = ''
+    while (Date.now() < deadline) {
+      const bindingResponse = await api(harness.consolePort, 'GET', `${scoped}/binding`)
+      const binding = (
+        bindingResponse.body.data as never as { binding?: { installationId?: string } }
+      )?.binding
+      if (binding?.installationId === installationId) {
+        boundInstallation = binding.installationId
+        break
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(boundInstallation).toBe(installationId)
+    current = await readInstallation()
+    expect(current?.bindings).toBe(1)
+    await page.close()
+  }, 90_000)
+
   it('worker settings: connects, updates, shows and disconnects a GitHub binding', async () => {
     const worker = `bgit-${suffix}`
     const installationId = String(100_000_000 + Math.floor(Math.random() * 800_000_000))

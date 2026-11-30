@@ -1,4 +1,89 @@
-import type { GitDeploymentJobInfo, GitDeploymentStatus } from '~/composables/useConsoleApi'
+import type {
+  GitDeploymentJobInfo,
+  GitDeploymentStatus,
+  GitInstallationAccountType,
+  GitInstallationInfo,
+  GitInstallationInput,
+  GitInstallationStatus,
+} from '~/composables/useConsoleApi'
+
+export interface GitInstallationDraft {
+  installationId: string
+  appId: string
+  accountLogin: string
+  accountType: GitInstallationAccountType
+  status: GitInstallationStatus
+  privateKeySecretRef: string
+  webhookSecretRef: string
+}
+
+export const isValidGitInstallationId = (value: string): boolean => /^[0-9]{1,39}$/.test(value)
+
+/** Exact plane shape: `file:/...` or `env-file:UPPER_SNAKE`; never secret material. */
+export function isValidGitSecretReference(value: string): boolean {
+  if (value.length > 520 || value.length === 0 || /\s/.test(value)) return false
+  if (value.startsWith('file:/')) {
+    return value.length > 'file:/'.length && value.length <= 'file:/'.length + 512
+  }
+  if (value.startsWith('env-file:')) {
+    return /^[A-Z][A-Z0-9_]{0,127}$/.test(value.slice('env-file:'.length))
+  }
+  return false
+}
+
+export function validateGitInstallationDraft(draft: GitInstallationDraft): string | null {
+  const normalized = normalizeGitInstallationDraft(draft)
+  const input = normalized.input
+  if (!isValidGitInstallationId(normalized.installationId)) return 'Invalid installation ID.'
+  if (!isValidGitInstallationId(input.appId)) return 'Invalid app ID.'
+  if (input.accountLogin.length < 1 || input.accountLogin.length > 100) {
+    return 'Invalid account login.'
+  }
+  if (input.accountType !== 'User' && input.accountType !== 'Organization') {
+    return 'Invalid account type.'
+  }
+  if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(input.status ?? '')) return 'Invalid status.'
+  if (!isValidGitSecretReference(input.privateKeySecretRef)) {
+    return 'Invalid private key secret reference.'
+  }
+  if (!isValidGitSecretReference(input.webhookSecretRef)) {
+    return 'Invalid webhook secret reference.'
+  }
+  return null
+}
+
+export function normalizeGitInstallationDraft(draft: GitInstallationDraft): {
+  installationId: string
+  input: GitInstallationInput
+} {
+  return {
+    installationId: draft.installationId.trim(),
+    input: {
+      appId: draft.appId.trim(),
+      accountLogin: draft.accountLogin.trim(),
+      accountType: draft.accountType,
+      status: draft.status,
+      privateKeySecretRef: draft.privateKeySecretRef.trim(),
+      webhookSecretRef: draft.webhookSecretRef.trim(),
+    },
+  }
+}
+
+/** Full upsert body for a row action. Secret fields remain references; no
+ *  installation secret value is ever present in console state. */
+export function gitInstallationInputFrom(
+  installation: GitInstallationInfo,
+  status: GitInstallationStatus = installation.status
+): GitInstallationInput {
+  return {
+    appId: installation.appId,
+    accountLogin: installation.accountLogin,
+    accountType: installation.accountType,
+    status,
+    privateKeySecretRef: installation.privateKeySecretRef,
+    webhookSecretRef: installation.webhookSecretRef,
+  }
+}
 
 export interface GitBindingDraft {
   installationId: string

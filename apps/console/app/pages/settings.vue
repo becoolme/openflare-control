@@ -1,13 +1,24 @@
 <script setup lang="ts">
 import {
+  ConsoleApiError,
+  apiGitInstallations,
+  apiPutGitInstallation,
   apiStartUpdate,
   apiUpdateCheck,
   apiUpdateJob,
   apiUpdateStatus,
+  type GitInstallationInfo,
+  type GitInstallationStatus,
   type UpdateJob,
   type UpdateStatus,
 } from '~/composables/useConsoleApi'
 import { useToasts } from '~/composables/useToast'
+import {
+  type GitInstallationDraft,
+  gitInstallationInputFrom,
+  normalizeGitInstallationDraft,
+  validateGitInstallationDraft,
+} from '~/utils/gitDeploy'
 
 definePageMeta({
   nav: 'Settings',
@@ -25,6 +36,113 @@ const pollError = ref<string | null>(null)
 const confirmOpen = ref(false)
 const confirmText = ref('')
 const toasts = useToasts()
+
+/* GitHub App installations are control-plane-global. Management stays here;
+ * worker settings links to this card when repository binding has nothing to select. */
+const gitInstallations = ref<GitInstallationInfo[]>([])
+const gitInstallationsLoading = ref(true)
+const gitInstallationsUnavailable = ref(false)
+const gitInstallationsError = ref<string | null>(null)
+const gitInstallationDialogOpen = ref(false)
+const gitInstallationEditing = ref(false)
+const gitInstallationFormError = ref<string | null>(null)
+const gitInstallationAction = useAction()
+const gitInstallationForm = reactive<GitInstallationDraft>({
+  installationId: '',
+  appId: '',
+  accountLogin: '',
+  accountType: 'Organization',
+  status: 'ACTIVE',
+  privateKeySecretRef: '',
+  webhookSecretRef: '',
+})
+
+function fillGitInstallationForm(installation?: GitInstallationInfo) {
+  gitInstallationForm.installationId = installation?.installationId ?? ''
+  gitInstallationForm.appId = installation?.appId ?? ''
+  gitInstallationForm.accountLogin = installation?.accountLogin ?? ''
+  gitInstallationForm.accountType = installation?.accountType ?? 'Organization'
+  gitInstallationForm.status = installation?.status ?? 'ACTIVE'
+  gitInstallationForm.privateKeySecretRef = installation?.privateKeySecretRef ?? ''
+  gitInstallationForm.webhookSecretRef = installation?.webhookSecretRef ?? ''
+}
+
+async function refreshGitInstallations() {
+  gitInstallationsError.value = null
+  try {
+    const data = await apiGitInstallations()
+    gitInstallations.value = data.installations
+    gitInstallationsUnavailable.value = false
+  } catch (error) {
+    gitInstallations.value = []
+    if (
+      error instanceof ConsoleApiError &&
+      (error.status === 404 || [0, 502, 503].includes(error.status))
+    ) {
+      gitInstallationsUnavailable.value = true
+    } else {
+      gitInstallationsError.value = error instanceof Error ? error.message : String(error)
+    }
+  } finally {
+    gitInstallationsLoading.value = false
+  }
+}
+
+function openGitInstallationAdd() {
+  fillGitInstallationForm()
+  gitInstallationEditing.value = false
+  gitInstallationFormError.value = null
+  gitInstallationDialogOpen.value = true
+}
+
+function openGitInstallationEdit(installation: GitInstallationInfo) {
+  fillGitInstallationForm(installation)
+  gitInstallationEditing.value = true
+  gitInstallationFormError.value = null
+  gitInstallationDialogOpen.value = true
+}
+
+function closeGitInstallationDialog() {
+  gitInstallationDialogOpen.value = false
+  gitInstallationFormError.value = null
+}
+
+async function saveGitInstallation() {
+  gitInstallationFormError.value = validateGitInstallationDraft(gitInstallationForm)
+  if (gitInstallationFormError.value) return
+  const normalized = normalizeGitInstallationDraft(gitInstallationForm)
+  const editing = gitInstallationEditing.value
+  const saved = await gitInstallationAction.run(
+    () => apiPutGitInstallation(normalized.installationId, normalized.input),
+    { success: editing ? 'GitHub installation updated' : 'GitHub installation registered' }
+  )
+  if (saved !== undefined) {
+    closeGitInstallationDialog()
+    await refreshGitInstallations()
+  } else {
+    gitInstallationFormError.value = gitInstallationAction.error.value
+  }
+}
+
+async function transitionGitInstallation(
+  installation: GitInstallationInfo,
+  target: GitInstallationStatus
+) {
+  gitInstallationsError.value = null
+  const updated = await gitInstallationAction.run(
+    () =>
+      apiPutGitInstallation(
+        installation.installationId,
+        gitInstallationInputFrom(installation, target)
+      ),
+    {
+      success:
+        target === 'ACTIVE' ? 'GitHub installation activated' : 'GitHub installation suspended',
+    }
+  )
+  if (updated !== undefined) await refreshGitInstallations()
+  else gitInstallationsError.value = gitInstallationAction.error.value
+}
 
 const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
 const latestVersion = computed(() => status.value?.latestVersion ?? null)
@@ -204,6 +322,7 @@ function reloadConsole() {
 }
 
 onMounted(async () => {
+  void refreshGitInstallations()
   await refreshStatus()
   // Backend check on page entry, but do not toast interrupt the operator if
   // the registry or updater sidecar is unavailable.
@@ -221,7 +340,7 @@ onBeforeUnmount(stopPolling)
         <div class="gl" style="margin-bottom: 6px">Platform</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Settings</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          Release status and controlled updates for this all-in-one Docker deployment.
+          Platform updates and GitHub deployments.
         </p>
       </div>
       <UiButton variant="secondary" :disabled="checking || loading" @click="checkUpdates()">
@@ -305,6 +424,29 @@ onBeforeUnmount(stopPolling)
         <pre v-if="job.log?.length" class="update-log">{{ job.log.join('\n') }}</pre>
       </div>
     </section>
+
+    <GitInstallations
+      v-model:installation-id="gitInstallationForm.installationId"
+      v-model:app-id="gitInstallationForm.appId"
+      v-model:account-login="gitInstallationForm.accountLogin"
+      v-model:account-type="gitInstallationForm.accountType"
+      v-model:status="gitInstallationForm.status"
+      v-model:private-key-secret-ref="gitInstallationForm.privateKeySecretRef"
+      v-model:webhook-secret-ref="gitInstallationForm.webhookSecretRef"
+      :installations="gitInstallations"
+      :loading="gitInstallationsLoading"
+      :unavailable="gitInstallationsUnavailable"
+      :error="gitInstallationsError"
+      :pending="gitInstallationAction.pending.value"
+      :dialog-open="gitInstallationDialogOpen"
+      :editing="gitInstallationEditing"
+      :form-error="gitInstallationFormError"
+      @add="openGitInstallationAdd"
+      @edit="openGitInstallationEdit"
+      @cancel="closeGitInstallationDialog"
+      @save="saveGitInstallation"
+      @transition="transitionGitInstallation"
+    />
 
     <Teleport to="body">
       <div v-if="confirmOpen" class="dlg-backdrop" @click.self="confirmOpen = false">
