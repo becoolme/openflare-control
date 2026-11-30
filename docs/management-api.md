@@ -226,14 +226,29 @@ Each service has a resource table plus a data channel. Data operations are
 asynchronous cell-ops, so they return `{opId, channel}` (`202`) and the caller
 polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 
-| Service   | Resource endpoints                                                              | Data/ops                                                                                              |
-| --------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| D1        | `GET/POST /d1/databases`, `GET/DELETE /d1/databases/{id}`, `GET .../promotions` | `POST .../query {sql,params?}`, `POST .../migrations {migrations}`, `POST .../promote`, `GET .../ops` |
-| R2        | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                             | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                        |
-| KV        | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                         | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`        |
-| Queues    | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                 | metadata only; producers/consumers are worker bindings (queue send stays on the data plane)           |
-| Workflows | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                           | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                  |
-| Vectorize | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                 | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                        |
+| Service    | Resource endpoints                                                               | Data/ops                                                                                              |
+| ---------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| D1         | `GET/POST /d1/databases`, `GET/DELETE /d1/databases/{id}`, `GET .../promotions`  | `POST .../query {sql,params?}`, `POST .../migrations {migrations}`, `POST .../promote`, `GET .../ops` |
+| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                              | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                        |
+| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                          | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`        |
+| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                  | metadata only; producers/consumers are worker bindings (queue send stays on the data plane)           |
+| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                            | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                  |
+| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                        |
+| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs      |
+
+Hyperdrive rows are cell/team-scoped. Creation is not idempotent: a duplicate
+name returns 409 because the write-only credential cannot prove whether a
+resubmitted password was applied; use the credential endpoint intentionally
+for rotation. Credential-bearing TCP origins must be plain
+`postgres://host[:port]/database` URLs: query strings and fragments are
+rejected rather than silently ignored. Credential rotation also refuses a
+legacy row whose stored origin is not a valid postgres TCP URL, because such
+a credential could never be rendered to the cell. A version binding must reference `vrtdb:<server-minted-id>`
+owned by the same team and cell, and the resource must already have a
+write-only credential; missing, cross-team, or credential-less references
+fail version creation. Deleting a Hyperdrive row referenced by any version
+returns 409. Credential rotation increments `credential_version` and is
+reflected only in cell render-inputs, never in desired state or admin reads.
 
 Vectorize indexes are cell/team-scoped; `GET .../{id}/binding` returns a
 ready binding. `index_id` includes a per-incarnation component, so deleting
