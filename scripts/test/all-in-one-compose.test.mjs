@@ -9,7 +9,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,13 +25,17 @@ const skipCompose = !hasCompose && 'docker compose unavailable'
 // files, so their contents may never appear in the rendered compose model.
 const ZONE_TOKEN_SENTINEL = 'zone-token-sentinel-7f3a9c1e-never-in-config'
 const DNS_TOKEN_SENTINEL = 'dns-token-sentinel-2b8d4f6a-never-in-config'
+const GITHUB_KEY_SENTINEL = 'github-private-key-sentinel-6d2b4f8a-never-in-config'
+const GITHUB_WEBHOOK_SENTINEL = 'github-webhook-secret-sentinel-1c3e5a7b-never-in-config'
 
-function writeFixture({ withRenderedFiles = true } = {}) {
+function writeFixture({ withRenderedFiles = true, gitDeploy = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-compose-test-'))
   const configRoot = join(dir, 'config-root')
   mkdirSync(join(configRoot, 'secrets'), { recursive: true })
   writeFileSync(join(configRoot, 'secrets', 'cloudflare_zone_api_token'), ZONE_TOKEN_SENTINEL)
   writeFileSync(join(configRoot, 'secrets', 'cloudflare_dns_api_token'), DNS_TOKEN_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'github_app_private_key'), GITHUB_KEY_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'github_webhook_secret'), GITHUB_WEBHOOK_SENTINEL)
 
   const staticConfig = join(configRoot, 'config', 'traefik.yml')
   const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
@@ -42,26 +46,32 @@ function writeFixture({ withRenderedFiles = true } = {}) {
   }
 
   const envFile = join(dir, 'env')
-  writeFileSync(
-    envFile,
-    [
-      'PLANE_ADMIN_TOKEN=fixture-admin-token-0123456789abcdef',
-      'PLANE_SIGNING_SECRET=fixture-signing-secret-0123456789ab',
-      'PLANE_SECRETS_KEY=fixture-secrets-key-0123456789abcdef',
-      'CONSOLE_AUTH_PASSWORD=fixture-console-password',
-      'POSTGRES_PASSWORD=fixture-postgres-password',
-      'REDIS_PASSWORD=fixture-redis-password',
-      'OPENFLARE_UPDATER_TOKEN=fixture-updater-token-0123456789ab',
-      `OPENFLARE_CONFIG_ROOT=${configRoot}`,
-      `OPENFLARE_ENV_FILE=${envFile}`,
-      `OPENFLARE_TRAEFIK_STATIC_CONFIG=${staticConfig}`,
-      `OPENFLARE_TRAEFIK_DYNAMIC_DIR=${dynamicDir}`,
-      'WORKERS_DOMAIN=example.com',
-      'PLANE_RESERVED_WORKER_LABELS=console,api,hooks',
-      'CONSOLE_HOST=console.example.com',
-      '',
-    ].join('\n')
-  )
+  const envLines = [
+    'PLANE_ADMIN_TOKEN=fixture-admin-token-0123456789abcdef',
+    'PLANE_SIGNING_SECRET=fixture-signing-secret-0123456789ab',
+    'PLANE_SECRETS_KEY=fixture-secrets-key-0123456789abcdef',
+    'CONSOLE_AUTH_PASSWORD=fixture-console-password',
+    'POSTGRES_PASSWORD=fixture-postgres-password',
+    'REDIS_PASSWORD=fixture-redis-password',
+    'OPENFLARE_UPDATER_TOKEN=fixture-updater-token-0123456789ab',
+    `OPENFLARE_CONFIG_ROOT=${configRoot}`,
+    `OPENFLARE_ENV_FILE=${envFile}`,
+    `OPENFLARE_TRAEFIK_STATIC_CONFIG=${staticConfig}`,
+    `OPENFLARE_TRAEFIK_DYNAMIC_DIR=${dynamicDir}`,
+    'WORKERS_DOMAIN=example.com',
+    'PLANE_RESERVED_WORKER_LABELS=console,api,hooks',
+    'CONSOLE_HOST=console.example.com',
+  ]
+  if (gitDeploy) {
+    envLines.push(
+      'OPENFLARE_ENABLE_GIT_DEPLOY=1',
+      `OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=${join(configRoot, 'secrets', 'github_app_private_key')}`,
+      `OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=${join(configRoot, 'secrets', 'github_webhook_secret')}`,
+      'GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key',
+      'GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret'
+    )
+  }
+  writeFileSync(envFile, `${envLines.join('\n')}\n`)
   return { dir, envFile, configRoot, staticConfig, dynamicDir }
 }
 
@@ -191,6 +201,57 @@ test(
   }
 )
 
+test('GitHub secret files stay disabled behind a zero-byte placeholder by default', { skip: skipCompose }, () => {
+  const fixture = writeFixture()
+  const { text, model } = renderCompose(fixture.envFile, ['tls'])
+  const plane = model.services.plane
+
+  assert.equal(plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE, '')
+  assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '')
+  for (const name of ['github_app_private_key', 'github_webhook_secret']) {
+    const source = model.secrets?.[name]?.file
+    assert.ok(source, `${name} compose secret missing`)
+    assert.ok(
+      source.endsWith(join('scripts', 'install', 'gitdeploy-disabled-empty-secret')),
+      `${name} must use the checked-in disabled placeholder by default`
+    )
+    assert.equal(statSync(source).size, 0, `${name} placeholder must be empty`)
+    assert.equal(model.secrets?.[name]?.environment, undefined, `${name} must be file-backed`)
+  }
+  assert.ok(plane.secrets?.some((secret) => secret.source === 'github_webhook_secret'))
+  assert.equal(text.includes(GITHUB_KEY_SENTINEL), false, 'GitHub key content leaked into config')
+  assert.equal(
+    text.includes(GITHUB_WEBHOOK_SENTINEL),
+    false,
+    'GitHub webhook secret content leaked into config'
+  )
+})
+
+test('gitdeploy env binds GitHub secrets from the external config root without exposing values', { skip: skipCompose }, () => {
+  const fixture = writeFixture({ gitDeploy: true })
+  const { text, model } = renderCompose(fixture.envFile, ['tls', 'gitdeploy'])
+  const plane = model.services.plane
+
+  assert.equal(plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE, '/run/secrets/github_app_private_key')
+  assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '/run/secrets/github_webhook_secret')
+  assert.equal(
+    model.secrets?.github_app_private_key?.file,
+    join(fixture.configRoot, 'secrets', 'github_app_private_key')
+  )
+  assert.equal(
+    model.secrets?.github_webhook_secret?.file,
+    join(fixture.configRoot, 'secrets', 'github_webhook_secret')
+  )
+  assert.equal(model.secrets?.github_app_private_key?.environment, undefined)
+  assert.equal(model.secrets?.github_webhook_secret?.environment, undefined)
+  assert.equal(text.includes(GITHUB_KEY_SENTINEL), false, 'GitHub key content leaked into config')
+  assert.equal(
+    text.includes(GITHUB_WEBHOOK_SENTINEL),
+    false,
+    'GitHub webhook secret content leaked into config'
+  )
+})
+
 test(
   'plane/console keep env-backed secrets and drop Docker provider labels',
   { skip: skipCompose },
@@ -289,6 +350,17 @@ test('compose source declares fail-closed mounts and file-backed secrets', () =>
   assert.equal(zone.environment, undefined)
   assert.equal(dns.environment, undefined)
 
+  for (const name of ['github_app_private_key', 'github_webhook_secret']) {
+    assert.match(
+      source.secrets[name].file,
+      /^\$\{OPENFLARE_GITHUB_[A-Z_]+_SOURCE:-\.\/scripts\/install\/gitdeploy-disabled-empty-secret\}$/,
+      `${name} must default to the fail-closed empty placeholder and allow an external source override`
+    )
+    assert.equal(source.secrets[name].environment, undefined)
+  }
+
+  assert.equal(source.services['git-runner'], undefined, 'git-runner is still an explicit M6 gap')
+  assert.equal(source.services['git-builder'], undefined, 'git-builder is still an explicit M6 gap')
   assert.equal(source.services['docker-socket-proxy'], undefined)
   assert.equal(source.networks.socketproxy, undefined)
   assert.deepEqual(source.services.traefik.command, ['--configFile=/etc/traefik/traefik.yml'])

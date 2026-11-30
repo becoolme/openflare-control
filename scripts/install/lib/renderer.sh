@@ -413,10 +413,17 @@ validate_trusted_proxy_cidr_or_die() {
 
 build_tenant_host_exclusions() {
   local -a exact_hosts=()
+  local -a management_hosts=("$OPENFLARE_CONSOLE_HOST")
   local host label existing duplicate suffix=''
 
-  for host in "$OPENFLARE_CONSOLE_HOST" ${OPENFLARE_API_HOST:+"$OPENFLARE_API_HOST"}; do
-    [[ -n $host ]] || continue
+  if [[ -n ${OPENFLARE_API_HOST:-} ]]; then
+    management_hosts+=("$OPENFLARE_API_HOST")
+  fi
+  if [[ ${OPENFLARE_ENABLE_GIT_DEPLOY:-0} == 1 && -n ${OPENFLARE_GITHUB_WEBHOOK_HOST:-} ]]; then
+    management_hosts+=("$OPENFLARE_GITHUB_WEBHOOK_HOST")
+  fi
+
+  for host in "${management_hosts[@]}"; do
     duplicate=0
     for existing in "${exact_hosts[@]}"; do
       [[ $existing == "$host" ]] && duplicate=1 && break
@@ -472,8 +479,62 @@ prepare_traefik_template_values_or_die() {
   template_set_scalar TRAEFIK_LOG_LEVEL "$TRAEFIK_LOG_LEVEL"
   template_set_scalar OPENFLARE_CONSOLE_HOST "$OPENFLARE_CONSOLE_HOST"
   template_set_scalar OPENFLARE_API_HOST "${OPENFLARE_API_HOST:-}"
+  template_set_scalar OPENFLARE_GITHUB_WEBHOOK_HOST "${OPENFLARE_GITHUB_WEBHOOK_HOST:-}"
   template_set_scalar OPENFLARE_WORKER_BASE_DOMAIN "$OPENFLARE_WORKER_BASE_DOMAIN"
   template_set_scalar OPENFLARE_TENANT_HOST_EXCLUSIONS "$OPENFLARE_TENANT_HOST_EXCLUSIONS"
+}
+
+remove_github_webhook_route_or_die() {
+  local output="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml"
+
+  if [[ ! -e $output && ! -L $output ]]; then
+    return 0
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would remove disabled GitHub webhook route $output"
+    return 0
+  fi
+  # A symlink is removed as a symlink (never followed); a directory is not a
+  # generated file and therefore ambiguous operator state.
+  if [[ -d $output && ! -L $output ]]; then
+    die_input 'E_TEMPLATE_RENDER' "refusing to remove non-file GitHub webhook route: $output"
+  fi
+  rm -f -- "$output" || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to remove disabled GitHub webhook route: $output"
+  log_verbose 'disabled GitHub webhook route removed'
+}
+
+render_github_webhook_configuration_or_die() {
+  local template="$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik/github-webhook.template.yml"
+  local tmp="$INSTALLER_TMPDIR/github-webhook.rendered.yml"
+  local output="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml"
+
+  if [[ ${OPENFLARE_ENABLE_GIT_DEPLOY:-0} != 1 ]]; then
+    remove_github_webhook_route_or_die
+    return 0
+  fi
+
+  if [[ ! -f $template || -L $template ]]; then
+    if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+      log_info 'dry-run: skipping GitHub webhook render because the target release template is unavailable'
+      return 0
+    fi
+    die_unavailable 'E_TEMPLATE_RENDER' 'required GitHub webhook Traefik template is missing from the target release checkout'
+  fi
+
+  [[ -n ${OPENFLARE_GITHUB_WEBHOOK_HOST:-} ]] || \
+    die_input 'E_TEMPLATE_RENDER' 'GitHub webhook route requires an exact host'
+
+  template_render_file_or_die "$template" "$tmp"
+  if grep -Fq '/api/v1' "$tmp"; then
+    die_input 'E_TEMPLATE_RENDER' 'GitHub webhook route render exposes the plane management API path'
+  fi
+  local expected_rule_fragment="Host(\`$OPENFLARE_GITHUB_WEBHOOK_HOST\`) && Path(\`/api/integrations/github/webhook\`) && Method(\`POST\`)"
+  if ! grep -Fq "$expected_rule_fragment" "$tmp"; then
+    die_input 'E_TEMPLATE_RENDER' 'GitHub webhook route render is not limited to the exact POST webhook path'
+  fi
+  atomic_copy_file "$tmp" "$output" 0644
+  log_verbose 'GitHub webhook route rendered'
 }
 
 render_traefik_configuration() {
@@ -497,5 +558,6 @@ render_traefik_configuration() {
 
   atomic_copy_file "$static_tmp" "$OPENFLARE_TRAEFIK_STATIC_CONFIG" 0644
   atomic_copy_file "$dynamic_tmp" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml" 0644
+  render_github_webhook_configuration_or_die
   log_verbose 'Traefik static and dynamic configuration rendered'
 }

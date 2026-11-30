@@ -74,6 +74,33 @@
       "hooks"
     ]
   },
+  "gitDeployWebhook": {
+    "acmeEmail": "admin@example.com",
+    "acmeCaServer": "https://acme-v02.api.letsencrypt.org/directory",
+    "acmeCaCertificates": [],
+    "acmeCaServerName": "",
+    "traefikLogLevel": "WARN",
+    "trustedIps": [],
+    "consoleHost": "console.example.com",
+    "apiHost": "api.example.com",
+    "githubWebhookHost": "ghooks.example.com",
+    "workerBaseDomain": "example.com",
+    "reservedWorkerLabels": [
+      "console",
+      "api",
+      "www",
+      "mail",
+      "smtp",
+      "imap",
+      "pop",
+      "auth",
+      "admin",
+      "status",
+      "traefik",
+      "dashboard",
+      "hooks"
+    ]
+  },
   "pebbleTestCa": {
     "acmeEmail": "admin@example.com",
     "acmeCaServer": "https://pebble:14000/dir",
