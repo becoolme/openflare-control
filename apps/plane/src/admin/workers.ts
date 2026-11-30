@@ -235,6 +235,7 @@ async function createVersion(
     if (binding.type === 'D1') return [`d1:${binding.resourceId}`]
     if (binding.type === 'QUEUE') return [`queue:${binding.resourceId}`]
     if (binding.type === 'VECTORIZE') return [`vectorize:${binding.resourceId}`]
+    if (binding.type === 'PG') return [`pg:${binding.resourceId}`]
     return []
   })
   const secretsStoreLockKeys = body.bindings.flatMap((binding) => {
@@ -411,6 +412,26 @@ async function createVersionWithLocks(
     if (!hyperdrive) throw new VrtControlError(400, 'Hyperdrive resource is not declared')
     if (!hyperdrive.credential_user || !hyperdrive.credential_password) {
       throw new VrtControlError(400, 'Hyperdrive credential is not configured')
+    }
+  }
+
+  for (const binding of body.bindings) {
+    if (binding.type !== 'PG' || typeof binding.resourceId !== 'string') continue
+    const targetId = binding.resourceId.startsWith('vrtpg:')
+      ? binding.resourceId.slice('vrtpg:'.length)
+      : ''
+    if (!/^[0-9a-f]{26}$/.test(targetId)) {
+      throw new VrtControlError(400, 'PG binding must reference a plane PG tenant resource')
+    }
+    const [tenant] = await rows(
+      deps,
+      `select credential_token from plane_pg_tenants
+        where pg_id=$1 and team_id=$2 and cluster_id=$3`,
+      [targetId, owner.team_id, owner.cluster_id]
+    )
+    if (!tenant) throw new VrtControlError(400, 'PG tenant resource is not declared')
+    if (!tenant.credential_token) {
+      throw new VrtControlError(400, 'PG tenant credential is not configured')
     }
   }
 

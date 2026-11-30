@@ -111,8 +111,12 @@ export class PlaneStore {
     return r ? mapWorker(r) : null
   }
 
-  async findDatabaseTeamId(): Promise<string | null> {
-    return null
+  async findDatabaseTeamId(databaseId: string): Promise<string | null> {
+    const targetId = databaseId.startsWith('vrtpg:')
+      ? databaseId.slice('vrtpg:'.length)
+      : databaseId
+    const [row] = await this.rows('select team_id from plane_pg_tenants where pg_id=$1', [targetId])
+    return row ? String(row.team_id) : null
   }
   async findVrtD1DatabaseScope(): Promise<{ teamId: string; clusterId: string } | null> {
     return null
