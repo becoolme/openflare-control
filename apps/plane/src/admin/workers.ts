@@ -32,6 +32,7 @@ import {
   sha256,
   withAdvisoryLocks,
   doClassLockKey,
+  doWorkerLockKey,
   teamId,
   workerId,
   workerName,
@@ -851,7 +852,10 @@ async function activateVersionWithVars(
   const assetsLockKeys = (version.bindings ?? []).some((binding) => binding.type === 'ASSETS')
     ? [`plane-assets:${teamIdValue}`]
     : []
-  await withAdvisoryLocks(deps, assetsLockKeys, async () => {
+  const doLockKeys = (version.bindings ?? [])
+    .filter((binding) => binding.type === 'DO' && typeof binding.resourceId === 'string')
+    .map((binding) => doClassLockKey(String(binding.resourceId)))
+  await withAdvisoryLocks(deps, [...assetsLockKeys, ...doLockKeys], async () => {
     await assertAssetBindings(deps, teamIdValue, version.bindings ?? [])
     await deps.store.runCellTransaction(cell, async (tx) => {
       const referenceTx = tx as unknown as {
@@ -1070,33 +1074,35 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     if (await isWorkflowTarget(deps, cell, id)) {
       throw new VrtControlError(409, 'Worker is the target of a workflow binding')
     }
-    const [transferSource] = await rows(
-      deps,
-      'select 1 from plane_do_classes where transfer_from_worker_id=$1 limit 1',
-      [id]
-    )
-    if (transferSource) {
-      throw new VrtControlError(409, 'Worker is a DO class transfer source')
-    }
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      const deleted = await client.query(
-        'delete from plane_workers where id=$1 and cluster_id=$2',
-        [id, cell]
+    await withAdvisoryLocks(deps, [doWorkerLockKey(id)], async () => {
+      const [transferSource] = await rows(
+        deps,
+        'select 1 from plane_do_classes where transfer_from_worker_id=$1 limit 1',
+        [id]
       )
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'Worker not found')
-      // Ops for this worker (WF_*, worker-scoped) key on the deterministic
-      // `team:name` id — leave them and a same-named worker inherits the
-      // dead worker's queued/resulted ops.
-      await client.query('delete from plane_cell_ops where worker_id=$1', [id])
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
+      if (transferSource) {
+        throw new VrtControlError(409, 'Worker is a DO class transfer source')
+      }
+      const client = await deps.pool.connect()
+      try {
+        await client.query('begin')
+        const deleted = await client.query(
+          'delete from plane_workers where id=$1 and cluster_id=$2',
+          [id, cell]
+        )
+        if (deleted.rowCount === 0) throw new VrtControlError(404, 'Worker not found')
+        // Ops for this worker (WF_*, worker-scoped) key on the deterministic
+        // `team:name` id — leave them and a same-named worker inherits the
+        // dead worker's queued/resulted ops.
+        await client.query('delete from plane_cell_ops where worker_id=$1', [id])
+        await client.query('commit')
+      } catch (error) {
+        await client.query('rollback')
+        throw error
+      } finally {
+        client.release()
+      }
+    })
     // Deleting a worker must stop it from serving: without a publication the
     // cell keeps the worker in its desired state indefinitely.
     const revision = await autoPublishCell(deps, cell, 'DELETE', id)

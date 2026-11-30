@@ -139,6 +139,7 @@ export const workerId = (team: string, name: string): string => `${team}:${name}
 /** Advisory-lock key for the mutable class row addressed by a DO binding
  * resourceId (`<declaringWorkerId>:<className>`). */
 export const doClassLockKey = (resourceId: string): string => `do-class:${resourceId}`
+export const doWorkerLockKey = (id: string): string => `do-worker:${id}`
 
 export const rows = async (deps: AdminDeps, sql: string, params: unknown[] = []): Promise<Row[]> =>
   (await deps.pool.query(sql, params)).rows as Row[]
