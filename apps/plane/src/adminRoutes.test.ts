@@ -191,7 +191,7 @@ maybe('management API edges', () => {
       'POST',
       `${base}/teams/${team}/workers/${worker}/versions`,
       {
-        versionId: 'v1',
+        versionId: `v1-${suffix}`,
         bundleSha256: digest,
         bundleBytes: bundle.byteLength,
         vars: {},

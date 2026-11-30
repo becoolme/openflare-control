@@ -13,6 +13,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { MemoryAssetStore } from './assetStore.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -84,7 +85,23 @@ maybe('version-scoped fields', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('version-fields-signing-secret-0123456789abcdef'),
       secrets: SECRETS,
+      assetStore: (() => {
+        const assets = new MemoryAssetStore()
+        assets.manifests.set(`${team}:${'a'.repeat(64)}`, new Uint8Array())
+        assets.manifests.set(`${team}:${'b'.repeat(64)}`, new Uint8Array())
+        return assets
+      })(),
     })
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects)
+       values ($1,$2,0,'[]'::jsonb) on conflict do nothing`,
+      [team, 'a'.repeat(64)]
+    )
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects)
+       values ($1,$2,0,'[]'::jsonb) on conflict do nothing`,
+      [team, 'b'.repeat(64)]
+    )
     await provisionCellToken(cell)
   })
   afterAll(async () => {

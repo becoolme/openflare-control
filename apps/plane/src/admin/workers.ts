@@ -191,6 +191,27 @@ const deployBody = versionBody.extend({
 
 type VersionBody = z.output<typeof versionBody>
 
+async function assertAssetBindings(
+  deps: AdminDeps,
+  teamIdValue: string,
+  bindings: readonly { type?: string; resourceId?: string }[]
+): Promise<void> {
+  for (const binding of bindings) {
+    if (binding.type !== 'ASSETS' || typeof binding.resourceId !== 'string') continue
+    if (!deps.assetStore) {
+      throw new VrtControlError(409, 'Asset store is not configured')
+    }
+    const [claimed] = await rows(
+      deps,
+      'select 1 from plane_asset_manifests where team_id=$1 and digest=$2 limit 1',
+      [teamIdValue, binding.resourceId]
+    )
+    if (!claimed || !(await deps.assetStore.hasManifest(teamIdValue, binding.resourceId))) {
+      throw new VrtControlError(400, 'Asset manifest is not uploaded')
+    }
+  }
+}
+
 /**
  * Create a version only when its content-addressed bundle has actually been
  * uploaded. A version row that references missing bytes would fail later at
@@ -204,6 +225,7 @@ async function createVersion(
   version: Awaited<ReturnType<AdminDeps['store']['createVersionWithBindings']>>['version']
   created: boolean
 }> {
+  const teamIdPrefix = workerId.slice(0, workerId.indexOf(':'))
   const k2LockKeys = body.bindings
     .filter((binding) => binding.type === 'K2' && typeof binding.resourceId === 'string')
     .map((binding) => `k2-stream:${binding.resourceId}`)
@@ -215,6 +237,19 @@ async function createVersion(
     if (binding.type === 'VECTORIZE') return [`vectorize:${binding.resourceId}`]
     return []
   })
+  const secretsStoreLockKeys = body.bindings.flatMap((binding) => {
+    if (
+      binding.type !== 'SECRETS_STORE' ||
+      typeof binding.storeId !== 'string' ||
+      typeof binding.secretName !== 'string'
+    ) {
+      return []
+    }
+    return [`secrets-store:${teamIdPrefix}:${binding.storeId}:${binding.secretName}`]
+  })
+  const assetsLockKeys = body.bindings.some((binding) => binding.type === 'ASSETS')
+    ? [`plane-assets:${teamIdPrefix}`]
+    : []
   const queueConsumerLockKeys = (body.queueConsumers ?? []).flatMap((consumer) =>
     [consumer.queueId, consumer.deadLetterQueueId]
       .filter((id): id is string => typeof id === 'string')
@@ -230,7 +265,14 @@ async function createVersion(
     )
   return withAdvisoryLocks(
     deps,
-    [...k2LockKeys, ...storageLockKeys, ...queueConsumerLockKeys, ...doLockKeys],
+    [
+      ...k2LockKeys,
+      ...storageLockKeys,
+      ...queueConsumerLockKeys,
+      ...doLockKeys,
+      ...secretsStoreLockKeys,
+      ...assetsLockKeys,
+    ],
     () => createVersionWithLocks(deps, workerId, body)
   )
 }
@@ -587,15 +629,7 @@ async function createVersionWithLocks(
     }
   }
 
-  for (const binding of body.bindings) {
-    if (binding.type !== 'ASSETS' || typeof binding.resourceId !== 'string') continue
-    if (
-      deps.assetStore &&
-      !(await deps.assetStore.hasManifest(owner.team_id, binding.resourceId))
-    ) {
-      throw new VrtControlError(400, 'Asset manifest is not uploaded')
-    }
-  }
+  await assertAssetBindings(deps, owner.team_id, body.bindings)
 
   const capabilities = await deps.store.cellCapabilities(owner.cluster_id)
   if (capabilities !== null) {
@@ -793,23 +827,32 @@ async function activateVersionWithVars(
   workerIdToActivate: string,
   version: ActivatableVersion
 ): Promise<void> {
-  await deps.store.runCellTransaction(cell, async (tx) => {
-    const referenceTx = tx as unknown as {
-      assertVersionReferences?: (
-        teamId: string,
-        workerIdToActivate: string,
-        version: ActivatableVersion
-      ) => Promise<void>
-      applyVersionVars?: (workerId: string, vars: Readonly<Record<string, string>>) => Promise<void>
-    }
-    if (referenceTx.assertVersionReferences) {
-      await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
-    }
-    await tx.activateVersion(workerIdToActivate, version.versionId)
-    if (typeof referenceTx.applyVersionVars !== 'function') {
-      throw new VrtControlError(501, 'store does not support version vars')
-    }
-    await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
+  const assetsLockKeys = (version.bindings ?? []).some((binding) => binding.type === 'ASSETS')
+    ? [`plane-assets:${teamIdValue}`]
+    : []
+  await withAdvisoryLocks(deps, assetsLockKeys, async () => {
+    await assertAssetBindings(deps, teamIdValue, version.bindings ?? [])
+    await deps.store.runCellTransaction(cell, async (tx) => {
+      const referenceTx = tx as unknown as {
+        assertVersionReferences?: (
+          teamId: string,
+          workerIdToActivate: string,
+          version: ActivatableVersion
+        ) => Promise<void>
+        applyVersionVars?: (
+          workerId: string,
+          vars: Readonly<Record<string, string>>
+        ) => Promise<void>
+      }
+      if (referenceTx.assertVersionReferences) {
+        await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
+      }
+      await tx.activateVersion(workerIdToActivate, version.versionId)
+      if (typeof referenceTx.applyVersionVars !== 'function') {
+        throw new VrtControlError(501, 'store does not support version vars')
+      }
+      await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
+    })
   })
 }
 

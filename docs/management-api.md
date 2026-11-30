@@ -145,10 +145,13 @@ after the next publish.
 
 `PUT /api/v1/cells/{cell}/teams/{team}/secrets-store/{storeId}/{secretName}`
 with `{value}` stores an encrypted team-level secret; `GET` lists names and
-`DELETE` removes one (409 while a version references it).
+`DELETE` removes one (409 while any retained version references it).
 `SECRETS_STORE` bindings carry `storeId`/`secretName`; `render-inputs` exposes
 the value under `secrets-store:{storeId}:{secretName}`. The cell must
-advertise the `secretsStore` capability.
+advertise the `secretsStore` capability. Secret deletion scans versions and
+deletes the catalog row under the same per-secret advisory lock used by
+version creation, so a concurrent deploy either commits first (DELETE 409)
+or observes the deleted secret and fails closed.
 
 ### Flagship apps
 
@@ -180,6 +183,14 @@ use the runtime grammar (`/` or `!/` prefixes, no duplicates, bounded count
 and length). `WORKER_FIRST` already means worker-first for all paths, so it
 cannot carry a rule list. Invalid combinations are rejected at version
 creation rather than stored as no-op routing state.
+
+Asset retention is version-safe: a manifest is live while any retained
+publication or any retained version row references it, and objects are live
+while a remaining manifest for the same team lists them. Uploads, version
+creation/activation and retention deletion serialize on the per-team assets
+advisory lock. Because rollback is activation of an older version, inactive
+versions continue to pin their referenced assets instead of being silently
+invalidated by the sweep.
 
 ### Durable Object classes
 
