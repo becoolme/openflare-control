@@ -14,6 +14,11 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
+import { parse as parseToml } from 'smol-toml'
+import {
+  clientIpTemplateValues,
+  renderClientIpTemplate,
+} from '../../deploy/docker/all-in-one/client-ip-config.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const composeFile = join(root, 'docker-compose.all-in-one.yml')
@@ -29,7 +34,12 @@ const GITHUB_KEY_SENTINEL = 'github-private-key-sentinel-6d2b4f8a-never-in-confi
 const GITHUB_WEBHOOK_SENTINEL = 'github-webhook-secret-sentinel-1c3e5a7b-never-in-config'
 const GIT_RUNNER_TOKEN_SENTINEL = 'git-runner-token-sentinel-9e8d7c6b-never-in-config'
 
-function writeFixture({ withRenderedFiles = true, gitDeploy = false } = {}) {
+function writeFixture({
+  withRenderedFiles = true,
+  gitDeploy = false,
+  edgeMode = 'dns-only',
+  trustedIps = '',
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-compose-test-'))
   const configRoot = join(dir, 'config-root')
   mkdirSync(join(configRoot, 'secrets'), { recursive: true })
@@ -63,6 +73,8 @@ function writeFixture({ withRenderedFiles = true, gitDeploy = false } = {}) {
     'WORKERS_DOMAIN=example.com',
     'PLANE_RESERVED_WORKER_LABELS=console,api,hooks',
     'CONSOLE_HOST=console.example.com',
+    `OPENFLARE_CLOUDFLARE_EDGE_MODE=${edgeMode}`,
+    `OPENFLARE_TRAEFIK_TRUSTED_IPS=${trustedIps}`,
   ]
   if (gitDeploy) {
     envLines.push(
@@ -110,6 +122,133 @@ const forbiddenPatterns = [
   [/PathPrefix\(`\/`\)/, 'tenant catch-all route'],
   [/Host\(`localhost`\)/, 'localhost hostname fallback'],
 ]
+
+test('vrt-host client-IP rendering matches the runtime edge-mode contract', () => {
+  const template = readFileSync(
+    join(root, 'deploy', 'docker', 'all-in-one', 'config', 'vrt-host.toml'),
+    'utf8'
+  )
+  const trustedProxyCidr = '172.31.42.250/32'
+  const cloudflareCidrs = '104.16.0.0/13,2400:cb00::/32'
+
+  const dnsOnly = renderClientIpTemplate(template, {
+    edgeMode: 'dns-only',
+    trustedProxyCidr,
+    cloudflareCidrs: '',
+  })
+  assert.match(
+    dnsOnly,
+    /\[ingress\.clientIp\]\nmode = "trusted-xff"\ntrustedCidrs = \["172\.31\.42\.250\/32"\]/
+  )
+  assert.equal(dnsOnly.includes('cloudflareCidrs'), false)
+  assert.equal(dnsOnly.includes('__CLIENT_IP_MODE__'), false)
+  assert.deepEqual({ ...parseToml(dnsOnly).ingress.clientIp }, {
+    mode: 'trusted-xff',
+    trustedCidrs: [trustedProxyCidr],
+  })
+
+  for (const edgeMode of ['proxied', 'mixed']) {
+    const rendered = renderClientIpTemplate(template, {
+      edgeMode,
+      trustedProxyCidr,
+      cloudflareCidrs,
+    })
+    assert.match(
+      rendered,
+      /\[ingress\.clientIp\]\nmode = "cloudflare"\ntrustedCidrs = \["172\.31\.42\.250\/32"\]\ncloudflareCidrs = \["104\.16\.0\.0\/13", "2400:cb00::\/32"\]/
+    )
+    assert.equal(rendered.includes('__CLOUDFLARE_CIDRS_TOML__'), false)
+    assert.deepEqual({ ...parseToml(rendered).ingress.clientIp }, {
+      mode: 'cloudflare',
+      trustedCidrs: [trustedProxyCidr],
+      cloudflareCidrs: ['104.16.0.0/13', '2400:cb00::/32'],
+    })
+  }
+
+  assert.deepEqual(
+    clientIpTemplateValues({ edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs }),
+    {
+      mode: 'cloudflare',
+      cloudflareCidrsToml: 'cloudflareCidrs = ["104.16.0.0/13", "2400:cb00::/32"]',
+    }
+  )
+  for (const [input, pattern] of [
+    [
+      { edgeMode: 'dns-only', trustedProxyCidr, cloudflareCidrs },
+      /must be empty when OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '' },
+      /OPENFLARE_TRAEFIK_TRUSTED_IPS is required/,
+    ],
+    [
+      { edgeMode: 'mixed', trustedProxyCidr, cloudflareCidrs: '' },
+      /OPENFLARE_TRAEFIK_TRUSTED_IPS is required/,
+    ],
+    [
+      { edgeMode: 'unknown', trustedProxyCidr, cloudflareCidrs: '' },
+      /must be dns-only, proxied, or mixed/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '10.0.0.0/7' },
+      /over-broad CIDR/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '2400:cb00::/15' },
+      /over-broad CIDR/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '0.0.0.0/0' },
+      /must not trust every address/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '::/0' },
+      /must not trust every address/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: 'not-a-cidr' },
+      /invalid CIDR/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '104.16.0.0/13,' },
+      /empty list item/,
+    ],
+    [
+      { edgeMode: 'dns-only', trustedProxyCidr: '0.0.0.0/0', cloudflareCidrs: '' },
+      /VRT_TRUSTED_CIDR must not trust every address/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '104.16.0.0/13, 2400:cb00::/32' },
+      /must not contain whitespace/,
+    ],
+  ]) {
+    assert.throws(() => clientIpTemplateValues(input), pattern)
+  }
+})
+
+test(
+  'cell-init receives the persisted edge mode and Cloudflare CIDRs',
+  { skip: skipCompose },
+  () => {
+    const proxied = writeFixture({
+      edgeMode: 'proxied',
+      trustedIps: '104.16.0.0/13,2400:cb00::/32',
+    })
+    const { model } = renderCompose(proxied.envFile, ['tls'])
+    const environment = model.services['cell-init'].environment
+    assert.equal(environment.OPENFLARE_CLOUDFLARE_EDGE_MODE, 'proxied')
+    assert.equal(environment.OPENFLARE_TRAEFIK_TRUSTED_IPS, '104.16.0.0/13,2400:cb00::/32')
+    assert.equal(environment.VRT_TRUSTED_CIDR, '172.31.42.250/32')
+
+    const dnsOnly = writeFixture()
+    const { model: dnsOnlyModel } = renderCompose(dnsOnly.envFile, ['tls'])
+    assert.equal(
+      dnsOnlyModel.services['cell-init'].environment.OPENFLARE_CLOUDFLARE_EDGE_MODE,
+      'dns-only'
+    )
+    assert.equal(dnsOnlyModel.services['cell-init'].environment.OPENFLARE_TRAEFIK_TRUSTED_IPS, '')
+  }
+)
 
 test(
   'tls render contains no legacy Docker-provider or catch-all artifacts',

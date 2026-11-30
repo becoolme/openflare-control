@@ -11,7 +11,7 @@
 // the target passed by the updater.
 
 import { spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
@@ -944,6 +944,46 @@ export function validateComposeConfiguration({ repo, input, secrets, spawnImpl =
   return rendered
 }
 
+/** Re-create only the edge container after a static-config content change.
+ * A restart is not enough in every deployment because the static file is a
+ * single-file bind mount whose mounted inode can predate reconcile's atomic
+ * rename; recreating the container re-establishes the mount and makes Traefik
+ * read --configFile again. --no-deps keeps this from touching the platform
+ * chain during the reconcile hook. */
+export function recreateTraefikService({ repo, input, secrets, spawnImpl = spawnSync }) {
+  const composePath = join(repo, COMPOSE_FILE)
+  assertReadableRegularFile(composePath, 'all-in-one compose file')
+  const args = ['compose', '--env-file', input.envFile, '-f', composePath]
+  for (const profile of input.profiles) args.push('--profile', profile)
+  args.push('up', '-d', '--force-recreate', '--no-deps', 'traefik')
+
+  const result = spawnImpl('docker', args, {
+    cwd: repo,
+    encoding: 'utf8',
+    env: controlledComposeEnvironment({
+      envFile: input.envFile,
+      configRoot: input.configRoot,
+      profiles: input.profiles,
+    }),
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: 120_000,
+  })
+  if (result.error) {
+    fail(
+      'E_RECONCILE_TRAEFIK_RECREATE',
+      `Traefik static config was published, but force-recreating the traefik service could not start: ${result.error.message}`
+    )
+  }
+  if (result.status !== 0) {
+    const output = boundedRedactedOutput(result, secrets)
+    fail(
+      'E_RECONCILE_TRAEFIK_RECREATE',
+      `Traefik static config was published, but force-recreating the traefik service failed; the running edge may still use the previous static config${output ? `:\n${output}` : ''}`
+    )
+  }
+  return result
+}
+
 function fsyncDirectory(path) {
   const fd = openSync(path, 'r')
   try {
@@ -1009,6 +1049,10 @@ function backupGeneratedFile(path) {
     fail('E_RECONCILE_FILE', `existing generated config is unexpectedly large: ${path}`)
   }
   return readFileSync(path)
+}
+
+function sha256Hex(content) {
+  return createHash('sha256').update(content).digest('hex')
 }
 
 /** Backup for a stale route file that reconcile is about to remove because
@@ -1109,6 +1153,14 @@ export function publishRenderedConfigurations({
       renderWebhook ? backupGeneratedFile(webhookPath) : backupRemovableStaleRoute(webhookPath),
     ],
   ])
+  const previousStatic = backups.get(staticPath)
+  const previousStaticSha256 = previousStatic === null ? null : sha256Hex(previousStatic)
+  const renderedStaticSha256 = sha256Hex(rendered.staticRendered)
+  // Traefik reads --configFile only at startup, and a single-file bind mount
+  // does not follow atomic replacement of the host file. This hash comparison
+  // is therefore the restart decision: any static content difference requires
+  // a targeted service recreation, while dynamic-only changes never do.
+  const staticConfigChanged = previousStaticSha256 !== renderedStaticSha256
 
   // When a previous render exists, validate the compose/env contract before
   // touching it. A first-time migration may not have both bind sources yet;
@@ -1158,6 +1210,12 @@ export function publishRenderedConfigurations({
     }
     if (error instanceof ReconcileError) throw error
     fail('E_RECONCILE_WRITE', error instanceof Error ? error.message : String(error))
+  }
+
+  return {
+    staticConfigChanged,
+    previousStaticSha256,
+    renderedStaticSha256,
   }
 }
 
@@ -1254,7 +1312,13 @@ export function runReconcile(options = {}) {
 
   const rendered = renderTraefikConfigurations({ repo, input })
   log('reconcile: rendered Traefik configuration candidates')
-  publishRenderedConfigurations({ input, rendered, repo, secrets, spawnImpl })
+  const publication = publishRenderedConfigurations({ input, rendered, repo, secrets, spawnImpl })
+  let traefikRecreated = false
+  if (publication.staticConfigChanged) {
+    recreateTraefikService({ repo, input, secrets, spawnImpl })
+    traefikRecreated = true
+    log('reconcile: Traefik static config changed; traefik force-recreated')
+  }
   log('reconcile: generated configuration published and docker compose config validated')
   if (rendered.webhookRendered !== null) {
     log('reconcile: GitHub webhook ingress route published')
@@ -1268,6 +1332,8 @@ export function runReconcile(options = {}) {
     repo,
     input,
     rendered,
+    publication,
+    traefikRecreated,
     staticConfig: input.staticConfig,
     dynamicConfig: join(input.dynamicDir, 'edge-routes.yml'),
     webhookConfig:
@@ -1309,8 +1375,9 @@ function printUsage() {
   console.log(`Usage: node scripts/all-in-one-reconcile.mjs [--env-file PATH] [--config-root PATH] [--target-version TAG]
 
 Re-render generated all-in-one Traefik configuration from the authoritative
-external env file and validate docker compose. The env file and secrets are
-never rewritten.`)
+external env file, validate docker compose, and force-recreate only the
+traefik service when the static config content changes. The env file and
+secrets are never rewritten.`)
 }
 
 function main() {

@@ -175,6 +175,23 @@ function runFixture(fixture, extra = {}) {
   return { result, calls }
 }
 
+function isTraefikRecreateCall(call) {
+  return (
+    call?.cmd === 'docker' &&
+    call.args.includes('up') &&
+    call.args.includes('--force-recreate') &&
+    call.args.includes('--no-deps') &&
+    call.args.at(-1) === 'traefik'
+  )
+}
+
+function assertTraefikRecreateCall(call, fixture) {
+  assert.equal(isTraefikRecreateCall(call), true, 'expected a targeted traefik force-recreate')
+  assert.deepEqual(call.args.slice(-5), ['up', '-d', '--force-recreate', '--no-deps', 'traefik'])
+  assert.equal(call.options.env.OPENFLARE_ENV_FILE, fixture.envFile)
+  assert.equal(call.options.env.OPENFLARE_CONFIG_ROOT, fixture.configRoot)
+}
+
 function fileMode(path) {
   return (statSync(path).mode & 0o777).toString(8)
 }
@@ -247,7 +264,8 @@ test('reconcile renders Traefik config, validates compose, and preserves the env
   const { result, calls } = runFixture(fixture)
 
   assert.equal(result.input.edgeMode, 'dns-only')
-  assert.equal(calls.length, 1, 'first reconcile has only post-publish compose validation')
+  assert.equal(result.traefikRecreated, true, 'the first static render is a static content change')
+  assert.equal(calls.length, 2, 'first reconcile validates compose and recreates the edge')
   assert.equal(calls[0].cmd, 'docker')
   assert.ok(calls[0].args.includes('compose'))
   assert.ok(calls[0].args.includes('--env-file'))
@@ -258,6 +276,7 @@ test('reconcile renders Traefik config, validates compose, and preserves the env
   )
   assert.equal(calls[0].options.env.OPENFLARE_IMAGE_TAG, undefined)
   assert.equal(calls[0].options.env.OPENFLARE_ENV_FILE, fixture.envFile)
+  assertTraefikRecreateCall(calls[1], fixture)
 
   const staticRendered = readFileSync(fixture.staticConfig, 'utf8')
   const dynamicRendered = readFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'utf8')
@@ -298,6 +317,107 @@ test('proxied trusted CIDR state is rendered from the external env file', () => 
   assert.match(staticRendered, /forwardedHeaders:/)
   assert.match(staticRendered, /- '104\.16\.0\.0\/13'/)
   assert.match(staticRendered, /- '2400:cb00::\/32'/)
+})
+
+test('unchanged and dynamic-only republishes do not recreate traefik', () => {
+  const fixture = makeFixture()
+  const first = runFixture(fixture)
+  assert.equal(first.result.traefikRecreated, true)
+
+  const unchanged = runFixture(fixture)
+  assert.equal(unchanged.result.traefikRecreated, false)
+  assert.equal(
+    unchanged.calls.length,
+    2,
+    'an existing unchanged render needs only pre/post compose validation'
+  )
+  assert.equal(unchanged.calls.some(isTraefikRecreateCall), false)
+
+  const staticBeforeDynamicOnly = readFileSync(fixture.staticConfig, 'utf8')
+  rewriteFixtureEnv(fixture, [
+    ['OPENFLARE_API_HOST=api.example.com\n', ''],
+    ['PLANE_API_HOST=api.example.com\n', ''],
+  ])
+  const dynamicOnly = runFixture(fixture)
+  assert.equal(dynamicOnly.result.traefikRecreated, false)
+  assert.equal(dynamicOnly.calls.length, 2)
+  assert.equal(dynamicOnly.calls.some(isTraefikRecreateCall), false)
+  assert.equal(
+    readFileSync(fixture.staticConfig, 'utf8'),
+    staticBeforeDynamicOnly,
+    'the dynamic-only input change leaves the static render byte-identical'
+  )
+  assert.doesNotMatch(
+    readFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'utf8'),
+    /plane-api:/,
+    'the dynamic route did change, proving the negative recreate decision is meaningful'
+  )
+})
+
+test('static content hash change force-recreates exactly the traefik service', () => {
+  const fixture = makeFixture()
+  runFixture(fixture)
+  rewriteFixtureEnv(fixture, [['TRAEFIK_LOG_LEVEL=WARN', 'TRAEFIK_LOG_LEVEL=INFO']])
+
+  const { result, calls } = runFixture(fixture)
+  assert.equal(result.traefikRecreated, true)
+  assert.equal(
+    calls.length,
+    3,
+    'existing renders are validated before/after publication, then the edge is recreated'
+  )
+  assert.equal(calls[0].args.includes('config'), true)
+  assert.equal(calls[1].args.includes('config'), true)
+  assertTraefikRecreateCall(calls[2], fixture)
+  assert.notEqual(
+    result.publication.previousStaticSha256,
+    result.publication.renderedStaticSha256,
+    'the recreate decision is a real hash comparison'
+  )
+  assert.match(readFileSync(fixture.staticConfig, 'utf8'), /level: 'INFO'/)
+})
+
+test('traefik recreate failure is coded, redacted, and explicit about edge state', () => {
+  const fixture = makeFixture()
+  const calls = []
+  const configSpawn = composeSpawn(calls)
+  const spawnImpl = (cmd, args, options) => {
+    if (args.includes('up')) {
+      calls.push({ cmd, args, options })
+      return {
+        status: 125,
+        stdout: '',
+        stderr: `daemon failure while POSTGRES_PASSWORD=${DB_PASSWORD}`,
+      }
+    }
+    return configSpawn(cmd, args, options)
+  }
+
+  assert.throws(
+    () =>
+      runReconcile({
+        envFile: fixture.envFile,
+        configRoot: fixture.configRoot,
+        targetVersion: TARGET,
+        repo: fixture.repo,
+        validateScriptRepo: false,
+        spawnImpl,
+      }),
+    (error) => {
+      assert.equal(error.code, 'E_RECONCILE_TRAEFIK_RECREATE')
+      assert.match(error.message, /running edge may still use the previous static config/)
+      assert.equal(error.message.includes(DB_PASSWORD), false, 'secret leaked into recreate error')
+      assert.match(error.message, /\[redacted\]/)
+      return true
+    }
+  )
+  assert.equal(calls.length, 2, 'compose validation succeeded before the recreate failure')
+  assertTraefikRecreateCall(calls[1], fixture)
+  assert.match(
+    readFileSync(fixture.staticConfig, 'utf8'),
+    /provider: 'cloudflare'/,
+    'the post-publish state is not hidden or misreported after the recreate failure'
+  )
 })
 
 test('target-version mismatch fails before any generated file is written', () => {
@@ -417,7 +537,8 @@ test('enabled gitdeploy renders the exact webhook route atomically with the othe
   assert.equal(result.input.gitDeployEnabled, true)
   assert.equal(result.input.githubWebhookHost, 'hooks.example.com')
   assert.equal(result.webhookConfig, join(fixture.dynamicDir, 'github-webhook.yml'))
-  assert.equal(calls.length, 1, 'first reconcile has only post-publish compose validation')
+  assert.equal(calls.length, 2, 'first reconcile validates compose and recreates the edge')
+  assertTraefikRecreateCall(calls[1], fixture)
   assert.deepEqual(
     calls[0].args.flatMap((arg, index) => (arg === '--profile' ? [calls[0].args[index + 1]] : [])),
     ['tls', 'gitdeploy'],
