@@ -22,6 +22,8 @@ import { registerStats } from './stats.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
 import { registerGitDeployments } from './gitDeployments.js'
+import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
+import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
 
 export type { AdminDeps } from './context.js'
 
@@ -34,8 +36,11 @@ export function createAdminApp(deps: AdminDeps): Hono {
   // Normalize operator configuration once at composition time. Invalid base
   // domains/labels fail process startup instead of surfacing later as a
   // per-request 500 or as inconsistently interpreted hostnames.
+  assertGitRunnerTokenIsDistinct(deps)
   const normalizedDeps: AdminDeps = {
     ...deps,
+    gitRunnerToken: deps.gitRunnerToken === '' ? undefined : deps.gitRunnerToken,
+    gitRunnerLeaseMs: normalizeGitDeploymentLeaseMs(deps.gitRunnerLeaseMs),
     defaultWorkerDomain:
       deps.defaultWorkerDomain === undefined
         ? undefined

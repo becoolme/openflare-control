@@ -231,6 +231,9 @@ create table if not exists plane_git_deployments (
   runner_id text check (runner_id is null or length(runner_id) <= 128),
   attempt_count integer not null default 0 check (attempt_count >= 0),
   superseded_by_deployment_id text references plane_git_deployments(deployment_id) on delete set null,
+  lease_expires_at timestamptz,
+  heartbeat_at timestamptz,
+  cancel_requested_at timestamptz,
   created_at timestamptz not null default now(),
   claimed_at timestamptz,
   finished_at timestamptz,
@@ -244,12 +247,31 @@ create table if not exists plane_git_deployments (
     or status in ('SUCCEEDED','FAILED','SUPERSEDED','CANCELED')
   )
 );
+-- Lease columns are additive for deployments created before runner fencing.
+-- Existing in-flight rows receive one conservative fifteen-minute compatibility
+-- lease; expiry reconciliation never treats a missing lease as ownership proof.
+alter table plane_git_deployments
+  add column if not exists lease_expires_at timestamptz;
+alter table plane_git_deployments
+  add column if not exists heartbeat_at timestamptz;
+alter table plane_git_deployments
+  add column if not exists cancel_requested_at timestamptz;
+update plane_git_deployments
+   set lease_expires_at = now() + interval '15 minutes',
+       heartbeat_at = coalesce(heartbeat_at, updated_at)
+ where status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
+   and runner_id is not null
+   and lease_expires_at is null;
 create index if not exists plane_git_deployments_queue
   on plane_git_deployments (created_at, deployment_id) where status = 'QUEUED';
 create index if not exists plane_git_deployments_worker_created
   on plane_git_deployments (worker_id, created_at desc);
 create index if not exists plane_git_deployments_binding_created
   on plane_git_deployments (binding_id, created_at desc);
+create index if not exists plane_git_deployments_lease_expiry
+  on plane_git_deployments (lease_expires_at)
+  where status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
+    and lease_expires_at is not null;
 -- A retried/alternate delivery for the same queued commit must not create a
 -- second pending deployment for the worker.
 create unique index if not exists plane_git_deployments_worker_commit_queued

@@ -6,9 +6,11 @@ import {
   GIT_DEPLOYMENT_PROGRESS_STATUSES,
   GIT_DEPLOYMENT_STATUSES,
   assertJsonMetadata,
+  cancelGitDeployment,
   claimNextGitDeployment,
   completeGitDeployment,
   failGitDeployment,
+  heartbeatGitDeployment,
   isValidGitBranch,
   isValidGitHubOwner,
   isValidGitHubRepositoryName,
@@ -19,8 +21,10 @@ import {
   mapGitInstallation,
   mapGitRepositoryBinding,
   normalizeRootDirectory,
+  redeployGitDeployment,
   transitionGitDeployment,
 } from '../gitDeployments.js'
+import { requireGitRunner } from '../gitRunnerAuth.js'
 import {
   type AdminDeps,
   cellId,
@@ -28,7 +32,7 @@ import {
   isUniqueViolation,
   parse,
   readJson,
-  requireAdmin,
+  readJsonOrEmpty,
   resourceId,
   rows,
   teamId,
@@ -106,6 +110,8 @@ function bindingRepository(body: z.output<typeof bindingBody>): { owner: string;
 }
 
 const claimBody = z.object({ runnerId }).strict()
+const heartbeatBody = z.object({ runnerId }).strict()
+const emptyBody = z.object({}).strict()
 
 const updateStateBody = z
   .object({
@@ -180,6 +186,28 @@ function scopedParams(c: { req: { param: (name: string) => string | undefined } 
   const worker = parse(workerName, c.req.param('name'))
   return { cell, team, worker }
 }
+
+/**
+ * Binding rows plus the newest commit known for their current repo/branch.
+ * The narrow projection exists so the console can disable redeploy before
+ * making a request that is guaranteed to receive COMMIT_UNKNOWN.
+ */
+const bindingSelect = `
+  select b.*,
+         latest.deployment_id as latest_deployment_id,
+         latest.commit_sha as latest_commit_sha
+    from plane_git_repositories b
+    left join lateral (
+      select d.deployment_id, d.commit_sha
+        from plane_git_deployments d
+       where d.worker_id=b.worker_id
+         and lower(d.repo_owner)=lower(b.repo_owner)
+         and lower(d.repo_name)=lower(b.repo_name)
+         and d.branch=b.branch
+       order by d.created_at desc, d.deployment_id desc
+       limit 1
+    ) latest on true
+`
 
 /**
  * Git deployment administration plus the private runner queue API. The runner
@@ -261,9 +289,9 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const cell = parse(cellId, c.req.param('cellId'))
     const list = await rows(
       deps,
-      `select * from plane_git_repositories
-        where cell_id=$1
-        order by created_at desc, binding_id desc
+      `${bindingSelect}
+        where b.cell_id=$1
+        order by b.created_at desc, b.binding_id desc
         limit 500`,
       [cell]
     )
@@ -335,8 +363,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
           body.status,
         ]
       )
+      const bindingId = String(result.rows[0]?.binding_id ?? '')
+      const [enriched] = await rows(deps, `${bindingSelect} where b.binding_id=$1`, [bindingId])
       return c.json(
-        { data: { binding: mapGitRepositoryBinding(result.rows[0]) } },
+        { data: { binding: mapGitRepositoryBinding(enriched ?? result.rows[0]) } },
         existing.length === 0 ? 201 : 200
       )
     } catch (error) {
@@ -354,9 +384,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   app.get(`${scoped}/binding`, async (c) => {
     const params = scopedParams(c)
     const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
-    const [row] = await rows(deps, 'select * from plane_git_repositories where worker_id=$1', [
-      workerIdValue,
-    ])
+    const [row] = await rows(deps, `${bindingSelect} where b.worker_id=$1`, [workerIdValue])
     if (!row) {
       throw new VrtControlError(
         404,
@@ -406,18 +434,58 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     })
   })
 
-  // Trusted-runner queue API. This currently uses the same bearer credential as
-  // the management plane; a narrower git-deploy credential is a deliberate
-  // runner-slice follow-up. It is never exposed by the future hooks edge route.
+  app.post(`${scoped}/redeploy`, async (c) => {
+    const params = scopedParams(c)
+    const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
+    parse(emptyBody, await readJsonOrEmpty(c, 1024))
+    const result = await redeployGitDeployment(deps.pool, workerIdValue)
+    return c.json({ data: result }, 201)
+  })
+
+  app.post(`${scoped}/jobs/:jobId/cancel`, async (c) => {
+    const params = scopedParams(c)
+    const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
+    const jobId = parse(resourceId, c.req.param('jobId'))
+    parse(emptyBody, await readJsonOrEmpty(c, 1024))
+    const [scopedJob] = await rows(
+      deps,
+      'select deployment_id from plane_git_deployments where deployment_id=$1 and worker_id=$2',
+      [jobId, workerIdValue]
+    )
+    if (!scopedJob) {
+      throw new VrtControlError(404, 'Git deployment not found', 'VRT_GIT_DEPLOYMENT_NOT_FOUND')
+    }
+    const result = await cancelGitDeployment(deps.pool, jobId)
+    return c.json({ data: result }, result.outcome === 'CANCELED' ? 200 : 202)
+  })
+
+  // Trusted-runner queue API. When a scoped runner token is configured it is
+  // the only accepted credential; otherwise the admin bearer is accepted only
+  // as the documented pre-split transition fallback. This path is never
+  // exposed by the hooks edge route.
   app.use('/api/internal/git-deploy/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
-    requireAdmin(c, deps.adminToken ?? '')
+    requireGitRunner(c, deps)
     await next()
   })
 
   app.post('/api/internal/git-deploy/jobs/claim', async (c) => {
     const body = parse(claimBody, await readJson(c, 16 * 1024))
-    const job = await claimNextGitDeployment(deps.pool, body.runnerId)
+    const job = await claimNextGitDeployment(deps.pool, body.runnerId, {
+      leaseMs: deps.gitRunnerLeaseMs,
+    })
+    return c.json({ data: { job } })
+  })
+
+  app.post('/api/internal/git-deploy/jobs/:jobId/heartbeat', async (c) => {
+    const jobId = parse(resourceId, c.req.param('jobId'))
+    const body = parse(heartbeatBody, await readJson(c, 16 * 1024))
+    const job = await heartbeatGitDeployment(
+      deps.pool,
+      jobId,
+      { runnerId: body.runnerId },
+      { leaseMs: deps.gitRunnerLeaseMs }
+    )
     return c.json({ data: { job } })
   })
 
@@ -425,13 +493,19 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const jobId = parse(resourceId, c.req.param('jobId'))
     const body = parse(updateStateBody, await readJson(c, 32 * 1024))
     const metadataValue = assertJsonMetadata(body.metadata)
-    const job = await transitionGitDeployment(deps.pool, jobId, body.state, {
-      runnerId: body.runnerId,
-      step: body.step,
-      message: body.message ?? null,
-      logRef: body.logRef ?? null,
-      metadata: metadataValue,
-    })
+    const job = await transitionGitDeployment(
+      deps.pool,
+      jobId,
+      body.state,
+      {
+        runnerId: body.runnerId,
+        step: body.step,
+        message: body.message ?? null,
+        logRef: body.logRef ?? null,
+        metadata: metadataValue,
+      },
+      { leaseMs: deps.gitRunnerLeaseMs }
+    )
     return c.json({ data: { job } })
   })
 

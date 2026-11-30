@@ -12,9 +12,11 @@ import {
   isValidGitHubRepositoryName,
   isValidRootDirectory,
   isValidSecretReference,
+  normalizeGitDeploymentLeaseMs,
   normalizeRootDirectory,
 } from './gitDeployments.js'
 import { isValidGitHubSignature, resolveGitHubWebhookSecret } from './githubWebhook.js'
+import { assertGitRunnerTokenIsDistinct, resolveGitRunnerToken } from './gitRunnerAuth.js'
 
 describe('git deployment model validation', () => {
   it('pins the exact deployment state vocabulary', () => {
@@ -108,6 +110,47 @@ describe('git deployment model validation', () => {
   it('bounds stored metadata', () => {
     expect(assertJsonMetadata({ ok: true })).toEqual({ ok: true })
     expect(() => assertJsonMetadata({ blob: 'x'.repeat(17 * 1024) })).toThrow(/16 KiB/)
+  })
+
+  it('validates the runner lease bounds', () => {
+    expect(normalizeGitDeploymentLeaseMs(undefined)).toBe(15 * 60_000)
+    expect(normalizeGitDeploymentLeaseMs(30_000)).toBe(30_000)
+    expect(normalizeGitDeploymentLeaseMs(6 * 60 * 60_000)).toBe(6 * 60 * 60_000)
+    expect(() => normalizeGitDeploymentLeaseMs(29_999)).toThrow(/30000/)
+    expect(() => normalizeGitDeploymentLeaseMs(6 * 60 * 60_000 + 1)).toThrow(/21600000/)
+    expect(() => normalizeGitDeploymentLeaseMs(30_000.5)).toThrow(/integer/)
+  })
+})
+
+describe('git runner credential configuration', () => {
+  it('resolves PLANE_GIT_RUNNER_TOKEN file-first and preserves explicit emptiness', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'git-runner-token-'))
+    const path = join(dir, 'token')
+    const previousFile = process.env.PLANE_GIT_RUNNER_TOKEN_FILE
+    const previousEnv = process.env.PLANE_GIT_RUNNER_TOKEN
+    try {
+      writeFileSync(path, '  file-mounted-runner-token\n')
+      process.env.PLANE_GIT_RUNNER_TOKEN_FILE = path
+      process.env.PLANE_GIT_RUNNER_TOKEN = 'direct-env-value'
+      expect(resolveGitRunnerToken()).toBe('file-mounted-runner-token')
+      expect(resolveGitRunnerToken('injected-value')).toBe('injected-value')
+      expect(resolveGitRunnerToken('')).toBeUndefined()
+    } finally {
+      if (previousFile === undefined) delete process.env.PLANE_GIT_RUNNER_TOKEN_FILE
+      else process.env.PLANE_GIT_RUNNER_TOKEN_FILE = previousFile
+      if (previousEnv === undefined) delete process.env.PLANE_GIT_RUNNER_TOKEN
+      else process.env.PLANE_GIT_RUNNER_TOKEN = previousEnv
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('requires the scoped runner credential to be distinct from admin', () => {
+    expect(() =>
+      assertGitRunnerTokenIsDistinct({ adminToken: 'same-token', gitRunnerToken: 'same-token' })
+    ).toThrow(/distinct/)
+    expect(() =>
+      assertGitRunnerTokenIsDistinct({ adminToken: 'admin-token', gitRunnerToken: 'runner-token' })
+    ).not.toThrow()
   })
 })
 

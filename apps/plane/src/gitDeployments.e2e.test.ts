@@ -15,6 +15,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'git-deploy-admin-token'
+const RUNNER_TOKEN = 'git-deploy-scoped-runner-token-0123456789abcdef'
 const WEBHOOK_SECRET = 'git-deploy-webhook-secret'
 const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0001')
 const sha256 = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
@@ -64,9 +65,14 @@ interface Fixture {
 maybe('GitHub git-deploy plane foundation', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  let legacyRunnerAuthApp: ReturnType<typeof createApp>
   let noWebhookSecretApp: ReturnType<typeof createApp>
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
+  const runnerJson = {
+    authorization: `Bearer ${RUNNER_TOKEN}`,
+    'content-type': 'application/json',
+  }
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
@@ -78,8 +84,17 @@ maybe('GitHub git-deploy plane foundation', () => {
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
     }
-    app = createApp({ ...deps, githubWebhookSecret: WEBHOOK_SECRET })
-    noWebhookSecretApp = createApp(deps)
+    app = createApp({
+      ...deps,
+      githubWebhookSecret: WEBHOOK_SECRET,
+      gitRunnerToken: RUNNER_TOKEN,
+    })
+    legacyRunnerAuthApp = createApp({
+      ...deps,
+      githubWebhookSecret: WEBHOOK_SECRET,
+      gitRunnerToken: '',
+    })
+    noWebhookSecretApp = createApp({ ...deps, gitRunnerToken: RUNNER_TOKEN })
   })
 
   afterAll(async () => {
@@ -101,11 +116,13 @@ maybe('GitHub git-deploy plane foundation', () => {
     path: string,
     body?: unknown,
     target: ReturnType<typeof createApp> = app,
-    headers: Record<string, string> = json
+    headers?: Record<string, string>
   ): Promise<{ status: number; body: any }> {
+    const effectiveHeaders =
+      headers ?? (path.startsWith('/api/internal/git-deploy') ? runnerJson : json)
     const res = await target.request(path, {
       method,
-      headers,
+      headers: effectiveHeaders,
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     const text = await res.text()
@@ -253,6 +270,23 @@ maybe('GitHub git-deploy plane foundation', () => {
       [deliveryId]
     )
     return result.rows[0]?.outcome ?? null
+  }
+
+  async function expireLease(deploymentId: string): Promise<void> {
+    await pool.query(
+      `update plane_git_deployments
+          set lease_expires_at=now() - interval '1 second'
+        where deployment_id=$1`,
+      [deploymentId]
+    )
+  }
+
+  async function eventsFor(deploymentId: string): Promise<any[]> {
+    const result = await pool.query(
+      'select * from plane_git_deployment_events where deployment_id=$1 order by event_id asc',
+      [deploymentId]
+    )
+    return result.rows
   }
 
   it('registers installations and bindings using secret references, never secret material', async () => {
@@ -751,26 +785,524 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(new Set(claimedIds).size).toBe(2)
   })
 
-  it('requires bearer authorization on internal runner endpoints and management APIs', async () => {
-    expect(
-      (
-        await app.request('/api/internal/git-deploy/jobs/claim', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ runnerId: 'runner-a' }),
-        })
-      ).status
-    ).toBe(401)
-    expect(
-      (
-        await app.request('/api/internal/git-deploy/jobs/claim', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: 'Bearer wrong' },
-          body: JSON.stringify({ runnerId: 'runner-a' }),
-        })
-      ).status
-    ).toBe(401)
-    expect((await app.request('/api/v1/git-deploy/installations')).status).toBe(401)
+  it('extends execution leases through heartbeat and state updates without heartbeat event noise', async () => {
+    const fixture = await createFixture()
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    const claimed = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-a',
+    })
+    expect(claimed.status).toBe(200)
+    expect(claimed.body.data.job).toMatchObject({
+      deploymentId,
+      status: 'CLONING',
+      cancelRequestedAt: null,
+    })
+    expect(claimed.body.data.job.leaseExpiresAt).not.toBeNull()
+    expect(claimed.body.data.job.heartbeatAt).not.toBeNull()
+    const claimedLease = Date.parse(claimed.body.data.job.leaseExpiresAt)
+
+    const wrongRunner = await api(
+      'POST',
+      `/api/internal/git-deploy/jobs/${deploymentId}/heartbeat`,
+      { runnerId: 'runner-b' }
+    )
+    expect(wrongRunner.status).toBe(409)
+
+    const heartbeat = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/heartbeat`, {
+      runnerId: 'runner-a',
+    })
+    expect(heartbeat.status).toBe(200)
+    expect(heartbeat.body.data.job.status).toBe('CLONING')
+    expect(Date.parse(heartbeat.body.data.job.leaseExpiresAt)).toBeGreaterThanOrEqual(claimedLease)
+    expect((await eventsFor(deploymentId)).map((event) => event.state)).toEqual([
+      'QUEUED',
+      'CLONING',
+    ])
+
+    const building = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/state`, {
+      runnerId: 'runner-a',
+      state: 'BUILDING',
+    })
+    expect(building.status).toBe(200)
+    expect(Date.parse(building.body.data.job.leaseExpiresAt)).toBeGreaterThanOrEqual(
+      Date.parse(heartbeat.body.data.job.leaseExpiresAt)
+    )
+
+    await expireLease(deploymentId)
+    const expiredHeartbeat = await api(
+      'POST',
+      `/api/internal/git-deploy/jobs/${deploymentId}/heartbeat`,
+      { runnerId: 'runner-a' }
+    )
+    expect(expiredHeartbeat.status).toBe(409)
+    expect(expiredHeartbeat.body.error.code).toBe('VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+    const expiredState = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/state`, {
+      runnerId: 'runner-a',
+      state: 'UPLOADING',
+    })
+    expect(expiredState.status).toBe(409)
+    expect(expiredState.body.error.code).toBe('VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+  })
+
+  it('reclaims an expired local-phase lease exactly once under concurrent claims', async () => {
+    const fixture = await createFixture()
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    const original = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-a',
+    })
+    expect(original.body.data.job.deploymentId).toBe(deploymentId)
+    await expireLease(deploymentId)
+
+    const claims = await Promise.all([
+      api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-b' }),
+      api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-c' }),
+    ])
+    expect(claims.every((claim) => claim.status === 200)).toBe(true)
+    const winners = claims.map((claim) => claim.body.data.job).filter(Boolean)
+    expect(winners).toHaveLength(1)
+    expect(winners[0]).toMatchObject({
+      deploymentId,
+      status: 'CLONING',
+      attemptCount: 2,
+    })
+    expect(['runner-b', 'runner-c']).toContain(winners[0].runnerId)
+    expect(winners[0].leaseExpiresAt).not.toBeNull()
+
+    const [row] = await jobsFor(fixture.workerId)
+    expect(row).toMatchObject({
+      deployment_id: deploymentId,
+      status: 'CLONING',
+      attempt_count: 2,
+      runner_id: winners[0].runnerId,
+    })
+    const events = await eventsFor(deploymentId)
+    expect(events.filter((event) => event.step === 'lease-expired')).toHaveLength(1)
+    expect(events.map((event) => event.state)).toEqual(['QUEUED', 'CLONING', 'QUEUED', 'CLONING'])
+
+    const staleOwner = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/state`, {
+      runnerId: 'runner-a',
+      state: 'BUILDING',
+    })
+    expect(staleOwner.status).toBe(409)
+    expect(staleOwner.body.error.code).toBe('VRT_GIT_DEPLOYMENT_RUNNER_MISMATCH')
+  })
+
+  it('fails expired externally visible attempts instead of re-executing them', async () => {
+    const fixture = await createFixture()
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    await api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-a' })
+    for (const state of ['BUILDING', 'UPLOADING', 'DEPLOYING', 'VERIFYING'] as const) {
+      const updated = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/state`, {
+        runnerId: 'runner-a',
+        state,
+      })
+      expect(updated.status).toBe(200)
+    }
+    await expireLease(deploymentId)
+
+    // Even a well-formed completion is fenced off after ownership expires:
+    // the plane never turns an uncertain runner outcome into success.
+    const lateComplete = await api(
+      'POST',
+      `/api/internal/git-deploy/jobs/${deploymentId}/complete`,
+      {
+        runnerId: 'runner-a',
+        versionId: 'version-after-expiry',
+        artifactDigest: artifactDigest(),
+        planeRevision: 1,
+      }
+    )
+    expect(lateComplete.status).toBe(409)
+    expect(lateComplete.body.error.code).toBe('VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+
+    const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-b',
+    })
+    expect(claim.status).toBe(200)
+    expect(claim.body.data.job).toBeNull()
+    const [row] = await jobsFor(fixture.workerId)
+    expect(row).toMatchObject({
+      deployment_id: deploymentId,
+      status: 'FAILED',
+      error_code: 'RUNNER_LEASE_EXPIRED',
+      runner_id: 'runner-a',
+    })
+    expect(row.error_message).toContain('externally visible')
+    expect(row.finished_at).not.toBeNull()
+    const events = await eventsFor(deploymentId)
+    expect(events.at(-1)).toMatchObject({ state: 'FAILED', step: 'lease-expired' })
+  })
+
+  it('stops reclaiming local-phase attempts at the bounded retry count', async () => {
+    const fixture = await createFixture()
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    const claimed = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-a',
+    })
+    expect(claimed.body.data.job.deploymentId).toBe(deploymentId)
+    await pool.query(
+      `update plane_git_deployments
+          set attempt_count=3,
+              lease_expires_at=now() - interval '1 second'
+        where deployment_id=$1`,
+      [deploymentId]
+    )
+
+    const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-b',
+    })
+    expect(claim.status).toBe(200)
+    expect(claim.body.data.job).toBeNull()
+    const [row] = await jobsFor(fixture.workerId)
+    expect(row).toMatchObject({
+      deployment_id: deploymentId,
+      status: 'FAILED',
+      error_code: 'RUNNER_LEASE_EXPIRED',
+      attempt_count: 3,
+    })
+    expect(row.error_message).toContain('maximum claim attempts')
+  })
+
+  it('does not requeue an expired attempt when a newer queued replacement exists', async () => {
+    const fixture = await createFixture()
+    const first = await webhook(payloadFor(fixture, commitSha()))
+    const firstId = first.body.data.deploymentId
+    await api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-a' })
+    const replacementSha = commitSha()
+    const replacement = await webhook(payloadFor(fixture, replacementSha))
+    expect(replacement.body.data.outcome).toBe('ENQUEUED')
+    await expireLease(firstId)
+
+    const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-b',
+    })
+    expect(claim.status).toBe(200)
+    expect(claim.body.data.job).toMatchObject({
+      deploymentId: replacement.body.data.deploymentId,
+      commitSha: replacementSha,
+      runnerId: 'runner-b',
+    })
+    const jobs = await jobsFor(fixture.workerId)
+    expect(jobs.find((job) => job.deployment_id === firstId)).toMatchObject({
+      status: 'FAILED',
+      error_code: 'RUNNER_LEASE_EXPIRED',
+    })
+    expect(jobs.filter((job) => job.status === 'CLONING')).toHaveLength(1)
+  })
+
+  it('redeploys the latest known commit and supersedes queued work atomically', async () => {
+    const fixture = await createFixture()
+    const missing = await api('POST', `${scopedPath(fixture)}/redeploy`)
+    expect(missing.status).toBe(409)
+    expect(missing.body.error.code).toBe('VRT_GIT_REDEPLOY_COMMIT_UNKNOWN')
+    const emptyBinding = await api('GET', `${scopedPath(fixture)}/binding`)
+    expect(emptyBinding.body.data.binding.latestDeploymentId).toBeNull()
+    expect(emptyBinding.body.data.binding.latestCommitSha).toBeNull()
+
+    const sha = commitSha()
+    const enqueued = await webhook(payloadFor(fixture, sha))
+    const originalId = enqueued.body.data.deploymentId
+    const binding = await api('GET', `${scopedPath(fixture)}/binding`)
+    expect(binding.body.data.binding).toMatchObject({
+      latestDeploymentId: originalId,
+      latestCommitSha: sha,
+    })
+
+    const redeployed = await api('POST', `${scopedPath(fixture)}/redeploy`)
+    expect(redeployed.status).toBe(201)
+    expect(redeployed.body.data.supersededDeploymentIds).toEqual([originalId])
+    expect(redeployed.body.data.job).toMatchObject({
+      bindingId: fixture.bindingId,
+      commitSha: sha,
+      status: 'QUEUED',
+      attemptCount: 0,
+    })
+    expect(redeployed.body.data.job.deploymentId).not.toBe(originalId)
+    expect(redeployed.body.data.job.deliveryId).toMatch(/^operator-redeploy:/)
+    expect(redeployed.body.data.job.metadata).toMatchObject({
+      trigger: 'OPERATOR_REDEPLOY',
+      sourceDeploymentId: originalId,
+    })
+
+    const jobs = await jobsFor(fixture.workerId)
+    expect(jobs.find((job) => job.deployment_id === originalId)).toMatchObject({
+      status: 'SUPERSEDED',
+      superseded_by_deployment_id: redeployed.body.data.job.deploymentId,
+    })
+    expect(jobs.filter((job) => job.status === 'QUEUED')).toHaveLength(1)
+  })
+
+  it('uses current binding inputs for redeploy and fails clearly after the binding moves', async () => {
+    const fixture = await createFixture({ rootDirectory: 'apps/old' })
+    const sha = commitSha()
+    await webhook(payloadFor(fixture, sha))
+
+    const updated = await api('PUT', `${scopedPath(fixture)}/binding`, {
+      installationId: fixture.installationId,
+      repository: `${fixture.owner}/${fixture.repo}`,
+      branch: fixture.branch,
+      rootDirectory: 'apps/new',
+      installCommand: 'make setup',
+      buildCommand: 'make build',
+    })
+    expect(updated.status).toBe(200)
+    const redeployed = await api('POST', `${scopedPath(fixture)}/redeploy`)
+    expect(redeployed.status).toBe(201)
+    expect(redeployed.body.data.job).toMatchObject({
+      commitSha: sha,
+      rootDirectory: 'apps/new',
+      installCommand: 'make setup',
+      buildCommand: 'make build',
+    })
+
+    const disabled = await api('PUT', `${scopedPath(fixture)}/binding`, {
+      installationId: fixture.installationId,
+      repository: `${fixture.owner}/${fixture.repo}`,
+      branch: fixture.branch,
+      rootDirectory: 'apps/new',
+      status: 'DISABLED',
+    })
+    expect(disabled.status).toBe(200)
+    const disabledRedeploy = await api('POST', `${scopedPath(fixture)}/redeploy`)
+    expect(disabledRedeploy.status).toBe(409)
+    expect(disabledRedeploy.body.error.code).toBe('VRT_GIT_BINDING_DISABLED')
+
+    const moved = await api('PUT', `${scopedPath(fixture)}/binding`, {
+      installationId: fixture.installationId,
+      repository: `${fixture.owner}/moved-${fixture.suffix}`,
+      branch: fixture.branch,
+      rootDirectory: '.',
+    })
+    expect(moved.status).toBe(200)
+    const unknown = await api('POST', `${scopedPath(fixture)}/redeploy`)
+    expect(unknown.status).toBe(409)
+    expect(unknown.body.error.code).toBe('VRT_GIT_REDEPLOY_COMMIT_UNKNOWN')
+  })
+
+  it('serializes concurrent operator redeploys to one queued winner', async () => {
+    const fixture = await createFixture()
+    const sha = commitSha()
+    const original = await webhook(payloadFor(fixture, sha))
+    const originalId = original.body.data.deploymentId
+    const results = await Promise.all([
+      api('POST', `${scopedPath(fixture)}/redeploy`),
+      api('POST', `${scopedPath(fixture)}/redeploy`),
+    ])
+    expect(results.every((result) => result.status === 201)).toBe(true)
+    const redeployIds = results.map((result) => result.body.data.job.deploymentId)
+    expect(new Set(redeployIds).size).toBe(2)
+    const jobs = await jobsFor(fixture.workerId)
+    expect(jobs).toHaveLength(3)
+    expect(jobs.find((job) => job.deployment_id === originalId)?.status).toBe('SUPERSEDED')
+    expect(jobs.filter((job) => job.status === 'QUEUED')).toHaveLength(1)
+    expect(jobs.filter((job) => job.status === 'SUPERSEDED')).toHaveLength(2)
+  })
+
+  it('cancels queued jobs immediately and keeps them terminally immutable', async () => {
+    const fixture = await createFixture()
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    const canceled = await api('POST', `${scopedPath(fixture)}/jobs/${deploymentId}/cancel`)
+    expect(canceled.status).toBe(200)
+    expect(canceled.body.data).toMatchObject({
+      outcome: 'CANCELED',
+      job: {
+        deploymentId,
+        status: 'CANCELED',
+        errorCode: 'CANCELED',
+      },
+    })
+    expect(canceled.body.data.job.finishedAt).not.toBeNull()
+    expect((await eventsFor(deploymentId)).map((event) => event.state)).toEqual([
+      'QUEUED',
+      'CANCELED',
+    ])
+
+    const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-a',
+    })
+    expect(claim.body.data.job).toBeNull()
+    const repeated = await api('POST', `${scopedPath(fixture)}/jobs/${deploymentId}/cancel`)
+    expect(repeated.status).toBe(409)
+    expect(repeated.body.error.code).toBe('VRT_GIT_DEPLOYMENT_TERMINAL')
+    const failed = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/fail`, {
+      runnerId: 'runner-a',
+      errorCode: 'TOO_LATE',
+    })
+    expect(failed.status).toBe(409)
+  })
+
+  it('signals in-progress cancellation and requires an explicit runner cancellation acknowledgment', async () => {
+    const fixture = await createFixture()
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    const claimed = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-a',
+    })
+    expect(claimed.body.data.job.deploymentId).toBe(deploymentId)
+
+    const cancel = await api('POST', `${scopedPath(fixture)}/jobs/${deploymentId}/cancel`)
+    expect(cancel.status).toBe(202)
+    expect(cancel.body.data).toMatchObject({
+      outcome: 'CANCEL_REQUESTED',
+      job: { deploymentId, status: 'CLONING' },
+    })
+    expect(cancel.body.data.job.cancelRequestedAt).not.toBeNull()
+    expect(cancel.body.data.job.finishedAt).toBeNull()
+
+    const heartbeat = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/heartbeat`, {
+      runnerId: 'runner-a',
+    })
+    expect(heartbeat.status).toBe(200)
+    expect(heartbeat.body.data.job.cancelRequestedAt).not.toBeNull()
+
+    const acknowledged = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/fail`, {
+      runnerId: 'runner-a',
+      errorCode: 'CANCELED',
+    })
+    expect(acknowledged.status).toBe(200)
+    expect(acknowledged.body.data.job).toMatchObject({
+      status: 'CANCELED',
+      errorCode: 'CANCELED',
+    })
+    const terminalCancel = await api('POST', `${scopedPath(fixture)}/jobs/${deploymentId}/cancel`)
+    expect(terminalCancel.status).toBe(409)
+
+    const other = await createFixture()
+    const otherEnqueued = await webhook(payloadFor(other, commitSha()))
+    const otherId = otherEnqueued.body.data.deploymentId
+    const otherClaim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-b',
+    })
+    expect(otherClaim.body.data.job.deploymentId).toBe(otherId)
+    const unrequested = await api('POST', `/api/internal/git-deploy/jobs/${otherId}/fail`, {
+      runnerId: 'runner-b',
+      errorCode: 'CANCELED',
+    })
+    expect(unrequested.status).toBe(409)
+    expect(unrequested.body.error.code).toBe('VRT_GIT_DEPLOYMENT_CANCEL_NOT_REQUESTED')
+    const failed = await api('POST', `/api/internal/git-deploy/jobs/${otherId}/fail`, {
+      runnerId: 'runner-b',
+      errorCode: 'BUILD_FAILED',
+    })
+    expect(failed.status).toBe(200)
+    expect(failed.body.data.job.status).toBe('FAILED')
+  })
+
+  it('reconciles an expired local-phase lease before applying operator cancellation', async () => {
+    const fixture = await createFixture()
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    const claimed = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-a',
+    })
+    expect(claimed.body.data.job.deploymentId).toBe(deploymentId)
+    await expireLease(deploymentId)
+
+    const canceled = await api('POST', `${scopedPath(fixture)}/jobs/${deploymentId}/cancel`)
+    expect(canceled.status).toBe(200)
+    expect(canceled.body.data).toMatchObject({
+      outcome: 'CANCELED',
+      job: { deploymentId, status: 'CANCELED' },
+    })
+    const events = await eventsFor(deploymentId)
+    expect(events.map((event) => `${event.step}:${event.state}`)).toEqual([
+      'queue:QUEUED',
+      'claim:CLONING',
+      'lease-expired:QUEUED',
+      'cancel:CANCELED',
+    ])
+    const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-b',
+    })
+    expect(claim.body.data.job).toBeNull()
+  })
+
+  it('keeps cancel/claim races pairwise atomic without a false terminal outcome', async () => {
+    const fixture = await createFixture()
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    const [claim, cancel] = await Promise.all([
+      api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-a' }),
+      api('POST', `${scopedPath(fixture)}/jobs/${deploymentId}/cancel`),
+    ])
+    expect(claim.status).toBe(200)
+    const [row] = await jobsFor(fixture.workerId)
+    if (claim.body.data.job === null) {
+      expect(cancel.status).toBe(200)
+      expect(cancel.body.data.outcome).toBe('CANCELED')
+      expect(row.status).toBe('CANCELED')
+      expect(row.runner_id).toBeNull()
+    } else {
+      expect(claim.body.data.job.deploymentId).toBe(deploymentId)
+      expect(cancel.status).toBe(202)
+      expect(cancel.body.data.outcome).toBe('CANCEL_REQUESTED')
+      expect(cancel.body.data.job.status).toBe('CLONING')
+      expect(row.status).toBe('CLONING')
+      expect(row.runner_id).toBe('runner-a')
+      expect(row.cancel_requested_at).not.toBeNull()
+    }
+  })
+
+  it('scopes runner and admin bearer credentials with an explicit transition policy', async () => {
+    const missing = await app.request('/api/internal/git-deploy/jobs/claim', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ runnerId: 'runner-a' }),
+    })
+    expect(missing.status).toBe(401)
+    const wrong = await api(
+      'POST',
+      '/api/internal/git-deploy/jobs/claim',
+      { runnerId: 'runner-a' },
+      app,
+      { authorization: 'Bearer wrong', 'content-type': 'application/json' }
+    )
+    expect(wrong.status).toBe(401)
+    expect(wrong.body.error.code).toBe('VRT_GIT_RUNNER_UNAUTHORIZED')
+
+    // The scoped credential reaches only the runner queue, never management APIs.
+    const runnerClaim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-a',
+    })
+    expect(runnerClaim.status).toBe(200)
+    const runnerAsAdmin = await api(
+      'GET',
+      '/api/v1/git-deploy/installations',
+      undefined,
+      app,
+      runnerJson
+    )
+    expect(runnerAsAdmin.status).toBe(401)
+
+    // Once the scoped token exists the admin token is deliberately not a
+    // runner credential. It remains valid only for /api/v1 management routes.
+    const adminAsRunner = await api(
+      'POST',
+      '/api/internal/git-deploy/jobs/claim',
+      { runnerId: 'runner-a' },
+      app,
+      json
+    )
+    expect(adminAsRunner.status).toBe(401)
+    expect(adminAsRunner.body.error.code).toBe('VRT_GIT_RUNNER_UNAUTHORIZED')
+    const adminManagement = await api('GET', '/api/v1/git-deploy/installations')
+    expect(adminManagement.status).toBe(200)
+
+    // Compatibility is explicit and narrow: with no scoped token configured,
+    // the old admin bearer still works so pre-split runners can transition.
+    const transitional = await api(
+      'POST',
+      '/api/internal/git-deploy/jobs/claim',
+      { runnerId: 'runner-a' },
+      legacyRunnerAuthApp,
+      json
+    )
+    expect(transitional.status).toBe(200)
   })
 
   it('rejects malformed signed push payloads without consuming a delivery id', async () => {
