@@ -25,6 +25,85 @@ export interface WorkerInfo {
   deployedAt: string | null
 }
 
+export type GitDeploymentStatus =
+  | 'QUEUED'
+  | 'CLONING'
+  | 'BUILDING'
+  | 'UPLOADING'
+  | 'DEPLOYING'
+  | 'VERIFYING'
+  | 'SUCCEEDED'
+  | 'FAILED'
+  | 'SUPERSEDED'
+  | 'CANCELED'
+
+export interface GitInstallationInfo {
+  installationId: string
+  appId: string
+  accountLogin: string
+  accountType: string
+  status: string
+  createdAt: string | null
+  updatedAt: string | null
+  bindings?: number
+}
+
+export interface GitRepositoryBindingInfo {
+  bindingId: string
+  installationId: string
+  teamId: string
+  cellId: string
+  workerId: string
+  workerName: string
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  rootDirectory: string
+  installCommand: string | null
+  buildCommand: string | null
+  status: 'ACTIVE' | 'DISABLED'
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+export interface GitDeploymentJobInfo {
+  deploymentId: string
+  bindingId: string | null
+  deliveryId: string
+  installationId: string
+  teamId: string
+  cellId: string
+  workerId: string
+  workerName: string
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  ref: string
+  commitSha: string
+  beforeCommitSha: string | null
+  actorLogin: string | null
+  rootDirectory: string
+  installCommand: string | null
+  buildCommand: string | null
+  status: GitDeploymentStatus
+  errorCode: string | null
+  errorMessage: string | null
+  artifactDigest: string | null
+  versionId: string | null
+  planeRevision: number | null
+  logRef: string | null
+  metadata: unknown
+  runnerId: string | null
+  attemptCount: number
+  supersededByDeploymentId: string | null
+  createdAt: string | null
+  claimedAt: string | null
+  finishedAt: string | null
+  updatedAt: string | null
+}
+
 export interface VersionInfo {
   versionId: string
   status: string
@@ -392,6 +471,48 @@ export function apiUpdateJob(jobId: string) {
  */
 
 const enc = encodeURIComponent
+
+const workerGitDeployPath = (cell: string, teamId: string, name: string) =>
+  `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/workers/${enc(name)}/git-deploy`
+
+export interface GitBindingInput {
+  installationId: string
+  /** Console-facing `owner/repo` form accepted by the plane. */
+  repository: string
+  branch: string
+  rootDirectory: string
+  installCommand?: string | null
+  buildCommand?: string | null
+  status?: 'ACTIVE' | 'DISABLED'
+}
+
+export function apiGitInstallations() {
+  return consoleApi<{ installations: GitInstallationInfo[] }>('/api/v1/git-deploy/installations')
+}
+
+export function apiGitBinding(cell: string, teamId: string, name: string) {
+  return consoleApi<{ binding: GitRepositoryBindingInfo }>(
+    `${workerGitDeployPath(cell, teamId, name)}/binding`
+  )
+}
+
+export function apiPutGitBinding(
+  cell: string,
+  teamId: string,
+  name: string,
+  input: GitBindingInput
+) {
+  return consoleApi<{ binding: GitRepositoryBindingInfo }>(
+    `${workerGitDeployPath(cell, teamId, name)}/binding`,
+    { method: 'PUT', body: input }
+  )
+}
+
+export function apiGitDeploymentJobs(cell: string, teamId: string, name: string, limit = 20) {
+  return consoleApi<{ jobs: GitDeploymentJobInfo[] }>(
+    `${workerGitDeployPath(cell, teamId, name)}/jobs?limit=${limit}`
+  )
+}
 
 export interface DeploySourceInput {
   mainModule?: string

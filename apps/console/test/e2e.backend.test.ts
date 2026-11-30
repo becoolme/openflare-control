@@ -220,6 +220,160 @@ maybe('console backend e2e (real plane + real console server)', () => {
     ).toBe(false)
   })
 
+  /* Git-deploy slice: these are the exact management calls the worker
+   * settings page makes. Disconnect uses the existing PUT endpoint's DISABLED
+   * state because the plane foundation does not expose a delete endpoint. */
+  it('drives git installation, binding, deployment status and disconnect through the proxy', async () => {
+    const worker = `bg-${suffix}`
+    const installationId = String(100_000_000 + Math.floor(Math.random() * 800_000_000))
+    expect(
+      (
+        await api('POST', `/api/v1/cells/${cell}/workers`, {
+          teamId: team,
+          name: worker,
+        })
+      ).status
+    ).toBe(201)
+    const scoped = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/git-deploy`
+
+    const missing = await api('GET', `${scoped}/binding`)
+    expect(missing.status).toBe(404)
+    expect(missing.body.error?.message).toBe('Git repository binding not found')
+    const noJobs = await api('GET', `${scoped}/jobs?limit=1`)
+    expect(noJobs.status).toBe(200)
+    expect((noJobs.body.data as never as { jobs: unknown[] }).jobs).toEqual([])
+
+    const installation = await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+      appId: '123456',
+      accountLogin: 'openflare-console-e2e',
+      accountType: 'Organization',
+      privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
+    expect(installation.status).toBe(201)
+    const installations = await api('GET', '/api/v1/git-deploy/installations')
+    expect(installations.status).toBe(200)
+    expect(
+      (
+        installations.body.data as never as { installations: { installationId: string }[] }
+      ).installations.some((row) => row.installationId === installationId)
+    ).toBe(true)
+
+    const connect = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/console-e2e',
+      branch: 'main',
+      rootDirectory: 'apps/worker',
+      installCommand: 'pnpm install --frozen-lockfile',
+      buildCommand: 'pnpm build',
+    })
+    expect(connect.status).toBe(201)
+    const connected = (
+      connect.body.data as never as { binding: { bindingId: string; workerId: string } }
+    ).binding
+    expect(connected.workerId).toBe(`${team}:${worker}`)
+
+    const got = await api('GET', `${scoped}/binding`)
+    expect(got.status).toBe(200)
+    expect(
+      (got.body.data as never as { binding: { repository: string; rootDirectory: string } }).binding
+    ).toMatchObject({ repository: 'OpenFlare-Test/console-e2e', rootDirectory: 'apps/worker' })
+
+    const update = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/console-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+      installCommand: null,
+      buildCommand: 'pnpm build:worker',
+      status: 'ACTIVE',
+    })
+    expect(update.status).toBe(200)
+    expect(
+      (
+        update.body.data as never as {
+          binding: { rootDirectory: string; installCommand: string | null; buildCommand: string }
+        }
+      ).binding
+    ).toMatchObject({ rootDirectory: '.', installCommand: null, buildCommand: 'pnpm build:worker' })
+
+    const deploymentId = `gd${Math.random().toString(16).slice(2).padEnd(24, '0').slice(0, 24)}`
+    const commitSha = 'a'.repeat(40)
+    await pool.query(
+      `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id, team_id, cell_id,
+          worker_id, worker_name, repo_owner, repo_name, branch, ref, commit_sha,
+          root_directory, install_command, build_command, status, error_code,
+          error_message, created_at, claimed_at, finished_at, updated_at)
+       values
+         ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'FAILED','BUILD_FAILED',
+          'pnpm build exited 1', now() - interval '3 minutes', now() - interval '2 minutes',
+          now() - interval '1 minute', now() - interval '1 minute')`,
+      [
+        deploymentId,
+        connected.bindingId,
+        `delivery-${deploymentId}`,
+        installationId,
+        team,
+        cell,
+        connected.workerId,
+        worker,
+        'OpenFlare-Test',
+        'console-e2e',
+        'main',
+        'refs/heads/main',
+        commitSha,
+        '.',
+        null,
+        'pnpm build:worker',
+      ]
+    )
+    const jobs = await api('GET', `${scoped}/jobs?limit=1`)
+    expect(jobs.status).toBe(200)
+    const latest = (jobs.body.data as never as { jobs: Record<string, unknown>[] }).jobs[0]
+    expect(latest).toMatchObject({
+      deploymentId,
+      status: 'FAILED',
+      commitSha,
+      errorCode: 'BUILD_FAILED',
+      errorMessage: 'pnpm build exited 1',
+      repository: 'OpenFlare-Test/console-e2e',
+    })
+    expect(latest?.createdAt).toBeTruthy()
+    expect(latest?.claimedAt).toBeTruthy()
+    expect(latest?.finishedAt).toBeTruthy()
+
+    const disconnect = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/console-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+      installCommand: null,
+      buildCommand: 'pnpm build:worker',
+      status: 'DISABLED',
+    })
+    expect(disconnect.status).toBe(200)
+    expect((disconnect.body.data as never as { binding: { status: string } }).binding.status).toBe(
+      'DISABLED'
+    )
+    const reconnect = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/console-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+      installCommand: null,
+      buildCommand: 'pnpm build:worker',
+    })
+    expect(reconnect.status).toBe(200)
+    expect((reconnect.body.data as never as { binding: { status: string } }).binding.status).toBe(
+      'ACTIVE'
+    )
+
+    expect(
+      (await api('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}`)).status
+    ).toBe(200)
+  })
+
   it('drives d1 + kv + r2 + queue + hyperdrive creation through the proxy', async () => {
     const resources: [string, string, unknown][] = [
       [`/api/v1/cells/${cell}/d1/databases`, 'd1', { teamId: team, name: 'e2e-db' }],

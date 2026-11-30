@@ -287,6 +287,186 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await page.close()
   }, 60_000)
 
+  it('worker settings: connects, updates, shows and disconnects a GitHub binding', async () => {
+    const worker = `bgit-${suffix}`
+    const installationId = String(100_000_000 + Math.floor(Math.random() * 800_000_000))
+    const repo = `browser-${suffix}`
+    expect(
+      (
+        await api(harness.consolePort, 'POST', `/api/v1/cells/${cell}/workers`, {
+          teamId: team,
+          name: worker,
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await api(
+          harness.consolePort,
+          'PUT',
+          `/api/v1/git-deploy/installations/${installationId}`,
+          {
+            appId: '123456',
+            accountLogin: 'openflare-browser-e2e',
+            accountType: 'Organization',
+            privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+            webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+          }
+        )
+      ).status
+    ).toBe(201)
+    const scoped = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/git-deploy`
+    const conflictWorker = `bgc-${suffix}`
+    expect(
+      (
+        await api(harness.consolePort, 'POST', `/api/v1/cells/${cell}/workers`, {
+          teamId: team,
+          name: conflictWorker,
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await api(
+          harness.consolePort,
+          'PUT',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${conflictWorker}/git-deploy/binding`,
+          {
+            installationId,
+            repository: `OpenFlare-Test/taken-${suffix}`,
+            branch: 'main',
+            rootDirectory: '.',
+          }
+        )
+      ).status
+    ).toBe(201)
+
+    const page = await openPage(`/workers/${worker}/settings`)
+    await waitText(page, 'body', /github deployments/i)
+    const gitSection = page.locator('section.card', { hasText: 'GitHub deployments' }).first()
+    await gitSection.getByPlaceholder('owner/repo').fill(`OpenFlare-Test/taken-${suffix}`)
+    await gitSection.getByLabel(/branch/i).fill('main')
+    await gitSection.getByRole('button', { name: /^connect$/i }).click()
+    await waitText(page, '[role="alert"]', /repository branch is already bound to a worker/i)
+
+    await gitSection.getByPlaceholder('owner/repo').fill(`OpenFlare-Test/${repo}`)
+    await gitSection.getByLabel(/branch/i).fill('main')
+    await gitSection.getByLabel(/root directory/i).fill('apps/worker')
+    await gitSection.getByLabel(/install command/i).fill('pnpm install --frozen-lockfile')
+    await gitSection.getByLabel(/build command/i).fill('pnpm build')
+    await gitSection.getByRole('button', { name: /^connect$/i }).click()
+
+    const readBinding = async () => {
+      const response = await api(harness.consolePort, 'GET', `${scoped}/binding`)
+      return {
+        status: response.status,
+        binding: (
+          response.body.data as never as {
+            binding?: {
+              bindingId: string
+              workerId: string
+              rootDirectory: string
+              buildCommand: string | null
+              status: string
+            }
+          }
+        )?.binding,
+      }
+    }
+    let current: Awaited<ReturnType<typeof readBinding>>['binding']
+    let deadline = Date.now() + 12_000
+    while (Date.now() < deadline) {
+      const result = await readBinding()
+      if (result.status === 200 && result.binding?.status === 'ACTIVE') {
+        current = result.binding
+        break
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(current?.workerId).toBe(`${team}:${worker}`)
+    await waitText(page, 'body', /apps\/worker/)
+
+    await gitSection.getByRole('button', { name: /^edit$/i }).click()
+    await gitSection.getByLabel(/root directory/i).fill('.')
+    await gitSection.getByLabel(/build command/i).fill('pnpm build:worker')
+    await gitSection.getByRole('button', { name: /^update$/i }).click()
+    deadline = Date.now() + 12_000
+    while (Date.now() < deadline) {
+      const result = await readBinding()
+      if (
+        result.status === 200 &&
+        result.binding?.rootDirectory === '.' &&
+        result.binding.buildCommand === 'pnpm build:worker'
+      ) {
+        current = result.binding
+        break
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(current).toMatchObject({ rootDirectory: '.', buildCommand: 'pnpm build:worker' })
+
+    const deploymentId = `gd${Math.random().toString(16).slice(2).padEnd(24, '0').slice(0, 24)}`
+    const commitSha = 'b'.repeat(40)
+    await harness.pool.query(
+      `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id, team_id, cell_id,
+          worker_id, worker_name, repo_owner, repo_name, branch, ref, commit_sha,
+          root_directory, build_command, status, error_code, error_message,
+          created_at, claimed_at, finished_at, updated_at)
+       values
+         ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'FAILED','BUILD_FAILED',
+          'pnpm build exited 1', now() - interval '3 minutes', now() - interval '2 minutes',
+          now() - interval '1 minute', now() - interval '1 minute')`,
+      [
+        deploymentId,
+        current!.bindingId,
+        `delivery-${deploymentId}`,
+        installationId,
+        team,
+        cell,
+        `${team}:${worker}`,
+        worker,
+        'OpenFlare-Test',
+        repo,
+        'main',
+        'refs/heads/main',
+        commitSha,
+        '.',
+        'pnpm build:worker',
+      ]
+    )
+
+    await page.goto(`http://127.0.0.1:${harness.consolePort}/workers/${worker}`, {
+      waitUntil: 'networkidle',
+    })
+    await waitText(page, 'body', /FAILED/)
+    await waitText(page, 'body', /bbbbbbb/)
+    await waitText(page, 'body', /BUILD_FAILED: pnpm build exited 1/)
+    const overviewText = (await page.locator('body').textContent()) ?? ''
+    expect(overviewText).toContain('Created')
+    expect(overviewText).toContain('Started')
+    expect(overviewText).toContain('Finished')
+
+    await page.goto(`http://127.0.0.1:${harness.consolePort}/workers/${worker}/settings`, {
+      waitUntil: 'networkidle',
+    })
+    await waitText(page, 'body', /BUILD_FAILED: pnpm build exited 1/)
+    await gitSection.getByRole('button', { name: /^disconnect$/i }).click()
+    deadline = Date.now() + 12_000
+    let disconnected = ''
+    while (Date.now() < deadline) {
+      const result = await readBinding()
+      if (result.status === 200 && result.binding?.status === 'DISABLED') {
+        disconnected = result.binding.status
+        break
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(disconnected).toBe('DISABLED')
+    await waitText(page, 'body', /DISABLED/)
+    await page.close()
+  }, 60_000)
+
   it('workers list: right-click opens context menu and delete removes the worker', async () => {
     expect(
       (

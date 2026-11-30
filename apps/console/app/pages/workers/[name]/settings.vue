@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import type {
+  GitBindingInput,
+  GitRepositoryBindingInfo,
+} from '~/composables/useConsoleApi'
+import { normalizeGitBindingDraft, validateGitBindingDraft } from '~/utils/gitDeploy'
+
 /** Real settings: vars, secrets and hostnames CRUD against the plane.
  *  Secrets are write-only — the API never returns their values, only keys. */
 definePageMeta({
@@ -16,6 +22,113 @@ const worker = computed(() => detail.value?.worker ?? null)
 const varsList = computed(() => detail.value?.vars ?? [])
 const secretKeys = computed(() => detail.value?.secretKeys ?? [])
 const hostnames = computed(() => detail.value?.hostnames ?? [])
+
+/* GitHub deployment binding. The plane has no delete endpoint yet; disconnect
+ * writes the binding's DISABLED state through the existing PUT endpoint. */
+const git = useWorkerGitDeploy(worker)
+const gitEditing = ref(false)
+const gitError = ref<string | null>(null)
+const gitForm = reactive({
+  installationId: '',
+  repository: '',
+  branch: 'main',
+  rootDirectory: '.',
+  installCommand: '',
+  buildCommand: '',
+})
+
+function fillGitForm(binding: GitRepositoryBindingInfo | null = git.binding.value) {
+  gitForm.installationId =
+    binding?.installationId ?? git.activeInstallations.value[0]?.installationId ?? ''
+  gitForm.repository = binding?.repository ?? ''
+  gitForm.branch = binding?.branch ?? 'main'
+  gitForm.rootDirectory = binding?.rootDirectory ?? '.'
+  gitForm.installCommand = binding?.installCommand ?? ''
+  gitForm.buildCommand = binding?.buildCommand ?? ''
+}
+
+watch(
+  () => git.binding.value,
+  (binding) => {
+    if (!gitEditing.value) fillGitForm(binding)
+  }
+)
+watch(
+  () => git.activeInstallations.value,
+  () => {
+    if (!gitForm.installationId) fillGitForm(git.binding.value)
+  }
+)
+
+function startGitEdit() {
+  fillGitForm(git.binding.value)
+  gitError.value = null
+  gitEditing.value = true
+}
+function cancelGitEdit() {
+  fillGitForm(git.binding.value)
+  gitError.value = null
+  gitEditing.value = false
+}
+
+function bindingInputFrom(
+  binding: GitRepositoryBindingInfo,
+  status: 'ACTIVE' | 'DISABLED'
+): GitBindingInput {
+  return {
+    installationId: binding.installationId,
+    repository: binding.repository,
+    branch: binding.branch,
+    rootDirectory: binding.rootDirectory,
+    installCommand: binding.installCommand,
+    buildCommand: binding.buildCommand,
+    status,
+  }
+}
+
+async function saveGitBinding() {
+  const current = worker.value
+  if (!current) return
+  gitError.value = validateGitBindingDraft(gitForm)
+  if (gitError.value) return
+  const hadBinding = Boolean(git.binding.value)
+  const input: GitBindingInput = normalizeGitBindingDraft(gitForm)
+  const done = await action.run(
+    () => apiPutGitBinding(activeCell.value, current.teamId, current.name, input),
+    { success: hadBinding ? 'GitHub binding updated' : 'GitHub repository connected' }
+  )
+  if (done !== undefined) {
+    gitEditing.value = false
+    await git.refresh()
+  } else {
+    gitError.value = action.error.value
+  }
+}
+
+async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
+  const current = worker.value
+  const binding = git.binding.value
+  if (!current || !binding) return
+  gitError.value = null
+  const done = await action.run(
+    () =>
+      apiPutGitBinding(
+        activeCell.value,
+        current.teamId,
+        current.name,
+        bindingInputFrom(binding, status)
+      ),
+    { success: status === 'ACTIVE' ? 'GitHub repository connected' : 'GitHub repository disconnected' }
+  )
+  if (done !== undefined) {
+    gitEditing.value = false
+    await git.refresh()
+  } else {
+    gitError.value = action.error.value
+  }
+}
+
+const gitInlineError = computed(() => gitError.value ?? git.error.value)
 
 const wpath = () => {
   const w = worker.value!
@@ -116,6 +229,28 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
 <template>
   <div v-if="pending && !detail" class="muted" style="padding: 20px 0">Loading…</div>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
+
+    <WorkerGitDeploy
+      v-model:installation-id="gitForm.installationId"
+      v-model:repository="gitForm.repository"
+      v-model:branch="gitForm.branch"
+      v-model:root-directory="gitForm.rootDirectory"
+      v-model:install-command="gitForm.installCommand"
+      v-model:build-command="gitForm.buildCommand"
+      :installations="git.installations.value"
+      :binding="git.binding.value"
+      :latest-job="git.latestJob.value"
+      :loading="git.pending.value"
+      :unavailable="git.unavailable.value"
+      :error="gitInlineError"
+      :pending="action.pending.value"
+      :editing="gitEditing"
+      @edit="startGitEdit"
+      @cancel="cancelGitEdit"
+      @save="saveGitBinding"
+      @disconnect="setGitBindingStatus('DISABLED')"
+      @reconnect="setGitBindingStatus('ACTIVE')"
+    />
 
     <section class="card" style="padding: 0">
       <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Environment variables</span><span class="mono dim" style="font-size: 12px; margin-left: 8px">{{ varsList.length }}</span></div>
