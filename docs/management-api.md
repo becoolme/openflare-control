@@ -193,13 +193,13 @@ declared class in the same team/cell.
 
 ### Vars, secrets, hostnames
 
-| Method         | Path                       | Purpose                                   |
-| -------------- | -------------------------- | ----------------------------------------- |
-| GET/PUT/DELETE | `.../vars[/{key}]`         | plain vars (`{value}` on PUT)             |
-| GET            | `.../secrets`              | secret **names only**                     |
-| PUT/DELETE     | `.../secrets/{key}`        | set/remove a secret value                 |
+| Method         | Path                       | Purpose                                                                   |
+| -------------- | -------------------------- | ------------------------------------------------------------------------- |
+| GET/PUT/DELETE | `.../vars[/{key}]`         | plain vars (`{value}` on PUT)                                             |
+| GET            | `.../secrets`              | secret **names only**                                                     |
+| PUT/DELETE     | `.../secrets/{key}`        | set/remove a secret value                                                 |
 | POST           | `.../hostnames`            | `{hostname}` lowercase FQDN, labels ≤63 chars; global uniqueness enforced |
-| DELETE         | `.../hostnames/{hostname}` | remove a hostname                         |
+| DELETE         | `.../hostnames/{hostname}` | remove a hostname                                                         |
 
 `PUT .../vars` updates the worker-level var table immediately. Activating a
 version replaces the whole worker var set with that version's `vars` (CF
