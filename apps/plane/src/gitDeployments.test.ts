@@ -41,9 +41,13 @@ describe('git deployment model validation', () => {
     expect(canTransitionGitDeployment('CLONING', 'BUILDING')).toBe(true)
     expect(canTransitionGitDeployment('BUILDING', 'UPLOADING')).toBe(true)
     expect(canTransitionGitDeployment('UPLOADING', 'DEPLOYING')).toBe(true)
-    expect(canTransitionGitDeployment('DEPLOYING', 'VERIFYING')).toBe(true)
+    // DEPLOYING→VERIFYING is fence-only: the runner-driven endpoint must
+    // never enter it, or completion coordinates could be fabricated.
+    expect(canTransitionGitDeployment('DEPLOYING', 'VERIFYING')).toBe(false)
     expect(canTransitionGitDeployment('VERIFYING', 'SUCCEEDED')).toBe(true)
     expect(canTransitionGitDeployment('VERIFYING', 'FAILED')).toBe(true)
+    // Exact cancellation is impossible after the atomic activation fence.
+    expect(canTransitionGitDeployment('VERIFYING', 'CANCELED')).toBe(false)
 
     expect(canTransitionGitDeployment('QUEUED', 'BUILDING')).toBe(false)
     expect(canTransitionGitDeployment('CLONING', 'UPLOADING')).toBe(false)
