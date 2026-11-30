@@ -78,11 +78,8 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     assertOriginNoCredentials(body.origin)
-    if (body.credentials && !validTcpOrigin(body.origin)) {
-      throw new VrtControlError(
-        400,
-        'Hyperdrive credential origin must be postgres://host[:port]/database'
-      )
+    if (!validTcpOrigin(body.origin)) {
+      throw new VrtControlError(400, 'Hyperdrive origin must be postgres://host[:port]/database')
     }
     const id = generatedId(`${cell}:${body.teamId}:hyperdrive:${body.name}`)
     await requireTeam(deps, body.teamId)
@@ -164,18 +161,25 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    const updated = await deps.pool.query(
+    const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
+    const [existing] = await rows(
+      deps,
+      'select origin from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
+      [hyperdriveId, c.req.param('cellId')]
+    )
+    if (!existing) throw new VrtControlError(404, 'Hyperdrive not found')
+    if (!validTcpOrigin(String(existing.origin))) {
+      throw new VrtControlError(
+        409,
+        'Hyperdrive origin is not a valid postgres TCP URL; recreate the resource before configuring credentials'
+      )
+    }
+    await deps.pool.query(
       `update plane_hyperdrives
           set credential_user=$3, credential_password=$4, credential_version=credential_version+1
         where hyperdrive_id=$1 and cluster_id=$2`,
-      [
-        parse(resourceId, c.req.param('hyperdriveId')),
-        c.req.param('cellId'),
-        body.user,
-        deps.secrets.encrypt(body.password),
-      ]
+      [hyperdriveId, c.req.param('cellId'), body.user, deps.secrets.encrypt(body.password)]
     )
-    if (updated.rowCount === 0) throw new VrtControlError(404, 'Hyperdrive not found')
     return c.json({ data: { credentialConfigured: true } })
   })
 

@@ -241,7 +241,9 @@ name returns 409 because the write-only credential cannot prove whether a
 resubmitted password was applied; use the credential endpoint intentionally
 for rotation. Credential-bearing TCP origins must be plain
 `postgres://host[:port]/database` URLs: query strings and fragments are
-rejected rather than silently ignored. A version binding must reference `vrtdb:<server-minted-id>`
+rejected rather than silently ignored. Credential rotation also refuses a
+legacy row whose stored origin is not a valid postgres TCP URL, because such
+a credential could never be rendered to the cell. A version binding must reference `vrtdb:<server-minted-id>`
 owned by the same team and cell, and the resource must already have a
 write-only credential; missing, cross-team, or credential-less references
 fail version creation. Deleting a Hyperdrive row referenced by any version

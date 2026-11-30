@@ -223,6 +223,26 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       credentials: { user: 'u', password: 'p' },
     })
     expect(query.status).toBe(400)
+    const invalidWithoutCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'invalid-no-credentials',
+      origin: 'db.internal:5432/app',
+    })
+    expect(invalidWithoutCredentials.status).toBe(400)
+    const legacyId = 'e'.repeat(26)
+    await pool.query(
+      `insert into plane_hyperdrives (hyperdrive_id, team_id, cluster_id, name, origin)
+       values ($1,$2,$3,$4,$5)`,
+      [legacyId, team, cell, 'legacy-invalid', 'db.internal:5432/app']
+    )
+    expect(
+      (
+        await call('PUT', `/api/v1/cells/${cell}/hyperdrive/${legacyId}/credential`, {
+          user: 'u',
+          password: 'p',
+        })
+      ).status
+    ).toBe(409)
 
     const noCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
