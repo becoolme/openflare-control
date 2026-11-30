@@ -35,6 +35,49 @@ function parseProfiles(value, source, what) {
   return profiles
 }
 
+function parseAliases(value, primaryKey, source, what) {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) fail(source, `${what}.aliases must be an array`)
+  const aliases = []
+  for (const alias of value) {
+    if (typeof alias !== 'string' || !keyRe.test(alias)) {
+      fail(source, `${what}.aliases must contain upper-case environment keys`)
+    }
+    if (alias === primaryKey) {
+      fail(source, `${what}.aliases must not repeat the primary key ${primaryKey}`)
+    }
+    if (aliases.includes(alias)) fail(source, `${what}.aliases contains duplicate ${alias}`)
+    aliases.push(alias)
+  }
+  return aliases
+}
+
+function parseWhen(value, primaryKey, source, what) {
+  if (value === undefined) return null
+  if (!plainObject(value)) fail(source, `${what}.when must be an object`)
+  exactKeys(value, ['key', 'in'], source, `${what}.when`)
+  if (typeof value.key !== 'string' || !keyRe.test(value.key)) {
+    fail(source, `${what}.when.key must be an upper-case environment key`)
+  }
+  if (value.key === primaryKey) {
+    fail(source, `${what}.when.key must not be the required key itself`)
+  }
+  if (!Array.isArray(value.in) || value.in.length === 0) {
+    fail(source, `${what}.when.in must be a non-empty array`)
+  }
+  const accepted = []
+  for (const item of value.in) {
+    if (typeof item !== 'string' || item.length === 0) {
+      fail(source, `${what}.when.in must contain non-empty strings`)
+    }
+    if (accepted.includes(item)) {
+      fail(source, `${what}.when.in contains duplicate value ${item}`)
+    }
+    accepted.push(item)
+  }
+  return { key: value.key, in: accepted }
+}
+
 function validateManifestPath(value, source, what) {
   if (typeof value !== 'string' || value.length === 0 || value.includes('\0')) {
     fail(source, `${what}.path must be a non-empty path string`)
@@ -63,7 +106,14 @@ function validateScriptPath(value, source) {
 
 /** Parse and validate the target release's required-configuration manifest.
  *  The schema is intentionally small and strict: unknown fields are errors so
- *  an updater never silently ignores a requirement written by a newer release. */
+ *  an updater never silently ignores a requirement written by a newer release.
+ *  Schema v1 optional requiredEnv extensions, additive only:
+ *    aliases — legacy env keys accepted in place of the primary key, mirroring
+ *      the reconcile hook's aliased-env contract (disagreeing values conflict).
+ *    when — { key, in } makes the requirement conditional on another required
+ *      key's active value, e.g. trusted proxy CIDRs only for proxied/mixed
+ *      edge modes. The condition key must itself be required, or an absent
+ *      condition could silently disable the check. */
 export function parseReleaseRequirements(text, source = RELEASE_REQUIREMENTS_PATH) {
   let raw
   try {
@@ -80,10 +130,11 @@ export function parseReleaseRequirements(text, source = RELEASE_REQUIREMENTS_PAT
     fail(source, 'requiredEnv must be an array')
   }
   const seenEnv = new Set()
+  const seenAliases = new Set()
   for (const [index, entry] of (raw.requiredEnv ?? []).entries()) {
     const what = `requiredEnv[${index}]`
     if (!plainObject(entry)) fail(source, `${what} must be an object`)
-    exactKeys(entry, ['key', 'secret', 'profiles'], source, what)
+    exactKeys(entry, ['key', 'secret', 'profiles', 'aliases', 'when'], source, what)
     if (typeof entry.key !== 'string' || !keyRe.test(entry.key)) {
       fail(source, `${what}.key must be an upper-case environment key`)
     }
@@ -92,11 +143,41 @@ export function parseReleaseRequirements(text, source = RELEASE_REQUIREMENTS_PAT
     if (entry.secret !== undefined && typeof entry.secret !== 'boolean') {
       fail(source, `${what}.secret must be a boolean`)
     }
+    const aliases = parseAliases(entry.aliases, entry.key, source, what)
+    for (const alias of aliases) {
+      if (seenAliases.has(alias)) {
+        fail(source, `${what}.aliases reuses ${alias}, already an alias of another required key`)
+      }
+      seenAliases.add(alias)
+    }
     requiredEnv.push({
       key: entry.key,
       secret: entry.secret === true,
       profiles: parseProfiles(entry.profiles, source, what),
+      aliases,
+      when: parseWhen(entry.when, entry.key, source, what),
     })
+  }
+  // Cross-entry consistency: an alias must never shadow another requirement's
+  // primary key, and a conditional requirement is meaningless unless the key
+  // it depends on is itself required — otherwise an absent condition key would
+  // silently disable the conditional check.
+  for (const [index, entry] of requiredEnv.entries()) {
+    const what = `requiredEnv[${index}]`
+    for (const alias of entry.aliases) {
+      if (seenEnv.has(alias)) {
+        fail(
+          source,
+          `${what}.aliases must not use ${alias}, the primary key of another requirement`
+        )
+      }
+    }
+    if (entry.when && !seenEnv.has(entry.when.key)) {
+      fail(
+        source,
+        `${what}.when.key ${entry.when.key} must itself be a requiredEnv primary key; otherwise the conditional requirement can never fail closed`
+      )
+    }
   }
 
   const requiredFiles = []
@@ -174,8 +255,82 @@ function appliesToProfiles(entry, activeProfiles) {
   return entry.profiles.some((profile) => active.has(profile))
 }
 
+function appliesToCondition(entry, envText) {
+  if (!entry.when) return true
+  const value = readEnvValue(envText, entry.when.key)
+  return value !== null && entry.when.in.includes(value)
+}
+
 function problem(kind, message, details = {}) {
   return { kind, message, ...details }
+}
+
+/** Evaluate one required-env entry against the dotenv text. Entries may name
+ *  legacy aliases accepted in place of the primary key, mirroring the
+ *  aliased-env contract of the reconcile hook: any single non-empty value in
+ *  the group satisfies the requirement, while disagreeing values are a
+ *  conflict the operator must resolve explicitly. Values are never copied
+ *  into messages — keys may carry secrets. */
+function evaluateEnvEntry(entry, { envText, envFile, profileText }) {
+  const problems = []
+  const keys = [entry.key, ...entry.aliases]
+  const valuesByKey = new Map()
+  let duplicated = false
+  for (const key of keys) {
+    const values = readEnvValues(envText, key)
+    valuesByKey.set(key, values)
+    if (values.length > 1) {
+      duplicated = true
+      problems.push(
+        problem(
+          'env',
+          `duplicate active ${key} entries in ${envFile}; keep exactly one non-empty value${profileText}`,
+          { key, secret: entry.secret }
+        )
+      )
+    }
+  }
+  // A duplicated key makes the group ambiguous; reconcile's dotenv parser
+  // already fails closed on it, so further group analysis would only add noise.
+  if (duplicated) return problems
+
+  const present = keys.filter((key) => valuesByKey.get(key).length === 1)
+  const nonEmpty = present.filter((key) => valuesByKey.get(key)[0].trim() !== '')
+  if (nonEmpty.length === 0) {
+    const aliasText = entry.aliases.length
+      ? ` (or alias${entry.aliases.length === 1 ? '' : 'es'} ${entry.aliases.join(', ')})`
+      : ''
+    const whenText = entry.when
+      ? `; required when ${entry.when.key} is ${entry.when.in.join(' or ')}`
+      : ''
+    problems.push(
+      problem(
+        'env',
+        `missing non-empty ${entry.key}${aliasText} in ${envFile}${profileText}${whenText}`,
+        {
+          key: entry.key,
+          secret: entry.secret,
+        }
+      )
+    )
+    return problems
+  }
+
+  const distinctValues = new Set(nonEmpty.map((key) => valuesByKey.get(key)[0]))
+  const emptyPresent = present.filter((key) => !nonEmpty.includes(key))
+  // Mirror the reconcile hook's aliased-env disagreement rules exactly:
+  // distinct non-empty values conflict, and so does an explicitly emptied
+  // key next to a non-empty one (an empty assignment is not an absent key).
+  if (distinctValues.size > 1 || (emptyPresent.length > 0 && nonEmpty.length > 0)) {
+    problems.push(
+      problem(
+        'env',
+        `${keys.join(' and ')} disagree in ${envFile}; reconcile the env file explicitly so exactly one consistent non-empty value remains${profileText}`,
+        { key: entry.key, secret: entry.secret }
+      )
+    )
+  }
+  return problems
 }
 
 function expandPath(rawPath, envText) {
@@ -203,23 +358,8 @@ export async function evaluateReleaseRequirements(
 
   for (const entry of manifest.requiredEnv) {
     if (!appliesToProfiles(entry, activeProfiles)) continue
-    const values = readEnvValues(envText, entry.key)
-    if (values.length > 1) {
-      problems.push(
-        problem(
-          'env',
-          `duplicate active ${entry.key} entries in ${envFile}; keep exactly one non-empty value${profileText(entry)}`,
-          { key: entry.key, secret: entry.secret }
-        )
-      )
-    } else if (values.length === 0 || values[0].trim() === '') {
-      problems.push(
-        problem('env', `missing non-empty ${entry.key} in ${envFile}${profileText(entry)}`, {
-          key: entry.key,
-          secret: entry.secret,
-        })
-      )
-    }
+    if (!appliesToCondition(entry, envText)) continue
+    problems.push(...evaluateEnvEntry(entry, { envText, envFile, profileText: profileText(entry) }))
   }
 
   for (const entry of manifest.requiredFiles) {

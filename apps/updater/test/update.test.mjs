@@ -696,6 +696,137 @@ test('missing target-required env and config fail closed before backup or checko
   assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
 })
 
+// The checked-in manifest is the contract target releases actually ship. These
+// tests exercise it end-to-end through performUpdate against an env file that
+// mirrors the installer-written contract, proving required reconcile inputs
+// fail closed before any mutation.
+function contractEnv(configRoot, envFile) {
+  const staticConfig = join(configRoot, 'config', 'traefik.yml')
+  const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
+  return [
+    '# authoritative external deployment configuration',
+    'OPENFLARE_IMAGE_TAG=v0.7.4',
+    `OPENFLARE_CONFIG_ROOT=${configRoot}`,
+    `OPENFLARE_ENV_FILE=${envFile}`,
+    `OPENFLARE_TRAEFIK_STATIC_CONFIG=${staticConfig}`,
+    `OPENFLARE_TRAEFIK_DYNAMIC_DIR=${dynamicDir}`,
+    'OPENFLARE_BASE_DOMAIN=example.com',
+    'OPENFLARE_WORKER_BASE_DOMAIN=workers.example.com',
+    'WORKERS_DOMAIN=workers.example.com',
+    'OPENFLARE_CONSOLE_HOST=console.example.com',
+    'CONSOLE_HOST=console.example.com',
+    'OPENFLARE_ACME_EMAIL=admin@example.com',
+    'VRT_TLS_EMAIL=admin@example.com',
+    'OPENFLARE_ACME_CA_SERVER=https://acme-v02.api.letsencrypt.org/directory',
+    'TRAEFIK_LOG_LEVEL=WARN',
+    'PLANE_RESERVED_WORKER_LABELS=console,api,www',
+    'COMPOSE_PROFILES=tls,update',
+    'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only',
+    'OPENFLARE_TRAEFIK_TRUSTED_IPS=',
+    'POSTGRES_PASSWORD=postgres-secret',
+    'REDIS_PASSWORD=redis-secret',
+    'PLANE_ADMIN_TOKEN=plane-admin-secret',
+    'PLANE_SIGNING_SECRET=plane-signing-secret',
+    'PLANE_SECRETS_KEY=plane-secrets-key',
+    'CONSOLE_AUTH_PASSWORD=console-password',
+    'OPENFLARE_UPDATER_TOKEN=updater-token',
+    '',
+  ].join('\n')
+}
+
+async function writeContractLayout(deployment, envText) {
+  const staticConfig = join(deployment.configRoot, 'config', 'traefik.yml')
+  const dynamicDir = join(deployment.configRoot, 'config', 'traefik-dynamic')
+  await mkdir(dynamicDir, { recursive: true })
+  await mkdir(join(deployment.configRoot, 'secrets'), { recursive: true })
+  await writeFile(staticConfig, 'entryPoints: {}\n')
+  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token']) {
+    await writeFile(join(deployment.configRoot, 'secrets', name), `${name}-fixture\n`)
+  }
+  await writeFile(deployment.envFile, envText, { mode: 0o600 })
+}
+
+async function makeContractDeployment() {
+  const requirements = await readFile(
+    new URL('../release-requirements.json', import.meta.url),
+    'utf8'
+  )
+  const deployment = await makeDeployment({ requirements })
+  await writeContractLayout(deployment, contractEnv(deployment.configRoot, deployment.envFile))
+  return deployment
+}
+
+test('the checked-in target manifest accepts a complete installer-written env end-to-end', async () => {
+  const deployment = await makeContractDeployment()
+  const { job: finished } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.equal(finished.step, 'done')
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+})
+
+async function assertContractPreflightFailure(deployment, keyPattern) {
+  const { job: finished, mock } = await runUpdate(deployment)
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /required-configuration preflight failed/)
+  assert.match(finished.error, keyPattern)
+  assert.match(finished.error, /no rollback needed/)
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+    0,
+    'the checkout must not start when required reconcile inputs are absent'
+  )
+  assert.equal(
+    mock.calls.filter((call) => call.args.includes?.('pg_dump')).length,
+    0,
+    'the backup/mutation path must not start when requirements are missing'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+}
+
+test('the checked-in manifest fails closed preflight when OPENFLARE_TRAEFIK_STATIC_CONFIG is absent', async () => {
+  const deployment = await makeContractDeployment()
+  const env = (await readFile(deployment.envFile, 'utf8')).replace(
+    /^OPENFLARE_TRAEFIK_STATIC_CONFIG=.*$\n/m,
+    ''
+  )
+  await writeFile(deployment.envFile, env, { mode: 0o600 })
+  await assertContractPreflightFailure(deployment, /OPENFLARE_TRAEFIK_STATIC_CONFIG/)
+})
+
+test('the checked-in manifest fails closed preflight when OPENFLARE_CLOUDFLARE_EDGE_MODE is absent', async () => {
+  const deployment = await makeContractDeployment()
+  const env = (await readFile(deployment.envFile, 'utf8')).replace(
+    /^OPENFLARE_CLOUDFLARE_EDGE_MODE=.*$\n/m,
+    ''
+  )
+  await writeFile(deployment.envFile, env, { mode: 0o600 })
+  await assertContractPreflightFailure(deployment, /OPENFLARE_CLOUDFLARE_EDGE_MODE/)
+})
+
+test('the checked-in manifest fails closed preflight for proxied edge mode without trusted IPs', async () => {
+  const deployment = await makeContractDeployment()
+  const env = (await readFile(deployment.envFile, 'utf8'))
+    .replace(/^OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only$/m, 'OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied')
+    .replace(/^OPENFLARE_TRAEFIK_TRUSTED_IPS=$\n/m, '')
+  await writeFile(deployment.envFile, env, { mode: 0o600 })
+  await assertContractPreflightFailure(deployment, /OPENFLARE_TRAEFIK_TRUSTED_IPS/)
+})
+
+test('legacy alias-only env values satisfy the checked-in manifest instead of being blocked', async () => {
+  const deployment = await makeContractDeployment()
+  const env = (await readFile(deployment.envFile, 'utf8'))
+    .replace(/^OPENFLARE_WORKER_BASE_DOMAIN=.*$\n/m, '')
+    .replace(/^OPENFLARE_CONSOLE_HOST=.*$\n/m, '')
+    .replace(/^OPENFLARE_ACME_EMAIL=.*$\n/m, '')
+  await writeFile(deployment.envFile, env, { mode: 0o600 })
+  const { job: finished } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.equal(finished.step, 'done')
+})
+
 test('a file bind-mounted authoritative env file is rejected before mutation', async () => {
   const deployment = await makeDeployment()
   const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {

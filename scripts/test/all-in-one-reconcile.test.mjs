@@ -12,6 +12,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -19,11 +20,18 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  ensureRequiredLayout,
+  extractReconcileConfig,
   parseDotenv,
   renderTemplate,
   runReconcile,
   tenantHostExclusions,
+  validateRequiredSecrets,
 } from '../all-in-one-reconcile.mjs'
+import {
+  evaluateReleaseRequirements,
+  parseReleaseRequirements,
+} from '../../apps/updater/lib/releaseRequirements.mjs'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const templateDir = join(repoRoot, 'deploy', 'docker', 'all-in-one', 'traefik')
@@ -343,4 +351,332 @@ test('missing secrets fail before rendering or publication and never create repl
   assert.throws(() => runFixture(fixture), /never creates or rotates secrets/)
   assert.equal(existsSync(fixture.staticConfig), false)
   assert.match(readFileSync(fixture.envFile, 'utf8'), /^PLANE_ADMIN_TOKEN=$/m)
+})
+
+// --- Machine-checked updater manifest versus reconcile contract coverage ---
+//
+// The updater evaluates apps/updater/release-requirements.json before touching
+// the checkout; the reconcile hook then re-validates the real contract after
+// checkout. These tests never hand-copy the contract: they probe the reconcile
+// implementation itself and compare it against the checked-in manifest, so a
+// future change on either side fails here instead of drifting open.
+
+function contractManifest() {
+  return parseReleaseRequirements(
+    readFileSync(join(repoRoot, 'apps', 'updater', 'release-requirements.json'), 'utf8')
+  )
+}
+
+function contractFixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-contract-test-'))
+  const configRoot = join(dir, 'config-root')
+  const envFile = join(dir, 'state', '.env')
+  const staticConfig = join(configRoot, 'config', 'traefik.yml')
+  const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
+  mkdirSync(dynamicDir, { recursive: true })
+  mkdirSync(join(configRoot, 'secrets'), { recursive: true })
+  mkdirSync(dirname(envFile), { recursive: true })
+  writeFileSync(staticConfig, 'entryPoints: {}\n')
+  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token']) {
+    writeFileSync(join(configRoot, 'secrets', name), `${name}-fixture`, { mode: 0o600 })
+    chmodSync(join(configRoot, 'secrets', name), 0o600)
+  }
+  const pairs = [
+    ['OPENFLARE_IMAGE_TAG', TARGET],
+    ['OPENFLARE_CONFIG_ROOT', configRoot],
+    ['OPENFLARE_ENV_FILE', envFile],
+    ['OPENFLARE_TRAEFIK_STATIC_CONFIG', staticConfig],
+    ['OPENFLARE_TRAEFIK_DYNAMIC_DIR', dynamicDir],
+    ['OPENFLARE_BASE_DOMAIN', 'example.com'],
+    ['OPENFLARE_WORKER_BASE_DOMAIN', 'example.com'],
+    ['WORKERS_DOMAIN', 'example.com'],
+    ['OPENFLARE_CONSOLE_HOST', 'console.example.com'],
+    ['CONSOLE_HOST', 'console.example.com'],
+    ['OPENFLARE_ACME_EMAIL', 'admin@example.com'],
+    ['VRT_TLS_EMAIL', 'admin@example.com'],
+    ['OPENFLARE_ACME_CA_SERVER', 'https://acme-v02.api.letsencrypt.org/directory'],
+    ['TRAEFIK_LOG_LEVEL', 'WARN'],
+    ['PLANE_RESERVED_WORKER_LABELS', 'console,api,www'],
+    ['COMPOSE_PROFILES', 'tls,update'],
+    ['OPENFLARE_CLOUDFLARE_EDGE_MODE', 'dns-only'],
+    ['OPENFLARE_TRAEFIK_TRUSTED_IPS', ''],
+    ['PLANE_ADMIN_TOKEN', 'plane-admin-token-fixture'],
+    ['PLANE_SIGNING_SECRET', 'plane-signing-secret-fixture'],
+    ['PLANE_SECRETS_KEY', 'plane-secrets-key-fixture'],
+    ['CONSOLE_AUTH_PASSWORD', 'console-password-fixture'],
+    ['POSTGRES_PASSWORD', 'postgres-password-fixture'],
+    ['REDIS_PASSWORD', 'redis-password-fixture'],
+    ['OPENFLARE_UPDATER_TOKEN', 'updater-token-fixture'],
+  ]
+  const envText = `${pairs.map(([key, value]) => `${key}=${value}`).join('\n')}\n`
+  writeFileSync(envFile, envText, { mode: 0o600 })
+  chmodSync(envFile, 0o600)
+  return { dir, configRoot, envFile, staticConfig, dynamicDir, pairs, envText }
+}
+
+function fixtureValues(fixture, { without = [], overrides = {} } = {}) {
+  const values = new Map()
+  for (const [key, value] of fixture.pairs) {
+    if (!without.includes(key)) values.set(key, overrides[key] ?? value)
+  }
+  return values
+}
+
+function fixtureEnvText(fixture, { without = [], overrides = {} } = {}) {
+  return `${fixture.pairs
+    .filter(([key]) => !without.includes(key))
+    .map(([key, value]) => `${key}=${overrides[key] ?? value}`)
+    .join('\n')}\n`
+}
+
+function extractWith(fixture, options) {
+  return extractReconcileConfig({
+    values: fixtureValues(fixture, options),
+    envFile: fixture.envFile,
+    configRoot: fixture.configRoot,
+    targetVersion: null,
+  })
+}
+
+function evaluateManifest(fixture, options) {
+  return evaluateReleaseRequirements(contractManifest(), {
+    envText: fixtureEnvText(fixture, options),
+    envFile: fixture.envFile,
+    configRoot: fixture.configRoot,
+    activeProfiles: ['tls', 'update'],
+  })
+}
+
+function probeMissingEnvKeys() {
+  try {
+    extractReconcileConfig({
+      values: new Map(),
+      envFile: '/probe/.env',
+      configRoot: '/probe',
+      targetVersion: null,
+    })
+    assert.fail('extractReconcileConfig must fail closed with empty values')
+  } catch (error) {
+    const match = error.message.match(/^missing required non-empty env value\(s\): (.+)$/)
+    assert.ok(match, `unexpected probe failure shape: ${error.message}`)
+    return match[1].split(', ')
+  }
+}
+
+function probeMissingSecrets(profiles) {
+  try {
+    validateRequiredSecrets(new Map(), profiles)
+    return []
+  } catch (error) {
+    const match = error.message.match(/^missing required secret env value\(s\): ([^;]+)/)
+    assert.ok(match, `unexpected secret probe failure shape: ${error.message}`)
+    return match[1].split(', ')
+  }
+}
+
+const sorted = (items) => [...items].sort()
+
+test('manifest covers exactly the env keys reconcile requires unconditionally', () => {
+  const probed = probeMissingEnvKeys()
+  // Sanity pin: the probe must extract the real contract, not an empty artifact.
+  assert.ok(probed.length >= 10, 'probe extracted the reconcile contract')
+  for (const key of [
+    'OPENFLARE_TRAEFIK_STATIC_CONFIG',
+    'OPENFLARE_TRAEFIK_DYNAMIC_DIR',
+    'OPENFLARE_CLOUDFLARE_EDGE_MODE',
+    'OPENFLARE_WORKER_BASE_DOMAIN',
+    'OPENFLARE_CONSOLE_HOST',
+    'OPENFLARE_ACME_EMAIL',
+  ]) {
+    assert.ok(probed.includes(key), `reconcile requires ${key}`)
+  }
+
+  // Reconcile hard-requires the tls profile, so every one of these keys is
+  // de facto unconditional: the manifest must not hide them behind profiles
+  // or conditions, or a broken COMPOSE_PROFILES would skip the preflight.
+  const manifest = contractManifest()
+  const covered = manifest.requiredEnv
+    .filter((entry) => !entry.secret && entry.profiles.length === 0 && !entry.when)
+    .map((entry) => entry.key)
+  assert.deepEqual(sorted(covered), sorted(probed))
+})
+
+test('every reconcile-required env key fails manifest evaluation when absent', async () => {
+  const fixture = contractFixture()
+  const manifest = contractManifest()
+  assert.deepEqual(await evaluateManifest(fixture), [], 'fixture satisfies the baseline manifest')
+  extractWith(fixture)
+
+  // Non-secret inputs are enforced by extractReconcileConfig; secrets are
+  // enforced separately by validateRequiredSecrets. Probe each key against
+  // the part of the reconcile contract that actually owns it.
+  const cases = [
+    ...probeMissingEnvKeys().map((key) => ({
+      key,
+      reconcileFails: (group) => {
+        assert.throws(
+          () => extractWith(fixture, { without: group }),
+          (error) => {
+            assert.match(error.message, new RegExp(key))
+            return true
+          },
+          `reconcile agrees that ${key} is required`
+        )
+      },
+    })),
+    ...probeMissingSecrets(['update']).map((key) => ({
+      key,
+      reconcileFails: () => {
+        assert.throws(
+          () => validateRequiredSecrets(fixtureValues(fixture, { without: [key] }), ['update']),
+          (error) => {
+            assert.match(error.message, new RegExp(key))
+            return true
+          },
+          `reconcile agrees that ${key} is required`
+        )
+      },
+    })),
+  ]
+  for (const { key, reconcileFails } of cases) {
+    const entry = manifest.requiredEnv.find((candidate) => candidate.key === key)
+    assert.ok(entry, `manifest has an entry for ${key}`)
+    // Removing the primary key alone must not be enough when a legacy alias
+    // still satisfies the contract — remove the whole group, exactly what an
+    // operator breaking the installation would do.
+    const group = [key, ...entry.aliases]
+    const problems = await evaluateManifest(fixture, { without: group })
+    assert.ok(
+      problems.some((problem) => problem.key === key || problem.message.includes(key)),
+      `manifest evaluation fails closed for missing ${key}: ${problems.map((p) => p.message).join(' | ')}`
+    )
+    reconcileFails(group)
+  }
+})
+
+test('legacy aliases satisfy both sides of the contract consistently', async () => {
+  const fixture = contractFixture()
+  const manifest = contractManifest()
+  const aliased = manifest.requiredEnv.filter((entry) => entry.aliases.length > 0)
+  assert.deepEqual(sorted(aliased.map((entry) => entry.key)), [
+    'OPENFLARE_ACME_EMAIL',
+    'OPENFLARE_CONSOLE_HOST',
+    'OPENFLARE_WORKER_BASE_DOMAIN',
+  ])
+  for (const entry of aliased) {
+    // Primary absent, legacy alias present: neither side may complain.
+    assert.deepEqual(
+      await evaluateManifest(fixture, { without: [entry.key] }),
+      [],
+      `manifest accepts ${entry.aliases.join(',')} in place of ${entry.key}`
+    )
+    extractWith(fixture, { without: [entry.key] })
+
+    // Neither key anywhere: both sides fail closed on the primary key name.
+    const problems = await evaluateManifest(fixture, { without: [entry.key, ...entry.aliases] })
+    assert.ok(problems.some((problem) => problem.key === entry.key))
+    assert.throws(() => extractWith(fixture, { without: [entry.key, ...entry.aliases] }), {
+      message: new RegExp(entry.key),
+    })
+  }
+})
+
+test('conditional trusted-IP requirement matches the reconcile edge-mode contract', async () => {
+  const fixture = contractFixture()
+  const manifest = contractManifest()
+
+  // Probe reconcile empirically: which edge modes require trusted proxy CIDRs?
+  const requiredFor = []
+  for (const mode of ['dns-only', 'proxied', 'mixed']) {
+    let complains = false
+    try {
+      extractWith(fixture, {
+        without: ['OPENFLARE_TRAEFIK_TRUSTED_IPS'],
+        overrides: { OPENFLARE_CLOUDFLARE_EDGE_MODE: mode },
+      })
+    } catch (error) {
+      complains = /TRAEFIK_TRUSTED_IPS/.test(error.message)
+    }
+    if (complains) requiredFor.push(mode)
+  }
+  assert.deepEqual(sorted(requiredFor), ['mixed', 'proxied'])
+
+  const conditionals = manifest.requiredEnv.filter((entry) => entry.when)
+  assert.equal(conditionals.length, 1, 'exactly one conditional requirement exists')
+  assert.equal(conditionals[0].key, 'OPENFLARE_TRAEFIK_TRUSTED_IPS')
+  assert.equal(conditionals[0].when.key, 'OPENFLARE_CLOUDFLARE_EDGE_MODE')
+  assert.deepEqual(sorted(conditionals[0].when.in), sorted(requiredFor))
+
+  for (const mode of ['proxied', 'mixed']) {
+    const problems = await evaluateManifest(fixture, {
+      without: ['OPENFLARE_TRAEFIK_TRUSTED_IPS'],
+      overrides: { OPENFLARE_CLOUDFLARE_EDGE_MODE: mode },
+    })
+    assert.ok(
+      problems.some((problem) => problem.key === 'OPENFLARE_TRAEFIK_TRUSTED_IPS'),
+      `manifest fails closed for ${mode} without trusted CIDRs`
+    )
+  }
+  assert.deepEqual(
+    await evaluateManifest(fixture, {
+      without: ['OPENFLARE_TRAEFIK_TRUSTED_IPS'],
+      overrides: { OPENFLARE_CLOUDFLARE_EDGE_MODE: 'dns-only' },
+    }),
+    [],
+    'dns-only legitimately omits trusted CIDRs'
+  )
+})
+
+test('manifest covers exactly the secrets and secret files reconcile requires', async () => {
+  const fixture = contractFixture()
+  const manifest = contractManifest()
+
+  const unconditionalSecrets = probeMissingSecrets([])
+  assert.ok(unconditionalSecrets.length >= 5, 'probe extracted the secret contract')
+  const manifestSecrets = manifest.requiredEnv
+    .filter((entry) => entry.secret && entry.profiles.length === 0)
+    .map((entry) => entry.key)
+  assert.deepEqual(sorted(manifestSecrets), sorted(unconditionalSecrets))
+
+  const withUpdate = probeMissingSecrets(['update'])
+  assert.deepEqual(sorted(withUpdate.filter((key) => !unconditionalSecrets.includes(key))), [
+    'OPENFLARE_UPDATER_TOKEN',
+  ])
+  const updaterEntry = manifest.requiredEnv.find((entry) => entry.key === 'OPENFLARE_UPDATER_TOKEN')
+  assert.equal(updaterEntry.secret, true)
+  assert.deepEqual(updaterEntry.profiles, ['update'])
+
+  // Probe the required secret files iteratively: reconcile must name exactly
+  // the two Cloudflare token files and then pass.
+  const layoutInput = {
+    configRoot: fixture.configRoot,
+    staticConfig: fixture.staticConfig,
+    dynamicDir: fixture.dynamicDir,
+  }
+  const zoneToken = join(fixture.configRoot, 'secrets', 'cloudflare_zone_api_token')
+  const dnsToken = join(fixture.configRoot, 'secrets', 'cloudflare_dns_api_token')
+  rmSync(zoneToken, { force: true })
+  rmSync(dnsToken, { force: true })
+  assert.throws(() => ensureRequiredLayout(layoutInput), /cloudflare_zone_api_token/)
+  writeFileSync(zoneToken, 'zone-token', { mode: 0o600 })
+  chmodSync(zoneToken, 0o600)
+  assert.throws(() => ensureRequiredLayout(layoutInput), /cloudflare_dns_api_token/)
+  writeFileSync(dnsToken, 'dns-token', { mode: 0o600 })
+  chmodSync(dnsToken, 0o600)
+  ensureRequiredLayout(layoutInput)
+
+  for (const path of ['secrets/cloudflare_zone_api_token', 'secrets/cloudflare_dns_api_token']) {
+    const entry = manifest.requiredFiles.find((candidate) => candidate.path === path)
+    assert.ok(entry, `manifest requires ${path}`)
+    assert.equal(entry.secret, true)
+    assert.deepEqual(entry.profiles, [], `${path} must not be profile-gated`)
+  }
+
+  assert.deepEqual(await evaluateManifest(fixture), [], 'restored layout passes cleanly')
+  rmSync(zoneToken)
+  const problems = await evaluateManifest(fixture)
+  assert.ok(
+    problems.some((problem) => problem.path?.endsWith('cloudflare_zone_api_token')),
+    'manifest evaluation fails closed for a missing secret file'
+  )
 })
