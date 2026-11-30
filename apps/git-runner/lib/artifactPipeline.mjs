@@ -195,6 +195,73 @@ const PLANE_ASSET_MANIFEST_MAX = 1024 * 1024
 /** Precise probe contract identifier reported in verification metadata. */
 export const REACHABILITY_CONTRACT = 'vrt-platform-error-marker-absence-v1'
 
+/** Coarse probe transport failure classes reported in verification metadata. */
+const PROBE_CONNECT_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'EHOSTDOWN',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'EPIPE',
+])
+
+/**
+ * Internal transport failure wrapper carrying the coarse failure class. Never
+ * crosses the plane boundary as an error type; the verify loop records only
+ * the class string and a concise message.
+ */
+class ProbeTransportError extends Error {
+  /**
+   * @param {string} errorClass dns | connect | tls | timeout | other
+   * @param {string} message concise operator-safe message
+   * @param {{ cause?: unknown }} [options]
+   */
+  constructor(errorClass, message, options = {}) {
+    super(message, options)
+    this.name = 'ProbeTransportError'
+    this.probeErrorClass = errorClass
+  }
+}
+
+/**
+ * Classify a probe transport failure from the error/cause chain (including
+ * aggregate errors) without copying verbose data. Only the class string is
+ * retained: system error codes cannot carry secret material, but messages and
+ * syscall detail are deliberately not enumerated here.
+ *
+ * @param {unknown} error thrown probe failure
+ * @returns {'dns' | 'connect' | 'tls' | 'other'}
+ */
+export function classifyProbeTransport(error) {
+  /** @type {unknown[]} */
+  const queue = [error]
+  for (let scanned = 0; scanned < 16 && queue.length > 0; scanned += 1) {
+    const current = queue.shift()
+    if (!current || typeof current !== 'object') continue
+    const code = /** @type {{ code?: unknown }} */ (current).code
+    if (typeof code === 'string') {
+      if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'EAI_NODATA') return 'dns'
+      if (
+        code === 'EPROTO' ||
+        code.includes('CERT') ||
+        code.includes('TLS') ||
+        code.includes('SSL')
+      ) {
+        return 'tls'
+      }
+      if (PROBE_CONNECT_CODES.has(code)) return 'connect'
+    }
+    const cause = /** @type {{ cause?: unknown }} */ (current).cause
+    if (cause) queue.push(cause)
+    const errors = /** @type {{ errors?: unknown }} */ (current).errors
+    if (Array.isArray(errors)) queue.push(...errors)
+  }
+  return 'other'
+}
+
 /**
  * Real artifact pipeline. Validation is the trusted `of artifact verify`
  * execution; upload is exact canonical bytes to job-scoped endpoints;
@@ -210,6 +277,7 @@ export class GitArtifactPipeline {
    *   processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('./process.mjs').ProcessResult> },
    *   verifyTimeoutMs?: number,
    *   workerBaseDomain?: string | null,
+   *   probeMode?: 'public' | 'off',
    *   probeTimeoutMs?: number,
    *   probeWindowMs?: number,
    *   fetchImpl?: typeof fetch,
@@ -227,6 +295,14 @@ export class GitArtifactPipeline {
     this.processRunner = options.processRunner
     this.verifyTimeoutMs = options.verifyTimeoutMs ?? 120_000
     this.workerBaseDomain = options.workerBaseDomain ?? null
+    if (
+      options.probeMode !== undefined &&
+      options.probeMode !== 'public' &&
+      options.probeMode !== 'off'
+    ) {
+      throw new Error('probeMode must be public or off')
+    }
+    this.probeMode = options.probeMode ?? 'public'
     this.probeTimeoutMs = options.probeTimeoutMs ?? 5000
     this.probeWindowMs = options.probeWindowMs ?? 60_000
     this.fetchImpl = options.fetchImpl ?? fetch
@@ -707,13 +783,27 @@ export class GitArtifactPipeline {
    *    inside the configured window before failing.
    *
    * When no worker base domain is configured the probe cannot exist at all;
-   * the result says so explicitly instead of fabricating a success.
+   * the result says so explicitly instead of fabricating a success. When the
+   * operator has deliberately disabled the probe (`off` — the documented
+   * escape hatch for NAT/hairpin-restricted hosts where the public probe can
+   * never succeed), the result says that just as explicitly; neither record
+   * ever claims reachability.
    *
    * @param {{ job: import('./job.mjs').GitDeploymentJob, deployed: { versionId: string, artifactDigest: string, planeRevision: number }, signal?: AbortSignal }} input
    * @returns {Promise<Record<string, unknown>>}
    */
   async verifyDeployment(input) {
     const { job, deployed, signal } = input
+    if (this.probeMode === 'off') {
+      return {
+        contract: REACHABILITY_CONTRACT,
+        probe: 'disabled',
+        reachable: null,
+        detail:
+          'reachability probe disabled by operator configuration; only plane activation coordinates were confirmed',
+        versionId: deployed.versionId,
+      }
+    }
     if (this.workerBaseDomain === null) {
       return {
         contract: REACHABILITY_CONTRACT,
@@ -741,6 +831,8 @@ export class GitArtifactPipeline {
     let lastMarker = null
     /** @type {string | null} */
     let lastError = null
+    /** @type {string | null} */
+    let lastErrorClass = null
 
     for (;;) {
       throwIfAborted(signal, 'DEPLOY_VERIFY_CANCELED', 'verify')
@@ -749,6 +841,7 @@ export class GitArtifactPipeline {
         const outcome = await this.probeOnce(url, signal)
         lastStatus = outcome.status
         lastError = null
+        lastErrorClass = null
         if (outcome.platformError === null) {
           return {
             contract: REACHABILITY_CONTRACT,
@@ -769,6 +862,8 @@ export class GitArtifactPipeline {
           })
         }
         lastStatus = null
+        lastErrorClass =
+          error instanceof ProbeTransportError ? error.probeErrorClass : 'other'
         lastError = error instanceof Error ? conciseText(error.message, 200) : 'probe failed'
       }
       if (Date.now() >= deadline) break
@@ -791,6 +886,7 @@ export class GitArtifactPipeline {
           ...(lastStatus !== null ? { httpStatus: lastStatus } : {}),
           ...(lastMarker !== null ? { platformError: lastMarker } : {}),
           ...(lastError !== null ? { probeError: lastError } : {}),
+          ...(lastErrorClass !== null ? { probeErrorClass: lastErrorClass } : {}),
         },
       }
     )
@@ -808,6 +904,7 @@ export class GitArtifactPipeline {
   async probeOnce(url, signal) {
     const controller = new AbortController()
     let externallyAborted = false
+    let timedOut = false
     const onExternalAbort = () => {
       externallyAborted = true
       controller.abort()
@@ -818,7 +915,10 @@ export class GitArtifactPipeline {
     } else {
       signal?.addEventListener('abort', onExternalAbort, { once: true })
     }
-    const timeout = setTimeout(() => controller.abort(), this.probeTimeoutMs)
+    const timeout = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, this.probeTimeoutMs)
     try {
       const response = await this.fetchImpl(url, {
         method: 'GET',
@@ -849,7 +949,20 @@ export class GitArtifactPipeline {
           cause: error,
         })
       }
-      throw error
+      // Transport failures are rethrown with a coarse class so verification
+      // metadata can distinguish dns/connect/tls/timeout evidence without
+      // copying verbose syscall detail. The runner's own per-attempt deadline
+      // is the timeout class; everything else derives from error codes.
+      const detail = timedOut
+        ? 'probe attempt exceeded the per-attempt timeout'
+        : error instanceof Error
+          ? conciseText(error.message, 200)
+          : 'probe failed'
+      throw new ProbeTransportError(
+        timedOut ? 'timeout' : classifyProbeTransport(error),
+        detail,
+        { cause: error }
+      )
     } finally {
       clearTimeout(timeout)
       signal?.removeEventListener('abort', onExternalAbort)

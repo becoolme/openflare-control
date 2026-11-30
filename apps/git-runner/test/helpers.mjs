@@ -56,6 +56,7 @@ export function testConfig(overrides = {}) {
     ofBinary: '/usr/local/bin/of',
     artifactVerifyTimeoutMs: 5000,
     workerBaseDomain: null,
+    verifyProbeMode: 'public',
     verifyProbeTimeoutMs: 500,
     verifyProbeWindowMs: 1000,
     build: {

@@ -219,9 +219,17 @@ test('GitHub secret files stay disabled behind a zero-byte placeholder by defaul
   const { text, model } = renderCompose(fixture.envFile, ['tls'])
   const plane = model.services.plane
 
-  assert.equal(plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE, '')
+  assert.equal(plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE, undefined, 'plane never carries the GitHub App private key')
   assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '')
-  for (const name of ['github_app_private_key', 'github_webhook_secret']) {
+  // Least privilege in the default render: the App private key is referenced
+  // only by the inactive git-runner service, so compose prunes the secret
+  // entirely — no key material path exists anywhere in the active model.
+  assert.equal(
+    model.secrets?.github_app_private_key,
+    undefined,
+    'github_app_private_key must be pruned from renders without the gitdeploy profile'
+  )
+  for (const name of ['github_webhook_secret']) {
     const source = model.secrets?.[name]?.file
     assert.ok(source, `${name} compose secret missing`)
     assert.ok(
@@ -253,7 +261,16 @@ test('gitdeploy env binds GitHub secrets from the external config root without e
   const { text, model } = renderCompose(fixture.envFile, ['tls', 'gitdeploy'])
   const plane = model.services.plane
 
-  assert.equal(plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE, '/run/secrets/github_app_private_key')
+  assert.equal(
+    plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
+    undefined,
+    'plane must not mount the GitHub App private key: only the runner mints installation tokens'
+  )
+  assert.equal(
+    (plane.secrets ?? []).some((secret) => String(secret.source ?? secret) === 'github_app_private_key'),
+    false,
+    'plane secrets must not include github_app_private_key'
+  )
   assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '/run/secrets/github_webhook_secret')
   assert.equal(
     model.secrets?.github_app_private_key?.file,
@@ -290,6 +307,12 @@ test('gitdeploy env binds GitHub secrets from the external config root without e
   assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
   assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
   assert.equal(runner.environment?.GIT_BUILDER_MEMORY, '512m')
+  assert.equal(runner.environment?.GIT_RUNNER_VERIFY_PROBE, 'public')
+  assert.equal(
+    runner.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
+    '/run/secrets/github_app_private_key',
+    'the runner is the only service holding the GitHub App private key'
+  )
   assert.deepEqual(Object.keys(runner.networks ?? {}), ['gitdeploy'])
   assert.ok((plane.networks ?? {}).gitdeploy !== undefined, 'plane joins the narrow runner network')
   assert.ok(

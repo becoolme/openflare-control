@@ -754,6 +754,7 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | runner job workspace；宿主机与容器内使用同一绝对路径，默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700` |
 | `OPENFLARE_GIT_BUILDER_EGRESS` | `internal`（默认，无出口）或 `bridge`（允许普通 bridge 出口）；无 per-domain allowlist |
 | `OPENFLARE_GIT_BUILDER_CPUS/MEMORY/PIDS_LIMIT/TIMEOUT_MS` | ephemeral build 容器资源/超时上限，默认值分别为 `1`、`512m`、`128`、`600000` |
+| `OPENFLARE_GIT_VERIFY_PROBE` | 部署后 HTTPS reachability probe：`public`（默认）或 `off`；`off` 是 NAT/hairpin 受限主机的显式逃生门，verification 记录会如实标记 probe disabled，绝不伪造可达性 |
 | `OPENFLARE_CONFIG_ROOT` | `/var/lib/openflare` |
 | `OPENFLARE_ENV_FILE` | `/var/lib/openflare/.env` |
 | `OPENFLARE_TRAEFIK_STATIC_CONFIG` | compose mount 路径 |
@@ -1371,6 +1372,7 @@ GitHub 自动部署不改变 worker hostname 模型：
 - webhook hostname 使用 exact certificate；
 - push deployment 不触发新证书申请；
 - worker URL 在 deployment 成功前已经存在，post-deploy verification 使用 HTTPS probe。
+- probe 默认走公网 HTTPS（`GIT_RUNNER_VERIFY_PROBE=public`）；NAT/hairpin 受限主机可由 operator 显式设为 `off`，此时 job 仍如实完成，verification metadata 明确记录 probe disabled 而不伪造可达性；失败证据按 dns/connect/tls/timeout 粗分类记录，不复制 syscall 细节。
 
 ## 17. release 工程改动
 

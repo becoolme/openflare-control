@@ -160,7 +160,13 @@ function serviceFixture(overrides = {}) {
         buildCalls.push(input)
         if (typeof overrides.onBuild === 'function') overrides.onBuild(input)
         if (overrides.buildError) throw overrides.buildError
-        return {}
+        return (
+          overrides.buildOutcome ?? {
+            stdoutTail: 'build completed successfully',
+            stderrTail: '',
+            outputTruncated: false,
+          }
+        )
       },
     },
     artifactPipeline: /** @type {never} */ (artifactPipeline),
@@ -194,6 +200,12 @@ test('successful execution claims once, transitions in order, completes with dep
   assert.deepEqual(completeResult.metadata, {
     artifact: { producer: 'test' },
     verification: { probe: 'ok' },
+    buildLogTail: {
+      stdout: 'build completed successfully',
+      stderr: '',
+      outputTruncated: false,
+      complete: false,
+    },
   })
 
   assert.equal(fixture.cloneCalls.length, 1)

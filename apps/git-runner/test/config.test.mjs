@@ -262,3 +262,16 @@ test('verify and probe timeouts are bounded integers with safe defaults', () => 
     /GIT_RUNNER_VERIFY_PROBE_WINDOW_MS/
   )
 })
+
+test('verify probe mode defaults to public, accepts off, and rejects anything else', () => {
+  assert.equal(loadConfig(baseEnv()).verifyProbeMode, 'public')
+  assert.equal(loadConfig(baseEnv({ GIT_RUNNER_VERIFY_PROBE: 'off' })).verifyProbeMode, 'off')
+  assert.equal(loadConfig(baseEnv({ GIT_RUNNER_VERIFY_PROBE: 'public' })).verifyProbeMode, 'public')
+  assert.equal(loadConfig(baseEnv({ GIT_RUNNER_VERIFY_PROBE: '' })).verifyProbeMode, 'public')
+  for (const bad of ['disabled', 'none', 'true', '0', 'OFF', 'internal']) {
+    assert.throws(
+      () => loadConfig(baseEnv({ GIT_RUNNER_VERIFY_PROBE: bad })),
+      /GIT_RUNNER_VERIFY_PROBE must be public or off/
+    )
+  }
+})

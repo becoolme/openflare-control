@@ -95,7 +95,7 @@ reset_tracked_input_marks() {
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
-    OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS; do
+    OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -132,6 +132,7 @@ set_valid_inputs() {
   OPENFLARE_GIT_BUILDER_MEMORY=512m
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=128
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=600000
+  OPENFLARE_GIT_VERIFY_PROBE=public
   OPENFLARE_VERSION=v1.2.3
   OPENFLARE_BASE_DOMAIN=example.com
   OPENFLARE_WORKER_BASE_DOMAIN=example.com
@@ -265,6 +266,14 @@ test_gitdeploy_input_validation() {
   : >"$TEST_TMP/gitdeploy-input/empty-webhook-secret"
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/empty-webhook-secret"
   expect_failure_with 'webhook secret must not be empty' validate_input_configuration || return 1
+
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/webhook-secret"
+  OPENFLARE_GIT_VERIFY_PROBE=disabled
+  expect_failure_with 'OPENFLARE_GIT_VERIFY_PROBE must be public or off' validate_input_configuration || return 1
+
+  OPENFLARE_GIT_VERIFY_PROBE=off
+  validate_input_configuration
+  assert_eq off "$OPENFLARE_GIT_VERIFY_PROBE" 'probe off accepted' || return 1
   set_valid_inputs
 }
 
@@ -715,6 +724,7 @@ test_gitdeploy_env_and_secret_files() {
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_BUILDER_EGRESS=internal' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_BUILDER_MEMORY=512m' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_VERIFY_PROBE=public' || return 1
   if grep -Eq '^GIT_RUNNER_TOKEN=|^PLANE_GIT_RUNNER_TOKEN=' "$OPENFLARE_ENV_FILE"; then
     test_fail 'raw scoped runner token rendered into env file'
     return 1

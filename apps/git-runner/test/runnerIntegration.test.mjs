@@ -56,6 +56,8 @@ function planeHttpDouble(options = {}) {
       headers: { 'content-type': 'application/json' },
     })
 
+  /** @type {string[]} */
+  const probeCalls = []
   /** @type {string | null} */
   let cancelRevealedAt = null
   /** @type {typeof fetch} */
@@ -63,6 +65,7 @@ function planeHttpDouble(options = {}) {
     const target = new URL(String(url))
     // The verification probe is the only non-plane traffic.
     if (!target.hostname.endsWith('plane.test')) {
+      probeCalls.push(target.href)
       if (options.probeFail) throw new Error('connect ECONNREFUSED')
       if (options.probeHangs) {
         return new Promise((resolve, reject) => {
@@ -180,7 +183,7 @@ function planeHttpDouble(options = {}) {
     }
     return json({ data: null, error: { code: 'NOT_FOUND', message: `unknown ${path}` } }, 404)
   }
-  return { calls, fetchImpl, resolution }
+  return { calls, probeCalls, fetchImpl, resolution }
 }
 
 /**
@@ -243,6 +246,7 @@ async function integrationFixture(options = {}) {
     processRunner: /** @type {never} */ (processRunner),
     verifyTimeoutMs: 5000,
     workerBaseDomain: 'workers.example.test',
+    probeMode: /** @type {'public' | 'off' | undefined} */ (options.probeMode),
     probeTimeoutMs: 500,
     probeWindowMs: 50,
     fetchImpl: /** @type {never} */ (plane.fetchImpl),
@@ -276,7 +280,13 @@ async function integrationFixture(options = {}) {
       /** @param {Record<string, unknown>} input */
       async execute(input) {
         buildCalls.push(input)
-        return {}
+        return (
+          options.buildOutcome ?? {
+            stdoutTail: 'of build: artifact written',
+            stderrTail: '',
+            outputTruncated: false,
+          }
+        )
       },
     },
     artifactPipeline,
@@ -387,6 +397,14 @@ test('full real-pipeline execution: exact API sequence, exact bytes, honest comp
     assert.equal(verification.reachable, true)
     assert.equal(verification.hostname, 'demo-worker.workers.example.test')
     assert.equal(verification.contract, 'vrt-platform-error-marker-absence-v1')
+
+    // The bounded build log tail crosses into completion metadata in its
+    // honest tail-only shape — never presented as a complete log.
+    const buildLogTail = /** @type {Record<string, unknown>} */ (metadata.buildLogTail)
+    assert.equal(buildLogTail.stdout, 'of build: artifact written')
+    assert.equal(buildLogTail.stderr, '')
+    assert.equal(buildLogTail.outputTruncated, false)
+    assert.equal(buildLogTail.complete, false)
 
     // The verifier executed exactly once with the trusted binary identity.
     assert.equal(harness.processCalls.length, 1)
@@ -551,6 +569,36 @@ test('upload-stage fencing rejection is exact CANCELED without any deploy ambigu
     const failBody = /** @type {Record<string, unknown>} */ (fail?.body)
     assert.equal(failBody.errorCode, 'CANCELED')
     assert.equal(harness.plane.calls.some((call) => call.path.endsWith('/deploy')), false)
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+test('operator-disabled probe completes honestly without claiming reachability', async () => {
+  // NAT/hairpin escape hatch: activation coordinates are real and completion
+  // is reported, but the verification record states the probe was disabled —
+  // it never fabricates reachability and the probe URL is never even fetched.
+  const harness = await integrationFixture({
+    plane: { claimJob: testJob() },
+    probeMode: 'off',
+  })
+  try {
+    const result = await harness.service.runOnce()
+    assert.equal(result.outcome, 'succeeded')
+    const complete = harness.plane.calls.find((call) => call.path.endsWith('/complete'))
+    const completeBody = /** @type {Record<string, unknown>} */ (complete?.body)
+    assert.equal(completeBody.versionId, `gd-${testDeploymentId}-1`)
+    const metadata = /** @type {Record<string, unknown>} */ (completeBody.metadata)
+    const verification = /** @type {Record<string, unknown>} */ (metadata.verification)
+    assert.equal(verification.probe, 'disabled')
+    assert.equal(verification.reachable, null)
+    assert.equal(verification.hostname, undefined)
+    assert.match(
+      /** @type {string} */ (verification.detail),
+      /disabled by operator configuration/
+    )
+    // No probe fetch was ever attempted.
+    assert.deepEqual(harness.plane.probeCalls, [])
   } finally {
     await harness.cleanup()
   }
