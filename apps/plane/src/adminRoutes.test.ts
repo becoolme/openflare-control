@@ -440,7 +440,7 @@ maybe('management API edges', () => {
       (
         await call(app, 'POST', `${base}/d1-ops`, {
           databaseId: 'a'.repeat(26),
-          kind: 'DROP',
+          kind: 'EXECUTE',
           payload: {},
           expiresAt: 1e15,
         })
@@ -450,15 +450,26 @@ maybe('management API edges', () => {
       (
         await call(app, 'POST', `${base}/d1-ops`, {
           databaseId: 'a'.repeat(26),
-          kind: 'DROP',
+          kind: 'EXECUTE',
           payload: {},
         })
       ).status
     ).toBe(404)
+    // Manual DROP would bypass the resource DELETE lifecycle (reference
+    // scanning, purge-pending state, catalog retirement and advisory locks).
+    expect(
+      (
+        await call(app, 'POST', `${base}/d1-ops`, {
+          databaseId,
+          kind: 'DROP',
+          payload: {},
+        })
+      ).status
+    ).toBe(400)
     const op = await call(app, 'POST', `${base}/d1-ops`, {
       databaseId,
-      kind: 'DROP',
-      payload: {},
+      kind: 'EXECUTE',
+      payload: { sql: 'select 1' },
     })
     expect(op.status).toBe(201)
     const pulled = (await (
@@ -1044,9 +1055,7 @@ maybe('management API edges', () => {
     expect((await call(failApp, 'DELETE', `/api/v1/teams/${doomed}`)).status).toBe(200)
   })
 
-  it('clears ops when a single resource is deleted', async () => {
-    // Re-created deterministic ids must not resurrect ops minted against the
-    // deleted row — each scoped delete takes its pending ops with it.
+  it('retires a dropped D1 catalog row only after a successful purge ack', async () => {
     const db = await call(app, 'POST', `${base}/d1/databases`, {
       teamId: team,
       name: `opd-db-${suffix}`,
@@ -1058,14 +1067,38 @@ maybe('management API edges', () => {
       kind: 'EXECUTE',
       payload: { sql: 'select 1' },
     })
-    expect((await call(app, 'DELETE', `${base}/d1/databases/${databaseId}`)).status).toBe(200)
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      cell,
+      JSON.stringify({ d1: true, d1CellOps: true }),
+    ])
+    const drop = await call(app, 'DELETE', `${base}/d1/databases/${databaseId}`)
+    expect(drop.status).toBe(202)
+    expect(drop.body.data.status).toBe('PURGE_PENDING')
+    const dupe = await call(app, 'DELETE', `${base}/d1/databases/${databaseId}`)
+    expect(dupe.status).toBe(202)
+    expect(dupe.body.data.opId).toBe(drop.body.data.opId)
+    const [dropOp] = (
+      await pool.query(
+        `select seq from plane_cell_ops
+          where cell_id=$1 and kind='DROP' and resource_key=$2 and payload->>'kind'='d1'`,
+        [cell, databaseId]
+      )
+    ).rows
+    expect(dropOp).toBeTruthy()
+    const ack = await call(app, 'POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+      acks: [{ seq: Number(dropOp.seq), status: 'DONE', result: { success: true, dropped: true } }],
+    })
+    expect(ack.status).toBe(200)
+    expect((await call(app, 'GET', `${base}/d1/databases/${databaseId}`)).status).toBe(404)
+    // Random per-incarnation ids make the old deterministic-id op-resurrection
+    // attack impossible; historical op rows remain audit data, not ownership.
     expect(
       (
         await pool.query('select count(*)::int as n from plane_d1_ops where database_id=$1', [
           databaseId,
         ])
       ).rows[0]!.n
-    ).toBe(0)
+    ).toBe(1)
     expect((await call(app, 'DELETE', `${base}/d1/databases/${databaseId}`)).status).toBe(404)
 
     const ns = await call(app, 'POST', `${base}/kv/namespaces`, {

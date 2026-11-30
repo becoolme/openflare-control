@@ -1,5 +1,5 @@
 import type { Hono } from 'hono'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
 import {
@@ -13,7 +13,9 @@ import {
   requireTeam,
   rows,
   teamId,
+  withAdvisoryLocks,
 } from '../context.js'
+import { enqueueVrtSqlDrop } from './vrtSqlDrop.js'
 
 export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/d1/databases', async (c) => {
@@ -34,17 +36,35 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       z.object({ teamId, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) }).strict(),
       await readJson(c)
     )
-    const id = generatedId(`${cell}:${body.teamId}:d1:${body.name}`)
     await requireTeam(deps, body.teamId)
-    await deps.pool.query(
+    const [existing] = await rows(
+      deps,
+      `select * from plane_d1_databases
+        where team_id=$1 and cluster_id=$2 and name=$3`,
+      [body.teamId, cell, body.name]
+    )
+    if (existing) return c.json({ data: { database: existing } }, 200)
+    // Random per-incarnation ids: delete + re-create must not reopen a
+    // dropped physical database while its purge is still converging.
+    const id = generatedId(
+      `${cell}:${body.teamId}:d1:${body.name}:${randomBytes(8).toString('hex')}`
+    )
+    const inserted = await deps.pool.query(
       `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
-       values ($1,$2,$3,$4) on conflict (database_id) do nothing`,
+       values ($1,$2,$3,$4)
+       on conflict (team_id, cluster_id, name) do nothing
+       returning *`,
       [id, body.teamId, cell, body.name]
     )
-    const [database] = await rows(deps, 'select * from plane_d1_databases where database_id=$1', [
-      id,
-    ])
-    return c.json({ data: { database } }, 201)
+    if (inserted.rows.length > 0) return c.json({ data: { database: inserted.rows[0] } }, 201)
+    const [raced] = await rows(
+      deps,
+      `select * from plane_d1_databases
+        where team_id=$1 and cluster_id=$2 and name=$3`,
+      [body.teamId, cell, body.name]
+    )
+    if (!raced) throw new VrtControlError(409, 'D1 database id collision; retry create')
+    return c.json({ data: { database: raced } }, 200)
   })
 
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
@@ -60,25 +80,38 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.delete('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
     const cell = c.req.param('cellId')
     const id = parse(databaseId, c.req.param('databaseId'))
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      // Ops key on the database id — a deterministic id re-created later
-      // must not resurrect ops minted against the deleted database.
-      await client.query('delete from plane_d1_ops where cell_id=$1 and database_id=$2', [cell, id])
-      const deleted = await client.query(
-        'delete from plane_d1_databases where database_id=$1 and cluster_id=$2',
+    return withAdvisoryLocks(deps, [`d1:${id}`], async () => {
+      const [database] = await rows(
+        deps,
+        'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
         [id, cell]
       )
-      await client.query('commit')
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'D1 database not found')
-      return c.json({ data: { deleted: true } })
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
+      if (!database) throw new VrtControlError(404, 'D1 database not found')
+      const [referenced] = await rows(
+        deps,
+        `select 1
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and binding->>'type'='D1'
+          and binding->>'resourceId'=$2
+        limit 1`,
+        [cell, id]
+      )
+      if (referenced) throw new VrtControlError(409, 'D1 database is referenced by a version')
+      const op = await enqueueVrtSqlDrop(deps, cell, {
+        kind: 'd1',
+        id,
+        tenantId: String(database.team_id),
+      })
+      return c.json(
+        { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },
+        202
+      )
+    })
   })
 
   app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/query', async (c) => {
