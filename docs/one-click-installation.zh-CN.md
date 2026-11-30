@@ -1341,7 +1341,7 @@ openflare-git-runner    # job executor
 openflare-git-builder   # ephemeral build image
 ```
 
-当前 compose 尚未包含这两个服务/镜像；仅包含 plane 的 GitHub secret mount 和 hooks ingress preparation。updater reconcile 当前也只管理 `edge-routes.yml`，不管理可选的 `github-webhook.yml`。因此 `gitdeploy` end-to-end 仍必须 fail closed，不得把 webhook 入队能力宣传为完整自动部署。
+当前 compose 尚未包含这两个服务/镜像；仅包含 plane 的 GitHub secret mount 和 hooks ingress preparation。updater reconcile 已能按 installer 契约渲染、发布、清理和回滚可选的 `github-webhook.yml`，但尚不能执行构建/部署。因此 `gitdeploy` end-to-end 仍必须 fail closed，不得把 webhook 入队能力宣传为完整自动部署。
 
 目标要求：
 

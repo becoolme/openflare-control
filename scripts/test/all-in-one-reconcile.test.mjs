@@ -9,11 +9,14 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -38,7 +41,13 @@ const templateDir = join(repoRoot, 'deploy', 'docker', 'all-in-one', 'traefik')
 const TARGET = 'v1.2.3'
 const DB_PASSWORD = 'postgres-secret-0123456789abcdef-never-print'
 
-function makeFixture({ edgeMode = 'dns-only', trustedIps = '', apiHost = 'api.example.com' } = {}) {
+function makeFixture({
+  edgeMode = 'dns-only',
+  trustedIps = '',
+  apiHost = 'api.example.com',
+  gitDeploy = false,
+  webhookHost = 'hooks.example.com',
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-reconcile-test-'))
   const repo = join(dir, 'release')
   const configRoot = join(dir, 'config-root')
@@ -46,7 +55,11 @@ function makeFixture({ edgeMode = 'dns-only', trustedIps = '', apiHost = 'api.ex
   mkdirSync(join(repo, 'deploy', 'docker', 'all-in-one', 'traefik'), { recursive: true })
   mkdirSync(join(repo, 'scripts'), { recursive: true })
   mkdirSync(dirname(envFile), { recursive: true })
-  for (const file of ['traefik.template.yml', 'edge-routes.template.yml']) {
+  for (const file of [
+    'traefik.template.yml',
+    'edge-routes.template.yml',
+    'github-webhook.template.yml',
+  ]) {
     copyFileSync(
       join(templateDir, file),
       join(repo, 'deploy', 'docker', 'all-in-one', 'traefik', file)
@@ -78,7 +91,7 @@ function makeFixture({ edgeMode = 'dns-only', trustedIps = '', apiHost = 'api.ex
     'TRAEFIK_LOG_LEVEL=WARN',
     'OPENFLARE_CREATE_DNS_RECORDS=0',
     'OPENFLARE_ENABLE_UPDATER=0',
-    'OPENFLARE_ENABLE_GIT_DEPLOY=0',
+    `OPENFLARE_ENABLE_GIT_DEPLOY=${gitDeploy ? 1 : 0}`,
     `OPENFLARE_CLOUDFLARE_EDGE_MODE=${edgeMode}`,
     `OPENFLARE_TRAEFIK_TRUSTED_IPS=${trustedIps}`,
     'WORKERS_DOMAIN=example.com',
@@ -88,10 +101,20 @@ function makeFixture({ edgeMode = 'dns-only', trustedIps = '', apiHost = 'api.ex
   if (apiHost) {
     lines.push(`OPENFLARE_API_HOST=${apiHost}`, `PLANE_API_HOST=${apiHost}`)
   }
+  if (gitDeploy) {
+    lines.push(
+      `OPENFLARE_GITHUB_WEBHOOK_HOST=${webhookHost}`,
+      'OPENFLARE_GITHUB_APP_ID=123456',
+      `OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=${join(configRoot, 'secrets', 'github_app_private_key')}`,
+      `OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=${join(configRoot, 'secrets', 'github_webhook_secret')}`,
+      'GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key',
+      'GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret'
+    )
+  }
   lines.push(
     'VRT_TLS_EMAIL=admin@example.com',
     'PLANE_RESERVED_WORKER_LABELS=console,api,www',
-    'COMPOSE_PROFILES=tls',
+    `COMPOSE_PROFILES=tls${gitDeploy ? ',gitdeploy' : ''}`,
     'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token',
     'CF_DNS_API_TOKEN_FILE=/run/secrets/cloudflare_dns_api_token',
     'PLANE_ADMIN_TOKEN=plane-admin-token-0123456789abcdef',
@@ -111,6 +134,16 @@ function makeFixture({ edgeMode = 'dns-only', trustedIps = '', apiHost = 'api.ex
   writeFileSync(envFile, lines.join('\n'), { mode: 0o600 })
   chmodSync(envFile, 0o600)
   return { dir, repo, configRoot, envFile, staticConfig, dynamicDir }
+}
+
+function rewriteFixtureEnv(fixture, replacements) {
+  let env = readFileSync(fixture.envFile, 'utf8')
+  for (const [from, to] of replacements) {
+    if (!env.includes(from)) throw new Error(`fixture env does not contain ${from}`)
+    env = env.replace(from, to)
+  }
+  writeFileSync(fixture.envFile, env, { mode: 0o600 })
+  chmodSync(fixture.envFile, 0o600)
 }
 
 function composeSpawn(calls, { failOnCall = null, stderr = '' } = {}) {
@@ -247,7 +280,7 @@ test('reconcile renders Traefik config, validates compose, and preserves the env
   assert.equal(
     existsSync(join(fixture.dynamicDir, 'github-webhook.yml')),
     false,
-    'baseline reconcile must not create webhook ingress while gitdeploy end-to-end is unavailable'
+    'baseline reconcile must not create webhook ingress while gitdeploy is disabled'
   )
   assert.equal(readFileSync(fixture.envFile, 'utf8'), beforeEnv, 'env byte content is untouched')
   assert.equal(fileMode(fixture.envFile), '600')
@@ -369,6 +402,333 @@ test('missing secrets fail before rendering or publication and never create repl
   assert.match(readFileSync(fixture.envFile, 'utf8'), /^PLANE_ADMIN_TOKEN=$/m)
 })
 
+// --- Optional GitHub webhook ingress lifecycle ---
+//
+// The installer renders github-webhook.yml into the dynamic directory when
+// gitdeploy ingress preparation is enabled and removes it when disabled.
+// Upgrade-time reconcile must regenerate exactly that state inside the same
+// atomic transaction as the mandatory outputs.
+
+test('enabled gitdeploy renders the exact webhook route atomically with the other outputs', () => {
+  const fixture = makeFixture({ gitDeploy: true })
+  const beforeEnv = readFileSync(fixture.envFile, 'utf8')
+  const { result, calls } = runFixture(fixture)
+
+  assert.equal(result.input.gitDeployEnabled, true)
+  assert.equal(result.input.githubWebhookHost, 'hooks.example.com')
+  assert.equal(result.webhookConfig, join(fixture.dynamicDir, 'github-webhook.yml'))
+  assert.equal(calls.length, 1, 'first reconcile has only post-publish compose validation')
+  assert.deepEqual(
+    calls[0].args.flatMap((arg, index) => (arg === '--profile' ? [calls[0].args[index + 1]] : [])),
+    ['tls', 'gitdeploy'],
+    'compose validation runs with the installer-written profiles'
+  )
+
+  const webhook = readFileSync(join(fixture.dynamicDir, 'github-webhook.yml'), 'utf8')
+  assert.match(
+    webhook,
+    /rule: 'Host\(`hooks\.example\.com`\) && Path\(`\/api\/integrations\/github\/webhook`\) && Method\(`POST`\)'/
+  )
+  assert.match(webhook, /service: plane-github-webhook/)
+  assert.match(webhook, /url: 'http:\/\/plane:8787'/)
+  assert.equal(webhook.includes('/api/v1'), false, 'webhook render must not expose the plane API')
+  assert.equal(webhook.includes('PathPrefix('), false, 'webhook render must not use a prefix')
+  assert.equal(webhook.includes('{{'), false, 'webhook render has no unresolved placeholder')
+  assert.equal(fileMode(join(fixture.dynamicDir, 'github-webhook.yml')), '644')
+
+  // The tenant wildcard must not swallow the exact webhook host: the exact
+  // exclusion is rendered after the console/api exclusions, mirroring the
+  // installer exclusion ordering.
+  const dynamicRendered = readFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'utf8')
+  assert.match(dynamicRendered, /&& !Host\(`hooks\.example\.com`\)/)
+  const tenantRule = dynamicRendered
+    .split('\n')
+    .find((line) => line.includes('Host(`*.example.com`)'))
+  assert.ok(tenantRule, 'tenant wildcard rule is rendered')
+  assert.ok(
+    tenantRule.indexOf('!Host(`api.example.com`)') <
+      tenantRule.indexOf('!Host(`hooks.example.com`)'),
+    'webhook exclusion follows the api exclusion'
+  )
+  assert.ok(
+    tenantRule.indexOf('!Host(`hooks.example.com`)') <
+      tenantRule.indexOf('!Host(`www.example.com`)'),
+    'webhook exclusion precedes reserved-label exclusions'
+  )
+  assert.equal(readFileSync(fixture.envFile, 'utf8'), beforeEnv, 'env byte content is untouched')
+})
+
+test('disabled gitdeploy removes a stale webhook route inside the transaction', () => {
+  const fixture = makeFixture()
+  mkdirSync(fixture.dynamicDir, { recursive: true })
+  writeFileSync(join(fixture.dynamicDir, 'github-webhook.yml'), 'stale webhook route\n')
+
+  const { result } = runFixture(fixture)
+  assert.equal(result.input.gitDeployEnabled, false)
+  assert.equal(result.webhookConfig, null)
+  assert.equal(
+    existsSync(join(fixture.dynamicDir, 'github-webhook.yml')),
+    false,
+    'stale webhook route is removed when gitdeploy is disabled'
+  )
+  assert.match(readFileSync(fixture.staticConfig, 'utf8'), /provider: 'cloudflare'/)
+})
+
+test('disabled gitdeploy removes a stale symlinked webhook route without following it', () => {
+  const fixture = makeFixture()
+  mkdirSync(fixture.dynamicDir, { recursive: true })
+  const target = join(fixture.dir, 'operator-owned-target.yml')
+  writeFileSync(target, 'operator owned content\n')
+  symlinkSync(target, join(fixture.dynamicDir, 'github-webhook.yml'))
+
+  runFixture(fixture)
+  assert.equal(
+    existsSync(join(fixture.dynamicDir, 'github-webhook.yml')),
+    false,
+    'stale symlink is removed'
+  )
+  assert.equal(
+    lstatSync(join(fixture.dynamicDir, 'github-webhook.yml'), { throwIfNoEntry: false }),
+    undefined,
+    'the symlink itself is gone'
+  )
+  assert.equal(
+    readFileSync(target, 'utf8'),
+    'operator owned content\n',
+    'the symlink target is never touched'
+  )
+})
+
+test('a stale non-file webhook route refuses the removal before any mutation', () => {
+  const fixture = makeFixture()
+  mkdirSync(join(fixture.dynamicDir, 'github-webhook.yml'), { recursive: true })
+
+  assert.throws(() => runFixture(fixture), /refusing to remove non-file GitHub webhook route/)
+  assert.equal(existsSync(fixture.staticConfig), false, 'static config was never written')
+  assert.equal(
+    existsSync(join(fixture.dynamicDir, 'edge-routes.yml')),
+    false,
+    'dynamic config was never written'
+  )
+  assert.ok(
+    statSync(join(fixture.dynamicDir, 'github-webhook.yml')).isDirectory(),
+    'the directory is left untouched'
+  )
+})
+
+test('post-publish compose failure rolls the enabled webhook render back with the other outputs', () => {
+  const fixture = makeFixture({ gitDeploy: true })
+  mkdirSync(dirname(fixture.staticConfig), { recursive: true })
+  mkdirSync(fixture.dynamicDir, { recursive: true })
+  writeFileSync(fixture.staticConfig, 'old static\n')
+  writeFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'old dynamic\n')
+  writeFileSync(join(fixture.dynamicDir, 'github-webhook.yml'), 'old webhook\n')
+
+  const calls = []
+  assert.throws(
+    () =>
+      runReconcile({
+        envFile: fixture.envFile,
+        configRoot: fixture.configRoot,
+        targetVersion: TARGET,
+        repo: fixture.repo,
+        validateScriptRepo: false,
+        spawnImpl: composeSpawn(calls, {
+          failOnCall: 2,
+          stderr: `compose failed while reading POSTGRES_PASSWORD=${DB_PASSWORD}`,
+        }),
+      }),
+    (error) => {
+      assert.equal(error.code, 'E_RECONCILE_COMPOSE')
+      assert.equal(error.message.includes(DB_PASSWORD), false, 'secret leaked into compose error')
+      return true
+    }
+  )
+  assert.equal(calls.length, 2, 'pre-existing config gets preflight and post-publish validation')
+  assert.equal(readFileSync(fixture.staticConfig, 'utf8'), 'old static\n')
+  assert.equal(readFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'utf8'), 'old dynamic\n')
+  assert.equal(
+    readFileSync(join(fixture.dynamicDir, 'github-webhook.yml'), 'utf8'),
+    'old webhook\n',
+    'webhook route is rolled back byte-for-byte with the other generated files'
+  )
+})
+
+test('post-publish compose failure restores a removed stale webhook route', () => {
+  const fixture = makeFixture()
+  mkdirSync(dirname(fixture.staticConfig), { recursive: true })
+  mkdirSync(fixture.dynamicDir, { recursive: true })
+  writeFileSync(fixture.staticConfig, 'old static\n')
+  writeFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'old dynamic\n')
+  writeFileSync(join(fixture.dynamicDir, 'github-webhook.yml'), 'stale webhook\n')
+
+  assert.throws(
+    () =>
+      runFixture(fixture, {
+        failOnCall: 2,
+        stderr: 'post-publish validation failed',
+      }),
+    /docker compose config failed/
+  )
+  assert.equal(
+    readFileSync(join(fixture.dynamicDir, 'github-webhook.yml'), 'utf8'),
+    'stale webhook\n',
+    'the removed stale route is restored because the whole transaction rolls back'
+  )
+  assert.equal(readFileSync(fixture.staticConfig, 'utf8'), 'old static\n')
+  assert.equal(readFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'utf8'), 'old dynamic\n')
+})
+
+test('post-publish compose failure restores a removed stale webhook symlink', () => {
+  const fixture = makeFixture()
+  mkdirSync(dirname(fixture.staticConfig), { recursive: true })
+  mkdirSync(fixture.dynamicDir, { recursive: true })
+  writeFileSync(fixture.staticConfig, 'old static\n')
+  writeFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'old dynamic\n')
+  const target = join(fixture.dir, 'operator-owned-target.yml')
+  writeFileSync(target, 'operator owned content\n')
+  symlinkSync(target, join(fixture.dynamicDir, 'github-webhook.yml'))
+
+  assert.throws(
+    () =>
+      runFixture(fixture, {
+        failOnCall: 2,
+        stderr: 'post-publish validation failed',
+      }),
+    /docker compose config failed/
+  )
+  const restored = lstatSync(join(fixture.dynamicDir, 'github-webhook.yml'))
+  assert.equal(restored.isSymbolicLink(), true, 'the removed symlink is restored as a symlink')
+  assert.equal(
+    readlinkSync(join(fixture.dynamicDir, 'github-webhook.yml')),
+    target,
+    'the restored symlink points at the original target'
+  )
+})
+
+test('disabling gitdeploy leaves no stale optional route or tenant exclusion behind', () => {
+  const fixture = makeFixture({ gitDeploy: true })
+  runFixture(fixture)
+  assert.equal(existsSync(join(fixture.dynamicDir, 'github-webhook.yml')), true)
+  assert.match(
+    readFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'utf8'),
+    /&& !Host\(`hooks\.example\.com`\)/
+  )
+
+  // The operator disables the feature exactly the way the installer would
+  // write it: flag flips to 0, the gitdeploy profile and the webhook inputs
+  // disappear from the env file.
+  rewriteFixtureEnv(fixture, [
+    ['OPENFLARE_ENABLE_GIT_DEPLOY=1', 'OPENFLARE_ENABLE_GIT_DEPLOY=0'],
+    ['COMPOSE_PROFILES=tls,gitdeploy', 'COMPOSE_PROFILES=tls'],
+  ])
+  const env = readFileSync(fixture.envFile, 'utf8')
+  writeFileSync(
+    fixture.envFile,
+    env
+      .split('\n')
+      .filter(
+        (line) =>
+          !line.startsWith('OPENFLARE_GITHUB_WEBHOOK_HOST=') &&
+          !line.startsWith('OPENFLARE_GITHUB_APP_ID=') &&
+          !line.startsWith('OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=') &&
+          !line.startsWith('OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=') &&
+          !line.startsWith('GITHUB_APP_PRIVATE_KEY_FILE=') &&
+          !line.startsWith('GITHUB_WEBHOOK_SECRET_FILE=')
+      )
+      .join('\n'),
+    { mode: 0o600 }
+  )
+  chmodSync(fixture.envFile, 0o600)
+
+  const { result } = runFixture(fixture)
+  assert.equal(result.webhookConfig, null)
+  assert.equal(
+    existsSync(join(fixture.dynamicDir, 'github-webhook.yml')),
+    false,
+    'the optional route does not outlive the feature flag'
+  )
+  const dynamicRendered = readFileSync(join(fixture.dynamicDir, 'edge-routes.yml'), 'utf8')
+  assert.equal(
+    dynamicRendered.includes('hooks.example.com'),
+    false,
+    'the tenant exclusion for the webhook host is gone'
+  )
+  const dynamicRules = dynamicRendered.split('\n').filter((line) => /^\s*rule:/.test(line))
+  assert.equal(
+    dynamicRules.some((line) => line.includes('/api/v1')),
+    false
+  )
+})
+
+test('enabled gitdeploy without a webhook host fails closed before any mutation', () => {
+  const fixture = makeFixture({ gitDeploy: true })
+  rewriteFixtureEnv(fixture, [['OPENFLARE_GITHUB_WEBHOOK_HOST=hooks.example.com', '']])
+  assert.throws(() => runFixture(fixture), /OPENFLARE_GITHUB_WEBHOOK_HOST/)
+  assert.equal(existsSync(fixture.staticConfig), false)
+  assert.equal(existsSync(join(fixture.dynamicDir, 'edge-routes.yml')), false)
+  assert.equal(existsSync(join(fixture.dynamicDir, 'github-webhook.yml')), false)
+})
+
+test('gitdeploy input validation rejects corrupt flags and conflicting webhook hosts', () => {
+  for (const [replacement, pattern] of [
+    ['OPENFLARE_ENABLE_GIT_DEPLOY=yes', /must be exactly 0 or 1/],
+    ['OPENFLARE_ENABLE_GIT_DEPLOY=', /must be exactly 0 or 1/],
+  ]) {
+    const fixture = makeFixture()
+    rewriteFixtureEnv(fixture, [['OPENFLARE_ENABLE_GIT_DEPLOY=0', replacement]])
+    assert.throws(() => runFixture(fixture), pattern)
+    assert.equal(existsSync(fixture.staticConfig), false)
+  }
+
+  for (const [host, pattern] of [
+    ['console.example.com', /must differ from OPENFLARE_CONSOLE_HOST/],
+    ['api.example.com', /must differ from OPENFLARE_API_HOST/],
+    ['example.com', /must not be the base domain apex|must not be the worker base domain/],
+    ['deep.hooks.example.com', /multi-level name below/],
+    ['INVALID HOST', /not a normalized lowercase/],
+  ]) {
+    const fixture = makeFixture({ gitDeploy: true, webhookHost: host })
+    assert.throws(() => runFixture(fixture), pattern, `expected ${pattern} for host ${host}`)
+    assert.equal(existsSync(fixture.staticConfig), false)
+    assert.equal(existsSync(join(fixture.dynamicDir, 'github-webhook.yml')), false)
+  }
+})
+
+test('enabled gitdeploy fails closed when the target checkout lacks the webhook template', () => {
+  const fixture = makeFixture({ gitDeploy: true })
+  rmSync(
+    join(fixture.repo, 'deploy', 'docker', 'all-in-one', 'traefik', 'github-webhook.template.yml')
+  )
+  assert.throws(() => runFixture(fixture), /GitHub webhook route template/)
+  assert.equal(existsSync(fixture.staticConfig), false)
+  assert.equal(existsSync(join(fixture.dynamicDir, 'github-webhook.yml')), false)
+})
+
+test('an absent enable key means disabled and still removes the stale route', () => {
+  const fixture = makeFixture()
+  const env = readFileSync(fixture.envFile, 'utf8')
+  writeFileSync(
+    fixture.envFile,
+    env
+      .split('\n')
+      .filter((line) => !line.startsWith('OPENFLARE_ENABLE_GIT_DEPLOY='))
+      .join('\n'),
+    { mode: 0o600 }
+  )
+  chmodSync(fixture.envFile, 0o600)
+  mkdirSync(fixture.dynamicDir, { recursive: true })
+  writeFileSync(join(fixture.dynamicDir, 'github-webhook.yml'), 'stale webhook route\n')
+
+  const { result } = runFixture(fixture)
+  assert.equal(result.input.gitDeployEnabled, false)
+  assert.equal(
+    existsSync(join(fixture.dynamicDir, 'github-webhook.yml')),
+    false,
+    'legacy env files without the key are treated as disabled and cleaned up'
+  )
+})
+
 // --- Machine-checked updater manifest versus reconcile contract coverage ---
 //
 // The updater evaluates apps/updater/release-requirements.json before touching
@@ -414,6 +774,7 @@ function contractFixture() {
     ['TRAEFIK_LOG_LEVEL', 'WARN'],
     ['PLANE_RESERVED_WORKER_LABELS', 'console,api,www'],
     ['COMPOSE_PROFILES', 'tls,update'],
+    ['OPENFLARE_ENABLE_GIT_DEPLOY', '0'],
     ['OPENFLARE_CLOUDFLARE_EDGE_MODE', 'dns-only'],
     ['OPENFLARE_TRAEFIK_TRUSTED_IPS', ''],
     ['PLANE_ADMIN_TOKEN', 'plane-admin-token-fixture'],
@@ -435,14 +796,23 @@ function fixtureValues(fixture, { without = [], overrides = {} } = {}) {
   for (const [key, value] of fixture.pairs) {
     if (!without.includes(key)) values.set(key, overrides[key] ?? value)
   }
+  // Overrides may introduce keys the baseline fixture does not carry at all
+  // (for example gitdeploy inputs on top of the disabled baseline).
+  for (const [key, value] of Object.entries(overrides)) {
+    if (!values.has(key) && !without.includes(key)) values.set(key, value)
+  }
   return values
 }
 
 function fixtureEnvText(fixture, { without = [], overrides = {} } = {}) {
-  return `${fixture.pairs
+  const lines = fixture.pairs
     .filter(([key]) => !without.includes(key))
     .map(([key, value]) => `${key}=${overrides[key] ?? value}`)
-    .join('\n')}\n`
+  const baselineKeys = new Set(fixture.pairs.map(([key]) => key))
+  for (const [key, value] of Object.entries(overrides)) {
+    if (!baselineKeys.has(key) && !without.includes(key)) lines.push(`${key}=${value}`)
+  }
+  return `${lines.join('\n')}\n`
 }
 
 function extractWith(fixture, options) {
@@ -459,7 +829,7 @@ function evaluateManifest(fixture, options) {
     envText: fixtureEnvText(fixture, options),
     envFile: fixture.envFile,
     configRoot: fixture.configRoot,
-    activeProfiles: ['tls', 'update'],
+    activeProfiles: options?.activeProfiles ?? ['tls', 'update'],
   })
 }
 
@@ -640,6 +1010,111 @@ test('conditional trusted-IP requirement matches the reconcile edge-mode contrac
     }),
     [],
     'dns-only legitimately omits trusted CIDRs'
+  )
+})
+
+test('conditional webhook-host requirement matches the reconcile gitdeploy contract', async () => {
+  const fixture = contractFixture()
+  const manifest = contractManifest()
+
+  // Probe reconcile empirically: the exact webhook host is required precisely
+  // when the enable flag is 1. Disabled — explicit 0 or a legacy env file
+  // without the key — never requires it.
+  assert.throws(
+    () => extractWith(fixture, { overrides: { OPENFLARE_ENABLE_GIT_DEPLOY: '1' } }),
+    (error) => {
+      assert.match(error.message, /OPENFLARE_GITHUB_WEBHOOK_HOST/)
+      return true
+    },
+    'enabled gitdeploy without the webhook host fails closed'
+  )
+  const enabledInput = extractWith(fixture, {
+    overrides: {
+      OPENFLARE_ENABLE_GIT_DEPLOY: '1',
+      OPENFLARE_GITHUB_WEBHOOK_HOST: 'hooks.example.com',
+    },
+  })
+  assert.equal(enabledInput.gitDeployEnabled, true)
+  assert.equal(enabledInput.githubWebhookHost, 'hooks.example.com')
+  assert.ok(
+    enabledInput.tenantExclusions.includes(' && !Host(`hooks.example.com`)'),
+    'enabled gitdeploy adds the exact webhook host to the tenant exclusions'
+  )
+  for (const disabled of [{}, { overrides: { OPENFLARE_ENABLE_GIT_DEPLOY: '0' } }]) {
+    const input = extractWith(fixture, disabled)
+    assert.equal(input.gitDeployEnabled, false)
+    assert.equal(input.githubWebhookHost, '')
+    assert.equal(
+      input.tenantExclusions.includes('hooks.example.com'),
+      false,
+      'disabled gitdeploy renders no webhook exclusion'
+    )
+  }
+  const legacyInput = extractWith(fixture, { without: ['OPENFLARE_ENABLE_GIT_DEPLOY'] })
+  assert.equal(legacyInput.gitDeployEnabled, false, 'absent enable key means disabled')
+
+  // A leftover webhook host key next to an explicit or implicit disabled flag
+  // is ignored entirely, mirroring the installer: no exclusion, no requirement.
+  const leftover = extractWith(fixture, {
+    overrides: {
+      OPENFLARE_ENABLE_GIT_DEPLOY: '0',
+      OPENFLARE_GITHUB_WEBHOOK_HOST: 'hooks.example.com',
+    },
+  })
+  assert.equal(leftover.githubWebhookHost, '')
+  assert.equal(leftover.tenantExclusions.includes('hooks.example.com'), false)
+
+  // The manifest cannot use a `when` condition keyed on the enable flag:
+  // the flag is legitimately absent in pre-feature env files, so it is not an
+  // unconditional required key on either side. The profile gate is the exact
+  // proxy — the installer always writes the gitdeploy profile if and only if
+  // it writes OPENFLARE_ENABLE_GIT_DEPLOY=1.
+  const entry = manifest.requiredEnv.find(
+    (candidate) => candidate.key === 'OPENFLARE_GITHUB_WEBHOOK_HOST'
+  )
+  assert.ok(entry, 'manifest has an entry for OPENFLARE_GITHUB_WEBHOOK_HOST')
+  assert.deepEqual(entry.profiles, ['gitdeploy'])
+  assert.equal(entry.secret, false, 'the webhook host is not a secret')
+  const unconditional = manifest.requiredEnv
+    .filter((candidate) => !candidate.secret && candidate.profiles.length === 0 && !candidate.when)
+    .map((candidate) => candidate.key)
+  assert.equal(
+    unconditional.includes('OPENFLARE_GITHUB_WEBHOOK_HOST'),
+    false,
+    'the webhook host must not be required unconditionally'
+  )
+  assert.equal(
+    unconditional.includes('OPENFLARE_ENABLE_GIT_DEPLOY'),
+    false,
+    'the enable flag must not be required unconditionally; absent means disabled'
+  )
+
+  // With the gitdeploy profile active the preflight fails closed without the
+  // host and passes with it; without the profile the key is never demanded.
+  const gitdeployProfiles = ['tls', 'update', 'gitdeploy']
+  const missing = await evaluateManifest(fixture, {
+    overrides: { OPENFLARE_ENABLE_GIT_DEPLOY: '1' },
+    activeProfiles: gitdeployProfiles,
+  })
+  assert.ok(
+    missing.some((problem) => problem.key === 'OPENFLARE_GITHUB_WEBHOOK_HOST'),
+    'manifest fails closed for gitdeploy without the webhook host'
+  )
+  assert.deepEqual(
+    await evaluateManifest(fixture, {
+      overrides: {
+        OPENFLARE_ENABLE_GIT_DEPLOY: '1',
+        OPENFLARE_GITHUB_WEBHOOK_HOST: 'hooks.example.com',
+      },
+      activeProfiles: gitdeployProfiles,
+    }),
+    [],
+    'manifest passes once the webhook host is present'
+  )
+  assert.deepEqual(
+    await evaluateManifest(fixture),
+    [],
+    'without the gitdeploy profile the host is legitimately absent'
   )
 })
 

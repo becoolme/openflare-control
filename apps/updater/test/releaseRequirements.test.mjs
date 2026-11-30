@@ -41,6 +41,17 @@ test('the checked-in release requirements manifest is valid schema v1', async ()
     manifest.requiredEnv.find((entry) => entry.key === 'OPENFLARE_TRAEFIK_TRUSTED_IPS')?.when,
     { key: 'OPENFLARE_CLOUDFLARE_EDGE_MODE', in: ['proxied', 'mixed'] }
   )
+
+  // The optional GitHub webhook host is required only for the optional
+  // gitdeploy profile — never unconditionally, because a disabled or legacy
+  // installation legitimately carries no webhook inputs at all.
+  const webhookEntry = manifest.requiredEnv.find(
+    (entry) => entry.key === 'OPENFLARE_GITHUB_WEBHOOK_HOST'
+  )
+  assert.ok(webhookEntry, 'manifest has an entry for OPENFLARE_GITHUB_WEBHOOK_HOST')
+  assert.deepEqual(webhookEntry.profiles, ['gitdeploy'])
+  assert.equal(webhookEntry.secret, false)
+  assert.equal(webhookEntry.when, null)
 })
 
 test('manifest parsing is strict and deterministic', () => {
