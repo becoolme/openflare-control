@@ -285,6 +285,202 @@ maybe('service resource API e2e', () => {
     expect(doServed.bindings).toContainEqual(
       expect.objectContaining({ type: 'durableObject', name: 'MY_DO', className: 'MyDO' })
     )
+    // Additive deploy declarations create missing classes at the version
+    // write boundary, preserve server-minted keys on repeat, and refuse to
+    // mutate an existing class storage mode.
+    const additiveVersion = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`,
+      {
+        versionId: `additive-do-${suffix}`,
+        bundleSha256: digest,
+        bundleBytes: bundle.byteLength,
+        durableObjectClasses: [
+          { className: 'KvDeclaredDO', enableSql: false },
+          { className: 'SqlDeclaredDO', enableSql: true },
+        ],
+        bindings: [
+          {
+            name: 'SQL_DECLARED_DO',
+            type: 'DO',
+            resourceId: `${workerId}:SqlDeclaredDO`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }
+    )
+    expect(additiveVersion.status).toBe(201)
+    const declaredRows = await call(
+      'GET',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`
+    )
+    expect(declaredRows.body.data.classes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ className: 'KvDeclaredDO', enableSql: false }),
+        expect.objectContaining({ className: 'SqlDeclaredDO', enableSql: true }),
+      ])
+    )
+    const sqlKey = declaredRows.body.data.classes.find(
+      (row: any) => row.className === 'SqlDeclaredDO'
+    ).uniqueKey
+    const repeatAdditive = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`,
+      {
+        versionId: `additive-do-repeat-${suffix}`,
+        bundleSha256: digest,
+        bundleBytes: bundle.byteLength,
+        durableObjectClasses: [{ className: 'SqlDeclaredDO', enableSql: true }],
+        bindings: [
+          {
+            name: 'SQL_DECLARED_DO_AGAIN',
+            type: 'DO',
+            resourceId: `${workerId}:SqlDeclaredDO`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }
+    )
+    expect(repeatAdditive.status).toBe(201)
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`, {
+          versionId: `additive-do-dup-${suffix}`,
+          bundleSha256: digest,
+          bundleBytes: bundle.byteLength,
+          durableObjectClasses: [
+            { className: 'DuplicateDO', enableSql: true },
+            { className: 'DuplicateDO', enableSql: true },
+          ],
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`, {
+          versionId: `additive-do-mode-${suffix}`,
+          bundleSha256: digest,
+          bundleBytes: bundle.byteLength,
+          durableObjectClasses: [{ className: 'SqlDeclaredDO', enableSql: false }],
+        })
+      ).status
+    ).toBe(409)
+    const afterModeConflict = await call(
+      'GET',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`
+    )
+    expect(
+      afterModeConflict.body.data.classes.find((row: any) => row.className === 'SqlDeclaredDO')
+    ).toEqual(expect.objectContaining({ enableSql: true, uniqueKey: sqlKey }))
+
+    const inactiveTarget = `do-inactive-${suffix}`
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/workers`, {
+          teamId: team,
+          name: inactiveTarget,
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${inactiveTarget}/durable-object-classes`,
+          { className: 'InactiveDO' }
+        )
+      ).status
+    ).toBe(201)
+    const inactiveBinding = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`,
+      {
+        versionId: `inactive-do-target-${suffix}`,
+        bundleSha256: digest,
+        bundleBytes: bundle.byteLength,
+        bindings: [
+          {
+            name: 'INACTIVE_DO',
+            type: 'DO',
+            resourceId: `${team}:${inactiveTarget}:InactiveDO`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }
+    )
+    expect(inactiveBinding.status).toBe(400)
+    expect(JSON.stringify(inactiveBinding.body)).toContain('target worker is not active')
+
+    const modeRow = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`,
+      { className: 'ModeDO', enableSql: true }
+    )
+    expect(modeRow.status).toBe(201)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`,
+          { className: 'ModeDO', enableSql: false }
+        )
+      ).status
+    ).toBe(409)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes/migrations`,
+          { newClasses: ['ModeDO'] }
+        )
+      ).status
+    ).toBe(409)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes/migrations`,
+          { newSqliteClasses: ['ModeDO'] }
+        )
+      ).status
+    ).toBe(200)
+
+    // Version validation+insert and class delete serialize on the same
+    // class advisory lock. One side must win cleanly; they may never both
+    // succeed and leave a version pointing at a deleted class.
+    const raceClass = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`,
+      { className: 'RaceDO', enableSql: true }
+    )
+    expect(raceClass.status).toBe(201)
+    const [raceVersion, raceDelete] = await Promise.all([
+      call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`, {
+        versionId: `race-do-${suffix}`,
+        bundleSha256: digest,
+        bundleBytes: bundle.byteLength,
+        bindings: [
+          {
+            name: 'RACE_DO',
+            type: 'DO',
+            resourceId: `${workerId}:RaceDO`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }),
+      call(
+        'DELETE',
+        `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes/RaceDO`
+      ),
+    ])
+    const versionWon = raceVersion.status === 201 && raceDelete.status === 409
+    const deleteWon = raceVersion.status === 400 && raceDelete.status === 200
+    expect(versionWon || deleteWon).toBe(true)
+
     expect(
       (
         await call(

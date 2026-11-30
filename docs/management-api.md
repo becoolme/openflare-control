@@ -94,6 +94,7 @@ Version body:
     "key": { "includeQuery": ["page", "q"], "excludeQuery": ["utm_source"] }
   },
   "exportedClassNames": ["MyDO"],
+  "durableObjectClasses": [{ "className": "MyDO", "enableSql": true }],
   "assetsRouting": null,
   "assetsRunWorkerFirst": []
 }
@@ -185,11 +186,26 @@ creation rather than stored as no-op routing state.
 `GET/POST/DELETE .../workers/{name}/durable-object-classes[/{className}]`
 manages the classes a worker declares. POST accepts
 `{className, enableSql?, transferFromWorkerId?}`; `enableSql` defaults to true.
-`POST .../durable-object-classes/migrations` applies
-`{newClasses?, newSqliteClasses?, renamedClasses?, deletedClasses?}` in one
-transaction; `transferredClasses` is rejected. Declared classes are emitted as
+A class's storage mode is immutable once declared: repeating the same mode is
+idempotent and preserves the server-minted `uniqueKey`, while a different mode
+is rejected with 409 rather than rewriting the namespace. `POST
+.../durable-object-classes/migrations` applies `{newClasses?, newSqliteClasses?,
+renamedClasses?, deletedClasses?}` in one transaction under the same rule;
+`transferredClasses` is rejected. Declared classes are emitted as
 `durableObjectClasses[]` in `compute.desired`, and DO bindings must target a
-declared class in the same team/cell.
+declared class in the same team/cell. A binding to another worker additionally
+requires that target worker to be ACTIVE with an active version; self bindings
+may be created before the declaring worker's first activation.
+
+Version creation also accepts additive `durableObjectClasses` entries of the
+form `{className, enableSql}`. They declare missing classes for the version's
+own worker without changing any existing row's `uniqueKey` or storage mode.
+This is the deploy-oriented subset of migrations: additive declarations can be
+validated and written with the version boundary, while rename/delete/transfer
+remain explicit lifecycle operations rather than being replayed implicitly by
+every deploy. Version creation and class delete/rename/mutation serialize on
+per-class PostgreSQL advisory locks, so they cannot interleave into a version
+that references a deleted class.
 
 ### Vars, secrets, hostnames
 
