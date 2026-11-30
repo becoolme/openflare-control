@@ -22,6 +22,10 @@ jobs:
       - run: pnpm format:check
       - run: pnpm run typecheck
       - run: pnpm --filter openflare-updater test
+      - run: pnpm --filter openflare-git-runner test
+      # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
+      # harness must run explicitly because node --test does not discover it.
+      - run: bash scripts/install/test/run-tests.sh
       # Repo script tests (compose statics, installer release packaging, k8s
       # render gates): self-skipping when docker/OPENFLARE_DIR are absent.
       - run: pnpm test:scripts
@@ -116,6 +120,16 @@ jobs:
       - run: pnpm --filter openflare-console exec playwright install --with-deps chromium
       - run: pnpm --filter openflare-console test
       - run: pnpm --filter openflare-console typecheck
+
+  updater-drill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      # The drill drives the real updater image through happy-path, rollback
+      # and fail-closed required-config scenarios against real Docker.
+      - run: docker build -f apps/updater/Dockerfile -t openflare-updater:test .
+      - run: bash scripts/updater-drill.sh
 
   e2e-docker:
     runs-on: ubuntu-24.04
