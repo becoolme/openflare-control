@@ -19,6 +19,7 @@ import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
 import { readBody } from './admin/context.js'
+import { registerGitHubWebhook, resolveGitHubWebhookSecret } from './githubWebhook.js'
 
 const meterBatchSchema = z
   .object({
@@ -67,6 +68,8 @@ export interface AppDeps {
   reservedWorkerLabels?: readonly string[]
   /** Optional content-addressed asset store (shared with the cell provider). */
   assetStore?: import('./assetStore.js').AssetStore
+  /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
+  githubWebhookSecret?: string
 }
 
 const MAX_BODY = 16 * 1024
@@ -166,6 +169,14 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   app.get('/healthz', (c) => c.json({ ok: true }))
+
+  // Fixed-path GitHub webhook ingress. This is deliberately separate from the
+  // bearer-authenticated management API; the edge proxy is expected to expose
+  // only this exact path on hooks.<base-domain> when gitdeploy is enabled.
+  registerGitHubWebhook(app, {
+    pool: deps.pool,
+    webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
+  })
 
   app.get('/api/internal/clusters/:clusterId/vrt/desired', async (c) => {
     try {

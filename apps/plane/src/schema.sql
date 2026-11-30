@@ -135,6 +135,163 @@ alter table plane_hostnames add column if not exists verification_error text;
 alter table plane_hostnames add column if not exists verified_at timestamptz;
 alter table plane_hostnames add column if not exists last_checked_at timestamptz;
 
+-- GitHub App installation metadata for managed push deploys. Secret material
+-- is never stored in the plane database: the *_secret_ref columns are pointers
+-- to externally mounted files (`file:/run/secrets/...`) or to an environment
+-- variable containing such a path (`env-file:GITHUB_..._FILE`). The runner
+-- resolves them only inside the trusted control-plane boundary.
+create table if not exists plane_github_installations (
+  installation_id text primary key check (installation_id ~ '^[0-9]{1,39}$'),
+  app_id text not null check (app_id ~ '^[0-9]{1,39}$'),
+  account_login text not null check (length(account_login) between 1 and 100),
+  account_type text not null check (account_type in ('User','Organization')),
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','SUSPENDED','REMOVED')),
+  private_key_secret_ref text not null,
+  webhook_secret_ref text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (
+    length(private_key_secret_ref) <= 518
+    and (
+      private_key_secret_ref ~ '^file:/[^[:space:]]+$'
+      or private_key_secret_ref ~ '^env-file:[A-Z][A-Z0-9_]{0,127}$'
+    )
+  ),
+  check (
+    length(webhook_secret_ref) <= 518
+    and (
+      webhook_secret_ref ~ '^file:/[^[:space:]]+$'
+      or webhook_secret_ref ~ '^env-file:[A-Z][A-Z0-9_]{0,127}$'
+    )
+  )
+);
+
+-- One active repository binding per worker. Repository owner/name comparisons
+-- are lowercased because GitHub names are case-insensitive; branches remain
+-- exact because git refs are case-sensitive. The composite worker FK keeps the
+-- denormalized team/cell/name scope consistent with the authoritative worker.
+create table if not exists plane_git_repositories (
+  binding_id text primary key check (binding_id ~ '^[a-z0-9]{26}$'),
+  installation_id text not null references plane_github_installations(installation_id),
+  team_id text not null,
+  cell_id text not null,
+  worker_id text not null references plane_workers(id) on delete cascade,
+  worker_name text not null,
+  repo_owner text not null check (repo_owner ~ '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'),
+  repo_name text not null check (repo_name ~ '^[A-Za-z0-9._-]{1,100}$'),
+  branch text not null check (length(branch) between 1 and 255 and branch !~ '[[:space:]]'),
+  root_directory text not null default '.' check (length(root_directory) between 1 and 1024),
+  install_command text check (install_command is null or length(install_command) <= 1024),
+  build_command text check (build_command is null or length(build_command) <= 1024),
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','DISABLED')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint plane_git_repositories_worker_unique unique (worker_id),
+  constraint plane_git_repositories_worker_scope_fk
+    foreign key (team_id, cell_id, worker_name)
+    references plane_workers(team_id, cluster_id, name) on delete cascade,
+  check (worker_id = team_id || ':' || worker_name)
+);
+-- The first version deliberately does not fan one push out to several
+-- monorepo workers, so a repository+branch can have only one plane binding.
+-- Dropping this index is the migration seam for the later multi-root design.
+create unique index if not exists plane_git_repositories_repo_unique
+  on plane_git_repositories (lower(repo_owner), lower(repo_name), branch);
+
+-- Immutable deployment-job snapshots. Build inputs are copied from the binding
+-- at enqueue time so reconnecting/editing a binding cannot mutate a queued job.
+create table if not exists plane_git_deployments (
+  deployment_id text primary key check (deployment_id ~ '^[a-z0-9]{26}$'),
+  binding_id text references plane_git_repositories(binding_id) on delete set null,
+  delivery_id text not null unique check (length(delivery_id) between 1 and 255),
+  installation_id text not null references plane_github_installations(installation_id),
+  team_id text not null,
+  cell_id text not null,
+  worker_id text not null references plane_workers(id) on delete cascade,
+  worker_name text not null,
+  repo_owner text not null,
+  repo_name text not null,
+  branch text not null,
+  ref text not null check (length(ref) between 1 and 512),
+  commit_sha text not null check (commit_sha ~ '^[0-9a-f]{40}$'),
+  before_commit_sha text check (before_commit_sha is null or before_commit_sha ~ '^[0-9a-f]{40}$'),
+  actor_login text check (actor_login is null or length(actor_login) <= 100),
+  root_directory text not null default '.' check (length(root_directory) between 1 and 1024),
+  install_command text check (install_command is null or length(install_command) <= 1024),
+  build_command text check (build_command is null or length(build_command) <= 1024),
+  status text not null default 'QUEUED'
+    check (status in ('QUEUED','CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING','SUCCEEDED','FAILED','SUPERSEDED','CANCELED')),
+  error_code text check (error_code is null or error_code ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+  error_message text check (error_message is null or length(error_message) <= 2048),
+  artifact_digest text check (artifact_digest is null or artifact_digest ~ '^[0-9a-f]{64}$'),
+  version_id text check (version_id is null or length(version_id) between 1 and 128),
+  plane_revision bigint check (plane_revision is null or plane_revision >= 1),
+  log_ref text check (log_ref is null or length(log_ref) <= 1024),
+  metadata jsonb not null default '{}'::jsonb check (jsonb_typeof(metadata) = 'object'),
+  runner_id text check (runner_id is null or length(runner_id) <= 128),
+  attempt_count integer not null default 0 check (attempt_count >= 0),
+  superseded_by_deployment_id text references plane_git_deployments(deployment_id) on delete set null,
+  created_at timestamptz not null default now(),
+  claimed_at timestamptz,
+  finished_at timestamptz,
+  updated_at timestamptz not null default now(),
+  constraint plane_git_deployments_worker_scope_fk
+    foreign key (team_id, cell_id, worker_name)
+    references plane_workers(team_id, cluster_id, name) on delete cascade,
+  check (worker_id = team_id || ':' || worker_name),
+  check (
+    finished_at is null
+    or status in ('SUCCEEDED','FAILED','SUPERSEDED','CANCELED')
+  )
+);
+create index if not exists plane_git_deployments_queue
+  on plane_git_deployments (created_at, deployment_id) where status = 'QUEUED';
+create index if not exists plane_git_deployments_worker_created
+  on plane_git_deployments (worker_id, created_at desc);
+create index if not exists plane_git_deployments_binding_created
+  on plane_git_deployments (binding_id, created_at desc);
+-- A retried/alternate delivery for the same queued commit must not create a
+-- second pending deployment for the worker.
+create unique index if not exists plane_git_deployments_worker_commit_queued
+  on plane_git_deployments (worker_id, commit_sha) where status = 'QUEUED';
+
+-- State transitions and bounded log/reference metadata. Raw build logs stay in
+-- the runner/object log sink; the plane stores only concise messages and refs.
+create table if not exists plane_git_deployment_events (
+  event_id bigserial primary key,
+  deployment_id text not null references plane_git_deployments(deployment_id) on delete cascade,
+  state text not null
+    check (state in ('QUEUED','CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING','SUCCEEDED','FAILED','SUPERSEDED','CANCELED')),
+  step text not null default '' check (length(step) <= 64),
+  message text check (message is null or length(message) <= 2048),
+  log_ref text check (log_ref is null or length(log_ref) <= 1024),
+  metadata jsonb not null default '{}'::jsonb check (jsonb_typeof(metadata) = 'object'),
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_git_deployment_events_deployment
+  on plane_git_deployment_events (deployment_id, event_id);
+
+-- Receipts make GitHub delivery ids idempotency keys even when a push is a
+-- no-op (wrong branch/repository). Payloads are deliberately not persisted.
+create table if not exists plane_git_webhook_deliveries (
+  delivery_id text primary key check (length(delivery_id) between 1 and 255),
+  event_type text not null check (length(event_type) between 1 and 100),
+  installation_id text check (installation_id is null or installation_id ~ '^[0-9]{1,39}$'),
+  repo_owner text,
+  repo_name text,
+  ref text,
+  branch text,
+  commit_sha text,
+  outcome text not null check (outcome in (
+    'RECEIVED','ENQUEUED','DEDUPLICATED','IGNORED_EVENT','IGNORED_REF',
+    'IGNORED_DELETION','IGNORED_REPOSITORY','IGNORED_BRANCH'
+  )),
+  binding_id text references plane_git_repositories(binding_id) on delete set null,
+  deployment_id text references plane_git_deployments(deployment_id) on delete set null,
+  received_at timestamptz not null default now(),
+  processed_at timestamptz
+);
+
 create table if not exists plane_asset_objects (
   team_id text not null,
   digest text not null,

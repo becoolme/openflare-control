@@ -21,6 +21,7 @@ import { registerDoAlarmService } from './doAlarms.js'
 import { registerStats } from './stats.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
+import { registerGitDeployments } from './gitDeployments.js'
 
 export type { AdminDeps } from './context.js'
 
@@ -68,5 +69,6 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerStats(app, normalizedDeps)
   registerOps(app, normalizedDeps)
   registerLogs(app, normalizedDeps)
+  registerGitDeployments(app, normalizedDeps)
   return app
 }
