@@ -11,38 +11,47 @@
       "key": "OPENFLARE_ENV_FILE"
     },
     {
+      "key": "OPENFLARE_TRAEFIK_STATIC_CONFIG"
+    },
+    {
+      "key": "OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+    },
+    {
       "key": "OPENFLARE_BASE_DOMAIN"
     },
     {
       "key": "OPENFLARE_WORKER_BASE_DOMAIN",
-      "profiles": ["tls"]
+      "aliases": ["WORKERS_DOMAIN"]
     },
     {
       "key": "OPENFLARE_CONSOLE_HOST",
-      "profiles": ["tls"]
+      "aliases": ["CONSOLE_HOST"]
     },
     {
       "key": "OPENFLARE_ACME_EMAIL",
-      "profiles": ["tls"]
+      "aliases": ["VRT_TLS_EMAIL"]
     },
     {
-      "key": "OPENFLARE_ACME_CA_SERVER",
-      "profiles": ["tls"]
+      "key": "OPENFLARE_ACME_CA_SERVER"
     },
     {
-      "key": "TRAEFIK_LOG_LEVEL",
-      "profiles": ["tls"]
+      "key": "TRAEFIK_LOG_LEVEL"
     },
     {
-      "key": "PLANE_RESERVED_WORKER_LABELS",
-      "profiles": ["tls"]
+      "key": "PLANE_RESERVED_WORKER_LABELS"
     },
     {
       "key": "COMPOSE_PROFILES"
     },
     {
-      "key": "OPENFLARE_CLOUDFLARE_EDGE_MODE",
-      "profiles": ["tls"]
+      "key": "OPENFLARE_CLOUDFLARE_EDGE_MODE"
+    },
+    {
+      "key": "OPENFLARE_TRAEFIK_TRUSTED_IPS",
+      "when": {
+        "key": "OPENFLARE_CLOUDFLARE_EDGE_MODE",
+        "in": ["proxied", "mixed"]
+      }
     },
     {
       "key": "POSTGRES_PASSWORD",
@@ -76,23 +85,19 @@
   ],
   "requiredFiles": [
     {
-      "path": "${OPENFLARE_TRAEFIK_STATIC_CONFIG}",
-      "profiles": ["tls"]
+      "path": "${OPENFLARE_TRAEFIK_STATIC_CONFIG}"
     },
     {
       "path": "${OPENFLARE_TRAEFIK_DYNAMIC_DIR}",
-      "type": "directory",
-      "profiles": ["tls"]
+      "type": "directory"
     },
     {
       "path": "secrets/cloudflare_zone_api_token",
-      "secret": true,
-      "profiles": ["tls"]
+      "secret": true
     },
     {
       "path": "secrets/cloudflare_dns_api_token",
-      "secret": true,
-      "profiles": ["tls"]
+      "secret": true
     }
   ],
   "reconcile": {

@@ -30,7 +30,7 @@ import {
 } from 'node:fs'
 import { isIP } from 'node:net'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 const DEFAULT_ENV_FILE = '/var/lib/openflare/.env'
 const STATIC_TEMPLATE = 'deploy/docker/all-in-one/traefik/traefik.template.yml'
@@ -979,7 +979,9 @@ export function publishRenderedConfigurations({
   }
 }
 
-function validateRequiredSecrets(values, profiles) {
+// Exported so the updater manifest coverage test can probe the authoritative
+// secret contract instead of duplicating it.
+export function validateRequiredSecrets(values, profiles) {
   const required = [
     'PLANE_ADMIN_TOKEN',
     'PLANE_SIGNING_SECRET',
