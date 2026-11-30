@@ -1,0 +1,210 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { gitBaseEnvironment, GitCloner } from '../lib/gitClone.mjs'
+import { Redactor } from '../lib/redaction.mjs'
+import { testCommitSha, testInstallationToken } from './helpers.mjs'
+
+/** @param {{ revParse?: string, failAt?: string, abortAt?: string, stderr?: string }} [options] */
+function fakeGitRunner(options = {}) {
+  /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
+  const calls = []
+  return {
+    calls,
+    /** @param {string} command @param {readonly string[]} args @param {Record<string, unknown>} [runOptions] */
+    async run(command, args, runOptions = {}) {
+      calls.push({ command, args, options: runOptions })
+      const operation = args.includes('fetch')
+        ? 'fetch'
+        : args.includes('rev-parse')
+          ? 'rev-parse'
+          : 'other'
+      if (options.abortAt === operation) {
+        return {
+          code: null,
+          signal: 'SIGTERM',
+          stdout: '',
+          stderr: '',
+          timedOut: false,
+          aborted: true,
+          outputTruncated: false,
+        }
+      }
+      if (options.failAt === operation || (options.failAt === 'other' && operation === 'other')) {
+        return {
+          code: 128,
+          signal: null,
+          stdout: '',
+          stderr: options.stderr ?? 'git failed',
+          timedOut: false,
+          aborted: false,
+          outputTruncated: false,
+        }
+      }
+      return {
+        code: 0,
+        signal: null,
+        stdout: operation === 'rev-parse' ? `${options.revParse ?? testCommitSha}\n` : '',
+        stderr: '',
+        timedOut: false,
+        aborted: false,
+        outputTruncated: false,
+      }
+    },
+  }
+}
+
+/** @param {ReturnType<typeof fakeGitRunner>} runner */
+async function cloneWith(runner, redactor = new Redactor()) {
+  const cloner = new GitCloner({
+    processRunner: runner,
+    timeoutMs: 1000,
+    redactor,
+    readFileImpl: async () =>
+      '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://github.com/octo-org/worker-repo.git\n',
+  })
+  await cloner.cloneExactCommit({
+    owner: 'octo-org',
+    repo: 'worker-repo',
+    commitSha: testCommitSha,
+    destination: '/tmp/job/repo',
+    homeDir: '/tmp/job/home',
+    installationToken: testInstallationToken,
+    hostEnv: {
+      PATH: '/usr/bin:/bin',
+      HTTPS_PROXY: 'http://proxy.test',
+      PLANE_ADMIN_TOKEN: 'plane-secret-should-not-inherit',
+      GIT_RUNNER_TOKEN: 'runner-secret-should-not-inherit',
+    },
+  })
+  return cloner
+}
+
+test('clone uses exact-sha fetch, shell-free argv, ephemeral auth env, and no credential remote', async () => {
+  const runner = fakeGitRunner()
+  await cloneWith(runner)
+  assert.deepEqual(
+    runner.calls.map((call) => call.args.slice(0, 3).join(' ')),
+    [
+      'init --quiet /tmp/job/repo',
+      '-C /tmp/job/repo remote',
+      '-C /tmp/job/repo fetch',
+      '-C /tmp/job/repo checkout',
+      '-C /tmp/job/repo rev-parse',
+    ]
+  )
+  const fetchCall = runner.calls.find((call) => call.args.includes('fetch'))
+  assert.ok(fetchCall)
+  assert.deepEqual(fetchCall.args.slice(-2), ['origin', testCommitSha])
+  assert.equal(fetchCall.args.includes('--depth=1'), true)
+  assert.equal(fetchCall.args.includes('--no-tags'), true)
+
+  const allArgs = runner.calls.map((call) => call.args.join('\u0000')).join('\u0000')
+  assert.equal(allArgs.includes(testInstallationToken), false, 'token must never appear in argv')
+  assert.equal(allArgs.includes('x-access-token'), false)
+  assert.equal(
+    allArgs.includes('https://github.com/octo-org/worker-repo.git'),
+    true,
+    'credential-free HTTPS remote is used'
+  )
+
+  const env = /** @type {Record<string, string>} */ (fetchCall.options.env)
+  assert.equal(env.GIT_CONFIG_COUNT, '1')
+  assert.equal(env.GIT_CONFIG_KEY_0, 'http.https://github.com/.extraheader')
+  assert.equal(env.GIT_CONFIG_VALUE_0, `AUTHORIZATION: bearer ${testInstallationToken}`)
+  assert.equal(env.GIT_TERMINAL_PROMPT, '0')
+  assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null')
+  assert.equal(env.GIT_CONFIG_SYSTEM, '/dev/null')
+  assert.equal(env.HTTPS_PROXY, 'http://proxy.test')
+  assert.equal(env.PLANE_ADMIN_TOKEN, undefined)
+  assert.equal(env.GIT_RUNNER_TOKEN, undefined)
+
+  const initCall = runner.calls[0]
+  const initEnv = /** @type {Record<string, string>} */ (initCall?.options.env)
+  assert.equal(initEnv.GIT_CONFIG_VALUE_0, undefined, 'auth config is limited to the fetch child')
+})
+
+test('git base environment is a whitelist and cannot inherit runner secrets', () => {
+  const env = gitBaseEnvironment('/tmp/home', {
+    PATH: '/custom/bin',
+    PLANE_ADMIN_TOKEN: 'plane-secret',
+    GITHUB_APP_PRIVATE_KEY: 'key-secret',
+    AWS_SECRET_ACCESS_KEY: 'aws-secret',
+    HTTPS_PROXY: 'http://proxy.test',
+    HTTP_PROXY: 'http://proxy.test',
+  })
+  assert.equal(env.PATH, '/custom/bin')
+  assert.equal(env.HOME, '/tmp/home')
+  assert.equal(env.HTTPS_PROXY, 'http://proxy.test')
+  assert.equal(env.HTTP_PROXY, 'http://proxy.test')
+  assert.equal(env.PLANE_ADMIN_TOKEN, undefined)
+  assert.equal(env.GITHUB_APP_PRIVATE_KEY, undefined)
+  assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined)
+})
+
+test('credentialed proxy configuration fails closed instead of being inherited', () => {
+  assert.throws(
+    () =>
+      gitBaseEnvironment('/tmp/home', {
+        HTTP_PROXY: 'http://user:proxy-password@proxy.test',
+      }),
+    /credentialed proxy/
+  )
+})
+
+test('clone failure propagates a typed error with token-bearing process output redacted', async () => {
+  const redactor = new Redactor()
+  const runner = fakeGitRunner({
+    failAt: 'fetch',
+    stderr: `authentication failed for ${testInstallationToken}`,
+  })
+  try {
+    await cloneWith(runner, redactor)
+    assert.fail('expected clone failure')
+  } catch (error) {
+    const object = /** @type {{ code?: string, message?: string }} */ (error)
+    assert.equal(object.code, 'GIT_CLONE_FAILED')
+    assert.equal(String(object.message).includes(testInstallationToken), false)
+    assert.match(String(object.message), /\[redacted-github-token\]|\[redacted\]/)
+  }
+})
+
+test('clone shutdown abort is typed distinctly from clone failure', async () => {
+  const runner = fakeGitRunner({ abortAt: 'fetch' })
+  try {
+    await cloneWith(runner)
+    assert.fail('expected canceled clone')
+  } catch (error) {
+    assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_CLONE_CANCELED')
+  }
+})
+
+test('checkout verification requires the exact webhook commit', async () => {
+  const runner = fakeGitRunner({ revParse: 'f'.repeat(40) })
+  try {
+    await cloneWith(runner)
+    assert.fail('expected commit mismatch')
+  } catch (error) {
+    assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_COMMIT_MISMATCH')
+  }
+})
+
+test('credential material or extraheader persisted in .git/config fails closed', async () => {
+  const runner = fakeGitRunner()
+  const cloner = new GitCloner({
+    processRunner: runner,
+    readFileImpl: async () => '[http]\n\textraheader = AUTHORIZATION: bearer persisted\n',
+  })
+  try {
+    await cloner.cloneExactCommit({
+      owner: 'octo-org',
+      repo: 'worker-repo',
+      commitSha: testCommitSha,
+      destination: '/tmp/job/repo',
+      homeDir: '/tmp/job/home',
+      installationToken: testInstallationToken,
+    })
+    assert.fail('expected credential persistence failure')
+  } catch (error) {
+    assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_CREDENTIAL_PERSISTED')
+  }
+})

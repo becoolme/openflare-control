@@ -1,0 +1,418 @@
+import { isAbsolute } from 'node:path'
+import { conciseText, RunnerError } from './errors.mjs'
+import { isValidRootDirectory } from './job.mjs'
+import { hasControlCharacters } from './text.mjs'
+
+/**
+ * @typedef {object} DockerBuildResources
+ * @property {string} cpus
+ * @property {string} memory
+ * @property {number} pidsLimit
+ * @property {number} timeoutMs
+ * @property {number} outputLimitBytes
+ * @property {'internal' | 'bridge'} networkEgress
+ * @property {string | null} user
+ */
+
+/**
+ * @typedef {object} DockerBuildSpec
+ * @property {string} containerName
+ * @property {string} networkName
+ * @property {string} image
+ * @property {Record<string, string>} env
+ * @property {{ source: string, target: string, readOnly: boolean }[]} mounts
+ * @property {string} script
+ * @property {DockerBuildResources} resources
+ * @property {string} deploymentId
+ */
+
+/** @param {string} value */
+function shellQuote(value) {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+/** @param {import('./job.mjs').GitDeploymentJob} job */
+export function containerWorkdir(job) {
+  if (!isValidRootDirectory(job.rootDirectory)) {
+    throw new RunnerError('BUILD_INPUT_INVALID', 'job root directory is invalid', { step: 'build' })
+  }
+  return job.rootDirectory === '.' ? '/work/repo' : `/work/repo/${job.rootDirectory}`
+}
+
+/**
+ * Build script executed inside the untrusted container. install/build commands
+ * are intentionally shell fragments controlled by repository binding
+ * configuration; they never execute through a host shell.
+ *
+ * @param {import('./job.mjs').GitDeploymentJob} job
+ * @returns {string}
+ */
+export function buildScriptForJob(job) {
+  const workdir = containerWorkdir(job)
+  const lines = ['set -eu', `cd ${shellQuote(workdir)}`]
+  if (job.installCommand !== null) lines.push(job.installCommand, `cd ${shellQuote(workdir)}`)
+  if (job.buildCommand !== null) lines.push(job.buildCommand, `cd ${shellQuote(workdir)}`)
+  lines.push('mkdir -p /out/artifact')
+  lines.push('of build --format openflare-artifact --output /out/artifact .')
+  return `${lines.join('\n')}\n`
+}
+
+/** @param {string} path @param {string} name */
+function validateBindPath(path, name) {
+  if (!isAbsolute(path) || hasControlCharacters(path) || path.includes(',')) {
+    throw new RunnerError('BUILD_INPUT_INVALID', `${name} is not a safe absolute bind path`, {
+      step: 'build',
+    })
+  }
+}
+
+/**
+ * Construct the complete declarative boundary for one untrusted build. No
+ * caller-controlled environment or mounts are accepted here by design.
+ *
+ * @param {{ image: string, resources: DockerBuildResources }} options
+ * @param {{ job: import('./job.mjs').GitDeploymentJob, repoDir: string, artifactDir: string }} request
+ * @returns {DockerBuildSpec}
+ */
+export function createDockerBuildSpec(options, request) {
+  validateBindPath(request.repoDir, 'repoDir')
+  validateBindPath(request.artifactDir, 'artifactDir')
+  if (
+    typeof options.image !== 'string' ||
+    options.image.length === 0 ||
+    options.image.length > 255 ||
+    options.image.startsWith('-') ||
+    !/^[A-Za-z0-9][A-Za-z0-9._/:@+-]*$/.test(options.image)
+  ) {
+    throw new RunnerError('BUILD_INPUT_INVALID', 'builder image reference is invalid', {
+      step: 'build',
+    })
+  }
+  const resources = options.resources
+  if (
+    !resources ||
+    (resources.networkEgress !== 'internal' && resources.networkEgress !== 'bridge') ||
+    !/^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$/.test(resources.cpus) ||
+    !/^[1-9][0-9]*[bkmg]$/i.test(resources.memory) ||
+    !Number.isSafeInteger(resources.pidsLimit) ||
+    resources.pidsLimit < 1 ||
+    !Number.isSafeInteger(resources.timeoutMs) ||
+    resources.timeoutMs < 1 ||
+    !Number.isSafeInteger(resources.outputLimitBytes) ||
+    resources.outputLimitBytes < 1
+  ) {
+    throw new RunnerError('BUILD_INPUT_INVALID', 'builder resource constraints are invalid', {
+      step: 'build',
+    })
+  }
+  const deploymentId = request.job.deploymentId
+  if (!/^[a-z0-9]{26}$/.test(deploymentId)) {
+    throw new RunnerError('BUILD_INPUT_INVALID', 'deployment id is invalid', { step: 'build' })
+  }
+  const script = buildScriptForJob(request.job)
+  return {
+    containerName: `ofgb-${deploymentId}`,
+    networkName: `ofgb-net-${deploymentId}`,
+    image: options.image,
+    deploymentId,
+    env: {
+      CI: 'true',
+      HOME: '/tmp',
+      OPENFLARE_ROOT_DIRECTORY: request.job.rootDirectory,
+    },
+    mounts: [
+      { source: request.repoDir, target: '/work/repo', readOnly: false },
+      { source: request.artifactDir, target: '/out', readOnly: false },
+    ],
+    script,
+    resources: options.resources,
+  }
+}
+
+/**
+ * Fail closed if the constructed boundary ever regresses. This is a local
+ * invariant check before invoking Docker and is also directly unit-testable.
+ *
+ * @param {DockerBuildSpec} spec
+ */
+export function assertBuildContainerSpecIsolated(spec) {
+  /** @type {(message: string) => never} */
+  const fail = (message) => {
+    throw new RunnerError('BUILD_CONTAINER_BOUNDARY_INVALID', message, { step: 'build' })
+  }
+  const forbiddenSources = ['/var/run/docker.sock', '/opt/openflare', '/var/lib/openflare']
+  const targets = spec.mounts.map((mount) => mount.target).sort()
+  if (targets.length !== 2 || targets[0] !== '/out' || targets[1] !== '/work/repo') {
+    fail('build container must mount exactly the job repo and artifact directories')
+  }
+  for (const mount of spec.mounts) {
+    if (
+      forbiddenSources.some(
+        (forbidden) => mount.source === forbidden || mount.source.startsWith(`${forbidden}/`)
+      )
+    ) {
+      fail('build container mount crosses the trusted-host boundary')
+    }
+  }
+  for (const [key, value] of Object.entries(spec.env)) {
+    if (/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|GITHUB|PLANE)/i.test(key)) {
+      fail('build container environment contains a credential-shaped key')
+    }
+    if (/github_pat_|gh[pousr]_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\./.test(value)) {
+      fail('build container environment contains credential-shaped material')
+    }
+  }
+  if (spec.env.DOCKER_HOST !== undefined || spec.env.GIT_RUNNER_TOKEN !== undefined) {
+    fail('build container must not receive Docker or runner credentials')
+  }
+}
+
+/**
+ * Docker CLI argv for the spec. argv construction is shell-free and includes
+ * runtime resource constraints; wall-clock timeout is enforced by the runner.
+ *
+ * @param {DockerBuildSpec} spec
+ * @returns {string[]}
+ */
+export function dockerRunArguments(spec) {
+  assertBuildContainerSpecIsolated(spec)
+  const args = [
+    'run',
+    '--rm',
+    `--name=${spec.containerName}`,
+    `--network=${spec.networkName}`,
+    '--read-only',
+    '--cap-drop=ALL',
+    '--security-opt=no-new-privileges',
+    `--pids-limit=${spec.resources.pidsLimit}`,
+    `--memory=${spec.resources.memory}`,
+    `--cpus=${spec.resources.cpus}`,
+    '--tmpfs=/tmp:rw,nosuid,nodev,size=134217728',
+    '--log-driver=json-file',
+    '--log-opt=max-size=8m',
+    '--log-opt=max-file=1',
+    '--stop-timeout=5',
+  ]
+  if (spec.resources.user !== null) args.push(`--user=${spec.resources.user}`)
+  for (const mount of spec.mounts) {
+    args.push(
+      `--mount=type=bind,source=${mount.source},target=${mount.target}${mount.readOnly ? ',readonly' : ''}`
+    )
+  }
+  args.push('--workdir=/work/repo')
+  for (const [key, value] of Object.entries(spec.env)) args.push(`--env=${key}=${value}`)
+  args.push('--entrypoint=/bin/sh', spec.image, '-lc', spec.script)
+  return args
+}
+
+/** @param {DockerBuildSpec} spec @returns {string[]} */
+export function dockerNetworkCreateArguments(spec) {
+  const args = [
+    'network',
+    'create',
+    '--driver',
+    'bridge',
+    '--label',
+    'openflare.component=git-build',
+    '--label',
+    `openflare.deployment=${spec.deploymentId}`,
+  ]
+  if (spec.resources.networkEgress === 'internal') args.push('--internal')
+  args.push(spec.networkName)
+  return args
+}
+
+/**
+ * Host environment for the docker CLI. This is not container input; container
+ * input is solely the explicit `--env` list in the spec.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {Record<string, string>}
+ */
+export function dockerHostEnvironment(env = process.env) {
+  /** @type {Record<string, string>} */
+  const result = { PATH: env.PATH ?? '/usr/local/bin:/usr/bin:/bin' }
+  for (const key of [
+    'HOME',
+    'DOCKER_HOST',
+    'DOCKER_CONFIG',
+    'DOCKER_CERT_PATH',
+    'DOCKER_TLS_VERIFY',
+    'XDG_RUNTIME_DIR',
+  ]) {
+    const value = env[key]
+    if (value !== undefined) result[key] = value
+  }
+  return result
+}
+
+/** Real Docker CLI executor. Tests inject a mock process runner; no Docker is required. */
+export class DockerBuildExecutor {
+  /**
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('./process.mjs').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined> }} options
+   */
+  constructor(options) {
+    this.processRunner = options.processRunner
+    this.dockerBinary = options.dockerBinary ?? 'docker'
+    this.image = options.image
+    this.resources = options.resources
+    this.redactor = options.redactor
+    this.hostEnv = options.hostEnv
+  }
+
+  /**
+   * @param {readonly string[]} args
+   * @param {number} timeoutMs
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<import('./process.mjs').ProcessResult>}
+   */
+  async runDocker(args, timeoutMs, signal) {
+    return this.processRunner.run(this.dockerBinary, args, {
+      env: dockerHostEnvironment(this.hostEnv ?? process.env),
+      timeoutMs,
+      maxOutputBytes: this.resources.outputLimitBytes,
+      signal,
+    })
+  }
+
+  /** @param {import('./process.mjs').ProcessResult} result @param {string} operation */
+  failureDetail(result, operation) {
+    const detail = conciseText(this.redactor?.redact(result.stderr || result.stdout) ?? '', 400)
+    return `${operation} exited with code ${result.code ?? 'unknown'}${detail ? `: ${detail}` : ''}`
+  }
+
+  /**
+   * Execute one untrusted build inside a one-shot container on a per-job
+   * network. Cleanup of both container and network is unconditional.
+   *
+   * @param {{ job: import('./job.mjs').GitDeploymentJob, repoDir: string, artifactDir: string, signal?: AbortSignal }} request
+   * @returns {Promise<{ stdoutTail: string, stderrTail: string, outputTruncated: boolean }>}
+   */
+  async execute(request) {
+    const spec = createDockerBuildSpec({ image: this.image, resources: this.resources }, request)
+    const networkArgs = dockerNetworkCreateArguments(spec)
+    const runArgs = dockerRunArguments(spec)
+    // Defense in depth: the plane-supplied build commands must never smuggle a
+    // known control-plane/GitHub secret into the untrusted container, including
+    // through a shell command line or environment assignment.
+    if (this.redactor?.containsRegisteredSecret?.(runArgs.join('\n'))) {
+      throw new RunnerError(
+        'BUILD_CONTAINER_BOUNDARY_INVALID',
+        'build command or environment contains a trusted secret',
+        { step: 'build' }
+      )
+    }
+    /** @type {{ stdoutTail: string, stderrTail: string, outputTruncated: boolean } | null} */
+    let outcome = null
+    /** @type {unknown} */
+    let primaryError = null
+
+    try {
+      let network
+      try {
+        network = await this.runDocker(networkArgs, 15_000, request.signal)
+      } catch (cause) {
+        throw new RunnerError(
+          'BUILD_INFRASTRUCTURE_FAILED',
+          'docker network creation could not be executed',
+          {
+            cause,
+            step: 'build',
+          }
+        )
+      }
+      if (network.aborted) {
+        throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {
+          step: 'build',
+        })
+      }
+      if (network.code !== 0 || network.timedOut) {
+        throw new RunnerError(
+          network.timedOut ? 'BUILD_INFRASTRUCTURE_TIMEOUT' : 'BUILD_INFRASTRUCTURE_FAILED',
+          network.timedOut
+            ? 'docker network creation timed out'
+            : this.failureDetail(network, 'docker network creation'),
+          { step: 'build' }
+        )
+      }
+
+      let result
+      try {
+        result = await this.runDocker(runArgs, this.resources.timeoutMs, request.signal)
+      } catch (cause) {
+        throw new RunnerError('BUILD_INFRASTRUCTURE_FAILED', 'docker build could not be executed', {
+          cause,
+          step: 'build',
+        })
+      }
+      if (result.aborted) {
+        throw new RunnerError('BUILD_CANCELED', 'build canceled by runner shutdown', {
+          step: 'build',
+        })
+      }
+      if (result.timedOut) {
+        throw new RunnerError('BUILD_TIMEOUT', 'build exceeded the configured timeout', {
+          step: 'build',
+        })
+      }
+      if (result.code !== 0) {
+        throw new RunnerError('BUILD_FAILED', this.failureDetail(result, 'build'), {
+          step: 'build',
+        })
+      }
+      outcome = {
+        stdoutTail: conciseText(this.redactor?.redact(result.stdout) ?? '', 1000),
+        stderrTail: conciseText(this.redactor?.redact(result.stderr) ?? '', 1000),
+        outputTruncated: result.outputTruncated,
+      }
+    } catch (error) {
+      primaryError = error
+    }
+
+    /** @type {string[]} */
+    const cleanupFailures = []
+    const cleanupCommands = [
+      ['rm', '--force', spec.containerName],
+      ['network', 'rm', spec.networkName],
+    ]
+    for (const args of cleanupCommands) {
+      try {
+        const cleanup = await this.runDocker(args, 15_000)
+        const missingContainer =
+          args[0] === 'rm' && /no such container|not found/i.test(cleanup.stderr)
+        if ((cleanup.code !== 0 || cleanup.timedOut) && !missingContainer) {
+          cleanupFailures.push(args[0] === 'rm' ? 'container' : 'network')
+        }
+      } catch {
+        cleanupFailures.push(args[0] === 'rm' ? 'container' : 'network')
+      }
+    }
+
+    if (primaryError) {
+      if (primaryError instanceof RunnerError && cleanupFailures.length > 0) {
+        primaryError.metadata = {
+          ...primaryError.metadata,
+          cleanupFailed: [...new Set(cleanupFailures)],
+        }
+      }
+      throw primaryError
+    }
+    if (cleanupFailures.length > 0) {
+      throw new RunnerError(
+        'BUILD_CLEANUP_FAILED',
+        `docker cleanup failed for: ${[...new Set(cleanupFailures)].join(', ')}`,
+        { step: 'build' }
+      )
+    }
+    if (!outcome) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'docker build did not produce a result',
+        {
+          step: 'build',
+        }
+      )
+    }
+    return outcome
+  }
+}
