@@ -39,6 +39,8 @@ const toasts = useToasts()
 
 /* GitHub App installations are control-plane-global. Management stays here;
  * worker settings links to this card when repository binding has nothing to select. */
+const defaultGitPrivateKeySecretRef = 'file:/run/secrets/github_app_private_key'
+const defaultGitWebhookSecretRef = 'file:/run/secrets/github_webhook_secret'
 const gitInstallations = ref<GitInstallationInfo[]>([])
 const gitInstallationsLoading = ref(true)
 const gitInstallationsUnavailable = ref(false)
@@ -63,8 +65,9 @@ function fillGitInstallationForm(installation?: GitInstallationInfo) {
   gitInstallationForm.accountLogin = installation?.accountLogin ?? ''
   gitInstallationForm.accountType = installation?.accountType ?? 'Organization'
   gitInstallationForm.status = installation?.status ?? 'ACTIVE'
-  gitInstallationForm.privateKeySecretRef = installation?.privateKeySecretRef ?? ''
-  gitInstallationForm.webhookSecretRef = installation?.webhookSecretRef ?? ''
+  gitInstallationForm.privateKeySecretRef =
+    installation?.privateKeySecretRef ?? defaultGitPrivateKeySecretRef
+  gitInstallationForm.webhookSecretRef = installation?.webhookSecretRef ?? defaultGitWebhookSecretRef
 }
 
 async function refreshGitInstallations() {
