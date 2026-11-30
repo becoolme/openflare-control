@@ -661,7 +661,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
-      await client.query(
+      const inserted = await client.query(
         `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
          values ($1,$2,$3,$4,$5,$6)
          on conflict (id) do nothing`,
@@ -674,6 +674,24 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           body.compatibilityDate ?? '2025-01-01',
         ]
       )
+      if ((inserted.rowCount ?? 0) === 0) {
+        // Worker ids are globally team-scoped, not cell-scoped: a conflict
+        // means the worker already exists somewhere. Report a truthful
+        // conflict instead of pretending a cross-cell creation succeeded.
+        const existing = await client.query(
+          'select cluster_id from plane_workers where id=$1',
+          [id]
+        )
+        const existingCell = existing.rows[0]?.cluster_id
+        if (existingCell !== undefined && existingCell !== cell) {
+          throw new VrtControlError(
+            409,
+            'Worker already exists in another cell',
+            'VRT_WORKER_CONFLICT'
+          )
+        }
+        throw new VrtControlError(409, 'Worker already exists', 'VRT_WORKER_CONFLICT')
+      }
       // The worker insert and hostname claim are one transaction. If another
       // worker owns the name, this worker creation rolls back instead of
       // silently existing without the default ingress promised by the API.

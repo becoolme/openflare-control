@@ -907,6 +907,10 @@ export async function processGitHubWebhook(
       return finish('IGNORED_DELETION')
     }
 
+    // Push payload validation earlier in this transaction guarantees the
+    // repository coordinates are present for push events.
+    const repositoryOwner = input.repositoryOwner as string
+    const repositoryName = input.repositoryName as string
     const bindings = await client.query(
       `select b.*
          from plane_git_repositories b
@@ -917,7 +921,7 @@ export async function processGitHubWebhook(
           and b.status='ACTIVE'
           and i.status='ACTIVE'
         order by b.created_at asc`,
-      [input.installationId, input.repositoryOwner, input.repositoryName]
+      [input.installationId, repositoryOwner, repositoryName]
     )
     if (bindings.rows.length === 0) {
       return finish('IGNORED_REPOSITORY')
@@ -932,13 +936,37 @@ export async function processGitHubWebhook(
     // about the absence of queued replacements. The binding row lock remains
     // as the narrower installation/binding ordering primitive.
     await lockWorkerDeploymentQueue(client, text(binding.worker_id))
+    // Re-read and revalidate under the row lock: the unlocked snapshot above
+    // may be stale if the operator disabled the binding, moved it to another
+    // repository/branch, or suspended the installation concurrently.
     const locked = await client.query(
-      'select binding_id from plane_git_repositories where binding_id=$1 for update',
+      `select b.*
+         from plane_git_repositories b
+         join plane_github_installations i using (installation_id)
+        where b.binding_id=$1
+          and b.status='ACTIVE'
+          and i.status='ACTIVE'
+        for update of b`,
       [binding.binding_id]
     )
-    if ((locked.rowCount ?? 0) === 0) {
+    const lockedBinding = locked.rows[0] as SqlRow | undefined
+    if (
+      !lockedBinding ||
+      text(lockedBinding.installation_id) !== input.installationId ||
+      text(lockedBinding.repo_owner).toLowerCase() !== repositoryOwner.toLowerCase() ||
+      text(lockedBinding.repo_name).toLowerCase() !== repositoryName.toLowerCase()
+    ) {
+      // Disabled, rebound to another installation/repository, or suspended
+      // upstream: the push no longer matches the live binding state.
       return finish('IGNORED_REPOSITORY')
     }
+    if (text(lockedBinding.branch) !== input.branch) {
+      return finish('IGNORED_BRANCH')
+    }
+    // From here on the locked row — not the stale snapshot — is authoritative.
+    binding.root_directory = lockedBinding.root_directory
+    binding.install_command = lockedBinding.install_command
+    binding.build_command = lockedBinding.build_command
 
     const existingQueued = await client.query(
       `select deployment_id, binding_id
@@ -1573,9 +1601,10 @@ export async function redeployGitDeployment(
           and lower(repo_owner)=lower($2)
           and lower(repo_name)=lower($3)
           and branch=$4
+          and installation_id=$5
         order by created_at desc, deployment_id desc
         limit 1`,
-      [workerId, binding.repo_owner, binding.repo_name, binding.branch]
+      [workerId, binding.repo_owner, binding.repo_name, binding.branch, binding.installation_id]
     )
     const source = latest.rows[0] as SqlRow | undefined
     if (!source) {
