@@ -1039,6 +1039,28 @@ export function registerGitDeploymentResources(app: Hono, deps: AdminDeps): void
           },
         })
       }
+      // End-of-transaction lease fence: resolution may have run long enough
+      // for the lease to expire underneath it. Mirror the artifact deploy
+      // fence — commit the durable resource mutations only while the runner
+      // still owns a live, uncanceled lease; otherwise roll everything back.
+      const leaseFence = await client.query(
+        `update plane_git_deployments
+            set heartbeat_at=now(), updated_at=now()
+          where deployment_id=$1
+            and runner_id=$2
+            and status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
+            and cancel_requested_at is null
+            and lease_expires_at is not null
+            and lease_expires_at > clock_timestamp()`,
+        [jobId, body.runnerId]
+      )
+      if (leaseFence.rowCount !== 1) {
+        throw new VrtControlError(
+          409,
+          'deployment runner lease expired before resource resolution committed',
+          'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED'
+        )
+      }
       await client.query('commit')
 
       return c.json({
