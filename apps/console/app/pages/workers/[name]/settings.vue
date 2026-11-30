@@ -128,6 +128,38 @@ async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
   }
 }
 
+/* Actions refresh the binding+jobs even when the plane rejects them: a typed
+ * 409 means the local view is stale (the job turned terminal, the binding was
+ * disabled), and re-reading is the only honest response. */
+async function redeployGit() {
+  const current = worker.value
+  if (!current) return
+  gitError.value = null
+  const done = await action.run(
+    () => apiGitRedeploy(activeCell.value, current.teamId, current.name),
+    { success: 'Redeployment queued' }
+  )
+  await git.refresh()
+  if (done === undefined) gitError.value = action.error.value
+}
+
+async function cancelGitJob() {
+  const current = worker.value
+  const job = git.latestJob.value
+  if (!current || !job) return
+  gitError.value = null
+  const done = await action.run(
+    () =>
+      apiGitCancelDeploymentJob(activeCell.value, current.teamId, current.name, job.deploymentId),
+    {
+      success: (result) =>
+        result.outcome === 'CANCELED' ? 'Deployment canceled' : 'Cancellation requested',
+    }
+  )
+  await git.refresh()
+  if (done === undefined) gitError.value = action.error.value
+}
+
 const gitInlineError = computed(() => gitError.value ?? git.error.value)
 
 const wpath = () => {
@@ -250,6 +282,8 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
       @save="saveGitBinding"
       @disconnect="setGitBindingStatus('DISABLED')"
       @reconnect="setGitBindingStatus('ACTIVE')"
+      @redeploy="redeployGit"
+      @cancel-job="cancelGitJob"
     />
 
     <section class="card" style="padding: 0">

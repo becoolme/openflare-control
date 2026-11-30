@@ -374,6 +374,199 @@ maybe('console backend e2e (real plane + real console server)', () => {
     ).toBe(200)
   })
 
+  /* Operator actions: the exact calls the Redeploy and Cancel buttons make.
+   * Redeploy is typed-409/404 until a commit exists for the binding; cancel
+   * is immediate for queued jobs and a request marker for executing ones. */
+  it('drives git redeploy and cancel operator actions through the proxy', async () => {
+    const worker = `bo-${suffix}`
+    const installationId = String(100_000_000 + Math.floor(Math.random() * 800_000_000))
+    expect(
+      (
+        await api('POST', `/api/v1/cells/${cell}/workers`, {
+          teamId: team,
+          name: worker,
+        })
+      ).status
+    ).toBe(201)
+    const scoped = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/git-deploy`
+
+    // redeploy without a binding is the typed 404 the settings page shows inline
+    const noBinding = await api('POST', `${scoped}/redeploy`, {})
+    expect(noBinding.status).toBe(404)
+    expect(noBinding.body.error?.message).toBe('Git repository binding not found')
+
+    expect(
+      (
+        await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+          appId: '123456',
+          accountLogin: 'openflare-console-e2e',
+          accountType: 'Organization',
+          privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+          webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+        })
+      ).status
+    ).toBe(201)
+    const connect = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/operator-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+    })
+    expect(connect.status).toBe(201)
+    const bindingId = (connect.body.data as never as { binding: { bindingId: string } }).binding
+      .bindingId
+
+    // a fresh binding has no known commit: typed 409, and the binding
+    // projection exposes no latestCommitSha (the console hides Redeploy)
+    const noCommit = await api('POST', `${scoped}/redeploy`, {})
+    expect(noCommit.status).toBe(409)
+    expect(noCommit.body.error?.message).toBe(
+      'No known commit is available for the current git binding'
+    )
+    const emptyBinding = await api('GET', `${scoped}/binding`)
+    expect(
+      (emptyBinding.body.data as never as { binding: { latestCommitSha?: string | null } }).binding
+        .latestCommitSha ?? null
+    ).toBeNull()
+
+    // one terminal deployment gives the binding a known commit
+    const sourceId = `gd${Math.random().toString(16).slice(2).padEnd(24, '0').slice(0, 24)}`
+    await pool.query(
+      `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id, team_id, cell_id,
+          worker_id, worker_name, repo_owner, repo_name, branch, ref, commit_sha,
+          root_directory, status, finished_at, created_at, updated_at)
+       values
+         ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'.','FAILED', now(), now(), now())`,
+      [
+        sourceId,
+        bindingId,
+        `delivery-${sourceId}`,
+        installationId,
+        team,
+        cell,
+        `${team}:${worker}`,
+        worker,
+        'OpenFlare-Test',
+        'operator-e2e',
+        'main',
+        'refs/heads/main',
+        'c'.repeat(40),
+      ]
+    )
+    const projected = await api('GET', `${scoped}/binding`)
+    const projectedBinding = (
+      projected.body.data as never as {
+        binding: { latestCommitSha?: string | null; latestDeploymentId?: string | null }
+      }
+    ).binding
+    expect(projectedBinding.latestCommitSha).toBe('c'.repeat(40))
+    expect(projectedBinding.latestDeploymentId).toBe(sourceId)
+
+    // redeploy queues a fresh job for the same commit — 201 with superseded ids
+    const redeployed = await api('POST', `${scoped}/redeploy`, {})
+    expect(redeployed.status).toBe(201)
+    const firstJob = redeployed.body.data as never as {
+      job: { deploymentId: string; status: string; commitSha: string; cancelRequestedAt: unknown }
+      supersededDeploymentIds: string[]
+    }
+    expect(firstJob.job.status).toBe('QUEUED')
+    expect(firstJob.job.commitSha).toBe('c'.repeat(40))
+    expect(firstJob.job.deploymentId).not.toBe(sourceId)
+    expect(firstJob.supersededDeploymentIds).toEqual([])
+    expect(firstJob.job).toHaveProperty('leaseExpiresAt')
+    expect(firstJob.job).toHaveProperty('heartbeatAt')
+    expect(firstJob.job).toHaveProperty('cancelRequestedAt')
+
+    // a second redeploy supersedes the still-queued first one atomically
+    const second = await api('POST', `${scoped}/redeploy`, {})
+    expect(second.status).toBe(201)
+    const secondJob = second.body.data as never as {
+      job: { deploymentId: string }
+      supersededDeploymentIds: string[]
+    }
+    expect(secondJob.supersededDeploymentIds).toEqual([firstJob.job.deploymentId])
+    const supersededList = await api('GET', `${scoped}/jobs?limit=10`)
+    const rows = (supersededList.body.data as never as { jobs: Record<string, unknown>[] }).jobs
+    expect(rows.find((row) => row.deploymentId === firstJob.job.deploymentId)?.status).toBe(
+      'SUPERSEDED'
+    )
+
+    // canceling a queued job is immediate: 200 CANCELED, terminally immutable
+    const canceled = await api('POST', `${scoped}/jobs/${secondJob.job.deploymentId}/cancel`, {})
+    expect(canceled.status).toBe(200)
+    const canceledData = canceled.body.data as never as {
+      outcome: string
+      job: { status: string; finishedAt: string | null }
+    }
+    expect(canceledData.outcome).toBe('CANCELED')
+    expect(canceledData.job.status).toBe('CANCELED')
+    expect(canceledData.job.finishedAt).not.toBeNull()
+    const repeated = await api('POST', `${scoped}/jobs/${secondJob.job.deploymentId}/cancel`, {})
+    expect(repeated.status).toBe(409)
+    expect(repeated.body.error?.message).toBe('cannot cancel deployment in terminal state CANCELED')
+    const unknownJob = await api('POST', `${scoped}/jobs/gd${'0'.repeat(24)}/cancel`, {})
+    expect(unknownJob.status).toBe(404)
+    expect(unknownJob.body.error?.message).toBe('Git deployment not found')
+
+    // an executing job is only marked: 202 CANCEL_REQUESTED, status unchanged
+    const executingId = `gd${Math.random().toString(16).slice(2).padEnd(24, '0').slice(0, 24)}`
+    await pool.query(
+      `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id, team_id, cell_id,
+          worker_id, worker_name, repo_owner, repo_name, branch, ref, commit_sha,
+          root_directory, status, runner_id, claimed_at, heartbeat_at, lease_expires_at,
+          attempt_count, created_at, updated_at)
+       values
+         ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'.','CLONING','runner-e2e',
+          now(), now(), now() + interval '10 minutes', 1, now(), now())`,
+      [
+        executingId,
+        bindingId,
+        `delivery-${executingId}`,
+        installationId,
+        team,
+        cell,
+        `${team}:${worker}`,
+        worker,
+        'OpenFlare-Test',
+        'operator-e2e',
+        'main',
+        'refs/heads/main',
+        'd'.repeat(40),
+      ]
+    )
+    const cancelExecuting = await api('POST', `${scoped}/jobs/${executingId}/cancel`, {})
+    expect(cancelExecuting.status).toBe(202)
+    const requested = cancelExecuting.body.data as never as {
+      outcome: string
+      job: { status: string; cancelRequestedAt: string | null; finishedAt: string | null }
+    }
+    expect(requested.outcome).toBe('CANCEL_REQUESTED')
+    expect(requested.job.status).toBe('CLONING')
+    expect(requested.job.cancelRequestedAt).not.toBeNull()
+    expect(requested.job.finishedAt).toBeNull()
+    // the request is idempotent — a second cancel is still a 202, not an error
+    const reRequested = await api('POST', `${scoped}/jobs/${executingId}/cancel`, {})
+    expect(reRequested.status).toBe(202)
+
+    // a disabled binding rejects redeploy with the typed 409 shown inline
+    await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/operator-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+      status: 'DISABLED',
+    })
+    const disabled = await api('POST', `${scoped}/redeploy`, {})
+    expect(disabled.status).toBe(409)
+    expect(disabled.body.error?.message).toBe('Git repository binding is disabled')
+
+    expect(
+      (await api('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}`)).status
+    ).toBe(200)
+  })
+
   it('drives d1 + kv + r2 + queue + hyperdrive creation through the proxy', async () => {
     const resources: [string, string, unknown][] = [
       [`/api/v1/cells/${cell}/d1/databases`, 'd1', { teamId: team, name: 'e2e-db' }],

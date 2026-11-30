@@ -117,3 +117,22 @@ export function gitDeploymentError(job: GitDeploymentJobInfo): string | null {
 export function gitDeploymentStatusTime(job: GitDeploymentJobInfo): string | null {
   return job.finishedAt ?? job.updatedAt ?? job.createdAt
 }
+
+/** Mirrors the plane's terminal set: SUCCEEDED/FAILED/SUPERSEDED/CANCELED. */
+export function isTerminalGitDeploymentStatus(status: GitDeploymentStatus | string): boolean {
+  return (
+    status === 'SUCCEEDED' ||
+    status === 'FAILED' ||
+    status === 'SUPERSEDED' ||
+    status === 'CANCELED'
+  )
+}
+
+/**
+ * An executing job with cancelRequestedAt is still non-terminal — the owning
+ * runner has not reported a terminal outcome yet. The UI shows the request
+ * marker instead of pretending the job is already canceled.
+ */
+export function gitDeploymentCancelRequested(job: GitDeploymentJobInfo): boolean {
+  return !isTerminalGitDeploymentStatus(job.status) && job.cancelRequestedAt != null
+}

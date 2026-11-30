@@ -467,6 +467,201 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await page.close()
   }, 60_000)
 
+  it('worker settings: redeploys and cancels GitHub deployments through clicks', async () => {
+    const worker = `bop-${suffix}`
+    const installationId = String(100_000_000 + Math.floor(Math.random() * 800_000_000))
+    const repo = `browser-op-${suffix}`
+    expect(
+      (
+        await api(harness.consolePort, 'POST', `/api/v1/cells/${cell}/workers`, {
+          teamId: team,
+          name: worker,
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await api(
+          harness.consolePort,
+          'PUT',
+          `/api/v1/git-deploy/installations/${installationId}`,
+          {
+            appId: '123456',
+            accountLogin: 'openflare-browser-e2e',
+            accountType: 'Organization',
+            privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+            webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+          }
+        )
+      ).status
+    ).toBe(201)
+    const scoped = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/git-deploy`
+    const connect = await api(harness.consolePort, 'PUT', `${scoped}/binding`, {
+      installationId,
+      repository: `OpenFlare-Test/${repo}`,
+      branch: 'main',
+      rootDirectory: '.',
+    })
+    expect(connect.status).toBe(201)
+    const bindingId = (connect.body.data as never as { binding: { bindingId: string } }).binding
+      .bindingId
+
+    const insertJob = async (
+      status: string,
+      commitSha: string,
+      executing: boolean
+    ): Promise<string> => {
+      const deploymentId = `gd${Math.random().toString(16).slice(2).padEnd(24, '0').slice(0, 24)}`
+      await harness.pool.query(
+        `insert into plane_git_deployments
+           (deployment_id, binding_id, delivery_id, installation_id, team_id, cell_id,
+            worker_id, worker_name, repo_owner, repo_name, branch, ref, commit_sha,
+            root_directory, status, finished_at, runner_id, claimed_at, heartbeat_at,
+            lease_expires_at, attempt_count, created_at, updated_at)
+         values
+           ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'.',$14,
+            case when $14 in ('SUCCEEDED','FAILED','SUPERSEDED','CANCELED') then now() end,
+            case when $15 then 'runner-e2e' end,
+            case when $15 then now() end,
+            case when $15 then now() end,
+            case when $15 then now() + interval '10 minutes' end,
+            case when $15 then 1 else 0 end,
+            now(), now())`,
+        [
+          deploymentId,
+          bindingId,
+          `delivery-${deploymentId}`,
+          installationId,
+          team,
+          cell,
+          `${team}:${worker}`,
+          worker,
+          'OpenFlare-Test',
+          repo,
+          'main',
+          'refs/heads/main',
+          commitSha,
+          status,
+          executing,
+        ]
+      )
+      return deploymentId
+    }
+
+    const readJobs = async () => {
+      const response = await api(harness.consolePort, 'GET', `${scoped}/jobs?limit=10`)
+      return (response.body.data as never as { jobs: Record<string, unknown>[] })?.jobs ?? []
+    }
+
+    // no commit is known yet: the Redeploy button must not appear at all —
+    // wait for the binding itself to render so the assertion is not vacuous
+    const page = await openPage(`/workers/${worker}/settings`)
+    await waitText(page, 'body', /github deployments/i)
+    const gitSection = page.locator('section.card', { hasText: 'GitHub deployments' }).first()
+    await waitText(page, 'section.card', new RegExp(`OpenFlare-Test/${repo}`))
+    expect(await gitSection.getByRole('button', { name: /^redeploy$/i }).count()).toBe(0)
+
+    // seed a terminal deployment — the binding now has a deployable commit
+    await insertJob('FAILED', 'e'.repeat(40), false)
+    await page.goto(`http://127.0.0.1:${harness.consolePort}/workers/${worker}/settings`, {
+      waitUntil: 'networkidle',
+    })
+    await waitText(page, 'body', /github deployments/i)
+    const redeploy = gitSection.getByRole('button', { name: /^redeploy$/i })
+    await redeploy.waitFor({ state: 'visible', timeout: 10_000 })
+    await redeploy.click()
+
+    // the click queues a real operator redeployment on the plane
+    let deadline = Date.now() + 12_000
+    let queuedId = ''
+    while (Date.now() < deadline) {
+      const jobs = await readJobs()
+      const queued = jobs.find((job) => job.status === 'QUEUED' && job.commitSha === 'e'.repeat(40))
+      if (queued) {
+        queuedId = String(queued.deploymentId)
+        break
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(queuedId).toBeTruthy()
+    await waitText(page, 'body', /QUEUED/)
+
+    // cancel the queued job — immediate and terminal
+    const cancelQueued = gitSection.getByRole('button', { name: /^cancel$/i })
+    await cancelQueued.waitFor({ state: 'visible', timeout: 10_000 })
+    await cancelQueued.click()
+    deadline = Date.now() + 12_000
+    let terminal = ''
+    while (Date.now() < deadline) {
+      const jobs = await readJobs()
+      const job = jobs.find((row) => row.deploymentId === queuedId)
+      if (job?.status === 'CANCELED') {
+        terminal = 'CANCELED'
+        break
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(terminal).toBe('CANCELED')
+    await waitText(page, 'body', /CANCELED/)
+    await new Promise((r) => setTimeout(r, 800))
+    expect(await gitSection.getByRole('button', { name: /^cancel$/i }).count()).toBe(0)
+
+    // an executing job is only marked: the status stays honest and the
+    // cancel-requested state is visible instead of the button
+    await insertJob('CLONING', 'f'.repeat(40), true)
+    await page.goto(`http://127.0.0.1:${harness.consolePort}/workers/${worker}/settings`, {
+      waitUntil: 'networkidle',
+    })
+    await waitText(page, 'body', /CLONING/)
+    const cancelExecuting = gitSection.getByRole('button', { name: /^cancel$/i })
+    await cancelExecuting.waitFor({ state: 'visible', timeout: 10_000 })
+    await cancelExecuting.click()
+    await waitText(page, 'body', /cancel requested/i)
+    const executingText = (await gitSection.textContent()) ?? ''
+    expect(executingText).toContain('CLONING')
+    expect(await gitSection.getByRole('button', { name: /^cancel$/i }).count()).toBe(0)
+    deadline = Date.now() + 8_000
+    let marked = false
+    while (Date.now() < deadline) {
+      const jobs = await readJobs()
+      const executingJob = jobs.find((row) => row.commitSha === 'f'.repeat(40))
+      if (executingJob?.status === 'CLONING' && executingJob.cancelRequestedAt) {
+        marked = true
+        break
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    expect(marked).toBe(true)
+
+    // the overview renders the same honest state
+    await page.goto(`http://127.0.0.1:${harness.consolePort}/workers/${worker}`, {
+      waitUntil: 'networkidle',
+    })
+    await waitText(page, 'body', /cancel requested/i)
+
+    // a typed rejection surfaces inline: load the settings page while the
+    // binding is ACTIVE (Redeploy visible), then disable the binding behind
+    // the page's back — the stale click draws the plane's 409 into the card
+    // footer and the post-action refresh drops the rejected action
+    await page.goto(`http://127.0.0.1:${harness.consolePort}/workers/${worker}/settings`, {
+      waitUntil: 'networkidle',
+    })
+    const staleRedeploy = gitSection.getByRole('button', { name: /^redeploy$/i })
+    await staleRedeploy.waitFor({ state: 'visible', timeout: 10_000 })
+    await api(harness.consolePort, 'PUT', `${scoped}/binding`, {
+      installationId,
+      repository: `OpenFlare-Test/${repo}`,
+      branch: 'main',
+      rootDirectory: '.',
+      status: 'DISABLED',
+    })
+    await staleRedeploy.click()
+    await waitText(page, '[role="alert"]', /Git repository binding is disabled/i)
+    await waitText(page, 'section.card', /DISABLED/)
+    expect(await gitSection.getByRole('button', { name: /^redeploy$/i }).count()).toBe(0)
+    await page.close()
+  }, 90_000)
+
   it('workers list: right-click opens context menu and delete removes the worker', async () => {
     expect(
       (

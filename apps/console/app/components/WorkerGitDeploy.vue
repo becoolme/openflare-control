@@ -31,7 +31,17 @@ const emit = defineEmits<{
   save: []
   disconnect: []
   reconnect: []
+  redeploy: []
+  cancelJob: []
 }>()
+
+/* Redeploy is gated on the binding projection: the plane only exposes
+ * latestCommitSha when a commit exists for the current repo/branch, and a
+ * disabled binding is rejected server-side — so the button never offers an
+ * action the plane is guaranteed to reject. */
+const canRedeploy = computed(
+  () => props.binding?.status === 'ACTIVE' && Boolean(props.binding.latestCommitSha)
+)
 
 const activeInstallations = computed(() =>
   props.installations.filter((installation) => installation.status === 'ACTIVE')
@@ -67,6 +77,15 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
         {{ binding.status }}
       </UiBadge>
       <div style="flex: 1"></div>
+      <UiButton
+        v-if="canRedeploy"
+        variant="secondary"
+        size="sm"
+        :disabled="pending"
+        @click="emit('redeploy')"
+      >
+        Redeploy
+      </UiButton>
       <UiButton v-if="binding && !editing" variant="secondary" size="sm" @click="emit('edit')">
         Edit
       </UiButton>
@@ -182,7 +201,7 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
 
       <div v-if="binding || latestJob" style="padding: 12px 16px; border-top: 1px solid var(--b1)">
         <div class="sec-t" style="font-size: 13px; margin-bottom: 8px">Latest deployment</div>
-        <GitDeploymentSummary :job="latestJob" />
+        <GitDeploymentSummary :job="latestJob" :pending="pending" @cancel="emit('cancelJob')" />
       </div>
     </template>
 
