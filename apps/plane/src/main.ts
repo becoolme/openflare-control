@@ -8,7 +8,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { DirAssetStore } from './assetStore.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
-import { requireEnvSecret } from './envSecret.js'
+import { envSecret, requireEnvSecret } from './envSecret.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 
 const env = (name: string, fallback?: string): string => {
@@ -64,6 +64,10 @@ const app = createApp({
   assetStore,
   maxBundleBytes,
   retention,
+  // Optional integration: GITHUB_WEBHOOK_SECRET_FILE is preferred by
+  // envSecret(); when neither file nor env exists the fixed webhook path stays
+  // disabled instead of failing closed for non-gitdeploy installations.
+  githubWebhookSecret: envSecret('GITHUB_WEBHOOK_SECRET'),
 })
 
 console.log(`openflare-plane listening on :${port}`)

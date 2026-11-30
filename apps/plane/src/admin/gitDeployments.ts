@@ -1,0 +1,470 @@
+import { randomBytes } from 'node:crypto'
+import type { Hono } from 'hono'
+import { z } from 'zod'
+import { VrtControlError } from 'openflare-control'
+import {
+  GIT_DEPLOYMENT_PROGRESS_STATUSES,
+  GIT_DEPLOYMENT_STATUSES,
+  assertJsonMetadata,
+  claimNextGitDeployment,
+  completeGitDeployment,
+  failGitDeployment,
+  isValidGitBranch,
+  isValidGitHubOwner,
+  isValidGitHubRepositoryName,
+  isValidRootDirectory,
+  isValidSecretReference,
+  mapGitDeployment,
+  mapGitDeploymentEvent,
+  mapGitInstallation,
+  mapGitRepositoryBinding,
+  normalizeRootDirectory,
+  transitionGitDeployment,
+} from '../gitDeployments.js'
+import {
+  type AdminDeps,
+  cellId,
+  digest,
+  isUniqueViolation,
+  parse,
+  readJson,
+  requireAdmin,
+  resourceId,
+  rows,
+  teamId,
+  workerName,
+} from './context.js'
+
+const installationId = z.string().regex(/^[0-9]{1,39}$/)
+const githubOwner = z.string().refine(isValidGitHubOwner)
+const githubRepositoryName = z.string().refine(isValidGitHubRepositoryName)
+const secretReference = z.string().refine(isValidSecretReference)
+const branch = z.string().refine(isValidGitBranch)
+const rootDirectory = z.string().refine(isValidRootDirectory).default('.')
+const nullableCommand = z.string().min(1).max(1024).nullable().optional()
+const metadata = z
+  .record(z.unknown())
+  .refine((value) => !Array.isArray(value))
+  .optional()
+const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
+
+const installationBody = z
+  .object({
+    appId: z.string().regex(/^[0-9]{1,39}$/),
+    accountLogin: z.string().min(1).max(100),
+    accountType: z.enum(['User', 'Organization']),
+    status: z.enum(['ACTIVE', 'SUSPENDED', 'REMOVED']).default('ACTIVE'),
+    privateKeySecretRef: secretReference,
+    webhookSecretRef: secretReference,
+  })
+  .strict()
+
+const bindingBody = z
+  .object({
+    installationId,
+    // Console-facing form (`owner/repo`). Owner/name remain accepted as a
+    // precise API form; supplying both shapes is rejected as ambiguous.
+    repository: z.string().min(3).max(141).optional(),
+    repositoryOwner: githubOwner.optional(),
+    repositoryName: githubRepositoryName.optional(),
+    branch,
+    rootDirectory,
+    installCommand: nullableCommand,
+    buildCommand: nullableCommand,
+    status: z.enum(['ACTIVE', 'DISABLED']).default('ACTIVE'),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const full = value.repository !== undefined
+    const anyPart = value.repositoryOwner !== undefined || value.repositoryName !== undefined
+    const bothParts = value.repositoryOwner !== undefined && value.repositoryName !== undefined
+    if ((full && anyPart) || (!full && !bothParts)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['repository'],
+        message: 'supply repository or repositoryOwner/repositoryName',
+      })
+    }
+  })
+
+function bindingRepository(body: z.output<typeof bindingBody>): { owner: string; name: string } {
+  if (body.repository !== undefined) {
+    const parts = body.repository.split('/')
+    const [owner, name] = parts
+    if (
+      parts.length !== 2 ||
+      owner === undefined ||
+      name === undefined ||
+      !isValidGitHubOwner(owner) ||
+      !isValidGitHubRepositoryName(name)
+    ) {
+      throw new VrtControlError(400, 'Invalid request: repository')
+    }
+    return { owner, name }
+  }
+  return { owner: body.repositoryOwner!, name: body.repositoryName! }
+}
+
+const claimBody = z.object({ runnerId }).strict()
+
+const updateStateBody = z
+  .object({
+    runnerId,
+    state: z.enum(GIT_DEPLOYMENT_PROGRESS_STATUSES),
+    step: z.string().min(1).max(64).optional(),
+    message: z.string().max(2048).nullable().optional(),
+    logRef: z.string().min(1).max(1024).nullable().optional(),
+    metadata,
+  })
+  .strict()
+
+const completeBody = z
+  .object({
+    runnerId,
+    versionId: z.string().min(1).max(128),
+    artifactDigest: digest,
+    planeRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    step: z.string().min(1).max(64).optional(),
+    message: z.string().max(2048).nullable().optional(),
+    logRef: z.string().min(1).max(1024).nullable().optional(),
+    metadata,
+  })
+  .strict()
+
+const failBody = z
+  .object({
+    runnerId,
+    errorCode: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/),
+    errorMessage: z.string().max(2048).nullable().optional(),
+    step: z.string().min(1).max(64).optional(),
+    message: z.string().max(2048).nullable().optional(),
+    logRef: z.string().min(1).max(1024).nullable().optional(),
+    metadata,
+  })
+  .strict()
+
+const listJobsQuery = z
+  .object({
+    status: z.enum(GIT_DEPLOYMENT_STATUSES).optional(),
+    limit: z
+      .string()
+      .regex(/^([1-9][0-9]?|100)$/)
+      .optional(),
+  })
+  .strict()
+
+const newBindingId = (): string => `gb${randomBytes(16).toString('hex')}`.slice(0, 26)
+
+async function scopedWorkerId(
+  deps: AdminDeps,
+  cell: string,
+  team: string,
+  worker: string
+): Promise<string> {
+  const [row] = await rows(
+    deps,
+    'select id from plane_workers where cluster_id=$1 and team_id=$2 and name=$3',
+    [cell, team, worker]
+  )
+  if (!row) throw new VrtControlError(404, 'Worker not found', 'VRT_WORKER_NOT_FOUND')
+  return String(row.id)
+}
+
+function scopedParams(c: { req: { param: (name: string) => string | undefined } }): {
+  cell: string
+  team: string
+  worker: string
+} {
+  const cell = parse(cellId, c.req.param('cellId'))
+  const team = parse(teamId, c.req.param('teamId'))
+  const worker = parse(workerName, c.req.param('name'))
+  return { cell, team, worker }
+}
+
+/**
+ * Git deployment administration plus the private runner queue API. The runner
+ * endpoints are bearer-authenticated here even though they live outside
+ * `/api/v1`; the edge contract still exposes neither surface publicly.
+ */
+export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
+  app.get('/api/v1/git-deploy/installations', async (c) => {
+    const list = await rows(
+      deps,
+      `select i.*,
+              (select count(*)::int from plane_git_repositories b
+                where b.installation_id=i.installation_id) as bindings
+         from plane_github_installations i
+        order by i.installation_id`
+    )
+    return c.json({ data: { installations: list.map(mapGitInstallation) } })
+  })
+
+  app.put('/api/v1/git-deploy/installations/:installationId', async (c) => {
+    const id = parse(installationId, c.req.param('installationId'))
+    const body = parse(installationBody, await readJson(c, 16 * 1024))
+    const existing = await rows(
+      deps,
+      'select 1 from plane_github_installations where installation_id=$1',
+      [id]
+    )
+    const result = await deps.pool.query(
+      `insert into plane_github_installations
+         (installation_id, app_id, account_login, account_type, status,
+          private_key_secret_ref, webhook_secret_ref)
+       values ($1,$2,$3,$4,$5,$6,$7)
+       on conflict (installation_id) do update set
+         app_id=excluded.app_id,
+         account_login=excluded.account_login,
+         account_type=excluded.account_type,
+         status=excluded.status,
+         private_key_secret_ref=excluded.private_key_secret_ref,
+         webhook_secret_ref=excluded.webhook_secret_ref,
+         updated_at=now()
+       returning *`,
+      [
+        id,
+        body.appId,
+        body.accountLogin,
+        body.accountType,
+        body.status,
+        body.privateKeySecretRef,
+        body.webhookSecretRef,
+      ]
+    )
+    return c.json(
+      { data: { installation: mapGitInstallation(result.rows[0]) } },
+      existing.length === 0 ? 201 : 200
+    )
+  })
+
+  app.get('/api/v1/git-deploy/installations/:installationId', async (c) => {
+    const id = parse(installationId, c.req.param('installationId'))
+    const [row] = await rows(
+      deps,
+      `select i.*,
+              (select count(*)::int from plane_git_repositories b
+                where b.installation_id=i.installation_id) as bindings
+         from plane_github_installations i where i.installation_id=$1`,
+      [id]
+    )
+    if (!row) {
+      throw new VrtControlError(
+        404,
+        'GitHub installation not found',
+        'VRT_GITHUB_INSTALLATION_NOT_FOUND'
+      )
+    }
+    return c.json({ data: { installation: mapGitInstallation(row) } })
+  })
+
+  app.get('/api/v1/cells/:cellId/git-deploy/bindings', async (c) => {
+    const cell = parse(cellId, c.req.param('cellId'))
+    const list = await rows(
+      deps,
+      `select * from plane_git_repositories
+        where cell_id=$1
+        order by created_at desc, binding_id desc
+        limit 500`,
+      [cell]
+    )
+    return c.json({ data: { bindings: list.map(mapGitRepositoryBinding) } })
+  })
+
+  const scoped = '/api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy'
+
+  app.put(`${scoped}/binding`, async (c) => {
+    const params = scopedParams(c)
+    const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
+    const body = parse(bindingBody, await readJson(c, 16 * 1024))
+    const [installation] = await rows(
+      deps,
+      'select status from plane_github_installations where installation_id=$1',
+      [body.installationId]
+    )
+    if (!installation) {
+      throw new VrtControlError(
+        404,
+        'GitHub installation not found',
+        'VRT_GITHUB_INSTALLATION_NOT_FOUND'
+      )
+    }
+    if (installation.status !== 'ACTIVE') {
+      throw new VrtControlError(
+        409,
+        'GitHub installation is not active',
+        'VRT_GITHUB_INSTALLATION_INACTIVE'
+      )
+    }
+    const repository = bindingRepository(body)
+    const existing = await rows(
+      deps,
+      'select binding_id from plane_git_repositories where worker_id=$1',
+      [workerIdValue]
+    )
+    try {
+      const result = await deps.pool.query(
+        `insert into plane_git_repositories
+           (binding_id, installation_id, team_id, cell_id, worker_id, worker_name,
+            repo_owner, repo_name, branch, root_directory,
+            install_command, build_command, status)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+         on conflict (worker_id) do update set
+           installation_id=excluded.installation_id,
+           repo_owner=excluded.repo_owner,
+           repo_name=excluded.repo_name,
+           branch=excluded.branch,
+           root_directory=excluded.root_directory,
+           install_command=excluded.install_command,
+           build_command=excluded.build_command,
+           status=excluded.status,
+           updated_at=now()
+         returning *`,
+        [
+          newBindingId(),
+          body.installationId,
+          params.team,
+          params.cell,
+          workerIdValue,
+          params.worker,
+          repository.owner,
+          repository.name,
+          body.branch,
+          normalizeRootDirectory(body.rootDirectory),
+          body.installCommand ?? null,
+          body.buildCommand ?? null,
+          body.status,
+        ]
+      )
+      return c.json(
+        { data: { binding: mapGitRepositoryBinding(result.rows[0]) } },
+        existing.length === 0 ? 201 : 200
+      )
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new VrtControlError(
+          409,
+          'repository branch is already bound to a worker',
+          'VRT_GIT_BINDING_CONFLICT'
+        )
+      }
+      throw error
+    }
+  })
+
+  app.get(`${scoped}/binding`, async (c) => {
+    const params = scopedParams(c)
+    const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
+    const [row] = await rows(deps, 'select * from plane_git_repositories where worker_id=$1', [
+      workerIdValue,
+    ])
+    if (!row) {
+      throw new VrtControlError(
+        404,
+        'Git repository binding not found',
+        'VRT_GIT_BINDING_NOT_FOUND'
+      )
+    }
+    return c.json({ data: { binding: mapGitRepositoryBinding(row) } })
+  })
+
+  app.get(`${scoped}/jobs`, async (c) => {
+    const params = scopedParams(c)
+    const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
+    const query = parse(listJobsQuery, c.req.query())
+    const values: unknown[] = [workerIdValue]
+    let sql = 'select * from plane_git_deployments where worker_id=$1'
+    if (query.status) {
+      values.push(query.status)
+      sql += ` and status=$${values.length}`
+    }
+    values.push(Number(query.limit ?? '20'))
+    sql += ` order by created_at desc, deployment_id desc limit $${values.length}`
+    const list = (await deps.pool.query(sql, values)).rows
+    return c.json({ data: { jobs: list.map(mapGitDeployment) } })
+  })
+
+  app.get(`${scoped}/jobs/:jobId`, async (c) => {
+    const params = scopedParams(c)
+    const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
+    const jobId = parse(resourceId, c.req.param('jobId'))
+    const [job] = await rows(
+      deps,
+      'select * from plane_git_deployments where deployment_id=$1 and worker_id=$2',
+      [jobId, workerIdValue]
+    )
+    if (!job) {
+      throw new VrtControlError(404, 'Git deployment not found', 'VRT_GIT_DEPLOYMENT_NOT_FOUND')
+    }
+    const events = await rows(
+      deps,
+      `select * from plane_git_deployment_events
+        where deployment_id=$1 order by event_id asc limit 500`,
+      [jobId]
+    )
+    return c.json({
+      data: { job: mapGitDeployment(job), events: events.map(mapGitDeploymentEvent) },
+    })
+  })
+
+  // Trusted-runner queue API. This currently uses the same bearer credential as
+  // the management plane; a narrower git-deploy credential is a deliberate
+  // runner-slice follow-up. It is never exposed by the future hooks edge route.
+  app.use('/api/internal/git-deploy/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    requireAdmin(c, deps.adminToken ?? '')
+    await next()
+  })
+
+  app.post('/api/internal/git-deploy/jobs/claim', async (c) => {
+    const body = parse(claimBody, await readJson(c, 16 * 1024))
+    const job = await claimNextGitDeployment(deps.pool, body.runnerId)
+    return c.json({ data: { job } })
+  })
+
+  app.post('/api/internal/git-deploy/jobs/:jobId/state', async (c) => {
+    const jobId = parse(resourceId, c.req.param('jobId'))
+    const body = parse(updateStateBody, await readJson(c, 32 * 1024))
+    const metadataValue = assertJsonMetadata(body.metadata)
+    const job = await transitionGitDeployment(deps.pool, jobId, body.state, {
+      runnerId: body.runnerId,
+      step: body.step,
+      message: body.message ?? null,
+      logRef: body.logRef ?? null,
+      metadata: metadataValue,
+    })
+    return c.json({ data: { job } })
+  })
+
+  app.post('/api/internal/git-deploy/jobs/:jobId/complete', async (c) => {
+    const jobId = parse(resourceId, c.req.param('jobId'))
+    const body = parse(completeBody, await readJson(c, 32 * 1024))
+    const metadataValue = assertJsonMetadata(body.metadata)
+    const job = await completeGitDeployment(deps.pool, jobId, {
+      runnerId: body.runnerId,
+      versionId: body.versionId,
+      artifactDigest: body.artifactDigest,
+      planeRevision: body.planeRevision,
+      step: body.step,
+      message: body.message ?? null,
+      logRef: body.logRef ?? null,
+      metadata: metadataValue,
+    })
+    return c.json({ data: { job } })
+  })
+
+  app.post('/api/internal/git-deploy/jobs/:jobId/fail', async (c) => {
+    const jobId = parse(resourceId, c.req.param('jobId'))
+    const body = parse(failBody, await readJson(c, 32 * 1024))
+    const metadataValue = assertJsonMetadata(body.metadata)
+    const job = await failGitDeployment(deps.pool, jobId, {
+      runnerId: body.runnerId,
+      errorCode: body.errorCode,
+      errorMessage: body.errorMessage ?? null,
+      step: body.step,
+      message: body.message ?? null,
+      logRef: body.logRef ?? null,
+      metadata: metadataValue,
+    })
+    return c.json({ data: { job } })
+  })
+}
