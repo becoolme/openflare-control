@@ -199,14 +199,31 @@ manages the classes a worker declares. POST accepts
 `{className, enableSql?, transferFromWorkerId?}`; `enableSql` defaults to true.
 A class's storage mode is immutable once declared: repeating the same mode is
 idempotent and preserves the server-minted `uniqueKey`, while a different mode
-is rejected with 409 rather than rewriting the namespace. `POST
-.../durable-object-classes/migrations` applies `{newClasses?, newSqliteClasses?,
-renamedClasses?, deletedClasses?}` in one transaction under the same rule;
-`transferredClasses` is rejected. Declared classes are emitted as
-`durableObjectClasses[]` in `compute.desired`, and DO bindings must target a
-declared class in the same team/cell. A binding to another worker additionally
-requires that target worker to be ACTIVE with an active version; self bindings
-may be created before the declaring worker's first activation.
+is rejected with 409 rather than rewriting the namespace. When
+`transferFromWorkerId` is supplied, POST moves the same-named class row from
+that source worker instead of minting a fresh key; it preserves `uniqueKey` and
+`enableSql`, records the source lineage, and is idempotent on repeat.
+
+`POST .../durable-object-classes/migrations` applies `{newClasses?,
+newSqliteClasses?, renamedClasses?, deletedClasses?}` in one transaction under
+the same rule. `transferredClasses` entries use the explicit lifecycle shape
+`{from, fromScript, to}` and must be submitted in a dedicated transfer
+migration rather than mixed with additive/rename/delete operations. `fromScript`
+is the source worker's deployment name in the same team/cell; the plane resolves
+the authoritative worker id server-side. Each transfer atomically moves the
+existing catalog row from `(sourceWorker, from)` to `(destinationWorker, to)`,
+preserving `uniqueKey` and `enableSql` and setting `transferFromWorkerId` to the
+source worker id. It never deletes and recreates the row. A transfer fails
+closed when the source worker or class does not exist, the destination class
+already exists, the source class already has transfer lineage, or any active
+version still references the source class. Operators must first deploy/remove
+those active references; inactive historical versions do not block, and trying
+to activate one after the move fails closed at activation reference validation.
+Declared classes are emitted as `durableObjectClasses[]` in `compute.desired`,
+with lineage emitted as `fromWorkerId`, and DO bindings must target a declared
+class in the same team/cell. A binding to another worker additionally requires
+that target worker to be ACTIVE with an active version; self bindings may be
+created before the declaring worker's first activation.
 
 Version creation also accepts additive `durableObjectClasses` entries of the
 form `{className, enableSql}`. They declare missing classes for the version's
