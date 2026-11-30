@@ -678,6 +678,83 @@ async function assertSecretReferencesExist(
   }
 }
 
+/**
+ * Activation-time closure for resources resolved earlier in the deployment.
+ * Resolution may be minutes before activation; FOR SHARE makes a concurrent
+ * delete either commit first (leaving the row visibly missing) or wait for
+ * this transaction. Only the resource-bearing binding families in scope for
+ * this activation check are validated here — queue consumers/tail consumers
+ * already have their own activation revalidation in PlaneCellTx.
+ */
+async function assertArtifactBindingResourcesExist(
+  db: ArtifactQueryable,
+  scope: JobScope,
+  bindings: readonly { name?: string; type?: string; resourceId?: string }[]
+): Promise<void> {
+  const missing: string[] = []
+  // Lock rows in one canonical order across deployments. Input bindings are
+  // already sorted by env name in normal runner flow, but overlapping binding
+  // sets can still otherwise acquire the same rows in opposite order.
+  const lockKey = (binding: { name?: string; type?: string; resourceId?: string }): string =>
+    `${binding.type ?? ''}\0${binding.resourceId ?? ''}\0${binding.name ?? ''}`
+  const ordered = [...bindings].sort((left, right) => {
+    const a = lockKey(left)
+    const b = lockKey(right)
+    return a < b ? -1 : a > b ? 1 : 0
+  })
+  for (const binding of ordered) {
+    if (typeof binding.resourceId !== 'string') continue
+    const check = ((): { label: string; sql: string } | null => {
+      switch (binding.type) {
+        case 'KV':
+          return {
+            label: 'KV namespace',
+            sql: `select 1 from plane_kv_namespaces
+              where namespace_id=$1 and team_id=$2 and cluster_id=$3 for share`,
+          }
+        case 'R2':
+          return {
+            label: 'R2 bucket',
+            sql: `select 1 from plane_r2_buckets
+              where bucket_name=$1 and team_id=$2 and cluster_id=$3 for share`,
+          }
+        case 'D1':
+          return {
+            label: 'D1 database',
+            sql: `select 1 from plane_d1_databases
+              where database_id=$1 and team_id=$2 and cluster_id=$3 for share`,
+          }
+        case 'QUEUE':
+          return {
+            label: 'queue',
+            sql: `select 1 from plane_queues
+              where queue_id=$1 and team_id=$2 and cluster_id=$3 for share`,
+          }
+        case 'SERVICE':
+          return {
+            label: 'service target worker',
+            sql: `select 1 from plane_workers
+              where id=$1 and team_id=$2 and cluster_id=$3 for share`,
+          }
+        default:
+          return null
+      }
+    })()
+    if (!check) continue
+    const found = await db.query(check.sql, [binding.resourceId, scope.teamId, scope.cellId])
+    if (found.rows.length === 0) {
+      missing.push(`${check.label} ${binding.resourceId} (binding ${binding.name ?? '<unnamed>'})`)
+    }
+  }
+  if (missing.length > 0) {
+    throw new VrtControlError(
+      409,
+      `activation input references missing resource${missing.length === 1 ? '' : 's'}: ${missing.join('; ')}`,
+      'VRT_GIT_ARTIFACT_RESOURCE_MISSING'
+    )
+  }
+}
+
 async function lockCellForUpdate(client: import('pg').PoolClient, cellId: string): Promise<void> {
   await client.query(
     'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict do nothing',
@@ -775,21 +852,6 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
     await validateAssetsConsistency(deps, scope.teamId, body.version, body.assets)
     await assertSecretReferencesExist(deps.pool, scope.workerId, body.secretBindings)
 
-    let createdVersion: Awaited<ReturnType<typeof createVersion>>
-    try {
-      createdVersion = await createVersion(deps, scope.workerId, body.version)
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new VrtControlError(
-          409,
-          'versionId is already used by different version content',
-          'VRT_VERSION_ID_CONFLICT'
-        )
-      }
-      throw error
-    }
-    const { version, created } = createdVersion
-
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
@@ -815,14 +877,35 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
       // lock used by config writes across activation+signing so no concurrent
       // env write can enter the signed publication after the exact input was
       // validated. The in-transaction recheck also linearizes secret changes
-      // that raced the earlier fail-fast precheck/version creation.
+      // that raced the earlier fail-fast precheck.
       await client.query('select pg_advisory_xact_lock(hashtext($1))', [
         `plane-env:${lockedScope.workerId}`,
       ])
       await assertSecretReferencesExist(client, lockedScope.workerId, body.secretBindings)
 
+      // Version admission and its worker-scoped DO-class alias writes are
+      // part of the same transaction as activation/publication/job fencing.
+      // A canceled or expired deployment therefore cannot leave durable
+      // desired-state mutations behind even though the version row itself is
+      // inert until activated.
+      let createdVersion: Awaited<ReturnType<typeof createVersion>>
+      try {
+        createdVersion = await createVersion(deps, lockedScope.workerId, body.version, { client })
+      } catch (error) {
+        if (isUniqueViolation(error)) {
+          throw new VrtControlError(
+            409,
+            'versionId is already used by different version content',
+            'VRT_VERSION_ID_CONFLICT'
+          )
+        }
+        throw error
+      }
+      const { version, created } = createdVersion
+
       await lockCellForUpdate(client, lockedScope.cellId)
       const tx = createPlaneCellTx(client, lockedScope.cellId)
+      await assertArtifactBindingResourcesExist(client, lockedScope, version.bindings ?? [])
       await activateVersionInTransaction(tx, lockedScope.teamId, lockedScope.workerId, version)
       const revision = await publishCellInTransaction(tx, {
         cellId: lockedScope.cellId,
@@ -830,6 +913,7 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
         cause: 'DEPLOY',
         workerId: lockedScope.workerId,
         versionId: version.versionId,
+        requestTeamId: lockedScope.teamId,
       })
 
       const leaseMs = deps.gitRunnerLeaseMs ?? DEFAULT_GIT_DEPLOYMENT_LEASE_MS

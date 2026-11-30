@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import {
   buildRuntimeBundle,
@@ -172,6 +173,26 @@ const deployBody = versionBody.extend({
 
 export type VersionBody = z.output<typeof versionBody>
 
+type CreateVersionResult = Awaited<ReturnType<AdminDeps['store']['createVersionWithBindings']>>
+
+/** The reference store accepts an optional transaction client on these
+ * methods. Keep the structural widening local: VrtControlStore is the
+ * portable port, while version creation here is backed by the plane schema. */
+type TransactionalVersionStore = {
+  registerBundleObject(
+    input: Parameters<AdminDeps['store']['registerBundleObject']>[0],
+    client?: PoolClient
+  ): Promise<void>
+  createVersionWithBindings(
+    input: VrtCreateVersionInput,
+    client?: PoolClient
+  ): Promise<CreateVersionResult>
+  cellCapabilities(
+    clusterId: string,
+    client?: PoolClient
+  ): ReturnType<AdminDeps['store']['cellCapabilities']>
+}
+
 /**
  * Create a version only when its content-addressed bundle has actually been
  * uploaded. A version row that references missing bytes would fail later at
@@ -181,15 +202,17 @@ export type VersionBody = z.output<typeof versionBody>
  * same admission validation/fingerprint/resource-reference pipeline as the
  * management deploy endpoints rather than a divergent copy.
  */
-export async function createVersion(
+async function createVersionInTransaction(
   deps: AdminDeps,
   workerId: string,
-  body: VersionBody
-): Promise<{
-  version: Awaited<ReturnType<AdminDeps['store']['createVersionWithBindings']>>['version']
-  created: boolean
-}> {
-  const [bundle] = await rows(deps, 'select bytes from plane_bundle_objects where digest=$1', [
+  body: VersionBody,
+  client: PoolClient
+): Promise<CreateVersionResult> {
+  const qrows = async (sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> =>
+    (await client.query(sql, params)).rows as Record<string, unknown>[]
+  const store = deps.store as unknown as TransactionalVersionStore
+
+  const [bundle] = await qrows('select bytes from plane_bundle_objects where digest=$1', [
     body.bundleSha256,
   ])
   if (!bundle) {
@@ -206,11 +229,14 @@ export async function createVersion(
   if (deps.bundleStore.has && !(await deps.bundleStore.has(bundleKeyFor(body.bundleSha256)))) {
     throw new VrtControlError(409, 'Bundle content is missing', 'VRT_BUNDLE_NOT_UPLOADED')
   }
-  await deps.store.registerBundleObject({
-    digest: body.bundleSha256,
-    bytes: actualBytes,
-    createdById: 'plane-api',
-  })
+  await store.registerBundleObject(
+    {
+      digest: body.bundleSha256,
+      bytes: actualBytes,
+      createdById: 'plane-api',
+    },
+    client
+  )
   // CF vars may be strings or JSON values. Strings stay worker-scoped in
   // plane_vars (render-inputs); JSON values are version-scoped and go through
   // computeDesired as `{"type":"json"}` bindings.
@@ -228,7 +254,7 @@ export async function createVersion(
     jsonVars[name] = value
   }
 
-  const [owner] = (await rows(deps, 'select team_id, cluster_id from plane_workers where id=$1', [
+  const [owner] = (await qrows('select team_id, cluster_id from plane_workers where id=$1', [
     workerId,
   ])) as { team_id: string; cluster_id: string }[]
   if (!owner) throw new VrtControlError(404, 'Worker not found')
@@ -247,8 +273,7 @@ export async function createVersion(
   }))
 
   for (const consumer of queueConsumers) {
-    const [queue] = await rows(
-      deps,
+    const [queue] = await qrows(
       'select name from plane_queues where queue_id=$1 and team_id=$2 and cluster_id=$3',
       [consumer.queueId, owner.team_id, owner.cluster_id]
     )
@@ -257,8 +282,7 @@ export async function createVersion(
       throw new VrtControlError(400, 'Queue consumer name does not match the target queue')
     }
     if (consumer.deadLetterQueueId !== null) {
-      const [dlq] = await rows(
-        deps,
+      const [dlq] = await qrows(
         'select 1 from plane_queues where queue_id=$1 and team_id=$2 and cluster_id=$3',
         [consumer.deadLetterQueueId, owner.team_id, owner.cluster_id]
       )
@@ -276,8 +300,7 @@ export async function createVersion(
     throw new VrtControlError(400, 'a worker cannot tail itself')
   }
   if (tailIds.length > 0) {
-    const found = await rows(
-      deps,
+    const found = await qrows(
       `select id from plane_workers
         where id = any($1::text[]) and team_id=$2 and cluster_id=$3
           and runtime='VRT' and status='ACTIVE' and active_version_id is not null`,
@@ -293,8 +316,11 @@ export async function createVersion(
 
   // `exportedClassNames` predates the class resource API. Keep it as an
   // alias that declares the classes instead of silently ignoring it.
-  for (const className of body.exportedClassNames ?? []) {
-    await deps.pool.query(
+  // Declare classes in canonical order: now that admission runs inside the
+  // caller's transaction, overlapping concurrent versions must acquire the
+  // same row locks in the same order.
+  for (const className of [...(body.exportedClassNames ?? [])].sort()) {
+    await client.query(
       `insert into plane_do_classes (worker_id, class_name, unique_key, enable_sql)
        values ($1,$2,$3,true) on conflict (worker_id, class_name) do nothing`,
       [workerId, className, randomBytes(32).toString('hex')]
@@ -306,16 +332,14 @@ export async function createVersion(
     const sep = binding.resourceId.lastIndexOf(':')
     const declaringId = sep === -1 ? '' : binding.resourceId.slice(0, sep)
     const className = sep === -1 ? '' : binding.resourceId.slice(sep + 1)
-    const [declaringWorker] = await rows(
-      deps,
+    const [declaringWorker] = await qrows(
       'select id from plane_workers where id=$1 and team_id=$2 and cluster_id=$3',
       [declaringId, owner.team_id, owner.cluster_id]
     )
     if (!declaringWorker) {
       throw new VrtControlError(400, 'DO binding declaring worker is not in this team/cell')
     }
-    const [declared] = await rows(
-      deps,
+    const [declared] = await qrows(
       'select 1 from plane_do_classes where worker_id=$1 and class_name=$2',
       [declaringId, className]
     )
@@ -326,8 +350,7 @@ export async function createVersion(
 
   for (const binding of body.bindings) {
     if (binding.type !== 'FLAGSHIP' || typeof binding.resourceId !== 'string') continue
-    const [flagshipApp] = await rows(
-      deps,
+    const [flagshipApp] = await qrows(
       'select 1 from plane_flagship_apps where team_id=$1 and app_id=$2',
       [owner.team_id, binding.resourceId]
     )
@@ -338,8 +361,7 @@ export async function createVersion(
 
   for (const binding of body.bindings) {
     if (binding.type !== 'VECTORIZE' || typeof binding.resourceId !== 'string') continue
-    const [index] = await rows(
-      deps,
+    const [index] = await qrows(
       `select name, dimensions, metric from plane_vectorize_indexes
         where index_id=$1 and team_id=$2 and cluster_id=$3`,
       [binding.resourceId, owner.team_id, owner.cluster_id]
@@ -367,8 +389,7 @@ export async function createVersion(
     ) {
       throw new VrtControlError(400, 'Invalid Secrets Store binding')
     }
-    const [secret] = await rows(
-      deps,
+    const [secret] = await qrows(
       `select 1 from plane_secrets_store
         where team_id=$1 and store_id=$2 and secret_name=$3`,
       [owner.team_id, storeId, secretName]
@@ -404,7 +425,7 @@ export async function createVersion(
     }
   }
 
-  const capabilities = await deps.store.cellCapabilities(owner.cluster_id)
+  const capabilities = await store.cellCapabilities(owner.cluster_id, client)
   if (capabilities !== null) {
     const required = requiredCapabilities({
       cronCount: body.crons.length,
@@ -454,13 +475,12 @@ export async function createVersion(
   }
   for (const name of Object.keys(body.vars)) claimEnvName(name, 'var')
   if (body.versionMetadata) claimEnvName(body.versionMetadata, 'versionMetadata')
-  for (const secret of await rows(deps, 'select key from plane_secrets where worker_id=$1', [
+  for (const secret of await qrows('select key from plane_secrets where worker_id=$1', [
     workerId,
   ])) {
     claimEnvName(String(secret.key), 'secret')
   }
-  for (const workflow of await rows(
-    deps,
+  for (const workflow of await qrows(
     'select binding from plane_workflows where worker_id=$1 and binding is not null',
     [workerId]
   )) {
@@ -518,7 +538,33 @@ export async function createVersion(
     exportedClassNames: body.exportedClassNames,
     createdById: 'plane-api',
   }
-  return deps.store.createVersionWithBindings(input)
+  return store.createVersionWithBindings(input, client)
+}
+
+/**
+ * Create a version atomically. Standalone management calls open their own
+ * transaction; the artifact deploy path passes the activation transaction's
+ * client so worker-scoped class declarations roll back with a rejected fence.
+ */
+export async function createVersion(
+  deps: AdminDeps,
+  workerId: string,
+  body: VersionBody,
+  opts: { client?: PoolClient } = {}
+): Promise<CreateVersionResult> {
+  if (opts.client) return createVersionInTransaction(deps, workerId, body, opts.client)
+  const client = await deps.pool.connect()
+  try {
+    await client.query('begin')
+    const created = await createVersionInTransaction(deps, workerId, body, client)
+    await client.query('commit')
+    return created
+  } catch (error) {
+    await client.query('rollback').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
 }
 
 async function isWorkflowTarget(
@@ -678,10 +724,9 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         // Worker ids are globally team-scoped, not cell-scoped: a conflict
         // means the worker already exists somewhere. Report a truthful
         // conflict instead of pretending a cross-cell creation succeeded.
-        const existing = await client.query(
-          'select cluster_id from plane_workers where id=$1',
-          [id]
-        )
+        const existing = await client.query('select cluster_id from plane_workers where id=$1', [
+          id,
+        ])
         const existingCell = existing.rows[0]?.cluster_id
         if (existingCell !== undefined && existingCell !== cell) {
           throw new VrtControlError(
@@ -829,7 +874,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     )
     if (!worker) throw new VrtControlError(404, 'Worker not found')
     // Suspending must stop traffic and resuming must restore it: republish.
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id)
+    const revision = await autoPublishCell(deps, cell, 'CONFIG', id, team)
     return c.json({ data: { worker: mapWorker(worker), revision } })
   })
 
@@ -871,7 +916,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     }
     // Deleting a worker must stop it from serving: without a publication the
     // cell keeps the worker in its desired state indefinitely.
-    const revision = await autoPublishCell(deps, cell, 'DELETE', id)
+    const revision = await autoPublishCell(deps, cell, 'DELETE', id, team)
     return c.json({ data: { deleted: true, revision } })
   })
 
@@ -924,6 +969,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         cause: 'DEPLOY',
         workerId: id,
         versionId: version.versionId,
+        requestTeamId: team,
       })
     }
     return c.json({ data: { version, created, activated, revision } }, created ? 201 : 200)
@@ -943,7 +989,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       const version = await deps.store.getVersionByVersionId(id, versionId)
       if (!version) throw new VrtControlError(404, 'Version not found')
       await activateVersionWithVars(deps, cell, team, id, version)
-      const revision = await autoPublishCell(deps, cell, 'ACTIVATE', id)
+      const revision = await autoPublishCell(deps, cell, 'ACTIVATE', id, team)
       return c.json({ data: { workerId: id, versionId, activated: true, revision } })
     }
   )
@@ -1041,6 +1087,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         cause: 'DEPLOY',
         workerId: id,
         versionId: version.versionId,
+        requestTeamId: team,
       })
     }
     return c.json(

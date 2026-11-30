@@ -208,7 +208,8 @@ export class PlaneStore {
   }
 
   async createVersionWithBindings(
-    input: VrtCreateVersionInput
+    input: VrtCreateVersionInput,
+    client?: PoolClient
   ): Promise<{ version: VrtStoreVersion; created: boolean }> {
     const doc: VrtStoreVersion = {
       id: randomUUID(),
@@ -241,7 +242,8 @@ export class PlaneStore {
       statusReason: null,
       createdAt: new Date(),
     } as unknown as VrtStoreVersion
-    const insert = await this.pool.query(
+    const db = client ?? this.pool
+    const insert = await db.query(
       `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, status, row)
        values ($1,$2,$3,$4,'UPLOADED',$5)
        on conflict (worker_id, bundle_sha256, bindings_fingerprint) do nothing
@@ -251,21 +253,24 @@ export class PlaneStore {
     if (insert.rows.length > 0) {
       return { version: mapVersion(insert.rows[0] as Row), created: true }
     }
-    const existing = await this.findVersionByContent(
-      input.workerId,
-      input.bundleSha256,
-      input.bindingsFingerprint
+    const [existingRow] = await this.rows(
+      'select * from plane_versions where worker_id=$1 and bundle_sha256=$2 and bindings_fingerprint=$3',
+      [input.workerId, input.bundleSha256, input.bindingsFingerprint],
+      db
     )
-    if (!existing) throw new VrtControlError(500, 'version insert raced with no row')
-    return { version: existing, created: false }
+    if (!existingRow) throw new VrtControlError(500, 'version insert raced with no row')
+    return { version: mapVersion(existingRow), created: false }
   }
 
-  async registerBundleObject(input: {
-    digest: string
-    bytes: number
-    createdById?: string | null
-  }): Promise<void> {
-    await this.pool.query(
+  async registerBundleObject(
+    input: {
+      digest: string
+      bytes: number
+      createdById?: string | null
+    },
+    client?: PoolClient
+  ): Promise<void> {
+    await (client ?? this.pool).query(
       `insert into plane_bundle_objects (digest, bytes) values ($1,$2)
        on conflict (digest) do update set last_referenced_at = now()`,
       [input.digest, input.bytes]
@@ -472,10 +477,15 @@ export class PlaneStore {
     return this.runCellTransaction(clusterId, (tx) => tx.raiseRevisionFloor(reported, opts))
   }
 
-  async cellCapabilities(clusterId: string): Promise<VrtCellCapabilities | null> {
-    const [r] = await this.rows('select capabilities from plane_cells where cluster_id=$1', [
-      clusterId,
-    ])
+  async cellCapabilities(
+    clusterId: string,
+    client?: PoolClient
+  ): Promise<VrtCellCapabilities | null> {
+    const [r] = await this.rows(
+      'select capabilities from plane_cells where cluster_id=$1',
+      [clusterId],
+      client ?? this.pool
+    )
     return (r?.capabilities as VrtCellCapabilities | null) ?? null
   }
 

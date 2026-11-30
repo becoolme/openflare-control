@@ -287,7 +287,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     )
     // Workflow declarations are part of the worker's desired-state binding
     // surface — without a republish the cell never learns the class exists.
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id)
+    const revision = await autoPublishCell(deps, cell, 'CONFIG', id, c.req.param('teamId'))
     return c.json({ data: { workflow, revision } }, 201)
   })
 
@@ -317,7 +317,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id)
+    const revision = await autoPublishCell(deps, cell, 'CONFIG', id, c.req.param('teamId'))
     return c.json({ data: { deleted: true, revision } })
   })
 

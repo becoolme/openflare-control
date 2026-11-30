@@ -136,6 +136,7 @@ try {
     signing: resolvePlaneSigningKey(),
     workerId: worker!.id,
     versionId: version.versionId,
+    requestTeamId: team,
   })
   console.log(`published revision ${published} for ${cluster}`)
 } finally {

@@ -121,7 +121,13 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))
+    const revision = await autoPublishCell(
+      deps,
+      c.req.param('cellId'),
+      'CONFIG',
+      worker(c),
+      c.req.param('teamId')
+    )
     return c.json({ data: { key: k, value: body.value, revision } })
   })
 
@@ -145,7 +151,13 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', id)
+    const revision = await autoPublishCell(
+      deps,
+      c.req.param('cellId'),
+      'CONFIG',
+      id,
+      c.req.param('teamId')
+    )
     return c.json({ data: { deleted: true, revision } })
   })
 
@@ -179,7 +191,13 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))
+    const revision = await autoPublishCell(
+      deps,
+      c.req.param('cellId'),
+      'CONFIG',
+      worker(c),
+      c.req.param('teamId')
+    )
     return c.json({ data: { key: k, revision } })
   })
 
@@ -201,7 +219,13 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', id)
+    const revision = await autoPublishCell(
+      deps,
+      c.req.param('cellId'),
+      'CONFIG',
+      id,
+      c.req.param('teamId')
+    )
     return c.json({ data: { deleted: true, revision } })
   })
 
@@ -240,7 +264,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id)
+    const revision = await autoPublishCell(deps, cell, 'CONFIG', id, c.req.param('teamId'))
     return c.json({ data: { hostname: normalized, revision } }, 201)
   })
 
@@ -255,7 +279,13 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       [worker(c), normalized]
     )
     if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hostname not found')
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))
+    const revision = await autoPublishCell(
+      deps,
+      c.req.param('cellId'),
+      'CONFIG',
+      worker(c),
+      c.req.param('teamId')
+    )
     return c.json({ data: { deleted: true, revision } })
   })
 }

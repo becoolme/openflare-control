@@ -872,4 +872,64 @@ maybe('service resource API e2e', () => {
 
     expect((await call('DELETE', `/api/v1/cells/${cellE}`)).status).toBe(200)
   })
+
+  it('rolls back exported class aliases when standalone version validation fails', async () => {
+    const atomicCell = `svc-tx-${suffix}`
+    const atomicTeam = `svc-tt-${suffix}`
+    const atomicWorker = 'w'
+    const atomicWorkerId = `${atomicTeam}:${atomicWorker}`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [atomicCell])
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [
+      atomicTeam,
+      'Atomic version test',
+    ])
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [atomicWorkerId, atomicTeam, atomicCell, atomicWorker]
+    )
+    const digest = 'b'.repeat(64)
+    await pool.query(
+      'insert into plane_bundle_objects (digest, bytes) values ($1,$2) on conflict do nothing',
+      [digest, 1]
+    )
+
+    const rejected = await call(
+      'POST',
+      `/api/v1/cells/${atomicCell}/teams/${atomicTeam}/workers/${atomicWorker}/versions`,
+      {
+        versionId: `atomic-${suffix}`,
+        bundleSha256: digest,
+        bundleBytes: 1,
+        exportedClassNames: ['AtomicDo'],
+        bindings: [
+          {
+            name: 'MISSING_DO',
+            type: 'DO',
+            resourceId: `${atomicWorkerId}:MissingDo`,
+            permissionRead: true,
+            permissionWrite: false,
+          },
+        ],
+      }
+    )
+    expect(rejected.status).toBe(400)
+    expect(rejected.body.error.message).toContain('Durable Object class is not declared')
+    // exportedClassNames are worker-scoped desired state, not inert version
+    // metadata. Standalone version admission must therefore roll the alias
+    // insert back together with the rejected version validation.
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_do_classes where worker_id=$1', [
+          atomicWorkerId,
+        ])
+      ).rows[0].n
+    ).toBe(0)
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_versions where worker_id=$1', [
+          atomicWorkerId,
+        ])
+      ).rows[0].n
+    ).toBe(0)
+  })
 })
