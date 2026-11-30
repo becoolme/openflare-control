@@ -196,7 +196,23 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
         class="muted"
         style="padding: 14px 16px; font-size: 13px"
       >
-        Not configured
+        <div
+          v-if="installations.length === 0"
+          style="display: flex; align-items: center; gap: 10px"
+        >
+          <span>No installations</span>
+          <UiButton variant="secondary" size="sm" to="/settings#github">Add installation</UiButton>
+        </div>
+        <div
+          v-else-if="activeInstallations.length === 0"
+          style="display: flex; align-items: center; gap: 10px"
+        >
+          <span>No active installations</span>
+          <UiButton variant="secondary" size="sm" to="/settings#github">
+            Manage installations
+          </UiButton>
+        </div>
+        <template v-else>Not configured</template>
       </div>
 
       <div v-if="binding || latestJob" style="padding: 12px 16px; border-top: 1px solid var(--b1)">

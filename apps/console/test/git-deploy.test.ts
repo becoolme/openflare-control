@@ -29,6 +29,8 @@ const installation: GitInstallationInfo = {
   accountLogin: 'openflare-test',
   accountType: 'Organization',
   status: 'ACTIVE',
+  privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+  webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
   bindings: 1,
@@ -360,6 +362,21 @@ describe('WorkerGitDeploy', () => {
     expect(errored.get('[role="alert"]').text()).toBe(
       'repository branch is already bound to a worker'
     )
+  })
+
+  it('links into installation settings when binding has nothing to select', () => {
+    const empty = mountManager({ installations: [], installationId: '' })
+    expect(empty.text()).toContain('No installations')
+    expect(empty.get('a[href="/settings#github"]').text()).toBe('Add installation')
+    expect(empty.find('form').exists()).toBe(false)
+
+    const suspended = mountManager({
+      installations: [{ ...installation, status: 'SUSPENDED' as const }],
+      installationId: '',
+    })
+    expect(suspended.text()).toContain('No active installations')
+    expect(suspended.get('a[href="/settings#github"]').text()).toBe('Manage installations')
+    expect(suspended.find('form').exists()).toBe(false)
   })
 
   it('offers redeploy only for an active binding with a known commit', async () => {

@@ -243,6 +243,18 @@ maybe('console backend e2e (real plane + real console server)', () => {
     expect(noJobs.status).toBe(200)
     expect((noJobs.body.data as never as { jobs: unknown[] }).jobs).toEqual([])
 
+    // Private key/webhook material is not an accepted input shape: the same
+    // validation failure the form surfaces inline crosses the console proxy.
+    const invalidSecret = await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+      appId: '123456',
+      accountLogin: 'openflare-console-e2e',
+      accountType: 'Organization',
+      privateKeySecretRef: '-----BEGIN PRIVATE KEY-----not-a-reference',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
+    expect(invalidSecret.status).toBe(400)
+    expect(invalidSecret.body.error?.message).toBe('Invalid request: privateKeySecretRef')
+
     const installation = await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
       appId: '123456',
       accountLogin: 'openflare-console-e2e',
@@ -251,13 +263,64 @@ maybe('console backend e2e (real plane + real console server)', () => {
       webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
     })
     expect(installation.status).toBe(201)
+    expect(
+      (installation.body.data as never as { installation: Record<string, unknown> }).installation
+    ).toMatchObject({
+      installationId,
+      appId: '123456',
+      accountLogin: 'openflare-console-e2e',
+      accountType: 'Organization',
+      status: 'ACTIVE',
+      privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
     const installations = await api('GET', '/api/v1/git-deploy/installations')
     expect(installations.status).toBe(200)
+    const listed = (
+      installations.body.data as never as {
+        installations: (Record<string, unknown> & { installationId: string })[]
+      }
+    ).installations.find((row) => row.installationId === installationId)
+    expect(listed).toMatchObject({ status: 'ACTIVE', bindings: 0 })
+
+    // Status is a full-upsert field, not a separate invented endpoint. While
+    // suspended the binding mutation receives the plane's typed inactive 409.
+    const suspended = await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+      appId: '123456',
+      accountLogin: 'openflare-console-e2e',
+      accountType: 'Organization',
+      status: 'SUSPENDED',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
+    expect(suspended.status).toBe(200)
     expect(
-      (
-        installations.body.data as never as { installations: { installationId: string }[] }
-      ).installations.some((row) => row.installationId === installationId)
-    ).toBe(true)
+      (suspended.body.data as never as { installation: Record<string, unknown> }).installation
+    ).toMatchObject({
+      status: 'SUSPENDED',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
+    const inactiveConnect = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/console-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+    })
+    expect(inactiveConnect.status).toBe(409)
+    expect(inactiveConnect.body.error?.message).toBe('GitHub installation is not active')
+    const reactivated = await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+      appId: '123456',
+      accountLogin: 'openflare-console-e2e',
+      accountType: 'Organization',
+      status: 'ACTIVE',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
+    expect(reactivated.status).toBe(200)
+    expect(
+      (reactivated.body.data as never as { installation: { status: string } }).installation.status
+    ).toBe('ACTIVE')
 
     const connect = await api('PUT', `${scoped}/binding`, {
       installationId,
@@ -272,6 +335,13 @@ maybe('console backend e2e (real plane + real console server)', () => {
       connect.body.data as never as { binding: { bindingId: string; workerId: string } }
     ).binding
     expect(connected.workerId).toBe(`${team}:${worker}`)
+    const afterConnect = await api('GET', '/api/v1/git-deploy/installations')
+    const listedAfterConnect = (
+      afterConnect.body.data as never as {
+        installations: (Record<string, unknown> & { installationId: string })[]
+      }
+    ).installations.find((row) => row.installationId === installationId)
+    expect(listedAfterConnect).toMatchObject({ status: 'ACTIVE', bindings: 1 })
 
     const got = await api('GET', `${scoped}/binding`)
     expect(got.status).toBe(200)

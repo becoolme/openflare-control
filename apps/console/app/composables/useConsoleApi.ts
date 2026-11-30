@@ -37,12 +37,18 @@ export type GitDeploymentStatus =
   | 'SUPERSEDED'
   | 'CANCELED'
 
+export type GitInstallationStatus = 'ACTIVE' | 'SUSPENDED' | 'REMOVED'
+export type GitInstallationAccountType = 'User' | 'Organization'
+
 export interface GitInstallationInfo {
   installationId: string
   appId: string
   accountLogin: string
-  accountType: string
-  status: string
+  accountType: GitInstallationAccountType
+  status: GitInstallationStatus
+  /** External secret references only; the plane never stores or returns secret values. */
+  privateKeySecretRef: string
+  webhookSecretRef: string
   createdAt: string | null
   updatedAt: string | null
   bindings?: number
@@ -494,6 +500,24 @@ export interface GitBindingInput {
 
 export function apiGitInstallations() {
   return consoleApi<{ installations: GitInstallationInfo[] }>('/api/v1/git-deploy/installations')
+}
+
+export interface GitInstallationInput {
+  appId: string
+  accountLogin: string
+  accountType: GitInstallationAccountType
+  status?: GitInstallationStatus
+  privateKeySecretRef: string
+  webhookSecretRef: string
+}
+
+/** Register or replace an installation. The numeric id is path-only because
+ *  the plane's strict body schema accepts no installationId field. */
+export function apiPutGitInstallation(installationId: string, input: GitInstallationInput) {
+  return consoleApi<{ installation: GitInstallationInfo }>(
+    `/api/v1/git-deploy/installations/${enc(installationId)}`,
+    { method: 'PUT', body: input }
+  )
 }
 
 export function apiGitBinding(cell: string, teamId: string, name: string) {
