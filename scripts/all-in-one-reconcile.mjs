@@ -21,10 +21,12 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   unlinkSync,
   writeSync,
 } from 'node:fs'
@@ -35,6 +37,7 @@ import { fileURLToPath } from 'node:url'
 const DEFAULT_ENV_FILE = '/var/lib/openflare/.env'
 const STATIC_TEMPLATE = 'deploy/docker/all-in-one/traefik/traefik.template.yml'
 const DYNAMIC_TEMPLATE = 'deploy/docker/all-in-one/traefik/edge-routes.template.yml'
+const GITHUB_WEBHOOK_TEMPLATE = 'deploy/docker/all-in-one/traefik/github-webhook.template.yml'
 const COMPOSE_FILE = 'docker-compose.all-in-one.yml'
 const GENERATED_CONFIG_BACKUP_LIMIT = 2 * 1024 * 1024
 
@@ -314,6 +317,7 @@ function hostExclusion(hostname) {
 export function tenantHostExclusions({
   consoleHost,
   apiHost,
+  githubWebhookHost,
   workerBaseDomain,
   reservedWorkerLabels,
 }) {
@@ -323,6 +327,9 @@ export function tenantHostExclusions({
   }
   add(consoleHost)
   add(apiHost)
+  // Exact GitHub webhook ingress must not be swallowed by the tenant wildcard;
+  // empty when gitdeploy ingress preparation is disabled.
+  add(githubWebhookHost)
   for (const label of reservedWorkerLabels) add(`${label}.${workerBaseDomain}`)
   return exactHosts.map(hostExclusion).join('')
 }
@@ -335,6 +342,38 @@ function validateTemplateInputs(input) {
     validateManagementHost(input.apiHost, 'OPENFLARE_API_HOST', input.workerBaseDomain)
     if (input.apiHost === input.consoleHost) {
       fail('E_RECONCILE_INPUT', 'OPENFLARE_API_HOST must differ from OPENFLARE_CONSOLE_HOST')
+    }
+  }
+
+  // The webhook host is validated only when gitdeploy ingress preparation is
+  // enabled; a disabled installation ignores the key entirely because the
+  // installer never writes it in that state. The conflict rules mirror the
+  // installer input validation exactly so an operator-edited env file cannot
+  // weaken the exact-host ingress contract during an upgrade.
+  if (input.gitDeployEnabled) {
+    const key = 'OPENFLARE_GITHUB_WEBHOOK_HOST'
+    const host = input.githubWebhookHost
+    validateHostname(host, key)
+    if (host === input.baseDomain) {
+      fail('E_RECONCILE_INPUT', `${key} must not be the base domain apex`)
+    }
+    if (host === input.workerBaseDomain) {
+      fail('E_RECONCILE_INPUT', `${key} must not be the worker base domain`)
+    }
+    if (host === input.consoleHost) {
+      fail('E_RECONCILE_INPUT', `${key} must differ from OPENFLARE_CONSOLE_HOST`)
+    }
+    if (input.apiHost && host === input.apiHost) {
+      fail('E_RECONCILE_INPUT', `${key} must differ from OPENFLARE_API_HOST`)
+    }
+    if (
+      host.endsWith(`.${input.workerBaseDomain}`) &&
+      !hostSingleLabelUnderDomain(host, input.workerBaseDomain)
+    ) {
+      fail(
+        'E_RECONCILE_INPUT',
+        `${key} must not be a multi-level name below ${input.workerBaseDomain}`
+      )
     }
   }
 
@@ -437,6 +476,27 @@ export function extractReconcileConfig({ values, envFile, configRoot, targetVers
     missing
   )
 
+  // Gitdeploy ingress preparation is strictly opt-in. The key is absent in
+  // env files written before the feature existed, which means disabled; any
+  // other non-binary value is operator corruption and fails closed rather
+  // than silently dropping previously enabled webhook ingress.
+  const gitDeployRaw = envValue(values, 'OPENFLARE_ENABLE_GIT_DEPLOY')
+  let gitDeployEnabled = false
+  if (gitDeployRaw !== null) {
+    if (gitDeployRaw === '1') {
+      gitDeployEnabled = true
+    } else if (gitDeployRaw !== '0') {
+      fail('E_RECONCILE_INPUT', 'OPENFLARE_ENABLE_GIT_DEPLOY must be exactly 0 or 1')
+    }
+  }
+  // The installer always writes the concrete derived webhook host into the
+  // env file when gitdeploy is enabled. Reconcile never re-derives installer
+  // defaults, so an enabled installation without the exact host is incomplete
+  // input and fails closed before any generated file is touched.
+  const githubWebhookHost = gitDeployEnabled
+    ? requiredEnv(values, 'OPENFLARE_GITHUB_WEBHOOK_HOST', missing)
+    : ''
+
   if (missing.length) {
     fail(
       'E_RECONCILE_ENV',
@@ -523,6 +583,8 @@ export function extractReconcileConfig({ values, envFile, configRoot, targetVers
     workerBaseDomain,
     consoleHost,
     apiHost,
+    gitDeployEnabled,
+    githubWebhookHost: githubWebhookHost ?? '',
     acmeEmail,
     acmeCaServer: envValue(values, 'OPENFLARE_ACME_CA_SERVER'),
     acmeCaCertificates,
@@ -660,6 +722,7 @@ function templateValues(input) {
     TRAEFIK_LOG_LEVEL: input.traefikLogLevel,
     OPENFLARE_CONSOLE_HOST: input.consoleHost,
     OPENFLARE_API_HOST: input.apiHost,
+    OPENFLARE_GITHUB_WEBHOOK_HOST: input.githubWebhookHost,
     OPENFLARE_WORKER_BASE_DOMAIN: input.workerBaseDomain,
     OPENFLARE_TENANT_HOST_EXCLUSIONS: input.tenantExclusions,
   }
@@ -728,6 +791,33 @@ function validateRenderedDynamic(rendered, input) {
   }
 }
 
+function validateRenderedGithubWebhook(rendered, input) {
+  validateRenderedCommon(rendered, 'GitHub webhook route')
+  if (rendered.includes('/api/v1')) {
+    fail('E_RECONCILE_RENDER', 'GitHub webhook route exposes the plane management API path')
+  }
+  const exactRule = `Host(\`${input.githubWebhookHost}\`) && Path(\`/api/integrations/github/webhook\`) && Method(\`POST\`)`
+  if (!rendered.includes(exactRule)) {
+    fail(
+      'E_RECONCILE_RENDER',
+      'GitHub webhook route render is not limited to the exact POST webhook path'
+    )
+  }
+  for (const needle of [
+    'service: plane-github-webhook',
+    "url: 'http://plane:8787'",
+    'certResolver: le',
+  ]) {
+    if (!rendered.includes(needle)) {
+      fail('E_RECONCILE_RENDER', `GitHub webhook route is missing ${needle}`)
+    }
+  }
+  const ruleLines = rendered.split('\n').filter((line) => /^\s*rule:/.test(line))
+  if (ruleLines.some((line) => line.includes('PathPrefix('))) {
+    fail('E_RECONCILE_RENDER', 'GitHub webhook route must not use a path prefix')
+  }
+}
+
 export function renderTraefikConfigurations({ repo, input }) {
   const staticTemplatePath = join(repo, STATIC_TEMPLATE)
   const dynamicTemplatePath = join(repo, DYNAMIC_TEMPLATE)
@@ -739,7 +829,20 @@ export function renderTraefikConfigurations({ repo, input }) {
   const dynamicRendered = renderTemplate(readFileSync(dynamicTemplatePath, 'utf8'), values)
   validateRenderedStatic(staticRendered)
   validateRenderedDynamic(dynamicRendered, input)
-  return { staticRendered, dynamicRendered }
+
+  // The optional webhook route is rendered only for an enabled installation;
+  // when disabled it must be absent from the dynamic directory, so no render
+  // is produced here and the publish step removes any stale file instead. The
+  // template is required to exist in the target checkout exactly when enabled,
+  // mirroring the installer.
+  let webhookRendered = null
+  if (input.gitDeployEnabled) {
+    const webhookTemplatePath = join(repo, GITHUB_WEBHOOK_TEMPLATE)
+    assertReadableRegularFile(webhookTemplatePath, 'GitHub webhook route template')
+    webhookRendered = renderTemplate(readFileSync(webhookTemplatePath, 'utf8'), values)
+    validateRenderedGithubWebhook(webhookRendered, input)
+  }
+  return { staticRendered, dynamicRendered, webhookRendered }
 }
 
 function ensureDirectory(path, mode) {
@@ -908,6 +1011,59 @@ function backupGeneratedFile(path) {
   return readFileSync(path)
 }
 
+/** Backup for a stale route file that reconcile is about to remove because
+ *  the feature it belongs to is disabled. Unlike a managed generated output,
+ *  the file is not supposed to exist at all, so operator-created symlinks are
+ *  removed as symlinks exactly like the installer does — but the link target
+ *  is recorded so a validation failure can restore the pre-upgrade state
+ *  instead of silently losing it. Directories and other non-file types are
+ *  ambiguous operator state and refuse the removal before anything mutates. */
+function backupRemovableStaleRoute(path) {
+  let info
+  try {
+    info = lstatSync(path)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    fail(
+      'E_RECONCILE_FILE',
+      `unable to inspect stale GitHub webhook route at ${path}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  if (info.isSymbolicLink()) {
+    let target
+    try {
+      target = readlinkSync(path)
+    } catch (error) {
+      fail(
+        'E_RECONCILE_FILE',
+        `unable to read stale GitHub webhook route symlink at ${path}: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+    return { symlinkTarget: target }
+  }
+  if (!info.isFile()) {
+    fail('E_RECONCILE_FILE', `refusing to remove non-file GitHub webhook route: ${path}`)
+  }
+  if (info.size > GENERATED_CONFIG_BACKUP_LIMIT) {
+    fail('E_RECONCILE_FILE', `existing generated config is unexpectedly large: ${path}`)
+  }
+  return readFileSync(path)
+}
+
+function removeStaleRouteFile(path) {
+  try {
+    unlinkSync(path)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false
+    fail(
+      'E_RECONCILE_WRITE',
+      `unable to remove disabled GitHub webhook route: ${path}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  fsyncDirectory(dirname(path))
+  return true
+}
+
 function rollbackPublishedFiles(published, backups) {
   const errors = []
   for (const path of [...published].reverse()) {
@@ -916,8 +1072,11 @@ function rollbackPublishedFiles(published, backups) {
       if (backup === null || backup === undefined) {
         rmSync(path, { force: true })
         fsyncDirectory(dirname(path))
-      } else {
+      } else if (Buffer.isBuffer(backup)) {
         writeFileAtomic(path, backup, 0o644)
+      } else {
+        symlinkSync(backup.symlinkTarget, path)
+        fsyncDirectory(dirname(path))
       }
     } catch (error) {
       errors.push(`${path}: ${error instanceof Error ? error.message : String(error)}`)
@@ -935,9 +1094,20 @@ export function publishRenderedConfigurations({
 }) {
   const staticPath = input.staticConfig
   const dynamicPath = join(input.dynamicDir, 'edge-routes.yml')
+  const webhookPath = join(input.dynamicDir, 'github-webhook.yml')
+  const renderWebhook = typeof rendered.webhookRendered === 'string'
+  // The optional webhook route participates in the same atomic transaction as
+  // the mandatory outputs: an enabled installation publishes it like any other
+  // managed generated file, while a disabled installation removes the stale
+  // route — both backed up first, so a failed post-publish validation restores
+  // the exact pre-upgrade state of the whole dynamic directory.
   const backups = new Map([
     [staticPath, backupGeneratedFile(staticPath)],
     [dynamicPath, backupGeneratedFile(dynamicPath)],
+    [
+      webhookPath,
+      renderWebhook ? backupGeneratedFile(webhookPath) : backupRemovableStaleRoute(webhookPath),
+    ],
   ])
 
   // When a previous render exists, validate the compose/env contract before
@@ -964,6 +1134,18 @@ export function publishRenderedConfigurations({
       throw error
     }
     published.push(dynamicPath)
+
+    if (renderWebhook) {
+      try {
+        writeFileAtomic(webhookPath, rendered.webhookRendered, 0o644)
+      } catch (error) {
+        if (error?.atomicPublished) published.push(webhookPath)
+        throw error
+      }
+      published.push(webhookPath)
+    } else if (removeStaleRouteFile(webhookPath)) {
+      published.push(webhookPath)
+    }
 
     validateComposeConfiguration({ repo, input, secrets, spawnImpl })
   } catch (error) {
@@ -1074,6 +1256,11 @@ export function runReconcile(options = {}) {
   log('reconcile: rendered Traefik configuration candidates')
   publishRenderedConfigurations({ input, rendered, repo, secrets, spawnImpl })
   log('reconcile: generated configuration published and docker compose config validated')
+  if (rendered.webhookRendered !== null) {
+    log('reconcile: GitHub webhook ingress route published')
+  } else {
+    log('reconcile: GitHub webhook ingress disabled; stale route absent or removed')
+  }
 
   return {
     envFile,
@@ -1083,6 +1270,8 @@ export function runReconcile(options = {}) {
     rendered,
     staticConfig: input.staticConfig,
     dynamicConfig: join(input.dynamicDir, 'edge-routes.yml'),
+    webhookConfig:
+      rendered.webhookRendered !== null ? join(input.dynamicDir, 'github-webhook.yml') : null,
   }
 }
 

@@ -54,6 +54,10 @@
       }
     },
     {
+      "key": "OPENFLARE_GITHUB_WEBHOOK_HOST",
+      "profiles": ["gitdeploy"]
+    },
+    {
       "key": "POSTGRES_PASSWORD",
       "secret": true
     },
