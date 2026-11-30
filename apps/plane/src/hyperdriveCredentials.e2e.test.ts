@@ -281,4 +281,116 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       ).status
     ).toBe(200)
   })
+
+  it('renders PG tenant credentials only through the provider credential channel', async () => {
+    const pgTeam = `${team}-pg`
+    const pgWorker = 'pgw'
+    expect((await call('POST', '/api/v1/teams', { teamId: pgTeam, name: 'PG' })).status).toBe(201)
+    expect(
+      (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: pgTeam, name: pgWorker }))
+        .status
+    ).toBe(201)
+    const created = await call('POST', `/api/v1/cells/${cell}/pg`, {
+      teamId: pgTeam,
+      name: 'main',
+      endpoint: 'https://pg.example.com/query',
+      tenantSlug: 'tenant-main',
+      readOnly: true,
+      token: 'pg-token-1',
+    })
+    expect(created.status).toBe(201)
+    const pgId = created.body.data.pgTenant.pg_id as string
+    expect(created.body.data.pgTenant.credential_token).toBeUndefined()
+    expect(JSON.stringify(created.body)).not.toContain('pg-token-1')
+    const stored = await pool.query(
+      'select credential_token, credential_version from plane_pg_tenants where pg_id=$1',
+      [pgId]
+    )
+    expect(stored.rows[0].credential_token).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].credential_token).not.toContain('pg-token-1')
+
+    const versionRow = {
+      bindings: [
+        {
+          type: 'PG',
+          name: 'PG',
+          resourceId: `vrtpg:${pgId}`,
+          permissionRead: true,
+          permissionWrite: true,
+        },
+      ],
+    }
+    await pool.query(
+      `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, row)
+       values ($1,$2,$3,$4,$5)`,
+      [
+        `v-pg-${suffix}`,
+        `${pgTeam}:${pgWorker}`,
+        'f'.repeat(64),
+        'f'.repeat(64),
+        JSON.stringify(versionRow),
+      ]
+    )
+    await pool.query('update plane_workers set active_version_id=$2 where id=$1', [
+      `${pgTeam}:${pgWorker}`,
+      `v-pg-${suffix}`,
+    ])
+
+    const render = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(render.status).toBe(200)
+    const inputs = (await render.json()) as any
+    expect(inputs.tenants[pgTeam].pg[`vrtpgcred:${pgId}`]).toMatchObject({
+      token: 'pg-token-1',
+      endpoint: 'https://pg.example.com/query',
+      tenantSlug: 'tenant-main',
+      credentialVersion: 1,
+      readOnly: true,
+    })
+    expect(inputs.tenants[pgTeam].pg[`vrtpgcred:${pgId}`].tcp).toBeUndefined()
+
+    expect(
+      (
+        await call('PUT', `/api/v1/cells/${cell}/pg/${pgId}/credential`, {
+          token: 'pg-token-2',
+        })
+      ).status
+    ).toBe(200)
+    const renderAfter = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    const after = (await renderAfter.json()) as any
+    expect(after.tenants[pgTeam].pg[`vrtpgcred:${pgId}`]).toMatchObject({
+      token: 'pg-token-2',
+      credentialVersion: 2,
+    })
+
+    const patched = await call('PATCH', `/api/v1/cells/${cell}/pg/${pgId}`, {
+      endpoint: 'https://pg2.example.com',
+      tenantSlug: 'tenant-main-2',
+      readOnly: false,
+    })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.pgTenant.credential_version).toBeUndefined()
+    expect(
+      (
+        await call('PATCH', `/api/v1/cells/${cell}/pg/${pgId}`, {
+          endpoint: 'https://pg.example.com?x=1',
+        })
+      ).status
+    ).toBe(400)
+    const renderPatched = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    const patchedInputs = (await renderPatched.json()) as any
+    expect(patchedInputs.tenants[pgTeam].pg[`vrtpgcred:${pgId}`]).toMatchObject({
+      token: 'pg-token-2',
+      endpoint: 'https://pg2.example.com',
+      tenantSlug: 'tenant-main-2',
+      credentialVersion: 3,
+      readOnly: false,
+    })
+    expect((await call('DELETE', `/api/v1/cells/${cell}/pg/${pgId}`)).status).toBe(409)
+  })
 })

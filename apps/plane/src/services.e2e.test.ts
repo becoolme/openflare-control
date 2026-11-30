@@ -1288,6 +1288,119 @@ maybe('service resource API e2e', () => {
     const hdDeleteWon = hdDeploy.status === 400 && hdDelete.status === 200
     expect(hdDeployWon || hdDeleteWon).toBe(true)
 
+    // PG uses the plane-owned tenant catalog and write-only token model. Version
+    // creation validates same-team ownership plus credentialConfigured; delete
+    // serializes with version creation on the same advisory-lock key.
+    const pg = await call('POST', `${base}/pg`, {
+      teamId: lifecycleTeam,
+      name: 'race-pg',
+      endpoint: 'https://pg.example.com/query',
+      tenantSlug: 'tenant-race',
+      token: 'initial-token',
+      readOnly: false,
+    })
+    expect(pg.status).toBe(201)
+    const pgId = pg.body.data.pgTenant.pg_id as string
+    expect(pg.body.data.pgTenant.credential_token).toBeUndefined()
+    expect(pg.body.data.pgTenant.credentialConfigured).toBe(true)
+    expect(
+      (
+        await call('POST', `${base}/pg`, {
+          teamId: lifecycleTeam,
+          name: 'race-pg',
+          endpoint: 'https://pg.example.com/query',
+          tenantSlug: 'tenant-race',
+          token: 'different-token',
+        })
+      ).status
+    ).toBe(409)
+    const pgBinding = await call('GET', `${base}/pg/${pgId}/binding`)
+    expect(pgBinding.status).toBe(200)
+    expect(pgBinding.body.data.binding).toEqual({ type: 'PG', resourceId: `vrtpg:${pgId}` })
+    expect(JSON.stringify(pgBinding.body)).not.toContain('initial-token')
+    expect(
+      (
+        await call('PUT', `${base}/pg/${pgId}/credential`, {
+          token: 'rotated-token',
+        })
+      ).status
+    ).toBe(200)
+    const [pgDeploy, pgDelete] = await Promise.all([
+      deploy({
+        bindings: [
+          {
+            type: 'PG',
+            name: 'PG',
+            resourceId: `vrtpg:${pgId}`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }),
+      call('DELETE', `${base}/pg/${pgId}`),
+    ])
+    const pgDeployWon = pgDeploy.status === 201 && pgDelete.status === 409
+    const pgDeleteWon = pgDeploy.status === 400 && pgDelete.status === 200
+    expect(pgDeployWon || pgDeleteWon).toBe(true)
+    if (pgDeployWon) {
+      // Once referenced, the catalog row stays protected until a new version no
+      // longer references it; deletion itself remains catalog-only because PG is
+      // an external HTTP database endpoint, not plane-owned cell storage.
+      expect((await call('GET', `${base}/pg/${pgId}`)).status).toBe(200)
+    }
+
+    const pgNoCredential = await call('POST', `${base}/pg`, {
+      teamId: lifecycleTeam,
+      name: 'uncredentialed-pg',
+      endpoint: 'https://pg.example.com/query',
+      tenantSlug: 'tenant-no-credential',
+    })
+    expect(pgNoCredential.status).toBe(201)
+    const pgNoCredentialId = pgNoCredential.body.data.pgTenant.pg_id as string
+    expect(
+      (
+        await deploy({
+          bindings: [
+            {
+              type: 'PG',
+              name: 'PG_UNCONFIGURED',
+              resourceId: `vrtpg:${pgNoCredentialId}`,
+              permissionRead: true,
+              permissionWrite: true,
+            },
+          ],
+        })
+      ).status
+    ).toBe(400)
+
+    const otherPgTeam = `${lifecycleTeam}-other`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: otherPgTeam, name: 'Other' })).status
+    ).toBe(201)
+    const otherPg = await call('POST', `${base}/pg`, {
+      teamId: otherPgTeam,
+      name: 'other-pg',
+      endpoint: 'https://pg.example.com/query',
+      tenantSlug: 'tenant-other',
+      token: 'other-token',
+    })
+    expect(otherPg.status).toBe(201)
+    expect(
+      (
+        await deploy({
+          bindings: [
+            {
+              type: 'PG',
+              name: 'PG_OTHER',
+              resourceId: `vrtpg:${otherPg.body.data.pgTenant.pg_id}`,
+              permissionRead: true,
+              permissionWrite: true,
+            },
+          ],
+        })
+      ).status
+    ).toBe(400)
+
     // A contradictory DONE+failure DROP ack must not retire the catalog row;
     // a later DELETE is the explicit recovery path and gets a fresh op.
     const recoveryDb = await call('POST', `${base}/d1/databases`, {
