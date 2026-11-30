@@ -19,19 +19,39 @@ export async function publishCell(
     versionId?: string
   }
 ): Promise<number> {
+  return publishCellMutation(store, opts, async () => undefined).then((r) => r.revision as number)
+}
+
+export async function publishCellMutation<T>(
+  store: VrtControlStore,
+  opts: {
+    cellId: string
+    signing?: SnapshotSigningContext | null
+    cause?: string
+    workerId?: string | null
+    versionId?: string
+  },
+  mutate: (
+    tx: Parameters<Parameters<VrtControlStore['runCellTransaction']>[1]>[0],
+    revision: number
+  ) => Promise<T>
+): Promise<{ revision: number | null; value: T }> {
   return store.runCellTransaction(opts.cellId, async (tx) => {
     if (!(await tx.lockCell())) throw new Error(`cell ${opts.cellId} has no state row`)
     const revision = await tx.allocateRevision()
-    await signAndRecordCellPublication(tx, {
-      revision,
-      cause: opts.cause ?? 'DEPLOY',
-      workerId: opts.workerId ?? null,
-      versionId: opts.versionId,
-      publishedById: null,
-      now: new Date(),
-      signing: opts.signing,
-    })
-    return revision
+    const value = await mutate(tx, revision)
+    if (opts.signing) {
+      await signAndRecordCellPublication(tx, {
+        revision,
+        cause: opts.cause ?? 'DEPLOY',
+        workerId: opts.workerId ?? null,
+        versionId: opts.versionId,
+        publishedById: null,
+        now: new Date(),
+        signing: opts.signing,
+      })
+    }
+    return { revision: opts.signing ? revision : null, value }
   })
 }
 
