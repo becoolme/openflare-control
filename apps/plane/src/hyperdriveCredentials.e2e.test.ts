@@ -91,6 +91,13 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     expect(created.body.data.hyperdrive.credential_user).toBeUndefined()
     expect(created.body.data.hyperdrive.credential_password).toBeUndefined()
     expect(JSON.stringify(created.body)).not.toContain('hd-pass-1')
+    const duplicate = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'pg',
+      origin: 'postgres://db.internal:5432/app',
+      credentials: { user: 'hduser', password: 'hd-pass-1' },
+    })
+    expect(duplicate.status).toBe(409)
 
     const stored = await pool.query(
       'select credential_user, credential_password, credential_version from plane_hyperdrives where hyperdrive_id=$1',
@@ -160,6 +167,42 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.user).toBe('hduser2')
     expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.password).toBe('hd-pass-2')
 
+    const source = {
+      modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
+      bindings: [
+        {
+          type: 'HYPERDRIVE',
+          name: 'HD',
+          resourceId: `vrtdb:${hyperdriveId}`,
+          permissionRead: true,
+          permissionWrite: true,
+        },
+      ],
+      publish: false,
+    }
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
+          source
+        )
+      ).status
+    ).toBe(201)
+    const missing = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
+      {
+        ...source,
+        bindings: [{ ...source.bindings[0], resourceId: `vrtdb:${'f'.repeat(26)}` }],
+      }
+    )
+    expect(missing.status).toBe(400)
+    expect(JSON.stringify(missing.body)).toContain('Hyperdrive resource is not declared')
+    expect((await call('DELETE', `/api/v1/cells/${cell}/hyperdrive/${hyperdriveId}`)).status).toBe(
+      409
+    )
+
     const list = await call('GET', `/api/v1/cells/${cell}/hyperdrive`)
     expect(JSON.stringify(list.body)).not.toContain('hd-pass-2')
     expect(JSON.stringify(list.body)).not.toContain('credential_password')
@@ -173,6 +216,33 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       credentials: { user: 'u', password: 'p' },
     })
     expect(bad.status).toBe(400)
+    const query = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'query-origin',
+      origin: 'postgres://db.internal:5432/app?sslmode=require',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(query.status).toBe(400)
+    const invalidWithoutCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'invalid-no-credentials',
+      origin: 'db.internal:5432/app',
+    })
+    expect(invalidWithoutCredentials.status).toBe(400)
+    const legacyId = 'e'.repeat(26)
+    await pool.query(
+      `insert into plane_hyperdrives (hyperdrive_id, team_id, cluster_id, name, origin)
+       values ($1,$2,$3,$4,$5)`,
+      [legacyId, team, cell, 'legacy-invalid', 'db.internal:5432/app']
+    )
+    expect(
+      (
+        await call('PUT', `/api/v1/cells/${cell}/hyperdrive/${legacyId}/credential`, {
+          user: 'u',
+          password: 'p',
+        })
+      ).status
+    ).toBe(409)
 
     const noCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
@@ -181,5 +251,34 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     })
     expect(noCredentials.status).toBe(201)
     expect(noCredentials.body.data.hyperdrive.credentialConfigured).toBe(false)
+    const noCredentialDeploy = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
+      {
+        modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
+        bindings: [
+          {
+            type: 'HYPERDRIVE',
+            name: 'HD',
+            resourceId: `vrtdb:${noCredentials.body.data.hyperdrive.hyperdrive_id}`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+        publish: false,
+      }
+    )
+    expect(noCredentialDeploy.status).toBe(400)
+    expect(JSON.stringify(noCredentialDeploy.body)).toContain(
+      'Hyperdrive credential is not configured'
+    )
+    expect(
+      (
+        await call(
+          'DELETE',
+          `/api/v1/cells/${cell}/hyperdrive/${noCredentials.body.data.hyperdrive.hyperdrive_id}`
+        )
+      ).status
+    ).toBe(200)
   })
 })

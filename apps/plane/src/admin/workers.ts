@@ -234,6 +234,29 @@ async function createVersion(
 
   // `nullable().optional()` inputs must reach the store as explicit nulls:
   // computeDesired distinguishes `null` from `undefined` while validating.
+  for (const binding of body.bindings) {
+    if (binding.type !== 'HYPERDRIVE' || typeof binding.resourceId !== 'string') continue
+    const targetId = binding.resourceId.startsWith('vrtdb:')
+      ? binding.resourceId.slice('vrtdb:'.length)
+      : ''
+    if (!/^[0-9a-f]{26}$/.test(targetId)) {
+      throw new VrtControlError(
+        400,
+        'Hyperdrive binding must reference a plane hyperdrive resource'
+      )
+    }
+    const [hyperdrive] = await rows(
+      deps,
+      `select credential_user, credential_password from plane_hyperdrives
+        where hyperdrive_id=$1 and team_id=$2 and cluster_id=$3`,
+      [targetId, owner.team_id, owner.cluster_id]
+    )
+    if (!hyperdrive) throw new VrtControlError(400, 'Hyperdrive resource is not declared')
+    if (!hyperdrive.credential_user || !hyperdrive.credential_password) {
+      throw new VrtControlError(400, 'Hyperdrive credential is not configured')
+    }
+  }
+
   const queueConsumers = (body.queueConsumers ?? []).map((c) => ({
     queueId: c.queueId,
     queueName: c.queueName,
