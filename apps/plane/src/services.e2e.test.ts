@@ -95,7 +95,7 @@ maybe('service resource API e2e', () => {
   const enableVrtSqlDrop = async (cellId = cell) => {
     await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
       cellId,
-      JSON.stringify({ d1: true, d1CellOps: true, queue: true }),
+      JSON.stringify({ d1: true, d1CellOps: true, queue: true, secretsStore: true }),
     ])
   }
 
@@ -1229,6 +1229,36 @@ maybe('service resource API e2e', () => {
       expect(JSON.stringify(raceDeploy.body)).toContain('deletion is pending')
       await ackCellOp(raceDelete.body.data.opId, { success: true, dropped: true }, lifeCell)
     }
+
+    // Secrets Store deletion serializes with version creation on the exact
+    // store/secret key. Either the version wins and delete is referenced, or
+    // delete wins and the version fails closed at the write boundary.
+    expect(
+      (
+        await call('PUT', `${base}/teams/${lifecycleTeam}/secrets-store/default/RACE_KEY`, {
+          value: 'race-secret',
+        })
+      ).status
+    ).toBe(200)
+    const [secretDeploy, secretDelete] = await Promise.all([
+      deploy({
+        bindings: [
+          {
+            type: 'SECRETS_STORE',
+            name: 'RACE_SECRET',
+            resourceId: 'default:RACE_KEY',
+            storeId: 'default',
+            secretName: 'RACE_KEY',
+            permissionRead: true,
+            permissionWrite: false,
+          },
+        ],
+      }),
+      call('DELETE', `${base}/teams/${lifecycleTeam}/secrets-store/default/RACE_KEY`),
+    ])
+    const secretDeployWon = secretDeploy.status === 201 && secretDelete.status === 409
+    const secretDeleteWon = secretDeploy.status === 400 && secretDelete.status === 200
+    expect(secretDeployWon || secretDeleteWon).toBe(true)
 
     // Hyperdrive uses the same lock shape even though its unreferenced delete is
     // catalog-only (there is no cell storage purge for an external origin).

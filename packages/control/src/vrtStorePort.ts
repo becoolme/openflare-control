@@ -696,6 +696,9 @@ export interface VrtControlStore {
     quotaBytes?: number
     /** conservative per-manifest fallback for legacy NULL totalBytes. */
     legacyManifestBytes?: number
+    /** Optional authoritative object validation invoked inside the per-team
+     * claim lock, after concurrent object GC has been serialized out. */
+    validateObjects?: () => Promise<void>
   }): Promise<void>
   /** T21: does a (teamId, digest) manifest claim exist — deploy-time
    * existence/ownership check (rollback revalidates the same). A
