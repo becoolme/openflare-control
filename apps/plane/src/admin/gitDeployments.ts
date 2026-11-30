@@ -23,6 +23,7 @@ import {
   normalizeRootDirectory,
   redeployGitDeployment,
   transitionGitDeployment,
+  upsertGitInstallation,
 } from '../gitDeployments.js'
 import { requireGitRunner } from '../gitRunnerAuth.js'
 import { registerGitDeploymentArtifacts } from './gitDeploymentArtifacts.js'
@@ -232,39 +233,18 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/git-deploy/installations/:installationId', async (c) => {
     const id = parse(installationId, c.req.param('installationId'))
     const body = parse(installationBody, await readJson(c, 16 * 1024))
-    const existing = await rows(
-      deps,
-      'select 1 from plane_github_installations where installation_id=$1',
-      [id]
-    )
-    const result = await deps.pool.query(
-      `insert into plane_github_installations
-         (installation_id, app_id, account_login, account_type, status,
-          private_key_secret_ref, webhook_secret_ref)
-       values ($1,$2,$3,$4,$5,$6,$7)
-       on conflict (installation_id) do update set
-         app_id=excluded.app_id,
-         account_login=excluded.account_login,
-         account_type=excluded.account_type,
-         status=excluded.status,
-         private_key_secret_ref=excluded.private_key_secret_ref,
-         webhook_secret_ref=excluded.webhook_secret_ref,
-         updated_at=now()
-       returning *`,
-      [
-        id,
-        body.appId,
-        body.accountLogin,
-        body.accountType,
-        body.status,
-        body.privateKeySecretRef,
-        body.webhookSecretRef,
-      ]
-    )
-    return c.json(
-      { data: { installation: mapGitInstallation(result.rows[0]) } },
-      existing.length === 0 ? 201 : 200
-    )
+    // The upsert enforces the single-credential-tuple invariant for ACTIVE
+    // installations transactionally — see upsertGitInstallation.
+    const result = await upsertGitInstallation(deps.pool, {
+      installationId: id,
+      appId: body.appId,
+      accountLogin: body.accountLogin,
+      accountType: body.accountType,
+      status: body.status,
+      privateKeySecretRef: body.privateKeySecretRef,
+      webhookSecretRef: body.webhookSecretRef,
+    })
+    return c.json({ data: { installation: result.installation } }, result.created ? 201 : 200)
   })
 
   app.get('/api/v1/git-deploy/installations/:installationId', async (c) => {
