@@ -216,6 +216,13 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       credentials: { user: 'u', password: 'p' },
     })
     expect(bad.status).toBe(400)
+    const query = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'query-origin',
+      origin: 'postgres://db.internal:5432/app?sslmode=require',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(query.status).toBe(400)
 
     const noCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
