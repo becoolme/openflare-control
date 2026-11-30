@@ -524,7 +524,6 @@ export class PlaneStore {
 
 class PlaneCellTx {
   readonly cellId: string
-
   constructor(
     private readonly client: PoolClient,
     readonly clusterId: string
@@ -1070,6 +1069,17 @@ class PlaneCellTx {
       envelopeDigest: pub.envelopeDigest,
     }
   }
+}
+
+/**
+ * Create the reference cell transaction object on an existing connection.
+ * Normal callers should use `runCellTransaction`; this factory exists for the
+ * git-runner artifact deploy boundary, which must atomically combine cell
+ * activation/publication with the deployment-job fence in one database
+ * transaction while still reusing the exact PlaneCellTx implementation.
+ */
+export function createPlaneCellTx(client: PoolClient, cellId: string): VrtCellTx {
+  return new PlaneCellTx(client, cellId) as unknown as VrtCellTx
 }
 
 /** Wrap the reference store so unimplemented port methods fail loudly (501). */

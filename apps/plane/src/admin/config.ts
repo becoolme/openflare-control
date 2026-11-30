@@ -127,11 +127,25 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
     await assertWorkerOnCell(c)
-    await deps.pool.query('delete from plane_vars where worker_id=$1 and key=$2', [
-      worker(c),
-      c.req.param('key'),
-    ])
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))
+    const id = worker(c)
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      // Deletes must use the same per-worker env serialization as upserts:
+      // artifact deployment holds this lock across activation+publication.
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-env:${id}`])
+      await client.query('delete from plane_vars where worker_id=$1 and key=$2', [
+        id,
+        c.req.param('key'),
+      ])
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
+    }
+    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', id)
     return c.json({ data: { deleted: true, revision } })
   })
 
@@ -171,11 +185,23 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
     await assertWorkerOnCell(c)
-    await deps.pool.query('delete from plane_secrets where worker_id=$1 and key=$2', [
-      worker(c),
-      c.req.param('key'),
-    ])
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))
+    const id = worker(c)
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-env:${id}`])
+      await client.query('delete from plane_secrets where worker_id=$1 and key=$2', [
+        id,
+        c.req.param('key'),
+      ])
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
+    }
+    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', id)
     return c.json({ data: { deleted: true, revision } })
   })
 
