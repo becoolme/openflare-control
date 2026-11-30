@@ -121,6 +121,18 @@ rate limit. Traefik renews automatically. Renewal and wildcard issuance
 work behind a Cloudflare-proxied wildcard record, which is exactly why
 DNS-01 is the only challenge type here.
 
+In Cloudflare `proxied`/`mixed` edge mode `cell-init` renders vrt-host's
+`[ingress.clientIp]` as `mode = "cloudflare"` with the same persisted
+Cloudflare edge CIDRs (`OPENFLARE_TRAEFIK_TRUSTED_IPS`) that Traefik trusts.
+Only a verified Cloudflare adjacent XFF hop can supply `cf-connecting-ip`;
+direct mixed-mode traffic falls back to the XFF-derived client. DNS-only
+mode renders `trusted-xff` without trusting upstream `cf-*` identity.
+
+The static file is read only at Traefik startup. The reconcile hook compares
+the previous and rendered static-content hashes and force-recreates only the
+`traefik` service when they differ; dynamic-only route changes are picked up
+by the file provider and never cause that recreation.
+
 Because routes are fixed at render time, `CONSOLE_HOST`/`PLANE_API_HOST`
 are **not** compose variables: the console host comes from
 `OPENFLARE_CONSOLE_HOST` at render time (no `localhost` fallback) and the

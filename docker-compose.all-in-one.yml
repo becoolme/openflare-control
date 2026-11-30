@@ -269,6 +269,11 @@ services:
       # Trusted-XFF scope is the pinned Traefik address — nothing else on
       # the net is a legitimate proxy. Keep in sync with VRT_TRAEFIK_IP.
       VRT_TRUSTED_CIDR: ${VRT_TRUSTED_CIDR:-172.31.42.250/32}
+      # Installer-persisted edge contract. In proxied/mixed mode these are
+      # the Cloudflare edge CIDRs also rendered into Traefik trustedIPs;
+      # cell-init uses them for vrt-host's cloudflare client-IP policy.
+      OPENFLARE_CLOUDFLARE_EDGE_MODE: ${OPENFLARE_CLOUDFLARE_EDGE_MODE:-dns-only}
+      OPENFLARE_TRAEFIK_TRUSTED_IPS: ${OPENFLARE_TRAEFIK_TRUSTED_IPS:-}
       VRT_R2_BUCKET: ${VRT_R2_BUCKET:-vrt-r2}
     secrets:
       - plane_admin_token

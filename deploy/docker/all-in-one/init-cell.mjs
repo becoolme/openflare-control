@@ -7,6 +7,7 @@
 import { readFile, writeFile, mkdir, chown, access } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
+import { renderClientIpTemplate } from './client-ip-config.mjs'
 
 const PLANE_URL = process.env.PLANE_URL ?? 'http://plane:8787'
 // M9: compose secrets arrive as `<NAME>_FILE`; fall back to the env name.
@@ -23,6 +24,8 @@ const ADMIN = secret('PLANE_ADMIN_TOKEN')
 const CELL = process.env.VRT_CELL_ID ?? 'local'
 const R2_BUCKET = process.env.VRT_R2_BUCKET ?? 'vrt-r2'
 const CIDR = process.env.VRT_TRUSTED_CIDR ?? '172.31.42.250/32'
+const EDGE_MODE = process.env.OPENFLARE_CLOUDFLARE_EDGE_MODE ?? 'dns-only'
+const CLOUDFLARE_EDGE_CIDRS = process.env.OPENFLARE_TRAEFIK_TRUSTED_IPS ?? ''
 const VRT_UID = 10001
 const VRT_GID = 10001
 const RUN = '/run/vrt'
@@ -71,9 +74,19 @@ const writeOnce = async (path, content, mode, uid = VRT_UID) => {
   await chown(path, uid, VRT_GID)
 }
 
-// Render the four configs: cell id + signing key + trusted proxy CIDR.
+// Render the four configs: cell id + signing key + trusted proxy CIDR. The
+// ingress client-IP mode is derived from the installer-persisted edge mode
+// before the generic substitutions; corrupt combinations fail cell-init
+// before an unbootable or silently wrong vrt-host config is written.
 for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
   let t = await readFile(`${CONF_IN}/${name}.toml`, 'utf8')
+  if (name === 'vrt-host') {
+    t = renderClientIpTemplate(t, {
+      edgeMode: EDGE_MODE,
+      trustedProxyCidr: CIDR,
+      cloudflareCidrs: CLOUDFLARE_EDGE_CIDRS,
+    })
+  }
   t = t
     .replaceAll('__CELL_ID__', CELL)
     .replaceAll('__KEY_ID__', key.keyId)

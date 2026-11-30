@@ -317,6 +317,15 @@ test_env_rendering() {
     test_fail 'PLANE_API_HOST rendered although unset'
     return 1
   fi
+
+  # The cell runtime derives its client-IP policy from these exact persisted
+  # values. Keep the proxied edge contract byte-shape stable: comma-separated
+  # CIDRs, no whitespace, and the explicit mode beside them.
+  INSTALLER_CLOUDFLARE_EDGE_MODE=proxied
+  INSTALLER_TRAEFIK_TRUSTED_IPS=(104.16.0.0/13 2400:cb00::/32)
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied' || return 1
+  assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=104.16.0.0/13,2400:cb00::/32' || return 1
 }
 
 test_atomic_writes() {

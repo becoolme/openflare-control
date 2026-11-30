@@ -304,7 +304,7 @@ browser → Cloudflare edge → server → Traefik → vrt-host
 - 源站防火墙/安全组必须允许 Cloudflare IP 段访问 80/443；
 - 不能使用 Flexible；
 - 源站证书必须通过 DNS-01 签发；
-- Traefik 必须正确还原客户端 IP。
+- Traefik/vrt-host 必须正确还原客户端 IP：proxied/mixed 模式下 vrt-host 使用 `cloudflare` client-IP policy，只在相邻 XFF hop 属于已渲染 Cloudflare edge CIDR 时信任 `cf-connecting-ip`；直连流量回退到 XFF 推导。
 
 proxied 模式下，外部 `curl https://console.example.com` 只能证明 Cloudflare edge 正常，不能证明源站证书正常。post-check 必须分别检查边缘和源站。
 
@@ -621,7 +621,8 @@ certificatesResolvers:
 - Pebble 自签 CA 时还要渲染 `caCertificates` 或 `caServerName`；
 - `core.defaultRuleSyntax` 默认为 v3，不使用 v2 compatibility mode；
 - 不使用 `HostRegexp` fallback 作为推荐路径，因为它不能关联 wildcard TLS options，可读性也更差；
-- Cloudflare proxied 模式下，installer 获取并渲染 Cloudflare IP ranges；DNS-only 模式下不要盲目信任互联网 XFF。
+- Cloudflare proxied 模式下，installer 获取并渲染 Cloudflare IP ranges；DNS-only 模式下不要盲目信任互联网 XFF；
+- `traefik.yml` 是单文件 bind mount，且 Traefik 只在启动时读取 `--configFile`；reconcile 在静态配置内容 hash 变化后必须 force-recreate `traefik` 服务。dynamic route 由 file provider watch，dynamic-only 变化不得触发这次重建。
 
 ### 9.5 动态路由模板
 
@@ -1056,7 +1057,8 @@ UI 文案只显示必要内容。
 3. 如果缺必填 env，升级前 fail closed，并提示运行受控命令；
 4. checkout 后调用 `scripts/all-in-one-reconcile.mjs`；
 5. reconcile 只补非 rotating 配置，重新渲染模板，绝不覆盖 secrets；
-6. reconcile 失败则触发原有 rollback。
+6. 静态 Traefik 配置内容变化时，reconcile 在同一 hook 内 force-recreate `traefik` 服务；升级和 rollback 都会经过该 hook，dynamic-only 变化不重建；
+7. reconcile 失败则触发原有 rollback。
 
 `scripts/all-in-one-setup.mjs --upgrade-env` 可以继续存在，但不能只是文档建议；updater 必须强制检查。
 
