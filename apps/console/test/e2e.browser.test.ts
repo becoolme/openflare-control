@@ -329,7 +329,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await dialog
       .getByLabel(/private key secret reference/i)
       .fill('-----BEGIN PRIVATE KEY-----not-a-reference')
-    await dialog.getByLabel(/webhook secret reference/i).fill('env-file:GITHUB_WEBHOOK_SECRET_FILE')
+    await dialog
+      .getByLabel(/webhook secret reference/i)
+      .fill('file:/run/secrets/github_webhook_secret')
     await dialog.getByRole('button', { name: /^register$/i }).click()
     await waitText(page, '.dlg [role="alert"]', /invalid private key secret reference/i)
 
@@ -363,7 +365,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       accountType: 'Organization',
       status: 'ACTIVE',
       privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
-      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
       bindings: 0,
     })
     await waitText(page, '#github', new RegExp(installationId))
@@ -479,8 +481,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
             appId: '123456',
             accountLogin: 'openflare-browser-e2e',
             accountType: 'Organization',
-            privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
-            webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+            privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+            webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
           }
         )
       ).status
@@ -659,8 +661,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
             appId: '123456',
             accountLogin: 'openflare-browser-e2e',
             accountType: 'Organization',
-            privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
-            webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+            privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+            webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
           }
         )
       ).status

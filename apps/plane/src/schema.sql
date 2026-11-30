@@ -140,6 +140,15 @@ alter table plane_hostnames add column if not exists last_checked_at timestamptz
 -- to externally mounted files (`file:/run/secrets/...`) or to an environment
 -- variable containing such a path (`env-file:GITHUB_..._FILE`). The runner
 -- resolves them only inside the trusted control-plane boundary.
+--
+-- The v1 runtime mounts exactly one credential pair (one app private key file,
+-- one webhook secret file) for every installation, so all ACTIVE rows must
+-- share one (app_id, private_key_secret_ref, webhook_secret_ref) tuple. That
+-- invariant is deliberately NOT a schema constraint: the shared tuple value
+-- is not fixed in advance, so no UNIQUE index can express it, and the
+-- restriction belongs to the current single-credential runtime rather than
+-- the data model. It is enforced transactionally at the write path — see
+-- upsertGitInstallation in gitDeployments.ts.
 create table if not exists plane_github_installations (
   installation_id text primary key check (installation_id ~ '^[0-9]{1,39}$'),
   app_id text not null check (app_id ~ '^[0-9]{1,39}$'),

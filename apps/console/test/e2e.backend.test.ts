@@ -259,8 +259,8 @@ maybe('console backend e2e (real plane + real console server)', () => {
       appId: '123456',
       accountLogin: 'openflare-console-e2e',
       accountType: 'Organization',
-      privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
-      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
     })
     expect(installation.status).toBe(201)
     expect(
@@ -271,8 +271,8 @@ maybe('console backend e2e (real plane + real console server)', () => {
       accountLogin: 'openflare-console-e2e',
       accountType: 'Organization',
       status: 'ACTIVE',
-      privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
-      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
     })
     const installations = await api('GET', '/api/v1/git-deploy/installations')
     expect(installations.status).toBe(200)
@@ -290,7 +290,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       accountLogin: 'openflare-console-e2e',
       accountType: 'Organization',
       status: 'SUSPENDED',
-      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
       webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
     })
     expect(suspended.status).toBe(200)
@@ -298,7 +298,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       (suspended.body.data as never as { installation: Record<string, unknown> }).installation
     ).toMatchObject({
       status: 'SUSPENDED',
-      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
       webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
     })
     const inactiveConnect = await api('PUT', `${scoped}/binding`, {
@@ -315,7 +315,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       accountType: 'Organization',
       status: 'ACTIVE',
       privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
-      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
     })
     expect(reactivated.status).toBe(200)
     expect(
@@ -471,8 +471,8 @@ maybe('console backend e2e (real plane + real console server)', () => {
           appId: '123456',
           accountLogin: 'openflare-console-e2e',
           accountType: 'Organization',
-          privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
-          webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+          privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+          webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
         })
       ).status
     ).toBe(201)

@@ -436,6 +436,226 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(installationRows.rows[0]?.webhook_secret_ref).not.toContain('secret-value')
   })
 
+  // The v1 runtime authenticates every installation with the single mounted
+  // credential pair, so all ACTIVE rows must share one
+  // appId/privateKeySecretRef/webhookSecretRef tuple. The upsert enforces that
+  // invariant transactionally; these tests pin the contract.
+  const baseInstallationBody = () => ({
+    appId: '123456',
+    accountLogin: 'openflare-test',
+    accountType: 'Organization',
+    privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+    webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+  })
+
+  it('allows multiple active installations that share one credential tuple', async () => {
+    const first = String(installationCounter++)
+    const second = String(installationCounter++)
+    const created = await api('PUT', `/api/v1/git-deploy/installations/${first}`, {
+      ...baseInstallationBody(),
+      accountLogin: 'openflare-one',
+    })
+    expect(created.status).toBe(201)
+    // The same app installed into a second account is a second installation id
+    // with an identical tuple — valid because the runtime credentials serve both.
+    const shared = await api('PUT', `/api/v1/git-deploy/installations/${second}`, {
+      ...baseInstallationBody(),
+      accountLogin: 'openflare-two',
+    })
+    expect(shared.status).toBe(201)
+    expect(shared.body.data.installation.status).toBe('ACTIVE')
+
+    const listed = await api('GET', '/api/v1/git-deploy/installations')
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.installations.map((row: any) => row.installationId).sort()).toEqual(
+      [first, second].sort()
+    )
+  })
+
+  it('rejects activation when another active installation uses a different credential tuple', async () => {
+    const first = String(installationCounter++)
+    const second = String(installationCounter++)
+    const base = baseInstallationBody()
+    expect((await api('PUT', `/api/v1/git-deploy/installations/${first}`, base)).status).toBe(201)
+
+    // Any single differing tuple field — app id, key ref, or webhook ref —
+    // breaks authentication for one of the rows, so each must be rejected.
+    for (const override of [
+      { appId: '654321' },
+      { privateKeySecretRef: 'file:/run/secrets/other_private_key' },
+      { webhookSecretRef: 'file:/run/secrets/other_webhook_secret' },
+    ]) {
+      const rejected = await api('PUT', `/api/v1/git-deploy/installations/${second}`, {
+        ...base,
+        ...override,
+      })
+      expect(rejected.status).toBe(409)
+      expect(rejected.body.error.code).toBe('VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
+      expect(rejected.body.error.message).toBe(
+        'GitHub App credential tuple conflicts with another active installation'
+      )
+      // The error must not echo secret refs back to the caller.
+      expect(JSON.stringify(rejected.body)).not.toMatch(/file:|env-file:/)
+    }
+
+    // A rejected upsert writes nothing at all.
+    const missing = await api('GET', `/api/v1/git-deploy/installations/${second}`)
+    expect(missing.status).toBe(404)
+  })
+
+  it('keeps historical tuples on non-active rows but rejects their reactivation', async () => {
+    const first = String(installationCounter++)
+    const second = String(installationCounter++)
+    const third = String(installationCounter++)
+    const base = baseInstallationBody()
+    const historical = {
+      ...base,
+      appId: '654321',
+      privateKeySecretRef: 'file:/run/secrets/historical_private_key',
+      webhookSecretRef: 'file:/run/secrets/historical_webhook_secret',
+    }
+    expect((await api('PUT', `/api/v1/git-deploy/installations/${first}`, base)).status).toBe(201)
+
+    // Nothing authenticates for SUSPENDED/REMOVED rows, so they may retain a
+    // tuple that no longer matches the active fleet.
+    const suspended = await api('PUT', `/api/v1/git-deploy/installations/${second}`, {
+      ...historical,
+      status: 'SUSPENDED',
+    })
+    expect(suspended.status).toBe(201)
+    const removed = await api('PUT', `/api/v1/git-deploy/installations/${second}`, {
+      ...historical,
+      status: 'REMOVED',
+    })
+    expect(removed.status).toBe(200)
+
+    // Non-active rows never block the activation of other installations.
+    expect((await api('PUT', `/api/v1/git-deploy/installations/${third}`, base)).status).toBe(201)
+
+    // Reactivation must pass the same invariant as a fresh activation.
+    const reactivated = await api('PUT', `/api/v1/git-deploy/installations/${second}`, {
+      ...historical,
+      status: 'ACTIVE',
+    })
+    expect(reactivated.status).toBe(409)
+    expect(reactivated.body.error.code).toBe('VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
+    const unchanged = await api('GET', `/api/v1/git-deploy/installations/${second}`)
+    expect(unchanged.body.data.installation.status).toBe('REMOVED')
+
+    // Aligning the tuple with the active fleet is the valid reactivation path.
+    const aligned = await api('PUT', `/api/v1/git-deploy/installations/${second}`, {
+      ...base,
+      status: 'ACTIVE',
+    })
+    expect(aligned.status).toBe(200)
+    expect(aligned.body.data.installation.status).toBe('ACTIVE')
+  })
+
+  it('never conflicts an installation with its own row on update', async () => {
+    const first = String(installationCounter++)
+    const second = String(installationCounter++)
+    const base = baseInstallationBody()
+    expect((await api('PUT', `/api/v1/git-deploy/installations/${first}`, base)).status).toBe(201)
+
+    const update = await api('PUT', `/api/v1/git-deploy/installations/${first}`, {
+      ...base,
+      accountLogin: 'renamed-org',
+    })
+    expect(update.status).toBe(200)
+    expect(update.body.data.installation.accountLogin).toBe('renamed-org')
+
+    // The sole active row may rotate the fleet credential tuple through itself:
+    // after the update every ACTIVE row still agrees, so the invariant holds.
+    const rotated = { ...base, privateKeySecretRef: 'file:/run/secrets/rotated_private_key' }
+    expect((await api('PUT', `/api/v1/git-deploy/installations/${first}`, rotated)).status).toBe(
+      200
+    )
+    expect((await api('PUT', `/api/v1/git-deploy/installations/${second}`, rotated)).status).toBe(
+      201
+    )
+
+    // Once a second row shares the rotated tuple, rotating only one of them
+    // back would split the fleet and is rejected.
+    const diverged = await api('PUT', `/api/v1/git-deploy/installations/${first}`, base)
+    expect(diverged.status).toBe(409)
+    expect(diverged.body.error.code).toBe('VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
+  })
+
+  it('serializes concurrent conflicting activations to exactly one winner', async () => {
+    const first = String(installationCounter++)
+    const second = String(installationCounter++)
+    const base = baseInstallationBody()
+    // Without the serialized invariant check both upserts would commit and the
+    // fleet would silently carry two disagreeing credential tuples.
+    const [a, b] = await Promise.all([
+      api('PUT', `/api/v1/git-deploy/installations/${first}`, {
+        ...base,
+        privateKeySecretRef: 'file:/run/secrets/race_key_a',
+      }),
+      api('PUT', `/api/v1/git-deploy/installations/${second}`, {
+        ...base,
+        privateKeySecretRef: 'file:/run/secrets/race_key_b',
+      }),
+    ])
+    expect([a.status, b.status].sort((x, y) => x - y)).toEqual([201, 409])
+    const loser = a.status === 409 ? a : b
+    expect(loser.body.error.code).toBe('VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
+
+    const listed = await api('GET', '/api/v1/git-deploy/installations')
+    expect(listed.body.data.installations).toHaveLength(1)
+  })
+
+  it('blocks the activation check until a concurrent conflicting writer commits', async () => {
+    const first = String(installationCounter++)
+    const second = String(installationCounter++)
+    const base = baseInstallationBody()
+    // Seed a conflicting active installation inside a transaction that stays
+    // open. A naive check-then-write cannot see the uncommitted row and would
+    // commit the conflicting activation alongside it; the serialized upsert
+    // must instead wait for this transaction and then reject.
+    const seed = await pool.connect()
+    try {
+      await seed.query('begin')
+      await seed.query(
+        `insert into plane_github_installations
+           (installation_id, app_id, account_login, account_type, status,
+            private_key_secret_ref, webhook_secret_ref)
+         values ($1,'654321','race-seed','Organization','ACTIVE',
+                 'file:/run/secrets/race_seed_key','env-file:GITHUB_WEBHOOK_SECRET_FILE')`,
+        [first]
+      )
+      const activation = api('PUT', `/api/v1/git-deploy/installations/${second}`, {
+        ...base,
+        status: 'ACTIVE',
+      })
+      // Let the upsert reach its lock wait (or, without serialized semantics,
+      // complete its blind scan) before the seeding transaction commits.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await seed.query('commit')
+
+      const rejected = await activation
+      expect(rejected.status).toBe(409)
+      expect(rejected.body.error.code).toBe('VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
+    } finally {
+      seed.release()
+    }
+    const missing = await api('GET', `/api/v1/git-deploy/installations/${second}`)
+    expect(missing.status).toBe(404)
+  })
+
+  it('commits concurrent same-tuple activations for distinct installations', async () => {
+    const first = String(installationCounter++)
+    const second = String(installationCounter++)
+    const base = baseInstallationBody()
+    // The table lock serializes the writes but identical tuples never conflict,
+    // so concurrent onboarding of two installations of one app both succeeds.
+    const [a, b] = await Promise.all([
+      api('PUT', `/api/v1/git-deploy/installations/${first}`, base),
+      api('PUT', `/api/v1/git-deploy/installations/${second}`, base),
+    ])
+    expect([a.status, b.status].sort((x, y) => x - y)).toEqual([201, 201])
+  })
+
   it('rejects invalid HMAC signatures before creating jobs or delivery receipts', async () => {
     const fixture = await createFixture()
     const payload = payloadFor(fixture, commitSha())

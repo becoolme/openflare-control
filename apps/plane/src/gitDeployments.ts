@@ -389,6 +389,117 @@ async function inTransaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<
   }
 }
 
+export interface GitInstallationUpsertInput {
+  installationId: string
+  appId: string
+  accountLogin: string
+  accountType: 'User' | 'Organization'
+  status: 'ACTIVE' | 'SUSPENDED' | 'REMOVED'
+  privateKeySecretRef: string
+  webhookSecretRef: string
+}
+
+export interface GitInstallationUpsertResult {
+  installation: GitInstallationDto
+  /** True when the upsert inserted the row, false when it updated an existing one. */
+  created: boolean
+}
+
+/**
+ * Insert or update one GitHub App installation, enforcing the credential-tuple
+ * invariant for ACTIVE rows.
+ *
+ * Why the invariant exists: the v1 runtime shape — the compose deployment and
+ * the trusted runner — mounts exactly one GitHub App credential pair: a single
+ * app private key file used to mint installation tokens and a single webhook
+ * secret file used to verify push signatures. Those credentials serve every
+ * installation regardless of what each row references, so ACTIVE rows whose
+ * (app_id, private_key_secret_ref, webhook_secret_ref) tuples disagree can
+ * never authenticate correctly; they would only surface later as opaque
+ * webhook signature failures or runner token-minting errors. Rejecting the
+ * activation here fails fast at the operator action that caused it. Multiple
+ * ACTIVE installations of the SAME GitHub App — which share one tuple by
+ * definition — remain valid, and SUSPENDED/REMOVED rows may keep historical
+ * tuples because nothing authenticates for them.
+ *
+ * Why not a schema uniqueness constraint: the shared tuple value is not known
+ * in advance, so no UNIQUE index can express "all ACTIVE rows agree on one
+ * tuple", and the restriction belongs to the current single-credential
+ * runtime rather than to the data model — a future runtime that resolves
+ * credentials per installation must be able to lift it without a schema
+ * migration. It is therefore a write-path invariant instead.
+ *
+ * Race safety: the scan and the upsert commit in one transaction behind a
+ * SHARE ROW EXCLUSIVE table lock. That mode self-conflicts, so concurrent
+ * upserts serialize on the lock instead of racing a check-then-write, and it
+ * additionally blocks any incidental direct writer (ROW EXCLUSIVE) until
+ * commit while leaving plain reads unimpeded. Every writer takes this one
+ * lock as its first statement, so no lock-ordering deadlock exists;
+ * installation writes are infrequent operator actions, so the serialization
+ * cost is irrelevant. A reactivation is just an upsert whose incoming status
+ * is ACTIVE, so it passes through the same check.
+ */
+export async function upsertGitInstallation(
+  pool: Pool,
+  input: GitInstallationUpsertInput
+): Promise<GitInstallationUpsertResult> {
+  return inTransaction(pool, async (client) => {
+    await client.query('lock table plane_github_installations in share row exclusive mode')
+    if (input.status === 'ACTIVE') {
+      const conflict = await client.query(
+        `select 1
+           from plane_github_installations
+          where status='ACTIVE'
+            and installation_id <> $1
+            and (app_id <> $2 or private_key_secret_ref <> $3 or webhook_secret_ref <> $4)
+          limit 1`,
+        [input.installationId, input.appId, input.privateKeySecretRef, input.webhookSecretRef]
+      )
+      if ((conflict.rowCount ?? 0) > 0) {
+        // Secret refs are pointers rather than secret material, but the error
+        // still does not echo them: the stable code carries the precise cause.
+        throw new VrtControlError(
+          409,
+          'GitHub App credential tuple conflicts with another active installation',
+          'VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT'
+        )
+      }
+    }
+    const existing = await client.query(
+      'select 1 from plane_github_installations where installation_id=$1',
+      [input.installationId]
+    )
+    const result = await client.query(
+      `insert into plane_github_installations
+         (installation_id, app_id, account_login, account_type, status,
+          private_key_secret_ref, webhook_secret_ref)
+       values ($1,$2,$3,$4,$5,$6,$7)
+       on conflict (installation_id) do update set
+         app_id=excluded.app_id,
+         account_login=excluded.account_login,
+         account_type=excluded.account_type,
+         status=excluded.status,
+         private_key_secret_ref=excluded.private_key_secret_ref,
+         webhook_secret_ref=excluded.webhook_secret_ref,
+         updated_at=now()
+       returning *`,
+      [
+        input.installationId,
+        input.appId,
+        input.accountLogin,
+        input.accountType,
+        input.status,
+        input.privateKeySecretRef,
+        input.webhookSecretRef,
+      ]
+    )
+    return {
+      installation: mapGitInstallation(result.rows[0] as SqlRow),
+      created: (existing.rowCount ?? 0) === 0,
+    }
+  })
+}
+
 export interface GitDeploymentExecutionOptions {
   /** Milliseconds a claimed job may go without a claim/state/heartbeat update. */
   leaseMs?: number
