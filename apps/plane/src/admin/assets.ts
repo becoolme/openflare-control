@@ -147,6 +147,17 @@ export function registerAssets(app: Hono, deps: AdminDeps): void {
         objects: body.data.files.map((file) => ({ digest: file.sha256, bytes: file.size })),
         totalBytes: body.data.files.reduce((sum, file) => sum + file.size, 0),
         quotaBytes: TEAM_ASSET_QUOTA,
+        validateObjects: async () => {
+          for (const file of body.data.files) {
+            if (!(await store.hasObject(team, file.sha256))) {
+              throw new VrtControlError(400, `Asset object is not uploaded: ${file.sha256}`)
+            }
+            const stored = await store.statObject(team, file.sha256)
+            if (stored === null || stored !== file.size) {
+              throw new VrtControlError(400, `Asset object size mismatch: ${file.sha256}`)
+            }
+          }
+        },
       })
     } catch (error) {
       await store.deleteManifest(team, d)

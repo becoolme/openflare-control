@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { MemoryAssetStore } from './assetStore.js'
@@ -20,6 +21,7 @@ maybe('asset retention', () => {
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     await pool.query(`create table if not exists plane_cells (
       cell_id text primary key, cluster_id text not null unique,
       revision bigint not null default 0, capabilities jsonb)`)
@@ -108,6 +110,50 @@ maybe('asset retention', () => {
         ])
       ).rowCount
     ).toBe(0)
+  })
+
+  it('keeps manifests referenced by any retained version, active or not', async () => {
+    const versionManifest = sha(`version-live-${suffix}`)
+    const versionObject = sha(`version-object-${suffix}`)
+    const workerId = `${team}:asset-versioned`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, team, cell, 'asset-versioned']
+    )
+    await pool.query(
+      `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, row)
+       values ($1,$2,$3,$4,$5)`,
+      [
+        `asset-version-${suffix}`,
+        workerId,
+        sha(`bundle-${suffix}`),
+        `fp-${suffix}`,
+        JSON.stringify({
+          bindings: [{ type: 'ASSETS', name: 'ASSETS', resourceId: versionManifest }],
+        }),
+      ]
+    )
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects, created_at)
+       values ($1,$2,1,$3,now() - interval '30 days')`,
+      [team, versionManifest, JSON.stringify([{ digest: versionObject, bytes: 1 }])]
+    )
+    await pool.query(
+      `insert into plane_asset_objects (team_id, digest, bytes, created_at)
+       values ($1,$2,1,now() - interval '30 days')`,
+      [team, versionObject]
+    )
+    const store = new MemoryAssetStore()
+    await store.putManifest(
+      team,
+      versionManifest,
+      new TextEncoder().encode(`version-live-${suffix}`)
+    )
+    await store.putObject(team, versionObject, new TextEncoder().encode(`version-object-${suffix}`))
+    const report = await pruneAssets(pool, store, 7)
+    expect(report.manifestsDeleted).toBe(0)
+    expect(await store.hasManifest(team, versionManifest)).toBe(true)
+    expect(await store.hasObject(team, versionObject)).toBe(true)
   })
 
   it('reclaims rows with corrupt stored digests instead of aborting the sweep', async () => {
