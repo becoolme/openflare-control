@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore, jobSummary, serializeJob } from '../lib/jobs.mjs'
@@ -49,4 +49,46 @@ test('init marks interrupted jobs instead of silently resuming them', async () =
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('pruneArtifacts keeps bounded backups and terminal jobs', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'updater-jobs-'))
+  const store = new JobStore(root)
+  await store.init()
+  // 7 backup artifacts, 3 job files
+  for (let i = 0; i < 7; i += 1) {
+    await writeFile(join(store.backupsDir, `job${i}-postgres.sql`), 'x'.repeat(200))
+  }
+  for (let i = 0; i < 3; i += 1) {
+    const job = await store.create(`v1.0.${i}`)
+    job.status = 'SUCCEEDED'
+    await store.save(job)
+  }
+  await store.pruneArtifacts({ keepBackups: 5, keepJobs: 50 })
+  const backups = await readdir(store.backupsDir)
+  assert.equal(backups.length, 5)
+  // Oldest two pruned, newest five retained (lexicographic = creation order)
+  assert.ok(!backups.includes('job0-postgres.sql'))
+  assert.ok(!backups.includes('job1-postgres.sql'))
+  assert.ok(backups.includes('job6-postgres.sql'))
+  const jobs = await readdir(store.jobsDir)
+  assert.equal(jobs.length, 3)
+})
+
+test('pruneArtifacts never removes the active job', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'updater-jobs-'))
+  const store = new JobStore(root)
+  await store.init()
+  const active = await store.create('v1.1.0')
+  // 55 terminal jobs + 1 active = 56 files, excess over keepJobs=50 is 6,
+  // but the active one must survive even if it sorts into the prune window.
+  for (let i = 0; i < 55; i += 1) {
+    const job = await store.create(`v1.2.${i}`)
+    job.status = 'FAILED'
+    await store.save(job)
+  }
+  await store.pruneArtifacts({ keepJobs: 50 })
+  const remaining = await readdir(store.jobsDir)
+  assert.ok(remaining.length <= 51)
+  assert.ok(remaining.includes(`${active.id}.json`))
 })

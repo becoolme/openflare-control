@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'INTERRUPTED'])
@@ -41,6 +41,54 @@ export class JobStore {
         job.error = 'updater restarted while the job was active'
         await this.save(job)
       }
+    }
+  }
+
+  /**
+   * Bounded retention: every update writes a full Postgres dump and a job
+   * record; without pruning the updater volume fills the host disk over time.
+   * Keep the newest `keepBackups` dumps and `keepJobs` terminal job files.
+   * Never prune the active job or its backup — retention only applies to
+   * terminal artifacts. Best-effort: pruning failure must not fail updates.
+   */
+  async pruneArtifacts({ keepBackups = 5, keepJobs = 50 } = {}) {
+    const prune = async (dir, suffix, keep) => {
+      const names = (await readdir(dir)).filter((name) => name.endsWith(suffix)).sort()
+      // Names are prefixed with creation order (job ids embed timestamps),
+      // so lexicographic order is oldest-first. Remove the oldest excess.
+      const excess = names.length - keep
+      if (excess <= 0) return 0
+      let removed = 0
+      for (const name of names.slice(0, excess)) {
+        await rm(join(dir, name), { force: true })
+        removed += 1
+      }
+      return removed
+    }
+    try {
+      await prune(this.backupsDir, '-postgres.sql', keepBackups)
+      // Job files for terminal jobs only: active jobs must never be pruned.
+      const active = await this.active()
+      const names = (await readdir(this.jobsDir)).filter((name) => name.endsWith('.json')).sort()
+      const excess = names.length - keepJobs
+      if (excess > 0) {
+        let removed = 0
+        for (const name of names) {
+          if (removed >= excess) break
+          if (active && name === `${active.id}.json`) continue
+          let job = null
+          try {
+            job = JSON.parse(await readFile(join(this.jobsDir, name), 'utf8'))
+          } catch {
+            continue
+          }
+          if (!TERMINAL.has(job.status)) continue
+          await rm(join(this.jobsDir, name), { force: true })
+          removed += 1
+        }
+      }
+    } catch (error) {
+      console.error('[openflare-updater] artifact pruning failed (non-fatal):', error)
     }
   }
 
