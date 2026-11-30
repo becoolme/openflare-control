@@ -235,6 +235,21 @@ every deploy. Version creation and class delete/rename/mutation serialize on
 per-class PostgreSQL advisory locks, so they cannot interleave into a version
 that references a deleted class.
 
+Explicit class deletion (direct DELETE or `deletedClasses`) and worker deletion
+mint signed DO deletion tombstones atomically with the same cell publication.
+The tombstone names the tenant, worker and server-minted `uniqueKey` rather than
+the mutable class name, so cell-side destruction cannot be misdirected by a later
+rename or re-create. Worker deletion emits one tombstone per class plus a
+worker-scope tombstone for the directory shell and marker files. Tombstones ride
+`compute.desired.deletions` for a bounded retention window; they are the only
+authority under which a cell may destroy local DO storage. A mutation path that
+cannot publish does not pretend otherwise: the catalog mutation and tombstone
+write remain atomic, and a later signed publication carries the tombstone.
+Deleting a class referenced by any retained version returns 409. Deleting a
+worker is rejected while another worker's retained version references one of its
+DO classes, while it is a transfer source, or while workflow/tail references
+still depend on it.
+
 ### Vars, secrets, hostnames
 
 | Method         | Path                       | Purpose                                                                   |

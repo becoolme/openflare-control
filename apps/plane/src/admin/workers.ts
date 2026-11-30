@@ -17,7 +17,7 @@ import {
   type VrtCreateVersionInput,
   type VrtQueueConsumerDraft,
 } from 'openflare-control'
-import { autoPublishCell, publishCell } from '../publish.js'
+import { autoPublishCell, publishCell, publishCellMutation } from '../publish.js'
 import { bindingsSchema } from './bindingSchema.js'
 import {
   type AdminDeps,
@@ -259,11 +259,18 @@ async function createVersion(
   )
   const doLockKeys = body.bindings
     .filter((binding) => binding.type === 'DO' && typeof binding.resourceId === 'string')
-    .map((binding) => doClassLockKey(String(binding.resourceId)))
+    .flatMap((binding) => {
+      const resourceId = String(binding.resourceId)
+      const sep = resourceId.lastIndexOf(':')
+      return sep > 0
+        ? [doClassLockKey(resourceId), doWorkerLockKey(resourceId.slice(0, sep))]
+        : [doClassLockKey(resourceId)]
+    })
     .concat(
-      (body.durableObjectClasses ?? []).map((declaration) =>
-        doClassLockKey(`${workerId}:${declaration.className}`)
-      )
+      (body.durableObjectClasses ?? []).flatMap((declaration) => [
+        doClassLockKey(`${workerId}:${declaration.className}`),
+        doWorkerLockKey(workerId),
+      ])
     )
   return withAdvisoryLocks(
     deps,
@@ -1074,7 +1081,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     if (await isWorkflowTarget(deps, cell, id)) {
       throw new VrtControlError(409, 'Worker is the target of a workflow binding')
     }
-    await withAdvisoryLocks(deps, [doWorkerLockKey(id)], async () => {
+    const revision = await withAdvisoryLocks(deps, [doWorkerLockKey(id)], async () => {
       const [transferSource] = await rows(
         deps,
         'select 1 from plane_do_classes where transfer_from_worker_id=$1 limit 1',
@@ -1083,29 +1090,34 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       if (transferSource) {
         throw new VrtControlError(409, 'Worker is a DO class transfer source')
       }
-      const client = await deps.pool.connect()
-      try {
-        await client.query('begin')
-        const deleted = await client.query(
-          'delete from plane_workers where id=$1 and cluster_id=$2',
-          [id, cell]
-        )
-        if (deleted.rowCount === 0) throw new VrtControlError(404, 'Worker not found')
-        // Ops for this worker (WF_*, worker-scoped) key on the deterministic
-        // `team:name` id — leave them and a same-named worker inherits the
-        // dead worker's queued/resulted ops.
-        await client.query('delete from plane_cell_ops where worker_id=$1', [id])
-        await client.query('commit')
-      } catch (error) {
-        await client.query('rollback')
-        throw error
-      } finally {
-        client.release()
+      const [doDependent] = await rows(
+        deps,
+        `select 1
+           from plane_workers w
+           join plane_versions v on v.worker_id=w.id,
+                jsonb_array_elements(
+                  case when jsonb_typeof(v.row->'bindings')='array'
+                    then v.row->'bindings' else '[]'::jsonb end
+                ) binding
+          where w.cluster_id=$1 and w.id <> $2 and binding->>'type'='DO'
+            and binding->>'resourceId' like $2 || ':%'
+          limit 1`,
+        [cell, id]
+      )
+      if (doDependent) {
+        throw new VrtControlError(409, 'Worker declares a DO class referenced by another worker')
       }
+      const result = await publishCellMutation(
+        deps.store,
+        { cellId: cell, signing: deps.signing, cause: 'DELETE', workerId: id },
+        async (tx, publicationRevision) =>
+          tx.deleteWorker(id, [], {
+            revision: publicationRevision,
+            actorId: 'plane-admin',
+          })
+      )
+      return result.revision
     })
-    // Deleting a worker must stop it from serving: without a publication the
-    // cell keeps the worker in its desired state indefinitely.
-    const revision = await autoPublishCell(deps, cell, 'DELETE', id)
     return c.json({ data: { deleted: true, revision } })
   })
 

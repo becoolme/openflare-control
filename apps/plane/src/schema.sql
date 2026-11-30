@@ -285,6 +285,19 @@ create table if not exists plane_do_classes (
 create unique index if not exists plane_do_classes_unique_key
   on plane_do_classes (unique_key);
 
+create table if not exists plane_do_tombstones (
+  id text primary key,
+  cell_id text not null,
+  tenant_id text not null,
+  worker_id text,
+  class_key text,
+  revision bigint not null,
+  created_by_id text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_do_tombstones_cell_created
+  on plane_do_tombstones (cell_id, created_at);
+
 create table if not exists plane_workflows (
   workflow_id text primary key,
   worker_id text not null references plane_workers(id) on delete cascade,

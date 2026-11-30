@@ -375,4 +375,151 @@ maybe('durable object transfer lifecycle e2e', () => {
       expect([400, 404]).toContain(deleteRaceTransfer.status)
     }
   })
+
+  it('mints signed tombstones for explicit class and worker deletion', async () => {
+    for (const name of ['del-class', 'del-worker', 'del-owner', 'del-consumer']) {
+      expect(
+        (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name })).status
+      ).toBe(201)
+    }
+    const desired = async () => {
+      const res = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+        headers: auth,
+      })
+      expect(res.status).toBe(200)
+      return (await res.json()) as any
+    }
+
+    const direct = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-class/durable-object-classes`,
+      { className: 'DoomedDO' }
+    )
+    expect(direct.status).toBe(201)
+    const directKey = direct.body.data.uniqueKey
+    const directDelete = await call(
+      'DELETE',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-class/durable-object-classes/DoomedDO`
+    )
+    expect(directDelete.status).toBe(200)
+    expect(directDelete.body.data.revision).toEqual(expect.any(Number))
+    let payload = (await desired()).payload
+    expect(payload.deletions).toContainEqual(
+      expect.objectContaining({
+        tenantId: team,
+        workerId: `${team}:del-class`,
+        classKey: directKey,
+        revision: directDelete.body.data.revision,
+      })
+    )
+
+    expect((await migrate('del-class', { newClasses: ['AdditiveDO'] })).status).toBe(200)
+    const additive = (await classes('del-class')).find((row: any) => row.className === 'AdditiveDO')
+    expect(additive.uniqueKey).toMatch(/^[0-9a-f]{64}$/)
+    expect((await migrate('del-class', { deletedClasses: ['AdditiveDO'] })).status).toBe(200)
+
+    const migrated = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-class/durable-object-classes`,
+      { className: 'MigratedDO' }
+    )
+    expect(migrated.status).toBe(201)
+    const migratedKey = migrated.body.data.uniqueKey
+    const migrationDelete = await migrate('del-class', { deletedClasses: ['MigratedDO'] })
+    expect(migrationDelete.status).toBe(200)
+    payload = (await desired()).payload
+    expect(payload.deletions).toContainEqual(
+      expect.objectContaining({
+        tenantId: team,
+        workerId: `${team}:del-class`,
+        classKey: migratedKey,
+        revision: migrationDelete.body.data.revision,
+      })
+    )
+
+    const owned = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-worker/durable-object-classes`,
+      { className: 'OwnedDO' }
+    )
+    expect(owned.status).toBe(201)
+    const ownedKey = owned.body.data.uniqueKey
+    const workerDelete = await call(
+      'DELETE',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-worker`
+    )
+    expect(workerDelete.status).toBe(200)
+    payload = (await desired()).payload
+    expect(payload.deletions).toContainEqual(
+      expect.objectContaining({
+        tenantId: team,
+        workerId: `${team}:del-worker`,
+        classKey: ownedKey,
+        revision: workerDelete.body.data.revision,
+      })
+    )
+    expect(payload.deletions).toContainEqual(
+      expect.objectContaining({
+        tenantId: team,
+        workerId: `${team}:del-worker`,
+        revision: workerDelete.body.data.revision,
+      })
+    )
+    expect(
+      payload.deletions.find((d: any) => d.workerId === `${team}:del-worker` && !d.classKey)
+    ).toBeTruthy()
+
+    const shared = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-owner/durable-object-classes`,
+      { className: 'SharedDO' }
+    )
+    expect(shared.status).toBe(201)
+    expect((await createVersion('del-owner', `owner-${suffix}`, [], true)).status).toBe(200)
+    const consumerBinding = {
+      name: 'SHARED_DO',
+      type: 'DO',
+      resourceId: `${team}:del-owner:SharedDO`,
+      permissionRead: true,
+      permissionWrite: true,
+    }
+    const consumerCreated = await createVersion('del-consumer', `consumer-${suffix}`, [
+      consumerBinding,
+    ])
+    expect(consumerCreated.status, JSON.stringify(consumerCreated.body)).toBe(201)
+    expect(
+      (await call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/del-owner`)).status
+    ).toBe(409)
+
+    for (const name of ['race-owner', 'race-consumer']) {
+      expect(
+        (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name })).status
+      ).toBe(201)
+    }
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/race-owner/durable-object-classes`,
+          { className: 'RaceDO' }
+        )
+      ).status
+    ).toBe(201)
+    expect((await createVersion('race-owner', `race-owner-${suffix}`, [], true)).status).toBe(200)
+    const raceBinding = {
+      name: 'RACE_DO',
+      type: 'DO',
+      resourceId: `${team}:race-owner:RaceDO`,
+      permissionRead: true,
+      permissionWrite: true,
+    }
+    const [raceCreate, raceDelete] = await Promise.all([
+      createVersion('race-consumer', `race-consumer-${suffix}`, [raceBinding]),
+      call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/race-owner`),
+    ])
+    expect(
+      [raceCreate, raceDelete].filter((result) => [200, 201].includes(result.status)),
+      JSON.stringify({ create: raceCreate, delete: raceDelete })
+    ).toHaveLength(1)
+  })
 })
