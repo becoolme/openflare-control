@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
@@ -12,7 +12,9 @@ import {
   resourceId,
   rows,
   teamId,
+  withAdvisoryLocks,
 } from '../context.js'
+import { enqueueVrtSqlDrop } from './vrtSqlDrop.js'
 
 export function registerQueueService(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/queues', async (c) => {
@@ -39,15 +41,35 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    const queueId = generatedId(`${cell}:${body.teamId}:queue:${body.name}`)
     await requireTeam(deps, body.teamId)
-    await deps.pool.query(
+    const [existing] = await rows(
+      deps,
+      `select * from plane_queues
+        where team_id=$1 and cluster_id=$2 and name=$3`,
+      [body.teamId, cell, body.name]
+    )
+    if (existing) return c.json({ data: { queue: existing } }, 200)
+    // Random per-incarnation ids: delete + re-create must not reopen a
+    // dropped physical queue while its purge is still converging.
+    const queueId = generatedId(
+      `${cell}:${body.teamId}:queue:${body.name}:${randomBytes(8).toString('hex')}`
+    )
+    const inserted = await deps.pool.query(
       `insert into plane_queues (queue_id, team_id, cluster_id, name, delivery_delay_seconds)
-       values ($1,$2,$3,$4,$5) on conflict (queue_id) do nothing`,
+       values ($1,$2,$3,$4,$5)
+       on conflict (team_id, cluster_id, name) do nothing
+       returning *`,
       [queueId, body.teamId, cell, body.name, body.deliveryDelaySeconds ?? null]
     )
-    const [queue] = await rows(deps, 'select * from plane_queues where queue_id=$1', [queueId])
-    return c.json({ data: { queue } }, 201)
+    if (inserted.rows.length > 0) return c.json({ data: { queue: inserted.rows[0] } }, 201)
+    const [raced] = await rows(
+      deps,
+      `select * from plane_queues
+        where team_id=$1 and cluster_id=$2 and name=$3`,
+      [body.teamId, cell, body.name]
+    )
+    if (!raced) throw new VrtControlError(409, 'Queue id collision; retry create')
+    return c.json({ data: { queue: raced } }, 200)
   })
 
   app.patch('/api/v1/cells/:cellId/queues/:queueId', async (c) => {
@@ -132,32 +154,50 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
   app.delete('/api/v1/cells/:cellId/queues/:queueId', async (c) => {
     const cell = c.req.param('cellId')
     const queueId = parse(resourceId, c.req.param('queueId'))
-    const [referenced] = await rows(
-      deps,
-      `select 1
+    return withAdvisoryLocks(deps, [`queue:${queueId}`], async () => {
+      const [queue] = await rows(
+        deps,
+        'select team_id from plane_queues where queue_id=$1 and cluster_id=$2',
+        [queueId, cell]
+      )
+      if (!queue) throw new VrtControlError(404, 'Queue not found')
+      const [referenced] = await rows(
+        deps,
+        `select 1
          from plane_workers w
-         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+         join plane_versions v on v.worker_id=w.id
         where w.cluster_id=$1
-          and exists (
-            select 1
-              from jsonb_array_elements(
-                case when jsonb_typeof(v.row->'queueConsumers')='array'
-                  then v.row->'queueConsumers'
-                  else '[]'::jsonb end
-              ) consumer
-             where consumer->>'queueId'=$2 or consumer->>'deadLetterQueueId'=$2
+          and (
+            exists (
+              select 1
+                from jsonb_array_elements(
+                  case when jsonb_typeof(v.row->'bindings')='array'
+                    then v.row->'bindings' else '[]'::jsonb end
+                ) binding
+               where binding->>'type'='QUEUE' and binding->>'resourceId'=$2
+            )
+            or exists (
+              select 1
+                from jsonb_array_elements(
+                  case when jsonb_typeof(v.row->'queueConsumers')='array'
+                    then v.row->'queueConsumers' else '[]'::jsonb end
+                ) consumer
+               where consumer->>'queueId'=$2 or consumer->>'deadLetterQueueId'=$2
+            )
           )
         limit 1`,
-      [cell, queueId]
-    )
-    if (referenced) {
-      throw new VrtControlError(409, 'Queue is consumed by an active worker')
-    }
-    const deleted = await deps.pool.query(
-      'delete from plane_queues where queue_id=$1 and cluster_id=$2',
-      [queueId, cell]
-    )
-    if (deleted.rowCount === 0) throw new VrtControlError(404, 'Queue not found')
-    return c.json({ data: { deleted: true } })
+        [cell, queueId]
+      )
+      if (referenced) throw new VrtControlError(409, 'Queue is referenced by a version')
+      const op = await enqueueVrtSqlDrop(deps, cell, {
+        kind: 'queue',
+        id: queueId,
+        tenantId: String(queue.team_id),
+      })
+      return c.json(
+        { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },
+        202
+      )
+    })
   })
 }

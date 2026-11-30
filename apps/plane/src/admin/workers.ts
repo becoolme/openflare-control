@@ -207,6 +207,19 @@ async function createVersion(
   const k2LockKeys = body.bindings
     .filter((binding) => binding.type === 'K2' && typeof binding.resourceId === 'string')
     .map((binding) => `k2-stream:${binding.resourceId}`)
+  const storageLockKeys = body.bindings.flatMap((binding) => {
+    if (typeof binding.resourceId !== 'string') return []
+    if (binding.type === 'HYPERDRIVE') return [`hyperdrive:${binding.resourceId}`]
+    if (binding.type === 'D1') return [`d1:${binding.resourceId}`]
+    if (binding.type === 'QUEUE') return [`queue:${binding.resourceId}`]
+    if (binding.type === 'VECTORIZE') return [`vectorize:${binding.resourceId}`]
+    return []
+  })
+  const queueConsumerLockKeys = (body.queueConsumers ?? []).flatMap((consumer) =>
+    [consumer.queueId, consumer.deadLetterQueueId]
+      .filter((id): id is string => typeof id === 'string')
+      .map((id) => `queue:${id}`)
+  )
   const doLockKeys = body.bindings
     .filter((binding) => binding.type === 'DO' && typeof binding.resourceId === 'string')
     .map((binding) => doClassLockKey(String(binding.resourceId)))
@@ -215,8 +228,10 @@ async function createVersion(
         doClassLockKey(`${workerId}:${declaration.className}`)
       )
     )
-  return withAdvisoryLocks(deps, [...k2LockKeys, ...doLockKeys], () =>
-    createVersionWithLocks(deps, workerId, body)
+  return withAdvisoryLocks(
+    deps,
+    [...k2LockKeys, ...storageLockKeys, ...queueConsumerLockKeys, ...doLockKeys],
+    () => createVersionWithLocks(deps, workerId, body)
   )
 }
 
@@ -294,6 +309,46 @@ async function createVersionWithLocks(
     if (deleting) throw new VrtControlError(400, 'K2 stream deletion is pending')
   }
 
+  const assertNoPendingDrop = async (
+    kind: 'd1' | 'queue' | 'k2',
+    id: string,
+    label: string
+  ): Promise<void> => {
+    const [deleting] = await rows(
+      deps,
+      `select 1 from plane_cell_ops
+        where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
+          and payload->>'kind'=$3
+        limit 1`,
+      [owner.cluster_id, id, kind]
+    )
+    if (deleting) throw new VrtControlError(400, `${label} deletion is pending`)
+  }
+
+  for (const binding of body.bindings) {
+    if (binding.type !== 'D1' || typeof binding.resourceId !== 'string') continue
+    const [database] = await rows(
+      deps,
+      `select 1 from plane_d1_databases
+        where database_id=$1 and team_id=$2 and cluster_id=$3`,
+      [binding.resourceId, owner.team_id, owner.cluster_id]
+    )
+    if (!database) throw new VrtControlError(400, 'D1 database is not declared')
+    await assertNoPendingDrop('d1', binding.resourceId, 'D1 database')
+  }
+
+  for (const binding of body.bindings) {
+    if (binding.type !== 'QUEUE' || typeof binding.resourceId !== 'string') continue
+    const [queue] = await rows(
+      deps,
+      `select 1 from plane_queues
+        where queue_id=$1 and team_id=$2 and cluster_id=$3`,
+      [binding.resourceId, owner.team_id, owner.cluster_id]
+    )
+    if (!queue) throw new VrtControlError(400, 'Queue is not declared')
+    await assertNoPendingDrop('queue', binding.resourceId, 'Queue')
+  }
+
   for (const binding of body.bindings) {
     if (binding.type !== 'HYPERDRIVE' || typeof binding.resourceId !== 'string') continue
     const targetId = binding.resourceId.startsWith('vrtdb:')
@@ -338,6 +393,7 @@ async function createVersionWithLocks(
     if (String(queue.name) !== consumer.queueName) {
       throw new VrtControlError(400, 'Queue consumer name does not match the target queue')
     }
+    await assertNoPendingDrop('queue', consumer.queueId, 'Queue')
     if (consumer.deadLetterQueueId !== null) {
       const [dlq] = await rows(
         deps,
@@ -345,6 +401,7 @@ async function createVersionWithLocks(
         [consumer.deadLetterQueueId, owner.team_id, owner.cluster_id]
       )
       if (!dlq) throw new VrtControlError(400, 'Dead-letter queue not found')
+      await assertNoPendingDrop('queue', consumer.deadLetterQueueId, 'Dead-letter queue')
     }
   }
 
@@ -476,6 +533,15 @@ async function createVersionWithLocks(
     ) {
       throw new VrtControlError(400, 'Vectorize binding does not match the declared index')
     }
+    const [purging] = await rows(
+      deps,
+      `select 1 from plane_cell_ops
+        where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING' and resource_key=$2
+          and payload->>'storage'='vectorize'
+        limit 1`,
+      [owner.cluster_id, binding.resourceId]
+    )
+    if (purging) throw new VrtControlError(400, 'Vectorize index deletion is pending')
   }
 
   for (const binding of body.bindings) {
