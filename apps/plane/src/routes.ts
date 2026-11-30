@@ -666,6 +666,25 @@ export function createApp(deps: AppDeps): Hono {
         )
         const done = r.rows[0] as
           { id: string; kind: string; payload: unknown; resource_key: string } | undefined
+        if (done && status === 'DONE' && done.kind === 'DROP') {
+          const p = done.payload as Record<string, unknown> | null
+          const result = (ack.result ?? {}) as Record<string, unknown>
+          // DONE is a cell claim, not proof of storage deletion. Only a
+          // successful vrt-sql drop result may retire the catalog row; a
+          // contradictory DONE+failure ack leaves the row in place so a
+          // later DELETE can submit a fresh purge op.
+          if (p && p.kind === 'k2' && typeof p.tenantId === 'string') {
+            if (result.success === true) {
+              await deps.pool.query(
+                `delete from plane_k2_streams
+                  where stream_id=$1 and team_id=$2 and cluster_id=$3`,
+                [done.resource_key, p.tenantId, cellId]
+              )
+            } else {
+              console.warn('[openflare-plane] K2 DROP acked DONE without a successful result')
+            }
+          }
+        }
         if (done && status === 'DONE' && done.kind === 'STORAGE_PURGE') {
           const p = done.payload as Record<string, unknown> | null
           if (

@@ -120,6 +120,13 @@ export class PlaneStore {
   async findVrtQueueScope(): Promise<{ teamId: string; clusterId: string } | null> {
     return null
   }
+  async findVrtK2Scope(streamId: string): Promise<{ teamId: string; clusterId: string } | null> {
+    const [row] = await this.rows(
+      'select team_id, cluster_id from plane_k2_streams where stream_id=$1',
+      [streamId]
+    )
+    return row ? { teamId: String(row.team_id), clusterId: String(row.cluster_id) } : null
+  }
   async listDoClasses(): Promise<readonly never[]> {
     return []
   }
