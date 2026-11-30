@@ -65,6 +65,9 @@ export interface GitRepositoryBindingInfo {
   status: 'ACTIVE' | 'DISABLED'
   createdAt: string | null
   updatedAt: string | null
+  /** Newest deployment known for the bound repo/branch; gates redeploy. */
+  latestDeploymentId?: string | null
+  latestCommitSha?: string | null
 }
 
 export interface GitDeploymentJobInfo {
@@ -98,6 +101,9 @@ export interface GitDeploymentJobInfo {
   runnerId: string | null
   attemptCount: number
   supersededByDeploymentId: string | null
+  leaseExpiresAt?: string | null
+  heartbeatAt?: string | null
+  cancelRequestedAt?: string | null
   createdAt: string | null
   claimedAt: string | null
   finishedAt: string | null
@@ -511,6 +517,31 @@ export function apiPutGitBinding(
 export function apiGitDeploymentJobs(cell: string, teamId: string, name: string, limit = 20) {
   return consoleApi<{ jobs: GitDeploymentJobInfo[] }>(
     `${workerGitDeployPath(cell, teamId, name)}/jobs?limit=${limit}`
+  )
+}
+
+export type GitDeploymentCancelOutcome = 'CANCELED' | 'CANCEL_REQUESTED'
+
+/** Operator redeploy of the newest commit known for the worker's binding.
+ *  201 with the queued job; typed 409/404 surface through ConsoleApiError. */
+export function apiGitRedeploy(cell: string, teamId: string, name: string) {
+  return consoleApi<{ job: GitDeploymentJobInfo; supersededDeploymentIds: string[] }>(
+    `${workerGitDeployPath(cell, teamId, name)}/redeploy`,
+    { method: 'POST', body: {} }
+  )
+}
+
+/** Operator cancel: 200 CANCELED for queued jobs, 202 CANCEL_REQUESTED for
+ *  executing ones, typed 409 once the job is terminal. */
+export function apiGitCancelDeploymentJob(
+  cell: string,
+  teamId: string,
+  name: string,
+  jobId: string
+) {
+  return consoleApi<{ outcome: GitDeploymentCancelOutcome; job: GitDeploymentJobInfo }>(
+    `${workerGitDeployPath(cell, teamId, name)}/jobs/${enc(jobId)}/cancel`,
+    { method: 'POST', body: {} }
   )
 }
 

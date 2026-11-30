@@ -11,8 +11,10 @@ import type {
   GitRepositoryBindingInfo,
 } from '~/composables/useConsoleApi'
 import {
+  gitDeploymentCancelRequested,
   gitDeploymentError,
   gitDeploymentTone,
+  isTerminalGitDeploymentStatus,
   isValidGitBranchName,
   isValidGitRepository,
   isValidGitRootDirectory,
@@ -179,6 +181,32 @@ describe('git deploy validation and formatting', () => {
     expect(shortCommitSha(job.commitSha)).toBe('0123456')
     expect(gitDeploymentError(job)).toBe('BUILD_FAILED: pnpm build exited 1')
   })
+
+  it('mirrors the plane terminal status set and cancel-requested semantics', () => {
+    for (const terminal of ['SUCCEEDED', 'FAILED', 'SUPERSEDED', 'CANCELED']) {
+      expect(isTerminalGitDeploymentStatus(terminal)).toBe(true)
+    }
+    for (const active of ['QUEUED', 'CLONING', 'BUILDING', 'UPLOADING', 'DEPLOYING', 'VERIFYING']) {
+      expect(isTerminalGitDeploymentStatus(active)).toBe(false)
+    }
+    const executing = { ...job, status: 'BUILDING' as const, cancelRequestedAt: null }
+    expect(gitDeploymentCancelRequested(executing)).toBe(false)
+    expect(
+      gitDeploymentCancelRequested({ ...executing, cancelRequestedAt: '2026-01-03T00:01:30.000Z' })
+    ).toBe(true)
+    // a terminal job never shows the request marker even if the column is set
+    expect(
+      gitDeploymentCancelRequested({
+        ...job,
+        status: 'CANCELED',
+        cancelRequestedAt: '2026-01-03T00:01:30.000Z',
+      })
+    ).toBe(false)
+    // jobs from older planes lack the additive fields entirely
+    const legacy = { ...executing }
+    delete (legacy as Record<string, unknown>).cancelRequestedAt
+    expect(gitDeploymentCancelRequested(legacy)).toBe(false)
+  })
 })
 
 describe('GitDeploymentSummary', () => {
@@ -205,6 +233,59 @@ describe('GitDeploymentSummary', () => {
       global,
     })
     expect(errored.get('[role="alert"]').text()).toBe('internal error')
+  })
+
+  it('offers cancel only for nonterminal jobs and emits cancel', async () => {
+    const queued = mount(GitDeploymentSummary, {
+      props: { job: { ...job, status: 'QUEUED', finishedAt: null } },
+      global,
+    })
+    const cancel = queued.findAll('button').find((button) => button.text() === 'Cancel')!
+    expect(cancel).toBeDefined()
+    await cancel.trigger('click')
+    expect(queued.emitted('cancel')).toHaveLength(1)
+
+    for (const status of ['CLONING', 'BUILDING', 'UPLOADING', 'DEPLOYING', 'VERIFYING'] as const) {
+      const executing = mount(GitDeploymentSummary, {
+        props: { job: { ...job, status, finishedAt: null } },
+        global,
+      })
+      expect(executing.findAll('button').some((button) => button.text() === 'Cancel')).toBe(true)
+    }
+
+    for (const status of ['SUCCEEDED', 'FAILED', 'SUPERSEDED', 'CANCELED'] as const) {
+      const terminal = mount(GitDeploymentSummary, {
+        props: { job: { ...job, status } },
+        global,
+      })
+      expect(terminal.findAll('button').some((button) => button.text() === 'Cancel')).toBe(false)
+    }
+  })
+
+  it('shows the cancel requested marker instead of the button without hiding the status', () => {
+    const wrapper = mount(GitDeploymentSummary, {
+      props: {
+        job: {
+          ...job,
+          status: 'BUILDING',
+          finishedAt: null,
+          cancelRequestedAt: '2026-01-03T00:01:30.000Z',
+        },
+      },
+      global,
+    })
+    expect(wrapper.text()).toContain('BUILDING')
+    expect(wrapper.text()).toContain('cancel requested')
+    expect(wrapper.findAll('button').some((button) => button.text() === 'Cancel')).toBe(false)
+  })
+
+  it('disables cancel while an action is pending', () => {
+    const wrapper = mount(GitDeploymentSummary, {
+      props: { job: { ...job, status: 'QUEUED', finishedAt: null }, pending: true },
+      global,
+    })
+    const cancel = wrapper.findAll('button').find((button) => button.text() === 'Cancel')!
+    expect(cancel.attributes('disabled')).toBeDefined()
   })
 })
 
@@ -279,5 +360,40 @@ describe('WorkerGitDeploy', () => {
     expect(errored.get('[role="alert"]').text()).toBe(
       'repository branch is already bound to a worker'
     )
+  })
+
+  it('offers redeploy only for an active binding with a known commit', async () => {
+    const withCommit = {
+      ...binding,
+      latestDeploymentId: job.deploymentId,
+      latestCommitSha: job.commitSha,
+    }
+    const wrapper = mountManager({ binding: withCommit, latestJob: job })
+    const redeploy = wrapper.findAll('button').find((button) => button.text() === 'Redeploy')!
+    expect(redeploy).toBeDefined()
+    await redeploy.trigger('click')
+    expect(wrapper.emitted('redeploy')).toHaveLength(1)
+
+    // no known commit: the plane would reject with COMMIT_UNKNOWN, so no button
+    const noCommit = mountManager({ binding, latestJob: job })
+    expect(noCommit.findAll('button').some((button) => button.text() === 'Redeploy')).toBe(false)
+
+    // disabled binding: the plane rejects with BINDING_DISABLED, so no button
+    const disabled = mountManager({
+      binding: { ...withCommit, status: 'DISABLED' as const },
+      latestJob: job,
+    })
+    expect(disabled.findAll('button').some((button) => button.text() === 'Redeploy')).toBe(false)
+  })
+
+  it('forwards the summary cancel as cancelJob', async () => {
+    const queued = { ...job, status: 'QUEUED' as const, finishedAt: null }
+    const wrapper = mountManager({ binding, latestJob: queued })
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Cancel')!
+      .trigger('click')
+    expect(wrapper.emitted('cancelJob')).toHaveLength(1)
+    expect(wrapper.emitted('cancel')).toBeUndefined()
   })
 })

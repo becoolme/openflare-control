@@ -19,6 +19,23 @@ const git = useWorkerGitDeploy(worker)
 const gitUnavailable = computed(
   () => git.unavailable.value || (!git.error.value && git.installations.value.length === 0)
 )
+const gitAction = useAction()
+async function cancelGitJob() {
+  const current = worker.value
+  const job = git.latestJob.value
+  if (!current || !job) return
+  await gitAction.run(
+    () =>
+      apiGitCancelDeploymentJob(activeCell.value, current.teamId, current.name, job.deploymentId),
+    {
+      success: (result) =>
+        result.outcome === 'CANCELED' ? 'Deployment canceled' : 'Cancellation requested',
+    }
+  )
+  // refresh even after a rejection: a typed 409 means the job already
+  // reached a terminal state and the local view is stale
+  await git.refresh()
+}
 
 const { data: metrics } = await useAsyncData(
   () => `metrics:${activeCell.value}`,
@@ -83,7 +100,16 @@ const errRate = computed(() => {
         :job="git.latestJob.value"
         :unavailable="gitUnavailable"
         :error="git.error.value"
+        :pending="gitAction.pending.value"
+        @cancel="cancelGitJob"
       />
+      <div
+        v-if="gitAction.error.value"
+        role="alert"
+        style="margin-top: 8px; color: var(--err); font-size: 12.5px"
+      >
+        {{ gitAction.error.value }}
+      </div>
     </section>
 
     <section class="card" style="padding: 16px">
