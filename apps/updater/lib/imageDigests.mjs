@@ -99,21 +99,20 @@ function parseRepoDigests(stdout, image) {
 /** Inspect local images immediately after a pull and return exact evidence.
  *  The full repository digest (`repo@algorithm:hex`) is retained because it is
  *  the artifact identity Docker actually resolved; the digest field is a
- *  convenient machine-readable copy of the digest portion. */
-export async function inspectImageDigestEvidence(images, execTextImpl) {
+ *  convenient machine-readable copy of the digest portion. execOptions (for
+ *  example a timeoutMs deadline) are forwarded to every docker invocation. */
+export async function inspectImageDigestEvidence(images, execTextImpl, execOptions = {}) {
   const uniqueImages = [...new Set(images)]
   const entries = []
   for (const image of uniqueImages) {
     assertReferencePart(image, 'image reference')
     let stdout
     try {
-      const result = await execTextImpl('docker', [
-        'image',
-        'inspect',
-        image,
-        '--format',
-        '{{json .RepoDigests}}',
-      ])
+      const result = await execTextImpl(
+        'docker',
+        ['image', 'inspect', image, '--format', '{{json .RepoDigests}}'],
+        execOptions
+      )
       stdout = result.stdout
     } catch (error) {
       throw new Error(
