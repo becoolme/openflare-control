@@ -644,6 +644,14 @@ maybe('management API edges', () => {
         })
       ).status
     ).toBe(201)
+    expect(
+      (
+        await call(app, 'POST', `${base}/k2/streams`, {
+          teamId: team,
+          name: `ck_${suffix}`.slice(0, 63),
+        })
+      ).status
+    ).toBe(201)
     await pool.query(
       `insert into plane_cell_metrics (cell_id, sampled_at, window_ms, payload)
        values ($1, now(), 1, '{}'::jsonb)`,
@@ -665,6 +673,7 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_d1_databases where cluster_id=$1) +
          (select count(*)::int from plane_kv_namespaces where cluster_id=$1) +
          (select count(*)::int from plane_queues where cluster_id=$1) +
+         (select count(*)::int from plane_k2_streams where cluster_id=$1) +
          (select count(*)::int from plane_r2_buckets where cluster_id=$1) +
          (select count(*)::int from plane_hyperdrives where cluster_id=$1) +
          (select count(*)::int from plane_cell_metrics where cell_id=$1) +
@@ -940,6 +949,11 @@ maybe('management API edges', () => {
       title: `doomed-kv-${suffix}`.slice(0, 63),
     })
     expect(doomedNs.status).toBe(201)
+    const doomedK2 = await call(app, 'POST', `${base}/k2/streams`, {
+      teamId: orphanTeam,
+      name: `dk_${suffix}`.slice(0, 63),
+    })
+    expect(doomedK2.status).toBe(201)
     // Ops keyed by deterministic resource ids must die with the resource —
     // a recreated same-named database/namespace would otherwise inherit
     // the dead team's queued and resulted ops.
@@ -972,6 +986,7 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_d1_databases where team_id=$1) +
          (select count(*)::int from plane_kv_namespaces where team_id=$1) +
          (select count(*)::int from plane_queues where team_id=$1) +
+         (select count(*)::int from plane_k2_streams where team_id=$1) +
          (select count(*)::int from plane_r2_buckets where team_id=$1) +
          (select count(*)::int from plane_hyperdrives where team_id=$1) +
          (select count(*)::int from plane_asset_manifests where team_id=$1) +

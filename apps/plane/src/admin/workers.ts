@@ -30,6 +30,7 @@ import {
   requireTeam,
   rows,
   sha256,
+  withAdvisoryLocks,
   teamId,
   workerId,
   workerName,
@@ -188,6 +189,20 @@ async function createVersion(
   version: Awaited<ReturnType<AdminDeps['store']['createVersionWithBindings']>>['version']
   created: boolean
 }> {
+  const k2LockKeys = body.bindings
+    .filter((binding) => binding.type === 'K2' && typeof binding.resourceId === 'string')
+    .map((binding) => `k2-stream:${binding.resourceId}`)
+  return withAdvisoryLocks(deps, k2LockKeys, () => createVersionWithLocks(deps, workerId, body))
+}
+
+async function createVersionWithLocks(
+  deps: AdminDeps,
+  workerId: string,
+  body: VersionBody
+): Promise<{
+  version: Awaited<ReturnType<AdminDeps['store']['createVersionWithBindings']>>['version']
+  created: boolean
+}> {
   const [bundle] = await rows(deps, 'select bytes from plane_bundle_objects where digest=$1', [
     body.bundleSha256,
   ])
@@ -234,6 +249,26 @@ async function createVersion(
 
   // `nullable().optional()` inputs must reach the store as explicit nulls:
   // computeDesired distinguishes `null` from `undefined` while validating.
+  for (const binding of body.bindings) {
+    if (binding.type !== 'K2' || typeof binding.resourceId !== 'string') continue
+    const [stream] = await rows(
+      deps,
+      `select 1 from plane_k2_streams
+        where stream_id=$1 and team_id=$2 and cluster_id=$3`,
+      [binding.resourceId, owner.team_id, owner.cluster_id]
+    )
+    if (!stream) throw new VrtControlError(400, 'K2 stream is not declared')
+    const [deleting] = await rows(
+      deps,
+      `select 1 from plane_cell_ops
+        where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
+          and payload->>'kind'='k2'
+        limit 1`,
+      [owner.cluster_id, binding.resourceId]
+    )
+    if (deleting) throw new VrtControlError(400, 'K2 stream deletion is pending')
+  }
+
   for (const binding of body.bindings) {
     if (binding.type !== 'HYPERDRIVE' || typeof binding.resourceId !== 'string') continue
     const targetId = binding.resourceId.startsWith('vrtdb:')
