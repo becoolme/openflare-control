@@ -1,4 +1,5 @@
-import { conciseText, failurePayloadForError, RunnerError } from './errors.mjs'
+import { join } from 'node:path'
+import { conciseText, failurePayloadForError, PlaneApiError, RunnerError } from './errors.mjs'
 import { validateArtifactDeploymentResult, validateGitDeploymentJob } from './job.mjs'
 import { CANCELED_ERROR_CODE, LeaseSupervisor, systemClock } from './supervision.mjs'
 
@@ -26,6 +27,32 @@ function redactedJsonObject(value, redactor) {
   } catch {
     return { omitted: 'not-json-serializable' }
   }
+}
+
+/**
+ * Walk the error cause chain for a plane cancellation fencing rejection. The
+ * plane artifact endpoints reject every job-scoped mutation with the exact
+ * code VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED before applying any effect when
+ * cancellation is recorded, so this evidence is definitive proof — unlike a
+ * timeout or network failure — that the rejected mutation (including the
+ * activation deploy) never happened.
+ *
+ * @param {unknown} error thrown failure
+ * @returns {boolean}
+ */
+function hasPlaneCancellationFencingEvidence(error) {
+  /** @type {unknown} */
+  let current = error
+  for (let depth = 0; depth < 8 && current instanceof Error; depth += 1) {
+    if (
+      current instanceof PlaneApiError &&
+      current.planeCode === 'VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED'
+    ) {
+      return true
+    }
+    current = current.cause
+  }
+  return false
 }
 
 /** Trusted job execution and polling loop. */
@@ -150,7 +177,13 @@ export class GitRunnerService {
   failureForExecutionError(error, supervisor, boundary) {
     const base = failurePayloadForError(error, this.redactor)
     const cancelRequestedAt = supervisor.cancelRequestedAt
-    if (cancelRequestedAt === null) {
+    // Fencing evidence is proof of cancellation even when no heartbeat or
+    // state response has revealed it yet: the plane only emits the exact
+    // fencing code after recording the operator's cancellation, and the
+    // rejected mutation is guaranteed not to have taken effect.
+    const fencingEvidence = hasPlaneCancellationFencingEvidence(error)
+    const cancellationObserved = cancelRequestedAt !== null || fencingEvidence
+    if (!cancellationObserved) {
       // Lease loss overrides the phase artifact errors it caused (the aborted
       // child reports its own cancellation-shaped code): when ownership becomes
       // unprovable, that is the accurate primary cause of termination. The
@@ -179,7 +212,31 @@ export class GitRunnerService {
         errorMessage: 'canceled by operator',
         ...(base.step ? { step: base.step } : {}),
         metadata: {
-          cancelRequestedAt,
+          ...(cancelRequestedAt !== null ? { cancelRequestedAt } : {}),
+          ...(fencingEvidence && cancelRequestedAt === null
+            ? { cancelEvidence: 'plane-fencing' }
+            : {}),
+          ...(base.errorCode !== CANCELED_ERROR_CODE ? { causeCode: base.errorCode } : {}),
+        },
+      }
+    }
+
+    if (!boundary.deployed && fencingEvidence) {
+      // The deploy boundary was entered but the activation request itself was
+      // rejected by the plane cancellation fence. Fencing is proof that the
+      // activation transaction never committed: the version row may exist
+      // (createVersion is intentionally outside the activation transaction),
+      // but an unactivated version serves no traffic — it is inert version
+      // metadata, not an externally visible deployment — so exact CANCELED
+      // is honest.
+      return {
+        errorCode: CANCELED_ERROR_CODE,
+        errorMessage: 'canceled by operator',
+        step: 'deploy',
+        metadata: {
+          ...(cancelRequestedAt !== null ? { cancelRequestedAt } : {}),
+          activationRejected: true,
+          cancelEvidence: 'plane-fencing',
           ...(base.errorCode !== CANCELED_ERROR_CODE ? { causeCode: base.errorCode } : {}),
         },
       }
@@ -194,7 +251,7 @@ export class GitRunnerService {
         metadata: {
           manualReview: true,
           deploymentActivated: true,
-          cancelRequestedAt,
+          ...(cancelRequestedAt !== null ? { cancelRequestedAt } : {}),
           versionId: boundary.deployed.versionId,
           artifactDigest: boundary.deployed.artifactDigest,
           planeRevision: boundary.deployed.planeRevision,
@@ -314,15 +371,20 @@ export class GitRunnerService {
         step: 'artifact',
         message: 'artifact validation started',
       })
+      // The build container writes the artifact tree to /out/artifact (the
+      // job artifact mount plus the fixed nested output directory), so the
+      // artifact root is the nested path — never the mount root itself.
+      const artifactRoot = join(workspace.artifactDir, 'artifact')
       const validated = await this.artifactPipeline.validateArtifact({
         job,
-        artifactDir: workspace.artifactDir,
+        artifactDir: artifactRoot,
+        homeDir: workspace.homeDir,
         signal: abortController.signal,
       })
       supervisor.assertActive('upload')
       const uploaded = await this.artifactPipeline.uploadArtifact({
         job,
-        artifactDir: workspace.artifactDir,
+        artifactDir: artifactRoot,
         validated,
         signal: abortController.signal,
       })

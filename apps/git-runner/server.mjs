@@ -1,4 +1,4 @@
-import { UnimplementedArtifactPipeline } from './lib/artifactPipeline.mjs'
+import { GitArtifactPipeline } from './lib/artifactPipeline.mjs'
 import { loadConfig } from './lib/config.mjs'
 import { DockerBuildExecutor } from './lib/dockerBuild.mjs'
 import { conciseText } from './lib/errors.mjs'
@@ -53,7 +53,19 @@ try {
     githubClient,
     cloner,
     buildExecutor,
-    artifactPipeline: new UnimplementedArtifactPipeline(),
+    artifactPipeline: new GitArtifactPipeline({
+      planeClient,
+      runnerId: config.runnerId,
+      ofBinary: config.ofBinary,
+      processRunner,
+      verifyTimeoutMs: config.artifactVerifyTimeoutMs,
+      workerBaseDomain: config.workerBaseDomain,
+      probeTimeoutMs: config.verifyProbeTimeoutMs,
+      probeWindowMs: config.verifyProbeWindowMs,
+      redactor,
+      logger,
+      hostEnv: { PATH: process.env.PATH },
+    }),
     workspaceManager,
     redactor,
     logger,

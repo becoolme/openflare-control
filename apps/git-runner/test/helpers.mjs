@@ -53,6 +53,11 @@ export function testConfig(overrides = {}) {
     cloneTimeoutMs: 1000,
     builderImage: 'openflare-git-builder:test',
     dockerBinary: 'docker',
+    ofBinary: '/usr/local/bin/of',
+    artifactVerifyTimeoutMs: 5000,
+    workerBaseDomain: null,
+    verifyProbeTimeoutMs: 500,
+    verifyProbeWindowMs: 1000,
     build: {
       cpus: '1',
       memory: '512m',

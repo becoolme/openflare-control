@@ -165,3 +165,169 @@ test('plane timeout also bounds a response body that never finishes', async () =
   })
   await assert.rejects(() => client.claimJob('runner-test'), /plane request timed out/)
 })
+
+test('artifact object uploads PUT exact bytes with the runner identity header', async () => {
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(200, { data: { digest: 'abc' } })
+    },
+  })
+  const bytes = new Uint8Array([1, 2, 3, 4])
+  const digest = 'a'.repeat(64)
+  const data = await client.uploadArtifactObject(
+    testDeploymentId,
+    'runner-test',
+    'bundles',
+    digest,
+    bytes
+  )
+  assert.equal(data.digest, 'abc')
+  assert.equal(calls.length, 1)
+  const call = calls[0]
+  assert.equal(call?.init.method, 'PUT')
+  assert.equal(
+    call?.url,
+    `http://plane.test/api/internal/git-deploy/jobs/${testDeploymentId}/artifacts/bundles/${digest}`
+  )
+  const headers = /** @type {Record<string, string>} */ (call?.init.headers)
+  assert.equal(headers.authorization, `Bearer ${testToken}`)
+  assert.equal(headers['x-git-runner-id'], 'runner-test')
+  assert.equal(headers['content-type'], 'application/octet-stream')
+  const bodyBytes = /** @type {Uint8Array} */ (call?.init.body)
+  assert.deepEqual([...bodyBytes], [1, 2, 3, 4])
+})
+
+test('asset object and manifest uploads use their exact scoped paths', async () => {
+  /** @type {string[]} */
+  const urls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    fetchImpl: async (url) => {
+      urls.push(String(url))
+      return jsonResponse(200, { data: { digest: 'x' } })
+    },
+  })
+  const digest = 'b'.repeat(64)
+  await client.uploadArtifactObject(testDeploymentId, 'runner-test', 'assets/objects', digest, new Uint8Array(1))
+  await client.uploadArtifactObject(testDeploymentId, 'runner-test', 'assets/manifests', digest, new Uint8Array(1))
+  assert.deepEqual(urls, [
+    `http://plane.test/api/internal/git-deploy/jobs/${testDeploymentId}/artifacts/assets/objects/${digest}`,
+    `http://plane.test/api/internal/git-deploy/jobs/${testDeploymentId}/artifacts/assets/manifests/${digest}`,
+  ])
+})
+
+test('resource resolution posts the exact logical artifact fields', async () => {
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(200, {
+        data: {
+          jobId: testDeploymentId,
+          bindings: [],
+          queueConsumers: [],
+          tailConsumers: [],
+          streamingTailConsumers: [],
+          resources: { created: [], existing: [] },
+        },
+      })
+    },
+  })
+  const logical = {
+    bindings: { kv: { CACHE: { nameOrId: 'cache' } } },
+    queueConsumers: [{ queue: 'jobs' }],
+    tailConsumers: [{ service: 'tail-worker' }],
+    streamingTailConsumers: [],
+  }
+  await client.resolveJobResources(testDeploymentId, 'runner-test', logical)
+  assert.equal(calls.length, 1)
+  assert.equal(
+    calls[0]?.url,
+    `http://plane.test/api/internal/git-deploy/jobs/${testDeploymentId}/resources/resolve`
+  )
+  assert.equal(calls[0]?.init.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), {
+    runnerId: 'runner-test',
+    bindings: logical.bindings,
+    queueConsumers: logical.queueConsumers,
+    tailConsumers: logical.tailConsumers,
+    streamingTailConsumers: [],
+  })
+})
+
+test('deploy posts the exact strict body to the scoped deploy endpoint', async () => {
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(201, {
+        data: { versionId: 'v1', artifactDigest: 'a'.repeat(64), planeRevision: 4, created: true },
+      })
+    },
+  })
+  const body = {
+    runnerId: 'runner-test',
+    artifactDigest: 'a'.repeat(64),
+    version: { versionId: 'v1' },
+    secretBindings: [],
+  }
+  const data = await client.deployJobArtifact(testDeploymentId, body)
+  assert.equal(data.versionId, 'v1')
+  assert.equal(
+    calls[0]?.url,
+    `http://plane.test/api/internal/git-deploy/jobs/${testDeploymentId}/deploy`
+  )
+  assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), body)
+})
+
+test('an externally aborted signal reports runner abortion instead of a timeout or network error', async () => {
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    timeoutMs: 10_000,
+    fetchImpl: async (_url, init) => {
+      // Never resolves on its own; only the composed abort ends the request.
+      return await new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      })
+    },
+  })
+  const controller = new AbortController()
+  const pending = client.uploadArtifactObject(
+    testDeploymentId,
+    'runner-test',
+    'bundles',
+    'a'.repeat(64),
+    new Uint8Array(1),
+    controller.signal
+  )
+  controller.abort()
+  await assert.rejects(pending, (error) => {
+    assert.match(/** @type {Error} */ (error).message, /plane request aborted by runner/)
+    return true
+  })
+})
+
+test('external signal is optional and upload endpoints reject non-object data envelopes', async () => {
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    fetchImpl: async () => jsonResponse(200, { data: null }),
+  })
+  await assert.rejects(
+    client.uploadArtifactObject(testDeploymentId, 'runner-test', 'bundles', 'a'.repeat(64), new Uint8Array(1)),
+    /missing data/
+  )
+})
