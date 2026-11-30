@@ -39,6 +39,8 @@ export function testConfig(overrides = {}) {
     bearerTokenName: 'GIT_RUNNER_TOKEN',
     runnerId: 'runner-test',
     pollIntervalMs: 100,
+    heartbeatIntervalMs: 1000,
+    leaseMarginMs: 200,
     planeTimeoutMs: 1000,
     githubTimeoutMs: 1000,
     githubAppId: '12345',
@@ -95,4 +97,90 @@ export function jsonResponse(status, payload) {
 /** @param {number} [length] */
 export function sha256Hex(length = 64) {
   return 'a'.repeat(length)
+}
+
+/**
+ * Deterministic clock implementing the runner's injectable timer interface.
+ * Time only advances when the test calls `advance`; due timers fire
+ * synchronously in deadline order.
+ *
+ * @param {number} [startMs] initial epoch milliseconds
+ */
+export function manualClock(startMs = 1_700_000_000_000) {
+  let now = startMs
+  let nextId = 1
+  /** @type {Map<number, { fn: () => void, at: number }>} */
+  const pending = new Map()
+  return {
+    now: () => now,
+    /**
+     * @param {() => void} fn
+     * @param {number} ms
+     * @returns {number}
+     */
+    setTimeout: (fn, ms) => {
+      const id = nextId
+      nextId += 1
+      pending.set(id, { fn, at: now + Math.max(0, ms) })
+      return id
+    },
+    /** @param {unknown} handle */
+    clearTimeout: (handle) => {
+      pending.delete(/** @type {number} */ (handle))
+    },
+    /** @returns {number} count of pending timers */
+    get pendingCount() {
+      return pending.size
+    },
+    /** @param {number} ms advance time and fire every timer that comes due */
+    advance(ms) {
+      now += ms
+      for (;;) {
+        /** @type {{ id: number, at: number } | null} */
+        let earliest = null
+        for (const [id, entry] of pending) {
+          if (entry.at <= now && (earliest === null || entry.at < earliest.at)) {
+            earliest = { id, at: entry.at }
+          }
+        }
+        if (earliest === null) break
+        const entry = pending.get(earliest.id)
+        pending.delete(earliest.id)
+        entry?.fn()
+      }
+    },
+  }
+}
+
+/**
+ * Flush pending promise continuations. Heartbeat callbacks and phase mocks
+ * resolve in microtasks/immediates even when the clock is manual, so tests
+ * advance the clock and then flush before asserting.
+ *
+ * @param {number} [rounds]
+ */
+export async function flushAsync(rounds = 8) {
+  for (let index = 0; index < rounds; index += 1) {
+    await new Promise((resolve) => {
+      setTimeout(() => resolve(undefined), 0)
+    })
+  }
+}
+
+/**
+ * Plane job DTO shape used for heartbeat/state responses: the lease fields the
+ * supervisor consumes plus the execution identity.
+ *
+ * @param {Record<string, unknown>} [overrides]
+ */
+export function planeJobDto(overrides = {}) {
+  return {
+    deploymentId: testDeploymentId,
+    runnerId: 'runner-test',
+    status: 'BUILDING',
+    leaseExpiresAt: null,
+    heartbeatAt: null,
+    cancelRequestedAt: null,
+    ...overrides,
+  }
 }

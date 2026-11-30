@@ -7,10 +7,29 @@ import { UnimplementedBoundaryError } from './errors.mjs'
  * size/count limits, and manifest references outside the untrusted container.
  *
  * Expected orchestration:
- *   validateArtifact(job, artifactDir) -> validated
- *   uploadArtifact(job, artifactDir, validated) -> uploaded
- *   deployArtifact(job, uploaded) -> { versionId, artifactDigest, planeRevision, verification? }
- *   verifyDeployment(job, deployed) -> metadata/verification result
+ *   validateArtifact(job, artifactDir, signal) -> validated
+ *   uploadArtifact(job, artifactDir, validated, signal) -> uploaded
+ *   deployArtifact(job, uploaded, signal) -> { versionId, artifactDigest, planeRevision, verification? }
+ *   verifyDeployment(job, deployed, signal) -> metadata/verification result
+ *
+ * Cancellation boundary contract (enforced by the runner, implemented here):
+ *
+ * - Every method receives the job abort signal. Before `deployArtifact` is
+ *   invoked, cancellation is prompt: staged/validated artifact bytes are inert
+ *   and externally invisible, so the runner aborts immediately and reports the
+ *   exact code CANCELED. Implementations of validate/upload MUST treat partial
+ *   or orphaned staged bytes as garbage-collectable and must never activate
+ *   anything as a side effect of staging.
+ * - `deployArtifact` is the point of no return because it activates an
+ *   externally visible worker deployment. Once it has been invoked the runner
+ *   can never honestly report CANCELED: implementations SHOULD prefer
+ *   completing an already-started activation over abandoning it in an unknown
+ *   partial state, because a known-completed deployment can be rolled back
+ *   while an unknown one cannot. Either way the runner never reports success
+ *   after cancellation; it reports a typed manual-review failure describing
+ *   whether activation is known to have completed.
+ * - `verifyDeployment` runs after activation, so cancellation observed there
+ *   is always a manual-review outcome, never CANCELED.
  *
  * The current control-plane slice deliberately does not implement that
  * contract: `of build --format openflare-artifact` and the narrow plane

@@ -1,5 +1,6 @@
 import { conciseText, failurePayloadForError, RunnerError } from './errors.mjs'
 import { validateArtifactDeploymentResult, validateGitDeploymentJob } from './job.mjs'
+import { CANCELED_ERROR_CODE, LeaseSupervisor, systemClock } from './supervision.mjs'
 
 /** @param {number} ms */
 export function defaultSleep(ms) {
@@ -46,6 +47,7 @@ export class GitRunnerService {
    *   redactor: import('./redaction.mjs').Redactor,
    *   logger: { info(message: string): void, warn(message: string): void, error(message: string): void },
    *   sleep?: (ms: number) => Promise<void>,
+   *   clock?: import('./supervision.mjs').RunnerClock,
    * }} options
    */
   constructor(options) {
@@ -58,6 +60,7 @@ export class GitRunnerService {
     this.workspaceManager = options.workspaceManager
     this.redactor = options.redactor
     this.logger = options.logger
+    this.clock = options.clock ?? systemClock
     this.sleep = options.sleep ?? defaultSleep
     this.stopRequested = false
     /** @type {AbortController | null} */
@@ -125,8 +128,103 @@ export class GitRunnerService {
   }
 
   /**
+   * Map an execution failure to the exact terminal report, applying the
+   * cancellation boundary contract:
+   *
+   * - Cancellation observed before `deployArtifact` is invoked: nothing
+   *   externally visible exists (staged artifact bytes are inert until
+   *   activation), so the exact code CANCELED is reported and the plane records
+   *   the terminal CANCELED state. A concurrent genuine failure is subordinate
+   *   because the operator's cancellation is the authoritative terminal intent;
+   *   its code is preserved in metadata.
+   * - Cancellation observed after `deployArtifact` was invoked: CANCELED would
+   *   be dishonest because activation may have completed, and success is
+   *   forbidden. A typed manual-review failure is reported instead, including
+   *   the activation references when the deploy boundary returned them.
+   *
+   * @param {unknown} error thrown failure
+   * @param {LeaseSupervisor} supervisor job lease supervisor
+   * @param {{ deployStarted: boolean, deployed: { versionId: string, artifactDigest: string, planeRevision: number } | null }} boundary
+   * @returns {{ errorCode: string, errorMessage: string, step?: string, metadata: Record<string, unknown> }}
+   */
+  failureForExecutionError(error, supervisor, boundary) {
+    const base = failurePayloadForError(error, this.redactor)
+    const cancelRequestedAt = supervisor.cancelRequestedAt
+    if (cancelRequestedAt === null) {
+      // Lease loss overrides the phase artifact errors it caused (the aborted
+      // child reports its own cancellation-shaped code): when ownership becomes
+      // unprovable, that is the accurate primary cause of termination. The
+      // plane will usually reject this report through its own fencing, in
+      // which case its reconciliation already owns the terminal outcome.
+      if (supervisor.leaseLost) {
+        return {
+          errorCode: 'RUNNER_LEASE_LOST',
+          errorMessage: conciseText(supervisor.leaseLost.message, 1000),
+          ...(base.step ? { step: base.step } : {}),
+          metadata: {
+            leaseLossReason: supervisor.leaseLost.reason,
+            ...(base.errorCode !== 'RUNNER_LEASE_LOST' ? { causeCode: base.errorCode } : {}),
+            // Past the deploy boundary a lost lease additionally means the
+            // activation outcome is unverifiable by this runner.
+            ...(boundary.deployStarted ? { deployStarted: true, manualReview: true } : {}),
+          },
+        }
+      }
+      return base
+    }
+
+    if (!boundary.deployStarted) {
+      return {
+        errorCode: CANCELED_ERROR_CODE,
+        errorMessage: 'canceled by operator',
+        ...(base.step ? { step: base.step } : {}),
+        metadata: {
+          cancelRequestedAt,
+          ...(base.errorCode !== CANCELED_ERROR_CODE ? { causeCode: base.errorCode } : {}),
+        },
+      }
+    }
+
+    if (boundary.deployed) {
+      return {
+        errorCode: 'DEPLOY_COMPLETED_DURING_CANCEL',
+        errorMessage:
+          'cancellation was requested but the deployment had already been activated; manual review required',
+        step: 'deploy',
+        metadata: {
+          manualReview: true,
+          deploymentActivated: true,
+          cancelRequestedAt,
+          versionId: boundary.deployed.versionId,
+          artifactDigest: boundary.deployed.artifactDigest,
+          planeRevision: boundary.deployed.planeRevision,
+          causeCode: base.errorCode,
+        },
+      }
+    }
+
+    return {
+      errorCode: 'DEPLOY_CANCEL_OUTCOME_UNCERTAIN',
+      errorMessage:
+        'cancellation was requested after deployment activation started; the deployment may or may not be live; manual review required',
+      step: 'deploy',
+      metadata: {
+        manualReview: true,
+        deploymentActivated: 'unknown',
+        cancelRequestedAt,
+        causeCode: base.errorCode,
+      },
+    }
+  }
+
+  /**
    * Execute one already-claimed job. Every failure path attempts a terminal
    * plane failure report and every path cleans the per-job workspace.
+   *
+   * Lease supervision runs for the whole execution: heartbeats keep the plane
+   * lease alive during long child-process phases, cancellation requests abort
+   * in-flight work promptly, and a lost lease fences the runner so it can
+   * never report a false terminal outcome for work it no longer owns.
    *
    * @param {unknown} claimedJob decoded claim response job
    * @returns {Promise<{ claimed: true, outcome: 'succeeded' | 'failed', deploymentId: string, errorCode?: string, failureReported?: boolean }>}
@@ -136,16 +234,31 @@ export class GitRunnerService {
     const abortController = new AbortController()
     this.activeAbortController = abortController
     if (this.stopRequested) abortController.abort()
+    const supervisor = new LeaseSupervisor({
+      planeClient: this.planeClient,
+      jobId: job.deploymentId,
+      runnerId: this.config.runnerId,
+      intervalMs: this.config.heartbeatIntervalMs,
+      marginMs: this.config.leaseMarginMs,
+      abortController,
+      logger: this.logger,
+      clock: this.clock,
+    })
+    supervisor.observe(claimedJob)
     /** @type {{ rootDir: string, repoDir: string, artifactDir: string, homeDir: string, cleanup(): Promise<void> } | null} */
     let workspace = null
     /** @type {string | null} */
     let installationToken = null
+    let deployStarted = false
+    /** @type {{ versionId: string, artifactDigest: string, planeRevision: number, metadata?: Record<string, unknown>, verification?: unknown } | null} */
+    let deployed = null
     try {
       if (job.runnerId !== this.config.runnerId) {
         throw new RunnerError('PLANE_JOB_INVALID', 'claimed job is owned by a different runner', {
           step: 'claim',
         })
       }
+      supervisor.start()
       workspace = await this.workspaceManager.create(job.deploymentId)
 
       const token = await this.githubClient.createInstallationToken(job.installationId)
@@ -153,6 +266,27 @@ export class GitRunnerService {
       this.redactor.add(installationToken)
       await this.reportCommitStatus(job, installationToken, 'pending', 'deployment started')
 
+      /**
+       * Transition responses carry the same lease/cancellation fields as
+       * heartbeat responses; a cancellation they reveal must stop the phase
+       * that is about to start, so observation is always followed by a check.
+       *
+       * @param {'BUILDING' | 'UPLOADING' | 'DEPLOYING' | 'VERIFYING'} state
+       * @param {{ step?: string, message?: string | null, metadata?: Record<string, unknown> }} patch
+       */
+      const transition = async (state, patch) => {
+        const updated = await this.planeClient.transitionJob(
+          job.deploymentId,
+          this.config.runnerId,
+          state,
+          patch
+        )
+        supervisor.observe(updated)
+        supervisor.assertActive(patch.step ?? state.toLowerCase())
+        return updated
+      }
+
+      supervisor.assertActive('clone')
       await this.cloner.cloneExactCommit({
         owner: job.repositoryOwner,
         repo: job.repositoryName,
@@ -163,7 +297,8 @@ export class GitRunnerService {
         signal: abortController.signal,
       })
 
-      await this.planeClient.transitionJob(job.deploymentId, this.config.runnerId, 'BUILDING', {
+      supervisor.assertActive('build')
+      await transition('BUILDING', {
         step: 'build',
         message: 'build started',
       })
@@ -174,33 +309,60 @@ export class GitRunnerService {
         signal: abortController.signal,
       })
 
-      await this.planeClient.transitionJob(job.deploymentId, this.config.runnerId, 'UPLOADING', {
+      supervisor.assertActive('artifact')
+      await transition('UPLOADING', {
         step: 'artifact',
         message: 'artifact validation started',
       })
       const validated = await this.artifactPipeline.validateArtifact({
         job,
         artifactDir: workspace.artifactDir,
+        signal: abortController.signal,
       })
+      supervisor.assertActive('upload')
       const uploaded = await this.artifactPipeline.uploadArtifact({
         job,
         artifactDir: workspace.artifactDir,
         validated,
+        signal: abortController.signal,
       })
 
-      await this.planeClient.transitionJob(job.deploymentId, this.config.runnerId, 'DEPLOYING', {
+      // `deployArtifact` is the point of no return: it activates an externally
+      // visible worker deployment. Cancellation observed at or after this
+      // boundary can never be reported as CANCELED, so the cancellation check
+      // immediately before invocation is the last prompt-exit checkpoint.
+      supervisor.assertActive('deploy')
+      await transition('DEPLOYING', {
         step: 'deploy',
         message: 'deployment started',
       })
-      const deployed = validateArtifactDeploymentResult(
-        await this.artifactPipeline.deployArtifact({ job, uploaded })
+      supervisor.assertActive('deploy')
+      deployStarted = true
+      deployed = validateArtifactDeploymentResult(
+        await this.artifactPipeline.deployArtifact({
+          job,
+          uploaded,
+          signal: abortController.signal,
+        })
       )
 
-      await this.planeClient.transitionJob(job.deploymentId, this.config.runnerId, 'VERIFYING', {
+      supervisor.assertActive('verify')
+      await transition('VERIFYING', {
         step: 'verify',
         message: 'verification started',
       })
-      const verification = await this.artifactPipeline.verifyDeployment({ job, deployed })
+      const verification = await this.artifactPipeline.verifyDeployment({
+        job,
+        deployed,
+        signal: abortController.signal,
+      })
+
+      // Never claim success once cancellation or lease loss has been observed.
+      // This is the final checkpoint; a cancellation requested after it but
+      // before the completion mutation lands is rejected plane-side because a
+      // terminal job cannot be canceled.
+      supervisor.assertActive('complete')
+      supervisor.stop()
       const metadata = redactedJsonObject(
         {
           artifact: deployed.metadata ?? {},
@@ -220,7 +382,8 @@ export class GitRunnerService {
       this.logger.info(`deployment ${job.deploymentId} succeeded`)
       return { claimed: true, outcome: 'succeeded', deploymentId: job.deploymentId }
     } catch (error) {
-      const failure = failurePayloadForError(error, this.redactor)
+      supervisor.stop()
+      const failure = this.failureForExecutionError(error, supervisor, { deployStarted, deployed })
       const failureReported = await this.reportJobFailure(job, failure)
       await this.reportCommitStatus(
         job,
@@ -239,6 +402,7 @@ export class GitRunnerService {
         failureReported,
       }
     } finally {
+      supervisor.stop()
       if (this.activeAbortController === abortController) this.activeAbortController = null
       if (workspace) {
         try {

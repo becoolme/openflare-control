@@ -10,6 +10,8 @@ import { hasControlCharacters } from './text.mjs'
  * @property {'GIT_RUNNER_TOKEN' | 'PLANE_ADMIN_TOKEN'} bearerTokenName
  * @property {string} runnerId
  * @property {number} pollIntervalMs
+ * @property {number} heartbeatIntervalMs
+ * @property {number} leaseMarginMs
  * @property {number} planeTimeoutMs
  * @property {number} githubTimeoutMs
  * @property {string} githubAppId
@@ -122,10 +124,15 @@ function validateWorkspaceRoot(value) {
 }
 
 /**
- * Load runner configuration. Secrets are file-first. `GIT_RUNNER_TOKEN` is the
- * intended narrow credential; because the current plane internal API is still
- * admin-bearer protected, `PLANE_ADMIN_TOKEN` is accepted as the documented
- * transitional fallback.
+ * Load runner configuration. Secrets are file-first. Credential precedence is
+ * exact: `GIT_RUNNER_TOKEN` (the narrow scoped runner credential) always wins
+ * when present; `PLANE_ADMIN_TOKEN` is only used when the narrow token is
+ * absent, as the documented transitional fallback for planes that do not yet
+ * issue scoped runner tokens. Both variables are always resolved so a broken
+ * secret file fails closed instead of being silently ignored. When both are
+ * present they must differ: the plane enforces the same distinctness rule, and
+ * a same-value deployment would indicate the scoped token was never actually
+ * split from the admin credential.
  *
  * @param {Record<string, string | undefined>} [env]
  * @returns {GitRunnerConfig}
@@ -137,7 +144,10 @@ export function loadConfig(env = process.env) {
   )
 
   const runnerToken = envSecret('GIT_RUNNER_TOKEN', { env })
-  const adminToken = runnerToken ? undefined : envSecret('PLANE_ADMIN_TOKEN', { env })
+  const adminToken = envSecret('PLANE_ADMIN_TOKEN', { env })
+  if (runnerToken && adminToken && runnerToken === adminToken) {
+    throw new Error('GIT_RUNNER_TOKEN and PLANE_ADMIN_TOKEN must differ when both are configured')
+  }
   const bearerToken = runnerToken ?? adminToken
   const bearerTokenName = runnerToken ? 'GIT_RUNNER_TOKEN' : 'PLANE_ADMIN_TOKEN'
   if (!bearerToken) {
@@ -200,6 +210,26 @@ export function loadConfig(env = process.env) {
       'GIT_RUNNER_POLL_INTERVAL_MS',
       2000,
       100,
+      60_000
+    ),
+    // Must be well below the plane execution lease (default fifteen minutes,
+    // minimum thirty seconds plane-side) so several heartbeats land inside
+    // every lease window.
+    heartbeatIntervalMs: integerInRange(
+      env.GIT_RUNNER_HEARTBEAT_INTERVAL_MS,
+      'GIT_RUNNER_HEARTBEAT_INTERVAL_MS',
+      10_000,
+      500,
+      60_000
+    ),
+    // When the plane is unreachable, work is aborted once the last known lease
+    // deadline is closer than this margin. Must stay below the plane lease or
+    // every phase checkpoint would trip immediately.
+    leaseMarginMs: integerInRange(
+      env.GIT_RUNNER_LEASE_MARGIN_MS,
+      'GIT_RUNNER_LEASE_MARGIN_MS',
+      5_000,
+      0,
       60_000
     ),
     planeTimeoutMs: integerInRange(
