@@ -43,6 +43,26 @@ const adminToken = requireEnvSecret('PLANE_ADMIN_TOKEN')
 if (adminToken.length < 32) {
   throw new Error('PLANE_ADMIN_TOKEN must be at least 32 characters')
 }
+// PLANE_GIT_RUNNER_TOKEN_FILE is preferred by envSecret(). The scoped token is
+// optional only for the pre-split runner transition; once present it must be
+// strong and distinct because the plane refuses admin-bearer fallback.
+const gitRunnerToken = envSecret('PLANE_GIT_RUNNER_TOKEN')
+if (gitRunnerToken) {
+  if (gitRunnerToken.length < 32) {
+    throw new Error('PLANE_GIT_RUNNER_TOKEN must be at least 32 characters')
+  }
+  if (gitRunnerToken === adminToken) {
+    throw new Error('PLANE_GIT_RUNNER_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
+  }
+}
+const gitRunnerLeaseMs = Number(process.env.PLANE_GIT_RUNNER_LEASE_MS ?? 15 * 60_000)
+if (
+  !Number.isSafeInteger(gitRunnerLeaseMs) ||
+  gitRunnerLeaseMs < 30_000 ||
+  gitRunnerLeaseMs > 6 * 60 * 60_000
+) {
+  throw new Error('PLANE_GIT_RUNNER_LEASE_MS must be an integer between 30000 and 21600000')
+}
 const assetStore = new DirAssetStore(env('PLANE_ASSET_DIR', './data/assets'))
 const secretsKey = requireEnvSecret('PLANE_SECRETS_KEY')
 if (secretsKey.length < 32) {
@@ -57,6 +77,8 @@ const app = createApp({
   pool,
   bundleStore: new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles')),
   adminToken,
+  gitRunnerToken,
+  gitRunnerLeaseMs,
   signing,
   // Worker secrets get an independent at-rest key: rotating
   // PLANE_SIGNING_SECRET must never make stored secrets unreadable.

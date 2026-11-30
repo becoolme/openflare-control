@@ -39,6 +39,25 @@ export const TERMINAL_GIT_DEPLOYMENT_STATUSES = [
   'CANCELED',
 ] as const
 
+/** Default lease covers the runner's default ten-minute build with headroom. */
+export const DEFAULT_GIT_DEPLOYMENT_LEASE_MS = 15 * 60_000
+/**
+ * A crashed clone/build attempt may be retried because those phases are local
+ * to the trusted runner. Later phases are failed instead of re-executed.
+ */
+export const GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS = 3
+
+export function normalizeGitDeploymentLeaseMs(
+  value: number | undefined,
+  name = 'gitRunnerLeaseMs'
+): number {
+  const leaseMs = value ?? DEFAULT_GIT_DEPLOYMENT_LEASE_MS
+  if (!Number.isSafeInteger(leaseMs) || leaseMs < 30_000 || leaseMs > 6 * 60 * 60_000) {
+    throw new Error(`${name} must be an integer between 30000 and 21600000`)
+  }
+  return leaseMs
+}
+
 const hasControlCharacters = (value: string): boolean => {
   for (let index = 0; index < value.length; index++) {
     const code = value.charCodeAt(index)
@@ -103,6 +122,9 @@ export interface GitRepositoryBindingDto {
   status: string
   createdAt: string | null
   updatedAt: string | null
+  /** Present on binding reads so operators know whether redeploy has a source commit. */
+  latestDeploymentId?: string | null
+  latestCommitSha?: string | null
 }
 
 export interface GitDeploymentDto {
@@ -136,6 +158,9 @@ export interface GitDeploymentDto {
   runnerId: string | null
   attemptCount: number
   supersededByDeploymentId: string | null
+  leaseExpiresAt: string | null
+  heartbeatAt: string | null
+  cancelRequestedAt: string | null
   createdAt: string | null
   claimedAt: string | null
   finishedAt: string | null
@@ -198,6 +223,12 @@ export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
     status: text(row.status),
     createdAt: timestamp(row.created_at),
     updatedAt: timestamp(row.updated_at),
+    ...(row.latest_deployment_id === undefined
+      ? {}
+      : { latestDeploymentId: nullableText(row.latest_deployment_id) }),
+    ...(row.latest_commit_sha === undefined
+      ? {}
+      : { latestCommitSha: nullableText(row.latest_commit_sha) }),
   }
 }
 
@@ -235,6 +266,9 @@ export function mapGitDeployment(row: SqlRow): GitDeploymentDto {
     runnerId: nullableText(row.runner_id),
     attemptCount: numberValue(row.attempt_count),
     supersededByDeploymentId: nullableText(row.superseded_by_deployment_id),
+    leaseExpiresAt: timestamp(row.lease_expires_at),
+    heartbeatAt: timestamp(row.heartbeat_at),
+    cancelRequestedAt: timestamp(row.cancel_requested_at),
     createdAt: timestamp(row.created_at),
     claimedAt: timestamp(row.claimed_at),
     finishedAt: timestamp(row.finished_at),
@@ -353,6 +387,204 @@ async function inTransaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<
   } finally {
     client.release()
   }
+}
+
+export interface GitDeploymentExecutionOptions {
+  /** Milliseconds a claimed job may go without a claim/state/heartbeat update. */
+  leaseMs?: number
+}
+
+/**
+ * Queue mutations for one worker are serialized with a transaction-scoped
+ * advisory lock. Row locks alone cannot express "there is no queued row" —
+ * that predicate depends on rows another transaction may be about to insert.
+ */
+async function lockWorkerDeploymentQueue(client: PoolClient, workerId: string): Promise<void> {
+  await client.query('select pg_advisory_xact_lock(hashtext($1), hashtext($2))', [
+    'openflare-git-deploy-worker',
+    workerId,
+  ])
+}
+
+const EXECUTING_GIT_DEPLOYMENT_STATUSES = [
+  'CLONING',
+  'BUILDING',
+  'UPLOADING',
+  'DEPLOYING',
+  'VERIFYING',
+] as const
+
+const RECLAIMABLE_EXPIRED_STATUSES = new Set<string>(['CLONING', 'BUILDING'])
+
+export interface GitDeploymentLeaseExpiryResult {
+  requeuedDeploymentIds: string[]
+  failedDeploymentIds: string[]
+  canceledDeploymentIds: string[]
+}
+
+interface LeaseExpiryScope {
+  workerId?: string
+}
+
+/**
+ * Reconcile expired execution leases inside the caller's transaction.
+ *
+ * Policy: expired CLONING/BUILDING attempts are safe to requeue (those phases
+ * have no plane-visible deployment side effect) up to three claims, but only
+ * when no queued replacement exists. UPLOADING and later states are terminal
+ * FAILED with RUNNER_LEASE_EXPIRED because re-execution could duplicate an
+ * externally visible upload/deploy. Nothing here ever fabricates success.
+ */
+async function expireGitDeploymentLeasesWithClient(
+  client: PoolClient,
+  scope: LeaseExpiryScope = {}
+): Promise<GitDeploymentLeaseExpiryResult> {
+  const values: unknown[] = []
+  let workerFilter = ''
+  if (scope.workerId !== undefined) {
+    values.push(scope.workerId)
+    workerFilter = 'and worker_id=$1'
+  }
+  const candidates = await client.query(
+    `select deployment_id, worker_id
+       from plane_git_deployments
+      where status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
+        and (lease_expires_at is null or lease_expires_at <= now())
+        ${workerFilter}
+      order by worker_id asc, deployment_id asc
+      limit 500`,
+    values
+  )
+
+  const result: GitDeploymentLeaseExpiryResult = {
+    requeuedDeploymentIds: [],
+    failedDeploymentIds: [],
+    canceledDeploymentIds: [],
+  }
+
+  for (const candidate of candidates.rows as SqlRow[]) {
+    const workerId = text(candidate.worker_id)
+    const deploymentId = text(candidate.deployment_id)
+    await lockWorkerDeploymentQueue(client, workerId)
+    const locked = await client.query(
+      `select *, (lease_expires_at is null or lease_expires_at <= now()) as lease_expired
+         from plane_git_deployments
+        where deployment_id=$1
+          and status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
+          and (lease_expires_at is null or lease_expires_at <= now())
+        for update`,
+      [deploymentId]
+    )
+    const row = locked.rows[0] as SqlRow | undefined
+    if (!row) continue
+    const status = text(row.status) as GitDeploymentStatus
+    if (
+      !(EXECUTING_GIT_DEPLOYMENT_STATUSES as readonly string[]).includes(status) ||
+      row.lease_expired !== true
+    ) {
+      continue
+    }
+
+    const attemptCount = numberValue(row.attempt_count)
+    const cancelRequested = row.cancel_requested_at != null
+    const queuedReplacement = await client.query(
+      `select deployment_id
+         from plane_git_deployments
+        where worker_id=$1 and status='QUEUED'
+        order by created_at asc, deployment_id asc
+        limit 1`,
+      [workerId]
+    )
+    const hasQueuedReplacement = (queuedReplacement.rowCount ?? 0) > 0
+    const canRequeue =
+      RECLAIMABLE_EXPIRED_STATUSES.has(status) &&
+      attemptCount < GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS &&
+      !hasQueuedReplacement
+
+    if (canRequeue && cancelRequested) {
+      // Cancellation of a still-local attempt is immediate once the crashed
+      // owner loses the lease; there is no external deployment side effect to
+      // misrepresent. The cancel request is therefore not carried into a retry.
+      await client.query(
+        `update plane_git_deployments
+            set status='CANCELED', error_code='CANCELED',
+                error_message='canceled by operator before runner lease recovery',
+                finished_at=coalesce(finished_at,now()), updated_at=now()
+          where deployment_id=$1`,
+        [deploymentId]
+      )
+      await insertDeploymentEvent(client, deploymentId, {
+        state: 'CANCELED',
+        step: 'lease-expired',
+        message: 'canceled after runner lease expiry',
+        metadata: {
+          previousStatus: status,
+          runnerId: nullableText(row.runner_id),
+          attemptCount,
+        },
+      })
+      result.canceledDeploymentIds.push(deploymentId)
+      continue
+    }
+
+    if (canRequeue) {
+      await client.query(
+        `update plane_git_deployments
+            set status='QUEUED', runner_id=null, claimed_at=null,
+                lease_expires_at=null, heartbeat_at=null,
+                error_code=null, error_message=null, updated_at=now()
+          where deployment_id=$1`,
+        [deploymentId]
+      )
+      await insertDeploymentEvent(client, deploymentId, {
+        state: 'QUEUED',
+        step: 'lease-expired',
+        message: 'runner lease expired; deployment requeued',
+        metadata: {
+          previousStatus: status,
+          runnerId: nullableText(row.runner_id),
+          attemptCount,
+        },
+      })
+      result.requeuedDeploymentIds.push(deploymentId)
+      continue
+    }
+
+    const reason = RECLAIMABLE_EXPIRED_STATUSES.has(status)
+      ? hasQueuedReplacement
+        ? 'a queued replacement exists'
+        : 'the maximum claim attempts were exhausted'
+      : 'execution may have reached an externally visible phase'
+    const errorMessage = `runner lease expired; ${reason}; the job was not requeued`
+    await client.query(
+      `update plane_git_deployments
+          set status='FAILED', error_code='RUNNER_LEASE_EXPIRED', error_message=$2,
+              finished_at=coalesce(finished_at,now()), updated_at=now()
+        where deployment_id=$1`,
+      [deploymentId, errorMessage]
+    )
+    await insertDeploymentEvent(client, deploymentId, {
+      state: 'FAILED',
+      step: 'lease-expired',
+      message: errorMessage,
+      metadata: {
+        previousStatus: status,
+        runnerId: nullableText(row.runner_id),
+        attemptCount,
+        reason,
+      },
+    })
+    result.failedDeploymentIds.push(deploymentId)
+  }
+  return result
+}
+
+/** Sweep expired leases without requiring an operator/runner mutation first. */
+export async function expireGitDeploymentLeases(
+  pool: Pool,
+  scope: LeaseExpiryScope = {}
+): Promise<GitDeploymentLeaseExpiryResult> {
+  return inTransaction(pool, (client) => expireGitDeploymentLeasesWithClient(client, scope))
 }
 
 interface EventInput {
@@ -519,9 +751,11 @@ export async function processGitHubWebhook(
       return finish('IGNORED_BRANCH')
     }
 
-    // Serialize webhook enqueueing per binding (and therefore per worker in the
-    // first-version one-binding model). This makes supersede/dedupe decisions
-    // race-free without taking a global queue lock.
+    // Serialize queue mutation per worker before touching job rows. The
+    // advisory predicate lock also protects lease recovery, which must reason
+    // about the absence of queued replacements. The binding row lock remains
+    // as the narrower installation/binding ordering primitive.
+    await lockWorkerDeploymentQueue(client, text(binding.worker_id))
     const locked = await client.query(
       'select binding_id from plane_git_repositories where binding_id=$1 for update',
       [binding.binding_id]
@@ -615,12 +849,19 @@ export async function processGitHubWebhook(
   })
 }
 
-/** Atomically claim the oldest runnable queued job for a trusted runner. */
+/**
+ * Atomically claim the oldest runnable queued job for a trusted runner.
+ * The claim first reconciles expired leases in the same transaction, then
+ * fences the new execution with a fresh lease expiration.
+ */
 export async function claimNextGitDeployment(
   pool: Pool,
-  runnerId: string
+  runnerId: string,
+  options: GitDeploymentExecutionOptions = {}
 ): Promise<GitDeploymentDto | null> {
+  const leaseMs = normalizeGitDeploymentLeaseMs(options.leaseMs)
   return inTransaction(pool, async (client) => {
+    await expireGitDeploymentLeasesWithClient(client)
     const selected = await client.query(
       `select d.*
          from plane_git_deployments d
@@ -641,10 +882,12 @@ export async function claimNextGitDeployment(
     const updated = await client.query(
       `update plane_git_deployments
           set status='CLONING', runner_id=$2, claimed_at=now(),
+              heartbeat_at=now(),
+              lease_expires_at=now() + ($3::int * interval '1 millisecond'),
               attempt_count=attempt_count+1, updated_at=now()
         where deployment_id=$1 and status='QUEUED'
         returning *`,
-      [deploymentId, runnerId]
+      [deploymentId, runnerId, leaseMs]
     )
     const claimed = updated.rows[0] as SqlRow | undefined
     if (!claimed) return null
@@ -652,7 +895,7 @@ export async function claimNextGitDeployment(
       state: 'CLONING',
       step: 'claim',
       message: 'deployment claimed',
-      metadata: { runnerId },
+      metadata: { runnerId, leaseExpiresAt: timestamp(claimed.lease_expires_at) },
     })
     return mapGitDeployment(claimed)
   })
@@ -668,7 +911,14 @@ export interface GitDeploymentEventPatch {
 
 function assertRunner(row: SqlRow, runnerId: string | undefined): void {
   const expected = nullableText(row.runner_id)
-  if (expected && runnerId !== expected) {
+  if (!expected) {
+    throw new VrtControlError(
+      409,
+      'deployment is not claimed by a runner',
+      'VRT_GIT_DEPLOYMENT_NOT_CLAIMED'
+    )
+  }
+  if (runnerId !== expected) {
     throw new VrtControlError(
       409,
       'deployment is owned by a different runner',
@@ -677,9 +927,22 @@ function assertRunner(row: SqlRow, runnerId: string | undefined): void {
   }
 }
 
+function assertLeaseActive(row: SqlRow): void {
+  if (row.lease_expired === true) {
+    throw new VrtControlError(
+      409,
+      'deployment runner lease has expired',
+      'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED'
+    )
+  }
+}
+
 async function deploymentForUpdate(client: PoolClient, deploymentId: string): Promise<SqlRow> {
   const result = await client.query(
-    'select * from plane_git_deployments where deployment_id=$1 for update',
+    `select *, (lease_expires_at is null or lease_expires_at <= now()) as lease_expired
+       from plane_git_deployments
+      where deployment_id=$1
+      for update`,
     [deploymentId]
   )
   const row = result.rows[0] as SqlRow | undefined
@@ -706,17 +969,62 @@ function assertEventPatch(input: GitDeploymentEventPatch): JsonObject {
   return assertJsonMetadata(input.metadata)
 }
 
-/** Apply one forward state-machine edge and write the matching audit event. */
+export interface GitDeploymentHeartbeatInput {
+  runnerId: string
+}
+
+/**
+ * Extend the executing runner's lease without appending a state event. The
+ * response carries cancelRequestedAt so a runner can observe operator intent
+ * even during a long clone/build/upload phase.
+ */
+export async function heartbeatGitDeployment(
+  pool: Pool,
+  deploymentId: string,
+  input: GitDeploymentHeartbeatInput,
+  options: GitDeploymentExecutionOptions = {}
+): Promise<GitDeploymentDto> {
+  const leaseMs = normalizeGitDeploymentLeaseMs(options.leaseMs)
+  return inTransaction(pool, async (client) => {
+    const row = await deploymentForUpdate(client, deploymentId)
+    const current = text(row.status) as GitDeploymentStatus
+    if (!(EXECUTING_GIT_DEPLOYMENT_STATUSES as readonly string[]).includes(current)) {
+      throw new VrtControlError(
+        409,
+        `cannot heartbeat deployment in ${current}`,
+        'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION'
+      )
+    }
+    assertRunner(row, input.runnerId)
+    assertLeaseActive(row)
+    const updated = await client.query(
+      `update plane_git_deployments
+          set heartbeat_at=now(),
+              lease_expires_at=now() + ($2::int * interval '1 millisecond'),
+              updated_at=now()
+        where deployment_id=$1
+        returning *`,
+      [deploymentId, leaseMs]
+    )
+    return mapGitDeployment(updated.rows[0] as SqlRow)
+  })
+}
+
+/**
+ * Apply one forward state-machine edge and write the matching audit event.
+ * A state report is also proof of life and extends the execution lease.
+ */
 export async function transitionGitDeployment(
   pool: Pool,
   deploymentId: string,
   target: GitDeploymentStatus,
-  input: GitDeploymentEventPatch = {}
+  input: GitDeploymentEventPatch = {},
+  options: GitDeploymentExecutionOptions = {}
 ): Promise<GitDeploymentDto> {
   const metadata = assertEventPatch(input)
+  const leaseMs = normalizeGitDeploymentLeaseMs(options.leaseMs)
   return inTransaction(pool, async (client) => {
     const row = await deploymentForUpdate(client, deploymentId)
-    assertRunner(row, input.runnerId)
     const current = text(row.status) as GitDeploymentStatus
     if (!canTransitionGitDeployment(current, target)) {
       throw new VrtControlError(
@@ -725,6 +1033,8 @@ export async function transitionGitDeployment(
         'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION'
       )
     }
+    assertRunner(row, input.runnerId)
+    assertLeaseActive(row)
     const terminal = isTerminalGitDeploymentStatus(target)
     const updated = await client.query(
       `update plane_git_deployments
@@ -740,6 +1050,11 @@ export async function transitionGitDeployment(
               end,
               log_ref=coalesce($4,log_ref),
               metadata=metadata || $5::jsonb,
+              heartbeat_at=now(),
+              lease_expires_at=case
+                when $6 then lease_expires_at
+                else now() + ($7::int * interval '1 millisecond')
+              end,
               finished_at=case when $6 then coalesce(finished_at,now()) else finished_at end,
               updated_at=now()
         where deployment_id=$1
@@ -751,6 +1066,7 @@ export async function transitionGitDeployment(
         input.logRef ?? null,
         JSON.stringify(metadata),
         terminal,
+        leaseMs,
       ]
     )
     await insertDeploymentEvent(client, deploymentId, {
@@ -779,7 +1095,6 @@ export async function completeGitDeployment(
   const metadata = assertEventPatch(input)
   return inTransaction(pool, async (client) => {
     const row = await deploymentForUpdate(client, deploymentId)
-    assertRunner(row, input.runnerId)
     const current = text(row.status) as GitDeploymentStatus
     if (!canTransitionGitDeployment(current, 'SUCCEEDED')) {
       throw new VrtControlError(
@@ -788,11 +1103,14 @@ export async function completeGitDeployment(
         'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION'
       )
     }
+    assertRunner(row, input.runnerId)
+    assertLeaseActive(row)
     const updated = await client.query(
       `update plane_git_deployments
           set status='SUCCEEDED', version_id=$2, artifact_digest=$3, plane_revision=$4,
               error_code=null, error_message=null,
               log_ref=coalesce($5,log_ref), metadata=metadata || $6::jsonb,
+              heartbeat_at=now(),
               finished_at=coalesce(finished_at,now()), updated_at=now()
         where deployment_id=$1
         returning *`,
@@ -821,7 +1139,11 @@ export interface GitDeploymentFailureInput extends GitDeploymentEventPatch {
   errorMessage?: string | null
 }
 
-/** Any non-terminal state → FAILED. Terminal jobs remain immutable. */
+/**
+ * Any claimed non-terminal state → FAILED. The exact machine code CANCELED is
+ * reserved for acknowledging an operator cancellation and otherwise rejected;
+ * terminal jobs remain immutable either way.
+ */
 export async function failGitDeployment(
   pool: Pool,
   deploymentId: string,
@@ -840,7 +1162,6 @@ export async function failGitDeployment(
   }
   return inTransaction(pool, async (client) => {
     const row = await deploymentForUpdate(client, deploymentId)
-    assertRunner(row, input.runnerId)
     const current = text(row.status) as GitDeploymentStatus
     if (isTerminalGitDeploymentStatus(current)) {
       throw new VrtControlError(
@@ -849,28 +1170,281 @@ export async function failGitDeployment(
         'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION'
       )
     }
+    assertRunner(row, input.runnerId)
+    assertLeaseActive(row)
+    const cancellationAcknowledged = input.errorCode === 'CANCELED'
+    if (cancellationAcknowledged && row.cancel_requested_at == null) {
+      throw new VrtControlError(
+        409,
+        'deployment cancellation was not requested',
+        'VRT_GIT_DEPLOYMENT_CANCEL_NOT_REQUESTED'
+      )
+    }
+    const terminalStatus: GitDeploymentStatus = cancellationAcknowledged ? 'CANCELED' : 'FAILED'
+    const errorMessage =
+      input.errorMessage ?? (cancellationAcknowledged ? 'canceled by operator' : null)
     const updated = await client.query(
       `update plane_git_deployments
-          set status='FAILED', error_code=$2, error_message=$3,
-              log_ref=coalesce($4,log_ref), metadata=metadata || $5::jsonb,
+          set status=$2, error_code=$3, error_message=$4,
+              log_ref=coalesce($5,log_ref), metadata=metadata || $6::jsonb,
+              heartbeat_at=now(),
               finished_at=coalesce(finished_at,now()), updated_at=now()
         where deployment_id=$1
         returning *`,
       [
         deploymentId,
+        terminalStatus,
         input.errorCode,
-        input.errorMessage ?? null,
+        errorMessage,
         input.logRef ?? null,
         JSON.stringify(metadata),
       ]
     )
     await insertDeploymentEvent(client, deploymentId, {
-      state: 'FAILED',
+      state: terminalStatus,
       step: input.step,
-      message: input.message ?? input.errorMessage ?? null,
+      message: input.message ?? errorMessage,
       logRef: input.logRef ?? null,
       metadata: { ...metadata, errorCode: input.errorCode },
     })
     return mapGitDeployment(updated.rows[0] as SqlRow)
+  })
+}
+
+export const GIT_DEPLOYMENT_CANCEL_OUTCOMES = ['CANCELED', 'CANCEL_REQUESTED'] as const
+export type GitDeploymentCancelOutcome = (typeof GIT_DEPLOYMENT_CANCEL_OUTCOMES)[number]
+
+export interface GitDeploymentCancelResult {
+  outcome: GitDeploymentCancelOutcome
+  job: GitDeploymentDto
+}
+
+/**
+ * Operator cancellation with explicit race semantics: QUEUED jobs become
+ * CANCELED atomically; executing jobs are only marked cancel-requested and
+ * remain non-terminal until the owning runner reports a real terminal outcome.
+ */
+export async function cancelGitDeployment(
+  pool: Pool,
+  deploymentId: string
+): Promise<GitDeploymentCancelResult> {
+  return inTransaction(pool, async (client) => {
+    // Cancellation is also an operator-triggered recovery point: reconcile an
+    // already-expired owner first, otherwise a dead runner's CLONING row would
+    // merely be signaled and could remain nonterminal until another poll.
+    const scope = await client.query(
+      'select worker_id from plane_git_deployments where deployment_id=$1',
+      [deploymentId]
+    )
+    const scopeRow = scope.rows[0] as SqlRow | undefined
+    if (!scopeRow) {
+      throw new VrtControlError(404, 'Git deployment not found', 'VRT_GIT_DEPLOYMENT_NOT_FOUND')
+    }
+    await expireGitDeploymentLeasesWithClient(client, { workerId: text(scopeRow.worker_id) })
+    const row = await deploymentForUpdate(client, deploymentId)
+    const current = text(row.status) as GitDeploymentStatus
+    if (isTerminalGitDeploymentStatus(current)) {
+      throw new VrtControlError(
+        409,
+        `cannot cancel deployment in terminal state ${current}`,
+        'VRT_GIT_DEPLOYMENT_TERMINAL'
+      )
+    }
+
+    if (current === 'QUEUED') {
+      const updated = await client.query(
+        `update plane_git_deployments
+            set status='CANCELED', error_code='CANCELED',
+                error_message='canceled by operator',
+                finished_at=coalesce(finished_at,now()), updated_at=now()
+          where deployment_id=$1
+          returning *`,
+        [deploymentId]
+      )
+      await insertDeploymentEvent(client, deploymentId, {
+        state: 'CANCELED',
+        step: 'cancel',
+        message: 'canceled by operator',
+      })
+      return {
+        outcome: 'CANCELED',
+        job: mapGitDeployment(updated.rows[0] as SqlRow),
+      }
+    }
+
+    if (row.cancel_requested_at == null) {
+      const updated = await client.query(
+        `update plane_git_deployments
+            set cancel_requested_at=now(), updated_at=now()
+          where deployment_id=$1
+          returning *`,
+        [deploymentId]
+      )
+      await insertDeploymentEvent(client, deploymentId, {
+        state: current,
+        step: 'cancel',
+        message: 'cancellation requested; waiting for the runner to reach a terminal outcome',
+        metadata: { runnerId: nullableText(row.runner_id) },
+      })
+      return {
+        outcome: 'CANCEL_REQUESTED',
+        job: mapGitDeployment(updated.rows[0] as SqlRow),
+      }
+    }
+
+    return { outcome: 'CANCEL_REQUESTED', job: mapGitDeployment(row) }
+  })
+}
+
+export interface GitDeploymentRedeployResult {
+  job: GitDeploymentDto
+  supersededDeploymentIds: string[]
+}
+
+/**
+ * Queue an explicit redeployment of the newest commit known for the worker's
+ * current repository+branch binding. Queue creation uses the same per-worker
+ * advisory lock as webhook ingestion, and every older queued job — including a
+ * queued job for the same commit — is superseded before insertion so the
+ * partial unique index is never depended on as control flow.
+ */
+export async function redeployGitDeployment(
+  pool: Pool,
+  workerId: string
+): Promise<GitDeploymentRedeployResult> {
+  return inTransaction(pool, async (client) => {
+    await expireGitDeploymentLeasesWithClient(client, { workerId })
+    await lockWorkerDeploymentQueue(client, workerId)
+    const bindingResult = await client.query(
+      `select b.*, i.status as installation_status
+         from plane_git_repositories b
+         join plane_github_installations i using (installation_id)
+        where b.worker_id=$1
+        for update of b`,
+      [workerId]
+    )
+    const binding = bindingResult.rows[0] as SqlRow | undefined
+    if (!binding) {
+      throw new VrtControlError(
+        404,
+        'Git repository binding not found',
+        'VRT_GIT_BINDING_NOT_FOUND'
+      )
+    }
+    if (text(binding.status) !== 'ACTIVE') {
+      throw new VrtControlError(
+        409,
+        'Git repository binding is disabled',
+        'VRT_GIT_BINDING_DISABLED'
+      )
+    }
+    if (text(binding.installation_status) !== 'ACTIVE') {
+      throw new VrtControlError(
+        409,
+        'GitHub installation is not active',
+        'VRT_GITHUB_INSTALLATION_INACTIVE'
+      )
+    }
+
+    const latest = await client.query(
+      `select *
+         from plane_git_deployments
+        where worker_id=$1
+          and lower(repo_owner)=lower($2)
+          and lower(repo_name)=lower($3)
+          and branch=$4
+        order by created_at desc, deployment_id desc
+        limit 1`,
+      [workerId, binding.repo_owner, binding.repo_name, binding.branch]
+    )
+    const source = latest.rows[0] as SqlRow | undefined
+    if (!source) {
+      throw new VrtControlError(
+        409,
+        'No known commit is available for the current git binding',
+        'VRT_GIT_REDEPLOY_COMMIT_UNKNOWN'
+      )
+    }
+
+    const deploymentId = newResourceId('gd')
+    // The replacement row does not exist yet, so the first update cannot set
+    // the FK target. Clear queued rows, insert the replacement, then backfill
+    // `superseded_by` in the same transaction; the intermediate state is never
+    // visible outside the transaction and the immediate FK remains valid.
+    const superseded = await client.query(
+      `update plane_git_deployments
+          set status='SUPERSEDED',
+              superseded_by_deployment_id=null,
+              error_code=coalesce(error_code,'SUPERSEDED'),
+              finished_at=coalesce(finished_at,now()),
+              updated_at=now()
+        where worker_id=$1 and status='QUEUED'
+        returning deployment_id`,
+      [workerId]
+    )
+    const supersededIds = (superseded.rows as SqlRow[]).map((row) => text(row.deployment_id))
+
+    const deliveryId = `operator-redeploy:${deploymentId}`
+    const metadata = {
+      trigger: 'OPERATOR_REDEPLOY',
+      sourceDeploymentId: text(source.deployment_id),
+    }
+    const inserted = await client.query(
+      `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id,
+          team_id, cell_id, worker_id, worker_name,
+          repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
+          root_directory, install_command, build_command,
+          status, metadata)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb)
+       returning *`,
+      [
+        deploymentId,
+        binding.binding_id,
+        deliveryId,
+        binding.installation_id,
+        binding.team_id,
+        binding.cell_id,
+        binding.worker_id,
+        binding.worker_name,
+        binding.repo_owner,
+        binding.repo_name,
+        binding.branch,
+        text(source.ref),
+        text(source.commit_sha),
+        null,
+        null,
+        binding.root_directory,
+        binding.install_command,
+        binding.build_command,
+        JSON.stringify(metadata),
+      ]
+    )
+    if (supersededIds.length > 0) {
+      await client.query(
+        `update plane_git_deployments
+            set superseded_by_deployment_id=$1
+          where deployment_id = any($2::text[])`,
+        [deploymentId, supersededIds]
+      )
+      for (const supersededId of supersededIds) {
+        await insertDeploymentEvent(client, supersededId, {
+          state: 'SUPERSEDED',
+          step: 'queue',
+          message: 'superseded by an operator redeploy',
+          metadata: { supersededByDeploymentId: deploymentId },
+        })
+      }
+    }
+    await insertDeploymentEvent(client, deploymentId, {
+      state: 'QUEUED',
+      step: 'queue',
+      message: 'operator redeployment queued',
+      metadata: { ...metadata, deliveryId },
+    })
+    return {
+      job: mapGitDeployment(inserted.rows[0] as SqlRow),
+      supersededDeploymentIds: supersededIds,
+    }
   })
 }

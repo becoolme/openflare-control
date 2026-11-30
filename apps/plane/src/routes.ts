@@ -20,6 +20,7 @@ import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
 import { readBody } from './admin/context.js'
 import { registerGitHubWebhook, resolveGitHubWebhookSecret } from './githubWebhook.js'
+import { resolveGitRunnerToken } from './gitRunnerAuth.js'
 
 const meterBatchSchema = z
   .object({
@@ -53,6 +54,10 @@ export interface AppDeps {
   bundleStore: BundleStore
   /** Management API token — required, distinct from every cell token. */
   adminToken?: string
+  /** Scoped trusted git-runner credential. Undefined uses the explicit admin-token transition fallback. */
+  gitRunnerToken?: string
+  /** Runner execution lease in milliseconds. */
+  gitRunnerLeaseMs?: number
   /** Needed by the management publish endpoint. */
   signing?: SnapshotSigningContext
   /** Refuse to buffer a bundle larger than this (default 128 MiB). */
@@ -159,6 +164,7 @@ async function readJson(c: Context, maxBytes: number): Promise<unknown> {
 }
 
 export function createApp(deps: AppDeps): Hono {
+  const gitRunnerToken = resolveGitRunnerToken(deps.gitRunnerToken)
   const app = new Hono()
   // Every typed rejection (auth, schema, store) keeps its status instead of
   // turning into a 500 in Hono's default handler.
@@ -863,7 +869,7 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   // Management API (cells/workers/versions/vars/secrets/hostnames/bundles/publish/ops/logs).
-  app.route('/', createAdminApp(deps))
+  app.route('/', createAdminApp({ ...deps, gitRunnerToken }))
 
   return app
 }

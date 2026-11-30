@@ -18,6 +18,10 @@ export interface AdminDeps {
   store: VrtControlStore
   bundleStore: BundleStore
   adminToken?: string
+  /** Scoped credential for /api/internal/git-deploy; admin fallback applies only when absent. */
+  gitRunnerToken?: string
+  /** Runner execution lease in milliseconds. */
+  gitRunnerLeaseMs?: number
   signing?: SnapshotSigningContext
   maxBundleBytes?: number
   retention?: import('../retention.js').RetentionConfig
