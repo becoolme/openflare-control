@@ -298,7 +298,11 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
         'VRT_GITHUB_INSTALLATION_NOT_FOUND'
       )
     }
-    if (installation.status !== 'ACTIVE') {
+    // Disabling a binding is the disconnect path and touches no GitHub
+    // credential or remote repository state. It must remain available even
+    // after the installation is suspended/removed; every other mutation still
+    // requires an ACTIVE installation.
+    if (installation.status !== 'ACTIVE' && body.status !== 'DISABLED') {
       throw new VrtControlError(
         409,
         'GitHub installation is not active',

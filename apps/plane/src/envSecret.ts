@@ -21,7 +21,9 @@ export function envSecret(name: string): string | undefined {
   }
   const value = process.env[name]
   if (file !== undefined && value !== undefined && value !== '') {
-    throw new Error(`${name}_FILE is empty while ${name} is also set; refusing to guess which credential is authoritative`)
+    throw new Error(
+      `${name}_FILE is empty while ${name} is also set; refusing to guess which credential is authoritative`
+    )
   }
   return value === undefined || value === '' ? undefined : value
 }

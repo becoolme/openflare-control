@@ -987,10 +987,9 @@ maybe('GitHub git-deploy plane foundation', () => {
 
     // Defense in depth: even if a row ever reached VERIFYING without
     // coordinates, completion must not fabricate them.
-    await pool.query(
-      `update plane_git_deployments set status='VERIFYING' where deployment_id=$1`,
-      [deploymentId]
-    )
+    await pool.query(`update plane_git_deployments set status='VERIFYING' where deployment_id=$1`, [
+      deploymentId,
+    ])
     const coordinateless = await api(
       'POST',
       `/api/internal/git-deploy/jobs/${deploymentId}/complete`,
@@ -998,10 +997,9 @@ maybe('GitHub git-deploy plane foundation', () => {
     )
     expect(coordinateless.status).toBe(409)
     expect(coordinateless.body.error.code).toBe('VRT_GIT_DEPLOYMENT_NOT_DEPLOYED')
-    await pool.query(
-      `update plane_git_deployments set status='DEPLOYING' where deployment_id=$1`,
-      [deploymentId]
-    )
+    await pool.query(`update plane_git_deployments set status='DEPLOYING' where deployment_id=$1`, [
+      deploymentId,
+    ])
 
     await simulateDeployFence(deploymentId, {
       versionId: 'version-1',
@@ -1372,6 +1370,52 @@ maybe('GitHub git-deploy plane foundation', () => {
     const unknown = await api('POST', `${scopedPath(fixture)}/redeploy`)
     expect(unknown.status).toBe(409)
     expect(unknown.body.error.code).toBe('VRT_GIT_REDEPLOY_COMMIT_UNKNOWN')
+  })
+
+  it('allows disconnect while the installation is suspended but rejects other mutations', async () => {
+    const fixture = await createFixture()
+    const suspended = await api(
+      'PUT',
+      `/api/v1/git-deploy/installations/${fixture.installationId}`,
+      {
+        ...baseInstallationBody(),
+        status: 'SUSPENDED',
+      }
+    )
+    expect(suspended.status).toBe(200)
+
+    // DISABLED is the disconnect transition: it is a local control-plane state
+    // change and remains available without an active GitHub installation.
+    const disabled = await api('PUT', `${scopedPath(fixture)}/binding`, {
+      installationId: fixture.installationId,
+      repository: `${fixture.owner}/${fixture.repo}`,
+      branch: fixture.branch,
+      rootDirectory: fixture.rootDirectory,
+      installCommand: fixture.installCommand,
+      buildCommand: fixture.buildCommand,
+      status: 'DISABLED',
+    })
+    expect(disabled.status).toBe(200)
+    expect(disabled.body.data.binding.status).toBe('DISABLED')
+
+    const reactivatedBinding = await api('PUT', `${scopedPath(fixture)}/binding`, {
+      installationId: fixture.installationId,
+      repository: `${fixture.owner}/${fixture.repo}`,
+      branch: fixture.branch,
+      rootDirectory: fixture.rootDirectory,
+      status: 'ACTIVE',
+    })
+    expect(reactivatedBinding.status).toBe(409)
+    expect(reactivatedBinding.body.error.code).toBe('VRT_GITHUB_INSTALLATION_INACTIVE')
+
+    const mutated = await api('PUT', `${scopedPath(fixture)}/binding`, {
+      installationId: fixture.installationId,
+      repository: `${fixture.owner}/${fixture.repo}`,
+      branch: fixture.branch,
+      rootDirectory: 'apps/other',
+    })
+    expect(mutated.status).toBe(409)
+    expect(mutated.body.error.code).toBe('VRT_GITHUB_INSTALLATION_INACTIVE')
   })
 
   it('serializes concurrent operator redeploys to one queued winner', async () => {

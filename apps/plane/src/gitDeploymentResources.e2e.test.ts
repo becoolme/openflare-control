@@ -964,6 +964,171 @@ maybe('trusted-runner resource resolution API', () => {
     expect(job.version_id).toBeNull()
   })
 
+  it('rolls back artifact activation when the signed publication excludes the target worker', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`excluded-target-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+
+    // Activate a counterpart that points back at the artifact worker. It is
+    // deliberately not published yet: while the artifact worker is inactive
+    // that one-sided service edge is unservable. Once artifact activation
+    // inserts the reverse edge in the same cell transaction, A↔B is a cycle
+    // and compute.desired must exclude the activation's own target.
+    const counterpart = `rb${fixture.suffix}`
+    await insertSecondWorker(fixture, counterpart)
+    await pool.query(
+      'insert into plane_bundle_objects (digest, bytes) values ($1,$2) on conflict do nothing',
+      [bundle.digest, bundle.bytes.byteLength]
+    )
+    await bundles.put(bundleKeyFor(bundle.digest), bundle.bytes)
+    const counterpartDeploy = await api(
+      'POST',
+      `/api/v1/cells/${fixture.cell}/teams/${fixture.team}/workers/${counterpart}/deploy`,
+      {
+        ...versionInput(bundle, `vb-${fixture.suffix}`, {
+          bindings: [
+            {
+              type: 'SERVICE',
+              name: 'BACK',
+              resourceId: fixture.workerId,
+              permissionRead: true,
+              permissionWrite: true,
+            },
+          ],
+        }),
+        activate: true,
+        publish: false,
+      }
+    )
+    expect(counterpartDeploy.status).toBe(201)
+
+    const resolved = await resolve(fixture.jobId, {
+      bindings: { service: { SVC: counterpart } },
+    })
+    expect(resolved.status).toBe(200)
+    const revisionBefore = Number(
+      (
+        await pool.query(
+          'select coalesce(max(revision),0)::int as n from plane_publications where cell_id=$1',
+          [fixture.cell]
+        )
+      ).rows[0].n
+    )
+    const cellRevisionBefore = Number(
+      (
+        await pool.query('select revision::int as n from plane_cells where cluster_id=$1', [
+          fixture.cell,
+        ])
+      ).rows[0].n
+    )
+    await transition(fixture.jobId, 'DEPLOYING')
+    const deployed = await deploy(
+      fixture.jobId,
+      deployBody(bundle, `v-${fixture.suffix}`, { bindings: resolved.body.data.bindings })
+    )
+    expect(deployed.status).toBe(409)
+    expect(deployed.body.error.code).toBe('VRT_PUBLICATION_TARGET_EXCLUDED')
+    expect(deployed.body.error.message).toContain('service bindings form a cycle')
+
+    // The exclusion is detected before commit, so activation, version
+    // admission, publication, revision allocation, and the job fence all roll
+    // back together rather than recording a successful unserved deploy.
+    const [worker] = (
+      await pool.query('select active_version_id from plane_workers where id=$1', [
+        fixture.workerId,
+      ])
+    ).rows
+    expect(worker.active_version_id).toBeNull()
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_versions where worker_id=$1', [
+          fixture.workerId,
+        ])
+      ).rows[0].n
+    ).toBe(0)
+    const revisionAfter = Number(
+      (
+        await pool.query(
+          'select coalesce(max(revision),0)::int as n from plane_publications where cell_id=$1',
+          [fixture.cell]
+        )
+      ).rows[0].n
+    )
+    expect(revisionAfter).toBe(revisionBefore)
+    const cellRevisionAfter = Number(
+      (
+        await pool.query('select revision::int as n from plane_cells where cluster_id=$1', [
+          fixture.cell,
+        ])
+      ).rows[0].n
+    )
+    expect(cellRevisionAfter).toBe(cellRevisionBefore)
+    const [job] = (
+      await pool.query(
+        'select status, version_id, plane_revision from plane_git_deployments where deployment_id=$1',
+        [fixture.jobId]
+      )
+    ).rows
+    expect(job).toMatchObject({ status: 'DEPLOYING', version_id: null, plane_revision: null })
+  })
+
+  it('rejects deploy atomically when a resolved resource is deleted before activation', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`deleted-resource-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+    const resolved = await resolve(fixture.jobId, {
+      bindings: { kv: { CACHE: 'deleted-cache' } },
+    })
+    expect(resolved.status).toBe(200)
+    const cache = resolved.body.data.bindings.find(
+      (binding: any) => binding.type === 'KV' && binding.name === 'CACHE'
+    )
+    expect(cache.resourceId).toMatch(/^[a-z0-9]{26}$/)
+
+    await transition(fixture.jobId, 'DEPLOYING')
+    // Resolution and activation can be minutes apart. Simulate an operator
+    // deleting the namespace after resolution but before activation commits.
+    await pool.query('delete from plane_kv_namespaces where namespace_id=$1', [cache.resourceId])
+    const deployed = await deploy(
+      fixture.jobId,
+      deployBody(bundle, `v-${fixture.suffix}`, { bindings: resolved.body.data.bindings })
+    )
+    expect(deployed.status).toBe(409)
+    expect(deployed.body.error.code).toBe('VRT_GIT_ARTIFACT_RESOURCE_MISSING')
+    expect(deployed.body.error.message).toContain('KV namespace')
+    expect(deployed.body.error.message).toContain('CACHE')
+
+    const [worker] = (
+      await pool.query('select active_version_id from plane_workers where id=$1', [
+        fixture.workerId,
+      ])
+    ).rows
+    expect(worker.active_version_id).toBeNull()
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_versions where worker_id=$1', [
+          fixture.workerId,
+        ])
+      ).rows[0].n
+    ).toBe(0)
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_publications where cell_id=$1', [
+          fixture.cell,
+        ])
+      ).rows[0].n
+    ).toBe(0)
+    const [job] = (
+      await pool.query(
+        'select status, version_id, plane_revision from plane_git_deployments where deployment_id=$1',
+        [fixture.jobId]
+      )
+    ).rows
+    expect(job).toMatchObject({ status: 'DEPLOYING', version_id: null, plane_revision: null })
+  })
+
   it('rejects quota values outside the version schema at the deploy boundary after resolution', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')
@@ -1003,6 +1168,8 @@ maybe('trusted-runner resource resolution API', () => {
     const logical = {
       bindings: {
         kv: { CACHE: 'e2e-cache' },
+        r2: { BUCKET: 'e2e-bucket' },
+        d1: { DB: 'e2e-db' },
         queue: { OUTBOX: { queue: 'e2e-outbox', deliveryDelaySeconds: 5 } },
         service: { SVC: { service: serviceTarget, props: { enabled: true } } },
         analyticsEngine: { AE: 'e2e_dataset' },
@@ -1033,16 +1200,37 @@ maybe('trusted-runner resource resolution API', () => {
     ).rows as any[]
     const storedBindings = version.row.bindings as any[]
     // The stored activation input carries the resolved resources, sorted.
-    expect(storedBindings.map((b) => b.name)).toEqual(['AE', 'CACHE', 'OUTBOX', 'SVC'])
+    expect(storedBindings.map((b) => b.name)).toEqual([
+      'AE',
+      'BUCKET',
+      'CACHE',
+      'DB',
+      'OUTBOX',
+      'SVC',
+    ])
     const kvRow = (
       await pool.query(
         'select namespace_id from plane_kv_namespaces where title=$1 and team_id=$2',
         ['e2e-cache', fixture.team]
       )
     ).rows[0]
+    const d1Row = (
+      await pool.query('select database_id from plane_d1_databases where name=$1 and team_id=$2', [
+        'e2e-db',
+        fixture.team,
+      ])
+    ).rows[0]
     expect(storedBindings.find((b) => b.name === 'CACHE')).toMatchObject({
       type: 'KV',
       resourceId: kvRow.namespace_id,
+    })
+    expect(storedBindings.find((b) => b.name === 'BUCKET')).toMatchObject({
+      type: 'R2',
+      resourceId: 'e2e-bucket',
+    })
+    expect(storedBindings.find((b) => b.name === 'DB')).toMatchObject({
+      type: 'D1',
+      resourceId: d1Row.database_id,
     })
     expect(storedBindings.find((b) => b.name === 'SVC')).toMatchObject({
       type: 'SERVICE',

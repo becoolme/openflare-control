@@ -95,7 +95,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
          from plane_do_classes where worker_id=$1 and class_name=$2`,
       [id, body.className]
     )
-    const createRevision = await autoPublishCell(deps, cell, 'CONFIG', id)
+    const createRevision = await autoPublishCell(deps, cell, 'CONFIG', id, team)
     return c.json({ data: { ...mapClass(stored!), revision: createRevision } }, 201)
   })
 
@@ -128,7 +128,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
   }
 
   app.delete(`${base}/:className`, async (c) => {
-    const { id, cell } = await workerFor(c)
+    const { id, cell, team } = await workerFor(c)
     const className = parse(workerDoClassNameSchema, c.req.param('className'))
     const client = await deps.pool.connect()
     try {
@@ -148,12 +148,12 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id)
+    const revision = await autoPublishCell(deps, cell, 'CONFIG', id, team)
     return c.json({ data: { deleted: true, revision } })
   })
 
   app.post(`${base}/migrations`, async (c) => {
-    const { id, cell } = await workerFor(c)
+    const { id, cell, team } = await workerFor(c)
     const body = parse(
       z
         .object({
@@ -223,7 +223,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
-    const migrationRevision = await autoPublishCell(deps, cell, 'CONFIG', id)
+    const migrationRevision = await autoPublishCell(deps, cell, 'CONFIG', id, team)
     return c.json({ data: { applied: true, revision: migrationRevision } })
   })
 }

@@ -920,7 +920,10 @@ maybe('trusted-runner artifact deployment API', () => {
       [fixture.jobId]
     )
 
-    const res = await deploy(fixture.jobId, deployBody(bundle, `v-${fixture.suffix}`))
+    const res = await deploy(
+      fixture.jobId,
+      deployBody(bundle, `v-${fixture.suffix}`, { exportedClassNames: ['CancelRollbackDo'] })
+    )
     expect(res.status).toBe(409)
     expect(res.body.error.code).toBe('VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED')
     const [worker] = (
@@ -933,6 +936,13 @@ maybe('trusted-runner artifact deployment API', () => {
       (
         await pool.query('select count(*)::int as n from plane_publications where cell_id=$1', [
           fixture.cell,
+        ])
+      ).rows[0].n
+    ).toBe(0)
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_do_classes where worker_id=$1', [
+          fixture.workerId,
         ])
       ).rows[0].n
     ).toBe(0)
@@ -1014,7 +1024,10 @@ maybe('trusted-runner artifact deployment API', () => {
     )
 
     const cellLock = await lockCell(fixture.cell)
-    const deployPromise = deploy(fixture.jobId, deployBody(bundle, `v-${fixture.suffix}`))
+    const deployPromise = deploy(
+      fixture.jobId,
+      deployBody(bundle, `v-${fixture.suffix}`, { exportedClassNames: ['RollbackDo'] })
+    )
     await waitForCellLockWaiter()
     await new Promise((resolve) => setTimeout(resolve, 300))
     await cellLock.query('commit')
@@ -1033,6 +1046,16 @@ maybe('trusted-runner artifact deployment API', () => {
       (
         await pool.query('select count(*)::int as n from plane_publications where cell_id=$1', [
           fixture.cell,
+        ])
+      ).rows[0].n
+    ).toBe(0)
+    // Version admission (including its worker-scoped DO-class aliases) is part
+    // of the deployment transaction, so this late fence cannot leave a
+    // non-inert durable-state mutation behind.
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_do_classes where worker_id=$1', [
+          fixture.workerId,
         ])
       ).rows[0].n
     ).toBe(0)
