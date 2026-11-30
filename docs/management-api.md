@@ -247,7 +247,7 @@ polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 | D1         | `GET/POST /d1/databases`, `GET/DELETE /d1/databases/{id}`, `GET .../promotions`  | `POST .../query {sql,params?}`, `POST .../migrations {migrations}`, `POST .../promote`, `GET .../ops` |
 | R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                              | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                        |
 | KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                          | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`        |
-| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                  | metadata only; producers/consumers are worker bindings (queue send stays on the data plane)           |
+| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                  | `POST .../messages`; producers/consumers are worker bindings                                          |
 | K2         | `GET/POST /k2/streams`, `GET/DELETE /k2/streams/{id}`                            | `GET .../{id}/binding`; produce stays on the worker binding data plane                                |
 | Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                            | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                  |
 | Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                        |
@@ -260,8 +260,7 @@ creation. Creating an already-existing stream name is idempotent and returns
 the existing row. Delete submits a generic-cell `DROP` op with payload kind
 `k2`; the row remains until the DONE ack, repeated deletes reuse the same
 pending op, new version bindings are rejected while purge is pending, and
-re-create after completion mints a fresh random id. Version creation and
-purge enqueueing serialize on a per-stream PostgreSQL advisory lock, so a
+re-create after completion mints a fresh random id. Version creation, purge enqueueing and ACK-time catalog retirement serialize on a per-stream PostgreSQL advisory lock, so a
 concurrent deploy/delete cannot leave a version pointing at purged storage:
 either the version commits first and delete returns 409, or the delete wins
 and the version fails closed. Only a DONE ack whose vrt-sql result is
@@ -270,6 +269,23 @@ the row in place so deletion can be retried. A FAILED purge likewise leaves
 the row in place. Cells without the generic D1 op channel return 409 rather
 than silently orphaning storage. Deleting a stream referenced by any version
 returns 409.
+
+D1 databases and queues are cell/team-scoped ownership records. Create is
+idempotent by `(team, cell, name)` and mints a random per-incarnation id, so
+delete + re-create never reopens physical storage while tombstones or purge
+work are still converging. Version write boundaries validate producer
+bindings, queue consumers and dead-letter queues against same-team/cell
+catalog rows; missing, cross-team/cell, or purge-pending references fail
+closed. DELETE scans every version for producer bindings and queue
+consumer/DLQ references and returns 409 while referenced. Otherwise it
+submits a generic-cell `DROP` op whose payload kind is `d1` or `queue` and
+returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING"}`. Repeated
+deletes reuse the pending op. The catalog row is retired only when the DONE
+ack carries a successful vrt-sql drop result; DONE+failure or FAILED leaves
+the row so a later DELETE can submit a fresh purge op. Version creation, purge enqueueing and ACK-time catalog retirement serialize on per-resource PostgreSQL advisory locks
+(`d1:<id>`, `queue:<id>`), including indirect queue consumer and DLQ
+references, so a concurrent deploy/delete cannot both succeed and leave a
+version pointing at purged storage.
 
 Hyperdrive rows are cell/team-scoped. Creation is not idempotent: a duplicate
 name returns 409 because the write-only credential cannot prove whether a
@@ -282,7 +298,11 @@ a credential could never be rendered to the cell. A version binding must referen
 owned by the same team and cell, and the resource must already have a
 write-only credential; missing, cross-team, or credential-less references
 fail version creation. Deleting a Hyperdrive row referenced by any version
-returns 409. Credential rotation increments `credential_version` and is
+returns 409. Hyperdrive has no cell storage purge because the origin is
+external, but the reference scan and catalog delete still serialize with
+version creation on `hyperdrive:vrtdb:<id>`; a concurrent deploy/delete
+either makes the version first (delete 409) or deletes first (version 400).
+Credential rotation increments `credential_version` and is
 reflected only in cell render-inputs, never in desired state or admin reads.
 
 Vectorize indexes are cell/team-scoped; `GET .../{id}/binding` returns a
@@ -293,6 +313,8 @@ requires the cell to claim both `storagePurge` and `vectorizePurge`, queues a
 `202 {opId, channel:"cell", status:"PURGE_PENDING"}`. The index row is removed
 only when the cell ACKs a complete purge; an incomplete bounded pass is
 redispatched, and FAILED/EXPIRED leaves the row for the caller to retry.
+New version bindings are rejected while purge is pending. Version creation, purge enqueueing and ACK-time catalog retirement serialize on `vectorize:<id>`, so deploy/delete is
+linearizable in the same way as the vrt-sql resources.
 Deploying a `VECTORIZE` binding requires a cell new enough to parse the
 vectorize wire variant.
 
@@ -357,13 +379,13 @@ returns `501`.
 
 ### Operations
 
-| Method   | Path                                         | Purpose                                                                                          |
-| -------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| POST/GET | `/api/v1/cells/{cell}/d1-ops[?status=]`      | enqueue/list D1 ops (`EXECUTE`, `MIGRATIONS_APPLY`, `DROP`, `PROMOTE`)                           |
-| POST/GET | `/api/v1/cells/{cell}/cell-ops[?status=]`    | enqueue/list workflow ops (`WF_*`); R2/KV/D1 ops go through the per-resource `.../ops` endpoints |
-| GET      | `/api/v1/cells/{cell}/ops/{opId}?waitMs=`    | unified op lookup/long-poll (D1 or cell channel)                                                 |
-| GET      | `/api/v1/cells/{cell}/logs?workerId=&limit=` | query ingested worker logs                                                                       |
-| POST     | `/api/v1/maintenance/prune`                  | `{keepPerCell}` retention prune                                                                  |
+| Method   | Path                                         | Purpose                                                                                                                |
+| -------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| POST/GET | `/api/v1/cells/{cell}/d1-ops[?status=]`      | enqueue/list D1 ops (`EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`; destructive DROP is only the resource DELETE lifecycle) |
+| POST/GET | `/api/v1/cells/{cell}/cell-ops[?status=]`    | enqueue/list workflow ops (`WF_*`); R2/KV/D1 ops go through the per-resource `.../ops` endpoints                       |
+| GET      | `/api/v1/cells/{cell}/ops/{opId}?waitMs=`    | unified op lookup/long-poll (D1 or cell channel)                                                                       |
+| GET      | `/api/v1/cells/{cell}/logs?workerId=&limit=` | query ingested worker logs                                                                                             |
+| POST     | `/api/v1/maintenance/prune`                  | `{keepPerCell}` retention prune                                                                                        |
 
 `POST .../d1/databases/{id}/promote` queues a manual writer promotion
 (`{expectedEpoch?, expectedLsn?, generation?, writerAddr?, reason?, expiresAt?}`;

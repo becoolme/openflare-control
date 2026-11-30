@@ -90,7 +90,7 @@ maybe('retention e2e', () => {
       name: `ret-db-${suffix}`.slice(0, 63),
     })
     const databaseId = db.body.data.database.database_id as string
-    for (const kind of ['EXECUTE', 'DROP', 'EXECUTE']) {
+    for (const kind of ['EXECUTE', 'EXECUTE', 'EXECUTE']) {
       await call('POST', `/api/v1/cells/${cell}/d1-ops`, {
         databaseId,
         kind,

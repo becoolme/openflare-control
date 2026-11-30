@@ -77,15 +77,26 @@ maybe('service resource API e2e', () => {
     return { status: res.status, body: text ? JSON.parse(text) : null }
   }
 
-  async function ackCellOp(opId: string): Promise<any> {
-    const listed = await call('GET', `/api/v1/cells/${cell}/cell-ops`)
+  async function ackCellOp(
+    opId: string,
+    result: Record<string, unknown> = { ok: true },
+    cellId = cell
+  ): Promise<any> {
+    const listed = await call('GET', `/api/v1/cells/${cellId}/cell-ops`)
     const op = (listed.body.data.ops as { id: string; seq: number }[]).find((o) => o.id === opId)
     expect(op).toBeTruthy()
-    const ack = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
-      acks: [{ seq: op!.seq, status: 'DONE', result: { ok: true } }],
+    const ack = await call('POST', `/api/internal/clusters/${cellId}/vrt/cell-ops/ack`, {
+      acks: [{ seq: op!.seq, status: 'DONE', result }],
     })
     expect(ack.body.data.acked).toBe(1)
     return op
+  }
+
+  const enableVrtSqlDrop = async (cellId = cell) => {
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      cellId,
+      JSON.stringify({ d1: true, d1CellOps: true, queue: true }),
+    ])
   }
 
   it('manages D1, R2, KV, queues and workflows', async () => {
@@ -966,6 +977,7 @@ maybe('service resource API e2e', () => {
 
   it('covers service validation, missing-resource and op-list edges', async () => {
     expect((await call('POST', '/api/v1/cells', { cellId: `${cell}-e` })).status).toBe(201)
+    await provisionCellToken(`${cell}-e`)
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'E2E' })).status).toBe(201)
     const cellE = `${cell}-e`
     const base = `/api/v1/cells/${cellE}`
@@ -988,7 +1000,24 @@ maybe('service resource API e2e', () => {
       ).status
     ).toBe(202)
     expect((await call('GET', `${base}/d1/databases/${dbId}/ops`)).status).toBe(200)
-    expect((await call('DELETE', `${base}/d1/databases/${dbId}`)).status).toBe(200)
+    await enableVrtSqlDrop(cellE)
+    const dbDrop = await call('DELETE', `${base}/d1/databases/${dbId}`)
+    expect(dbDrop.status).toBe(202)
+    expect(dbDrop.body.data.status).toBe('PURGE_PENDING')
+    const dbDropAgain = await call('DELETE', `${base}/d1/databases/${dbId}`)
+    expect(dbDropAgain.status).toBe(202)
+    expect(dbDropAgain.body.data.opId).toBe(dbDrop.body.data.opId)
+    await ackCellOp(dbDrop.body.data.opId, { success: true, dropped: true }, cellE)
+    expect((await call('GET', `${base}/d1/databases/${dbId}`)).status).toBe(404)
+    const dbRecreated = await call('POST', `${base}/d1/databases`, { teamId: team, name: 'db2' })
+    expect(dbRecreated.status).toBe(201)
+    expect(dbRecreated.body.data.database.database_id).not.toBe(dbId)
+    const dbDrop2 = await call(
+      'DELETE',
+      `${base}/d1/databases/${dbRecreated.body.data.database.database_id}`
+    )
+    expect(dbDrop2.status).toBe(202)
+    await ackCellOp(dbDrop2.body.data.opId, { success: true, dropped: true }, cellE)
 
     // R2
     expect(
@@ -1050,7 +1079,24 @@ maybe('service resource API e2e', () => {
         })
       ).status
     ).toBe(400)
-    expect((await call('DELETE', `${base}/queues/${qid}`)).status).toBe(200)
+    await enableVrtSqlDrop(cellE)
+    const qDrop = await call('DELETE', `${base}/queues/${qid}`)
+    expect(qDrop.status).toBe(202)
+    expect(qDrop.body.data.status).toBe('PURGE_PENDING')
+    const qDropAgain = await call('DELETE', `${base}/queues/${qid}`)
+    expect(qDropAgain.status).toBe(202)
+    expect(qDropAgain.body.data.opId).toBe(qDrop.body.data.opId)
+    await ackCellOp(qDrop.body.data.opId, { success: true, dropped: true }, cellE)
+    const queuesAfterDrop = await call('GET', `${base}/queues?teamId=${team}`)
+    expect(
+      (queuesAfterDrop.body.data.queues as { queue_id: string }[]).some((q) => q.queue_id === qid)
+    ).toBe(false)
+    const qRecreated = await call('POST', `${base}/queues`, { teamId: team, name: 'q2' })
+    expect(qRecreated.status).toBe(201)
+    expect(qRecreated.body.data.queue.queue_id).not.toBe(qid)
+    const qDrop2 = await call('DELETE', `${base}/queues/${qRecreated.body.data.queue.queue_id}`)
+    expect(qDrop2.status).toBe(202)
+    await ackCellOp(qDrop2.body.data.opId, { success: true, dropped: true }, cellE)
 
     // Workflow
     expect(
@@ -1067,5 +1113,170 @@ maybe('service resource API e2e', () => {
     expect((await call('GET', `${base}/services`)).status).toBe(200)
 
     expect((await call('DELETE', `/api/v1/cells/${cellE}`)).status).toBe(200)
+  })
+
+  it('serializes storage lifecycle mutations with version creation', async () => {
+    const lifeCell = `${cell}-life`
+    expect((await call('POST', '/api/v1/cells', { cellId: lifeCell })).status).toBe(201)
+    await provisionCellToken(lifeCell)
+    const base = `/api/v1/cells/${lifeCell}`
+    const lifecycleTeam = `life-${suffix}`
+    const lifecycleWorker = 'lifecycle'
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: lifecycleTeam, name: 'Lifecycle' })).status
+    ).toBe(201)
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${lifeCell}/workers`, {
+          teamId: lifecycleTeam,
+          name: lifecycleWorker,
+        })
+      ).status
+    ).toBe(201)
+    await enableVrtSqlDrop(lifeCell)
+
+    const source = {
+      modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
+      publish: false,
+      activate: false,
+    }
+    const deploy = (extra: Record<string, unknown>) =>
+      call(
+        'POST',
+        `/api/v1/cells/${lifeCell}/teams/${lifecycleTeam}/workers/${lifecycleWorker}/deploy-source`,
+        { ...source, ...extra }
+      )
+
+    // Producer and consumer references both protect the queue catalog row.
+    const protectedDb = await call('POST', `${base}/d1/databases`, {
+      teamId: lifecycleTeam,
+      name: 'protected-db',
+    })
+    expect(protectedDb.status).toBe(201)
+    const protectedDbId = protectedDb.body.data.database.database_id as string
+    const protectedQueue = await call('POST', `${base}/queues`, {
+      teamId: lifecycleTeam,
+      name: 'protected-q',
+    })
+    expect(protectedQueue.status).toBe(201)
+    const protectedQueueId = protectedQueue.body.data.queue.queue_id as string
+    const protectedDlq = await call('POST', `${base}/queues`, {
+      teamId: lifecycleTeam,
+      name: 'protected-dlq',
+    })
+    expect(protectedDlq.status).toBe(201)
+    const protectedDlqId = protectedDlq.body.data.queue.queue_id as string
+
+    const protectedDeploy = await deploy({
+      bindings: [
+        { type: 'D1', name: 'DB', resourceId: protectedDbId },
+        { type: 'QUEUE', name: 'Q', resourceId: protectedQueueId },
+      ],
+      queueConsumers: [
+        {
+          queueId: protectedQueueId,
+          queueName: 'protected-q',
+          deadLetterQueueId: protectedDlqId,
+        },
+      ],
+    })
+    expect(protectedDeploy.status).toBe(201)
+    expect((await call('DELETE', `${base}/d1/databases/${protectedDbId}`)).status).toBe(409)
+    expect((await call('DELETE', `${base}/queues/${protectedQueueId}`)).status).toBe(409)
+    expect((await call('DELETE', `${base}/queues/${protectedDlqId}`)).status).toBe(409)
+
+    // Direct plane writes cannot bind a missing or cross-team D1/Queue row.
+    const otherTeam = `life-other-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId: otherTeam, name: 'Other' })).status).toBe(
+      201
+    )
+    const otherDb = await call('POST', `${base}/d1/databases`, {
+      teamId: otherTeam,
+      name: 'other-db',
+    })
+    expect(otherDb.status).toBe(201)
+    expect(
+      (
+        await deploy({
+          bindings: [
+            { type: 'D1', name: 'DB', resourceId: otherDb.body.data.database.database_id },
+          ],
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (await deploy({ bindings: [{ type: 'QUEUE', name: 'Q', resourceId: 'a'.repeat(26) }] }))
+        .status
+    ).toBe(400)
+
+    // Queue version creation and purge enqueue serialize on the same lock.
+    // Either deploy commits first (delete 409) or purge starts first (deploy 400);
+    // they may never both succeed.
+    const raceQueue = await call('POST', `${base}/queues`, {
+      teamId: lifecycleTeam,
+      name: 'race-q',
+    })
+    expect(raceQueue.status).toBe(201)
+    const raceQueueId = raceQueue.body.data.queue.queue_id as string
+    const [raceDeploy, raceDelete] = await Promise.all([
+      deploy({ bindings: [{ type: 'QUEUE', name: 'Q', resourceId: raceQueueId }] }),
+      call('DELETE', `${base}/queues/${raceQueueId}`),
+    ])
+    const deployWon = raceDeploy.status === 201 && raceDelete.status === 409
+    const deleteWon = raceDeploy.status === 400 && raceDelete.status === 202
+    expect(deployWon || deleteWon).toBe(true)
+    if (deleteWon) {
+      expect(JSON.stringify(raceDeploy.body)).toContain('deletion is pending')
+      await ackCellOp(raceDelete.body.data.opId, { success: true, dropped: true }, lifeCell)
+    }
+
+    // Hyperdrive uses the same lock shape even though its unreferenced delete is
+    // catalog-only (there is no cell storage purge for an external origin).
+    const hyperdrive = await call('POST', `${base}/hyperdrive`, {
+      teamId: lifecycleTeam,
+      name: 'race-hd',
+      origin: 'postgres://db.internal:5432/app',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(hyperdrive.status).toBe(201)
+    const hyperdriveId = hyperdrive.body.data.hyperdrive.hyperdrive_id as string
+    const [hdDeploy, hdDelete] = await Promise.all([
+      deploy({
+        bindings: [
+          {
+            type: 'HYPERDRIVE',
+            name: 'HD',
+            resourceId: `vrtdb:${hyperdriveId}`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }),
+      call('DELETE', `${base}/hyperdrive/${hyperdriveId}`),
+    ])
+    const hdDeployWon = hdDeploy.status === 201 && hdDelete.status === 409
+    const hdDeleteWon = hdDeploy.status === 400 && hdDelete.status === 200
+    expect(hdDeployWon || hdDeleteWon).toBe(true)
+
+    // A contradictory DONE+failure DROP ack must not retire the catalog row;
+    // a later DELETE is the explicit recovery path and gets a fresh op.
+    const recoveryDb = await call('POST', `${base}/d1/databases`, {
+      teamId: lifecycleTeam,
+      name: 'recovery-db',
+    })
+    expect(recoveryDb.status).toBe(201)
+    const recoveryDbId = recoveryDb.body.data.database.database_id as string
+    const firstDrop = await call('DELETE', `${base}/d1/databases/${recoveryDbId}`)
+    expect(firstDrop.status).toBe(202)
+    expect(
+      (await deploy({ bindings: [{ type: 'D1', name: 'DB', resourceId: recoveryDbId }] })).status
+    ).toBe(400)
+    await ackCellOp(firstDrop.body.data.opId, { success: false, error: 'drop failed' }, lifeCell)
+    expect((await call('GET', `${base}/d1/databases/${recoveryDbId}`)).status).toBe(200)
+    const retryDrop = await call('DELETE', `${base}/d1/databases/${recoveryDbId}`)
+    expect(retryDrop.status).toBe(202)
+    expect(retryDrop.body.data.opId).not.toBe(firstDrop.body.data.opId)
+    await ackCellOp(retryDrop.body.data.opId, { success: true, dropped: true }, lifeCell)
+    expect((await call('GET', `${base}/d1/databases/${recoveryDbId}`)).status).toBe(404)
   })
 })

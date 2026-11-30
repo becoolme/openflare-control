@@ -6,7 +6,10 @@ import { type AdminDeps, databaseId, mapOp, opExpiresAt, parse, readJson, rows }
 
 const expires = opExpiresAt
 
-// Kinds the generic endpoint accepts. Resource-scoped kinds (R2_*, KV_*,
+// Kinds the generic endpoint accepts. Destructive DROP is intentionally
+// absent: it must go through the resource DELETE lifecycle so reference
+// scanning, purge pending state, catalog retirement and advisory locking
+// cannot be bypassed. Resource-scoped kinds (R2_*, KV_*,
 // STORAGE_PURGE, D1) carry server-injected scope — tenantId/bucketId/
 // namespaceId/databaseId and a resource_key pointing at the target — so
 // they can only be minted by the dedicated per-resource endpoints, which
@@ -62,7 +65,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
       z
         .object({
           databaseId,
-          kind: z.enum(['EXECUTE', 'MIGRATIONS_APPLY', 'DROP', 'PROMOTE']),
+          kind: z.enum(['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE']),
           payload: z.record(z.unknown()),
           expiresAt: expires,
         })
