@@ -335,6 +335,20 @@ maybe('management API edges', () => {
       ).status
     ).toBe(400)
     expect(
+      (
+        await call(app, 'POST', `${base}/teams/${team}/workers/${worker}/hostnames`, {
+          hostname: `${'a'.repeat(64)}.example.test`,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await call(app, 'POST', `${base}/teams/${team}/workers/${worker}/hostnames`, {
+          hostname: `${'a'.repeat(63)}.example.test`,
+        })
+      ).status
+    ).toBe(201)
+    expect(
       (await call(app, 'POST', `${base}/teams/${team}/workers/missing/hostnames`, { hostname }))
         .status
     ).toBe(404)
