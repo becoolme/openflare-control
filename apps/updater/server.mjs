@@ -223,50 +223,53 @@ const server = createServer(async (req, res) => {
         fail(res, 409, 'UPDATE_ALREADY_RUNNING', 'an update job is already active')
         return
       }
-
-      let target = typeof body.targetVersion === 'string' ? body.targetVersion : null
-      if (!target) {
-        const check = await readLastCheck()
-        target = check?.latestVersion ?? null
-      }
-      if (!target || !isStableVersion(target)) {
-        fail(res, 400, 'TARGET_INVALID', 'targetVersion must be a stable vX.Y.Z release tag')
-        return
-      }
-      if (compareStableVersions(target, versionInfo.version) <= 0) {
-        fail(res, 409, 'TARGET_NOT_NEWER', 'in-panel update only upgrades to a newer release')
-        return
-      }
-      if (body.confirmTarget !== target) {
-        fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmTarget must exactly match targetVersion')
-        return
-      }
-
-      // Do not trust a stale UI check for a mutating operation. Re-query the
-      // registry now and only allow the newest complete release-train tag; a
-      // tag missing from any published OpenFlare image can never be started.
-      let fresh
-      try {
-        fresh = await writeLastCheck(
-          await queryReleaseUpdate({ registry, currentVersion: versionInfo.version })
-        )
-      } catch (error) {
-        const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
-        fail(res, 502, code, error instanceof Error ? error.message : String(error))
-        return
-      }
-      if (fresh.latestVersion !== target) {
-        fail(
-          res,
-          409,
-          'TARGET_NOT_COMPLETE_RELEASE',
-          'targetVersion is not the newest tag present on every OpenFlare release image'
-        )
-        return
-      }
-
+      // Acquire the start mutex synchronously — before the first validation
+      // await — and hold it until the job row exists. Otherwise two
+      // concurrent requests both pass the check above, both await the
+      // registry, and both mutate the same checkout/env/containers.
       starting = true
       try {
+        let target = typeof body.targetVersion === 'string' ? body.targetVersion : null
+        if (!target) {
+          const check = await readLastCheck()
+          target = check?.latestVersion ?? null
+        }
+        if (!target || !isStableVersion(target)) {
+          fail(res, 400, 'TARGET_INVALID', 'targetVersion must be a stable vX.Y.Z release tag')
+          return
+        }
+        if (compareStableVersions(target, versionInfo.version) <= 0) {
+          fail(res, 409, 'TARGET_NOT_NEWER', 'in-panel update only upgrades to a newer release')
+          return
+        }
+        if (body.confirmTarget !== target) {
+          fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmTarget must exactly match targetVersion')
+          return
+        }
+
+        // Do not trust a stale UI check for a mutating operation. Re-query the
+        // registry now and only allow the newest complete release-train tag; a
+        // tag missing from any published OpenFlare image can never be started.
+        let fresh
+        try {
+          fresh = await writeLastCheck(
+            await queryReleaseUpdate({ registry, currentVersion: versionInfo.version })
+          )
+        } catch (error) {
+          const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
+          fail(res, 502, code, error instanceof Error ? error.message : String(error))
+          return
+        }
+        if (fresh.latestVersion !== target) {
+          fail(
+            res,
+            409,
+            'TARGET_NOT_COMPLETE_RELEASE',
+            'targetVersion is not the newest tag present on every OpenFlare release image'
+          )
+          return
+        }
+
         const job = await store.create(target)
         setImmediate(() => {
           void performUpdate(job, store, {

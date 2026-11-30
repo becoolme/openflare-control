@@ -998,4 +998,8 @@ export async function performUpdate(job, store, config) {
         .catch(() => {})
     }
   }
+  // Bounded retention: full Postgres dumps and job records accumulate
+  // otherwise. Best-effort — pruning failure must never fail the update.
+  await store.pruneArtifacts().catch(() => {})
+
 }
