@@ -1000,22 +1000,6 @@ class PlaneCellTx {
           ]
         )
       }
-      if (classes.length > 0) {
-        await this.client.query(
-          `insert into plane_do_tombstones
-             (id, cell_id, tenant_id, worker_id, class_key, revision, created_by_id)
-           values ($1,$2,$3,$4,$5,$6,$7)`,
-          [
-            randomUUID(),
-            this.clusterId,
-            worker.team_id,
-            workerId,
-            null,
-            tombstone.revision,
-            tombstone.actorId,
-          ]
-        )
-      }
     }
     const deleted = await this.client.query(
       'delete from plane_workers where id=$1 and cluster_id=$2',
