@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PoolClient } from 'pg'
 import {
   assertNotReservedLabel,
@@ -6,6 +6,7 @@ import {
   normalizeBaseDomain,
   normalizeHostname,
   parseReservedWorkerLabels,
+  resetHostnameWriteGateForTests,
   validateCustomHostname,
   validateManagedHostname,
 } from './hostnames.js'
@@ -114,10 +115,22 @@ describe('managed hostname invariant and reserved labels', () => {
 })
 
 describe('claimHostname', () => {
+  beforeEach(() => {
+    // The write-gate positive verdict is latched per boot; these mock-client
+    // tests must re-run the probe queries on every test.
+    resetHostnameWriteGateForTests()
+  })
+
+  // The fail-closed write gate audits migration state through two probe
+  // queries (table audit, then index presence) before the claim itself.
+  const gateClean = (query: ReturnType<typeof vi.fn>) =>
+    query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ present: true }] })
+
   it('maps a database unique violation to the public 409 contract', async () => {
     const unique = Object.assign(new Error('duplicate key'), { code: '23505' })
-    const query = vi
-      .fn()
+    const query = vi.fn()
+    gateClean(query)
+    query
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockRejectedValueOnce(unique)
@@ -132,8 +145,9 @@ describe('claimHostname', () => {
   })
 
   it('canonicalizes before taking the claim lock and inserting', async () => {
-    const query = vi
-      .fn()
+    const query = vi.fn()
+    gateClean(query)
+    query
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({
@@ -146,7 +160,27 @@ describe('claimHostname', () => {
       hostname: 'Bücher.Example.',
     })
     expect(claim.created).toBe(true)
-    expect(query.mock.calls[0]?.[1]).toEqual(['plane-hostname:xn--bcher-kva.example'])
-    expect(query.mock.calls[2]?.[1]?.[1]).toBe('xn--bcher-kva.example')
+    expect(query.mock.calls[2]?.[1]).toEqual(['plane-hostname:xn--bcher-kva.example'])
+    expect(query.mock.calls[4]?.[1]?.[1]).toBe('xn--bcher-kva.example')
+  })
+
+  it('fails closed with a typed 503 while the migration state is dirty', async () => {
+    const query = vi
+      .fn()
+      // One legacy non-canonical row in the audit, and the index missing.
+      .mockResolvedValueOnce({
+        rows: [{ id: 'h1', hostname: 'Legacy.Example.com', worker_id: 'team:other' }],
+      })
+      .mockResolvedValueOnce({ rows: [{ present: false }] })
+    const client = { query } as unknown as PoolClient
+
+    await expect(
+      claimHostname(client, { workerId: 'team:w', hostname: 'fresh.example.com' })
+    ).rejects.toMatchObject({
+      status: 503,
+      errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+    })
+    // The claim must fail before taking the advisory lock or writing.
+    expect(query).toHaveBeenCalledTimes(2)
   })
 })

@@ -11,6 +11,7 @@ import { isIP } from 'node:net'
 import { domainToASCII } from 'node:url'
 import type { PoolClient } from 'pg'
 import { VrtControlError, type VrtStoreHostname } from 'openflare-control'
+import { formatHostnameMigrationIssues, inspectHostnameMigration } from './hostnameMigration.js'
 
 /** Infrastructure labels reserved by default under the worker base domain. */
 export const DEFAULT_RESERVED_WORKER_LABELS = [
@@ -229,6 +230,56 @@ const hostnameTaken = (): VrtControlError =>
   new VrtControlError(409, 'Hostname already claimed', 'VRT_HOSTNAME_TAKEN')
 
 /**
+ * Fail-closed write gate for hostname uniqueness migration state.
+ *
+ * The exact-match claim SELECT and the claim advisory lock only see canonical
+ * spellings. While the global unique index is missing — or while legacy rows
+ * still differ from their canonical storage form, making them invisible to
+ * the claim path — accepting a write can give two workers DNS-equivalent
+ * hostnames. Writes therefore refuse to run until the operator migration
+ * state is fully clean: index present, no canonical duplicates, no invalid
+ * rows, and no pending representation updates. Read paths are unaffected.
+ *
+ * The verdict is re-audited through the real TypeScript canonicalizer on the
+ * writing transaction. A clean verdict is cached for the rest of the boot:
+ * every write path canonicalizes before storing, so normal writes can never
+ * regress a fully migrated table. A dirty verdict is deliberately NOT cached
+ * — every write re-audits and fails closed, so writes resume in the same
+ * process as soon as `migrateHostnames --apply` completes. Probe errors are
+ * never cached either; the next write re-evaluates.
+ */
+let hostnameWritesVerifiedClean = false
+
+/**
+ * Test hook for simulated migration states. The per-boot positive cache is
+ * sound in production because nothing legitimate drops the index or inserts
+ * non-canonical rows at runtime; tests do exactly that and must reset it.
+ */
+export function resetHostnameWriteGateForTests(): void {
+  hostnameWritesVerifiedClean = false
+}
+
+async function assertHostnameWritesSafe(client: PoolClient): Promise<void> {
+  if (hostnameWritesVerifiedClean) return
+  const plan = await inspectHostnameMigration(client)
+  const clean =
+    plan.indexPresent &&
+    plan.duplicates.length === 0 &&
+    plan.invalidRows.length === 0 &&
+    plan.updates.length === 0
+  if (!clean) {
+    throw new VrtControlError(
+      503,
+      `hostname writes are disabled until the hostname uniqueness migration completes: ` +
+        `${formatHostnameMigrationIssues(plan)}; ` +
+        'run `node dist/migrateHostnames.js --apply` after resolving duplicates/invalid rows',
+      'VRT_HOSTNAME_MIGRATION_REQUIRED'
+    )
+  }
+  hostnameWritesVerifiedClean = true
+}
+
+/**
  * Claim a canonical hostname for one worker.
  *
  * The caller must already have begun a transaction on `client`. The advisory
@@ -246,6 +297,12 @@ export async function claimHostname(
   const hostname = normalizeHostname(input.hostname)
   const kind = input.kind ?? 'CUSTOM'
   const status = input.status ?? 'VERIFIED'
+
+  // Fail closed before any write — including idempotent re-claims and managed
+  // upgrades — while the uniqueness migration is incomplete. The exact-match
+  // SELECT below cannot see legacy non-canonical rows, so this gate is the
+  // only thing standing between an unmigrated table and ambiguous ownership.
+  await assertHostnameWritesSafe(client)
 
   await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
     `plane-hostname:${hostname}`,

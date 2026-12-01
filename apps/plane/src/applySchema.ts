@@ -37,6 +37,7 @@ export async function applySchema(pool: Pool): Promise<void> {
         : 'global hostname unique index deferred'
       console.warn(
         `[openflare-plane] ${state}: ${formatHostnameMigrationIssues(plan)}; ` +
+          'hostname writes are refused (VRT_HOSTNAME_MIGRATION_REQUIRED) until the migration completes; ' +
           'run `node dist/migrateHostnames.js --apply` after resolving duplicates/invalid rows'
       )
     }
