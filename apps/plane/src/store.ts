@@ -888,7 +888,7 @@ class PlaneCellTx {
       for (const className of migration.deletedClasses ?? []) {
         await this.assertDoNotReferenced(workerId, className)
         const doomed = await this.rows(
-          `select unique_key from plane_do_classes
+          `select unique_key, transfer_from_worker_id from plane_do_classes
             where worker_id=$1 and class_name=$2 for update`,
           [workerId, className]
         )
@@ -898,12 +898,28 @@ class PlaneCellTx {
         )
         if (revision !== undefined) {
           for (const row of doomed) {
-            await this.client.query(
-              `insert into plane_do_tombstones
-                 (id, cell_id, tenant_id, worker_id, class_key, revision, created_by_id)
-               values ($1,$2,$3,$4,$5,$6,$7)`,
-              [randomUUID(), this.clusterId, teamId, workerId, row.unique_key, revision, actorId]
-            )
+            const workers = new Set([
+              workerId,
+              ...((row.transfer_from_worker_id as string | null)
+                ? [String(row.transfer_from_worker_id)]
+                : []),
+            ])
+            for (const tombstoneWorkerId of workers) {
+              await this.client.query(
+                `insert into plane_do_tombstones
+                   (id, cell_id, tenant_id, worker_id, class_key, revision, created_by_id)
+                 values ($1,$2,$3,$4,$5,$6,$7)`,
+                [
+                  randomUUID(),
+                  this.clusterId,
+                  teamId,
+                  tombstoneWorkerId,
+                  row.unique_key,
+                  revision,
+                  actorId,
+                ]
+              )
+            }
           }
         }
       }
@@ -981,24 +997,32 @@ class PlaneCellTx {
     if (!worker) throw new VrtControlError(404, 'Worker not found')
     if (tombstone) {
       const classes = await this.rows(
-        'select unique_key from plane_do_classes where worker_id=$1',
+        'select unique_key, transfer_from_worker_id from plane_do_classes where worker_id=$1',
         [workerId]
       )
       for (const row of classes) {
-        await this.client.query(
-          `insert into plane_do_tombstones
-             (id, cell_id, tenant_id, worker_id, class_key, revision, created_by_id)
-           values ($1,$2,$3,$4,$5,$6,$7)`,
-          [
-            randomUUID(),
-            this.clusterId,
-            worker.team_id,
-            workerId,
-            row.unique_key,
-            tombstone.revision,
-            tombstone.actorId,
-          ]
-        )
+        const workers = new Set([
+          workerId,
+          ...((row.transfer_from_worker_id as string | null)
+            ? [String(row.transfer_from_worker_id)]
+            : []),
+        ])
+        for (const tombstoneWorkerId of workers) {
+          await this.client.query(
+            `insert into plane_do_tombstones
+               (id, cell_id, tenant_id, worker_id, class_key, revision, created_by_id)
+             values ($1,$2,$3,$4,$5,$6,$7)`,
+            [
+              randomUUID(),
+              this.clusterId,
+              worker.team_id,
+              tombstoneWorkerId,
+              row.unique_key,
+              tombstone.revision,
+              tombstone.actorId,
+            ]
+          )
+        }
       }
     }
     const deleted = await this.client.query(
