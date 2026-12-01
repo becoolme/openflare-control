@@ -910,6 +910,16 @@ write_database_url_secret_file() {
   write_secret_atomically \
     "$OPENFLARE_CONFIG_ROOT/secrets/database_url" \
     "$(database_url_secret_content)"
+  # The plane container runs as the node user (uid/gid 1000) and compose
+  # bind-mounts file secrets with their host ownership intact — uid/gid/mode
+  # grants in the secrets long syntax are silently ignored outside swarm.
+  # Ownership must therefore be handed to uid 1000 or the plane cannot read
+  # its own credential on Linux (macOS Docker Desktop masks this). Only root
+  # may chown; non-root dev/test runs already own the file as their own uid.
+  if [ "$(id -u)" = "0" ]; then
+    chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url" || \
+      die_input 'E_SECRET' 'cannot chown database_url secret to the plane container user (uid 1000)'
+  fi
 }
 
 write_cloudflare_secret_files() {

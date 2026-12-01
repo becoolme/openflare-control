@@ -650,6 +650,11 @@ secrets:
   # mode 0600), so the password never passes through environment interpolation
   # or the rendered compose model and never lands in `docker inspect` env. A
   # missing file fails `compose up` closed.
+  # Ownership contract: compose bind-mounts file secrets with host ownership
+  # intact (uid/gid/mode grants are ignored outside swarm) and the plane runs
+  # as uid 1000, so the installer writes this file mode 0600 owned by
+  # uid/gid 1000. Root-owned 0600 files are unreadable inside the plane
+  # container on Linux — macOS Docker Desktop masks that entirely.
   database_url:
     file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/database_url
   # M9: sourced from the operator's host env at `compose up` time, but exposed

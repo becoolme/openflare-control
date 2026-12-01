@@ -9,7 +9,7 @@
 //   node scripts/all-in-one-setup.mjs [--force|--upgrade-env]
 
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync, chownSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -31,6 +31,12 @@ const writeDatabaseUrlSecret = (postgresPassword) => {
     `postgresql://vrt:${postgresPassword}@postgres:5432/vrt_plane`,
     { mode: 0o600 }
   )
+  // The plane container reads this bind-mounted file as uid 1000. Dev setups
+  // are either on macOS (ownership transparently mapped) or on Linux where
+  // the first user is uid 1000 already; enforce the contract when root.
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    chownSync(join(configRoot, 'secrets', 'database_url'), 1000, 1000)
+  }
 }
 
 if (existsSync(target) && !force) {
