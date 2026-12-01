@@ -286,6 +286,9 @@ jobs:
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
           printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          # Same ownership contract the installer enforces: the plane container
+          # reads the bind-mounted file as uid 1000.
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
       - run: docker compose up -d --build
       - run: node scripts/e2e-all-in-one.mjs
       - name: D1 failover drill (Docker)
