@@ -109,7 +109,7 @@ test('the bundle carries no loader machinery or external-file references', () =>
 })
 
 test('bash -n accepts the bundle', { skip: !hasBash && 'bash unavailable' }, () => {
-  const result = spawnSync('bash', ['-n', '/dev/stdin'], { input: makeBundle(), encoding: 'utf8' })
+  const result = spawnSync('bash', ['-n'], { input: makeBundle(), encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
 })
 

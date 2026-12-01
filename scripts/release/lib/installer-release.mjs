@@ -263,7 +263,10 @@ export function validateBundleStatics(bundle, tag) {
 // `bash -n` parses without executing — the strongest check we may run here,
 // because executing the bundle is deliberately out of bounds for packaging.
 export function bashSyntaxCheck(bundle, { spawnImpl = spawnSync } = {}) {
-  const result = spawnImpl('bash', ['-n', '/dev/stdin'], {
+  // bash reads commands from stdin when no script argument is given; passing
+  // /dev/stdin explicitly breaks on Linux runners where fd 0 cannot be
+  // reopened through /proc (CI pipes), so keep the invocation minimal.
+  const result = spawnImpl('bash', ['-n'], {
     input: bundle,
     encoding: 'utf8',
   })
