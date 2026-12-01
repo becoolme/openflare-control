@@ -906,6 +906,24 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
       await lockCellForUpdate(client, lockedScope.cellId)
       const tx = createPlaneCellTx(client, lockedScope.cellId)
       await assertArtifactBindingResourcesExist(client, lockedScope, version.bindings ?? [])
+      // Operator/manual deployments must not be overwritten by a stale git
+      // execution. The baseline is captured in the same atomic claim update;
+      // NULL is a real first-deployment baseline, so null→null is accepted.
+      const active = await client.query(
+        'select active_version_id from plane_workers where id=$1 for update',
+        [lockedScope.workerId]
+      )
+      const currentActiveVersionId =
+        active.rows.length === 0 ? null : (active.rows[0]!.active_version_id as string | null)
+      const baselineActiveVersionId =
+        row.baseline_active_version_id == null ? null : String(row.baseline_active_version_id)
+      if (currentActiveVersionId !== baselineActiveVersionId) {
+        throw new VrtControlError(
+          409,
+          'worker active version changed while the git deployment was in flight; redeploy to retry',
+          'VRT_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED'
+        )
+      }
       await activateVersionInTransaction(tx, lockedScope.teamId, lockedScope.workerId, version)
       const revision = await publishCellInTransaction(tx, {
         cellId: lockedScope.cellId,

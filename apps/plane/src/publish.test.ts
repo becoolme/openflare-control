@@ -90,6 +90,126 @@ maybe('publishCell', () => {
     expect((await store.latestPublication(cluster))?.revision).toBe(Math.max(...revisions))
   })
 
+  it('pins the exact asset manifest and object closure while publishing', async () => {
+    const signing = resolvePlaneSigningKey('publish-test-secret-0123456789abcdef')
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const pinCell = `pubpin-${suffix}`
+    const pinTeam = `pubpt-${suffix}`
+    const workerId = `${pinTeam}:assets`
+    const versionId = `v-assets-${suffix}`
+    const manifestDigest = '2'.repeat(64)
+    const objectDigest = '3'.repeat(64)
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, pinTeam, pinCell, 'assets']
+    )
+    await pool.query('insert into plane_asset_objects (team_id, digest, bytes) values ($1,$2,1)', [
+      pinTeam,
+      objectDigest,
+    ])
+    await pool.query(
+      'insert into plane_asset_manifests (team_id, digest, total_bytes, objects) values ($1,$2,1,$3)',
+      [pinTeam, manifestDigest, JSON.stringify([{ digest: objectDigest, bytes: 1 }])]
+    )
+    await store.createVersionWithBindings({
+      workerId,
+      versionId,
+      bundleSha256: 'f'.repeat(64),
+      bundleKey: `workers/v1/bundles/${'f'.repeat(64)}`,
+      bundleBytes: 8,
+      mainModule: 'index.js',
+      modules: [],
+      compatibilityDate: '2024-01-01',
+      compatibilityFlags: [],
+      crons: [],
+      quotas: { cpuMs: 50, memoryMb: 128, subrequests: 50, outboundConnections: 16 },
+      varValues: {},
+      bindingsFingerprint: `fp-assets-${suffix}`,
+      runtimeConfigDigest: `rc-assets-${suffix}`,
+      bindings: [
+        {
+          type: 'ASSETS',
+          name: 'ASSETS',
+          resourceId: manifestDigest,
+          permissionRead: true,
+          permissionWrite: false,
+        },
+      ],
+      createdById: 'test',
+    })
+    await store.runCellTransaction(pinCell, (tx) => tx.activateVersion(workerId, versionId))
+    const revision = await publishCell(store, { cellId: pinCell, signing })
+    expect(revision).toBe(1)
+    for (const [table, digest] of [
+      ['plane_asset_manifests', manifestDigest],
+      ['plane_asset_objects', objectDigest],
+    ] as const) {
+      const result = await pool.query(
+        `select last_referenced_at from ${table} where team_id=$1 and digest=$2`,
+        [pinTeam, digest]
+      )
+      expect(result.rows[0]?.last_referenced_at).toBeTruthy()
+    }
+  })
+
+  it('rolls back a publication whose asset closure cannot be pinned', async () => {
+    const signing = resolvePlaneSigningKey('publish-test-secret-0123456789abcdef')
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const pinCell = `pubpinmissing-${suffix}`
+    const pinTeam = `pubpm-${suffix}`
+    const workerId = `${pinTeam}:assets`
+    const versionId = `v-assets-missing-${suffix}`
+    const manifestDigest = '4'.repeat(64)
+    const missingObjectDigest = '5'.repeat(64)
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, pinTeam, pinCell, 'assets']
+    )
+    await pool.query(
+      'insert into plane_asset_manifests (team_id, digest, total_bytes, objects) values ($1,$2,1,$3)',
+      [pinTeam, manifestDigest, JSON.stringify([{ digest: missingObjectDigest, bytes: 1 }])]
+    )
+    await store.createVersionWithBindings({
+      workerId,
+      versionId,
+      bundleSha256: '6'.repeat(64),
+      bundleKey: `workers/v1/bundles/${'6'.repeat(64)}`,
+      bundleBytes: 8,
+      mainModule: 'index.js',
+      modules: [],
+      compatibilityDate: '2024-01-01',
+      compatibilityFlags: [],
+      crons: [],
+      quotas: { cpuMs: 50, memoryMb: 128, subrequests: 50, outboundConnections: 16 },
+      varValues: {},
+      bindingsFingerprint: `fp-assets-missing-${suffix}`,
+      runtimeConfigDigest: `rc-assets-missing-${suffix}`,
+      bindings: [
+        {
+          type: 'ASSETS',
+          name: 'ASSETS',
+          resourceId: manifestDigest,
+          permissionRead: true,
+          permissionWrite: false,
+        },
+      ],
+      createdById: 'test',
+    })
+    await store.runCellTransaction(pinCell, (tx) => tx.activateVersion(workerId, versionId))
+
+    const error = await publishCell(store, { cellId: pinCell, signing }).catch((e: unknown) => e)
+    expect(error).toMatchObject({ status: 409, errorCode: 'VRT_ASSET_PUBLICATION_PIN_MISSING' })
+    expect(await store.latestPublication(pinCell)).toBeNull()
+    expect(
+      (
+        await pool.query(
+          'select last_referenced_at from plane_asset_manifests where team_id=$1 and digest=$2',
+          [pinTeam, manifestDigest]
+        )
+      ).rows[0]?.last_referenced_at
+    ).toBeNull()
+  })
+
   it('fails only when the publication target itself is excluded', async () => {
     const signing = resolvePlaneSigningKey('publish-test-secret-0123456789abcdef')
     const suffix = Math.random().toString(16).slice(2, 10)

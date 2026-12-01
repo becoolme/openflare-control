@@ -3,6 +3,7 @@
  * The revision is allocated under the cell row lock and the signed envelope
  * is recorded in the same transaction, so two publishes can never interleave.
  */
+import type { Pool, PoolClient } from 'pg'
 import {
   signAndRecordCellPublication,
   VrtControlError,
@@ -10,6 +11,7 @@ import {
   type VrtCellTx,
   type VrtControlStore,
 } from 'openflare-control'
+import { runPlaneCellClientTransaction } from './store.js'
 
 export interface PublishCellOptions {
   cellId: string
@@ -73,6 +75,73 @@ export async function publishCell(
   opts: PublishCellOptions
 ): Promise<number> {
   return store.runCellTransaction(opts.cellId, async (tx) => publishCellInTransaction(tx, opts))
+}
+
+export interface CellMutationPublicationTarget {
+  workerId?: string | null
+  versionId?: string
+  requestTeamId?: string
+}
+
+export interface MutateCellAndPublishOptions<T> {
+  cellId: string
+  cause: string
+  /** Static target, or one derived from the mutation result (deploys only know
+   * their version id after version admission). */
+  target?: CellMutationPublicationTarget | ((result: T) => CellMutationPublicationTarget)
+  /** Explicit deploys may request activation without publication. Lifecycle
+   * mutations leave this true so their desired-state change is never committed
+   * without the publication that propagates it. */
+  publish?: boolean
+  /** Narrow lock seam executed before the cell lock (see store.ts). */
+  beforeCellLock?: (client: PoolClient) => Promise<void>
+}
+
+export interface MutateCellAndPublishResult<T> {
+  result: T
+  revision: number | null
+}
+
+/** Transaction-scoped per-worker env serialization used before the cell lock. */
+export function lockWorkerEnvBeforeCell(workerId: string): (client: PoolClient) => Promise<void> {
+  return async (client) => {
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-env:${workerId}`])
+  }
+}
+
+/**
+ * Reference-plane mutation boundary: run caller writes and the required signed
+ * publication in one cell transaction. If signing or envelope construction
+ * fails, the mutation rolls back with the unpublished revision; if the whole
+ * transaction commits, the edge-visible mutation and its publication exist
+ * together. This is the management-path equivalent of the git artifact fence.
+ */
+export async function mutateCellAndPublish<T>(
+  deps: { pool: Pool; signing?: SnapshotSigningContext | null },
+  opts: MutateCellAndPublishOptions<T>,
+  mutate: (client: PoolClient, tx: VrtCellTx) => Promise<T>
+): Promise<MutateCellAndPublishResult<T>> {
+  return runPlaneCellClientTransaction(
+    deps.pool,
+    opts.cellId,
+    async (tx, client) => {
+      const result = await mutate(client, tx)
+      let revision: number | null = null
+      if (opts.publish !== false && deps.signing) {
+        const target = typeof opts.target === 'function' ? opts.target(result) : (opts.target ?? {})
+        revision = await publishCellInTransaction(tx, {
+          cellId: opts.cellId,
+          signing: deps.signing,
+          cause: opts.cause,
+          workerId: target.workerId ?? null,
+          versionId: target.versionId,
+          requestTeamId: target.requestTeamId,
+        })
+      }
+      return { result, revision }
+    },
+    { beforeCellLock: opts.beforeCellLock }
+  )
 }
 
 /**

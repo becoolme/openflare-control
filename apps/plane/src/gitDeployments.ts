@@ -655,6 +655,7 @@ async function expireGitDeploymentLeasesWithClient(
         `update plane_git_deployments
             set status='QUEUED', runner_id=null, claimed_at=null,
                 lease_expires_at=null, heartbeat_at=null,
+                baseline_active_version_id=null,
                 error_code=null, error_message=null, updated_at=now()
           where deployment_id=$1`,
         [deploymentId]
@@ -1088,6 +1089,9 @@ export async function claimNextGitDeployment(
           set status='CLONING', runner_id=$2, claimed_at=now(),
               heartbeat_at=now(),
               lease_expires_at=now() + ($3::int * interval '1 millisecond'),
+              baseline_active_version_id=(
+                select active_version_id from plane_workers where id=plane_git_deployments.worker_id
+              ),
               attempt_count=attempt_count+1, updated_at=now()
         where deployment_id=$1 and status='QUEUED'
         returning *`,

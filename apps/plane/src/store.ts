@@ -55,6 +55,80 @@ const mapVersion = (r: Row): VrtStoreVersion => {
   }
 }
 
+interface AssetManifestPin {
+  readonly teamId: string
+  readonly digest: string
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * Extract the exact `(tenant, manifest)` asset references that survived
+ * desired-state validation and are therefore part of the envelope about to be
+ * recorded. Malformed/non-asset entries are not pins; desired-state validation
+ * is responsible for rejecting or excluding them before this point.
+ */
+function assetManifestPinsFromEnvelope(envelope: Record<string, unknown>): AssetManifestPin[] {
+  const payload = isRecord(envelope.payload) ? envelope.payload : undefined
+  const tenants = Array.isArray(payload?.tenants) ? payload.tenants : []
+  const pins = new Map<string, AssetManifestPin>()
+  for (const tenantValue of tenants) {
+    if (!isRecord(tenantValue) || typeof tenantValue.tenantId !== 'string') continue
+    const teamId = tenantValue.tenantId
+    const workers = Array.isArray(tenantValue.workers) ? tenantValue.workers : []
+    for (const workerValue of workers) {
+      if (!isRecord(workerValue)) continue
+      const bindings = Array.isArray(workerValue.bindings) ? workerValue.bindings : []
+      for (const bindingValue of bindings) {
+        if (!isRecord(bindingValue)) continue
+        const digest = bindingValue.manifestDigest
+        if (
+          bindingValue.type === 'assets' &&
+          typeof digest === 'string' &&
+          /^[0-9a-f]{64}$/.test(digest)
+        ) {
+          pins.set(`${teamId}\0${digest}`, { teamId, digest })
+        }
+      }
+    }
+  }
+  return [...pins.values()].sort((left, right) =>
+    left.teamId === right.teamId
+      ? left.digest < right.digest
+        ? -1
+        : left.digest > right.digest
+          ? 1
+          : 0
+      : left.teamId < right.teamId
+        ? -1
+        : 1
+  )
+}
+
+function assetObjectDigests(value: unknown, manifestDigest: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new VrtControlError(
+      409,
+      `asset manifest ${manifestDigest} has invalid object metadata`,
+      'VRT_ASSET_PUBLICATION_PIN_INVALID'
+    )
+  }
+  const out = new Set<string>()
+  for (const entry of value) {
+    const digest = isRecord(entry) ? entry.digest : undefined
+    if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) {
+      throw new VrtControlError(
+        409,
+        `asset manifest ${manifestDigest} has invalid object metadata`,
+        'VRT_ASSET_PUBLICATION_PIN_INVALID'
+      )
+    }
+    out.add(digest)
+  }
+  return [...out].sort()
+}
+
 const mapPublication = (r: Row): VrtStorePublicationDetail => ({
   id: r.id as string,
   cellId: r.cell_id as string,
@@ -419,12 +493,35 @@ export class PlaneStore {
         throw new VrtControlError(409, 'Asset quota exceeded')
       }
       await client.query(
-        `insert into plane_asset_manifests (team_id, digest, total_bytes, objects)
-         values ($1,$2,$3,$4)
+        `insert into plane_asset_manifests
+           (team_id, digest, total_bytes, objects, last_referenced_at)
+         values ($1,$2,$3,$4,now())
          on conflict (team_id, digest) do update set
-           total_bytes=excluded.total_bytes, objects=excluded.objects`,
+           total_bytes=excluded.total_bytes,
+           objects=excluded.objects,
+           last_referenced_at=now()`,
         [input.teamId, input.digest, total, JSON.stringify(input.objects ?? [])]
       )
+      // Claiming a manifest is itself a use of its object closure. Pin every
+      // registered object in the same transaction so retention cannot delete
+      // bytes after the object snapshot but before this new manifest becomes
+      // visible to a later sweep.
+      const objectPins = [...new Set((input.objects ?? []).map((object) => object.digest))].sort()
+      for (const objectDigest of objectPins) {
+        const pinned = await client.query(
+          `update plane_asset_objects
+              set last_referenced_at=now()
+            where team_id=$1 and digest=$2`,
+          [input.teamId, objectDigest]
+        )
+        if ((pinned.rowCount ?? 0) !== 1) {
+          throw new VrtControlError(
+            409,
+            `Asset object is not registered: ${objectDigest}`,
+            'VRT_ASSET_OBJECT_NOT_REGISTERED'
+          )
+        }
+      }
       await client.query('commit')
     } catch (error) {
       await client.query('rollback')
@@ -445,23 +542,7 @@ export class PlaneStore {
   }
 
   async runCellTransaction<T>(clusterId: string, fn: (tx: VrtCellTx) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect()
-    try {
-      await client.query('begin')
-      await client.query(
-        'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict do nothing',
-        [clusterId]
-      )
-      await client.query('select 1 from plane_cells where cluster_id=$1 for update', [clusterId])
-      const out = await fn(new PlaneCellTx(client, clusterId) as unknown as VrtCellTx)
-      await client.query('commit')
-      return out
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
+    return runPlaneCellClientTransaction(this.pool, clusterId, (tx) => fn(tx))
   }
 
   async raiseCellRevisionFloor(
@@ -621,14 +702,34 @@ class PlaneCellTx {
   }
 
   async activateVersion(workerId: string, versionId: string): Promise<void> {
-    await this.client.query('update plane_workers set active_version_id=$2 where id=$1', [
-      workerId,
-      versionId,
-    ])
-    await this.client.query(
-      `update plane_versions set status='ACTIVE' where worker_id=$1 and version_id=$2`,
+    const worker = await this.client.query(
+      'update plane_workers set active_version_id=$2 where id=$1 returning id',
       [workerId, versionId]
     )
+    if ((worker.rowCount ?? 0) === 0) {
+      throw new VrtControlError(404, 'Worker not found', 'VRT_WORKER_NOT_FOUND')
+    }
+    if ((worker.rowCount ?? 0) !== 1) {
+      throw new VrtControlError(
+        500,
+        'worker activation did not update exactly one row',
+        'VRT_ACTIVATION_ROW_COUNT_INVALID'
+      )
+    }
+    const version = await this.client.query(
+      `update plane_versions set status='ACTIVE' where worker_id=$1 and version_id=$2 returning version_id`,
+      [workerId, versionId]
+    )
+    if ((version.rowCount ?? 0) === 0) {
+      throw new VrtControlError(404, 'Version not found', 'VRT_VERSION_NOT_FOUND')
+    }
+    if ((version.rowCount ?? 0) !== 1) {
+      throw new VrtControlError(
+        500,
+        'version activation did not update exactly one row',
+        'VRT_ACTIVATION_ROW_COUNT_INVALID'
+      )
+    }
   }
 
   /** Reference-plane-only: revalidate queue/tail references against the
@@ -1049,6 +1150,53 @@ class PlaneCellTx {
     issuedAt: Date
     expiresAt: Date
   }): Promise<VrtStorePublication> {
+    // Pin asset rows in the same transaction — and before inserting the
+    // publication row — so retention's row-lock recheck can order itself either
+    // before this first use (its delete wins and this publish fails) or after
+    // it (the pin becomes visible and the bytes survive). Updating in sorted
+    // order also gives cross-cell publications a deterministic lock order.
+    const manifestPins = assetManifestPinsFromEnvelope(input.envelope)
+    const objectPins = new Map<string, { teamId: string; digest: string }>()
+    for (const pin of manifestPins) {
+      const updated = await this.rows(
+        `update plane_asset_manifests
+            set last_referenced_at=now()
+          where team_id=$1 and digest=$2
+          returning objects`,
+        [pin.teamId, pin.digest]
+      )
+      if (updated.length !== 1) {
+        throw new VrtControlError(
+          409,
+          `asset manifest is no longer registered: ${pin.digest}`,
+          'VRT_ASSET_PUBLICATION_PIN_MISSING'
+        )
+      }
+      for (const objectDigest of assetObjectDigests(updated[0]!.objects, pin.digest)) {
+        objectPins.set(`${pin.teamId}\0${objectDigest}`, {
+          teamId: pin.teamId,
+          digest: objectDigest,
+        })
+      }
+    }
+    for (const pin of [...objectPins.values()].sort((left, right) =>
+      `${left.teamId}\0${left.digest}` < `${right.teamId}\0${right.digest}` ? -1 : 1
+    )) {
+      const updated = await this.rows(
+        `update plane_asset_objects
+            set last_referenced_at=now()
+          where team_id=$1 and digest=$2
+          returning digest`,
+        [pin.teamId, pin.digest]
+      )
+      if (updated.length !== 1) {
+        throw new VrtControlError(
+          409,
+          `asset object is no longer registered: ${pin.digest}`,
+          'VRT_ASSET_PUBLICATION_PIN_MISSING'
+        )
+      }
+    }
     const [r] = await this.rows(
       `insert into plane_publications
         (cell_id, revision, envelope, payload_digest, envelope_digest, cause, worker_id, version_id,
@@ -1090,6 +1238,43 @@ class PlaneCellTx {
  */
 export function createPlaneCellTx(client: PoolClient, cellId: string): VrtCellTx {
   return new PlaneCellTx(client, cellId) as unknown as VrtCellTx
+}
+
+/**
+ * Run a transaction that owns the cell row lock and exposes both the portable
+ * cell transaction and the underlying reference-plane client. Management
+ * mutations use this to make their database writes and the signed publication
+ * one atomic commit instead of a commit-then-publish pair.
+ *
+ * `beforeCellLock` is the controlled seam for narrower advisory locks (for
+ * example the per-worker env lock). It runs before the cell lock so every
+ * cooperating writer uses the same lock order and cannot deadlock with the
+ * artifact deployment path.
+ */
+export async function runPlaneCellClientTransaction<T>(
+  pool: Pool,
+  clusterId: string,
+  fn: (tx: VrtCellTx, client: PoolClient) => Promise<T>,
+  opts: { beforeCellLock?: (client: PoolClient) => Promise<void> } = {}
+): Promise<T> {
+  const client = await pool.connect()
+  try {
+    await client.query('begin')
+    if (opts.beforeCellLock) await opts.beforeCellLock(client)
+    await client.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict do nothing',
+      [clusterId]
+    )
+    await client.query('select 1 from plane_cells where cluster_id=$1 for update', [clusterId])
+    const out = await fn(createPlaneCellTx(client, clusterId), client)
+    await client.query('commit')
+    return out
+  } catch (error) {
+    await client.query('rollback')
+    throw error
+  } finally {
+    client.release()
+  }
 }
 
 /** Wrap the reference store so unimplemented port methods fail loudly (501). */

@@ -118,6 +118,22 @@ maybe('reference store behaviour', () => {
     expect(await store.isHostnameTaken(`free-${cluster}.example.com`)).toBe(false)
   })
 
+  it('fails activation unless the worker and version updates each affect one row', async () => {
+    const workerId = `${cluster}:strict-activation`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, cluster, cluster, 'strict-activation']
+    )
+    const error = await store
+      .runCellTransaction(cluster, (tx) => tx.activateVersion(workerId, 'missing-version'))
+      .catch((e: unknown) => e)
+    expect(error).toMatchObject({ status: 404, errorCode: 'VRT_VERSION_NOT_FOUND' })
+    expect(
+      (await pool.query('select active_version_id from plane_workers where id=$1', [workerId]))
+        .rows[0]?.active_version_id
+    ).toBeNull()
+  })
+
   it('answers unimplemented port methods with a typed 501', async () => {
     const error = await (store as unknown as { definitelyUnimplemented: () => Promise<void> })
       .definitelyUnimplemented()

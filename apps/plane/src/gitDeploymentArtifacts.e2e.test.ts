@@ -387,6 +387,108 @@ maybe('trusted-runner artifact deployment API', () => {
     expect(complete.body.data.job.status).toBe('SUCCEEDED')
   })
 
+  it('fails closed when a manual activation overtakes the in-flight deployment baseline', async () => {
+    const fixture = await createFixture()
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    const bundle = makeBundle(`baseline-${fixture.suffix}`)
+    expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
+
+    // The job was claimed while the worker had no active version. A manual
+    // deploy/activation is legitimate operator intervention and must not be
+    // overwritten by the older git execution.
+    const manualVersionId = `manual-${fixture.suffix}`
+    const manual = await api(
+      'POST',
+      `/api/v1/cells/${fixture.cell}/teams/${fixture.team}/workers/${fixture.worker}/deploy`,
+      { ...versionInput(bundle, manualVersionId), activate: true, publish: true }
+    )
+    expect(manual.status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+
+    const gitVersionId = `v-git-${fixture.suffix}`
+    const rejected = await deploy(fixture.jobId, deployBody(bundle, gitVersionId))
+    expect(rejected.status).toBe(409)
+    expect(rejected.body.error.code).toBe('VRT_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED')
+    expect(rejected.body.error.message).toContain('redeploy to retry')
+
+    const [worker] = (
+      await pool.query('select active_version_id from plane_workers where id=$1', [
+        fixture.workerId,
+      ])
+    ).rows
+    expect(worker.active_version_id).toBe(manualVersionId)
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_versions where version_id=$1', [
+          gitVersionId,
+        ])
+      ).rows[0]!.n
+    ).toBe(0)
+    const [job] = (
+      await pool.query(
+        'select status, version_id, plane_revision from plane_git_deployments where deployment_id=$1',
+        [fixture.jobId]
+      )
+    ).rows
+    expect(job).toMatchObject({ status: 'DEPLOYING', version_id: null, plane_revision: null })
+  })
+
+  it('allows activation when the non-null claim baseline is unchanged', async () => {
+    const fixture = await createFixture()
+    const bundle = makeBundle(`baseline-match-${fixture.suffix}`)
+    const upload = await raw(
+      'PUT',
+      `/api/v1/cells/${fixture.cell}/bundles/${bundle.digest}`,
+      bundle.bytes,
+      { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/octet-stream' }
+    )
+    expect(upload.status).toBe(201)
+    const baselineVersionId = `baseline-before-claim-${fixture.suffix}`
+    const manual = await api(
+      'POST',
+      `/api/v1/cells/${fixture.cell}/teams/${fixture.team}/workers/${fixture.worker}/deploy`,
+      { ...versionInput(bundle, baselineVersionId), activate: true, publish: true }
+    )
+    expect(manual.status).toBe(201)
+
+    // The baseline belongs to the later claim, not to enqueue time or to the
+    // artifact build. As long as that exact active version is still current at
+    // the activation fence, the git deployment is the next version rather than
+    // an overwrite of operator intervention.
+    await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    expect(
+      (
+        await pool.query(
+          'select baseline_active_version_id from plane_git_deployments where deployment_id=$1',
+          [fixture.jobId]
+        )
+      ).rows[0]?.baseline_active_version_id
+    ).toBe(baselineVersionId)
+    // The git deployment must carry genuinely new content — reusing the
+    // baseline bundle bytes would dedupe onto the existing version row.
+    const gitBundle = makeBundle(`baseline-match-git-${fixture.suffix}`)
+    const gitStoreUpload = await raw(
+      'PUT',
+      `/api/v1/cells/${fixture.cell}/bundles/${gitBundle.digest}`,
+      gitBundle.bytes,
+      { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/octet-stream' }
+    )
+    expect(gitStoreUpload.status).toBe(201)
+    expect((await uploadBundle(fixture.jobId, gitBundle)).status).toBe(201)
+    await transition(fixture.jobId, 'DEPLOYING')
+    const gitVersionId = `v-git-baseline-${fixture.suffix}`
+    const deployed = await deploy(fixture.jobId, deployBody(gitBundle, gitVersionId))
+    expect(deployed.status).toBe(201)
+    expect(deployed.body.data.activated).toBe(true)
+    expect(
+      (
+        await pool.query('select active_version_id from plane_workers where id=$1', [
+          fixture.workerId,
+        ])
+      ).rows[0]?.active_version_id
+    ).toBe(gitVersionId)
+  })
+
   it('uses the same version/admission pipeline shape as the management deploy endpoint', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')

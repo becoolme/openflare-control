@@ -14,7 +14,7 @@ import {
   validateCustomHostname,
   workerId,
 } from './context.js'
-import { autoPublishCell } from '../publish.js'
+import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 
 async function assertEnvNameAvailable(
   client: PoolClient,
@@ -101,64 +101,45 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     const k = c.req.param('key')
     parse(key, k)
     const body = parse(z.object({ value: z.string() }).strict(), await readJson(c))
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      // Serialize env-name claims per worker: the cross-table check and the
-      // insert must hold the same lock or a var and a secret can race into
-      // the same name.
-      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-env:${worker(c)}`])
-      await assertEnvNameAvailable(client, worker(c), k, 'var')
-      await client.query(
-        `insert into plane_vars (worker_id, key, value) values ($1,$2,$3)
-         on conflict (worker_id, key) do update set value=excluded.value`,
-        [worker(c), k, body.value]
-      )
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
-    const revision = await autoPublishCell(
+    const mutation = await mutateCellAndPublish(
       deps,
-      c.req.param('cellId'),
-      'CONFIG',
-      worker(c),
-      c.req.param('teamId')
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: worker(c), requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(worker(c)),
+      },
+      async (client) => {
+        await assertEnvNameAvailable(client, worker(c), k, 'var')
+        await client.query(
+          `insert into plane_vars (worker_id, key, value) values ($1,$2,$3)
+           on conflict (worker_id, key) do update set value=excluded.value`,
+          [worker(c), k, body.value]
+        )
+      }
     )
-    return c.json({ data: { key: k, value: body.value, revision } })
+    return c.json({ data: { key: k, value: body.value, revision: mutation.revision } })
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
     await assertWorkerOnCell(c)
     const id = worker(c)
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      // Deletes must use the same per-worker env serialization as upserts:
-      // artifact deployment holds this lock across activation+publication.
-      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-env:${id}`])
-      await client.query('delete from plane_vars where worker_id=$1 and key=$2', [
-        id,
-        c.req.param('key'),
-      ])
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
-    const revision = await autoPublishCell(
+    const mutation = await mutateCellAndPublish(
       deps,
-      c.req.param('cellId'),
-      'CONFIG',
-      id,
-      c.req.param('teamId')
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: id, requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) => {
+        await client.query('delete from plane_vars where worker_id=$1 and key=$2', [
+          id,
+          c.req.param('key'),
+        ])
+      }
     )
-    return c.json({ data: { deleted: true, revision } })
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets', async (c) => {
@@ -174,59 +155,45 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     const k = c.req.param('key')
     parse(key, k)
     const body = parse(z.object({ value: z.string() }).strict(), await readJson(c))
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-env:${worker(c)}`])
-      await assertEnvNameAvailable(client, worker(c), k, 'secret')
-      await client.query(
-        `insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)
-         on conflict (worker_id, key) do update set value=excluded.value`,
-        [worker(c), k, deps.secrets.encrypt(body.value)]
-      )
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
-    const revision = await autoPublishCell(
+    const mutation = await mutateCellAndPublish(
       deps,
-      c.req.param('cellId'),
-      'CONFIG',
-      worker(c),
-      c.req.param('teamId')
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: worker(c), requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(worker(c)),
+      },
+      async (client) => {
+        await assertEnvNameAvailable(client, worker(c), k, 'secret')
+        await client.query(
+          `insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)
+           on conflict (worker_id, key) do update set value=excluded.value`,
+          [worker(c), k, deps.secrets.encrypt(body.value)]
+        )
+      }
     )
-    return c.json({ data: { key: k, revision } })
+    return c.json({ data: { key: k, revision: mutation.revision } })
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
     await assertWorkerOnCell(c)
     const id = worker(c)
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-env:${id}`])
-      await client.query('delete from plane_secrets where worker_id=$1 and key=$2', [
-        id,
-        c.req.param('key'),
-      ])
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
-    const revision = await autoPublishCell(
+    const mutation = await mutateCellAndPublish(
       deps,
-      c.req.param('cellId'),
-      'CONFIG',
-      id,
-      c.req.param('teamId')
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: id, requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) => {
+        await client.query('delete from plane_secrets where worker_id=$1 and key=$2', [
+          id,
+          c.req.param('key'),
+        ])
+      }
     )
-    return c.json({ data: { deleted: true, revision } })
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames', async (c) => {
@@ -248,24 +215,24 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     if (await deps.store.isHostnameTaken(normalized, { excludeWorkerId: id })) {
       throw new VrtControlError(409, 'Hostname already claimed', 'VRT_HOSTNAME_TAKEN')
     }
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      await claimHostname(client, {
-        workerId: id,
-        hostname: normalized,
-        status: 'VERIFIED',
-        kind: 'CUSTOM',
-      })
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback').catch(() => {})
-      throw error
-    } finally {
-      client.release()
-    }
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id, c.req.param('teamId'))
-    return c.json({ data: { hostname: normalized, revision } }, 201)
+    const mutation = await mutateCellAndPublish(
+      deps,
+      {
+        cellId: cell,
+        cause: 'CONFIG',
+        target: { workerId: id, requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) => {
+        await claimHostname(client, {
+          workerId: id,
+          hostname: normalized,
+          status: 'VERIFIED',
+          kind: 'CUSTOM',
+        })
+      }
+    )
+    return c.json({ data: { hostname: normalized, revision: mutation.revision } }, 201)
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames/:hostname', async (c) => {
@@ -274,18 +241,22 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     // create-time reserved-label policy, so a legacy reserved row can still
     // be removed through the same API.
     const normalized = normalizeHostname(c.req.param('hostname'))
-    const deleted = await deps.pool.query(
-      'delete from plane_hostnames where worker_id=$1 and hostname=$2',
-      [worker(c), normalized]
-    )
-    if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hostname not found')
-    const revision = await autoPublishCell(
+    const mutation = await mutateCellAndPublish(
       deps,
-      c.req.param('cellId'),
-      'CONFIG',
-      worker(c),
-      c.req.param('teamId')
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: worker(c), requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(worker(c)),
+      },
+      async (client) => {
+        const deleted = await client.query(
+          'delete from plane_hostnames where worker_id=$1 and hostname=$2',
+          [worker(c), normalized]
+        )
+        if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hostname not found')
+      }
     )
-    return c.json({ data: { deleted: true, revision } })
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 }

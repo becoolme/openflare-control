@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { MemoryAssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
+import { createPlaneStore } from './store.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -17,6 +18,8 @@ maybe('asset retention', () => {
   const deadManifest = sha('dead')
   const liveObject = sha('live-object')
   const deadObject = sha('dead-object')
+  const pinnedManifest = sha(`pinned-${suffix}`)
+  const pinnedObject = sha(`pinned-object-${suffix}`)
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
@@ -30,6 +33,12 @@ maybe('asset retention', () => {
     await pool.query(`create table if not exists plane_asset_objects (
       team_id text not null, digest text not null, bytes bigint not null,
       created_at timestamptz not null default now(), primary key (team_id, digest))`)
+    await pool.query(
+      'alter table plane_asset_manifests add column if not exists last_referenced_at timestamptz'
+    )
+    await pool.query(
+      'alter table plane_asset_objects add column if not exists last_referenced_at timestamptz'
+    )
     await pool.query(
       `create table if not exists plane_publications (
         id uuid primary key default gen_random_uuid(), cell_id text not null, revision bigint not null,
@@ -74,6 +83,18 @@ maybe('asset retention', () => {
         [team, digest]
       )
     }
+    await pool.query(
+      `insert into plane_asset_manifests
+         (team_id, digest, total_bytes, objects, created_at, last_referenced_at)
+       values ($1,$2,1,'[]',now() - interval '30 days',now())`,
+      [team, pinnedManifest]
+    )
+    await pool.query(
+      `insert into plane_asset_objects
+         (team_id, digest, bytes, created_at, last_referenced_at)
+       values ($1,$2,1,now() - interval '30 days',now())`,
+      [team, pinnedObject]
+    )
   })
   afterAll(async () => {
     await pool.end()
@@ -108,6 +129,68 @@ maybe('asset retention', () => {
         ])
       ).rowCount
     ).toBe(0)
+    // A first publication/claim inside the retention window pins old rows even
+    // though their original upload timestamps are expired.
+    for (const [table, digest] of [
+      ['plane_asset_manifests', pinnedManifest],
+      ['plane_asset_objects', pinnedObject],
+    ] as const) {
+      expect(
+        (await pool.query(`select 1 from ${table} where team_id=$1 and digest=$2`, [team, digest]))
+          .rowCount
+      ).toBe(1)
+    }
+  })
+
+  it('claiming an expired manifest repins the manifest and object closure', async () => {
+    const manifest = sha(`claim-${suffix}`)
+    const object = sha(`claim-object-${suffix}`)
+    await pool.query(
+      `insert into plane_asset_objects
+         (team_id, digest, bytes, created_at, last_referenced_at)
+       values ($1,$2,1,now() - interval '30 days',now() - interval '30 days')`,
+      [team, object]
+    )
+    await pool.query(
+      `insert into plane_asset_manifests
+         (team_id, digest, total_bytes, objects, created_at, last_referenced_at)
+       values ($1,$2,1,$3,now() - interval '30 days',now() - interval '30 days')`,
+      [team, manifest, JSON.stringify([{ digest: object, bytes: 1 }])]
+    )
+
+    await createPlaneStore(pool).claimAssetsManifest({
+      digest: manifest,
+      teamId: team,
+      workerId: `${team}:worker`,
+      objects: [{ digest: object, bytes: 1 }],
+      totalBytes: 1,
+      quotaBytes: 1024,
+    })
+    for (const [table, digest] of [
+      ['plane_asset_manifests', manifest],
+      ['plane_asset_objects', object],
+    ] as const) {
+      expect(
+        (
+          await pool.query(
+            `select last_referenced_at > now() - interval '1 day' as fresh
+               from ${table} where team_id=$1 and digest=$2`,
+            [team, digest]
+          )
+        ).rows[0]?.fresh
+      ).toBe(true)
+    }
+
+    await pruneAssets(pool, new MemoryAssetStore(), 7)
+    for (const [table, digest] of [
+      ['plane_asset_manifests', manifest],
+      ['plane_asset_objects', object],
+    ] as const) {
+      expect(
+        (await pool.query(`select 1 from ${table} where team_id=$1 and digest=$2`, [team, digest]))
+          .rowCount
+      ).toBe(1)
+    }
   })
 
   it('reclaims rows with corrupt stored digests instead of aborting the sweep', async () => {
