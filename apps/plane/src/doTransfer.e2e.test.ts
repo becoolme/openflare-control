@@ -473,6 +473,44 @@ maybe('durable object transfer lifecycle e2e', () => {
       )
     }
 
+    for (const name of ['tomb-wsrc', 'tomb-wdst']) {
+      expect(
+        (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name })).status
+      ).toBe(201)
+    }
+    const workerMoving = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/tomb-wsrc/durable-object-classes`,
+      { className: 'WorkerMovingDO' }
+    )
+    expect(workerMoving.status).toBe(201)
+    const workerMovingKey = workerMoving.body.data.uniqueKey
+    expect(
+      (
+        await migrate('tomb-wdst', {
+          transferredClasses: [
+            { from: 'WorkerMovingDO', fromScript: 'tomb-wsrc', to: 'WorkerMovedDO' },
+          ],
+        })
+      ).status
+    ).toBe(200)
+    const transferredWorkerDelete = await call(
+      'DELETE',
+      `/api/v1/cells/${cell}/teams/${team}/workers/tomb-wdst`
+    )
+    expect(transferredWorkerDelete.status).toBe(200)
+    payload = (await desired()).payload
+    for (const worker of ['tomb-wsrc', 'tomb-wdst']) {
+      expect(payload.deletions).toContainEqual(
+        expect.objectContaining({
+          tenantId: team,
+          workerId: `${team}:${worker}`,
+          classKey: workerMovingKey,
+          revision: transferredWorkerDelete.body.data.revision,
+        })
+      )
+    }
+
     const owned = await call(
       'POST',
       `/api/v1/cells/${cell}/teams/${team}/workers/del-worker/durable-object-classes`,
