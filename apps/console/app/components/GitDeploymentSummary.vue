@@ -34,6 +34,13 @@ const cancelRequested = computed(
   () => props.job !== null && gitDeploymentCancelRequested(props.job)
 )
 const buildLogTail = computed(() => (props.job ? gitDeploymentBuildLogTail(props.job) : null))
+// Whitespace-exact label lives in a computed so template reformatting can
+// never alter the rendered copy.
+const buildLogTailLabel = computed(() =>
+  buildLogTail.value?.outputTruncated
+    ? 'Build output tail · partial · truncated'
+    : 'Build output tail · partial'
+)
 </script>
 
 <template>
@@ -87,9 +94,7 @@ const buildLogTail = computed(() => (props.job ? gitDeploymentBuildLogTail(props
     </div>
     <div v-if="buildLogTail" style="display: flex; flex-direction: column; gap: 6px">
       <div class="muted" style="font-size: 12px">
-        Build output tail · partial<template v-if="buildLogTail.outputTruncated">
-          · truncated</template
-        >
+        {{ buildLogTailLabel }}
       </div>
       <div v-if="buildLogTail.omitted === 'too-large'" class="muted" style="font-size: 12.5px">
         Output omitted
