@@ -70,7 +70,7 @@ function makeFixture({
   const staticConfig = join(configRoot, 'config', 'traefik.yml')
   const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
   mkdirSync(join(configRoot, 'secrets'), { recursive: true })
-  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token']) {
+  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token', 'database_url']) {
     writeFileSync(join(configRoot, 'secrets', name), `${name}-fixture`, { mode: 0o600 })
     chmodSync(join(configRoot, 'secrets', name), 0o600)
   }
@@ -874,7 +874,7 @@ function contractFixture() {
   mkdirSync(join(configRoot, 'secrets'), { recursive: true })
   mkdirSync(dirname(envFile), { recursive: true })
   writeFileSync(staticConfig, 'entryPoints: {}\n')
-  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token']) {
+  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token', 'database_url']) {
     writeFileSync(join(configRoot, 'secrets', name), `${name}-fixture`, { mode: 0o600 })
     chmodSync(join(configRoot, 'secrets', name), 0o600)
   }
