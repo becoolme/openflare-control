@@ -286,10 +286,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - id: contract
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: becoolme/openflare
           path: openflare
+          # Pin the same contract revision as every other lane — an unpinned
+          # floating checkout can drift from the contract this branch tests.
+          ref: ${{ steps.contract.outputs.sha }}
       - uses: pnpm/action-setup@v4
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v4
