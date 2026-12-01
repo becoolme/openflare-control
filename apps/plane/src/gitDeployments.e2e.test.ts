@@ -1069,6 +1069,45 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(new Set(claimedIds).size).toBe(2)
   })
 
+  it('captures the worker active-version baseline at every claim', async () => {
+    const fixture = await createFixture()
+    await pool.query('update plane_workers set active_version_id=$2 where id=$1', [
+      fixture.workerId,
+      'manual-before-first-claim',
+    ])
+    const enqueued = await webhook(payloadFor(fixture, commitSha()))
+    const deploymentId = enqueued.body.data.deploymentId
+    const first = await api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'runner-a' })
+    expect(first.body.data.job.deploymentId).toBe(deploymentId)
+    expect(
+      (
+        await pool.query(
+          'select baseline_active_version_id from plane_git_deployments where deployment_id=$1',
+          [deploymentId]
+        )
+      ).rows[0]?.baseline_active_version_id
+    ).toBe('manual-before-first-claim')
+
+    // A reclaimed attempt must not retain the first execution's stale fence.
+    await pool.query('update plane_workers set active_version_id=$2 where id=$1', [
+      fixture.workerId,
+      'manual-before-reclaim',
+    ])
+    await expireLease(deploymentId)
+    const second = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'runner-b',
+    })
+    expect(second.body.data.job.deploymentId).toBe(deploymentId)
+    expect(
+      (
+        await pool.query(
+          'select baseline_active_version_id from plane_git_deployments where deployment_id=$1',
+          [deploymentId]
+        )
+      ).rows[0]?.baseline_active_version_id
+    ).toBe('manual-before-reclaim')
+  })
+
   it('extends execution leases through heartbeat and state updates without heartbeat event noise', async () => {
     const fixture = await createFixture()
     const enqueued = await webhook(payloadFor(fixture, commitSha()))

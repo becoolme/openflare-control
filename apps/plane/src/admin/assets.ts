@@ -100,8 +100,11 @@ export async function uploadPlaneAssetObject(
       throw new VrtControlError(409, 'Asset quota exceeded')
     }
     await client.query(
-      `insert into plane_asset_objects (team_id, digest, bytes) values ($1,$2,$3)
-       on conflict (team_id, digest) do update set bytes=excluded.bytes`,
+      `insert into plane_asset_objects (team_id, digest, bytes, last_referenced_at)
+       values ($1,$2,$3,now())
+       on conflict (team_id, digest) do update set
+         bytes=excluded.bytes,
+         last_referenced_at=now()`,
       [team, d, bytes.byteLength]
     )
     await store.putObject(team, d, bytes)

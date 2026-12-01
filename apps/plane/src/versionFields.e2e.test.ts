@@ -195,15 +195,26 @@ maybe('version-scoped fields', () => {
 
     const created = await create(`v-${suffix}`)
     expect(created.status).toBe(201)
-    expect(
-      (
-        await call(
-          'POST',
-          `${base}/teams/${team}/workers/${worker}/versions/v-${suffix}/activate`,
-          {}
-        )
-      ).status
-    ).toBe(200)
+    // Asset activation publication now pins the exact manifest closure it
+    // signs, so this fixture must register the digest instead of using an
+    // opaque never-uploaded value.
+    const assetDigest = 'a'.repeat(64)
+    await pool.query(
+      `insert into plane_asset_objects (team_id, digest, bytes) values ($1,$2,1)
+       on conflict (team_id, digest) do nothing`,
+      [team, assetDigest]
+    )
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects)
+       values ($1,$2,1,$3) on conflict (team_id, digest) do nothing`,
+      [team, assetDigest, JSON.stringify([{ digest: assetDigest, bytes: 1 }])]
+    )
+    const activation = await call(
+      'POST',
+      `${base}/teams/${team}/workers/${worker}/versions/v-${suffix}/activate`,
+      {}
+    )
+    expect(activation.status).toBe(200)
 
     const published = await call('POST', `${base}/publish`, { cause: 'FIELDS' })
     expect(published.status).toBe(201)

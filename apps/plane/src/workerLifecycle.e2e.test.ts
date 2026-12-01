@@ -215,4 +215,80 @@ maybe('worker lifecycle e2e', () => {
     expect((await call('POST', `${base}/publish`, { cause: 'TEST' })).status).toBe(201)
     expect(await desiredWorkerIds()).not.toContain(id)
   })
+
+  it('serializes a tail-target delete against activation of a referencing version', async () => {
+    const target = `race-target-${suffix}`
+    const source = `race-source-${suffix}`
+    const targetId = `${team}:${target}`
+    const sourceId = `${team}:${source}`
+    for (const name of [target, source]) {
+      expect((await call('POST', `${base}/workers`, { teamId: team, name })).status).toBe(201)
+    }
+    const bytes = new TextEncoder().encode(`export default { fetch: () => new Response('race') }`)
+    const digest = sha256(bytes)
+    expect(
+      (
+        await app.request(`${base}/bundles/${digest}`, {
+          method: 'PUT',
+          headers: auth,
+          body: bytes,
+        })
+      ).status
+    ).toBe(201)
+
+    const targetVersion = `race-target-v-${suffix}`
+    const targetDeploy = await call('POST', `${base}/teams/${team}/workers/${target}/deploy`, {
+      versionId: targetVersion,
+      bundleSha256: digest,
+      bundleBytes: bytes.byteLength,
+      vars: {},
+      bindings: [],
+      activate: true,
+      publish: true,
+    })
+    expect(targetDeploy.status).toBe(201)
+
+    const sourceVersion = `race-source-v-${suffix}`
+    const sourceDeploy = await call('POST', `${base}/teams/${team}/workers/${source}/deploy`, {
+      versionId: sourceVersion,
+      bundleSha256: digest,
+      bundleBytes: bytes.byteLength,
+      vars: {},
+      bindings: [],
+      tailConsumers: [targetId],
+      activate: false,
+      publish: false,
+    })
+    expect(sourceDeploy.status).toBe(201)
+
+    const [deleted, activated] = await Promise.all([
+      call('DELETE', `${base}/teams/${team}/workers/${target}`),
+      call(
+        'POST',
+        `${base}/teams/${team}/workers/${source}/versions/${sourceVersion}/activate`,
+        {}
+      ),
+    ])
+    // Exactly one externally visible ordering is legal: either the activation
+    // commits first and deletion sees the tail reference, or deletion commits
+    // first and activation's in-transaction target revalidation fails.
+    if (activated.status === 200) {
+      expect(deleted.status).toBe(409)
+      expect(
+        (await pool.query('select count(*)::int as n from plane_workers where id=$1', [targetId]))
+          .rows[0]!.n
+      ).toBe(1)
+    } else {
+      expect(activated.status).toBe(409)
+      expect(deleted.status).toBe(200)
+      expect(
+        (await pool.query('select count(*)::int as n from plane_workers where id=$1', [targetId]))
+          .rows[0]!.n
+      ).toBe(0)
+      expect(
+        (await pool.query('select active_version_id from plane_workers where id=$1', [sourceId]))
+          .rows[0]?.active_version_id
+      ).toBeNull()
+    }
+  })
 })

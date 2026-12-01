@@ -265,6 +265,16 @@ alter table plane_git_deployments
   add column if not exists heartbeat_at timestamptz;
 alter table plane_git_deployments
   add column if not exists cancel_requested_at timestamptz;
+-- Activation baseline captured when a runner claims the job. NULL is a valid
+-- first-deployment baseline, so the column alone is not a presence flag; every
+-- new claim writes it (possibly NULL) and lease requeue clears it for capture
+-- by the next claim.
+alter table plane_git_deployments
+  add column if not exists baseline_active_version_id text;
+-- Rows already in flight when this column is introduced cannot recover their
+-- historical claim-time baseline. They intentionally fail closed at the
+-- activation fence unless the active version is still NULL; a requeued or newly
+-- claimed job captures a real baseline.
 update plane_git_deployments
    set lease_expires_at = now() + interval '15 minutes',
        heartbeat_at = coalesce(heartbeat_at, updated_at)
@@ -328,6 +338,10 @@ create table if not exists plane_asset_objects (
   digest text not null,
   bytes bigint not null check (bytes >= 0),
   created_at timestamptz not null default now(),
+  -- Latest upload, manifest-claim, or publication use. GC treats a timestamp
+  -- inside the retention window as a pin; older timestamps age out normally
+  -- once no retained publication/manifest references the object.
+  last_referenced_at timestamptz,
   primary key (team_id, digest)
 );
 
@@ -337,8 +351,17 @@ create table if not exists plane_asset_manifests (
   total_bytes bigint not null default 0,
   objects jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
+  -- Refreshed when the manifest is claimed and in the same transaction as a
+  -- publication that references it. The row lock ordering this creates is the
+  -- GC/publication serialization point for first use of an expired manifest.
+  last_referenced_at timestamptz,
   primary key (team_id, digest)
 );
+
+alter table plane_asset_objects
+  add column if not exists last_referenced_at timestamptz;
+alter table plane_asset_manifests
+  add column if not exists last_referenced_at timestamptz;
 
 create table if not exists plane_bundle_objects (
   digest text primary key,

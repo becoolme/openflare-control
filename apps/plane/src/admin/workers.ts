@@ -17,7 +17,7 @@ import {
   type VrtCreateVersionInput,
   type VrtQueueConsumerDraft,
 } from 'openflare-control'
-import { autoPublishCell, publishCell } from '../publish.js'
+import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { bindingsSchema } from './bindingSchema.js'
 import {
   type AdminDeps,
@@ -568,25 +568,23 @@ export async function createVersion(
 }
 
 async function isWorkflowTarget(
-  deps: AdminDeps,
+  client: PoolClient,
   cell: string,
   targetWorkerId: string
 ): Promise<boolean> {
-  const [row] = await rows(
-    deps,
+  const result = await client.query(
     'select 1 from plane_workflows where cluster_id=$1 and service_worker_id=$2 limit 1',
     [cell, targetWorkerId]
   )
-  return Boolean(row)
+  return result.rows.length > 0
 }
 
 async function isActiveTailTarget(
-  deps: AdminDeps,
+  client: PoolClient,
   cell: string,
   targetWorkerId: string
 ): Promise<boolean> {
-  const [row] = await rows(
-    deps,
+  const result = await client.query(
     `select 1
        from plane_workers w
        join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
@@ -596,7 +594,7 @@ async function isActiveTailTarget(
       limit 1`,
     [cell, targetWorkerId]
   )
-  return Boolean(row)
+  return result.rows.length > 0
 }
 
 /** Activate a version and replace its render-input vars atomically. The
@@ -616,6 +614,9 @@ export interface ActivatableVersion {
   readonly tailConsumers?: readonly string[] | null
   readonly streamingTailConsumers?: readonly string[] | null
 }
+
+type VersionCreationResult = Awaited<ReturnType<typeof createVersion>>
+type DeployMutationResult = VersionCreationResult & { activated: boolean }
 
 /**
  * Activate inside a caller-supplied cell transaction. This is the exact
@@ -647,16 +648,30 @@ export async function activateVersionInTransaction(
   await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
 }
 
-async function activateVersionWithVars(
+async function activateVersionWithVarsAndPublish(
   deps: AdminDeps,
   cell: string,
   teamIdValue: string,
   workerIdToActivate: string,
   version: ActivatableVersion
-): Promise<void> {
-  await deps.store.runCellTransaction(cell, async (tx) => {
-    await activateVersionInTransaction(tx, teamIdValue, workerIdToActivate, version)
-  })
+): Promise<number | null> {
+  const mutation = await mutateCellAndPublish(
+    deps,
+    {
+      cellId: cell,
+      cause: 'ACTIVATE',
+      target: {
+        workerId: workerIdToActivate,
+        versionId: version.versionId,
+        requestTeamId: teamIdValue,
+      },
+      beforeCellLock: lockWorkerEnvBeforeCell(workerIdToActivate),
+    },
+    async (_client, tx) => {
+      await activateVersionInTransaction(tx, teamIdValue, workerIdToActivate, version)
+    }
+  )
+  return mutation.revision
 }
 
 export function registerWorkers(app: Hono, deps: AdminDeps): void {
@@ -855,69 +870,98 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    if (body.status !== undefined && body.status !== 'ACTIVE') {
-      if (await isActiveTailTarget(deps, cell, id)) {
-        throw new VrtControlError(409, 'Worker is an active tail consumer')
-      }
-      if (await isWorkflowTarget(deps, cell, id)) {
-        throw new VrtControlError(409, 'Worker is the target of a workflow binding')
-      }
-    }
-    const [worker] = await rows(
+    const mutation = await mutateCellAndPublish(
       deps,
-      `update plane_workers set
-         entrypoint = coalesce($3, entrypoint),
-         compatibility_date = coalesce($4, compatibility_date),
-         status = coalesce($5, status)
-       where id=$1 and cluster_id=$2 returning *`,
-      [id, cell, body.entrypoint ?? null, body.compatibilityDate ?? null, body.status ?? null]
+      {
+        cellId: cell,
+        cause: 'CONFIG',
+        target: { workerId: id, requestTeamId: team },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) => {
+        const locked = await client.query(
+          'select id from plane_workers where id=$1 and cluster_id=$2 for update',
+          [id, cell]
+        )
+        if (locked.rows.length === 0) throw new VrtControlError(404, 'Worker not found')
+        if (body.status !== undefined && body.status !== 'ACTIVE') {
+          // The worker row lock is the serialization point with activation:
+          // once it is acquired, either a referencing activation is already
+          // visible here or a later activation blocks and then fails its own
+          // target-state revalidation.
+          if (await isActiveTailTarget(client, cell, id)) {
+            throw new VrtControlError(409, 'Worker is an active tail consumer')
+          }
+          if (await isWorkflowTarget(client, cell, id)) {
+            throw new VrtControlError(409, 'Worker is the target of a workflow binding')
+          }
+        }
+        const updated = await client.query(
+          `update plane_workers set
+             entrypoint = coalesce($3, entrypoint),
+             compatibility_date = coalesce($4, compatibility_date),
+             status = coalesce($5, status)
+           where id=$1 and cluster_id=$2 returning *`,
+          [id, cell, body.entrypoint ?? null, body.compatibilityDate ?? null, body.status ?? null]
+        )
+        return updated.rows[0]!
+      }
     )
-    if (!worker) throw new VrtControlError(404, 'Worker not found')
-    // Suspending must stop traffic and resuming must restore it: republish.
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id, team)
-    return c.json({ data: { worker: mapWorker(worker), revision } })
+    return c.json({ data: { worker: mapWorker(mutation.result), revision: mutation.revision } })
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const id = workerId(team, name)
-    if (await isActiveTailTarget(deps, cell, id)) {
-      throw new VrtControlError(409, 'Worker is an active tail consumer')
-    }
-    if (await isWorkflowTarget(deps, cell, id)) {
-      throw new VrtControlError(409, 'Worker is the target of a workflow binding')
-    }
-    const [transferSource] = await rows(
+    const mutation = await mutateCellAndPublish(
       deps,
-      'select 1 from plane_do_classes where transfer_from_worker_id=$1 limit 1',
-      [id]
+      {
+        cellId: cell,
+        cause: 'DELETE',
+        target: { workerId: id, requestTeamId: team },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) => {
+        // Lock the worker before any dependency predicate is evaluated. An
+        // activation that references this worker takes a SHARE lock on the same
+        // row; whichever transaction wins the row-lock race rechecks the other
+        // transaction's committed state instead of using a stale precheck.
+        const locked = await client.query(
+          'select id from plane_workers where id=$1 and cluster_id=$2 for update',
+          [id, cell]
+        )
+        if (locked.rows.length === 0) throw new VrtControlError(404, 'Worker not found')
+        if (await isActiveTailTarget(client, cell, id)) {
+          throw new VrtControlError(409, 'Worker is an active tail consumer')
+        }
+        if (await isWorkflowTarget(client, cell, id)) {
+          throw new VrtControlError(409, 'Worker is the target of a workflow binding')
+        }
+        const transferSource = await client.query(
+          'select 1 from plane_do_classes where transfer_from_worker_id=$1 limit 1',
+          [id]
+        )
+        if (transferSource.rows.length > 0) {
+          throw new VrtControlError(409, 'Worker is a DO class transfer source')
+        }
+        const deleted = await client.query(
+          'delete from plane_workers where id=$1 and cluster_id=$2',
+          [id, cell]
+        )
+        if ((deleted.rowCount ?? 0) !== 1) {
+          throw new VrtControlError(
+            500,
+            'worker deletion did not delete exactly one row',
+            'VRT_WORKER_DELETE_ROW_COUNT_INVALID'
+          )
+        }
+        // Ops for this worker (WF_*, worker-scoped) key on the deterministic
+        // `team:name` id — leave them and a same-named worker inherits the
+        // dead worker's queued/resulted ops.
+        await client.query('delete from plane_cell_ops where worker_id=$1', [id])
+      }
     )
-    if (transferSource) {
-      throw new VrtControlError(409, 'Worker is a DO class transfer source')
-    }
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      const deleted = await client.query(
-        'delete from plane_workers where id=$1 and cluster_id=$2',
-        [id, cell]
-      )
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'Worker not found')
-      // Ops for this worker (WF_*, worker-scoped) key on the deterministic
-      // `team:name` id — leave them and a same-named worker inherits the
-      // dead worker's queued/resulted ops.
-      await client.query('delete from plane_cell_ops where worker_id=$1', [id])
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
-    // Deleting a worker must stop it from serving: without a publication the
-    // cell keeps the worker in its desired state indefinitely.
-    const revision = await autoPublishCell(deps, cell, 'DELETE', id, team)
-    return c.json({ data: { deleted: true, revision } })
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/versions', async (c) => {
@@ -955,24 +999,33 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     if (body.publish && !deps.signing) {
       throw new VrtControlError(501, 'Signing is not configured')
     }
-    const { version, created } = await createVersion(deps, id, body)
-    let activated = false
-    let revision: number | null = null
-    if (body.activate) {
-      await activateVersionWithVars(deps, cell, team, id, version)
-      activated = true
-    }
-    if (body.publish) {
-      revision = await publishCell(deps.store, {
+    const mutation = await mutateCellAndPublish<DeployMutationResult>(
+      deps,
+      {
         cellId: cell,
-        signing: deps.signing!,
         cause: 'DEPLOY',
-        workerId: id,
-        versionId: version.versionId,
-        requestTeamId: team,
-      })
-    }
-    return c.json({ data: { version, created, activated, revision } }, created ? 201 : 200)
+        publish: body.publish,
+        target: (result) => ({
+          workerId: id,
+          versionId: result.version.versionId,
+          requestTeamId: team,
+        }),
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client, tx) => {
+        const { version, created } = await createVersion(deps, id, body, { client })
+        let activated = false
+        if (body.activate) {
+          await activateVersionInTransaction(tx, team, id, version)
+          activated = true
+        }
+        return { version, created, activated }
+      }
+    )
+    return c.json(
+      { data: { ...mutation.result, revision: mutation.revision } },
+      mutation.result.created ? 201 : 200
+    )
   })
 
   app.post(
@@ -988,8 +1041,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       if (!worker) throw new VrtControlError(404, 'Worker not found')
       const version = await deps.store.getVersionByVersionId(id, versionId)
       if (!version) throw new VrtControlError(404, 'Version not found')
-      await activateVersionWithVars(deps, cell, team, id, version)
-      const revision = await autoPublishCell(deps, cell, 'ACTIVATE', id, team)
+      const revision = await activateVersionWithVarsAndPublish(deps, cell, team, id, version)
       return c.json({ data: { workerId: id, versionId, activated: true, revision } })
     }
   )
@@ -1059,13 +1111,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
      * page is the source of truth for them: unless the request explicitly
      * declares vars (even empty), the version inherits the worker's current
      * rows, matching what the dashboard does on redeploy. */
-    if (!clientSentVars) {
-      const current = await deps.store.listVars(id)
-      if (current.length > 0) {
-        rest.vars = Object.fromEntries(current.map((row) => [row.key, row.value]))
-      }
-    }
-    const versionInput: VersionBody = {
+    const baseVersionInput: VersionBody = {
       ...rest,
       versionId: versionId ?? `v-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,
       bundleSha256: bundle.digest,
@@ -1073,26 +1119,46 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       mainModule,
       modules: sourceModules.map((m) => m.name),
     }
-    const { version, created } = await createVersion(deps, id, versionInput)
-    let activated = false
-    let revision: number | null = null
-    if (activate) {
-      await activateVersionWithVars(deps, cell, team, id, version)
-      activated = true
-    }
-    if (publish) {
-      revision = await publishCell(deps.store, {
+    const mutation = await mutateCellAndPublish<DeployMutationResult>(
+      deps,
+      {
         cellId: cell,
-        signing: deps.signing!,
         cause: 'DEPLOY',
-        workerId: id,
-        versionId: version.versionId,
-        requestTeamId: team,
-      })
-    }
+        publish,
+        target: (result) => ({
+          workerId: id,
+          versionId: result.version.versionId,
+          requestTeamId: team,
+        }),
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client, tx) => {
+        const versionInput = { ...baseVersionInput }
+        if (!clientSentVars) {
+          const current = await client.query(
+            'select key, value from plane_vars where worker_id=$1 order by key',
+            [id]
+          )
+          if (current.rows.length > 0) {
+            versionInput.vars = Object.fromEntries(
+              (current.rows as { key: string; value: string }[]).map((row) => [row.key, row.value])
+            )
+          }
+        }
+        const { version, created } = await createVersion(deps, id, versionInput, { client })
+        let activated = false
+        if (activate) {
+          await activateVersionInTransaction(tx, team, id, version)
+          activated = true
+        }
+        return { version, created, activated }
+      }
+    )
     return c.json(
-      { data: { version, created, activated, revision, bundleDigest: bundle.digest } },
-      created ? 201 : 200
+      {
+        data: { ...mutation.result, revision: mutation.revision, bundleDigest: bundle.digest },
+      },
+      mutation.result.created ? 201 : 200
     )
   })
 }
