@@ -995,7 +995,7 @@ async function writeContractLayout(deployment, envText) {
   await mkdir(dynamicDir, { recursive: true })
   await mkdir(join(deployment.configRoot, 'secrets'), { recursive: true })
   await writeFile(staticConfig, 'entryPoints: {}\n')
-  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token']) {
+  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token', 'database_url']) {
     await writeFile(join(deployment.configRoot, 'secrets', name), `${name}-fixture\n`)
   }
   await writeFile(deployment.envFile, envText, { mode: 0o600 })

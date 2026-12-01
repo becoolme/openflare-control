@@ -21,15 +21,21 @@
     },
     {
       "key": "OPENFLARE_WORKER_BASE_DOMAIN",
-      "aliases": ["WORKERS_DOMAIN"]
+      "aliases": [
+        "WORKERS_DOMAIN"
+      ]
     },
     {
       "key": "OPENFLARE_CONSOLE_HOST",
-      "aliases": ["CONSOLE_HOST"]
+      "aliases": [
+        "CONSOLE_HOST"
+      ]
     },
     {
       "key": "OPENFLARE_ACME_EMAIL",
-      "aliases": ["VRT_TLS_EMAIL"]
+      "aliases": [
+        "VRT_TLS_EMAIL"
+      ]
     },
     {
       "key": "OPENFLARE_ACME_CA_SERVER"
@@ -50,56 +56,83 @@
       "key": "OPENFLARE_TRAEFIK_TRUSTED_IPS",
       "when": {
         "key": "OPENFLARE_CLOUDFLARE_EDGE_MODE",
-        "in": ["proxied", "mixed"]
+        "in": [
+          "proxied",
+          "mixed"
+        ]
       }
     },
     {
       "key": "OPENFLARE_GITHUB_WEBHOOK_HOST",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "OPENFLARE_GITHUB_APP_ID",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "PLANE_GIT_RUNNER_TOKEN_FILE",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "GIT_RUNNER_TOKEN_FILE",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "GIT_BUILDER_EGRESS",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "GIT_BUILDER_CPUS",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "GIT_BUILDER_MEMORY",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "GIT_BUILDER_PIDS_LIMIT",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "GIT_BUILDER_TIMEOUT_MS",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "GIT_RUNNER_VERIFY_PROBE",
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "key": "POSTGRES_PASSWORD",
@@ -128,7 +161,9 @@
     {
       "key": "OPENFLARE_UPDATER_TOKEN",
       "secret": true,
-      "profiles": ["update"]
+      "profiles": [
+        "update"
+      ]
     }
   ],
   "requiredFiles": [
@@ -148,19 +183,29 @@
       "secret": true
     },
     {
+      "path": "secrets/database_url",
+      "secret": true
+    },
+    {
       "path": "secrets/github_app_private_key",
       "secret": true,
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "path": "secrets/github_webhook_secret",
       "secret": true,
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     },
     {
       "path": "secrets/git_runner_token",
       "secret": true,
-      "profiles": ["gitdeploy"]
+      "profiles": [
+        "gitdeploy"
+      ]
     }
   ],
   "reconcile": {
