@@ -1,32 +1,35 @@
 # 一键安装、域名绑定、证书签发与 GitHub 自动部署实施文档
 
-状态：修订后的实施设计，尚未实现
+状态：主体已实现；本文兼作行为文档。文中描述未加标注的能力即为当前代码行为。
 适用范围：Docker Compose all-in-one 单机部署
-修订说明：本文已合并对初稿的 P0/P1/P2/P3 审查结果；与初稿冲突时，以本文为准。
 
-> 本文档描述目标实现，不代表当前代码已经具备这些能力。
+已知未完成项（除这些以外不要假设其他缺口）：
+
+1. artifact-capable `of` CLI 的上游 pin 仍是 `pending-upstream-merge`（见 §16.12）：上游合并前 release train 不为 gitdeploy 镜像发布版本，gitdeploy 端到端 fail closed；
+2. custom domain 完整生命周期属于第二阶段（§15），第一版不实现。
+
+> 里程碑章节（§21）描述的是实施时的排序，不代表当前进度。
 
 ## 1. 背景
 
-`openflare-control` 目前已经具备：
+`openflare-control` 具备：
 
 - Docker Compose all-in-one 部署形态；
 - plane / console / updater / cell 的完整 release train；
 - console 中的 worker hostname 管理；
 - 创建 worker 时自动附加默认 hostname；
-- TLS profile 和 Traefik 边缘入口雏形；
+- file-provider Traefik TLS 边缘入口；
 - 基于 git tag 和 GHCR 镜像的升级机制。
 
-但当前实现还不能称为“一键安装后生产可用”：
+第一版把这套形态补成“一键安装后生产可用”：
 
-1. 没有真正的一键安装器；
-2. 当前 tenant catch-all TLS 设计无法触发 Traefik ACME 签发；
-3. `plane_hostnames.hostname` 实际上不是全局唯一；
-4. 没有域名解析校验、Cloudflare 状态校验和明确的错误反馈；
-5. 没有泛域名证书签发路径；
-6. worker hostname 冲突、保留子域名、Cloudflare 代理模式等边界没有定义；
-7. installer 输入变量、compose 变量、Traefik 配置和 updater 之间没有完整契约；
-8. updater 目前不会在新 release 引入新必填配置时 fail closed。
+1. release asset `install.sh` 一键安装器；
+2. wildcard `Host()` router + DNS-01 泛域名证书签发；
+3. `plane_hostnames.hostname` 全局唯一约束和显式迁移门（§6.5）；
+4. 域名解析校验、Cloudflare 状态校验和明确的错误反馈；
+5. worker hostname 冲突、保留子域名、Cloudflare 代理模式等边界定义；
+6. installer 输入变量、compose 变量、Traefik 配置和 updater 之间的完整契约；
+7. updater 在新 release 引入新必填配置时 fail closed。
 
 ## 2. 第一版目标
 
@@ -211,32 +214,34 @@ assertNotReservedLabel()
 
 `workers.ts` 和 `config.ts` 都必须使用这些 helper。
 
-### 6.5 hostname 全局唯一性和迁移
+### 6.5 hostname 全局唯一性和迁移门
 
-初稿中“当前数据库已经要求 hostname 全局唯一”是错的。当前 schema 实际是：
+当前行为：
 
-```sql
-unique (hostname, worker_id)
-```
+1. managed/custom 两条路径统一走 `claimHostname()`；数据库全局唯一索引 `plane_hostnames_hostname_unique` 是最终防线，`23505` 映射为 409；`isHostnameTaken` 只用于提前返回友好错误；
+2. 干净数据库在 boot 时直接获得唯一索引；含有重复或非规范化行的旧数据库**保持可启动**（plane 只发 warning），但不隐式删除或改写用户数据；
+3. 写入门（write gate）：只要索引缺失、或仍有 canonical 重复/非法行/待规范化行，所有 hostname 写入路径 fail closed：
 
-这意味着同一个 hostname 可以被不同 worker 重复插入。custom hostname 路径虽然先调用 `isHostnameTaken`，但“先查后插”存在 TOCTOU 竞态。
-
-第一版必须修正为：
-
-1. 新增重复数据检测脚本，找出已有重复 hostname；
-2. 对干净数据库新增全局唯一索引，例如：
-
-   ```sql
-   create unique index if not exists plane_hostnames_hostname_unique
-     on plane_hostnames(hostname)
+   ```text
+   503 VRT_HOSTNAME_MIGRATION_REQUIRED
    ```
 
-3. 对已有重复数据提供 operator-run migration，不在 plane boot 时隐式删除用户数据；
-4. managed/custom 两条路径统一走 `claimHostname()`；
-5. 数据库唯一约束是最终防线，把 `23505` 映射为 409；
-6. `isHostnameTaken` 只用于提前返回友好错误，不作为正确性依赖。
+   读取路径不受影响——已有 worker 的 hostname 查询、路由渲染和流量分发全部继续工作，只有创建/修改 hostname 的写操作被拒绝。干净的判定结果按进程缓存；脏判定不缓存，迁移完成后同一进程内写入即恢复，不需要重启 plane；
+4. 修复路径是显式的 operator 迁移，不是 boot 隐式行为。先在 plane 容器内 dry-run 审计：
 
-`applySchema.ts` 目前会整体执行 schema。直接加入唯一索引可能让已有重复数据的部署无法启动，所以迁移必须显式、可诊断、可回滚。
+   ```sh
+   docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml \
+     exec plane sh -c 'DATABASE_URL=$(cat /run/secrets/database_url) node dist/migrateHostnames.js'
+   ```
+
+   输出重复组、非法行和可自动规范化的行。重复/非法行必须**人工**解决（删除或改名冲突 hostname），迁移工具永远不删除用户数据；大小写、尾部根点、Unicode→punycode 这类纯表示层差异由迁移自身改写。清理干净后执行：
+
+   ```sh
+   docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml \
+     exec plane sh -c 'DATABASE_URL=$(cat /run/secrets/database_url) node dist/migrateHostnames.js --apply'
+   ```
+
+   `--apply` 在单个事务内规范化行并创建唯一索引；仍有阻塞问题时整体 blocked、不改任何行。
 
 ### 6.6 现有 hostname 生产者清单
 
@@ -752,14 +757,26 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 | `OPENFLARE_GITHUB_APP_ID` | plane GitHub App 配置 |
 | `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载 |
 | `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载 |
-| `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | runner job workspace；宿主机与容器内使用同一绝对路径，默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700` |
-| `OPENFLARE_GIT_BUILDER_EGRESS` | `internal`（默认，无出口）或 `bridge`（允许普通 bridge 出口）；无 per-domain allowlist |
-| `OPENFLARE_GIT_BUILDER_CPUS/MEMORY/PIDS_LIMIT/TIMEOUT_MS` | ephemeral build 容器资源/超时上限，默认值分别为 `1`、`512m`、`128`、`600000` |
-| `OPENFLARE_GIT_VERIFY_PROBE` | 部署后 HTTPS reachability probe：`public`（默认）或 `off`；`off` 是 NAT/hairpin 受限主机的显式逃生门，verification 记录会如实标记 probe disabled，绝不伪造可达性 |
 | `OPENFLARE_CONFIG_ROOT` | `/var/lib/openflare` |
 | `OPENFLARE_ENV_FILE` | `/var/lib/openflare/.env` |
 | `OPENFLARE_TRAEFIK_STATIC_CONFIG` | compose mount 路径 |
 | `OPENFLARE_TRAEFIK_DYNAMIC_DIR` | compose mount 路径 |
+
+#### gitdeploy 输入 → 持久化 key 精确映射
+
+installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只认识后者；`.env` 中手写 installer 输入名不会改变任何行为。
+
+| installer 输入 | 持久化 `.env`/compose key | 默认值/取值 |
+| --- | --- | --- |
+| `OPENFLARE_GIT_VERIFY_PROBE` | `GIT_RUNNER_VERIFY_PROBE` | `public`（默认）/`off`；`off` 是 NAT/hairpin 受限主机的显式逃生门，verification 记录如实标记 probe disabled，绝不伪造可达性 |
+| `OPENFLARE_GIT_BUILDER_EGRESS` | `GIT_BUILDER_EGRESS` | `internal`（默认，零外部出口）/`bridge` |
+| `OPENFLARE_GIT_BUILDER_CPUS` | `GIT_BUILDER_CPUS` | `1` |
+| `OPENFLARE_GIT_BUILDER_MEMORY` | `GIT_BUILDER_MEMORY` | `512m` |
+| `OPENFLARE_GIT_BUILDER_PIDS_LIMIT` | `GIT_BUILDER_PIDS_LIMIT` | `128` |
+| `OPENFLARE_GIT_BUILDER_TIMEOUT_MS` | `GIT_BUILDER_TIMEOUT_MS` | `600000` |
+| `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` 和 `GIT_RUNNER_WORKSPACE_ROOT`（同值） | 默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700`；宿主机与容器内同一绝对路径 |
+
+注意：**不存在** `OPENFLARE_GIT_RUNNER_VERIFY_PROBE` 这个输入——installer 侧是 `OPENFLARE_GIT_VERIFY_PROBE`，持久化/容器侧是 `GIT_RUNNER_VERIFY_PROBE`。
 
 兼容性要求：
 
@@ -830,6 +847,22 @@ flags 优先于环境变量；非交互模式缺必填项时 fail fast。
 - `CONSOLE_AUTH_PASSWORD`
 - Postgres/Redis passwords
 - updater token
+
+### 11.3.1 重复安装语义
+
+受支持的重复执行方式只有一种：
+
+```sh
+bash install.sh --reconfigure [需要变更的 flags]
+```
+
+语义必须准确理解：
+
+- `--reconfigure` 从既有 `/var/lib/openflare/.env` 重新加载所有非 secret 设置（域名、edge mode、builder 资源、`OPENFLARE_ENABLE_UPDATER`/`OPENFLARE_ENABLE_GIT_DEPLOY` 等）；显式传入的 flag/环境变量优先于已存值；
+- **不带 `--reconfigure` 重跑 installer 不是增量操作**：可选功能输入回落到默认值。只传必填值重跑会把 updater/gitdeploy 重置为关闭（`COMPOSE_PROFILES` 掉回 `tls`）、把 builder egress/资源/`OPENFLARE_API_HOST` 等重置为默认。要保留已启用功能，必须每次显式传全量输入，或用 `--reconfigure`；
+- secret 行为与 `--reconfigure` 无关：无论哪种模式，`.env` 中已存在的 secret 一律保留，缺失的按新安装规则生成，绝不自动轮换；
+- `--reconfigure` 不允许变更 release 版本：存储版本与请求版本不一致时 fail closed（`E_INTEGRATION_GAP`）。升级走 updater 的 release train（§14），不走 installer；
+- `.env` 中未知 key、同一 secret 在 legacy/外部 env 中不一致等情况 fail closed，installer 不会静默丢弃或替 operator 选择。
 
 ### 11.4 preflight
 
@@ -1218,6 +1251,14 @@ plane_git_deployment_events
 - `delivery_id` 唯一；
 - commit + worker 的 queued deployment 可去重。
 
+单凭据不变量（single-credential invariant）：所有 `ACTIVE` installation 必须共享同一个 `(app_id, private_key_secret_ref, webhook_secret_ref)` 三元组——任何一个字段不同，该 installation 与另一行的认证就会互相矛盾。upsert 在 `SHARE ROW EXCLUSIVE` 表锁内串行检查；激活（含重新激活）一个与现役 fleet 三元组不一致的 installation 返回：
+
+```text
+409 VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT
+```
+
+错误不泄露 secret ref。`SUSPENDED`/`REMOVED` 行可以保留历史三元组，不参与检查。轮换流程：先把其余 ACTIVE installation 挂起（`SUSPENDED`），对唯一 ACTIVE 行 upsert 新三元组，再把其余行以新三元组重新激活——直接在多 ACTIVE 行之间部分轮换会被 409 拒绝。
+
 ### 16.6 deployment 状态机
 
 ```text
@@ -1237,6 +1278,16 @@ QUEUED → SUPERSEDED
 - 每个 deployment 记录 concise error code，log 只允许查看尾部并做 secret redaction；
 - plane deploy API 的 version id 和 revision 必须回写 job。
 
+activation 基线栅栏：runner claim job（QUEUED→CLONING）时 plane 在同一原子更新里记录该 worker 当时的 `active_version_id` 作为 baseline（首次部署的 NULL 是合法基线）。到达 DEPLOYING 激活时，若 worker 当前 active version 与 baseline 不一致——即部署在途期间有人（operator 手动部署、console 操作或另一条管线）改过激活版本——激活 fail closed：
+
+```text
+409 VRT_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED
+```
+
+过时的 git deployment 绝不覆盖较新的激活状态。恢复方式不是重试原 job：先检查 worker 当前激活版本是否符合预期，再通过 console Redeploy 或新的 push 发起一次明确的重新部署。
+
+资源供给语义：UPLOADING/DEPLOYING 阶段 runner 调用 plane 的 resource resolution 端点，把 artifact 中的逻辑引用翻译为 plane 资源 id。KV namespace、R2 bucket、D1 database、queue 缺失时在 job 的 team/cell 作用域内**自动创建**；这些是普通的 team 资源，deployment 失败也不会回收（id 是 `(cell, team, kind, name)` 的确定性函数，重复 resolution 幂等）。反向边界同样 fail closed：形似 server-minted id（26 位小写字母数字）的引用缺失时不创建、直接报错；service/tail 目标 worker、secrets-store secret、worker 级 secret 必须已存在，绝不自动供给；不支持的 binding 族（hyperdrive/pg/k2/assets/vectorize 等）直接拒绝。
+
 ### 16.7 repo binding 配置
 
 console 中每个 worker 保存：
@@ -1248,6 +1299,8 @@ rootDirectory: .
 installCommand: pnpm install --frozen-lockfile   # 可选
 buildCommand: pnpm build                          # 可选
 ```
+
+install/build command 在不可信 build container 内执行。默认 egress 是 `internal`——**零外部出口**（§16.9），需要访问 npm registry 的 install command 会失败。逃生门是 operator 侧显式配置 `OPENFLARE_GIT_BUILDER_EGRESS=bridge`（持久化 key `GIT_BUILDER_EGRESS`，见 §10.2）：build 容器获得普通 bridge 出站，但 repo 中的恶意代码随之获得无 allowlist 的互联网访问，repo write access 等价于在出网环境中执行代码；不要把 `bridge` 当默认或无风险行为。
 
 worker 代码仍以 `wrangler.toml` / `wrangler.json` 为输入。需要 monorepo 时，`rootDirectory` 指向具体 worker 目录；第一版不做自动 workspace 探测。
 
@@ -1292,7 +1345,7 @@ artifact 至少包含：
 - 只挂载本次 job 的临时 workspace 和 artifact 输出目录；
 - 使用 per-job isolated Docker network，不加入 compose 的 backend/default service network；
 - 设置 CPU、memory、pids、timeout、log size 限制；
-- 默认只允许必要出站网络；后续可接 egress allowlist proxy；
+- 默认**零外部出站**：`GIT_BUILDER_EGRESS=internal` 时 job network 是 Docker internal network（`docker network create --internal`），完全无外部出口，`pnpm install` 这类需要访问 registry 的命令在默认配置下会失败。唯一逃生门是 operator 显式配置 `bridge`（普通 bridge 出口，无按域名 allowlist）；
 - 结束后强制删除，workspace 清理或短期保留用于 debugging。
 
 必须明确安全假设：repository write access 等价于在 builder 中执行代码。隔离的目标是保护控制面、secrets 和其他 worker，不是阻止 repo 作者构建恶意 worker。
@@ -1374,7 +1427,7 @@ GitHub 自动部署不改变 worker hostname 模型：
 - webhook hostname 使用 exact certificate；
 - push deployment 不触发新证书申请；
 - worker URL 在 deployment 成功前已经存在，post-deploy verification 使用 HTTPS probe。
-- probe 默认走公网 HTTPS（`GIT_RUNNER_VERIFY_PROBE=public`）；NAT/hairpin 受限主机可由 operator 显式设为 `off`，此时 job 仍如实完成，verification metadata 明确记录 probe disabled 而不伪造可达性；失败证据按 dns/connect/tls/timeout 粗分类记录，不复制 syscall 细节。
+- probe 默认走公网 HTTPS（`public`）；NAT/hairpin 受限主机可由 operator 显式设为 `off`（installer 输入 `OPENFLARE_GIT_VERIFY_PROBE`，持久化/容器 key `GIT_RUNNER_VERIFY_PROBE`，见 §10.2），此时 job 仍如实完成，verification metadata 明确记录 probe disabled 而不伪造可达性；失败证据按 dns/connect/tls/timeout 粗分类记录，不复制 syscall 细节。
 
 ## 17. release 工程改动
 
