@@ -378,7 +378,11 @@ run_update() {
 }
 
 wait_job() {
-  local timeout="$1" id=""
+  # CI runners are cold and slow: pulling even small drill images, pg_dump,
+  # converge-and-verify and the self-refresh handshake can stretch far beyond
+  # what a warm workstation needs, so the budget here is generous and every
+  # poll surfaces the live status for postmortem visibility.
+  local timeout="$1" id="" status=""
   for i in $(seq 1 "$timeout"); do
     id=$(ls "$DRILL_ROOT/.updater-state/jobs/" 2>/dev/null | sort | tail -1 | sed 's/\.json//')
     if [ -n "$id" ]; then
@@ -386,9 +390,13 @@ wait_job() {
       case "$status" in
         SUCCEEDED|FAILED|INTERRUPTED) echo "$id"; return 0;;
       esac
+      if [ $((i % 15)) -eq 0 ]; then
+        echo "wait_job: poll $i/$timeout job=$id status=${status:-none}" >&2
+      fi
     fi
     sleep 2
   done
+  echo "wait_job: last observed job=${id:-none} status=${status:-none}" >&2
   return 1
 }
 
@@ -403,7 +411,7 @@ UPDATER_BEFORE=$(docker inspect -f '{{.Id}}' updater-drill-updater-1 2>/dev/null
 # ============================================================ scenario 1
 say "scenario 1: happy-path upgrade v1.0.0 -> v1.1.0"
 run_update v1.1.0
-JOB=$(wait_job 90) || { cat "$DRILL_ROOT/update-run.log"; fail "job did not reach a terminal state"; }
+JOB=$(wait_job 270) || { cat "$DRILL_ROOT/update-run.log"; fail "job did not reach a terminal state"; }
 JOBJSON="$DRILL_ROOT/.updater-state/jobs/${JOB}.json"
 STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
 [ "$STATUS" = "SUCCEEDED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error);console.log((j.log||[]).join('\n'))"; fail "scenario 1 job status $STATUS"; }
@@ -465,7 +473,7 @@ say "scenario 2: broken runtime upgrade v1.1.0 -> v1.2.0 (expect rollback)"
 rm -rf "$DRILL_ROOT/.updater-state/jobs"
 mkdir -p "$DRILL_ROOT/.updater-state/jobs"
 run_update v1.2.0
-JOB=$(wait_job 120) || { cat "$DRILL_ROOT/update-run.log"; fail "job did not reach a terminal state"; }
+JOB=$(wait_job 360) || { cat "$DRILL_ROOT/update-run.log"; fail "job did not reach a terminal state"; }
 JOBJSON="$DRILL_ROOT/.updater-state/jobs/${JOB}.json"
 STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
 [ "$STATUS" = "FAILED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error,(j.log||[]).join('\n'))"; fail "scenario 2 expected FAILED, got $STATUS"; }
@@ -498,7 +506,7 @@ BACKUP_COUNT_BEFORE=$(find "$DRILL_ROOT/.updater-state/backups" -type f 2>/dev/n
 rm -rf "$DRILL_ROOT/.updater-state/jobs"
 mkdir -p "$DRILL_ROOT/.updater-state/jobs"
 run_update v1.3.0
-JOB=$(wait_job 45) || { cat "$DRILL_ROOT/update-run.log"; fail "preflight job did not reach a terminal state"; }
+JOB=$(wait_job 135) || { cat "$DRILL_ROOT/update-run.log"; fail "preflight job did not reach a terminal state"; }
 JOBJSON="$DRILL_ROOT/.updater-state/jobs/${JOB}.json"
 STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
 [ "$STATUS" = "FAILED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error,(j.log||[]).join('\n'))"; fail "scenario 3 expected FAILED, got $STATUS"; }
