@@ -365,6 +365,31 @@ create table if not exists plane_d1_ops (
 );
 create index if not exists plane_d1_ops_status_created on plane_d1_ops (status, created_at);
 
+create table if not exists plane_d1_migrations (
+  id text primary key,
+  cell_id text not null,
+  database_id text not null references plane_d1_databases(database_id) on delete cascade,
+  name text not null,
+  op_id text,
+  applied_at timestamptz not null default now(),
+  unique (database_id, name)
+);
+create index if not exists plane_d1_migrations_database_applied
+  on plane_d1_migrations (database_id, applied_at);
+
+-- Upgrade backfill: planes that executed migrations before the ledger existed
+-- already have terminal MIGRATIONS_APPLY ops. Import their reported applied
+-- names once so a post-upgrade retry does not re-run committed schema changes.
+insert into plane_d1_migrations (id, cell_id, database_id, name, op_id)
+select 'backfill:' || md5(o.id || ':' || n.name), o.cell_id, o.database_id, n.name, o.id
+from plane_d1_ops o
+cross join lateral jsonb_array_elements_text(
+  case when jsonb_typeof(o.result->'applied')='array'
+    then o.result->'applied' else '[]'::jsonb end
+) as n(name)
+where o.kind='MIGRATIONS_APPLY' and o.status in ('DONE','FAILED')
+on conflict (database_id, name) do nothing;
+
 create table if not exists plane_cell_metrics (
   id bigserial primary key,
   cell_id text not null,
