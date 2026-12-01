@@ -296,17 +296,17 @@ Each service has a resource table plus a data channel. Data operations are
 asynchronous cell-ops, so they return `{opId, channel}` (`202`) and the caller
 polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 
-| Service    | Resource endpoints                                                               | Data/ops                                                                                              |
-| ---------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| D1         | `GET/POST /d1/databases`, `GET/DELETE /d1/databases/{id}`, `GET .../promotions`  | `POST .../query {sql,params?}`, `POST .../migrations {migrations}`, `POST .../promote`, `GET .../ops` |
-| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                              | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                        |
-| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                          | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`        |
-| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                  | `POST .../messages`; producers/consumers are worker bindings                                          |
-| K2         | `GET/POST /k2/streams`, `GET/DELETE /k2/streams/{id}`                            | `GET .../{id}/binding`; produce stays on the worker binding data plane                                |
-| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                            | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                  |
-| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                        |
-| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs      |
-| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`           | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs           |
+| Service    | Resource endpoints                                                               | Data/ops                                                                                                                  |
+| ---------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| D1         | `GET/POST /d1/databases`, `GET/DELETE /d1/databases/{id}`, `GET .../promotions`  | `POST .../query {sql,params?}`, `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `GET .../ops` |
+| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                              | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                            |
+| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                          | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                            |
+| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                  | `POST .../messages`; producers/consumers are worker bindings                                                              |
+| K2         | `GET/POST /k2/streams`, `GET/DELETE /k2/streams/{id}`                            | `GET .../{id}/binding`; produce stays on the worker binding data plane                                                    |
+| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                            | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                      |
+| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                            |
+| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                          |
+| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`           | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                               |
 
 K2 streams are cell/team-scoped ownership records. The wrangler-facing
 stream name is display-only; version bindings must carry the server-minted
@@ -341,6 +341,24 @@ the row so a later DELETE can submit a fresh purge op. Version creation, purge e
 (`d1:<id>`, `queue:<id>`), including indirect queue consumer and DLQ
 references, so a concurrent deploy/delete cannot both succeed and leave a
 version pointing at purged storage.
+
+D1 migrations are idempotent control-plane operations rather than bare SQL
+batches. `POST .../d1/databases/{id}/migrations` filters names already present
+in the plane migration ledger before enqueueing `MIGRATIONS_APPLY`. If nothing
+remains it returns `200 {status:"NOOP", alreadyApplied}` and no op; otherwise it
+returns `202 {opId, seq, alreadyApplied, reused}`. While an unexpired migration
+op is pending for the same database, a retry of the same pending migration set
+reuses that op (`reused:true`) and a different set returns 409 instead of
+interleaving two migration chains. The ledger filter, in-flight check and op
+insert are one transaction serialized on the database row lock.
+
+`GET .../migrations` returns applied ledger entries; `GET .../migrations/status`
+returns those entries plus pending migration ops. DONE and FAILED migration
+acks both record the committed prefix reported in `result.applied`, because the
+cell executes migrations in payload order and stops at the first failure.
+Reports outside the op payload or after the first unreported name are dropped
+fail-closed, so a contradictory cell cannot make unapplied migrations vanish
+from future retries.
 
 Hyperdrive rows are cell/team-scoped. Creation is not idempotent: a duplicate
 name returns 409 because the write-only credential cannot prove whether a
