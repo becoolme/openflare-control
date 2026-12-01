@@ -203,11 +203,121 @@ compose_up_or_die() {
     log_info 'dry-run: would start the compose stack'
     return 0
   fi
-  if ! compose_command up -d --wait --wait-timeout 300 >"$INSTALLER_TMPDIR/compose-up.out" 2>"$err"; then
+  compose_remove_disabled_feature_services_or_die
+  if ! compose_command up -d >"$INSTALLER_TMPDIR/compose-up.out" 2>"$err"; then
     print_file_tail_sanitized "$err" 100 >&2
     compose_print_failure_diagnostics
     die_unavailable 'E_COMPOSE_UP' 'compose startup failed'
   fi
+  compose_recreate_traefik_if_static_changed_or_die
+  compose_wait_for_stack_or_die
+}
+
+# A feature toggled off merely drops its profile from the compose model — the
+# already-running updater or git-runner container survives that, keeps its
+# Docker socket mount, and the operator-visible state stops matching reality.
+# Remove disabled feature containers explicitly within this project.
+compose_remove_disabled_feature_services_or_die() {
+  local service enabled container
+  local -a disabled=()
+  [[ $OPENFLARE_ENABLE_UPDATER == 1 ]] || disabled+=(updater)
+  [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]] || disabled+=(git-runner)
+  ((${#disabled[@]} > 0)) || return 0
+
+  for service in "${disabled[@]}"; do
+    container=$(compose_container_for_service "$service")
+    [[ -n $container ]] || continue
+    if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+      log_info "dry-run: would stop and remove disabled $service container $container"
+      continue
+    fi
+    log_info "removing disabled $service container $container (feature toggled off)"
+    installer_controlled_docker rm -f -- "$container" >/dev/null 2>&1 || \
+      die_unavailable 'E_COMPOSE_UP' "unable to remove disabled $service container $container"
+  done
+}
+
+# The static config is a single-file bind mount whose in-container inode can
+# predate an atomic replacement, so a reused Traefik container can keep serving
+# the previous static config even though the host file is new. When the render
+# changed the static content, force-recreate only the edge container — the same
+# semantics the updater reconcile hook already implements.
+compose_recreate_traefik_if_static_changed_or_die() {
+  local container err
+  [[ ${INSTALLER_TRAEFIK_STATIC_CHANGED:-0} == 1 ]] || return 0
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info 'dry-run: would force-recreate traefik after static config change'
+    return 0
+  fi
+  container=$(compose_container_for_service traefik)
+  [[ -n $container ]] || return 0
+
+  log_info 'static edge configuration changed — force-recreating the traefik container'
+  err="$INSTALLER_TMPDIR/traefik-recreate.err"
+  if ! compose_command up -d --force-recreate --no-deps traefik >/dev/null 2>"$err"; then
+    print_file_tail_sanitized "$err" 60 >&2
+    die_unavailable 'E_COMPOSE_UP' 'traefik force-recreate after static config change failed; the running edge may still use the previous static config'
+  fi
+}
+
+# `compose up --wait` cannot express the two kinds of service in this stack:
+# one-shot init tasks (cell-init, silo-init) exit 0 when their job is done,
+# and depending on the exact compose version an already-exited task container
+# can fail the wait even when its exit code was zero. Wait explicitly instead:
+# one-shot tasks must exit 0, long-running services must be healthy (or
+# running when they carry no healthcheck), and a crashed long-running service
+# fails fast instead of burning the whole timeout.
+compose_wait_for_stack_or_die() {
+  local services service container state health exit_code pending restart
+  local deadline=$((SECONDS + ${COMPOSE_WAIT_TIMEOUT_SECONDS:-300}))
+  local oneshots=' cell-init silo-init '
+
+  services=$(compose_command config --services 2>/dev/null) || \
+    die_unavailable 'E_COMPOSE_UP' 'cannot enumerate compose services after startup'
+
+  while :; do
+    pending=''
+    while IFS= read -r service; do
+      [[ -n $service ]] || continue
+      container=$(compose_container_for_service "$service")
+      if [[ -z $container ]]; then
+        pending+="$service "
+        continue
+      fi
+      state=$(installer_controlled_docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || printf 'unknown')
+      health=$(installer_controlled_docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" 2>/dev/null || printf '')
+      exit_code=$(installer_controlled_docker inspect --format '{{.State.ExitCode}}' "$container" 2>/dev/null || printf '')
+
+      if [[ $oneshots == *" $service "* ]]; then
+        if [[ $state == exited ]]; then
+          if [[ $exit_code == 0 ]]; then
+            continue
+          fi
+          compose_print_failure_diagnostics
+          die_unavailable 'E_COMPOSE_UP' "one-shot service $service exited with code ${exit_code:-unknown}"
+        fi
+        pending+="$service "
+        continue
+      fi
+
+      if [[ $state == exited || $state == dead ]]; then
+        compose_print_failure_diagnostics
+        die_unavailable 'E_COMPOSE_UP' "service $service is $state (exit code ${exit_code:-unknown}); long-running services must not exit"
+      fi
+      if [[ -n $health ]]; then
+        [[ $health == healthy ]] || pending+="$service "
+      else
+        [[ $state == running ]] || pending+="$service "
+      fi
+    done <<<"$services"
+
+    [[ -z $pending ]] && return 0
+    if ((SECONDS >= deadline)); then
+      compose_print_failure_diagnostics
+      die_unavailable 'E_COMPOSE_UP' "compose services did not become ready within ${COMPOSE_WAIT_TIMEOUT_SECONDS:-300}s: ${pending% }"
+    fi
+    sleep 2
+  done
 }
 
 compose_container_for_service() {

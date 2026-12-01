@@ -51,7 +51,8 @@ print_install_summary() {
 INSTALLER_LOCK_DIR=''
 
 installer_acquire_install_lock() {
-  local lockdir="$OPENFLARE_CONFIG_ROOT/.install.lock"
+  local lockpath="$OPENFLARE_CONFIG_ROOT/.install.lock"
+  local staging="$lockpath.$$.tmp"
   local holder_pid='' attempt
 
   if ! mkdir -p -- "$OPENFLARE_CONFIG_ROOT" 2>/dev/null; then
@@ -62,26 +63,48 @@ installer_acquire_install_lock() {
   fi
 
   for attempt in 1 2; do
-    if mkdir -- "$lockdir" 2>/dev/null; then
-      printf '%s\n' "$$" >"$lockdir/pid"
-      INSTALLER_LOCK_DIR=$lockdir
+    # Atomic publish: the hard link creation is the single operation that both
+    # claims the lock and publishes the holder pid. A peer either observes the
+    # fully populated lock or no lock at all — there is no window in which the
+    # lock exists without its owner, so an initializing holder can never be
+    # mistaken for a stale one.
+    # The directory guard matters: ln into an existing directory target
+    # succeeds by creating the link INSIDE it, which would both steal the lock
+    # under a live legacy holder and leave the stale layout in place.
+    if [[ ! -d $lockpath ]] && printf '%s\n' "$$" >"$staging" 2>/dev/null && ln -- "$staging" "$lockpath" 2>/dev/null; then
+      rm -f -- "$staging" 2>/dev/null || true
+      INSTALLER_LOCK_DIR=$lockpath
       return 0
     fi
+    rm -f -- "$staging" 2>/dev/null || true
 
-    holder_pid=$(cat "$lockdir/pid" 2>/dev/null || printf '')
+    if [[ -d $lockpath ]]; then
+      # Legacy layout: the pid lived inside the directory.
+      holder_pid=$(cat "$lockpath/pid" 2>/dev/null || printf '')
+    else
+      holder_pid=$(cat "$lockpath" 2>/dev/null || printf '')
+    fi
     if [[ $holder_pid =~ ^[0-9]+$ ]] && kill -0 "$holder_pid" 2>/dev/null; then
-      die_input 'E_INSTALL_LOCK' "another installer run (pid $holder_pid) holds $lockdir; wait for it to finish or remove the lock after verifying it exited"
+      die_input 'E_INSTALL_LOCK' "another installer run (pid $holder_pid) holds $lockpath; wait for it to finish or remove the lock after verifying it exited"
     fi
     if ((attempt == 1)); then
-      log_verbose "reclaiming stale install lock at $lockdir"
-      rm -f -- "$lockdir/pid" 2>/dev/null || true
-      rmdir -- "$lockdir" 2>/dev/null || {
-        die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockdir; remove it manually after verifying no installer is running"
-      }
+      log_verbose "reclaiming stale install lock at $lockpath"
+      # Current layout is a plain file; the pre-hardening layout was a
+      # directory holding a pid file. Reclaim either, never recursively.
+      if [[ -d $lockpath ]]; then
+        rm -f -- "$lockpath/pid" 2>/dev/null || true
+        rmdir -- "$lockpath" 2>/dev/null || {
+          die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockpath; remove it manually after verifying no installer is running"
+        }
+      else
+        rm -f -- "$lockpath" 2>/dev/null || {
+          die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockpath; remove it manually after verifying no installer is running"
+        }
+      fi
     fi
   done
 
-  die_input 'E_INSTALL_LOCK' "cannot acquire install lock at $lockdir"
+  die_input 'E_INSTALL_LOCK' "cannot acquire install lock at $lockpath"
 }
 
 installer_main() {

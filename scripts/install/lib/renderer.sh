@@ -556,6 +556,15 @@ render_traefik_configuration() {
   template_render_file_or_die "$static_template" "$static_tmp"
   template_render_file_or_die "$dynamic_template" "$dynamic_tmp"
 
+  # Detect a static-content change before the atomic replacement publishes it:
+  # a reused Traefik container can keep serving the pre-replacement inode, so
+  # startup later force-recreates the edge when this flag is set. A missing
+  # previous file means fresh install — nothing running can be stale yet.
+  INSTALLER_TRAEFIK_STATIC_CHANGED=0
+  if [[ -f $OPENFLARE_TRAEFIK_STATIC_CONFIG ]] && \
+     ! cmp -s -- "$static_tmp" "$OPENFLARE_TRAEFIK_STATIC_CONFIG" 2>/dev/null; then
+    INSTALLER_TRAEFIK_STATIC_CHANGED=1
+  fi
   atomic_copy_file "$static_tmp" "$OPENFLARE_TRAEFIK_STATIC_CONFIG" 0644
   atomic_copy_file "$dynamic_tmp" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml" 0644
   render_github_webhook_configuration_or_die

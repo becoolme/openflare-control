@@ -775,7 +775,7 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 | `OPENFLARE_GIT_BUILDER_MEMORY`          | `GIT_BUILDER_MEMORY`                                                           | `512m`                                                                                                                      |
 | `OPENFLARE_GIT_BUILDER_PIDS_LIMIT`      | `GIT_BUILDER_PIDS_LIMIT`                                                       | `128`                                                                                                                       |
 | `OPENFLARE_GIT_BUILDER_TIMEOUT_MS`      | `GIT_BUILDER_TIMEOUT_MS`                                                       | `600000`                                                                                                                    |
-| `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` 和 `GIT_RUNNER_WORKSPACE_ROOT`（同值） | 默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700`；宿主机与容器内同一绝对路径                                      |
+| `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` 和 `GIT_RUNNER_WORKSPACE_ROOT`（同值） | 默认 `/var/lib/openflare-gitrunner/workspace`；新建专用目录时 installer 设 mode `0700`，复用已有目录时只校验（root 所有 + mode `0700`）绝不修改权限；宿主机与容器内同一绝对路径                                      |
 
 注意：**不存在** `OPENFLARE_GIT_RUNNER_VERIFY_PROBE` 这个输入——installer 侧是 `OPENFLARE_GIT_VERIFY_PROBE`，持久化/容器侧是 `GIT_RUNNER_VERIFY_PROBE`。
 
@@ -935,13 +935,14 @@ NAT/split-horizon 环境必须允许手动指定。
 9. 渲染 Traefik static/dynamic config。
 10. 运行 `docker compose --env-file /var/lib/openflare/.env config` 静态验证。
 11. 拉取镜像并记录 digest。
-12. 启动：
+12. 启动前先定向移除已禁用功能的残留容器（`updater`/`git-runner` 关闭时），然后：
 
     ```sh
-    docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml --profile tls up -d --wait
+    docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml --profile tls up -d
     ```
 
-13. 显式检查 `cell-init` exit code 和关键服务 health；不能只依赖 `--wait` 对 one-shot container 的语义。
+13. 显式等待状态机（不使用 `--wait`）：one-shot 任务（`cell-init`/`silo-init`）必须 exit 0，常驻服务必须 healthy/running，异常退出立即失败；`--wait` 对已退出 one-shot container 的语义依赖具体 compose 版本，不能依赖。Traefik 静态配置内容变化时定向 force-recreate edge 容器（单文件 bind mount 的 inode 语义，与 updater reconcile 一致）。
+
 14. post-check。
 15. 输出结果。
 

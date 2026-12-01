@@ -62,9 +62,10 @@ installer_cleanup() {
   # The install lock is released here rather than through its own EXIT trap
   # because a second trap assignment would clobber this one; both cleanups
   # must run on every exit path.
-  if [[ -n ${INSTALLER_LOCK_DIR:-} && -d ${INSTALLER_LOCK_DIR:-} ]]; then
-    rm -f -- "$INSTALLER_LOCK_DIR/pid" 2>/dev/null || true
-    rmdir -- "$INSTALLER_LOCK_DIR" 2>/dev/null || true
+  if [[ -n ${INSTALLER_LOCK_DIR:-} && -e ${INSTALLER_LOCK_DIR:-} ]]; then
+    # The lock is a plain file under the current layout; remove never
+    # recursively so a pathological path cannot widen the blast radius.
+    rm -f -- "$INSTALLER_LOCK_DIR" 2>/dev/null || true
     INSTALLER_LOCK_DIR=''
   fi
   if [[ -n ${INSTALLER_TMPDIR:-} ]]; then
