@@ -2,6 +2,8 @@ import type { Hono } from 'hono'
 import { type AdminDeps, maskOrigin, rows } from '../context.js'
 import { registerD1Service } from './d1.js'
 import { registerHyperdriveService } from './hyperdrive.js'
+import { registerK2Service } from './k2.js'
+import { registerPgService } from './pg.js'
 import { registerKvService } from './kv.js'
 import { registerQueueService } from './queues.js'
 import { registerR2Service } from './r2.js'
@@ -14,6 +16,8 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
   registerR2Service(app, deps)
   registerKvService(app, deps)
   registerHyperdriveService(app, deps)
+  registerPgService(app, deps)
+  registerK2Service(app, deps)
   registerQueueService(app, deps)
   registerWorkflowService(app, deps)
   registerVectorizeService(app, deps)
@@ -23,7 +27,7 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
   // assemble worker bindings without knowing every resource table.
   app.get('/api/v1/cells/:cellId/services', async (c) => {
     const cell = c.req.param('cellId')
-    const [d1, r2, kv, queues, workflows, hyperdrive, vectorize] = await Promise.all([
+    const [d1, r2, kv, queues, workflows, hyperdrive, vectorize, k2, pg] = await Promise.all([
       rows(deps, 'select * from plane_d1_databases where cluster_id=$1 order by name', [cell]),
       rows(deps, 'select * from plane_r2_buckets where cluster_id=$1 order by bucket_name', [cell]),
       rows(deps, 'select * from plane_kv_namespaces where cluster_id=$1 order by title', [cell]),
@@ -31,6 +35,8 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
       rows(deps, 'select * from plane_workflows where cluster_id=$1 order by name', [cell]),
       rows(deps, 'select * from plane_hyperdrives where cluster_id=$1 order by name', [cell]),
       rows(deps, 'select * from plane_vectorize_indexes where cluster_id=$1 order by name', [cell]),
+      rows(deps, 'select * from plane_k2_streams where cluster_id=$1 order by name', [cell]),
+      rows(deps, 'select * from plane_pg_tenants where cluster_id=$1 order by name', [cell]),
     ])
     return c.json({
       data: {
@@ -122,6 +128,33 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
           binding: {
             type: 'HYPERDRIVE',
             resourceId: `vrtdb:${r.hyperdrive_id}`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        })),
+        pg: pg.map((r) => ({
+          pgId: r.pg_id,
+          teamId: r.team_id,
+          name: r.name,
+          endpoint: r.endpoint,
+          tenantSlug: r.tenant_slug,
+          readOnly: r.read_only,
+          credentialConfigured:
+            typeof r.credential_token === 'string' && r.credential_token.length > 0,
+          binding: {
+            type: 'PG',
+            resourceId: `vrtpg:${r.pg_id}`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        })),
+        k2: k2.map((r) => ({
+          streamId: r.stream_id,
+          teamId: r.team_id,
+          name: r.name,
+          binding: {
+            type: 'K2',
+            resourceId: r.stream_id,
             permissionRead: true,
             permissionWrite: true,
           },

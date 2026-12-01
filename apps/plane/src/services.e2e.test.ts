@@ -77,15 +77,26 @@ maybe('service resource API e2e', () => {
     return { status: res.status, body: text ? JSON.parse(text) : null }
   }
 
-  async function ackCellOp(opId: string): Promise<any> {
-    const listed = await call('GET', `/api/v1/cells/${cell}/cell-ops`)
+  async function ackCellOp(
+    opId: string,
+    result: Record<string, unknown> = { ok: true },
+    cellId = cell
+  ): Promise<any> {
+    const listed = await call('GET', `/api/v1/cells/${cellId}/cell-ops`)
     const op = (listed.body.data.ops as { id: string; seq: number }[]).find((o) => o.id === opId)
     expect(op).toBeTruthy()
-    const ack = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
-      acks: [{ seq: op!.seq, status: 'DONE', result: { ok: true } }],
+    const ack = await call('POST', `/api/internal/clusters/${cellId}/vrt/cell-ops/ack`, {
+      acks: [{ seq: op!.seq, status: 'DONE', result }],
     })
     expect(ack.body.data.acked).toBe(1)
     return op
+  }
+
+  const enableVrtSqlDrop = async (cellId = cell) => {
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      cellId,
+      JSON.stringify({ d1: true, d1CellOps: true, queue: true, secretsStore: true }),
+    ])
   }
 
   it('manages D1, R2, KV, queues and workflows', async () => {
@@ -285,6 +296,216 @@ maybe('service resource API e2e', () => {
     expect(doServed.bindings).toContainEqual(
       expect.objectContaining({ type: 'durableObject', name: 'MY_DO', className: 'MyDO' })
     )
+    // Additive deploy declarations create missing classes at the version
+    // write boundary, preserve server-minted keys on repeat, and refuse to
+    // mutate an existing class storage mode.
+    const additiveVersion = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`,
+      {
+        versionId: `additive-do-${suffix}`,
+        bundleSha256: digest,
+        bundleBytes: bundle.byteLength,
+        durableObjectClasses: [
+          { className: 'KvDeclaredDO', enableSql: false },
+          { className: 'SqlDeclaredDO', enableSql: true },
+        ],
+        bindings: [
+          {
+            name: 'SQL_DECLARED_DO',
+            type: 'DO',
+            resourceId: `${workerId}:SqlDeclaredDO`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }
+    )
+    expect(additiveVersion.status).toBe(201)
+    const declaredRows = await call(
+      'GET',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`
+    )
+    expect(declaredRows.body.data.classes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ className: 'KvDeclaredDO', enableSql: false }),
+        expect.objectContaining({ className: 'SqlDeclaredDO', enableSql: true }),
+      ])
+    )
+    const sqlKey = declaredRows.body.data.classes.find(
+      (row: any) => row.className === 'SqlDeclaredDO'
+    ).uniqueKey
+    const repeatAdditive = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`,
+      {
+        versionId: `additive-do-repeat-${suffix}`,
+        bundleSha256: digest,
+        bundleBytes: bundle.byteLength,
+        durableObjectClasses: [{ className: 'SqlDeclaredDO', enableSql: true }],
+        bindings: [
+          {
+            name: 'SQL_DECLARED_DO_AGAIN',
+            type: 'DO',
+            resourceId: `${workerId}:SqlDeclaredDO`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }
+    )
+    expect(repeatAdditive.status).toBe(201)
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`, {
+          versionId: `additive-do-dup-${suffix}`,
+          bundleSha256: digest,
+          bundleBytes: bundle.byteLength,
+          durableObjectClasses: [
+            { className: 'DuplicateDO', enableSql: true },
+            { className: 'DuplicateDO', enableSql: true },
+          ],
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`, {
+          versionId: `additive-do-mode-${suffix}`,
+          bundleSha256: digest,
+          bundleBytes: bundle.byteLength,
+          durableObjectClasses: [{ className: 'SqlDeclaredDO', enableSql: false }],
+        })
+      ).status
+    ).toBe(409)
+    const afterModeConflict = await call(
+      'GET',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`
+    )
+    expect(
+      afterModeConflict.body.data.classes.find((row: any) => row.className === 'SqlDeclaredDO')
+    ).toEqual(expect.objectContaining({ enableSql: true, uniqueKey: sqlKey }))
+
+    const inactiveTarget = `do-inactive-${suffix}`
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/workers`, {
+          teamId: team,
+          name: inactiveTarget,
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${inactiveTarget}/durable-object-classes`,
+          { className: 'InactiveDO' }
+        )
+      ).status
+    ).toBe(201)
+    const inactiveBinding = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`,
+      {
+        versionId: `inactive-do-target-${suffix}`,
+        bundleSha256: digest,
+        bundleBytes: bundle.byteLength,
+        bindings: [
+          {
+            name: 'INACTIVE_DO',
+            type: 'DO',
+            resourceId: `${team}:${inactiveTarget}:InactiveDO`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }
+    )
+    expect(inactiveBinding.status).toBe(400)
+    expect(JSON.stringify(inactiveBinding.body)).toContain('target worker is not active')
+
+    const modeRow = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`,
+      { className: 'ModeDO', enableSql: true }
+    )
+    expect(modeRow.status).toBe(201)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`,
+          { className: 'ModeDO', enableSql: false }
+        )
+      ).status
+    ).toBe(409)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes/migrations`,
+          { newClasses: ['ModeDO'] }
+        )
+      ).status
+    ).toBe(409)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes/migrations`,
+          { newSqliteClasses: ['ModeDO'] }
+        )
+      ).status
+    ).toBe(200)
+
+    // Activation and class delete serialize on the same class advisory
+    // lock. One side must win cleanly; they may never both succeed and
+    // leave an active version pointing at a deleted class. Inactive
+    // versions deliberately do not pin classes: activation revalidates.
+    const raceClass = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`,
+      { className: 'RaceDO', enableSql: true }
+    )
+    expect(raceClass.status).toBe(201)
+    const raceVersion = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`,
+      {
+        versionId: `race-do-${suffix}`,
+        bundleSha256: digest,
+        bundleBytes: bundle.byteLength,
+        bindings: [
+          {
+            name: 'RACE_DO',
+            type: 'DO',
+            resourceId: `${workerId}:RaceDO`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }
+    )
+    expect(raceVersion.status).toBe(201)
+    const [raceActivate, raceDelete] = await Promise.all([
+      call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions/race-do-${suffix}/activate`,
+        {}
+      ),
+      call(
+        'DELETE',
+        `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes/RaceDO`
+      ),
+    ])
+    const versionWon = raceActivate.status === 200 && raceDelete.status === 409
+    const deleteWon = raceActivate.status === 409 && raceDelete.status === 200
+    expect(
+      versionWon || deleteWon,
+      JSON.stringify({ activate: raceActivate, delete: raceDelete })
+    ).toBe(true)
+
     expect(
       (
         await call(
@@ -770,6 +991,7 @@ maybe('service resource API e2e', () => {
 
   it('covers service validation, missing-resource and op-list edges', async () => {
     expect((await call('POST', '/api/v1/cells', { cellId: `${cell}-e` })).status).toBe(201)
+    await provisionCellToken(`${cell}-e`)
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'E2E' })).status).toBe(201)
     const cellE = `${cell}-e`
     const base = `/api/v1/cells/${cellE}`
@@ -792,7 +1014,24 @@ maybe('service resource API e2e', () => {
       ).status
     ).toBe(202)
     expect((await call('GET', `${base}/d1/databases/${dbId}/ops`)).status).toBe(200)
-    expect((await call('DELETE', `${base}/d1/databases/${dbId}`)).status).toBe(200)
+    await enableVrtSqlDrop(cellE)
+    const dbDrop = await call('DELETE', `${base}/d1/databases/${dbId}`)
+    expect(dbDrop.status).toBe(202)
+    expect(dbDrop.body.data.status).toBe('PURGE_PENDING')
+    const dbDropAgain = await call('DELETE', `${base}/d1/databases/${dbId}`)
+    expect(dbDropAgain.status).toBe(202)
+    expect(dbDropAgain.body.data.opId).toBe(dbDrop.body.data.opId)
+    await ackCellOp(dbDrop.body.data.opId, { success: true, dropped: true }, cellE)
+    expect((await call('GET', `${base}/d1/databases/${dbId}`)).status).toBe(404)
+    const dbRecreated = await call('POST', `${base}/d1/databases`, { teamId: team, name: 'db2' })
+    expect(dbRecreated.status).toBe(201)
+    expect(dbRecreated.body.data.database.database_id).not.toBe(dbId)
+    const dbDrop2 = await call(
+      'DELETE',
+      `${base}/d1/databases/${dbRecreated.body.data.database.database_id}`
+    )
+    expect(dbDrop2.status).toBe(202)
+    await ackCellOp(dbDrop2.body.data.opId, { success: true, dropped: true }, cellE)
 
     // R2
     expect(
@@ -854,7 +1093,24 @@ maybe('service resource API e2e', () => {
         })
       ).status
     ).toBe(400)
-    expect((await call('DELETE', `${base}/queues/${qid}`)).status).toBe(200)
+    await enableVrtSqlDrop(cellE)
+    const qDrop = await call('DELETE', `${base}/queues/${qid}`)
+    expect(qDrop.status).toBe(202)
+    expect(qDrop.body.data.status).toBe('PURGE_PENDING')
+    const qDropAgain = await call('DELETE', `${base}/queues/${qid}`)
+    expect(qDropAgain.status).toBe(202)
+    expect(qDropAgain.body.data.opId).toBe(qDrop.body.data.opId)
+    await ackCellOp(qDrop.body.data.opId, { success: true, dropped: true }, cellE)
+    const queuesAfterDrop = await call('GET', `${base}/queues?teamId=${team}`)
+    expect(
+      (queuesAfterDrop.body.data.queues as { queue_id: string }[]).some((q) => q.queue_id === qid)
+    ).toBe(false)
+    const qRecreated = await call('POST', `${base}/queues`, { teamId: team, name: 'q2' })
+    expect(qRecreated.status).toBe(201)
+    expect(qRecreated.body.data.queue.queue_id).not.toBe(qid)
+    const qDrop2 = await call('DELETE', `${base}/queues/${qRecreated.body.data.queue.queue_id}`)
+    expect(qDrop2.status).toBe(202)
+    await ackCellOp(qDrop2.body.data.opId, { success: true, dropped: true }, cellE)
 
     // Workflow
     expect(
@@ -931,5 +1187,313 @@ maybe('service resource API e2e', () => {
         ])
       ).rows[0].n
     ).toBe(0)
+  })
+
+  it('serializes storage lifecycle mutations with version creation', async () => {
+    const lifeCell = `${cell}-life`
+    expect((await call('POST', '/api/v1/cells', { cellId: lifeCell })).status).toBe(201)
+    await provisionCellToken(lifeCell)
+    const base = `/api/v1/cells/${lifeCell}`
+    const lifecycleTeam = `life-${suffix}`
+    const lifecycleWorker = 'lifecycle'
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: lifecycleTeam, name: 'Lifecycle' })).status
+    ).toBe(201)
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${lifeCell}/workers`, {
+          teamId: lifecycleTeam,
+          name: lifecycleWorker,
+        })
+      ).status
+    ).toBe(201)
+    await enableVrtSqlDrop(lifeCell)
+
+    const source = {
+      modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
+      publish: false,
+      activate: false,
+    }
+    const deploy = (extra: Record<string, unknown>) =>
+      call(
+        'POST',
+        `/api/v1/cells/${lifeCell}/teams/${lifecycleTeam}/workers/${lifecycleWorker}/deploy-source`,
+        { ...source, ...extra }
+      )
+
+    // Producer and consumer references both protect the queue catalog row.
+    const protectedDb = await call('POST', `${base}/d1/databases`, {
+      teamId: lifecycleTeam,
+      name: 'protected-db',
+    })
+    expect(protectedDb.status).toBe(201)
+    const protectedDbId = protectedDb.body.data.database.database_id as string
+    const protectedQueue = await call('POST', `${base}/queues`, {
+      teamId: lifecycleTeam,
+      name: 'protected-q',
+    })
+    expect(protectedQueue.status).toBe(201)
+    const protectedQueueId = protectedQueue.body.data.queue.queue_id as string
+    const protectedDlq = await call('POST', `${base}/queues`, {
+      teamId: lifecycleTeam,
+      name: 'protected-dlq',
+    })
+    expect(protectedDlq.status).toBe(201)
+    const protectedDlqId = protectedDlq.body.data.queue.queue_id as string
+
+    const protectedDeploy = await deploy({
+      bindings: [
+        { type: 'D1', name: 'DB', resourceId: protectedDbId },
+        { type: 'QUEUE', name: 'Q', resourceId: protectedQueueId },
+      ],
+      queueConsumers: [
+        {
+          queueId: protectedQueueId,
+          queueName: 'protected-q',
+          deadLetterQueueId: protectedDlqId,
+        },
+      ],
+    })
+    expect(protectedDeploy.status).toBe(201)
+    expect((await call('DELETE', `${base}/d1/databases/${protectedDbId}`)).status).toBe(409)
+    expect((await call('DELETE', `${base}/queues/${protectedQueueId}`)).status).toBe(409)
+    expect((await call('DELETE', `${base}/queues/${protectedDlqId}`)).status).toBe(409)
+
+    // Direct plane writes cannot bind a missing or cross-team D1/Queue row.
+    const otherTeam = `life-other-${suffix}`
+    expect((await call('POST', '/api/v1/teams', { teamId: otherTeam, name: 'Other' })).status).toBe(
+      201
+    )
+    const otherDb = await call('POST', `${base}/d1/databases`, {
+      teamId: otherTeam,
+      name: 'other-db',
+    })
+    expect(otherDb.status).toBe(201)
+    expect(
+      (
+        await deploy({
+          bindings: [
+            { type: 'D1', name: 'DB', resourceId: otherDb.body.data.database.database_id },
+          ],
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (await deploy({ bindings: [{ type: 'QUEUE', name: 'Q', resourceId: 'a'.repeat(26) }] }))
+        .status
+    ).toBe(400)
+
+    // Queue version creation and purge enqueue serialize on the same lock.
+    // Either deploy commits first (delete 409) or purge starts first (deploy 400);
+    // they may never both succeed.
+    const raceQueue = await call('POST', `${base}/queues`, {
+      teamId: lifecycleTeam,
+      name: 'race-q',
+    })
+    expect(raceQueue.status).toBe(201)
+    const raceQueueId = raceQueue.body.data.queue.queue_id as string
+    const [raceDeploy, raceDelete] = await Promise.all([
+      deploy({ bindings: [{ type: 'QUEUE', name: 'Q', resourceId: raceQueueId }] }),
+      call('DELETE', `${base}/queues/${raceQueueId}`),
+    ])
+    const deployWon = raceDeploy.status === 201 && raceDelete.status === 409
+    const deleteWon = raceDeploy.status === 400 && raceDelete.status === 202
+    expect(deployWon || deleteWon).toBe(true)
+    if (deleteWon) {
+      expect(JSON.stringify(raceDeploy.body)).toContain('deletion is pending')
+      await ackCellOp(raceDelete.body.data.opId, { success: true, dropped: true }, lifeCell)
+    }
+
+    // Secrets Store deletion serializes with version creation on the exact
+    // store/secret key. Either the version wins and delete is referenced, or
+    // delete wins and the version fails closed at the write boundary.
+    expect(
+      (
+        await call('PUT', `${base}/teams/${lifecycleTeam}/secrets-store/default/RACE_KEY`, {
+          value: 'race-secret',
+        })
+      ).status
+    ).toBe(200)
+    const [secretDeploy, secretDelete] = await Promise.all([
+      deploy({
+        bindings: [
+          {
+            type: 'SECRETS_STORE',
+            name: 'RACE_SECRET',
+            resourceId: 'default:RACE_KEY',
+            storeId: 'default',
+            secretName: 'RACE_KEY',
+            permissionRead: true,
+            permissionWrite: false,
+          },
+        ],
+      }),
+      call('DELETE', `${base}/teams/${lifecycleTeam}/secrets-store/default/RACE_KEY`),
+    ])
+    const secretDeployWon = secretDeploy.status === 201 && secretDelete.status === 409
+    const secretDeleteWon = secretDeploy.status === 400 && secretDelete.status === 200
+    expect(secretDeployWon || secretDeleteWon).toBe(true)
+
+    // Hyperdrive uses the same lock shape even though its unreferenced delete is
+    // catalog-only (there is no cell storage purge for an external origin).
+    const hyperdrive = await call('POST', `${base}/hyperdrive`, {
+      teamId: lifecycleTeam,
+      name: 'race-hd',
+      origin: 'postgres://db.internal:5432/app',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(hyperdrive.status).toBe(201)
+    const hyperdriveId = hyperdrive.body.data.hyperdrive.hyperdrive_id as string
+    const [hdDeploy, hdDelete] = await Promise.all([
+      deploy({
+        bindings: [
+          {
+            type: 'HYPERDRIVE',
+            name: 'HD',
+            resourceId: `vrtdb:${hyperdriveId}`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }),
+      call('DELETE', `${base}/hyperdrive/${hyperdriveId}`),
+    ])
+    const hdDeployWon = hdDeploy.status === 201 && hdDelete.status === 409
+    const hdDeleteWon = hdDeploy.status === 400 && hdDelete.status === 200
+    expect(hdDeployWon || hdDeleteWon).toBe(true)
+
+    // PG uses the plane-owned tenant catalog and write-only token model. Version
+    // creation validates same-team ownership plus credentialConfigured; delete
+    // serializes with version creation on the same advisory-lock key.
+    const pg = await call('POST', `${base}/pg`, {
+      teamId: lifecycleTeam,
+      name: 'race-pg',
+      endpoint: 'https://pg.example.com/query',
+      tenantSlug: 'tenant-race',
+      token: 'initial-token',
+      readOnly: false,
+    })
+    expect(pg.status).toBe(201)
+    const pgId = pg.body.data.pgTenant.pg_id as string
+    expect(pg.body.data.pgTenant.credential_token).toBeUndefined()
+    expect(pg.body.data.pgTenant.credentialConfigured).toBe(true)
+    expect(
+      (
+        await call('POST', `${base}/pg`, {
+          teamId: lifecycleTeam,
+          name: 'race-pg',
+          endpoint: 'https://pg.example.com/query',
+          tenantSlug: 'tenant-race',
+          token: 'different-token',
+        })
+      ).status
+    ).toBe(409)
+    const pgBinding = await call('GET', `${base}/pg/${pgId}/binding`)
+    expect(pgBinding.status).toBe(200)
+    expect(pgBinding.body.data.binding).toEqual({ type: 'PG', resourceId: `vrtpg:${pgId}` })
+    expect(JSON.stringify(pgBinding.body)).not.toContain('initial-token')
+    expect(
+      (
+        await call('PUT', `${base}/pg/${pgId}/credential`, {
+          token: 'rotated-token',
+        })
+      ).status
+    ).toBe(200)
+    const [pgDeploy, pgDelete] = await Promise.all([
+      deploy({
+        bindings: [
+          {
+            type: 'PG',
+            name: 'PG',
+            resourceId: `vrtpg:${pgId}`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }),
+      call('DELETE', `${base}/pg/${pgId}`),
+    ])
+    const pgDeployWon = pgDeploy.status === 201 && pgDelete.status === 409
+    const pgDeleteWon = pgDeploy.status === 400 && pgDelete.status === 200
+    expect(pgDeployWon || pgDeleteWon).toBe(true)
+    if (pgDeployWon) {
+      // Once referenced, the catalog row stays protected until a new version no
+      // longer references it; deletion itself remains catalog-only because PG is
+      // an external HTTP database endpoint, not plane-owned cell storage.
+      expect((await call('GET', `${base}/pg/${pgId}`)).status).toBe(200)
+    }
+
+    const pgNoCredential = await call('POST', `${base}/pg`, {
+      teamId: lifecycleTeam,
+      name: 'uncredentialed-pg',
+      endpoint: 'https://pg.example.com/query',
+      tenantSlug: 'tenant-no-credential',
+    })
+    expect(pgNoCredential.status).toBe(201)
+    const pgNoCredentialId = pgNoCredential.body.data.pgTenant.pg_id as string
+    expect(
+      (
+        await deploy({
+          bindings: [
+            {
+              type: 'PG',
+              name: 'PG_UNCONFIGURED',
+              resourceId: `vrtpg:${pgNoCredentialId}`,
+              permissionRead: true,
+              permissionWrite: true,
+            },
+          ],
+        })
+      ).status
+    ).toBe(400)
+
+    const otherPgTeam = `${lifecycleTeam}-other`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: otherPgTeam, name: 'Other' })).status
+    ).toBe(201)
+    const otherPg = await call('POST', `${base}/pg`, {
+      teamId: otherPgTeam,
+      name: 'other-pg',
+      endpoint: 'https://pg.example.com/query',
+      tenantSlug: 'tenant-other',
+      token: 'other-token',
+    })
+    expect(otherPg.status).toBe(201)
+    expect(
+      (
+        await deploy({
+          bindings: [
+            {
+              type: 'PG',
+              name: 'PG_OTHER',
+              resourceId: `vrtpg:${otherPg.body.data.pgTenant.pg_id}`,
+              permissionRead: true,
+              permissionWrite: true,
+            },
+          ],
+        })
+      ).status
+    ).toBe(400)
+
+    // A contradictory DONE+failure DROP ack must not retire the catalog row;
+    // a later DELETE is the explicit recovery path and gets a fresh op.
+    const recoveryDb = await call('POST', `${base}/d1/databases`, {
+      teamId: lifecycleTeam,
+      name: 'recovery-db',
+    })
+    expect(recoveryDb.status).toBe(201)
+    const recoveryDbId = recoveryDb.body.data.database.database_id as string
+    const firstDrop = await call('DELETE', `${base}/d1/databases/${recoveryDbId}`)
+    expect(firstDrop.status).toBe(202)
+    expect(
+      (await deploy({ bindings: [{ type: 'D1', name: 'DB', resourceId: recoveryDbId }] })).status
+    ).toBe(400)
+    await ackCellOp(firstDrop.body.data.opId, { success: false, error: 'drop failed' }, lifeCell)
+    expect((await call('GET', `${base}/d1/databases/${recoveryDbId}`)).status).toBe(200)
+    const retryDrop = await call('DELETE', `${base}/d1/databases/${recoveryDbId}`)
+    expect(retryDrop.status).toBe(202)
+    expect(retryDrop.body.data.opId).not.toBe(firstDrop.body.data.opId)
+    await ackCellOp(retryDrop.body.data.opId, { success: true, dropped: true }, lifeCell)
+    expect((await call('GET', `${base}/d1/databases/${recoveryDbId}`)).status).toBe(404)
   })
 })

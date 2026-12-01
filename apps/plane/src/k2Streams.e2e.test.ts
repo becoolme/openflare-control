@@ -1,0 +1,341 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import type { BundleStore } from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const TOKEN = 'k2-streams-e2e-token'
+const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0001')
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+maybe('k2 stream management e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+  const cell = `k2-${suffix}`
+  const team = `team-${suffix}`
+  const otherTeam = `other-${suffix}`
+  const worker = 'w'
+  const json = {
+    authorization: `Bearer ${TOKEN}`,
+    'content-type': 'application/json',
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    const store = createPlaneStore(pool)
+    app = createApp({
+      store,
+      pool,
+      bundleStore: new NoBundles(),
+      adminToken: TOKEN,
+      secrets: TEST_SECRETS_CIPHER,
+      signing: resolvePlaneSigningKey('k2-signing-secret-0123456789abcdef'),
+    })
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
+      [cell]
+    )
+    await pool.query(
+      `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+         on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+      [cell, createHash('sha256').update(TOKEN).digest('hex')]
+    )
+  })
+
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  async function call(method: string, path: string, body?: unknown): Promise<any> {
+    const res = await app.request(path, {
+      method,
+      headers: json,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  it('owns streams by team/cell and validates version bindings at the write boundary', async () => {
+    expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    expect((await call('POST', '/api/v1/teams', { teamId: team, name: 'K2' })).status).toBe(201)
+    expect((await call('POST', '/api/v1/teams', { teamId: otherTeam, name: 'Other' })).status).toBe(
+      201
+    )
+    expect(
+      (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: worker })).status
+    ).toBe(201)
+
+    const created = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'events_01',
+    })
+    expect(created.status).toBe(201)
+    const streamId = created.body.data.stream.stream_id as string
+    expect(streamId).toMatch(/^[0-9a-f]{32}$/)
+
+    const duplicate = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'events_01',
+    })
+    expect(duplicate.status).toBe(200)
+    expect(duplicate.body.data.stream.stream_id).toBe(streamId)
+
+    const list = await call('GET', `/api/v1/cells/${cell}/k2/streams?teamId=${team}`)
+    expect(list.body.data.streams).toHaveLength(1)
+    const got = await call('GET', `/api/v1/cells/${cell}/k2/streams/${streamId}`)
+    expect(got.body.data.stream.name).toBe('events_01')
+    const binding = await call('GET', `/api/v1/cells/${cell}/k2/streams/${streamId}/binding`)
+    expect(binding.body.data.binding).toEqual({
+      type: 'K2',
+      resourceId: streamId,
+      permissionRead: true,
+      permissionWrite: true,
+    })
+
+    const catalog = await call('GET', `/api/v1/cells/${cell}/services`)
+    expect(catalog.body.data.k2).toContainEqual(
+      expect.objectContaining({
+        streamId,
+        teamId: team,
+        name: 'events_01',
+        binding: expect.objectContaining({ type: 'K2', resourceId: streamId }),
+      })
+    )
+
+    const source = {
+      modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
+      bindings: [
+        {
+          type: 'K2',
+          name: 'K2',
+          resourceId: streamId,
+          permissionRead: true,
+          permissionWrite: true,
+        },
+      ],
+      publish: false,
+    }
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
+          source
+        )
+      ).status
+    ).toBe(201)
+
+    const missing = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
+      {
+        ...source,
+        bindings: [{ ...source.bindings[0], resourceId: 'f'.repeat(32) }],
+      }
+    )
+    expect(missing.status).toBe(400)
+    expect(JSON.stringify(missing.body)).toContain('K2 stream is not declared')
+
+    const otherCreated = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: otherTeam,
+      name: 'events_01',
+    })
+    expect(otherCreated.status).toBe(201)
+    const crossTeam = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
+      {
+        ...source,
+        bindings: [{ ...source.bindings[0], resourceId: otherCreated.body.data.stream.stream_id }],
+      }
+    )
+    expect(crossTeam.status).toBe(400)
+
+    expect((await call('DELETE', `/api/v1/cells/${cell}/k2/streams/${streamId}`)).status).toBe(409)
+
+    // Version creation and delete-purge enqueueing serialize on the same
+    // per-stream advisory lock. One side must win cleanly; they may never
+    // both succeed and leave a version pointing at purged storage.
+    const raceCreated = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'race',
+    })
+    expect(raceCreated.status).toBe(201)
+    const raceId = raceCreated.body.data.stream.stream_id as string
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      cell,
+      JSON.stringify({ d1: true, d1CellOps: true }),
+    ])
+    const [raceDeploy, raceDelete] = await Promise.all([
+      call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`, {
+        ...source,
+        // The race only needs a version row to exist. Activating it would
+        // replace the worker's active K2 binding when deploy wins and make
+        // the later desired-state assertion depend on the lock winner.
+        activate: false,
+        bindings: [{ ...source.bindings[0], resourceId: raceId }],
+      }),
+      call('DELETE', `/api/v1/cells/${cell}/k2/streams/${raceId}`),
+    ])
+    const deployWon = raceDeploy.status === 201 && raceDelete.status === 409
+    const deleteWon = raceDeploy.status === 400 && raceDelete.status === 202
+    expect(deployWon || deleteWon).toBe(true)
+    if (deleteWon) {
+      const raceOp = await pool.query(
+        `select seq from plane_cell_ops
+          where cell_id=$1 and kind='DROP' and resource_key=$2 and payload->>'kind'='k2'`,
+        [cell, raceId]
+      )
+      expect(raceOp.rows).toHaveLength(1)
+      const raceAck = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+        acks: [
+          {
+            seq: Number(raceOp.rows[0].seq),
+            status: 'DONE',
+            result: { success: true, dropped: true },
+          },
+        ],
+      })
+      expect(raceAck.status).toBe(200)
+    }
+
+    expect((await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'K2' })).status).toBe(201)
+    const desired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(desired.status).toBe(200)
+    const envelope = (await desired.json()) as any
+    const served = envelope.payload.tenants
+      .flatMap((tenant: any) => tenant.workers)
+      .find((candidate: any) => candidate.workerId === `${team}:${worker}`)
+    expect(served.bindings).toContainEqual(
+      expect.objectContaining({ type: 'k2', name: 'K2', streamId })
+    )
+
+    const scratch = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'scratch',
+    })
+    expect(scratch.status).toBe(201)
+    const scratchId = scratch.body.data.stream.stream_id as string
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      cell,
+      JSON.stringify({ d1: true, d1CellOps: true }),
+    ])
+    const purge = await call('DELETE', `/api/v1/cells/${cell}/k2/streams/${scratchId}`)
+    expect(purge.status).toBe(202)
+    expect(purge.body.data.status).toBe('PURGE_PENDING')
+    const dupePurge = await call('DELETE', `/api/v1/cells/${cell}/k2/streams/${scratchId}`)
+    expect(dupePurge.status).toBe(202)
+    expect(dupePurge.body.data.opId).toBe(purge.body.data.opId)
+
+    const pendingBinding = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
+      {
+        ...source,
+        bindings: [{ ...source.bindings[0], resourceId: scratchId }],
+      }
+    )
+    expect(pendingBinding.status).toBe(400)
+    expect(JSON.stringify(pendingBinding.body)).toContain('deletion is pending')
+
+    const op = await pool.query(
+      `select seq from plane_cell_ops
+        where cell_id=$1 and kind='DROP' and resource_key=$2 and payload->>'kind'='k2'`,
+      [cell, scratchId]
+    )
+    expect(op.rows).toHaveLength(1)
+    const ack = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+      acks: [
+        { seq: Number(op.rows[0].seq), status: 'DONE', result: { success: true, dropped: true } },
+      ],
+    })
+    expect(ack.status).toBe(200)
+    expect((await call('GET', `/api/v1/cells/${cell}/k2/streams/${scratchId}`)).status).toBe(404)
+
+    // A contradictory DONE+failure ack must not retire the catalog row. The
+    // terminal op is not reused, so a later DELETE can submit a fresh purge
+    // and complete the recovery path.
+    const guarded = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'guarded-delete',
+    })
+    expect(guarded.status).toBe(201)
+    const guardedId = guarded.body.data.stream.stream_id as string
+    const badPurge = await call('DELETE', `/api/v1/cells/${cell}/k2/streams/${guardedId}`)
+    expect(badPurge.status).toBe(202)
+    const badOp = await pool.query(
+      `select seq from plane_cell_ops
+        where cell_id=$1 and kind='DROP' and resource_key=$2 and payload->>'kind'='k2'`,
+      [cell, guardedId]
+    )
+    expect(badOp.rows).toHaveLength(1)
+    const badAck = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+      acks: [
+        {
+          seq: Number(badOp.rows[0].seq),
+          status: 'DONE',
+          result: { success: false, error: 'contradictory cell ack' },
+        },
+      ],
+    })
+    expect(badAck.status).toBe(200)
+    expect((await call('GET', `/api/v1/cells/${cell}/k2/streams/${guardedId}`)).status).toBe(200)
+    const retryPurge = await call('DELETE', `/api/v1/cells/${cell}/k2/streams/${guardedId}`)
+    expect(retryPurge.status).toBe(202)
+    expect(retryPurge.body.data.opId).not.toBe(badPurge.body.data.opId)
+    const retryOp = await pool.query(
+      `select seq from plane_cell_ops
+        where cell_id=$1 and kind='DROP' and resource_key=$2 and status='PENDING'
+          and payload->>'kind'='k2'`,
+      [cell, guardedId]
+    )
+    expect(retryOp.rows).toHaveLength(1)
+    const retryAck = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+      acks: [
+        {
+          seq: Number(retryOp.rows[0].seq),
+          status: 'DONE',
+          result: { success: true, dropped: true },
+        },
+      ],
+    })
+    expect(retryAck.status).toBe(200)
+    expect((await call('GET', `/api/v1/cells/${cell}/k2/streams/${guardedId}`)).status).toBe(404)
+
+    const recreated = await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+      teamId: team,
+      name: 'scratch',
+    })
+    expect(recreated.status).toBe(201)
+    expect(recreated.body.data.stream.stream_id).not.toBe(scratchId)
+
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${cell}/k2/streams`, {
+          teamId: team,
+          name: 'bad/name',
+        })
+      ).status
+    ).toBe(400)
+  })
+})

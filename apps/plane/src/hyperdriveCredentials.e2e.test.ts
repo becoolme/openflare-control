@@ -91,6 +91,13 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     expect(created.body.data.hyperdrive.credential_user).toBeUndefined()
     expect(created.body.data.hyperdrive.credential_password).toBeUndefined()
     expect(JSON.stringify(created.body)).not.toContain('hd-pass-1')
+    const duplicate = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'pg',
+      origin: 'postgres://db.internal:5432/app',
+      credentials: { user: 'hduser', password: 'hd-pass-1' },
+    })
+    expect(duplicate.status).toBe(409)
 
     const stored = await pool.query(
       'select credential_user, credential_password, credential_version from plane_hyperdrives where hyperdrive_id=$1',
@@ -160,6 +167,42 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.user).toBe('hduser2')
     expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.password).toBe('hd-pass-2')
 
+    const source = {
+      modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
+      bindings: [
+        {
+          type: 'HYPERDRIVE',
+          name: 'HD',
+          resourceId: `vrtdb:${hyperdriveId}`,
+          permissionRead: true,
+          permissionWrite: true,
+        },
+      ],
+      publish: false,
+    }
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
+          source
+        )
+      ).status
+    ).toBe(201)
+    const missing = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
+      {
+        ...source,
+        bindings: [{ ...source.bindings[0], resourceId: `vrtdb:${'f'.repeat(26)}` }],
+      }
+    )
+    expect(missing.status).toBe(400)
+    expect(JSON.stringify(missing.body)).toContain('Hyperdrive resource is not declared')
+    expect((await call('DELETE', `/api/v1/cells/${cell}/hyperdrive/${hyperdriveId}`)).status).toBe(
+      409
+    )
+
     const list = await call('GET', `/api/v1/cells/${cell}/hyperdrive`)
     expect(JSON.stringify(list.body)).not.toContain('hd-pass-2')
     expect(JSON.stringify(list.body)).not.toContain('credential_password')
@@ -173,6 +216,33 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       credentials: { user: 'u', password: 'p' },
     })
     expect(bad.status).toBe(400)
+    const query = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'query-origin',
+      origin: 'postgres://db.internal:5432/app?sslmode=require',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(query.status).toBe(400)
+    const invalidWithoutCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'invalid-no-credentials',
+      origin: 'db.internal:5432/app',
+    })
+    expect(invalidWithoutCredentials.status).toBe(400)
+    const legacyId = 'e'.repeat(26)
+    await pool.query(
+      `insert into plane_hyperdrives (hyperdrive_id, team_id, cluster_id, name, origin)
+       values ($1,$2,$3,$4,$5)`,
+      [legacyId, team, cell, 'legacy-invalid', 'db.internal:5432/app']
+    )
+    expect(
+      (
+        await call('PUT', `/api/v1/cells/${cell}/hyperdrive/${legacyId}/credential`, {
+          user: 'u',
+          password: 'p',
+        })
+      ).status
+    ).toBe(409)
 
     const noCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
@@ -181,5 +251,146 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     })
     expect(noCredentials.status).toBe(201)
     expect(noCredentials.body.data.hyperdrive.credentialConfigured).toBe(false)
+    const noCredentialDeploy = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
+      {
+        modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
+        bindings: [
+          {
+            type: 'HYPERDRIVE',
+            name: 'HD',
+            resourceId: `vrtdb:${noCredentials.body.data.hyperdrive.hyperdrive_id}`,
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+        publish: false,
+      }
+    )
+    expect(noCredentialDeploy.status).toBe(400)
+    expect(JSON.stringify(noCredentialDeploy.body)).toContain(
+      'Hyperdrive credential is not configured'
+    )
+    expect(
+      (
+        await call(
+          'DELETE',
+          `/api/v1/cells/${cell}/hyperdrive/${noCredentials.body.data.hyperdrive.hyperdrive_id}`
+        )
+      ).status
+    ).toBe(200)
+  })
+
+  it('renders PG tenant credentials only through the provider credential channel', async () => {
+    const pgTeam = `${team}-pg`
+    const pgWorker = 'pgw'
+    expect((await call('POST', '/api/v1/teams', { teamId: pgTeam, name: 'PG' })).status).toBe(201)
+    expect(
+      (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: pgTeam, name: pgWorker }))
+        .status
+    ).toBe(201)
+    const created = await call('POST', `/api/v1/cells/${cell}/pg`, {
+      teamId: pgTeam,
+      name: 'main',
+      endpoint: 'https://pg.example.com/query',
+      tenantSlug: 'tenant-main',
+      readOnly: true,
+      token: 'pg-token-1',
+    })
+    expect(created.status).toBe(201)
+    const pgId = created.body.data.pgTenant.pg_id as string
+    expect(created.body.data.pgTenant.credential_token).toBeUndefined()
+    expect(JSON.stringify(created.body)).not.toContain('pg-token-1')
+    const stored = await pool.query(
+      'select credential_token, credential_version from plane_pg_tenants where pg_id=$1',
+      [pgId]
+    )
+    expect(stored.rows[0].credential_token).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].credential_token).not.toContain('pg-token-1')
+
+    const versionRow = {
+      bindings: [
+        {
+          type: 'PG',
+          name: 'PG',
+          resourceId: `vrtpg:${pgId}`,
+          permissionRead: true,
+          permissionWrite: true,
+        },
+      ],
+    }
+    await pool.query(
+      `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, row)
+       values ($1,$2,$3,$4,$5)`,
+      [
+        `v-pg-${suffix}`,
+        `${pgTeam}:${pgWorker}`,
+        'f'.repeat(64),
+        'f'.repeat(64),
+        JSON.stringify(versionRow),
+      ]
+    )
+    await pool.query('update plane_workers set active_version_id=$2 where id=$1', [
+      `${pgTeam}:${pgWorker}`,
+      `v-pg-${suffix}`,
+    ])
+
+    const render = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(render.status).toBe(200)
+    const inputs = (await render.json()) as any
+    expect(inputs.tenants[pgTeam].pg[`vrtpgcred:${pgId}`]).toMatchObject({
+      token: 'pg-token-1',
+      endpoint: 'https://pg.example.com/query',
+      tenantSlug: 'tenant-main',
+      credentialVersion: 1,
+      readOnly: true,
+    })
+    expect(inputs.tenants[pgTeam].pg[`vrtpgcred:${pgId}`].tcp).toBeUndefined()
+
+    expect(
+      (
+        await call('PUT', `/api/v1/cells/${cell}/pg/${pgId}/credential`, {
+          token: 'pg-token-2',
+        })
+      ).status
+    ).toBe(200)
+    const renderAfter = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    const after = (await renderAfter.json()) as any
+    expect(after.tenants[pgTeam].pg[`vrtpgcred:${pgId}`]).toMatchObject({
+      token: 'pg-token-2',
+      credentialVersion: 2,
+    })
+
+    const patched = await call('PATCH', `/api/v1/cells/${cell}/pg/${pgId}`, {
+      endpoint: 'https://pg2.example.com',
+      tenantSlug: 'tenant-main-2',
+      readOnly: false,
+    })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.pgTenant.credential_version).toBeUndefined()
+    expect(
+      (
+        await call('PATCH', `/api/v1/cells/${cell}/pg/${pgId}`, {
+          endpoint: 'https://pg.example.com?x=1',
+        })
+      ).status
+    ).toBe(400)
+    const renderPatched = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    const patchedInputs = (await renderPatched.json()) as any
+    expect(patchedInputs.tenants[pgTeam].pg[`vrtpgcred:${pgId}`]).toMatchObject({
+      token: 'pg-token-2',
+      endpoint: 'https://pg2.example.com',
+      tenantSlug: 'tenant-main-2',
+      credentialVersion: 3,
+      readOnly: false,
+    })
+    expect((await call('DELETE', `/api/v1/cells/${cell}/pg/${pgId}`)).status).toBe(409)
   })
 })

@@ -73,6 +73,8 @@ export interface VrtStoreVersion {
   readonly tailConsumers: readonly string[] | null
   /** Streaming Tail Workers: resolved consumer workerIds; `null` pre-feature. */
   readonly streamingTailConsumers: readonly string[] | null
+  /** CF deploy `--tag`; absent/empty = untagged. */
+  readonly tag?: string
   /** CF `[version_metadata]`: env binding name; `null` = none. */
   readonly versionMetadata: string | null
   /** CF `[observability]`: gates + sampling; `null` = defaults. */
@@ -97,6 +99,7 @@ export interface VrtStoreVersion {
   readonly assetsRouting: 'ASSETS_FIRST' | 'WORKER_FIRST' | null
   /** T31c: `run_worker_first` glob rules (bounded at deploy). */
   readonly assetsRunWorkerFirst: readonly string[]
+  readonly assetsBasePath: string | null
   /** W3-r2: class names the bundle exported at deploy — persisted so
    * rollback revalidates declarations against metadata, never bundle
    * bytes (T15/B2). `null` = row predates W3-r2 → the
@@ -184,6 +187,8 @@ export interface VrtCreateVersionInput {
   readonly tailConsumers?: readonly string[]
   /** Streaming Tail Workers: resolved consumer workerIds (absent ⇒ none). */
   readonly streamingTailConsumers?: readonly string[]
+  /** CF deploy `--tag` (absent/empty ⇒ untagged). */
+  readonly tag?: string
   /** CF `[version_metadata]`: env binding name (absent ⇒ none). */
   readonly versionMetadata?: string | null
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */
@@ -200,6 +205,7 @@ export interface VrtCreateVersionInput {
   readonly assetsRouting?: 'ASSETS_FIRST' | 'WORKER_FIRST' | null
   /** T31c: `run_worker_first` glob rules (zod-bounded at deploy). */
   readonly assetsRunWorkerFirst?: readonly string[]
+  readonly assetsBasePath?: string | null
   /** W3-r2: exports extracted from the in-memory bundle at deploy —
    * persisted metadata for bundle-free rollback revalidation. */
   readonly exportedClassNames?: readonly string[]
@@ -690,6 +696,9 @@ export interface VrtControlStore {
     quotaBytes?: number
     /** conservative per-manifest fallback for legacy NULL totalBytes. */
     legacyManifestBytes?: number
+    /** Optional authoritative object validation invoked inside the per-team
+     * claim lock, after concurrent object GC has been serialized out. */
+    validateObjects?: () => Promise<void>
   }): Promise<void>
   /** T21: does a (teamId, digest) manifest claim exist — deploy-time
    * existence/ownership check (rollback revalidates the same). A
