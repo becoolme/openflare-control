@@ -365,6 +365,18 @@ create table if not exists plane_d1_ops (
 );
 create index if not exists plane_d1_ops_status_created on plane_d1_ops (status, created_at);
 
+create table if not exists plane_d1_migrations (
+  id text primary key,
+  cell_id text not null,
+  database_id text not null references plane_d1_databases(database_id) on delete cascade,
+  name text not null,
+  op_id text,
+  applied_at timestamptz not null default now(),
+  unique (database_id, name)
+);
+create index if not exists plane_d1_migrations_database_applied
+  on plane_d1_migrations (database_id, applied_at);
+
 create table if not exists plane_cell_metrics (
   id bigserial primary key,
   cell_id text not null,
