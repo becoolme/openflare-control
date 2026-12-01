@@ -1229,6 +1229,14 @@ export function validateRequiredSecrets(values, profiles) {
     'CONSOLE_AUTH_PASSWORD',
     'POSTGRES_PASSWORD',
     'REDIS_PASSWORD',
+    // Compose fails closed on these credentials since the predictable
+    // defaults were removed; naming them here turns a cryptic interpolation
+    // error into an actionable preflight message.
+    'VRT_CACHE_PURGE_TOKEN',
+    'VRT_R2_ACCESS_KEY',
+    'VRT_R2_SECRET_KEY',
+    'VRT_R2_BINDING_ACCESS_KEY',
+    'VRT_R2_BINDING_SECRET_KEY',
   ]
   if (profiles.includes('update')) required.push('OPENFLARE_UPDATER_TOKEN')
   const missing = required.filter((key) => !envValue(values, key))

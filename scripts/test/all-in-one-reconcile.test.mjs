@@ -905,6 +905,11 @@ function contractFixture() {
     ['POSTGRES_PASSWORD', 'postgres-password-fixture'],
     ['REDIS_PASSWORD', 'redis-password-fixture'],
     ['OPENFLARE_UPDATER_TOKEN', 'updater-token-fixture'],
+    ['VRT_CACHE_PURGE_TOKEN', 'cache-purge-token-fixture'],
+    ['VRT_R2_ACCESS_KEY', 'r2-access-key-fixture'],
+    ['VRT_R2_SECRET_KEY', 'r2-secret-key-fixture'],
+    ['VRT_R2_BINDING_ACCESS_KEY', 'r2-binding-access-fixture'],
+    ['VRT_R2_BINDING_SECRET_KEY', 'r2-binding-secret-fixture'],
   ]
   const envText = `${pairs.map(([key, value]) => `${key}=${value}`).join('\n')}\n`
   writeFileSync(envFile, envText, { mode: 0o600 })

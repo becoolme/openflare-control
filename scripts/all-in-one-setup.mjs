@@ -57,6 +57,21 @@ if (existsSync(target) && !force) {
     additions.push('# Uncomment to opt into the privileged updater sidecar:')
     additions.push('# COMPOSE_PROFILES=update')
   }
+  // Compose used to fall back to publicly-known default credentials when
+  // these keys were unset; it now fails closed, so existing env files must
+  // be backfilled with fresh random values (never rotating anything already
+  // present).
+  for (const key of [
+    'VRT_CACHE_PURGE_TOKEN',
+    'VRT_R2_ACCESS_KEY',
+    'VRT_R2_SECRET_KEY',
+    'VRT_R2_BINDING_ACCESS_KEY',
+    'VRT_R2_BINDING_SECRET_KEY',
+  ]) {
+    if (!hasActive(key)) {
+      additions.push(`${key}=${randomBytes(key.endsWith('ACCESS_KEY') ? 16 : 32).toString('hex')}`)
+    }
+  }
   if (!hasActive('OPENFLARE_CONFIG_ROOT')) {
     additions.push('', '# Added by --upgrade-env for the file-backed database_url secret.')
     additions.push(`OPENFLARE_CONFIG_ROOT=${configRoot}`)
@@ -97,6 +112,11 @@ const lines = [
   `POSTGRES_PASSWORD=${postgresPassword}`,
   `REDIS_PASSWORD=${hex(16)}`,
   `OPENFLARE_UPDATER_TOKEN=${hex(32)}`,
+  `VRT_CACHE_PURGE_TOKEN=${hex(32)}`,
+  `VRT_R2_ACCESS_KEY=${hex(16)}`,
+  `VRT_R2_SECRET_KEY=${hex(32)}`,
+  `VRT_R2_BINDING_ACCESS_KEY=${hex(16)}`,
+  `VRT_R2_BINDING_SECRET_KEY=${hex(32)}`,
   '',
   '# --- file-backed secret location (dev path keeps it inside the checkout) ---',
   `OPENFLARE_CONFIG_ROOT=${join(root, '.aio-config')}`,

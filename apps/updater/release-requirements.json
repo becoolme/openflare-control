@@ -143,6 +143,26 @@
       "secret": true
     },
     {
+      "key": "VRT_CACHE_PURGE_TOKEN",
+      "secret": true
+    },
+    {
+      "key": "VRT_R2_ACCESS_KEY",
+      "secret": true
+    },
+    {
+      "key": "VRT_R2_SECRET_KEY",
+      "secret": true
+    },
+    {
+      "key": "VRT_R2_BINDING_ACCESS_KEY",
+      "secret": true
+    },
+    {
+      "key": "VRT_R2_BINDING_SECRET_KEY",
+      "secret": true
+    },
+    {
       "key": "PLANE_ADMIN_TOKEN",
       "secret": true
     },
