@@ -14,8 +14,9 @@ Required unless supplied by environment:
   --release-tag TAG             exact release tag (env OPENFLARE_VERSION)
   --base-domain DOMAIN          installation base domain
   --acme-email EMAIL            ACME account email
-  --cloudflare-zone-api-token T  Zone Read token (env preferred)
-  --cloudflare-dns-api-token T   DNS Edit token (env preferred)
+  (Cloudflare tokens: env OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN /
+   OPENFLARE_CLOUDFLARE_DNS_API_TOKEN or interactive prompt only —
+   command-line token flags are deliberately refused)
 
 Common options:
   --worker-base-domain DOMAIN   default: base domain
@@ -361,21 +362,12 @@ installer_parse_args() {
         OPENFLARE_PUBLIC_IPV4=${arg#*=}
         INSTALLER_PUBLIC_IPV4_EXPLICIT=1
         ;;
-      --cloudflare-zone-api-token)
-        shift
-        (($#)) || die_usage 'E_CLI' "$arg requires a value"
-        OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=$1
-        ;;
-      --cloudflare-zone-api-token=*)
-        OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=${arg#*=}
-        ;;
-      --cloudflare-dns-api-token)
-        shift
-        (($#)) || die_usage 'E_CLI' "$arg requires a value"
-        OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=$1
-        ;;
-      --cloudflare-dns-api-token=*)
-        OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=${arg#*=}
+      --cloudflare-zone-api-token|--cloudflare-zone-api-token=*|--cloudflare-dns-api-token|--cloudflare-dns-api-token=*)
+        # Refuse tokens on the command line: argv is world-readable in
+        # /proc/pid/cmdline for the entire multi-minute install. Use the
+        # OPENFLARE_CLOUDFLARE_*_API_TOKEN environment variables or the
+        # interactive hidden prompt instead.
+        die_usage 'E_CLI' "$arg is refused because tokens in argv are world-readable; use the environment variable or interactive prompt"
         ;;
       --create-dns|--create-dns-records)
         OPENFLARE_CREATE_DNS_RECORDS=1
