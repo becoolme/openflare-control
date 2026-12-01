@@ -17,13 +17,13 @@ import {
 } from '../context.js'
 import { enqueueVrtSqlDrop } from './vrtSqlDrop.js'
 
+// Submission order is significant: reordering the same migrations is a different op.
 function migrationSetDigest(
   databaseId: string,
   migrations: readonly { name: string; sql: string }[]
 ): string {
   const hash = createHash('sha256').update(databaseId)
-  const sorted = [...migrations].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-  for (const migration of sorted) {
+  for (const migration of migrations) {
     hash
       .update('\0')
       .update(migration.name)
