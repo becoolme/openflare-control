@@ -41,11 +41,55 @@ print_install_summary() {
   fi
 }
 
+# Concurrent installer invocations (two operator sessions, or an operator
+# racing a reconfigure) interleave .env writes, secret generation, and compose
+# mutations into a state neither run intended. mkdir is the portable atomic
+# primitive — flock does not exist on macOS dev hosts — and the lock directory
+# lives inside the config root so independent installations never block each
+# other. A stale lock whose pid is gone is reclaimed; a live holder fails the
+# second run before any mutation.
+INSTALLER_LOCK_DIR=''
+
+installer_acquire_install_lock() {
+  local lockdir="$OPENFLARE_CONFIG_ROOT/.install.lock"
+  local holder_pid='' attempt
+
+  if ! mkdir -p -- "$OPENFLARE_CONFIG_ROOT" 2>/dev/null; then
+    # Permission problems surface with proper errors in prepare_config_layout;
+    # a lock we cannot create must not mask the real failure here.
+    log_verbose "install lock unavailable: cannot create $OPENFLARE_CONFIG_ROOT"
+    return 0
+  fi
+
+  for attempt in 1 2; do
+    if mkdir -- "$lockdir" 2>/dev/null; then
+      printf '%s\n' "$$" >"$lockdir/pid"
+      INSTALLER_LOCK_DIR=$lockdir
+      return 0
+    fi
+
+    holder_pid=$(cat "$lockdir/pid" 2>/dev/null || printf '')
+    if [[ $holder_pid =~ ^[0-9]+$ ]] && kill -0 "$holder_pid" 2>/dev/null; then
+      die_input 'E_INSTALL_LOCK' "another installer run (pid $holder_pid) holds $lockdir; wait for it to finish or remove the lock after verifying it exited"
+    fi
+    if ((attempt == 1)); then
+      log_verbose "reclaiming stale install lock at $lockdir"
+      rm -f -- "$lockdir/pid" 2>/dev/null || true
+      rmdir -- "$lockdir" 2>/dev/null || {
+        die_input 'E_INSTALL_LOCK' "cannot reclaim stale install lock at $lockdir; remove it manually after verifying no installer is running"
+      }
+    fi
+  done
+
+  die_input 'E_INSTALL_LOCK' "cannot acquire install lock at $lockdir"
+}
+
 installer_main() {
   installer_init_core
   installer_init_defaults
   installer_parse_args "$@"
   installer_resolve_derived_paths
+  installer_acquire_install_lock
   legacy_checkout_env_migration_hook
   validate_existing_env_keys_or_die
   reconfigure_load_existing_nonsecrets
