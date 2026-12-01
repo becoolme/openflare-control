@@ -21,23 +21,21 @@ is no catch-all, no Docker API service discovery and no per-SNI magic. See
 
 ## Quick start
 
-```sh
-# 1. Fetch the pinned workerd into the openflare checkout (one time):
-(cd $OPENFLARE_DIR && node scripts/vrt-fetch-workerd.mjs)  # or fetch-workerd.sh
-export WORKERD_SHA256=$(node -e "const l=require('$OPENFLARE_DIR/deploy/docker/workerd.lock');const a=l.artifacts[process.arch==='arm64'?'linux-arm64':'linux-x64'];console.log(a.binarySha256)")
+The base compose file pulls the **prebuilt release image set**
+(`${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-*:${OPENFLARE_IMAGE_TAG}`);
+no openflare checkout, no workerd fetch and no Rust build are needed.
 
-# 2. Secrets (all required; generate with `openssl rand -hex 32`; Compose
-#    mounts them as files under /run/secrets — not as container env):
-export PLANE_ADMIN_TOKEN=...      # ≥32 chars, management API
-export PLANE_SIGNING_SECRET=...   # Ed25519 root — derives signing + secrets keys
-export PLANE_SECRETS_KEY=...      # ≥32 chars, secrets at rest
-export CONSOLE_AUTH_PASSWORD=...  # console Basic auth (user: admin)
-export POSTGRES_PASSWORD=...       # control-plane DB (no committed default)
-export REDIS_PASSWORD=...          # tenant KV / purge store (M10)
-export OPENFLARE_DIR=../openflare # sibling checkout with the cell Dockerfiles
+```sh
+# 1. Generate .env once — every required secret is random-generated
+#    (PLANE_ADMIN_TOKEN, PLANE_SIGNING_SECRET, PLANE_SECRETS_KEY,
+#    CONSOLE_AUTH_PASSWORD, POSTGRES_PASSWORD, REDIS_PASSWORD).
+#    Idempotent: refuses to overwrite an existing .env.
+node scripts/all-in-one-setup.mjs
+
+# 2. Pin the release image tag in .env (OPENFLARE_IMAGE_TAG=vX.Y.Z).
 
 # 3. Dev (loopback only):  console :8788, plane :8787, ingress :8080
-docker compose -f docker-compose.all-in-one.yml up --build
+docker compose -f docker-compose.all-in-one.yml up -d
 
 # 4. Public (TLS): render the edge configuration FIRST — the tls profile
 #    bind-mounts rendered files and fails closed when they are absent.
@@ -46,6 +44,32 @@ docker compose -f docker-compose.all-in-one.yml up --build
 docker compose --env-file /var/lib/openflare/.env \
   -f docker-compose.all-in-one.yml --profile tls up -d
 ```
+
+For a production host, prefer the one-click installer (release asset
+`install.sh`), which performs preflight, secrets, edge rendering and
+post-checks — see `docs/one-click-installation.zh-CN.md`.
+
+### Building from source (development)
+
+The base file never builds images. To build everything from source
+instead, clone the openflare checkout pinned in `OPENFLARE_CONTRACT_REV`
+as a sibling, fetch the pinned workerd into it, and layer the dev
+override:
+
+```sh
+git clone https://github.com/becoolme/openflare.git ../openflare
+git -C ../openflare checkout "$(cat OPENFLARE_CONTRACT_REV)"
+export OPENFLARE_DIR=../openflare   # default; only needed for other paths
+node scripts/vrt-fetch-workerd.mjs --arch linux-x64   # or linux-arm64
+export WORKERD_SHA256=<value printed by the fetch script>
+
+docker compose -f docker-compose.all-in-one.yml \
+  -f docker-compose.all-in-one.dev.yml up -d --build
+```
+
+or export `COMPOSE_FILE=docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml`
+and use plain compose unchanged. CI exercises this path so a source build
+can never rot while users ride the prebuilt one.
 
 `cell-init` runs once on every `up`: creates the cell
 (`VRT_CELL_ID`, default `local`), issues its pull token via
@@ -283,8 +307,12 @@ API (`/api/v1`) is never exposed publicly: use the loopback `PLANE_BIND`
   `vrt/vrt` default).
 - **H3**: Traefik has no Docker API access at all — edge routing is
   file-provider only, so neither the raw socket nor a filtering
-  socket-proxy sidecar exists. The only service anywhere near the Docker
-  socket is the opt-in `update` profile's updater.
+  socket-proxy sidecar exists. Docker-socket access is limited to two
+  independent, explicitly opt-in high-privilege profiles: the `update`
+  profile's updater (compose control for release rollout) and the
+  `gitdeploy` profile's git-runner (ephemeral build containers). Neither
+  is enabled by default, neither implies the other, and no
+  internet-facing service mounts the socket.
 - **M10**: Redis requires a password; the cell gets
   `redis://:<REDIS_PASSWORD>@redis:6379`.
 - **M9**: the master secrets (`PLANE_ADMIN_TOKEN`, `PLANE_SIGNING_SECRET`,
