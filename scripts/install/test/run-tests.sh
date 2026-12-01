@@ -1669,6 +1669,42 @@ EOF
 /result/0/data/value	string	x
 EOF
   expect_failure_with 'critical unknown tag' cloudflare_process_caa_rrset_or_die example.com 1 letsencrypt.org || return 1
+
+  # RFC 8657 parameters restrict the authorization to an account or method
+  # the installer cannot prove, so a parameterized match alone must fail
+  # closed while a sibling parameter-free record still authorizes.
+  CF_DNS_QUERY_FLAT="$TEST_TMP/caa-parameterized.flat"
+  cat >"$CF_DNS_QUERY_FLAT" <<'EOF'
+/result	array
+/result/0	object
+/result/0/data	object
+/result/0/data/flags	number	0
+/result/0/data/tag	string	issue
+/result/0/data/value	string	letsencrypt.org; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123
+EOF
+  expect_failure_with 'cannot evaluate' cloudflare_process_caa_rrset_or_die example.com 0 letsencrypt.org || return 1
+
+  CF_DNS_QUERY_COUNT=2
+  CF_DNS_QUERY_FLAT="$TEST_TMP/caa-mixed.flat"
+  cat >"$CF_DNS_QUERY_FLAT" <<'EOF'
+/result	array
+/result/0	object
+/result/0/data	object
+/result/0/data/flags	number	0
+/result/0/data/tag	string	issue
+/result/0/data/value	string	letsencrypt.org; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123
+/result/1	object
+/result/1/data	object
+/result/1/data/flags	number	0
+/result/1/data/tag	string	issue
+/result/1/data/value	string	letsencrypt.org
+EOF
+  CF_DNS_QUERY_COUNT=2
+  if ! cloudflare_process_caa_rrset_or_die example.com 0 letsencrypt.org 2>"$TEST_TMP/caa-mixed.err"; then
+    test_fail "parameter-free sibling CAA record must still authorize: $(cat "$TEST_TMP/caa-mixed.err")"
+    return 1
+  fi
+  CF_DNS_QUERY_COUNT=1
 }
 
 

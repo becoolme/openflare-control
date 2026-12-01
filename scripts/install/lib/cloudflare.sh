@@ -1016,15 +1016,29 @@ cloudflare_process_caa_rrset_or_die() {
     return 0
   fi
 
+  local parameterized=0
   while IFS= read -r line; do
     [[ -n $line ]] || continue
     ca=$(cloudflare_caa_value_ca_domain "$line")
     if [[ $ca == "$ca_identity" ]]; then
-      allowed=1
-      break
+      # RFC 8657 parameters (accounturi, validationmethods, ...) restrict the
+      # authorization to a specific account or validation method. The
+      # installer cannot evaluate its own ACME account binding, so a
+      # parameterized match is not proof of authorization — fail closed
+      # with an actionable message instead of letting the ACME CA reject
+      # the order later with an inscrutable error.
+      if [[ $line == *\;* ]]; then
+        parameterized=1
+      else
+        allowed=1
+        break
+      fi
     fi
   done <<<"$selected_values"
 
+  if ((parameterized)) && ((allowed == 0)); then
+    die_input 'E_CLOUDFLARE_CAA' "CAA records at $owner authorize $ca_identity only with account/method parameters the installer cannot evaluate; either bind this ACME account in the CAA record or remove the parameters"
+  fi
   if ((allowed == 0)); then
     die_input 'E_CLOUDFLARE_CAA' "CAA records at $owner do not authorize ACME CA identity $ca_identity"
   fi
