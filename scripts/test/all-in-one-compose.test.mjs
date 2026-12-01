@@ -9,7 +9,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, statSync } from 'node:fs'
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  mkdirSync,
+  statSync,
+  readdirSync,
+  truncateSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +27,11 @@ import {
   clientIpTemplateValues,
   renderClientIpTemplate,
 } from '../../deploy/docker/all-in-one/client-ip-config.mjs'
+import {
+  fileUsable,
+  writeFileAtomic,
+  writeOnce,
+} from '../../deploy/docker/all-in-one/atomic-write.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const composeFile = join(root, 'docker-compose.all-in-one.yml')
@@ -678,3 +691,217 @@ test(
     assert.equal(model.services.traefik.image, 'traefik:v3.7.20')
   }
 )
+
+test('redis password never appears in the redis-server command argv', { skip: skipCompose }, () => {
+  const fixture = writeFixture()
+  const { model } = renderCompose(fixture.envFile, ['tls'])
+  const redis = model.services.redis
+  assert.ok(redis, 'redis service missing')
+  const argv = (redis.command ?? []).map((part) => String(part))
+  assert.ok(argv.length >= 3, 'redis command is the entrypoint shell shape')
+
+  // The one true secret value must not survive into ANY argv element. The
+  // world-readable /proc/pid/cmdline exposure was the original finding: a
+  // `sh -c` wrapper only references the variable name and the conf path —
+  // the value itself expands inside the shell, never on a command line.
+  for (const part of argv) {
+    assert.equal(
+      part.includes('fixture-redis-password'),
+      false,
+      'redis password value leaked into command argv'
+    )
+    assert.equal(part.includes('--requirepass'), false, 'requirepass must not be an argv flag')
+  }
+
+  const script = argv[2]
+  // Startup execs redis-server with only the rendered conf path — the exec
+  // replaces the shell so this is the process argv for the container's
+  // whole lifetime.
+  assert.match(script, /exec redis-server \/tmp\/redis\.conf\s*$/)
+  // The conf carries every setting the argv form used to pass, as redis
+  // config directives: requirepass (valid config directive), appendonly,
+  // and the snapshot-disabling empty save rule.
+  assert.match(script, /printf 'requirepass %s\\nappendonly yes\\nsave ""\\n'/)
+  // Conf is written through umask 077 — 0600, not world-readable inside the
+  // container either.
+  assert.match(script, /umask 077/)
+  // The charset guard fails closed before rendering: installer-managed
+  // secrets are [A-Za-z0-9._~-] so a hand-edited value with whitespace,
+  // quotes or a newline (config-line injection) can never reach the conf.
+  assert.match(script, /\*\[!A-Za-z0-9\._~-\]\*\|''\)/)
+  assert.match(script, /exit 1/)
+})
+
+test('redis env exposure is the deliberate owner-only tradeoff', { skip: skipCompose }, () => {
+  const fixture = writeFixture()
+  const { model } = renderCompose(fixture.envFile, ['tls'])
+  const redis = model.services.redis
+  // Unlike argv, /proc/pid/environ is owner-only — the same accepted
+  // upstream-image tradeoff as POSTGRES_PASSWORD. The healthcheck keeps
+  // working because redis-cli reads REDISCLI_AUTH, and both variables must
+  // interpolate the same value or auth would drift.
+  assert.equal(redis.environment?.REDIS_PASSWORD, 'fixture-redis-password')
+  assert.equal(redis.environment?.REDISCLI_AUTH, 'fixture-redis-password')
+  const healthcheck = (redis.healthcheck?.test ?? []).map((part) => String(part)).join(' ')
+  assert.equal(healthcheck.includes('fixture-redis-password'), false, 'healthcheck argv is clean')
+  assert.equal(healthcheck.includes('-a'), false, 'healthcheck must not pass -a')
+})
+
+test('compose source never passes the redis password as a server argv flag', () => {
+  const source = readFileSync(composeFile, 'utf8')
+  assert.equal(
+    source.includes('--requirepass'),
+    false,
+    'requirepass as an argv flag is the world-readable-cmdline finding — it must not return'
+  )
+  const redisSource = parseYaml(source).services.redis
+  assert.deepEqual(redisSource.command.slice(0, 2), ['sh', '-c'])
+  // The rendered conf must collect every directive the argv form carried.
+  const script = redisSource.command[2]
+  for (const directive of ['requirepass', 'appendonly yes', 'save ""']) {
+    assert.ok(script.includes(directive), `rendered redis.conf is missing ${directive}`)
+  }
+})
+
+test('writeFileAtomic writes content with mode and ownership in one shot', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-atomic-write-'))
+  const target = join(dir, 'cell-token')
+  await writeFileAtomic(target, 'deadbeef\n', {
+    mode: 0o600,
+    uid: process.getuid(),
+    gid: process.getgid(),
+  })
+  assert.equal(readFileSync(target, 'utf8'), 'deadbeef\n')
+  assert.equal(statSync(target).mode & 0o777, 0o600)
+  assert.equal(statSync(target).uid, process.getuid())
+  // No tmp debris: the rename is the only visible end state.
+  assert.deepEqual(readdirSync(dir), ['cell-token'])
+})
+
+test('writeOnce never rotates a complete existing file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-'))
+  const target = join(dir, 'vrt-sql-auth-secret')
+  writeFileSync(target, 'original-complete-secret-content-here\n')
+  const written = await writeOnce(target, 'original-complete-secret-content-here\n', {
+    mode: 0o600,
+  })
+  assert.equal(written, false, 'a complete file must be left untouched')
+  assert.equal(readFileSync(target, 'utf8'), 'original-complete-secret-content-here\n')
+
+  const absent = join(dir, 'cursor-secret')
+  const created = await writeOnce(absent, 'fresh-secret\n', { mode: 0o600 })
+  assert.equal(created, true)
+  assert.equal(readFileSync(absent, 'utf8'), 'fresh-secret\n')
+  assert.equal(statSync(absent).mode & 0o777, 0o600)
+})
+
+test('writeOnce rewrites a pre-existing zero-byte file (crash recovery self-heals)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-zero-'))
+  for (const name of ['cell-token', 'vrt-sql-auth-secret', 'render-inputs.json']) {
+    const target = join(dir, name)
+    writeFileSync(target, '')
+    assert.equal(statSync(target).size, 0)
+    const content = 'recovered-content-that-is-long-enough\n'
+    const written =
+      name === 'render-inputs.json'
+        ? await writeOnce(target, content, { mode: 0o600, minBytes: 1 })
+        : await writeOnce(target, content, { mode: 0o600 })
+    assert.equal(written, true, `${name}: zero-byte file must be treated as absent`)
+    assert.equal(readFileSync(target, 'utf8'), content)
+  }
+})
+
+test('writeOnce rewrites truncated files under the byte-length floor', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-truncated-'))
+  const target = join(dir, 'vrt-sql-bookmark-secret')
+  const content = `${'a'.repeat(64)}\n` // 65 bytes, the hex-secret shape
+  // 64 of 65 bytes: a one-byte truncation is still never a valid credential.
+  writeFileSync(target, content.slice(0, -1))
+  const written = await writeOnce(target, content, { mode: 0o600 })
+  assert.equal(written, true, 'a file shorter than the content floor is rewritten')
+  assert.equal(readFileSync(target, 'utf8'), content)
+
+  // Exactly at the floor: plausible complete content, never rotated.
+  writeFileSync(target, content)
+  const rotated = await writeOnce(target, `${'b'.repeat(64)}\n`, { mode: 0o600 })
+  assert.equal(rotated, false)
+  assert.equal(readFileSync(target, 'utf8'), content)
+})
+
+test('writeOnce minBytes 1 keeps non-empty controller-owned seeds untouched', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-seed-'))
+  const target = join(dir, 'pg-credentials.json')
+  // Simulated controller-populated content smaller than the seed: init must
+  // not clobber it — after the first pull the file is the controller's.
+  writeFileSync(target, '{}')
+  const written = await writeOnce(target, '{"vars":{},"secrets":{}}', { mode: 0o600, minBytes: 1 })
+  assert.equal(written, false, 'non-empty controller content is never clobbered')
+  assert.equal(readFileSync(target, 'utf8'), '{}')
+})
+
+test('concurrent atomic writes to one path never expose mixed content', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-atomic-race-'))
+  const target = join(dir, 'secret')
+  const alpha = `${'a'.repeat(4096)}\n`
+  const beta = `${'b'.repeat(2048)}\n`
+  await Promise.all([
+    writeFileAtomic(target, alpha, { mode: 0o600 }),
+    writeFileAtomic(target, beta, { mode: 0o600 }),
+  ])
+  const final = readFileSync(target, 'utf8')
+  assert.ok(
+    final === alpha || final === beta,
+    'final content must be one complete write, never an interleave'
+  )
+  assert.deepEqual(readdirSync(dir), ['secret'], 'no tmp debris after racing renames')
+})
+
+test('writeFileAtomic orders write/fsync/rename/dirsync and leaves no partial state on failure', async () => {
+  // Behavioral ordering proof is the race test above; this pins the syscall
+  // ordering contract itself against regressions: content is fsynced before
+  // the rename, and the directory is fsynced after it.
+  const source = readFileSync(
+    join(root, 'deploy', 'docker', 'all-in-one', 'atomic-write.mjs'),
+    'utf8'
+  )
+  const bodyStart = source.indexOf('export const writeFileAtomic')
+  const bodyEnd = source.indexOf('export const fileUsable')
+  assert.ok(bodyStart >= 0 && bodyEnd > bodyStart, 'writeFileAtomic body located')
+  const body = source.slice(bodyStart, bodyEnd)
+  const writeIdx = body.indexOf('handle.writeFile')
+  const syncIdx = body.indexOf('handle.sync()')
+  const renameIdx = body.indexOf('rename(tmp, path)')
+  const dirsyncIdx = body.indexOf('await fsyncParentDir(path)')
+  for (const [label, idx] of [
+    ['write', writeIdx],
+    ['fsync', syncIdx],
+    ['rename', renameIdx],
+    ['directory fsync', dirsyncIdx],
+  ]) {
+    assert.ok(idx >= 0, `atomic-write.mjs is missing its ${label} step`)
+  }
+  assert.ok(
+    writeIdx < syncIdx && syncIdx < renameIdx && renameIdx < dirsyncIdx,
+    'write -> fsync -> rename -> directory-fsync ordering must hold'
+  )
+  assert.match(source, /open\(tmp, 'wx'/, 'tmp creation is exclusive')
+  assert.match(source, /\.write-tmp-/, 'tmp files are recognizably transient')
+
+  // Failure before the rename leaves no partial file at the final path and
+  // no tmp debris: write into a directory that does not exist.
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-atomic-fail-'))
+  await assert.rejects(writeFileAtomic(join(dir, 'missing', 'secret'), 'x', { mode: 0o600 }))
+  assert.deepEqual(readdirSync(dir), [])
+})
+
+test('fileUsable floors and regular-file semantics', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-file-usable-'))
+  const target = join(dir, 'cell-token')
+  assert.equal(await fileUsable(target, 1), false, 'missing file is never usable')
+  writeFileSync(target, 'x'.repeat(64))
+  assert.equal(await fileUsable(target, 65), false, 'one byte under the floor is unusable')
+  assert.equal(await fileUsable(target, 64), true, 'at the floor exactly is usable')
+  truncateSync(target, 0)
+  assert.equal(await fileUsable(target, 1), false, 'zero-byte is unusable at any positive floor')
+  assert.equal(await fileUsable(dir, 1), false, 'a directory is not a usable secret file')
+})
