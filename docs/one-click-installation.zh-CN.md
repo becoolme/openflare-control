@@ -5,8 +5,7 @@
 
 已知未完成项（除这些以外不要假设其他缺口）：
 
-1. artifact-capable `of` CLI 的上游 pin 仍是 `pending-upstream-merge`（见 §16.12）：上游合并前 release train 不为 gitdeploy 镜像发布版本，gitdeploy 端到端 fail closed；
-2. custom domain 完整生命周期属于第二阶段（§15），第一版不实现。
+1. custom domain 完整生命周期属于第二阶段（§15），第一版不实现。
 
 > 里程碑章节（§21）描述的是实施时的排序，不代表当前进度。
 
@@ -731,7 +730,7 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 # OPENFLARE_ACME_CA_SERVER_NAME=pebble
 ```
 
-当前实现状态：compose/installer 已接入 `git-runner` 与 `openflare-git-builder` 镜像，但 artifact-capable `of` 的上游 pin 仍标记为 `pending-upstream-merge`。在该 pin 变为公开可获取前，release workflow、`cut-release --check` 和镜像拉取都会 fail closed；不得把本安装路径宣传为已完成供应链验证。
+当前实现状态：compose/installer 已接入 `git-runner` 与 `openflare-git-builder` 镜像，artifact-capable `of` 的上游 pin 已合入 upstream main 并标记为 `upstream-fetchable`（见 §16.12）。供应链门禁仍然成立：release workflow、`cut-release --check` 和镜像拉取都要求 pin 保持 exact-commit 且公开可获取，任何回退到 pending 或不可获取状态都会 fail closed。
 
 `OPENFLARE_ACME_CA_CERTIFICATES` 是逗号分隔的**宿主机 PEM 路径**（对应 `--acme-ca-certificates`）。installer 不假定这些路径在容器内可见：
 
@@ -1411,7 +1410,7 @@ openflare-git-builder   # ephemeral build image
 - runner 为每个 job 创建独立 Docker network 和容器。build 容器只挂载该 job 的 `repo:/work/repo` 与 `artifact:/out`，环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
 - `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
 - artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
-- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `6603ab91f6fb7be1d837f460c243abd57cdf669a`（`feat/openflare-artifact`）且标记 `pending-upstream-merge`；上游合并并把锁改为 `upstream-fetchable` 前，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
+- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `6f0d5a68b2a197f1b000b6569c2d22913c603329`（upstream `main` 上 becoolme/openflare#218 的 merge commit，原 artifact 分支提交是其可达祖先）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
 - updater 的 release image intersection 覆盖 `openflare-git-runner` 与 `openflare-git-builder`。builder 不作为常驻 compose service rollout；updater 在启用 `gitdeploy` 时直接 pull 该镜像，并把 builder/runner digest 一并写入 target/converged/canonical `image-digests.txt` evidence。
 
 启用要求：
