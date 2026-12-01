@@ -239,14 +239,19 @@ Explicit class deletion (direct DELETE or `deletedClasses`) and worker deletion
 mint signed DO deletion tombstones atomically with the same cell publication.
 The tombstone names the tenant, worker and server-minted `uniqueKey` rather than
 the mutable class name, so cell-side destruction cannot be misdirected by a later
-rename or re-create. Worker deletion emits one tombstone per class. It deliberately does not emit a
+rename or re-create. When the row has transfer lineage, deletion mints exact
+class-key tombstones for both the current worker and the recorded source worker:
+the cell may already have moved the directory, or the source copy may still be
+the only physical copy, and the random `uniqueKey` makes both scopes safe.
+Worker deletion emits one tombstone per class. It deliberately does not emit a
 worker-scope tombstone because reference-plane worker ids are deterministic and
 can be reused by a later same-named worker; the empty directory shell and stray
 marker files are retained instead of risking a new incarnation's storage.
 Tombstones ride `compute.desired.deletions` for a bounded retention window;
-they are the only authority under which a cell may destroy local DO storage. A mutation path that
-cannot publish does not pretend otherwise: the catalog mutation and tombstone
-write remain atomic, and a later signed publication carries the tombstone.
+they are the only authority under which a cell may destroy local DO storage. A
+mutation path that cannot publish does not pretend otherwise: the catalog
+mutation and tombstone write remain atomic, and a later signed publication
+carries the tombstone.
 Deleting a class referenced by any retained version returns 409. Deleting a
 worker is rejected while another worker's retained version references one of its
 DO classes, while it is a transfer source, or while workflow/tail references
