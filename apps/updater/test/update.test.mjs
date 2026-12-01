@@ -35,6 +35,8 @@ const existingServices = [
 
 function healthyRows({ failed = [], extraRows = [] } = {}) {
   const longRunning = [
+    'postgres',
+    'redis',
     'plane',
     'console',
     'vrt-host',
@@ -52,15 +54,19 @@ function healthyRows({ failed = [], extraRows = [] } = {}) {
   }))
   return JSON.stringify([
     ...longRunning,
-    {
-      ID: 'id-cell-init',
-      Name: 'openflare-all-in-one-cell-init-1',
+    // One-shot init services converge through a clean exit, never through a
+    // running state: cell-init is a completion dependency in the compose
+    // model; init-bundle is the no-restart task shape (like silo-init) that
+    // nothing depends on.
+    ...['cell-init', 'init-bundle'].map((service) => ({
+      ID: `id-${service}`,
+      Name: `openflare-all-in-one-${service}-1`,
       Project: 'openflare-all-in-one',
-      Service: 'cell-init',
+      Service: service,
       State: 'exited',
       Health: '',
       ExitCode: 0,
-    },
+    })),
     ...extraRows,
   ])
 }
@@ -166,11 +172,13 @@ function imageRepositoryForTest(reference) {
 function fixtureImage(service, tag) {
   if (service === 'postgres') return 'postgres:16'
   if (service === 'redis') return 'redis:7-alpine'
+  if (service === 'traefik') return 'traefik:v3.7.20'
   const roles = {
     plane: 'plane',
     console: 'console',
     updater: 'updater',
     'cell-init': 'plane',
+    'init-bundle': 'plane',
     'vrt-host': 'host',
     'cell-controller': 'cell-controller',
     'vrt-provider': 'provider',
@@ -181,12 +189,16 @@ function fixtureImage(service, tag) {
 
 function fixtureComposeModel(services, tag) {
   const completionDependent = new Set(['vrt-host', 'vrt-provider', 'vrt-sql'])
+  // Honest restart-policy shape mirroring the real compose file: long-running
+  // services restart unless-stopped; one-shot init tasks never restart.
+  const noRestart = new Set(['cell-init', 'init-bundle'])
   return {
     services: Object.fromEntries(
       services.map((service) => [
         service,
         {
           image: fixtureImage(service, tag),
+          restart: noRestart.has(service) ? 'no' : 'unless-stopped',
           ...(completionDependent.has(service)
             ? {
                 depends_on: {
@@ -219,6 +231,7 @@ function makeExecMock(
     addedInTarget = [],
     removedInTarget = [],
     extraExisting = [],
+    serviceSetExtras = [],
   } = {}
 ) {
   const calls = []
@@ -242,8 +255,8 @@ function makeExecMock(
   }
   const servicesForCheckout = () =>
     checkedOutRef() === `refs/tags/${target}`
-      ? [...targetServices, ...addedInTarget]
-      : [...targetServices, ...removedInTarget]
+      ? [...targetServices, ...serviceSetExtras, ...addedInTarget]
+      : [...targetServices, ...serviceSetExtras, ...removedInTarget]
   const execTextImpl = async (cmd, args, options = {}) => {
     calls.push({ cmd, args, env: options.env ?? {}, timeoutMs: options.timeoutMs })
     if (cmd === 'node') {
@@ -708,6 +721,78 @@ test('a runtime health failure rolls back env, checkout, reconcile state and ver
     /openflare-plane:v0\.8\.0/,
     'target digest evidence remains durable even though it was not promoted'
   )
+})
+
+test('a crash-looping edge service fails the rollout and triggers rollback — no SUCCEEDED escape', async () => {
+  const deployment = await makeDeployment()
+  // The tls profile is active (traefik container exists) but Traefik has no
+  // healthcheck: before the state-based convergence gate, a crash-looping
+  // edge went entirely unnoticed because no hardcoded allowlist entry covered
+  // it. 'restarting' must never fast-fail (boot transients are legitimate) —
+  // the failure verdict comes from the convergence deadline instead.
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    extraExisting: ['traefik'],
+    serviceSetExtras: ['traefik'],
+    psRows: (execCalls) => {
+      const rollbackStarted = execCalls.some(
+        (call) =>
+          call.cmd === 'git' &&
+          call.args.includes('checkout') &&
+          call.args.at(-1) === 'refs/tags/v0.7.4'
+      )
+      return healthyRows({
+        extraRows: [containerRow('traefik', { state: rollbackStarted ? 'running' : 'restarting' })],
+      })
+    },
+  })
+  const { calls } = mock
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'runtime')
+  assert.match(finished.error, /timed out waiting for service convergence/)
+  assert.match(finished.error, /traefik/, 'the crash-looping edge service is named in the failure')
+  assert.match(finished.error, /rollback to v0\.7\.4 verified healthy/)
+  assert.equal(finished.rollback.verified, true)
+  assert.ok(
+    finished.rollback.verifiedServices.includes('traefik'),
+    'the rollback convergence gate covers the edge service too'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+
+  const composeUps = calls
+    .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
+    .map((call) => call.args.slice(7))
+    .filter((args) => args[0] === 'up')
+  const runtimeUp = composeUps.find((args) => args.includes('vrt-host'))
+  assert.ok(
+    runtimeUp.includes('traefik'),
+    'the edge service is recreated — and gated — inside the runtime stage'
+  )
+  // The gate must not fire instantly: a legitimately restarting service gets
+  // the polling window, so several ps observations precede the failure.
+  const psBeforeFailure = calls.filter(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'compose' &&
+      call.args.slice(7)[0] === 'ps' &&
+      call.args.includes('--format')
+  )
+  assert.ok(psBeforeFailure.length >= 3, 'convergence keeps polling through the restart window')
+})
+
+test('a crash-looping infrastructure service without a healthcheck fails the rollout', async () => {
+  const deployment = await makeDeployment()
+  // postgres/redis carry healthchecks in the real compose file, but the gate
+  // must not depend on that: a long-running service that exits non-zero is
+  // terminal failure evidence even without any healthcheck row data.
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    psRows: healthyRows({ failed: ['postgres'] }),
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'runtime')
+  assert.match(finished.error, /services failed convergence: postgres/)
+  assert.match(finished.error, /ROLLBACK FAILED/, 'postgres stays down through the rollback too')
 })
 
 test('a rollback convergence failure is explicit in job state and error', async () => {

@@ -172,6 +172,25 @@ export function oneShotServicesFromComposeModel(model, services) {
   return [...new Set(services)].filter((service) => completionDependencies.has(service))
 }
 
+/** Services Docker itself will never restart: restart policy 'no' or no
+ *  restart policy at all (the Docker default). For these, an exited-0
+ *  container is a terminal state the platform must interpret rather than a
+ *  transient the daemon will repair — the difference between a completed
+ *  init task (silo-init) and a crashed daemon. Services with an active
+ *  restart policy (unless-stopped/always/on-failure) never rest in 'exited'
+ *  unless deliberately stopped, so they keep the strict long-running
+ *  convergence semantics. Note this is deliberately NOT a one-shot
+ *  classification: a no-restart daemon like vrt-sql-follower still converges
+ *  primarily by staying running — the exited-0 acceptance only keeps a
+ *  finished task container from being misread as a crashed daemon. */
+export function noRestartServicesFromComposeModel(model, services) {
+  const serviceMap = composeServiceMap(model)
+  return [...new Set(services)].filter((service) => {
+    const restart = serviceMap[service]?.restart
+    return restart === undefined || restart === null || restart === '' || restart === 'no'
+  })
+}
+
 function rowExitCode(row) {
   if (typeof row.ExitCode === 'number') return row.ExitCode
   if (typeof row.ExitCode === 'string' && /^-?\d+$/.test(row.ExitCode)) {
@@ -186,9 +205,23 @@ function rowExitCode(row) {
  *  one-shot services. Long-running services must be running (and healthy when
  *  Docker reports a healthcheck); one-shot services must have exited with
  *  code 0. An exited one-shot with a missing/non-zero exit code is terminal
- *  evidence of failure, not something that becomes healthy by waiting. */
-export function convergenceState(rows, requiredServices, { oneShotServices = [] } = {}) {
+ *  evidence of failure, not something that becomes healthy by waiting.
+ *
+ *  'restarting'/'created' are pending, never failures: a service mid-boot or
+ *  in a backoff window can still converge, so the polling loop — not an
+ *  instant verdict — decides. A crash-looping service therefore fails by
+ *  timeout rather than passing unnoticed, and never converges while docker
+ *  keeps restarting it. The one relaxation: a service Docker never restarts
+ *  (restart 'no' or no policy — init tasks like silo-init share this shape)
+ *  is terminal when it exits, so a clean exit-0 is completion rather than a
+ *  crashed daemon; a non-zero exit remains terminal failure evidence. */
+export function convergenceState(
+  rows,
+  requiredServices,
+  { oneShotServices = [], noRestartServices = [] } = {}
+) {
   const oneShots = new Set(oneShotServices)
+  const noRestart = new Set(noRestartServices)
   const missing = []
   const pending = []
   const failed = []
@@ -213,8 +246,14 @@ export function convergenceState(rows, requiredServices, { oneShotServices = [] 
     }
 
     const health = String(row.Health ?? '').toLowerCase()
-    if (state === 'dead' || state === 'exited' || state === 'removing') {
+    if (state === 'dead' || state === 'removing') {
       failed.push(service)
+    } else if (state === 'exited') {
+      if (noRestart.has(service) && rowExitCode(row) === 0) {
+        completed.push(service)
+      } else {
+        failed.push(service)
+      }
     } else if (state !== 'running' || (health && health !== 'healthy')) {
       pending.push(service)
     }

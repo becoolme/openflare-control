@@ -7,6 +7,7 @@ import {
   gitBuilderImageFromComposeModel,
   imagesForComposeServices,
   inspectDaemonMounts,
+  noRestartServicesFromComposeModel,
   oneShotServicesFromComposeModel,
   parseComposePs,
   profilesForExistingServices,
@@ -28,15 +29,6 @@ import {
 import { selfRefreshMarkerName } from './selfRefresh.mjs'
 import { isStableVersion } from './semver.mjs'
 import { detectConfiguredVersion } from './version.mjs'
-
-const REQUIRED_HEALTHY_SERVICES = Object.freeze([
-  'plane',
-  'console',
-  'vrt-host',
-  'cell-controller',
-  'vrt-provider',
-  'vrt-sql',
-])
 
 /** Subprocess deadlines in milliseconds. Every external command the updater
  *  spawns must complete inside one of these bounds: before they existed, a
@@ -274,16 +266,19 @@ async function validateReconciledRelease({
   }
 }
 
+/** Plan the fixed control -> runtime -> console stages. Every service in a
+ *  stage's up set is convergence-gated — not just a hardcoded allowlist:
+ *  edge/ingress and infrastructure services (traefik, postgres, redis,
+ *  git-runner, plane-loopback, ...) are recreated by the same `compose up`
+ *  and a crash-looping one must fail the rollout exactly like a core
+ *  service. Services absent from the up set (disabled optional profiles)
+ *  are naturally absent from the gate. Long-running services converge by
+ *  running (+ healthy when a healthcheck exists); one-shot init services by
+ *  clean exit. */
 function rolloutStagePlan(services, composeModel) {
   const oneShotServices = oneShotServicesFromComposeModel(composeModel, services)
+  const noRestartServices = noRestartServicesFromComposeModel(composeModel, services)
   const runtimeServices = services.filter((service) => service !== 'plane' && service !== 'console')
-  const waitFor = (upServices) => {
-    const required = REQUIRED_HEALTHY_SERVICES.filter((service) => upServices.includes(service))
-    for (const service of oneShotServices) {
-      if (upServices.includes(service) && !required.includes(service)) required.push(service)
-    }
-    return required
-  }
   const stages = [
     { name: 'control', upServices: services.includes('plane') ? ['plane'] : [] },
     { name: 'runtime', upServices: runtimeServices },
@@ -294,7 +289,8 @@ function rolloutStagePlan(services, composeModel) {
     .map((stage) => ({
       ...stage,
       oneShotServices: oneShotServices.filter((service) => stage.upServices.includes(service)),
-      waitServices: waitFor(stage.upServices),
+      noRestartServices: noRestartServices.filter((service) => stage.upServices.includes(service)),
+      waitServices: [...stage.upServices],
     }))
 }
 
@@ -303,6 +299,7 @@ async function waitForServiceConvergence({
   composeEnv,
   services,
   oneShotServices,
+  noRestartServices = [],
   label,
   step,
   verifyTimeoutMs,
@@ -314,7 +311,10 @@ async function waitForServiceConvergence({
       env: composeEnv,
       timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
     })
-    const state = convergenceState(parseComposePs(ps.stdout), services, { oneShotServices })
+    const state = convergenceState(parseComposePs(ps.stdout), services, {
+      oneShotServices,
+      noRestartServices,
+    })
     if (state.done) return state
     // An exited/dead long-running service — or a one-shot init service that
     // exited non-zero — does not recover by waiting. Fail fast so rollback
@@ -401,6 +401,7 @@ async function executeRolloutStages({
       composeEnv,
       services: stage.waitServices,
       oneShotServices: stage.oneShotServices,
+      noRestartServices: stage.noRestartServices,
       label,
       step: rollback ? 'rollback' : stage.name,
       verifyTimeoutMs,
