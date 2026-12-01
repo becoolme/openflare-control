@@ -459,17 +459,20 @@ maybe('service resource API e2e', () => {
       ).status
     ).toBe(200)
 
-    // Version validation+insert and class delete serialize on the same
-    // class advisory lock. One side must win cleanly; they may never both
-    // succeed and leave a version pointing at a deleted class.
+    // Activation and class delete serialize on the same class advisory
+    // lock. One side must win cleanly; they may never both succeed and
+    // leave an active version pointing at a deleted class. Inactive
+    // versions deliberately do not pin classes: activation revalidates.
     const raceClass = await call(
       'POST',
       `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes`,
       { className: 'RaceDO', enableSql: true }
     )
     expect(raceClass.status).toBe(201)
-    const [raceVersion, raceDelete] = await Promise.all([
-      call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`, {
+    const raceVersion = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`,
+      {
         versionId: `race-do-${suffix}`,
         bundleSha256: digest,
         bundleBytes: bundle.byteLength,
@@ -482,15 +485,26 @@ maybe('service resource API e2e', () => {
             permissionWrite: true,
           },
         ],
-      }),
+      }
+    )
+    expect(raceVersion.status).toBe(201)
+    const [raceActivate, raceDelete] = await Promise.all([
+      call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions/race-do-${suffix}/activate`,
+        {}
+      ),
       call(
         'DELETE',
         `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes/RaceDO`
       ),
     ])
-    const versionWon = raceVersion.status === 201 && raceDelete.status === 409
-    const deleteWon = raceVersion.status === 400 && raceDelete.status === 200
-    expect(versionWon || deleteWon).toBe(true)
+    const versionWon = raceActivate.status === 200 && raceDelete.status === 409
+    const deleteWon = raceActivate.status === 409 && raceDelete.status === 200
+    expect(
+      versionWon || deleteWon,
+      JSON.stringify({ activate: raceActivate, delete: raceDelete })
+    ).toBe(true)
 
     expect(
       (
