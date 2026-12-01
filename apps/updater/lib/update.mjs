@@ -8,7 +8,9 @@ import {
   imagesForComposeServices,
   inspectDaemonMounts,
   noRestartServicesFromComposeModel,
+  observeRunningVersions,
   oneShotServicesFromComposeModel,
+  OPENFLARE_PULL_SERVICES,
   parseComposePs,
   profilesForExistingServices,
   resolveDaemonRepoPath,
@@ -16,6 +18,7 @@ import {
   selectUpdateServices,
   UPDATER_SERVICE,
 } from './dockerCompose.mjs'
+import { readFileSync } from 'node:fs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
 import { inspectImageDigestEvidence, writeImageDigestRecordAtomic } from './imageDigests.mjs'
 import { execText, execToFile } from './proc.mjs'
@@ -466,6 +469,16 @@ export class UpdateFailed extends Error {
   }
 }
 
+/** Typed preflight refusal for desired-vs-observed version divergence. The
+ *  code is part of the durable job error text so the UI and operator can key
+ *  on it exactly; the message carries the operator guidance. */
+export class VersionDivergenceError extends Error {
+  constructor(code, message) {
+    super(`${code}: ${message}`)
+    this.code = code
+  }
+}
+
 /** Execute one release-train update. This function intentionally performs a
  *  fixed compose workflow only — the HTTP API cannot turn it into arbitrary
  *  shell or arbitrary Docker control. */
@@ -485,9 +498,40 @@ export async function performUpdate(job, store, config) {
   const explicitConfigRoot = configuredConfigRoot ?? process.env.OPENFLARE_CONFIG_ROOT ?? null
   const target = job.targetVersion
   const log = async (line) => store.appendLog(job, line)
+  // Paranoid second-pass redaction: child-process stderr is embedded into
+  // persisted job errors, and nothing upstream proves a failing command can
+  // never echo a credential. Exact-match redact every secret-shaped env-file
+  // value before the message is stored. Best-effort and cached per job.
+  let redactionNeedles = null
+  const secretValues = () => {
+    if (redactionNeedles !== null) return redactionNeedles
+    redactionNeedles = []
+    try {
+      const text = readFileSync(envFile, 'utf8')
+      for (const line of text.split('\n')) {
+        const match = /^(?:export[ \t]+)?([A-Z0-9_]+)[ \t]*=(.*)$/.exec(line)
+        if (!match) continue
+        if (!/TOKEN|SECRET|PASSWORD|PRIVATE_KEY/.test(match[1])) continue
+        const value = match[2].trim().replace(/^['"]|['"]$/g, '')
+        if (value.length >= 8) redactionNeedles.push(value)
+      }
+    } catch {
+      // unreadable env file: redaction simply has no needles
+    }
+    return redactionNeedles
+  }
+  const redactSecrets = (message) => {
+    let out = message
+    for (const needle of secretValues()) {
+      out = out.split(needle).join('[redacted]')
+    }
+    return out
+  }
+
   const fail = (step, error) => {
     if (error instanceof UpdateFailed) return error
-    return new UpdateFailed(step, error instanceof Error ? error.message : String(error), error)
+    const message = error instanceof Error ? error.message : String(error)
+    return new UpdateFailed(step, redactSecrets(message), error)
   }
 
   let step = 'preflight'
@@ -701,9 +745,83 @@ export async function performUpdate(job, store, config) {
         })
       ).stdout
     )
-    const previous = await detectConfiguredVersion(repo, composeFile, envFile)
-    previousVersion = previous.valid ? previous.version : null
-    await log(`preflight: current version ${previousVersion ?? 'unknown'} (rollback point)`)
+    // Desired vs observed. The env pin is only a desired-state declaration:
+    // the updater pins the target tag BEFORE pulling and converging, so a
+    // crash in that window strands the installation with the pin ahead of
+    // the running containers. The rollback point must therefore be the
+    // version the release-train containers actually run — never the pin
+    // alone — and a deployment with no single running version (mixed tags)
+    // or no readable version at all must be refused rather than guessed.
+    const trainServices = existingServices.filter((service) =>
+      OPENFLARE_PULL_SERVICES.includes(service)
+    )
+    const observation = await observeRunningVersions({
+      compose,
+      execTextImpl,
+      trainServices,
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
+    const configured = await detectConfiguredVersion(repo, composeFile, envFile)
+    const desired = configured.version
+
+    if (observation.state === 'mixed') {
+      const detail = Object.entries(observation.images)
+        .map(([service, entry]) => `${service}=${entry.tag ?? 'unreadable'}`)
+        .join(', ')
+      throw new VersionDivergenceError(
+        'OBSERVED_VERSION_MIXED',
+        `running release-train containers disagree about their version (${detail}) — the deployment is half-applied and there is no single running version, so no honest rollback point exists. Converge the deployment onto one version manually first (drive forward onto the pinned OPENFLARE_IMAGE_TAG with compose up, or restore every service to the older tag), then retry`
+      )
+    }
+    if (observation.state === 'unreadable') {
+      throw new VersionDivergenceError(
+        'OBSERVED_VERSION_UNREADABLE',
+        `cannot determine a stable running version: ${observation.unreadable.join('; ')} — release-train container images must carry stable vX.Y.Z tags (a digest-pin, image id or dev build is not a version the updater can roll back to). Reconcile the deployment onto stable release tags manually before updating`
+      )
+    }
+    const observed = observation.state === 'converged' ? observation.version : null
+
+    if (observed && desired && observed !== desired && target !== desired) {
+      // The panel admission layer refuses new targets in the detectable
+      // stranded-install case (a non-converged newest job whose target is the
+      // pin). This branch is the residual shape: a divergence the admission
+      // layer cannot see — a manually edited pin, or a disaster-recovered env
+      // file. The update itself is still convergence-safe BECAUSE the
+      // rollback point below is the observed running version rather than the
+      // stale pin: worst case, the rollback restores exactly what ran before.
+      // Say so loudly instead of pretending the divergence does not exist.
+      previousVersion = observed
+      await log(
+        `preflight: WARNING — desired pin ${desired} and running containers ${observed} disagree; the deployment was already diverged before this job. Proceeding toward ${target} with the rollback point set to the observed running version ${observed}, NOT the stale pin ${desired}`
+      )
+    } else if (observed && desired && observed !== desired && target === desired) {
+      // Recovery resume: the pin is already the target, so this job is not a
+      // new upgrade at all — it resumes driving the deployment toward the
+      // convergence the interrupted job never reached. The rollback point is
+      // still the observed running version: if convergence fails again, the
+      // platform must be restored to what actually ran, not to the pin.
+      previousVersion = observed
+      await log(
+        `preflight: env pin ${desired} is ahead of the running containers ${observed}; target equals the pin, so this job resumes the interrupted convergence — rollback point is the observed running version ${observed}`
+      )
+    } else if (observed) {
+      // Mismatch cases are handled above, so here the observation either
+      // agrees with the pin or is the only version truth there is.
+      previousVersion = observed
+      const note = desired
+        ? 'desired pin and running containers agree'
+        : 'no valid configured version; observed containers are the only truth'
+      await log(`preflight: running version ${observed} observed from containers (rollback point); ${note}`)
+    } else {
+      // Observation impossible: no release-train containers exist at all —
+      // the fresh disaster-recovery reinstall shape, where the operator has
+      // restored the checkout/env/config but not yet started the stack. The
+      // env pin is the only remaining truth; say so honestly in the log.
+      previousVersion = configured.valid ? configured.version : null
+      await log(
+        `preflight: no running release-train containers observed (fresh or disaster-recovery install); falling back to the configured env pin ${previousVersion ?? 'unknown'} as the rollback point — it cannot be verified against running containers`
+      )
+    }
     if (!previousVersion) {
       throw new UpdateFailed(
         step,

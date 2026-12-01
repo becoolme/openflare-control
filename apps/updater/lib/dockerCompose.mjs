@@ -1,5 +1,6 @@
 import { lstat, mkdir, readlink, symlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { isStableVersion } from './semver.mjs'
 
 export const UPDATER_SERVICE = 'updater'
 
@@ -93,6 +94,88 @@ export function selectUpdateServices({ baseServices, targetServices, existingSer
 export function selectPullServices(updateServices) {
   const update = new Set(updateServices)
   return OPENFLARE_PULL_SERVICES.filter((service) => update.has(service))
+}
+
+/** Extract the tag from a container image reference, or null when the
+ *  reference carries none (digest-only references, bare image ids). The
+ *  registry port colon is correctly ignored: a tag colon always follows the
+ *  last path slash. */
+export function imageTagFromReference(reference) {
+  if (typeof reference !== 'string' || reference.length === 0) return null
+  const name = reference.split('@')[0]
+  const slash = name.lastIndexOf('/')
+  const colon = name.lastIndexOf(':')
+  if (colon > slash) return name.slice(colon + 1)
+  return null
+}
+
+/** Observe the versions the release-train containers are ACTUALLY running,
+ *  as opposed to the version the env file pins. The env pin is a desired-state
+ *  declaration; this is the ground truth of the deployment. The distinction
+ *  matters because the updater pins the target tag before convergence: a
+ *  crash in that window leaves the pin ahead of the running containers, and
+ *  only direct observation can tell the two apart.
+ *
+ *  Scope is strictly this compose project (compose ps resolves the project)
+ *  and strictly the release-train services — third-party dependencies
+ *  (postgres/redis/traefik/...) do not share OPENFLARE_IMAGE_TAG, and the
+ *  updater itself is deliberately excluded because its self-refresh is a
+ *  best-effort post-convergence handoff that may legitimately lag the train.
+ *
+ *  Returns one of:
+ *  - { state: 'converged', version, images } — every observed train container
+ *    runs the same stable tag;
+ *  - { state: 'mixed', images, distinctTags } — containers disagree; there is
+ *    no single running version and therefore no honest rollback point;
+ *  - { state: 'unreadable', images, unreadable } — a train container's image
+ *    reference carries no stable tag (digest-only, image id, dev build), so
+ *    the running version cannot be honestly determined;
+ *  - { state: 'absent', images: {} } — no train containers exist at all
+ *    (fresh disaster-recovery reinstall before the first compose up).
+ *
+ *  `images` maps service name to { container, image, tag } for auditability. */
+export async function observeRunningVersions({ compose, execTextImpl, trainServices, timeoutMs }) {
+  const ps = await compose(['ps', '--all', '--format', 'json'], { timeoutMs })
+  const wanted = new Set(trainServices)
+  const rows = parseComposePs(ps.stdout).filter((row) => wanted.has(row.Service))
+  if (!rows.length) return { state: 'absent', images: {} }
+
+  const handles = rows.map((row) => row.ID ?? row.Name).filter(Boolean)
+  if (handles.length !== rows.length) {
+    throw new Error(
+      'compose ps did not identify every release-train container; cannot observe running versions'
+    )
+  }
+  const inspect = await execTextImpl(
+    'docker',
+    ['inspect', '--format', '{{.Config.Image}}', ...handles],
+    { timeoutMs }
+  )
+  const imageRefs = inspect.stdout.split('\n').filter((line) => line.trim().length > 0)
+  if (imageRefs.length !== rows.length) {
+    throw new Error(
+      `docker inspect returned ${imageRefs.length} image references for ${rows.length} release-train containers; cannot observe running versions`
+    )
+  }
+
+  const images = {}
+  const unreadable = []
+  const tags = new Set()
+  rows.forEach((row, index) => {
+    const image = imageRefs[index].trim()
+    const tag = imageTagFromReference(image)
+    images[row.Service] = { container: handles[index], image, tag }
+    if (tag === null || !isStableVersion(tag)) {
+      unreadable.push(`${row.Service} (${image || 'no image reference'})`)
+    } else {
+      tags.add(tag)
+    }
+  })
+  if (unreadable.length) return { state: 'unreadable', images, unreadable }
+  if (tags.size > 1) {
+    return { state: 'mixed', images, distinctTags: [...tags].sort() }
+  }
+  return { state: 'converged', version: [...tags][0], images }
 }
 
 export function parseComposePs(output) {

@@ -256,13 +256,80 @@ feature. The repair is a one-line operator action (see the runbook), and it
 is safe precisely because the recreate is idempotent — `compose up -d
 updater` either converges the service or reports why not.
 
+## Desired vs observed: the version truth contract
+
+`OPENFLARE_IMAGE_TAG` in the authoritative env file is a **desired-state
+declaration, not a description of what runs**. The updater pins the target
+tag at the `env` step — before pulling and before recreating a single
+container. A crash anywhere between that pin and convergence leaves the pin
+**ahead** of the running containers: the install is stranded, and naive
+version detection (read the pin) would lie about it. The updater therefore
+keeps the two notions strictly separate:
+
+- **desired** — the env pin (or compose default fallback): what the
+  deployment is declared to converge to;
+- **observed** — what the release-train containers actually run, inspected
+  directly from the Docker daemon at preflight time: project-scoped
+  `compose ps` plus `docker inspect` of each container's creation image,
+  restricted to the release-train services (postgres/redis/traefik do not
+  share the train tag, and the updater itself is excluded because its
+  best-effort self-refresh may legitimately lag the train).
+
+The contract:
+
+1. **The rollback point is always the observed running version** when it can
+   be determined — never the pin. Rolling back "to the pin" could restore a
+   version that never ran. When no release-train containers exist at all
+   (the fresh disaster-recovery reinstall shape: checkout/env/config
+   restored, stack not yet started) observation is impossible and the env
+   pin is the only truth left; the fallback is logged honestly in the job
+   log.
+2. **Mixed observed versions fail preflight** with `OBSERVED_VERSION_MIXED`,
+   naming each service's tag. A half-applied rollout has no single running
+   version and therefore no honest rollback point; the updater refuses to
+   guess, even for the recovery resume below. The recovery is to converge
+   the deployment onto one version manually first.
+3. **A container image without a stable tag** (digest-pin, image id, dev
+   build) fails preflight with `OBSERVED_VERSION_UNREADABLE` — there is no
+   version the updater could roll back to.
+4. **Divergence with stranded job evidence blocks new targets.** The server
+   cannot inspect containers itself (project-scoped observation is preflight
+   machinery), but it carries durable proof of the stranded shape: a newest
+   job that is `INTERRUPTED` or `FAILED` *and whose target equals the
+   current pin* means the pin was driven forward and never re-pinned
+   backward — convergence is at best unproven. In that state
+   `POST /v1/update` for any *different* target fails with
+   `409 DESIRED_OBSERVED_VERSION_MISMATCH` and operator guidance. This
+   evidence cannot false-positive on a healthy deployment: a successful
+   rollback always re-pins backward, and pre-checkout failures never move
+   the pin, so in both the job target differs from the pin.
+5. **The recovery resume.** In that same stranded state, retrying **the
+   pinned target itself** is admitted despite being "not newer" — it is not
+   a new upgrade at all but the resumption of the convergence the
+   interrupted job never reached, and compose convergence is idempotent.
+   The complete-release-train registry validation still applies (the target
+   must exist on every release image), but it need not be the *newest*
+   train — newer releases may have been published since. The interruption
+   acknowledgment gate applies unchanged: the resume is only reachable after
+   the operator has acknowledged the interruption. The retry's rollback
+   point is the observed running version, so a second failure restores what
+   actually ran — and since that rollback re-pins the env backward, a
+   further retry then becomes an ordinary newer-target upgrade again.
+6. **Residual divergences the job evidence cannot see** — a manually edited
+   pin, a disaster-recovered env file — cannot be refused at admission time
+   because there is no evidence of them. They are still safe: preflight
+   observes the running version, logs the divergence loudly as a warning,
+   and sets the rollback point to the observed version. Worst case, the
+   rollback restores exactly what ran before.
+
 ## Failure handling and automatic rollback
 
 If any post-checkout stage fails, the updater performs **one** best-effort
 automatic rollback:
 
 1. git checkout of the previous release tag (the rollback point captured in
-   preflight — upgrades refuse to start without one);
+   preflight — the **observed** running container version, not the env pin;
+   upgrades refuse to start without one);
 2. external env re-pinned to the previous version, again atomically;
 3. previous release reconcile hook and requirements validation;
 4. reconcile onto the previous images, which are immutable local tags and
@@ -339,6 +406,17 @@ new release — checkout revision, `OPENFLARE_IMAGE_TAG` pin, running container
 versions and health — and repair divergences with the manual recovery
 procedure below before acknowledging.
 
+There is one deliberate exception to "repair first": when the job was
+interrupted **after pinning but before convergence** — the pin already
+declares the target while containers still run the old version — the correct
+repair is usually not manual restoration but **resuming the convergence**.
+After acknowledgment, retrying that same target is admitted as the recovery
+resume described in the desired-vs-observed contract above, even though it
+is not newer than the pin. Its rollback point is the observed running
+version, so a second failure cannot strand the install on a version that
+never ran. Starting any *different* target in that state is refused with
+`DESIRED_OBSERVED_VERSION_MISMATCH` until the divergence is resolved.
+
 ## Bootstrap and migration
 
 The updater itself first shipped in the release that introduced it. A
@@ -375,6 +453,13 @@ The updater refuses to start (with the reason shown in the UI) when:
   restarted mid-job) and not yet acknowledged — interrupted jobs are never
   silently resumed, and the block lifts only through the explicit operator
   acknowledgment described above;
+- the newest job pinned the deployment to its target but never converged
+  (stranded desired-vs-observed evidence) and the request is for a different
+  target — the recovery is the same-target resume or manual repair, never a
+  second forward target on top;
+- the running release-train containers disagree about their version
+  (half-applied rollout — no honest rollback point exists) or carry no
+  stable tag at all;
 - the confirmation does not exactly match the target version.
 
 ## Operator runbook
@@ -407,9 +492,22 @@ disk, network), and retry when ready.
 inspect before acknowledging. Check which step the job reached, then verify
 the checkout (`git -C /opt/openflare describe --tags`), the
 `OPENFLARE_IMAGE_TAG` pin in `/var/lib/openflare/.env` and the actually
-running container images/health tell one consistent story — repair with the
-manual recovery procedure below if they do not. Only then acknowledge the
-interruption, asserting you did that inspection:
+running container images/health tell one consistent story:
+
+```sh
+docker inspect --format '{{.Config.Image}}' $(docker compose   --project-directory /opt/openflare   --env-file /var/lib/openflare/.env   -f /opt/openflare/docker-compose.all-in-one.yml   ps -aq) 2>/dev/null | sort -u
+```
+
+If the pin is ahead of the running containers (pinned to the target, containers
+still on the old version), the usual repair is simply to **acknowledge and
+retry the same target** — the updater admits it as the recovery resume and
+drives the deployment to convergence, with the rollback point set to the
+observed running version. If instead the containers are *mixed* (some old,
+some new), preflight will refuse even the resume: converge everything onto
+one version manually first — either `up -d` with the current pin or restore
+the older pin/checkout — because there is no single version an automatic
+rollback could return to. Only then acknowledge the interruption, asserting
+you did that inspection:
 
 ```sh
 docker compose \

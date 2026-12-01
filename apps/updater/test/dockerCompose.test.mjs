@@ -248,3 +248,94 @@ test('git builder image is pull evidence only, never a compose rollout service',
     /GIT_BUILDER_IMAGE/
   )
 })
+
+test('imageTagFromReference extracts tags and ignores registry ports and digest pins', async () => {
+  const { imageTagFromReference } = await import('../lib/dockerCompose.mjs')
+  assert.equal(imageTagFromReference('ghcr.io/becoolme/openflare-plane:v0.7.4'), 'v0.7.4')
+  assert.equal(imageTagFromReference('localhost:5555/openflare-plane:v0.8.0'), 'v0.8.0')
+  assert.equal(imageTagFromReference('openflare-plane:v1.0.0'), 'v1.0.0')
+  assert.equal(imageTagFromReference('localhost:5555/openflare-plane'), null)
+  assert.equal(imageTagFromReference('ghcr.io/becoolme/openflare-plane@sha256:abc'), null)
+  assert.equal(imageTagFromReference('sha256:beef'), 'beef', 'only stability validation rejects ids')
+  assert.equal(imageTagFromReference(''), null)
+  assert.equal(imageTagFromReference(null), null)
+})
+
+test('observeRunningVersions reports converged, mixed, unreadable and absent states honestly', async () => {
+  const { observeRunningVersions } = await import('../lib/dockerCompose.mjs')
+  const trainServices = ['plane', 'console', 'vrt-host']
+  const rowsFor = (services) =>
+    JSON.stringify(
+      services.map((service) => ({
+        ID: `id-${service}`,
+        Name: `proj-${service}-1`,
+        Service: service,
+        State: 'running',
+      }))
+    )
+  const harness = (services, imagesById) => {
+    const compose = async () => ({ stdout: `${rowsFor(services)}\n`, stderr: '' })
+    const execTextImpl = async (cmd, args) => {
+      const ids = args.slice(args.indexOf('{{.Config.Image}}') + 1)
+      return { stdout: `${ids.map((id) => imagesById[id]).join('\n')}\n`, stderr: '' }
+    }
+    return { compose, execTextImpl }
+  }
+
+  const converged = await observeRunningVersions({
+    ...harness(['plane', 'console', 'vrt-host'], {
+      'id-plane': 'ghcr.io/becoolme/openflare-plane:v0.7.4',
+      'id-console': 'ghcr.io/becoolme/openflare-console:v0.7.4',
+      'id-vrt-host': 'ghcr.io/becoolme/openflare-host:v0.7.4',
+    }),
+    trainServices,
+    timeoutMs: 1000,
+  })
+  assert.equal(converged.state, 'converged')
+  assert.equal(converged.version, 'v0.7.4')
+  assert.equal(converged.images.plane.tag, 'v0.7.4')
+
+  const mixed = await observeRunningVersions({
+    ...harness(['plane', 'console'], {
+      'id-plane': 'ghcr.io/becoolme/openflare-plane:v0.8.0',
+      'id-console': 'ghcr.io/becoolme/openflare-console:v0.7.4',
+    }),
+    trainServices,
+    timeoutMs: 1000,
+  })
+  assert.equal(mixed.state, 'mixed')
+  assert.deepEqual(mixed.distinctTags, ['v0.7.4', 'v0.8.0'])
+
+  const unreadable = await observeRunningVersions({
+    ...harness(['plane', 'console'], {
+      'id-plane': 'ghcr.io/becoolme/openflare-plane@sha256:abc',
+      'id-console': 'ghcr.io/becoolme/openflare-console:v0.7.4',
+    }),
+    trainServices,
+    timeoutMs: 1000,
+  })
+  assert.equal(unreadable.state, 'unreadable')
+  assert.match(unreadable.unreadable[0], /plane/)
+
+  const absent = await observeRunningVersions({
+    compose: async () => ({ stdout: '', stderr: '' }),
+    execTextImpl: async () => {
+      throw new Error('inspect must not run when nothing is observed')
+    },
+    trainServices,
+    timeoutMs: 1000,
+  })
+  assert.equal(absent.state, 'absent')
+
+  // Non-train containers — third-party dependencies and the updater itself —
+  // never participate in the observation.
+  const scoped = await observeRunningVersions({
+    ...harness(['plane', 'postgres'], {
+      'id-plane': 'ghcr.io/becoolme/openflare-plane:v0.7.4',
+    }),
+    trainServices,
+    timeoutMs: 1000,
+  })
+  assert.equal(scoped.state, 'converged')
+  assert.equal(scoped.version, 'v0.7.4')
+})
