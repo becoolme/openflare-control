@@ -861,7 +861,13 @@ async function activateVersionWithVars(
     : []
   const doLockKeys = (version.bindings ?? [])
     .filter((binding) => binding.type === 'DO' && typeof binding.resourceId === 'string')
-    .map((binding) => doClassLockKey(String(binding.resourceId)))
+    .flatMap((binding) => {
+      const resourceId = String(binding.resourceId)
+      const sep = resourceId.lastIndexOf(':')
+      return sep > 0
+        ? [doClassLockKey(resourceId), doWorkerLockKey(resourceId.slice(0, sep))]
+        : [doClassLockKey(resourceId)]
+    })
   await withAdvisoryLocks(deps, [...assetsLockKeys, ...doLockKeys], async () => {
     await assertAssetBindings(deps, teamIdValue, version.bindings ?? [])
     await deps.store.runCellTransaction(cell, async (tx) => {
@@ -1089,23 +1095,6 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       )
       if (transferSource) {
         throw new VrtControlError(409, 'Worker is a DO class transfer source')
-      }
-      const [doDependent] = await rows(
-        deps,
-        `select 1
-           from plane_workers w
-           join plane_versions v on v.worker_id=w.id,
-                jsonb_array_elements(
-                  case when jsonb_typeof(v.row->'bindings')='array'
-                    then v.row->'bindings' else '[]'::jsonb end
-                ) binding
-          where w.cluster_id=$1 and w.id <> $2 and binding->>'type'='DO'
-            and binding->>'resourceId' like $2 || ':%'
-          limit 1`,
-        [cell, id]
-      )
-      if (doDependent) {
-        throw new VrtControlError(409, 'Worker declares a DO class referenced by another worker')
       }
       const result = await publishCellMutation(
         deps.store,
