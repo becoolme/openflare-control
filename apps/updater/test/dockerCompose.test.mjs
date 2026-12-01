@@ -5,6 +5,7 @@ import {
   convergenceState,
   gitBuilderImageFromComposeModel,
   imagesForComposeServices,
+  noRestartServicesFromComposeModel,
   oneShotServicesFromComposeModel,
   parseComposePs,
   profilesForExistingServices,
@@ -100,6 +101,107 @@ test('convergence treats only zero-exit one-shot init services as complete', () 
     { oneShotServices: ['cell-init'] }
   )
   assert.deepEqual(running.pending, ['cell-init'])
+})
+
+test('state-based convergence: restarting/created are pending, never instant failures', () => {
+  for (const stateName of ['restarting', 'created', 'paused']) {
+    const state = convergenceState(
+      [{ Service: 'traefik', State: stateName, Health: '', ExitCode: 0 }],
+      ['traefik']
+    )
+    assert.deepEqual(state.pending, ['traefik'], `${stateName} must keep polling`)
+    assert.deepEqual(state.failed, [], `${stateName} must not fast-fail`)
+    assert.equal(state.done, false)
+  }
+  // A service running without a healthcheck converges on state alone; a
+  // healthchecked service must additionally report healthy.
+  assert.equal(
+    convergenceState([{ Service: 'traefik', State: 'running', Health: '' }], ['traefik']).done,
+    true
+  )
+  for (const health of ['starting', 'unhealthy']) {
+    const state = convergenceState(
+      [{ Service: 'postgres', State: 'running', Health: health }],
+      ['postgres']
+    )
+    assert.deepEqual(state.pending, ['postgres'])
+    assert.equal(state.done, false)
+  }
+  // Terminal states of a restartable long-running service are failure evidence.
+  for (const row of [
+    { Service: 'traefik', State: 'exited', Health: '', ExitCode: 0 },
+    { Service: 'traefik', State: 'exited', Health: '', ExitCode: 1 },
+    { Service: 'traefik', State: 'dead', Health: '', ExitCode: 0 },
+  ]) {
+    const state = convergenceState([row], ['traefik'])
+    assert.deepEqual(
+      state.failed,
+      ['traefik'],
+      `restartable service in ${row.State}(${row.ExitCode}) is terminal failure`
+    )
+  }
+})
+
+test('no-restart services complete on clean exit but still fail on non-zero exit', () => {
+  const completed = convergenceState(
+    [{ Service: 'silo-init', State: 'exited', Health: '', ExitCode: 0 }],
+    ['silo-init'],
+    { noRestartServices: ['silo-init'] }
+  )
+  assert.equal(completed.done, true)
+  assert.deepEqual(completed.completed, ['silo-init'])
+
+  const crashed = convergenceState(
+    [{ Service: 'silo-init', State: 'exited', Health: '', ExitCode: 1 }],
+    ['silo-init'],
+    { noRestartServices: ['silo-init'] }
+  )
+  assert.deepEqual(crashed.failed, ['silo-init'])
+  assert.equal(crashed.done, false)
+
+  // The relaxation is strictly scoped: the same clean exit is terminal
+  // failure for a service Docker would have restarted.
+  const restartable = convergenceState(
+    [{ Service: 'silo-init', State: 'exited', Health: '', ExitCode: 0 }],
+    ['silo-init']
+  )
+  assert.deepEqual(restartable.failed, ['silo-init'])
+
+  // A no-restart long-running service (vrt-sql-follower shape) still
+  // converges primarily through running.
+  assert.equal(
+    convergenceState(
+      [{ Service: 'vrt-sql-follower', State: 'running', Health: '' }],
+      ['vrt-sql-follower'],
+      {
+        noRestartServices: ['vrt-sql-follower'],
+      }
+    ).done,
+    true
+  )
+})
+
+test('no-restart classification derives from the compose restart policy', () => {
+  const model = {
+    services: {
+      'silo-init': { image: 'example/silo:v1', restart: 'no' },
+      'cell-init': { image: 'example/openflare-plane:v1', restart: 'no' },
+      'legacy-no-policy': { image: 'example/x:v1' },
+      traefik: { image: 'traefik:v3', restart: 'unless-stopped' },
+      plane: { image: 'example/openflare-plane:v1', restart: 'always' },
+    },
+  }
+  assert.deepEqual(
+    noRestartServicesFromComposeModel(model, [
+      'silo-init',
+      'cell-init',
+      'legacy-no-policy',
+      'traefik',
+      'plane',
+    ]),
+    ['silo-init', 'cell-init', 'legacy-no-policy'],
+    'only restart=no or absent policies are never restarted by docker'
+  )
 })
 
 test('compose model helpers extract images and completion dependency one-shots', () => {
