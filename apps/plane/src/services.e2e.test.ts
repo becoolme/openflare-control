@@ -1129,6 +1129,38 @@ maybe('service resource API e2e', () => {
     expect((await call('DELETE', `/api/v1/cells/${cellE}`)).status).toBe(200)
   })
 
+  it('treats reordered in-flight D1 migration submissions as conflicts', async () => {
+    const orderCell = `${cell}-migorder`
+    const orderTeam = `${team}-migorder`
+    expect((await call('POST', '/api/v1/cells', { cellId: orderCell })).status).toBe(201)
+    expect((await call('POST', '/api/v1/teams', { teamId: orderTeam, name: 'Order' })).status).toBe(
+      201
+    )
+    const base = `/api/v1/cells/${orderCell}`
+    const db = await call('POST', `${base}/d1/databases`, { teamId: orderTeam, name: 'ordered' })
+    expect(db.status).toBe(201)
+    const databaseId = db.body.data.database.database_id as string
+    const first = { name: '001-first', sql: 'create table first_table(v int)' }
+    const second = { name: '002-second', sql: 'create table second_table(v int)' }
+
+    const initial = await call('POST', `${base}/d1/databases/${databaseId}/migrations`, {
+      migrations: [first, second],
+    })
+    expect(initial.status).toBe(202)
+    const retry = await call('POST', `${base}/d1/databases/${databaseId}/migrations`, {
+      migrations: [first, second],
+    })
+    expect(retry.status).toBe(202)
+    expect(retry.body.data.opId).toBe(initial.body.data.opId)
+    expect(retry.body.data.reused).toBe(true)
+
+    const swapped = await call('POST', `${base}/d1/databases/${databaseId}/migrations`, {
+      migrations: [second, first],
+    })
+    expect(swapped.status).toBe(409)
+    expect(swapped.body.error.message).toContain('already being applied')
+  })
+
   it('rolls back exported class aliases when standalone version validation fails', async () => {
     const atomicCell = `svc-tx-${suffix}`
     const atomicTeam = `svc-tt-${suffix}`
