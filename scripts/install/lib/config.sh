@@ -1000,26 +1000,22 @@ write_github_secret_files() {
     0600
 }
 
-# Copy operator-supplied ACME CA PEMs into the config root atomically with
-# restrictive permissions. The Traefik container bind-mounts this directory at
-# /acme-ca read-only, and the rendered static configuration references only
-# these stable container paths. Copies are re-validated so the exact bytes the
-# container will read must parse as a PEM certificate bundle. Files beyond the
-# current input set are installer-managed leftovers from earlier runs and are
-# removed; files outside the ca-<index>.pem naming contract are never touched.
+# Copy installer-staged ACME CA PEMs into the config root atomically with
+# restrictive permissions. The staged copies were created immediately after
+# validation, so mutable operator input paths cannot affect the bytes published
+# here. The Traefik container bind-mounts this directory at /acme-ca read-only,
+# and the rendered static configuration references only these stable container
+# paths. Copies are re-validated so the exact bytes the container will read must
+# parse as a PEM certificate bundle. Files beyond the current input set are
+# installer-managed leftovers from earlier runs and are removed; files outside
+# the ca-<index>.pem naming contract are never touched.
 write_acme_ca_certificate_files() {
   local dir="$OPENFLARE_CONFIG_ROOT/acme-ca"
   local index=0 host_path target existing base existing_index
 
   for host_path in "${INSTALLER_ACME_CA_HOST_CERTIFICATES[@]}"; do
     target="$dir/ca-$index.pem"
-    # A managed reference reloaded from the generated env file already is the
-    # deployed copy; copying it onto itself would fail and rewrite nothing.
-    if [[ $host_path == "$target" ]]; then
-      log_verbose "ACME CA certificate copy already in place: $target"
-    else
-      atomic_copy_file "$host_path" "$target" 0600
-    fi
+    atomic_copy_file "$host_path" "$target" 0600
     if [[ ${INSTALLER_DRY_RUN:-0} != 1 ]]; then
       validate_acme_ca_pem_file_or_die 'copied ACME CA certificate' "$target"
     fi

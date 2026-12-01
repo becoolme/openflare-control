@@ -183,6 +183,46 @@ run_cmd() {
   "$@"
 }
 
+# Execute a command with an env -i-style environment containing only PATH,
+# HOME, and the explicitly named keys in $1 (a colon-separated list of names,
+# never values). Perl/Python construct the child environment in memory, so
+# secret values are not exposed in the helper process command line. In
+# particular DOCKER_HOST, DOCKER_CONTEXT, COMPOSE_*, and caller-supplied
+# interpolation variables cannot redirect Docker or override the generated
+# .env file.
+installer_controlled_environment_exec() {
+  local controlled_keys=$1
+  shift
+
+  if command_exists perl; then
+    perl -e '
+      my $keys = shift @ARGV;
+      my %keep = map { $_ => 1 } ("PATH", "HOME", split(/:/, $keys));
+      my %controlled;
+      for my $key (keys %keep) {
+        $controlled{$key} = $ENV{$key} if exists $ENV{$key};
+      }
+      %ENV = %controlled;
+      exec { $ARGV[0] } @ARGV or die "exec failed: $!\n";
+    ' "$controlled_keys" "$@"
+    return $?
+  fi
+  if command_exists python3; then
+    python3 -c '
+import os, sys
+keys = set(filter(None, sys.argv[1].split(":"))) | {"PATH", "HOME"}
+controlled = {key: os.environ[key] for key in keys if key in os.environ}
+os.execvpe(sys.argv[2], sys.argv[2:], controlled)
+' "$controlled_keys" "$@"
+    return $?
+  fi
+  die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'perl or python3 is required to create a controlled Docker environment'
+}
+
+installer_controlled_docker() {
+  installer_controlled_environment_exec '' docker "$@"
+}
+
 random_hex() {
   local bytes=$1
   local value
@@ -212,6 +252,37 @@ ensure_dir() {
   fi
   mkdir -p -- "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to create directory: $path"
   chmod "$mode" "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to chmod directory: $path"
+}
+
+# Bash has no fsync primitive. Perl is part of the Debian/Ubuntu base systems
+# targeted by automatic Docker installation; python3 is accepted as a fallback
+# for other Linux/amd64 hosts. The directory itself must be opened and fsynced:
+# syncing only the replacement file does not guarantee that the rename directory
+# entry survives a crash.
+fsync_directory() {
+  local dir=$1
+
+  if command_exists perl; then
+    perl -MPOSIX -MIO::Handle -e \
+      'sysopen(my $fh, $ARGV[0], O_RDONLY) or exit 2; $fh->sync() or exit 3; close($fh)' \
+      "$dir" >/dev/null 2>&1
+    return $?
+  fi
+  if command_exists python3; then
+    python3 -c \
+      'import os,sys; fd=os.open(sys.argv[1], os.O_RDONLY); os.fsync(fd); os.close(fd)' \
+      "$dir" >/dev/null 2>&1
+    return $?
+  fi
+  return 127
+}
+
+fsync_directory_or_die() {
+  local dir=$1
+  local path=$2
+  if ! fsync_directory "$dir"; then
+    die_unavailable 'E_CONFIG_WRITE' "unable to fsync directory $dir after replacing $path"
+  fi
 }
 
 atomic_write_stdin() {
@@ -250,6 +321,7 @@ atomic_write_stdin() {
     rm -f -- "$tmp" 2>/dev/null || true
     die_unavailable 'E_CONFIG_WRITE' "unable to atomically replace $path"
   fi
+  fsync_directory_or_die "$dir" "$path"
 }
 
 atomic_write_text() {
@@ -306,6 +378,7 @@ atomic_copy_file() {
     rm -f -- "$tmp" 2>/dev/null || true
     die_unavailable 'E_CONFIG_WRITE' "unable to atomically replace $path"
   fi
+  fsync_directory_or_die "$dir" "$path"
 }
 
 write_secret_atomically() {
