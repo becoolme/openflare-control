@@ -1,6 +1,7 @@
 // Static production-image wiring checks for the gitdeploy supply chain and
-// trust boundary. These tests intentionally do not require the artifact-capable
-// CLI commit to be publicly fetchable.
+// trust boundary. The artifact-capable CLI pin is the upstream merge commit of
+// becoolme/openflare#218 and is publicly fetchable; these tests pin that exact
+// commit so the supply chain can never silently drift to a moving ref.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -14,13 +15,14 @@ const builder = readFileSync(join(root, '../apps/git-runner/Dockerfile.builder')
 const buildOf = readFileSync(join(root, '../apps/git-runner/docker/build-of.sh'), 'utf8')
 const lock = readFileSync(join(root, '../scripts/release/openflare-cli-lock.env'), 'utf8')
 
-test('artifact CLI lock records the exact intended upstream commit without claiming availability', () => {
+test('artifact CLI lock records the exact upstream merge commit as fetchable', () => {
   const pin = parseOpenflareCliPin(lock)
   assert.equal(pin.OPENFLARE_CLI_REPOSITORY, 'https://github.com/becoolme/openflare.git')
-  assert.equal(pin.OPENFLARE_CLI_COMMIT, '6603ab91f6fb7be1d837f460c243abd57cdf669a')
-  assert.equal(pin.OPENFLARE_CLI_REF, 'feat/openflare-artifact')
-  assert.equal(pin.OPENFLARE_CLI_AVAILABILITY, 'pending-upstream-merge')
-  assert.match(lock, /becomes publicly fetchable only after/)
+  assert.equal(pin.OPENFLARE_CLI_COMMIT, '6f0d5a68b2a197f1b000b6569c2d22913c603329')
+  assert.equal(pin.OPENFLARE_CLI_REF, 'main')
+  assert.equal(pin.OPENFLARE_CLI_AVAILABILITY, 'upstream-fetchable')
+  assert.match(lock, /upstream merge commit of the artifact-capable CLI/)
+  assert.doesNotMatch(lock, /pending-upstream-merge/)
 })
 
 test('CLI build stage fetches exactly the pinned commit and proves the artifact contract', () => {
