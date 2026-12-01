@@ -458,16 +458,27 @@ maybe('durable object transfer lifecycle e2e', () => {
         revision: workerDelete.body.data.revision,
       })
     )
-    expect(payload.deletions).toContainEqual(
-      expect.objectContaining({
-        tenantId: team,
-        workerId: `${team}:del-worker`,
-        revision: workerDelete.body.data.revision,
-      })
-    )
     expect(
       payload.deletions.find((d: any) => d.workerId === `${team}:del-worker` && !d.classKey)
-    ).toBeTruthy()
+    ).toBeFalsy()
+    expect(
+      (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: 'del-worker' }))
+        .status
+    ).toBe(201)
+    const recreated = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-worker/durable-object-classes`,
+      { className: 'OwnedDO' }
+    )
+    expect(recreated.status).toBe(201)
+    expect(recreated.body.data.uniqueKey).not.toBe(ownedKey)
+    payload = (await desired()).payload
+    expect(
+      payload.deletions.some(
+        (d: any) =>
+          d.workerId === `${team}:del-worker` && d.classKey === recreated.body.data.uniqueKey
+      )
+    ).toBe(false)
 
     const shared = await call(
       'POST',
