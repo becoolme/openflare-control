@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { createApp } from './routes.js'
+import { applySchema } from './applySchema.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
@@ -207,5 +208,82 @@ maybe('d1 migrations ledger e2e', () => {
       [randomUUID(), cell, databaseId]
     )
     expect((await ledger()).includes('0004_rest')).toBe(false)
+  })
+
+  it('startup backfill ignores migration history for deleted databases', async () => {
+    const deletedDatabaseId = createHash('sha256')
+      .update(`deleted-backfill-${suffix}`)
+      .digest('hex')
+      .slice(0, 26)
+    const migrationName = `deleted-${suffix}`.slice(0, 190)
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4)`,
+      [deletedDatabaseId, team, cell, `deleted-${suffix}`.slice(0, 62)]
+    )
+    await pool.query(
+      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, status, result)
+       values ($1,$2,$3,'MIGRATIONS_APPLY',$4,'DONE',$5)`,
+      [
+        randomUUID(),
+        cell,
+        deletedDatabaseId,
+        { migrations: [{ name: migrationName, sql: 'select 1' }] },
+        { applied: [migrationName] },
+      ]
+    )
+    await pool.query('delete from plane_d1_databases where database_id=$1', [deletedDatabaseId])
+
+    await applySchema(pool)
+    await applySchema(pool)
+
+    const resurrected = await pool.query('select 1 from plane_d1_migrations where database_id=$1', [
+      deletedDatabaseId,
+    ])
+    expect(resurrected.rowCount).toBe(0)
+  })
+
+  it('startup backfill records only the requested successful migration prefix', async () => {
+    const created = await call('POST', `${base}/d1/databases`, {
+      teamId: team,
+      name: `backfill-${suffix}`.slice(0, 62),
+    })
+    expect(created.status).toBe(201)
+    const backfillDatabaseId = created.body.data.database.database_id as string
+    const first = `bf-a-${suffix}`.slice(0, 190)
+    const extra = `bf-b-${suffix}`.slice(0, 190)
+    const historicalOpId = randomUUID()
+    await pool.query(
+      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, status, result)
+       values ($1,$2,$3,'MIGRATIONS_APPLY',$4,'DONE',$5)`,
+      [
+        historicalOpId,
+        cell,
+        backfillDatabaseId,
+        { migrations: [{ name: first, sql: 'select 1' }] },
+        { applied: [first, extra] },
+      ]
+    )
+
+    await applySchema(pool)
+
+    const ledgerRows = await pool.query(
+      'select name from plane_d1_migrations where database_id=$1 order by name',
+      [backfillDatabaseId]
+    )
+    expect(ledgerRows.rows.map((row) => row.name)).toEqual([first])
+
+    const submitted = await call('POST', `${base}/d1/databases/${backfillDatabaseId}/migrations`, {
+      migrations: [{ name: extra, sql: 'select 2' }],
+    })
+    expect(submitted.status).toBe(202)
+    expect(submitted.body.data).toMatchObject({ reused: false, status: 'PENDING' })
+    expect(submitted.body.data.opId).not.toBe(historicalOpId)
+    const op = await pool.query('select payload from plane_d1_ops where id=$1', [
+      submitted.body.data.opId,
+    ])
+    expect(
+      (op.rows[0]?.payload as { migrations: { name: string }[] }).migrations.map((m) => m.name)
+    ).toEqual([extra])
   })
 })
