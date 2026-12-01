@@ -414,6 +414,39 @@ linearizable in the same way as the vrt-sql resources.
 Deploying a `VECTORIZE` binding requires a cell new enough to parse the
 vectorize wire variant.
 
+### Stats, metrics and instance observability
+
+The cell controller periodically reports a resource sample (per-resource
+instance counts, storage bytes, D1 page/table statistics) and the plane keeps
+the latest sample per cell. Read-only observability endpoints serve that
+sample merged with control-plane ledger counts. Every runtime-derived value
+trails real time by one collection interval — `sampledAt` says how old the
+sample is, and until the first sample arrives those fields are `null` with a
+`note` explaining the state while the ledger-derived counts are already real.
+All endpoints are read-only and never mutate state.
+
+| Endpoint                                                                          | Response highlights                                                                                                                                                                                                              |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/cells/{cell}/d1/databases/{id}/stats`                                | op ledger counts (`ops`/`pendingOps`/`failedOps`/`pendingMigrations`, `lastOpAt`) plus runtime `sizeBytes`, `pageCount`/`pageSize`, `tableCount`/`tables`, `indexCount`, `userVersion`                                           |
+| `GET /api/v1/cells/{cell}/r2/buckets/{bucket}/stats`                              | op counts with 24 h class-A/class-B split; object count/size are collected on demand through a `R2_STATS` cell op, cached for a TTL — `?refresh=1&waitMs=` forces a fresh sample (no-op when the cell lacks the `r2` capability) |
+| `GET /api/v1/cells/{cell}/queues/{id}/stats`                                      | op ledger counts plus runtime queue depth/backlog gauges when sampled                                                                                                                                                            |
+| `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/workflows/{wf}/stats`       | workflow op ledger counts plus `instances`/`storageBytes`/`truncated` from the engine class dir; per-state counters (`runningInstances` etc.) are currently `null` — they need engine status indexing                            |
+| `GET /api/v1/cells/{cell}/workflows/{name}/instances`                             | engine-reported instance ids, bytes and owning worker ids for the workflow name, aggregated cell-wide                                                                                                                            |
+| `GET /api/v1/cells/{cell}/durable-objects/{className}/stats`                      | binding reference count plus aggregated `instances`/`storageBytes` across the ACTIVE workers declaring the class                                                                                                                 |
+| `GET /api/v1/cells/{cell}/durable-objects/{className}/instances`                  | engine-reported instance ids, bytes and owning worker ids for the class                                                                                                                                                          |
+| `GET /api/v1/cells/{cell}/metrics`, `GET .../teams/{team}/workers/{name}/metrics` | cell/worker time-series counters over `?windowMs=`                                                                                                                                                                               |
+| `GET /api/v1/cells/{cell}/usage?windowMs=&teamId=`                                | metered usage rollup (requests, errors, bytes, cron invocations, subrequest split) aggregated from meter batches over the window, optionally filtered to one team                                                                |
+| `GET /api/v1/cells/{cell}/do-alarms`                                              | the cell's latest Durable Object alarm snapshot (`404` until the first one arrives)                                                                                                                                              |
+
+Scoping follows the resource topology rather than a uniform shape. Workflow
+instance data is keyed by the workflow **name** cell-wide and Durable Object
+instance data by the **class name** cell-wide, because the engine class dirs
+are not worker-path-scoped in the sample; the workflow stats endpoint is the
+worker-scoped exception (`.../workers/{name}/workflows/{wf}/stats`). A name
+that no ACTIVE declaration owns returns `404`. Instance ids are the engine
+class-dir file stems — stable for the instance lifetime but not
+machine-minted resource ids.
+
 ### Workers Cache purge
 
 `POST /api/v1/cells/{cell}/teams/{team}/cache/purge` invalidates Workers Cache
