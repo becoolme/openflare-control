@@ -263,6 +263,7 @@ validate_acme_ca_pem_file_or_die() {
   local openssl_err
 
   [[ -e $path || -L $path ]] || die_input 'E_ACME_INPUT' "$name does not exist: $path"
+  [[ ! -L $path ]] || die_input 'E_ACME_INPUT' "$name must not be a symlink: $path"
   [[ -f $path && -r $path ]] || \
     die_input 'E_ACME_INPUT' "$name is not a readable regular file: $path"
   if ! grep -q -- '-----BEGIN CERTIFICATE-----' "$path" 2>/dev/null; then
@@ -280,6 +281,128 @@ validate_acme_ca_pem_file_or_die() {
   fi
 }
 
+prepare_acme_ca_staging_dir_or_die() {
+  local dir
+
+  [[ -n ${INSTALLER_TMPDIR:-} && -d ${INSTALLER_TMPDIR:-} ]] || \
+    die_unavailable 'E_CONFIG_WRITE' 'installer temporary directory is unavailable for ACME CA staging'
+  dir="$INSTALLER_TMPDIR/acme-ca-staging"
+  [[ ! -L $dir ]] || die_input 'E_CONFIG_PATH' "refusing symlink ACME CA staging directory: $dir"
+
+  # INSTALLER_TMPDIR is private (mode 0700). Recreate the fixed staging child
+  # so repeated validation in one process cannot observe stale indexes.
+  rm -rf -- "$dir" 2>/dev/null || true
+  mkdir -p -- "$dir" || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to create ACME CA staging directory: $dir"
+  chmod 700 "$dir" || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to chmod ACME CA staging directory: $dir"
+  INSTALLER_ACME_CA_STAGING_DIR=$dir
+}
+
+# Validation must pin the exact CA bytes it accepted. Operator-supplied paths
+# can be mutable or disappear before configuration rendering, so copy each
+# validated PEM into the installer-private staging directory immediately and
+# use only that copy for TLS probes and the later config-root publish. The copy
+# is ephemeral scratch, not a dry-run configuration mutation.
+stage_acme_ca_certificate_or_die() {
+  local source=$1
+  local index=$2
+  local staged="$INSTALLER_ACME_CA_STAGING_DIR/ca-$index.pem"
+  local saved_dry_run=${INSTALLER_DRY_RUN:-0}
+
+  INSTALLER_DRY_RUN=0
+  atomic_copy_file "$source" "$staged" 0600
+  INSTALLER_DRY_RUN=$saved_dry_run
+  validate_acme_ca_pem_file_or_die 'staged ACME CA certificate' "$staged"
+  STAGED_ACME_CA_CERTIFICATE=$staged
+}
+
+installer_system_ca_bundle_path() {
+  local path
+  for path in \
+    /etc/ssl/certs/ca-certificates.crt \
+    /etc/pki/tls/certs/ca-bundle.crt \
+    /etc/ssl/cert.pem; do
+    if [[ -r $path ]]; then
+      printf '%s' "$path"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Build the installer TLS trust bundle from system roots plus the exact staged
+# ACME CA PEM bytes accepted during validation. Never reference mutable
+# operator paths here: preflight and edge checks may run long after input
+# validation, and a mutable CA path would re-open the validation/use gap.
+installer_prepare_tls_ca_bundle_or_die() {
+  local system_bundle bundle tmp pem
+
+  [[ -n ${INSTALLER_TMPDIR:-} && -d ${INSTALLER_TMPDIR:-} ]] || \
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'installer temporary directory is unavailable for TLS CA bundle preparation'
+  system_bundle=$(installer_system_ca_bundle_path) || \
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'CA certificate bundle not found; install ca-certificates'
+
+  bundle="$INSTALLER_TMPDIR/installer-ca-bundle.pem"
+  tmp="$bundle.tmp.$$"
+  if ! cat "$system_bundle" >"$tmp" 2>/dev/null; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' "unable to read system CA bundle: $system_bundle"
+  fi
+  for pem in "${INSTALLER_ACME_CA_HOST_CERTIFICATES[@]}"; do
+    [[ -f $pem && -r $pem && ! -L $pem ]] || \
+      die_input 'E_ACME_INPUT' "staged ACME CA certificate is unavailable: $pem"
+    if ! { printf '\n'; cat "$pem"; printf '\n'; } >>"$tmp" 2>/dev/null; then
+      rm -f -- "$tmp" 2>/dev/null || true
+      die_unavailable 'E_CONFIG_WRITE' "unable to append staged ACME CA certificate to TLS bundle: $pem"
+    fi
+  done
+  chmod 600 "$tmp" 2>/dev/null || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to chmod TLS CA bundle: $tmp"
+  mv -f -- "$tmp" "$bundle" 2>/dev/null || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to publish TLS CA bundle: $bundle"
+
+  INSTALLER_TLS_CA_BUNDLE=$bundle
+  INSTALLER_CURL_CA_ARGS=(--cacert "$bundle")
+  INSTALLER_OPENSSL_CA_ARGS=(-CAfile "$bundle")
+}
+
+# Resolve Traefik/lego caServerName semantics for a curl probe: connect to the
+# authority in caServer, but use caServerName as the URL/SNI/verification host.
+# --connect-to preserves that split without resolving the original authority to
+# a fixed IP prematurely.
+installer_acme_ca_curl_target_or_die() {
+  local url=$1
+  local server_name=${2:-}
+  local rest hostport suffix host port
+
+  INSTALLER_ACME_CURL_URL=$url
+  INSTALLER_ACME_CURL_CONNECT_TO=''
+  [[ -n $server_name ]] || return 0
+
+  rest=${url#https://}
+  hostport=${rest%%/*}
+  suffix=${rest:${#hostport}}
+  [[ -n $suffix ]] || suffix=/
+  if [[ $hostport == *:* ]]; then
+    host=${hostport%:*}
+    port=${hostport##*:}
+  else
+    host=$hostport
+    port=443
+  fi
+  [[ -n $host && $port =~ ^[0-9]+$ ]] || \
+    die_input 'E_URL' 'OPENFLARE_ACME_CA_SERVER has an invalid host or port'
+  [[ $host != "$server_name" ]] || return 0
+
+  if [[ $port == 443 ]]; then
+    INSTALLER_ACME_CURL_URL="https://$server_name$suffix"
+  else
+    INSTALLER_ACME_CURL_URL="https://$server_name:$port$suffix"
+  fi
+  INSTALLER_ACME_CURL_CONNECT_TO="$server_name:$port:$host:$port"
+}
+
 # OPENFLARE_ACME_CA_CERTIFICATES input is a comma-separated list of operator
 # host PEM paths. The installer copies them into the config root and exposes
 # them to Traefik at stable installer-managed container paths; only those
@@ -294,6 +417,7 @@ validate_acme_test_ca_inputs_or_die() {
   local list=${OPENFLARE_ACME_CA_CERTIFICATES:-}
   local -a certificate_paths=()
   local certificate_path index=0 managed_copy input_explicit=0
+  local source_path staged_path
 
   if input_is_explicit OPENFLARE_ACME_CA_CERTIFICATES; then
     input_explicit=1
@@ -312,6 +436,8 @@ validate_acme_test_ca_inputs_or_die() {
         die_input 'E_ACME_INPUT' 'OPENFLARE_ACME_CA_CERTIFICATES contains an empty path'
       validate_absolute_env_path_or_die OPENFLARE_ACME_CA_CERTIFICATES "$certificate_path"
     done
+
+    prepare_acme_ca_staging_dir_or_die
     for certificate_path in "${certificate_paths[@]}"; do
       if [[ $input_explicit == 0 && $certificate_path =~ ^/acme-ca/ca-([0-9]+)\.pem$ ]]; then
         if ((10#${BASH_REMATCH[1]} != index)); then
@@ -323,12 +449,15 @@ validate_acme_test_ca_inputs_or_die() {
           die_input 'E_ACME_INPUT' \
             "installer-copied ACME CA certificate is missing: $managed_copy; re-supply the host PEM path with --acme-ca-certificates"
         fi
-        validate_acme_ca_pem_file_or_die OPENFLARE_ACME_CA_CERTIFICATES "$managed_copy"
-        INSTALLER_ACME_CA_HOST_CERTIFICATES+=("$managed_copy")
+        source_path=$managed_copy
       else
-        validate_acme_ca_pem_file_or_die OPENFLARE_ACME_CA_CERTIFICATES "$certificate_path"
-        INSTALLER_ACME_CA_HOST_CERTIFICATES+=("$certificate_path")
+        source_path=$certificate_path
       fi
+
+      validate_acme_ca_pem_file_or_die OPENFLARE_ACME_CA_CERTIFICATES "$source_path"
+      stage_acme_ca_certificate_or_die "$source_path" "$index"
+      staged_path=$STAGED_ACME_CA_CERTIFICATE
+      INSTALLER_ACME_CA_HOST_CERTIFICATES+=("$staged_path")
       INSTALLER_ACME_CA_CERTIFICATES+=("/acme-ca/ca-$index.pem")
       index=$((index + 1))
     done

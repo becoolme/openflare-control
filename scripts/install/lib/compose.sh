@@ -16,9 +16,42 @@ compose_export_secret_environment() {
   done
 }
 
+compose_secret_environment_key_list() {
+  local key var_name value list=''
+  for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    var_name="SECRET_$key"
+    value=${!var_name:-}
+    # Only keys deliberately exported by compose_export_secret_environment may
+    # survive. An absent/ungenerated secret must not let a stale caller value
+    # through merely because the key name is part of the secret contract.
+    [[ -n $value ]] || continue
+    if [[ -z $list ]]; then
+      list=$key
+    else
+      list+=":$key"
+    fi
+  done
+  printf '%s' "$list"
+}
+
+# Compose interpolation must be governed by the installer-generated .env file,
+# not by whichever OpenFlare variables happened to survive sudo -E. Run every
+# Docker operation with only PATH/HOME; compose invocations additionally carry
+# the deliberate environment-backed secret names exported in the subshell just
+# before exec. Docker endpoint selection variables are deliberately absent:
+# this installer has no supported custom DOCKER_HOST/DOCKER_CONTEXT input.
+compose_controlled_docker() {
+  local controlled_keys
+  controlled_keys=$(compose_secret_environment_key_list)
+  (
+    compose_export_secret_environment
+    installer_controlled_environment_exec "$controlled_keys" docker "$@"
+  )
+}
+
 compose_command() {
   local compose_file="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml"
-  local -a cmd=(docker compose --env-file "$OPENFLARE_ENV_FILE" -f "$compose_file" --profile tls)
+  local -a cmd=(compose --env-file "$OPENFLARE_ENV_FILE" -f "$compose_file" --profile tls)
 
   if [[ $OPENFLARE_ENABLE_UPDATER == 1 ]]; then
     cmd+=(--profile update)
@@ -27,8 +60,7 @@ compose_command() {
     cmd+=(--profile gitdeploy)
   fi
 
-  compose_export_secret_environment
-  "${cmd[@]}" "$@"
+  compose_controlled_docker "${cmd[@]}" "$@"
 }
 
 compose_validate_static_or_die() {
@@ -123,7 +155,7 @@ compose_pull_images_or_die() {
   fi
   local builder_image
   if builder_image=$(compose_git_builder_image_or_die); then
-    if ! docker pull "$builder_image" >"$INSTALLER_TMPDIR/compose-builder-pull.out" 2>"$err"; then
+    if ! installer_controlled_docker pull "$builder_image" >"$INSTALLER_TMPDIR/compose-builder-pull.out" 2>"$err"; then
       print_file_tail_sanitized "$err" 80 >&2
       die_unavailable 'E_COMPOSE_PULL' "git builder image pull failed: $builder_image"
     fi
@@ -153,7 +185,7 @@ compose_record_image_digests_or_die() {
 
   while IFS= read -r image; do
     [[ -n $image ]] || continue
-    digest=$(docker image inspect "$image" --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' 2>/dev/null || true)
+    digest=$(installer_controlled_docker image inspect "$image" --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' 2>/dev/null || true)
     if [[ -z $digest ]]; then
       die_unavailable 'E_IMAGE_DIGEST' "no repository digest recorded for image: $image"
     fi
@@ -171,7 +203,7 @@ compose_up_or_die() {
     log_info 'dry-run: would start the compose stack'
     return 0
   fi
-  if ! compose_command up -d --wait >"$INSTALLER_TMPDIR/compose-up.out" 2>"$err"; then
+  if ! compose_command up -d --wait --wait-timeout 300 >"$INSTALLER_TMPDIR/compose-up.out" 2>"$err"; then
     print_file_tail_sanitized "$err" 100 >&2
     compose_print_failure_diagnostics
     die_unavailable 'E_COMPOSE_UP' 'compose startup failed'
@@ -180,7 +212,7 @@ compose_up_or_die() {
 
 compose_container_for_service() {
   local service=$1
-  docker ps -a \
+  installer_controlled_docker ps -a \
     --filter label=com.docker.compose.project=openflare-all-in-one \
     --filter "label=com.docker.compose.service=$service" \
     --format '{{.Names}}' 2>/dev/null | head -n 1
@@ -191,8 +223,8 @@ compose_service_ready() {
   local container state health
   container=$(compose_container_for_service "$service")
   [[ -n $container ]] || return 1
-  state=$(docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null) || return 1
-  health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" 2>/dev/null || true)
+  state=$(installer_controlled_docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null) || return 1
+  health=$(installer_controlled_docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" 2>/dev/null || true)
 
   if [[ -n $health ]]; then
     [[ $health == healthy ]]
@@ -213,8 +245,8 @@ compose_assert_cell_init_or_die() {
       compose_print_failure_diagnostics
       die_unavailable 'E_CELL_INIT' 'cell-init container was not created'
     fi
-    status=$(docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || printf 'missing')
-    exit_code=$(docker inspect --format '{{.State.ExitCode}}' "$container" 2>/dev/null || printf 'missing')
+    status=$(installer_controlled_docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || printf 'missing')
+    exit_code=$(installer_controlled_docker inspect --format '{{.State.ExitCode}}' "$container" 2>/dev/null || printf 'missing')
     if [[ $status == exited ]]; then
       break
     fi
@@ -225,7 +257,7 @@ compose_assert_cell_init_or_die() {
 
   if [[ $status != exited || $exit_code != 0 ]]; then
     printf '%s\n' 'cell-init logs (tail):' >&2
-    docker logs --tail 100 "$container" 2>&1 | redact_stream >&2 || true
+    installer_controlled_docker logs --tail 100 "$container" 2>&1 | redact_stream >&2 || true
     die_unavailable 'E_CELL_INIT' "cell-init status=$status exit=$exit_code"
   fi
 }
@@ -266,7 +298,7 @@ compose_print_failure_diagnostics() {
     container=$(compose_container_for_service "$service")
     [[ -n $container ]] || continue
     printf '%s\n' "--- $service logs (tail) ---" >&2
-    docker logs --tail 60 "$container" 2>&1 | redact_stream >&2 || true
+    installer_controlled_docker logs --tail 60 "$container" 2>&1 | redact_stream >&2 || true
   done
 }
 
@@ -297,6 +329,8 @@ edge_https_request() {
   )
   local status rc
 
+  installer_prepare_tls_ca_bundle_or_die
+  args+=("${INSTALLER_CURL_CA_ARGS[@]}")
   if [[ -n $resolve_ip ]]; then
     args+=(--resolve "$host:443:$resolve_ip")
   fi
@@ -583,8 +617,10 @@ edge_certificate_inspect() {
   # host listener while preserving the requested SNI name. Keep the handshake
   # and certificate parse sequential: failing closed must not depend on
   # pipeline process timing or a shell embedded in the edge image.
+  installer_prepare_tls_ca_bundle_or_die
   if ! edge_openssl s_client \
       -connect 127.0.0.1:443 -servername "$host" -verify_return_error \
+      -verify_hostname "$host" "${INSTALLER_OPENSSL_CA_ARGS[@]}" \
       </dev/null >"$scan" 2>"$err"; then
     EDGE_CERT_OUTPUT="$(cat "$out" "$err" "$xerr" 2>/dev/null || true)"
     return 1
@@ -598,18 +634,66 @@ edge_certificate_inspect() {
   return 0
 }
 
+edge_certificate_dns_names() {
+  # subjectAltName is a comma-separated structured list. Split only on the
+  # delimiter and accept a complete DNS:<token> field; never substring-match
+  # inside a longer DNS name.
+  printf '%s\n' "$EDGE_CERT_OUTPUT" |
+    tr ',' '\n' |
+    sed -n 's/^[[:space:]]*DNS:\([^[:space:]][^[:space:]]*\)[[:space:]]*$/\1/p'
+}
+
+edge_dns_name_normalize() {
+  local name=$1
+  name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')
+  while [[ $name == *. ]]; do
+    name=${name%.}
+  done
+  printf '%s' "$name"
+}
+
+edge_dns_pattern_matches_host() {
+  local pattern=$1
+  local host=$2
+  local wildcard_base prefix
+
+  pattern=$(edge_dns_name_normalize "$pattern")
+  host=$(edge_dns_name_normalize "$host")
+  [[ -n $pattern && -n $host ]] || return 1
+  [[ $pattern == "$host" ]] && return 0
+
+  case $pattern in
+    \*.*) ;;
+    *) return 1 ;;
+  esac
+  wildcard_base=${pattern#*.}
+  [[ -n $wildcard_base && $wildcard_base != *\** ]] || return 1
+  [[ $host == *".$wildcard_base" ]] || return 1
+  prefix=${host%".$wildcard_base"}
+  [[ -n $prefix && $prefix != *.* ]] || return 1
+  return 0
+}
+
+edge_certificate_has_exact_dns_name() {
+  local wanted=$1
+  local san_name
+  wanted=$(edge_dns_name_normalize "$wanted")
+  while IFS= read -r san_name; do
+    [[ $(edge_dns_name_normalize "$san_name") == "$wanted" ]] && return 0
+  done < <(edge_certificate_dns_names)
+  return 1
+}
+
 edge_certificate_covers_host() {
   local host=$1
-  local wildcard="*.$OPENFLARE_WORKER_BASE_DOMAIN"
+  local san_name
 
   printf '%s\n' "$EDGE_CERT_OUTPUT" | grep -Eq '^issuer=.+' || return 1
-  if printf '%s\n' "$EDGE_CERT_OUTPUT" | grep -Fq "DNS:$host"; then
-    return 0
-  fi
-  if [[ $host == *".$OPENFLARE_WORKER_BASE_DOMAIN" ]] && \
-     printf '%s\n' "$EDGE_CERT_OUTPUT" | grep -Fq "DNS:$wildcard"; then
-    return 0
-  fi
+  while IFS= read -r san_name; do
+    if edge_dns_pattern_matches_host "$san_name" "$host"; then
+      return 0
+    fi
+  done < <(edge_certificate_dns_names)
   return 1
 }
 
@@ -651,11 +735,11 @@ edge_check_unknown_host() {
     EDGE_PROBE_ERROR="unknown-host certificate verification failed: $(redact_text "${EDGE_CERT_OUTPUT//$'\n'/ }" | tr -d '\n')"
     return 1
   fi
-  if ! printf '%s\n' "$EDGE_CERT_OUTPUT" | grep -Fq "DNS:*.$OPENFLARE_WORKER_BASE_DOMAIN"; then
+  if ! edge_certificate_has_exact_dns_name "*.$OPENFLARE_WORKER_BASE_DOMAIN"; then
     EDGE_PROBE_ERROR='unknown-host TLS did not use the worker wildcard certificate'
     return 1
   fi
-  if printf '%s\n' "$EDGE_CERT_OUTPUT" | grep -Fq "DNS:$unknown"; then
+  if edge_certificate_has_exact_dns_name "$unknown"; then
     EDGE_PROBE_ERROR='unknown host triggered an exact per-host certificate'
     return 1
   fi
@@ -689,7 +773,7 @@ edge_assert_acme_storage_or_die() {
     container=$(compose_container_for_service traefik)
     if [[ -n $container ]]; then
       rm -f -- "$copy"
-      if docker cp "$container:/acme/acme.json" "$copy" > /dev/null 2>"$err" && \
+      if installer_controlled_docker cp "$container:/acme/acme.json" "$copy" > /dev/null 2>"$err" && \
          [[ -s $copy ]] && grep -q '{' "$copy"; then
         rm -f -- "$copy"
         log_verbose 'Traefik ACME storage exists'

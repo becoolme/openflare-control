@@ -156,6 +156,8 @@ set_valid_inputs() {
   OPENFLARE_TRAEFIK_STATIC_CONFIG="$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
   OPENFLARE_TRAEFIK_DYNAMIC_DIR="$OPENFLARE_CONFIG_ROOT/config/traefik-dynamic"
   PLANE_RESERVED_WORKER_LABELS=console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks
+  INSTALLER_TMPDIR="$TEST_TMP/installer-work"
+  mkdir -p "$INSTALLER_TMPDIR"
 }
 
 test_cli_precedence() {
@@ -329,7 +331,7 @@ test_env_rendering() {
 }
 
 test_atomic_writes() {
-  test_begin 'atomic writes enforce modes, replacement, and symlink refusal'
+  test_begin 'atomic writes enforce modes, replacement, symlink refusal, and directory fsync'
   INSTALLER_DRY_RUN=0
   installer_init_core
   local target="$TEST_TMP/atomic/env"
@@ -339,6 +341,27 @@ test_atomic_writes() {
   assert_eq 600 "$(file_mode "$target")" 'atomic mode' || return 1
   atomic_write_text "$target" 0600 $'two\n'
   assert_eq two "$(cat "$target")" 'atomic replacement' || return 1
+
+  # Couple both atomic publish primitives to a directory fsync after rename.
+  # The mock only observes the coupling; the real helper is also smoke-tested
+  # against the temporary directory below.
+  local fsync_log="$TEST_TMP/atomic-fsync.log"
+  local fsync_dir="$TEST_TMP/atomic-fsync"
+  mkdir -p "$fsync_dir"
+  printf 'copy-source\n' >"$fsync_dir/source"
+  (
+    fsync_directory_or_die() {
+      printf '%s|%s\n' "$1" "$2" >>"$fsync_log"
+    }
+    atomic_write_text "$fsync_dir/write" 0600 'write'
+    atomic_copy_file "$fsync_dir/source" "$fsync_dir/copy" 0600
+  )
+  grep -Fqx "$fsync_dir|$fsync_dir/write" "$fsync_log" || {
+    test_fail 'atomic_write_text did not fsync the containing directory'; return 1; }
+  grep -Fqx "$fsync_dir|$fsync_dir/copy" "$fsync_log" || {
+    test_fail 'atomic_copy_file did not fsync the containing directory'; return 1; }
+  fsync_directory "$TEST_TMP" >/dev/null 2>&1 || {
+    test_fail 'real directory fsync helper failed'; return 1; }
 
   local symlink_target="$TEST_TMP/atomic/link"
   ln -s "$target" "$symlink_target"
@@ -771,22 +794,40 @@ write_test_ca_pem() {
 }
 
 test_acme_ca_pem_copy_pipeline() {
-  test_begin 'custom ACME CA PEMs are validated, copied atomically, and rendered as container paths'
+  test_begin 'custom ACME CA PEMs are pinned in staging, copied atomically, and rendered as container paths'
   set_valid_inputs
   reset_tracked_input_marks
   INSTALLER_DRY_RUN=0
   local pem_one="$TEST_TMP/operator-pebble-ca.pem"
   local pem_two="$TEST_TMP/operator-second-ca.pem"
+  local pem_one_expected="$TEST_TMP/operator-pebble-ca.expected"
   write_test_ca_pem "$pem_one"
   write_test_ca_pem "$pem_two"
+  cp "$pem_one" "$pem_one_expected"
   OPENFLARE_ACME_CA_CERTIFICATES="$pem_one,$pem_two"
   INPUT_EXPLICIT_OPENFLARE_ACME_CA_CERTIFICATES=1
 
   validate_input_configuration
   assert_eq '/acme-ca/ca-0.pem' "${INSTALLER_ACME_CA_CERTIFICATES[0]}" 'first container path' || return 1
   assert_eq '/acme-ca/ca-1.pem' "${INSTALLER_ACME_CA_CERTIFICATES[1]}" 'second container path' || return 1
-  assert_eq "$pem_one" "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}" 'first host path' || return 1
+  assert_eq "$INSTALLER_TMPDIR/acme-ca-staging/ca-0.pem" "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}" 'first staged path' || return 1
+  assert_eq 700 "$(file_mode "$INSTALLER_TMPDIR/acme-ca-staging")" 'staging directory mode' || return 1
+  assert_eq 600 "$(file_mode "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}")" 'staged PEM mode' || return 1
 
+  installer_prepare_tls_ca_bundle_or_die
+  local staged_cert_marker
+  staged_cert_marker=$(sed -n '2p' "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}")
+  grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE" || {
+    test_fail 'installer TLS bundle does not contain the exact staged CA PEM bytes'; return 1; }
+  assert_eq 600 "$(file_mode "$INSTALLER_TLS_CA_BUNDLE")" 'installer TLS bundle mode' || return 1
+
+  # The operator path is validation/input only. Mutating or deleting it after
+  # validation must not change the bytes later published into the config root.
+  printf 'mutated after validation\n' >"$pem_one"
+  rm -f -- "$pem_two"
+  installer_prepare_tls_ca_bundle_or_die
+  grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE" || {
+    test_fail 'TLS bundle changed after operator PEM mutation/deletion'; return 1; }
   prepare_config_layout
   write_env_configuration
 
@@ -795,7 +836,7 @@ test_acme_ca_pem_copy_pipeline() {
   [[ -f $copy_zero && -f $copy_one ]] || { test_fail 'PEM copies missing from config root'; return 1; }
   assert_eq 600 "$(file_mode "$copy_zero")" 'copied PEM mode' || return 1
   assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'acme-ca directory mode' || return 1
-  cmp -s "$pem_one" "$copy_zero" || { test_fail 'copied PEM content differs'; return 1; }
+  cmp -s "$pem_one_expected" "$copy_zero" || { test_fail 'copied PEM content differs'; return 1; }
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_ACME_CA_CERTIFICATES=/acme-ca/ca-0.pem,/acme-ca/ca-1.pem' || return 1
   if grep -Fq "$pem_one" "$OPENFLARE_ENV_FILE"; then
     test_fail 'operator host PEM path leaked into the generated env'
@@ -840,7 +881,7 @@ test_acme_ca_pem_managed_reference_reconfigure() {
   reconfigure_load_existing_nonsecrets
   assert_eq '/acme-ca/ca-0.pem' "$OPENFLARE_ACME_CA_CERTIFICATES" 'stored container path reloaded' || return 1
   validate_input_configuration
-  assert_eq "$copy_zero" "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}" 'managed reference resolves to the config-root copy' || return 1
+  assert_eq "$INSTALLER_TMPDIR/acme-ca-staging/ca-0.pem" "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}" 'managed reference is pinned into staging' || return 1
   write_env_configuration
   cmp -s "$pem" "$copy_zero" || { test_fail 'managed reference copy content changed'; return 1; }
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_ACME_CA_CERTIFICATES=/acme-ca/ca-0.pem' || return 1
@@ -881,10 +922,89 @@ EOF
   OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/cert-with-key.pem"
   expect_failure_with 'private key material' validate_input_configuration || return 1
 
+  ln -sf "$TEST_TMP/cert-only.pem" "$TEST_TMP/ca-link.pem"
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/ca-link.pem"
+  expect_failure_with 'must not be a symlink' validate_input_configuration || return 1
+
   # Explicit input is always host-path input, even when it happens to look
   # like an installer-managed container path.
   OPENFLARE_ACME_CA_CERTIFICATES='/acme-ca/ca-0.pem'
   expect_failure_with 'does not exist: /acme-ca/ca-0.pem' validate_input_configuration || return 1
+}
+
+test_acme_ca_server_name_tls_rewrite() {
+  test_begin 'private ACME CA probes use caServerName TLS rewrite and the installer CA bundle'
+  set_valid_inputs
+
+  installer_acme_ca_curl_target_or_die 'https://127.0.0.1:1443/dir' pebble
+  assert_eq 'https://pebble:1443/dir' "$INSTALLER_ACME_CURL_URL" 'rewritten ACME probe URL' || return 1
+  assert_eq 'pebble:1443:127.0.0.1:1443' "$INSTALLER_ACME_CURL_CONNECT_TO" 'ACME probe connect-to mapping' || return 1
+
+  installer_acme_ca_curl_target_or_die 'https://ca.example.test/dir' ''
+  assert_eq 'https://ca.example.test/dir' "$INSTALLER_ACME_CURL_URL" 'unrewritten ACME probe URL' || return 1
+  assert_eq '' "$INSTALLER_ACME_CURL_CONNECT_TO" 'empty connect-to without server name' || return 1
+
+  local curl_args_log="$TEST_TMP/acme-curl.args"
+  (
+    curl() {
+      local rendered='' arg
+      for arg in "$@"; do
+        if [[ -z $rendered ]]; then
+          rendered=$arg
+        else
+          rendered+=" $arg"
+        fi
+      done
+      printf '%s\n' "$rendered" >"$curl_args_log"
+      printf '200'
+    }
+    preflight_http_connectivity 'ACME CA' 'https://127.0.0.1:1443/dir' pebble
+  )
+  grep -Fq -- '--cacert ' "$curl_args_log" || {
+    test_fail 'ACME preflight probe did not use the installer CA bundle'; return 1; }
+  grep -Fq -- '--connect-to pebble:1443:127.0.0.1:1443' "$curl_args_log" || {
+    test_fail 'ACME preflight probe did not use the caServerName connect-to mapping'; return 1; }
+  grep -Fq -- 'https://pebble:1443/dir' "$curl_args_log" || {
+    test_fail 'ACME preflight probe did not use caServerName as URL/SNI/verification host'; return 1; }
+}
+
+test_edge_certificate_structural_san_matching() {
+  test_begin 'certificate SAN matching uses delimited exact names and one-label wildcards'
+  EDGE_CERT_OUTPUT=$'issuer=CN=Test\nX509v3 Subject Alternative Name: \n    DNS:console.example.com.evil.test\nCertificate will not expire\n'
+  if edge_certificate_covers_host console.example.com; then
+    test_fail 'suffix SAN substring falsely matched exact host'
+    return 1
+  fi
+
+  EDGE_CERT_OUTPUT=$'issuer=CN=Test\nX509v3 Subject Alternative Name: \n    DNS:other.test, DNS:console.example.com, DNS:console.example.com.evil.test\nCertificate will not expire\n'
+  edge_certificate_covers_host console.example.com || {
+    test_fail 'comma-delimited exact SAN did not match exact host'; return 1; }
+
+  EDGE_CERT_OUTPUT=$'issuer=CN=Test\nX509v3 Subject Alternative Name: \n    DNS:*.example.com\nCertificate will not expire\n'
+  edge_certificate_covers_host foo.example.com || {
+    test_fail 'wildcard SAN did not match exactly one label'; return 1; }
+  if edge_certificate_covers_host deep.foo.example.com; then
+    test_fail 'wildcard SAN matched multiple labels'
+    return 1
+  fi
+  if edge_certificate_covers_host example.com; then
+    test_fail 'wildcard SAN matched the bare base domain'
+    return 1
+  fi
+  if edge_certificate_covers_host foo.example.com.evil.test; then
+    test_fail 'wildcard SAN matched a suffix lookalike domain'
+    return 1
+  fi
+
+  local unknown='install-probe-unknown-abc123.example.com'
+  EDGE_CERT_OUTPUT=$'issuer=CN=Test\nX509v3 Subject Alternative Name: \n    DNS:install-probe-unknown-abc123.example.com.evil.test\nCertificate will not expire\n'
+  if edge_certificate_has_exact_dns_name "$unknown"; then
+    test_fail 'exact SAN helper substring-matched a longer DNS field'
+    return 1
+  fi
+  EDGE_CERT_OUTPUT=$'issuer=CN=Test\nX509v3 Subject Alternative Name: \n    DNS:*.example.com, DNS:install-probe-unknown-abc123.example.com\nCertificate will not expire\n'
+  edge_certificate_has_exact_dns_name "$unknown" || {
+    test_fail 'exact SAN helper did not match a complete DNS field'; return 1; }
 }
 
 test_acme_ca_renderer_rejects_non_managed_paths() {
@@ -909,7 +1029,7 @@ test_preflight_ports_repeat_install_idempotency() {
   if ! (
     INSTALLER_RECONFIGURE=0
     port_in_use() { return 0; }
-    docker() {
+    installer_controlled_docker() {
       if [[ ${1:-} == ps ]]; then
         printf '0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp\n'
       fi
@@ -924,7 +1044,7 @@ test_preflight_ports_repeat_install_idempotency() {
   if (
     INSTALLER_RECONFIGURE=0
     port_in_use() { return 0; }
-    docker() { printf '\n'; }
+    installer_controlled_docker() { printf '\n'; }
     preflight_ports
   ) >"$out" 2>"$err"; then
     test_fail 'foreign port owner unexpectedly passed preflight'
@@ -940,7 +1060,7 @@ test_preflight_ports_repeat_install_idempotency() {
   if (
     INSTALLER_RECONFIGURE=0
     port_in_use() { return 0; }
-    docker() {
+    installer_controlled_docker() {
       if [[ ${1:-} == ps ]]; then
         printf '127.0.0.1:8787->8787/tcp\n'
       fi
@@ -963,6 +1083,75 @@ test_preflight_ports_repeat_install_idempotency() {
     test_fail "free ports failed preflight: $(cat "$err")"
     return 1
   fi
+}
+
+test_compose_controlled_environment() {
+  test_begin 'controlled docker environment strips caller pollution and preserves deliberate secrets'
+  set_valid_inputs
+  local fakebin="$TEST_TMP/controlled-bin"
+  local env_log="$TEST_TMP/controlled.env"
+  local args_log="$TEST_TMP/controlled.args"
+  mkdir -p "$fakebin"
+  cat >"$fakebin/docker" <<EOF
+#!/bin/sh
+/usr/bin/env | sort >'$env_log'
+printf '%s\n' "\$@" >'$args_log'
+EOF
+  chmod 755 "$fakebin/docker"
+
+  (
+    export PATH="$fakebin:$PATH"
+    export HOME="$TEST_TMP/controlled-home"
+    export DOCKER_HOST=tcp://evil.invalid:2375
+    export DOCKER_CONTEXT=evil-context
+    export COMPOSE_PROJECT_NAME=evil-project
+    export OPENFLARE_REGISTRY=evil.invalid/registry
+    export OPENFLARE_IMAGE_TAG=evil-tag
+    export WORKERS_DOMAIN=evil.invalid
+    export VRT_TLS_EMAIL=evil@example.invalid
+    export POSTGRES_PASSWORD=wrongsecret
+    export PLANE_ADMIN_TOKEN=stale-caller-secret
+    unset SECRET_PLANE_ADMIN_TOKEN
+    SECRET_POSTGRES_PASSWORD=correctsecret
+    compose_controlled_docker compose --env-file /tmp/generated.env config
+  )
+
+  grep -Fqx "HOME=$TEST_TMP/controlled-home" "$env_log" || {
+    test_fail 'controlled docker child did not preserve HOME'; return 1; }
+  grep -Eq "^PATH=.*controlled-bin" "$env_log" || {
+    test_fail 'controlled docker child did not preserve PATH'; return 1; }
+  grep -Fqx 'POSTGRES_PASSWORD=correctsecret' "$env_log" || {
+    test_fail 'deliberate compose secret missing or polluted in controlled docker child'; return 1; }
+  if grep -Eq '^(DOCKER_HOST|DOCKER_CONTEXT|COMPOSE_PROJECT_NAME|OPENFLARE_REGISTRY|OPENFLARE_IMAGE_TAG|WORKERS_DOMAIN|VRT_TLS_EMAIL|PLANE_ADMIN_TOKEN|SECRET_POSTGRES_PASSWORD)=' "$env_log"; then
+    test_fail 'caller-controlled docker/compose interpolation variable leaked into controlled docker child'
+    return 1
+  fi
+  assert_eq compose "$(sed -n '1p' "$args_log")" 'controlled docker subcommand' || return 1
+  assert_eq --env-file "$(sed -n '2p' "$args_log")" 'controlled compose env-file flag' || return 1
+  assert_eq config "$(sed -n '4p' "$args_log")" 'controlled compose action' || return 1
+}
+
+test_compose_up_bounded_wait() {
+  test_begin 'compose startup uses bounded wait timeout'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  local wait_log="$TEST_TMP/compose-up.args"
+  (
+    compose_controlled_docker() {
+      local rendered='' arg
+      for arg in "$@"; do
+        if [[ -z $rendered ]]; then
+          rendered=$arg
+        else
+          rendered+=" $arg"
+        fi
+      done
+      printf '%s\n' "$rendered" >"$wait_log"
+    }
+    compose_up_or_die
+  )
+  local expected="compose --env-file $OPENFLARE_ENV_FILE -f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml --profile tls up -d --wait --wait-timeout 300"
+  assert_eq "$expected" "$(cat "$wait_log")" 'compose up command' || return 1
 }
 
 test_integration_gap_fails_closed() {
@@ -2027,6 +2216,21 @@ test_exact_release_checkout() {
 
   printf 'dirty\n' >"$checkout/file.txt"
   expect_failure_with 'E_CHECKOUT_DIRTY' ensure_exact_release_checkout || return 1
+
+  # A pre-existing plaintext HTTP origin must never be canonicalized into the
+  # equivalent HTTPS repository and then used for the release fetch.
+  local http_checkout="$TEST_TMP/http-origin-checkout"
+  git clone -q "$remote" "$http_checkout"
+  git -C "$http_checkout" remote set-url origin http://git.example.com/becool/openflare-control.git
+  OPENFLARE_REPO_URL=https://git.example.com/becool/openflare-control.git
+  OPENFLARE_INSTALL_DIR=$http_checkout
+  expect_failure_with 'plaintext HTTP' ensure_exact_release_checkout || return 1
+
+  # Secure spelling differences for the same repository remain equivalent.
+  git -C "$http_checkout" remote set-url origin git@git.example.com:becool/openflare-control.git
+  release_verify_remote_or_die
+  git -C "$http_checkout" remote set-url origin ssh://git@git.example.com/becool/openflare-control.git
+  release_verify_remote_or_die
 }
 
 
@@ -2054,7 +2258,7 @@ setup_edge_postcheck_mocks() {
 
   edge_sleep() { :; }
   edge_host_has_public_ipv4() { return 0; }
-  docker() {
+  installer_controlled_docker() {
     case ${1:-} in
       ps)
         printf 'traefik-container\n'
@@ -2074,7 +2278,7 @@ setup_edge_postcheck_mocks() {
     esac
   }
   edge_curl() {
-    local method=GET out='' url='' resolve='' status=000 body='' rc=0
+    local method=GET out='' url='' resolve='' cacert='' status=000 body='' rc=0
     while (($#)); do
       case $1 in
         -o)
@@ -2085,6 +2289,9 @@ setup_edge_postcheck_mocks() {
           ;;
         -X)
           method=$2; shift 2
+          ;;
+        --cacert)
+          cacert=$2; shift 2
           ;;
         --data-binary|-H|--connect-timeout|--max-time|--config)
           shift 2
@@ -2100,6 +2307,10 @@ setup_edge_postcheck_mocks() {
           ;;
       esac
     done
+    if [[ $url == https://* && $cacert != */installer-ca-bundle.pem ]]; then
+      printf 'HTTPS edge probe missing installer CA bundle: %s\n' "$url" >&2
+      return 2
+    fi
     printf '%s %s resolve=%s\n' "$method" "$url" "${resolve:-none}" >>"$EDGE_MOCK_LOG"
 
     case $url in
@@ -2156,15 +2367,27 @@ setup_edge_postcheck_mocks() {
   }
   edge_openssl() {
     if [[ ${1:-} == s_client ]]; then
-      local servername=''
+      local servername='' verify_hostname='' cafile=''
       while (($#)); do
-        if [[ $1 == -servername ]]; then
-          servername=$2
-          shift 2
-        else
-          shift
-        fi
+        case $1 in
+          -servername)
+            servername=$2
+            shift 2
+            ;;
+          -verify_hostname)
+            verify_hostname=$2
+            shift 2
+            ;;
+          -CAfile)
+            cafile=$2
+            shift 2
+            ;;
+          *)
+            shift
+            ;;
+        esac
       done
+      printf 'openssl-sclient sni=%s verify=%s cafile=%s\n' "$servername" "$verify_hostname" "$cafile" >>"$EDGE_MOCK_LOG"
       printf 'sni=%s\n' "$servername"
       return 0
     fi
@@ -2200,6 +2423,8 @@ test_edge_postcheck_success_and_cleanup() {
     test_fail 'unknown-host HTTPS probe missing'; return 1; }
   grep -Eq '^GET https://api\.example\.com/api/v1/workers resolve=none$' "$log" || {
     test_fail 'plane management API exposure probe missing'; return 1; }
+  grep -Eq '^openssl-sclient sni=install-probe-unknown-[^ ]+ verify=install-probe-unknown-[^ ]+ cafile=.*/installer-ca-bundle.pem$' "$log" || {
+    test_fail 'origin certificate check did not use verify_hostname plus the installer CA bundle'; return 1; }
   local worker_deletes team_deletes
   worker_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/cells/local/teams/install-probe-[0-9a-f]+/workers/install-probe-[0-9a-f]+ resolve=none$' "$log" || true)
   team_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/teams/install-probe-[0-9a-f]+ resolve=none$' "$log" || true)
@@ -2287,8 +2512,12 @@ main() {
   test_acme_ca_pem_copy_pipeline
   test_acme_ca_pem_managed_reference_reconfigure
   test_acme_ca_pem_fail_closed
+  test_acme_ca_server_name_tls_rewrite
+  test_edge_certificate_structural_san_matching
   test_acme_ca_renderer_rejects_non_managed_paths
   test_preflight_ports_repeat_install_idempotency
+  test_compose_controlled_environment
+  test_compose_up_bounded_wait
   test_integration_gap_fails_closed
   test_full_dry_run_enumerates_integration_gaps
   test_traefik_renderer_fixture_parity

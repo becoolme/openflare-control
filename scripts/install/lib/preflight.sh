@@ -42,8 +42,11 @@ preflight_required_commands() {
     joined=$(printf '%s ' "${missing[@]}")
     die_unavailable 'E_PREFLIGHT_DEPENDENCY' "missing required command(s): ${joined% }"
   fi
+  if ! command_exists perl && ! command_exists python3; then
+    die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'perl or python3 is required for atomic directory fsync and controlled Docker execution'
+  fi
 
-  if [[ ! -r /etc/ssl/certs/ca-certificates.crt && ! -r /etc/pki/tls/certs/ca-bundle.crt ]]; then
+  if ! installer_system_ca_bundle_path >/dev/null 2>&1; then
     die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'CA certificate bundle not found; install ca-certificates'
   fi
 }
@@ -100,11 +103,23 @@ preflight_container_environment() {
 preflight_http_connectivity() {
   local name=$1
   local url=$2
+  local server_name=${3:-}
   local err="$INSTALLER_TMPDIR/http-connectivity.err"
   local status=''
+  local -a curl_args=()
+
+  installer_prepare_tls_ca_bundle_or_die
+  curl_args=("${INSTALLER_CURL_CA_ARGS[@]}")
+  if [[ -n $server_name ]]; then
+    installer_acme_ca_curl_target_or_die "$url" "$server_name"
+    url=$INSTALLER_ACME_CURL_URL
+    if [[ -n $INSTALLER_ACME_CURL_CONNECT_TO ]]; then
+      curl_args+=(--connect-to "$INSTALLER_ACME_CURL_CONNECT_TO")
+    fi
+  fi
 
   : >"$err"
-  if ! status=$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 12 "$url" 2>"$err"); then
+  if ! status=$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 12 "${curl_args[@]}" "$url" 2>"$err"); then
     status=000
   fi
   if [[ $status == 000 ]]; then
@@ -118,7 +133,7 @@ preflight_network_endpoints() {
   preflight_http_connectivity GitHub 'https://github.com/'
   preflight_http_connectivity GHCR 'https://ghcr.io/v2/'
   preflight_http_connectivity 'Cloudflare API' 'https://api.cloudflare.com/client/v4/'
-  preflight_http_connectivity 'ACME CA' "$OPENFLARE_ACME_CA_SERVER"
+  preflight_http_connectivity 'ACME CA' "$OPENFLARE_ACME_CA_SERVER" "${OPENFLARE_ACME_CA_SERVER_NAME:-}"
   if [[ ! -x $(command -v docker 2>/dev/null) && $OPENFLARE_INSTALL_DOCKER == 1 ]]; then
     preflight_http_connectivity Docker 'https://download.docker.com/'
   fi
@@ -127,7 +142,8 @@ preflight_network_endpoints() {
 preflight_clock() {
   local headers http_date remote_epoch local_epoch diff err
   err="$INSTALLER_TMPDIR/clock.err"
-  headers=$(curl -sS -I --connect-timeout 5 --max-time 10 'https://github.com/' 2>"$err") || \
+  installer_prepare_tls_ca_bundle_or_die
+  headers=$(curl -sS -I --connect-timeout 5 --max-time 10 "${INSTALLER_CURL_CA_ARGS[@]}" 'https://github.com/' 2>"$err") || \
     die_unavailable 'E_PREFLIGHT_CLOCK' 'unable to verify system clock against GitHub HTTPS Date header'
   http_date=$(printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="date:" {sub(/^[^:]*:[[:space:]]*/,""); print; exit}')
   [[ -n $http_date ]] || die_unavailable 'E_PREFLIGHT_CLOCK' 'GitHub response did not contain a Date header'
@@ -187,7 +203,8 @@ install_docker_debian_like() {
   fi
 
   local downloaded_key="$INSTALLER_TMPDIR/docker-repository.asc"
-  if ! curl -fsSL --connect-timeout 5 --max-time 20 -o "$downloaded_key" "https://download.docker.com/linux/$distro/gpg"; then
+  installer_prepare_tls_ca_bundle_or_die
+  if ! curl -fsSL --connect-timeout 5 --max-time 20 "${INSTALLER_CURL_CA_ARGS[@]}" -o "$downloaded_key" "https://download.docker.com/linux/$distro/gpg"; then
     die_unavailable 'E_DOCKER_INSTALL' 'unable to download Docker APT repository key'
   fi
   if [[ -e $keyring ]] && ! cmp -s "$downloaded_key" "$keyring"; then
@@ -207,12 +224,12 @@ install_docker_debian_like() {
 verify_docker_installation() {
   local err version major minor
   err="$INSTALLER_TMPDIR/docker-info.err"
-  if ! docker info >/dev/null 2>"$err"; then
+  if ! installer_controlled_docker info >/dev/null 2>"$err"; then
     print_file_tail_sanitized "$err" 20 >&2
     die_unavailable 'E_DOCKER' 'Docker daemon is not running or is not accessible'
   fi
 
-  if ! version=$(docker compose version 2>/dev/null | head -n 1); then
+  if ! version=$(installer_controlled_docker compose version 2>/dev/null | head -n 1); then
     die_unavailable 'E_DOCKER_COMPOSE' 'Docker Compose plugin is not available'
   fi
   if [[ $version =~ ^Docker\ Compose\ version\ v?([0-9]+)\.([0-9]+)(\.[0-9]+)? ]]; then
@@ -290,7 +307,7 @@ port_in_use() {
 openflare_project_owns_port() {
   local port=$1
   command_exists docker || return 1
-  docker ps --filter label=com.docker.compose.project=openflare-all-in-one --format '{{.Ports}}' 2>/dev/null | \
+  installer_controlled_docker ps --filter label=com.docker.compose.project=openflare-all-in-one --format '{{.Ports}}' 2>/dev/null | \
     grep -q ":${port}->${port}/tcp"
 }
 

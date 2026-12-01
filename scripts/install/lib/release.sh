@@ -25,9 +25,6 @@ normalize_git_remote_for_compare() {
     https://*)
       url=${url#https://}
       ;;
-    http://*)
-      url=${url#http://}
-      ;;
   esac
   printf '%s' "$url"
 }
@@ -65,11 +62,27 @@ release_verify_top_level_or_die() {
     die_input 'E_CHECKOUT_REPO' "$OPENFLARE_INSTALL_DIR is not the top-level of its git checkout"
 }
 
+validate_checkout_origin_url_or_die() {
+  local url=$1
+  case $url in
+    [hH][tT][tT][pP]://*)
+      die_input 'E_CHECKOUT_REPO' \
+        "$OPENFLARE_INSTALL_DIR origin uses plaintext HTTP; refusing to fetch release content over plaintext (reclone or point origin at the HTTPS/SSH repository URL)"
+      ;;
+    https://*|git@*:*|ssh://*|file://*|/*) ;;
+    *)
+      die_input 'E_CHECKOUT_REPO' \
+        "$OPENFLARE_INSTALL_DIR origin uses an unsupported git transport; use HTTPS, SSH, file://, or an absolute local path"
+      ;;
+  esac
+}
+
 release_verify_remote_or_die() {
   local origin normalized_origin normalized_expected
   if ! origin=$(git -C "$OPENFLARE_INSTALL_DIR" remote get-url origin 2>/dev/null); then
     die_input 'E_CHECKOUT_REPO' "$OPENFLARE_INSTALL_DIR has no origin remote"
   fi
+  validate_checkout_origin_url_or_die "$origin"
   normalized_origin=$(normalize_git_remote_for_compare "$origin")
   normalized_expected=$(normalize_git_remote_for_compare "$OPENFLARE_REPO_URL")
   [[ $normalized_origin == "$normalized_expected" ]] || \
