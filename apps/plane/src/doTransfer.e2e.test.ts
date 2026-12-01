@@ -568,12 +568,51 @@ maybe('durable object transfer lifecycle e2e', () => {
       permissionRead: true,
       permissionWrite: true,
     }
-    const consumerCreated = await createVersion('del-consumer', `consumer-${suffix}`, [
-      consumerBinding,
-    ])
-    expect(consumerCreated.status, JSON.stringify(consumerCreated.body)).toBe(201)
+    const consumerCreated = await createVersion(
+      'del-consumer',
+      `consumer-${suffix}`,
+      [consumerBinding],
+      true
+    )
+    expect(consumerCreated.status, JSON.stringify(consumerCreated.body)).toBe(200)
+    expect(
+      (
+        await call(
+          'DELETE',
+          `/api/v1/cells/${cell}/teams/${team}/workers/del-owner/durable-object-classes/SharedDO`
+        )
+      ).status
+    ).toBe(409)
     expect(
       (await call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/del-owner`)).status
+    ).toBe(409)
+
+    const consumerUnbound = await createVersion(
+      'del-consumer',
+      `consumer-unbound-${suffix}`,
+      [],
+      true
+    )
+    expect(consumerUnbound.status, JSON.stringify(consumerUnbound.body)).toBe(200)
+    expect(
+      (
+        await call(
+          'DELETE',
+          `/api/v1/cells/${cell}/teams/${team}/workers/del-owner/durable-object-classes/SharedDO`
+        )
+      ).status
+    ).toBe(200)
+    expect(
+      (await call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/del-owner`)).status
+    ).toBe(200)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/del-consumer/versions/consumer-${suffix}/activate`,
+          {}
+        )
+      ).status
     ).toBe(409)
 
     for (const name of ['race-owner', 'race-consumer']) {
@@ -598,13 +637,21 @@ maybe('durable object transfer lifecycle e2e', () => {
       permissionRead: true,
       permissionWrite: true,
     }
-    const [raceCreate, raceDelete] = await Promise.all([
-      createVersion('race-consumer', `race-consumer-${suffix}`, [raceBinding]),
+    const raceCreated = await createVersion('race-consumer', `race-consumer-${suffix}`, [
+      raceBinding,
+    ])
+    expect(raceCreated.status, JSON.stringify(raceCreated.body)).toBe(201)
+    const [raceActivate, raceDelete] = await Promise.all([
+      call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/workers/race-consumer/versions/race-consumer-${suffix}/activate`,
+        {}
+      ),
       call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/race-owner`),
     ])
     expect(
-      [raceCreate, raceDelete].filter((result) => [200, 201].includes(result.status)),
-      JSON.stringify({ create: raceCreate, delete: raceDelete })
+      [raceActivate, raceDelete].filter((result) => result.status === 200),
+      JSON.stringify({ activate: raceActivate, delete: raceDelete })
     ).toHaveLength(1)
   })
 })

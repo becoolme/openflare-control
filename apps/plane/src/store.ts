@@ -765,7 +765,7 @@ class PlaneCellTx {
     const referenced = await this.rows(
       `select 1
          from plane_workers w
-         join plane_versions v on v.worker_id=w.id,
+         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id,
               jsonb_array_elements(
                 case when jsonb_typeof(v.row->'bindings')='array'
                   then v.row->'bindings' else '[]'::jsonb end
@@ -776,7 +776,7 @@ class PlaneCellTx {
       [this.clusterId, workerId, className]
     )
     if (referenced.length > 0) {
-      throw new VrtControlError(409, 'Durable Object class is referenced by a version')
+      throw new VrtControlError(409, 'Durable Object class is referenced by an active version')
     }
   }
 
@@ -995,6 +995,25 @@ class PlaneCellTx {
       [workerId, this.clusterId]
     )
     if (!worker) throw new VrtControlError(404, 'Worker not found')
+    const [doDependent] = await this.rows(
+      `select 1
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and w.id <> $2 and binding->>'type'='DO'
+          and binding->>'resourceId' like $2 || ':%'
+        limit 1`,
+      [this.clusterId, workerId]
+    )
+    if (doDependent) {
+      throw new VrtControlError(
+        409,
+        'Worker declares a DO class referenced by another active worker'
+      )
+    }
     if (tombstone) {
       const classes = await this.rows(
         'select unique_key, transfer_from_worker_id from plane_do_classes where worker_id=$1',
