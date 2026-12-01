@@ -505,6 +505,17 @@ maybe('service resource API e2e', () => {
       versionWon || deleteWon,
       JSON.stringify({ activate: raceActivate, delete: raceDelete })
     ).toBe(true)
+    // The race may legitimately activate RaceDO. Restore the MyDO version so
+    // the following referenced-class assertion is deterministic whichever side won.
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions/do-${suffix}/activate`,
+          {}
+        )
+      ).status
+    ).toBe(200)
 
     expect(
       (
@@ -1237,8 +1248,8 @@ maybe('service resource API e2e', () => {
     )
     await pool.query(
       `insert into plane_do_classes (worker_id, class_name, unique_key, enable_sql)
-       values ($1,'BConflictClass','existing-conflict-key',false)`,
-      [txWorkerId]
+       values ($1,'BConflictClass',$2,false)`,
+      [txWorkerId, `existing-conflict-key-${suffix}`]
     )
     const digest = 'c'.repeat(64)
     await pool.query(
@@ -1268,7 +1279,11 @@ maybe('service resource API e2e', () => {
       [txWorkerId]
     )
     expect(classes.rows).toEqual([
-      { class_name: 'BConflictClass', unique_key: 'existing-conflict-key', enable_sql: false },
+      {
+        class_name: 'BConflictClass',
+        unique_key: `existing-conflict-key-${suffix}`,
+        enable_sql: false,
+      },
     ])
     expect(
       (
