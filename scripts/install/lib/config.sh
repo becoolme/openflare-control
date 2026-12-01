@@ -846,6 +846,19 @@ prepare_git_runner_workspace() {
     return 0
   fi
   [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink git runner workspace: $path"
+  if [[ -d $path ]]; then
+    # Pre-existing directory: validate, never mutate. Tightening permissions
+    # on a path the operator merely pointed at could revoke other users'
+    # access to a shared directory the moment the root install runs.
+    local mode owner
+    mode=$(stat -c '%a' "$path" 2>/dev/null || stat -f '%Lp' "$path" 2>/dev/null || echo unknown)
+    owner=$(stat -c '%u' "$path" 2>/dev/null || stat -f '%u' "$path" 2>/dev/null || echo unknown)
+    [[ $owner == 0 ]] || \
+      die_input 'E_CONFIG_PATH' "git runner workspace must be owned by root when reusing an existing directory (owner uid $owner): $path"
+    [[ $mode == 700 ]] || \
+      die_input 'E_CONFIG_PATH' "git runner workspace must be mode 0700 when reusing an existing directory (mode $mode); fix it yourself or choose a dedicated path: $path"
+    return 0
+  fi
   mkdir -p -- "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to create git runner workspace: $path"
   [[ -d $path ]] || die_input 'E_CONFIG_PATH' "git runner workspace is not a directory: $path"
   chmod 0700 "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to chmod git runner workspace: $path"
@@ -910,15 +923,24 @@ write_database_url_secret_file() {
   write_secret_atomically \
     "$OPENFLARE_CONFIG_ROOT/secrets/database_url" \
     "$(database_url_secret_content)"
-  # The plane container runs as the node user (uid/gid 1000) and compose
-  # bind-mounts file secrets with their host ownership intact — uid/gid/mode
-  # grants in the secrets long syntax are silently ignored outside swarm.
-  # Ownership must therefore be handed to uid 1000 or the plane cannot read
-  # its own credential on Linux (macOS Docker Desktop masks this). Only root
-  # may chown; non-root dev/test runs already own the file as their own uid.
+  chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+}
+
+# The plane container runs as the node user (uid/gid 1000) and compose
+# bind-mounts file secrets with host ownership intact — uid/gid/mode grants
+# in the secrets long syntax are silently ignored outside swarm. Ownership
+# must therefore be handed to uid 1000 or the plane cannot read its own
+# credentials on Linux (macOS Docker Desktop masks this). Only root may
+# chown; non-root dev/test runs already own the file as their own uid.
+# Dry-run never touches ownership: the file may not even exist yet.
+chown_secret_for_plane() {
+  local path=$1
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    return 0
+  fi
   if [ "$(id -u)" = "0" ]; then
-    chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url" || \
-      die_input 'E_SECRET' 'cannot chown database_url secret to the plane container user (uid 1000)'
+    chown 1000:1000 "$path" || \
+      die_input 'E_SECRET' "cannot chown $(basename "$path") to the plane container user (uid 1000)"
   fi
 }
 
@@ -984,6 +1006,9 @@ write_git_runner_token_file() {
   fi
   preflight_git_runner_token_file
   write_secret_atomically "$path" "$INSTALLER_GIT_RUNNER_TOKEN"
+  # The plane verifies runner calls against this file and runs as uid 1000;
+  # the runner itself is root and reads any ownership.
+  chown_secret_for_plane "$path"
 }
 
 github_secret_copy_must_match_if_present() {
@@ -1033,6 +1058,10 @@ write_github_secret_files() {
     "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
     "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
     0600
+  # The plane validates webhook signatures against this copy and runs as
+  # uid 1000. The App private key is deliberately left root-owned: only the
+  # runner (root in its container) may read it.
+  chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
 }
 
 # Copy installer-staged ACME CA PEMs into the config root atomically with

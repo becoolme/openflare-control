@@ -1188,12 +1188,48 @@ test_compose_up_bounded_wait() {
           rendered+=" $arg"
         fi
       done
-      printf '%s\n' "$rendered" >"$wait_log"
+      printf '%s\n' "$rendered" >>"$wait_log"
+      for arg in "$@"; do
+        if [[ $arg == --services ]]; then
+          printf 'plane\n'
+        fi
+      done
+      return 0
+    }
+    compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
+    installer_controlled_docker() {
+      case ${3:-} in
+        '{{.State.Status}}') printf 'running\n' ;;
+        '{{if .State.Health}}{{.State.Health.Status}}{{end}}') printf 'healthy\n' ;;
+        '{{.State.ExitCode}}') printf '0\n' ;;
+      esac
     }
     compose_up_or_die
-  )
-  local expected="compose --env-file $OPENFLARE_ENV_FILE -f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml --profile tls up -d --wait --wait-timeout 300"
-  assert_eq "$expected" "$(cat "$wait_log")" 'compose up command' || return 1
+  ) || {
+    test_fail 'compose_up_or_die failed with mocked healthy stack'
+    return 1
+  }
+  # The up itself must not delegate waiting to compose --wait: one-shot init
+  # tasks exit 0 and their already-exited state can fail --wait depending on
+  # the exact compose version. The explicit state machine owns readiness.
+  grep -Eq '^compose .* up -d$' "$wait_log" || {
+    test_fail "compose up command missing or malformed: $(cat "$wait_log")"
+    return 1
+  }
+  if grep -q -- '--wait' "$wait_log"; then
+    test_fail "compose up must not use --wait: $(cat "$wait_log")"
+    return 1
+  fi
+  # Readiness enumeration must happen through the project services list, and
+  # the default timeout stays bounded.
+  grep -q -- 'config --services' "$wait_log" || {
+    test_fail "wait state machine did not enumerate services: $(cat "$wait_log")"
+    return 1
+  }
+  [[ ${COMPOSE_WAIT_TIMEOUT_SECONDS:-300} -le 600 ]] || {
+    test_fail "compose wait timeout is unbounded or excessive: ${COMPOSE_WAIT_TIMEOUT_SECONDS:-300}"
+    return 1
+  }
 }
 
 test_integration_gap_fails_closed() {
@@ -2269,23 +2305,24 @@ test_install_lock_concurrency_and_stale_reclaim() {
   use_isolated_install_paths locktest
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
 
-  # A lock held by a live process must fail the acquisition.
-  mkdir -p "$OPENFLARE_CONFIG_ROOT/.install.lock"
-  printf '%s\n' "$$" >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  # A lock held by a live process must fail the acquisition. The lock is a
+  # single file whose content is the holder pid, published atomically by the
+  # hard link claim.
+  printf '%s\n' "$$" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
   expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
 
   # A lock whose pid is gone must be reclaimed and acquired.
-  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock"
   if ! ( installer_acquire_install_lock ) 2>"$TEST_TMP/lock.err"; then
     test_fail "stale lock was not reclaimed: $(cat "$TEST_TMP/lock.err")"
     return 1
   fi
-  [[ -f $OPENFLARE_CONFIG_ROOT/.install.lock/pid ]] || {
-    test_fail 'lock pid file missing after acquire'
+  [[ -f $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
+    test_fail 'lock file missing after acquire'
     return 1
   }
 
-  # The cleanup path releases the lock directory. INSTALLER_TMPDIR is saved
+  # The cleanup path releases the lock file. INSTALLER_TMPDIR is saved
   # and blanked because the shared harness temp root must survive the test.
   INSTALLER_LOCK_DIR="$OPENFLARE_CONFIG_ROOT/.install.lock"
   local saved_tmpdir=$INSTALLER_TMPDIR
@@ -2293,8 +2330,261 @@ test_install_lock_concurrency_and_stale_reclaim() {
   installer_cleanup
   INSTALLER_TMPDIR=$saved_tmpdir
   INSTALLER_LOCK_DIR=''
-  [[ ! -d $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
+  [[ ! -e $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
     test_fail 'installer_cleanup did not release the install lock'
+    return 1
+  }
+
+  # Concurrent acquisition: exactly one claimant may win even when several
+  # enter at once. The atomic hard-link publish leaves no window in which a
+  # peer observes a lock without its owner pid.
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  local racer winner_count=0 i
+  for i in 1 2 3 4; do
+    (
+      if installer_acquire_install_lock 2>/dev/null; then
+        printf 'won' >"$TEST_TMP/race.$i"
+      fi
+    ) &
+  done
+  wait
+  for i in 1 2 3 4; do
+    [[ -f $TEST_TMP/race.$i ]] && winner_count=$((winner_count + 1))
+    rm -f -- "$TEST_TMP/race.$i"
+  done
+  [[ $winner_count == 1 ]] || {
+    test_fail "expected exactly one lock winner among concurrent claimants, got $winner_count"
+    return 1
+  }
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+
+  # The pre-hardening directory layout is reclaimed rather than fatal.
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  if ! ( installer_acquire_install_lock ) 2>"$TEST_TMP/locklegacy.err"; then
+    test_fail "legacy directory lock was not reclaimed: $(cat "$TEST_TMP/locklegacy.err")"
+    return 1
+  fi
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+
+}
+
+test_compose_wait_state_machine() {
+  test_begin 'compose wait accepts exited-zero init tasks and fails nonzero ones'
+  use_isolated_install_paths composewait
+
+  # Mock seam: two services, plane (long-running) and silo-init (one-shot).
+  # The one-shot has already exited by the time the wait loop evaluates it.
+  mock_wait_environment() {
+    compose_command() { printf 'plane\nsilo-init\n'; }
+    compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
+    compose_print_failure_diagnostics() { :; }
+    installer_controlled_docker() {
+      local fmt=${3:-} ctr=${4:-}
+      local state health exit_code
+      case $ctr in
+        ctr-silo-init)
+          state=$MOCK_SILO_STATE; health=''; exit_code=$MOCK_SILO_EXIT ;;
+        *)
+          state=running; health=healthy; exit_code=0 ;;
+      esac
+      case $fmt in
+        '{{.State.Status}}') printf '%s\n' "$state" ;;
+        '{{if .State.Health}}{{.State.Health.Status}}{{end}}') printf '%s\n' "$health" ;;
+        '{{.State.ExitCode}}') printf '%s\n' "$exit_code" ;;
+      esac
+    }
+  }
+
+  # Case A: silo-init exited 0 before evaluation — the wait must succeed.
+  if ! (
+    mock_wait_environment
+    MOCK_SILO_STATE=exited MOCK_SILO_EXIT=0
+    COMPOSE_WAIT_TIMEOUT_SECONDS=10
+    compose_wait_for_stack_or_die
+  ) 2>"$TEST_TMP/wait-a.err"; then
+    test_fail "exited-zero one-shot task failed the wait: $(cat "$TEST_TMP/wait-a.err")"
+    return 1
+  fi
+
+  # Case B: silo-init exits nonzero — the wait must fail fast and name it.
+  if (
+    mock_wait_environment
+    MOCK_SILO_STATE=exited MOCK_SILO_EXIT=1
+    COMPOSE_WAIT_TIMEOUT_SECONDS=10
+    compose_wait_for_stack_or_die
+  ) 2>"$TEST_TMP/wait-b.err"; then
+    test_fail 'nonzero one-shot exit unexpectedly passed the wait'
+    return 1
+  fi
+  grep -Fq 'E_COMPOSE_UP' "$TEST_TMP/wait-b.err" || {
+    test_fail "nonzero one-shot exit did not fail with E_COMPOSE_UP: $(cat "$TEST_TMP/wait-b.err")"
+    return 1
+  }
+  grep -Fq 'silo-init' "$TEST_TMP/wait-b.err" || {
+    test_fail "failure does not name the failed one-shot service: $(cat "$TEST_TMP/wait-b.err")"
+    return 1
+  }
+
+  # Case C: a long-running service that exits is a failure even with code 0.
+  if (
+    mock_wait_environment
+    MOCK_SILO_STATE=exited MOCK_SILO_EXIT=0
+    COMPOSE_WAIT_TIMEOUT_SECONDS=10
+    installer_controlled_docker() {
+      local fmt=${3:-} ctr=${4:-}
+      case $fmt in
+        '{{.State.Status}}') printf 'exited\n' ;;
+        '{{if .State.Health}}{{.State.Health.Status}}{{end}}') printf '\n' ;;
+        '{{.State.ExitCode}}') printf '0\n' ;;
+      esac
+    }
+    compose_wait_for_stack_or_die
+  ) 2>"$TEST_TMP/wait-c.err"; then
+    test_fail 'exited long-running service unexpectedly passed the wait'
+    return 1
+  fi
+  grep -Fq 'plane' "$TEST_TMP/wait-c.err" || {
+    test_fail "failure does not name the exited long-running service: $(cat "$TEST_TMP/wait-c.err")"
+    return 1
+  }
+}
+
+test_compose_feature_removal_and_traefik_recreate() {
+  test_begin 'disabled feature containers are removed and static change force-recreates traefik'
+  use_isolated_install_paths featremove
+
+  # P1-6: disabling a feature must stop its running container even though the
+  # compose model simply drops the profile.
+  local log="$TEST_TMP/docker-calls.log"
+  if ! (
+    OPENFLARE_ENABLE_UPDATER=0
+    OPENFLARE_ENABLE_GIT_DEPLOY=1
+    compose_container_for_service() {
+      case $1 in updater) printf 'ctr-updater\n' ;; *) printf '\n' ;; esac
+    }
+    installer_controlled_docker() {
+      local joined='' a
+      for a in "$@"; do joined+=${joined:+ }$a; done
+      printf '%s\n' "$joined" >>"$TEST_TMP/docker-calls.log"
+    }
+    compose_remove_disabled_feature_services_or_die
+  ); then
+    test_fail 'feature removal errored'
+    return 1
+  fi
+  grep -Fq 'rm -f -- ctr-updater' "$log" || {
+    test_fail "disabled updater container was not force-removed: $(cat "$log" 2>/dev/null)"
+    return 1
+  }
+
+  # Enabled features are never touched.
+  : >"$log"
+  if ! (
+    OPENFLARE_ENABLE_UPDATER=1
+    OPENFLARE_ENABLE_GIT_DEPLOY=1
+    compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
+    installer_controlled_docker() {
+      local joined='' a
+      for a in "$@"; do joined+=${joined:+ }$a; done
+      printf '%s\n' "$joined" >>"$TEST_TMP/docker-calls.log"
+    }
+    compose_remove_disabled_feature_services_or_die
+  ); then
+    test_fail 'feature removal errored for enabled features'
+    return 1
+  fi
+  [[ ! -s $log ]] || {
+    test_fail "enabled feature containers were touched: $(cat "$log")"
+    return 1
+  }
+
+  # P1-5: a static config content change force-recreates only traefik.
+  : >"$log"
+  if ! (
+    INSTALLER_TRAEFIK_STATIC_CHANGED=1
+    INSTALLER_DRY_RUN=0
+    compose_container_for_service() { printf 'ctr-traefik\n'; }
+    compose_command() {
+      local joined='' a
+      for a in "$@"; do joined+=${joined:+ }$a; done
+      printf 'compose %s\n' "$joined" >>"$TEST_TMP/docker-calls.log"
+    }
+    compose_recreate_traefik_if_static_changed_or_die
+  ); then
+    test_fail 'traefik recreate errored'
+    return 1
+  fi
+  grep -Fq -- 'up -d --force-recreate --no-deps traefik' "$log" || {
+    test_fail "traefik was not force-recreated after static change: $(cat "$log" 2>/dev/null)"
+    return 1
+  }
+
+  # Unchanged static content never recreates.
+  : >"$log"
+  if ! (
+    INSTALLER_TRAEFIK_STATIC_CHANGED=0
+    compose_container_for_service() { printf 'ctr-traefik\n'; }
+    compose_command() {
+      local joined='' a
+      for a in "$@"; do joined+=${joined:+ }$a; done
+      printf 'compose %s\n' "$joined" >>"$TEST_TMP/docker-calls.log"
+    }
+    compose_recreate_traefik_if_static_changed_or_die
+  ); then
+    test_fail 'unchanged static content errored'
+    return 1
+  fi
+  [[ ! -s $log ]] || {
+    test_fail "traefik recreated without a static content change: $(cat "$log")"
+    return 1
+  }
+}
+
+test_dry_run_never_chowns_secret_files() {
+  test_begin 'dry-run secret writes never invoke chown'
+  use_isolated_install_paths drychown
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
+
+  # Fresh install rehearsal: the file does not exist. chown is shadowed by a
+  # shell function so any invocation is recorded — shell functions take
+  # precedence over the binary inside the test subshell.
+  if ! (
+    INSTALLER_DRY_RUN=1
+    SECRET_POSTGRES_PASSWORD='dry-run-password'
+    chown() { printf 'chown %s\n' "$*" >>"$TEST_TMP/chown.log"; }
+    write_database_url_secret_file
+  ) 2>"$TEST_TMP/drychown.err"; then
+    test_fail "dry-run secret write failed: $(cat "$TEST_TMP/drychown.err")"
+    return 1
+  fi
+  [[ ! -e $TEST_TMP/chown.log ]] || {
+    test_fail "dry-run invoked chown on a fresh install rehearsal: $(cat "$TEST_TMP/chown.log")"
+    return 1
+  }
+
+  # Existing-credential rehearsal: a pre-seeded file must keep its metadata
+  # untouched through the dry run.
+  printf 'postgresql://vrt:dry-run-password@postgres:5432/vrt_plane' >"$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+  chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+  local before after
+  before=$(stat -f '%Lp' "$OPENFLARE_CONFIG_ROOT/secrets/database_url" 2>/dev/null || stat -c '%a' "$OPENFLARE_CONFIG_ROOT/secrets/database_url" 2>/dev/null)
+  if ! (
+    INSTALLER_DRY_RUN=1
+    SECRET_POSTGRES_PASSWORD='dry-run-password'
+    chown() { printf 'chown %s\n' "$*" >>"$TEST_TMP/chown.log"; }
+    write_database_url_secret_file
+  ) 2>"$TEST_TMP/drychown2.err"; then
+    test_fail "dry-run rewrite rehearsal failed: $(cat "$TEST_TMP/drychown2.err")"
+    return 1
+  fi
+  [[ ! -e $TEST_TMP/chown.log ]] || {
+    test_fail "dry-run invoked chown with an existing credential: $(cat "$TEST_TMP/chown.log")"
+    return 1
+  }
+  after=$(stat -f '%Lp' "$OPENFLARE_CONFIG_ROOT/secrets/database_url" 2>/dev/null || stat -c '%a' "$OPENFLARE_CONFIG_ROOT/secrets/database_url" 2>/dev/null)
+  [[ $before == "$after" ]] || {
+    test_fail "dry-run altered secret file mode: $before -> $after"
     return 1
   }
 }
@@ -2654,6 +2944,9 @@ main() {
   test_edge_postcheck_residual_cleanup_warning_is_explicit
   test_edge_postcheck_hairpin_fallback_is_explicit
   test_install_lock_concurrency_and_stale_reclaim
+  test_compose_wait_state_machine
+  test_compose_feature_removal_and_traefik_recreate
+  test_dry_run_never_chowns_secret_files
   test_exact_release_checkout
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"

@@ -36,12 +36,26 @@ case "$DRILL_CONFIG_ROOT" in
     ;;
 esac
 
+# Container-written state (job files, git refs, backups) is root-owned on
+# Linux because the updater runs as root; macOS Docker Desktop maps ownership
+# onto the host user and never needs escalation. Escalate only when the host
+# offers passwordless sudo (CI runners); residue elsewhere is a loud warning,
+# never a drill failure — the scenarios have already been judged by then.
+drill_rm_rf() {
+  rm -rf "$@" 2>/dev/null && return 0
+  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    sudo rm -rf "$@" 2>/dev/null && return 0
+  fi
+  echo "WARNING: drill residue left behind (root-owned): $*" >&2
+  return 0
+}
+
 teardown() {
   if [ -f "$DRILL_ENV_FILE" ] && [ -f "$DRILL_ROOT/docker-compose.all-in-one.yml" ]; then
     docker compose --project-directory "$DRILL_ROOT" --env-file "$DRILL_ENV_FILE" -f "$DRILL_ROOT/docker-compose.all-in-one.yml" down -v --remove-orphans >/dev/null 2>&1 || true
   fi
   docker rm -f updater-drill-registry >/dev/null 2>&1 || true
-  rm -rf "$DRILL_ROOT" "$DRILL_AUX" "$DRILL_CONFIG_ROOT"
+  drill_rm_rf "$DRILL_ROOT" "$DRILL_AUX" "$DRILL_CONFIG_ROOT"
 }
 cleanup() {
   if [ "$KEEP" != "1" ]; then
@@ -53,7 +67,7 @@ teardown  # always start from a clean slate
 
 # ---------------------------------------------------------------- images
 say "building drill images"
-rm -rf "$DRILL_ROOT" "$DRILL_AUX" "$DRILL_CONFIG_ROOT"
+drill_rm_rf "$DRILL_ROOT" "$DRILL_AUX" "$DRILL_CONFIG_ROOT"
 mkdir -p "$DRILL_AUX/img"
 cd "$DRILL_AUX/img"
 

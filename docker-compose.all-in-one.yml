@@ -77,6 +77,15 @@ services:
       # here: the installer writes the assembled URL mode 0600 under the
       # config-root secrets directory and the plane reads the mounted file.
       DATABASE_URL_FILE: /run/secrets/database_url
+      # Backward-compatible credential pass: images up to and including v0.7.4
+      # read DATABASE_URL directly and predate the file-secret mechanism, so
+      # the prebuilt quickstart cannot boot without this variable. Newer plane
+      # builds prefer the file and ignore the env value when both exist. The
+      # composite exposes nothing marginal — the same password already renders
+      # into the postgres service environment — and the installer-generated
+      # charset is RFC 3986 unreserved, so it embeds without percent-encoding.
+      DATABASE_URL: 'postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane'
+      PLANE_ASSET_DIR: /data/assets
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       PLANE_SIGNING_SECRET_FILE: /run/secrets/plane_signing_secret
       PLANE_SECRETS_KEY_FILE: /run/secrets/plane_secrets_key
@@ -104,7 +113,13 @@ services:
       - github_webhook_secret
       - git_runner_token
     ports: ['${PLANE_BIND:-127.0.0.1}:8787:8787']
-    volumes: ['plane-bundles:/data/bundles']
+    volumes:
+      - 'plane-bundles:/data/bundles'
+      # Static-deploy assets persist independently from bundles; the volume
+      # initializes from the image directory, which the Dockerfile pre-creates
+      # node-writable. Without it the default ./data/assets resolves under
+      # root-owned /app and every asset upload fails with EACCES.
+      - 'plane-assets:/data/assets'
     # C1: DB access on `backend`; Traefik/remote-cell access on `default`.
     # `gitdeploy` is the narrow runner<->plane control network.
     networks: ['default', 'backend', 'gitdeploy']
@@ -701,6 +716,7 @@ secrets:
 volumes:
   plane-db:
   plane-bundles:
+  plane-assets:
   cell-run:
   cell-config:
   cell-data:
