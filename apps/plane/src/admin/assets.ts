@@ -133,13 +133,18 @@ export async function uploadPlaneAssetManifest(
   if (!store) throw new VrtControlError(501, 'Asset store is not configured')
   if (sha(bytes) !== d) throw new VrtControlError(400, 'Manifest digest mismatch')
   const body = parsePlaneAssetManifest(bytes)
-  for (const file of body.files) {
-    if (!(await store.hasObject(team, file.sha256))) {
-      throw new VrtControlError(400, `Asset object is not uploaded: ${file.sha256}`)
-    }
-    const stored = await store.statObject(team, file.sha256)
-    if (stored === null || stored !== file.size) {
-      throw new VrtControlError(400, `Asset object size mismatch: ${file.sha256}`)
+  // Object existence/size validation is part of the manifest-claim critical
+  // section. Checking it before taking the team lock would let retention delete
+  // the bytes in the gap between validation and registration.
+  const validateObjects = async (): Promise<void> => {
+    for (const file of body.files) {
+      if (!(await store.hasObject(team, file.sha256))) {
+        throw new VrtControlError(400, `Asset object is not uploaded: ${file.sha256}`)
+      }
+      const stored = await store.statObject(team, file.sha256)
+      if (stored === null || stored !== file.size) {
+        throw new VrtControlError(400, `Asset object size mismatch: ${file.sha256}`)
+      }
     }
   }
   await store.putManifest(team, d, bytes)
@@ -151,6 +156,7 @@ export async function uploadPlaneAssetManifest(
       objects: body.files.map((file) => ({ digest: file.sha256, bytes: file.size })),
       totalBytes: body.files.reduce((sum, file) => sum + file.size, 0),
       quotaBytes: PLANE_TEAM_ASSET_QUOTA,
+      validateObjects,
     })
   } catch (error) {
     await store.deleteManifest(team, d)
