@@ -375,14 +375,23 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await page.locator('.dlg button[type="submit"]').last().click()
     // no cell is connected in this harness — the page must say so honestly,
     // and the op must exist server-side in the plane
-    await waitText(page, 'body', /pending|no cell/i, 20_000)
-    const ops = await api(
-      harness.consolePort,
-      'GET',
-      `/api/v1/cells/${cell}/kv/namespaces/${encodeURIComponent(nsId)}/ops`
-    )
-    const opList = (ops.body.data as never as { ops?: { kind: string }[] })?.ops ?? []
-    expect(opList.some((o) => o.kind === 'KV_PUT')).toBe(true)
+    const deadline = Date.now() + 10_000
+    let submittedPut = false
+    while (Date.now() < deadline) {
+      const ops = await api(
+        harness.consolePort,
+        'GET',
+        `/api/v1/cells/${cell}/kv/namespaces/${encodeURIComponent(nsId)}/ops`
+      )
+      const opList = (ops.body.data as never as { ops?: { kind: string }[] })?.ops ?? []
+      if (opList.some((o) => o.kind === 'KV_PUT')) {
+        submittedPut = true
+        break
+      }
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    expect(submittedPut).toBe(true)
+    await waitText(page, '.toast.err', /write PENDING: op did not complete \(no cell\?\)/i, 20_000)
     await page.close()
   }, 60_000)
 

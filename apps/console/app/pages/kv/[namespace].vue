@@ -30,17 +30,15 @@ interface OpResult {
   result?: unknown
   error?: string | null
 }
-async function runOp(kind: string, payload: Record<string, unknown>): Promise<OpResult | undefined> {
-  return action.run(
-    async () => {
-      const submitted = await consoleApi<{ opId: string }>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/kv/namespaces/${encodeURIComponent(nsId.value)}/ops`,
-        { method: 'POST', body: { kind, payload } }
-      )
-      return waitForOp(activeCell.value, submitted.opId, 12_000)
-    },
-    { silent: true }
+async function submitOp(kind: string, payload: Record<string, unknown>): Promise<OpResult> {
+  const submitted = await consoleApi<{ opId: string }>(
+    `/api/v1/cells/${encodeURIComponent(activeCell.value)}/kv/namespaces/${encodeURIComponent(nsId.value)}/ops`,
+    { method: 'POST', body: { kind, payload } }
   )
+  return waitForOp(activeCell.value, submitted.opId, 12_000)
+}
+async function runOp(kind: string, payload: Record<string, unknown>): Promise<OpResult | undefined> {
+  return action.run(() => submitOp(kind, payload), { silent: true })
 }
 
 /* key listing with prefix filter */
@@ -48,9 +46,14 @@ const prefix = ref('')
 const keys = ref<{ name: string; bytes?: number; expiration?: number | null }[]>([])
 const listState = ref<'idle' | 'pending' | 'error'>('idle')
 const listNote = ref('')
+let listSeq = 0
 async function loadKeys() {
+  const seq = ++listSeq
   listState.value = 'pending'
-  const op = await runOp('KV_LIST', { prefix: prefix.value || undefined, limit: 200 })
+  const op = await submitOp('KV_LIST', { prefix: prefix.value || undefined, limit: 200 }).catch(
+    () => undefined
+  )
+  if (seq !== listSeq) return
   if (!op) {
     listState.value = 'error'
     listNote.value = 'op submit failed'
