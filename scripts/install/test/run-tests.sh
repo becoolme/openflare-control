@@ -728,6 +728,48 @@ test_env_and_secret_file_writing() {
   expect_failure_with 'E_SECRET_ROTATION' write_cloudflare_secret_files || return 1
 }
 
+test_database_url_secret_file() {
+  test_begin 'database_url secret file derives from the persisted POSTGRES_PASSWORD and is rotation-safe'
+  set_valid_inputs
+  # Isolated config root: the rotation probe below leaves a tampered file on
+  # disk, which must not leak into later tests sharing the default paths.
+  use_isolated_install_paths database-url
+  INSTALLER_DRY_RUN=0
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+
+  local db_file="$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+  [[ -f $db_file ]] || { test_fail 'database_url secret file was not written'; return 1; }
+  assert_eq 600 "$(file_mode "$db_file")" 'database_url file mode' || return 1
+
+  local env_password
+  env_password=$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)
+  [[ -n $env_password ]] || { test_fail 'POSTGRES_PASSWORD missing from env file'; return 1; }
+  local expected="postgresql://vrt:$env_password@postgres:5432/vrt_plane"
+  assert_eq "$expected" "$(cat "$db_file")" 'database_url derives from the persisted POSTGRES_PASSWORD' || return 1
+
+  # Repeat write: byte-identical — the password is re-read from the persisted
+  # env file rather than regenerated, so reconfigure never rotates it.
+  cp "$db_file" "$TEST_TMP/database-url-before-repeat"
+  write_env_configuration
+  cmp -s "$TEST_TMP/database-url-before-repeat" "$db_file" || {
+    test_fail 'repeated database_url write was not idempotent'; return 1; }
+  assert_eq "$env_password" "$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)" \
+    'POSTGRES_PASSWORD stable across reconfigure' || return 1
+
+  # Re-collecting secrets from the persisted env file reproduces the same
+  # content: the derivation source is the persisted password, not run state.
+  SECRET_POSTGRES_PASSWORD=''
+  collect_or_generate_secrets
+  assert_eq "$expected" "$(database_url_secret_content)" 'database_url re-derives from the persisted password' || return 1
+
+  # A hand-edited/rotated file fails closed instead of being overwritten.
+  printf '%s' 'postgresql://vrt:tampered-password@postgres:5432/vrt_plane' >"$db_file"
+  expect_failure_with 'E_SECRET_ROTATION' write_database_url_secret_file || return 1
+  set_valid_inputs
+}
+
 test_gitdeploy_env_and_secret_files() {
   test_begin 'gitdeploy env mapping and external secret files are file-backed and rotation-safe'
   set_valid_inputs
@@ -2508,6 +2550,7 @@ main() {
   test_legacy_checkout_env_migration_secret_conflict_fail_closed
   test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state
   test_env_and_secret_file_writing
+  test_database_url_secret_file
   test_gitdeploy_env_and_secret_files
   test_acme_ca_pem_copy_pipeline
   test_acme_ca_pem_managed_reference_reconfigure

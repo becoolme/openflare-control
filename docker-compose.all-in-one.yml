@@ -72,8 +72,11 @@ services:
       # exclusions. The installer writes this exact comma-separated set;
       # the default mirrors plane's secure built-in list for dev compose.
       PLANE_RESERVED_WORKER_LABELS: ${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
-      DATABASE_URL: postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane
       # M9: secrets arrive as files (compose secrets), never container env.
+      # DATABASE_URL embeds the postgres password, so it is never interpolated
+      # here: the installer writes the assembled URL mode 0600 under the
+      # config-root secrets directory and the plane reads the mounted file.
+      DATABASE_URL_FILE: /run/secrets/database_url
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       PLANE_SIGNING_SECRET_FILE: /run/secrets/plane_signing_secret
       PLANE_SECRETS_KEY_FILE: /run/secrets/plane_secrets_key
@@ -94,6 +97,7 @@ services:
       # Cosmetic: hello.js prints the host-side curl with this port.
       VRT_PORT: ${VRT_PORT:-8080}
     secrets:
+      - database_url
       - plane_admin_token
       - plane_signing_secret
       - plane_secrets_key
@@ -640,6 +644,14 @@ services:
         condition: service_started
 
 secrets:
+  # The plane's database credential is the full postgres URL assembled from
+  # the persisted POSTGRES_PASSWORD. Like the Cloudflare tokens below it is
+  # file-backed from the config-root secrets directory (installer-written,
+  # mode 0600), so the password never passes through environment interpolation
+  # or the rendered compose model and never lands in `docker inspect` env. A
+  # missing file fails `compose up` closed.
+  database_url:
+    file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/database_url
   # M9: sourced from the operator's host env at `compose up` time, but exposed
   # to containers as files under /run/secrets (not `docker inspect` env).
   plane_admin_token:

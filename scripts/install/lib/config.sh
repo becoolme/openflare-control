@@ -887,6 +887,31 @@ preflight_cloudflare_secret_files() {
     "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"
 }
 
+# The plane's compose secret is the full postgres URL. It is derived — never
+# independently generated — from the SAME persisted POSTGRES_PASSWORD that the
+# env file carries, so reconfigure/reinstall reproduction is byte-identical
+# and the database credential never rotates underneath a live plane. The
+# installer-managed secret charset [A-Za-z0-9._~-] is RFC 3986 unreserved, so
+# the password embeds into the userinfo segment without percent-encoding.
+database_url_secret_content() {
+  [[ -n ${SECRET_POSTGRES_PASSWORD:-} ]] || \
+    die_input 'E_SECRET' 'POSTGRES_PASSWORD must be collected before rendering the database_url secret'
+  printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$SECRET_POSTGRES_PASSWORD"
+}
+
+preflight_database_url_secret_file() {
+  secret_file_must_match_if_present \
+    "$OPENFLARE_CONFIG_ROOT/secrets/database_url" \
+    "$(database_url_secret_content)"
+}
+
+write_database_url_secret_file() {
+  preflight_database_url_secret_file
+  write_secret_atomically \
+    "$OPENFLARE_CONFIG_ROOT/secrets/database_url" \
+    "$(database_url_secret_content)"
+}
+
 write_cloudflare_secret_files() {
   local zone_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_zone_api_token"
   local dns_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_dns_api_token"
@@ -1046,6 +1071,7 @@ write_env_configuration() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   preflight_cloudflare_secret_files
+  preflight_database_url_secret_file
   preflight_github_secret_files
   preflight_git_runner_token_file
 
@@ -1056,6 +1082,7 @@ write_env_configuration() {
   fi
 
   write_cloudflare_secret_files
+  write_database_url_secret_file
   write_github_secret_files
   write_git_runner_token_file
   write_acme_ca_certificate_files

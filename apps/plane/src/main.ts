@@ -24,7 +24,11 @@ if (!Number.isSafeInteger(maxBundleBytes) || maxBundleBytes < 1) {
   throw new Error('PLANE_MAX_BUNDLE_BYTES must be a positive integer')
 }
 
-const pool = new Pool({ connectionString: env('DATABASE_URL') })
+// M9: DATABASE_URL carries the postgres password, so it resolves through the
+// file-first secret mechanism (DATABASE_URL_FILE as a compose secret mount)
+// instead of sitting plaintext in the container environment. The plain env
+// form stays accepted for non-compose runtimes.
+const pool = new Pool({ connectionString: requireEnvSecret('DATABASE_URL') })
 // Schema is fully idempotent (`create table if not exists`), so the plane
 // applies it at boot instead of dying with relation errors on first
 // request. Operators running a least-privilege DB role opt out with
