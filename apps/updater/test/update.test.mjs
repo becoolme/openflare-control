@@ -111,10 +111,10 @@ function requirementsText({ extraEnv = [], requiredFiles = [], reconcileRequired
   )}\n`
 }
 
-function deploymentEnv(configRoot, envFile) {
+function deploymentEnv(configRoot, envFile, { pinTag = 'v0.7.4' } = {}) {
   return [
     '# authoritative external deployment configuration',
-    'OPENFLARE_IMAGE_TAG=v0.7.4',
+    `OPENFLARE_IMAGE_TAG=${pinTag}`,
     `OPENFLARE_CONFIG_ROOT=${configRoot}`,
     `OPENFLARE_ENV_FILE=${envFile}`,
     'POSTGRES_PASSWORD=postgres-secret',
@@ -130,7 +130,11 @@ function deploymentEnv(configRoot, envFile) {
   ].join('\n')
 }
 
-async function makeDeployment({ requirements = requirementsText(), reconcileScript = true } = {}) {
+async function makeDeployment({
+  requirements = requirementsText(),
+  reconcileScript = true,
+  pinTag = 'v0.7.4',
+} = {}) {
   const repo = await mkdtemp(join(tmpdir(), 'openflare-update-repo-'))
   const configRoot = await mkdtemp(join(tmpdir(), 'openflare-update-config-'))
   const envFile = join(configRoot, '.env')
@@ -144,7 +148,7 @@ async function makeDeployment({ requirements = requirementsText(), reconcileScri
       '// fixture; performUpdate mocks its execution\n'
     )
   }
-  await writeFile(envFile, deploymentEnv(configRoot, envFile), { mode: 0o600 })
+  await writeFile(envFile, deploymentEnv(configRoot, envFile, { pinTag }), { mode: 0o600 })
   const initialDigestLines = [
     ...new Set(existingServices.map((service) => fixtureImage(service, 'v0.7.4'))),
   ].map((image) => {
@@ -232,6 +236,11 @@ function makeExecMock(
     removedInTarget = [],
     extraExisting = [],
     serviceSetExtras = [],
+    // The version the running containers were actually created with — the
+    // observed ground truth, deliberately independent of the env pin so
+    // tests can model the stranded-pin divergence honestly. Either a single
+    // tag for every service or a per-service map for mixed-version states.
+    runningVersion = 'v0.7.4',
   } = {}
 ) {
   const calls = []
@@ -269,6 +278,23 @@ function makeExecMock(
         stdout: `${JSON.stringify([`${imageRepositoryForTest(image)}@sha256:${digest}`])}\n`,
         stderr: '',
       }
+    }
+    if (cmd === 'docker' && args[0] === 'inspect' && args.includes('{{.Config.Image}}')) {
+      // Container image observation: one line per inspected container id, in
+      // argument order — the reference the container was created with, which
+      // is what compose would recreate and therefore the honest evidence of
+      // the running version. Deliberately independent of the checkout/env
+      // state: containers do not move when the pin does.
+      const ids = args.slice(args.indexOf('{{.Config.Image}}') + 1)
+      const out = ids.map((id) => {
+        const service = id.replace(/^id-/, '')
+        const tag =
+          typeof runningVersion === 'string'
+            ? runningVersion
+            : (runningVersion[service] ?? 'v0.7.4')
+        return fixtureImage(service, tag)
+      })
+      return { stdout: `${out.join('\n')}\n`, stderr: '' }
     }
     if (cmd === 'docker' && args[0] === 'inspect' && args.includes('{{json .Mounts}}')) {
       return {
@@ -826,7 +852,14 @@ test('compose model render failures do not leak interpolated secrets into job st
   const job = await store.create('v0.8.0')
   const mock = makeExecMock(deployment.repo, { requirements: deployment.requirements })
   const execTextImpl = async (cmd, args, options = {}) => {
-    if (cmd === 'docker' && args[0] === 'compose' && args.includes('--format')) {
+    // Only the config RENDER can leak interpolated secrets into stderr; ps
+    // output carries no interpolated model, so the double must not fail it.
+    if (
+      cmd === 'docker' &&
+      args[0] === 'compose' &&
+      args.includes('config') &&
+      args.includes('--format')
+    ) {
       const error = new Error(
         'docker compose failed: POSTGRES_PASSWORD=postgres-secret PLANE_ADMIN_TOKEN=plane-admin-secret'
       )
@@ -1431,4 +1464,152 @@ test('without a mounted state volume no unverifiable pending state is recorded',
   )
   // The best-effort recreate itself is still attempted.
   assert.ok(mock.calls.some((call) => call.cmd === 'docker' && call.args[0] === 'run'))
+})
+
+test('recovery resume: same-target retry of a stranded pin converges with the observed rollback point', async () => {
+  // The stranded-install shape of the crash-after-pinning failure: the env
+  // pin is already v0.8.0 (the interrupted job pinned it) while every
+  // release-train container still runs v0.7.4. Retrying v0.8.0 is not a new
+  // upgrade — it resumes driving the deployment toward the convergence the
+  // interrupted job never reached.
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    runningVersion: 'v0.7.4',
+  })
+  const { calls } = mock
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.equal(finished.step, 'done')
+  assert.ok(
+    finished.log.some((line) => line.includes('resumes the interrupted convergence')),
+    'the recovery resume is honestly named in the job log'
+  )
+  assert.ok(
+    finished.log.some((line) =>
+      line.includes('rollback point is the observed running version v0.7.4')
+    ),
+    'the rollback point is the observed running version, not the pin'
+  )
+  // The rollout actually ran: driving convergence means recreating the
+  // release train onto the pinned target images.
+  const ups = calls
+    .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
+    .map((call) => call.args.slice(7))
+    .filter((args) => args[0] === 'up')
+  assert.equal(ups.length, 3, 'the staged rollout drives convergence')
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+})
+
+test('rollback uses the observed running version, not the stale pin', async () => {
+  // Finding B: env pin v0.8.0 (a version that may never have run) while the
+  // containers run v0.7.4. A failed upgrade must roll back to v0.7.4 — the
+  // version that actually ran — never to the stale pin.
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.9.0', {
+    runningVersion: 'v0.7.4',
+    psRows: (execCalls) =>
+      healthyRows({
+        failed: execCalls.some(
+          (call) =>
+            call.cmd === 'git' &&
+            call.args.includes('checkout') &&
+            call.args.at(-1) === 'refs/tags/v0.7.4'
+        )
+          ? []
+          : ['vrt-host'],
+      }),
+  })
+  const { calls } = mock
+
+  assert.equal(finished.status, 'FAILED')
+  assert.ok(
+    finished.log.some((line) => line.includes('desired pin v0.8.0 and running containers v0.7.4 disagree')),
+    'the pre-existing divergence is surfaced loudly in the job log'
+  )
+  assert.equal(finished.rollback.verified, true)
+  assert.equal(
+    finished.rollback.targetVersion,
+    'v0.7.4',
+    'the rollback point is the observed running version'
+  )
+  assert.match(finished.error, /rollback to v0\.7\.4 verified healthy/)
+  const checkouts = calls
+    .filter((call) => call.cmd === 'git' && call.args.includes('checkout'))
+    .map((call) => call.args.at(-1))
+  assert.deepEqual(
+    checkouts,
+    ['refs/tags/v0.9.0', 'refs/tags/v0.7.4'],
+    'rollback checks out the observed version, never the stale v0.8.0 pin'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+  const canonicalRecord = await readFile(join(deployment.configRoot, 'image-digests.txt'), 'utf8')
+  assert.doesNotMatch(canonicalRecord, /openflare-plane:v0\.9\.0/)
+})
+
+test('mixed observed versions across services fail preflight with a typed error and no mutation', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    runningVersion: { plane: 'v0.8.0', console: 'v0.7.4' },
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /OBSERVED_VERSION_MIXED/)
+  assert.match(finished.error, /plane=v0\.8\.0/)
+  assert.match(finished.error, /vrt-host=v0\.7\.4/)
+  assert.match(finished.error, /no honest rollback point/)
+  assert.match(finished.error, /no rollback needed/)
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+    0,
+    'a half-applied deployment is never updated over by guessing'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+})
+
+test('mixed observed versions fail preflight even for the same-target recovery retry', async () => {
+  // The recovery resume is only coherent with a single observed rollback
+  // point. A half-applied ROLLOUT (some services already on the target)
+  // has no such point: the operator must converge the deployment manually
+  // first instead of the updater guessing which tag to restore.
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    runningVersion: { plane: 'v0.8.0', 'cell-init': 'v0.8.0' },
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /OBSERVED_VERSION_MIXED/)
+  assert.match(finished.error, /converge the deployment onto one version manually/i)
+})
+
+test('a non-stable running image tag fails preflight as unreadable instead of being guessed', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    runningVersion: { plane: 'dev-build' },
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /OBSERVED_VERSION_UNREADABLE/)
+  assert.match(finished.error, /plane/)
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+    0
+  )
+})
+
+test('a clean upgrade observes agreement between the pin and running containers', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.ok(
+    finished.log.some(
+      (line) =>
+        line.includes('running version v0.7.4 observed from containers (rollback point)') &&
+        line.includes('desired pin and running containers agree')
+    ),
+    'the observed rollback point is honestly logged on the normal path'
+  )
 })

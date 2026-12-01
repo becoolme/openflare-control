@@ -13,6 +13,7 @@ import { createServer } from 'node:http'
 import { isAbsolute, join } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import { setImmediate } from 'node:timers'
+import { evaluateTargetAdmission } from './lib/admission.mjs'
 import { JobStore, jobSummary, serializeJob } from './lib/jobs.mjs'
 import { queryReleaseUpdate, UpdateCheckError } from './lib/registry.mjs'
 import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
@@ -320,35 +321,34 @@ const server = createServer(async (req, res) => {
           fail(res, 400, 'TARGET_INVALID', 'targetVersion must be a stable vX.Y.Z release tag')
           return
         }
-        if (compareStableVersions(target, versionInfo.version) <= 0) {
-          fail(res, 409, 'TARGET_NOT_NEWER', 'in-panel update only upgrades to a newer release')
-          return
-        }
         if (body.confirmTarget !== target) {
           fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmTarget must exactly match targetVersion')
           return
         }
 
         // Do not trust a stale UI check for a mutating operation. Re-query the
-        // registry now and only allow the newest complete release-train tag; a
-        // tag missing from any published OpenFlare image can never be started.
-        let fresh
+        // registry now: a normal upgrade may only start the newest complete
+        // release-train tag, and even the recovery resume (same-target retry
+        // of an interrupted convergence) still requires the target to be
+        // present on every published OpenFlare image.
+        let queried
         try {
-          fresh = await writeLastCheck(
-            await queryReleaseUpdate({ registry, currentVersion: versionInfo.version })
-          )
+          queried = await queryReleaseUpdate({ registry, currentVersion: versionInfo.version })
+          await writeLastCheck(queried)
         } catch (error) {
           const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
           fail(res, 502, code, error instanceof Error ? error.message : String(error))
           return
         }
-        if (fresh.latestVersion !== target) {
-          fail(
-            res,
-            409,
-            'TARGET_NOT_COMPLETE_RELEASE',
-            'targetVersion is not the newest tag present on every OpenFlare release image'
-          )
+        const admission = evaluateTargetAdmission({
+          target,
+          currentVersion: versionInfo.version,
+          latestJob: await store.latest(),
+          latestVersion: queried.latestVersion,
+          tagsByImage: queried.tagsByImage,
+        })
+        if (!admission.allowed) {
+          fail(res, 409, admission.code, admission.message)
           return
         }
 
