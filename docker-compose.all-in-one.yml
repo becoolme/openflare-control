@@ -478,13 +478,35 @@ services:
     restart: unless-stopped
     volumes: ['kv-data:/data']
     environment:
+      # /proc/pid/cmdline is world-readable on hosts without hidepid, so the
+      # password must never reach redis-server's argv. The environment is the
+      # accepted upstream-image tradeoff instead (same shape as
+      # POSTGRES_PASSWORD on the postgres service): /proc/pid/environ is
+      # owner-only. The shell below renders the password into a throwaway
+      # 0600 config and execs redis-server with the config path as its only
+      # argument, so the password is in neither the persistent process argv
+      # nor the rendered compose model.
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
       # redis-cli reads REDISCLI_AUTH, keeping the password out of argv.
       REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
     command:
       - sh
       - -c
-      - exec redis-server --appendonly yes --save '' --requirepass "$$REDIS_PASSWORD"
+      # Installer-managed secrets are constrained to [A-Za-z0-9._~-]
+      # (scripts/install/lib/validation.sh) and generated ones are hex, so
+      # the password never needs redis-config quoting. Anything outside that
+      # set (hand-edited .env) fails closed here instead of rendering a
+      # corrupt config — whitespace or a newline would split config lines,
+      # which is exactly how a requirepass injection would look.
+      - >-
+        case $$REDIS_PASSWORD in
+        *[!A-Za-z0-9._~-]*|'')
+        echo 'redis: REDIS_PASSWORD must be non-empty and within [A-Za-z0-9._~-]' >&2;
+        exit 1;;
+        esac;
+        umask 077;
+        printf 'requirepass %s\nappendonly yes\nsave ""\n' "$$REDIS_PASSWORD" > /tmp/redis.conf;
+        exec redis-server /tmp/redis.conf
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
