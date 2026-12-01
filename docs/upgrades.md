@@ -101,6 +101,20 @@ Semantics:
   authoritative env file. `profiles` limits a requirement to active Compose
   profiles; omitting it means always required. `secret` only suppresses value
   exposure and never makes a key optional.
+- `requiredEnv[].aliases` (schema v1 additive extension) lists legacy env keys
+  accepted in place of the primary key, mirroring the reconcile hook's
+  aliased-env contract: satisfying the requirement through any single alias is
+  valid, but defining disagreeing values under two names is a conflict error.
+  Aliases must be upper-case environment keys, must not repeat the primary
+  key, and must not duplicate each other.
+- `requiredEnv[].when` (schema v1 additive extension) makes a requirement
+  conditional: `{ "key": "SOME_KEY", "in": ["value-a", "value-b"] }` requires
+  the entry only while `SOME_KEY`'s active value is one of the listed strings
+  — for example trusted-proxy CIDRs that apply only in `proxied`/`mixed` edge
+  modes. The condition key must itself be a required key in the same manifest
+  (and may not be the conditional key itself), because an absent or optional
+  condition could silently disable the check. `in` must be a non-empty array
+  of distinct non-empty strings.
 - `requiredFiles` entries are regular files or directories. Relative paths are
   below `OPENFLARE_CONFIG_ROOT`. A `${KEY}` placeholder is expanded only from
   the authoritative env file, which keeps custom generated-config locations
