@@ -78,10 +78,13 @@ expect_failure_with() {
 }
 
 file_mode() {
-  if stat -f %Lp "$1" >/dev/null 2>&1; then
-    stat -f %Lp "$1"
-  else
+  # GNU stat (Linux) treats -f as filesystem stat and exits zero even for
+  # file-mode queries, so -c must be tried first; BSD stat (macOS) lacks -c
+  # entirely and falls through to the BSD-native -f form.
+  if stat -c %a "$1" >/dev/null 2>&1; then
     stat -c %a "$1"
+  else
+    stat -f %Lp "$1"
   fi
 }
 
@@ -2568,7 +2571,7 @@ test_dry_run_never_chowns_secret_files() {
   printf 'postgresql://vrt:dry-run-password@postgres:5432/vrt_plane' >"$OPENFLARE_CONFIG_ROOT/secrets/database_url"
   chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
   local before after
-  before=$(stat -f '%Lp' "$OPENFLARE_CONFIG_ROOT/secrets/database_url" 2>/dev/null || stat -c '%a' "$OPENFLARE_CONFIG_ROOT/secrets/database_url" 2>/dev/null)
+  before=$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets/database_url")
   if ! (
     INSTALLER_DRY_RUN=1
     SECRET_POSTGRES_PASSWORD='dry-run-password'
@@ -2582,7 +2585,7 @@ test_dry_run_never_chowns_secret_files() {
     test_fail "dry-run invoked chown with an existing credential: $(cat "$TEST_TMP/chown.log")"
     return 1
   }
-  after=$(stat -f '%Lp' "$OPENFLARE_CONFIG_ROOT/secrets/database_url" 2>/dev/null || stat -c '%a' "$OPENFLARE_CONFIG_ROOT/secrets/database_url" 2>/dev/null)
+  after=$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets/database_url")
   [[ $before == "$after" ]] || {
     test_fail "dry-run altered secret file mode: $before -> $after"
     return 1
