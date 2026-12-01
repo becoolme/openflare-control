@@ -46,6 +46,11 @@ const DNS_TOKEN_SENTINEL = 'dns-token-sentinel-2b8d4f6a-never-in-config'
 const GITHUB_KEY_SENTINEL = 'github-private-key-sentinel-6d2b4f8a-never-in-config'
 const GITHUB_WEBHOOK_SENTINEL = 'github-webhook-secret-sentinel-1c3e5a7b-never-in-config'
 const GIT_RUNNER_TOKEN_SENTINEL = 'git-runner-token-sentinel-9e8d7c6b-never-in-config'
+// The installer assembles the plane database URL from the persisted
+// POSTGRES_PASSWORD; the sentinel rides inside the fixture secret file and
+// must never leak into the rendered compose model.
+const DATABASE_URL_SENTINEL =
+  'postgresql://vrt:database-url-sentinel-4c5e6f7a-never-in-config@postgres:5432/vrt_plane'
 
 function writeFixture({
   withRenderedFiles = true,
@@ -61,6 +66,7 @@ function writeFixture({
   writeFileSync(join(configRoot, 'secrets', 'github_app_private_key'), GITHUB_KEY_SENTINEL)
   writeFileSync(join(configRoot, 'secrets', 'github_webhook_secret'), GITHUB_WEBHOOK_SENTINEL)
   writeFileSync(join(configRoot, 'secrets', 'git_runner_token'), GIT_RUNNER_TOKEN_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'database_url'), DATABASE_URL_SENTINEL)
 
   const staticConfig = join(configRoot, 'config', 'traefik.yml')
   const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
@@ -366,6 +372,52 @@ test(
   }
 )
 
+test(
+  'plane database URL arrives exclusively as a file-backed secret',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { text, model } = renderCompose(fixture.envFile, ['tls'])
+    const plane = model.services.plane
+
+    // M9: no plaintext/interpolated DATABASE_URL in the plane container env —
+    // the postgres password must never appear in `docker inspect` output.
+    assert.equal(
+      plane.environment?.DATABASE_URL,
+      undefined,
+      'plane must not carry DATABASE_URL as container env'
+    )
+    for (const [key, value] of Object.entries(plane.environment ?? {})) {
+      assert.equal(
+        String(value).includes('fixture-postgres-password'),
+        false,
+        `postgres password leaked into plane env key ${key}`
+      )
+    }
+    assert.equal(plane.environment?.DATABASE_URL_FILE, '/run/secrets/database_url')
+    assert.ok(
+      (plane.secrets ?? []).some((secret) => String(secret.source ?? secret) === 'database_url'),
+      'plane must mount the database_url compose secret'
+    )
+
+    // File-backed from the config-root secrets directory, never
+    // environment-backed, and the assembled URL never enters the render.
+    const databaseUrl = model.secrets?.database_url
+    assert.equal(databaseUrl?.file, join(fixture.configRoot, 'secrets', 'database_url'))
+    assert.equal(databaseUrl?.environment, undefined, 'database_url must not be environment-backed')
+    assert.equal(
+      text.includes(DATABASE_URL_SENTINEL),
+      false,
+      'database URL content leaked into the compose model'
+    )
+    assert.equal(
+      text.includes('fixture-postgres-password@postgres'),
+      false,
+      'interpolated postgres credential leaked into the compose model'
+    )
+  }
+)
+
 test('GitHub secret files stay disabled behind a zero-byte placeholder by default', { skip: skipCompose }, () => {
   const fixture = writeFixture()
   const { text, model } = renderCompose(fixture.envFile, ['tls'])
@@ -584,6 +636,30 @@ test('compose source declares fail-closed mounts and file-backed secrets', () =>
   assert.match(dns.file, /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/secrets\/cloudflare_dns_api_token$/)
   assert.equal(zone.environment, undefined)
   assert.equal(dns.environment, undefined)
+
+  // The plane database credential follows the same config-root file-backed
+  // contract: the compose source never interpolates POSTGRES_PASSWORD into a
+  // plane environment value.
+  const databaseUrl = source.secrets.database_url
+  assert.ok(databaseUrl, 'database_url compose secret missing from source')
+  assert.match(
+    databaseUrl.file,
+    /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/secrets\/database_url$/,
+    'database_url is file-backed from the config-root secrets directory'
+  )
+  assert.equal(databaseUrl.environment, undefined)
+  const planeEnv = source.services.plane.environment ?? {}
+  assert.equal('DATABASE_URL' in planeEnv, false, 'compose source must not set plane DATABASE_URL')
+  assert.equal(planeEnv.DATABASE_URL_FILE, '/run/secrets/database_url')
+  assert.ok(
+    (source.services.plane.secrets ?? []).includes('database_url'),
+    'plane source secrets must include database_url'
+  )
+  assert.equal(
+    JSON.stringify(planeEnv).includes('POSTGRES_PASSWORD'),
+    false,
+    'plane environment must never reference POSTGRES_PASSWORD'
+  )
 
   for (const name of ['github_app_private_key', 'github_webhook_secret']) {
     assert.match(
