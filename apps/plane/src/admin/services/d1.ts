@@ -452,6 +452,46 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { opId, channel: 'd1' } }, 202)
   })
 
+  app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/time-travel', async (c) => {
+    const id = c.req.param('databaseId')
+    parse(databaseId, id)
+    await requireDatabase(deps, c.req.param('cellId'), id)
+    const body = parse(
+      z
+        .object({
+          atMs: z.number().int().min(1).optional(),
+          bookmark: z.string().min(1).max(512).optional(),
+          dryRun: z.boolean().optional(),
+          expiresAt: z.number().int().optional(),
+        })
+        .strict(),
+      await readJson(c)
+    )
+    if ((body.atMs === undefined) === (body.bookmark === undefined)) {
+      throw new VrtControlError(400, 'provide exactly one of atMs or bookmark')
+    }
+    // A restore discards every commit after the target: never let it race other pending
+    // work on the database (migrations in flight would be silently undone or half-applied).
+    const [pending] = await rows(
+      deps,
+      `select id from plane_d1_ops
+        where cell_id=$1 and database_id=$2 and status='PENDING' limit 1`,
+      [c.req.param('cellId'), id]
+    )
+    if (pending) throw new VrtControlError(409, 'VRT_D1_OPS_PENDING')
+    const opId = randomUUID()
+    const payload: Record<string, unknown> = {}
+    if (body.atMs !== undefined) payload.atMs = body.atMs
+    if (body.bookmark !== undefined) payload.bookmark = body.bookmark
+    if (body.dryRun !== undefined) payload.dryRun = body.dryRun
+    await deps.pool.query(
+      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
+       values ($1,$2,$3,'TIME_TRAVEL',$4,to_timestamp($5::double precision))`,
+      [opId, c.req.param('cellId'), id, payload, body.expiresAt ?? null]
+    )
+    return c.json({ data: { opId, channel: 'd1' } }, 202)
+  })
+
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/ops', async (c) => {
     const list = await rows(
       deps,
