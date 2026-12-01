@@ -13,7 +13,7 @@ import {
   workerId,
   workerName,
 } from './context.js'
-import { autoPublishCell } from '../publish.js'
+import { autoPublishCell, publishCellMutation } from '../publish.js'
 
 const workerRef = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$/)
 
@@ -26,30 +26,6 @@ const mapClass = (row: Record<string, unknown>) => ({
 
 type QueryRunner = {
   query: (sql: string, params: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>
-}
-
-const assertNotReferenced = async (
-  runner: QueryRunner,
-  id: string,
-  cell: string,
-  className: string
-): Promise<void> => {
-  const result = await runner.query(
-    `select 1
-       from plane_workers w
-       join plane_versions v on v.worker_id=w.id,
-            jsonb_array_elements(
-              case when jsonb_typeof(v.row->'bindings')='array'
-                then v.row->'bindings' else '[]'::jsonb end
-            ) binding
-      where w.cluster_id=$1 and binding->>'type'='DO'
-        and binding->>'resourceId' = $2 || ':' || $3
-      limit 1`,
-    [cell, id, className]
-  )
-  if (result.rows.length > 0) {
-    throw new VrtControlError(409, 'Durable Object class is referenced by a version')
-  }
 }
 
 const assertTransferNotActivelyReferenced = async (
@@ -236,27 +212,30 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
   app.delete(`${base}/:className`, async (c) => {
     const { id, cell } = await workerFor(c)
     const className = parse(workerDoClassNameSchema, c.req.param('className'))
-    await withAdvisoryLocks(deps, [doClassLockKey(`${id}:${className}`)], async () => {
-      const client = await deps.pool.connect()
-      try {
-        await client.query('begin')
-        await assertNotReferenced(client, id, cell, className)
-        const deleted = await client.query(
-          'delete from plane_do_classes where worker_id=$1 and class_name=$2',
+    const revision = await withAdvisoryLocks(
+      deps,
+      [doClassLockKey(`${id}:${className}`)],
+      async () => {
+        const [existing] = await rows(
+          deps,
+          'select 1 from plane_do_classes where worker_id=$1 and class_name=$2',
           [id, className]
         )
-        if (deleted.rowCount === 0) {
-          throw new VrtControlError(404, 'Durable Object class not found')
-        }
-        await client.query('commit')
-      } catch (error) {
-        await client.query('rollback')
-        throw error
-      } finally {
-        client.release()
+        if (!existing) throw new VrtControlError(404, 'Durable Object class not found')
+        const result = await publishCellMutation(
+          deps.store,
+          { cellId: cell, signing: deps.signing, cause: 'CONFIG', workerId: id },
+          async (tx, publicationRevision) =>
+            tx.applyDoClasses(
+              id,
+              [{ deletedClasses: [className] }],
+              'plane-admin',
+              publicationRevision
+            )
+        )
+        return result.revision
       }
-    })
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id)
+    )
     return c.json({ data: { deleted: true, revision } })
   })
 
@@ -335,108 +314,15 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
         ]
       }),
     ]
-    await withAdvisoryLocks(deps, lockKeys, async () => {
-      const client = await deps.pool.connect()
-      try {
-        await client.query('begin')
-        for (const transfer of transfers) {
-          const sourceId = workerId(team, transfer.fromScript)
-          const [sourceWorker] = (
-            await client.query(
-              'select id from plane_workers where id=$1 and cluster_id=$2 and team_id=$3',
-              [sourceId, cell, team]
-            )
-          ).rows
-          if (!sourceWorker) {
-            throw new VrtControlError(400, 'Transfer source worker not found in this team/cell')
-          }
-          const sourceRows = await client.query(
-            `select unique_key, enable_sql, transfer_from_worker_id from plane_do_classes
-              where worker_id=$1 and class_name=$2 for update`,
-            [sourceId, transfer.from]
-          )
-          if (sourceRows.rows.length === 0) {
-            throw new VrtControlError(404, `Durable Object class not found: ${transfer.from}`)
-          }
-          if (sourceRows.rows[0]?.transfer_from_worker_id) {
-            throw new VrtControlError(409, 'Durable Object class already has transfer lineage')
-          }
-          const targetExists = await client.query(
-            'select 1 from plane_do_classes where worker_id=$1 and class_name=$2',
-            [id, transfer.to]
-          )
-          if (targetExists.rows.length > 0) {
-            throw new VrtControlError(409, `Durable Object class already exists: ${transfer.to}`)
-          }
-          await assertTransferNotActivelyReferenced(client, cell, sourceId, transfer.from)
-          const moved = await client.query(
-            `update plane_do_classes
-                set worker_id=$3, class_name=$4, transfer_from_worker_id=$1
-              where worker_id=$1 and class_name=$2`,
-            [sourceId, transfer.from, id, transfer.to]
-          )
-          if (moved.rowCount === 0) {
-            throw new VrtControlError(404, `Durable Object class not found: ${transfer.from}`)
-          }
-        }
-        for (const className of body.deletedClasses ?? []) {
-          await assertNotReferenced(client, id, cell, className)
-          await client.query('delete from plane_do_classes where worker_id=$1 and class_name=$2', [
-            id,
-            className,
-          ])
-        }
-        for (const rename of body.renamedClasses ?? []) {
-          await assertNotReferenced(client, id, cell, rename.from)
-          const targetExists = await client.query(
-            'select 1 from plane_do_classes where worker_id=$1 and class_name=$2',
-            [id, rename.to]
-          )
-          if (targetExists.rows.length > 0) {
-            throw new VrtControlError(409, `Durable Object class already exists: ${rename.to}`)
-          }
-          const updated = await client.query(
-            `update plane_do_classes set class_name=$3
-              where worker_id=$1 and class_name=$2`,
-            [id, rename.from, rename.to]
-          )
-          if (updated.rowCount === 0) {
-            throw new VrtControlError(404, `Durable Object class not found: ${rename.from}`)
-          }
-        }
-        for (const [flag, list] of [
-          [false, body.newClasses ?? []],
-          [true, body.newSqliteClasses ?? []],
-        ] as const) {
-          for (const className of list) {
-            await client.query(
-              `insert into plane_do_classes
-                 (worker_id, class_name, unique_key, enable_sql)
-               values ($1,$2,$3,$4)
-               on conflict (worker_id, class_name) do nothing`,
-              [id, className, randomBytes(32).toString('hex'), flag]
-            )
-            const stored = await client.query(
-              'select enable_sql from plane_do_classes where worker_id=$1 and class_name=$2',
-              [id, className]
-            )
-            if ((stored.rows[0]?.enable_sql === true) !== flag) {
-              throw new VrtControlError(
-                409,
-                `Durable Object class storage mode is immutable: ${className}`
-              )
-            }
-          }
-        }
-        await client.query('commit')
-      } catch (error) {
-        await client.query('rollback')
-        throw error
-      } finally {
-        client.release()
-      }
+    const migrationRevision = await withAdvisoryLocks(deps, lockKeys, async () => {
+      const result = await publishCellMutation(
+        deps.store,
+        { cellId: cell, signing: deps.signing, cause: 'CONFIG', workerId: id },
+        async (tx, publicationRevision) =>
+          tx.applyDoClasses(id, [body], 'plane-admin', publicationRevision)
+      )
+      return result.revision
     })
-    const migrationRevision = await autoPublishCell(deps, cell, 'CONFIG', id)
     return c.json({ data: { applied: true, revision: migrationRevision } })
   })
 }

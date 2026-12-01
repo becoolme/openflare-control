@@ -375,4 +375,283 @@ maybe('durable object transfer lifecycle e2e', () => {
       expect([400, 404]).toContain(deleteRaceTransfer.status)
     }
   })
+
+  it('mints signed tombstones for explicit class and worker deletion', async () => {
+    for (const name of ['del-class', 'del-worker', 'del-owner', 'del-consumer']) {
+      expect(
+        (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name })).status
+      ).toBe(201)
+    }
+    const desired = async () => {
+      const res = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+        headers: auth,
+      })
+      expect(res.status).toBe(200)
+      return (await res.json()) as any
+    }
+
+    const direct = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-class/durable-object-classes`,
+      { className: 'DoomedDO' }
+    )
+    expect(direct.status).toBe(201)
+    const directKey = direct.body.data.uniqueKey
+    const directDelete = await call(
+      'DELETE',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-class/durable-object-classes/DoomedDO`
+    )
+    expect(directDelete.status).toBe(200)
+    expect(directDelete.body.data.revision).toEqual(expect.any(Number))
+    let payload = (await desired()).payload
+    expect(payload.deletions).toContainEqual(
+      expect.objectContaining({
+        tenantId: team,
+        workerId: `${team}:del-class`,
+        classKey: directKey,
+        revision: directDelete.body.data.revision,
+      })
+    )
+
+    expect((await migrate('del-class', { newClasses: ['AdditiveDO'] })).status).toBe(200)
+    const additive = (await classes('del-class')).find((row: any) => row.className === 'AdditiveDO')
+    expect(additive.uniqueKey).toMatch(/^[0-9a-f]{64}$/)
+    expect((await migrate('del-class', { deletedClasses: ['AdditiveDO'] })).status).toBe(200)
+
+    const migrated = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-class/durable-object-classes`,
+      { className: 'MigratedDO' }
+    )
+    expect(migrated.status).toBe(201)
+    const migratedKey = migrated.body.data.uniqueKey
+    const migrationDelete = await migrate('del-class', { deletedClasses: ['MigratedDO'] })
+    expect(migrationDelete.status).toBe(200)
+    payload = (await desired()).payload
+    expect(payload.deletions).toContainEqual(
+      expect.objectContaining({
+        tenantId: team,
+        workerId: `${team}:del-class`,
+        classKey: migratedKey,
+        revision: migrationDelete.body.data.revision,
+      })
+    )
+
+    for (const name of ['tomb-src', 'tomb-dst']) {
+      expect(
+        (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name })).status
+      ).toBe(201)
+    }
+    const moving = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/tomb-src/durable-object-classes`,
+      { className: 'MovingDO' }
+    )
+    expect(moving.status).toBe(201)
+    const movingKey = moving.body.data.uniqueKey
+    expect(
+      (
+        await migrate('tomb-dst', {
+          transferredClasses: [{ from: 'MovingDO', fromScript: 'tomb-src', to: 'MovedAwayDO' }],
+        })
+      ).status
+    ).toBe(200)
+    const movedDelete = await call(
+      'DELETE',
+      `/api/v1/cells/${cell}/teams/${team}/workers/tomb-dst/durable-object-classes/MovedAwayDO`
+    )
+    expect(movedDelete.status).toBe(200)
+    payload = (await desired()).payload
+    for (const worker of ['tomb-src', 'tomb-dst']) {
+      expect(payload.deletions).toContainEqual(
+        expect.objectContaining({
+          tenantId: team,
+          workerId: `${team}:${worker}`,
+          classKey: movingKey,
+          revision: movedDelete.body.data.revision,
+        })
+      )
+    }
+
+    for (const name of ['tomb-wsrc', 'tomb-wdst']) {
+      expect(
+        (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name })).status
+      ).toBe(201)
+    }
+    const workerMoving = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/tomb-wsrc/durable-object-classes`,
+      { className: 'WorkerMovingDO' }
+    )
+    expect(workerMoving.status).toBe(201)
+    const workerMovingKey = workerMoving.body.data.uniqueKey
+    expect(
+      (
+        await migrate('tomb-wdst', {
+          transferredClasses: [
+            { from: 'WorkerMovingDO', fromScript: 'tomb-wsrc', to: 'WorkerMovedDO' },
+          ],
+        })
+      ).status
+    ).toBe(200)
+    const transferredWorkerDelete = await call(
+      'DELETE',
+      `/api/v1/cells/${cell}/teams/${team}/workers/tomb-wdst`
+    )
+    expect(transferredWorkerDelete.status).toBe(200)
+    payload = (await desired()).payload
+    for (const worker of ['tomb-wsrc', 'tomb-wdst']) {
+      expect(payload.deletions).toContainEqual(
+        expect.objectContaining({
+          tenantId: team,
+          workerId: `${team}:${worker}`,
+          classKey: workerMovingKey,
+          revision: transferredWorkerDelete.body.data.revision,
+        })
+      )
+    }
+
+    const owned = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-worker/durable-object-classes`,
+      { className: 'OwnedDO' }
+    )
+    expect(owned.status).toBe(201)
+    const ownedKey = owned.body.data.uniqueKey
+    const workerDelete = await call(
+      'DELETE',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-worker`
+    )
+    expect(workerDelete.status).toBe(200)
+    payload = (await desired()).payload
+    expect(payload.deletions).toContainEqual(
+      expect.objectContaining({
+        tenantId: team,
+        workerId: `${team}:del-worker`,
+        classKey: ownedKey,
+        revision: workerDelete.body.data.revision,
+      })
+    )
+    expect(
+      payload.deletions.find((d: any) => d.workerId === `${team}:del-worker` && !d.classKey)
+    ).toBeFalsy()
+    expect(
+      (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: 'del-worker' }))
+        .status
+    ).toBe(201)
+    const recreated = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-worker/durable-object-classes`,
+      { className: 'OwnedDO' }
+    )
+    expect(recreated.status).toBe(201)
+    expect(recreated.body.data.uniqueKey).not.toBe(ownedKey)
+    payload = (await desired()).payload
+    expect(
+      payload.deletions.some(
+        (d: any) =>
+          d.workerId === `${team}:del-worker` && d.classKey === recreated.body.data.uniqueKey
+      )
+    ).toBe(false)
+
+    const shared = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/del-owner/durable-object-classes`,
+      { className: 'SharedDO' }
+    )
+    expect(shared.status).toBe(201)
+    expect((await createVersion('del-owner', `owner-${suffix}`, [], true)).status).toBe(200)
+    const consumerBinding = {
+      name: 'SHARED_DO',
+      type: 'DO',
+      resourceId: `${team}:del-owner:SharedDO`,
+      permissionRead: true,
+      permissionWrite: true,
+    }
+    const consumerCreated = await createVersion(
+      'del-consumer',
+      `consumer-${suffix}`,
+      [consumerBinding],
+      true
+    )
+    expect(consumerCreated.status, JSON.stringify(consumerCreated.body)).toBe(200)
+    expect(
+      (
+        await call(
+          'DELETE',
+          `/api/v1/cells/${cell}/teams/${team}/workers/del-owner/durable-object-classes/SharedDO`
+        )
+      ).status
+    ).toBe(409)
+    expect(
+      (await call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/del-owner`)).status
+    ).toBe(409)
+
+    const consumerUnbound = await createVersion(
+      'del-consumer',
+      `consumer-unbound-${suffix}`,
+      [],
+      true
+    )
+    expect(consumerUnbound.status, JSON.stringify(consumerUnbound.body)).toBe(200)
+    expect(
+      (
+        await call(
+          'DELETE',
+          `/api/v1/cells/${cell}/teams/${team}/workers/del-owner/durable-object-classes/SharedDO`
+        )
+      ).status
+    ).toBe(200)
+    expect(
+      (await call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/del-owner`)).status
+    ).toBe(200)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/del-consumer/versions/consumer-${suffix}/activate`,
+          {}
+        )
+      ).status
+    ).toBe(409)
+
+    for (const name of ['race-owner', 'race-consumer']) {
+      expect(
+        (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name })).status
+      ).toBe(201)
+    }
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${team}/workers/race-owner/durable-object-classes`,
+          { className: 'RaceDO' }
+        )
+      ).status
+    ).toBe(201)
+    expect((await createVersion('race-owner', `race-owner-${suffix}`, [], true)).status).toBe(200)
+    const raceBinding = {
+      name: 'RACE_DO',
+      type: 'DO',
+      resourceId: `${team}:race-owner:RaceDO`,
+      permissionRead: true,
+      permissionWrite: true,
+    }
+    const raceCreated = await createVersion('race-consumer', `race-consumer-${suffix}`, [
+      raceBinding,
+    ])
+    expect(raceCreated.status, JSON.stringify(raceCreated.body)).toBe(201)
+    const [raceActivate, raceDelete] = await Promise.all([
+      call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/workers/race-consumer/versions/race-consumer-${suffix}/activate`,
+        {}
+      ),
+      call('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/race-owner`),
+    ])
+    expect(
+      [raceActivate, raceDelete].filter((result) => result.status === 200),
+      JSON.stringify({ activate: raceActivate, delete: raceDelete })
+    ).toHaveLength(1)
+  })
 })
