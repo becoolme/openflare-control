@@ -601,14 +601,58 @@ create index if not exists plane_d1_migrations_database_applied
 -- Upgrade backfill: planes that executed migrations before the ledger existed
 -- already have terminal MIGRATIONS_APPLY ops. Import their reported applied
 -- names once so a post-upgrade retry does not re-run committed schema changes.
+-- Use exactly the live ACK rule: migration execution stops at the first
+-- failure, so only the contiguous successful prefix of the migrations declared
+-- by the request is ledgered. Reports of undeclared or later names are not
+-- proof of execution. Deleted databases are excluded here too: their ledger
+-- rows cascade away with the catalog row and must never be resurrected.
+with migration_ops as (
+  select o.id, o.cell_id, o.database_id, o.payload, o.result
+    from plane_d1_ops o
+    join plane_d1_databases db
+      on db.database_id=o.database_id and db.cluster_id=o.cell_id
+   where o.kind='MIGRATIONS_APPLY'
+     and o.status in ('DONE','FAILED')
+     and jsonb_typeof(o.result->'applied')='array'
+     and jsonb_array_length(o.result->'applied') <= 512
+     and not exists (
+       select 1
+         from jsonb_array_elements(o.result->'applied') as applied_entry(value)
+        where jsonb_typeof(applied_entry.value) <> 'string'
+     )
+),
+declared as (
+  select o.id as op_id, o.cell_id, o.database_id,
+         migration_entry.ordinality,
+         migration_entry.value->>'name' as name
+    from migration_ops o
+   cross join lateral jsonb_array_elements(
+     case when jsonb_typeof(o.payload->'migrations')='array'
+       then o.payload->'migrations' else '[]'::jsonb end
+   ) with ordinality as migration_entry(value, ordinality)
+   where jsonb_typeof(migration_entry.value)='object'
+     and jsonb_typeof(migration_entry.value->'name')='string'
+),
+applied as (
+  select distinct o.id as op_id, applied_entry.name
+    from migration_ops o
+   cross join lateral jsonb_array_elements_text(o.result->'applied') as applied_entry(name)
+),
+first_gap as (
+  select d.op_id, min(d.ordinality) as ordinality
+    from declared d
+   where not exists (
+     select 1 from applied a
+      where a.op_id=d.op_id and a.name=d.name
+   )
+   group by d.op_id
+)
 insert into plane_d1_migrations (id, cell_id, database_id, name, op_id)
-select 'backfill:' || md5(o.id || ':' || n.name), o.cell_id, o.database_id, n.name, o.id
-from plane_d1_ops o
-cross join lateral jsonb_array_elements_text(
-  case when jsonb_typeof(o.result->'applied')='array'
-    then o.result->'applied' else '[]'::jsonb end
-) as n(name)
-where o.kind='MIGRATIONS_APPLY' and o.status in ('DONE','FAILED')
+select 'backfill:' || md5(d.op_id || ':' || d.name), d.cell_id, d.database_id, d.name, d.op_id
+from declared d
+join applied a on a.op_id=d.op_id and a.name=d.name
+left join first_gap gap on gap.op_id=d.op_id
+where gap.ordinality is null or d.ordinality < gap.ordinality
 on conflict (database_id, name) do nothing;
 
 create table if not exists plane_cell_metrics (
