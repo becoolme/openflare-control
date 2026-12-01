@@ -377,6 +377,15 @@ run_update() {
   echo $!
 }
 
+# The updater writes jobs, backups, the env file and generated config as
+# root-owned mode 600/700 inside the bind mounts (production hardening). On
+# Linux the host user cannot read those files directly — Docker Desktop on
+# macOS masks this — so every assertion below interrogates state through the
+# container, where access is uniform across platforms. The config root is an
+# identity bind mount, so host paths are valid inside the container.
+UPDATER_CTR=updater-drill-updater-1
+cexec() { docker exec "$UPDATER_CTR" "$@" 2>/dev/null; }
+
 wait_job() {
   # CI runners are cold and slow: pulling even small drill images, pg_dump,
   # converge-and-verify and the self-refresh handshake can stretch far beyond
@@ -384,9 +393,9 @@ wait_job() {
   # poll surfaces the live status for postmortem visibility.
   local timeout="$1" id="" status=""
   for i in $(seq 1 "$timeout"); do
-    id=$(ls "$DRILL_ROOT/.updater-state/jobs/" 2>/dev/null | sort | tail -1 | sed 's/\.json//')
+    id=$(cexec ls /state/jobs/ | sort | tail -1 | sed 's/\.json//' | tr -d '\r')
     if [ -n "$id" ]; then
-      status=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$DRILL_ROOT/.updater-state/jobs/$id.json','utf8')).status)" 2>/dev/null || echo "")
+      status=$(cexec node -e "console.log(JSON.parse(require('fs').readFileSync('/state/jobs/$id.json','utf8')).status)" || echo "")
       case "$status" in
         SUCCEEDED|FAILED|INTERRUPTED) echo "$id"; return 0;;
       esac
@@ -412,7 +421,8 @@ UPDATER_BEFORE=$(docker inspect -f '{{.Id}}' updater-drill-updater-1 2>/dev/null
 say "scenario 1: happy-path upgrade v1.0.0 -> v1.1.0"
 run_update v1.1.0
 JOB=$(wait_job 270) || { cat "$DRILL_ROOT/update-run.log"; fail "job did not reach a terminal state"; }
-JOBJSON="$DRILL_ROOT/.updater-state/jobs/${JOB}.json"
+JOBJSON="$DRILL_ROOT/jobcopy-${JOB}.json"
+cexec cat "/state/jobs/${JOB}.json" > "$JOBJSON" || fail "cannot read job state for $JOB"
 STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
 [ "$STATUS" = "SUCCEEDED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error);console.log((j.log||[]).join('\n'))"; fail "scenario 1 job status $STATUS"; }
 
@@ -425,33 +435,33 @@ echo "content ok: plane=$(version_of plane) vrt-host=$(version_of vrt-host) cons
 [ "$(docker inspect -f '{{.State.ExitCode}}' updater-drill-cell-init-1 2>/dev/null)" = "0" ] \
   || fail "cell-init did not complete successfully after the upgrade"
 
-grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not pinned to v1.1.0"
-grep -q '^UNRELATED_OPERATOR_KEY=preserve-me$' "$DRILL_ENV_FILE" || fail "unrelated env key was not preserved"
-grep -q '^DRILL_UPDATE_CONFIG=preserve-this-nonsecret-value$' "$DRILL_ENV_FILE" || fail "nonsecret upgrade config was not preserved"
+cexec grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not pinned to v1.1.0"
+cexec grep -q '^UNRELATED_OPERATOR_KEY=preserve-me$' "$DRILL_ENV_FILE" || fail "unrelated env key was not preserved"
+cexec grep -q '^DRILL_UPDATE_CONFIG=preserve-this-nonsecret-value$' "$DRILL_ENV_FILE" || fail "nonsecret upgrade config was not preserved"
 assert_file_mode_600 "$DRILL_ENV_FILE"
 [ ! -e "$DRILL_ROOT/.env" ] || fail "updater created or used a checkout-local .env"
-[ "$(cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "target reconcile hook did not run for v1.1.0"
-grep -q 'rendered drill config' "$DRILL_CONFIG_ROOT/generated/drill-config.yml" || fail "required generated config was modified"
+[ "$(cexec cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "target reconcile hook did not run for v1.1.0"
+cexec grep -q 'rendered drill config' "$DRILL_CONFIG_ROOT/generated/drill-config.yml" || fail "required generated config was modified"
 echo "external env pin/preservation and reconcile hook ok"
 
-[ -s "$DRILL_CONFIG_ROOT/image-digests.txt" ] || fail "config-root image digest record was not written"
-grep -q "openflare-plane:v1\.1\.0 .*@sha256:[a-f0-9]\{64\}" "$DRILL_CONFIG_ROOT/image-digests.txt" \
+cexec test -s "$DRILL_CONFIG_ROOT/image-digests.txt" || fail "config-root image digest record was not written"
+cexec grep -q "openflare-plane:v1\.1\.0 .*@sha256:[a-f0-9]\{64\}" "$DRILL_CONFIG_ROOT/image-digests.txt" \
   || fail "config-root digest record does not contain the v1.1.0 plane digest"
-grep -q "openflare-updater:v1\.1\.0 .*@sha256:[a-f0-9]\{64\}" "$DRILL_CONFIG_ROOT/image-digests.txt" \
+cexec grep -q "openflare-updater:v1\.1\.0 .*@sha256:[a-f0-9]\{64\}" "$DRILL_CONFIG_ROOT/image-digests.txt" \
   || fail "config-root digest record does not contain the v1.1.0 updater digest"
-if grep -q 'openflare-plane:v1\.0\.0' "$DRILL_CONFIG_ROOT/image-digests.txt"; then
+if cexec grep -q 'openflare-plane:v1\.0\.0' "$DRILL_CONFIG_ROOT/image-digests.txt"; then
   fail "config-root digest record still contains the pre-upgrade plane image"
 fi
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const entries=j.imageDigests?.target?.entries??[];if(!entries.some(e=>e.image.includes('openflare-plane:v1.1.0')&&/^sha256:[a-f0-9]{64}$/.test(e.digest)))process.exit(1)" \
   || fail "job state does not include exact target image digest evidence"
-[ "$(find "$DRILL_ROOT/.updater-state/image-digests" -type f 2>/dev/null | wc -l | tr -d ' ')" = "3" ] \
+[ "$(cexec find /state/image-digests -type f | wc -l | tr -d ' ')" = "3" ] \
   || fail "expected previous/target/converged durable digest evidence files"
 echo "image digest evidence ok: job state, durable files, and post-convergence config-root record"
 
-BACKUP=$(ls "$DRILL_ROOT/.updater-state/backups/"*-postgres.sql 2>/dev/null | head -1)
+BACKUP=$(cexec sh -c 'ls /state/backups/*-postgres.sql 2>/dev/null' | head -1 | tr -d '\r')
 [ -n "$BACKUP" ] || fail "no postgres backup written"
-grep -q "drill_marker" "$BACKUP" || fail "backup does not contain the drill marker table"
-echo "backup ok: $(wc -c < "$BACKUP" | tr -d ' ') bytes, contains drill_marker"
+cexec cat "$BACKUP" | grep -q "drill_marker" || fail "backup does not contain the drill marker table"
+echo "backup ok: $(cexec cat "$BACKUP" | wc -c | tr -d ' ') bytes, contains drill_marker"
 
 # updater self-refresh: container id must change (helper recreate). Poll —
 # the helper runs detached after the job is already recorded as succeeded.
@@ -470,11 +480,11 @@ echo "updater self-refresh ok: ${UPDATER_BEFORE:0:12} -> ${UPDATER_AFTER:0:12}"
 
 # ============================================================ scenario 2
 say "scenario 2: broken runtime upgrade v1.1.0 -> v1.2.0 (expect rollback)"
-rm -rf "$DRILL_ROOT/.updater-state/jobs"
-mkdir -p "$DRILL_ROOT/.updater-state/jobs"
+cexec sh -c 'rm -rf /state/jobs && mkdir -p /state/jobs' || fail "cannot reset drill job state"
 run_update v1.2.0
 JOB=$(wait_job 360) || { cat "$DRILL_ROOT/update-run.log"; fail "job did not reach a terminal state"; }
-JOBJSON="$DRILL_ROOT/.updater-state/jobs/${JOB}.json"
+JOBJSON="$DRILL_ROOT/jobcopy-${JOB}.json"
+cexec cat "/state/jobs/${JOB}.json" > "$JOBJSON" || fail "cannot read job state for $JOB"
 STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
 [ "$STATUS" = "FAILED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error,(j.log||[]).join('\n'))"; fail "scenario 2 expected FAILED, got $STATUS"; }
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log('job error:',j.error)"
@@ -489,25 +499,25 @@ node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(j.
 sleep 8
 [ "$(version_of vrt-host)" = "v1.1.0" ] || fail "rollback did not restore vrt-host v1.1.0 (got $(version_of vrt-host))"
 [ "$(version_of plane)" = "v1.1.0" ] || fail "rollback did not restore plane v1.1.0"
-grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not rolled back to v1.1.0"
-[ "$(cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "rollback reconcile hook did not restore v1.1.0 generated state"
+cexec grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not rolled back to v1.1.0"
+[ "$(cexec cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "rollback reconcile hook did not restore v1.1.0 generated state"
 [ "$(docker inspect -f '{{.State.ExitCode}}' updater-drill-cell-init-1 2>/dev/null)" = "0" ] \
   || fail "rollback cell-init did not complete successfully"
-grep -q "openflare-plane:v1\.1\.0 .*@sha256:[a-f0-9]\{64\}" "$DRILL_CONFIG_ROOT/image-digests.txt" \
+cexec grep -q "openflare-plane:v1\.1\.0 .*@sha256:[a-f0-9]\{64\}" "$DRILL_CONFIG_ROOT/image-digests.txt" \
   || fail "rollback did not restore the v1.1.0 digest record"
-if grep -q 'openflare-plane:v1\.2\.0' "$DRILL_CONFIG_ROOT/image-digests.txt"; then
+if cexec grep -q 'openflare-plane:v1\.2\.0' "$DRILL_CONFIG_ROOT/image-digests.txt"; then
   fail "rollback digest record contains the failed v1.2.0 plane image"
 fi
 echo "rollback ok: vrt-host=$(version_of vrt-host) plane=$(version_of plane), env/generated config/digests reverted"
 
 # ============================================================ scenario 3
 say "scenario 3: missing required env/config in v1.3.0 fails closed before mutation"
-BACKUP_COUNT_BEFORE=$(find "$DRILL_ROOT/.updater-state/backups" -type f 2>/dev/null | wc -l | tr -d ' ')
-rm -rf "$DRILL_ROOT/.updater-state/jobs"
-mkdir -p "$DRILL_ROOT/.updater-state/jobs"
+BACKUP_COUNT_BEFORE=$(cexec find /state/backups -type f | wc -l | tr -d ' ')
+cexec sh -c 'rm -rf /state/jobs && mkdir -p /state/jobs' || fail "cannot reset drill job state"
 run_update v1.3.0
 JOB=$(wait_job 135) || { cat "$DRILL_ROOT/update-run.log"; fail "preflight job did not reach a terminal state"; }
-JOBJSON="$DRILL_ROOT/.updater-state/jobs/${JOB}.json"
+JOBJSON="$DRILL_ROOT/jobcopy-${JOB}.json"
+cexec cat "/state/jobs/${JOB}.json" > "$JOBJSON" || fail "cannot read job state for $JOB"
 STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
 [ "$STATUS" = "FAILED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error,(j.log||[]).join('\n'))"; fail "scenario 3 expected FAILED, got $STATUS"; }
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(j.step!=='preflight')process.exit(1)" \
@@ -516,14 +526,14 @@ node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!j
   || fail "preflight error does not name the missing env key"
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!j.error.includes('missing-config.yml'))process.exit(1)" \
   || fail "preflight error does not name the missing config file"
-BACKUP_COUNT_AFTER=$(find "$DRILL_ROOT/.updater-state/backups" -type f 2>/dev/null | wc -l | tr -d ' ')
+BACKUP_COUNT_AFTER=$(cexec find /state/backups -type f | wc -l | tr -d ' ')
 [ "$BACKUP_COUNT_BEFORE" = "$BACKUP_COUNT_AFTER" ] || fail "fail-closed preflight created a backup"
 [ "$(git -C "$DRILL_ROOT" describe --tags --exact-match HEAD 2>/dev/null)" = "v1.1.0" ] || fail "fail-closed preflight changed the git checkout"
-grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "fail-closed preflight changed the env pin"
-if grep -q '^DRILL_MISSING_ENV=' "$DRILL_ENV_FILE"; then
+cexec grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "fail-closed preflight changed the env pin"
+if cexec grep -q '^DRILL_MISSING_ENV=' "$DRILL_ENV_FILE"; then
   fail "preflight or reconcile added the missing env key automatically"
 fi
-[ ! -e "$DRILL_CONFIG_ROOT/generated/missing-config.yml" ] || fail "preflight created the missing config file"
+! cexec test -e "$DRILL_CONFIG_ROOT/generated/missing-config.yml" || fail "preflight created the missing config file"
 [ "$(version_of plane)" = "v1.1.0" ] || fail "fail-closed preflight mutated running services"
 echo "fail-closed preflight ok: no backup, checkout, env, generated-config or service mutation"
 
