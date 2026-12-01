@@ -9,6 +9,8 @@ import {
   VrtControlError,
   missingCapabilities,
   serializeBinding,
+  validAssetsBasePath,
+  validRunWorkerFirstRules,
   requiredCapabilities,
   workerDoClassNameSchema,
   bundleKeyFor,
@@ -23,6 +25,8 @@ import {
   type AdminDeps,
   claimHostname,
   digest,
+  doClassLockKey,
+  doWorkerLockKey,
   key,
   mapWorker,
   parse,
@@ -97,6 +101,9 @@ export const versionBody = z
       .strict()
       .nullable()
       .optional(),
+    // CF deploy `--tag`: user label exposed through versionMetadata.
+    // Bounded because it becomes part of the immutable version record.
+    tag: z.string().max(128).optional(),
     // CF `[version_metadata]`: env binding name for `{id, tag, timestamp}`.
     versionMetadata: key.nullable().optional(),
     // Tail consumers are resolved worker ids (`team:name`), same team/cell.
@@ -138,7 +145,22 @@ export const versionBody = z
       .optional(),
     assetsRouting: z.enum(['ASSETS_FIRST', 'WORKER_FIRST']).nullable().optional(),
     assetsRunWorkerFirst: z.array(z.string()).optional(),
+    assetsBasePath: z.string().max(1024).refine(validAssetsBasePath).nullable().optional(),
     exportedClassNames: z.array(workerDoClassNameSchema).optional(),
+    // Additive Durable Object declarations for this worker. Deploy may
+    // create missing classes, but never rewrites an existing storage key or
+    // flips the storage surface of a class already declared plane-side.
+    durableObjectClasses: z
+      .array(
+        z
+          .object({
+            className: workerDoClassNameSchema,
+            enableSql: z.boolean(),
+          })
+          .strict()
+      )
+      .max(64)
+      .optional(),
   })
   .strict()
 
@@ -193,6 +215,136 @@ type TransactionalVersionStore = {
   ): ReturnType<AdminDeps['store']['cellCapabilities']>
 }
 
+type BindingLockShape = {
+  readonly type?: string
+  readonly resourceId?: string
+  readonly storeId?: string
+  readonly secretName?: string
+}
+
+type VersionAdmissionLockShape = {
+  readonly bindings: readonly BindingLockShape[]
+  readonly queueConsumers?:
+    readonly { readonly queueId: string; readonly deadLetterQueueId?: string | null }[] | null
+  readonly durableObjectClasses?: readonly { readonly className: string }[]
+}
+
+/** The exact advisory keys shared with the resource lifecycle routes. The
+ * keys are sorted once for every transaction so multi-resource admissions
+ * acquire them in one canonical order. */
+function versionAdmissionLockKeys(workerId: string, body: VersionAdmissionLockShape): string[] {
+  const keys = new Set<string>()
+  const teamIdPrefix = workerId.slice(0, workerId.indexOf(':'))
+  for (const binding of body.bindings) {
+    if (typeof binding.resourceId === 'string') {
+      if (binding.type === 'K2') keys.add(`k2-stream:${binding.resourceId}`)
+      if (binding.type === 'HYPERDRIVE') keys.add(`hyperdrive:${binding.resourceId}`)
+      if (binding.type === 'D1') keys.add(`d1:${binding.resourceId}`)
+      if (binding.type === 'QUEUE') keys.add(`queue:${binding.resourceId}`)
+      if (binding.type === 'VECTORIZE') keys.add(`vectorize:${binding.resourceId}`)
+      if (binding.type === 'PG') keys.add(`pg:${binding.resourceId}`)
+      if (binding.type === 'DO') {
+        const sep = binding.resourceId.lastIndexOf(':')
+        keys.add(doClassLockKey(binding.resourceId))
+        if (sep > 0) keys.add(doWorkerLockKey(binding.resourceId.slice(0, sep)))
+      }
+    }
+    if (
+      binding.type === 'SECRETS_STORE' &&
+      typeof binding.storeId === 'string' &&
+      typeof binding.secretName === 'string'
+    ) {
+      keys.add(`secrets-store:${teamIdPrefix}:${binding.storeId}:${binding.secretName}`)
+    }
+    if (binding.type === 'ASSETS') keys.add(`plane-assets:${teamIdPrefix}`)
+  }
+  for (const consumer of body.queueConsumers ?? []) {
+    keys.add(`queue:${consumer.queueId}`)
+    if (typeof consumer.deadLetterQueueId === 'string') {
+      keys.add(`queue:${consumer.deadLetterQueueId}`)
+    }
+  }
+  for (const declaration of body.durableObjectClasses ?? []) {
+    keys.add(doClassLockKey(`${workerId}:${declaration.className}`))
+    keys.add(doWorkerLockKey(workerId))
+  }
+  return [...keys].sort()
+}
+
+/** Activation does not need storage-catalog locks for inactive-version
+ * references (resource deletion is already referenced-version aware). DO
+ * classes and assets are different: inactive versions deliberately do not
+ * pin them forever, so activation rechecks them under their lifecycle locks. */
+function versionActivationLockKeys(
+  teamIdValue: string,
+  version: { readonly bindings?: readonly BindingLockShape[] }
+): string[] {
+  const keys = new Set<string>()
+  for (const binding of version.bindings ?? []) {
+    if (binding.type === 'ASSETS') keys.add(`plane-assets:${teamIdValue}`)
+    if (binding.type !== 'DO' || typeof binding.resourceId !== 'string') continue
+    const sep = binding.resourceId.lastIndexOf(':')
+    keys.add(doClassLockKey(binding.resourceId))
+    if (sep > 0) keys.add(doWorkerLockKey(binding.resourceId.slice(0, sep)))
+  }
+  return [...keys].sort()
+}
+
+/** Acquire the same locks inside the cell transaction. Most resources use
+ * hashtextextended to interoperate with `withAdvisoryLocks`; plane-assets is
+ * the older hashtext lock shared with the asset upload/claim path. */
+async function acquireAdvisoryXactLocks(
+  client: PoolClient,
+  keys: readonly string[]
+): Promise<void> {
+  for (const key of [...new Set(keys)].sort()) {
+    if (key.startsWith('plane-assets:')) {
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [key])
+    } else {
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [key])
+    }
+  }
+}
+
+function lockWorkerEnvAndKeysBeforeCell(
+  workerId: string,
+  keys: readonly string[]
+): (client: PoolClient) => Promise<void> {
+  return async (client) => {
+    // The git artifact path takes the env lock before admission/resource
+    // locks and then the cell lock. Keep the same global order here.
+    await lockWorkerEnvBeforeCell(workerId)(client)
+    await acquireAdvisoryXactLocks(client, keys)
+  }
+}
+
+/** Recheck asset manifests inside the activation transaction, after the
+ * team asset advisory lock has been acquired. Inactive versions do not pin
+ * asset rows forever, so activation is the last fail-closed boundary. */
+async function assertAssetBindingsInTransaction(
+  deps: AdminDeps,
+  client: PoolClient,
+  teamIdValue: string,
+  bindings: readonly { type?: string; resourceId?: string }[]
+): Promise<void> {
+  for (const binding of bindings) {
+    if (binding.type !== 'ASSETS' || typeof binding.resourceId !== 'string') continue
+    if (!deps.assetStore) {
+      throw new VrtControlError(409, 'Asset store is not configured')
+    }
+    const claimed = await client.query(
+      'select 1 from plane_asset_manifests where team_id=$1 and digest=$2 limit 1',
+      [teamIdValue, binding.resourceId]
+    )
+    if (
+      claimed.rows.length === 0 ||
+      !(await deps.assetStore.hasManifest(teamIdValue, binding.resourceId))
+    ) {
+      throw new VrtControlError(409, 'Asset manifest is no longer uploaded')
+    }
+  }
+}
+
 /**
  * Create a version only when its content-addressed bundle has actually been
  * uploaded. A version row that references missing bytes would fail later at
@@ -211,6 +363,12 @@ async function createVersionInTransaction(
   const qrows = async (sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> =>
     (await client.query(sql, params)).rows as Record<string, unknown>[]
   const store = deps.store as unknown as TransactionalVersionStore
+
+  // Serialize admission with the resource lifecycle writers before any
+  // catalog write. Deploy callers normally pre-acquire the same keys before
+  // the cell lock; reacquiring them here is harmless and keeps standalone
+  // version creation and the git artifact transaction on the same contract.
+  await acquireAdvisoryXactLocks(client, versionAdmissionLockKeys(workerId, body))
 
   const [bundle] = await qrows('select bytes from plane_bundle_objects where digest=$1', [
     body.bundleSha256,
@@ -259,6 +417,102 @@ async function createVersionInTransaction(
   ])) as { team_id: string; cluster_id: string }[]
   if (!owner) throw new VrtControlError(404, 'Worker not found')
 
+  for (const binding of body.bindings) {
+    if (binding.type !== 'K2' || typeof binding.resourceId !== 'string') continue
+    const [stream] = await qrows(
+      `select 1 from plane_k2_streams
+        where stream_id=$1 and team_id=$2 and cluster_id=$3`,
+      [binding.resourceId, owner.team_id, owner.cluster_id]
+    )
+    if (!stream) throw new VrtControlError(400, 'K2 stream is not declared')
+    const [deleting] = await qrows(
+      `select 1 from plane_cell_ops
+        where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
+          and payload->>'kind'='k2'
+        limit 1`,
+      [owner.cluster_id, binding.resourceId]
+    )
+    if (deleting) throw new VrtControlError(400, 'K2 stream deletion is pending')
+  }
+
+  const assertNoPendingDrop = async (
+    kind: 'd1' | 'queue' | 'k2',
+    resourceId: string,
+    label: string
+  ): Promise<void> => {
+    const [deleting] = await qrows(
+      `select 1 from plane_cell_ops
+        where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
+          and payload->>'kind'=$3
+        limit 1`,
+      [owner.cluster_id, resourceId, kind]
+    )
+    if (deleting) throw new VrtControlError(400, `${label} deletion is pending`)
+  }
+
+  for (const binding of body.bindings) {
+    if (binding.type !== 'D1' || typeof binding.resourceId !== 'string') continue
+    const [database] = await qrows(
+      `select 1 from plane_d1_databases
+        where database_id=$1 and team_id=$2 and cluster_id=$3`,
+      [binding.resourceId, owner.team_id, owner.cluster_id]
+    )
+    if (!database) throw new VrtControlError(400, 'D1 database is not declared')
+    await assertNoPendingDrop('d1', binding.resourceId, 'D1 database')
+  }
+
+  for (const binding of body.bindings) {
+    if (binding.type !== 'QUEUE' || typeof binding.resourceId !== 'string') continue
+    const [queue] = await qrows(
+      `select 1 from plane_queues
+        where queue_id=$1 and team_id=$2 and cluster_id=$3`,
+      [binding.resourceId, owner.team_id, owner.cluster_id]
+    )
+    if (!queue) throw new VrtControlError(400, 'Queue is not declared')
+    await assertNoPendingDrop('queue', binding.resourceId, 'Queue')
+  }
+
+  for (const binding of body.bindings) {
+    if (binding.type !== 'HYPERDRIVE' || typeof binding.resourceId !== 'string') continue
+    const targetId = binding.resourceId.startsWith('vrtdb:')
+      ? binding.resourceId.slice('vrtdb:'.length)
+      : ''
+    if (!/^[0-9a-f]{26}$/.test(targetId)) {
+      throw new VrtControlError(
+        400,
+        'Hyperdrive binding must reference a plane hyperdrive resource'
+      )
+    }
+    const [hyperdrive] = await qrows(
+      `select credential_user, credential_password from plane_hyperdrives
+        where hyperdrive_id=$1 and team_id=$2 and cluster_id=$3`,
+      [targetId, owner.team_id, owner.cluster_id]
+    )
+    if (!hyperdrive) throw new VrtControlError(400, 'Hyperdrive resource is not declared')
+    if (!hyperdrive.credential_user || !hyperdrive.credential_password) {
+      throw new VrtControlError(400, 'Hyperdrive credential is not configured')
+    }
+  }
+
+  for (const binding of body.bindings) {
+    if (binding.type !== 'PG' || typeof binding.resourceId !== 'string') continue
+    const targetId = binding.resourceId.startsWith('vrtpg:')
+      ? binding.resourceId.slice('vrtpg:'.length)
+      : ''
+    if (!/^[0-9a-f]{26}$/.test(targetId)) {
+      throw new VrtControlError(400, 'PG binding must reference a plane PG tenant resource')
+    }
+    const [tenant] = await qrows(
+      `select credential_token from plane_pg_tenants
+        where pg_id=$1 and team_id=$2 and cluster_id=$3`,
+      [targetId, owner.team_id, owner.cluster_id]
+    )
+    if (!tenant) throw new VrtControlError(400, 'PG tenant resource is not declared')
+    if (!tenant.credential_token) {
+      throw new VrtControlError(400, 'PG tenant credential is not configured')
+    }
+  }
+
   // `nullable().optional()` inputs must reach the store as explicit nulls:
   // computeDesired distinguishes `null` from `undefined` while validating.
   const queueConsumers = (body.queueConsumers ?? []).map((c) => ({
@@ -281,12 +535,14 @@ async function createVersionInTransaction(
     if (String(queue.name) !== consumer.queueName) {
       throw new VrtControlError(400, 'Queue consumer name does not match the target queue')
     }
+    await assertNoPendingDrop('queue', consumer.queueId, 'Queue')
     if (consumer.deadLetterQueueId !== null) {
       const [dlq] = await qrows(
         'select 1 from plane_queues where queue_id=$1 and team_id=$2 and cluster_id=$3',
         [consumer.deadLetterQueueId, owner.team_id, owner.cluster_id]
       )
       if (!dlq) throw new VrtControlError(400, 'Dead-letter queue not found')
+      await assertNoPendingDrop('queue', consumer.deadLetterQueueId, 'Dead-letter queue')
     }
   }
 
@@ -314,6 +570,45 @@ async function createVersionInTransaction(
     }
   }
 
+  const declaredDoClasses = body.durableObjectClasses ?? []
+  if (new Set(declaredDoClasses.map((row) => row.className)).size !== declaredDoClasses.length) {
+    throw new VrtControlError(400, 'Durable Object class is declared more than once')
+  }
+  const declaredMode = new Map(declaredDoClasses.map((row) => [row.className, row.enableSql]))
+  for (const className of body.exportedClassNames ?? []) {
+    if (declaredMode.get(className) === false) {
+      throw new VrtControlError(
+        400,
+        `Durable Object class storage mode is contradictory: ${className}`
+      )
+    }
+  }
+  // Additive deploy declarations create rows in canonical order inside the
+  // caller's transaction. They never rewrite a server-minted key and never
+  // flip an existing class's storage surface.
+  for (const declaration of [...declaredDoClasses].sort((left, right) =>
+    left.className < right.className ? -1 : left.className > right.className ? 1 : 0
+  )) {
+    await client.query(
+      `insert into plane_do_classes (worker_id, class_name, unique_key, enable_sql)
+       values ($1,$2,$3,$4) on conflict (worker_id, class_name) do nothing`,
+      [workerId, declaration.className, randomBytes(32).toString('hex'), declaration.enableSql]
+    )
+    const [stored] = await qrows(
+      'select enable_sql from plane_do_classes where worker_id=$1 and class_name=$2',
+      [workerId, declaration.className]
+    )
+    if (!stored) {
+      throw new VrtControlError(500, 'Durable Object class declaration was not persisted')
+    }
+    if ((stored.enable_sql === true) !== declaration.enableSql) {
+      throw new VrtControlError(
+        409,
+        `Durable Object class storage mode does not match the declared class: ${declaration.className}`
+      )
+    }
+  }
+
   // `exportedClassNames` predates the class resource API. Keep it as an
   // alias that declares the classes instead of silently ignoring it.
   // Declare classes in canonical order: now that admission runs inside the
@@ -333,11 +628,18 @@ async function createVersionInTransaction(
     const declaringId = sep === -1 ? '' : binding.resourceId.slice(0, sep)
     const className = sep === -1 ? '' : binding.resourceId.slice(sep + 1)
     const [declaringWorker] = await qrows(
-      'select id from plane_workers where id=$1 and team_id=$2 and cluster_id=$3',
+      `select id, status, active_version_id from plane_workers
+        where id=$1 and team_id=$2 and cluster_id=$3`,
       [declaringId, owner.team_id, owner.cluster_id]
     )
     if (!declaringWorker) {
       throw new VrtControlError(400, 'DO binding declaring worker is not in this team/cell')
+    }
+    if (
+      declaringId !== workerId &&
+      (declaringWorker.status !== 'ACTIVE' || declaringWorker.active_version_id == null)
+    ) {
+      throw new VrtControlError(400, 'DO binding target worker is not active')
     }
     const [declared] = await qrows(
       'select 1 from plane_do_classes where worker_id=$1 and class_name=$2',
@@ -374,6 +676,14 @@ async function createVersionInTransaction(
     ) {
       throw new VrtControlError(400, 'Vectorize binding does not match the declared index')
     }
+    const [purging] = await qrows(
+      `select 1 from plane_cell_ops
+        where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING' and resource_key=$2
+          and payload->>'storage'='vectorize'
+        limit 1`,
+      [owner.cluster_id, binding.resourceId]
+    )
+    if (purging) throw new VrtControlError(400, 'Vectorize index deletion is pending')
   }
 
   for (const binding of body.bindings) {
@@ -397,13 +707,16 @@ async function createVersionInTransaction(
     if (!secret) throw new VrtControlError(400, 'Secrets Store secret is not declared')
   }
 
+  const assetsBasePath = (body.assetsBasePath ?? '/') === '/' ? null : (body.assetsBasePath ?? null)
+
   for (const binding of body.bindings) {
     try {
       serializeBinding(
         binding as unknown as VrtBindingRecord,
         workerId,
         body.assetsRouting ?? null,
-        body.assetsRunWorkerFirst ?? []
+        body.assetsRunWorkerFirst ?? [],
+        assetsBasePath
       )
     } catch (error) {
       throw new VrtControlError(
@@ -417,10 +730,14 @@ async function createVersionInTransaction(
 
   for (const binding of body.bindings) {
     if (binding.type !== 'ASSETS' || typeof binding.resourceId !== 'string') continue
-    if (
-      deps.assetStore &&
-      !(await deps.assetStore.hasManifest(owner.team_id, binding.resourceId))
-    ) {
+    if (!deps.assetStore) {
+      throw new VrtControlError(409, 'Asset store is not configured')
+    }
+    const [claimed] = await qrows(
+      'select 1 from plane_asset_manifests where team_id=$1 and digest=$2 limit 1',
+      [owner.team_id, binding.resourceId]
+    )
+    if (!claimed || !(await deps.assetStore.hasManifest(owner.team_id, binding.resourceId))) {
       throw new VrtControlError(400, 'Asset manifest is not uploaded')
     }
   }
@@ -487,6 +804,24 @@ async function createVersionInTransaction(
     claimEnvName(String(workflow.binding), 'workflow')
   }
 
+  if (assetsBasePath !== null && body.assetsRouting == null) {
+    throw new VrtControlError(400, 'assetsBasePath requires assets routing')
+  }
+  const assetsBindingCount = body.bindings.filter((binding) => binding.type === 'ASSETS').length
+  const assetsRunWorkerFirst = body.assetsRunWorkerFirst ?? []
+  if (body.assetsRouting != null && assetsBindingCount !== 1) {
+    throw new VrtControlError(400, 'assets routing requires exactly one ASSETS binding')
+  }
+  if (assetsRunWorkerFirst.length > 0 && body.assetsRouting == null) {
+    throw new VrtControlError(400, 'assetsRunWorkerFirst requires assets routing')
+  }
+  if (body.assetsRouting === 'WORKER_FIRST' && assetsRunWorkerFirst.length > 0) {
+    throw new VrtControlError(400, 'WORKER_FIRST assets routing cannot carry rule lists')
+  }
+  if (assetsRunWorkerFirst.length > 0 && !validRunWorkerFirstRules(assetsRunWorkerFirst)) {
+    throw new VrtControlError(400, 'Invalid assetsRunWorkerFirst rules')
+  }
+
   const fp = sha256(
     JSON.stringify({
       bindings: body.bindings,
@@ -500,12 +835,14 @@ async function createVersionInTransaction(
       queueConsumers,
       tailConsumers,
       streamingTailConsumers,
+      tag: body.tag ?? '',
       versionMetadata: body.versionMetadata ?? null,
       observability: body.observability ?? null,
       cache: body.cache ?? null,
       jsonVars,
       assetsRouting: body.assetsRouting ?? null,
       assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
+      assetsBasePath,
       exportedClassNames: body.exportedClassNames ?? [],
     })
   )
@@ -529,12 +866,14 @@ async function createVersionInTransaction(
     queueConsumers,
     tailConsumers: tailConsumers.length > 0 ? tailConsumers : undefined,
     streamingTailConsumers: streamingTailConsumers.length > 0 ? streamingTailConsumers : undefined,
+    tag: body.tag ?? '',
     versionMetadata: body.versionMetadata ?? null,
     observability: body.observability ?? null,
     cache: body.cache ?? null,
     jsonVars: Object.keys(jsonVars).length > 0 ? jsonVars : null,
     assetsRouting: body.assetsRouting ?? null,
     assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
+    assetsBasePath,
     exportedClassNames: body.exportedClassNames,
     createdById: 'plane-api',
   }
@@ -665,9 +1004,13 @@ async function activateVersionWithVarsAndPublish(
         versionId: version.versionId,
         requestTeamId: teamIdValue,
       },
-      beforeCellLock: lockWorkerEnvBeforeCell(workerIdToActivate),
+      beforeCellLock: lockWorkerEnvAndKeysBeforeCell(
+        workerIdToActivate,
+        versionActivationLockKeys(teamIdValue, version)
+      ),
     },
-    async (_client, tx) => {
+    async (client, tx) => {
+      await assertAssetBindingsInTransaction(deps, client, teamIdValue, version.bindings ?? [])
       await activateVersionInTransaction(tx, teamIdValue, workerIdToActivate, version)
     }
   )
@@ -919,9 +1262,10 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         cellId: cell,
         cause: 'DELETE',
         target: { workerId: id, requestTeamId: team },
-        beforeCellLock: lockWorkerEnvBeforeCell(id),
+        allocateRevisionFirst: true,
+        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(id, [doWorkerLockKey(id)]),
       },
-      async (client) => {
+      async (client, tx, publicationRevision) => {
         // Lock the worker before any dependency predicate is evaluated. An
         // activation that references this worker takes a SHARE lock on the same
         // row; whichever transaction wins the row-lock race rechecks the other
@@ -944,21 +1288,13 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         if (transferSource.rows.length > 0) {
           throw new VrtControlError(409, 'Worker is a DO class transfer source')
         }
-        const deleted = await client.query(
-          'delete from plane_workers where id=$1 and cluster_id=$2',
-          [id, cell]
-        )
-        if ((deleted.rowCount ?? 0) !== 1) {
-          throw new VrtControlError(
-            500,
-            'worker deletion did not delete exactly one row',
-            'VRT_WORKER_DELETE_ROW_COUNT_INVALID'
-          )
+        if (publicationRevision === null) {
+          throw new Error('worker deletion requires a publication revision')
         }
-        // Ops for this worker (WF_*, worker-scoped) key on the deterministic
-        // `team:name` id — leave them and a same-named worker inherits the
-        // dead worker's queued/resulted ops.
-        await client.query('delete from plane_cell_ops where worker_id=$1', [id])
+        await tx.deleteWorker(id, [], {
+          revision: publicationRevision,
+          actorId: 'plane-admin',
+        })
       }
     )
     return c.json({ data: { deleted: true, revision: mutation.revision } })
@@ -996,6 +1332,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     )
     if (!worker) throw new VrtControlError(404, 'Worker not found')
     const body = parse(deployBody, await readJson(c))
+    const admissionKeys = versionAdmissionLockKeys(id, body)
     if (body.publish && !deps.signing) {
       throw new VrtControlError(501, 'Signing is not configured')
     }
@@ -1010,7 +1347,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           versionId: result.version.versionId,
           requestTeamId: team,
         }),
-        beforeCellLock: lockWorkerEnvBeforeCell(id),
+        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(id, admissionKeys),
       },
       async (client, tx) => {
         const { version, created } = await createVersion(deps, id, body, { client })
@@ -1119,6 +1456,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       mainModule,
       modules: sourceModules.map((m) => m.name),
     }
+    const admissionKeys = versionAdmissionLockKeys(id, baseVersionInput)
     const mutation = await mutateCellAndPublish<DeployMutationResult>(
       deps,
       {
@@ -1130,7 +1468,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           versionId: result.version.versionId,
           requestTeamId: team,
         }),
-        beforeCellLock: lockWorkerEnvBeforeCell(id),
+        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(id, admissionKeys),
       },
       async (client, tx) => {
         const versionInput = { ...baseVersionInput }

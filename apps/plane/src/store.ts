@@ -7,9 +7,11 @@
  * audit) are intentionally unimplemented and answer 501 through the proxy
  * below instead of pretending to work.
  */
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
+  VRT_DO_TOMBSTONE_MAX,
+  VRT_DO_TOMBSTONE_RETENTION_MS,
   VrtControlError,
   type VrtAckStatus,
   type VrtAckTenantFailure,
@@ -20,6 +22,7 @@ import {
   type VrtCellWorkerView,
   type VrtControlStore,
   type VrtCreateVersionInput,
+  type VrtDoMigrationInput,
   type VrtStoreHostname,
   type VrtStorePublication,
   type VrtStorePublicationDetail,
@@ -29,6 +32,39 @@ import {
 import { claimHostname, normalizeHostname } from './hostnames.js'
 
 type Row = Record<string, unknown>
+
+/** Ledger rule for MIGRATIONS_APPLY acks: the cell executes migrations in
+ * payload order and stops at the first failure, so only the reported prefix of
+ * names declared by that op may be recorded. Undeclared or skipped reports are
+ * dropped fail-closed; FAILED acks still carry their committed prefix. */
+export function migrationLedgerNames(
+  payload: unknown,
+  result: unknown
+): { names: string[]; dropped: number } {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    return { names: [], dropped: 0 }
+  }
+  const applied = (result as { applied?: unknown }).applied
+  if (
+    !Array.isArray(applied) ||
+    applied.length > 512 ||
+    applied.some((name) => typeof name !== 'string')
+  ) {
+    return { names: [], dropped: 0 }
+  }
+  const declared = Array.isArray((payload as { migrations?: unknown })?.migrations)
+    ? ((payload as { migrations: Array<{ name?: unknown }> }).migrations
+        .map((migration) => migration.name)
+        .filter((name): name is string => typeof name === 'string') ?? [])
+    : []
+  const reported = new Set(applied)
+  const names: string[] = []
+  for (const name of declared) {
+    if (!reported.has(name)) break
+    names.push(name)
+  }
+  return { names, dropped: Math.max(0, applied.length - names.length) }
+}
 
 const mapWorker = (r: Row): VrtStoreWorker => ({
   id: r.id as string,
@@ -186,14 +222,25 @@ export class PlaneStore {
     return r ? mapWorker(r) : null
   }
 
-  async findDatabaseTeamId(): Promise<string | null> {
-    return null
+  async findDatabaseTeamId(databaseId: string): Promise<string | null> {
+    const targetId = databaseId.startsWith('vrtpg:')
+      ? databaseId.slice('vrtpg:'.length)
+      : databaseId
+    const [row] = await this.rows('select team_id from plane_pg_tenants where pg_id=$1', [targetId])
+    return row ? String(row.team_id) : null
   }
   async findVrtD1DatabaseScope(): Promise<{ teamId: string; clusterId: string } | null> {
     return null
   }
   async findVrtQueueScope(): Promise<{ teamId: string; clusterId: string } | null> {
     return null
+  }
+  async findVrtK2Scope(streamId: string): Promise<{ teamId: string; clusterId: string } | null> {
+    const [row] = await this.rows(
+      'select team_id, cluster_id from plane_k2_streams where stream_id=$1',
+      [streamId]
+    )
+    return row ? { teamId: String(row.team_id), clusterId: String(row.cluster_id) } : null
   }
   async listDoClasses(): Promise<readonly never[]> {
     return []
@@ -303,6 +350,7 @@ export class PlaneStore {
       queueConsumers: input.queueConsumers ?? [],
       tailConsumers: input.tailConsumers ?? null,
       streamingTailConsumers: input.streamingTailConsumers ?? null,
+      tag: input.tag ?? '',
       versionMetadata: input.versionMetadata ?? null,
       observability: input.observability ?? null,
       cache: input.cache ?? null,
@@ -311,6 +359,7 @@ export class PlaneStore {
       runtimeConfigDigest: input.runtimeConfigDigest,
       assetsRouting: input.assetsRouting ?? null,
       assetsRunWorkerFirst: input.assetsRunWorkerFirst ?? [],
+      assetsBasePath: input.assetsBasePath ?? null,
       exportedClassNames: input.exportedClassNames ?? null,
       status: 'UPLOADED',
       statusReason: null,
@@ -469,6 +518,7 @@ export class PlaneStore {
     totalBytes?: number
     quotaBytes?: number
     legacyManifestBytes?: number
+    validateObjects?: () => Promise<void>
   }): Promise<void> {
     const total =
       input.totalBytes ??
@@ -492,6 +542,7 @@ export class PlaneStore {
       ) {
         throw new VrtControlError(409, 'Asset quota exceeded')
       }
+      await input.validateObjects?.()
       await client.query(
         `insert into plane_asset_manifests
            (team_id, digest, total_bytes, objects, last_referenced_at)
@@ -648,19 +699,50 @@ class PlaneCellTx {
     status: string
     result: unknown
     error: string | null
-  }): Promise<{ databaseId: string; kind: string; payload: unknown } | null> {
+  }): Promise<{ id: string; databaseId: string; kind: string; payload: unknown } | null> {
     const [r] = await this.rows(
       `update plane_d1_ops set status=$1, result=$2::jsonb, error=$3
         where cell_id=$4 and seq=$5 and status='PENDING'
-        returning database_id, kind, payload`,
+        returning id, database_id, kind, payload`,
       [input.status, input.result ?? null, input.error, this.clusterId, input.seq]
     )
     if (!r) return null
-    return {
+    const op = {
+      id: String(r.id),
       databaseId: String(r.database_id),
       kind: String(r.kind),
       payload: r.payload,
     }
+    if (op.kind === 'MIGRATIONS_APPLY' && (input.status === 'DONE' || input.status === 'FAILED')) {
+      // Serialize with migration dispatch, which takes the same database row
+      // lock while it filters the ledger and inserts/reuses an op. The row may
+      // already be gone after a successful DROP; then there is no database left
+      // whose future incarnation could reuse this ledger.
+      const locked = await this.rows(
+        'select 1 from plane_d1_databases where database_id=$1 and cluster_id=$2 for update',
+        [op.databaseId, this.clusterId]
+      )
+      if (locked.length > 0) {
+        const ledger = migrationLedgerNames(op.payload, input.result)
+        if (ledger.dropped > 0) {
+          console.warn('[openflare-plane] d1 migration ack outside payload prefix dropped', {
+            cellId: this.clusterId,
+            opId: op.id,
+            databaseId: op.databaseId,
+            dropped: ledger.dropped,
+          })
+        }
+        for (const name of ledger.names) {
+          await this.rows(
+            `insert into plane_d1_migrations (id, cell_id, database_id, name, op_id)
+             values ($1,$2,$3,$4,$5)
+             on conflict (database_id, name) do nothing`,
+            [randomUUID(), this.clusterId, op.databaseId, name, op.id]
+          )
+        }
+      }
+    }
+    return op
   }
 
   async applyD1Writer(input: {
@@ -857,17 +939,318 @@ class PlaneCellTx {
     }
   }
 
-  async applyDoClasses(): Promise<readonly never[]> {
-    return []
+  private async assertDoNotReferenced(workerId: string, className: string): Promise<void> {
+    const referenced = await this.rows(
+      `select 1
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and binding->>'type'='DO'
+          and binding->>'resourceId' = $2 || ':' || $3
+        limit 1`,
+      [this.clusterId, workerId, className]
+    )
+    if (referenced.length > 0) {
+      throw new VrtControlError(409, 'Durable Object class is referenced by an active version')
+    }
   }
+
+  private async assertTransferNotActivelyReferenced(
+    sourceWorkerId: string,
+    sourceClassName: string
+  ): Promise<void> {
+    const referenced = await this.rows(
+      `select 1
+         from plane_workers w
+         join plane_versions v
+           on v.worker_id=w.id and v.version_id=w.active_version_id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and binding->>'type'='DO'
+          and binding->>'resourceId' = $2 || ':' || $3
+        limit 1`,
+      [this.clusterId, sourceWorkerId, sourceClassName]
+    )
+    if (referenced.length > 0) {
+      throw new VrtControlError(
+        409,
+        'Durable Object class is referenced by an active version; deploy referrers without the binding before transfer'
+      )
+    }
+  }
+
+  async applyDoClasses(
+    workerId: string,
+    migrations: readonly VrtDoMigrationInput[],
+    actorId: string,
+    revision?: number
+  ): Promise<readonly import('openflare-control').VrtDoClassRow[]> {
+    const [worker] = await this.rows(
+      'select team_id from plane_workers where id=$1 and cluster_id=$2',
+      [workerId, this.clusterId]
+    )
+    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    const teamId = String(worker.team_id)
+    for (const migration of migrations) {
+      const transfers = migration.transferredClasses ?? []
+      const nonTransferCount =
+        (migration.newClasses?.length ?? 0) +
+        (migration.newSqliteClasses?.length ?? 0) +
+        (migration.renamedClasses?.length ?? 0) +
+        (migration.deletedClasses?.length ?? 0)
+      if (transfers.length > 0 && nonTransferCount > 0) {
+        throw new VrtControlError(
+          400,
+          'transferredClasses must be applied in a dedicated durable-object migration'
+        )
+      }
+      const sourceKeys = new Set<string>()
+      const targetKeys = new Set<string>()
+      for (const transfer of transfers) {
+        const sourceId = `${teamId}:${transfer.fromScript}`
+        if (sourceId === workerId) {
+          throw new VrtControlError(400, 'A class cannot transfer from its own worker')
+        }
+        const sourceKey = `${sourceId}:${transfer.from}`
+        const targetKey = `${workerId}:${transfer.to}`
+        if (sourceKeys.has(sourceKey) || targetKeys.has(targetKey)) {
+          throw new VrtControlError(400, 'transferredClasses entries must be unique')
+        }
+        sourceKeys.add(sourceKey)
+        targetKeys.add(targetKey)
+      }
+      for (const transfer of transfers) {
+        const sourceId = `${teamId}:${transfer.fromScript}`
+        const [sourceWorker] = await this.rows(
+          'select id from plane_workers where id=$1 and cluster_id=$2 and team_id=$3',
+          [sourceId, this.clusterId, teamId]
+        )
+        if (!sourceWorker) {
+          throw new VrtControlError(400, 'Transfer source worker not found in this team/cell')
+        }
+        const sourceRows = await this.rows(
+          `select unique_key, enable_sql, transfer_from_worker_id from plane_do_classes
+            where worker_id=$1 and class_name=$2 for update`,
+          [sourceId, transfer.from]
+        )
+        const sourceClass = sourceRows[0]
+        if (!sourceClass) {
+          throw new VrtControlError(404, `Durable Object class not found: ${transfer.from}`)
+        }
+        if (sourceClass.transfer_from_worker_id) {
+          throw new VrtControlError(409, 'Durable Object class already has transfer lineage')
+        }
+        const targetExists = await this.rows(
+          'select 1 from plane_do_classes where worker_id=$1 and class_name=$2',
+          [workerId, transfer.to]
+        )
+        if (targetExists.length > 0) {
+          throw new VrtControlError(409, `Durable Object class already exists: ${transfer.to}`)
+        }
+        await this.assertTransferNotActivelyReferenced(sourceId, transfer.from)
+        const moved = await this.client.query(
+          `update plane_do_classes
+              set worker_id=$3, class_name=$4, transfer_from_worker_id=$1
+            where worker_id=$1 and class_name=$2`,
+          [sourceId, transfer.from, workerId, transfer.to]
+        )
+        if (moved.rowCount === 0) {
+          throw new VrtControlError(404, `Durable Object class not found: ${transfer.from}`)
+        }
+      }
+      for (const className of migration.deletedClasses ?? []) {
+        await this.assertDoNotReferenced(workerId, className)
+        const doomed = await this.rows(
+          `select unique_key, transfer_from_worker_id from plane_do_classes
+            where worker_id=$1 and class_name=$2 for update`,
+          [workerId, className]
+        )
+        await this.client.query(
+          'delete from plane_do_classes where worker_id=$1 and class_name=$2',
+          [workerId, className]
+        )
+        if (revision !== undefined) {
+          for (const row of doomed) {
+            const workers = new Set([
+              workerId,
+              ...((row.transfer_from_worker_id as string | null)
+                ? [String(row.transfer_from_worker_id)]
+                : []),
+            ])
+            for (const tombstoneWorkerId of workers) {
+              await this.client.query(
+                `insert into plane_do_tombstones
+                   (id, cell_id, tenant_id, worker_id, class_key, revision, created_by_id)
+                 values ($1,$2,$3,$4,$5,$6,$7)`,
+                [
+                  randomUUID(),
+                  this.clusterId,
+                  teamId,
+                  tombstoneWorkerId,
+                  row.unique_key,
+                  revision,
+                  actorId,
+                ]
+              )
+            }
+          }
+        }
+      }
+      for (const rename of migration.renamedClasses ?? []) {
+        await this.assertDoNotReferenced(workerId, rename.from)
+        const targetExists = await this.rows(
+          'select 1 from plane_do_classes where worker_id=$1 and class_name=$2',
+          [workerId, rename.to]
+        )
+        if (targetExists.length > 0) {
+          throw new VrtControlError(409, `Durable Object class already exists: ${rename.to}`)
+        }
+        const updated = await this.client.query(
+          `update plane_do_classes set class_name=$3
+            where worker_id=$1 and class_name=$2`,
+          [workerId, rename.from, rename.to]
+        )
+        if (updated.rowCount === 0) {
+          throw new VrtControlError(404, `Durable Object class not found: ${rename.from}`)
+        }
+      }
+      for (const [flag, list] of [
+        [false, migration.newClasses ?? []],
+        [true, migration.newSqliteClasses ?? []],
+      ] as const) {
+        for (const className of list) {
+          await this.client.query(
+            `insert into plane_do_classes
+               (worker_id, class_name, unique_key, enable_sql)
+             values ($1,$2,$3,$4)
+             on conflict (worker_id, class_name) do nothing`,
+            [workerId, className, randomBytes(32).toString('hex'), flag]
+          )
+          const stored = await this.rows(
+            'select enable_sql from plane_do_classes where worker_id=$1 and class_name=$2',
+            [workerId, className]
+          )
+          if ((stored[0]?.enable_sql === true) !== flag) {
+            throw new VrtControlError(
+              409,
+              `Durable Object class storage mode is immutable: ${className}`
+            )
+          }
+        }
+      }
+    }
+    return (
+      await this.rows(
+        `select class_name, unique_key, enable_sql, transfer_from_worker_id
+           from plane_do_classes where worker_id=$1 order by class_name`,
+        [workerId]
+      )
+    ).map((row) => ({
+      workerId,
+      className: String(row.class_name),
+      uniqueKey: String(row.unique_key),
+      enableSql: row.enable_sql === true,
+      transferFromWorkerId: (row.transfer_from_worker_id as string | null) ?? null,
+    }))
+  }
+
   async applyWorkflowDeclarations(): Promise<readonly never[]> {
     return []
   }
-  async deleteWorker(): Promise<void> {
-    return
+
+  async deleteWorker(
+    workerId: string,
+    _survivingOpKinds: readonly string[] = [],
+    tombstone?: { revision: number; actorId: string }
+  ): Promise<void> {
+    const [worker] = await this.rows(
+      'select team_id from plane_workers where id=$1 and cluster_id=$2',
+      [workerId, this.clusterId]
+    )
+    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    const [doDependent] = await this.rows(
+      `select 1
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and w.id <> $2 and binding->>'type'='DO'
+          and binding->>'resourceId' like $2 || ':%'
+        limit 1`,
+      [this.clusterId, workerId]
+    )
+    if (doDependent) {
+      throw new VrtControlError(
+        409,
+        'Worker declares a DO class referenced by another active worker'
+      )
+    }
+    if (tombstone) {
+      const classes = await this.rows(
+        'select unique_key, transfer_from_worker_id from plane_do_classes where worker_id=$1',
+        [workerId]
+      )
+      for (const row of classes) {
+        const workers = new Set([
+          workerId,
+          ...((row.transfer_from_worker_id as string | null)
+            ? [String(row.transfer_from_worker_id)]
+            : []),
+        ])
+        for (const tombstoneWorkerId of workers) {
+          await this.client.query(
+            `insert into plane_do_tombstones
+               (id, cell_id, tenant_id, worker_id, class_key, revision, created_by_id)
+             values ($1,$2,$3,$4,$5,$6,$7)`,
+            [
+              randomUUID(),
+              this.clusterId,
+              worker.team_id,
+              tombstoneWorkerId,
+              row.unique_key,
+              tombstone.revision,
+              tombstone.actorId,
+            ]
+          )
+        }
+      }
+    }
+    const deleted = await this.client.query(
+      'delete from plane_workers where id=$1 and cluster_id=$2',
+      [workerId, this.clusterId]
+    )
+    if (deleted.rowCount === 0) throw new VrtControlError(404, 'Worker not found')
+    await this.client.query('delete from plane_cell_ops where worker_id=$1', [workerId])
   }
-  async pendingDoTombstones(): Promise<readonly never[]> {
-    return []
+
+  async pendingDoTombstones(
+    now: Date
+  ): Promise<readonly import('openflare-control').VrtDoTombstoneView[]> {
+    await this.client.query(
+      'delete from plane_do_tombstones where cell_id=$1 and created_at < $2',
+      [this.clusterId, new Date(now.getTime() - VRT_DO_TOMBSTONE_RETENTION_MS)]
+    )
+    const rows = await this.rows(
+      `select tenant_id, worker_id, class_key, revision
+         from plane_do_tombstones
+        where cell_id=$1
+        order by created_at
+        limit $2`,
+      [this.clusterId, VRT_DO_TOMBSTONE_MAX]
+    )
+    return rows.map((row) => ({
+      tenantId: String(row.tenant_id),
+      workerId: (row.worker_id as string | null) ?? null,
+      classKey: (row.class_key as string | null) ?? null,
+      revision: Number(row.revision),
+    }))
   }
   async assertServiceTargetsInTx(): Promise<void> {
     return
@@ -1094,6 +1477,7 @@ class PlaneCellTx {
         teamId: r.team_id as string,
         name: r.name as string,
         versionId: r.active_version_id as string,
+        tag: version.tag ?? '',
         artifactDigest: version.bundleSha256,
         compatibilityDate: version.compatibilityDate,
         compatibilityFlags: version.compatibilityFlags,
@@ -1130,6 +1514,7 @@ class PlaneCellTx {
         quotas: version.quotas,
         assetsRouting: version.assetsRouting ?? null,
         assetsRunWorkerFirst: version.assetsRunWorkerFirst ?? [],
+        assetsBasePath: version.assetsBasePath ?? null,
         changedAt:
           version.createdAt instanceof Date ? version.createdAt : new Date(version.createdAt),
       } as VrtCellWorkerView)

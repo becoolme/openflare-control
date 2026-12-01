@@ -48,6 +48,24 @@ alter table plane_hyperdrives add column if not exists credential_user text;
 alter table plane_hyperdrives add column if not exists credential_password text;
 alter table plane_hyperdrives add column if not exists credential_version bigint not null default 1;
 
+create table if not exists plane_pg_tenants (
+  pg_id text primary key,
+  team_id text not null,
+  cluster_id text not null,
+  name text not null,
+  endpoint text not null,
+  tenant_slug text not null,
+  read_only boolean not null default false,
+  credential_token text,
+  credential_version bigint not null default 1,
+  created_at timestamptz not null default now(),
+  unique (team_id, cluster_id, name)
+);
+
+alter table plane_pg_tenants add column if not exists read_only boolean not null default false;
+alter table plane_pg_tenants add column if not exists credential_token text;
+alter table plane_pg_tenants add column if not exists credential_version bigint not null default 1;
+
 create table if not exists plane_workers (
   id text primary key,
   team_id text not null,
@@ -467,6 +485,15 @@ create table if not exists plane_queues (
   unique (team_id, cluster_id, name)
 );
 
+create table if not exists plane_k2_streams (
+  stream_id text primary key,
+  team_id text not null,
+  cluster_id text not null,
+  name text not null,
+  created_at timestamptz not null default now(),
+  unique (team_id, cluster_id, name)
+);
+
 create table if not exists plane_do_classes (
   worker_id text not null references plane_workers(id) on delete cascade,
   class_name text not null,
@@ -478,6 +505,19 @@ create table if not exists plane_do_classes (
 );
 create unique index if not exists plane_do_classes_unique_key
   on plane_do_classes (unique_key);
+
+create table if not exists plane_do_tombstones (
+  id text primary key,
+  cell_id text not null,
+  tenant_id text not null,
+  worker_id text,
+  class_key text,
+  revision bigint not null,
+  created_by_id text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_do_tombstones_cell_created
+  on plane_do_tombstones (cell_id, created_at);
 
 create table if not exists plane_workflows (
   workflow_id text primary key,
@@ -545,6 +585,31 @@ create table if not exists plane_d1_ops (
   created_at timestamptz not null default now()
 );
 create index if not exists plane_d1_ops_status_created on plane_d1_ops (status, created_at);
+
+create table if not exists plane_d1_migrations (
+  id text primary key,
+  cell_id text not null,
+  database_id text not null references plane_d1_databases(database_id) on delete cascade,
+  name text not null,
+  op_id text,
+  applied_at timestamptz not null default now(),
+  unique (database_id, name)
+);
+create index if not exists plane_d1_migrations_database_applied
+  on plane_d1_migrations (database_id, applied_at);
+
+-- Upgrade backfill: planes that executed migrations before the ledger existed
+-- already have terminal MIGRATIONS_APPLY ops. Import their reported applied
+-- names once so a post-upgrade retry does not re-run committed schema changes.
+insert into plane_d1_migrations (id, cell_id, database_id, name, op_id)
+select 'backfill:' || md5(o.id || ':' || n.name), o.cell_id, o.database_id, n.name, o.id
+from plane_d1_ops o
+cross join lateral jsonb_array_elements_text(
+  case when jsonb_typeof(o.result->'applied')='array'
+    then o.result->'applied' else '[]'::jsonb end
+) as n(name)
+where o.kind='MIGRATIONS_APPLY' and o.status in ('DONE','FAILED')
+on conflict (database_id, name) do nothing;
 
 create table if not exists plane_cell_metrics (
   id bigserial primary key,

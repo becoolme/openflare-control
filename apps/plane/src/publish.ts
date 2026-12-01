@@ -22,6 +22,11 @@ export interface PublishCellOptions {
   /** Request-path tenant whose mutation must be represented. It is never a
    * victim of best-effort envelope eviction; overflow rejects the publish. */
   requestTeamId?: string
+  /** Already allocated in this transaction when a mutation needs to know the
+   * publication revision before it writes (for example DO deletion
+   * tombstones). Normally omitted, in which case a fresh revision is
+   * allocated here. */
+  revision?: number
 }
 
 /** Plane worker ids are `<team>:<name>`; use the prefix only as a backwards-
@@ -39,7 +44,7 @@ export async function publishCellInTransaction(
   opts: PublishCellOptions
 ): Promise<number> {
   if (!(await tx.lockCell())) throw new Error(`cell ${opts.cellId} has no state row`)
-  const revision = await tx.allocateRevision()
+  const revision = opts.revision ?? (await tx.allocateRevision())
   const targetWorkerId = opts.workerId ?? null
   const requestTeamId = opts.requestTeamId ?? fallbackRequestTeamId(targetWorkerId)
   const result = await signAndRecordCellPublication(tx, {
@@ -93,6 +98,12 @@ export interface MutateCellAndPublishOptions<T> {
    * mutations leave this true so their desired-state change is never committed
    * without the publication that propagates it. */
   publish?: boolean
+  /** Allocate the publication revision before invoking the mutation. This is
+   * required only for mutations that must embed the revision in their own
+   * rows (signed DO deletion tombstones); the same allocated revision is then
+   * used for the publication, preserving one atomic mutation+publication
+   * boundary. */
+  allocateRevisionFirst?: boolean
   /** Narrow lock seam executed before the cell lock (see store.ts). */
   beforeCellLock?: (client: PoolClient) => Promise<void>
 }
@@ -119,13 +130,21 @@ export function lockWorkerEnvBeforeCell(workerId: string): (client: PoolClient) 
 export async function mutateCellAndPublish<T>(
   deps: { pool: Pool; signing?: SnapshotSigningContext | null },
   opts: MutateCellAndPublishOptions<T>,
-  mutate: (client: PoolClient, tx: VrtCellTx) => Promise<T>
+  mutate: (client: PoolClient, tx: VrtCellTx, publicationRevision: number | null) => Promise<T>
 ): Promise<MutateCellAndPublishResult<T>> {
+  if (opts.allocateRevisionFirst === true && opts.publish === false) {
+    throw new Error('allocateRevisionFirst requires publication')
+  }
   return runPlaneCellClientTransaction(
     deps.pool,
     opts.cellId,
     async (tx, client) => {
-      const result = await mutate(client, tx)
+      let publicationRevision: number | null = null
+      if (opts.allocateRevisionFirst === true) {
+        if (!(await tx.lockCell())) throw new Error(`cell ${opts.cellId} has no state row`)
+        publicationRevision = await tx.allocateRevision()
+      }
+      const result = await mutate(client, tx, publicationRevision)
       let revision: number | null = null
       if (opts.publish !== false && deps.signing) {
         const target = typeof opts.target === 'function' ? opts.target(result) : (opts.target ?? {})
@@ -136,6 +155,7 @@ export async function mutateCellAndPublish<T>(
           workerId: target.workerId ?? null,
           versionId: target.versionId,
           requestTeamId: target.requestTeamId,
+          ...(publicationRevision === null ? {} : { revision: publicationRevision }),
         })
       }
       return { result, revision }

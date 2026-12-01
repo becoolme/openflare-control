@@ -34,10 +34,14 @@ must inject them as bindings). Therefore:
 ## Secrets at rest
 
 `PLANE_SECRETS_KEY` (at least 32 characters) roots the AES-256-GCM cipher for
-`plane_secrets.value`. It is required at boot and must not be derived from or
-rotated with the signing key: a signing-key rotation would otherwise make every
-stored secret unreadable. Pre-encryption plaintext rows are re-sealed on their
-first `render-inputs` read.
+`plane_secrets.value`, Secrets Store values, Hyperdrive passwords, and PG
+tenant tokens. It is required at boot and must not be derived from or rotated
+with the signing key: a signing-key rotation would otherwise make every stored
+secret unreadable. Pre-encryption plaintext worker-secret rows are re-sealed
+on their first `render-inputs` read. Rotating `PLANE_SECRETS_KEY` requires a
+decrypt/re-encrypt migration for every encrypted column; simply changing the
+key makes existing credentials unreadable and causes render-inputs to fail
+closed.
 
 ## Signing key
 
@@ -70,7 +74,7 @@ window (set these in the plane's Deployment/env):
 | `PLANE_LOG_RETENTION_DAYS`     | `7`             | ingested worker logs (fallback request/error source)                                                                                    |
 | `PLANE_OPS_RETENTION_DAYS`     | `30`            | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace |
 | `PLANE_METRICS_RETENTION_DAYS` | `14`            | runtime cell reports (metrics + resource snapshot history)                                                                              |
-| `PLANE_ASSET_RETENTION_DAYS`   | `7`             | unreferenced asset manifests/objects (referenced ones are never deleted)                                                                |
+| `PLANE_ASSET_RETENTION_DAYS`   | `7`             | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                         |
 | `PLANE_PUBLICATION_KEEP`       | `20`            | terminal-acked publications per cell                                                                                                    |
 | `PLANE_RETENTION_SWEEP_MS`     | `21600000` (6h) | background sweep interval; `0` disables it                                                                                              |
 

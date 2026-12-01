@@ -18,7 +18,7 @@ import { cellReportSchema } from './cellReport.js'
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
-import { readBody } from './admin/context.js'
+import { readBody, withAdvisoryLocks } from './admin/context.js'
 import { registerGitHubWebhook, resolveGitHubWebhookSecret } from './githubWebhook.js'
 import { resolveGitRunnerToken } from './gitRunnerAuth.js'
 
@@ -671,46 +671,123 @@ export function createApp(deps: AppDeps): Hono {
           malformed++
           continue
         }
-        const r = await deps.pool.query(
-          `update plane_cell_ops set status=$1, result=$2, error=$3
-            where cell_id=$4 and seq=$5 and status='PENDING'
-            returning id, kind, payload, resource_key`,
-          [
-            status,
-            ack.result ?? null,
-            typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
-            cellId,
-            seq,
-          ]
-        )
-        const done = r.rows[0] as
-          { id: string; kind: string; payload: unknown; resource_key: string } | undefined
-        if (done && status === 'DONE' && done.kind === 'STORAGE_PURGE') {
-          const p = done.payload as Record<string, unknown> | null
-          if (
-            p &&
-            p.storage === 'vectorize' &&
-            typeof p.storageId === 'string' &&
-            typeof p.tenantId === 'string'
-          ) {
-            const result = (ack.result ?? {}) as Record<string, unknown>
-            if (result.complete === true) {
-              await deps.pool.query(
-                `delete from plane_vectorize_indexes
-                  where index_id=$1 and team_id=$2 and cluster_id=$3`,
-                [p.storageId, p.tenantId, cellId]
-              )
-            } else if (result.complete === false) {
-              await deps.pool.query(
-                `insert into plane_cell_ops
-                   (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-                 values ($1,$2,'',$3,'STORAGE_PURGE',$4,now() + interval '1 hour')`,
-                [randomUUID(), cellId, done.resource_key, done.payload]
-              )
-            }
-          }
+        const [pendingLifecycle] = (
+          await deps.pool.query(
+            `select kind, payload, resource_key from plane_cell_ops
+              where cell_id=$1 and seq=$2 and status='PENDING'`,
+            [cellId, seq]
+          )
+        ).rows as { kind: string; payload: unknown; resource_key: string }[]
+        const lifecyclePayload = (pendingLifecycle?.payload ?? null) as Record<
+          string,
+          unknown
+        > | null
+        const lifecycleKeys: string[] = []
+        if (pendingLifecycle?.kind === 'DROP' && lifecyclePayload) {
+          if (lifecyclePayload.kind === 'k2')
+            lifecycleKeys.push(`k2-stream:${pendingLifecycle.resource_key}`)
+          if (lifecyclePayload.kind === 'd1')
+            lifecycleKeys.push(`d1:${pendingLifecycle.resource_key}`)
+          if (lifecyclePayload.kind === 'queue')
+            lifecycleKeys.push(`queue:${pendingLifecycle.resource_key}`)
         }
-        acked += r.rowCount ?? 0
+        if (
+          pendingLifecycle?.kind === 'STORAGE_PURGE' &&
+          lifecyclePayload?.storage === 'vectorize'
+        ) {
+          lifecycleKeys.push(`vectorize:${pendingLifecycle.resource_key}`)
+        }
+        acked += await withAdvisoryLocks(deps, lifecycleKeys, async () => {
+          const tx = await deps.pool.connect()
+          try {
+            await tx.query('begin')
+            const r = await tx.query(
+              `update plane_cell_ops set status=$1, result=$2, error=$3
+              where cell_id=$4 and seq=$5 and status='PENDING'
+              returning id, kind, payload, resource_key`,
+              [
+                status,
+                ack.result ?? null,
+                typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
+                cellId,
+                seq,
+              ]
+            )
+            const done = r.rows[0] as
+              { id: string; kind: string; payload: unknown; resource_key: string } | undefined
+            if (done && status === 'DONE' && done.kind === 'DROP') {
+              const p = done.payload as Record<string, unknown> | null
+              const result = (ack.result ?? {}) as Record<string, unknown>
+              // DONE is a cell claim, not proof of storage deletion. Only a
+              // successful vrt-sql drop result may retire the catalog row; a
+              // contradictory DONE+failure ack leaves the row in place so a
+              // later DELETE can submit a fresh purge op.
+              if (
+                p &&
+                (p.kind === 'k2' || p.kind === 'd1' || p.kind === 'queue') &&
+                typeof p.tenantId === 'string'
+              ) {
+                if (result.success === true) {
+                  if (p.kind === 'k2') {
+                    await tx.query(
+                      `delete from plane_k2_streams
+                      where stream_id=$1 and team_id=$2 and cluster_id=$3`,
+                      [done.resource_key, p.tenantId, cellId]
+                    )
+                  } else if (p.kind === 'd1') {
+                    await tx.query(
+                      `delete from plane_d1_databases
+                      where database_id=$1 and team_id=$2 and cluster_id=$3`,
+                      [done.resource_key, p.tenantId, cellId]
+                    )
+                  } else {
+                    await tx.query(
+                      `delete from plane_queues
+                      where queue_id=$1 and team_id=$2 and cluster_id=$3`,
+                      [done.resource_key, p.tenantId, cellId]
+                    )
+                  }
+                } else {
+                  console.warn(
+                    `[openflare-plane] ${String(p.kind).toUpperCase()} DROP acked DONE without a successful result`
+                  )
+                }
+              }
+            }
+            if (done && status === 'DONE' && done.kind === 'STORAGE_PURGE') {
+              const p = done.payload as Record<string, unknown> | null
+              if (
+                p &&
+                p.storage === 'vectorize' &&
+                typeof p.storageId === 'string' &&
+                typeof p.tenantId === 'string'
+              ) {
+                const result = (ack.result ?? {}) as Record<string, unknown>
+                if (result.complete === true) {
+                  await tx.query(
+                    `delete from plane_vectorize_indexes
+                    where index_id=$1 and team_id=$2 and cluster_id=$3`,
+                    [p.storageId, p.tenantId, cellId]
+                  )
+                } else if (result.complete === false) {
+                  await tx.query(
+                    `insert into plane_cell_ops
+                     (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+                   values ($1,$2,'',$3,'STORAGE_PURGE',$4,now() + interval '1 hour')`,
+                    [randomUUID(), cellId, done.resource_key, done.payload]
+                  )
+                }
+              }
+            }
+            await tx.query('commit')
+            return r.rowCount ?? 0
+          } catch (error) {
+            await tx.query('rollback').catch(() => undefined)
+            throw error
+          } finally {
+            tx.release()
+          }
+        })
       }
       return c.json({ data: { acked, malformed } })
     } catch (error) {

@@ -1,9 +1,13 @@
-/** GC for uploaded asset manifests/objects. A row is live while any retained
- * publication references its manifest; objects are live while any remaining
- * manifest lists them. Both wait for the retention window unless a fresher
- * upload, manifest claim, or publication use has pinned the row through
- * `last_referenced_at`. */
-import type { Pool } from 'pg'
+/** GC for uploaded asset manifests/objects. A manifest is live while any
+ * retained publication or retained version references it; objects are live
+ * while any remaining manifest for the same team lists them. Both wait for
+ * the retention window unless a fresher upload, manifest claim, or
+ * publication use has pinned the row through `last_referenced_at`. Deletion
+ * rechecks references under the same team advisory lock used by uploads,
+ * version creation and activation, and the row delete itself carries the
+ * pin timestamp in its predicate so even a non-cooperating publication race
+ * is fail-closed. */
+import type { Pool, PoolClient } from 'pg'
 import type { AssetStore } from './assetStore.js'
 
 export interface AssetRetentionReport {
@@ -15,29 +19,64 @@ const BATCH = 500
 
 const assetRefKey = (teamId: string, digest: string): string => `${teamId}\0${digest}`
 
+function manifestReferenceRows(
+  includeTeamId?: string,
+  includeDigest?: string
+): {
+  text: string
+  values: string[]
+} {
+  const filter = includeTeamId !== undefined && includeDigest !== undefined
+  return {
+    text: `select distinct team_id, digest from (
+        select tenant->>'tenantId' as team_id, binding->>'manifestDigest' as digest
+          from plane_publications p,
+               jsonb_array_elements(
+                 case when jsonb_typeof(p.envelope->'payload'->'tenants')='array'
+                   then p.envelope->'payload'->'tenants' else '[]'::jsonb end
+               ) tenant,
+               jsonb_array_elements(
+                 case when jsonb_typeof(tenant->'workers')='array'
+                   then tenant->'workers' else '[]'::jsonb end
+               ) worker,
+               jsonb_array_elements(
+                 case when jsonb_typeof(worker->'bindings')='array'
+                   then worker->'bindings' else '[]'::jsonb end
+               ) binding
+         where binding->>'type'='assets' and binding->>'manifestDigest' is not null
+        union all
+        select w.team_id as team_id, binding->>'resourceId' as digest
+          from plane_workers w
+          join plane_versions v on v.worker_id=w.id,
+               jsonb_array_elements(
+                 case when jsonb_typeof(v.row->'bindings')='array'
+                   then v.row->'bindings' else '[]'::jsonb end
+               ) binding
+         where binding->>'type'='ASSETS' and binding->>'resourceId' is not null
+      ) referenced
+      ${filter ? 'where team_id=$1 and digest=$2' : ''}`,
+    values: filter ? [includeTeamId!, includeDigest!] : [],
+  }
+}
+
 async function referencedManifests(pool: Pool): Promise<Set<string>> {
-  const { rows } = await pool.query(
-    `select distinct tenant->>'tenantId' as team_id, binding->>'manifestDigest' as digest
-       from plane_publications p,
-            jsonb_array_elements(
-              case when jsonb_typeof(p.envelope->'payload'->'tenants')='array'
-                then p.envelope->'payload'->'tenants' else '[]'::jsonb end
-            ) tenant,
-            jsonb_array_elements(
-              case when jsonb_typeof(tenant->'workers')='array'
-                then tenant->'workers' else '[]'::jsonb end
-            ) worker,
-            jsonb_array_elements(
-              case when jsonb_typeof(worker->'bindings')='array'
-                then worker->'bindings' else '[]'::jsonb end
-            ) binding
-      where binding->>'type'='assets' and binding->>'manifestDigest' is not null`
-  )
+  const query = manifestReferenceRows()
+  const { rows } = await pool.query(query.text, query.values)
   return new Set(
     (rows as { team_id?: string; digest?: string }[]).flatMap((row) =>
       row.team_id && row.digest ? [assetRefKey(row.team_id, row.digest)] : []
     )
   )
+}
+
+async function manifestIsReferenced(
+  client: PoolClient,
+  teamId: string,
+  digest: string
+): Promise<boolean> {
+  const query = manifestReferenceRows(teamId, digest)
+  const { rowCount } = await client.query(`${query.text} limit 1`, query.values)
+  return (rowCount ?? 0) > 0
 }
 
 async function referencedObjects(pool: Pool): Promise<Set<string>> {
@@ -54,6 +93,43 @@ async function referencedObjects(pool: Pool): Promise<Set<string>> {
       row.team_id && row.digest ? [assetRefKey(row.team_id, row.digest)] : []
     )
   )
+}
+
+async function objectIsReferenced(
+  client: PoolClient,
+  teamId: string,
+  digest: string
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `select 1
+       from plane_asset_manifests m,
+            jsonb_array_elements(
+              case when jsonb_typeof(m.objects)='array' then m.objects else '[]'::jsonb end
+            ) object
+      where m.team_id=$1 and object->>'digest'=$2
+      limit 1`,
+    [teamId, digest]
+  )
+  return (rowCount ?? 0) > 0
+}
+
+/** Asset uploads and claims use the transaction-scoped `hashtext` lock key
+ * `plane-assets:<team>` (see admin/assets.ts and store.ts). Retention uses
+ * the session-scoped form of exactly that lock while it rechecks and deletes. */
+async function withTeamAssetLock<T>(
+  pool: Pool,
+  teamId: string,
+  fn: (client: PoolClient) => Promise<T>
+): Promise<T> {
+  const client = await pool.connect()
+  const key = `plane-assets:${teamId}`
+  try {
+    await client.query('select pg_advisory_lock(hashtext($1))', [key])
+    return await fn(client)
+  } finally {
+    await client.query('select pg_advisory_unlock(hashtext($1))', [key]).catch(() => undefined)
+    client.release()
+  }
 }
 
 /**
@@ -125,22 +201,26 @@ export async function pruneAssets(
     manifestCursor = [last.created_at, last.team_id, last.digest]
     const expired = typed.filter((row) => !liveManifests.has(assetRefKey(row.team_id, row.digest)))
     for (const row of expired) {
-      if (
-        !(await deleteExpiredRow(
-          pool,
-          'plane_asset_manifests',
-          row.team_id,
-          row.digest,
-          retentionDays
-        ))
-      )
-        continue
-      // A corrupt stored digest can't name a file — drop only the row, and
-      // never let assertDigest abort the whole sweep.
-      if (/^[0-9a-f]{64}$/.test(row.digest)) {
-        await assets.deleteManifest(row.team_id, row.digest)
-      }
-      manifestsDeleted++
+      await withTeamAssetLock(pool, row.team_id, async (client) => {
+        if (await manifestIsReferenced(client, row.team_id, row.digest)) return
+        if (
+          !(await deleteExpiredRow(
+            pool,
+            'plane_asset_manifests',
+            row.team_id,
+            row.digest,
+            retentionDays
+          ))
+        ) {
+          return
+        }
+        // A corrupt stored digest can't name a file — drop only the row, and
+        // never let assertDigest abort the whole sweep.
+        if (/^[0-9a-f]{64}$/.test(row.digest)) {
+          await assets.deleteManifest(row.team_id, row.digest)
+        }
+        manifestsDeleted++
+      })
     }
     if (rows.length < BATCH) break
   }
@@ -165,20 +245,24 @@ export async function pruneAssets(
     objectCursor = [last.created_at, last.team_id, last.digest]
     const expired = typed.filter((row) => !liveObjects.has(assetRefKey(row.team_id, row.digest)))
     for (const row of expired) {
-      if (
-        !(await deleteExpiredRow(
-          pool,
-          'plane_asset_objects',
-          row.team_id,
-          row.digest,
-          retentionDays
-        ))
-      )
-        continue
-      if (/^[0-9a-f]{64}$/.test(row.digest)) {
-        await assets.deleteObject(row.team_id, row.digest)
-      }
-      objectsDeleted++
+      await withTeamAssetLock(pool, row.team_id, async (client) => {
+        if (await objectIsReferenced(client, row.team_id, row.digest)) return
+        if (
+          !(await deleteExpiredRow(
+            pool,
+            'plane_asset_objects',
+            row.team_id,
+            row.digest,
+            retentionDays
+          ))
+        ) {
+          return
+        }
+        if (/^[0-9a-f]{64}$/.test(row.digest)) {
+          await assets.deleteObject(row.team_id, row.digest)
+        }
+        objectsDeleted++
+      })
     }
     if (rows.length < BATCH) break
   }

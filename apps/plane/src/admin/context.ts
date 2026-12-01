@@ -161,10 +161,44 @@ export const sha256 = (value: string | Uint8Array): string =>
 
 export const workerId = (team: string, name: string): string => `${team}:${name}`
 
+/** Advisory-lock key for the mutable class row addressed by a DO binding
+ * resourceId (`<declaringWorkerId>:<className>`). */
+export const doClassLockKey = (resourceId: string): string => `do-class:${resourceId}`
+export const doWorkerLockKey = (id: string): string => `do-worker:${id}`
+
 export const rows = async (deps: AdminDeps, sql: string, params: unknown[] = []): Promise<Row[]> =>
   (await deps.pool.query(sql, params)).rows as Row[]
 
 export type Row = Record<string, unknown>
+
+/**
+ * Serialize a control-plane critical section across otherwise independent
+ * pool transactions. `pg_advisory_lock` is session-scoped, so the lock client
+ * is held for the whole callback; sorted keys make multi-resource deploys
+ * deadlock-free.
+ */
+export async function withAdvisoryLocks<T>(
+  deps: AdminDeps,
+  keys: readonly string[],
+  fn: () => Promise<T>
+): Promise<T> {
+  const unique = [...new Set(keys)].sort()
+  if (unique.length === 0) return fn()
+  const client = await deps.pool.connect()
+  try {
+    for (const value of unique) {
+      await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [value])
+    }
+    return await fn()
+  } finally {
+    for (const value of [...unique].reverse()) {
+      await client
+        .query('select pg_advisory_unlock(hashtextextended($1, 0))', [value])
+        .catch(() => undefined)
+    }
+    client.release()
+  }
+}
 
 /** Resource creates must not accept a team that doesn't exist — orphan rows
  * would outlive the typo. */

@@ -13,6 +13,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { MemoryAssetStore } from './assetStore.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -84,7 +85,23 @@ maybe('version-scoped fields', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('version-fields-signing-secret-0123456789abcdef'),
       secrets: SECRETS,
+      assetStore: (() => {
+        const assets = new MemoryAssetStore()
+        assets.manifests.set(`${team}:${'a'.repeat(64)}`, new Uint8Array())
+        assets.manifests.set(`${team}:${'b'.repeat(64)}`, new Uint8Array())
+        return assets
+      })(),
     })
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects)
+       values ($1,$2,0,'[]'::jsonb) on conflict do nothing`,
+      [team, 'a'.repeat(64)]
+    )
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects)
+       values ($1,$2,0,'[]'::jsonb) on conflict do nothing`,
+      [team, 'b'.repeat(64)]
+    )
     await provisionCellToken(cell)
   })
   afterAll(async () => {
@@ -158,6 +175,7 @@ maybe('version-scoped fields', () => {
         ],
         queueConsumers: [{ queueId, queueName: 'jobs' }],
         tailConsumers: [tailId],
+        tag: 'release-7',
         versionMetadata: 'CF_VERSION_METADATA',
         observability: {
           enabled: true,
@@ -172,6 +190,7 @@ maybe('version-scoped fields', () => {
         },
         assetsRouting: 'ASSETS_FIRST',
         assetsRunWorkerFirst: ['/api/*'],
+        assetsBasePath: '/blog/',
         ...extra,
       })
 
@@ -239,14 +258,21 @@ maybe('version-scoped fields', () => {
       key: { includeQuery: ['page', 'q'], excludeQuery: ['utm_source'] },
     })
     const assets = hello.bindings.find((b: any) => b.type === 'assets')
-    expect(assets).toMatchObject({ assetsFirst: true, runWorkerFirst: ['/api/*'] })
+    expect(assets).toMatchObject({
+      assetsFirst: true,
+      runWorkerFirst: ['/api/*'],
+      basePath: '/blog/',
+    })
     const jsonBindings = Object.fromEntries(
       hello.bindings.filter((b: any) => b.type === 'json').map((b: any) => [b.name, b.value])
     )
     expect(jsonBindings.COUNT).toBe('3')
     expect(jsonBindings.ENABLED).toBe('true')
     expect(jsonBindings.CONFIG).toBe('{"mode":"x"}')
-    expect(JSON.parse(jsonBindings.CF_VERSION_METADATA)).toMatchObject({ id: `v-${suffix}` })
+    expect(JSON.parse(jsonBindings.CF_VERSION_METADATA)).toMatchObject({
+      id: `v-${suffix}`,
+      tag: 'release-7',
+    })
 
     const detail = await call('GET', `${base}/teams/${team}/workers/${worker}`)
     expect(detail.status).toBe(200)
@@ -268,6 +294,17 @@ maybe('version-scoped fields', () => {
     const same = await create(`v3-${suffix}`, { queueConsumers: [] })
     expect(same.status).toBe(200)
     expect(same.body.data.created).toBe(false)
+    const rootless = await create(`rootless-${suffix}`, {
+      queueConsumers: [],
+      assetsBasePath: null,
+    })
+    expect(rootless.status).toBe(201)
+    const explicitRoot = await create(`explicit-root-${suffix}`, {
+      queueConsumers: [],
+      assetsBasePath: '/',
+    })
+    expect(explicitRoot.status).toBe(200)
+    expect(explicitRoot.body.data.created).toBe(false)
 
     // Staging a version must not mutate the serving version's render-inputs.
     const staged = await create(`staged-${suffix}`, { vars: { GREETING: 'staged' } })
@@ -276,6 +313,75 @@ maybe('version-scoped fields', () => {
       headers: auth,
     })
     expect((await stillServing.json()).tenants[team].vars.GREETING).toBe('hi')
+
+    const multiAssetBindings = [
+      {
+        name: 'ASSETS',
+        type: 'ASSETS',
+        resourceId: 'a'.repeat(64),
+        permissionRead: true,
+        permissionWrite: false,
+      },
+      {
+        name: 'PRECOMPUTED',
+        type: 'ASSETS',
+        resourceId: 'b'.repeat(64),
+        permissionRead: true,
+        permissionWrite: false,
+      },
+    ]
+    expect(
+      (
+        await create(`multi-assets-${suffix}`, {
+          queueConsumers: [],
+          bindings: multiAssetBindings,
+          assetsRouting: null,
+          assetsRunWorkerFirst: [],
+          assetsBasePath: null,
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await create(`multi-assets-routing-${suffix}`, {
+          queueConsumers: [],
+          bindings: multiAssetBindings,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`routing-without-assets-${suffix}`, {
+          queueConsumers: [],
+          bindings: [],
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`rules-without-routing-${suffix}`, {
+          queueConsumers: [],
+          assetsRouting: null,
+          assetsBasePath: null,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`worker-first-rules-${suffix}`, {
+          queueConsumers: [],
+          assetsRouting: 'WORKER_FIRST',
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`duplicate-rules-${suffix}`, {
+          queueConsumers: [],
+          assetsRunWorkerFirst: ['/api/*', '/api/*'],
+        })
+      ).status
+    ).toBe(400)
 
     // Fail-fast edges.
     expect(
@@ -286,6 +392,11 @@ maybe('version-scoped fields', () => {
       ).status
     ).toBe(400)
     expect((await create(`collision-${suffix}`, { versionMetadata: 'GREETING' })).status).toBe(400)
+    expect((await create(`long-tag-${suffix}`, { tag: 'x'.repeat(129) })).status).toBe(400)
+    expect((await create(`bad-base-${suffix}`, { assetsBasePath: '/blog' })).status).toBe(400)
+    expect((await create(`escaped-base-${suffix}`, { assetsBasePath: '/%62log/' })).status).toBe(
+      400
+    )
     expect(
       (await create(`bad-tail-${suffix}`, { tailConsumers: [`other-team:${tail}`] })).status
     ).toBe(400)

@@ -45,6 +45,7 @@ export async function collectRenderInputs(
   const storeSecretsByTeam = new Map<string, Record<string, string>>()
   const storeRefsByTeam = new Map<string, Set<string>>()
   const hyperdriveRefsByTeam = new Map<string, Set<string>>()
+  const pgRefsByTeam = new Map<string, Set<string>>()
   const activeBindings = await pool.query(
     `select w.team_id, v.row->'bindings' as bindings
        from plane_workers w
@@ -78,6 +79,18 @@ export async function collectRenderInputs(
           const hdRefs = hyperdriveRefsByTeam.get(row.team_id) ?? new Set<string>()
           hdRefs.add(targetId)
           hyperdriveRefsByTeam.set(row.team_id, hdRefs)
+        }
+      }
+      if (
+        binding.type === 'PG' &&
+        typeof binding.resourceId === 'string' &&
+        binding.resourceId.startsWith('vrtpg:')
+      ) {
+        const targetId = binding.resourceId.slice('vrtpg:'.length)
+        if (/^[0-9a-f]{26}$/.test(targetId)) {
+          const pgRefs = pgRefsByTeam.get(row.team_id) ?? new Set<string>()
+          pgRefs.add(targetId)
+          pgRefsByTeam.set(row.team_id, pgRefs)
         }
       }
     }
@@ -187,6 +200,45 @@ export async function collectRenderInputs(
             password: secrets.decrypt(row.credential_password),
             database: tcpOrigin.database,
           },
+        }
+      }
+    }
+  }
+  if (pgRefsByTeam.size > 0) {
+    const pgRows = await pool.query(
+      `select pg_id, team_id, endpoint, tenant_slug, read_only, credential_token, credential_version
+         from plane_pg_tenants where cluster_id=$1`,
+      [cellId]
+    )
+    const byId = new Map(
+      (
+        pgRows.rows as {
+          pg_id: string
+          team_id: string
+          endpoint: string
+          tenant_slug: string
+          read_only: boolean
+          credential_token: string | null
+          credential_version: string | number
+        }[]
+      ).map((row) => [row.pg_id, row])
+    )
+    for (const [team, refs] of pgRefsByTeam) {
+      const tenant = tenants[team]
+      if (!tenant) continue
+      for (const targetId of refs) {
+        const row = byId.get(targetId)
+        // Version creation validates ownership and credential presence; the
+        // omission here is defense in depth for rows written before that
+        // boundary existed, not a graceful degradation path.
+        if (!row || row.team_id !== team || !row.credential_token) continue
+        tenant.pg ??= {}
+        tenant.pg[`vrtpgcred:${targetId}`] = {
+          token: secrets.decrypt(row.credential_token),
+          endpoint: row.endpoint,
+          tenantSlug: row.tenant_slug,
+          credentialVersion: Number(row.credential_version),
+          readOnly: row.read_only,
         }
       }
     }

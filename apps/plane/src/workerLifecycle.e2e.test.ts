@@ -114,7 +114,7 @@ maybe('worker lifecycle e2e', () => {
     expect(
       (
         await call('POST', `${base}/teams/${team}/workers/${worker}/deploy`, {
-          versionId: 'missing',
+          versionId: `missing-${suffix}`,
           bundleSha256: 'a'.repeat(64),
           vars: {},
         })
@@ -137,7 +137,7 @@ maybe('worker lifecycle e2e', () => {
     expect(
       (
         await call('POST', `${base}/teams/${team}/workers/${worker}/deploy`, {
-          versionId: 'bad-size',
+          versionId: `bad-size-${suffix}`,
           bundleSha256: digest,
           bundleBytes: bundle.byteLength + 1,
           vars: {},
@@ -146,7 +146,7 @@ maybe('worker lifecycle e2e', () => {
     ).toBe(409)
 
     const deployed = await call('POST', `${base}/teams/${team}/workers/${worker}/deploy`, {
-      versionId: 'v1',
+      versionId: `v1-${suffix}`,
       bundleSha256: digest,
       bundleBytes: bundle.byteLength,
       compatibilityDate: '2025-01-01',
@@ -195,7 +195,7 @@ maybe('worker lifecycle e2e', () => {
       ).status
     ).toBe(201)
     const deployed2 = await call('POST', `${base}/teams/${team}/workers/${worker}/deploy`, {
-      versionId: 'v2',
+      versionId: `v2-${suffix}`,
       bundleSha256: digest2,
       bundleBytes: bundle2.byteLength,
       vars: { GREETING: 'hi' },
@@ -207,7 +207,7 @@ maybe('worker lifecycle e2e', () => {
     expect(
       (await call('GET', `${base}/teams/${team}/workers/${worker}`)).body.data.worker
         .activeVersionId
-    ).toBe('v2')
+    ).toBe(`v2-${suffix}`)
 
     // Delete + publish removes the worker from the cell's desired state.
     expect((await call('DELETE', `${base}/teams/${team}/workers/${worker}`)).status).toBe(200)
