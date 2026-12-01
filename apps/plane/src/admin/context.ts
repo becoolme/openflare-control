@@ -4,7 +4,7 @@
  */
 import type { Context } from 'hono'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import {
   VrtControlError,
@@ -166,8 +166,16 @@ export const workerId = (team: string, name: string): string => `${team}:${name}
 export const doClassLockKey = (resourceId: string): string => `do-class:${resourceId}`
 export const doWorkerLockKey = (id: string): string => `do-worker:${id}`
 
-export const rows = async (deps: AdminDeps, sql: string, params: unknown[] = []): Promise<Row[]> =>
-  (await deps.pool.query(sql, params)).rows as Row[]
+export const rows = async (
+  deps: AdminDeps | PoolClient,
+  sql: string,
+  params: unknown[] = []
+): Promise<Row[]> => {
+  const runner = ('pool' in deps ? deps.pool : deps) as {
+    query(text: string, values: unknown[]): Promise<{ rows: unknown[] }>
+  }
+  return (await runner.query(sql, params)).rows as Row[]
+}
 
 export type Row = Record<string, unknown>
 
@@ -175,21 +183,30 @@ export type Row = Record<string, unknown>
  * Serialize a control-plane critical section across otherwise independent
  * pool transactions. `pg_advisory_lock` is session-scoped, so the lock client
  * is held for the whole callback; sorted keys make multi-resource deploys
- * deadlock-free.
+ * deadlock-free. The same client is passed to the callback: critical-section
+ * queries and transactions must never ask the pool for a second connection
+ * while every pool connection may already be held by a lock waiter.
  */
 export async function withAdvisoryLocks<T>(
   deps: AdminDeps,
   keys: readonly string[],
-  fn: () => Promise<T>
+  fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {
   const unique = [...new Set(keys)].sort()
-  if (unique.length === 0) return fn()
+  if (unique.length === 0) {
+    const client = await deps.pool.connect()
+    try {
+      return await fn(client)
+    } finally {
+      client.release()
+    }
+  }
   const client = await deps.pool.connect()
   try {
     for (const value of unique) {
       await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [value])
     }
-    return await fn()
+    return await fn(client)
   } finally {
     for (const value of [...unique].reverse()) {
       await client

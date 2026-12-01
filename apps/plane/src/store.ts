@@ -1635,14 +1635,17 @@ export function createPlaneCellTx(client: PoolClient, cellId: string): VrtCellTx
  * example the per-worker env lock). It runs before the cell lock so every
  * cooperating writer uses the same lock order and cannot deadlock with the
  * artifact deployment path.
+ *
+ * This caller-owned-connection form never releases `client`; advisory-lock
+ * callers pass the lock-holding connection here so a small/exhausted pool
+ * cannot deadlock the critical section against itself.
  */
-export async function runPlaneCellClientTransaction<T>(
-  pool: Pool,
+export async function runPlaneCellClientTransactionOnClient<T>(
+  client: PoolClient,
   clusterId: string,
   fn: (tx: VrtCellTx, client: PoolClient) => Promise<T>,
   opts: { beforeCellLock?: (client: PoolClient) => Promise<void> } = {}
 ): Promise<T> {
-  const client = await pool.connect()
   try {
     await client.query('begin')
     if (opts.beforeCellLock) await opts.beforeCellLock(client)
@@ -1657,6 +1660,18 @@ export async function runPlaneCellClientTransaction<T>(
   } catch (error) {
     await client.query('rollback')
     throw error
+  }
+}
+
+export async function runPlaneCellClientTransaction<T>(
+  pool: Pool,
+  clusterId: string,
+  fn: (tx: VrtCellTx, client: PoolClient) => Promise<T>,
+  opts: { beforeCellLock?: (client: PoolClient) => Promise<void> } = {}
+): Promise<T> {
+  const client = await pool.connect()
+  try {
+    return await runPlaneCellClientTransactionOnClient(client, clusterId, fn, opts)
   } finally {
     client.release()
   }

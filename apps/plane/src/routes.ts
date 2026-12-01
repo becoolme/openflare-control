@@ -697,8 +697,8 @@ export function createApp(deps: AppDeps): Hono {
         ) {
           lifecycleKeys.push(`vectorize:${pendingLifecycle.resource_key}`)
         }
-        acked += await withAdvisoryLocks(deps, lifecycleKeys, async () => {
-          const tx = await deps.pool.connect()
+        acked += await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
+          const tx = lockClient
           try {
             await tx.query('begin')
             const r = await tx.query(
@@ -784,8 +784,6 @@ export function createApp(deps: AppDeps): Hono {
           } catch (error) {
             await tx.query('rollback').catch(() => undefined)
             throw error
-          } finally {
-            tx.release()
           }
         })
       }

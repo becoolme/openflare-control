@@ -11,7 +11,7 @@ import {
   type VrtCellTx,
   type VrtControlStore,
 } from 'openflare-control'
-import { runPlaneCellClientTransaction } from './store.js'
+import { runPlaneCellClientTransaction, runPlaneCellClientTransactionOnClient } from './store.js'
 
 export interface PublishCellOptions {
   cellId: string
@@ -106,6 +106,10 @@ export interface MutateCellAndPublishOptions<T> {
   allocateRevisionFirst?: boolean
   /** Narrow lock seam executed before the cell lock (see store.ts). */
   beforeCellLock?: (client: PoolClient) => Promise<void>
+  /** Caller-owned connection for advisory-lock critical sections. The caller
+   * remains responsible for releasing it; the transaction still begins and
+   * commits here, exactly as it does on a pool-checked-out connection. */
+  client?: PoolClient
 }
 
 export interface MutateCellAndPublishResult<T> {
@@ -135,33 +139,39 @@ export async function mutateCellAndPublish<T>(
   if (opts.allocateRevisionFirst === true && opts.publish === false) {
     throw new Error('allocateRevisionFirst requires publication')
   }
-  return runPlaneCellClientTransaction(
-    deps.pool,
-    opts.cellId,
-    async (tx, client) => {
-      let publicationRevision: number | null = null
-      if (opts.allocateRevisionFirst === true) {
-        if (!(await tx.lockCell())) throw new Error(`cell ${opts.cellId} has no state row`)
-        publicationRevision = await tx.allocateRevision()
-      }
-      const result = await mutate(client, tx, publicationRevision)
-      let revision: number | null = null
-      if (opts.publish !== false && deps.signing) {
-        const target = typeof opts.target === 'function' ? opts.target(result) : (opts.target ?? {})
-        revision = await publishCellInTransaction(tx, {
-          cellId: opts.cellId,
-          signing: deps.signing,
-          cause: opts.cause,
-          workerId: target.workerId ?? null,
-          versionId: target.versionId,
-          requestTeamId: target.requestTeamId,
-          ...(publicationRevision === null ? {} : { revision: publicationRevision }),
-        })
-      }
-      return { result, revision }
-    },
-    { beforeCellLock: opts.beforeCellLock }
-  )
+  const transaction = async (
+    tx: VrtCellTx,
+    client: PoolClient
+  ): Promise<MutateCellAndPublishResult<T>> => {
+    let publicationRevision: number | null = null
+    if (opts.allocateRevisionFirst === true) {
+      if (!(await tx.lockCell())) throw new Error(`cell ${opts.cellId} has no state row`)
+      publicationRevision = await tx.allocateRevision()
+    }
+    const result = await mutate(client, tx, publicationRevision)
+    let revision: number | null = null
+    if (opts.publish !== false && deps.signing) {
+      const target = typeof opts.target === 'function' ? opts.target(result) : (opts.target ?? {})
+      revision = await publishCellInTransaction(tx, {
+        cellId: opts.cellId,
+        signing: deps.signing,
+        cause: opts.cause,
+        workerId: target.workerId ?? null,
+        versionId: target.versionId,
+        requestTeamId: target.requestTeamId,
+        ...(publicationRevision === null ? {} : { revision: publicationRevision }),
+      })
+    }
+    return { result, revision }
+  }
+  if (opts.client) {
+    return runPlaneCellClientTransactionOnClient(opts.client, opts.cellId, transaction, {
+      beforeCellLock: opts.beforeCellLock,
+    })
+  }
+  return runPlaneCellClientTransaction(deps.pool, opts.cellId, transaction, {
+    beforeCellLock: opts.beforeCellLock,
+  })
 }
 
 /**

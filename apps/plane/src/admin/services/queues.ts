@@ -154,15 +154,15 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
   app.delete('/api/v1/cells/:cellId/queues/:queueId', async (c) => {
     const cell = c.req.param('cellId')
     const queueId = parse(resourceId, c.req.param('queueId'))
-    return withAdvisoryLocks(deps, [`queue:${queueId}`], async () => {
+    return withAdvisoryLocks(deps, [`queue:${queueId}`], async (lockClient) => {
       const [queue] = await rows(
-        deps,
+        lockClient,
         'select team_id from plane_queues where queue_id=$1 and cluster_id=$2',
         [queueId, cell]
       )
       if (!queue) throw new VrtControlError(404, 'Queue not found')
       const [referenced] = await rows(
-        deps,
+        lockClient,
         `select 1
          from plane_workers w
          join plane_versions v on v.worker_id=w.id
@@ -189,11 +189,16 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         [cell, queueId]
       )
       if (referenced) throw new VrtControlError(409, 'Queue is referenced by a version')
-      const op = await enqueueVrtSqlDrop(deps, cell, {
-        kind: 'queue',
-        id: queueId,
-        tenantId: String(queue.team_id),
-      })
+      const op = await enqueueVrtSqlDrop(
+        deps,
+        cell,
+        {
+          kind: 'queue',
+          id: queueId,
+          tenantId: String(queue.team_id),
+        },
+        lockClient
+      )
       return c.json(
         { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },
         202

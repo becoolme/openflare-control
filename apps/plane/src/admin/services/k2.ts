@@ -82,9 +82,9 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
   app.delete(`${base}/:streamId`, async (c) => {
     const cell = c.req.param('cellId')
     const id = parse(streamId, c.req.param('streamId'))
-    return withAdvisoryLocks(deps, [`k2-stream:${id}`], async () => {
+    return withAdvisoryLocks(deps, [`k2-stream:${id}`], async (lockClient) => {
       const [referenced] = await rows(
-        deps,
+        lockClient,
         `select 1
          from plane_workers w
          join plane_versions v on v.worker_id=w.id,
@@ -99,17 +99,22 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
       )
       if (referenced) throw new VrtControlError(409, 'K2 stream is referenced by a version')
       const [stream] = await rows(
-        deps,
+        lockClient,
         'select team_id from plane_k2_streams where stream_id=$1 and cluster_id=$2',
         [id, cell]
       )
       if (!stream) throw new VrtControlError(404, 'K2 stream not found')
-      const caps = await deps.store.cellCapabilities(cell)
+      const [capabilityRow] = await rows(
+        lockClient,
+        'select capabilities from plane_cells where cluster_id=$1',
+        [cell]
+      )
+      const caps = capabilityRow?.capabilities as { d1?: boolean; d1CellOps?: boolean } | null
       if (!caps?.d1 || !caps.d1CellOps) {
         throw new VrtControlError(409, 'Cell does not support K2 storage purge')
       }
       const [pending] = await rows(
-        deps,
+        lockClient,
         `select id, seq from plane_cell_ops
         where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
           and payload->>'kind'='k2'
@@ -130,7 +135,7 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
         )
       }
       const opId = randomUUID()
-      const inserted = await deps.pool.query(
+      const inserted = await lockClient.query(
         `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
        values ($1,$2,'',$3,'DROP',$4,null)
        returning seq`,
