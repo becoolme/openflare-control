@@ -245,6 +245,7 @@ jobs:
       POSTGRES_PASSWORD: aio-e2e-postgres-password
       REDIS_PASSWORD: aio-e2e-redis-password
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
+      OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-config
       VRT_CELL_ID: aio-e2e
       # CI exercises the source-build path: the dev override layers build
       # sections back onto the prebuilt base. Users ride the base alone.
@@ -273,6 +274,13 @@ jobs:
         run: |
           sed -i 's/^# \[cacheUpper\]$/[cacheUpper]/; s/^# urlEnv = /urlEnv = /; s/^# timeoutMs = /timeoutMs = /' deploy/docker/all-in-one/config/vrt-host.toml
           echo "VRT_CACHE_UPPER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0" >> "$GITHUB_ENV"
+        # The plane's database credential is a file-backed compose secret —
+        # assemble it from the same POSTGRES_PASSWORD the postgres service uses.
+      - name: Write the database_url secret file
+        run: |
+          mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
+          printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
       - run: docker compose up -d --build
       - run: node scripts/e2e-all-in-one.mjs
       - name: D1 failover drill (Docker)
