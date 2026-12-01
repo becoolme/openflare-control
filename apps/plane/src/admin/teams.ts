@@ -195,6 +195,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_kv_namespaces where team_id=$1', [id])
       await client.query('delete from plane_queues where team_id=$1', [id])
       await client.query('delete from plane_k2_streams where team_id=$1', [id])
+      await client.query('delete from plane_pg_tenants where team_id=$1', [id])
       await client.query('delete from plane_asset_manifests where team_id=$1', [id])
       await client.query('delete from plane_asset_objects where team_id=$1', [id])
       const deleted = await client.query('delete from plane_teams where team_id=$1', [id])

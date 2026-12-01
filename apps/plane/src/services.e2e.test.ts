@@ -1496,4 +1496,70 @@ maybe('service resource API e2e', () => {
     await ackCellOp(retryDrop.body.data.opId, { success: true, dropped: true }, lifeCell)
     expect((await call('GET', `${base}/d1/databases/${recoveryDbId}`)).status).toBe(404)
   })
+
+  it('removes PG tenant rows and credentials when cells and teams are deleted', async () => {
+    const cleanupCell = `${cell}-pgcleanup`
+    const cleanupTeam = `${team}-pgcleanup`
+    const cleanupBase = `/api/v1/cells/${cleanupCell}`
+    expect((await call('POST', '/api/v1/cells', { cellId: cleanupCell })).status).toBe(201)
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: cleanupTeam, name: 'PG cleanup' })).status
+    ).toBe(201)
+    const createPg = async () =>
+      call('POST', `${cleanupBase}/pg`, {
+        teamId: cleanupTeam,
+        name: 'cleanup-pg',
+        endpoint: 'https://pg.example.com/query',
+        tenantSlug: 'cleanup-tenant',
+        token: 'cleanup-token',
+      })
+
+    const first = await createPg()
+    expect(first.status).toBe(201)
+    const firstId = first.body.data.pgTenant.pg_id as string
+    expect((await call('DELETE', `/api/v1/cells/${cleanupCell}`)).status).toBe(200)
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_pg_tenants where pg_id=$1', [
+          firstId,
+        ])
+      ).rows[0]!.n
+    ).toBe(0)
+
+    // Recreating the same cell must not resurrect the old tenant row or token.
+    expect((await call('POST', '/api/v1/cells', { cellId: cleanupCell })).status).toBe(201)
+    const recreatedInCell = await createPg()
+    expect(recreatedInCell.status).toBe(201)
+    expect(recreatedInCell.body.data.pgTenant.pg_id).toBe(firstId)
+    expect(recreatedInCell.body.data.pgTenant.credentialConfigured).toBe(true)
+
+    expect((await call('DELETE', `/api/v1/teams/${cleanupTeam}`)).status).toBe(200)
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_pg_tenants where pg_id=$1', [
+          firstId,
+        ])
+      ).rows[0]!.n
+    ).toBe(0)
+
+    // The same team id is equally reusable: the deterministic PG id is clean
+    // state rather than a tombstoned credential belonging to the old team.
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: cleanupTeam, name: 'PG cleanup' })).status
+    ).toBe(201)
+    const recreatedInTeam = await createPg()
+    expect(recreatedInTeam.status).toBe(201)
+    expect(recreatedInTeam.body.data.pgTenant.pg_id).toBe(firstId)
+    expect(
+      (
+        await pool.query(
+          'select credential_version::int as credential_version from plane_pg_tenants where pg_id=$1 and team_id=$2',
+          [firstId, cleanupTeam]
+        )
+      ).rows[0]?.credential_version
+    ).toBe(1)
+
+    await call('DELETE', `/api/v1/teams/${cleanupTeam}`)
+    await call('DELETE', `/api/v1/cells/${cleanupCell}`)
+  })
 })
