@@ -324,7 +324,7 @@ edge_https_request() {
   local body_file=$4
   local err_file=$5
   local -a args=(
-    -sS --connect-timeout 5 --max-time 20
+    -sS --connect-timeout 5 --max-time 20 --max-filesize 1048576
     -o "$body_file" -w '%{http_code}'
   )
   local status rc
@@ -462,7 +462,7 @@ edge_plane_api_request() {
   local body_file="$INSTALLER_TMPDIR/plane-api-body"
   local err_file="$INSTALLER_TMPDIR/plane-api.err"
   local -a args=(
-    -sS --connect-timeout 3 --max-time 15
+    -sS --connect-timeout 3 --max-time 15 --max-filesize 1048576
     -o "$body_file" -w '%{http_code}' -X "$method"
     --config "$config"
   )
@@ -492,7 +492,20 @@ edge_plane_api_request() {
   EDGE_PLANE_STATUS=${status:-000}
   EDGE_PLANE_RC=$rc
   EDGE_PLANE_ERROR=$(cat "$err_file" 2>/dev/null || true)
-  EDGE_PLANE_BODY=$(cat "$body_file" 2>/dev/null || true)
+  # curl's --max-filesize is not enforced for chunked responses, so the
+  # downloaded file is the authoritative bound before it enters memory.
+  local body_size=0
+  if [[ -f $body_file ]]; then
+    body_size=$(stat -c %s "$body_file" 2>/dev/null || stat -f %z "$body_file" 2>/dev/null || echo 0)
+  fi
+  if (( body_size > 1048576 )); then
+    EDGE_PLANE_BODY=''
+    EDGE_PLANE_ERROR='plane API response body exceeded the 1 MiB installer bound'
+    EDGE_PLANE_STATUS=000
+    EDGE_PLANE_RC=63
+  else
+    EDGE_PLANE_BODY=$(cat "$body_file" 2>/dev/null || true)
+  fi
   return "$rc"
 }
 

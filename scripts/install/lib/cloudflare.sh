@@ -56,7 +56,7 @@ cloudflare_api_request() {
     : >"$err_file"
     curl_args=(
       -sS --config "$auth_config" -o "$output_file" -w '%{http_code}'
-      --connect-timeout 5 --max-time 20 --request "$method"
+      --connect-timeout 5 --max-time 20 --max-filesize 1048576 --request "$method"
     )
     if [[ -n $request_body_file ]]; then
       curl_args+=(--header 'Content-Type: application/json' --data-binary "@$request_body_file")
@@ -1248,7 +1248,7 @@ cloudflare_doh_query_a_or_die() {
   err="$INSTALLER_TMPDIR/dns-query.err"
 
   if ! status=$(curl -sS -o "$body" -w '%{http_code}' --connect-timeout 5 --max-time 12 \
-    --header 'accept: application/dns-json' "$url" 2>"$err"); then
+    --max-filesize 262144 --header 'accept: application/dns-json' "$url" 2>"$err"); then
     die_unavailable 'E_DNS_PROBE' "unable to reach public recursive DNS resolver while probing $name"
   fi
   [[ $status == 200 ]] || \
