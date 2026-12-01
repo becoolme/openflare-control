@@ -449,10 +449,24 @@ export async function verifyReleaseInstallerAssets({
   const digests = await downloadAsset({ owner, repo, tag, asset: 'image-digests.txt', fetchImpl })
   let digestCount = 0
   if (digests.missing) {
-    warnings.push('release carries no image-digests.txt — build-time digests were not recorded')
+    errors.push('release carries no image-digests.txt — build-time digests were not recorded')
   } else {
     digestCount = digests.text.split('\n').filter((line) => line.includes('@sha256:')).length
-    if (digestCount === 0) warnings.push('image-digests.txt records no image digests')
+    if (digestCount === 0) {
+      errors.push('image-digests.txt records no image digests')
+    }
+    // Shape validation: every digest line must carry a full sha256 hex digest.
+    // A truncated or malformed record must fail verification rather than pass
+    // as informational noise.
+    const malformed = digests.text
+      .split('\n')
+      .filter((line) => line.includes('@sha256:'))
+      .filter((line) => !/@sha256:[0-9a-f]{64}(\s|$)/.test(line))
+    if (malformed.length > 0) {
+      errors.push(
+        `image-digests.txt has ${malformed.length} malformed digest line(s) — expected sha256:<64 lowercase hex>`
+      )
+    }
   }
 
   return {

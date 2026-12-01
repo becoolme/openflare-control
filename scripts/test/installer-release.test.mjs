@@ -421,7 +421,7 @@ test('verifyReleaseInstallerAssets fails when install.sh or its sha256 is missin
   }
 })
 
-test('verifyReleaseInstallerAssets fails on byte divergence and warns on missing digests', async () => {
+test('verifyReleaseInstallerAssets fails on byte divergence and missing digests', async () => {
   const { assets } = remoteArgs()
   const noDigests = { ...assets }
   delete noDigests['image-digests.txt']
@@ -434,7 +434,7 @@ test('verifyReleaseInstallerAssets fails on byte divergence and warns on missing
   })
   assert.equal(report.ok, false)
   assert.ok(report.errors.some((e) => e.includes('byte-identical')))
-  assert.ok(report.warnings.some((w) => w.includes('image-digests.txt')))
+  assert.ok(report.errors.some((e) => e.includes('image-digests.txt')))
 })
 
 test('release asset URLs and github remote parsing cover the repo shapes', () => {
