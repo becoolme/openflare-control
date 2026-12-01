@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { VrtControlError } from 'openflare-control'
+import type { PoolClient } from 'pg'
+import { VrtControlError, type VrtCellCapabilities } from 'openflare-control'
 import { type AdminDeps, rows } from '../context.js'
 
 export type VrtSqlDropKind = 'd1' | 'queue' | 'k2'
@@ -11,14 +12,21 @@ export type VrtSqlDropKind = 'd1' | 'queue' | 'k2'
 export async function enqueueVrtSqlDrop(
   deps: AdminDeps,
   cell: string,
-  resource: { kind: VrtSqlDropKind; id: string; tenantId: string }
+  resource: { kind: VrtSqlDropKind; id: string; tenantId: string },
+  client?: PoolClient
 ): Promise<{ opId: string; seq: number }> {
-  const caps = await deps.store.cellCapabilities(cell)
+  const runner = client ?? deps
+  const [capabilityRow] = await rows(
+    runner,
+    'select capabilities from plane_cells where cluster_id=$1',
+    [cell]
+  )
+  const caps = (capabilityRow?.capabilities as VrtCellCapabilities | null) ?? null
   if (!caps?.d1 || !caps.d1CellOps) {
     throw new VrtControlError(409, `Cell does not support ${resource.kind} storage purge`)
   }
   const [pending] = await rows(
-    deps,
+    runner,
     `select id, seq from plane_cell_ops
       where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
         and payload->>'kind'=$3
@@ -27,11 +35,12 @@ export async function enqueueVrtSqlDrop(
   )
   if (pending) return { opId: String(pending.id), seq: Number(pending.seq) }
   const opId = randomUUID()
-  const inserted = await deps.pool.query(
+  const inserted = await rows(
+    runner,
     `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
      values ($1,$2,'',$3,'DROP',$4,null)
      returning seq`,
     [opId, cell, resource.id, { kind: resource.kind, tenantId: resource.tenantId }]
   )
-  return { opId, seq: Number(inserted.rows[0]!.seq) }
+  return { opId, seq: Number(inserted[0]!.seq) }
 }

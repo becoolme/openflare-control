@@ -105,13 +105,13 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
         doWorkerLockKey(transferSource)
       )
     }
-    const stored = await withAdvisoryLocks(deps, lockKeys, async () => {
+    const stored = await withAdvisoryLocks(deps, lockKeys, async (lockClient) => {
       if (transferSource) {
         if (transferSource === id) {
           throw new VrtControlError(400, 'A class cannot transfer from its own worker')
         }
         const [source] = await rows(
-          deps,
+          lockClient,
           'select id from plane_workers where id=$1 and cluster_id=$2 and team_id=$3',
           [transferSource, cell, team]
         )
@@ -119,7 +119,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
           throw new VrtControlError(400, 'Transfer source worker not found in this team/cell')
         }
         const [existingTarget] = await rows(
-          deps,
+          lockClient,
           `select class_name, unique_key, enable_sql, transfer_from_worker_id
            from plane_do_classes where worker_id=$1 and class_name=$2`,
           [id, body.className]
@@ -140,7 +140,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
           return existingTarget
         }
         const [sourceClass] = await rows(
-          deps,
+          lockClient,
           `select class_name, unique_key, enable_sql, transfer_from_worker_id
              from plane_do_classes where worker_id=$1 and class_name=$2`,
           [transferSource, body.className]
@@ -157,8 +157,8 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
             `Durable Object class storage mode is immutable: ${body.className}`
           )
         }
-        await assertTransferNotActivelyReferenced(deps.pool, cell, transferSource, body.className)
-        const moved = await deps.pool.query(
+        await assertTransferNotActivelyReferenced(lockClient, cell, transferSource, body.className)
+        const moved = await lockClient.query(
           `update plane_do_classes
               set worker_id=$3, transfer_from_worker_id=$1
             where worker_id=$1 and class_name=$2`,
@@ -168,7 +168,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
           throw new VrtControlError(404, 'Durable Object class not found')
         }
         const [row] = await rows(
-          deps,
+          lockClient,
           `select class_name, unique_key, enable_sql, transfer_from_worker_id
            from plane_do_classes where worker_id=$1 and class_name=$2`,
           [id, body.className]
@@ -177,7 +177,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
       }
 
       const [existing] = await rows(
-        deps,
+        lockClient,
         `select enable_sql, transfer_from_worker_id
          from plane_do_classes where worker_id=$1 and class_name=$2`,
         [id, body.className]
@@ -189,7 +189,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
         )
       }
       if (!existing) {
-        await deps.pool.query(
+        await lockClient.query(
           `insert into plane_do_classes
            (worker_id, class_name, unique_key, enable_sql, transfer_from_worker_id)
          values ($1,$2,$3,$4,$5)
@@ -198,7 +198,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
         )
       }
       const [row] = await rows(
-        deps,
+        lockClient,
         `select class_name, unique_key, enable_sql, transfer_from_worker_id
          from plane_do_classes where worker_id=$1 and class_name=$2`,
         [id, body.className]
@@ -215,7 +215,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
     const revision = await withAdvisoryLocks(
       deps,
       [doClassLockKey(`${id}:${className}`)],
-      async () => {
+      async (lockClient) => {
         const mutation = await mutateCellAndPublish(
           deps,
           {
@@ -223,6 +223,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
             cause: 'CONFIG',
             target: { workerId: id, requestTeamId: team },
             allocateRevisionFirst: true,
+            client: lockClient,
           },
           async (client, tx, publicationRevision) => {
             if (publicationRevision === null) {
@@ -324,7 +325,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
         ]
       }),
     ]
-    const migrationRevision = await withAdvisoryLocks(deps, lockKeys, async () => {
+    const migrationRevision = await withAdvisoryLocks(deps, lockKeys, async (lockClient) => {
       const mutation = await mutateCellAndPublish(
         deps,
         {
@@ -332,6 +333,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
           cause: 'CONFIG',
           target: { workerId: id, requestTeamId: team },
           allocateRevisionFirst: true,
+          client: lockClient,
         },
         async (_client, tx, publicationRevision) => {
           if (publicationRevision === null) {

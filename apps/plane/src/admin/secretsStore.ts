@@ -61,10 +61,13 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
     parse(teamId, team)
     const store = parse(identifier, c.req.param('storeId'))
     const secret = parse(identifier, c.req.param('secretName'))
-    await withAdvisoryLocks(deps, [`secrets-store:${team}:${store}:${secret}`], async () => {
-      const [referenced] = await rows(
-        deps,
-        `select 1
+    await withAdvisoryLocks(
+      deps,
+      [`secrets-store:${team}:${store}:${secret}`],
+      async (lockClient) => {
+        const [referenced] = await rows(
+          lockClient,
+          `select 1
            from plane_workers w
            join plane_versions v on v.worker_id=w.id,
                 jsonb_array_elements(
@@ -74,17 +77,18 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
           where w.team_id=$1 and binding->>'type'='SECRETS_STORE'
             and binding->>'storeId'=$2 and binding->>'secretName'=$3
           limit 1`,
-        [team, store, secret]
-      )
-      if (referenced) {
-        throw new VrtControlError(409, 'Secrets Store secret is referenced by a version')
+          [team, store, secret]
+        )
+        if (referenced) {
+          throw new VrtControlError(409, 'Secrets Store secret is referenced by a version')
+        }
+        const deleted = await lockClient.query(
+          'delete from plane_secrets_store where team_id=$1 and store_id=$2 and secret_name=$3',
+          [team, store, secret]
+        )
+        if (deleted.rowCount === 0) throw new VrtControlError(404, 'Secret not found')
       }
-      const deleted = await deps.pool.query(
-        'delete from plane_secrets_store where team_id=$1 and store_id=$2 and secret_name=$3',
-        [team, store, secret]
-      )
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'Secret not found')
-    })
+    )
     return c.json({ data: { deleted: true } })
   })
 }

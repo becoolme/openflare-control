@@ -113,15 +113,15 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.delete('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
     const cell = c.req.param('cellId')
     const id = parse(databaseId, c.req.param('databaseId'))
-    return withAdvisoryLocks(deps, [`d1:${id}`], async () => {
+    return withAdvisoryLocks(deps, [`d1:${id}`], async (lockClient) => {
       const [database] = await rows(
-        deps,
+        lockClient,
         'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
         [id, cell]
       )
       if (!database) throw new VrtControlError(404, 'D1 database not found')
       const [referenced] = await rows(
-        deps,
+        lockClient,
         `select 1
          from plane_workers w
          join plane_versions v on v.worker_id=w.id,
@@ -135,11 +135,16 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         [cell, id]
       )
       if (referenced) throw new VrtControlError(409, 'D1 database is referenced by a version')
-      const op = await enqueueVrtSqlDrop(deps, cell, {
-        kind: 'd1',
-        id,
-        tenantId: String(database.team_id),
-      })
+      const op = await enqueueVrtSqlDrop(
+        deps,
+        cell,
+        {
+          kind: 'd1',
+          id,
+          tenantId: String(database.team_id),
+        },
+        lockClient
+      )
       return c.json(
         { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },
         202
