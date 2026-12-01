@@ -65,26 +65,26 @@
 
 ## 4. 冻结的架构决策
 
-| 决策 | 结论 |
-| --- | --- |
-| 单机部署形态 | 继续使用 Docker Compose all-in-one，不引入 Swarm |
-| 默认域名层级 | 只使用各自 zone 下的一级子域名，worker hostname 不得再嵌套 |
-| worker 域名 | 第一版使用 `<worker>.<worker-base-domain>` |
-| worker namespace | managed hostname 必须全局唯一，冲突返回明确 409 |
-| console 域名 | TLS 模式下必填，默认建议 `console.<base-domain>` |
-| cell API 域名 | 默认不公开；启用时建议 `api.<base-domain>`，且只暴露 `/api/internal/*` |
-| 边缘代理 | 继续使用 Traefik，但边缘路由全部由 file provider 生成 |
-| Docker API | Traefik 不使用 Docker provider，不接触 Docker socket；移除该攻击面 |
-| 主证书路径 | Cloudflare DNS-01 签发 `*.<worker-base-domain>` 泛域名证书 |
-| console/api 证书 | 第一版保留 exact certificate，不依赖 wildcard 复用行为 |
-| 证书权威 | Traefik ACME storage，plane 不复制私钥 |
-| DNS 权威 | Cloudflare authoritative DNS 和 installer 记录的 edge 配置 |
-| hostname intent 权威 | plane Postgres，数据库唯一约束是最终防线 |
-| worker 路由 | Traefik v3.7+ 一级 wildcard `Host` router，不再是任意 `PathPrefix` catch-all |
-| custom domain | 第二阶段通过 exact-host route/edge-sync 实现 |
-| GitHub 自动部署 | Docker 单机可选 profile；plane 管 webhook/job，独立 runner 管执行 |
-| 不可信构建 | build container 不持有 plane/GitHub 凭据、不挂 Docker socket；runner 做 artifact 验证和上传 |
-| 更新机制 | 继续复用现有 git checkout + release train updater，但增加配置 reconcile gate |
+| 决策                 | 结论                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| 单机部署形态         | 继续使用 Docker Compose all-in-one，不引入 Swarm                                            |
+| 默认域名层级         | 只使用各自 zone 下的一级子域名，worker hostname 不得再嵌套                                  |
+| worker 域名          | 第一版使用 `<worker>.<worker-base-domain>`                                                  |
+| worker namespace     | managed hostname 必须全局唯一，冲突返回明确 409                                             |
+| console 域名         | TLS 模式下必填，默认建议 `console.<base-domain>`                                            |
+| cell API 域名        | 默认不公开；启用时建议 `api.<base-domain>`，且只暴露 `/api/internal/*`                      |
+| 边缘代理             | 继续使用 Traefik，但边缘路由全部由 file provider 生成                                       |
+| Docker API           | Traefik 不使用 Docker provider，不接触 Docker socket；移除该攻击面                          |
+| 主证书路径           | Cloudflare DNS-01 签发 `*.<worker-base-domain>` 泛域名证书                                  |
+| console/api 证书     | 第一版保留 exact certificate，不依赖 wildcard 复用行为                                      |
+| 证书权威             | Traefik ACME storage，plane 不复制私钥                                                      |
+| DNS 权威             | Cloudflare authoritative DNS 和 installer 记录的 edge 配置                                  |
+| hostname intent 权威 | plane Postgres，数据库唯一约束是最终防线                                                    |
+| worker 路由          | Traefik v3.7+ 一级 wildcard `Host` router，不再是任意 `PathPrefix` catch-all                |
+| custom domain        | 第二阶段通过 exact-host route/edge-sync 实现                                                |
+| GitHub 自动部署      | Docker 单机可选 profile；plane 管 webhook/job，独立 runner 管执行                           |
+| 不可信构建           | build container 不持有 plane/GitHub 凭据、不挂 Docker socket；runner 做 artifact 验证和上传 |
+| 更新机制             | 继续复用现有 git checkout + release train updater，但增加配置 reconcile gate                |
 
 ## 5. 已核实的协议和平台事实
 
@@ -227,6 +227,7 @@ assertNotReservedLabel()
    ```
 
    读取路径不受影响——已有 worker 的 hostname 查询、路由渲染和流量分发全部继续工作，只有创建/修改 hostname 的写操作被拒绝。干净的判定结果按进程缓存；脏判定不缓存，迁移完成后同一进程内写入即恢复，不需要重启 plane；
+
 4. 修复路径是显式的 operator 迁移，不是 boot 隐式行为。先在 plane 容器内 dry-run 审计：
 
    ```sh
@@ -245,15 +246,15 @@ assertNotReservedLabel()
 
 ### 6.6 现有 hostname 生产者清单
 
-| 生产者 | 第一版处理 |
-| --- | --- |
-| console | exact host route，必须配置 |
+| 生产者                   | 第一版处理                                                          |
+| ------------------------ | ------------------------------------------------------------------- |
+| console                  | exact host route，必须配置                                          |
 | remote cell internal API | 默认不生成 route；启用后 exact host route，只允许 `/api/internal/*` |
-| managed worker hostname | wildcard worker route |
-| custom worker hostname | 第二阶段 exact-host route |
-| preview hostname | 第一版不支持；plane 当前也不发射 `workers[].preview` |
-| `of` CLI | 第一版不新增 tenant hostname；后续 CLI 走 console/plane 认证入口 |
-| unknown host | 不得进入 worker；返回 404/502，不触发证书申请 |
+| managed worker hostname  | wildcard worker route                                               |
+| custom worker hostname   | 第二阶段 exact-host route                                           |
+| preview hostname         | 第一版不支持；plane 当前也不发射 `workers[].preview`                |
+| `of` CLI                 | 第一版不新增 tenant hostname；后续 CLI 走 console/plane 认证入口    |
+| unknown host             | 不得进入 worker；返回 404/502，不触发证书申请                       |
 
 ## 7. Cloudflare DNS 和代理模式
 
@@ -261,9 +262,9 @@ assertNotReservedLabel()
 
 最低要求：
 
-| 类型 | 名称 | 值 | 代理状态 |
-| --- | --- | --- | --- |
-| `A` | `*` | 服务器 IPv4 | Proxied 或 DNS only |
+| 类型 | 名称 | 值          | 代理状态            |
+| ---- | ---- | ----------- | ------------------- |
+| `A`  | `*`  | 服务器 IPv4 | Proxied 或 DNS only |
 
 第一版明确只支持 IPv4：
 
@@ -741,40 +742,40 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 
 ### 10.2 installer → compose/Traefik 映射
 
-| installer 输入 | 实际写入/用途 |
-| --- | --- |
-| `OPENFLARE_BASE_DOMAIN` | 派生 console/api host、apex 元数据、安装状态 |
-| `OPENFLARE_WORKER_BASE_DOMAIN` | `WORKERS_DOMAIN`；plane 的 `PLANE_DEFAULT_WORKER_DOMAIN` 间接来源 |
-| `OPENFLARE_CONSOLE_HOST` | `CONSOLE_HOST`，同时渲染 console route |
-| `OPENFLARE_API_HOST` | `PLANE_API_HOST`；未设置时不生成 plane-api route |
-| `OPENFLARE_ACME_EMAIL` | `VRT_TLS_EMAIL`（兼容期）和新模板 email |
-| `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN` | `CF_ZONE_API_TOKEN` secret 文件 |
-| `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN` | `CF_DNS_API_TOKEN` secret 文件 |
-| `OPENFLARE_VERSION` | `OPENFLARE_IMAGE_TAG` |
-| `OPENFLARE_ENABLE_UPDATER=1` | `COMPOSE_PROFILES` 加入 `update`，并确保 `OPENFLARE_UPDATER_TOKEN` 存在 |
-| `OPENFLARE_ENABLE_GIT_DEPLOY=1` | `COMPOSE_PROFILES` 加入 `gitdeploy`；写入 GitHub/受控 runner secret 文件路径、workspace 路径和 builder 资源/egress 配置 |
-| `OPENFLARE_GITHUB_WEBHOOK_HOST` | 渲染 `github-webhook.yml` 中的 hooks exact route；未启用 gitdeploy 时该文件不存在 |
-| `OPENFLARE_GITHUB_APP_ID` | plane GitHub App 配置 |
-| `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载 |
-| `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载 |
-| `OPENFLARE_CONFIG_ROOT` | `/var/lib/openflare` |
-| `OPENFLARE_ENV_FILE` | `/var/lib/openflare/.env` |
-| `OPENFLARE_TRAEFIK_STATIC_CONFIG` | compose mount 路径 |
-| `OPENFLARE_TRAEFIK_DYNAMIC_DIR` | compose mount 路径 |
+| installer 输入                          | 实际写入/用途                                                                                                           |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `OPENFLARE_BASE_DOMAIN`                 | 派生 console/api host、apex 元数据、安装状态                                                                            |
+| `OPENFLARE_WORKER_BASE_DOMAIN`          | `WORKERS_DOMAIN`；plane 的 `PLANE_DEFAULT_WORKER_DOMAIN` 间接来源                                                       |
+| `OPENFLARE_CONSOLE_HOST`                | `CONSOLE_HOST`，同时渲染 console route                                                                                  |
+| `OPENFLARE_API_HOST`                    | `PLANE_API_HOST`；未设置时不生成 plane-api route                                                                        |
+| `OPENFLARE_ACME_EMAIL`                  | `VRT_TLS_EMAIL`（兼容期）和新模板 email                                                                                 |
+| `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN`   | `CF_ZONE_API_TOKEN` secret 文件                                                                                         |
+| `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN`    | `CF_DNS_API_TOKEN` secret 文件                                                                                          |
+| `OPENFLARE_VERSION`                     | `OPENFLARE_IMAGE_TAG`                                                                                                   |
+| `OPENFLARE_ENABLE_UPDATER=1`            | `COMPOSE_PROFILES` 加入 `update`，并确保 `OPENFLARE_UPDATER_TOKEN` 存在                                                 |
+| `OPENFLARE_ENABLE_GIT_DEPLOY=1`         | `COMPOSE_PROFILES` 加入 `gitdeploy`；写入 GitHub/受控 runner secret 文件路径、workspace 路径和 builder 资源/egress 配置 |
+| `OPENFLARE_GITHUB_WEBHOOK_HOST`         | 渲染 `github-webhook.yml` 中的 hooks exact route；未启用 gitdeploy 时该文件不存在                                       |
+| `OPENFLARE_GITHUB_APP_ID`               | plane GitHub App 配置                                                                                                   |
+| `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                           |
+| `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH`  | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                           |
+| `OPENFLARE_CONFIG_ROOT`                 | `/var/lib/openflare`                                                                                                    |
+| `OPENFLARE_ENV_FILE`                    | `/var/lib/openflare/.env`                                                                                               |
+| `OPENFLARE_TRAEFIK_STATIC_CONFIG`       | compose mount 路径                                                                                                      |
+| `OPENFLARE_TRAEFIK_DYNAMIC_DIR`         | compose mount 路径                                                                                                      |
 
 #### gitdeploy 输入 → 持久化 key 精确映射
 
 installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只认识后者；`.env` 中手写 installer 输入名不会改变任何行为。
 
-| installer 输入 | 持久化 `.env`/compose key | 默认值/取值 |
-| --- | --- | --- |
-| `OPENFLARE_GIT_VERIFY_PROBE` | `GIT_RUNNER_VERIFY_PROBE` | `public`（默认）/`off`；`off` 是 NAT/hairpin 受限主机的显式逃生门，verification 记录如实标记 probe disabled，绝不伪造可达性 |
-| `OPENFLARE_GIT_BUILDER_EGRESS` | `GIT_BUILDER_EGRESS` | `internal`（默认，零外部出口）/`bridge` |
-| `OPENFLARE_GIT_BUILDER_CPUS` | `GIT_BUILDER_CPUS` | `1` |
-| `OPENFLARE_GIT_BUILDER_MEMORY` | `GIT_BUILDER_MEMORY` | `512m` |
-| `OPENFLARE_GIT_BUILDER_PIDS_LIMIT` | `GIT_BUILDER_PIDS_LIMIT` | `128` |
-| `OPENFLARE_GIT_BUILDER_TIMEOUT_MS` | `GIT_BUILDER_TIMEOUT_MS` | `600000` |
-| `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` 和 `GIT_RUNNER_WORKSPACE_ROOT`（同值） | 默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700`；宿主机与容器内同一绝对路径 |
+| installer 输入                          | 持久化 `.env`/compose key                                                      | 默认值/取值                                                                                                                 |
+| --------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `OPENFLARE_GIT_VERIFY_PROBE`            | `GIT_RUNNER_VERIFY_PROBE`                                                      | `public`（默认）/`off`；`off` 是 NAT/hairpin 受限主机的显式逃生门，verification 记录如实标记 probe disabled，绝不伪造可达性 |
+| `OPENFLARE_GIT_BUILDER_EGRESS`          | `GIT_BUILDER_EGRESS`                                                           | `internal`（默认，零外部出口）/`bridge`                                                                                     |
+| `OPENFLARE_GIT_BUILDER_CPUS`            | `GIT_BUILDER_CPUS`                                                             | `1`                                                                                                                         |
+| `OPENFLARE_GIT_BUILDER_MEMORY`          | `GIT_BUILDER_MEMORY`                                                           | `512m`                                                                                                                      |
+| `OPENFLARE_GIT_BUILDER_PIDS_LIMIT`      | `GIT_BUILDER_PIDS_LIMIT`                                                       | `128`                                                                                                                       |
+| `OPENFLARE_GIT_BUILDER_TIMEOUT_MS`      | `GIT_BUILDER_TIMEOUT_MS`                                                       | `600000`                                                                                                                    |
+| `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` | `OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE` 和 `GIT_RUNNER_WORKSPACE_ROOT`（同值） | 默认 `/var/lib/openflare-gitrunner/workspace`，mode `0700`；宿主机与容器内同一绝对路径                                      |
 
 注意：**不存在** `OPENFLARE_GIT_RUNNER_VERIFY_PROBE` 这个输入——installer 侧是 `OPENFLARE_GIT_VERIFY_PROBE`，持久化/容器侧是 `GIT_RUNNER_VERIFY_PROBE`。
 
@@ -1454,29 +1455,29 @@ install.sh.sha256
 
 ## 18. 文件级实施清单
 
-| 文件/目录 | 改动 |
-| --- | --- |
-| `scripts/install.sh` | 新增 release-aware 一键安装器 |
-| `scripts/all-in-one-setup.mjs` | 支持域名/ACME/config root 参数，保留 secrets |
-| `scripts/all-in-one-reconcile.mjs` | 新增 updater/升级后的受控配置 reconcile |
-| `deploy/docker/all-in-one/traefik/traefik.template.yml` | 新增静态配置模板 |
-| `deploy/docker/all-in-one/traefik/edge-routes.template.yml` | 新增 file-provider 路由模板 |
-| `deploy/docker/all-in-one/traefik/tenant-ingress.yml` | 移除或改为 legacy/dev 示例，停止描述 first-handshake per-SNI |
-| `docker-compose.all-in-one.yml` | 改为挂载生成的 static/dynamic config；移除 Traefik Docker provider/socket-proxy 依赖；传入 Cloudflare file secrets；updater 挂载 config root |
-| `apps/plane/src/admin/context.ts` | hostname/base domain normalization 和 validation helper |
-| `apps/plane/src/admin/workers.ts` | managed hostname claim、reserved label、冲突 409 |
-| `apps/plane/src/admin/config.ts` | custom hostname 使用统一 claim/validation |
-| `apps/plane/src/schema.sql` | hostname 全局唯一索引、custom-domain 预留字段、GitHub integration/deployment 表 |
-| `apps/plane/src/applySchema.ts` / migration scripts | 显式迁移、重复数据检测、失败诊断 |
-| `apps/console/app/pages/workers/[name]/settings.vue` | 展示 worker URL、hostname 状态、GitHub connection 和 deployments 状态 |
-| `apps/console` settings | 展示安装/域名/证书只读状态 |
-| `apps/plane/src/admin/githubIntegrations.ts` | GitHub App/webhook/repo binding/job API |
-| `apps/git-runner/` | 新增 job executor，负责 clone、build container、artifact 验证、deploy、status 回写 |
-| `images/git-builder/` 或 `apps/git-builder/` | 新增包含 `of`/`of-bundler` 和 Node 工具链的 ephemeral build image |
-| `.github/workflows/release-images.yml` | 上传 installer assets，记录 digest，可选 multi-arch；新增 git-runner/git-builder 镜像 |
-| `apps/updater` | required-config manifest preflight，checkout 后 reconcile；`OPENFLARE_ENV_FILE` 参数化和外部 env migration；识别 gitdeploy profile 和新镜像 |
-| `scripts/updater-drill.sh` | 覆盖新增 env/template 的升级/rollback 场景 |
-| `docs/` | 更新安装、DNS、TLS、升级文档 |
+| 文件/目录                                                   | 改动                                                                                                                                         |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/install.sh`                                        | 新增 release-aware 一键安装器                                                                                                                |
+| `scripts/all-in-one-setup.mjs`                              | 支持域名/ACME/config root 参数，保留 secrets                                                                                                 |
+| `scripts/all-in-one-reconcile.mjs`                          | 新增 updater/升级后的受控配置 reconcile                                                                                                      |
+| `deploy/docker/all-in-one/traefik/traefik.template.yml`     | 新增静态配置模板                                                                                                                             |
+| `deploy/docker/all-in-one/traefik/edge-routes.template.yml` | 新增 file-provider 路由模板                                                                                                                  |
+| `deploy/docker/all-in-one/traefik/tenant-ingress.yml`       | 移除或改为 legacy/dev 示例，停止描述 first-handshake per-SNI                                                                                 |
+| `docker-compose.all-in-one.yml`                             | 改为挂载生成的 static/dynamic config；移除 Traefik Docker provider/socket-proxy 依赖；传入 Cloudflare file secrets；updater 挂载 config root |
+| `apps/plane/src/admin/context.ts`                           | hostname/base domain normalization 和 validation helper                                                                                      |
+| `apps/plane/src/admin/workers.ts`                           | managed hostname claim、reserved label、冲突 409                                                                                             |
+| `apps/plane/src/admin/config.ts`                            | custom hostname 使用统一 claim/validation                                                                                                    |
+| `apps/plane/src/schema.sql`                                 | hostname 全局唯一索引、custom-domain 预留字段、GitHub integration/deployment 表                                                              |
+| `apps/plane/src/applySchema.ts` / migration scripts         | 显式迁移、重复数据检测、失败诊断                                                                                                             |
+| `apps/console/app/pages/workers/[name]/settings.vue`        | 展示 worker URL、hostname 状态、GitHub connection 和 deployments 状态                                                                        |
+| `apps/console` settings                                     | 展示安装/域名/证书只读状态                                                                                                                   |
+| `apps/plane/src/admin/githubIntegrations.ts`                | GitHub App/webhook/repo binding/job API                                                                                                      |
+| `apps/git-runner/`                                          | 新增 job executor，负责 clone、build container、artifact 验证、deploy、status 回写                                                           |
+| `images/git-builder/` 或 `apps/git-builder/`                | 新增包含 `of`/`of-bundler` 和 Node 工具链的 ephemeral build image                                                                            |
+| `.github/workflows/release-images.yml`                      | 上传 installer assets，记录 digest，可选 multi-arch；新增 git-runner/git-builder 镜像                                                        |
+| `apps/updater`                                              | required-config manifest preflight，checkout 后 reconcile；`OPENFLARE_ENV_FILE` 参数化和外部 env migration；识别 gitdeploy profile 和新镜像  |
+| `scripts/updater-drill.sh`                                  | 覆盖新增 env/template 的升级/rollback 场景                                                                                                   |
+| `docs/`                                                     | 更新安装、DNS、TLS、升级文档                                                                                                                 |
 
 ## 19. 测试计划
 
@@ -1576,34 +1577,34 @@ CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 
 ## 20. 负路径设计
 
-| 场景 | 行为 |
-| --- | --- |
-| wildcard DNS 不存在 | 安装器停止，打印需要添加的 `A` 记录 |
-| wildcard/精确 host 存在 `AAAA` 记录 | `E_IPV6_UNSUPPORTED` 明确失败，提示先删除记录（第一版 IPv4-only） |
-| DNS 指向错误 IP | 安装器停止或等待，不启动假成功状态 |
-| Cloudflare token 无权限 | fail fast，说明需要的最小权限 |
-| Cloudflare API 429/5xx/网络失败 | GET 有界指数退避；歧义变更先重读记录状态再决定安全重试，耗尽后给出明确错误 |
-| Proxied 但 SSL mode 不是 Full (strict) | fail closed 或要求人工确认，不得默认成功 |
-| partial/CNAME setup | 明确不支持 proxied wildcard |
-| CAA 不允许 Let’s Encrypt | 安装前提示/失败 |
-| 80/443 被占用 | 安装前失败，显示占用进程；重复安装时端口若已被 openflare-all-in-one compose project 自己占用则不算冲突 |
-| worker 名称是保留 label | plane 返回 400/409，不创建 worker |
-| worker hostname 冲突 | plane 返回 409，不覆盖已有 hostname |
-| ACME 失败 | Traefik 日志可见，安装器不宣称 HTTPS ready |
-| unknown worker host | 返回 404/502，不签发新证书 |
-| `.env` 已存在 | 不覆盖 secrets，除非显式 reconfigure |
-| checkout 有 tracked modifications | installer/updater 拒绝自动操作，提示人工处理 |
-| updater reconcile 缺新必填 env | 升级前 fail closed |
-| probe worker 删除失败 | 安装结果明确提示残留资源 |
-| GitHub webhook secret 错误 | endpoint 返回 401/403，不入队 |
-| GitHub delivery 重放 | 幂等返回，不重复 deployment |
-| 非绑定 branch push | 记录/忽略，不触发 build |
-| build container 逃逸性输入或恶意命令 | 只影响 ephemeral workspace，不接触 plane/GitHub 凭据 |
-| build 超时/超限 | job 标记 `FAILED`，container 强制删除 |
-| artifact digest/schema 不匹配 | runner 拒绝上传，job 标记 `FAILED` |
-| plane deploy 失败 | job 标记 `FAILED` 并回写 GitHub status |
-| git-runner 重启 | non-terminal job 恢复或标记 interrupted，不得静默重复部署 |
-| hairpin NAT 不可用 | 源站内部 post-check 使用直连/IP 方式，不依赖公网 hairpin |
+| 场景                                   | 行为                                                                                                   |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| wildcard DNS 不存在                    | 安装器停止，打印需要添加的 `A` 记录                                                                    |
+| wildcard/精确 host 存在 `AAAA` 记录    | `E_IPV6_UNSUPPORTED` 明确失败，提示先删除记录（第一版 IPv4-only）                                      |
+| DNS 指向错误 IP                        | 安装器停止或等待，不启动假成功状态                                                                     |
+| Cloudflare token 无权限                | fail fast，说明需要的最小权限                                                                          |
+| Cloudflare API 429/5xx/网络失败        | GET 有界指数退避；歧义变更先重读记录状态再决定安全重试，耗尽后给出明确错误                             |
+| Proxied 但 SSL mode 不是 Full (strict) | fail closed 或要求人工确认，不得默认成功                                                               |
+| partial/CNAME setup                    | 明确不支持 proxied wildcard                                                                            |
+| CAA 不允许 Let’s Encrypt               | 安装前提示/失败                                                                                        |
+| 80/443 被占用                          | 安装前失败，显示占用进程；重复安装时端口若已被 openflare-all-in-one compose project 自己占用则不算冲突 |
+| worker 名称是保留 label                | plane 返回 400/409，不创建 worker                                                                      |
+| worker hostname 冲突                   | plane 返回 409，不覆盖已有 hostname                                                                    |
+| ACME 失败                              | Traefik 日志可见，安装器不宣称 HTTPS ready                                                             |
+| unknown worker host                    | 返回 404/502，不签发新证书                                                                             |
+| `.env` 已存在                          | 不覆盖 secrets，除非显式 reconfigure                                                                   |
+| checkout 有 tracked modifications      | installer/updater 拒绝自动操作，提示人工处理                                                           |
+| updater reconcile 缺新必填 env         | 升级前 fail closed                                                                                     |
+| probe worker 删除失败                  | 安装结果明确提示残留资源                                                                               |
+| GitHub webhook secret 错误             | endpoint 返回 401/403，不入队                                                                          |
+| GitHub delivery 重放                   | 幂等返回，不重复 deployment                                                                            |
+| 非绑定 branch push                     | 记录/忽略，不触发 build                                                                                |
+| build container 逃逸性输入或恶意命令   | 只影响 ephemeral workspace，不接触 plane/GitHub 凭据                                                   |
+| build 超时/超限                        | job 标记 `FAILED`，container 强制删除                                                                  |
+| artifact digest/schema 不匹配          | runner 拒绝上传，job 标记 `FAILED`                                                                     |
+| plane deploy 失败                      | job 标记 `FAILED` 并回写 GitHub status                                                                 |
+| git-runner 重启                        | non-terminal job 恢复或标记 interrupted，不得静默重复部署                                              |
+| hairpin NAT 不可用                     | 源站内部 post-check 使用直连/IP 方式，不依赖公网 hairpin                                               |
 
 ## 21. 里程碑
 

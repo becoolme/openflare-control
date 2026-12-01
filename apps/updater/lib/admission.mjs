@@ -58,8 +58,8 @@ export function evaluateTargetAdmission({
   const comparison = compareStableVersions(target, currentVersion)
   const strandedEvidence = Boolean(
     latestJob &&
-      (latestJob.status === 'INTERRUPTED' || latestJob.status === 'FAILED') &&
-      latestJob.targetVersion === currentVersion
+    (latestJob.status === 'INTERRUPTED' || latestJob.status === 'FAILED') &&
+    latestJob.targetVersion === currentVersion
   )
 
   if (comparison < 0) {

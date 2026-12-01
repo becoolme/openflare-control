@@ -129,7 +129,9 @@ function validateWorkerBaseDomain(value) {
     throw new Error('GIT_RUNNER_WORKER_BASE_DOMAIN must be a DNS name of at most 253 characters')
   }
   if (/\s/.test(value) || value.includes(':') || value.includes('/') || value.includes('\\')) {
-    throw new Error('GIT_RUNNER_WORKER_BASE_DOMAIN must not include a scheme, port, path, or whitespace')
+    throw new Error(
+      'GIT_RUNNER_WORKER_BASE_DOMAIN must not include a scheme, port, path, or whitespace'
+    )
   }
   const input = value.endsWith('.') ? value.slice(0, -1) : value
   const normalized = input.toLowerCase()
@@ -144,7 +146,9 @@ function validateWorkerBaseDomain(value) {
       label.startsWith('-') ||
       label.endsWith('-')
     ) {
-      throw new Error('GIT_RUNNER_WORKER_BASE_DOMAIN labels must be 1-63 lowercase letters, digits, or hyphens')
+      throw new Error(
+        'GIT_RUNNER_WORKER_BASE_DOMAIN labels must be 1-63 lowercase letters, digits, or hyphens'
+      )
     }
   }
   if (/^[0-9.]+$/.test(normalized) && normalized.includes('.')) {
@@ -173,7 +177,9 @@ function validateVerifyProbeMode(value) {
 /** @param {string} value */
 function validateOfBinary(value) {
   if (!isAbsolute(value)) {
-    throw new Error('GIT_RUNNER_OF_BIN must be an absolute path so the trusted verifier identity is unambiguous')
+    throw new Error(
+      'GIT_RUNNER_OF_BIN must be an absolute path so the trusted verifier identity is unambiguous'
+    )
   }
   if (!/^[!-~]+$/.test(value) || value.includes('\0')) {
     throw new Error('GIT_RUNNER_OF_BIN must be printable ASCII without whitespace')

@@ -214,8 +214,20 @@ test('asset object and manifest uploads use their exact scoped paths', async () 
     },
   })
   const digest = 'b'.repeat(64)
-  await client.uploadArtifactObject(testDeploymentId, 'runner-test', 'assets/objects', digest, new Uint8Array(1))
-  await client.uploadArtifactObject(testDeploymentId, 'runner-test', 'assets/manifests', digest, new Uint8Array(1))
+  await client.uploadArtifactObject(
+    testDeploymentId,
+    'runner-test',
+    'assets/objects',
+    digest,
+    new Uint8Array(1)
+  )
+  await client.uploadArtifactObject(
+    testDeploymentId,
+    'runner-test',
+    'assets/manifests',
+    digest,
+    new Uint8Array(1)
+  )
   assert.deepEqual(urls, [
     `http://plane.test/api/internal/git-deploy/jobs/${testDeploymentId}/artifacts/assets/objects/${digest}`,
     `http://plane.test/api/internal/git-deploy/jobs/${testDeploymentId}/artifacts/assets/manifests/${digest}`,
@@ -327,7 +339,13 @@ test('external signal is optional and upload endpoints reject non-object data en
     fetchImpl: async () => jsonResponse(200, { data: null }),
   })
   await assert.rejects(
-    client.uploadArtifactObject(testDeploymentId, 'runner-test', 'bundles', 'a'.repeat(64), new Uint8Array(1)),
+    client.uploadArtifactObject(
+      testDeploymentId,
+      'runner-test',
+      'bundles',
+      'a'.repeat(64),
+      new Uint8Array(1)
+    ),
     /missing data/
   )
 })

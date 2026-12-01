@@ -524,11 +524,23 @@ test('release-images.yml publishes the installer asset contract after the images
   const imageSteps = doc.jobs.images.steps.map((step) => step.run ?? '').join('\n')
   assert.match(imageSteps, /metadata-file/, 'buildx metadata capture regressed')
   assert.match(imageSteps, /release-digests\/images\.txt/, 'digest recording missing')
-  assert.match(imageSteps, /resolve-openflare-cli-pin\.mjs --require-fetchable/, 'exact CLI pin gate missing')
+  assert.match(
+    imageSteps,
+    /resolve-openflare-cli-pin\.mjs --require-fetchable/,
+    'exact CLI pin gate missing'
+  )
   assert.match(imageSteps, /openflare-git-builder/, 'git-builder image build missing')
   assert.match(imageSteps, /openflare-git-runner/, 'git-runner image build missing')
-  assert.match(imageSteps, /OPENFLARE_CLI_COMMIT/, 'image builds must receive the exact pinned CLI commit')
-  assert.match(imageSteps, /expected 9 recorded image digests/, 'digest count must cover the nine-image train')
+  assert.match(
+    imageSteps,
+    /OPENFLARE_CLI_COMMIT/,
+    'image builds must receive the exact pinned CLI commit'
+  )
+  assert.match(
+    imageSteps,
+    /expected 9 recorded image digests/,
+    'digest count must cover the nine-image train'
+  )
   assert.doesNotMatch(imageSteps, /latest/, 'workflow must not use a latest CLI/image fallback')
 })
 

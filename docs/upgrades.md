@@ -309,10 +309,10 @@ The contract:
 4. **Divergence with stranded job evidence blocks new targets.** The server
    cannot inspect containers itself (project-scoped observation is preflight
    machinery), but it carries durable proof of the stranded shape: a newest
-   job that is `INTERRUPTED` or `FAILED` *and whose target equals the
-   current pin* means the pin was driven forward and never re-pinned
+   job that is `INTERRUPTED` or `FAILED` _and whose target equals the
+   current pin_ means the pin was driven forward and never re-pinned
    backward — convergence is at best unproven. In that state
-   `POST /v1/update` for any *different* target fails with
+   `POST /v1/update` for any _different_ target fails with
    `409 DESIRED_OBSERVED_VERSION_MISMATCH` and operator guidance. This
    evidence cannot false-positive on a healthy deployment: a successful
    rollback always re-pins backward, and pre-checkout failures never move
@@ -322,7 +322,7 @@ The contract:
    a new upgrade at all but the resumption of the convergence the
    interrupted job never reached, and compose convergence is idempotent.
    The complete-release-train registry validation still applies (the target
-   must exist on every release image), but it need not be the *newest*
+   must exist on every release image), but it need not be the _newest_
    train — newer releases may have been published since. The interruption
    acknowledgment gate applies unchanged: the resume is only reachable after
    the operator has acknowledged the interruption. The retry's rollback
@@ -428,7 +428,7 @@ After acknowledgment, retrying that same target is admitted as the recovery
 resume described in the desired-vs-observed contract above, even though it
 is not newer than the pin. Its rollback point is the observed running
 version, so a second failure cannot strand the install on a version that
-never ran. Starting any *different* target in that state is refused with
+never ran. Starting any _different_ target in that state is refused with
 `DESIRED_OBSERVED_VERSION_MISMATCH` until the divergence is resolved.
 
 ## Bootstrap and migration
@@ -516,7 +516,7 @@ If the pin is ahead of the running containers (pinned to the target, containers
 still on the old version), the usual repair is simply to **acknowledge and
 retry the same target** — the updater admits it as the recovery resume and
 drives the deployment to convergence, with the rollback point set to the
-observed running version. If instead the containers are *mixed* (some old,
+observed running version. If instead the containers are _mixed_ (some old,
 some new), preflight will refuse even the resume: converge everything onto
 one version manually first — either `up -d` with the current pin or restore
 the older pin/checkout — because there is no single version an automatic

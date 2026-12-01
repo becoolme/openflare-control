@@ -60,7 +60,11 @@ test('builder image is a shell/node/corepack environment with no Docker or crede
     'GITHUB_APP_PRIVATE_KEY',
     'docker-compose',
   ]) {
-    assert.equal(builder.includes(forbidden), false, `builder Dockerfile contains forbidden ${forbidden}`)
+    assert.equal(
+      builder.includes(forbidden),
+      false,
+      `builder Dockerfile contains forbidden ${forbidden}`
+    )
   }
   assert.equal(builder.includes('/usr/local/bin/docker /usr/local/bin/docker'), false)
 })

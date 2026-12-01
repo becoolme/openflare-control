@@ -124,7 +124,9 @@ function planeHttpDouble(options = {}) {
     if (path.endsWith('/resources/resolve')) {
       return json({ data: resolution })
     }
-    const uploadMatch = path.match(/\/artifacts\/(bundles|assets\/objects|assets\/manifests)\/([0-9a-f]{64})$/)
+    const uploadMatch = path.match(
+      /\/artifacts\/(bundles|assets\/objects|assets\/manifests)\/([0-9a-f]{64})$/
+    )
     if (uploadMatch) {
       if (options.uploadFencingReject) {
         return json(
@@ -329,7 +331,11 @@ test('full real-pipeline execution: exact API sequence, exact bytes, honest comp
   })
   try {
     const result = await harness.service.runOnce()
-    assert.deepEqual(result, { claimed: true, outcome: 'succeeded', deploymentId: testDeploymentId })
+    assert.deepEqual(result, {
+      claimed: true,
+      outcome: 'succeeded',
+      deploymentId: testDeploymentId,
+    })
 
     const apiSequence = harness.plane.calls.map((call) => {
       if (call.path.endsWith('/state')) {
@@ -367,8 +373,13 @@ test('full real-pipeline execution: exact API sequence, exact bytes, honest comp
       }
     }
     // Exact canonical bytes: bundle upload matches the attested digest bytes.
-    const bundleUpload = harness.plane.calls.find((call) => call.path.includes('/artifacts/bundles/'))
-    assert.deepEqual(Buffer.from(/** @type {Uint8Array} */ (bundleUpload?.bytes)), harness.fixture.bundleBytes)
+    const bundleUpload = harness.plane.calls.find((call) =>
+      call.path.includes('/artifacts/bundles/')
+    )
+    assert.deepEqual(
+      Buffer.from(/** @type {Uint8Array} */ (bundleUpload?.bytes)),
+      harness.fixture.bundleBytes
+    )
     assert.equal(
       bundleUpload?.path.endsWith(`/artifacts/bundles/${harness.fixture.bundleDigest}`),
       true
@@ -383,7 +394,10 @@ test('full real-pipeline execution: exact API sequence, exact bytes, honest comp
     const deploy = harness.plane.calls.find((call) => call.path.endsWith('/deploy'))
     const deployBody = /** @type {Record<string, unknown>} */ (deploy?.body)
     assert.equal(deployBody.artifactDigest, harness.fixture.artifactDigest)
-    assert.equal(/** @type {Record<string, unknown>} */ (deployBody.version).versionId, `gd-${testDeploymentId}-1`)
+    assert.equal(
+      /** @type {Record<string, unknown>} */ (deployBody.version).versionId,
+      `gd-${testDeploymentId}-1`
+    )
 
     // Completion carries real coordinates plus the honest verification record.
     const complete = harness.plane.calls.find((call) => call.path.endsWith('/complete'))
@@ -409,7 +423,12 @@ test('full real-pipeline execution: exact API sequence, exact bytes, honest comp
     // The verifier executed exactly once with the trusted binary identity.
     assert.equal(harness.processCalls.length, 1)
     assert.equal(harness.processCalls[0]?.command, '/usr/local/bin/of')
-    assert.deepEqual(harness.processCalls[0]?.args.slice(0, 4), ['artifact', 'verify', '--json', '--'])
+    assert.deepEqual(harness.processCalls[0]?.args.slice(0, 4), [
+      'artifact',
+      'verify',
+      '--json',
+      '--',
+    ])
 
     // Nothing in the entire exchange ever hit the unimplemented boundary.
     assert.equal(result.errorCode, undefined)
@@ -431,9 +450,18 @@ test('worker identity mismatch fails validation before any plane mutation beyond
     assert.equal(result.outcome, 'failed')
     assert.equal(result.errorCode, 'ARTIFACT_WORKER_MISMATCH')
     const mutations = harness.plane.calls.map((call) => call.path)
-    assert.equal(mutations.some((path) => path.includes('/artifacts/')), false)
-    assert.equal(mutations.some((path) => path.endsWith('/deploy')), false)
-    assert.equal(mutations.some((path) => path.endsWith('/resources/resolve')), false)
+    assert.equal(
+      mutations.some((path) => path.includes('/artifacts/')),
+      false
+    )
+    assert.equal(
+      mutations.some((path) => path.endsWith('/deploy')),
+      false
+    )
+    assert.equal(
+      mutations.some((path) => path.endsWith('/resources/resolve')),
+      false
+    )
     const fail = harness.plane.calls.find((call) => call.path.endsWith('/fail'))
     const mismatchFail = /** @type {Record<string, unknown>} */ (fail?.body)
     assert.equal(mismatchFail.errorCode, 'ARTIFACT_WORKER_MISMATCH')
@@ -453,8 +481,14 @@ test('cancellation revealed before the deploy boundary is exact CANCELED even wi
     // Validation and upload really happened (staged bytes are inert), but the
     // activation endpoint was never invoked.
     const paths = harness.plane.calls.map((call) => call.path)
-    assert.equal(paths.some((path) => path.includes('/artifacts/')), true)
-    assert.equal(paths.some((path) => path.endsWith('/deploy')), false)
+    assert.equal(
+      paths.some((path) => path.includes('/artifacts/')),
+      true
+    )
+    assert.equal(
+      paths.some((path) => path.endsWith('/deploy')),
+      false
+    )
     const fail = harness.plane.calls.find((call) => call.path.endsWith('/fail'))
     const cancelFail = /** @type {Record<string, unknown>} */ (fail?.body)
     assert.equal(cancelFail.errorCode, 'CANCELED')
@@ -474,7 +508,10 @@ test('cancellation after activation is a typed manual-review failure carrying li
     assert.equal(result.errorCode, 'DEPLOY_COMPLETED_DURING_CANCEL')
     // The activation really happened before cancellation was observed.
     const paths = harness.plane.calls.map((call) => call.path)
-    assert.equal(paths.some((path) => path.endsWith('/deploy')), true)
+    assert.equal(
+      paths.some((path) => path.endsWith('/deploy')),
+      true
+    )
     const fail = harness.plane.calls.find((call) => call.path.endsWith('/fail'))
     const failBody = /** @type {Record<string, unknown>} */ (fail?.body)
     assert.equal(failBody.errorCode, 'DEPLOY_COMPLETED_DURING_CANCEL')
@@ -485,7 +522,10 @@ test('cancellation after activation is a typed manual-review failure carrying li
     assert.equal(metadata.artifactDigest, harness.fixture.artifactDigest)
     assert.equal(metadata.planeRevision, 11)
     // Completion was never reported after cancellation.
-    assert.equal(paths.some((path) => path.endsWith('/complete')), false)
+    assert.equal(
+      paths.some((path) => path.endsWith('/complete')),
+      false
+    )
   } finally {
     await harness.cleanup()
   }
@@ -510,7 +550,10 @@ test('unreachable worker after activation fails verification honestly with activ
     assert.equal(metadata.versionId, `gd-${testDeploymentId}-1`)
     assert.equal(metadata.platformError, 'worker_hostname_unavailable')
     // No silent success: the completion endpoint was never hit.
-    assert.equal(harness.plane.calls.some((call) => call.path.endsWith('/complete')), false)
+    assert.equal(
+      harness.plane.calls.some((call) => call.path.endsWith('/complete')),
+      false
+    )
   } finally {
     await harness.cleanup()
   }
@@ -535,7 +578,10 @@ test('deploy-endpoint fencing rejection proves non-activation and reports exact 
     const metadata = /** @type {Record<string, unknown>} */ (failBody.metadata)
     assert.equal(metadata.activationRejected, true)
     assert.equal(metadata.cancelEvidence, 'plane-fencing')
-    assert.equal(harness.plane.calls.some((call) => call.path.endsWith('/complete')), false)
+    assert.equal(
+      harness.plane.calls.some((call) => call.path.endsWith('/complete')),
+      false
+    )
   } finally {
     await harness.cleanup()
   }
@@ -551,7 +597,10 @@ test('ambiguous deploy failure after the boundary stays a manual-review outcome'
     const result = await harness.service.runOnce()
     assert.equal(result.outcome, 'failed')
     assert.equal(result.errorCode, 'PLANE_API_ERROR')
-    assert.equal(harness.plane.calls.some((call) => call.path.endsWith('/complete')), false)
+    assert.equal(
+      harness.plane.calls.some((call) => call.path.endsWith('/complete')),
+      false
+    )
   } finally {
     await harness.cleanup()
   }
@@ -568,7 +617,10 @@ test('upload-stage fencing rejection is exact CANCELED without any deploy ambigu
     const fail = harness.plane.calls.find((call) => call.path.endsWith('/fail'))
     const failBody = /** @type {Record<string, unknown>} */ (fail?.body)
     assert.equal(failBody.errorCode, 'CANCELED')
-    assert.equal(harness.plane.calls.some((call) => call.path.endsWith('/deploy')), false)
+    assert.equal(
+      harness.plane.calls.some((call) => call.path.endsWith('/deploy')),
+      false
+    )
   } finally {
     await harness.cleanup()
   }
@@ -593,10 +645,7 @@ test('operator-disabled probe completes honestly without claiming reachability',
     assert.equal(verification.probe, 'disabled')
     assert.equal(verification.reachable, null)
     assert.equal(verification.hostname, undefined)
-    assert.match(
-      /** @type {string} */ (verification.detail),
-      /disabled by operator configuration/
-    )
+    assert.match(/** @type {string} */ (verification.detail), /disabled by operator configuration/)
     // No probe fetch was ever attempted.
     assert.deepEqual(harness.plane.probeCalls, [])
   } finally {

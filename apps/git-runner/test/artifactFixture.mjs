@@ -210,12 +210,21 @@ export async function writeArtifactFixture(dir, options = {}) {
     for (const file of assetFiles) {
       const fileSha256 = hex(file.bytes)
       objectFiles.push({ key: fileSha256, bytes: file.bytes })
-      rows.push({ path: file.path, sha256: fileSha256, size: file.bytes.byteLength, mime: file.mime })
+      rows.push({
+        path: file.path,
+        sha256: fileSha256,
+        size: file.bytes.byteLength,
+        mime: file.mime,
+      })
     }
     rows.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
     objectFiles.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
     for (const file of objectFiles) {
-      objects.push({ path: `assets/objects/${file.key}`, sha256: file.key, size: file.bytes.byteLength })
+      objects.push({
+        path: `assets/objects/${file.key}`,
+        sha256: file.key,
+        size: file.bytes.byteLength,
+      })
     }
     const manifestDocument = {
       schemaVersion: 1,
@@ -313,7 +322,12 @@ export async function writeArtifactFixture(dir, options = {}) {
   // every regular file except manifest.json, referenced by real content.
   /** @type {{ path: string, sha256: string, size: number, bytes: Buffer }[]} */
   const payloads = [
-    { path: `bundle/${bundleDigest}`, sha256: bundleSha256, size: bundleBytes.byteLength, bytes: bundleBytes },
+    {
+      path: `bundle/${bundleDigest}`,
+      sha256: bundleSha256,
+      size: bundleBytes.byteLength,
+      bytes: bundleBytes,
+    },
   ]
   if (withAssets && assetManifestSha256 && assetManifestBytes) {
     payloads.push({
@@ -412,7 +426,9 @@ export async function writeArtifactFixture(dir, options = {}) {
     summary,
     bundleBytes,
     bundleDigest,
-    artifactDigest: /** @type {string} */ (/** @type {Record<string, unknown>} */ (manifest.integrity).artifact),
+    artifactDigest: /** @type {string} */ (
+      /** @type {Record<string, unknown>} */ (manifest.integrity).artifact
+    ),
     objectFiles,
     assetManifestBytes,
     assetManifestSha256,

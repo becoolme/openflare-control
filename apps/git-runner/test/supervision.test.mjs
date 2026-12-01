@@ -1,11 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PlaneApiError, RunnerError } from '../lib/errors.mjs'
-import {
-  CANCELED_ERROR_CODE,
-  LEASE_LOST_ERROR_CODE,
-  LeaseSupervisor,
-} from '../lib/supervision.mjs'
+import { CANCELED_ERROR_CODE, LEASE_LOST_ERROR_CODE, LeaseSupervisor } from '../lib/supervision.mjs'
 import { flushAsync, manualClock, memoryLogger, planeJobDto, testDeploymentId } from './helpers.mjs'
 
 const T0 = 1_700_000_000_000
@@ -144,7 +140,9 @@ test('cancelRequestedAt in a heartbeat response aborts in-flight work and fails 
 
 test('cancelRequestedAt in observed state responses is honored even without a heartbeat', () => {
   const fixture = supervisorFixture()
-  fixture.supervisor.observe(planeJobDto({ cancelRequestedAt: isoAt(100), leaseExpiresAt: isoAt(900_000) }))
+  fixture.supervisor.observe(
+    planeJobDto({ cancelRequestedAt: isoAt(100), leaseExpiresAt: isoAt(900_000) })
+  )
   assert.equal(fixture.supervisor.cancelRequestedAt, isoAt(100))
   assert.equal(fixture.abortController.signal.aborted, true)
   assert.equal(fixture.supervisor.leaseExpiresAtMs, T0 + 900_000)
@@ -164,10 +162,14 @@ test('malformed or partial job observations are ignored defensively', () => {
 test('a heartbeat rejected for wrong ownership declares the lease lost and aborts', async () => {
   const fixture = supervisorFixture({
     heartbeat: async () => {
-      throw new PlaneApiError(409, 'plane request rejected: deployment is owned by a different runner', {
-        planeCode: 'VRT_GIT_DEPLOYMENT_RUNNER_MISMATCH',
-        step: 'heartbeat',
-      })
+      throw new PlaneApiError(
+        409,
+        'plane request rejected: deployment is owned by a different runner',
+        {
+          planeCode: 'VRT_GIT_DEPLOYMENT_RUNNER_MISMATCH',
+          step: 'heartbeat',
+        }
+      )
     },
   })
   fixture.supervisor.observe(planeJobDto({ leaseExpiresAt: isoAt(900_000) }))
@@ -193,7 +195,10 @@ test('lease expiry rejection and no-longer-executing rejection both fence the ru
   ]) {
     const fixture = supervisorFixture({
       heartbeat: async () => {
-        throw new PlaneApiError(409, 'plane request rejected: fenced', { planeCode, step: 'heartbeat' })
+        throw new PlaneApiError(409, 'plane request rejected: fenced', {
+          planeCode,
+          step: 'heartbeat',
+        })
       },
     })
     fixture.supervisor.observe(planeJobDto({ leaseExpiresAt: isoAt(900_000) }))

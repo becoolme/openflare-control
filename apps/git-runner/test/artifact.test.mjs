@@ -188,13 +188,16 @@ test('manifest rejects non-schema format, version, and wrong algorithm', () => {
   assertManifestInvalid(validManifest({ format: 'other' }), 'format')
   assertManifestInvalid(validManifest({ schemaVersion: 2 }), 'schemaVersion')
   const badAlgorithm = validManifest()
-  badAlgorithm.integrity = { .../** @type {Record<string, unknown>} */ (badAlgorithm.integrity), algorithm: 'sha256' }
+  badAlgorithm.integrity = {
+    .../** @type {Record<string, unknown>} */ (badAlgorithm.integrity),
+    algorithm: 'sha256',
+  }
   assertManifestInvalid(badAlgorithm, 'algorithm')
 })
 
 test('manifest rejects missing and extra top-level keys', () => {
   const missing = validManifest()
-  delete (/** @type {Record<string, unknown>} */ (missing)).modules
+  delete (/** @type {Record<string, unknown>} */ (missing).modules)
   assertManifestInvalid(missing, 'exact schema v1 set')
   assertManifestInvalid(validManifest({ extra: true }), 'exact schema v1 set')
 })
@@ -234,14 +237,17 @@ test('manifest rejects non-canonical ordering of secret bindings and asset objec
 
   const unorderedAssets = validAssetsBlock()
   unorderedAssets.objects = [unorderedAssets.objects[1], unorderedAssets.objects[0]]
-  assertManifestInvalid(validManifest({ assets: unorderedAssets }), 'assets.objects is not canonically ordered')
+  assertManifestInvalid(
+    validManifest({ assets: unorderedAssets }),
+    'assets.objects is not canonically ordered'
+  )
 })
 
 test('manifest rejects logical resolution marker drift', () => {
   const manifest = validManifest()
   const deployment = /** @type {Record<string, unknown>} */ (manifest.deployment)
   deployment.resolution = {
-    ...(/** @type {Record<string, unknown>} */ (deployment.resolution)),
+    .../** @type {Record<string, unknown>} */ (deployment.resolution),
     bindings: 'resolved',
   }
   assertManifestInvalid(manifest, 'resolution markers')
@@ -257,7 +263,10 @@ test('manifest enforces entrypoint equals mainModule and strict scalar shapes', 
   badSize.bundle = { .../** @type {Record<string, unknown>} */ (badSize.bundle), size: -1 }
   assertManifestInvalid(badSize, 'size')
   const badHex = validManifest()
-  badHex.bundle = { .../** @type {Record<string, unknown>} */ (badHex.bundle), sha256: 'A'.repeat(64) }
+  badHex.bundle = {
+    .../** @type {Record<string, unknown>} */ (badHex.bundle),
+    sha256: 'A'.repeat(64),
+  }
   assertManifestInvalid(badHex, 'sha256')
   const badModuleType = validManifest()
   badModuleType.modules = [{ name: 'x', type: 'python', size: 1, sha256: hex('d') }]
@@ -285,10 +294,13 @@ test('verifier summary rejects malformed output exactly', () => {
     /exact verifier summary set/
   )
   const missing = validVerifySummary()
-  delete (/** @type {Record<string, unknown>} */ (missing)).artifactDigest
+  delete (/** @type {Record<string, unknown>} */ (missing).artifactDigest)
   assert.throws(() => parseArtifactVerifySummary(JSON.stringify(missing)), /exact verifier summary/)
   const badCount = validVerifySummary()
-  badCount.deployment = { .../** @type {Record<string, unknown>} */ (badCount.deployment), varCount: -1 }
+  badCount.deployment = {
+    .../** @type {Record<string, unknown>} */ (badCount.deployment),
+    varCount: -1,
+  }
   assert.throws(() => parseArtifactVerifySummary(JSON.stringify(badCount)), /varCount/)
 })
 

@@ -472,7 +472,10 @@ test('operator cancellation during build aborts the build and never reaches UPLO
     planeCallSequence(fixture.plane.calls).filter((entry) => entry !== 'heartbeat'),
     ['claim', 'BUILDING', 'fail']
   )
-  assert.equal(fixture.plane.calls.some((call) => call.type === 'complete'), false)
+  assert.equal(
+    fixture.plane.calls.some((call) => call.type === 'complete'),
+    false
+  )
 })
 
 test('cancellation revealed by a state transition response prevents the next phase from starting', async () => {
@@ -575,7 +578,10 @@ test('cancellation during deploy that nevertheless completes reports the live de
   assert.equal(metadata.artifactDigest, sha256Hex())
   assert.equal(metadata.planeRevision, 42)
   assert.equal(fixture.started.verify, false, 'verification is skipped once cancellation is known')
-  assert.equal(fixture.plane.calls.some((call) => call.type === 'complete'), false)
+  assert.equal(
+    fixture.plane.calls.some((call) => call.type === 'complete'),
+    false
+  )
 })
 
 test('cancellation during verification is a manual-review outcome because the deployment is live', async () => {
@@ -593,7 +599,10 @@ test('cancellation during verification is a manual-review outcome because the de
   const metadata = /** @type {Record<string, unknown>} */ (failure.metadata)
   assert.equal(metadata.deploymentActivated, true)
   assert.equal(metadata.versionId, 'version-1')
-  assert.equal(fixture.plane.calls.some((call) => call.type === 'complete'), false)
+  assert.equal(
+    fixture.plane.calls.some((call) => call.type === 'complete'),
+    false
+  )
 })
 
 test('no false completion when cancellation arrives while verification finishes cleanly', async () => {
@@ -651,7 +660,10 @@ test('lease-expired heartbeat rejection aborts the build and reports RUNNER_LEAS
   assert.equal(metadata.leaseLossReason, 'rejected')
   assert.equal(metadata.causeCode, 'BUILD_CANCELED')
   assert.equal(phaseSignal(fixture.buildCalls).aborted, true)
-  assert.equal(fixture.plane.calls.some((call) => call.type === 'complete'), false)
+  assert.equal(
+    fixture.plane.calls.some((call) => call.type === 'complete'),
+    false
+  )
 })
 
 test('wrong-ownership heartbeat rejection fences the runner immediately', async () => {
@@ -669,7 +681,10 @@ test('wrong-ownership heartbeat rejection fences the runner immediately', async 
   const result = await runPromise
 
   assert.equal(result.errorCode, 'RUNNER_LEASE_LOST')
-  assert.equal(fixture.plane.calls.some((call) => call.type === 'complete'), false)
+  assert.equal(
+    fixture.plane.calls.some((call) => call.type === 'complete'),
+    false
+  )
 })
 
 test('transient heartbeat API failures are tolerated and a recovering plane keeps the job succeeding', async () => {
@@ -725,7 +740,10 @@ test('a silent plane past the lease deadline aborts work instead of risking dupl
   assert.equal(failure.errorCode, 'RUNNER_LEASE_LOST')
   const metadata = /** @type {Record<string, unknown>} */ (failure.metadata)
   assert.equal(metadata.leaseLossReason, 'deadline')
-  assert.equal(fixture.plane.calls.some((call) => call.type === 'complete'), false)
+  assert.equal(
+    fixture.plane.calls.some((call) => call.type === 'complete'),
+    false
+  )
 })
 
 test('lease loss after deploy started is additionally marked for manual review', async () => {
@@ -747,7 +765,10 @@ test('lease loss after deploy started is additionally marked for manual review',
   const metadata = /** @type {Record<string, unknown>} */ (failure.metadata)
   assert.equal(metadata.deployStarted, true)
   assert.equal(metadata.manualReview, true)
-  assert.equal(fixture.plane.calls.some((call) => call.type === 'complete'), false)
+  assert.equal(
+    fixture.plane.calls.some((call) => call.type === 'complete'),
+    false
+  )
 })
 
 test('a rejected completion mutation is a failure outcome, never a silent success', async () => {

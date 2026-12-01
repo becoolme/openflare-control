@@ -164,11 +164,9 @@ export async function readVerifiedPayload(
     })
   }
   if (info.isSymbolicLink() || !info.isFile()) {
-    throw new RunnerError(
-      'ARTIFACT_PAYLOAD_INVALID',
-      'artifact payload is not a regular file',
-      { step: 'upload' }
-    )
+    throw new RunnerError('ARTIFACT_PAYLOAD_INVALID', 'artifact payload is not a regular file', {
+      step: 'upload',
+    })
   }
   if (info.size !== expectedSize) {
     throw new RunnerError(
@@ -319,9 +317,11 @@ export class GitArtifactPipeline {
           }, ms)
           const onAbort = () => {
             cleanup()
-            reject(new RunnerError('DEPLOY_VERIFY_CANCELED', 'verify aborted by the runner', {
-              step: 'verify',
-            }))
+            reject(
+              new RunnerError('DEPLOY_VERIFY_CANCELED', 'verify aborted by the runner', {
+                step: 'verify',
+              })
+            )
           }
           const cleanup = () => {
             clearTimeout(timer)
@@ -392,10 +392,14 @@ export class GitArtifactPipeline {
       )
     } catch (cause) {
       if (signal?.aborted) {
-        throw new RunnerError('ARTIFACT_VALIDATE_CANCELED', 'artifact validation aborted by the runner', {
-          step: 'artifact',
-          cause,
-        })
+        throw new RunnerError(
+          'ARTIFACT_VALIDATE_CANCELED',
+          'artifact validation aborted by the runner',
+          {
+            step: 'artifact',
+            cause,
+          }
+        )
       }
       throw new RunnerError(
         'ARTIFACT_VERIFY_EXEC_FAILED',
@@ -404,9 +408,13 @@ export class GitArtifactPipeline {
       )
     }
     if (result.aborted) {
-      throw new RunnerError('ARTIFACT_VALIDATE_CANCELED', 'artifact validation aborted by the runner', {
-        step: 'artifact',
-      })
+      throw new RunnerError(
+        'ARTIFACT_VALIDATE_CANCELED',
+        'artifact validation aborted by the runner',
+        {
+          step: 'artifact',
+        }
+      )
     }
     if (result.timedOut) {
       throw new RunnerError(
@@ -458,9 +466,13 @@ export class GitArtifactPipeline {
     try {
       const manifestBytes = await readFile(join(artifactDir, 'manifest.json'))
       if (manifestBytes.byteLength > 1024 * 1024) {
-        throw new RunnerError('ARTIFACT_MANIFEST_INVALID', 'manifest.json exceeds the 1 MiB format limit', {
-          step: 'artifact',
-        })
+        throw new RunnerError(
+          'ARTIFACT_MANIFEST_INVALID',
+          'manifest.json exceeds the 1 MiB format limit',
+          {
+            step: 'artifact',
+          }
+        )
       }
       decoded = JSON.parse(Buffer.from(manifestBytes).toString('utf8'))
     } catch (error) {
@@ -563,7 +575,13 @@ export class GitArtifactPipeline {
           PLANE_ASSET_OBJECT_MAX
         )
         try {
-          await this.uploadOne(job.deploymentId, 'assets/objects', object.sha256, objectBytes, signal)
+          await this.uploadOne(
+            job.deploymentId,
+            'assets/objects',
+            object.sha256,
+            objectBytes,
+            signal
+          )
         } catch (error) {
           rethrowPhaseError(error, signal, 'ARTIFACT_UPLOAD_CANCELED', 'upload')
         }
@@ -862,8 +880,7 @@ export class GitArtifactPipeline {
           })
         }
         lastStatus = null
-        lastErrorClass =
-          error instanceof ProbeTransportError ? error.probeErrorClass : 'other'
+        lastErrorClass = error instanceof ProbeTransportError ? error.probeErrorClass : 'other'
         lastError = error instanceof Error ? conciseText(error.message, 200) : 'probe failed'
       }
       if (Date.now() >= deadline) break
@@ -958,11 +975,9 @@ export class GitArtifactPipeline {
         : error instanceof Error
           ? conciseText(error.message, 200)
           : 'probe failed'
-      throw new ProbeTransportError(
-        timedOut ? 'timeout' : classifyProbeTransport(error),
-        detail,
-        { cause: error }
-      )
+      throw new ProbeTransportError(timedOut ? 'timeout' : classifyProbeTransport(error), detail, {
+        cause: error,
+      })
     } finally {
       clearTimeout(timeout)
       signal?.removeEventListener('abort', onExternalAbort)

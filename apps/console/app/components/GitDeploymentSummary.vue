@@ -30,7 +30,9 @@ const cancellable = computed(
     !isTerminalGitDeploymentStatus(props.job.status) &&
     !gitDeploymentCancelRequested(props.job)
 )
-const cancelRequested = computed(() => props.job !== null && gitDeploymentCancelRequested(props.job))
+const cancelRequested = computed(
+  () => props.job !== null && gitDeploymentCancelRequested(props.job)
+)
 const buildLogTail = computed(() => (props.job ? gitDeploymentBuildLogTail(props.job) : null))
 </script>
 
@@ -85,7 +87,9 @@ const buildLogTail = computed(() => (props.job ? gitDeploymentBuildLogTail(props
     </div>
     <div v-if="buildLogTail" style="display: flex; flex-direction: column; gap: 6px">
       <div class="muted" style="font-size: 12px">
-        Build output tail · partial<template v-if="buildLogTail.outputTruncated"> · truncated</template>
+        Build output tail · partial<template v-if="buildLogTail.outputTruncated">
+          · truncated</template
+        >
       </div>
       <div v-if="buildLogTail.omitted === 'too-large'" class="muted" style="font-size: 12.5px">
         Output omitted
@@ -99,7 +103,11 @@ const buildLogTail = computed(() => (props.job ? gitDeploymentBuildLogTail(props
           <div class="muted" style="font-size: 12px">stderr</div>
           <pre class="build-log-tail">{{ buildLogTail.stderr }}</pre>
         </div>
-        <div v-if="!buildLogTail.stdout && !buildLogTail.stderr" class="muted" style="font-size: 12.5px">
+        <div
+          v-if="!buildLogTail.stdout && !buildLogTail.stderr"
+          class="muted"
+          style="font-size: 12.5px"
+        >
           No output
         </div>
       </template>

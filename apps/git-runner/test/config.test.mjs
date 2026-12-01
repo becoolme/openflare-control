@@ -198,10 +198,19 @@ test('config validates security-relevant build and URL inputs', () => {
 test('trusted verifier binary must be an unambiguous absolute printable path', () => {
   const config = loadConfig(baseEnv())
   assert.equal(config.ofBinary, '/usr/local/bin/of')
-  assert.equal(loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: '/opt/openflare/bin/of' })).ofBinary, '/opt/openflare/bin/of')
-  assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: 'of' })), /GIT_RUNNER_OF_BIN.*absolute/)
+  assert.equal(
+    loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: '/opt/openflare/bin/of' })).ofBinary,
+    '/opt/openflare/bin/of'
+  )
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: 'of' })),
+    /GIT_RUNNER_OF_BIN.*absolute/
+  )
   assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: 'bin/of' })), /GIT_RUNNER_OF_BIN/)
-  assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: '/opt/of bin/of' })), /GIT_RUNNER_OF_BIN/)
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_OF_BIN: '/opt/of bin/of' })),
+    /GIT_RUNNER_OF_BIN/
+  )
 })
 
 test('worker base domain normalization and validation feed only the probe', () => {
@@ -215,7 +224,10 @@ test('worker base domain normalization and validation feed only the probe', () =
     'workers.example.com'
   )
   // Single-label zones are valid for local/dev parity with the plane.
-  assert.equal(loadConfig(baseEnv({ GIT_RUNNER_WORKER_BASE_DOMAIN: 'internal' })).workerBaseDomain, 'internal')
+  assert.equal(
+    loadConfig(baseEnv({ GIT_RUNNER_WORKER_BASE_DOMAIN: 'internal' })).workerBaseDomain,
+    'internal'
+  )
   for (const bad of [
     'https://workers.example.com',
     'workers.example.com:443',
@@ -227,8 +239,8 @@ test('worker base domain normalization and validation feed only the probe', () =
     'bad label.example.com',
     `${'a'.repeat(64)}.example.com`,
   ]) {
-    assert.throws(() =>
-      loadConfig(baseEnv({ GIT_RUNNER_WORKER_BASE_DOMAIN: bad })),
+    assert.throws(
+      () => loadConfig(baseEnv({ GIT_RUNNER_WORKER_BASE_DOMAIN: bad })),
       /GIT_RUNNER_WORKER_BASE_DOMAIN/
     )
   }

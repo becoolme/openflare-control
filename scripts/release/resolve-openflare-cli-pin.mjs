@@ -49,17 +49,17 @@ export function parseOpenflareCliPin(text, source = OPENFLARE_CLI_LOCK_PATH) {
       'OPENFLARE_CLI_REPOSITORY must be exactly https://github.com/becoolme/openflare.git; mirror/repository overrides are not a release input'
     )
   }
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(pin.OPENFLARE_CLI_REF) || pin.OPENFLARE_CLI_REF.includes('..')) {
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(pin.OPENFLARE_CLI_REF) ||
+    pin.OPENFLARE_CLI_REF.includes('..')
+  ) {
     fail(source, 'OPENFLARE_CLI_REF has an invalid ref shape')
   }
   if (!/^[0-9a-f]{40}$/.test(pin.OPENFLARE_CLI_COMMIT)) {
     fail(source, 'OPENFLARE_CLI_COMMIT must be a lowercase 40-character commit SHA')
   }
   if (!['pending-upstream-merge', 'upstream-fetchable'].includes(pin.OPENFLARE_CLI_AVAILABILITY)) {
-    fail(
-      source,
-      'OPENFLARE_CLI_AVAILABILITY must be pending-upstream-merge or upstream-fetchable'
-    )
+    fail(source, 'OPENFLARE_CLI_AVAILABILITY must be pending-upstream-merge or upstream-fetchable')
   }
   return pin
 }
@@ -88,7 +88,9 @@ if (isMain) {
     }
     for (const key of keys) console.log(`${key}=${pin[key]}`)
   } catch (error) {
-    console.error(`resolve-openflare-cli-pin: FAIL — ${error instanceof Error ? error.message : String(error)}`)
+    console.error(
+      `resolve-openflare-cli-pin: FAIL — ${error instanceof Error ? error.message : String(error)}`
+    )
     process.exit(2)
   }
 }

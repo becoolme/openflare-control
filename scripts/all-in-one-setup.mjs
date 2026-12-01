@@ -33,7 +33,6 @@ const writeDatabaseUrlSecret = (postgresPassword) => {
   )
 }
 
-
 if (existsSync(target) && !force) {
   if (!upgradeEnv) {
     const age = Math.round((Date.now() - statSync(target).mtimeMs) / 1000)

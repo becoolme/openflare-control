@@ -166,10 +166,13 @@ test('vrt-host client-IP rendering matches the runtime edge-mode contract', () =
   )
   assert.equal(dnsOnly.includes('cloudflareCidrs'), false)
   assert.equal(dnsOnly.includes('__CLIENT_IP_MODE__'), false)
-  assert.deepEqual({ ...parseToml(dnsOnly).ingress.clientIp }, {
-    mode: 'trusted-xff',
-    trustedCidrs: [trustedProxyCidr],
-  })
+  assert.deepEqual(
+    { ...parseToml(dnsOnly).ingress.clientIp },
+    {
+      mode: 'trusted-xff',
+      trustedCidrs: [trustedProxyCidr],
+    }
+  )
 
   for (const edgeMode of ['proxied', 'mixed']) {
     const rendered = renderClientIpTemplate(template, {
@@ -182,11 +185,14 @@ test('vrt-host client-IP rendering matches the runtime edge-mode contract', () =
       /\[ingress\.clientIp\]\nmode = "cloudflare"\ntrustedCidrs = \["172\.31\.42\.250\/32"\]\ncloudflareCidrs = \["104\.16\.0\.0\/13", "2400:cb00::\/32"\]/
     )
     assert.equal(rendered.includes('__CLOUDFLARE_CIDRS_TOML__'), false)
-    assert.deepEqual({ ...parseToml(rendered).ingress.clientIp }, {
-      mode: 'cloudflare',
-      trustedCidrs: [trustedProxyCidr],
-      cloudflareCidrs: ['104.16.0.0/13', '2400:cb00::/32'],
-    })
+    assert.deepEqual(
+      { ...parseToml(rendered).ingress.clientIp },
+      {
+        mode: 'cloudflare',
+        trustedCidrs: [trustedProxyCidr],
+        cloudflareCidrs: ['104.16.0.0/13', '2400:cb00::/32'],
+      }
+    )
   }
 
   assert.deepEqual(
@@ -213,10 +219,7 @@ test('vrt-host client-IP rendering matches the runtime edge-mode contract', () =
       { edgeMode: 'unknown', trustedProxyCidr, cloudflareCidrs: '' },
       /must be dns-only, proxied, or mixed/,
     ],
-    [
-      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '10.0.0.0/7' },
-      /over-broad CIDR/,
-    ],
+    [{ edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '10.0.0.0/7' }, /over-broad CIDR/],
     [
       { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '2400:cb00::/15' },
       /over-broad CIDR/,
@@ -229,10 +232,7 @@ test('vrt-host client-IP rendering matches the runtime edge-mode contract', () =
       { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '::/0' },
       /must not trust every address/,
     ],
-    [
-      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: 'not-a-cidr' },
-      /invalid CIDR/,
-    ],
+    [{ edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: 'not-a-cidr' }, /invalid CIDR/],
     [
       { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '104.16.0.0/13,' },
       /empty list item/,
@@ -423,126 +423,167 @@ test(
   }
 )
 
-test('GitHub secret files stay disabled behind a zero-byte placeholder by default', { skip: skipCompose }, () => {
-  const fixture = writeFixture()
-  const { text, model } = renderCompose(fixture.envFile, ['tls'])
-  const plane = model.services.plane
+test(
+  'GitHub secret files stay disabled behind a zero-byte placeholder by default',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { text, model } = renderCompose(fixture.envFile, ['tls'])
+    const plane = model.services.plane
 
-  assert.equal(plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE, undefined, 'plane never carries the GitHub App private key')
-  assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '')
-  // Least privilege in the default render: the App private key is referenced
-  // only by the inactive git-runner service, so compose prunes the secret
-  // entirely — no key material path exists anywhere in the active model.
-  assert.equal(
-    model.secrets?.github_app_private_key,
-    undefined,
-    'github_app_private_key must be pruned from renders without the gitdeploy profile'
-  )
-  for (const name of ['github_webhook_secret']) {
-    const source = model.secrets?.[name]?.file
-    assert.ok(source, `${name} compose secret missing`)
-    assert.ok(
-      source.endsWith(join('scripts', 'install', 'gitdeploy-disabled-empty-secret')),
-      `${name} must use the checked-in disabled placeholder by default`
+    assert.equal(
+      plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
+      undefined,
+      'plane never carries the GitHub App private key'
     )
-    assert.equal(statSync(source).size, 0, `${name} placeholder must be empty`)
-    assert.equal(model.secrets?.[name]?.environment, undefined, `${name} must be file-backed`)
-  }
-  assert.ok(plane.secrets?.some((secret) => secret.source === 'github_webhook_secret'))
-  assert.equal(text.includes(GITHUB_KEY_SENTINEL), false, 'GitHub key content leaked into config')
-  assert.equal(
-    text.includes(GITHUB_WEBHOOK_SENTINEL),
-    false,
-    'GitHub webhook secret content leaked into config'
-  )
-  assert.equal(text.includes(GIT_RUNNER_TOKEN_SENTINEL), false, 'runner token content leaked into config')
-  assert.equal(model.services['git-runner'], undefined, 'git-runner stays absent without the gitdeploy profile')
-  assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '')
-  const runnerPlaceholder = model.secrets?.git_runner_token?.file
-  assert.ok(runnerPlaceholder, 'git_runner_token compose secret missing')
-  assert.ok(runnerPlaceholder.endsWith(join('scripts', 'install', 'gitdeploy-disabled-empty-secret')))
-  assert.equal(statSync(runnerPlaceholder).size, 0)
-  assert.equal(model.secrets?.git_runner_token?.environment, undefined)
-})
-
-test('gitdeploy env binds GitHub secrets from the external config root without exposing values', { skip: skipCompose }, () => {
-  const fixture = writeFixture({ gitDeploy: true })
-  const { text, model } = renderCompose(fixture.envFile, ['tls', 'gitdeploy'])
-  const plane = model.services.plane
-
-  assert.equal(
-    plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
-    undefined,
-    'plane must not mount the GitHub App private key: only the runner mints installation tokens'
-  )
-  assert.equal(
-    (plane.secrets ?? []).some((secret) => String(secret.source ?? secret) === 'github_app_private_key'),
-    false,
-    'plane secrets must not include github_app_private_key'
-  )
-  assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '/run/secrets/github_webhook_secret')
-  assert.equal(
-    model.secrets?.github_app_private_key?.file,
-    join(fixture.configRoot, 'secrets', 'github_app_private_key')
-  )
-  assert.equal(
-    model.secrets?.github_webhook_secret?.file,
-    join(fixture.configRoot, 'secrets', 'github_webhook_secret')
-  )
-  assert.equal(model.secrets?.github_app_private_key?.environment, undefined)
-  assert.equal(model.secrets?.github_webhook_secret?.environment, undefined)
-  assert.equal(text.includes(GITHUB_KEY_SENTINEL), false, 'GitHub key content leaked into config')
-  assert.equal(
-    text.includes(GITHUB_WEBHOOK_SENTINEL),
-    false,
-    'GitHub webhook secret content leaked into config'
-  )
-
-  assert.equal(text.includes(GIT_RUNNER_TOKEN_SENTINEL), false, 'runner token content leaked into config')
-
-  const runner = model.services['git-runner']
-  assert.ok(runner, 'git-runner missing from gitdeploy render')
-  assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.7.4')
-  assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
-  assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
-  assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
-  assert.equal(
-    model.secrets?.git_runner_token?.file,
-    join(fixture.configRoot, 'secrets', 'git_runner_token')
-  )
-  assert.equal(model.secrets?.git_runner_token?.environment, undefined)
-  assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
-  assert.equal(runner.environment?.GIT_BUILDER_IMAGE, 'ghcr.io/becoolme/openflare-git-builder:v0.7.4')
-  assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
-  assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
-  assert.equal(runner.environment?.GIT_BUILDER_MEMORY, '512m')
-  assert.equal(runner.environment?.GIT_RUNNER_VERIFY_PROBE, 'public')
-  assert.equal(
-    runner.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
-    '/run/secrets/github_app_private_key',
-    'the runner is the only service holding the GitHub App private key'
-  )
-  assert.deepEqual(Object.keys(runner.networks ?? {}), ['gitdeploy'])
-  assert.ok((plane.networks ?? {}).gitdeploy !== undefined, 'plane joins the narrow runner network')
-  assert.ok(
-    (runner.volumes ?? []).some((volume) => String(volume.source) === '/var/run/docker.sock'),
-    'runner keeps the only gitdeploy Docker socket mount'
-  )
-  assert.ok(
-    (runner.volumes ?? []).some((volume) => volume.source === '/var/lib/openflare-gitrunner/workspace' && volume.target === '/var/lib/openflare-gitrunner/workspace'),
-    'runner workspace volume missing'
-  )
-  assert.equal(runner.deploy?.resources?.limits?.pids, 256)
-  for (const [name, service] of Object.entries(model.services)) {
-    if (name !== 'git-runner') {
-      assert.equal(
-        (service.volumes ?? []).some((volume) => String(volume.source).includes('docker.sock')),
-        false,
-        `${name} must not mount the Docker socket in the tls+gitdeploy profile`
+    assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '')
+    // Least privilege in the default render: the App private key is referenced
+    // only by the inactive git-runner service, so compose prunes the secret
+    // entirely — no key material path exists anywhere in the active model.
+    assert.equal(
+      model.secrets?.github_app_private_key,
+      undefined,
+      'github_app_private_key must be pruned from renders without the gitdeploy profile'
+    )
+    for (const name of ['github_webhook_secret']) {
+      const source = model.secrets?.[name]?.file
+      assert.ok(source, `${name} compose secret missing`)
+      assert.ok(
+        source.endsWith(join('scripts', 'install', 'gitdeploy-disabled-empty-secret')),
+        `${name} must use the checked-in disabled placeholder by default`
       )
+      assert.equal(statSync(source).size, 0, `${name} placeholder must be empty`)
+      assert.equal(model.secrets?.[name]?.environment, undefined, `${name} must be file-backed`)
+    }
+    assert.ok(plane.secrets?.some((secret) => secret.source === 'github_webhook_secret'))
+    assert.equal(text.includes(GITHUB_KEY_SENTINEL), false, 'GitHub key content leaked into config')
+    assert.equal(
+      text.includes(GITHUB_WEBHOOK_SENTINEL),
+      false,
+      'GitHub webhook secret content leaked into config'
+    )
+    assert.equal(
+      text.includes(GIT_RUNNER_TOKEN_SENTINEL),
+      false,
+      'runner token content leaked into config'
+    )
+    assert.equal(
+      model.services['git-runner'],
+      undefined,
+      'git-runner stays absent without the gitdeploy profile'
+    )
+    assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '')
+    const runnerPlaceholder = model.secrets?.git_runner_token?.file
+    assert.ok(runnerPlaceholder, 'git_runner_token compose secret missing')
+    assert.ok(
+      runnerPlaceholder.endsWith(join('scripts', 'install', 'gitdeploy-disabled-empty-secret'))
+    )
+    assert.equal(statSync(runnerPlaceholder).size, 0)
+    assert.equal(model.secrets?.git_runner_token?.environment, undefined)
+  }
+)
+
+test(
+  'gitdeploy env binds GitHub secrets from the external config root without exposing values',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture({ gitDeploy: true })
+    const { text, model } = renderCompose(fixture.envFile, ['tls', 'gitdeploy'])
+    const plane = model.services.plane
+
+    assert.equal(
+      plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
+      undefined,
+      'plane must not mount the GitHub App private key: only the runner mints installation tokens'
+    )
+    assert.equal(
+      (plane.secrets ?? []).some(
+        (secret) => String(secret.source ?? secret) === 'github_app_private_key'
+      ),
+      false,
+      'plane secrets must not include github_app_private_key'
+    )
+    assert.equal(
+      plane.environment?.GITHUB_WEBHOOK_SECRET_FILE,
+      '/run/secrets/github_webhook_secret'
+    )
+    assert.equal(
+      model.secrets?.github_app_private_key?.file,
+      join(fixture.configRoot, 'secrets', 'github_app_private_key')
+    )
+    assert.equal(
+      model.secrets?.github_webhook_secret?.file,
+      join(fixture.configRoot, 'secrets', 'github_webhook_secret')
+    )
+    assert.equal(model.secrets?.github_app_private_key?.environment, undefined)
+    assert.equal(model.secrets?.github_webhook_secret?.environment, undefined)
+    assert.equal(text.includes(GITHUB_KEY_SENTINEL), false, 'GitHub key content leaked into config')
+    assert.equal(
+      text.includes(GITHUB_WEBHOOK_SENTINEL),
+      false,
+      'GitHub webhook secret content leaked into config'
+    )
+
+    assert.equal(
+      text.includes(GIT_RUNNER_TOKEN_SENTINEL),
+      false,
+      'runner token content leaked into config'
+    )
+
+    const runner = model.services['git-runner']
+    assert.ok(runner, 'git-runner missing from gitdeploy render')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.7.4')
+    assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
+    assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
+    assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
+    assert.equal(
+      model.secrets?.git_runner_token?.file,
+      join(fixture.configRoot, 'secrets', 'git_runner_token')
+    )
+    assert.equal(model.secrets?.git_runner_token?.environment, undefined)
+    assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
+    assert.equal(
+      runner.environment?.GIT_BUILDER_IMAGE,
+      'ghcr.io/becoolme/openflare-git-builder:v0.7.4'
+    )
+    assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
+    assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
+    assert.equal(runner.environment?.GIT_BUILDER_MEMORY, '512m')
+    assert.equal(runner.environment?.GIT_RUNNER_VERIFY_PROBE, 'public')
+    assert.equal(
+      runner.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
+      '/run/secrets/github_app_private_key',
+      'the runner is the only service holding the GitHub App private key'
+    )
+    assert.deepEqual(Object.keys(runner.networks ?? {}), ['gitdeploy'])
+    assert.ok(
+      (plane.networks ?? {}).gitdeploy !== undefined,
+      'plane joins the narrow runner network'
+    )
+    assert.ok(
+      (runner.volumes ?? []).some((volume) => String(volume.source) === '/var/run/docker.sock'),
+      'runner keeps the only gitdeploy Docker socket mount'
+    )
+    assert.ok(
+      (runner.volumes ?? []).some(
+        (volume) =>
+          volume.source === '/var/lib/openflare-gitrunner/workspace' &&
+          volume.target === '/var/lib/openflare-gitrunner/workspace'
+      ),
+      'runner workspace volume missing'
+    )
+    assert.equal(runner.deploy?.resources?.limits?.pids, 256)
+    for (const [name, service] of Object.entries(model.services)) {
+      if (name !== 'git-runner') {
+        assert.equal(
+          (service.volumes ?? []).some((volume) => String(volume.source).includes('docker.sock')),
+          false,
+          `${name} must not mount the Docker socket in the tls+gitdeploy profile`
+        )
+      }
     }
   }
-})
+)
 
 test(
   'plane/console keep env-backed secrets and drop Docker provider labels',
@@ -576,7 +617,10 @@ test(
     const { model } = renderCompose(fixture.envFile, ['tls'])
     assert.equal(model.services.plane.environment?.PLANE_DEFAULT_WORKER_DOMAIN, 'example.com')
     assert.equal(model.services['worker-dns'].environment?.WORKERS_DOMAIN, 'example.com')
-    assert.equal(model.services.plane.environment?.PLANE_RESERVED_WORKER_LABELS, 'console,api,hooks')
+    assert.equal(
+      model.services.plane.environment?.PLANE_RESERVED_WORKER_LABELS,
+      'console,api,hooks'
+    )
   }
 )
 
@@ -675,9 +719,16 @@ test('compose source declares fail-closed mounts and file-backed secrets', () =>
     assert.equal(source.secrets[name].environment, undefined)
   }
 
-  assert.ok(source.services['git-runner'], 'git-runner service is wired behind the gitdeploy profile')
+  assert.ok(
+    source.services['git-runner'],
+    'git-runner service is wired behind the gitdeploy profile'
+  )
   assert.deepEqual(source.services['git-runner'].profiles, ['gitdeploy'])
-  assert.equal(source.services['git-builder'], undefined, 'git-builder is an ephemeral image, never a compose service')
+  assert.equal(
+    source.services['git-builder'],
+    undefined,
+    'git-builder is an ephemeral image, never a compose service'
+  )
   assert.equal(source.services['docker-socket-proxy'], undefined)
   assert.equal(source.networks.socketproxy, undefined)
   assert.deepEqual(source.services.traefik.command, ['--configFile=/etc/traefik/traefik.yml'])

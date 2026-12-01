@@ -109,7 +109,8 @@ function requireObject(value, label) {
 
 /** @param {unknown} value @param {string} label */
 function requireString(value, label) {
-  if (typeof value !== 'string' || value.length === 0) invalid(`${label} must be a non-empty string`)
+  if (typeof value !== 'string' || value.length === 0)
+    invalid(`${label} must be a non-empty string`)
   return value
 }
 
@@ -285,7 +286,14 @@ export function parseArtifactManifest(input) {
     const binding = requireString(rawAssets.binding, 'assets.binding')
     const assetManifest = requireObject(rawAssets.manifest, 'assets.manifest')
     if (
-      !exactKeys(assetManifest, ['path', 'sha256', 'size', 'files', 'htmlHandling', 'notFoundHandling'])
+      !exactKeys(assetManifest, [
+        'path',
+        'sha256',
+        'size',
+        'files',
+        'htmlHandling',
+        'notFoundHandling',
+      ])
     ) {
       invalid('assets.manifest keys are invalid')
     }
@@ -573,7 +581,13 @@ export function parseArtifactVerifySummary(stdout) {
   if (root.assets !== null) {
     const rawAssets = requireObjectSummary(root.assets, 'assets')
     if (
-      !exactKeys(rawAssets, ['manifestSha256', 'manifestSize', 'fileCount', 'objectCount', 'objectBytes'])
+      !exactKeys(rawAssets, [
+        'manifestSha256',
+        'manifestSize',
+        'fileCount',
+        'objectCount',
+        'objectBytes',
+      ])
     ) {
       invalidSummary('assets keys are invalid')
     }
