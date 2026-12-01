@@ -204,7 +204,7 @@ install_docker_debian_like() {
 
   local downloaded_key="$INSTALLER_TMPDIR/docker-repository.asc"
   installer_prepare_tls_ca_bundle_or_die
-  if ! curl -fsSL --connect-timeout 5 --max-time 20 "${INSTALLER_CURL_CA_ARGS[@]}" -o "$downloaded_key" "https://download.docker.com/linux/$distro/gpg"; then
+  if ! curl -fsSL --connect-timeout 5 --max-time 20 --max-filesize 65536 "${INSTALLER_CURL_CA_ARGS[@]}" -o "$downloaded_key" "https://download.docker.com/linux/$distro/gpg"; then
     die_unavailable 'E_DOCKER_INSTALL' 'unable to download Docker APT repository key'
   fi
   if [[ -e $keyring ]] && ! cmp -s "$downloaded_key" "$keyring"; then
