@@ -144,13 +144,12 @@ async function withTeamAssetLock<T>(
  * point at missing bytes.
  */
 async function deleteExpiredRow(
-  pool: Pool,
+  client: PoolClient,
   table: 'plane_asset_manifests' | 'plane_asset_objects',
   teamId: string,
   digest: string,
   retentionDays: number
 ): Promise<boolean> {
-  const client = await pool.connect()
   try {
     await client.query('begin')
     const result = await client.query(
@@ -166,8 +165,6 @@ async function deleteExpiredRow(
   } catch (error) {
     await client.query('rollback').catch(() => {})
     throw error
-  } finally {
-    client.release()
   }
 }
 
@@ -205,7 +202,7 @@ export async function pruneAssets(
         if (await manifestIsReferenced(client, row.team_id, row.digest)) return
         if (
           !(await deleteExpiredRow(
-            pool,
+            client,
             'plane_asset_manifests',
             row.team_id,
             row.digest,
@@ -249,7 +246,7 @@ export async function pruneAssets(
         if (await objectIsReferenced(client, row.team_id, row.digest)) return
         if (
           !(await deleteExpiredRow(
-            pool,
+            client,
             'plane_asset_objects',
             row.team_id,
             row.digest,

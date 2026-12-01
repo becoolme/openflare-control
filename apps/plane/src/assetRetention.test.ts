@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { MemoryAssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
+import { uploadPlaneAssetManifest } from './admin/assets.js'
 import { createPlaneStore } from './store.js'
 
 const url = process.env.DATABASE_URL
@@ -237,6 +238,79 @@ maybe('asset retention', () => {
     expect(report.manifestsDeleted).toBe(0)
     expect(await store.hasManifest(team, versionManifest)).toBe(true)
     expect(await store.hasObject(team, versionObject)).toBe(true)
+  })
+
+  it('serializes expired-object validation, manifest registration, and retention', async () => {
+    const objectBytes = new TextEncoder().encode(`race-object-${suffix}`)
+    const objectDigest = createHash('sha256').update(objectBytes).digest('hex')
+    await pool.query(
+      `insert into plane_asset_objects
+         (team_id, digest, bytes, created_at, last_referenced_at)
+       values ($1,$2,$3,now() - interval '30 days',now() - interval '30 days')`,
+      [team, objectDigest, objectBytes.byteLength]
+    )
+    const store = new MemoryAssetStore()
+    await store.putObject(team, objectDigest, objectBytes)
+
+    let signalValidationStarted!: () => void
+    let releaseValidation!: () => void
+    const validationStarted = new Promise<void>((resolve) => {
+      signalValidationStarted = resolve
+    })
+    const validationGate = new Promise<void>((resolve) => {
+      releaseValidation = resolve
+    })
+    const hasObject = store.hasObject.bind(store)
+    store.hasObject = async (teamId, digest) => {
+      signalValidationStarted()
+      await validationGate
+      return hasObject(teamId, digest)
+    }
+
+    const manifestBytes = new TextEncoder().encode(
+      JSON.stringify({
+        schemaVersion: 1,
+        files: [
+          {
+            path: '/race.txt',
+            sha256: objectDigest,
+            size: objectBytes.byteLength,
+            mime: 'text/plain',
+          },
+        ],
+      })
+    )
+    const manifestDigest = createHash('sha256').update(manifestBytes).digest('hex')
+    const deps = {
+      pool,
+      store: createPlaneStore(pool),
+      assetStore: store,
+    } as unknown as Parameters<typeof uploadPlaneAssetManifest>[0]
+
+    const upload = uploadPlaneAssetManifest(
+      deps,
+      team,
+      `${team}:retention-race`,
+      manifestDigest,
+      manifestBytes
+    )
+    await validationStarted
+    const prune = pruneAssets(pool, store, 7)
+    releaseValidation()
+    const [uploaded, report] = await Promise.all([upload, prune])
+
+    expect(uploaded.files).toBe(1)
+    expect(report.objectsDeleted).toBe(0)
+    expect(await store.getObject(team, objectDigest)).not.toBeNull()
+    expect(await store.getManifest(team, manifestDigest)).not.toBeNull()
+    expect(
+      (
+        await pool.query('select 1 from plane_asset_manifests where team_id=$1 and digest=$2', [
+          team,
+          manifestDigest,
+        ])
+      ).rowCount
+    ).toBe(1)
   })
 
   it('reclaims rows with corrupt stored digests instead of aborting the sweep', async () => {
