@@ -2264,6 +2264,41 @@ test_cloudflare_dns_probe_propagation_polling() {
   fi
 }
 
+test_install_lock_concurrency_and_stale_reclaim() {
+  test_begin 'install lock blocks live holders and reclaims stale locks'
+  use_isolated_install_paths locktest
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+
+  # A lock held by a live process must fail the acquisition.
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  printf '%s\n' "$$" >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
+
+  # A lock whose pid is gone must be reclaimed and acquired.
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  if ! ( installer_acquire_install_lock ) 2>"$TEST_TMP/lock.err"; then
+    test_fail "stale lock was not reclaimed: $(cat "$TEST_TMP/lock.err")"
+    return 1
+  fi
+  [[ -f $OPENFLARE_CONFIG_ROOT/.install.lock/pid ]] || {
+    test_fail 'lock pid file missing after acquire'
+    return 1
+  }
+
+  # The cleanup path releases the lock directory. INSTALLER_TMPDIR is saved
+  # and blanked because the shared harness temp root must survive the test.
+  INSTALLER_LOCK_DIR="$OPENFLARE_CONFIG_ROOT/.install.lock"
+  local saved_tmpdir=$INSTALLER_TMPDIR
+  INSTALLER_TMPDIR=''
+  installer_cleanup
+  INSTALLER_TMPDIR=$saved_tmpdir
+  INSTALLER_LOCK_DIR=''
+  [[ ! -d $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
+    test_fail 'installer_cleanup did not release the install lock'
+    return 1
+  }
+}
+
 test_exact_release_checkout() {
   test_begin 'exact release checkout uses tags and rejects tracked modifications'
   INSTALLER_DRY_RUN=0
@@ -2618,6 +2653,7 @@ main() {
   test_edge_postcheck_unknown_exact_certificate_fails_closed
   test_edge_postcheck_residual_cleanup_warning_is_explicit
   test_edge_postcheck_hairpin_fallback_is_explicit
+  test_install_lock_concurrency_and_stale_reclaim
   test_exact_release_checkout
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
