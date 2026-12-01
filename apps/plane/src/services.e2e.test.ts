@@ -1221,6 +1221,64 @@ maybe('service resource API e2e', () => {
     ).toBe(0)
   })
 
+  it('rolls back a new class when another declaration conflicts on storage mode', async () => {
+    const txCell = `svc-txconf-${suffix}`
+    const txTeam = `svc-ttconf-${suffix}`
+    const txWorker = 'w'
+    const txWorkerId = `${txTeam}:${txWorker}`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [txCell])
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [
+      txTeam,
+      'Atomic conflict test',
+    ])
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [txWorkerId, txTeam, txCell, txWorker]
+    )
+    await pool.query(
+      `insert into plane_do_classes (worker_id, class_name, unique_key, enable_sql)
+       values ($1,'BConflictClass','existing-conflict-key',false)`,
+      [txWorkerId]
+    )
+    const digest = 'c'.repeat(64)
+    await pool.query(
+      'insert into plane_bundle_objects (digest, bytes) values ($1,$2) on conflict do nothing',
+      [digest, 1]
+    )
+
+    const rejected = await call(
+      'POST',
+      `/api/v1/cells/${txCell}/teams/${txTeam}/workers/${txWorker}/versions`,
+      {
+        versionId: `atomic-conflict-${suffix}`,
+        bundleSha256: digest,
+        bundleBytes: 1,
+        durableObjectClasses: [
+          { className: 'ANewClass', enableSql: true },
+          { className: 'BConflictClass', enableSql: true },
+        ],
+      }
+    )
+    expect(rejected.status).toBe(409)
+    expect(rejected.body.error.message).toContain('storage mode')
+
+    const classes = await pool.query(
+      `select class_name, unique_key, enable_sql from plane_do_classes
+        where worker_id=$1 order by class_name`,
+      [txWorkerId]
+    )
+    expect(classes.rows).toEqual([
+      { class_name: 'BConflictClass', unique_key: 'existing-conflict-key', enable_sql: false },
+    ])
+    expect(
+      (
+        await pool.query('select count(*)::int as n from plane_versions where worker_id=$1', [
+          txWorkerId,
+        ])
+      ).rows[0].n
+    ).toBe(0)
+  })
+
   it('serializes storage lifecycle mutations with version creation', async () => {
     const lifeCell = `${cell}-life`
     expect((await call('POST', '/api/v1/cells', { cellId: lifeCell })).status).toBe(201)
