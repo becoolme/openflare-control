@@ -82,10 +82,12 @@ importers:
         specifier: ^3.1.0
         version: 3.3.14(typescript@5.9.3)
 
+  apps/git-runner: {}
+
   apps/plane:
     dependencies:
       '@hono/node-server':
-        specifier: ^1.13.0
+        specifier: ^1.19.19
         version: 1.19.19(hono@4.13.19)
       hono:
         specifier: ^4.6.0

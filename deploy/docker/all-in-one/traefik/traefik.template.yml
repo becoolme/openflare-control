@@ -71,6 +71,11 @@ entryPoints:
 
   websecure:
     address: ':443'
+    http:
+      # Pinned explicitly rather than relying on the v3 default: path
+      # sanitization rejects encoded traversal/backslash tricks before
+      # routing ever sees them.
+      sanitizePath: true
     # @template:if OPENFLARE_TRAEFIK_TRUSTED_IPS
     forwardedHeaders:
       trustedIPs:
