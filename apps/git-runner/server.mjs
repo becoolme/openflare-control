@@ -53,15 +53,28 @@ try {
   // pre-attempt cleanup still reconciles per-job leftovers before building.
   try {
     const containers = await processRunner.run(config.dockerBinary, [
-      'ps', '-aq', '--filter', 'label=openflare.component=git-build',
+      'ps',
+      '-aq',
+      '--filter',
+      'label=openflare.component=git-build',
     ])
-    for (const id of containers.stdout.split('\n').map((v) => v.trim()).filter(Boolean)) {
+    for (const id of containers.stdout
+      .split('\n')
+      .map((v) => v.trim())
+      .filter(Boolean)) {
       await processRunner.run(config.dockerBinary, ['rm', '--force', id]).catch(() => {})
     }
     const networks = await processRunner.run(config.dockerBinary, [
-      'network', 'ls', '-q', '--filter', 'label=openflare.component=git-build',
+      'network',
+      'ls',
+      '-q',
+      '--filter',
+      'label=openflare.component=git-build',
     ])
-    for (const id of networks.stdout.split('\n').map((v) => v.trim()).filter(Boolean)) {
+    for (const id of networks.stdout
+      .split('\n')
+      .map((v) => v.trim())
+      .filter(Boolean)) {
       await processRunner.run(config.dockerBinary, ['network', 'rm', id]).catch(() => {})
     }
   } catch (error) {

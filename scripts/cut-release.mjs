@@ -202,10 +202,14 @@ try {
       `artifact-capable of CLI pin ${cliPin.OPENFLARE_CLI_COMMIT} is marked ${cliPin.OPENFLARE_CLI_AVAILABILITY}; land the upstream openflare branch and flip the lock before cutting a release`
     )
   }
-  ok(`artifact-capable of CLI pin is explicit and upstream-fetchable (${cliPin.OPENFLARE_CLI_COMMIT})`)
+  ok(
+    `artifact-capable of CLI pin is explicit and upstream-fetchable (${cliPin.OPENFLARE_CLI_COMMIT})`
+  )
 } catch (error) {
   if (String(error?.message ?? error).startsWith('artifact-capable of CLI pin')) throw error
-  fail(`artifact-capable of CLI lock is invalid: ${error instanceof Error ? error.message : String(error)}`)
+  fail(
+    `artifact-capable of CLI lock is invalid: ${error instanceof Error ? error.message : String(error)}`
+  )
 }
 
 // Installer asset contract (docs/one-click-installation.zh-CN.md §11.1/§17):

@@ -46,7 +46,9 @@ export const LEASE_LOST_ERROR_CODE = 'RUNNER_LEASE_LOST'
  */
 export function isDefiniteHeartbeatRejection(error) {
   if (!(error instanceof PlaneApiError)) return false
-  return error.status === 401 || error.status === 403 || error.status === 404 || error.status === 409
+  return (
+    error.status === 401 || error.status === 403 || error.status === 404 || error.status === 409
+  )
 }
 
 /**

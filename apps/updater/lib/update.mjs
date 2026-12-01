@@ -811,7 +811,9 @@ export async function performUpdate(job, store, config) {
       const note = desired
         ? 'desired pin and running containers agree'
         : 'no valid configured version; observed containers are the only truth'
-      await log(`preflight: running version ${observed} observed from containers (rollback point); ${note}`)
+      await log(
+        `preflight: running version ${observed} observed from containers (rollback point); ${note}`
+      )
     } else {
       // Observation impossible: no release-train containers exist at all —
       // the fresh disaster-recovery reinstall shape, where the operator has

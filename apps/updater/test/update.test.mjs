@@ -1533,7 +1533,9 @@ test('rollback uses the observed running version, not the stale pin', async () =
 
   assert.equal(finished.status, 'FAILED')
   assert.ok(
-    finished.log.some((line) => line.includes('desired pin v0.8.0 and running containers v0.7.4 disagree')),
+    finished.log.some((line) =>
+      line.includes('desired pin v0.8.0 and running containers v0.7.4 disagree')
+    ),
     'the pre-existing divergence is surfaced loudly in the job log'
   )
   assert.equal(finished.rollback.verified, true)

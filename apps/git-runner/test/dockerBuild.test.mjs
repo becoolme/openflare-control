@@ -281,7 +281,11 @@ test('successful build returns genuine bounded tails keeping the end of each str
     artifactDir: '/tmp/ofgit-job/artifact',
   })
   assert.equal(result.stdoutTail.endsWith('final-stdout-line'), true)
-  assert.equal(result.stdoutTail.startsWith('…'), true, 'oversized output is tail-cut with a marker')
+  assert.equal(
+    result.stdoutTail.startsWith('…'),
+    true,
+    'oversized output is tail-cut with a marker'
+  )
   assert.equal(result.stdoutTail.includes('build-start-'), false, 'the head is cut away')
   assert.equal(result.stderrTail, 'warning: minor\nend-of-stderr')
   assert.equal(result.outputTruncated, false)
@@ -344,7 +348,13 @@ test('build failure metadata carries the bounded redacted tail in honest tail-on
 
 test('build timeout metadata carries the partial bounded tail', async () => {
   const runner = fakeDockerRunner({
-    runResult: { timedOut: true, code: null, signal: 'SIGTERM', stdout: 'partial work', stderr: '' },
+    runResult: {
+      timedOut: true,
+      code: null,
+      signal: 'SIGTERM',
+      stdout: 'partial work',
+      stderr: '',
+    },
   })
   const executor = executorWith(runner)
   try {

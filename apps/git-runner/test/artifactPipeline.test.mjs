@@ -19,9 +19,7 @@ function planePipelineMock(options = {}) {
   const calls = []
   const defaultResolution = {
     jobId: testDeploymentId,
-    bindings: [
-      { name: 'CACHE', type: 'KV_NAMESPACE', resourceId: 'kvabcdef0123456789abcdef' },
-    ],
+    bindings: [{ name: 'CACHE', type: 'KV_NAMESPACE', resourceId: 'kvabcdef0123456789abcdef' }],
     queueConsumers: [
       {
         queueId: 'queueabcdef0123456789abcd',
@@ -60,7 +58,15 @@ function planePipelineMock(options = {}) {
      * @param {AbortSignal} [signal]
      */
     async uploadArtifactObject(jobId, runnerId, kind, digest, bytes, signal) {
-      calls.push({ type: 'upload', jobId, runnerId, kind, digest, bytes: Buffer.from(bytes), signal })
+      calls.push({
+        type: 'upload',
+        jobId,
+        runnerId,
+        kind,
+        digest,
+        bytes: Buffer.from(bytes),
+        signal,
+      })
       if (options.uploadError) throw /** @type {Error} */ (options.uploadError)
       if (options.onUpload) /** @type {(kind: string) => void} */ (options.onUpload)(kind)
       return { digest: options.echoDigest ?? digest }
@@ -104,7 +110,9 @@ function processRunnerMock(options = {}) {
     async run(command, args, runOptions = {}) {
       calls.push({ command, args, options: runOptions })
       if (options.hook) {
-        return /** @type {(command: string, args: readonly string[], options: Record<string, unknown>) => object} */ (options.hook)(command, args, runOptions)
+        return /** @type {(command: string, args: readonly string[], options: Record<string, unknown>) => object} */ (
+          options.hook
+        )(command, args, runOptions)
       }
       return {
         code: options.code ?? 0,
@@ -247,19 +255,21 @@ test('verifier timeout, execution failure, and contract-violating output are dis
         stderr: 'warning: something',
       }).validateArtifact(input),
       (error) => {
-        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_VERIFY_OUTPUT_INVALID')
+        assert.equal(
+          /** @type {{ code?: string }} */ (error).code,
+          'ARTIFACT_VERIFY_OUTPUT_INVALID'
+        )
         return true
       }
     )
+    await assert.rejects(build({ stdout: 'not json' }).validateArtifact(input), (error) => {
+      assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_VERIFY_OUTPUT_INVALID')
+      return true
+    })
     await assert.rejects(
-      build({ stdout: 'not json' }).validateArtifact(input),
-      (error) => {
-        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_VERIFY_OUTPUT_INVALID')
-        return true
-      }
-    )
-    await assert.rejects(
-      build({ hook: async () => Promise.reject(new Error('spawn ENOENT')) }).validateArtifact(input),
+      build({ hook: async () => Promise.reject(new Error('spawn ENOENT')) }).validateArtifact(
+        input
+      ),
       (error) => {
         assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_VERIFY_EXEC_FAILED')
         return true
@@ -271,9 +281,11 @@ test('verifier timeout, execution failure, and contract-violating output are dis
       runnerId: 'runner-test',
       ofBinary: '/usr/local/bin/of',
       processRunner: /** @type {never} */ (processRunnerMock(verifySuccess(fixture.summary))),
-      statFile: /** @type {never} */ (async () => {
-        throw new Error('ENOENT')
-      }),
+      statFile: /** @type {never} */ (
+        async () => {
+          throw new Error('ENOENT')
+        }
+      ),
     })
     await assert.rejects(noBinary.validateArtifact(input), (error) => {
       assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_VERIFY_EXEC_FAILED')
@@ -434,14 +446,17 @@ test('uploadArtifact with assets uploads objects in canonical order then the man
       validated,
     })
     const kinds = plane.calls.map((call) => (call.type === 'upload' ? call.kind : call.type))
-    assert.deepEqual(kinds, ['resolve', 'bundles', 'assets/objects', 'assets/objects', 'assets/manifests'])
+    assert.deepEqual(kinds, [
+      'resolve',
+      'bundles',
+      'assets/objects',
+      'assets/objects',
+      'assets/manifests',
+    ])
     const objectDigests = plane.calls
       .filter((call) => call.kind === 'assets/objects')
       .map((call) => call.digest)
-    assert.deepEqual(
-      objectDigests,
-      [...objectDigests].sort()
-    )
+    assert.deepEqual(objectDigests, [...objectDigests].sort())
     // Exact bytes crossed the boundary for every object.
     for (const call of plane.calls) {
       if (call.type !== 'upload') continue
@@ -491,7 +506,10 @@ test('upload fails closed on payload tampering, digest echo mismatch, and cancel
           validated,
         }),
         (error) => {
-          assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_UPLOAD_INVALID_RESULT')
+          assert.equal(
+            /** @type {{ code?: string }} */ (error).code,
+            'ARTIFACT_UPLOAD_INVALID_RESULT'
+          )
           return true
         }
       )
@@ -626,7 +644,13 @@ test('deployArtifact composes the exact strict body and parses real activation c
     const deployCall = plane.calls.find((call) => call.type === 'deploy')
     const body = /** @type {Record<string, unknown>} */ (deployCall?.body)
     // Exact key set at every level — nothing extra, nothing missing.
-    assert.deepEqual(Object.keys(body).sort(), ['artifactDigest', 'assets', 'runnerId', 'secretBindings', 'version'])
+    assert.deepEqual(Object.keys(body).sort(), [
+      'artifactDigest',
+      'assets',
+      'runnerId',
+      'secretBindings',
+      'version',
+    ])
     assert.equal(body.runnerId, 'runner-test')
     assert.equal(body.artifactDigest, fixture.artifactDigest)
     assert.deepEqual(body.secretBindings, ['API_KEY', 'TOKEN'])
@@ -706,7 +730,12 @@ test('deployArtifact omits optional keys when the artifact does not declare them
     const body = /** @type {Record<string, unknown>} */ (
       plane.calls.find((call) => call.type === 'deploy')?.body
     )
-    assert.deepEqual(Object.keys(body).sort(), ['artifactDigest', 'runnerId', 'secretBindings', 'version'])
+    assert.deepEqual(Object.keys(body).sort(), [
+      'artifactDigest',
+      'runnerId',
+      'secretBindings',
+      'version',
+    ])
     const version = /** @type {Record<string, unknown>} */ (body.version)
     assert.equal('assetsRouting' in version, false)
     assert.equal('assetsRunWorkerFirst' in version, false)
@@ -801,7 +830,7 @@ test('deployArtifact is the non-abortable point of no return once invoked', asyn
         uploaded,
         signal: controller.signal,
       })
-      ;(/** @type {() => void} */ (gate_.fn))()
+      ;/** @type {() => void} */ (gate_.fn)()
       const deployed = await pending
       assert.equal(deployed.planeRevision, 9)
       const deployCall = plane.calls.find((call) => call.type === 'deploy')
@@ -843,7 +872,10 @@ test('deployArtifact rejects malformed activation responses instead of fabricati
     await assert.rejects(
       pipeline.deployArtifact({ job: /** @type {never} */ (testJob()), uploaded }),
       (error) => {
-        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_DEPLOY_INVALID_RESULT')
+        assert.equal(
+          /** @type {{ code?: string }} */ (error).code,
+          'ARTIFACT_DEPLOY_INVALID_RESULT'
+        )
         return true
       }
     )
@@ -875,7 +907,9 @@ function verifyPipeline(options = {}) {
     probeTimeoutMs: 500,
     probeWindowMs: /** @type {number} */ (options.probeWindowMs ?? 30),
     fetchImpl: /** @type {never} */ (options.fetchImpl),
-    sleep: /** @type {(ms: number, signal?: AbortSignal) => Promise<void>} */ (options.sleep ?? (async () => {})),
+    sleep: /** @type {(ms: number, signal?: AbortSignal) => Promise<void>} */ (
+      options.sleep ?? (async () => {})
+    ),
     statFile: /** @type {never} */ (executableStat),
   })
 }
