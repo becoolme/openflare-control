@@ -103,8 +103,13 @@ maybe('analytics query e2e', () => {
       expect((await call('POST', `${base}/analytics/query`, body)).status).toBe(400)
     }
     expect(
-      (await call('POST', `${base}/analytics/query`, { teamId: 'no-such-team', dataset: 'w', sql: 'SELECT 1' }))
-        .status,
+      (
+        await call('POST', `${base}/analytics/query`, {
+          teamId: 'no-such-team',
+          dataset: 'w',
+          sql: 'SELECT 1',
+        })
+      ).status
     ).toBe(404)
   })
 
@@ -116,9 +121,7 @@ maybe('analytics query e2e', () => {
     })
     const opId = res.body.data.opId as string
     // Simulate the cell acking DONE with the inline query result.
-    const seq = (
-      await pool.query('select seq from plane_cell_ops where id=$1', [opId])
-    ).rows[0].seq
+    const seq = (await pool.query('select seq from plane_cell_ops where id=$1', [opId])).rows[0].seq
     const ack = await app.request(`/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
       method: 'POST',
       headers: json,
