@@ -151,6 +151,7 @@ async function save() {
     useToasts().ok('deployed')
     return
   }
+  useToasts().ok('deployed — waiting for the edge')
   deployPhase.value = 'converging'
   const applied = await awaitConvergence(rev, 60_000)
   deployPhase.value = applied ? 'live' : 'stale'
@@ -170,7 +171,7 @@ const fmtSize = (t: string) => `${new Blob([t]).size} B`
   <div v-else-if="!activeVersion" class="muted" style="padding: 20px 0">No deployed version yet.</div>
   <div v-else style="display: flex; flex-direction: column; gap: 12px">
     <div v-if="bundleError" style="color: var(--err); font-size: 12.5px">{{ bundleError }}</div>
-    <div style="display: flex; gap: 12px; min-height: 420px">
+    <div style="display: flex; gap: 12px; min-height: 420px; flex-wrap: wrap">
       <section class="card" style="padding: 8px; width: 200px; flex-shrink: 0; align-self: flex-start">
         <button
           v-for="f in files"
@@ -179,18 +180,21 @@ const fmtSize = (t: string) => `${new Blob([t]).size} B`
           :style="f.name === selectedName ? 'background: var(--s2); color: var(--t1)' : 'color: var(--t3)'"
           @click="select(f.name)"
         >
-          <span class="mono">{{ f.name }}</span>
+          <span class="mono">{{ f.name }}</span><span v-if="f.text !== originalText(f.name)" style="color: var(--warn, #d97706); margin-left: 4px">●</span>
           <span class="muted" style="font-size: 11px; margin-left: 6px">{{ fmtSize(f.text) }}</span>
         </button>
         <div v-if="files.length === 0 && !bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">No files.</div>
         <div v-if="bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">Loading…</div>
       </section>
-      <section class="card" style="padding: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden">
+      <section class="card" style="padding: 0; flex: 1; min-width: 320px; display: flex; flex-direction: column; overflow: hidden">
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">
-          <span class="mono" style="font-size: 12.5px">{{ selectedName }}<span v-if="dirty" class="muted"> ·edited</span></span>
+          <span class="mono" style="font-size: 12.5px">{{ selectedName }}<span v-if="dirty" style="color: var(--warn, #d97706)"> ●</span></span>
           <span style="display: flex; align-items: center; gap: 10px">
-            <span v-if="deployPhase === 'live'" style="color: var(--ok, var(--accent)); font-size: 12px">live · rev {{ deployRevision }}</span>
+            <span v-if="deployPhase === 'deploying'" class="muted" style="font-size: 12px">deploying…</span>
+            <span v-else-if="deployPhase === 'converging'" class="muted" style="font-size: 12px">rolling out to the edge…</span>
+            <span v-else-if="deployPhase === 'live'" style="color: var(--ok, var(--accent)); font-size: 12px">live · rev {{ deployRevision }}</span>
             <span v-else-if="deployPhase === 'stale'" class="muted" style="font-size: 12px">edge convergence pending · rev {{ deployRevision }}</span>
+            <span v-else-if="dirty || anyDirty" style="color: var(--warn, #d97706); font-size: 12px">unsaved changes</span>
             <button
               class="btn-p"
               style="font-size: 12.5px; padding: 5px 14px"
