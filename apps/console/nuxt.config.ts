@@ -7,6 +7,9 @@ const fromHere = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 export default defineNuxtConfig({
   compatibilityDate: '2026-11-01',
   ssr: false,
+  // Not `public/`: server/main.mjs prefers `<console>/public` over the generated
+  // output when it exists, so a source `public/` would shadow the built SPA.
+  dir: { public: 'brand' },
   devtools: { enabled: false },
   telemetry: false,
   css: [fromHere('./app/assets/css/console.css'), fromHere('./app/assets/css/form-controls.css')],
@@ -16,6 +19,9 @@ export default defineNuxtConfig({
       htmlAttrs: { lang: 'en' },
       meta: [{ name: 'viewport', content: 'width=device-width, initial-scale=1' }],
       link: [
+        { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
+        { rel: 'icon', href: '/favicon.ico', sizes: 'any' },
+        { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
         {

@@ -2,7 +2,7 @@
 import { formatEnvFile, parseEnvFile } from '~/utils/envFile'
 definePageMeta({
   nav: 'Workers',
-  crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'variables' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'variables' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

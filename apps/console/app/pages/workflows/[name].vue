@@ -7,7 +7,7 @@ import { workerPath } from "~/utils/workerPath"
 definePageMeta({
   key: (route) => route.fullPath,
   nav: 'Workflows',
-  crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'workflows', to: '/workflows' }, { label: 'workflow' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: 'workflows', to: '/workflows' }, { label: decodeURIComponent(String(r.params.name ?? '')) }],
 })
 const route = useRoute()
 const wfName = computed(() => String((route.params as { name?: string }).name))

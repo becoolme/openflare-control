@@ -4,7 +4,7 @@
  *  when no cell is connected they stay PENDING and the page says so. */
 definePageMeta({
   nav: 'KV',
-  crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: 'namespace' }],
+  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: decodeURIComponent(String(r.params.namespace ?? '')) }],
 })
 const route = useRoute()
 const nsId = computed(() => String((route.params as { namespace?: string }).namespace))

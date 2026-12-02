@@ -3,7 +3,7 @@
  *  delivery delay, publish and HTTP pull consumer operations. */
 definePageMeta({
   nav: 'Queues',
-  crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'queues', to: '/queues' }, { label: 'queue' }],
+  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'queues', to: '/queues' }, { label: decodeURIComponent(String(r.params.name ?? '')) }],
 })
 const route = useRoute()
 const qname = computed(() => String((route.params as { name?: string }).name))
@@ -197,28 +197,31 @@ const fmtAge = (ms: number | null | undefined) =>
 
     <section class="card" style="padding: 16px">
       <div class="ch-h" style="display: flex; align-items: center"><span class="t">Messages</span><UiButton variant="primary" size="sm" style="margin-left: auto" @click="showSend = true">Send message</UiButton></div>
-      <div style="display:flex;gap:12px;align-items:center;margin-top:12px">
-        <span>HTTP pull consumer</span>
-        <UiButton :disabled="action.pending.value" @click="setPull(!queue.http_pull)">{{ queue.http_pull ? 'Disable' : 'Enable' }}</UiButton>
+      <div class="control-row" style="margin-top: 12px; align-items: center">
+        <span style="font-weight: 500">HTTP pull consumer</span>
+        <span class="muted" style="font-size: 12.5px">{{ queue.http_pull ? 'enabled' : 'disabled' }}</span>
+        <UiButton size="sm" :disabled="action.pending.value" @click="setPull(!queue.http_pull)">{{ queue.http_pull ? 'Disable' : 'Enable' }}</UiButton>
       </div>
-      <form style="display:flex;gap:12px;align-items:end;margin-top:12px" @submit.prevent="setPull(true)">
-        <label>Maximum retries <input v-model.number="maxRetries" class="inp" type="number" min="0" max="100" required /></label>
-        <label>Dead-letter queue <input v-model="deadLetterQueue" class="inp" type="text" pattern="[a-z0-9][a-z0-9-]{0,62}" placeholder="Queue name" /></label>
-        <UiButton type="submit" :disabled="action.pending.value">{{ queue.http_pull ? 'Save consumer' : 'Enable consumer' }}</UiButton>
+      <form class="control-row" style="margin-top: 12px" @submit.prevent="setPull(true)">
+        <label class="control-field">Maximum retries <input v-model.number="maxRetries" class="inp" type="number" min="0" max="100" required style="width: 110px" /></label>
+        <label class="control-field">Dead-letter queue <input v-model="deadLetterQueue" class="inp" type="text" pattern="[a-z0-9][a-z0-9-]{0,62}" placeholder="Queue name" style="width: 200px" /></label>
+        <UiButton type="submit" size="sm" :disabled="action.pending.value">{{ queue.http_pull ? 'Save consumer' : 'Enable consumer' }}</UiButton>
       </form>
       <template v-if="queue.http_pull">
-        <form style="display:flex;gap:12px;align-items:end;margin-top:12px" @submit.prevent="pullMessages">
-          <label>Batch size <input v-model.number="batchSize" class="inp" type="number" min="1" max="100" required /></label>
-          <label>Visibility timeout (ms) <input v-model.number="visibilityTimeout" class="inp" type="number" min="1" max="43200000" required /></label>
-          <UiButton type="submit" :disabled="action.pending.value || pulled.length > 0">Pull messages</UiButton>
+        <form class="control-row" style="margin-top: 12px" @submit.prevent="pullMessages">
+          <label class="control-field">Batch size <input v-model.number="batchSize" class="inp" type="number" min="1" max="100" required style="width: 110px" /></label>
+          <label class="control-field">Visibility timeout (ms) <input v-model.number="visibilityTimeout" class="inp" type="number" min="1" max="43200000" required style="width: 160px" /></label>
+          <UiButton type="submit" size="sm" :disabled="action.pending.value || pulled.length > 0">Pull messages</UiButton>
         </form>
-        <p v-if="pullError" role="status">{{ pullError }}</p>
-        <label v-if="pulled.length">Retry delay (seconds) <input v-model.number="retryDelay" class="inp" type="number" min="0" max="86400" /></label>
-        <div v-for="message in pulled" :key="message.lease_id" style="margin-top:12px">
-          <span class="mono">{{ message.id }}</span> · {{ message.attempts }} attempts · {{ message.metadata['CF-Content-Type'] }}
-          <pre>{{ message.body }}</pre>
-          <UiButton :disabled="action.pending.value" @click="settleMessage(message)">Acknowledge</UiButton>
-          <UiButton :disabled="action.pending.value || !Number.isInteger(retryDelay) || retryDelay < 0 || retryDelay > 86400" @click="settleMessage(message,true)">Retry</UiButton>
+        <p v-if="pullError" role="status" style="margin: 12px 0 0; color: var(--err); font-size: 13px">{{ pullError }}</p>
+        <label v-if="pulled.length" class="control-field" style="margin-top: 12px">Retry delay (seconds) <input v-model.number="retryDelay" class="inp" type="number" min="0" max="86400" style="width: 140px" /></label>
+        <div v-for="message in pulled" :key="message.lease_id" class="card" style="margin-top: 12px; padding: 12px; background: var(--bg)">
+          <div style="font-size: 12.5px"><span class="mono">{{ message.id }}</span> <span class="muted">· {{ message.attempts }} attempts · {{ message.metadata['CF-Content-Type'] }}</span></div>
+          <pre class="mono" style="margin: 8px 0; padding: 10px; background: var(--s1); border: 1px solid var(--b1); border-radius: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto">{{ message.body }}</pre>
+          <div class="control-row">
+            <UiButton size="sm" :disabled="action.pending.value" @click="settleMessage(message)">Acknowledge</UiButton>
+            <UiButton size="sm" :disabled="action.pending.value || !Number.isInteger(retryDelay) || retryDelay < 0 || retryDelay > 86400" @click="settleMessage(message,true)">Retry</UiButton>
+          </div>
         </div>
       </template>
     </section>

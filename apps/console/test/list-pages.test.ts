@@ -73,7 +73,7 @@ const LIST_PAGES: readonly ListPage[] = [
   },
 ]
 
-const label = (list: string) => list.slice(1)
+const label = (list: string) => list.slice(1).replace(/-/g, ' ')
 
 describe('resource list pages', () => {
   for (const page of LIST_PAGES) {

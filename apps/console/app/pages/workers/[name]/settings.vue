@@ -10,7 +10,7 @@ import { normalizeGitBindingDraft, validateGitBindingDraft } from '~/utils/gitDe
  *  Secrets are write-only — the API never returns their values, only keys. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'settings' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

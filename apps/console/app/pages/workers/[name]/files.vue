@@ -3,7 +3,7 @@
  * Saving redeploys the full module set as a new activated version. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'files' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'files' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

@@ -5,7 +5,7 @@
 definePageMeta({
   key: (route) => route.fullPath,
   nav: 'D1',
-  crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'd1', to: '/d1' }, { label: 'database' }],
+  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'd1', to: '/d1' }, { label: decodeURIComponent(String(r.params.db ?? '')) }],
 })
 const route = useRoute()
 const dbName = computed(() => String((route.params as { db?: string }).db))
