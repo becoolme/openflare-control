@@ -186,6 +186,15 @@ maybe('multi-server management e2e', () => {
     expect(revokeAgain.status).toBe(404)
   })
 
+  it('serves enrollment-info with signing key material', async () => {
+    const res = await call('GET', '/api/v1/enrollment-info')
+    expect(res.status).toBe(200)
+    expect(res.body.data.signingKeyId).toMatch(/^[0-9a-f]{24}$/)
+    expect(res.body.data.signingPublicKey.length).toBeGreaterThan(40)
+    const unauth = await call('GET', '/api/v1/enrollment-info', undefined, {})
+    expect(unauth.status).toBe(401)
+  })
+
   it('rejects unauthenticated route-index reads', async () => {
     const none = await call('GET', '/api/internal/edge/route-index', undefined, {})
     expect(none.status).toBe(401)
