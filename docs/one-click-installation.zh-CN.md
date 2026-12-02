@@ -1657,6 +1657,20 @@ CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 - digest 记录；
 - 可选 multi-arch。
 
+**升级路径方向决策（2026-12-02，实机验证期间讨论）**：installer
+驱动的升级应当实现，并与 updater 后台 reconcile **共享同一个升级核心**（版本
+差分 + 迁移矩阵 + 按序重启 + 健康验证）。两个入口各有结构性适用场景：
+
+- updater 后台 reconcile：日常小版本，无需操作员在场；
+- installer `--upgrade`：大版本跳跃/灾难恢复/操作员驱动，且天然免疫自举问题
+  （运行中的旧 updater 替换自身需要精细交接；installer 在被升级系统之外运行，
+  不存在这个问题）。
+
+实现顺序约束：迁移矩阵目前为空，所谓"installer 升级"若现在开放本质上只是
+"侥幸成功的重装"，第一次真实 schema migration 出现时会产生半迁移状态。正确
+顺序是先让 updater reconcile 在 stable 通道完成自我证明，再把同一核心暴露给
+installer 入口。在此之前 installer 对版本变更保持 fail-closed（现状正确）。
+
 ### M6：GitHub push auto-deploy
 
 - GitHub App/webhook 数据模型；
