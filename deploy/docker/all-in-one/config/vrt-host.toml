@@ -37,14 +37,15 @@ renderInputsFile = "/run/vrt/render-inputs/render-inputs.json"
 extraArgs = []
 
 [bundles]
-# Loopback to the plane-loopback socat sidecar sharing this netns —
-# vrt-host fail-closed refuses non-loopback http control-plane URLs.
-baseUrl = "http://127.0.0.1:8787/api/internal/clusters/__CELL_ID__"
+# All-in-one: loopback to the plane-loopback socat sidecar sharing this
+# netns — vrt-host fail-closed refuses non-loopback http control-plane
+# URLs. Remote nodes render the plane's https URL here instead.
+baseUrl = "__CONTROL_PLANE_URL__/api/internal/clusters/__CELL_ID__"
 tokenFile = "/run/vrt/secrets/cell-token"
 
 [assets]
 dir = "/data/assets"
-baseUrl = "http://127.0.0.1:8787/api/internal/clusters/__CELL_ID__"
+baseUrl = "__CONTROL_PLANE_URL__/api/internal/clusters/__CELL_ID__"
 tokenFile = "/run/vrt/secrets/cell-token"
 
 [ingress]

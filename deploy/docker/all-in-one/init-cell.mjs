@@ -84,6 +84,8 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
     })
   }
   t = t
+    .replaceAll('__CONTROL_PLANE_URL__', 'http://127.0.0.1:8787')
+    .replaceAll('__ALLOW_INSECURE_HTTP__', 'true')
     .replaceAll('__CELL_ID__', CELL)
     .replaceAll('__KEY_ID__', key.keyId)
     .replaceAll('__PUBKEY__', key.publicKey)
