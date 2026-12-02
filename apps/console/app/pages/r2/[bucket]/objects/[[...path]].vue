@@ -6,7 +6,7 @@ import { encodeObject, decodeObject } from '~/utils/r2Object'
  *  connected the page surfaces the PENDING state honestly. */
 definePageMeta({
   nav: 'R2',
-  crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'r2', to: '/r2' }, { label: 'bucket' }],
+  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'r2', to: '/r2' }, { label: decodeURIComponent(String(r.params.bucket ?? '')) }],
 })
 const route = useRoute()
 const bucket = computed(() => String((route.params as { bucket?: string }).bucket))

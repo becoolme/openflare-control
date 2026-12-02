@@ -3,7 +3,7 @@
  *  the worker's active version pointer and republishes. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'deployments' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

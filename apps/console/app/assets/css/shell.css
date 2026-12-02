@@ -64,8 +64,6 @@ body {
 .logo {
   width: 26px;
   height: 26px;
-  border-radius: 7px;
-  background: var(--accent);
   display: flex;
   align-items: center;
   justify-content: center;

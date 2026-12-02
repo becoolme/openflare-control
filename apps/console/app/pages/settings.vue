@@ -179,7 +179,7 @@ const canUpgrade = computed(
 const statusTone = computed(() => {
   if (jobActive.value) return 'info' as const
   if (job.value?.status === 'FAILED' || job.value?.status === 'INTERRUPTED') return 'err' as const
-  if (updateAvailable.value) return 'warn' as const
+  if (updateAvailable.value || !supported.value) return 'warn' as const
   return 'ok' as const
 })
 const statusText = computed(() => {
@@ -187,7 +187,7 @@ const statusText = computed(() => {
   if (job.value?.status === 'FAILED') return 'last update failed'
   if (job.value?.status === 'INTERRUPTED') return 'last update interrupted'
   if (updateAvailable.value) return 'update available'
-  if (!supported.value) return 'manual update required'
+  if (!supported.value) return 'manual update'
   return 'up to date'
 })
 

@@ -3,7 +3,7 @@
  * resource's detail page where one exists. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'bindings' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'bindings' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

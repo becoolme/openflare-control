@@ -15,6 +15,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
+const navOpen = useState('nav-open', () => false)
 const router = useRouter()
 const { activeCell } = useCellSelection()
 const paletteOpen = ref(false)
@@ -79,6 +80,15 @@ function goFirst() {
 
 <template>
   <header class="top">
+    <button
+      type="button"
+      class="ibtn nav-toggle"
+      aria-label="Toggle navigation"
+      :aria-expanded="navOpen"
+      @click="navOpen = !navOpen"
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+    </button>
     <slot name="logo"><ShellLogo /></slot>
     <span class="sep" aria-hidden="true">/</span>
     <label class="crumb" title="Team">

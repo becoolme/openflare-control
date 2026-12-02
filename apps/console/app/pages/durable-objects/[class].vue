@@ -4,9 +4,10 @@ import type { DoStatsInfo, InstanceListInfo } from '../../composables/useConsole
 
 definePageMeta({
   nav: 'DurableObjects',
-  crumbs: () => [
+  crumbs: (r) => [
     { label: 'storage', to: '/storage' },
-    { label: 'durable-objects', to: '/durable-objects' },
+    { label: 'durable objects', to: '/durable-objects' },
+    { label: decodeURIComponent(String(r.params.class ?? '')) },
   ],
 })
 

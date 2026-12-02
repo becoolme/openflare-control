@@ -7,7 +7,7 @@ import { workerPath } from "~/utils/workerPath"
  *  drawing fake data. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'overview' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')) }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))

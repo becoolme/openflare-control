@@ -2,7 +2,7 @@
 import type { DoStatsInfo } from '../../composables/useConsoleApi'
 definePageMeta({
   nav: 'DurableObjects',
-  crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'durable-objects' }],
+  crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'durable objects' }],
 })
 const { activeCell } = useCellSelection()
 const { data, pending, error } = await useAsyncData(
