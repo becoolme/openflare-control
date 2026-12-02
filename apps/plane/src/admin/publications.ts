@@ -36,14 +36,22 @@ export function registerPublications(app: Hono, deps: AdminDeps): void {
       z.coerce.number().int().positive().safe().optional(),
       c.req.query('before')
     )
+    // T9 renewal re-signs the cell every TTL fraction; those rows are
+    // infrastructure noise in user-facing history, not deployments. Hidden
+    // unless explicitly requested — convergence tracking keys on the user's
+    // own mutation revisions, which stay visible either way.
+    const includeSystem = c.req.query('includeSystem') === 'true'
     const list = await rows(
       deps,
       `select revision, ack_status as "ackStatus", issued_at as "issuedAt",
-      expires_at as "expiresAt", cause, published_by_id as "publishedById", worker_id as "workerId", version_id as "versionId",
+      expires_at as "expiresAt", cause, published_by_id as "publishedById", published_by_source as "publishedBySource",
+      worker_id as "workerId", version_id as "versionId",
       payload_digest as "payloadDigest", ack_reason as "ackReason", ack_tenant_failures as failures
       from plane_publications where cell_id=$1 and ($2::text is null or worker_id=$2)
-      and ($3::bigint is null or revision<$3) order by revision desc limit $4`,
-      [c.req.param('cellId'), owner ?? null, before ?? null, limit + 1]
+      and ($3::bigint is null or revision<$3)
+      and ($5::boolean or published_by_source is distinct from 'SYSTEM_RENEWAL')
+      order by revision desc limit $4`,
+      [c.req.param('cellId'), owner ?? null, before ?? null, limit + 1, includeSystem]
     )
     const publications = list.slice(0, limit).map(({ failures, ...row }) => ({
       ...row,

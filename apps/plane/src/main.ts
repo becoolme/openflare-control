@@ -5,7 +5,7 @@ import { createApp } from './routes.js'
 import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
-import { autoPublishCell } from './publish.js'
+import { renewCellPublicationIfDue } from 'openflare-control'
 import { DirAssetStore } from './assetStore.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
@@ -116,34 +116,36 @@ if (retention.sweepMs > 0) {
 }
 
 
-// Snapshot publications expire one hour after issue (the signature embeds the
-// expiry, and cells reject expired desired state), so a control plane that only
-// publishes on mutations takes the edge down after any quiet hour. Re-sign and
-// republish every cell whose latest publication is inside the refresh window.
-// No-op when signing is unconfigured: nothing can propagate anyway.
+// Snapshot publications embed their expiry in the signature and cells
+// reject expired desired state, so a control plane that only publishes on
+// mutations takes the edge down after one quiet TTL. T9 renewal: sweep the
+// cells and re-sign any publication inside its renewal window (the final
+// third of its TTL). Renewal allocates a fresh revision even when the
+// payload is unchanged — the cell-side revision fence forbids re-signing
+// at the same revision — and is marked SYSTEM_RENEWAL so user-facing
+// publication history can filter it out.
 const heartbeatMs = Number(process.env.PLANE_PUBLISH_HEARTBEAT_MS ?? 15 * 60_000)
 if (heartbeatMs > 0) {
   const republish = async (): Promise<void> => {
-    const { rows } = await pool.query<{ cluster_id: string; latest_expiry: Date | null }>(
-      `select c.cluster_id, max(p.expires_at) as latest_expiry
-       from plane_cells c left join plane_publications p on p.cell_id = c.cluster_id
-       group by c.cluster_id`
+    const { rows } = await pool.query<{ cluster_id: string }>(
+      'select cluster_id from plane_cells'
     )
-    const refreshBefore = Date.now() + 30 * 60_000
     for (const row of rows) {
-      const expiry = row.latest_expiry ? new Date(row.latest_expiry).getTime() : 0
-      if (expiry > refreshBefore) continue
-      await autoPublishCell({ store, signing }, row.cluster_id, 'HEARTBEAT').catch((error) => {
-        console.error(`[openflare-plane] heartbeat publish failed for ${row.cluster_id}:`, error)
-      })
+      await store
+        .runCellTransaction(row.cluster_id, (tx) =>
+          renewCellPublicationIfDue(tx, { now: new Date(), signing })
+        )
+        .catch((error) => {
+          console.error(`[openflare-plane] renewal failed for ${row.cluster_id}:`, error)
+        })
     }
   }
   void republish().catch((error) => {
-    console.error('[openflare-plane] initial heartbeat sweep failed:', error)
+    console.error('[openflare-plane] initial renewal sweep failed:', error)
   })
   const beat = setInterval(() => {
     void republish().catch((error) => {
-      console.error('[openflare-plane] heartbeat sweep failed:', error)
+      console.error('[openflare-plane] renewal sweep failed:', error)
     })
   }, heartbeatMs)
   beat.unref()
