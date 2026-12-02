@@ -57,6 +57,20 @@ user feedback during live console testing. Status legend:
 | 21 | Worker rename = atomic hostname swap | missing | old name tombstoned |
 | 22 | Team-scoped tombstone restore | missing | original owner may reclaim |
 
+## P1 — per-resource observability (user correction 2026-12-02: EVERY resource instance needs its own stats, not just list-level)
+
+Current metering is worker-granular only (plane_meter_batches: requests/bytes/errors per workerId).
+The transport pipeline exists (`/api/internal/.../meter/batch`) — this is an extension, not a new build.
+
+| # | Item | Status | Notes |
+|---|------|--------|-------|
+| 9a | meter entries carry resource dimensions (d1 db, r2 bucket, kv ns, queue, hyperdrive) | missing | upstream openflare: pod meter emission + plane schema extension |
+| 9b | per-d1-database panel: queries, rows read/written, trends, storage size | missing | console + plane rollup |
+| 9c | per-r2-bucket panel: ops by class, objects, storage size, trends | missing | same |
+| 9d | per-kv-namespace panel: reads/writes/deletes, storage, trends | missing | same |
+| 9e | per-queue / hyperdrive / do / workflows panels | missing | same model |
+| 9f | size reporting path (sqlite file bytes, r2 bytes+objects) | missing | cell knows sizes; report via meter or resource status |
+
 ## P2 — other resources depth
 
 | # | Item | Status | Notes |
