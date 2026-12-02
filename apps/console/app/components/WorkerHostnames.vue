@@ -62,12 +62,19 @@ const emit = defineEmits<{
             </div>
             <div v-if="h.kind === 'CUSTOM'" class="sm">
               <template v-if="h.verificationToken">
+                <div style="margin: 4px 0 6px"
+                  >1. Prove ownership — create this TXT record at your DNS provider:</div
+                >
                 <div
                   >TXT <code>_openflare.{{ h.hostname }}</code></div
                 >
                 <code>{{ h.verificationToken }}</code>
                 <div v-if="h.verificationExpiresAt"
                   >Expires {{ new Date(h.verificationExpiresAt).toLocaleString() }}</div
+                >
+                <div v-if="defaultHostname" style="margin: 6px 0"
+                  >2. Route traffic — CNAME <code>{{ h.hostname }}</code> to
+                  <code>{{ defaultHostname }}</code></div
                 >
                 <UiButton size="sm" :disabled="pending" @click="emit('verify', h.hostname)"
                   >Verify DNS</UiButton
