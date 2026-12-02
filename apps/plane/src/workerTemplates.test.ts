@@ -8,7 +8,9 @@ describe('worker templates', () => {
   for (const name of templateNames) {
     it(`${name} source parses as a valid es module body`, () => {
       const plan = planTemplate(name, 'main.js', '2025-01-01')
-      expect(() => new Function(plan.source.replace('export default', 'const __default ='))).not.toThrow()
+      expect(
+        () => new Function(plan.source.replace('export default', 'const __default ='))
+      ).not.toThrow()
     })
     it(`${name} source has no raw newline inside a string literal`, () => {
       // The classic template-escaping bug: "\n" intended as a two-character
@@ -19,7 +21,10 @@ describe('worker templates', () => {
       for (let i = 0; i < src.length; i++) {
         const ch = src[i]!
         if (quote) {
-          if (ch === '\\') { i++; continue }
+          if (ch === '\\') {
+            i++
+            continue
+          }
           if (ch === quote) quote = null
           else if (ch === '\n' && quote !== '`') {
             throw new Error(`raw newline inside ${quote}-quoted string at offset ${i}`)
