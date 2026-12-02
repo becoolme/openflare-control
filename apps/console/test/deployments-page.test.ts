@@ -1,6 +1,6 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import DeploymentsPage from '~/pages/workers/[name]/deployments.vue'
 import WorkerVersionDiff from '~/components/WorkerVersionDiff.vue'
 import Badge from '~/components/ui/Badge.vue'
@@ -13,6 +13,7 @@ vi.stubGlobal('computed', computed)
 vi.stubGlobal('ref', ref)
 vi.stubGlobal('watch', watch)
 vi.stubGlobal('onMounted', onMounted)
+vi.stubGlobal('onBeforeUnmount', onBeforeUnmount)
 vi.stubGlobal('definePageMeta', () => undefined)
 
 const consoleApiMock = vi.fn()
