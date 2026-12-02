@@ -185,6 +185,13 @@ ensure_exact_release_checkout() {
   fi
   release_checkout_exact_tag_or_die
   release_assert_tracked_clean_or_die
+  # The installer runs with umask 077, so a fresh clone leaves every file
+  # mode 600 and every directory mode 700. Containers running as non-root
+  # (worker-dns/CoreDNS and friends) read checkout content through bind
+  # mounts and fail with permission denied. The checkout is public upstream
+  # content — never secrets — so normalize it world-readable. a+rX preserves
+  # every existing execute bit, keeping git's tracked-mode state clean.
+  chmod -R a+rX "$OPENFLARE_INSTALL_DIR" 2>/dev/null ||     die_unavailable 'E_CHECKOUT' "unable to normalize checkout permissions in $OPENFLARE_INSTALL_DIR"
   log_verbose "exact release checkout ready: $OPENFLARE_VERSION"
 }
 

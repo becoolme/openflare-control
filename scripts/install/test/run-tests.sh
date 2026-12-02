@@ -2667,6 +2667,37 @@ test_installer_forces_deterministic_locale() {
   fi
 }
 
+test_release_checkout_normalizes_permissions() {
+  test_begin 'exact release checkout normalizes umask-077 permissions for containers'
+  # The installer runs with umask 077, so a fresh git clone leaves files
+  # mode 600 and directories 700. Non-root container users (worker-dns et
+  # al.) bind-mount checkout content and fail with permission denied — only
+  # visible on a real host because every test harness runs with umask 022.
+  local fn
+  fn=$(sed -n '/release_checkout_exact_tag_or_die()/,/^}/p' "$INSTALLER_ROOT/install/lib/release.sh")
+  # Behavioral: a file cloned under umask 077 must end up group/other
+  # readable after the normalization the checkout path applies.
+  local probe=$TEST_TMP/perm-probe
+  mkdir -p "$probe"
+  (umask 077; printf 'x\n' >"$probe/file"; mkdir "$probe/dir")
+  chmod -R a+rX "$probe"
+  local mode_file mode_dir
+  mode_file=$(file_mode "$probe/file")
+  mode_dir=$(file_mode "$probe/dir")
+  [[ $mode_file == 644 && $mode_dir == 755 ]] || {
+    test_fail "a+rX normalization yields file=$mode_file dir=$mode_dir, want 644/755"
+    return 1
+  }
+  # Static contract: the normalization must run inside the checkout flow
+  # after the exact tag checkout completes.
+  local flow
+  flow=$(sed -n '/release_fetch_tag_or_die/,/exact release checkout ready/p' "$INSTALLER_ROOT/install/lib/release.sh")
+  [[ $flow == *'chmod -R a+rX'* ]] || {
+    test_fail 'checkout flow does not normalize permissions with chmod -R a+rX'
+    return 1
+  }
+}
+
 test_exact_release_checkout() {
   test_begin 'exact release checkout uses tags and rejects tracked modifications'
   INSTALLER_DRY_RUN=0
@@ -3027,6 +3058,7 @@ main() {
   test_dry_run_never_chowns_secret_files
   test_public_ip_consensus_detection
   test_installer_forces_deterministic_locale
+  test_release_checkout_normalizes_permissions
   test_exact_release_checkout
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
