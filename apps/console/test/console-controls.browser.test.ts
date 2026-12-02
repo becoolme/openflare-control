@@ -42,8 +42,16 @@ async function checkControls(page: Page) {
       .filter((el) => el.getClientRects().length)
       .filter((el) => {
         const style = getComputedStyle(el)
+        // In the light theme the design system's input-well surface (--s1) is
+        // legitimately pure white, so white alone is not an unstyled signal
+        // there — the outset/inset border checks below still catch genuinely
+        // browser-default controls in both themes.
+        const light = document.documentElement.dataset.theme === 'light'
+        const defaultBackgrounds = light
+          ? ['rgb(239, 239, 239)']
+          : ['rgb(255, 255, 255)', 'rgb(239, 239, 239)']
         return (
-          ['rgb(255, 255, 255)', 'rgb(239, 239, 239)'].includes(style.backgroundColor) ||
+          defaultBackgrounds.includes(style.backgroundColor) ||
           style.borderStyle === 'outset' ||
           (el.matches('input:not([type=checkbox]):not([type=radio]), textarea, select') &&
             style.borderStyle === 'inset') ||
