@@ -147,3 +147,43 @@ describe('WorkerHostnames', () => {
     expect(setup().find('[role="alert"]').exists()).toBe(false)
   })
 })
+
+describe('custom hostname DNS table', () => {
+  const pending = {
+    hostname: 'api.example.com',
+    status: 'PENDING',
+    kind: 'CUSTOM',
+    verificationToken: 'tok-123',
+    verificationExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  }
+
+  it('lists the TXT and CNAME records with copyable values and the actions', async () => {
+    const wrapper = setup({ hostnames: [pending], defaultHostname: 'demo.example.com' })
+    const cells = wrapper.findAll('.dns-tbl tbody tr').map((r) => r.text())
+    expect(cells).toHaveLength(2)
+    expect(cells[0]).toContain('TXT')
+    expect(cells[0]).toContain('_openflare.api.example.com')
+    expect(cells[0]).toContain('tok-123')
+    expect(cells[1]).toContain('CNAME')
+    expect(cells[1]).toContain('demo.example.com')
+    expect(wrapper.text()).toContain('Awaiting DNS')
+    const buttons = wrapper.findAll('.dns-actions button').map((b) => b.text())
+    expect(buttons).toEqual(['Verify DNS', 'Refresh challenge'])
+    await wrapper.findAll('.dns-actions button')[0]!.trigger('click')
+    expect(wrapper.emitted('verify')![0]).toEqual(['api.example.com'])
+  })
+
+  it('flags an expired challenge', () => {
+    const wrapper = setup({
+      hostnames: [{ ...pending, verificationExpiresAt: new Date(Date.now() - 1000).toISOString() }],
+    })
+    expect(wrapper.text()).toContain('Challenge expired')
+  })
+
+  it('shows no DNS panel for verified or managed rows', () => {
+    const wrapper = setup({
+      hostnames: [{ ...pending, verificationToken: null, verifiedAt: new Date().toISOString(), status: 'VERIFIED' }],
+    })
+    expect(wrapper.find('.dns-box').exists()).toBe(false)
+  })
+})

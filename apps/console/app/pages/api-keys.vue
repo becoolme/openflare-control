@@ -176,7 +176,7 @@ async function copyToken() {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="pending"><td colspan="6" class="muted" style="padding: 18px">Loading…</td></tr>
+          <tr v-if="pending && !data"><td colspan="6" class="muted" style="padding: 18px">Loading…</td></tr>
           <tr v-else-if="error"><td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="keys.length === 0">
             <td colspan="6" class="muted" style="padding: 18px">No API keys yet.</td>
