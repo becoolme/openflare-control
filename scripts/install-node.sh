@@ -98,14 +98,22 @@ NODE_MAJOR="$(node -e 'process.stdout.write(String(process.versions.node.split("
 # is a wrong/revoked token, a connection failure is a wrong URL or missing
 # firewall rule — both are far easier to diagnose now than from a
 # crash-looping cell-controller.
+# -f must NOT be here: curl -f exits nonzero on HTTP errors, and because -w
+# has already printed the status code by then, a trailing `|| echo` fallback
+# concatenates onto it ("401" + "000" = "401000") — every outcome used to
+# fall through to the success branch, making this probe decoration. Without
+# -f, curl exits 0 for any HTTP response and prints exactly the code; on
+# transport failure it prints 000 itself (nonzero exit, swallowed by ||true).
 info "probing ${PLANE_URL} with the cell token"
-PROBE="$(curl -fsS -o /dev/null -w '%{http_code}' --max-time 15 \
+PROBE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
   -H "authorization: Bearer ${VRT_CELL_TOKEN}" \
-  "${PLANE_URL}/api/internal/clusters/${VRT_CELL_ID}/vrt/desired" 2>/dev/null || echo '000')"
+  "${PLANE_URL}/api/internal/clusters/${VRT_CELL_ID}/vrt/desired" 2>/dev/null || true)"
+PROBE="${PROBE:-000}"
 case "$PROBE" in
   000) die "plane is unreachable at ${PLANE_URL} — check the URL, DNS, and the management node's firewall" ;;
   401|403) die "plane rejected the cell token (HTTP ${PROBE}) — re-run enroll-node.sh; tokens are mint-once" ;;
-  *) info "plane answered HTTP ${PROBE} — credentials accepted" ;;
+  2*|404) info "plane answered HTTP ${PROBE} — credentials accepted" ;;
+  *) die "plane answered HTTP ${PROBE} — neither an auth failure nor a healthy answer; check the plane before installing" ;;
 esac
 
 # ---------- layout ----------
@@ -134,6 +142,20 @@ env_or_generate() {
   printf '%s=%s\n' "$name" "$value" >>"$ENV_FILE"
   printf '%s' "$value"
 }
+
+# The compose file interpolates OPENFLARE_NODE_ROOT/VRT_BIND/VRT_PORT into
+# every bind mount and the published port. These must live in .env — not
+# just inline env of the installer's own `up` invocation — because the
+# project is operator-managed afterwards: a bare `docker compose up` in the
+# state root resolves variables from .env, and without them a custom
+# --config-root silently mounts the DEFAULT /var/lib/openflare-node paths
+# (an empty, unprovisioned tree) instead of the real state.
+persist_env() { # key value — write once; later operator edits win
+  grep -qE "^$1=" "$ENV_FILE" || printf '%s=%s\n' "$1" "$2" >>"$ENV_FILE"
+}
+persist_env OPENFLARE_NODE_ROOT "$CONFIG_ROOT"
+persist_env VRT_BIND "$VRT_BIND"
+persist_env VRT_PORT "$VRT_PORT"
 
 command -v openssl >/dev/null || die 'openssl is required for secret generation'
 REDIS_PASSWORD="$(env_or_generate REDIS_PASSWORD)"

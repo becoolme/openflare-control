@@ -56,6 +56,10 @@ echo "enroll-node: registering endpoint(s): ${ENDPOINTS[*]}" >&2
 api PUT "/api/v1/cells/${CELL}/endpoint" "{\"endpoints\":${json_endpoints}}" >/dev/null
 
 echo "enroll-node: minting cell token" >&2
+echo "enroll-node: WARNING — minting ROTATES the credential: any node already" >&2
+echo "enroll-node: installed with a previous token for cell ${CELL} loses plane" >&2
+echo "enroll-node: access on its next poll. Re-run only before first install," >&2
+echo "enroll-node: or update the node's run/secrets/cell-token afterwards." >&2
 TOKEN_JSON="$(api POST "/api/v1/cells/${CELL}/token")"
 TOKEN="$(printf '%s' "$TOKEN_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["token"])')"
 

@@ -29,13 +29,14 @@ server.on('clientError', (error, socket) => {
   socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n')
 })
 
-// Block tenant traffic until the first successful poll: starting to serve
-// with an empty table would route everything to the fallback cell, which is
-// a wrong answer we can avoid — one index load takes milliseconds when the
-// plane is up. If the plane is down the router still starts serving once the
-// first poll attempt finishes failing, because the fallback cell answer
-// ("unknown worker" from vrt-host) is more useful than a dead edge.
-poller.start()
+// Block tenant traffic until the first poll ATTEMPT finishes: starting to
+// serve with an empty table would route everything to the fallback cell,
+// which is a wrong answer we can avoid — one index load takes milliseconds
+// when the plane is up. If the plane is down the router still starts
+// serving once that first attempt fails (tick never rejects), because the
+// fallback cell answer ("unknown worker" from vrt-host) is more useful
+// than a dead edge.
+await poller.start()
 server.listen(config.port, () => {
   console.log(
     `openflare-cell-router listening on :${config.port}; plane=${config.planeUrl} fallback=${config.fallbackCell}`
