@@ -41,7 +41,7 @@
     position: fixed;
     inset: 53px 0 0 0;
     z-index: 30;
-    background: rgba(5, 5, 6, 0.66);
+    background: var(--scrim);
   }
   .top .search {
     width: 32px;

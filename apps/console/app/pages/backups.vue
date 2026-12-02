@@ -159,7 +159,7 @@ function downloadUrl(job: BackupJob) {
       <span v-if="triggerError" style="color: var(--err); font-size: 12.5px">{{ triggerError }}</span>
     </div>
 
-    <section class="card">
+    <section class="card" style="padding: 16px 18px">
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px">
         <div>
           <h2 style="margin: 0; font-size: 15px; font-weight: 600">Offsite destinations</h2>
