@@ -19,12 +19,12 @@
         display: flex;
         justify-content: space-between;
       "
-      >vrt CLI<span class="dim" style="font-family: 'Geist Mono', monospace"
+      >of CLI<span class="dim" style="font-family: 'Geist Mono', monospace"
         >wrangler.toml ✓</span
       ></div
     >
-    <div style="color: var(--t2)"><span class="dim">$</span> vrt login</div>
-    <div style="color: var(--t2)"><span class="dim">$</span> vrt deploy</div>
+    <div style="color: var(--t2)"><span class="dim">$</span> of login</div>
+    <div style="color: var(--t2)"><span class="dim">$</span> of deploy</div>
     <div class="dim">runtime workerd · OSS</div>
   </div>
 </template>
