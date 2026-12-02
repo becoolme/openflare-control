@@ -18,6 +18,7 @@ const PAGE_FOR: Record<string, string> = {
   '/durable-objects': 'durable-objects/index.vue',
   '/hyperdrive': 'hyperdrive/index.vue',
   '/usage': 'usage.vue',
+  '/cells': 'cells.vue',
   '/settings': 'settings.vue',
   '/storage': 'storage.vue',
   '/kit/api': 'kit/api.vue',

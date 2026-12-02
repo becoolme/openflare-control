@@ -30,6 +30,11 @@ services:
     build: { context: ., dockerfile: apps/updater/Dockerfile }
     pull_policy: never
 
+  cell-router:
+    image: openflare-cell-router:local
+    build: { context: ., dockerfile: apps/cell-router/Dockerfile }
+    pull_policy: never
+
   cell-init:
     # Same Dockerfile as the plane — the layer cache makes this a no-op
     # rebuild; the entrypoint override lives in the base file.
