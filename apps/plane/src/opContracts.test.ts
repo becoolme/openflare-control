@@ -97,6 +97,45 @@ maybe('kv/r2 op payload translation', () => {
     expect(res.status).toBe(400)
   })
 
+  it('applies Workers KV key rules to individual and bulk ops before enqueueing', async () => {
+    const ns = await call('POST', `${base}/kv/namespaces`, {
+      teamId: team,
+      title: `keys-${suffix}`,
+    })
+    const { namespace_id: id, physical_id: resource } = ns.body.data.namespace
+    const path = `${base}/kv/namespaces/${id}/ops`
+    const boundary = 'é'.repeat(256)
+    const tooLong = boundary + 'x'
+    for (const request of [
+      { kind: 'KV_GET', payload: { key: '.' } },
+      { kind: 'KV_DELETE', payload: { key: '..' } },
+      { kind: 'KV_PUT', payload: { key: tooLong, value: '' } },
+      { kind: 'KV_BULK_DELETE', payload: { keys: ['valid', ''] } },
+      {
+        kind: 'KV_BULK_PUT',
+        payload: {
+          entries: [
+            { key: 'valid', value: '' },
+            { key: '.', value: '' },
+          ],
+        },
+      },
+    ]) {
+      expect((await call('POST', path, request)).status).toBe(400)
+    }
+    expect(
+      (await pool.query('select id from plane_cell_ops where resource_key=$1', [resource])).rowCount
+    ).toBe(0)
+    const keys = [boundary, '   ', '.well-known/key']
+    expect((await call('POST', path, { kind: 'KV_BULK_DELETE', payload: { keys } })).status).toBe(
+      202
+    )
+    const queued = await pool.query('select payload from plane_cell_ops where resource_key=$1', [
+      resource,
+    ])
+    expect(queued.rows[0].payload.keys).toEqual(keys)
+  })
+
   it('R2_PUT translates text body and camelCases contentType', async () => {
     const bucket = await call('POST', `${base}/r2/buckets`, {
       teamId: team,
