@@ -416,11 +416,11 @@ vectorize wire variant.
 
 ### Analytics Engine SQL query
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST | `/api/v1/cells/:cell/analytics/query` | enqueue an `AE_QUERY` cell op — body `{teamId, dataset, sql}` (dataset `[A-Za-z0-9_]{1,256}`, sql ≤ 16 KiB) |
-| GET | `/api/v1/cells/:cell/analytics/ops/:opId` | single query-op readback (status/result/error) |
-| GET | `/api/v1/cells/:cell/analytics/ops` | recent query ops, `?teamId=` filter |
+| Method | Path                                      | Purpose                                                                                                     |
+| ------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/cells/:cell/analytics/query`     | enqueue an `AE_QUERY` cell op — body `{teamId, dataset, sql}` (dataset `[A-Za-z0-9_]{1,256}`, sql ≤ 16 KiB) |
+| GET    | `/api/v1/cells/:cell/analytics/ops/:opId` | single query-op readback (status/result/error)                                                              |
+| GET    | `/api/v1/cells/:cell/analytics/ops`       | recent query ops, `?teamId=` filter                                                                         |
 
 The result arrives inline in the op outcome (`rowsJson`, `rows`,
 `truncated`); clients normally poll the generic `/ops/:opId?waitMs=`
