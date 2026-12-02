@@ -37,7 +37,7 @@ const kinds = { SERVICE: 'Service', DO: 'Durable Object', WORKFLOW: 'Workflow' }
         >Refresh</UiButton
       ></header
     >
-    <p v-if="status === 'pending' || status === 'idle'">Loading dependencies…</p>
+    <p v-if="!data && (status === 'pending' || status === 'idle')">Loading dependencies…</p>
     <p v-else-if="error" role="alert">{{ error.message }}</p>
     <p v-else-if="!data?.dependencies.length" class="muted">No cross-Worker references</p>
     <div v-else class="scroll"

@@ -53,7 +53,7 @@ const fmt = (v: number | string) => new Date(v).toLocaleString()
 
     <UiError v-if="props.error" :message="props.error" />
     <div v-else-if="!props.activeCell" class="card" style="padding: 18px">Select a cell.</div>
-    <div v-else-if="props.pending" class="card" style="padding: 18px">Loading…</div>
+    <div v-else-if="props.pending && !props.data" class="card" style="padding: 18px">Loading…</div>
     <div v-else-if="!props.data" class="card" style="padding: 18px">
       No alarm snapshot reported by this cell yet.
     </div>

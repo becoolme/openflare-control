@@ -108,7 +108,7 @@ async function save() {
         >Refresh</UiButton
       >
     </header>
-    <p v-if="status === 'pending' || status === 'idle'" role="status">Loading usage…</p>
+    <p v-if="!data && (status === 'pending' || status === 'idle')" role="status">Loading usage…</p>
     <p v-else-if="error" role="alert">{{ error.message }}</p>
     <template v-else-if="data">
       <div class="scroll"

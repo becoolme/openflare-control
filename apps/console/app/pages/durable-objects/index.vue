@@ -108,7 +108,7 @@ const filtered = computed(() => {
       <table class="tbl">
         <thead><tr><th>Class</th><th>Worker</th><th>Bindings</th><th>Storage backend</th><th style="text-align: right">Instances</th><th style="text-align: right">Active</th><th style="text-align: right">Storage</th><th>Sampled</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="pending"><td colspan="9" class="muted" style="padding: 18px">Loading classes…</td></tr>
+          <tr v-if="pending && !data"><td colspan="9" class="muted" style="padding: 18px">Loading classes…</td></tr>
           <tr v-else-if="error"><td colspan="9" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="classes.length === 0"><td colspan="9" class="muted" style="padding: 18px">No declared classes.</td></tr>
           <tr v-for="c in filtered" :key="c.workerId + ':' + c.className">
