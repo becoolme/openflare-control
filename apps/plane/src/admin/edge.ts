@@ -21,7 +21,11 @@ export function registerEdge(app: Hono, deps: AdminDeps): void {
   // unauthenticated would leak upgrade timing.
   app.get('/api/v1/enrollment-info', (c) => {
     if (!deps.signing) {
-      throw new VrtControlError(503, 'plane signing key is not configured', 'VRT_SIGNING_UNAVAILABLE')
+      throw new VrtControlError(
+        503,
+        'plane signing key is not configured',
+        'VRT_SIGNING_UNAVAILABLE'
+      )
     }
     return c.json({
       data: { signingKeyId: deps.signing.keyId, signingPublicKey: deps.signing.publicKey },
@@ -48,7 +52,10 @@ export function registerEdge(app: Hono, deps: AdminDeps): void {
   })
 
   app.get('/api/v1/edge/tokens', async (c) => {
-    const list = await rows(deps, 'select token_hash, created_at from plane_edge_tokens order by created_at')
+    const list = await rows(
+      deps,
+      'select token_hash, created_at from plane_edge_tokens order by created_at'
+    )
     return c.json({
       data: {
         tokens: list.map((r) => ({ tokenHash: s(r.token_hash), createdAt: iso(r.created_at) })),

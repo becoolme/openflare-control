@@ -138,7 +138,9 @@ maybe('multi-server management e2e', () => {
     const allowed = await create()
     expect(allowed.status).toBe(201)
 
-    const missingCell = await call('PUT', '/api/v1/cells/no-such-cell/status', { status: 'DRAINING' })
+    const missingCell = await call('PUT', '/api/v1/cells/no-such-cell/status', {
+      status: 'DRAINING',
+    })
     expect(missingCell.status).toBe(404)
 
     // Lazy-creation semantics: a never-registered cell still accepts workers.

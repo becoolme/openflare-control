@@ -42,7 +42,9 @@ const OUT_DIR = env('NODE_OUT_DIR')
 // binaries fail closed on non-loopback http anyway, but catching it at
 // render time turns a boot-looping node into an immediate operator error.
 if (!PLANE_URL.startsWith('https://')) {
-  throw new Error(`NODE_PLANE_URL must use https (got ${PLANE_URL}) — remote cells refuse plaintext non-loopback control planes`)
+  throw new Error(
+    `NODE_PLANE_URL must use https (got ${PLANE_URL}) — remote cells refuse plaintext non-loopback control planes`
+  )
 }
 
 await mkdir(OUT_DIR, { recursive: true })
@@ -65,7 +67,9 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
     .replaceAll('__R2_BUCKET__', R2_BUCKET)
   const leftovers = t.match(/__[A-Z0-9_]+__/g)
   if (leftovers) {
-    throw new Error(`${name}.toml: unresolved placeholders after rendering: ${[...new Set(leftovers)].join(', ')}`)
+    throw new Error(
+      `${name}.toml: unresolved placeholders after rendering: ${[...new Set(leftovers)].join(', ')}`
+    )
   }
   await writeFile(`${OUT_DIR}/${name}.toml`, t, { mode: 0o644 })
 }

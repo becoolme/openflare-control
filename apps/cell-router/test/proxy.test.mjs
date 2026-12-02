@@ -2,9 +2,13 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import net from 'node:net'
-import { createHttpHandler, createUpgradeHandler, hostKeyOf, forwardHeaders } from '../lib/proxy.mjs'
+import {
+  createHttpHandler,
+  createUpgradeHandler,
+  hostKeyOf,
+  forwardHeaders,
+} from '../lib/proxy.mjs'
 import { parseRouteIndex, resolveUpstream, parseEndpoint } from '../lib/routeIndex.mjs'
-
 
 /** Raw GET with an explicit Host header — undici/fetch overrides Host from
  *  the URL, which is exactly the header this proxy exists to honor. */
@@ -16,7 +20,11 @@ function rawGet(port, path, host, headers = {}) {
         const chunks = []
         res.on('data', (c) => chunks.push(c))
         res.on('end', () =>
-          resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString(), headers: res.headers })
+          resolve({
+            status: res.statusCode,
+            text: Buffer.concat(chunks).toString(),
+            headers: res.headers,
+          })
         )
       }
     )
@@ -35,7 +43,11 @@ async function startRouter(table, fallbackCell = 'local') {
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     port: server.address().port,
-    close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()) }),
+    close: () =>
+      new Promise((r) => {
+        server.closeAllConnections?.()
+        server.close(() => r())
+      }),
   }
 }
 
@@ -45,12 +57,26 @@ async function startUpstream(handler) {
     handler ??
       ((req, res) => {
         res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ host: req.headers.host, xff: req.headers['x-forwarded-for'] ?? null, url: req.url, connection: req.headers.connection ?? null }))
+        res.end(
+          JSON.stringify({
+            host: req.headers.host,
+            xff: req.headers['x-forwarded-for'] ?? null,
+            url: req.url,
+            connection: req.headers.connection ?? null,
+          })
+        )
       })
   )
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   server.unref()
-  return { port: server.address().port, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()) }) }
+  return {
+    port: server.address().port,
+    close: () =>
+      new Promise((r) => {
+        server.closeAllConnections?.()
+        server.close(() => r())
+      }),
+  }
 }
 
 function tableWith(entries) {
@@ -110,7 +136,9 @@ test('parseRouteIndex validates strictly and skips unchanged versions', () => {
   assert.equal(parseRouteIndex(wire, 'abc'), null)
   assert.throws(() => parseRouteIndex({ data: { version: 'x' } }))
   assert.throws(() => parseRouteIndex({ data: { version: 'x', cells: [{}], routes: [] } }))
-  assert.throws(() => parseRouteIndex({ data: { version: 'x', cells: [], routes: [{ hostname: 1, cellId: 'a' }] } }))
+  assert.throws(() =>
+    parseRouteIndex({ data: { version: 'x', cells: [], routes: [{ hostname: 1, cellId: 'a' }] } })
+  )
 })
 
 test('parseEndpoint handles v4, dns and bracketed v6', () => {
@@ -135,9 +163,14 @@ test('proxies HTTP preserving host and appending xff', async () => {
   const upstream = await startUpstream()
   upstreams.push(upstream)
   const router = await startRouter(
-    tableWith({ cells: { local: [`127.0.0.1:${upstream.port}`] }, routes: { 'w.example.com': 'local' } })
+    tableWith({
+      cells: { local: [`127.0.0.1:${upstream.port}`] },
+      routes: { 'w.example.com': 'local' },
+    })
   )
-  const res = await rawGet(router.port, '/some/path?q=1', 'w.example.com', { 'x-forwarded-for': '203.0.113.7' })
+  const res = await rawGet(router.port, '/some/path?q=1', 'w.example.com', {
+    'x-forwarded-for': '203.0.113.7',
+  })
   assert.equal(res.status, 200)
   const echo = JSON.parse(res.text)
   assert.equal(echo.host, 'w.example.com')
@@ -187,13 +220,22 @@ test('request bodies stream through unchanged', async () => {
   })
   upstreams.push(upstream)
   const router = await startRouter(
-    tableWith({ cells: { local: [`127.0.0.1:${upstream.port}`] }, routes: { 'w.example.com': 'local' } })
+    tableWith({
+      cells: { local: [`127.0.0.1:${upstream.port}`] },
+      routes: { 'w.example.com': 'local' },
+    })
   )
   const payload = 'x'.repeat(256 * 1024)
   const res = await new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port: router.port, path: '/upload', method: 'POST', agent: false,
-        headers: { host: 'w.example.com', 'content-type': 'application/octet-stream' } },
+      {
+        host: '127.0.0.1',
+        port: router.port,
+        path: '/upload',
+        method: 'POST',
+        agent: false,
+        headers: { host: 'w.example.com', 'content-type': 'application/octet-stream' },
+      },
       (r) => {
         const chunks = []
         r.on('data', (c) => chunks.push(c))
@@ -227,7 +269,13 @@ test('websocket upgrade tunnels bidirectionally', async () => {
   })
   await new Promise((r) => wsUpstream.listen(0, '127.0.0.1', r))
   wsUpstream.unref()
-  upstreams.push({ close: () => new Promise((r) => { wsUpstream.closeAllConnections?.(); wsUpstream.close(() => r()) }) })
+  upstreams.push({
+    close: () =>
+      new Promise((r) => {
+        wsUpstream.closeAllConnections?.()
+        wsUpstream.close(() => r())
+      }),
+  })
 
   const router = await startRouter(
     tableWith({

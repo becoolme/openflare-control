@@ -27,24 +27,24 @@ compose project。这覆盖了大量自托管场景，但有两类需求它无�
 all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制已经实现并经过测试，
 不需要重新发明：
 
-| 机制 | 现状 | 出处 |
-| --- | --- | --- |
-| cell 数据模型 | `plane_cells`（cell_id/cluster_id/revision/capabilities），worker 严格归属一个 cell，跨 cell 重名拒绝 | `apps/plane/src/schema.sql` |
-| 每 cell 独立凭据 | `plane_cell_tokens` 只存 sha256；明文由 `POST /api/v1/cells/:cellId/token` **恰好返回一次**；文档明确「不存在共享 cell token」 | `docs/management-api.md` |
-| cell 注册 API | `POST /api/v1/cells` 已存在（all-in-one 的 `cell-init` 就是调它） | `deploy/docker/all-in-one/init-cell.mjs` |
-| pull 式同步 | cell-controller 主动拉取**签名的** desired state 并 ACK；plane **不在租户流量路径上**；快照单调 revision fence；cell 持有最后快照最长 24h 后 fail-closed | `docs/architecture.md` |
-| artifact 分发 | bundle/asset 内容寻址，cell 按需拉取；未引用 digest 404（无存在性预言机） | `docs/architecture.md` |
-| 远程 cell 通道 | all-in-one 的 Traefik 已经把 `/api/internal/`（且**仅**该前缀）发布在 `OPENFLARE_API_HOST` 上——compose 注释明确写着这是给 remote cell pull desired-state/bundle 用的 | `docker-compose.all-in-one.yml` |
-| cell 遥测回报 | cell-controller 周期性上报 `POST /api/internal/clusters/{cell}/vrt/metrics`（请求量、CPU、RSS、hibernation、DO storage） | `apps/plane/src/cellReport.ts` |
-| 显式放置的 API 形状 | worker 创建路径就是 `/api/v1/cells/{cell}/teams/{team}/workers`——**放置从来都是显式的**，只是单机时代只有一个 cell 可选 | `docs/management-api.md` |
-| k8s 组合的同行验证 | `deploy/k8s` 早已是「一个 cell = 一个 pod」的多 cell 形态，含独立 wildcard TLS secret 概念 | `docs/kubernetes.md` |
-| 升级文档的预期 | 「Zero-downtime is a multi-cell draining concern, not a single-node compose concern」 | `docs/upgrades.md` |
+| 机制                | 现状                                                                                                                                                                 | 出处                                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| cell 数据模型       | `plane_cells`（cell_id/cluster_id/revision/capabilities），worker 严格归属一个 cell，跨 cell 重名拒绝                                                                | `apps/plane/src/schema.sql`              |
+| 每 cell 独立凭据    | `plane_cell_tokens` 只存 sha256；明文由 `POST /api/v1/cells/:cellId/token` **恰好返回一次**；文档明确「不存在共享 cell token」                                       | `docs/management-api.md`                 |
+| cell 注册 API       | `POST /api/v1/cells` 已存在（all-in-one 的 `cell-init` 就是调它）                                                                                                    | `deploy/docker/all-in-one/init-cell.mjs` |
+| pull 式同步         | cell-controller 主动拉取**签名的** desired state 并 ACK；plane **不在租户流量路径上**；快照单调 revision fence；cell 持有最后快照最长 24h 后 fail-closed             | `docs/architecture.md`                   |
+| artifact 分发       | bundle/asset 内容寻址，cell 按需拉取；未引用 digest 404（无存在性预言机）                                                                                            | `docs/architecture.md`                   |
+| 远程 cell 通道      | all-in-one 的 Traefik 已经把 `/api/internal/`（且**仅**该前缀）发布在 `OPENFLARE_API_HOST` 上——compose 注释明确写着这是给 remote cell pull desired-state/bundle 用的 | `docker-compose.all-in-one.yml`          |
+| cell 遥测回报       | cell-controller 周期性上报 `POST /api/internal/clusters/{cell}/vrt/metrics`（请求量、CPU、RSS、hibernation、DO storage）                                             | `apps/plane/src/cellReport.ts`           |
+| 显式放置的 API 形状 | worker 创建路径就是 `/api/v1/cells/{cell}/teams/{team}/workers`——**放置从来都是显式的**，只是单机时代只有一个 cell 可选                                              | `docs/management-api.md`                 |
+| k8s 组合的同行验证  | `deploy/k8s` 早已是「一个 cell = 一个 pod」的多 cell 形态，含独立 wildcard TLS secret 概念                                                                           | `docs/kubernetes.md`                     |
+| 升级文档的预期      | 「Zero-downtime is a multi-cell draining concern, not a single-node compose concern」                                                                                | `docs/upgrades.md`                       |
 
 因此本文档真正要补的缺口只有四个：
 
 1. **节点生命周期**：远程机器的注册、安装、配置渲染、升级、退役。
 2. **edge 路由**：租户流量如何到达正确的 cell（详见 §6，全文最难的部分）。
-3. **cell  endpoint 注册表**：pull 模式下 plane 不需要知道 cell 在哪里，但 edge 需要。
+3. **cell endpoint 注册表**：pull 模式下 plane 不需要知道 cell 在哪里，但 edge 需要。
 4. **运维可见性**：cell 健康/版本/容量的展示与 drain 语义。
 
 ## 3. 目标与非目标
@@ -323,7 +323,7 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 4. route index 的推送化（现在秒级轮询足够；将来量大后是否改 SSE/长轮询）。
 5. 节点的本地 redis/kvrocks 是否允许替换为外部托管服务（k8s 文档已有外部化
    先例，compose 形态未定型）。
-6. 未来做自动调度时的输入：cell report 已有 cpu/rss  gauge，但**容量上限**
+6. 未来做自动调度时的输入：cell report 已有 cpu/rss gauge，但**容量上限**
    （节点总CPU/内存/worker 位数）需要节点安装时登记或上报——这是唯一建议
    现在就提前埋下的字段（endpoints 注册时可附带 capacity 元数据，纯记录、
    不参与任何决策）。
@@ -332,14 +332,14 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 
 调研了 Coolify 与 Dokploy 的多服务器实现，结论影响了本设计：
 
-| 决策点 | Coolify | Dokploy remote | Dokploy swarm | 本设计 |
-| --- | --- | --- | --- | --- |
-| 节点控制通道 | SSH push，无 agent | SSH push，无 agent | swarm join token | pull（cell-controller 原生） |
-| TLS 终结 | 每节点自己 | 每节点自己 | **集中 manager** | **集中管理节点（A）** |
-| 流量过控制机 | 否 | 否 | 是 | 是（A）/否（未来的 B） |
-| 自动按资源选机 | **无** | **无** | swarm spread（按副本数，**不看实际资源**） | 第一期不做；将来 least-allocated |
-| 有状态服务 | 禁止多机部署 | 手动选机 | placement constraints 钉死 | 放置粘性 + 显式重建 |
-| 跨节点加密 | SSH/私网 | SSH/私网 | 官方建议私网或 WireGuard/Tailscale | 同（§4） |
+| 决策点         | Coolify            | Dokploy remote     | Dokploy swarm                              | 本设计                           |
+| -------------- | ------------------ | ------------------ | ------------------------------------------ | -------------------------------- |
+| 节点控制通道   | SSH push，无 agent | SSH push，无 agent | swarm join token                           | pull（cell-controller 原生）     |
+| TLS 终结       | 每节点自己         | 每节点自己         | **集中 manager**                           | **集中管理节点（A）**            |
+| 流量过控制机   | 否                 | 否                 | 是                                         | 是（A）/否（未来的 B）           |
+| 自动按资源选机 | **无**             | **无**             | swarm spread（按副本数，**不看实际资源**） | 第一期不做；将来 least-allocated |
+| 有状态服务     | 禁止多机部署       | 手动选机           | placement constraints 钉死                 | 放置粘性 + 显式重建              |
+| 跨节点加密     | SSH/私网           | SSH/私网           | 官方建议私网或 WireGuard/Tailscale         | 同（§4）                         |
 
 两点值得记录的反直觉事实：
 
@@ -355,17 +355,17 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 
 ### 12.1 已交付组件
 
-| 组件 | 位置 | 说明 |
-|---|---|---|
-| cell 注册表/生命周期 | `apps/plane/src/admin/cells.ts` | `PUT/DELETE /api/v1/cells/:id/endpoint`（严格校验 host:port、IPv6 方括号、去重、1-8 个）；`PUT /api/v1/cells/:id/status`（ACTIVE/DRAINING） |
-| edge token 管理 | `apps/plane/src/admin/edge.ts` | `POST/GET/DELETE /api/v1/edge/tokens`，hash-only 存储，明文仅签发时返回一次 |
-| route index | `apps/plane/src/routes.ts` | `GET /api/internal/edge/route-index`，edge token 鉴权（sha256 查库，无比较 oracle）；version 为内容 sha256 前 32 hex，不变可跳过 |
-| enrollment discovery | `GET /api/v1/enrollment-info` | 返回签名公钥+keyId（设计稿未列出，实现时发现节点自举必需） |
-| cell-router | `apps/cell-router/` | **Node 零依赖 `.mjs`**（非设计稿倾向的 Rust）——与 updater/git-runner 同构；10 个行为测试含原始 WebSocket 隧道 |
-| compose/traefik | `docker-compose.all-in-one.yml` | wildcard 上游 `vrt-host:8080` → `cell-router:8791`；init-cell 自动注册本地 endpoint + 签发 write-once edge token（edge-secrets 卷） |
-| 节点安装 | `scripts/install-node.sh` + `deploy/docker/node/docker-compose.yml` | 7 服务 cell 栈、状态 bind-mount 在 `$OPENFLARE_NODE_ROOT`、https 强制 |
-| 管理侧 provisioning | `scripts/enroll-node.sh` | 建 cell + 注册 endpoint + 签 token + 读 enrollment-info，输出节点环境 |
-| console | `apps/console/app/pages/cells.vue` | `/cells` 管理页：状态徽章、endpoint 编辑、drain/activate；worker 创建对话框对 draining cell 提前警告 |
+| 组件                 | 位置                                                                | 说明                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| cell 注册表/生命周期 | `apps/plane/src/admin/cells.ts`                                     | `PUT/DELETE /api/v1/cells/:id/endpoint`（严格校验 host:port、IPv6 方括号、去重、1-8 个）；`PUT /api/v1/cells/:id/status`（ACTIVE/DRAINING） |
+| edge token 管理      | `apps/plane/src/admin/edge.ts`                                      | `POST/GET/DELETE /api/v1/edge/tokens`，hash-only 存储，明文仅签发时返回一次                                                                 |
+| route index          | `apps/plane/src/routes.ts`                                          | `GET /api/internal/edge/route-index`，edge token 鉴权（sha256 查库，无比较 oracle）；version 为内容 sha256 前 32 hex，不变可跳过            |
+| enrollment discovery | `GET /api/v1/enrollment-info`                                       | 返回签名公钥+keyId（设计稿未列出，实现时发现节点自举必需）                                                                                  |
+| cell-router          | `apps/cell-router/`                                                 | **Node 零依赖 `.mjs`**（非设计稿倾向的 Rust）——与 updater/git-runner 同构；10 个行为测试含原始 WebSocket 隧道                               |
+| compose/traefik      | `docker-compose.all-in-one.yml`                                     | wildcard 上游 `vrt-host:8080` → `cell-router:8791`；init-cell 自动注册本地 endpoint + 签发 write-once edge token（edge-secrets 卷）         |
+| 节点安装             | `scripts/install-node.sh` + `deploy/docker/node/docker-compose.yml` | 7 服务 cell 栈、状态 bind-mount 在 `$OPENFLARE_NODE_ROOT`、https 强制                                                                       |
+| 管理侧 provisioning  | `scripts/enroll-node.sh`                                            | 建 cell + 注册 endpoint + 签 token + 读 enrollment-info，输出节点环境                                                                       |
+| console              | `apps/console/app/pages/cells.vue`                                  | `/cells` 管理页：状态徽章、endpoint 编辑、drain/activate；worker 创建对话框对 draining cell 提前警告                                        |
 
 ### 12.2 实现期发现的关键约束（设计稿未预见）
 

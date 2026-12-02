@@ -37,7 +37,9 @@ server.on('clientError', (error, socket) => {
 // ("unknown worker" from vrt-host) is more useful than a dead edge.
 poller.start()
 server.listen(config.port, () => {
-  console.log(`openflare-cell-router listening on :${config.port}; plane=${config.planeUrl} fallback=${config.fallbackCell}`)
+  console.log(
+    `openflare-cell-router listening on :${config.port}; plane=${config.planeUrl} fallback=${config.fallbackCell}`
+  )
 })
 
 const shutdown = (signal) => {

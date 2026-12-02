@@ -48,7 +48,9 @@ export class RouteIndexPoller {
       if (table === null) return // unchanged version
       this.table = table
       if (this.consecutiveFailures > 0) {
-        this.logger.log(`[cell-router] route-index recovered after ${this.consecutiveFailures} failed poll(s)`)
+        this.logger.log(
+          `[cell-router] route-index recovered after ${this.consecutiveFailures} failed poll(s)`
+        )
       }
       this.consecutiveFailures = 0
     } catch (error) {

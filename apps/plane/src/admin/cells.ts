@@ -99,11 +99,14 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/cells/:cellId/status', async (c) => {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
-    const body = parse(z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict(), await readJson(c))
-    const updated = await deps.pool.query(
-      'update plane_cells set status=$2 where cell_id=$1',
-      [cell, body.status]
+    const body = parse(
+      z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict(),
+      await readJson(c)
     )
+    const updated = await deps.pool.query('update plane_cells set status=$2 where cell_id=$1', [
+      cell,
+      body.status,
+    ])
     if ((updated.rowCount ?? 0) === 0) {
       throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
     }
