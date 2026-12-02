@@ -301,6 +301,7 @@ services:
       - ./deploy/docker/all-in-one:/init:ro
       - cell-run:/run/vrt
       - cell-config:/etc/vrt
+      - edge-secrets:/run/edge
     # C1: bootstrap only talks to the plane (backend); no data-plane access.
     networks: ['backend']
     restart: 'no'
@@ -583,6 +584,37 @@ services:
         mc admin policy attach local vrt-r2-binding --user "$$VRT_R2_BINDING_ACCESS_KEY"
 
   # ---- public TLS entry (file-provider only) ----
+  # Edge data-plane router. Traefik's tenant wildcard terminates here
+  # instead of on vrt-host directly: the router resolves worker hostname ->
+  # cell -> endpoint through the plane's route index and reverse-proxies
+  # (HTTP streaming + WebSocket tunnels). This makes the single-node and
+  # multi-node topology identical — the local cell is just the fallback.
+  # Joins `default` only: plane is reachable there, vrt-host endpoints are
+  # there, and the C1 backend network must never see tenant-path traffic.
+  cell-router:
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    depends_on:
+      plane:
+        condition: service_healthy
+      cell-init:
+        condition: service_completed_successfully
+    environment:
+      PLANE_URL: 'http://plane:8787'
+      EDGE_TOKEN_FILE: '/run/edge/edge-token'
+      EDGE_FALLBACK_CELL: ${VRT_CELL_ID:-local}
+    volumes:
+      - edge-secrets:/run/edge:ro
+    networks: ['default']
+    restart: unless-stopped
+    healthcheck:
+      # Process-alive + listener-open check. There is deliberately no HTTP
+      # health endpoint: every request host is tenant routing input, and a
+      # magic intercepted path would be a tenant-visible special case.
+      test: ['CMD-SHELL', 'node /app/healthcheck.mjs']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
   # Traefik never touches the Docker API: every edge route is rendered
   # beforehand into the host files mounted below. There is no Docker
   # provider, no socket proxy and no socket mount — the ACME-facing proxy
@@ -726,6 +758,7 @@ volumes:
   r2-data:
   traefik-acme:
   updater-state:
+  edge-secrets:
 
 networks:
   # C1: control-plane persistence network. `internal` blocks egress; only
