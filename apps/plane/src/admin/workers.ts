@@ -1207,7 +1207,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
          from plane_workers w
          left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
         where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
-          and w.name not like 'sys-\\%'
+          and w.name not like 'sys-%'
         order by w.team_id, w.name`,
       [cell, team ?? null]
     )
