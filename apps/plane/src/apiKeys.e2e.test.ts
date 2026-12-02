@@ -51,7 +51,7 @@ maybe('api keys e2e', () => {
       store: createPlaneStore(pool),
       pool,
       adminToken: ADMIN,
-      signingKey: resolvePlaneSigningKey('apikey-signing-secret-test-000000001'),
+      signing: resolvePlaneSigningKey('apikey-signing-secret-test-000000001'),
       secrets: createSecretsCipher('apikey-secrets-key-test-000000000001'),
       bundleStore: new NoBundles(),
     })
