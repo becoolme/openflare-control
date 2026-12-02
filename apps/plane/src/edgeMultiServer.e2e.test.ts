@@ -1,0 +1,235 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/**
+ * Multi-server management e2e: cell endpoint registry, placement lifecycle
+ * (draining), edge-token minting/rotation/revocation, and the edge route
+ * index the cell-router fleet polls.
+ */
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import type { BundleStore } from 'openflare-control'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const ADMIN = 'edge-ms-admin-token-0123456789abcdef'
+const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0001')
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+maybe('multi-server management e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+  const cell = `ms-${suffix}`.slice(0, 60)
+  const cellB = `msb-${suffix}`.slice(0, 60)
+  const team = `team-${suffix}`.slice(0, 60)
+  const auth = { authorization: `Bearer ${ADMIN}` }
+  const json = { ...auth, 'content-type': 'application/json' }
+
+  async function call(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = json
+  ): Promise<any> {
+    const res = await app.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    return { status: res.status, body: await res.json().catch(() => null) }
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    app = createApp({
+      store: createPlaneStore(pool),
+      pool,
+      bundleStore: new NoBundles(),
+      adminToken: ADMIN,
+      secrets: TEST_SECRETS_CIPHER,
+      signing: resolvePlaneSigningKey('edge-ms-signing-secret-0123456789abcdef'),
+    })
+    await call('POST', '/api/v1/cells', { cellId: cell })
+    await call('POST', '/api/v1/cells', { cellId: cellB })
+    await call('POST', '/api/v1/teams', { teamId: team, name: team })
+  })
+
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  it('validates endpoint shapes strictly', async () => {
+    for (const endpoints of [
+      [],
+      ['no-port'],
+      ['host:0'],
+      ['host:99999'],
+      ['http://host:80'],
+      ['user@host:80'],
+      ['host:80/path'],
+      ['white space:80'],
+      ['UPPERCASE..com:80'],
+      ['10.0.0.1:80', '10.0.0.1:80'],
+      ['-bad-dns:80'],
+    ]) {
+      const res = await call('PUT', `/api/v1/cells/${cell}/endpoint`, { endpoints })
+      expect(res.status, JSON.stringify(endpoints)).toBe(400)
+    }
+    const missing = await call('PUT', '/api/v1/cells/no-such-cell/endpoint', {
+      endpoints: ['10.0.0.1:8080'],
+    })
+    expect(missing.status).toBe(404)
+  })
+
+  it('registers, canonicalizes and reads back endpoints', async () => {
+    const put = await call('PUT', `/api/v1/cells/${cell}/endpoint`, {
+      endpoints: ['10.8.0.12:8080', '[fd00::1]:8080', 'Edge-Host.example.com:443'],
+    })
+    expect(put.status).toBe(200)
+    expect(put.body.data.endpoints).toEqual([
+      '10.8.0.12:8080',
+      '[fd00::1]:8080',
+      'edge-host.example.com:443',
+    ])
+
+    const one = await call('GET', `/api/v1/cells/${cell}`)
+    expect(one.body.data.endpoints).toContain('10.8.0.12:8080')
+    expect(one.body.data.status).toBe('ACTIVE')
+
+    const list = await call('GET', '/api/v1/cells')
+    const row = list.body.data.cells.find((r: any) => r.cellId === cell)
+    expect(row.endpoints).toContain('[fd00::1]:8080')
+
+    const del = await call('DELETE', `/api/v1/cells/${cell}/endpoint`)
+    expect(del.body.data.deleted).toBe(true)
+    const delAgain = await call('DELETE', `/api/v1/cells/${cell}/endpoint`)
+    expect(delAgain.body.data.deleted).toBe(false)
+    // restore for later tests
+    await call('PUT', `/api/v1/cells/${cell}/endpoint`, { endpoints: ['10.8.0.12:8080'] })
+    await call('PUT', `/api/v1/cells/${cellB}/endpoint`, { endpoints: ['10.8.0.99:8080'] })
+  })
+
+  it('enforces draining placement lifecycle', async () => {
+    const worker = { teamId: team, name: `w${suffix.slice(-8)}` }
+    const create = () => call('POST', `/api/v1/cells/${cell}/workers`, worker)
+
+    const drain = await call('PUT', `/api/v1/cells/${cell}/status`, { status: 'DRAINING' })
+    expect(drain.status).toBe(200)
+    const refused = await create()
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('VRT_CELL_DRAINING')
+
+    const activate = await call('PUT', `/api/v1/cells/${cell}/status`, { status: 'ACTIVE' })
+    expect(activate.status).toBe(200)
+    const allowed = await create()
+    expect(allowed.status).toBe(201)
+
+    const missingCell = await call('PUT', '/api/v1/cells/no-such-cell/status', { status: 'DRAINING' })
+    expect(missingCell.status).toBe(404)
+
+    // Lazy-creation semantics: a never-registered cell still accepts workers.
+    const lazy = await call('POST', `/api/v1/cells/lazy-${suffix.slice(-8)}/workers`, {
+      teamId: team,
+      name: `l${suffix.slice(-8)}`,
+    })
+    expect(lazy.status).toBe(201)
+  })
+
+  it('mints, lists, rotates and revokes edge tokens', async () => {
+    const mintA = await call('POST', '/api/v1/edge/tokens')
+    expect(mintA.status).toBe(201)
+    expect(mintA.body.data.token).toMatch(/^[0-9a-f]{64}$/)
+    const hashA = mintA.body.data.tokenHash
+    expect(hashA).toBe(createHash('sha256').update(mintA.body.data.token).digest('hex'))
+
+    const mintB = await call('POST', '/api/v1/edge/tokens')
+    const list = await call('GET', '/api/v1/edge/tokens')
+    const hashes = list.body.data.tokens.map((t: any) => t.tokenHash)
+    expect(hashes).toContain(hashA)
+    expect(hashes).toContain(mintB.body.data.tokenHash)
+    // plaintext is never listed
+    expect(JSON.stringify(list.body)).not.toContain(mintA.body.data.token)
+
+    // rotation overlap: both tokens authenticate
+    for (const t of [mintA.body.data.token, mintB.body.data.token]) {
+      const ok = await call('GET', '/api/internal/edge/route-index', undefined, {
+        authorization: `Bearer ${t}`,
+      })
+      expect(ok.status).toBe(200)
+    }
+
+    const revoke = await call('DELETE', `/api/v1/edge/tokens/${hashA}`)
+    expect(revoke.status).toBe(200)
+    const gone = await call('GET', '/api/internal/edge/route-index', undefined, {
+      authorization: `Bearer ${mintA.body.data.token}`,
+    })
+    expect(gone.status).toBe(401)
+    const stillValid = await call('GET', '/api/internal/edge/route-index', undefined, {
+      authorization: `Bearer ${mintB.body.data.token}`,
+    })
+    expect(stillValid.status).toBe(200)
+    const revokeAgain = await call('DELETE', `/api/v1/edge/tokens/${hashA}`)
+    expect(revokeAgain.status).toBe(404)
+  })
+
+  it('rejects unauthenticated route-index reads', async () => {
+    const none = await call('GET', '/api/internal/edge/route-index', undefined, {})
+    expect(none.status).toBe(401)
+    const bad = await call('GET', '/api/internal/edge/route-index', undefined, {
+      authorization: 'Bearer wrong-token',
+    })
+    expect(bad.status).toBe(401)
+    // a cell pull token must not read the edge index either
+    const cellTokenMint = await call('POST', `/api/v1/cells/${cell}/token`)
+    const asCell = await call('GET', '/api/internal/edge/route-index', undefined, {
+      authorization: `Bearer ${cellTokenMint.body.data.token}`,
+    })
+    expect(asCell.status).toBe(401)
+  })
+
+  it('serves a route index joining hostnames, placement and endpoints', async () => {
+    const mint = await call('POST', '/api/v1/edge/tokens')
+    const edgeAuth = { authorization: `Bearer ${mint.body.data.token}` }
+
+    const first = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
+    expect(first.status).toBe(200)
+    const cells = first.body.data.cells
+    expect(cells.find((r: any) => r.cellId === cell)?.endpoints).toEqual(['10.8.0.12:8080'])
+    expect(cells.find((r: any) => r.cellId === cellB)?.endpoints).toEqual(['10.8.0.99:8080'])
+
+    // the worker created in the draining test has no hostname row (no
+    // defaultWorkerDomain in this app), so bind one explicitly.
+    const workerName = `w${suffix.slice(-8)}`
+    const host = `${workerName}.ms-test.example.com`
+    const bind = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${workerName}/hostnames`,
+      { hostname: host }
+    )
+    expect(bind.status).toBe(201)
+
+    const second = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
+    const route = second.body.data.routes.find((r: any) => r.hostname === host)
+    expect(route).toBeDefined()
+    expect(route.cellId).toBe(cell)
+    expect(second.body.data.version).not.toBe(first.body.data.version)
+
+    // stable content => stable version
+    const third = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
+    expect(third.body.data.version).toBe(second.body.data.version)
+  })
+})
