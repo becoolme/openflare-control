@@ -11,6 +11,14 @@ export interface CellInfo {
   capabilities?: Record<string, boolean> | null
   workerCount?: number
   publicationCount?: number
+  /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them
+   *  (existing workers keep publishing). Absent on servers predating the
+   *  multi-server milestone. */
+  status?: 'ACTIVE' | 'DRAINING'
+  /** Edge-registry entries (`host:port`) the cell-router uses to reach this
+   *  cell's vrt-host ingress; null when the cell is not wired into the edge. */
+  endpoints?: string[] | null
+  endpointsUpdatedAt?: string | null
 }
 
 export interface WorkerInfo {
