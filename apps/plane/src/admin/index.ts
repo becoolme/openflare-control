@@ -1,4 +1,5 @@
 import { authorizeMember, registerMembers } from './members.js'
+import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
 import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
 import { Hono } from 'hono'
@@ -66,7 +67,9 @@ export function createAdminApp(deps: AdminDeps): Hono {
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
     if (!isAdminToken(token, expected)) {
       if (!expected) throw new VrtControlError(401, 'Invalid management token')
-      if (/^ofw_[0-9a-f]{64}$/.test(token)) await authorizeWorkerToken(c, normalizedDeps, token)
+      if (/^ofk_[0-9a-f]{48}$/.test(token)) await authorizeApiKey(c, normalizedDeps, token)
+      else if (/^ofw_[0-9a-f]{64}$/.test(token))
+        await authorizeWorkerToken(c, normalizedDeps, token)
       else await authorizeMember(c, normalizedDeps, header)
     }
     await next()
@@ -94,5 +97,6 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerGitDeployments(app, normalizedDeps)
   registerEdge(app, normalizedDeps)
   registerBackups(app, normalizedDeps)
+  registerApiKeys(app, normalizedDeps)
   return app
 }

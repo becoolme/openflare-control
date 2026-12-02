@@ -20,6 +20,7 @@ const PAGE_FOR: Record<string, string> = {
   '/usage': 'usage.vue',
   '/cells': 'cells.vue',
   '/backups': 'backups.vue',
+  '/api-keys': 'api-keys.vue',
   '/settings': 'settings.vue',
   '/binding-resources': 'binding-resources.vue',
   '/storage': 'storage.vue',
