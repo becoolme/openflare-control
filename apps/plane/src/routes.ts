@@ -1,3 +1,4 @@
+import { resolveMount } from './r2Mounts.js'
 import { storeCellReport } from './resourceHistory.js'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
@@ -251,6 +252,23 @@ export function createApp(deps: AppDeps): Hono {
           ackedAt: updated.ackedAt?.toISOString() ?? null,
         },
       })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
+  app.get('/api/internal/clusters/:clusterId/vrt/r2-mounts/:id', async (c) => {
+    try {
+      const cell = await auth(c, deps)
+      const mount = await resolveMount(
+        deps.pool,
+        deps.secrets,
+        cell,
+        c.req.query('team') ?? '',
+        c.req.param('id')
+      )
+      c.header('Cache-Control', 'no-store')
+      return c.json(mount)
     } catch (error) {
       return errorResponse(c, error)
     }
@@ -633,6 +651,7 @@ export function createApp(deps: AppDeps): Hono {
            from plane_cell_ops
           where cell_id=$1 and status='PENDING'
             and (expires_at is null or expires_at > now())
+            and (kind<>'R2_PROXY_DETACH' or created_at<now()-interval '35 seconds')
           order by seq limit 100`,
         [cellId]
       )
@@ -719,6 +738,59 @@ export function createApp(deps: AppDeps): Hono {
             )
             const done = r.rows[0] as
               { id: string; kind: string; payload: unknown; resource_key: string } | undefined
+            if (done?.kind === 'R2_PROXY_DETACH') {
+              const {
+                rows: [m],
+              } = await tx.query(
+                'select * from plane_r2_mounts where detach_op=$1 and cell_id=$2 for update',
+                [done.id, cellId]
+              )
+              if (
+                m &&
+                status === 'DONE' &&
+                (ack.result as { emptyUploads?: boolean })?.emptyUploads === true
+              ) {
+                await tx.query(
+                  `insert into plane_retired_r2_buckets(bucket_id,bucket_name,cluster_id,team_id)
+                  select bucket_id,bucket_name,cluster_id,team_id from plane_r2_buckets where bucket_id=$1`,
+                  [m.bucket_id]
+                )
+                await tx.query('delete from plane_r2_buckets where bucket_id=$1', [m.bucket_id])
+                await tx.query(
+                  "update plane_r2_mounts set state='detached',detach_op=null,credentials=null,next_credentials=null,probe_key=null,probe_id=null where bucket_id=$1",
+                  [m.bucket_id]
+                )
+              } else if (m) {
+                await tx.query(
+                  'update plane_r2_mounts set detach_op=null,probe_key=null,last_probe=$2,checked_at=now() where bucket_id=$1',
+                  [m.bucket_id, status === 'DONE' ? 'unfinished-uploads' : 'detach-check-failed']
+                )
+              }
+            }
+            if (done?.kind === 'R2_PROXY_PROBE') {
+              const result = ack.result as
+                { reachable?: boolean; empty?: boolean; readWrite?: boolean } | undefined
+              const requiresWrite = (done.payload as { writeTest?: boolean })?.writeTest === true
+              const ok =
+                status === 'DONE' &&
+                result?.reachable === true &&
+                (!requiresWrite || result.readWrite === true)
+              await tx.query(
+                `update plane_r2_mounts set
+                last_probe=case when $2 and (initialized or $3) then 'connected' when $2 then 'prefix-in-use' else 'failed' end,
+                state=case when initialized or ($2 and $3) then 'ready' else 'failed' end,
+                credentials=case when $2 and (initialized or $3) then coalesce(next_credentials,credentials) else credentials end,
+                version=case when $2 and (initialized or $3) and next_credentials is not null then probe_id else version end,
+                initialized=initialized or ($2 and $3),probe_key=null,next_credentials=null,checked_at=now()
+                where probe_id=$1 and state<>'detached'`,
+                [done.id, ok, result?.empty === true]
+              )
+            }
+            if (done?.kind === 'R2_PROXY_PROBE')
+              await tx.query(
+                'delete from plane_r2_mounts where probe_id=$1 and temporary_until is not null',
+                [done.id]
+              )
             if (done && status === 'DONE' && done.kind === 'DROP') {
               const p = done.payload as Record<string, unknown> | null
               const result = (ack.result ?? {}) as Record<string, unknown>

@@ -314,7 +314,9 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const name = c.req.param('bucketName')
     const [bucket] = await rows(
       deps,
-      'select * from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
+      `select b.*, (m.bucket_id is null or (m.initialized and m.detach_op is null)) as backend_ready
+       from plane_r2_buckets b left join plane_r2_mounts m using(bucket_id)
+       where bucket_name=$1 and cluster_id=$2`,
       [name, cell]
     )
     if (!bucket) throw new VrtControlError(404, 'R2 bucket not found')
@@ -329,6 +331,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
           c.req.query('history')!
         ),
       })
+    if (!bucket.backend_ready) throw new VrtControlError(409, 'R2 proxy backend is not ready')
     const [ops] = await rows(
       deps,
       `select count(*)::int as total,

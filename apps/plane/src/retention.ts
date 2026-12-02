@@ -92,6 +92,7 @@ export async function pruneRetention(
   cfg: RetentionConfig,
   assets?: AssetStore
 ): Promise<RetentionReport> {
+  await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
   let gitStageLogsDeleted = 0
   let logsDeleted = 0
   if (cfg.logRetentionDays > 0) {

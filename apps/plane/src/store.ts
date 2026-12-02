@@ -912,10 +912,14 @@ class PlaneCellTx {
       const [missing] = await this.rows(
         `select r.key from plane_versions v cross join lateral jsonb_each_text(v.r2_binding_routes) r
          where v.worker_id=$1 and v.version_id=$2 and not exists (select 1 from plane_r2_buckets n
-         where n.team_id=$3 and n.cluster_id=$4 and n.bucket_id=r.value) limit 1`,
+         where n.team_id=$3 and n.cluster_id=$4 and n.bucket_id=r.value and not exists (select 1 from plane_r2_mounts m where m.bucket_id=n.bucket_id and (not m.initialized or m.detach_op is not null))) limit 1`,
         [workerIdToActivate, version.versionId, teamId, this.clusterId]
       )
-      if (missing) throw new VrtControlError(409, 'R2 bucket for this version no longer exists')
+      if (missing)
+        throw new VrtControlError(
+          409,
+          'R2 bucket for this version no longer exists or is not ready'
+        )
     }
     const needs = quotaNeeds(version.quotas)
     const hasJson = Object.keys(version.jsonVars ?? {}).length > 0

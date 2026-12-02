@@ -6,7 +6,7 @@
 
 **证据怎么读。** “本地测试”指本次在锁定的上游源码中，用 Node 24.22.1 运行 KV、R2、D1、Queues、Assets、Rate Limiting、Vectorize、PG 的八个 facade 测试文件，95 项全部通过。它们验证适配层与测试后端之间的契约。“有用例”指已检查该方法对应的仓库用例；“待双端验证”指还需要同一份程序分别访问 Cloudflare 和 OpenFlare 后比较结果。本次没有向云端部署测试 Worker。[适配层测试][rt-tests] · [端到端用例][rt-cases] · [上游未验证清单][rt-unverified]
 
-R2 另有[逐桶代理后端需求](r2-proxy-backends.zh-CN.md)：管理 API 选择 Cloudflare R2 或 Amazon S3，Worker 继续通过原绑定访问，两个后端分别验收对象语义。
+管理 API 支持按桶选择 Cloudflare R2 或 Amazon S3，Worker 继续使用原 R2 binding。真实 R2 及本地 S3 兼容服务的验证范围见[逐桶代理后端](r2-proxy-backends.zh-CN.md)。
 
 ## 1. Worker 运行时 API
 

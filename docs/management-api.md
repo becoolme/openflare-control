@@ -410,6 +410,8 @@ polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 | Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                          |
 | PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`           | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                               |
 
+Per-bucket R2 proxies accept an optional `backend` on creation. The supported types are `cloudflare-r2` and `s3`. Use `POST /r2/backend-tests` for preflight and `POST /r2/buckets/{name}/probe` for a retry or credential rotation. A ready proxy detaches asynchronously and preserves remote objects. [Request examples and operation results](r2-proxy-backends.zh-CN.md)
+
 New catalog KV namespaces and R2 buckets return `shared_storage: true`. Use
 the logical `namespace_id` or `bucket_name` in a Worker binding. Each new
 version pins the matching physical address used by cell operations in the
