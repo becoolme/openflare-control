@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — unreleased: AE query hardening + concurrent execution
+
+- Contract pin `OPENFLARE_CONTRACT_REV` advances to `06c495e` (OpenFlare
+  #227 + #228 — per-query 128 MiB memory pool, unified plan/execute
+  deadline, `vrt_cell_ae_query_*` outcome metrics, and spawn-and-continue
+  execution so analytics queries never stall the serial cell-ops loop).
+
 ## 2026-12-02 — unreleased: Analytics Engine SQL query proxy
 
 - `POST /api/v1/cells/:cell/analytics/query` enqueues `AE_QUERY` — validated
