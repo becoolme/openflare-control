@@ -532,6 +532,7 @@ test('release-images.yml publishes the installer asset contract after the images
   assert.match(imageSteps, /openflare-git-builder/, 'git-builder image build missing')
   assert.match(imageSteps, /openflare-git-runner/, 'git-runner image build missing')
   assert.match(imageSteps, /openflare-cell-router/, 'cell-router image build missing')
+  assert.match(imageSteps, /openflare-backup-runner/, 'backup-runner image build missing')
   assert.match(
     imageSteps,
     /OPENFLARE_CLI_COMMIT/,
@@ -539,8 +540,8 @@ test('release-images.yml publishes the installer asset contract after the images
   )
   assert.match(
     imageSteps,
-    /expected 10 recorded image digests/,
-    'digest count must cover the ten-image train'
+    /expected 11 recorded image digests/,
+    'digest count must cover the eleven-image train'
   )
   assert.doesNotMatch(imageSteps, /latest/, 'workflow must not use a latest CLI/image fallback')
 })

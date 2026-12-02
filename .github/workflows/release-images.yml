@@ -4,7 +4,7 @@ on:
   push:
     # Cutting a v* tag publishes the matching image set with no further
     # operator action: ghcr.io/<owner>/openflare-{host,provider,sql,
-    # cell-controller,plane,console,updater,git-runner,git-builder,cell-router}:<tag>.
+    # cell-controller,plane,console,updater,git-runner,git-builder,cell-router,backup-runner}:<tag>.
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -192,6 +192,16 @@ jobs:
             -t "${VRT_REGISTRY}/openflare-cell-router:${VRT_IMAGE_TAG}" \
             --push --metadata-file /tmp/cell-router-meta.json .
           node -e 'const c=require("/tmp/cell-router-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-cell-router@${c["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
+      - name: Build and push the backup-runner image
+        run: |
+          docker buildx build --platform "$VRT_PLATFORM" \
+            -f apps/backup-runner/Dockerfile \
+            --build-arg "OPENFLARE_VERSION=${VRT_IMAGE_TAG}" \
+            --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}" \
+            --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
+            -t "${VRT_REGISTRY}/openflare-backup-runner:${VRT_IMAGE_TAG}" \
+            --push --metadata-file /tmp/backup-runner-meta.json .
+          node -e 'const c=require("/tmp/backup-runner-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-backup-runner@${c["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
 
       - name: Assemble the build digest record
         id: digests
@@ -201,7 +211,7 @@ jobs:
           # masquerade as the train's digest list.
           count=$(grep -c '^IMAGE ' release-digests/images.txt || true)
           if [ "$count" != 10 ]; then
-            echo "FATAL: expected 10 recorded image digests, found $count" >&2
+            echo "FATAL: expected 11 recorded image digests, found $count" >&2
             exit 1
           fi
           {

@@ -50,6 +50,25 @@ create table if not exists plane_cell_endpoints (
 -- successor, deploying it to the router fleet, then revoking the predecessor
 -- by its hash. The route index is edge-global, so the tokens carry no cell
 -- scope — but they read no secrets either (hostnames and endpoints only).
+-- Backup job queue. The backup-runner polls this (pull model, same as
+-- cells and the git-runner): the plane never dials the runner. Rows are the
+-- backup history; retention pruning removes row and artifact together, so
+-- history is exactly the set of extant restore points plus any failures not
+-- yet pruned. artifact_file is a bare filename inside the shared backup
+-- directory — never a path — so download validation is a shape check.
+create table if not exists plane_backup_jobs (
+  id text primary key,
+  kind text not null,
+  status text not null,
+  requested_at timestamptz not null default now(),
+  started_at timestamptz,
+  finished_at timestamptz,
+  artifact_file text,
+  artifact_bytes bigint,
+  artifact_sha256 text,
+  error text
+);
+
 create table if not exists plane_edge_tokens (
   token_hash text primary key,
   created_at timestamptz not null default now()

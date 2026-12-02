@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   VrtControlError,
   bundleKeyFor,
@@ -75,7 +75,26 @@ export interface AppDeps {
   assetStore?: import('./assetStore.js').AssetStore
   /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
   githubWebhookSecret?: string
+  /** Scoped backup-runner credential for /api/internal/backup. */
+  backupToken?: string
+  /** Read-only mount of the shared backup directory (artifact downloads). */
+  backupDir?: string
 }
+
+const backupJobCreateSchema = z
+  .object({ kind: z.enum(['manual', 'scheduled', 'pre-upgrade']).optional() })
+  .strict()
+const backupArtifactFile = z.string().regex(/^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz$/)
+const backupJobCompleteSchema = z
+  .object({
+    outcome: z.enum(['done', 'failed']),
+    artifact: z
+      .object({ file: backupArtifactFile, bytes: z.number().int().min(1), sha256: z.string() })
+      .strict()
+      .optional(),
+    error: z.string().max(4000).optional(),
+  })
+  .strict()
 
 const MAX_BODY = 16 * 1024
 
@@ -192,6 +211,103 @@ export function createApp(deps: AppDeps): Hono {
       throw new VrtControlError(401, 'Invalid edge token', 'VRT_EDGE_UNAUTHORIZED')
     }
     await next()
+  })
+
+  // Backup-runner channel. One scoped bearer credential (shared-secret
+  // provisioning like the git-runner token) because exactly one consumer
+  // exists; the runner pulls work instead of the plane dialing out, same
+  // as every other internal integration. Execution is serialized by
+  // construction: claim takes the oldest pending row atomically and every
+  // enqueue path refuses while any job is active.
+  app.use('/api/internal/backup/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    const header = c.req.header('authorization') ?? ''
+    const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    const expectedToken = deps.backupToken ?? ''
+    const a = Buffer.from(createHash('sha256').update(got).digest('hex'))
+    const b = Buffer.from(createHash('sha256').update(expectedToken).digest('hex'))
+    if (got.length === 0 || expectedToken.length === 0 || !timingSafeEqual(a, b)) {
+      throw new VrtControlError(401, 'Invalid backup token', 'VRT_BACKUP_UNAUTHORIZED')
+    }
+    await next()
+  })
+
+  app.post('/api/internal/backup/jobs', async (c) => {
+    const body = backupJobCreateSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
+    if (!body.success) throw new VrtControlError(400, 'Invalid backup job request')
+    const busy = await deps.pool.query(
+      "select id from plane_backup_jobs where status in ('pending','running') limit 1"
+    )
+    if (busy.rows.length > 0) {
+      throw new VrtControlError(409, 'A backup job is already active', 'VRT_BACKUP_BUSY')
+    }
+    const id = randomBytes(13).toString('hex')
+    await deps.pool.query('insert into plane_backup_jobs (id, kind, status) values ($1,$2,$3)', [
+      id,
+      body.data.kind ?? 'scheduled',
+      'pending',
+    ])
+    return c.json({ data: { id } }, 201)
+  })
+
+  app.post('/api/internal/backup/jobs/claim', async (c) => {
+    // Single-statement atomic claim: the subselect locks one pending row
+    // (skip locked so concurrent runners never block), the update flips it
+    // to running in the same statement.
+    const claimed = await deps.pool.query(
+      `update plane_backup_jobs set status='running', started_at=now()
+        where id = (
+          select id from plane_backup_jobs where status='pending'
+          order by requested_at limit 1 for update skip locked
+        )
+        returning id, kind`
+    )
+    const job = claimed.rows[0] as { id: string; kind: string } | undefined
+    return c.json({ data: { job: job ? { id: job.id, kind: job.kind } : null } })
+  })
+
+  app.post('/api/internal/backup/jobs/:id/complete', async (c) => {
+    const parsed = backupJobCompleteSchema.safeParse(await readJson(c, MAX_BODY))
+    if (!parsed.success) throw new VrtControlError(400, 'Invalid backup completion report')
+    const report = parsed.data
+    if (report.outcome === 'done' && !report.artifact) {
+      throw new VrtControlError(400, 'A done report requires artifact metadata')
+    }
+    if (report.artifact && !/^[0-9a-f]{64}$/.test(report.artifact.sha256)) {
+      throw new VrtControlError(400, 'artifact sha256 must be 64 lowercase hex chars')
+    }
+    const updated = await deps.pool.query(
+      `update plane_backup_jobs set status=$2, finished_at=now(),
+         artifact_file=$3, artifact_bytes=$4, artifact_sha256=$5, error=$6
+        where id=$1 and status='running'`,
+      [
+        c.req.param('id'),
+        report.outcome === 'done' ? 'done' : 'failed',
+        report.artifact?.file ?? null,
+        report.artifact?.bytes ?? null,
+        report.artifact?.sha256 ?? null,
+        report.error ?? null,
+      ]
+    )
+    if ((updated.rowCount ?? 0) === 0) {
+      throw new VrtControlError(
+        404,
+        'Backup job not found or not running',
+        'VRT_BACKUP_JOB_NOT_RUNNING'
+      )
+    }
+    return c.json({ data: { completed: true } })
+  })
+
+  // Retention pruning: the runner unlinks artifact files itself (it owns
+  // the directory write access) and drops the matching rows here — backup
+  // history is exactly the extant restore-point set plus unpruned failures.
+  app.delete('/api/internal/backup/jobs/:id', async (c) => {
+    const deleted = await deps.pool.query(
+      "delete from plane_backup_jobs where id=$1 and status in ('done','failed')",
+      [c.req.param('id')]
+    )
+    return c.json({ data: { deleted: (deleted.rowCount ?? 0) > 0 } })
   })
 
   // The route index the cell-router fleet polls: worker hostname → cell →
