@@ -33,6 +33,8 @@ export interface AdminDeps {
   /** Replacement reserved-label set. Undefined uses the secure default set. */
   reservedWorkerLabels?: readonly string[]
   assetStore?: import('../assetStore.js').AssetStore
+  /** Read-only mount of the shared backup directory (artifact downloads). */
+  backupDir?: string
 }
 
 export {

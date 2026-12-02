@@ -19,6 +19,7 @@ const PAGE_FOR: Record<string, string> = {
   '/hyperdrive': 'hyperdrive/index.vue',
   '/usage': 'usage.vue',
   '/cells': 'cells.vue',
+  '/backups': 'backups.vue',
   '/settings': 'settings.vue',
   '/storage': 'storage.vue',
   '/kit/api': 'kit/api.vue',
