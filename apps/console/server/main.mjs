@@ -133,6 +133,49 @@ const updateProxy =
       })
     : null
 
+/**
+ * Pre-upgrade backup orchestration. The official update path snapshots the
+ * control plane before the updater touches anything: enqueue through the
+ * plane's backup queue, poll the job row, fail closed if the backup cannot
+ * be produced. A failed backup aborts the upgrade with an honest error —
+ * upgrading without a restore point is the operator's explicit decision,
+ * never a silent default. Operators calling the updater API directly bypass
+ * this by construction; the guarantee covers the console path.
+ */
+const runPreUpgradeBackup = async () => {
+  const headers = {
+    authorization: `Bearer ${adminToken}`,
+    'content-type': 'application/json',
+  }
+  const enqueue = await fetch(`${planeUrl}/api/v1/backups`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ kind: 'pre-upgrade' }),
+  })
+  if (!enqueue.ok) {
+    const text = await enqueue.text().catch(() => '')
+    return {
+      ok: false,
+      error: `backup enqueue failed: HTTP ${enqueue.status} ${text.slice(0, 200)}`,
+    }
+  }
+  const { data } = await enqueue.json()
+  const deadline = Date.now() + 8 * 60_000
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 2000))
+    const list = await fetch(`${planeUrl}/api/v1/backups`, { headers })
+    if (!list.ok) continue
+    const jobs = (await list.json())?.data?.backups ?? []
+    const job = jobs.find((j) => j.id === data.id)
+    if (!job) continue
+    if (job.status === 'done') return { ok: true, job }
+    if (job.status === 'failed') {
+      return { ok: false, error: `pre-upgrade backup failed: ${job.error ?? 'unknown error'}` }
+    }
+  }
+  return { ok: false, error: 'pre-upgrade backup timed out after 8 minutes' }
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = req.url ?? '/'
@@ -221,6 +264,20 @@ const server = createServer(async (req, res) => {
           })
         )
         return
+      }
+      if (update.upstream === '/v1/update') {
+        const backup = await runPreUpgradeBackup()
+        if (!backup.ok) {
+          res.writeHead(409, { 'content-type': 'application/json' }).end(
+            JSON.stringify({
+              error: {
+                code: 'PRE_UPGRADE_BACKUP_FAILED',
+                message: `${backup.error} — the update was NOT started. Resolve the backup failure first, or update through the updater API directly accepting the risk.`,
+              },
+            })
+          )
+          return
+        }
       }
       await updateProxy(req, res, update.upstream)
       return

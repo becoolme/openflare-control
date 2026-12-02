@@ -64,6 +64,10 @@ if (existsSync(target) && !force) {
     additions.push('', '# Added by --upgrade-env for the optional in-panel updater.')
     additions.push(`OPENFLARE_UPDATER_TOKEN=${randomBytes(32).toString('hex')}`)
   }
+  if (!hasActive('PLANE_BACKUP_TOKEN')) {
+    additions.push('', '# Added by --upgrade-env for the backup-runner service credential.')
+    additions.push(`PLANE_BACKUP_TOKEN=${randomBytes(32).toString('hex')}`)
+  }
   if (!hasActive('COMPOSE_PROFILES')) {
     if (!additions.length)
       additions.push('', '# Added by --upgrade-env for the optional in-panel updater.')
@@ -125,6 +129,7 @@ const lines = [
   `POSTGRES_PASSWORD=${postgresPassword}`,
   `REDIS_PASSWORD=${hex(16)}`,
   `OPENFLARE_UPDATER_TOKEN=${hex(32)}`,
+  `PLANE_BACKUP_TOKEN=${hex(32)}`,
   `VRT_CACHE_PURGE_TOKEN=${hex(32)}`,
   `VRT_R2_ACCESS_KEY=${hex(16)}`,
   `VRT_R2_SECRET_KEY=${hex(32)}`,

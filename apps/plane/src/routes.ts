@@ -2,7 +2,7 @@ import { resolveMount } from './r2Mounts.js'
 import { storeCellReport } from './resourceHistory.js'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   VrtControlError,
   bundleKeyFor,
@@ -80,7 +80,39 @@ export interface AppDeps {
   assetStore?: import('./assetStore.js').AssetStore
   /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
   githubWebhookSecret?: string
+  /** Scoped backup-runner credential for /api/internal/backup. */
+  backupToken?: string
+  /** Read-only mount of the shared backup directory (artifact downloads). */
+  backupDir?: string
 }
+
+const backupJobCreateSchema = z
+  .object({ kind: z.enum(['manual', 'scheduled', 'pre-upgrade']).optional() })
+  .strict()
+const backupArtifactFile = z.string().regex(/^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz$/)
+const backupUploadReport = z
+  .object({
+    destinationId: z.string().min(1).max(40),
+    name: z.string().min(1).max(80),
+    status: z.enum(['done', 'failed']),
+    key: z.string().max(500).optional(),
+    error: z.string().max(1000).optional(),
+  })
+  .strict()
+const backupJobCompleteSchema = z
+  .object({
+    outcome: z.enum(['done', 'failed']),
+    artifact: z
+      .object({ file: backupArtifactFile, bytes: z.number().int().min(1), sha256: z.string() })
+      .strict()
+      .optional(),
+    error: z.string().max(4000).optional(),
+    // Per-destination offsite copy results. The artifact itself decides
+    // done/failed; uploads are best-effort copies honestly reported per
+    // destination so one flaky target neither blocks nor hides the others.
+    uploads: z.array(backupUploadReport).max(50).optional(),
+  })
+  .strict()
 
 const MAX_BODY = 16 * 1024
 
@@ -177,6 +209,193 @@ export function createApp(deps: AppDeps): Hono {
   app.use('/api/internal/clusters/:clusterId/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     await next()
+  })
+
+  // Edge-router channel. Unlike the cell pull API there is no per-cell scope:
+  // the route index is edge-global by construction, so auth is a scoped edge
+  // token (sha256 lookup — the hash itself is the primary key, so a missing
+  // row is indistinguishable from a bad token and no comparison oracle exists).
+  app.use('/api/internal/edge/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    const header = c.req.header('authorization') ?? ''
+    const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    if (!got) throw new VrtControlError(401, 'Invalid edge token', 'VRT_EDGE_UNAUTHORIZED')
+    const hash = createHash('sha256').update(got).digest('hex')
+    const { rows: found } = await deps.pool.query(
+      'select 1 from plane_edge_tokens where token_hash=$1',
+      [hash]
+    )
+    if (found.length === 0) {
+      throw new VrtControlError(401, 'Invalid edge token', 'VRT_EDGE_UNAUTHORIZED')
+    }
+    await next()
+  })
+
+  // Backup-runner channel. One scoped bearer credential (shared-secret
+  // provisioning like the git-runner token) because exactly one consumer
+  // exists; the runner pulls work instead of the plane dialing out, same
+  // as every other internal integration. Execution is serialized by
+  // construction: claim takes the oldest pending row atomically and every
+  // enqueue path refuses while any job is active.
+  app.use('/api/internal/backup/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    const header = c.req.header('authorization') ?? ''
+    const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    const expectedToken = deps.backupToken ?? ''
+    const a = Buffer.from(createHash('sha256').update(got).digest('hex'))
+    const b = Buffer.from(createHash('sha256').update(expectedToken).digest('hex'))
+    if (got.length === 0 || expectedToken.length === 0 || !timingSafeEqual(a, b)) {
+      throw new VrtControlError(401, 'Invalid backup token', 'VRT_BACKUP_UNAUTHORIZED')
+    }
+    await next()
+  })
+
+  app.post('/api/internal/backup/jobs', async (c) => {
+    const body = backupJobCreateSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
+    if (!body.success) throw new VrtControlError(400, 'Invalid backup job request')
+    const busy = await deps.pool.query(
+      "select id from plane_backup_jobs where status in ('pending','running') limit 1"
+    )
+    if (busy.rows.length > 0) {
+      throw new VrtControlError(409, 'A backup job is already active', 'VRT_BACKUP_BUSY')
+    }
+    const id = randomBytes(13).toString('hex')
+    await deps.pool.query('insert into plane_backup_jobs (id, kind, status) values ($1,$2,$3)', [
+      id,
+      body.data.kind ?? 'scheduled',
+      'pending',
+    ])
+    return c.json({ data: { id } }, 201)
+  })
+
+  app.post('/api/internal/backup/jobs/claim', async (c) => {
+    // Single-statement atomic claim: the subselect locks one pending row
+    // (skip locked so concurrent runners never block), the update flips it
+    // to running in the same statement.
+    const claimed = await deps.pool.query(
+      `update plane_backup_jobs set status='running', started_at=now()
+        where id = (
+          select id from plane_backup_jobs where status='pending'
+          order by requested_at limit 1 for update skip locked
+        )
+        returning id, kind`
+    )
+    const job = claimed.rows[0] as { id: string; kind: string } | undefined
+    return c.json({ data: { job: job ? { id: job.id, kind: job.kind } : null } })
+  })
+
+  // The runner pulls its upload targets fresh at execution time — that is
+  // what makes destination changes dynamic: no runner restart, no env vars,
+  // and a destination deleted mid-flight simply stops receiving new copies.
+  // Plaintext secrets are deliberate here: this channel is the same trust
+  // domain as database access itself, and the scoped backup token already
+  // reads the entire control plane over pg_dump.
+  app.get('/api/internal/backup/destinations', async (c) => {
+    const list = await deps.pool.query(
+      'select * from plane_backup_destinations where enabled = true order by created_at asc limit 50'
+    )
+    return c.json({
+      data: {
+        destinations: list.rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          endpoint: r.endpoint,
+          bucket: r.bucket,
+          accessKey: r.access_key,
+          secretKey: deps.secrets.decrypt(String(r.secret_key)),
+          region: r.region,
+          prefix: r.prefix,
+        })),
+      },
+    })
+  })
+
+  app.post('/api/internal/backup/jobs/:id/complete', async (c) => {
+    const parsed = backupJobCompleteSchema.safeParse(await readJson(c, MAX_BODY))
+    if (!parsed.success) throw new VrtControlError(400, 'Invalid backup completion report')
+    const report = parsed.data
+    if (report.outcome === 'done' && !report.artifact) {
+      throw new VrtControlError(400, 'A done report requires artifact metadata')
+    }
+    if (report.artifact && !/^[0-9a-f]{64}$/.test(report.artifact.sha256)) {
+      throw new VrtControlError(400, 'artifact sha256 must be 64 lowercase hex chars')
+    }
+    const updated = await deps.pool.query(
+      `update plane_backup_jobs set status=$2, finished_at=now(),
+         artifact_file=$3, artifact_bytes=$4, artifact_sha256=$5, error=$6, uploads=$7
+        where id=$1 and status='running'`,
+      [
+        c.req.param('id'),
+        report.outcome === 'done' ? 'done' : 'failed',
+        report.artifact?.file ?? null,
+        report.artifact?.bytes ?? null,
+        report.artifact?.sha256 ?? null,
+        report.error ?? null,
+        JSON.stringify(report.uploads ?? []),
+      ]
+    )
+    if ((updated.rowCount ?? 0) === 0) {
+      throw new VrtControlError(
+        404,
+        'Backup job not found or not running',
+        'VRT_BACKUP_JOB_NOT_RUNNING'
+      )
+    }
+    return c.json({ data: { completed: true } })
+  })
+
+  // Retention pruning: the runner unlinks artifact files itself (it owns
+  // the directory write access) and drops the matching rows here — backup
+  // history is exactly the extant restore-point set plus unpruned failures.
+  app.delete('/api/internal/backup/jobs/:id', async (c) => {
+    const deleted = await deps.pool.query(
+      "delete from plane_backup_jobs where id=$1 and status in ('done','failed')",
+      [c.req.param('id')]
+    )
+    return c.json({ data: { deleted: (deleted.rowCount ?? 0) > 0 } })
+  })
+
+  // The route index the cell-router fleet polls: worker hostname → cell →
+  // upstream endpoint. Rows are the exact plane_hostnames binding set joined
+  // to placement; the version is a content digest so a poller can skip
+  // re-applying an unchanged index. Cells without registered endpoints stay
+  // visible — the router needs to tell "worker exists but its cell is not
+  // wired into the edge" apart from "no such worker".
+  app.get('/api/internal/edge/route-index', async (c) => {
+    const [cellsResult, routesResult] = await Promise.all([
+      deps.pool.query(
+        'select cell_id, endpoints, updated_at from plane_cell_endpoints order by cell_id'
+      ),
+      deps.pool.query(
+        `select h.hostname, h.worker_id, w.cluster_id as cell_id
+           from plane_hostnames h
+           join plane_workers w on w.id=h.worker_id
+          order by h.hostname`
+      ),
+    ])
+    const cells = cellsResult.rows.map((r) => ({
+      cellId: r.cell_id as string,
+      endpoints: (r.endpoints ?? []) as string[],
+      updatedAt: new Date(String(r.updated_at)).toISOString(),
+    }))
+    const routes = routesResult.rows.map((r) => ({
+      hostname: r.hostname as string,
+      cellId: r.cell_id as string,
+      workerId: r.worker_id as string,
+    }))
+    const version = createHash('sha256')
+      .update(JSON.stringify({ cells, routes }))
+      .digest('hex')
+      .slice(0, 32)
+    return c.json({
+      data: {
+        version,
+        generatedAt: new Date().toISOString(),
+        cells,
+        routes,
+      },
+    })
   })
 
   app.get('/healthz', (c) => c.json({ ok: true }))

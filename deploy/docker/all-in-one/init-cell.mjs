@@ -84,6 +84,8 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
     })
   }
   t = t
+    .replaceAll('__CONTROL_PLANE_URL__', 'http://127.0.0.1:8787')
+    .replaceAll('__ALLOW_INSECURE_HTTP__', 'true')
     .replaceAll('__CELL_ID__', CELL)
     .replaceAll('__KEY_ID__', key.keyId)
     .replaceAll('__PUBKEY__', key.publicKey)
@@ -142,5 +144,35 @@ for (const f of ['render-inputs.json', 'pg-credentials.json']) {
     gid: VRT_GID,
     minBytes: 1,
   })
+}
+
+// ---- multi-server edge wiring -------------------------------------------
+// The tenant wildcard no longer terminates on vrt-host directly: Traefik
+// forwards to the cell-router, which resolves worker hostname -> cell ->
+// endpoint through the plane's route index. That makes single-node and
+// multi-node the same topology, so this bootstrap must (a) publish the
+// local cell's ingress endpoint into the registry and (b) mint the edge
+// token the router authenticates with. Both are idempotent: the endpoint
+// PUT is an upsert of static truth, and the token file is write-once with
+// the same truncated-write repair semantics as the cell token above.
+r = await api('PUT', `/api/v1/cells/${CELL}/endpoint`, {
+  endpoints: [`vrt-host:${process.env.VRT_HOST_INGRESS_PORT ?? '8080'}`],
+})
+if (r.status !== 200) {
+  throw new Error(`register cell endpoint: HTTP ${r.status}`)
+}
+const EDGE_DIR = process.env.EDGE_SECRET_DIR ?? '/run/edge'
+await mkdir(EDGE_DIR, { recursive: true, mode: 0o700 })
+const edgeTokenPath = `${EDGE_DIR}/edge-token`
+if (!(await fileUsable(edgeTokenPath, CELL_TOKEN_MIN_BYTES))) {
+  r = await api('POST', '/api/v1/edge/tokens')
+  if (r.status !== 201 || !r.body?.data?.token) {
+    throw new Error(`issue edge token: HTTP ${r.status}`)
+  }
+  // The router runs as its own uid in a container that mounts this
+  // directory read-only; world-readable is wrong (defense in depth on a
+  // shared volume), so keep 0640 root-owned — the router image runs as
+  // root for exactly this read.
+  await writeFileAtomic(edgeTokenPath, `${r.body.data.token}\n`, { mode: 0o640 })
 }
 console.log(`all-in-one init: cell ${CELL} ready (key ${key.keyId})`)

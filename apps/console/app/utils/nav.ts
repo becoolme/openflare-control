@@ -50,5 +50,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 
 /** Side navigation below the CLI card. */
 export const NAV_FOOTER: readonly NavItem[] = [
+  { key: 'Cells', label: 'Cells', to: '/cells' },
+  { key: 'Backups', label: 'Backups', to: '/backups' },
+  { key: 'API Keys', label: 'API Keys', to: '/api-keys' },
   { key: 'Settings', label: 'Settings', to: '/settings' },
 ]

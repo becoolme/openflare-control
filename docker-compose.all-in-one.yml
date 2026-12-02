@@ -89,6 +89,8 @@ services:
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       PLANE_SIGNING_SECRET_FILE: /run/secrets/plane_signing_secret
       PLANE_SECRETS_KEY_FILE: /run/secrets/plane_secrets_key
+      PLANE_BACKUP_TOKEN_FILE: /run/secrets/plane_backup_token
+      PLANE_BACKUP_DIR: /backups-ro
       # Optional GitHub webhook ingress preparation. Empty means disabled;
       # the installer writes these exact container paths only when the
       # operator explicitly opts into gitdeploy. Compose has no per-service
@@ -113,6 +115,7 @@ services:
       - plane_secrets_key
       - github_webhook_secret
       - git_runner_token
+      - plane_backup_token
     ports: ['${PLANE_BIND:-127.0.0.1}:8787:8787']
     volumes:
       - 'plane-bundles:/data/bundles'
@@ -303,6 +306,7 @@ services:
       - ./deploy/docker/all-in-one:/init:ro
       - cell-run:/run/vrt
       - cell-config:/etc/vrt
+      - edge-secrets:/run/edge
     # C1: bootstrap only talks to the plane (backend); no data-plane access.
     networks: ['backend']
     restart: 'no'
@@ -593,6 +597,82 @@ services:
         mc admin policy attach local vrt-r2-binding --user "$$VRT_R2_BINDING_ACCESS_KEY"
 
   # ---- public TLS entry (file-provider only) ----
+  # Edge data-plane router. Traefik's tenant wildcard terminates here
+  # instead of on vrt-host directly: the router resolves worker hostname ->
+  # cell -> endpoint through the plane's route index and reverse-proxies
+  # (HTTP streaming + WebSocket tunnels). This makes the single-node and
+  # multi-node topology identical — the local cell is just the fallback.
+  # Joins `default` only: plane is reachable there, vrt-host endpoints are
+  # there, and the C1 backend network must never see tenant-path traffic.
+  cell-router:
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    depends_on:
+      plane:
+        condition: service_healthy
+      cell-init:
+        condition: service_completed_successfully
+    environment:
+      PLANE_URL: 'http://plane:8787'
+      EDGE_TOKEN_FILE: '/run/edge/edge-token'
+      EDGE_FALLBACK_CELL: ${VRT_CELL_ID:-local}
+    volumes:
+      - edge-secrets:/run/edge:ro
+    networks: ['default']
+    restart: unless-stopped
+    healthcheck:
+      # Process-alive + listener-open check. There is deliberately no HTTP
+      # health endpoint: every request host is tenant routing input, and a
+      # magic intercepted path would be a tenant-visible special case.
+      test: ['CMD-SHELL', 'node /app/healthcheck.mjs']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  # Pull-model backup execution: claims jobs from the plane queue, dumps
+  # postgres over TCP, archives the content-addressed stores plus the
+  # installer state, prunes by retention. The runner is deliberately on the
+  # backend network ONLY — that is the database boundary, and pg_dump is
+  # legitimately a database client. It has no docker socket: unlike the
+  # updater there is nothing here that needs to drive the host.
+  backup-runner:
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-backup-runner:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    depends_on:
+      plane:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      PLANE_URL: 'http://plane:8787'
+      BACKUP_TOKEN_FILE: /run/secrets/plane_backup_token
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      PGHOST: postgres
+      BACKUP_DIR: /backups
+      OPENFLARE_STATE_DIR: /state
+      BACKUP_SCHEDULE_HOURS: ${OPENFLARE_BACKUP_SCHEDULE_HOURS:-24}
+      BACKUP_RETENTION_COUNT: ${OPENFLARE_BACKUP_RETENTION_COUNT:-14}
+      # Offsite upload destinations are database rows managed through the
+      # console/API — deliberately NOT env vars, so they are plural and
+      # dynamic without service recreation.
+    secrets:
+      - plane_backup_token
+    volumes:
+      - backup-data:/backups
+      - plane-bundles:/bundles-ro:ro
+      - plane-assets:/assets-ro:ro
+      # The installer state root: env file, secrets, rendered configs — the
+      # irreplaceable cryptographic identity of the install. Read-only.
+      - ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}:/state:ro
+    networks: ['backend']
+    restart: unless-stopped
+    healthcheck:
+      # Process-alive check only — the runner is batch infrastructure, not a
+      # serving component; a wedged poll loop still fails the drill that
+      # matters (backups stop appearing and the plane history shows it).
+      test: ['CMD-SHELL', 'test -d /proc/1']
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
   # Traefik never touches the Docker API: every edge route is rendered
   # beforehand into the host files mounted below. There is no Docker
   # provider, no socket proxy and no socket mount — the ACME-facing proxy
@@ -694,6 +774,11 @@ secrets:
     environment: CONSOLE_AUTH_PASSWORD
   openflare_updater_token:
     environment: OPENFLARE_UPDATER_TOKEN
+  # Shared scoped plane<->backup-runner credential. Unlike the git-runner
+  # token this one is always live: backups are core infrastructure, not an
+  # optional integration.
+  plane_backup_token:
+    environment: PLANE_BACKUP_TOKEN
   # Cloudflare DNS-01 tokens for Traefik/lego (tls profile only). Unlike the
   # environment-backed secrets above these are file-backed: the installer
   # writes them mode 0600 under OPENFLARE_CONFIG_ROOT/secrets and compose
@@ -736,6 +821,8 @@ volumes:
   r2-data:
   traefik-acme:
   updater-state:
+  backup-data:
+  edge-secrets:
 
 networks:
   # C1: control-plane persistence network. `internal` blocks egress; only
