@@ -23,6 +23,7 @@ body {
   --s3: #1f1f23;
   --b1: #232327;
   --b2: #2e2e33;
+  --b-input: #2e2e33;
   --t1: #fafafa;
   --t2: #c9c9cf;
   --t3: #8a8a93;
@@ -63,6 +64,7 @@ body {
   --s3: #e9e9e3;
   --b1: #e3e3de;
   --b2: #d2d2ca;
+  --b-input: #a9a9a0;
   --t1: #0e0e10;
   --t2: #3a3a40;
   --t3: #66666e;
@@ -270,7 +272,6 @@ body {
   color: var(--t1);
   font-weight: 600;
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 .nv.on svg {
   color: var(--accent);
