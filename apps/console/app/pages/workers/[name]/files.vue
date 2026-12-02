@@ -150,11 +150,7 @@ const fmtSize = (t: string) => `${new Blob([t]).size} B`
             @click="save"
           >{{ action.pending.value ? 'Deploying…' : 'Save & deploy' }}</button>
         </div>
-        <textarea
-          v-model="draft"
-          spellcheck="false"
-          style="flex: 1; width: 100%; min-height: 380px; background: transparent; border: none; outline: none; resize: none; padding: 12px; color: var(--t1); font-family: 'Geist Mono', monospace; font-size: 12.5px; line-height: 1.6"
-        />
+        <UiCodeEditor v-model="draft" />
         <div v-if="saveError" style="color: var(--err); font-size: 12.5px; padding: 8px 12px; border-top: 1px solid var(--b1)">{{ saveError }}</div>
       </section>
     </div>
