@@ -159,6 +159,7 @@ jobs:
           docker buildx build --platform "$VRT_PLATFORM" \
             -f apps/git-runner/Dockerfile.builder \
             --build-arg "OPENFLARE_VERSION=${VRT_IMAGE_TAG}" \
+            --build-arg "RUST_IMAGE=${VRT_RUST_IMAGE}" \
             --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}" \
             --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
             --build-arg "OPENFLARE_CLI_COMMIT=${OPENFLARE_CLI_COMMIT}" \
@@ -172,6 +173,7 @@ jobs:
           docker buildx build --platform "$VRT_PLATFORM" \
             -f apps/git-runner/Dockerfile \
             --build-arg "OPENFLARE_VERSION=${VRT_IMAGE_TAG}" \
+            --build-arg "RUST_IMAGE=${VRT_RUST_IMAGE}" \
             --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}" \
             --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
             --build-arg "OPENFLARE_CLI_COMMIT=${OPENFLARE_CLI_COMMIT}" \
