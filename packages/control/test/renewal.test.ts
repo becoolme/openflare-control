@@ -74,7 +74,9 @@ function fakeTx(latest: VrtStorePublicationDetail | null) {
     lockCell: async () => true,
     allocateRevision: async () => nextRevision++,
     latestPublication: async () => latest,
-    createPublication: async (input: recordedInput & { payloadDigest: string; envelopeDigest: string }) => {
+    createPublication: async (
+      input: recordedInput & { payloadDigest: string; envelopeDigest: string }
+    ) => {
       recorded.push(input)
       return {
         id: 'p2',
