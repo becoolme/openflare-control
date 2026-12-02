@@ -28,10 +28,15 @@ console 升级前快照   ─┘                            ├─ pg_dump -Fc�
 | 手动       | console Backups 页「Back up now」或 `POST /api/v1/backups`            |
 | 升级前快照 | console 驱动的升级自动先备份，失败则阻止升级（fail-closed）           |
 
-## 异地副本（可选）
+## 异地副本（可选，数据库动态配置）
 
-设置以下环境变量后每次备份自动上传 S3 兼容存储（path-style 寻址，MinIO/R2/AWS 均可）：
-`OPENFLARE_BACKUP_S3_ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY`（+可选 `REGION`/`PREFIX`）。配置不完整会导致 runner 启动失败——半配置的异地备份比没有更危险。上传失败会让备份 job 本身失败：本地副本保留，但 operator 会看到诚实的不一致状态。
+目的地不是环境变量——它们是 plane 数据库里的行，通过 console Backups 页或 `POST /api/v1/backup-destinations` 管理：
+
+- **可多个**：每次备份并发上传到所有 enabled 目的地，逐目的地独立汇报成败（一个目标失败不阻塞也不掩盖其他）
+- **动态生效**：runner 每次执行时新鲜拉取目的地列表，增删改不需要重启任何服务
+- **加密存储**：secretKey 以 AES-256-GCM 加密存库（密钥由 `PLANE_SECRETS_KEY` 经 HKDF 派生，与 worker secrets 同一机制）；admin API 永不回传 secretKey（write-only）；唯一明文读路径是 runner 的 scoped internal 通道——与数据库本身同一信任域
+- **诚实语义**：本地产物决定 job 成败；目的地上传失败在该 job 的 uploads 里标红可见，但不会让一个备份「假装不存在」
+- path-style 寻址的手写 SigV4，AWS/R2/MinIO/Backblaze 兼容
 
 ## 恢复
 

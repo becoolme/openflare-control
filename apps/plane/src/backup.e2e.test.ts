@@ -205,4 +205,89 @@ maybe('backup module e2e', () => {
     )
     await call('DELETE', `/api/internal/backup/jobs/${created.body.data.id}`, undefined, runner)
   })
+
+  it('manages destinations dynamically: encrypted at rest, write-only, plural', async () => {
+    const dest = {
+      name: 'offsite-r2',
+      endpoint: 'https://acct.r2.cloudflarestorage.com',
+      bucket: 'openflare-backups',
+      accessKey: 'AKIDEXAMPLE',
+      secretKey: 'super-secret-key-material',
+    }
+    const created = await call('POST', '/api/v1/backup-destinations', dest)
+    expect(created.status).toBe(201)
+    const id = created.body.data.destination.id
+
+    // the admin surface never returns the secret — not even encrypted
+    expect(JSON.stringify(created.body)).not.toContain('super-secret-key-material')
+    const listed = await call('GET', '/api/v1/backup-destinations')
+    expect(JSON.stringify(listed.body)).not.toContain('super-secret-key-material')
+    expect(listed.body.data.destinations).toHaveLength(1)
+
+    // at rest the row must not carry plaintext either — that is the point
+    const raw = await pool.query('select secret_key from plane_backup_destinations where id=$1', [
+      id,
+    ])
+    expect(raw.rows[0].secret_key).not.toContain('super-secret-key-material')
+    expect(raw.rows[0].secret_key).toMatch(/^enc:v1:/)
+
+    // the runner channel decrypts for execution — same trust domain as the db
+    const internal = await call('GET', '/api/internal/backup/destinations', undefined, runner)
+    expect(internal.status).toBe(200)
+    expect(internal.body.data.destinations[0].secretKey).toBe('super-secret-key-material')
+
+    // disabled destinations drop out of the execution set but stay in admin list
+    await call('PATCH', `/api/v1/backup-destinations/${id}`, { enabled: false })
+    const afterDisable = await call('GET', '/api/internal/backup/destinations', undefined, runner)
+    expect(afterDisable.body.data.destinations).toHaveLength(0)
+    expect((await call('GET', '/api/v1/backup-destinations')).body.data.destinations).toHaveLength(
+      1
+    )
+
+    // secret rotation only happens when a new one is provided
+    await call('PATCH', `/api/v1/backup-destinations/${id}`, { enabled: true, name: 'renamed' })
+    const rotated = await call('GET', '/api/internal/backup/destinations', undefined, runner)
+    expect(rotated.body.data.destinations[0].secretKey).toBe('super-secret-key-material')
+    expect(rotated.body.data.destinations[0].name).toBe('renamed')
+
+    // wrong runner token gets nothing
+    const badAuth = { authorization: 'Bearer wrong', 'content-type': 'application/json' }
+    expect(
+      (await call('GET', '/api/internal/backup/destinations', undefined, badAuth)).status
+    ).toBe(401)
+
+    expect((await call('DELETE', `/api/v1/backup-destinations/${id}`)).status).toBe(200)
+    expect((await call('GET', '/api/v1/backup-destinations')).body.data.destinations).toHaveLength(
+      0
+    )
+  })
+
+  it('records per-destination upload outcomes on completion', async () => {
+    const enqueued = await call('POST', '/api/internal/backup/jobs', { kind: 'manual' }, runner)
+    const claimed = await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    const jobId = claimed.body.data.job.id
+    const done = await call(
+      'POST',
+      `/api/internal/backup/jobs/${jobId}/complete`,
+      {
+        outcome: 'done',
+        artifact: {
+          file: `openflare-backup-2026-01-02T03-04-05-006Z-manual-${jobId}.tar.gz`,
+          bytes: 123,
+          sha256: 'a'.repeat(64),
+        },
+        uploads: [
+          { destinationId: 'd1', name: 'r2', status: 'done', key: 'p/file.tar.gz' },
+          { destinationId: 'd2', name: 'minio', status: 'failed', error: 'connection refused' },
+        ],
+      },
+      runner
+    )
+    expect(done.status).toBe(200)
+    const listed = await call('GET', '/api/v1/backups')
+    const job = listed.body.data.backups.find((b: any) => b.id === jobId)
+    expect(job.uploads).toHaveLength(2)
+    expect(job.uploads[1].status).toBe('failed')
+    await call('DELETE', `/api/internal/backup/jobs/${enqueued.body.data.id}`, undefined, runner)
+  })
 })

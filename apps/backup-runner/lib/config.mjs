@@ -24,7 +24,7 @@ const integerInRange = (value, name, fallback, min, max) => {
 /**
  * backup-runner configuration. The runner holds exactly the credentials its
  * job requires and no more: the scoped plane backup token (queue access),
- * the postgres password (pg_dump), and optionally the S3 upload credential.
+ * the postgres password (pg_dump). Upload destinations arrive at execution time from the plane — they are database rows, not env config.
  * It has no docker socket and no host access beyond the two read-only state
  * mounts — the backup target directory is the only writable path.
  */
@@ -41,32 +41,6 @@ export function loadConfig(env = process.env) {
 
   const backupDir = env.BACKUP_DIR ?? '/backups'
   const stateDir = env.OPENFLARE_STATE_DIR ?? '/state'
-
-  // S3 upload is optional. When any S3 variable is present the whole set is
-  // required — half-configured object storage must fail loudly at boot, not
-  // silently skip the offsite copy the operator believes exists.
-  const s3Any =
-    env.S3_ENDPOINT || env.S3_BUCKET || env.S3_ACCESS_KEY || envSecret('S3_SECRET_KEY', env)
-  let s3 = null
-  if (s3Any) {
-    const missing = []
-    for (const k of ['S3_ENDPOINT', 'S3_BUCKET', 'S3_ACCESS_KEY']) {
-      if (!env[k]) missing.push(k)
-    }
-    const secret = envSecret('S3_SECRET_KEY', env)
-    if (!secret) missing.push('S3_SECRET_KEY(_FILE)')
-    if (missing.length > 0)
-      throw new Error(`incomplete S3 configuration: missing ${missing.join(', ')}`)
-    if (!/^https?:\/\//.test(env.S3_ENDPOINT)) throw new Error('S3_ENDPOINT must be http(s)')
-    s3 = {
-      endpoint: env.S3_ENDPOINT.replace(/\/+$/, ''),
-      bucket: env.S3_BUCKET,
-      accessKey: env.S3_ACCESS_KEY,
-      secretKey: secret,
-      region: env.S3_REGION ?? 'auto',
-      prefix: (env.S3_PREFIX ?? 'openflare-backups').replace(/^\/+|\/+$/g, ''),
-    }
-  }
 
   return {
     planeUrl,
@@ -106,6 +80,5 @@ export function loadConfig(env = process.env) {
       1,
       1000
     ),
-    s3,
   }
 }
