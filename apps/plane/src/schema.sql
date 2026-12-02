@@ -1011,3 +1011,14 @@ alter table plane_r2_mounts add column if not exists detach_op text;
 alter table plane_r2_mounts add column if not exists temporary_until timestamptz;
 
 alter table plane_queues add column if not exists http_pull boolean not null default false;
+
+alter table plane_queues add column if not exists http_dead_letter_queue_id text;
+alter table plane_queues add column if not exists http_dead_letter_queue text;
+alter table plane_queues add column if not exists http_max_retries integer;
+update plane_queues q set http_max_retries=coalesce((
+  select (o.payload->>'max_retries')::integer from plane_cell_ops o
+   where o.cell_id=q.cluster_id and o.resource_key=q.queue_id and o.kind='QUEUE_HTTP_CONFIG'
+   order by o.seq desc limit 1
+),3) where q.http_max_retries is null;
+alter table plane_queues alter column http_max_retries set default 3;
+alter table plane_queues alter column http_max_retries set not null;

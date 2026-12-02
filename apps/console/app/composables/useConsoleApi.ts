@@ -201,6 +201,8 @@ export interface KvNamespaceInfo {
 
 export interface QueueInfo {
   http_pull: boolean
+  http_max_retries: number
+  http_dead_letter_queue: string | null
   queue_id: string
   team_id: string
   cluster_id: string
