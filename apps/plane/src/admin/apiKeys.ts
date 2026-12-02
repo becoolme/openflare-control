@@ -53,7 +53,10 @@ const tokenHash = (token: string) => createHash('sha256').update(token).digest('
  * management, members, config ops) that no API key may touch. */
 function requiredScope(method: string, pathname: string): string | null {
   const segments = pathname.split('/').filter(Boolean)
-  const resource = segments.findLast((s) => (API_KEY_RESOURCES as readonly string[]).includes(s))
+  const match = [...segments]
+    .reverse()
+    .find((s) => (API_KEY_RESOURCES as readonly string[]).includes(s))
+  const resource = match
   if (!resource) return null
   const action = method === 'GET' || method === 'HEAD' ? 'read' : 'write'
   return `${resource}:${action}`
