@@ -51,6 +51,25 @@ validation, public-IP consensus arithmetic).
 - The release workflow publishes `openflare-updater` with the rest of the
   release train and writes OCI version/revision/contract metadata into the
   plane, console, updater and cell images.
+## 2026-12-02 — unreleased: AE query hardening + concurrent execution
+
+- Contract pin `OPENFLARE_CONTRACT_REV` advances to `06c495e` (OpenFlare
+  #227 + #228 — per-query 128 MiB memory pool, unified plan/execute
+  deadline, `vrt_cell_ae_query_*` outcome metrics, and spawn-and-continue
+  execution so analytics queries never stall the serial cell-ops loop).
+
+## 2026-12-02 — unreleased: Analytics Engine SQL query proxy
+
+- `POST /api/v1/cells/:cell/analytics/query` enqueues `AE_QUERY` — validated
+  `{teamId, dataset, sql}` (dataset `[A-Za-z0-9_]{1,256}`, sql ≤ 16 KiB) —
+  plus `GET .../analytics/ops/:opId` and the filtered list for readback.
+  Results arrive inline in the op outcome; clients normally long-poll the
+  generic `/ops/:opId?waitMs=` endpoint.
+- Contract pin `OPENFLARE_CONTRACT_REV` advances to `6305e04` (OpenFlare
+  #222 + #223 — parquet object-store sync, cell-side DataFusion execution
+  with structural tenant isolation, `of analytics query`).
+
+## 2026-11-28 — unreleased: in-panel Docker all-in-one updates
 
 - The console gains a **Settings** page that checks GHCR for the newest
   complete stable release train and can start a confirmed one-click upgrade.
