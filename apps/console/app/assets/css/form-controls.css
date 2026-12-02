@@ -32,7 +32,7 @@
   max-width: 100%;
   min-height: 32px;
   padding: 5px 10px;
-  border: 1px solid var(--b2);
+  border: 1px solid var(--b-input, var(--b2));
   border-radius: 8px;
   background-color: var(--s1);
   color: var(--t1);
@@ -44,7 +44,7 @@
 select {
   height: 32px;
   padding: 0 8px;
-  border-color: var(--b1);
+  border-color: var(--b-input, var(--b1));
 }
 select:focus {
   border-color: var(--t3);
