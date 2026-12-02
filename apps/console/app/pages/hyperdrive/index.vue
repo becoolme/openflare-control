@@ -48,18 +48,26 @@ async function submitCreate() {
     createError.value = 'Lowercase letters, digits and dashes.'
     return
   }
-  const origin = createOrigin.value.trim()
-  if (!/^[a-z][a-z0-9+.-]*:\/\//.test(origin) || /@/.test(origin.split('//')[1] ?? '')) {
-    createError.value = 'Origin must be a URL without embedded credentials, like postgres://host:5432/db.'
+  // A connection URI may embed credentials (postgres://user:pass@host/db) —
+  // they are split out here because the plane stores them write-only and never
+  // in the origin. Fields already filled win over the URI.
+  const parsed = parseHyperdriveOrigin(createOrigin.value.trim())
+  if (!parsed) {
+    createError.value = 'Origin must be a postgres URL, like postgres://user:pass@host:5432/dbname.'
     return
+  }
+  if (parsed.user || parsed.password) {
+    createOrigin.value = parsed.origin
+    if (!createUser.value.trim() && parsed.user) createUser.value = parsed.user
+    if (!createPassword.value && parsed.password) createPassword.value = parsed.password
   }
   const user = createUser.value.trim()
   const password = createPassword.value
   if (!user || !password) {
-    createError.value = 'Database username and password are required; they are write-only after creation.'
+    createError.value = 'Database credentials are required — embed user:password in the URI or fill the fields below.'
     return
   }
-  const done = await action.run(() => apiCreateHyperdrive(activeCell.value, activeTeam.value, name, createOrigin.value.trim(), { user, password }), { success: `config created` })
+  const done = await action.run(() => apiCreateHyperdrive(activeCell.value, activeTeam.value, name, parsed.origin, { user, password }), { success: `config created` })
   if (done !== undefined) {
     createOpen.value = false
     createName.value = ''
@@ -67,7 +75,7 @@ async function submitCreate() {
     createUser.value = ''
     createPassword.value = ''
     await refresh()
-  } else createError.value = 'Create failed — the name may already exist in this team.'
+  } else createError.value = action.error.value ?? 'Create failed'
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: HyperdriveRow | null }>({ open: false, x: 0, y: 0, item: null })
@@ -158,9 +166,9 @@ async function submitDelete() {
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create config</div>
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
             <input v-model="createName" placeholder="config name" autofocus />
-<input v-model="createOrigin" placeholder="postgres://host:5432/dbname" />
-            <input v-model="createUser" placeholder="database username" autocomplete="off" />
-            <input v-model="createPassword" placeholder="database password" type="password" autocomplete="new-password" />
+<input v-model="createOrigin" placeholder="postgres://user:pass@host:5432/dbname" />
+            <input v-model="createUser" placeholder="database username (if not in URI)" autocomplete="off" />
+            <input v-model="createPassword" placeholder="database password (if not in URI)" type="password" autocomplete="new-password" />
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
