@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { templateNames, planTemplate } from './workerTemplates.js'
+import { templateNames, planTemplate, templateCrons } from './workerTemplates.js'
 
 /* Every template ships source that tenants run verbatim — a syntax error
  * bricks the worker on the cell (config-load failure, rollout PARTIAL) and
@@ -35,4 +35,11 @@ describe('worker templates', () => {
       }
     })
   }
+  it('only the cron template ships a valid cron trigger', () => {
+    for (const name of templateNames) {
+      const crons = templateCrons(planTemplate(name, 'main.js', '2025-01-01'))
+      expect(crons).toEqual(name === 'cron' ? [{ scheduleId: 'every-5-min', expression: '*/5 * * * *' }] : [])
+    }
+    expect(planTemplate('cron', 'main.js', '2025-01-01').source).toContain('async scheduled(')
+  })
 })

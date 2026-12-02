@@ -16,6 +16,7 @@ import {
   planTemplate,
   templateNames,
   templateBindings,
+  templateCrons,
   provisionTemplateResources,
   TemplateReplay,
   type WorkerTemplatePlan,
@@ -1887,6 +1888,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           compatibilityDate: template.compatibilityDate,
           modules: [{ name: template.mainModule, type: 'esModule', text: template.source }],
           bindings: templateBindings(template),
+          crons: templateCrons(template),
         }
       : parse(z.record(z.unknown()), input)
     const tokenId = c.get('workerToken')?.id

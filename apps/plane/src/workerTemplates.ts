@@ -12,6 +12,8 @@ const sources = {
     'const MAP = {\n  "/docs": "https://example.com/docs",\n  "/home": "/",\n}\nexport default {\n  fetch(req) {\n    const url = new URL(req.url)\n    const target = MAP[url.pathname]\n    if (target) return Response.redirect(new URL(target, url).href, 302)\n    return new Response(`no redirect for ${url.pathname}\\n`, { status: 404 })\n  },\n}\n',
   'kv-d1':
     'export default {\n  async fetch(req, env) {\n    const url = new URL(req.url)\n    if (url.pathname === "/visits") {\n      const n = Number((await env.KV.get("visits")) ?? 0) + 1\n      await env.KV.put("visits", String(n))\n      return Response.json({ visits: n })\n    }\n    if (url.pathname === "/notes") {\n      await env.DB.prepare(\n        "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)"\n      ).run()\n      if (req.method === "POST") {\n        await env.DB.prepare("INSERT INTO notes (body) VALUES (?)").bind(await req.text()).run()\n      }\n      const { results } = await env.DB.prepare("SELECT * FROM notes ORDER BY id DESC LIMIT 20").all()\n      return Response.json({ notes: results })\n    }\n    return new Response("GET /visits \u00b7 GET|POST /notes\\n")\n  },\n}\n',
+  cron:
+    'export default {\n  async scheduled(event, env, ctx) {\n    console.log(`cron ${event.cron} fired at ${new Date(event.scheduledTime).toISOString()}`)\n  },\n  fetch() {\n    return new Response("scheduled worker: a cron trigger runs every 5 minutes, see Logs\\n")\n  },\n}\n',
 } as const
 export type TemplateName = keyof typeof sources
 export const templateNames = Object.keys(sources) as [TemplateName, ...TemplateName[]]
@@ -43,6 +45,11 @@ export function templateBindings(plan: WorkerTemplatePlan) {
     { name: 'KV', type: 'KV', resourceId: generatedId(plan.attemptId + ':kv') },
     { name: 'DB', type: 'D1', resourceId: generatedId(plan.attemptId + ':d1') },
   ]
+}
+
+/** Cron triggers a template ships with; the `cron` template fires every 5 minutes. */
+export function templateCrons(plan: WorkerTemplatePlan) {
+  return plan.name === 'cron' ? [{ scheduleId: 'every-5-min', expression: '*/5 * * * *' }] : []
 }
 
 export async function provisionTemplateResources(
