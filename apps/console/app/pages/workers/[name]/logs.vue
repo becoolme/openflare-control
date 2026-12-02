@@ -167,5 +167,4 @@ const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' :
 
 <style scoped>
 .log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; }
-.log-filters input, .log-filters select { max-width: 100%; border: 1px solid var(--b1); border-radius: 5px; background: var(--s2); color: inherit; padding: 5px; }
 </style>

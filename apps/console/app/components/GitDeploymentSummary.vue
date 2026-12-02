@@ -133,6 +133,6 @@ const buildLogTailLabel = computed(() =>
   padding: 8px;
   border: 1px solid var(--b1);
   border-radius: 6px;
-  background: var(--bg2, transparent);
+  background: var(--s2);
 }
 </style>

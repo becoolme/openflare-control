@@ -147,9 +147,6 @@ async function readHistory(older = false) {
   }
 }
 const initiallyLoading = computed(() => props.loading && !props.binding && !props.latestJob)
-const inpStyle =
-  'padding: 7px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none; width: 100%'
-const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 12.5px'
 </script>
 
 <template>
@@ -246,9 +243,9 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
         @submit.prevent="emit('save')"
       >
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
-          <label :style="labelStyle">
+          <label class="control-field">
             <span class="muted">Installation</span>
-            <select v-model="installationId" :style="inpStyle">
+            <select v-model="installationId">
               <option v-if="!installationId" value="" disabled>Installation</option>
               <option
                 v-for="installation in activeInstallations"
@@ -259,25 +256,25 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
               </option>
             </select>
           </label>
-          <label :style="labelStyle">
+          <label class="control-field">
             <span class="muted">Repository</span>
-            <input v-model="repository" placeholder="owner/repo" :style="inpStyle" class="mono" />
+            <input v-model="repository" placeholder="owner/repo" class="mono" />
           </label>
-          <label :style="labelStyle">
+          <label class="control-field">
             <span class="muted">Branch</span>
-            <input v-model="branch" placeholder="main" :style="inpStyle" class="mono" />
+            <input v-model="branch" placeholder="main" class="mono" />
           </label>
-          <label :style="labelStyle">
+          <label class="control-field">
             <span class="muted">Root directory</span>
-            <input v-model="rootDirectory" placeholder="." :style="inpStyle" class="mono" />
+            <input v-model="rootDirectory" placeholder="." class="mono" />
           </label>
-          <label :style="labelStyle">
+          <label class="control-field">
             <span class="muted">Install command</span>
-            <input v-model="installCommand" :style="inpStyle" class="mono" />
+            <input v-model="installCommand" class="mono" />
           </label>
-          <label :style="labelStyle">
+          <label class="control-field">
             <span class="muted">Build command</span>
-            <input v-model="buildCommand" :style="inpStyle" class="mono" />
+            <input v-model="buildCommand" class="mono" />
           </label>
         </div>
         <UiButton size="sm" @click="browsing = !browsing">{{

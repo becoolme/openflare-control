@@ -169,8 +169,8 @@ async function submit(apply: boolean) {
 <template>
   <details class="card migrations" @toggle="toggle">
     <summary>Durable Object migrations</summary>
-    <fieldset :disabled="busy || loading">
-      <label
+    <fieldset class="control-row" :disabled="busy || loading">
+      <label class="control-field"
         >Operation
         <select v-model="mode"
           ><option
@@ -180,7 +180,7 @@ async function submit(apply: boolean) {
           ></select
         ></label
       >
-      <label v-if="needSource"
+      <label v-if="needSource" class="control-field"
         >Source class
         <select v-model="source"
           ><option value="" disabled>Select a class</option
@@ -192,10 +192,12 @@ async function submit(apply: boolean) {
           ></select
         ></label
       >
-      <label v-if="mode !== 'Delete'"
+      <label v-if="mode !== 'Delete'" class="control-field"
         >Target class <input v-model.trim="name" maxlength="128"
       /></label>
-      <UiButton :disabled="!ready" size="sm" @click="submit(false)">Preview migration</UiButton>
+      <UiButton variant="primary" :disabled="!ready" @click="submit(false)"
+        >Preview migration</UiButton
+      >
       <div v-if="preview" class="preview">
         <strong>{{ describe(changes) }}</strong>
         <div v-for="(list, label) in { Before: preview.before, After: preview.after }" :key="label">
@@ -215,10 +217,14 @@ async function submit(apply: boolean) {
       </div>
     </fieldset>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="status" role="status">{{ status }}</p>
-    <h3>Migration history</h3>
-    <UiButton size="sm" :disabled="busy || loading" @click="refresh()">Refresh history</UiButton>
-    <p v-if="!history.length && !loading && !error">No recorded migrations.</p>
-    <ul
+    <div class="ch-h history-heading">
+      <h3 class="h2">Migration history</h3>
+      <UiButton size="sm" :disabled="busy || loading" @click="refresh()">Refresh history</UiButton>
+    </div>
+    <p v-if="!history.length && !loading && !error" class="empty-history"
+      >No recorded migrations.</p
+    >
+    <ul v-if="history.length"
       ><li v-for="entry in history" :key="entry.id">
         {{ describe(entry.changes) }} · rev {{ entry.revision }} ·
         {{ entry.ackStatus ?? 'No publication' }} · {{ new Date(entry.createdAt).toLocaleString() }}
@@ -239,17 +245,25 @@ async function submit(apply: boolean) {
 .migrations {
   padding: 14px 16px;
 }
-fieldset,
+.migrations fieldset {
+  border: 0;
+  margin: 0;
+  padding: 16px 0;
+  min-width: 0;
+}
 .preview {
   display: grid;
-  gap: 10px;
-  justify-items: start;
-  border: 0;
-  padding: 10px 0;
-}
-label {
-  display: flex;
-  align-items: center;
+  flex-basis: 100%;
   gap: 8px;
+  justify-items: start;
+}
+.history-heading {
+  border-top: 1px solid var(--b1);
+  padding-top: 12px;
+}
+.empty-history {
+  color: var(--t3);
+  font-size: 13px;
+  margin: 8px 0 0;
 }
 </style>

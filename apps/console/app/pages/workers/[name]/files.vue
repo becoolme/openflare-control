@@ -143,12 +143,12 @@ const fmtSize = (t: string) => `${new Blob([t]).size} B`
       <section class="card" style="padding: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden">
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">
           <span class="mono" style="font-size: 12.5px">{{ selectedName }}<span v-if="dirty" class="muted"> ·edited</span></span>
-          <button
-            class="btn-p"
-            style="font-size: 12.5px; padding: 5px 14px"
+          <UiButton
+            variant="primary"
+            size="sm"
             :disabled="action.pending.value || (!dirty && !anyDirty)"
             @click="save"
-          >{{ action.pending.value ? 'Deploying…' : 'Save & deploy' }}</button>
+          >{{ action.pending.value ? 'Deploying…' : 'Save & deploy' }}</UiButton>
         </div>
         <textarea
           v-model="draft"

@@ -65,12 +65,6 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
 .build-var textarea {
   flex: 1;
   min-width: 9em;
-  background: var(--s2);
-  color: inherit;
-  border: 1px solid var(--b1);
-  border-radius: 5px;
-  padding: 6px;
-  font: inherit;
 }
 .masked {
   -webkit-text-security: disc;

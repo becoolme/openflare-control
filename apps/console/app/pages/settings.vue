@@ -484,7 +484,6 @@ onBeforeUnmount(stopPolling)
               <span class="muted">Type <span class="mono">{{ latestVersion }}</span> to confirm</span>
               <input
                 v-model="confirmText"
-                style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none"
                 :placeholder="latestVersion ?? ''"
                 autofocus
               />
@@ -503,9 +502,6 @@ onBeforeUnmount(stopPolling)
 </template>
 
 <style>
-.pg-settings .mono {
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-}
 .pg-settings .progress {
   height: 6px;
   border-radius: 999px;
@@ -516,7 +512,7 @@ onBeforeUnmount(stopPolling)
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--acc, #6e8cff);
+  background: var(--accent);
   transition: width 0.35s ease;
 }
 .pg-settings .update-log {

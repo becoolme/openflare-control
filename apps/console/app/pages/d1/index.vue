@@ -201,7 +201,7 @@ async function submitDelete() {
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span class="muted">Database name</span>
-              <input v-model="createName" placeholder="my-database" autofocus style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+              <input v-model="createName" placeholder="my-database" autofocus />
             </label>
             <p class="muted" style="font-size: 12px; margin: 0">Creates in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span>.</p>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>

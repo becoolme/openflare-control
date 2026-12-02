@@ -144,7 +144,7 @@ const fmtAge = (ms: number | null | undefined) =>
       <div style="display: flex; gap: 12px; align-items: center; font-size: 13px">
         <span class="muted">Delivery delay</span>
         <template v-if="editing">
-          <input v-model.number="delayInput" type="number" min="0" max="86400" style="width: 90px; padding: 6px 8px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+          <input v-model.number="delayInput" type="number" min="0" max="86400" style="width: 90px" />
           <span class="muted">seconds</span>
           <UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="saveDelay">Save</UiButton>
           <UiButton variant="secondary" size="sm" @click="editing = false">Cancel</UiButton>
@@ -170,12 +170,12 @@ const fmtAge = (ms: number | null | undefined) =>
           <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px">
               <span class="muted">Body</span>
-              <textarea v-model="sendBody" rows="5" placeholder="message payload" style="width: 100%; padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font-family: 'Geist Mono', monospace; font-size: 12.5px; outline: none; resize: vertical"></textarea>
+              <textarea v-model="sendBody" rows="5" placeholder="message payload" style="width: 100%; font-family: 'Geist Mono', monospace"></textarea>
             </label>
             <div style="display: flex; gap: 12px">
               <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; flex: 1">
                 <span class="muted">Content type</span>
-                <select v-model="sendContentType" style="padding: 7px 8px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none">
+                <select v-model="sendContentType">
                   <option value="text">text</option>
                   <option value="json">json</option>
                   <option value="bytes">bytes</option>
@@ -183,7 +183,7 @@ const fmtAge = (ms: number | null | undefined) =>
               </label>
               <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; width: 130px">
                 <span class="muted">Delay (seconds)</span>
-                <input v-model.number="sendDelay" type="number" min="0" max="86400" style="padding: 7px 8px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+                <input v-model.number="sendDelay" type="number" min="0" max="86400" />
               </label>
             </div>
             <div style="display: flex; justify-content: flex-end; gap: 8px">

@@ -58,10 +58,6 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
   if (installationStatus === 'SUSPENDED') return 'warn'
   return 'neu'
 }
-
-const inpStyle =
-  'padding: 7px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none; width: 100%'
-const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 12.5px'
 </script>
 
 <template>
@@ -207,66 +203,57 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
               @select="pickInstallation"
             />
             <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
-              <label :style="labelStyle">
+              <label class="control-field">
                 <span class="muted">Installation ID</span>
                 <input
                   v-model="installationId"
                   inputmode="numeric"
                   autocomplete="off"
                   :disabled="editing"
-                  :style="inpStyle"
                   class="mono"
                 />
               </label>
-              <label :style="labelStyle">
+              <label class="control-field">
                 <span class="muted">App ID</span>
-                <input
-                  v-model="appId"
-                  inputmode="numeric"
-                  autocomplete="off"
-                  :style="inpStyle"
-                  class="mono"
-                />
+                <input v-model="appId" inputmode="numeric" autocomplete="off" class="mono" />
               </label>
-              <label :style="labelStyle">
+              <label class="control-field">
                 <span class="muted">Account login</span>
-                <input v-model="accountLogin" autocomplete="off" :style="inpStyle" class="mono" />
+                <input v-model="accountLogin" autocomplete="off" class="mono" />
               </label>
-              <label :style="labelStyle">
+              <label class="control-field">
                 <span class="muted">Account type</span>
-                <select v-model="accountType" :style="inpStyle">
+                <select v-model="accountType">
                   <option value="Organization">Organization</option>
                   <option value="User">User</option>
                 </select>
               </label>
-              <label v-if="editing" :style="labelStyle">
+              <label v-if="editing" class="control-field">
                 <span class="muted">Status</span>
-                <select v-model="status" :style="inpStyle">
+                <select v-model="status">
                   <option value="ACTIVE">ACTIVE</option>
                   <option value="SUSPENDED">SUSPENDED</option>
                   <option value="REMOVED">REMOVED</option>
                 </select>
               </label>
             </div>
-            <label :style="labelStyle">
+            <label class="control-field">
               <span class="muted">Private key secret reference</span>
               <input
                 v-model="privateKeySecretRef"
                 placeholder="file:/run/secrets/github_app_private_key"
                 autocomplete="off"
                 spellcheck="false"
-                :style="inpStyle"
                 class="mono"
               />
             </label>
-            <label :style="labelStyle">
+            <label class="control-field">
               <span class="muted">Webhook secret reference</span>
               <input
                 v-model="webhookSecretRef"
                 placeholder="env-file:GITHUB_WEBHOOK_SECRET_FILE"
                 autocomplete="off"
                 spellcheck="false"
-                :style="inpStyle"
                 class="mono"
               />
             </label>

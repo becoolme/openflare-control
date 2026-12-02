@@ -119,7 +119,7 @@ async function submitDelete() {
         <div class="dlg" role="dialog" style="width: 420px">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create queue</div>
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <input v-model="createName" placeholder="my-queue" autofocus style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+            <input v-model="createName" placeholder="my-queue" autofocus />
 
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px">

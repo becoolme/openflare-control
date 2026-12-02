@@ -255,7 +255,6 @@ async function submitCreate() {
             rows="5"
             spellcheck="false"
             class="mono"
-            style="padding: 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font-size: 12.5px; resize: vertical"
             @keydown.meta.enter="execute"
             @keydown.ctrl.enter="execute"
           />
@@ -316,13 +315,13 @@ async function submitCreate() {
           <div style="padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; max-height: 64vh; overflow: auto">
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span class="muted">Table name</span>
-              <input v-model="createName" class="mono" placeholder="users" style="padding: 7px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+              <input v-model="createName" class="mono" placeholder="users" />
             </label>
             <div style="display: flex; flex-direction: column; gap: 6px">
               <div class="mono dim" style="font-size: 11px; display: grid; grid-template-columns: 1fr 110px 52px 64px 28px; gap: 6px"><span>column</span><span>type</span><span>pk</span><span>not null</span><span></span></div>
               <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: 1fr 110px 52px 64px 28px; gap: 6px; align-items: center">
-                <input v-model="col.name" class="mono" placeholder="name" style="padding: 6px 8px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; font-size: 12px; outline: none" />
-                <select v-model="col.type" class="mono" style="padding: 6px 8px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; font-size: 12px; outline: none">
+                <input v-model="col.name" class="mono" placeholder="name" />
+                <select v-model="col.type" class="mono">
                   <option>INTEGER</option><option>TEXT</option><option>REAL</option><option>BLOB</option>
                 </select>
                 <input v-model="col.pk" type="checkbox" style="justify-self: center" />

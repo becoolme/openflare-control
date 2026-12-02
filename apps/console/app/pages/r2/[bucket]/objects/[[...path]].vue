@@ -212,7 +212,7 @@ const crumbsPath = computed(() => {
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitUpload">
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span class="muted">Key (prefixed with /{{ prefixPath }})</span>
-              <input v-model="uploadKey" placeholder="notes/hello.txt" autofocus class="mono" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+              <input v-model="uploadKey" placeholder="notes/hello.txt" autofocus class="mono" />
             </label>
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span class="muted">File (up to 4 MiB)</span>
@@ -221,7 +221,7 @@ const crumbsPath = computed(() => {
             <label>Custom metadata (JSON) <textarea v-model="customMetadata" class="inp" rows="2" /></label>
             <label v-if="!file">
               <span class="muted">Text content</span>
-              <textarea v-model="uploadText" rows="6" class="mono" style="padding: 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font-size: 12px; resize: vertical" />
+              <textarea v-model="uploadText" rows="6" class="mono" />
             </label>
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <UiButton variant="secondary" type="button" @click="uploadOpen = false">Cancel</UiButton>

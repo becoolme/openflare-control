@@ -81,14 +81,9 @@ function errorRate(w: UsageWorker): string {
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Cell · {{ activeCell }}</p>
       </div>
       <div style="display: flex; gap: 8px; align-items: center; flex: none; white-space: nowrap">
-        <button
-          v-for="w in windows"
-          :key="w.ms"
-          class="chip"
-          :style="windowMs === w.ms ? 'border-color: var(--acc); color: var(--t1)' : ''"
-          style="cursor: pointer; background: none; font: inherit"
-          @click="windowMs = w.ms"
-        >{{ w.label }}</button>
+        <UiSegmented aria-label="Usage period">
+          <UiSegment v-for="w in windows" :key="w.ms" :pressed="windowMs === w.ms" @click="windowMs = w.ms">{{ w.label }}</UiSegment>
+        </UiSegmented>
         <UiButton variant="secondary" size="sm" @click="refresh()">Refresh</UiButton>
       </div>
     </div>
@@ -131,7 +126,7 @@ function errorRate(w: UsageWorker): string {
             <td class="mono" style="text-align: right">{{ fmtInt(w.cronInvocations) }}</td>
             <td>
               <div style="height: 6px; border-radius: 3px; background: var(--b1); overflow: hidden; min-width: 80px">
-                <div style="height: 100%; background: var(--acc); border-radius: 3px" :style="{ width: `${Math.max(2, (w.requests / maxRequests) * 100)}%` }"></div>
+                <div style="height: 100%; background: var(--accent); border-radius: 3px" :style="{ width: `${Math.max(2, (w.requests / maxRequests) * 100)}%` }"></div>
               </div>
             </td>
           </tr>

@@ -228,13 +228,6 @@ details {
   text-align: left;
   width: 100%;
 }
-input {
-  background: var(--s2);
-  color: inherit;
-  border: 1px solid var(--b1);
-  border-radius: 5px;
-  padding: 5px;
-}
 .flag {
   color: var(--warn);
   font-weight: 600;

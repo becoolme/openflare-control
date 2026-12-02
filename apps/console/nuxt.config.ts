@@ -9,7 +9,7 @@ export default defineNuxtConfig({
   ssr: false,
   devtools: { enabled: false },
   telemetry: false,
-  css: [fromHere('./app/assets/css/console.css')],
+  css: [fromHere('./app/assets/css/console.css'), fromHere('./app/assets/css/controls.css')],
   app: {
     head: {
       title: 'OpenFlare',

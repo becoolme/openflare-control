@@ -157,10 +157,10 @@ async function submitDelete() {
         <div class="dlg" role="dialog" style="width: 420px">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create config</div>
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <input v-model="createName" placeholder="config name" autofocus style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
-<input v-model="createOrigin" placeholder="postgres://host:5432/dbname" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
-            <input v-model="createUser" placeholder="database username" autocomplete="off" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
-            <input v-model="createPassword" placeholder="database password" type="password" autocomplete="new-password" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+            <input v-model="createName" placeholder="config name" autofocus />
+<input v-model="createOrigin" placeholder="postgres://host:5432/dbname" />
+            <input v-model="createUser" placeholder="database username" autocomplete="off" />
+            <input v-model="createPassword" placeholder="database password" type="password" autocomplete="new-password" />
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
