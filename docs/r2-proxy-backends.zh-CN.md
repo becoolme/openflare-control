@@ -1,12 +1,12 @@
 # R2 建桶时选择代理后端
 
-状态：已记录，待实现。适用于控制台、管理 API 和目标 cell。
+控制台、plane、cell-controller 和 vrt-provider 已接通。当前实现需要配套构建两个仓库；公开发行镜像仍使用既有版本。
 
 创建 OpenFlare R2 桶时，管理员可以沿用 cell 默认存储，或为这个逻辑桶指定 **Cloudflare R2** 或 **Amazon S3** 作为代理后端。同一 cell 内的两个桶可以选择不同后端。Worker 仍然通过 `env.BUCKET` 读写，控制台对象浏览器和 CLI 也使用这个逻辑桶。远端故障时操作返回错误，避免静默写到默认存储后产生两份数据。
 
 ## 已验证的前置条件
 
-在本分支新建默认后端桶时，plane 为桶分配独立物理 ID，并把按桶名声明的 Worker 绑定固定到该 ID。内置 Silo 已通过管理端与真实 Worker 的双向二进制和元数据测试。逐桶代理仍待 openflare provider 接入。代理实现应以该物理 ID 作为挂载键，供对象浏览器、Worker 和统计共用。升级前的桶可能分别在逻辑名和物理 ID 下存有对象，管理员确认并完成迁移后才能接管这类数据。[实测记录](workers-parity.zh-CN.md) · [旧数据迁移方案](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
+在本分支新建默认后端桶时，plane 为桶分配独立物理 ID，并把按桶名声明的 Worker 绑定固定到该 ID。内置 Silo 已通过管理端与真实 Worker 的双向二进制和元数据测试。新代理桶使用独立的 `ofp-` 物理 ID。provider 和 cell-controller 按该 ID 与团队解析同一份映射，供对象浏览器、Worker 和统计共用。升级前的桶可能分别在逻辑名和物理 ID 下存有对象，管理员确认并完成迁移后才能接管这类数据。[实测记录](workers-parity.zh-CN.md) · [旧数据迁移方案](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
 
 ## 创建体验
 
@@ -24,18 +24,18 @@
 
 ## 配置、凭据和数据寿命
 
-- 管理 API 的创建请求增加可选的后端类型、目标位置、前缀和写入专用凭据字段。查询接口仅返回非敏感配置、凭据是否已设置、探测结果和当前生效版本。凭据按团队隔离、加密存储；日志、审计事件、Worker 环境和公开部署制品均不得包含密钥。
+- 管理 API 的创建请求增加可选的后端类型、目标位置、前缀和写入专用凭据字段。桶列表返回公开目标、状态、上次探测结果及时间。凭据按团队隔离、加密存储；日志、审计事件、Worker 环境和公开部署制品均不得包含密钥。
 - Cloudflare R2 使用目标桶对应管辖区的 endpoint。Amazon S3 列举对象所需的权限授权到桶，读、写、删对象的权限限定到挂载前缀；分片上传涉及的列举和中止权限按实际调用单列。连接测试分别记录列举成功和读写成功，页面可区分两者。[Cloudflare R2 数据位置](https://developers.cloudflare.com/r2/reference/data-location/) · [S3 操作与权限对照](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html)
 - 上线后可轮换凭据。目标 cell 验证新凭据并确认已应用，再切换活跃版本。失败时保留原配置。账户、远端桶、区域和前缀固定；迁移数据作为独立操作，避免编辑设置后旧数据突然不可见。
 - 解除代理挂载只移除 OpenFlare 的映射，保留远端桶及其中的数据。仍有 Worker 引用时先提示解除绑定。通过对象浏览器或 Worker 显式删除某个对象仍会删除远端对应对象。创建及解除挂载无需远端建桶、删桶权限。
 
-分片上传和已入队的对象操作绑定到创建时的挂载 ID。解除挂载后，旧 upload ID 或延迟到达的重试不能访问同名新桶。若仍有分片上传，控制台列出未完成数量，让管理员先完成或中止，再解除挂载。凭据轮换保留挂载 ID，未完成上传可以使用新凭据继续。
+分片上传和已入队的对象操作绑定到创建时的挂载 ID。解除挂载后，旧 upload ID 或延迟到达的重试不能访问同名新桶。若发现未完成的分片上传，挂载恢复就绪，列表显示 `unfinished-uploads`；完成或中止上传后可以重试解除挂载。凭据轮换保留挂载 ID，未完成上传可以使用新凭据继续。
 
-解除挂载后保留挂载 ID、原团队和远端前缀的归属记录，移除访问凭据。建桶表单默认给新桶分配新前缀。选择已有前缀时，目标 cell 先检查其中是否已有对象；有内容且无已知归属的前缀进入独立的数据导入流程。原团队重新接入时选择历史挂载、提交新凭据并重新探测。验证时用两个团队和同一个远端桶，确认前一团队解除挂载后，后一团队无法通过新建逻辑桶看到保留的对象。
+解除挂载后保留挂载 ID、原团队和远端前缀的归属记录，移除访问凭据。建桶表单默认给新桶分配新前缀。选择已有前缀时，目标 cell 先检查其中是否已有对象；已有内容的前缀会拒绝激活。当前版本保留已解除挂载的前缀；历史挂载重接与外部数据导入属于后续需求。验证时用两个团队和同一个远端桶，确认前一团队解除挂载后，后一团队无法通过新建逻辑桶看到保留的对象。
 
-## 管理 API 草案
+## 管理 API
 
-沿用 `POST /api/v1/cells/{cellId}/r2/buckets`。现有请求传 `teamId` 和 `bucketName`。以下为**拟新增**的 S3 请求字段示例，凭据值仅作占位。Cloudflare R2 使用 `type: "cloudflare-r2"`，将 `region` 换为 `accountId` 和可选的 `jurisdiction`。[现有建桶接口](../apps/plane/src/admin/services/r2.ts)
+沿用 `POST /api/v1/cells/{cellId}/r2/buckets`。现有请求传 `teamId` 和 `bucketName`。以下为 S3 建桶请求示例，凭据值仅作占位。Cloudflare R2 使用 `type: "cloudflare-r2"`，将 `region` 换为 `accountId` 和可选的 `jurisdiction`。[现有建桶接口](../apps/plane/src/admin/services/r2.ts)
 
 ```json
 {
@@ -54,23 +54,69 @@
 }
 ```
 
-同名创建遇到同一映射时返回已有配置及其状态。若远端桶、前缀或后端发生变化，返回冲突。重送创建请求不能更新凭据，凭据轮换单独提交。返回值包含逻辑桶 ID、后端类型、目标位置、配置版本及应用状态；cell 离线时显示“等待应用”，失败时显示上次探测时间和脱敏原因。
+同名创建遇到同一映射时返回已有配置及其状态。若远端桶、前缀或后端发生变化，返回冲突。重送创建请求不能更新凭据，凭据轮换单独提交。返回值包含桶 ID、后端类型、目标位置及状态；cell 离线时显示“等待应用”，失败时显示上次探测时间和脱敏原因。
 
-默认前缀包含独立挂载 ID。删除后以同名重建，会分配新的默认前缀。使用者如希望重新接入保留的数据，需要明确选择原挂载并通过归属校验。并发创建在数据库中按远端桶串行校验前缀，覆盖同一安装内的所有团队和 cell。轮换后的凭据仍指向同一映射；不能用 Access Key ID 区分两个物理桶。Cloudflare R2 按账户、管辖区和桶名识别目标；Amazon S3 按 AWS 分区和桶名识别目标，并用指定 Region 建立连接。冲突响应只说明目标前缀已被占用。[Amazon S3 桶命名空间](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html) · [Cloudflare R2 管辖区 endpoint](https://developers.cloudflare.com/r2/reference/data-location/)
+默认前缀包含独立挂载 ID。删除后以同名重建，会分配新的默认前缀。保留的远端数据可通过原服务访问。并发创建在数据库中按远端桶串行校验前缀，覆盖同一安装内的所有团队和 cell。轮换后的凭据仍指向同一映射；不能用 Access Key ID 区分两个物理桶。Cloudflare R2 按账户、管辖区和桶名识别目标；Amazon S3 按 AWS 分区和桶名识别目标，并用指定 Region 建立连接。冲突响应只说明目标前缀已被占用。[Amazon S3 桶命名空间](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html) · [Cloudflare R2 管辖区 endpoint](https://developers.cloudflare.com/r2/reference/data-location/)
 
-## 实施位置
+| 请求                            | 行为                                                                                                                                                        |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /r2/backend-tests`        | 请求体 `{teamId, backend, writeTest?}`。返回 `202 {data:{opId,prefix}}`。默认列举，显式读写测试会写入唯一对象、读回并删除。临时凭据限时十分钟，ACK 后清除。 |
+| `GET /r2/buckets?teamId=…`      | 返回公开的 `backend`、`backend_state`、`last_probe`、`checked_at`。默认桶的后端字段为 null。                                                                |
+| `POST /r2/buckets/{name}/probe` | 空对象发起重试；传 `{credentials:{accessKeyId,secretAccessKey}}` 轮换。新凭据通过读写探测后生效，失败时已连接的挂载继续使用原凭据。                         |
+| `DELETE /r2/buckets/{name}`     | 活跃 Worker 引用返回 409；已连接的代理桶返回 202 和 opId。cell 检查该前缀未完成的上传，成功后移除映射并清除凭据，保留远端对象。                             |
+| `GET /ops/{opId}?waitMs=10000`  | 获取 cell 任务的状态、结果及脱敏错误。解除挂载成功的结果含 `emptyUploads:true`。                                                                            |
 
-1. **openflare-control** 在桶记录中保存代理映射、密文引用及版本，补创建表单、详情、测试连接和凭据轮换。控制面按 team、cell 和桶的稳定标识下发配置，分别记录探测结果与 cell 应用状态。旧 cell 若不支持逐桶映射应拒绝激活该配置。
-2. **openflare** 在 R2 provider 增加逐桶 backend 解析，用同一映射处理 Worker binding、管理 op、统计扫描及 multipart 全生命周期。现有 S3 适配器按配置使用物理桶、拼接内部前缀，并从专有元数据恢复 R2 对象。需抽出寻址与前缀转换，保留默认后端的既有格式，确保 list 游标、范围读取及分片恢复使用原映射。[锁定版本的 S3 适配器](https://github.com/becoolme/openflare/blob/6e63a106b4e9bf5851386b6ced62686fb428b1a5/vrt-provider/src/r2/s3.rs)
-3. **workerd** 初版沿用现有 R2 binding 协议。若实测某后端无法兑现条件写、校验和或分片语义，应在能力表标注限制，并返回明确错误，避免向应用报告虚假成功。
+以上路径均以 `/api/v1/cells/{cellId}` 开头。S3 需允许按前缀列举和对象读写删除。解除挂载时还需要列举该前缀的 multipart uploads。未能确认上传状态时保留挂载。运维在隔离环境为 S3 分支指定 `VRT_R2_MOUNT_S3_ENDPOINT` 时，cell 在内部按页列举上传、匹配前缀，兼容 Silo 的精确 key 过滤行为；预算内无法扫描完毕时保留挂载。
 
-## 验收
+## 配套部署
 
-- 在一个 cell 中分别挂载真实 Cloudflare R2 和 Amazon S3。对相同逻辑 key 写入不同字节，经 Worker、控制台和 CLI 交叉读回，并从两个远端核对物理位置、摘要及隔离。
-- 两种后端分别验证二进制、空对象、head、range、list 分页、元数据、条件写、分片完成和中止。保留每个后端实际支持的结果。
-- 验证错误区域、拒绝访问、前缀冲突、凭据轮换失败和 cell 离线。确认没有静默回退、越界枚举或密钥回显。解除挂载后从远端确认数据还在。
-- 在分片上传中途轮换凭据并完成上传；另一次上传显式中止后解除挂载，用同名新桶重放旧请求，确认新桶内容保持原样。
-- cell 离线时创建代理桶，核对 API 与页面均显示等待应用。此时尝试绑定并发布 Worker、上传对象，确认默认存储无写入；cell 恢复后复用原挂载完成首次读写。
-- 升级已有安装并通过旧客户端建桶，验证默认后端的旧对象仍可读取。
+在 all-in-one 开发环境中，把本次修改的 openflare checkout 放在控制台仓库旁边，或将 `OPENFLARE_DIR` 指向它。按开发 overlay 的说明准备对应架构的 workerd，用已有安装环境运行：
 
-关联对照：[控制台功能差异](workers-parity.zh-CN.md) · [Worker 与绑定 API 差异](workers-api-parity.zh-CN.md)。
+```sh
+docker compose -f docker-compose.all-in-one.yml -f docker-compose.all-in-one.dev.yml up -d --build
+```
+
+运行时需要同时更新 plane、console、cell-controller 和 vrt-provider。后两者通过 `VRT_R2_MOUNTS_URL` 与 cell token 解析按团队隔离的挂载。cell-controller 通过 `VRT_R2_PROVIDER_READY_URLS` 检查目标 cell 中服务 Worker 的所有 provider 实例。自定义编排须配置相同的解析地址、token 文件及这些就绪探针。遇到远端或控制面不可达，代理操作返回错误。[开发 overlay](../docker-compose.all-in-one.dev.yml)
+
+## 复跑端到端验证
+
+在隔离 cell 中准备两个专用的已有桶、可写的前缀、Node 24、Playwright Chromium 和支持 `--aws-sigv4` 的 curl。将以下结构写入权限 0600 的本地 JSON。测试会创建团队和 Worker，并用每次运行独立的前缀核对远端对象。
+
+```json
+{
+  "plane": "http://127.0.0.1:8787",
+  "console": "http://127.0.0.1:8788",
+  "ingress": "http://127.0.0.1:8080",
+  "cell": "local",
+  "admin": "<plane admin token>",
+  "consolePassword": "<console password>",
+  "targets": [
+    {
+      "type": "cloudflare-r2",
+      "accountId": "<account-id>",
+      "bucket": "<r2-test-bucket>",
+      "directEndpoint": "https://<account-id>.r2.cloudflarestorage.com",
+      "credentials": { "accessKeyId": "<id>", "secretAccessKey": "<secret>" }
+    },
+    {
+      "type": "s3",
+      "region": "us-east-1",
+      "bucket": "<s3-test-bucket>",
+      "directEndpoint": "https://s3.us-east-1.amazonaws.com",
+      "credentials": { "accessKeyId": "<id>", "secretAccessKey": "<secret>" }
+    }
+  ]
+}
+```
+
+```sh
+node scripts/verify-r2-proxy.mjs /path/to/private-fixture.json
+```
+
+2026-12-02 的联调使用个人 Cloudflare 账户的真实 R2 和本地 Silo 的 S3 API。控制台建桶后，真实 Worker 向两个挂载中的相同 key 写入不同的二进制数据；管理 API 读回字节和元数据，独立 SigV4 请求直读远端。管理端写入后 Worker 也能读回。两端均已验证范围读取、读写连接探测、错误候选凭据保留原访问、轮换后完成分片上传、显式中止上传，以及解除挂载后保留远端对象。测试还在两个后端直接发起分片上传，确认解除挂载会被拦下；中止上传后再次解除挂载成功。Amazon 托管端点、各管辖区、独立 CLI 以及所有条件请求的兼容性仍需分项验收。[端到端脚本](../scripts/verify-r2-proxy.mjs)
+
+## 后续验收
+
+- 在 AWS 托管 S3 的通用桶重复同一套验收，并独立检查错误 Region、IAM 拒绝和 AWS 分区。
+- 对两种后端补充空对象、分页、校验和、条件请求矩阵及旧 upload ID 重放；验证 CLI 与控制台对象浏览器。
+- 完成历史挂载按团队重新接入及外部数据导入设计后，再验证跨团队隔离和已有数据迁移。

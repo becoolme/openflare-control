@@ -907,3 +907,25 @@ begin
     end;
   end if;
 end $$;
+
+-- The retired mapping continues to reserve its prefix after detach. Only this
+-- table holds encrypted remote credentials; resource catalogues stay public-safe.
+create table if not exists plane_r2_mounts (
+  bucket_id text primary key,
+  cell_id text not null,
+  team_id text not null,
+  namespace text not null,
+  target jsonb not null,
+  credentials text,
+  version uuid not null,
+  probe_id uuid,
+  probe_key text unique,
+  next_credentials text,
+  state text not null check(state in ('pending','ready','failed','detached')),
+  checked_at timestamptz,
+  initialized boolean not null default false
+);
+alter table plane_r2_mounts add column if not exists last_probe text;
+create index if not exists plane_r2_mount_namespace on plane_r2_mounts(namespace);
+alter table plane_r2_mounts add column if not exists detach_op text;
+alter table plane_r2_mounts add column if not exists temporary_until timestamptz;

@@ -100,6 +100,135 @@ maybe('management API e2e', () => {
     return { status: res.status, body: text ? JSON.parse(text) : null }
   }
 
+  it('keeps proxy credentials scoped to a cell and admits only the verified mount incarnation', async () => {
+    const owner = 'proxy-' + suffix
+    const name = 'proxy-' + suffix
+    const root = base + '/r2/buckets'
+    await call('POST', '/api/v1/teams', { teamId: owner, name: owner })
+    const credentials = { accessKeyId: 'fixture-id', secretAccessKey: 'fixture-secret' }
+    const backend = {
+      type: 's3',
+      bucket: 'fixture-remote',
+      region: 'us-east-1',
+      prefix: 'tests/' + suffix + '/',
+      credentials,
+    }
+    const create = (bucketName: string, config = backend) =>
+      call('POST', root, { teamId: owner, bucketName, backend: config })
+    const transient = await call('POST', base + '/r2/backend-tests', {
+      teamId: owner,
+      backend,
+      writeTest: true,
+    })
+    expect(transient.status).toBe(202)
+    expect((await create(name)).status).toBe(409)
+    const {
+      rows: [temp],
+    } = await pool.query(
+      'select m.bucket_id,o.seq,o.payload from plane_r2_mounts m join plane_cell_ops o on o.id=m.probe_id::text where o.id=$1',
+      [transient.body.data.opId]
+    )
+    expect(temp.payload.writeTest).toBe(true)
+    expect(JSON.stringify(temp.payload)).not.toContain(credentials.secretAccessKey)
+    expect((await call('GET', root + '?teamId=' + owner)).body.data.buckets).toHaveLength(0)
+    await call('POST', '/api/internal/clusters/' + cell + '/vrt/cell-ops/ack', {
+      acks: [
+        {
+          seq: Number(temp.seq),
+          status: 'DONE',
+          result: { reachable: true, empty: true, readWrite: true },
+        },
+      ],
+    })
+    expect(
+      (await pool.query('select 1 from plane_r2_mounts where bucket_id=$1', [temp.bucket_id]))
+        .rowCount
+    ).toBe(0)
+    const first = await create(name)
+    expect(first.status).toBe(201)
+    const id = first.body.data.bucket.bucket_id
+    expect(id).toMatch(/^ofp-[0-9a-f]{26}$/)
+    expect((await create(name)).body.data.bucket.bucket_id).toBe(id)
+    expect((await create(name, { ...backend, region: 'us-west-2' })).status).toBe(409)
+    expect((await create(name + '-b', { ...backend, prefix: backend.prefix + 'b/' })).status).toBe(
+      409
+    )
+    const path = '/api/internal/clusters/' + cell + '/vrt/r2-mounts/'
+    const resolve = (key: string, team = owner) => call('GET', path + key + '?team=' + team)
+    expect((await resolve(id)).status).toBe(404)
+    expect(
+      (await call('POST', root + '/' + name + '/ops', { kind: 'R2_LIST', payload: {} })).status
+    ).toBe(409)
+    expect((await call('GET', root + '/' + name + '/stats')).status).toBe(409)
+    const probe = async () =>
+      (
+        await pool.query(
+          'select m.*,o.seq from plane_r2_mounts m join plane_cell_ops o on o.id=m.probe_id::text where m.bucket_id=$1',
+          [id]
+        )
+      ).rows[0]
+    const initial = await probe()
+    expect(initial.credentials).not.toContain(credentials.secretAccessKey)
+    expect((await resolve(initial.probe_key, 'unrelated')).status).toBe(404)
+    expect((await resolve(initial.probe_key)).body.secretAccessKey).toBe(
+      credentials.secretAccessKey
+    )
+    const ack = async (seq: string, reachable: boolean) =>
+      call('POST', '/api/internal/clusters/' + cell + '/vrt/cell-ops/ack', {
+        acks: [
+          {
+            seq: Number(seq),
+            status: reachable ? 'DONE' : 'FAILED',
+            result: { reachable, empty: true, readWrite: reachable },
+          },
+        ],
+      })
+    await ack(initial.seq, true)
+    expect((await resolve(id)).body.region).toBe('us-east-1')
+    const rotate = () =>
+      call('POST', root + '/' + name + '/probe', {
+        credentials: { ...credentials, secretAccessKey: 'replacement' },
+      })
+    await rotate()
+    const older = await probe()
+    await rotate()
+    const newer = await probe()
+    await ack(older.seq, true)
+    await ack(newer.seq, false)
+    expect((await resolve(id)).body.secretAccessKey).toBe(credentials.secretAccessKey)
+    await rotate()
+    const superseded = await probe()
+    await call('POST', root + '/' + name + '/probe', {})
+    const readOnly = await probe()
+    expect((await resolve(readOnly.probe_key)).body.secretAccessKey).toBe(
+      credentials.secretAccessKey
+    )
+    await ack(superseded.seq, true)
+    await ack(readOnly.seq, true)
+    expect((await resolve(id)).body.secretAccessKey).toBe(credentials.secretAccessKey)
+    await rotate()
+    await ack((await probe()).seq, true)
+    expect((await resolve(id)).body.secretAccessKey).toBe('replacement')
+    expect(JSON.stringify((await call('GET', root)).body)).not.toContain('replacement')
+    const detach = async (emptyUploads: boolean) => {
+      const request = await call('DELETE', root + '/' + name)
+      expect(request.status).toBe(202)
+      expect((await create(name)).body.data.bucket.backend_state).toBe('detaching')
+      const {
+        rows: [op],
+      } = await pool.query('select seq from plane_cell_ops where id=$1', [request.body.data.opId])
+      expect((await resolve(id)).status).toBe(404)
+      await call('POST', '/api/internal/clusters/' + cell + '/vrt/cell-ops/ack', {
+        acks: [{ seq: Number(op.seq), status: 'DONE', result: { emptyUploads } }],
+      })
+    }
+    await detach(false)
+    expect((await resolve(id)).body.secretAccessKey).toBe('replacement')
+    await detach(true)
+    expect((await resolve(id)).status).toBe(404)
+    expect((await create(name)).status).toBe(409)
+  })
+
   it('paginates matching worker logs without losing timestamp ties and tails newer inserts', async () => {
     const target = `${cell}-log-page`
     try {

@@ -359,12 +359,14 @@ services:
 
   cell-controller:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}}
     # Shares vrt-host's netns: [[pods]].readyz is loopback-only and the
     # delivery dir is on the shared cell-run volume.
     network_mode: 'service:vrt-host'
     environment:
       VRT_KVROCKS_URL: ${VRT_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
+      VRT_R2_PROVIDER_READY_URLS: http://127.0.0.1:9493/readyz/r2-mounts
+      VRT_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${VRT_CELL_ID:-local}/vrt/r2-mounts
       VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
       VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
       # Must equal the vrt-host service value — the fan-out executor
@@ -408,7 +410,7 @@ services:
 
   vrt-provider:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}}
     entrypoint: ['/usr/local/bin/vrt-provider', '--config', '/etc/vrt/vrt-provider.toml']
     # Hyperdrive egress terminates on the pod loopback beside the workers.
     # Match the Kubernetes one-pod shape: without this, pgProxy listens on a
@@ -416,6 +418,7 @@ services:
     network_mode: 'service:vrt-host'
     environment:
       VRT_KVROCKS_URL: ${VRT_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
+      VRT_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${VRT_CELL_ID:-local}/vrt/r2-mounts
       VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
       VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
     volumes:

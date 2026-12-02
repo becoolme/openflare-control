@@ -160,7 +160,19 @@ export interface D1DatabaseInfo {
   created_at: string
 }
 
+export interface R2MountTarget {
+  type: 's3' | 'cloudflare-r2'
+  bucket: string
+  prefix?: string
+  region?: string
+  accountId?: string
+  jurisdiction?: string
+}
 export interface R2BucketInfo {
+  backend?: R2MountTarget | null
+  backend_state?: 'pending' | 'ready' | 'failed' | 'detaching' | null
+  last_probe?: string | null
+  checked_at?: string | null
   shared_storage?: boolean
   bucket_name: string
   bucket_id: string
@@ -737,10 +749,15 @@ export function apiDeleteKv(cell: string, namespaceId: string) {
   })
 }
 
-export function apiCreateR2(cell: string, teamId: string, name: string) {
+export function apiCreateR2(
+  cell: string,
+  teamId: string,
+  name: string,
+  backend?: R2MountTarget & { credentials: { accessKeyId: string; secretAccessKey: string } }
+) {
   return consoleApi<{ bucket: R2BucketInfo }>(`/api/v1/cells/${enc(cell)}/r2/buckets`, {
     method: 'POST',
-    body: { teamId, bucketName: name },
+    body: { teamId, bucketName: name, backend },
   })
 }
 

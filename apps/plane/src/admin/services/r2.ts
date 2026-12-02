@@ -15,6 +15,14 @@ import {
   teamId,
 } from '../context.js'
 
+import {
+  mountTarget,
+  mountNamespace,
+  queueMountProbe,
+  r2Backend,
+  mountCredentials,
+} from '../../r2Mounts.js'
+
 const R2_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE'] as const
 
 /**
@@ -81,9 +89,9 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId')
     const list = await rows(
       deps,
-      `select bucket_name, bucket_id, team_id, cluster_id, shared_storage, created_at from plane_r2_buckets
-        where cluster_id=$1 and ($2::text is null or team_id=$2)
-        order by team_id, bucket_name`,
+      `select b.*, m.target as backend,case when m.detach_op is not null then 'detaching' else m.state end as backend_state,m.checked_at,m.last_probe,m.probe_id as probe_id from plane_r2_buckets b left join plane_r2_mounts m using(bucket_id)
+        where b.cluster_id=$1 and ($2::text is null or b.team_id=$2)
+        order by b.team_id, bucket_name`,
       [c.req.param('cellId'), team ?? null]
     )
     return c.json({ data: { buckets: list } })
@@ -96,6 +104,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         .object({
           teamId,
           bucketName: z.string().min(3).max(63),
+          backend: r2Backend.optional(),
         })
         .strict(),
       await readJson(c)
@@ -104,19 +113,164 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       throw new VrtControlError(400, 'Invalid bucket name')
     }
     await requireTeam(deps, body.teamId)
-    const physical = `vrt-${generatedId(randomUUID())}`
-    await deps.pool.query(
-      `insert into plane_r2_buckets (bucket_name, bucket_id, team_id, cluster_id, shared_storage)
-       values ($1,$2,$3,$4,true) on conflict (bucket_name) do nothing`,
-      [body.bucketName, physical, body.teamId, cell]
-    )
-    const [bucket] = await rows(deps, 'select * from plane_r2_buckets where bucket_name=$1', [
-      body.bucketName,
-    ])
-    if (!bucket || bucket.team_id !== body.teamId || bucket.cluster_id !== cell) {
-      throw new VrtControlError(409, 'Bucket name is already owned by another team or cell')
+    const db = await deps.pool.connect()
+    try {
+      await db.query('begin')
+      await db.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+        'r2:' + body.bucketName,
+      ])
+      const physical = (body.backend ? 'ofp-' : 'vrt-') + generatedId(randomUUID())
+      const inserted = await db.query(
+        `insert into plane_r2_buckets (bucket_name,bucket_id,team_id,cluster_id,shared_storage)
+           values ($1,$2,$3,$4,true) on conflict(bucket_name) do nothing`,
+        [body.bucketName, physical, body.teamId, cell]
+      )
+      const {
+        rows: [bucket],
+      } = await db.query('select * from plane_r2_buckets where bucket_name=$1', [body.bucketName])
+      if (bucket.team_id !== body.teamId || bucket.cluster_id !== cell)
+        throw new VrtControlError(409, 'Bucket name already in use')
+      const target = body.backend ? mountTarget(body.backend, bucket.bucket_id) : null
+      if (body.backend && inserted.rowCount) {
+        const ns = mountNamespace(body.backend)
+        await db.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['r2-remote:' + ns])
+        const overlap = await db.query(
+          `select 1 from plane_r2_mounts where (temporary_until is null or temporary_until>now()) and namespace=$1 and
+          (starts_with(target->>'prefix',$2) or starts_with($2,target->>'prefix')) limit 1`,
+          [ns, target!.prefix]
+        )
+        if (overlap.rowCount) throw new VrtControlError(409, 'Remote prefix already in use')
+        await db.query(
+          `insert into plane_r2_mounts(bucket_id,cell_id,team_id,namespace,target,credentials,version,state)
+          values($1,$2,$3,$4,$5,$6,$7,'pending')`,
+          [
+            physical,
+            cell,
+            body.teamId,
+            ns,
+            target,
+            deps.secrets.encrypt(JSON.stringify(body.backend.credentials)),
+            randomUUID(),
+          ]
+        )
+        await queueMountProbe(db, cell, body.teamId, physical)
+      }
+      const {
+        rows: [mount],
+      } = await db.query(
+        `select target,case when detach_op is null then state else 'detaching' end as state,
+                target=$2::jsonb as same from plane_r2_mounts where bucket_id=$1`,
+        [bucket.bucket_id, target]
+      )
+      if ((mount && !mount.same) || (!mount && target))
+        throw new VrtControlError(409, 'Existing bucket has a different backend')
+      await db.query('commit')
+      return c.json(
+        {
+          data: {
+            bucket: {
+              ...bucket,
+              backend: mount?.target ?? null,
+              backend_state: mount?.state ?? null,
+            },
+          },
+        },
+        201
+      )
+    } catch (e) {
+      await db.query('rollback')
+      throw e
+    } finally {
+      db.release()
     }
-    return c.json({ data: { bucket } }, 201)
+  })
+
+  app.post('/api/v1/cells/:cellId/r2/backend-tests', async (c) => {
+    const cell = c.req.param('cellId')
+    const body = parse(
+      z.object({ teamId, backend: r2Backend, writeTest: z.boolean().default(false) }).strict(),
+      await readJson(c)
+    )
+    await requireTeam(deps, body.teamId)
+    const db = await deps.pool.connect()
+    try {
+      await db.query('begin')
+      const id = 'ofp-' + generatedId(randomUUID())
+      const target = mountTarget(body.backend, id)
+      const ns = mountNamespace(body.backend)
+      await db.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['r2-remote:' + ns])
+      const overlap = await db.query(
+        `select 1 from plane_r2_mounts where (temporary_until is null or temporary_until>now()) and namespace=$1 and
+        (starts_with(target->>'prefix',$2) or starts_with($2,target->>'prefix')) limit 1`,
+        [ns, target.prefix]
+      )
+      if (overlap.rowCount) throw new VrtControlError(409, 'Remote prefix already in use')
+      await db.query(
+        `insert into plane_r2_mounts(bucket_id,cell_id,team_id,namespace,target,credentials,version,state,temporary_until)
+          values($1,$2,$3,$4,$5,$6,$7,'pending',now()+interval '10 minutes')`,
+        [
+          id,
+          cell,
+          body.teamId,
+          ns,
+          target,
+          deps.secrets.encrypt(JSON.stringify(body.backend.credentials)),
+          randomUUID(),
+        ]
+      )
+      const opId = await queueMountProbe(db, cell, body.teamId, id, body.writeTest)
+      await db.query(
+        "update plane_cell_ops set expires_at=now()+interval '10 minutes' where id=$1",
+        [opId]
+      )
+      await db.query('commit')
+      return c.json({ data: { opId, prefix: target.prefix } }, 202)
+    } catch (e) {
+      await db.query('rollback')
+      throw e
+    } finally {
+      db.release()
+    }
+  })
+
+  app.post('/api/v1/cells/:cellId/r2/buckets/:bucketName/probe', async (c) => {
+    const cell = c.req.param('cellId')
+    const body = parse(
+      z
+        .object({ credentials: mountCredentials.optional(), writeTest: z.boolean().optional() })
+        .strict(),
+      await readJson(c)
+    )
+    const db = await deps.pool.connect()
+    try {
+      await db.query('begin')
+      const {
+        rows: [m],
+      } = await db.query(
+        `select m.bucket_id,m.team_id from plane_r2_mounts m join plane_r2_buckets b using(bucket_id)
+        where b.bucket_name=$1 and m.cell_id=$2 and m.detach_op is null for update of m`,
+        [c.req.param('bucketName'), cell]
+      )
+      if (!m) throw new VrtControlError(404, 'Proxy bucket not found')
+      await db.query('update plane_r2_mounts set next_credentials=$2 where bucket_id=$1', [
+        m.bucket_id,
+        body.credentials ? deps.secrets.encrypt(JSON.stringify(body.credentials)) : null,
+      ])
+      const opId = await queueMountProbe(
+        db,
+        cell,
+        m.team_id,
+        m.bucket_id,
+        Boolean(body.credentials) || body.writeTest === true
+      )
+      await db.query('commit')
+      return c.json({ data: { queued: true, opId } }, 202)
+    } catch (e) {
+      await db.query('rollback')
+      throw e
+    } finally {
+      db.release()
+    }
   })
 
   app.delete('/api/v1/cells/:cellId/r2/buckets/:bucketName', async (c) => {
@@ -144,6 +298,28 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         )
         if (serving.rowCount)
           throw new VrtControlError(409, 'A selected Worker version references this R2 bucket')
+        const {
+          rows: [mount],
+        } = await client.query(
+          'select initialized,detach_op from plane_r2_mounts where bucket_id=$1 for update',
+          [bucket.bucket_id]
+        )
+        if (mount?.initialized) {
+          const opId = mount.detach_op ?? randomUUID()
+          if (!mount.detach_op) {
+            const probeKey = 'ofp_probe_' + generatedId(opId)
+            await client.query(
+              `update plane_r2_mounts set detach_op=$2,probe_key=$3,probe_id=null,next_credentials=null where bucket_id=$1`,
+              [bucket.bucket_id, opId, probeKey]
+            )
+            await client.query(
+              `insert into plane_cell_ops(id,cell_id,resource_key,kind,payload) values($1,$2,$3,'R2_PROXY_DETACH',$4)`,
+              [opId, cell, bucket.bucket_id, { tenantId: bucket.team_id, bucketId: probeKey }]
+            )
+          }
+          await client.query('commit')
+          return c.json({ data: { opId, channel: 'cell' } }, 202)
+        }
         await client.query(
           'insert into plane_retired_r2_buckets(bucket_id,bucket_name,cluster_id,team_id) values($1,$2,$3,$4)',
           [bucket.bucket_id, name, cell, bucket.team_id]
@@ -153,6 +329,10 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         cell,
         bucket.bucket_id,
       ])
+      await client.query(
+        "update plane_r2_mounts set state='detached',credentials=null,next_credentials=null,probe_key=null,probe_id=null where bucket_id=$1",
+        [bucket.bucket_id]
+      )
       await client.query('delete from plane_r2_buckets where bucket_id=$1', [bucket.bucket_id])
       await client.query('commit')
       return c.json({ data: { deleted: true } })
@@ -184,12 +364,19 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
     }
     const opId = randomUUID()
     const inserted = await deps.pool.query(
-      `with bucket as (select team_id,bucket_id from plane_r2_buckets where bucket_name=$1 and cluster_id=$2 for share)
+      `with bucket as (select b.team_id,b.bucket_id from plane_r2_buckets b where bucket_name=$1 and cluster_id=$2 and not exists(select 1 from plane_r2_mounts m where m.bucket_id=b.bucket_id and (not initialized or detach_op is not null)) for share)
        insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at)
        select $3,$2,null,bucket.bucket_id,$4,$5::jsonb||jsonb_build_object('tenantId',bucket.team_id,'bucketId',bucket.bucket_id),to_timestamp($6::double precision) from bucket`,
       [name, cell, opId, body.kind, r2CellPayload(body.kind, body.payload), body.expiresAt ?? null]
     )
-    if (!inserted.rowCount) throw new VrtControlError(404, 'R2 bucket not found')
+    if (!inserted.rowCount) {
+      const found = await deps.pool.query(
+        'select 1 from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
+        [name, cell]
+      )
+      if (found.rowCount) throw new VrtControlError(409, 'R2 proxy backend is not ready')
+      throw new VrtControlError(404, 'R2 bucket not found')
+    }
     return c.json({ data: { opId, channel: 'cell' } }, 202)
   })
 
