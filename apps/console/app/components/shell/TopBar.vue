@@ -204,6 +204,7 @@ function goFirst() {
               v-for="item in paletteItems"
               :key="item.to"
               href="#"
+              class="pal-item"
               style="
                 display: flex;
                 gap: 10px;
@@ -229,3 +230,21 @@ function goFirst() {
     </Teleport>
   </header>
 </template>
+
+<style>
+.pal-item,
+.pal-item:visited {
+  color: inherit;
+  text-decoration: none;
+  font-size: 13.5px;
+}
+.pal-item:hover,
+.pal-item:focus-visible {
+  background: var(--b1);
+  outline: none;
+}
+.pal-item .kind {
+  color: var(--dim, inherit);
+  opacity: 0.7;
+}
+</style>
