@@ -205,6 +205,34 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 
+  /**
+   * Cell-wide view of custom hostnames needing their own certificate: verified,
+   * route-enabled, and outside the platform wildcard's single-label coverage.
+   * The TLS materializer consumes this — platform-suffix hostnames are already
+   * covered by the DNS-01 wildcard and must not burn per-host ACME budget.
+   */
+  app.get('/api/v1/cells/:cellId/hostnames/external', async (c) => {
+    const cell = c.req.param('cellId')
+    const base = deps.defaultWorkerDomain?.toLowerCase()
+    const list = await rows(
+      deps,
+      `select distinct h.hostname from plane_hostnames h
+         join plane_workers w on w.id=h.worker_id
+        where w.cluster_id=$1 and h.kind='CUSTOM' and h.status='VERIFIED' and h.route_enabled
+        order by h.hostname`,
+      [cell]
+    )
+    const hostnames = list
+      .map((r) => String(r.hostname).toLowerCase())
+      .filter((hostname) => {
+        if (!base) return true
+        if (!hostname.endsWith('.' + base)) return true
+        // Single-label subdomains of the platform base are wildcard-covered.
+        return hostname.slice(0, -(base.length + 1)).includes('.')
+      })
+    return c.json({ data: { hostnames } })
+  })
+
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames', async (c) => {
     const cell = c.req.param('cellId')
     const id = worker(c)

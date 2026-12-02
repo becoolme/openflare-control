@@ -53,9 +53,16 @@
 # Security contract:
 # - The file provider is the only configuration provider. Do not add a
 #   container-runtime provider, Docker API endpoint, or Docker socket mount.
-# - DNS-01 is the only ACME challenge. The Traefik container environment must
-#   supply CF_ZONE_API_TOKEN_FILE and CF_DNS_API_TOKEN_FILE paths backed by
-#   compose file secrets; token contents never belong in this file.
+# - DNS-01 (resolver le) is the platform-zone challenge. The Traefik container
+#   environment must supply CF_ZONE_API_TOKEN_FILE and CF_DNS_API_TOKEN_FILE
+#   paths backed by compose file secrets; token contents never belong in this
+#   file.
+# - HTTP-01 (resolver le-http) exists only for customer custom domains, which
+#   are external zones DNS-01 can never prove. It must be referenced solely by
+#   exact-host routers generated from control-plane-verified hostnames (the
+#   tls-materializer contract) — never by wildcard, HostRegexp, or catch-all
+#   routers, because on-demand issuance for attacker-chosen names would burn
+#   the account's ACME rate budget.
 # - The Traefik API/dashboard remains disabled by omission. Do not expose it
 #   on the public edge.
 
@@ -106,6 +113,17 @@ certificatesResolvers:
       # @template:endif OPENFLARE_ACME_CA_SERVER_NAME
       dnsChallenge:
         provider: 'cloudflare'
+
+  # Exact-host HTTP-01 issuance for control-plane-verified custom domains only.
+  # The web entrypoint redirect does not intercept the ACME challenge path:
+  # Traefik answers /.well-known/acme-challenge/ internally before routing.
+  le-http:
+    acme:
+      email: '{{OPENFLARE_ACME_EMAIL}}'
+      storage: '/acme/acme.json'
+      caServer: '{{OPENFLARE_ACME_CA_SERVER}}'
+      httpChallenge:
+        entryPoint: web
 
 log:
   level: '{{TRAEFIK_LOG_LEVEL}}'

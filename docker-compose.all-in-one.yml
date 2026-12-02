@@ -681,6 +681,33 @@ services:
   # Before starting this profile, render the templates in
   # deploy/docker/all-in-one/traefik/ (the one-click installer does this):
   #   static config  -> $OPENFLARE_TRAEFIK_STATIC_CONFIG
+  tls-materializer:
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    restart: unless-stopped
+    depends_on:
+      plane:
+        condition: service_started
+    entrypoint: ['node', '/app/dist/tlsMaterializer.js']
+    # root, deliberately: the convergent writer must create files inside the
+    # root-owned host dynamic directory that Traefik reads. Its blast radius
+    # is exactly that directory plus a read-only plane inventory endpoint.
+    user: '0:0'
+    environment:
+      # Polls the plane over the internal network; the admin token arrives as
+      # a file secret, never a container env value.
+      PLANE_URL: http://plane:8787
+      PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
+      VRT_CELL_ID: local
+      TRAEFIK_DYNAMIC_DIR: /dynamic-out
+    secrets:
+      - plane_admin_token
+    volumes:
+      # rw by design: this service is the convergent writer of exact-host
+      # custom-domain routes. Traefik mounts the same directory read-only.
+      - source: ${OPENFLARE_TRAEFIK_DYNAMIC_DIR:-/var/lib/openflare/config/traefik-dynamic}
+        target: /dynamic-out
+        type: bind
+
   #   dynamic routes -> $OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml
   # Both bind mounts use create_host_path: false, so a missing render
   # fails `compose up` with "bind source path does not exist" instead of
