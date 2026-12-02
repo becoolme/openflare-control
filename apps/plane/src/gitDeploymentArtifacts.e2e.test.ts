@@ -15,6 +15,7 @@ import {
   type BundleStore,
   type RuntimeModuleType,
 } from 'openflare-control'
+import { collectRenderInputs } from './renderInputs.js'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
@@ -337,6 +338,11 @@ maybe('trusted-runner artifact deployment API', () => {
     expect(res.body.data.activated).toBe(true)
     expect(res.body.data.planeRevision).toBeGreaterThan(0)
     expect(res.body.data.job.status).toBe('VERIFYING')
+    const attribution = await pool.query(
+      "select row->>'createdById' as creator from plane_versions where version_id=$1",
+      [versionId]
+    )
+    expect(attribution.rows[0]?.creator).toBe(`git-job:${fixture.jobId}`)
 
     const [worker] = (
       await pool.query('select active_version_id from plane_workers where id=$1', [
@@ -492,6 +498,10 @@ maybe('trusted-runner artifact deployment API', () => {
   it('uses the same version/admission pipeline shape as the management deploy endpoint', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')
+    await pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb) || $2::jsonb where cell_id=$1",
+      [fixture.cell, { jsonBindings: true }]
+    )
     const bundle = makeBundle(`equivalence-${fixture.suffix}`)
     expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)
     await transition(fixture.jobId, 'DEPLOYING')
@@ -974,7 +984,13 @@ maybe('trusted-runner artifact deployment API', () => {
         deployed.body.data.planeRevision,
       ])
     ).rows as any[]
-    expect(JSON.stringify(publication.envelope)).toContain('"secretRef":"API_KEY"')
+    const secretBinding = publication.envelope.payload.tenants
+      .flatMap((t: any) => t.workers)
+      .find((w: any) => w.workerId === fixture.workerId)
+      .bindings.find((b: any) => b.name === 'API_KEY')
+    expect(secretBinding.type).toBe('secret')
+    const render = await collectRenderInputs(pool, fixture.cell, cipher)
+    expect(render.tenants[fixture.team]?.secrets[secretBinding.secretRef]).toBe(secretValue)
     expect(JSON.stringify(publication.envelope)).not.toContain(secretValue)
   })
 

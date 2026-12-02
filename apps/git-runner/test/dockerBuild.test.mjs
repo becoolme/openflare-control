@@ -1,3 +1,4 @@
+import { stageCapture } from '../lib/stageLogs.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -371,4 +372,103 @@ test('build timeout metadata carries the partial bounded tail', async () => {
     assert.equal(tail?.stdout, 'partial work')
     assert.equal(tail?.complete, false)
   }
+})
+
+test('build secrets travel only via stdin and ordinary diagnostics survive masking', async () => {
+  const value = "x.$(id)[]'\nsecret"
+  const encoded = Buffer.from(value).toString('base64')
+  const runner = fakeDockerRunner({
+    runResult: { stdout: 'compiled ' + value + ' ' + encoded, stderr: 'safe diagnostic' },
+  })
+  const request = {
+    job: testJob(),
+    repoDir: '/tmp/ofgit-job/repo',
+    artifactDir: '/tmp/ofgit-job/artifact',
+    buildEnvironment: [{ name: 'PUBLISH_KEY', secret: true, value }],
+  }
+  const outcome = await executorWith(runner).execute(request)
+  assert.equal(outcome.stdoutTail, 'compiled [redacted] [redacted]')
+  assert.equal(outcome.stderrTail, 'safe diagnostic')
+  const run = runner.calls.find((c) => c.args[0] === 'run')
+  assert.ok(run)
+  assert.ok(run.args.includes('--log-driver=none'))
+  assert.ok(run.args.includes('--interactive'))
+  assert.match(String(run.options.stdin), /export PUBLISH_KEY=/)
+  assert.equal(run.args.join(' ').includes('PUBLISH_KEY'), false)
+  assert.equal(JSON.stringify(run.options.env).includes('PUBLISH_KEY'), false)
+  assert.ok(runner.calls.filter((c) => c !== run).every((c) => c.options.stdin === undefined))
+  const truncated = fakeDockerRunner({
+    runResult: { stdout: 'partial x.$(id)', outputTruncated: true },
+  })
+  assert.deepEqual(await executorWith(truncated).execute(request), {
+    stdoutTail: '',
+    stderrTail: '',
+    outputTruncated: true,
+  })
+  await assert.rejects(
+    executorWith(runner).execute({
+      ...request,
+      buildEnvironment: [{ name: 'DOCKER_HOST', secret: false, value: 'invalid' }],
+    }),
+    /Invalid build environment/
+  )
+})
+
+test('archives both ends of a failed build with short, multiline and trusted credentials masked', async () => {
+  const env = [
+    { name: 'BUILD_KEY', secret: true, value: "a'b\nxyz" },
+    { name: 'SHORT', secret: true, value: 'q!' },
+  ]
+  const redactor = new Redactor([testInstallationToken])
+  const long = 'start ' + 'middle '.repeat(1000) + ' end'
+  const stdout = long + ' ' + env[0].value + ' ' + Buffer.from(env[0].value).toString('base64')
+  const stderr = 'failed q! ' + testInstallationToken
+  const runner = fakeDockerRunner({ runResult: { code: 2, stdout, stderr } })
+  /** @type {object[]} */
+  const captures = []
+  /** @type {import('../lib/stageLogs.mjs').RecordOutput} */
+  const recordOutput = async (stage, result) => {
+    captures.push({ stage, ...stageCapture(result, env, redactor) })
+  }
+  await assert.rejects(
+    executorWith(runner, redactor).execute({
+      job: testJob(),
+      repoDir: '/tmp/repo',
+      artifactDir: '/tmp/out',
+      buildEnvironment: env,
+      recordOutput,
+    }),
+    /exited with code 2/
+  )
+  assert.deepEqual(captures, [
+    {
+      stage: 'build',
+      stdout: long + ' [redacted] [redacted]',
+      stderr: 'failed [redacted] [redacted]',
+      truncated: false,
+    },
+  ])
+  assert.deepEqual(
+    stageCapture(
+      { stdout: 'partial ' + env[0].value.slice(0, 3), stderr: '', outputTruncated: true },
+      env,
+      redactor
+    ),
+    { stdout: '', stderr: '', truncated: true }
+  )
+})
+
+test('bounds archived bytes after masking and preserves complete UTF-8 characters', () => {
+  const value = '界'
+  const env = [{ name: 'HIDDEN', secret: true, value: '@' }]
+  const archived = stageCapture(
+    { stdout: '@'.repeat(40), stderr: value.repeat(1400000), outputTruncated: false },
+    env,
+    new Redactor()
+  )
+  assert.equal(archived.stdout, '[redacted]'.repeat(40))
+  assert.equal(archived.stderr.includes('�'), false)
+  assert.equal(archived.truncated, true)
+  const stored = Buffer.byteLength(archived.stdout) + Buffer.byteLength(archived.stderr)
+  assert.ok(stored <= 4 * 1024 * 1024 && stored > 4 * 1024 * 1024 - 3)
 })

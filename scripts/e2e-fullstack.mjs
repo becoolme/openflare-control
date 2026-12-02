@@ -55,7 +55,8 @@ const cell = `fullstack-${suffix}`
 const team = `t${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`
 const worker = 'edge'
 let assetsBinding = []
-const hostname = `app-${suffix}.fullstack.test`
+const workerDomain = `run-${suffix}.fullstack.test`
+const hostname = `${worker}.${workerDomain}`
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const q = (value) => JSON.stringify(value)
@@ -324,6 +325,7 @@ async function main() {
     PLANE_SECRETS_KEY: SECRETS_KEY,
     PLANE_BUNDLE_DIR: bundleDir,
     PLANE_ASSET_DIR: assetDir,
+    PLANE_DEFAULT_WORKER_DOMAIN: workerDomain,
   }
   const migrate = spawnSync('node', ['apps/plane/dist/migrate.js'], {
     cwd: ROOT,
@@ -351,13 +353,13 @@ async function main() {
     (await api('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: worker })).status,
     201
   )
-  assert.equal(
-    (
-      await api('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/hostnames`, {
-        hostname,
-      })
-    ).status,
-    201
+  const detail = await api('GET', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}`)
+  assert.equal(detail.status, 200)
+  assert.ok(
+    detail.body.data.hostnames.some(
+      (host) => host.hostname === hostname && host.kind === 'MANAGED' && host.status === 'VERIFIED'
+    ),
+    'worker creation must assign a verified hostname before ingress'
   )
 
   let manifestDigest = ''

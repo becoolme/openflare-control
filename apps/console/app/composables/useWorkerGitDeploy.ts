@@ -39,7 +39,8 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
   const { activeCell } = useCellSelection()
   const installations = ref<GitInstallationInfo[]>([])
   const binding = ref<GitRepositoryBindingInfo | null>(null)
-  const latestJob = ref<GitDeploymentJobInfo | null>(null)
+  const jobs = ref<GitDeploymentJobInfo[]>([])
+  const latestJob = computed(() => jobs.value[0] ?? null)
   const pending = ref(false)
   const unavailable = ref(false)
   const error = ref<string | null>(null)
@@ -112,7 +113,7 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
     consecutiveRefreshErrors = 0
     installations.value = []
     binding.value = null
-    latestJob.value = null
+    jobs.value = []
     pending.value = false
     unavailable.value = false
     error.value = null
@@ -134,7 +135,7 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
       clearTerminalRefresh()
       consecutiveRefreshErrors = 0
       binding.value = null
-      latestJob.value = null
+      jobs.value = []
       loadedScope = scopeKey
     }
     pending.value = true
@@ -149,7 +150,7 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
       if (disposed || seq !== refreshSeq) return
       installations.value = []
       binding.value = null
-      latestJob.value = null
+      jobs.value = []
       if (installationsError instanceof ConsoleApiError && installationsError.status === 404) {
         unavailable.value = true
       } else if (transportUnavailable(installationsError)) {
@@ -167,7 +168,7 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
     const priorJob = latestJob.value
     const [bindingResult, jobsResult] = await Promise.all([
       settle(apiGitBinding(scope.cell, scope.teamId, scope.name)),
-      settle(apiGitDeploymentJobs(scope.cell, scope.teamId, scope.name, 1)),
+      settle(apiGitDeploymentJobs(scope.cell, scope.teamId, scope.name, 25)),
     ])
     if (disposed || seq !== refreshSeq) return
 
@@ -193,7 +194,7 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
 
     if (jobsResult.value) {
       const nextJob = jobsResult.value.jobs[0] ?? null
-      latestJob.value = nextJob
+      jobs.value = jobsResult.value.jobs
       if (
         priorJob &&
         nextJob &&
@@ -206,10 +207,10 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
         scheduleTerminalRefresh(nextJob.deploymentId)
       }
     } else if (jobsResult.error instanceof ConsoleApiError && jobsResult.error.status === 404) {
-      latestJob.value = null
+      jobs.value = []
       unavailable.value = true
     } else if (transportUnavailable(jobsResult.error)) {
-      latestJob.value = null
+      jobs.value = []
       unavailable.value = true
     } else {
       // Preserve the last known job on a read error. It is clearly paired with
@@ -239,6 +240,7 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
     installations,
     activeInstallations,
     binding,
+    jobs,
     latestJob,
     pending,
     unavailable,

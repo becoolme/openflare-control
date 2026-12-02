@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { gitBaseEnvironment, GitCloner } from '../lib/gitClone.mjs'
+import { stageCapture } from '../lib/stageLogs.mjs'
 import { Redactor } from '../lib/redaction.mjs'
 import { testCommitSha, testInstallationToken } from './helpers.mjs'
 
@@ -53,8 +54,10 @@ function fakeGitRunner(options = {}) {
   }
 }
 
-/** @param {ReturnType<typeof fakeGitRunner>} runner */
-async function cloneWith(runner, redactor = new Redactor()) {
+/** @param {ReturnType<typeof fakeGitRunner>} runner
+ * @param {Redactor} [redactor]
+ * @param {import('../lib/stageLogs.mjs').RecordOutput} [recordOutput] */
+async function cloneWith(runner, redactor = new Redactor(), recordOutput) {
   const cloner = new GitCloner({
     processRunner: runner,
     timeoutMs: 1000,
@@ -63,6 +66,7 @@ async function cloneWith(runner, redactor = new Redactor()) {
       '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://github.com/octo-org/worker-repo.git\n',
   })
   await cloner.cloneExactCommit({
+    recordOutput,
     owner: 'octo-org',
     repo: 'worker-repo',
     commitSha: testCommitSha,
@@ -211,4 +215,29 @@ test('credential material or extraheader persisted in .git/config fails closed',
   } catch (error) {
     assert.equal(/** @type {{ code?: string }} */ (error).code, 'GIT_CREDENTIAL_PERSISTED')
   }
+})
+
+test('retains command-specific clone output and masks ephemeral Git authentication on failure', async () => {
+  const redactor = new Redactor()
+  const credential = Buffer.from('x-access-token:' + testInstallationToken).toString('base64')
+  /** @type {Record<string, ReturnType<typeof stageCapture>>} */
+  const capture = {}
+  /** @type {import('../lib/stageLogs.mjs').RecordOutput} */
+  const record = async (stage, result) => {
+    capture[stage] = stageCapture(result, [], redactor)
+  }
+  await cloneWith(fakeGitRunner(), redactor, record)
+  assert.deepEqual(Object.keys(capture), [
+    'git-init',
+    'git-remote',
+    'git-fetch',
+    'git-checkout',
+    'git-revision',
+  ])
+  assert.equal(capture['git-revision'].stdout, testCommitSha + '\n')
+  await assert.rejects(
+    cloneWith(fakeGitRunner({ failAt: 'fetch', stderr: 'denied ' + credential }), redactor, record),
+    /git fetch exited/
+  )
+  assert.equal(capture['git-fetch'].stderr, 'denied [redacted]')
 })

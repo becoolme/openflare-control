@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { workerPath } from '~/utils/workerPath'
+import type { DeploySourceInput } from '~/composables/useConsoleApi'
 /**
  * Worker detail shell. Resolves the real worker by name (no fixture
  * validation — a worker that exists on the cell renders, anything else
@@ -6,22 +8,25 @@
  * Visit, copy URL, delete.
  */
 const route = useRoute()
+definePageMeta({ key: (route) => JSON.stringify([(route.params as { name?: string }).name, route.query.team]) })
 const router = useRouter()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, error, notFound, refresh } = useWorkerDetail(name)
-const { activeCell } = useCellSelection()
+const { activeCell, cells } = useCellSelection()
 const action = useAction()
 
-watch([name, activeCell], () => void refresh(), { immediate: true })
+watch([name, activeCell, () => route.query.team], () => void refresh(), { immediate: true })
 
-const tabs = [
+const tabs = computed(() => [
   { label: 'Overview', name: 'workers-name', path: '' },
   { label: 'Deployments', name: 'workers-name-deployments', path: '/deployments' },
   { label: 'Logs', name: 'workers-name-logs', path: '/logs' },
   { label: 'Variables', name: 'workers-name-variables', path: '/variables' },
+  { label: 'Bindings', name: 'workers-name-bindings', path: '/bindings' },
+  { label: 'Files', name: 'workers-name-files', path: '/files' },
   { label: 'Domains', name: 'workers-name-domains', path: '/domains' },
   { label: 'Settings', name: 'workers-name-settings', path: '/settings' },
-].map((tab) => ({ ...tab, to: `/workers/${name.value}${tab.path}` }))
+].map((tab) => ({ ...tab, to: detail.value ? workerPath(detail.value.worker, tab.path) : '/workers' })))
 
 const worker = computed(() => detail.value?.worker ?? null)
 const primaryHostname = computed(
@@ -44,35 +49,89 @@ function visit() {
 
 /* deploy dialog: paste or edit worker source, deploys through deploy-source */
 const deployOpen = ref(false)
-const deploySource = ref('')
+const modules = ref<DeploySourceInput['modules']>([])
+const mainModule = ref('')
+const loadingModule = ref(false)
+const selectedFile = ref('')
+const selectedModule = computed(() => modules.value.find((file) => file.name === selectedFile.value))
+const baseVersion = ref<string | null>(null)
+const activate = ref(true)
+const currentConfig = ref<Record<string, unknown>>({})
+const configEdits = ref<Record<string, unknown>>({})
+const invalidConfig = ref(false)
+const unsupportedJson = computed(() => {
+  const json = configEdits.value.jsonVars ?? currentConfig.value.jsonVars
+  return !!json && typeof json === 'object' && Object.keys(json).length > 0 &&
+    cells.value.find(cell => cell.cellId === activeCell.value)?.capabilities?.jsonBindings !== true
+})
+const loadingSource = ref(false)
+const assetDirectory = useTemplateRef('assetDirectory')
+let editorGeneration = 0
+watch([name, activeCell, () => route.query.team], () => { editorGeneration++; deployOpen.value = false })
 const deployError = ref<string | null>(null)
 const DEFAULT_SOURCE =
   'export default {\n  fetch(req) {\n    return new Response(`hello from ${req.headers.get("host")}\\n`)\n  },\n}\n'
-function openDeploy() {
-  deploySource.value = DEFAULT_SOURCE
+async function openDeploy() {
+  const w = worker.value
+  if (!w) return
+  const generation = ++editorGeneration
+  modules.value = []
+  currentConfig.value = {}
+  configEdits.value = {}
+  invalidConfig.value = false
+  loadingModule.value = false
   deployError.value = null
   deployOpen.value = true
+  activate.value = true
+  baseVersion.value = w.activeVersionId
+  loadingSource.value = true
+  try {
+    const source = w.activeVersionId
+      ? await consoleApi<Pick<DeploySourceInput, 'modules'> & { mainModule: string; config: Record<string, unknown> }>(
+        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(w.activeVersionId)}/source`)
+      : { config: { compatibilityDate: w.compatibilityDate }, mainModule: 'main.js', modules: [{ name: 'main.js', type: 'esModule' as const, text: DEFAULT_SOURCE }] }
+    if (generation !== editorGeneration) return
+    currentConfig.value = source.config
+    modules.value = source.modules
+    mainModule.value = source.mainModule
+    selectedFile.value = source.mainModule
+  } catch (error) {
+    if (generation === editorGeneration) deployError.value = error instanceof Error ? error.message : String(error)
+  } finally { if (generation === editorGeneration) loadingSource.value = false }
 }
 async function submitDeploy() {
   deployError.value = null
   const w = worker.value
-  if (!w || !activeCell.value) return
-  if (!deploySource.value.trim()) {
+  if (!w || !activeCell.value || action.pending.value || loadingModule.value || invalidConfig.value || (activate.value && unsupportedJson.value)) return
+  if (!modules.value.length) {
     deployError.value = 'Source is empty.'
     return
   }
+  const generation = editorGeneration
+  const cell = activeCell.value
   const r = await action.run(
-    () =>
-      apiDeploySource(activeCell.value, w.teamId, w.name, {
-        modules: [{ name: 'main.js', type: 'esModule', text: deploySource.value }],
-      }),
-    { success: `deployed ${w.name}` }
+    async () => {
+      const assetConfig = await assetDirectory.value?.prepare()
+      if (generation !== editorGeneration || !deployOpen.value) throw new Error('Deployment canceled')
+      return apiDeploySource(cell, w.teamId, w.name, {
+        compatibilityDate: currentConfig.value.compatibilityDate as string | undefined,
+        ...configEdits.value,
+        ...assetConfig,
+        baseVersionId: baseVersion.value,
+        mainModule: mainModule.value,
+        modules: modules.value,
+        activate: activate.value,
+        publish: activate.value,
+      })
+    },
+    { success: activate.value ? `deployed ${w.name}` : 'Version saved' }
   )
+  if (generation !== editorGeneration) return
   if (r !== undefined) {
     deployOpen.value = false
     await refresh()
   } else {
-    deployError.value = 'Deploy failed — check the error toast.'
+    deployError.value = action.error.value ?? 'Deploy failed'
   }
 }
 
@@ -128,7 +187,7 @@ async function submitDelete() {
               <span style="color: var(--t2)">{{ primaryHostname }}</span>
               <UiIconButton icon="copy" :size="12" label="Copy URL" style="width: 22px; height: 22px" @click="copyUrl" />
             </template>
-            <span v-else class="dim">no ingress hostname — add one in Settings</span>
+            <span v-else class="dim">no ingress hostname</span>
             <span class="dim">·</span>{{ worker.activeVersionId ?? 'no active version' }}
           </div>
         </div>
@@ -149,28 +208,37 @@ async function submitDelete() {
     </Teleport>
     <UiTabs><UiTab v-for="tab in tabs" :key="tab.label" :to="tab.to" :active="tab.name === route.name" :aria-current="tab.name === route.name ? 'page' : undefined">{{ tab.label }}</UiTab></UiTabs>
 
-    <NuxtPage :key="`${name}:${detail?.versions.length ?? 0}`" />
+    <NuxtPage :key="`${activeCell}:${worker.workerId}:${route.name === 'workers-name-variables' ? '' : detail?.versions.length ?? 0}`" />
 
     <!-- deploy dialog -->
     <Teleport to="body">
       <div v-if="deployOpen" class="dlg-backdrop" @click.self="deployOpen = false">
-        <div class="dlg" role="dialog" aria-label="Deploy worker" style="width: 560px">
+        <div class="dlg" role="dialog" aria-label="Deploy worker" style="width:min(640px,95vw);max-height:90vh;overflow:auto">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Deploy {{ worker.name }}</div>
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitDeploy">
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-              <span class="muted">Module source (main.js, ES module)</span>
+              <span v-if="loadingSource">Loading source…</span>
+              <select v-if="modules.length" v-model="selectedFile" aria-label="Module" class="inp mono">
+                <option v-for="file in modules" :key="file.name" :value="file.name">{{ file.name }} · {{ file.type }}</option>
+              </select>
               <textarea
-                v-model="deploySource"
+                v-if="selectedModule && 'text' in selectedModule"
+                v-model="selectedModule.text"
                 rows="12"
                 spellcheck="false"
                 class="mono"
-                style="padding: 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font-size: 12px; resize: vertical"
               />
             </label>
+            <span v-if="selectedModule && 'dataBase64' in selectedModule">Binary module · {{ selectedModule.name }}</span>
+            <WorkerModules v-if="modules.length" v-model="modules" v-model:main="mainModule" v-model:selected="selectedFile" v-model:loading="loadingModule" />
+            <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" />
+            <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" />
+            <p v-if="unsupportedJson" role="status">This cell supports saving JSON variables as a candidate only.</p>
+            <label><input v-model="activate" type="checkbox"> Activate on save</label>
             <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <UiButton variant="secondary" type="button" @click="deployOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Deploying…' : 'Deploy' }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? 'Saving…' : activate ? 'Deploy' : 'Save version' }}</UiButton>
             </div>
           </form>
         </div>

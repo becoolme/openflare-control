@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { workerPath } from "~/utils/workerPath"
 /** Real usage metering: per-worker aggregates summed from the cell meter
  *  batches the control plane ingests (plane_meter_batches). Entries are
  *  delta windows, so summing over the selected window yields totals without
@@ -7,6 +8,7 @@ definePageMeta({
   crumbs: () => [{ label: 'usage' }],
 })
 const { activeCell } = useCellSelection()
+const { activeTeam } = useTeamSelection()
 const windowMs = ref(86_400_000)
 const windows = [
   { label: '1 hour', ms: 3_600_000 },
@@ -72,30 +74,25 @@ function errorRate(w: UsageWorker): string {
 
 <template><div class="wrap pg-usage" style="display: flex; flex-direction: column; gap: 20px">
 
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+      <div style="min-width: 280px; flex: 1">
         <div class="gl" style="margin-bottom: 6px">Metering</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Usage</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Per-worker request metering reported by the cell. Windows are delta-metered on the host and summed here — nothing is estimated.</p>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Cell · {{ activeCell }}</p>
       </div>
-      <div style="display: flex; gap: 8px; align-items: center">
-        <button
-          v-for="w in windows"
-          :key="w.ms"
-          class="chip"
-          :style="windowMs === w.ms ? 'border-color: var(--acc); color: var(--t1)' : ''"
-          style="cursor: pointer; background: none; font: inherit"
-          @click="windowMs = w.ms"
-        >{{ w.label }}</button>
+      <div style="display: flex; gap: 8px; align-items: center; flex: none; white-space: nowrap">
+        <UiSegmented aria-label="Usage period">
+          <UiSegment v-for="w in windows" :key="w.ms" :pressed="windowMs === w.ms" @click="windowMs = w.ms">{{ w.label }}</UiSegment>
+        </UiSegmented>
         <UiButton variant="secondary" size="sm" @click="refresh()">Refresh</UiButton>
       </div>
     </div>
 
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <div class="card pc"><div class="hd"><span class="nmx">Requests</span></div><div class="big">{{ pending ? '…' : fmtInt(totals.requests) }}</div></div>
-      <div class="card pc"><div class="hd"><span class="nmx">Errors</span></div><div class="big" :style="totals.errors ? 'color: #FF6B6B' : ''">{{ pending ? '…' : fmtInt(totals.errors) }}</div></div>
-      <div class="card pc"><div class="hd"><span class="nmx">Egress</span></div><div class="big">{{ pending ? '…' : fmtBytes(totals.responseBytes) }}</div></div>
-      <div class="card pc"><div class="hd"><span class="nmx">Cron invocations</span></div><div class="big">{{ pending ? '…' : fmtInt(totals.cronInvocations) }}</div></div>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px">
+      <UiMetricCard label="Requests"><template #value>{{ pending ? '…' : fmtInt(totals.requests) }}</template></UiMetricCard>
+      <UiMetricCard label="Errors" :value-style="totals.errors ? 'color: #FF6B6B' : ''"><template #value>{{ pending ? '…' : fmtInt(totals.errors) }}</template></UiMetricCard>
+      <UiMetricCard label="Egress"><template #value>{{ pending ? '…' : fmtBytes(totals.responseBytes) }}</template></UiMetricCard>
+      <UiMetricCard label="Cron invocations"><template #value>{{ pending ? '…' : fmtInt(totals.cronInvocations) }}</template></UiMetricCard>
     </div>
 
     <div class="card">
@@ -106,9 +103,9 @@ function errorRate(w: UsageWorker): string {
           {{ data.batches }} meter batches · {{ data.entries }} entries<span v-if="data.newestWindow"> · latest {{ new Date(data.newestWindow).toLocaleTimeString() }}</span>
         </span>
       </div>
-      <table class="tbl" style="width: 100%">
+      <div style="overflow-x: auto"><table class="tbl" style="width: 100%; min-width: 640px">
         <thead>
-          <tr><th style="text-align: left">Worker</th><th>Requests</th><th>Errors</th><th>Error rate</th><th>Req bytes</th><th>Resp bytes</th><th>Cron</th><th style="width: 30%"></th></tr>
+          <tr><th style="text-align: left">Worker</th><th style="text-align: right">Requests</th><th style="text-align: right">Errors</th><th style="text-align: right">Error rate</th><th style="text-align: right">Req bytes</th><th style="text-align: right">Resp bytes</th><th style="text-align: right">Cron</th><th style="width: 30%"></th></tr>
         </thead>
         <tbody>
           <tr v-if="!pending && workers.length === 0">
@@ -117,7 +114,7 @@ function errorRate(w: UsageWorker): string {
           <tr v-for="w in workers" :key="w.workerId">
             <td>
               <div style="display: flex; flex-direction: column">
-                <NuxtLink :to="`/workers/${splitWorker(w.workerId).name}`" style="color: var(--t1); text-decoration: none; font-weight: 500">{{ splitWorker(w.workerId).name }}</NuxtLink>
+                <NuxtLink :to="workerPath({ teamId: splitWorker(w.workerId).team, name: splitWorker(w.workerId).name })" style="color: var(--t1); text-decoration: none; font-weight: 500">{{ splitWorker(w.workerId).name }}</NuxtLink>
                 <span class="mono dim" style="font-size: 11.5px">{{ splitWorker(w.workerId).team }}</span>
               </div>
             </td>
@@ -128,13 +125,15 @@ function errorRate(w: UsageWorker): string {
             <td class="mono" style="text-align: right">{{ fmtBytes(w.responseBytes) }}</td>
             <td class="mono" style="text-align: right">{{ fmtInt(w.cronInvocations) }}</td>
             <td>
-              <div style="height: 6px; border-radius: 3px; background: var(--b1); overflow: hidden">
-                <div style="height: 100%; background: var(--acc); border-radius: 3px" :style="{ width: `${Math.max(2, (w.requests / maxRequests) * 100)}%` }"></div>
+              <div style="height: 6px; border-radius: 3px; background: var(--b1); overflow: hidden; min-width: 80px">
+                <div style="height: 100%; background: var(--accent); border-radius: 3px" :style="{ width: `${Math.max(2, (w.requests / maxRequests) * 100)}%` }"></div>
               </div>
             </td>
           </tr>
         </tbody>
-      </table>
+      </table></div>
     </div>
+
+    <TeamMonthlyUsage v-if="activeTeam" :key="activeTeam" :team="activeTeam" can-edit />
 
   </div></template>

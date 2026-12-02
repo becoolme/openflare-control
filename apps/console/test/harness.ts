@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import { Pool } from 'pg'
 // @ts-expect-error -- plane has no exported types entrypoint for its src
 import { createApp } from '../../plane/src/routes.js'
+// @ts-expect-error -- same workspace source import as the plane factory
+import { MemoryAssetStore } from '../../plane/src/assetStore.js'
 // @ts-expect-error -- same
 import { createPlaneStore } from '../../plane/src/store.js'
 // @ts-expect-error -- same
@@ -49,7 +51,10 @@ export interface Harness {
   close: () => Promise<void>
 }
 
-export async function bootHarness(): Promise<Harness> {
+export async function bootHarness(git?: {
+  gitCatalogUrl: string
+  gitRunnerToken: string
+}): Promise<Harness> {
   const url = process.env.DATABASE_URL
   if (!url) throw new Error('DATABASE_URL required')
   // hermetic database per harness: vitest runs test files in parallel, and
@@ -64,9 +69,11 @@ export async function bootHarness(): Promise<Harness> {
   const pool = new Pool({ connectionString: base.toString() })
   await pool.query(await readFile(join(process.cwd(), '../plane/src/schema.sql'), 'utf8'))
   const app = createApp({
+    ...git,
     store: createPlaneStore(pool),
     pool,
     bundleStore: new MemoryBundles() as never,
+    assetStore: new MemoryAssetStore(),
     adminToken: TOKEN,
     secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
     signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),

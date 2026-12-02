@@ -10,7 +10,7 @@ import {
   missingCapabilities,
   requiredCapabilities,
 } from 'openflare-control'
-import { autoPublishCell } from '../../publish.js'
+import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../../publish.js'
 import {
   type AdminDeps,
   generatedId,
@@ -83,12 +83,11 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     const team = c.req.param('teamId')
     const name = c.req.param('name')
     const id = workerId(team, name)
-    const [worker] = await rows(
-      deps,
-      'select id from plane_workers where id=$1 and cluster_id=$2',
-      [id, cell]
-    )
-    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    const [owner] = await rows(deps, 'select 1 from plane_workers where id=$1 and cluster_id=$2', [
+      id,
+      cell,
+    ])
+    if (!owner) throw new VrtControlError(404, 'Worker not found')
     const body = parse(
       z
         .object({
@@ -127,19 +126,8 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     if (!WORKFLOW_IDENT_RE.test(binding)) {
       throw new VrtControlError(400, 'Invalid workflow binding')
     }
-    let serviceWorkerId: string | null = null
-    if (body.scriptName && body.scriptName !== name) {
-      const target = workerId(team, body.scriptName)
-      const [targetWorker] = await rows(
-        deps,
-        `select id from plane_workers
-          where id=$1 and team_id=$2 and cluster_id=$3
-            and runtime='VRT' and status='ACTIVE' and active_version_id is not null`,
-        [target, team, cell]
-      )
-      if (!targetWorker) throw new VrtControlError(404, 'scriptName worker not found')
-      serviceWorkerId = target
-    }
+    const serviceWorkerId =
+      body.scriptName && body.scriptName !== name ? workerId(team, body.scriptName) : null
     const capabilities = await deps.store.cellCapabilities(cell)
     const required = requiredCapabilities({
       cronCount: 0,
@@ -158,70 +146,103 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
       )
     }
 
-    const target = serviceWorkerId ?? id
-    const [collisionTarget] = await rows(
+    const { result: workflow, revision } = await mutateCellAndPublish(
       deps,
-      `select 1 from plane_workflows
+      {
+        cellId: cell,
+        cause: 'CONFIG',
+        target: { workerId: id, requestTeamId: team },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) => {
+        const [worker] = await rows(
+          client,
+          'select id from plane_workers where id=$1 and cluster_id=$2',
+          [id, cell]
+        )
+        if (!worker) throw new VrtControlError(404, 'Worker not found')
+        if (serviceWorkerId) {
+          const [targetWorker] = await rows(
+            client,
+            `select id from plane_workers where id=$1 and team_id=$2 and cluster_id=$3 and runtime='VRT' and status='ACTIVE' and active_version_id is not null`,
+            [serviceWorkerId, team, cell]
+          )
+          if (!targetWorker) throw new VrtControlError(404, 'scriptName worker not found')
+        }
+        const target = serviceWorkerId ?? id
+        const [collisionTarget] = await rows(
+          client,
+          `select 1 from plane_workflows
         where cluster_id=$1 and name=$2 and worker_id<>$3
           and coalesce(service_worker_id, worker_id)=$4
         limit 1`,
-      [cell, body.name, id, target]
-    )
-    if (collisionTarget) {
-      throw new VrtControlError(
-        409,
-        'Another worker already defines this workflow for the same target'
-      )
-    }
+          [cell, body.name, id, target]
+        )
+        if (collisionTarget) {
+          throw new VrtControlError(
+            409,
+            'Another worker already defines this workflow for the same target'
+          )
+        }
 
-    // Cycle check on the cross-worker workflow graph (worker -> defining worker).
-    const edges = await rows(
-      deps,
-      `select worker_id, coalesce(service_worker_id, worker_id) as target
+        // Cycle check on the cross-worker workflow graph (worker -> defining worker).
+        const edges = await rows(
+          client,
+          `select worker_id, coalesce(service_worker_id, worker_id) as target
          from plane_workflows
         where cluster_id=$1 and not (worker_id=$2 and name=$3)`,
-      [cell, id, body.name]
-    )
-    const graph = new Map<string, string[]>()
-    for (const edge of edges) {
-      const from = String(edge.worker_id)
-      const to = String(edge.target)
-      if (from === to) continue
-      const list = graph.get(from) ?? []
-      list.push(to)
-      graph.set(from, list)
-    }
-    if (target !== id) {
-      const list = graph.get(id) ?? []
-      list.push(target)
-      graph.set(id, list)
-      const seen = new Set<string>()
-      const stack = [target]
-      while (stack.length > 0) {
-        const node = stack.pop()!
-        if (node === id) throw new VrtControlError(409, 'Workflow bindings form a cycle')
-        if (seen.has(node)) continue
-        seen.add(node)
-        for (const next of graph.get(node) ?? []) stack.push(next)
-      }
-    }
+          [cell, id, body.name]
+        )
+        const graph = new Map<string, string[]>()
+        for (const edge of edges) {
+          const from = String(edge.worker_id)
+          const to = String(edge.target)
+          if (from === to) continue
+          const list = graph.get(from) ?? []
+          list.push(to)
+          graph.set(from, list)
+        }
+        if (target !== id) {
+          const list = graph.get(id) ?? []
+          list.push(target)
+          graph.set(id, list)
+          const seen = new Set<string>()
+          const stack = [target]
+          while (stack.length > 0) {
+            const node = stack.pop()!
+            if (node === id) throw new VrtControlError(409, 'Workflow bindings form a cycle')
+            if (seen.has(node)) continue
+            seen.add(node)
+            for (const next of graph.get(node) ?? []) stack.push(next)
+          }
+        }
 
-    const [count] = await rows(
-      deps,
-      'select count(*)::int as n from plane_workflows where worker_id=$1',
-      [id]
-    )
-    const [existing] = await rows(
-      deps,
-      'select 1 from plane_workflows where worker_id=$1 and name=$2',
-      [id, body.name]
-    )
-    if (!existing && Number(count?.n ?? 0) >= MAX_WORKFLOWS_PER_WORKER) {
-      throw new VrtControlError(409, 'Too many workflows for this worker')
-    }
-    const [collision] = await rows(
-      deps,
-      `select 1 from plane_workers w
+        const [count] = await rows(
+          client,
+          'select count(*)::int as n from plane_workflows where worker_id=$1',
+          [id]
+        )
+        const [existing] = await rows(
+          client,
+          'select config_etag from plane_workflows where worker_id=$1 and name=$2',
+          [id, body.name]
+        )
+        if (c.req.header('if-none-match') === '*' && existing) {
+          throw new VrtControlError(412, 'Workflow already exists')
+        }
+        const expected = c.req.header('if-match')
+        if (
+          expected !== undefined &&
+          (!existing || expected !== '"' + existing.config_etag + '"')
+        ) {
+          throw new VrtControlError(412, 'Workflow changed. Reload before saving.')
+        }
+        if (!existing && Number(count?.n ?? 0) >= MAX_WORKFLOWS_PER_WORKER) {
+          throw new VrtControlError(409, 'Too many workflows for this worker')
+        }
+        const [collision] = await rows(
+          client,
+          `select 1 from plane_workers w
         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
        where w.id=$1
          and (
@@ -242,15 +263,19 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
        union all
        select 1 from plane_workflows where worker_id=$1 and binding=$2 and name<>$3
        limit 1`,
-      [id, binding, body.name]
-    )
-    if (collision) {
-      throw new VrtControlError(409, `Workflow binding "${binding}" collides with another env name`)
-    }
-    const workflowId = generatedId(`${cell}:${id}:workflow:${body.name}`)
-    const uniqueKey = sha256(`${id}:workflow:${body.name}`)
-    await deps.pool.query(
-      `insert into plane_workflows
+          [id, binding, body.name]
+        )
+        if (collision) {
+          throw new VrtControlError(
+            409,
+            `Workflow binding "${binding}" collides with another env name`
+          )
+        }
+        const workflowId = generatedId(`${cell}:${id}:workflow:${body.name}`)
+        const uniqueKey = sha256(`${id}:workflow:${body.name}`)
+        const [workflow] = await rows(
+          client,
+          `insert into plane_workflows
          (workflow_id, worker_id, team_id, cluster_id, name, class_name, binding,
           unique_key, limits_steps, service_worker_id, success_retention_ms,
           error_retention_ms, concurrency_limit)
@@ -263,31 +288,27 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
          service_worker_id=excluded.service_worker_id,
          success_retention_ms=excluded.success_retention_ms,
          error_retention_ms=excluded.error_retention_ms,
-         concurrency_limit=excluded.concurrency_limit`,
-      [
-        workflowId,
-        id,
-        team,
-        cell,
-        body.name,
-        body.className,
-        binding,
-        uniqueKey,
-        body.limitsSteps ?? null,
-        serviceWorkerId,
-        successRetentionMs ?? null,
-        errorRetentionMs ?? null,
-        body.concurrencyLimit ?? null,
-      ]
+         concurrency_limit=excluded.concurrency_limit,config_etag=gen_random_uuid() returning *`,
+          [
+            workflowId,
+            id,
+            team,
+            cell,
+            body.name,
+            body.className,
+            binding,
+            uniqueKey,
+            body.limitsSteps ?? null,
+            serviceWorkerId,
+            successRetentionMs ?? null,
+            errorRetentionMs ?? null,
+            body.concurrencyLimit ?? null,
+          ]
+        )
+        return workflow!
+      }
     )
-    const [workflow] = await rows(
-      deps,
-      'select * from plane_workflows where worker_id=$1 and name=$2',
-      [id, body.name]
-    )
-    // Workflow declarations are part of the worker's desired-state binding
-    // surface — without a republish the cell never learns the class exists.
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id, c.req.param('teamId'))
+    c.header('ETag', '"' + workflow.config_etag + '"')
     return c.json({ data: { workflow, revision } }, 201)
   })
 
@@ -295,29 +316,35 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const id = workerId(c.req.param('teamId'), c.req.param('name'))
     const wfName = parse(workflowNameSchema, c.req.param('workflowName'))
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      // Workflow ops carry worker_id + resource_key — a re-created workflow
-      // must not inherit ops minted against the deleted one.
-      await client.query(
-        `delete from plane_cell_ops
+    const { revision } = await mutateCellAndPublish(
+      deps,
+      {
+        cellId: cell,
+        cause: 'CONFIG',
+        target: { workerId: id, requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) => {
+        const expected = c.req.header('if-match')
+        const deleted = await client.query(
+          `delete from plane_workflows where worker_id=$1 and name=$2 and cluster_id=$3
+          and ($4::text is null or '"' || config_etag::text || '"' = $4)`,
+          [id, wfName, cell, expected ?? null]
+        )
+        if (deleted.rowCount === 0) {
+          if (expected !== undefined)
+            throw new VrtControlError(412, 'Workflow changed. Reload before deleting.')
+          throw new VrtControlError(404, 'Workflow not found')
+        }
+        // Workflow ops carry worker_id + resource_key — a re-created workflow
+        // must not inherit ops minted against the deleted one.
+        await client.query(
+          `delete from plane_cell_ops
           where cell_id=$1 and worker_id=$2 and resource_key=$3 and kind like 'WF\\_%'`,
-        [cell, id, wfName]
-      )
-      const deleted = await client.query(
-        'delete from plane_workflows where worker_id=$1 and name=$2 and cluster_id=$3',
-        [id, wfName, cell]
-      )
-      await client.query('commit')
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'Workflow not found')
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id, c.req.param('teamId'))
+          [cell, id, wfName]
+        )
+      }
+    )
     return c.json({ data: { deleted: true, revision } })
   })
 
@@ -358,6 +385,36 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
       [opId, cell, id, workflowName, body.kind, payload, body.expiresAt ?? null]
     )
     return c.json({ data: { opId, channel: 'cell' } }, 202)
+  })
+
+  app.get(`${base}/:workflowName/instances`, async (c) => {
+    const cell = c.req.param('cellId')
+    const worker = workerId(c.req.param('teamId'), c.req.param('name'))
+    const name = parse(workflowNameSchema, c.req.param('workflowName'))
+    const status = parse(z.string().max(64).optional(), c.req.query('status'))
+    const [workflow] = await rows(
+      deps,
+      'select 1 from plane_workflows where cluster_id=$1 and worker_id=$2 and name=$3',
+      [cell, worker, name]
+    )
+    if (!workflow) throw new VrtControlError(404, 'Workflow not found')
+    // A storage file stem may be an engine hash. Only return logical IDs
+    // observed in successful operations, which WF_GET can address directly.
+    const instances = await rows(
+      deps,
+      `with events as (
+      select coalesce(result->>'instanceId',payload->>'instanceId') as id,
+        case when jsonb_typeof(result->'status')='string' then result->>'status'
+          else result->'status'->>'status' end as status, kind, created_at, seq
+      from plane_cell_ops where cell_id=$1 and worker_id=$2 and resource_key=$3
+        and kind in ('WF_CREATE','WF_GET','WF_ACTION','WF_DELETE') and status='DONE'
+    ), latest as (select distinct on (id) id, status, kind, created_at as "lastSeen"
+      from events where id is not null order by id, seq desc)
+    select id,status,"lastSeen" from latest where kind<>'WF_DELETE'
+      and ($4::text is null or status=$4) order by "lastSeen" desc,id limit 100`,
+      [cell, worker, name, status ?? null]
+    )
+    return c.json({ data: { instances } })
   })
 
   app.get(`${base}/:workflowName/ops`, async (c) => {

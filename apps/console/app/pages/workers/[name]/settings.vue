@@ -184,6 +184,7 @@ const gitInlineError = computed(
       v-model:build-command="gitForm.buildCommand"
       :installations="git.installations.value"
       :binding="git.binding.value"
+      :jobs="git.jobs.value"
       :latest-job="git.latestJob.value"
       :loading="git.pending.value"
       :unavailable="git.unavailable.value"
@@ -199,6 +200,19 @@ const gitInlineError = computed(
       @redeploy="redeployGit"
       @cancel-job="cancelGitJob"
     />
+    <GitBuildSettings @saved="git.refresh" v-if="worker && activeCell && git.binding.value" :key="activeCell + worker.workerId + git.binding.value.updatedAt" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <section v-if="detail?.activeCompatibility" class="card" style="padding:16px" aria-label="Active compatibility">
+      <h3>Active compatibility</h3>
+      <dl><dt>Compatibility date</dt><dd class="mono">{{ detail.activeCompatibility.date }}</dd>
+        <dt>Flags</dt><dd class="mono">{{ detail.activeCompatibility.flags.join(', ') || 'None' }}</dd>
+        <dt v-if="detail.versionMetadata">Version metadata binding</dt><dd v-if="detail.versionMetadata" class="mono">{{ detail.versionMetadata }}</dd>
+      </dl>
+    </section>
+    <WorkerExecutionLimits v-if="worker && activeCell" :key="'limits:' + activeCell + worker.workerId + worker.activeVersionId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <WorkerApiTokens v-if="worker && activeCell" :key="'tokens:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <DoMigrations v-if="worker && activeCell" :key="'do:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <WorkerEnvironments v-if="worker && activeCell" :key="'env:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <CachePurges v-if="worker && activeCell" :key="activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
 
 
 

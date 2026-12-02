@@ -1,0 +1,176 @@
+import { randomBytes } from 'node:crypto'
+import type { Context, Hono } from 'hono'
+import { VrtControlError } from 'openflare-control'
+import { z } from 'zod'
+import { type AdminDeps, parse, readJson, rows, sha256, teamId } from './context.js'
+
+interface Member {
+  login: string
+  credentialHash: string
+  workerId?: string
+}
+
+declare module 'hono' {
+  interface ContextVariableMap {
+    member?: Member
+  }
+}
+
+const loginSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9_-]{0,62}$/)
+  .refine((value) => value !== 'admin')
+const roleSchema = z.enum(['viewer', 'deployer'])
+const newCredential = () => 'ofm_' + randomBytes(32).toString('hex')
+
+export async function authorizeMember(c: Context, deps: AdminDeps, header: string) {
+  const basic = header.startsWith('Basic ')
+  const credentials = basic
+    ? Buffer.from(header.slice(6), 'base64')
+        .toString('utf8')
+        .match(/^(?<login>[a-z][a-z0-9_-]{0,62}):(?<token>ofm_[0-9a-f]{64})$/)?.groups
+    : header.match(/^Bearer (?<token>ofm_[0-9a-f]{64})$/)?.groups
+  if (!credentials) throw new VrtControlError(401, 'Invalid management token')
+  // Basic is also accepted directly by the plane. Protect the ambient credential here.
+  if (
+    basic &&
+    !['GET', 'HEAD'].includes(c.req.method) &&
+    c.req.header('x-openflare-console-request') !== '1'
+  )
+    throw new VrtControlError(403, 'Missing console request header')
+  const credentialHash = sha256(credentials.token!)
+  const [account] = await rows(
+    deps,
+    'select login from plane_members where credential_hash=$1 and revoked_at is null',
+    [credentialHash]
+  )
+  if (!account || (basic && credentials.login !== account.login))
+    throw new VrtControlError(401, 'Invalid management token')
+  const member: Member = { login: String(account.login), credentialHash }
+  c.set('member', member)
+  const url = new URL(c.req.url)
+  const read = c.req.method === 'GET'
+  if (read && ['/api/v1/identity', '/api/v1/identity/workers'].includes(url.pathname)) return
+  // The report query checks the current team grant in its own snapshot.
+  if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(url.pathname)) return
+  let cell: string | undefined
+  let worker: string | undefined
+  let deployer = false
+  const logPath = url.pathname.match(/^\/api\/v1\/cells\/([a-z0-9-]+)\/logs$/)
+  const route = url.pathname.match(
+    /^\/api\/v1\/cells\/([a-z0-9-]+)\/teams\/([a-z0-9-]+)\/workers\/([a-z0-9-]+)\/(.+)$/
+  )
+  if (read && logPath && url.searchParams.getAll('workerId').length === 1) {
+    cell = logPath[1]
+    worker = url.searchParams.get('workerId')!
+  } else if (route) {
+    const action = route[4]!
+    deployer =
+      (c.req.method === 'POST' && action === 'deploy-source') ||
+      (read && /^versions\/[^/]+\/source$/.test(action))
+    if (
+      deployer ||
+      (read && ['metrics', 'usage/series', 'deployment-state', 'limits'].includes(action))
+    ) {
+      cell = route[1]
+      worker = route[2] + ':' + route[3]
+    }
+  }
+  if (cell && worker) {
+    const [grant] = await rows(
+      deps,
+      `select t.role from plane_team_members t join plane_workers w using (team_id)
+      where t.login=$1 and w.cluster_id=$2 and w.id=$3`,
+      [member.login, cell, worker]
+    )
+    if (grant && (!deployer || grant.role === 'deployer')) {
+      member.workerId = worker
+      return
+    }
+  }
+  throw new VrtControlError(403, 'Membership does not grant this operation')
+}
+
+export function registerMembers(app: Hono, deps: AdminDeps) {
+  const base = '/api/v1/members'
+  const grantPath = '/api/v1/teams/:teamId/members/:login'
+  app.get('/api/v1/identity', (c) => c.json({ data: { login: c.get('member')?.login ?? 'admin' } }))
+  app.get('/api/v1/identity/workers', async (c) => {
+    const workers = await rows(
+      deps,
+      `select w.id as "workerId",w.name,w.cluster_id as "cellId",w.team_id as "teamId",t.role
+      from plane_team_members t join plane_workers w using (team_id) where t.login=$1 order by w.team_id,w.name`,
+      [c.get('member')?.login ?? null]
+    )
+    const teams = await rows(
+      deps,
+      'select team_id as "teamId",role from plane_team_members where login=$1 order by team_id',
+      [c.get('member')?.login ?? null]
+    )
+    return c.json({ data: { workers, teams } })
+  })
+  app.get(base, async (c) => {
+    const members = await rows(
+      deps,
+      `select m.login,m.revoked_at as "revokedAt",coalesce(
+      jsonb_object_agg(t.team_id,t.role) filter(where t.team_id is not null),'{}'::jsonb) grants
+      from plane_members m left join plane_team_members t using(login) group by m.login order by m.login`
+    )
+    return c.json({ data: { members } })
+  })
+  app.post(base, async (c) => {
+    const body = parse(
+      z.object({ login: loginSchema, teamId, role: roleSchema }).strict(),
+      await readJson(c)
+    )
+    const credential = newCredential()
+    const [created] = await rows(
+      deps,
+      `with account as (
+      insert into plane_members(login,credential_hash) select $1,$2 from plane_teams where team_id=$3
+      on conflict(login) do nothing returning login)
+      insert into plane_team_members(login,team_id,role) select login,$3,$4 from account returning login`,
+      [body.login, sha256(credential), body.teamId, body.role]
+    )
+    if (!created) throw new VrtControlError(409, 'Login already exists or team no longer exists')
+    return c.json({ data: { login: body.login, credential } }, 201)
+  })
+  app.post(base + '/:login/rotate', async (c) => {
+    const credential = newCredential()
+    const [account] = await rows(
+      deps,
+      'update plane_members set credential_hash=$2 where login=$1 and revoked_at is null returning login',
+      [c.req.param('login'), sha256(credential)]
+    )
+    if (!account) throw new VrtControlError(404, 'Active member not found')
+    return c.json({ data: { login: account.login, credential } })
+  })
+  app.delete(base + '/:login', async (c) => {
+    const [account] = await rows(
+      deps,
+      'update plane_members set revoked_at=coalesce(revoked_at,now()) where login=$1 returning login',
+      [c.req.param('login')]
+    )
+    if (!account) throw new VrtControlError(404, 'Member not found')
+    return c.json({ data: { login: account.login } })
+  })
+  app.put(grantPath, async (c) => {
+    const body = parse(z.object({ role: roleSchema }).strict(), await readJson(c))
+    const [grant] = await rows(
+      deps,
+      `insert into plane_team_members(team_id,login,role)
+      select t.team_id,m.login,$3 from plane_teams t, plane_members m where t.team_id=$1 and m.login=$2 and m.revoked_at is null
+      on conflict(login,team_id) do update set role=excluded.role returning role`,
+      [c.req.param('teamId'), c.req.param('login'), body.role]
+    )
+    if (!grant) throw new VrtControlError(404, 'Team or active member not found')
+    return c.json({ data: grant })
+  })
+  app.delete(grantPath, async (c) => {
+    await rows(deps, 'delete from plane_team_members where team_id=$1 and login=$2', [
+      c.req.param('teamId'),
+      c.req.param('login'),
+    ])
+    return c.json({ data: { removed: true } })
+  })
+}

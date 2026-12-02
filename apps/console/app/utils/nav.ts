@@ -42,6 +42,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { key: 'Queues', label: 'Queues', to: '/queues' },
       { key: 'DurableObjects', label: 'Durable Objects', to: '/durable-objects' },
       { key: 'Hyperdrive', label: 'Hyperdrive', to: '/hyperdrive' },
+      { key: 'Resources', label: 'Binding resources', to: '/binding-resources' },
       { key: 'Metrics', label: 'Usage', to: '/usage' },
     ],
   },

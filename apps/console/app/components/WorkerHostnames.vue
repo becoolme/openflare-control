@@ -6,9 +6,10 @@
  * error text, so this stays mountable without Nuxt composables.
  */
 import type { WorkerHostname } from '~/utils/hostnames'
-import { hostnameTone, workerUrl } from '~/utils/hostnames'
+import { hostnameTone, isRoutedHostname, workerUrl } from '~/utils/hostnames'
 
 defineProps<{
+  defaultHostname?: string | null
   hostnames: WorkerHostname[]
   /** Inline mutation/validation error — conflicts must not hide in a toast. */
   error: string | null
@@ -16,13 +17,13 @@ defineProps<{
 }>()
 const draft = defineModel<string>('draft', { required: true })
 const emit = defineEmits<{
+  routing: [hostname: string, enabled: boolean]
+  verify: [hostname: string]
+  renew: [hostname: string]
   add: []
   remove: [hostname: string]
   copy: [hostname: string]
 }>()
-
-const inpStyle =
-  'padding: 7px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none'
 </script>
 
 <template>
@@ -30,9 +31,6 @@ const inpStyle =
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)">
       <span class="sec-t" style="font-size: 14px">Hostnames</span>
       <span class="mono dim" style="font-size: 12px; margin-left: 8px">{{ hostnames.length }}</span>
-      <span class="muted" style="font-size: 12px; margin-left: 8px"
-        >ingress routes requests by Host header</span
-      >
     </div>
     <table class="tbl">
       <tbody>
@@ -44,7 +42,9 @@ const inpStyle =
         <tr v-for="h in hostnames" :key="h.hostname">
           <td class="mono">
             <div style="display: flex; align-items: center; gap: 6px">
+              <span v-if="!isRoutedHostname(h)">{{ h.hostname }}</span>
               <a
+                v-else
                 :href="workerUrl(h.hostname)"
                 target="_blank"
                 rel="noopener"
@@ -52,6 +52,7 @@ const inpStyle =
                 >{{ h.hostname }}</a
               >
               <UiIconButton
+                v-if="isRoutedHostname(h)"
                 icon="copy"
                 :size="12"
                 :label="`Copy ${h.hostname} URL`"
@@ -59,15 +60,48 @@ const inpStyle =
                 @click="emit('copy', h.hostname)"
               />
             </div>
+            <div v-if="h.kind === 'CUSTOM'" class="sm">
+              <template v-if="h.verificationToken">
+                <div
+                  >TXT <code>_openflare.{{ h.hostname }}</code></div
+                >
+                <code>{{ h.verificationToken }}</code>
+                <div v-if="h.verificationExpiresAt"
+                  >Expires {{ new Date(h.verificationExpiresAt).toLocaleString() }}</div
+                >
+                <UiButton size="sm" :disabled="pending" @click="emit('verify', h.hostname)"
+                  >Verify DNS</UiButton
+                >
+                <UiButton size="sm" :disabled="pending" @click="emit('renew', h.hostname)"
+                  >Refresh challenge</UiButton
+                >
+              </template>
+              <span v-else-if="h.verifiedAt">DNS ownership verified · TLS untested</span>
+              <UiButton v-else size="sm" :disabled="pending" @click="emit('renew', h.hostname)"
+                >Verify ownership</UiButton
+              >
+            </div>
           </td>
           <td style="width: 100px"
             ><UiBadge tone="neu">{{ h.kind }}</UiBadge></td
           >
           <td style="width: 110px"
-            ><UiBadge :tone="hostnameTone(h.status)" dot>{{ h.status }}</UiBadge></td
+            ><UiBadge :tone="h.routeEnabled === false ? 'neu' : hostnameTone(h.status)" dot>{{
+              h.routeEnabled === false ? 'DISABLED' : h.status
+            }}</UiBadge></td
           >
           <td style="text-align: right; width: 80px">
             <UiButton
+              v-if="h.kind === 'MANAGED'"
+              variant="secondary"
+              size="sm"
+              :disabled="pending"
+              @click="emit('routing', h.hostname, h.routeEnabled === false)"
+            >
+              {{ h.routeEnabled === false ? 'Enable' : 'Disable' }}
+            </UiButton>
+            <UiButton
+              v-else
               variant="secondary"
               size="sm"
               :disabled="pending"
@@ -76,12 +110,19 @@ const inpStyle =
             >
           </td>
         </tr>
+        <tr v-if="defaultHostname && !hostnames.some((h) => h.hostname === defaultHostname)">
+          <td class="mono">{{ defaultHostname }}</td><td>MANAGED</td><td>Not attached</td>
+          <td style="text-align: right"
+            ><UiButton size="sm" :disabled="pending" @click="emit('routing', defaultHostname, true)"
+              >Enable</UiButton
+            ></td
+          >
+        </tr>
         <tr>
           <td colspan="3">
             <input
               v-model="draft"
               placeholder="api.example.com"
-              :style="inpStyle"
               style="width: 100%"
               class="mono"
               @keydown.enter="emit('add')"

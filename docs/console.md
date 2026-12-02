@@ -28,6 +28,36 @@ browser ──▶ console:8788
 - Static output is `apps/console/.output/public`; the Docker image copies it to
   `/app/public`.
 
+## Worker API tokens
+
+In **Worker → Settings → Worker API tokens**, choose a label, expiry and permissions. Copy the generated bearer once. CI can call the same `/api/v1` origin as the console with this token. The plane enforces the token’s Worker and granted operations. The normal browser session uses the configured administrator credentials.
+
+For a code deployment, set `WORKER_API` to the full `/api/v1/cells/{cell}/teams/{team}/workers/{worker}` URL and supply the token through the CI secret store. Read the active version before preparing the request.
+
+```sh
+curl --fail-with-body -H "Authorization: Bearer ${OF_WORKER_TOKEN}" "${WORKER_API}/deployment-state"
+curl --fail-with-body -H "Authorization: Bearer ${OF_WORKER_TOKEN}" \
+  -H 'Content-Type: application/json' --data-binary @release.json "${WORKER_API}/deploy-source"
+```
+
+For a first deployment, `release.json` can contain:
+
+```json
+{
+  "baseVersionId": null,
+  "mainModule": "main.js",
+  "modules": [
+    {
+      "name": "main.js",
+      "type": "esModule",
+      "text": "export default {fetch(){return new Response('ok')}}"
+    }
+  ]
+}
+```
+
+For subsequent releases, use the returned active version as `baseVersionId`. A stale base returns 409. To follow a publication, read `/deployment-state?revision={revision}` on that Worker.
+
 ## Run it
 
 Docker Compose starts Postgres, the plane and the console:
@@ -110,3 +140,17 @@ API and marks each surface `LIVE`, `MISSING` or `ERROR`.
 
 Adding an endpoint should be paired with replacing the corresponding static
 panel; `/kit/api` marks these as `PARTIAL` rather than hiding them.
+
+### Import a Worker from GitHub
+
+In **Settings → GitHub installations → Add installation**, select **Find installations**, choose the account, and register it. Existing teams using the same App share its configured key references.
+
+In **Workers → Create worker**, set **Source** to **GitHub repository**. Choose the installation, repository and branch. Set the root directory and any install or build commands, then select **Create and queue build**. Worker Settings shows the first build and later pushes. To connect an existing Worker, open **Settings → GitHub deployments → Browse repositories**. Manual repository and branch fields remain available for installations with an older runner.
+
+The all-in-one `gitdeploy` profile runs the catalog on the private plane–runner network. For a separate runner, set `GIT_RUNNER_CATALOG_PORT` on the runner and `PLANE_GIT_CATALOG_URL` on the plane to the corresponding internal `/catalog` URL. Both services need the same scoped runner token. The runner requests GitHub metadata access to list installation repositories, then contents-read access restricted to the selected repository to list branches. [Installation repositories](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation) · [Repository branches](https://docs.github.com/en/rest/branches/branches#list-branches)
+
+### Git build variables and secrets
+
+Use **Add build variable** during Git import or **Worker Settings → Git build variables and secrets** on a connected Worker. The next push or redeploy snapshots the current values. Existing queued jobs and retries retain their original inputs. Changing the installation, repository, branch or root directory clears the settings for subsequent jobs.
+
+The install command, build command and artifact build run with these variables in the container. Worker runtime bindings are configured separately. Repository code can deliberately write environment values into its output artifacts. The runner masks literal secret values and their URL-encoded, JSON-escaped and base64 forms in build diagnostics, disables Docker's persistent output log for secret-bearing builds, and omits clipped streams that could contain a partial secret. Upgrade the runner along with the plane to execute jobs that use this feature. [Cloudflare build environment](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-variables-and-secrets)

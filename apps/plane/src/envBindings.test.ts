@@ -120,8 +120,11 @@ maybe('env keys become bindings in desired state', () => {
     const bindings = await workerBindings()
     const varBinding = bindings.find((b) => b.name === 'MY_VAR')
     const secretBinding = bindings.find((b) => b.name === 'MY_SECRET')
-    expect(varBinding).toMatchObject({ type: 'var', varRef: 'MY_VAR' })
-    expect(secretBinding).toMatchObject({ type: 'secret', secretRef: 'MY_SECRET' })
+    const inputs = (await call('GET', base + '/render-inputs')).body.data.tenants[team]
+    expect(varBinding?.type).toBe('var')
+    expect(secretBinding?.type).toBe('secret')
+    expect(inputs.vars[varBinding!.varRef!]).toBe('v1')
+    expect(inputs.secrets[secretBinding!.secretRef!]).toBe('s1')
   })
 
   it('drops the binding when the key is deleted', async () => {
@@ -207,5 +210,69 @@ maybe('env keys become bindings in desired state', () => {
         }
       }
     }
+  })
+  it('preserves unambiguous legacy inputs until the scoped publication is applied', async () => {
+    const target = 'legacy-env-' + suffix
+    const remote = '/api/v1/cells/' + target
+    const names = ['first-' + suffix, 'second-' + suffix]
+    const modules = [{ name: 'main.js', type: 'esModule', text: 'export default {}' }]
+    const expected = new Map<string, string>()
+    for (const name of names) {
+      const wid = team + ':' + name
+      expected.set(wid, name)
+      expect((await call('POST', remote + '/workers', { teamId: team, name })).status).toBe(201)
+      const path = remote + '/teams/' + team + '/workers/' + name
+      expect(
+        (await call('PUT', path + '/secrets/LOCAL_KEY', { value: 'fixture-' + name })).status
+      ).toBe(200)
+      const vars: Record<string, string> = { LABEL: name }
+      if (name === names[0]) vars.UNIQUE = 'preserved'
+      expect((await call('POST', path + '/deploy-source', { modules, vars })).status).toBe(201)
+    }
+    const inputs = async () =>
+      (await call('GET', remote + '/render-inputs')).body.data.tenants[team]
+    const latest = async () =>
+      (
+        await pool.query(
+          'select revision,envelope from plane_publications where cell_id=$1 order by revision desc limit 1',
+          [target]
+        )
+      ).rows[0]!
+    const before = await latest()
+    const scoped = await inputs()
+    for (const w of before.envelope.payload.tenants[0].workers) {
+      const local = expected.get(w.workerId)
+      expect(local).toBeDefined()
+      for (const b of w.bindings as EnvBinding[]) {
+        if (b.type === 'var') {
+          expect(scoped.vars[b.varRef!]).toBe(b.name === 'UNIQUE' ? 'preserved' : local)
+          b.varRef = b.name
+        } else if (b.type === 'secret') {
+          expect(scoped.secrets[b.secretRef!]).toBe('fixture-' + local)
+          b.secretRef = b.name
+        }
+      }
+    }
+    // Represent a publication from the previous schema/serializer. The
+    // compatibility reader consumes only its persisted ownership coordinates.
+    await pool.query(
+      "update plane_publications set envelope=$3,scoped_worker_env=false,ack_status='APPLIED' where cell_id=$1 and revision=$2",
+      [target, before.revision, before.envelope]
+    )
+    const bridged = await inputs()
+    expect(bridged.vars.UNIQUE).toBe('preserved')
+    expect(bridged.vars.LABEL).toBeUndefined()
+    expect(bridged.secrets.LOCAL_KEY).toBeUndefined()
+    expect((await call('POST', remote + '/publish', { cause: 'CONFIG' })).status).toBe(201)
+    expect((await inputs()).vars.UNIQUE).toBe('preserved')
+    const next = await latest()
+    await pool.query(
+      "update plane_publications set ack_status='APPLIED' where cell_id=$1 and revision=$2",
+      [target, next.revision]
+    )
+    const current = await inputs()
+    expect(current.vars.UNIQUE).toBeUndefined()
+    expect(current.vars).toEqual(scoped.vars)
+    expect(current.secrets).toEqual(scoped.secrets)
   })
 })

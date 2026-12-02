@@ -25,6 +25,33 @@ export const VRT_MAX_WORKER_NAME_LEN = 63
 export const VRT_MAX_BINDING_NAME_LEN = WORKER_BINDING_NAME_MAX_LEN
 export const VRT_MAX_HOSTNAME_LEN = 253
 
+/** workerd exposes one env slot per Secrets Store secret name inside each Worker. */
+export function assertSecretsStoreBindings(
+  bindings: readonly {
+    type?: string
+    storeId?: unknown
+    secretName?: unknown
+  }[]
+): void {
+  const stores = new Map<string, string>()
+  for (const item of bindings) {
+    if (
+      item.type !== 'SECRETS_STORE' ||
+      typeof item.secretName !== 'string' ||
+      typeof item.storeId !== 'string'
+    )
+      continue
+    const previous = stores.get(item.secretName)
+    if (previous !== undefined && previous !== item.storeId)
+      throw new VrtControlError(
+        422,
+        `Secret "${item.secretName}" is bound from both "${previous}" and "${item.storeId}" in this Worker`,
+        'VRT_SECRETS_STORE_NAME_CONFLICT'
+      )
+    stores.set(item.secretName, item.storeId)
+  }
+}
+
 /**
  * R2M: shape of a Cloudflare R2 bucket name (3-63 chars, lowercase
  * letters/digits/hyphens, alphanumeric at both ends). A migrated
@@ -516,4 +543,16 @@ export function assertVrtRouteHostnameAllowed(
         : `label '${label}' is invalid`
     )
   }
+}
+
+/** Matches the locked snapshot protocol's `valid_email` and CLI translation. */
+export function validVrtEmailAddress(address: string): boolean {
+  const at = address.indexOf('@')
+  return (
+    at > 0 &&
+    at <= 64 &&
+    address.length <= 254 &&
+    address.slice(at + 1).includes('.') &&
+    !/[^A-Za-z0-9@._+%-]/.test(address)
+  )
 }

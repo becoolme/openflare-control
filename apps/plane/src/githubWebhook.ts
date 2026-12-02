@@ -209,6 +209,7 @@ export function registerGitHubWebhook(app: Hono, deps: GitHubWebhookDeps): void 
           outcome: result.outcome,
           bindingId: result.bindingId,
           deploymentId: result.deploymentId,
+          deploymentIds: result.deploymentIds,
           supersededDeploymentIds: result.supersededDeploymentIds,
         },
       },

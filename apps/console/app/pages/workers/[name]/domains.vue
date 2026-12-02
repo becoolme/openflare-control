@@ -42,6 +42,34 @@ async function addHostname() {
     hostError.value = action.error.value
   }
 }
+const verificationPublication = ref<{ cell: string; revision: number | null } | null>(null)
+const lastPublication = computed(() => {
+  if (verificationPublication.value) return verificationPublication.value
+  const revision = Math.max(0,...hostnames.value.map(h => h.routeRevision ?? 0))
+  return revision ? {cell:activeCell.value,revision} : null
+})
+async function setRouting(hostname:string,enabled:boolean) {
+  const cell = activeCell.value
+  const result = await action.run(() => consoleApi<{revision:number|null}>(wpath()+'/default-hostname',{method:'PUT',body:{hostname,enabled}}))
+  hostError.value = action.error.value
+  if (result) {
+    verificationPublication.value = {cell,revision:result.revision}
+    await refresh()
+  }
+}
+async function verifyHostname(host: string) {
+  const cell = activeCell.value
+  const done = await action.run(() => consoleApi<{ revision: number | null }>(`${wpath()}/hostnames/${encodeURIComponent(host)}/verify`, { method: 'POST' }))
+  hostError.value = action.error.value
+  if (done) {
+    verificationPublication.value = { cell, revision: done.revision }
+    await refresh()
+  }
+}
+async function renew(host: string) {
+  newHostname.value = host
+  await addHostname()
+}
 async function removeHostname(host: string) {
   hostError.value = null
   const done = await action.run(
@@ -59,11 +87,16 @@ async function copyHostname(host: string) {
 <template>
   <div v-if="pending && !detail" class="muted" style="padding: 20px 0">Loading…</div>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
+    <ConfigPublication v-if="lastPublication" v-bind="lastPublication" />
     <WorkerHostnames
       v-model:draft="newHostname"
       :hostnames="hostnames"
+      :default-hostname="detail?.defaultHostname ?? null"
+      @routing="setRouting"
       :error="hostError"
       :pending="action.pending.value"
+      @verify="verifyHostname"
+      @renew="renew"
       @add="addHostname"
       @remove="removeHostname"
       @copy="copyHostname"

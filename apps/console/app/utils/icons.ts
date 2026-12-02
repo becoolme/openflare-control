@@ -56,6 +56,7 @@ export const NAV_ICONS = {
   DurableObjects:
     '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
   Hyperdrive: '<path d="M4 16a8 8 0 1 1 16 0"/><path d="m12 16 4-5M3 20h18"/>',
+  Resources: '<path d="m12 3 9 5-9 5-9-5zm-9 9 9 5 9-5m-18 4 9 5 9-5"/>',
   Logs: '<path d="M5 6h14M5 12h14M5 18h9"/>',
   Metrics: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   Domains:

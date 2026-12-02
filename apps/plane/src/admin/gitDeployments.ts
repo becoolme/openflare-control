@@ -1,3 +1,6 @@
+import { registerGitStageLogs } from './gitStageLogs.js'
+import { gitWorkerScope, registerGitBuildEnvironment } from './gitBuildEnvironment.js'
+import { registerGitCatalog } from './gitCatalog.js'
 import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
@@ -154,6 +157,11 @@ const failBody = z
 
 const listJobsQuery = z
   .object({
+    commit: z
+      .string()
+      .regex(/^[a-fA-F0-9]{4,40}$/)
+      .optional(),
+    before: resourceId.optional(),
     status: z.enum(GIT_DEPLOYMENT_STATUSES).optional(),
     limit: z
       .string()
@@ -204,6 +212,7 @@ const bindingSelect = `
       select d.deployment_id, d.commit_sha
         from plane_git_deployments d
        where d.worker_id=b.worker_id
+         and d.installation_id=b.installation_id
          and lower(d.repo_owner)=lower(b.repo_owner)
          and lower(d.repo_name)=lower(b.repo_name)
          and d.branch=b.branch
@@ -229,6 +238,8 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     )
     return c.json({ data: { installations: list.map(mapGitInstallation) } })
   })
+
+  registerGitCatalog(app, deps)
 
   app.put('/api/v1/git-deploy/installations/:installationId', async (c) => {
     const id = parse(installationId, c.req.param('installationId'))
@@ -280,7 +291,9 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { bindings: list.map(mapGitRepositoryBinding) } })
   })
 
-  const scoped = '/api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy'
+  const scoped = gitWorkerScope
+
+  registerGitBuildEnvironment(app, deps)
 
   app.put(`${scoped}/binding`, async (c) => {
     const params = scopedParams(c)
@@ -323,6 +336,11 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
             install_command, build_command, status)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          on conflict (worker_id) do update set
+           build_environment=case when
+             (plane_git_repositories.installation_id,lower(plane_git_repositories.repo_owner),lower(plane_git_repositories.repo_name),plane_git_repositories.branch,plane_git_repositories.root_directory)
+             = (excluded.installation_id,lower(excluded.repo_owner),lower(excluded.repo_name),excluded.branch,excluded.root_directory)
+             then plane_git_repositories.build_environment end,
+           build_env_revision=excluded.binding_id,
            installation_id=excluded.installation_id,
            repo_owner=excluded.repo_owner,
            repo_name=excluded.repo_name,
@@ -359,7 +377,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       if (isUniqueViolation(error)) {
         throw new VrtControlError(
           409,
-          'repository branch is already bound to a worker',
+          'repository branch is already bound to a worker at this root directory',
           'VRT_GIT_BINDING_CONFLICT'
         )
       }
@@ -391,10 +409,25 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       values.push(query.status)
       sql += ` and status=$${values.length}`
     }
-    values.push(Number(query.limit ?? '20'))
+    if (query.commit) {
+      values.push(query.commit.toLowerCase() + '%')
+      sql += ` and commit_sha like $${values.length}`
+    }
+    if (query.before) {
+      values.push(query.before)
+      sql += ` and (created_at,deployment_id) < (select created_at,deployment_id from plane_git_deployments where worker_id=$1 and deployment_id=$${values.length})`
+    }
+    const limit = Number(query.limit ?? '20')
+    values.push(limit + 1)
     sql += ` order by created_at desc, deployment_id desc limit $${values.length}`
     const list = (await deps.pool.query(sql, values)).rows
-    return c.json({ data: { jobs: list.map(mapGitDeployment) } })
+    const page = list.slice(0, limit)
+    return c.json({
+      data: {
+        jobs: page.map(mapGitDeployment),
+        nextCursor: list.length > limit ? page[page.length - 1].deployment_id : null,
+      },
+    })
   })
 
   app.get(`${scoped}/jobs/:jobId`, async (c) => {
@@ -455,6 +488,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     await next()
   })
 
+  registerGitStageLogs(app, deps)
   registerGitDeploymentArtifacts(app, deps)
   registerGitDeploymentResources(app, deps)
 
@@ -462,8 +496,9 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const body = parse(claimBody, await readJson(c, 16 * 1024))
     const job = await claimNextGitDeployment(deps.pool, body.runnerId, {
       leaseMs: deps.gitRunnerLeaseMs,
+      buildCipher: c.req.header('x-openflare-build-environment') === '1' ? deps.secrets : undefined,
     })
-    return c.json({ data: { job } })
+    return c.json({ data: { job, stageLogs: true } })
   })
 
   app.post('/api/internal/git-deploy/jobs/:jobId/heartbeat', async (c) => {

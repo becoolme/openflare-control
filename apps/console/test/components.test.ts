@@ -63,6 +63,12 @@ describe('UiButton', () => {
     expect(anchor.attributes('href')).toBe('#bindings')
   })
 
+  it('uses the secondary design variant when none is supplied', () => {
+    for (const props of [{}, { to: '/storage' }, { href: '#bindings' }]) {
+      expect(mount(Button, { props, global }).classes()).toEqual(['btn', 'btn-s'])
+    }
+  })
+
   it('forwards click listeners', async () => {
     let clicks = 0
     const wrapper = mount(Button, { attrs: { onClick: () => clicks++ }, global })

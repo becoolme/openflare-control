@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 /**
  * Scoped trusted-runner logical resource resolution.
  *
@@ -21,7 +22,7 @@
  *    are durable even when the deployment later fails — they are ordinary
  *    team resources visible through the management API, never hidden job
  *    state, and re-resolution is idempotent because their ids are
- *    deterministic functions of (cell, team, kind, name).
+ *    resolved by scoped name. KV and R2 receive fresh storage IDs on recreation.
  *  - References shaped like a server-minted id (26 lowercase alphanumerics)
  *    never trigger creation: a missing id means the caller pointed at a
  *    resource that does not exist in this team/cell, which fails closed
@@ -52,6 +53,7 @@ import {
   VrtControlError,
   canonicalJson,
   validVrtBucketName,
+  validVrtEmailAddress,
   validVrtServiceEntrypoint,
 } from 'openflare-control'
 import {
@@ -117,40 +119,6 @@ function exactKeys(object: Record<string, unknown>, keys: readonly string[], lab
   for (const key of Object.keys(object)) {
     if (!keys.includes(key)) invalid(`${label} has unknown field '${key}'`)
   }
-}
-
-/**
- * The restrictive email shape shared with snapshot-protocol `valid_email`:
- * one `@`, non-empty local/domain, dotted domain, RFC size caps, limited
- * ASCII. Mirrors the CLI translation byte-for-byte.
- */
-function validEmailAddress(addr: string): boolean {
-  const at = addr.indexOf('@')
-  if (at < 0) return false
-  const local = addr.slice(0, at)
-  const domain = addr.slice(at + 1)
-  return (
-    local.length > 0 &&
-    local.length <= 64 &&
-    domain.length > 0 &&
-    domain.length <= 253 &&
-    addr.length <= 254 &&
-    domain.includes('.') &&
-    [...addr].every((ch) => {
-      const code = ch.codePointAt(0) ?? 0
-      return (
-        (code >= 0x30 && code <= 0x39) ||
-        (code >= 0x41 && code <= 0x5a) ||
-        (code >= 0x61 && code <= 0x7a) ||
-        ch === '@' ||
-        ch === '.' ||
-        ch === '-' ||
-        ch === '_' ||
-        ch === '+' ||
-        ch === '%'
-      )
-    })
-  )
 }
 
 type ResourceKind = 'KV' | 'R2' | 'D1' | 'QUEUE'
@@ -240,7 +208,7 @@ interface NamedResourceSpec {
  * Shared resolve-or-create core for the id-or-name resource kinds. The
  * lookup order is the CLI rule exactly: an existing in-scope id wins over
  * any display-name match, then a unique name match, then (only for values
- * not shaped like an id) deterministic idempotent creation.
+ * not shaped like an id) idempotent creation by scoped name.
  */
 async function resolveNamedOrCreate(
   client: PoolClient,
@@ -286,7 +254,11 @@ async function resolveNamedOrCreate(
   if (!spec.validName(value)) {
     invalid(`${spec.label} '${value}' is not a valid ${spec.kind} resource name`)
   }
-  const id = generatedId(`${scope.cellId}:${scope.teamId}:${spec.seedPrefix}:${value}`)
+  const id = generatedId(
+    spec.kind === 'KV'
+      ? randomUUID()
+      : `${scope.cellId}:${scope.teamId}:${spec.seedPrefix}:${value}`
+  )
   await spec.insert(id, value)
   const createdRow = await client.query(`${scoped} and ${spec.nameColumn}=$3`, [
     scope.teamId,
@@ -295,7 +267,7 @@ async function resolveNamedOrCreate(
   ])
   const row = createdRow.rows[0] as Record<string, unknown> | undefined
   if (!row) {
-    // The insert is deterministic and idempotent; a missing row afterwards
+    // The scoped name is unique; a missing row afterwards
     // means a concurrent delete raced this transaction — fail honestly.
     conflict(`${spec.label} could not be prepared: ${value}`)
   }
@@ -318,8 +290,8 @@ function kvSpec(client: PoolClient, scope: Scope): NamedResourceSpec {
     seedPrefix: 'kv',
     insert: async (id, value) => {
       await client.query(
-        `insert into plane_kv_namespaces (namespace_id, physical_id, team_id, cluster_id, title)
-         values ($1,$2,$3,$4,$5) on conflict (namespace_id) do nothing`,
+        `insert into plane_kv_namespaces (namespace_id, physical_id, team_id, cluster_id, title, shared_storage)
+         values ($1,$2,$3,$4,$5,true) on conflict do nothing`,
         [id, `vrtkv_${id}`, scope.teamId, scope.cellId, value]
       )
     },
@@ -391,10 +363,10 @@ async function resolveR2(
     }
     return { resourceId: value, name: value, created: false }
   }
-  const physical = `vrt-${generatedId(`${scope.cellId}:${scope.teamId}:r2:${value}`)}`
+  const physical = `vrt-${generatedId(randomUUID())}`
   await client.query(
-    `insert into plane_r2_buckets (bucket_name, bucket_id, team_id, cluster_id)
-     values ($1,$2,$3,$4) on conflict (bucket_name) do nothing`,
+    `insert into plane_r2_buckets (bucket_name, bucket_id, team_id, cluster_id, shared_storage)
+     values ($1,$2,$3,$4,true) on conflict (bucket_name) do nothing`,
     [value, physical, scope.teamId, scope.cellId]
   )
   const selected = await client.query(
@@ -664,7 +636,7 @@ function translateSendEmailFamily(
       )
     }
     for (const address of [destination, ...allowedDestinations, ...allowedSenders]) {
-      if (address !== undefined && !validEmailAddress(address)) {
+      if (address !== undefined && !validVrtEmailAddress(address)) {
         invalid(`bindings.sendEmail.${name} has an invalid email address`)
       }
     }

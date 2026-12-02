@@ -7,9 +7,10 @@
  * audit) are intentionally unimplemented and answer 501 through the proxy
  * below instead of pretending to work.
  */
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
+  collectCrossWorkerTargets,
   VRT_DO_TOMBSTONE_MAX,
   VRT_DO_TOMBSTONE_RETENTION_MS,
   VrtControlError,
@@ -19,6 +20,7 @@ import {
   type VrtAckWriteResult,
   type VrtCellCapabilities,
   type VrtCellTx,
+  type VrtQuotasRecord,
   type VrtCellWorkerView,
   type VrtControlStore,
   type VrtCreateVersionInput,
@@ -29,6 +31,8 @@ import {
   type VrtStoreVersion,
   type VrtStoreWorker,
 } from 'openflare-control'
+import { workerEnvRef } from './workerEnvRefs.js'
+import { quotaNeeds } from './workerLimits.js'
 import { claimHostname, normalizeHostname } from './hostnames.js'
 
 type Row = Record<string, unknown>
@@ -189,6 +193,21 @@ const mapPublication = (r: Row): VrtStorePublicationDetail => ({
   ackTenantFailures: (r.ack_tenant_failures as VrtAckTenantFailure[] | null) ?? null,
 })
 
+async function dependentCounts(db: Pool | PoolClient, worker: string) {
+  const {
+    rows: [counts],
+  } = await db.query<{ service: number; durableObject: number; workflow: number }>(
+    `
+    select count(*) filter(where d.kind='SERVICE')::int as service,
+      count(*) filter(where d.kind='DO')::int as "durableObject",
+      count(*) filter(where d.kind='WORKFLOW')::int as workflow
+    from plane_worker_dependencies d join plane_workers t on t.id=d.target_id and t.cluster_id=d.cell_id
+    where t.id=$1 and d.source_id<>t.id`,
+    [worker]
+  )
+  return counts!
+}
+
 export class PlaneStore {
   constructor(readonly pool: Pool) {}
 
@@ -310,6 +329,7 @@ export class PlaneStore {
       hostname: r.hostname as string,
       status: r.status as VrtStoreHostname['status'],
       kind: r.kind as VrtStoreHostname['kind'],
+      ...(r.route_enabled === false ? { routeEnabled: false } : {}),
     }))
   }
 
@@ -332,6 +352,35 @@ export class PlaneStore {
     input: VrtCreateVersionInput,
     client?: PoolClient
   ): Promise<{ version: VrtStoreVersion; created: boolean }> {
+    const db = client ?? this.pool
+    const r2Ids = input.bindings.filter((b) => b.type === 'R2').map((b) => b.resourceId)
+    // Include the physical incarnation in deduplication. Recreating a bucket
+    // under the same name must produce a new version for identical source.
+    const r2Routes: Record<string, string> = Object.create(null)
+    if (r2Ids.length) {
+      const matches = await db.query(
+        `select ref, n.bucket_id,
+           exists(select 1 from plane_retired_r2_buckets t where t.team_id=w.team_id and t.cluster_id=w.cluster_id
+             and (t.bucket_id=ref or t.bucket_name=ref)) as retired
+         from plane_workers w cross join unnest($2::text[]) ref
+         left join lateral (select b.bucket_id from plane_r2_buckets b where b.team_id=w.team_id
+           and b.cluster_id=w.cluster_id and b.shared_storage and (b.bucket_name=ref or b.bucket_id=ref)
+           order by (b.bucket_name=ref) desc limit 1 for share) n on true
+         where w.id=$1 order by ref collate "C"`,
+        [input.workerId, r2Ids]
+      )
+      for (const match of matches.rows) {
+        if (match.bucket_id) r2Routes[match.ref] = match.bucket_id
+        else if (match.retired) throw new VrtControlError(409, 'R2 bucket no longer exists')
+      }
+    }
+    const withRoutes = (digest: string) =>
+      Object.keys(r2Routes).length
+        ? createHash('sha256')
+            .update(JSON.stringify([digest, r2Routes]))
+            .digest('hex')
+        : digest
+    const fingerprint = withRoutes(input.bindingsFingerprint)
     const doc: VrtStoreVersion = {
       id: randomUUID(),
       workerId: input.workerId,
@@ -351,12 +400,14 @@ export class PlaneStore {
       tailConsumers: input.tailConsumers ?? null,
       streamingTailConsumers: input.streamingTailConsumers ?? null,
       tag: input.tag ?? '',
+      changeNote: input.changeNote ?? '',
+      createdById: input.createdById,
       versionMetadata: input.versionMetadata ?? null,
       observability: input.observability ?? null,
       cache: input.cache ?? null,
       jsonVars: input.jsonVars ?? null,
-      bindingsFingerprint: input.bindingsFingerprint,
-      runtimeConfigDigest: input.runtimeConfigDigest,
+      bindingsFingerprint: fingerprint,
+      runtimeConfigDigest: withRoutes(input.runtimeConfigDigest),
       assetsRouting: input.assetsRouting ?? null,
       assetsRunWorkerFirst: input.assetsRunWorkerFirst ?? [],
       assetsBasePath: input.assetsBasePath ?? null,
@@ -365,20 +416,24 @@ export class PlaneStore {
       statusReason: null,
       createdAt: new Date(),
     } as unknown as VrtStoreVersion
-    const db = client ?? this.pool
     const insert = await db.query(
-      `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, status, row)
-       values ($1,$2,$3,$4,'UPLOADED',$5)
+      `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, status, row, kv_binding_routes, r2_binding_routes)
+       values ($1,$2,$3,$4,'UPLOADED',$5::jsonb,coalesce((
+         select jsonb_object_agg(n.namespace_id,n.physical_id) from plane_kv_namespaces n
+         join plane_workers w on w.team_id=n.team_id and w.cluster_id=n.cluster_id and w.id=$2
+         where n.shared_storage and n.namespace_id in (
+           select b->>'resourceId' from jsonb_array_elements($5::jsonb->'bindings') b where b->>'type'='KV')
+       ),'{}'::jsonb),$6::jsonb)
        on conflict (worker_id, bundle_sha256, bindings_fingerprint) do nothing
        returning *`,
-      [input.versionId, input.workerId, input.bundleSha256, input.bindingsFingerprint, doc]
+      [input.versionId, input.workerId, input.bundleSha256, fingerprint, doc, r2Routes]
     )
     if (insert.rows.length > 0) {
       return { version: mapVersion(insert.rows[0] as Row), created: true }
     }
     const [existingRow] = await this.rows(
       'select * from plane_versions where worker_id=$1 and bundle_sha256=$2 and bindings_fingerprint=$3',
-      [input.workerId, input.bundleSha256, input.bindingsFingerprint],
+      [input.workerId, input.bundleSha256, fingerprint],
       db
     )
     if (!existingRow) throw new VrtControlError(500, 'version insert raced with no row')
@@ -501,14 +556,14 @@ export class PlaneStore {
     return current.ackStatus === ack.status ? 'idempotent' : 'terminal'
   }
 
-  async countServiceDependents(): Promise<number> {
-    return 0
+  async countServiceDependents(worker: string): Promise<number> {
+    return (await this.countCrossWorkerDependents(worker)).service
   }
-  async countCrossWorkerDependents() {
-    return { service: 0, durableObject: 0, workflow: 0 }
+  async countCrossWorkerDependents(worker: string) {
+    return dependentCounts(this.pool, worker)
   }
-  async countWfDependents(): Promise<number> {
-    return 0
+  async countWfDependents(worker: string): Promise<number> {
+    return (await this.countCrossWorkerDependents(worker)).workflow
   }
   async claimAssetsManifest(input: {
     digest: string
@@ -821,6 +876,8 @@ class PlaneCellTx {
     teamId: string,
     workerIdToActivate: string,
     version: {
+      readonly versionId: string
+      readonly quotas?: VrtQuotasRecord | null
       readonly bindings?: readonly {
         readonly name?: string
         readonly type?: string
@@ -840,6 +897,63 @@ class PlaneCellTx {
       readonly streamingTailConsumers?: readonly string[] | null
     }
   ): Promise<void> {
+    if (version.bindings?.some((b) => b.type === 'KV')) {
+      const [missing] = await this.rows(
+        `select r.key from plane_versions v
+        cross join lateral jsonb_each_text(v.kv_binding_routes) r
+        where v.worker_id=$1 and v.version_id=$2 and not exists (
+          select 1 from plane_kv_namespaces n where n.team_id=$3 and n.cluster_id=$4
+          and n.namespace_id=r.key and n.physical_id=r.value) limit 1`,
+        [workerIdToActivate, version.versionId, teamId, this.clusterId]
+      )
+      if (missing) throw new VrtControlError(409, 'KV namespace for this version no longer exists')
+    }
+    if (version.bindings?.some((b) => b.type === 'R2')) {
+      const [missing] = await this.rows(
+        `select r.key from plane_versions v cross join lateral jsonb_each_text(v.r2_binding_routes) r
+         where v.worker_id=$1 and v.version_id=$2 and not exists (select 1 from plane_r2_buckets n
+         where n.team_id=$3 and n.cluster_id=$4 and n.bucket_id=r.value and not exists (select 1 from plane_r2_mounts m where m.bucket_id=n.bucket_id and (not m.initialized or m.detach_op is not null))) limit 1`,
+        [workerIdToActivate, version.versionId, teamId, this.clusterId]
+      )
+      if (missing)
+        throw new VrtControlError(
+          409,
+          'R2 bucket for this version no longer exists or is not ready'
+        )
+    }
+    const needs = quotaNeeds(version.quotas)
+    const hasJson = Object.keys(version.jsonVars ?? {}).length > 0
+    if (
+      hasJson ||
+      version.versionMetadata ||
+      needs.quotaDeviation ||
+      needs.quotaOutboundDeviation
+    ) {
+      const [cell] = await this.rows(
+        'select capabilities from plane_cells where cluster_id=$1 for share',
+        [this.clusterId]
+      )
+      const caps = cell?.capabilities as VrtCellCapabilities | null
+      if (hasJson && caps?.jsonBindings !== true)
+        throw new VrtControlError(
+          409,
+          'Cell lacks capability: jsonBindings',
+          'VRT_CELL_CAPABILITY_MISSING'
+        )
+      if (caps) {
+        const missing = []
+        if (version.versionMetadata && !caps.versionMetadata) missing.push('versionMetadata')
+        if (needs.quotaDeviation && !caps.quotas) missing.push('quotas')
+        if (needs.quotaOutboundDeviation && !caps.quotasOutboundConnections)
+          missing.push('quotasOutboundConnections')
+        if (missing.length)
+          throw new VrtControlError(
+            409,
+            `Cell lacks capabilities: ${missing.join(', ')}`,
+            'VRT_CELL_CAPABILITY_MISSING'
+          )
+      }
+    }
     for (const consumer of version.queueConsumers ?? []) {
       const [queue] = await this.rows(
         `select name from plane_queues
@@ -1143,6 +1257,19 @@ class PlaneCellTx {
           }
         }
       }
+      if (revision !== undefined && nonTransferCount + transfers.length > 0) {
+        await this.client.query(
+          `insert into plane_do_migrations (cell_id,worker_id,source_worker_ids,revision,changes)
+           values ($1,$2,$3,$4,$5)`,
+          [
+            this.clusterId,
+            workerId,
+            [...new Set(transfers.map((t) => teamId + ':' + t.fromScript))],
+            revision,
+            migration,
+          ]
+        )
+      }
     }
     return (
       await this.rows(
@@ -1173,20 +1300,12 @@ class PlaneCellTx {
       [workerId, this.clusterId]
     )
     if (!worker) throw new VrtControlError(404, 'Worker not found')
-    const [doDependent] = await this.rows(
-      `select 1
-         from plane_workers w
-         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id,
-              jsonb_array_elements(
-                case when jsonb_typeof(v.row->'bindings')='array'
-                  then v.row->'bindings' else '[]'::jsonb end
-              ) binding
-        where w.cluster_id=$1 and w.id <> $2 and binding->>'type'='DO'
-          and binding->>'resourceId' like $2 || ':%'
-        limit 1`,
-      [this.clusterId, workerId]
-    )
-    if (doDependent) {
+    const dependents = await this.countCrossWorkerDependents(workerId)
+    if (dependents.service)
+      throw new VrtControlError(409, 'Worker is referenced by a selected service binding')
+    if (dependents.workflow)
+      throw new VrtControlError(409, 'Worker is the target of a workflow binding')
+    if (dependents.durableObject) {
       throw new VrtControlError(
         409,
         'Worker declares a DO class referenced by another active worker'
@@ -1252,17 +1371,46 @@ class PlaneCellTx {
       revision: Number(row.revision),
     }))
   }
-  async assertServiceTargetsInTx(): Promise<void> {
-    return
+  async assertServiceTargetsInTx(workerId: string, versionId: string): Promise<void> {
+    const [version] = await this.rows(
+      `select w.team_id,v.row->'bindings' as bindings,
+      array(select service_worker_id from plane_workflows where worker_id=w.id and service_worker_id is not null) as workflows
+      from plane_workers w join plane_versions v on v.worker_id=w.id
+      where w.id=$1 and w.cluster_id=$2 and v.version_id=$3`,
+      [workerId, this.clusterId, versionId]
+    )
+    if (!version) throw new VrtControlError(404, 'Version not found', 'VRT_VERSION_NOT_FOUND')
+    const bindings = (Array.isArray(version.bindings) ? version.bindings : []) as VrtBindingRecord[]
+    if (bindings.some((b) => b.type === 'SERVICE' && b.resourceId === workerId))
+      throw new VrtControlError(409, 'Service binding cannot target its own Worker')
+    const refs = collectCrossWorkerTargets(workerId, bindings, version.workflows as string[])
+    if (!refs.length) return
+    const found = await this.rows(
+      `select id,status,active_version_id from plane_workers
+      where id=any($1::text[]) and team_id=$2 and cluster_id=$3 and runtime='VRT' and status<>'DELETED'
+      order by id for share`,
+      [refs.map((ref) => ref.workerId), version.team_id, this.clusterId]
+    )
+    const targets = new Map(found.map((row) => [row.id, row]))
+    for (const ref of refs) {
+      const row = targets.get(ref.workerId)
+      if (!row || (ref.requireActive && (row.status !== 'ACTIVE' || !row.active_version_id))) {
+        throw new VrtControlError(
+          409,
+          'Cross-Worker binding target is unavailable in this team and cell',
+          'SERVICE_TARGET_GONE'
+        )
+      }
+    }
   }
   async tenantServingWorkers(): Promise<readonly never[]> {
     return []
   }
-  async countServiceDependents(): Promise<number> {
-    return 0
+  async countServiceDependents(worker: string): Promise<number> {
+    return (await this.countCrossWorkerDependents(worker)).service
   }
-  async countCrossWorkerDependents() {
-    return { service: 0, durableObject: 0, workflow: 0 }
+  async countCrossWorkerDependents(worker: string) {
+    return dependentCounts(this.client, worker)
   }
   async readWorkerForDelete(): Promise<null> {
     return null
@@ -1279,8 +1427,8 @@ class PlaneCellTx {
   async activateVersionForAutoRollback(): Promise<void> {
     return
   }
-  async countWfDependents(): Promise<number> {
-    return 0
+  async countWfDependents(worker: string): Promise<number> {
+    return (await this.countCrossWorkerDependents(worker)).workflow
   }
 
   async insertHostname(input: {
@@ -1372,8 +1520,8 @@ class PlaneCellTx {
 
   async cellView(): Promise<readonly VrtCellWorkerView[]> {
     const rows = await this.rows(
-      `select w.*, v.row as version_row
-       from plane_workers w
+      `select w.*, v.row as version_row,v.created_at as version_created_at,v.kv_binding_routes,v.r2_binding_routes,c.capabilities
+       from plane_workers w join plane_cells c on c.cluster_id=w.cluster_id
        join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
        where w.cluster_id=$1 and w.runtime='VRT' and w.status='ACTIVE'`,
       [this.clusterId]
@@ -1413,8 +1561,19 @@ class PlaneCellTx {
         addr: row.writer_addr == null ? null : String(row.writer_addr),
       })
     }
-    const hydrateD1 = (bindings: readonly VrtBindingRecord[]): VrtBindingRecord[] =>
+    const hydrateBindings = (
+      workerId: string,
+      bindings: readonly VrtBindingRecord[],
+      kvRoutes: Record<string, string>,
+      r2Routes: Record<string, string>
+    ): VrtBindingRecord[] =>
       bindings.map((binding) => {
+        if (binding.type === 'VAR' || binding.type === 'SECRET')
+          return { ...binding, resourceId: workerEnvRef(workerId, binding.resourceId) }
+        if (binding.type === 'KV' && Object.hasOwn(kvRoutes, binding.resourceId))
+          return { ...binding, resourceId: kvRoutes[binding.resourceId]! }
+        if (binding.type === 'R2' && Object.hasOwn(r2Routes, binding.resourceId))
+          return { ...binding, resourceId: r2Routes[binding.resourceId]! }
         if (binding.type !== 'D1') return binding
         const writer = d1Writers.get(binding.resourceId)
         if (!writer) return binding
@@ -1427,8 +1586,19 @@ class PlaneCellTx {
     const out: VrtCellWorkerView[] = []
     for (const r of rows) {
       const version = r.version_row as VrtStoreVersion
+      // Cover previously selected versions and capabilities lost on downgrade.
+      // Preserve the last accepted snapshot until the operator removes the unsupported binding.
+      if (
+        Object.keys(version.jsonVars ?? {}).length &&
+        (r.capabilities as VrtCellCapabilities | null)?.jsonBindings !== true
+      )
+        throw new VrtControlError(
+          409,
+          `Worker ${r.id} requires cell capability jsonBindings`,
+          'VRT_CELL_CAPABILITY_MISSING'
+        )
       const hostnames = await this.rows(
-        `select hostname from plane_hostnames where worker_id=$1 and status='VERIFIED'`,
+        `select hostname from plane_hostnames where worker_id=$1 and status='VERIFIED' and route_enabled`,
         [r.id as string]
       )
       const workflows = await this.rows(
@@ -1481,7 +1651,12 @@ class PlaneCellTx {
         artifactDigest: version.bundleSha256,
         compatibilityDate: version.compatibilityDate,
         compatibilityFlags: version.compatibilityFlags,
-        bindings: hydrateD1([...(version.bindings ?? []), ...synthesized]),
+        bindings: hydrateBindings(
+          String(r.id),
+          [...(version.bindings ?? []), ...synthesized],
+          r.kv_binding_routes as Record<string, string>,
+          r.r2_binding_routes as Record<string, string>
+        ),
         hostnames: hostnames.map((h) => h.hostname as string),
         crons: version.crons,
         queueConsumers: version.queueConsumers ?? [],
@@ -1515,8 +1690,7 @@ class PlaneCellTx {
         assetsRouting: version.assetsRouting ?? null,
         assetsRunWorkerFirst: version.assetsRunWorkerFirst ?? [],
         assetsBasePath: version.assetsBasePath ?? null,
-        changedAt:
-          version.createdAt instanceof Date ? version.createdAt : new Date(version.createdAt),
+        changedAt: r.version_created_at as Date,
       } as VrtCellWorkerView)
     }
     return out
@@ -1585,8 +1759,8 @@ class PlaneCellTx {
     const [r] = await this.rows(
       `insert into plane_publications
         (cell_id, revision, envelope, payload_digest, envelope_digest, cause, worker_id, version_id,
-         published_by_id, published_by_source, issued_at, expires_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         published_by_id, published_by_source, issued_at, expires_at, scoped_worker_env)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true)
        returning *`,
       [
         this.cellId,
