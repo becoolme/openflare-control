@@ -192,6 +192,7 @@ jobs:
             -t "${VRT_REGISTRY}/openflare-cell-router:${VRT_IMAGE_TAG}" \
             --push --metadata-file /tmp/cell-router-meta.json .
           node -e 'const c=require("/tmp/cell-router-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-cell-router@${c["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
+
       - name: Build and push the backup-runner image
         run: |
           docker buildx build --platform "$VRT_PLATFORM" \
@@ -206,11 +207,12 @@ jobs:
       - name: Assemble the build digest record
         id: digests
         run: |
-          # Ten images make up the release train: four cell images plus
-          # plane, console, updater, git-builder, git-runner and cell-router. An incomplete record must never
+          # Eleven images make up the release train: four cell images plus
+          # plane, console, updater, git-builder, git-runner, cell-router
+          # and backup-runner. An incomplete record must never
           # masquerade as the train's digest list.
           count=$(grep -c '^IMAGE ' release-digests/images.txt || true)
-          if [ "$count" != 10 ]; then
+          if [ "$count" != 11 ]; then
             echo "FATAL: expected 11 recorded image digests, found $count" >&2
             exit 1
           fi
