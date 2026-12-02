@@ -35,9 +35,14 @@ async function loadBundle() {
   bundleLoading.value = true
   bundleError.value = null
   try {
-    const bundle = await consoleApi<{ modules?: { name: string; text: string }[] }>(
+    // the bundle endpoint streams the raw artifact as octet-stream (not the
+    // usual data envelope); the artifact itself is the module-set JSON, so
+    // parse it manually — content-type-driven parsing would yield a blob.
+    const res = await fetch(
       `/api/v1/cells/${encodeURIComponent(activeCell.value)}/bundles/${encodeURIComponent(v.bundleSha256)}`
     )
+    if (!res.ok) throw new Error(`bundle fetch failed (${res.status})`)
+    const bundle = JSON.parse(await res.text()) as { modules?: { name: string; text: string }[] }
     files.value = (bundle?.modules ?? []).map((m) => ({ name: m.name, text: m.text }))
     loadedDigest.value = v.bundleSha256
     if (!selectedName.value && files.value.length > 0) {
