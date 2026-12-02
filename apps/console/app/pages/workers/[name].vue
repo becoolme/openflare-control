@@ -19,6 +19,7 @@ const tabs = [
   { label: 'Deployments', name: 'workers-name-deployments', path: '/deployments' },
   { label: 'Logs', name: 'workers-name-logs', path: '/logs' },
   { label: 'Variables', name: 'workers-name-variables', path: '/variables' },
+  { label: 'Bindings', name: 'workers-name-bindings', path: '/bindings' },
   { label: 'Domains', name: 'workers-name-domains', path: '/domains' },
   { label: 'Settings', name: 'workers-name-settings', path: '/settings' },
 ].map((tab) => ({ ...tab, to: `/workers/${name.value}${tab.path}` }))

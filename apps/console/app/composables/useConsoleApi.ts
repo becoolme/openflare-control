@@ -132,11 +132,19 @@ export interface GitDeploymentJobInfo {
   updatedAt: string | null
 }
 
+export interface BindingInfo {
+  name: string
+  type: string
+  resourceId: string
+  permissionRead?: boolean
+  permissionWrite?: boolean
+}
 export interface VersionInfo {
   versionId: string
   status: string
   createdAt: string
   bundleSha256?: string
+  bindings?: BindingInfo[]
 }
 
 export interface D1DatabaseInfo {
