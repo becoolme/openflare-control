@@ -104,4 +104,4 @@ http:
         # vrt-host selects the worker from the original Host header.
         passHostHeader: true
         servers:
-          - url: 'http://vrt-host:8080'
+          - url: 'http://cell-router:8791'
