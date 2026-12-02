@@ -5,6 +5,7 @@
  * presentational — the page owns validation, mutations and the inline
  * error text, so this stays mountable without Nuxt composables.
  */
+import { ref } from 'vue'
 import type { WorkerHostname } from '~/utils/hostnames'
 import { hostnameTone, isRoutedHostname, workerUrl } from '~/utils/hostnames'
 
@@ -16,6 +17,21 @@ defineProps<{
   pending: boolean
 }>()
 const draft = defineModel<string>('draft', { required: true })
+const copied = ref<string | null>(null)
+async function copyText(value: string) {
+  try {
+    await navigator.clipboard.writeText(value)
+    copied.value = value
+    setTimeout(() => {
+      if (copied.value === value) copied.value = null
+    }, 1500)
+  } catch {
+    /* clipboard unavailable — value stays selectable */
+  }
+}
+function isExpired(h: WorkerHostname) {
+  return !!h.verificationExpiresAt && new Date(h.verificationExpiresAt).getTime() < Date.now()
+}
 const emit = defineEmits<{
   routing: [hostname: string, enabled: boolean]
   verify: [hostname: string]
@@ -60,30 +76,8 @@ const emit = defineEmits<{
                 @click="emit('copy', h.hostname)"
               />
             </div>
-            <div v-if="h.kind === 'CUSTOM'" class="sm">
-              <template v-if="h.verificationToken">
-                <div style="margin: 4px 0 6px"
-                  >1. Prove ownership — create this TXT record at your DNS provider:</div
-                >
-                <div
-                  >TXT <code>_openflare.{{ h.hostname }}</code></div
-                >
-                <code>{{ h.verificationToken }}</code>
-                <div v-if="h.verificationExpiresAt"
-                  >Expires {{ new Date(h.verificationExpiresAt).toLocaleString() }}</div
-                >
-                <div v-if="defaultHostname" style="margin: 6px 0"
-                  >2. Route traffic — CNAME <code>{{ h.hostname }}</code> to
-                  <code>{{ defaultHostname }}</code></div
-                >
-                <UiButton size="sm" :disabled="pending" @click="emit('verify', h.hostname)"
-                  >Verify DNS</UiButton
-                >
-                <UiButton size="sm" :disabled="pending" @click="emit('renew', h.hostname)"
-                  >Refresh challenge</UiButton
-                >
-              </template>
-              <span v-else-if="h.verifiedAt">DNS ownership verified · TLS untested</span>
+            <div v-if="h.kind === 'CUSTOM' && !h.verificationToken" class="sm">
+              <template v-if="h.verifiedAt">DNS ownership verified · TLS untested</template>
               <UiButton v-else size="sm" :disabled="pending" @click="emit('renew', h.hostname)"
                 >Verify ownership</UiButton
               >
@@ -115,6 +109,88 @@ const emit = defineEmits<{
               @click="emit('remove', h.hostname)"
               >Remove</UiButton
             >
+          </td>
+        </tr>
+        <tr
+          v-for="h in hostnames.filter((x) => x.kind === 'CUSTOM' && x.verificationToken)"
+          :key="`dns-${h.hostname}`"
+        >
+          <td colspan="4" style="padding: 0 16px 14px">
+            <div class="dns-box">
+              <div class="dns-head">
+                <strong>Connect {{ h.hostname }}</strong>
+                <UiBadge :tone="isExpired(h) ? 'err' : 'warn'" dot>{{
+                  isExpired(h) ? 'Challenge expired' : 'Awaiting DNS'
+                }}</UiBadge>
+              </div>
+              <p class="dns-lead"
+                >Add these records at your DNS provider, then press <b>Verify DNS</b>. Records
+                usually propagate within minutes; some providers take up to an hour.</p
+              >
+              <table class="tbl dns-tbl">
+                <thead>
+                  <tr>
+                    <th style="width: 40px">Step</th>
+                    <th style="width: 70px">Type</th>
+                    <th>Name</th>
+                    <th>Value</th>
+                    <th>Purpose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>1</td>
+                    <td><code>TXT</code></td>
+                    <td>
+                      <span class="dns-cell"
+                        ><code>_openflare.{{ h.hostname }}</code>
+                        <button type="button" class="dns-copy" @click="copyText(`_openflare.${h.hostname}`)">{{ copied === `_openflare.${h.hostname}` ? 'Copied' : 'Copy' }}</button></span
+                      >
+                    </td>
+                    <td>
+                      <span class="dns-cell"
+                        ><code>{{ h.verificationToken }}</code>
+                        <button type="button" class="dns-copy" @click="copyText(h.verificationToken!)">{{ copied === h.verificationToken ? 'Copied' : 'Copy' }}</button></span
+                      >
+                    </td>
+                    <td class="dim"
+                      >Proves you own the domain.
+                      <template v-if="h.verificationExpiresAt"
+                        >Valid until {{ new Date(h.verificationExpiresAt).toLocaleString() }}.</template
+                      ></td
+                    >
+                  </tr>
+                  <tr>
+                    <td>2</td>
+                    <td><code>CNAME</code></td>
+                    <td>
+                      <span class="dns-cell"
+                        ><code>{{ h.hostname }}</code>
+                        <button type="button" class="dns-copy" @click="copyText(h.hostname)">{{ copied === h.hostname ? 'Copied' : 'Copy' }}</button></span
+                      >
+                    </td>
+                    <td>
+                      <span v-if="defaultHostname" class="dns-cell"
+                        ><code>{{ defaultHostname }}</code>
+                        <button type="button" class="dns-copy" @click="copyText(defaultHostname)">{{ copied === defaultHostname ? 'Copied' : 'Copy' }}</button></span
+                      >
+                      <span v-else class="dim">Enable the managed hostname first</span>
+                    </td>
+                    <td class="dim">Routes traffic to this worker once verified.</td>
+                  </tr>
+                </tbody>
+              </table>
+              <ul class="dns-notes">
+                <li>Enter Name relative to your zone if your provider appends it (e.g. <code>_openflare.api</code> for <code>api.example.com</code>).</li>
+                <li>Apex domains can't use CNAME — use ALIAS / ANAME / CNAME flattening, or attach a subdomain.</li>
+                <li>Behind Cloudflare? Set the CNAME to <b>DNS only</b> (grey cloud) so TLS terminates here.</li>
+                <li>Challenge expired? Press <b>Refresh challenge</b> and update the TXT value.</li>
+              </ul>
+              <div class="dns-actions">
+                <UiButton size="sm" variant="primary" :disabled="pending" @click="emit('verify', h.hostname)">Verify DNS</UiButton>
+                <UiButton size="sm" :disabled="pending" @click="emit('renew', h.hostname)">Refresh challenge</UiButton>
+              </div>
+            </div>
           </td>
         </tr>
         <tr v-if="defaultHostname && !hostnames.some((h) => h.hostname === defaultHostname)">
@@ -156,3 +232,16 @@ const emit = defineEmits<{
     >
   </section>
 </template>
+
+<style scoped>
+.dns-box { border: 1px solid var(--b1); border-radius: 8px; padding: 12px 14px; }
+.dns-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.dns-lead { margin: 6px 0 10px; font-size: 12.5px; opacity: 0.8; }
+.dns-tbl { width: 100%; font-size: 12.5px; }
+.dns-tbl th { text-align: left; font-weight: 600; font-size: 11.5px; opacity: 0.7; }
+.dns-tbl code { overflow-wrap: anywhere; }
+.dns-cell { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dns-copy { font-size: 11px; padding: 1px 6px; border: 1px solid var(--b1); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+.dns-notes { margin: 10px 0; padding-left: 18px; font-size: 12px; opacity: 0.8; display: grid; gap: 3px; }
+.dns-actions { display: flex; gap: 8px; }
+</style>
