@@ -2,7 +2,12 @@ import { RunnerError } from './errors.mjs'
 import { hasControlCharacters } from './text.mjs'
 
 /**
+ * @typedef {{ name: string, value: string, secret: boolean }} BuildVariable
+ */
+
+/**
  * @typedef {object} GitDeploymentJob
+ * @property {BuildVariable[]} [buildEnvironment]
  * @property {string} deploymentId
  * @property {string} installationId
  * @property {string} teamId

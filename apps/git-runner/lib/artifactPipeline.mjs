@@ -373,9 +373,10 @@ export class GitArtifactPipeline {
    * @param {string} artifactDir
    * @param {string} homeDir
    * @param {AbortSignal | undefined} signal
+   * @param {import('./stageLogs.mjs').RecordOutput} [recordOutput]
    * @returns {Promise<import('./artifact.mjs').ArtifactVerifySummary>}
    */
-  async executeVerifier(artifactDir, homeDir, signal) {
+  async executeVerifier(artifactDir, homeDir, signal, recordOutput) {
     await this.assertVerifierBinary()
     /** @type {import('./process.mjs').ProcessResult} */
     let result
@@ -407,6 +408,7 @@ export class GitArtifactPipeline {
         { step: 'artifact', cause }
       )
     }
+    await recordOutput?.('artifact', result)
     if (result.aborted) {
       throw new RunnerError(
         'ARTIFACT_VALIDATE_CANCELED',
@@ -451,14 +453,14 @@ export class GitArtifactPipeline {
    * features). Source/repo/commit metadata is never consulted here — the
    * plane job is the only authority for what is being deployed.
    *
-   * @param {{ job: import('./job.mjs').GitDeploymentJob, artifactDir: string, homeDir?: string, signal?: AbortSignal }} input
+   * @param {{ job: import('./job.mjs').GitDeploymentJob, artifactDir: string, homeDir?: string, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput }} input
    * @returns {Promise<{ manifest: import('./artifact.mjs').ParsedArtifactManifest, artifactDigest: string, bundleDigest: string }>}
    */
   async validateArtifact(input) {
     const { job, artifactDir, signal } = input
     const homeDir = input.homeDir ?? artifactDir
     throwIfAborted(signal, 'ARTIFACT_VALIDATE_CANCELED', 'artifact')
-    const summary = await this.executeVerifier(artifactDir, homeDir, signal)
+    const summary = await this.executeVerifier(artifactDir, homeDir, signal, input.recordOutput)
     throwIfAborted(signal, 'ARTIFACT_VALIDATE_CANCELED', 'artifact')
 
     /** @type {unknown} */

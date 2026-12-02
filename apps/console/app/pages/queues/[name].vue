@@ -15,25 +15,33 @@ const queue = ref<QueueInfo | null>(null)
 const stats = ref<QueueStatsInfo | null>(null)
 const notFound = ref(false)
 
+const loadError = ref('')
+const sendStatus = ref('')
+let loadSeq = 0
 async function load() {
-  if (!activeCell.value) return
-  const data = await consoleApi<{ queues: QueueInfo[] }>(
-    `/api/v1/cells/${encodeURIComponent(activeCell.value)}/queues`
-  )
-  queue.value = data.queues.find((q) => q.name === qname.value) ?? null
-  notFound.value = !queue.value
-  if (queue.value) {
-    try {
-      stats.value = await consoleApi<QueueStatsInfo>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/queues/${encodeURIComponent(queue.value.queue_id)}/stats`
-      )
-    } catch {
-      stats.value = null
+  const seq = ++loadSeq
+  const cell = activeCell.value
+  const name = qname.value
+  const id = route.query.id
+  queue.value = null
+  stats.value = null
+  loadError.value = ''
+  notFound.value = false
+  if (!cell) return
+  try {
+    const base = '/api/v1/cells/' + encodeURIComponent(cell) + '/queues'
+    const data = await consoleApi<{ queues: QueueInfo[] }>(base)
+    if (seq !== loadSeq) return
+    const matches = data.queues.filter(q => q.name === name && (id === undefined || q.queue_id === id))
+    if (matches.length > 1) { loadError.value = 'Choose the queue from the list to identify its team.'; return }
+    queue.value = matches[0] ?? null
+    notFound.value = !queue.value
+    if (queue.value) {
+      const snapshot = await consoleApi<QueueStatsInfo>(base + '/' + encodeURIComponent(queue.value.queue_id) + '/stats')
+      if (seq === loadSeq) stats.value = snapshot
     }
-  }
+  } catch (e) { if (seq === loadSeq) loadError.value = e instanceof Error ? e.message : String(e) }
 }
-watch(activeCell, (c) => { if (c) void load() }, { immediate: true })
-
 /* delivery delay edit — real PATCH */
 const editing = ref(false)
 const delayInput = ref(0)
@@ -73,29 +81,29 @@ const showSend = ref(false)
 const sendBody = ref('')
 const sendContentType = ref<'text' | 'json' | 'bytes'>('text')
 const sendDelay = ref(0)
+watch([activeCell, qname, () => route.query.id], () => {
+  showSend.value = false; confirmDelete.value = false; editing.value = false; sendStatus.value = ''
+  void load()
+}, { immediate: true })
 async function submitSend() {
-  if (!queue.value || !sendBody.value.trim()) return
-  const done = await action.run(
-    () =>
-      consoleApi(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/queues/${encodeURIComponent(queue.value!.queue_id)}/messages`, {
-        method: 'POST',
-        body: {
-          messages: [
-            {
-              body: sendBody.value,
-              contentType: sendContentType.value,
-              delaySecs: sendDelay.value || 0,
-            },
-          ],
-        },
-      }),
-    { success: 'message published — the consumer sees it within seconds' }
-  )
-  if (done !== undefined) {
-    showSend.value = false
-    sendBody.value = ''
-    sendDelay.value = 0
-  }
+  const target = queue.value
+  if (!target || !sendBody.value.trim()) return
+  const cell = activeCell.value
+  const seq = loadSeq
+  const done = await action.run(async () => {
+    if (sendContentType.value === 'json') JSON.parse(sendBody.value)
+    const result = await consoleApi<{opId: string}>('/api/v1/cells/' + encodeURIComponent(cell) + '/queues/' + encodeURIComponent(target.queue_id) + '/messages', {
+      method: 'POST', body: { messages: [{ body: sendBody.value, contentType: sendContentType.value, delaySecs: sendDelay.value || 0 }] },
+    })
+    if (seq === loadSeq) {
+      showSend.value = false
+      sendStatus.value = 'PENDING · ' + result.opId
+      sendBody.value = ''
+      sendDelay.value = 0
+    }
+    return waitForOp(cell, result.opId, 5000)
+  })
+  if (seq === loadSeq && done) sendStatus.value = done.status + ' · ' + done.id + (done.error ? ' · ' + done.error : '')
 }
 
 const fmtNum = (n: number | null | undefined) => (n === null || n === undefined ? '—' : String(n))
@@ -106,6 +114,8 @@ const fmtAge = (ms: number | null | undefined) =>
 </script>
 
 <template><div class="wrap pg-queue" style="display: flex; flex-direction: column; gap: 18px">
+    <p v-if="loadError" role="alert">{{ loadError }} <NuxtLink to="/queues">Queues</NuxtLink></p>
+    <p v-if="sendStatus" role="status">{{ sendStatus }}</p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Queue not found</h1>
       <p class="muted" style="font-size: 13.5px">No queue named <span class="mono">{{ qname }}</span> on this cell.</p>
@@ -128,6 +138,7 @@ const fmtAge = (ms: number | null | undefined) =>
       <UiMetricCard label="Dead letter"><template #value>{{ fmtNum(stats?.deadLetterDepth) }}</template><UiMetricFoot>{{ stats?.note ?? 'live from the cell' }}</UiMetricFoot></UiMetricCard>
     </div>
 
+    <ResourceMetricHistory kind="queue" :path="`/api/v1/cells/${encodeURIComponent(activeCell)}/queues/${encodeURIComponent(queue.queue_id)}/stats`" />
     <section class="card" style="padding: 16px">
       <div class="ch-h"><span class="t">Settings</span></div>
       <div style="display: flex; gap: 12px; align-items: center; font-size: 13px">

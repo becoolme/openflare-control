@@ -66,6 +66,7 @@ describe('capability bits', () => {
         streamingTailConsumers: false,
         unsafeEval: false,
         versionMetadata: false,
+        jsonBindings: false,
         browser: false,
         cachePurge: false,
         cache: false,

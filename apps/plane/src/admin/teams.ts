@@ -100,7 +100,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       if (body.quotas) {
         await client.query(
           `insert into plane_team_quotas (team_id, requests_month, cpu_ms_month, workers_max)
-           values ($1, coalesce($2,100000000), coalesce($3,3600000000), coalesce($4,100))
+           values ($1, coalesce($2::bigint,100000000), coalesce($3::bigint,3600000000), coalesce($4::integer,100))
            on conflict (team_id) do update set
              requests_month=coalesce($2, plane_team_quotas.requests_month),
              cpu_ms_month=coalesce($3, plane_team_quotas.cpu_ms_month),

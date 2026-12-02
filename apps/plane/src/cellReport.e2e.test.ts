@@ -455,6 +455,272 @@ maybe('cell report e2e', () => {
     expect(withOps.body.data.classAOps).toBe(1)
   })
 
+  it('serves scoped gauge history with source timestamps, missing intervals and idempotent retries', async () => {
+    const now = Date.now()
+    const slot = Math.floor(now / 300_000) * 300_000 - 600_000
+    const firstMs = slot + 1_000
+    const latestMs = slot + 10_000
+    const source = await fixtureReport()
+    const otherTeam = 'qh-' + suffix
+    await call('POST', '/api/v1/teams', { teamId: otherTeam, name: otherTeam })
+    const other = await call('POST', base + '/queues', { teamId: otherTeam, name: 'jobs' })
+    expect(other.status).toBe(201)
+    const otherId = other.body.data.queue.queue_id
+    const earlier = new Date(slot - 300_000)
+    await pool.query('update plane_queues set created_at=$1 where queue_id=any($2)', [
+      earlier,
+      [queueId, otherId],
+    ])
+    await pool.query('update plane_d1_databases set created_at=$1 where database_id=$2', [
+      earlier,
+      databaseId,
+    ])
+    await pool.query('update plane_do_classes set created_at=$1 where worker_id=$2', [
+      earlier,
+      workerId,
+    ])
+    const target = 'execute-' + suffix
+    await call('POST', base + '/workers', { teamId: team, name: target })
+    const executionWorker = team + ':' + target
+    await pool.query(
+      'update plane_workflows set created_at=$1,service_worker_id=$3 where worker_id=$2',
+      [earlier, workerId, executionWorker]
+    )
+    const ingest = async (ms: number, backlog: number) => {
+      const resources = structuredClone(source.resources)
+      resources.sampledAtMs = ms
+      resources.queues[otherId] = { ...resources.queues[queueId], backlog: 843 }
+      Object.assign(resources.queues[queueId], {
+        backlog,
+        delayed: -1,
+        oldestMessageTimestampMs: ms - 123,
+      })
+      resources.workflows = {
+        [executionWorker]: {
+          OrderWorkflow: {
+            ...resources.workflows[workerId].OrderWorkflow,
+            sampledAtMs: ms - 12,
+            truncated: true,
+          },
+        },
+      }
+      resources.durableObjects[workerId].MyDO.sampledAtMs = ms - 42
+      const res = await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, {
+        ...source,
+        sampledAtMs: ms,
+        pods: [],
+        resources,
+      })
+      expect(res.status).toBe(200)
+      return res.body.data
+    }
+    await ingest(firstMs, 1)
+    await ingest(latestMs, 0)
+    await ingest(firstMs + 5, 999)
+    expect((await ingest(latestMs, 999)).duplicate).toBe(true)
+    async function history(path: string, period = '1h') {
+      const res = await call(
+        'GET',
+        base + path + (path.includes('?') ? '&' : '?') + 'history=' + period
+      )
+      expect(res.status).toBe(200)
+      return res.body.data.points as {
+        startMs: number
+        sampledAtMs: number | null
+        values: Record<string, number | null> | null
+        partial: boolean | null
+      }[]
+    }
+    const queues = await history('/queues/' + queueId + '/stats')
+    expect(queues.find((p) => p.startMs === slot)).toMatchObject({
+      sampledAtMs: latestMs,
+      values: { backlog: 0, delayed: null, oldestMessageAgeMs: 123 },
+    })
+    expect(
+      queues.some((p) => p.values === null && p.sampledAtMs === null && p.partial === null)
+    ).toBe(true)
+    expect(
+      (await history('/queues/' + otherId + '/stats')).find((p) => p.startMs === slot)?.values
+        ?.backlog
+    ).toBe(843)
+    expect(
+      (await history('/d1/databases/' + databaseId + '/stats')).find((p) => p.startMs === slot)
+        ?.values
+    ).toEqual({ sizeBytes: 16384, pageCount: 4, pageSize: 4096, tableCount: 1, indexCount: 0 })
+    expect(
+      (await history('/durable-objects/MyDO/stats?workerId=' + encodeURIComponent(workerId))).find(
+        (p) => p.startMs === slot
+      )
+    ).toMatchObject({ sampledAtMs: latestMs - 42, values: { instances: 1, storageBytes: 8192 } })
+    expect(
+      (
+        await history('/teams/' + team + '/workers/' + worker + '/workflows/OrderWorkflow/stats')
+      ).find((p) => p.startMs === slot)
+    ).toMatchObject({
+      sampledAtMs: latestMs - 12,
+      partial: true,
+      values: { instances: 1, storageBytes: 4096 },
+    })
+    expect((await call('GET', base + '/queues/' + queueId + '/stats?history=bogus')).status).toBe(
+      400
+    )
+    const countScans = async () =>
+      (
+        await pool.query(
+          "select count(*) from plane_cell_ops where cell_id=$1 and kind='R2_STATS'",
+          [cell]
+        )
+      ).rows[0].count
+    const before = await countScans()
+    const scans = await history('/r2/buckets/' + bucket + '/stats', '7d')
+    expect(scans.filter((p) => p.values).at(-1)?.values).toEqual({ objects: 4, sizeBytes: 15 })
+    expect(await countScans()).toBe(before)
+    await pool.query('update plane_queues set created_at=now() where queue_id=$1', [queueId])
+    expect((await history('/queues/' + queueId + '/stats')).every((p) => p.values === null)).toBe(
+      true
+    )
+  })
+
+  it('merges latency histograms across pods and UTC windows without mixing teams or inferring missing samples', async () => {
+    const other = 'latency-' + suffix
+    await provisionCellToken(other)
+    const report = await fixtureReport()
+    const raw = report.pods[0]
+    const minute = 60_000
+    const start = Math.floor(Date.now() / minute) * minute - 5 * minute
+    const hist = (count: number, sumSeconds: number, bounds: number[][]) => ({
+      count,
+      sumSeconds,
+      buckets: bounds.map(([le, n]) => ({ le, count: n })),
+    })
+    const makePod = (
+      podId: string,
+      id: string,
+      requestDuration: ReturnType<typeof hist>,
+      inflight = 1
+    ) => ({
+      ...raw,
+      podId,
+      workers: [
+        {
+          ...raw.workers[0],
+          workerId: id,
+          requests: requestDuration.count,
+          inflight,
+          requestDuration,
+        },
+      ],
+    })
+    const push = async (offset: number, pods: unknown[]) => {
+      const res = await call('POST', `/api/internal/clusters/${other}/vrt/metrics`, {
+        schemaVersion: 1,
+        cellId: other,
+        sampledAtMs: start + offset,
+        windowMs: 30000,
+        pods,
+      })
+      expect(res.status).toBe(200)
+      return res.body.data
+    }
+    const first = [
+      makePod(
+        'a',
+        workerId,
+        hist(8, 0.08, [
+          [0.002, 2],
+          [0.01, 8],
+          [0.1, 8],
+        ])
+      ),
+      makePod(
+        'b',
+        workerId,
+        hist(2, 0.4, [
+          [0.01, 0],
+          [0.1, 0],
+        ])
+      ),
+      makePod('z', 'foreign:' + worker, hist(900, 900, [[1, 900]])),
+    ]
+    await push(1000, first)
+    expect((await push(1000, first)).duplicate).toBe(true)
+    await push(500, [makePod('older', workerId, hist(0, 0, []), 0)])
+    await push(minute + 1, [makePod('a', workerId, hist(0, 0, []), 0)])
+    await push(2 * minute + 5, [makePod('a', workerId, hist(1, 0.5, []), 0)])
+    const prefix = '/api/v1/cells/' + other + '/teams/' + team + '/workers/' + worker
+    const query = await call('GET', prefix + '/usage/series?windowMs=3600000&metric=latency')
+    expect(query.status).toBe(200)
+    expect(query.body.data).toMatchObject({ source: 'runtime', stepMs: minute })
+    const point = (ms: number) =>
+      query.body.data.points.find((p: { startMs: number }) => p.startMs === ms)
+    expect(point(start)).toMatchObject({
+      sampledAtMs: start + 1000,
+      count: 10,
+      meanMs: 48,
+      p50Ms: 10,
+      p99Ms: null,
+      largestBoundMs: 100,
+    })
+    expect(point(start + minute)).toMatchObject({
+      count: 0,
+      meanMs: null,
+      p99Ms: null,
+      sampledAtMs: start + minute + 1,
+    })
+    expect(point(start + 2 * minute)).toMatchObject({
+      count: 1,
+      meanMs: 500,
+      p50Ms: null,
+      largestBoundMs: null,
+    })
+    expect(point(start + 3 * minute)).toMatchObject({
+      count: null,
+      meanMs: null,
+      p99Ms: null,
+      sampledAtMs: null,
+    })
+    expect((await call('GET', prefix + '/usage/series?metric=invalid')).status).toBe(400)
+    const agg = (await call('GET', prefix + '/metrics?windowMs=3600000')).body.data
+    expect(agg).toMatchObject({
+      requests: 11,
+      inflight: 1,
+      durationCount: 11,
+      latency: { p50: null, p99: null },
+    })
+    expect(agg.workers).toHaveLength(1)
+  })
+
+  it('includes the newest report after more than ten thousand samples in one window', async () => {
+    const other = 'busy-lat-' + suffix
+    await provisionCellToken(other)
+    const r = await fixtureReport()
+    const now = Date.now()
+    const start = now - 10020
+    await pool.query(
+      `insert into plane_cell_metrics(cell_id,sampled_at,payload)
+      select $1,to_timestamp(($2::bigint+n)/1000.0),jsonb_build_object('sampledAtMs',$2::bigint+n,'pods','[]'::jsonb)
+      from generate_series(0,10000) n`,
+      [other, start]
+    )
+    expect(
+      (
+        await call('POST', `/api/internal/clusters/${other}/vrt/metrics`, {
+          schemaVersion: 1,
+          cellId: other,
+          sampledAtMs: now,
+          windowMs: 30_000,
+          pods: r.pods,
+        })
+      ).status
+    ).toBe(200)
+    const response = await call('GET', '/api/v1/cells/' + other + '/metrics?windowMs=3600000')
+    expect(response.status).toBe(200)
+    expect(response.body.data).toMatchObject({
+      requests: 10,
+      durationCount: 10,
+      lastEventAt: new Date(now).toISOString(),
+    })
+  })
   it('falls back to logs before the first report arrives', async () => {
     const other = `logs-${suffix}`
     expect((await call('POST', '/api/v1/cells', { cellId: other })).status).toBe(201)

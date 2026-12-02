@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto'
-import type { Hono } from 'hono'
+import { createHash, randomBytes } from 'node:crypto'
+import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { VrtControlError, workerDoClassNameSchema } from 'openflare-control'
 import {
@@ -13,6 +13,7 @@ import {
   workerId,
   workerName,
 } from './context.js'
+import { createPlaneCellTx } from '../store.js'
 import { autoPublishCell, mutateCellAndPublish } from '../publish.js'
 
 const workerRef = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$/)
@@ -59,12 +60,12 @@ const assertTransferNotActivelyReferenced = async (
 export function registerDoClasses(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes'
 
-  const workerFor = async (c: {
-    req: { param: (key: string) => string }
-  }): Promise<{ id: string; cell: string; team: string }> => {
+  const workerFor = async (c: Context): Promise<{ id: string; cell: string; team: string }> => {
     const cell = c.req.param('cellId')
     const team = c.req.param('teamId')
-    const id = workerId(team, c.req.param('name'))
+    const name = c.req.param('name')
+    if (!cell || !team || !name) throw new VrtControlError(400, 'Missing worker scope')
+    const id = workerId(team, name)
     const [worker] = await rows(
       deps,
       'select id from plane_workers where id=$1 and team_id=$2 and cluster_id=$3',
@@ -73,6 +74,18 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
     if (!worker) throw new VrtControlError(404, 'Worker not found')
     return { id, cell, team }
   }
+
+  app.get('/api/v1/cells/:cellId/durable-object-classes', async (c) => {
+    const classes = await rows(
+      deps,
+      `select d.class_name as "className", d.enable_sql as "enableSql", w.id as "workerId", w.team_id as "teamId", w.name as "workerName"
+       from plane_do_classes d join plane_workers w on w.id=d.worker_id
+       where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
+       order by d.class_name,w.id`,
+      [c.req.param('cellId'), c.req.query('teamId') ?? null]
+    )
+    return c.json({ data: { classes } })
+  })
 
   app.get(base, async (c) => {
     const { id } = await workerFor(c)
@@ -250,7 +263,30 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { deleted: true, revision } })
   })
 
-  app.post(`${base}/migrations`, async (c) => {
+  app.get(`${base}/migrations`, async (c) => {
+    const { id, cell } = await workerFor(c)
+    const before = parse(
+      z
+        .string()
+        .regex(/^[1-9][0-9]{0,17}$/)
+        .optional(),
+      c.req.query('before')
+    )
+    const list = await rows(
+      deps,
+      `select m.id::text as id, m.worker_id as "workerId", m.changes, m.revision::text as revision,
+        m.created_at as "createdAt", p.ack_status as "ackStatus", p.ack_reason as "ackReason"
+       from plane_do_migrations m left join plane_publications p on p.cell_id=m.cell_id and p.revision=m.revision
+       where m.cell_id=$1 and (m.worker_id=$2 or m.source_worker_ids @> array[$2]::text[]) and ($3::bigint is null or m.id<$3)
+       order by m.id desc limit 51`,
+      [cell, id, before ?? null]
+    )
+    return c.json({
+      data: { migrations: list.slice(0, 50), nextCursor: list.length > 50 ? list[49]!.id : null },
+    })
+  })
+
+  async function migrate(c: Context, preview: boolean) {
     const { id, cell, team } = await workerFor(c)
     const body = parse(
       z
@@ -307,24 +343,60 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
       sourceKeys.add(sourceKey)
       targetKeys.add(targetKey)
     }
-    const lockKeys = [
-      ...(body.deletedClasses ?? []).map((className) => doClassLockKey(`${id}:${className}`)),
-      ...(body.renamedClasses ?? []).flatMap((rename) => [
-        doClassLockKey(`${id}:${rename.from}`),
-        doClassLockKey(`${id}:${rename.to}`),
-      ]),
-      ...(body.newClasses ?? []).map((className) => doClassLockKey(`${id}:${className}`)),
-      ...(body.newSqliteClasses ?? []).map((className) => doClassLockKey(`${id}:${className}`)),
-      ...transfers.flatMap((transfer) => {
-        const sourceId = workerId(team, transfer.fromScript)
-        return [
-          doClassLockKey(`${sourceId}:${transfer.from}`),
-          doClassLockKey(`${id}:${transfer.to}`),
-          doWorkerLockKey(sourceId),
-          doWorkerLockKey(id),
-        ]
-      }),
+    const targetClasses = [
+      ...(body.newClasses ?? []),
+      ...(body.newSqliteClasses ?? []),
+      ...(body.deletedClasses ?? []),
+      ...(body.renamedClasses ?? []).flatMap(({ from, to }) => [from, to]),
+      ...transfers.map((transfer) => transfer.to),
     ]
+    const touched = [...new Set([...targetClasses.map((name) => id + ':' + name), ...sourceKeys])]
+    const workers = [...new Set([id, ...transfers.map((t) => workerId(team, t.fromScript))])]
+    const lockKeys = [
+      ...touched.map(doClassLockKey),
+      ...(transfers.length ? workers.map(doWorkerLockKey) : []),
+    ]
+    const catalog = async (client: QueryRunner) =>
+      (
+        await client.query(
+          `select worker_id as "workerId", class_name as "className", unique_key as "uniqueKey", enable_sql as "enableSql",
+              transfer_from_worker_id as "transferFromWorkerId"
+       from plane_do_classes where worker_id=any($1::text[]) and (worker_id || ':' || class_name)=any($2::text[])
+       order by worker_id,class_name`,
+          [workers, touched]
+        )
+      ).rows
+    const fingerprint = (list: Record<string, unknown>[]) =>
+      createHash('sha256')
+        .update(JSON.stringify([cell, id, body, list]))
+        .digest('hex')
+    if (preview) {
+      const result = await withAdvisoryLocks(deps, lockKeys, async (client) => {
+        await client.query('begin')
+        try {
+          const tx = createPlaneCellTx(client, cell)
+          await tx.lockCell()
+          const before = await catalog(client)
+          await tx.applyDoClasses(id, [body], 'plane-admin')
+          const after = await catalog(client)
+          // Storage keys for newly declared classes are minted on apply. Only
+          // show a key from the simulation when it already exists in storage.
+          const existing = new Set(before.map((row) => row.uniqueKey))
+          return {
+            digest: fingerprint(before),
+            before,
+            after: after.map((row) => ({
+              ...row,
+              uniqueKey: existing.has(row.uniqueKey) ? row.uniqueKey : null,
+            })),
+          }
+        } finally {
+          await client.query('rollback')
+        }
+      })
+      return c.json({ data: result })
+    }
+    const expected = c.req.header('x-preview-digest')
     const migrationRevision = await withAdvisoryLocks(deps, lockKeys, async (lockClient) => {
       const mutation = await mutateCellAndPublish(
         deps,
@@ -335,9 +407,15 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
           allocateRevisionFirst: true,
           client: lockClient,
         },
-        async (_client, tx, publicationRevision) => {
+        async (client, tx, publicationRevision) => {
           if (publicationRevision === null) {
             throw new Error('publication revision was not allocated')
+          }
+          if (expected !== undefined && expected !== fingerprint(await catalog(client))) {
+            throw new VrtControlError(
+              409,
+              'Class declarations changed. Preview the migration again.'
+            )
           }
           await tx.applyDoClasses(id, [body], 'plane-admin', publicationRevision)
         }
@@ -345,5 +423,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
       return mutation.revision
     })
     return c.json({ data: { applied: true, revision: migrationRevision } })
-  })
+  }
+  app.post(`${base}/migrations/preview`, (c) => migrate(c, true))
+  app.post(`${base}/migrations`, (c) => migrate(c, false))
 }

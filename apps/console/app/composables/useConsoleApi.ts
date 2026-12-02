@@ -14,6 +14,7 @@ export interface CellInfo {
 }
 
 export interface WorkerInfo {
+  pendingTemplate?: { name: string; attemptId: string }
   workerId: string
   teamId: string
   name: string
@@ -55,6 +56,7 @@ export interface GitInstallationInfo {
 }
 
 export interface GitRepositoryBindingInfo {
+  hasBuildEnvironment?: boolean
   bindingId: string
   installationId: string
   teamId: string
@@ -140,6 +142,9 @@ export interface BindingInfo {
   permissionWrite?: boolean
 }
 export interface VersionInfo {
+  [field: string]: unknown
+  changeNote?: string
+  createdById?: string
   versionId: string
   status: string
   createdAt: string
@@ -156,6 +161,7 @@ export interface D1DatabaseInfo {
 }
 
 export interface R2BucketInfo {
+  shared_storage?: boolean
   bucket_name: string
   bucket_id: string
   team_id: string
@@ -164,6 +170,7 @@ export interface R2BucketInfo {
 }
 
 export interface KvNamespaceInfo {
+  shared_storage?: boolean
   namespace_id: string
   physical_id: string
   team_id: string
@@ -209,6 +216,13 @@ export interface ServiceCatalog {
   }[]
   workflows: {
     workflowId: string
+    bindingName: string | null
+    configEtag: string
+    limitsSteps: number | null
+    serviceWorkerId: string | null
+    successRetentionMs: number | null
+    errorRetentionMs: number | null
+    concurrencyLimit: number | null
     workerId: string
     name: string
     className: string
@@ -561,9 +575,18 @@ export function apiPutGitBinding(
   )
 }
 
-export function apiGitDeploymentJobs(cell: string, teamId: string, name: string, limit = 20) {
-  return consoleApi<{ jobs: GitDeploymentJobInfo[] }>(
-    `${workerGitDeployPath(cell, teamId, name)}/jobs?limit=${limit}`
+export function apiGitDeploymentJobs(
+  cell: string,
+  teamId: string,
+  name: string,
+  limit = 20,
+  filter: { commit?: string; before?: string } = {}
+) {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (filter.commit) query.set('commit', filter.commit)
+  if (filter.before) query.set('before', filter.before)
+  return consoleApi<{ jobs: GitDeploymentJobInfo[]; nextCursor?: string | null }>(
+    `${workerGitDeployPath(cell, teamId, name)}/jobs?${query}`
   )
 }
 
@@ -593,20 +616,74 @@ export function apiGitCancelDeploymentJob(
 }
 
 export interface DeploySourceInput {
+  changeNote?: string
   mainModule?: string
-  modules: { name: string; type?: 'esModule' | 'commonJs'; text: string }[]
+  baseVersionId?: string | null
+  modules: (
+    | { name: string; type?: 'esModule' | 'commonJs' | 'json' | 'text'; text: string }
+    | { name: string; type: 'data' | 'wasm'; dataBase64: string }
+  )[]
   compatibilityDate?: string
+  compatibilityFlags?: string[]
+  jsonVars?: Record<string, unknown>
   vars?: Record<string, string>
   bindings?: Record<string, unknown>[]
   activate?: boolean
   publish?: boolean
 }
 
-export function apiCreateWorker(cell: string, teamId: string, name: string) {
-  return consoleApi<{ worker: WorkerInfo }>(`/api/v1/cells/${enc(cell)}/workers`, {
-    method: 'POST',
-    body: { teamId, name },
-  })
+export interface GitCatalogRepository {
+  id: number
+  name: string
+  defaultBranch: string
+}
+export interface GitBranchTip {
+  name: string
+  sha: string
+}
+export interface GitSource {
+  repository: string
+  branch: string
+  commitSha: string
+}
+export interface GitBuildVariable {
+  name: string
+  secret: boolean
+  value?: string
+}
+export interface GitImportInput {
+  buildEnvironment?: GitBuildVariable[]
+  installationId: string
+  repositoryOwner: string
+  repositoryName: string
+  branch: string
+  commitSha: string
+  rootDirectory: string
+  installCommand?: string
+  buildCommand?: string
+}
+export function apiCreateWorker(
+  cell: string,
+  teamId: string,
+  name: string,
+  creationKey?: string,
+  git?: GitImportInput,
+  template?: string
+) {
+  return consoleApi<{ worker: WorkerInfo; gitDeploymentId?: string }>(
+    `/api/v1/cells/${enc(cell)}/workers`,
+    {
+      method: 'POST',
+      body: { teamId, name, creationKey, git, template },
+    }
+  )
+}
+
+export function apiDeployTemplate(cell: string, teamId: string, name: string, attemptId: string) {
+  return consoleApi<{ versionId: string; revision: number }>(
+    `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/workers/${enc(name)}/template-deployment`,
+    { method: 'POST', body: { attemptId } }
+  )
 }
 
 export function apiDeleteWorker(cell: string, teamId: string, name: string) {
@@ -740,6 +817,9 @@ export function useTeamSelection() {
 
 /** Worker detail aggregate — one call returns everything the tabs need. */
 export interface WorkerDetail {
+  defaultHostname?: string | null
+  activeCompatibility?: { date: string; flags: string[] } | null
+  versionMetadata?: string | null
   worker: WorkerInfo
   versions: VersionInfo[]
   vars: { key: string; value: string }[]
@@ -776,17 +856,16 @@ const emptyWorkerDetailState = (): WorkerDetailState => ({
 
 export function useWorkerDetail(name: Ref<string>) {
   const { activeCell } = useCellSelection()
-  // Parent shells and tab pages both consume the same worker aggregate, so the
-  // shared cache is intentional — but it is scoped by cell+worker. Navigating
-  // between workers therefore starts from an empty scope instead of briefly
-  // rendering the previous worker as the new one.
+  const route = useRoute()
+  const team = computed(() => route.query.team)
   const states = useState<Record<string, WorkerDetailState>>(
     'console-worker-detail-by-scope',
     () => ({})
   )
-  const keyFor = (cell: string, worker: string) => `${cell}/${worker}`
   const scopeKey = computed(() =>
-    activeCell.value && name.value ? keyFor(activeCell.value, name.value) : ''
+    activeCell.value && name.value
+      ? JSON.stringify([activeCell.value, team.value ?? null, name.value])
+      : ''
   )
   const currentState = computed(
     () => (scopeKey.value ? states.value[scopeKey.value] : undefined) ?? emptyWorkerDetailState()
@@ -800,7 +879,8 @@ export function useWorkerDetail(name: Ref<string>) {
     const cell = activeCell.value
     const workerName = name.value
     if (!cell || !workerName) return
-    const key = keyFor(cell, workerName)
+    const key = scopeKey.value
+    const requestedTeam = team.value
     const prior = states.value[key] ?? emptyWorkerDetailState()
     const seq = prior.seq + 1
     states.value[key] = {
@@ -819,21 +899,37 @@ export function useWorkerDetail(name: Ref<string>) {
     }
 
     try {
-      const list = await consoleApi<{ workers: WorkerInfo[] }>(
-        `/api/v1/cells/${encodeURIComponent(cell)}/workers`
-      )
-      if (!isCurrent()) return
-      const found = list.workers.find((w) => w.name === workerName)
-      if (!found) {
-        commit({ detail: null, notFound: true, pending: false })
-        return
+      let teamId: string
+      if (requestedTeam === undefined) {
+        // Legacy deep links resolve only when the name identifies exactly one worker.
+        const list = await consoleApi<{ workers: WorkerInfo[] }>(
+          `/api/v1/cells/${encodeURIComponent(cell)}/workers`
+        )
+        if (!isCurrent()) return
+        const matches = list.workers.filter((w) => w.name === workerName)
+        if (matches.length > 1)
+          throw new Error('Multiple teams have this worker. Select it from Workers.')
+        if (!matches[0]) {
+          commit({ detail: null, notFound: true, pending: false })
+          return
+        }
+        teamId = matches[0].teamId
+      } else {
+        if (typeof requestedTeam !== 'string' || !requestedTeam)
+          throw new Error('Invalid worker team.')
+        teamId = requestedTeam
       }
       const nextDetail = await consoleApi<WorkerDetail>(
-        `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(found.teamId)}/workers/${encodeURIComponent(found.name)}`
+        `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(teamId)}/workers/${encodeURIComponent(workerName)}`
       )
       commit({ detail: nextDetail, notFound: false, pending: false })
     } catch (e) {
-      commit({ error: e instanceof Error ? e.message : String(e), pending: false })
+      commit({
+        detail: null,
+        notFound: e instanceof ConsoleApiError && e.status === 404,
+        error: e instanceof Error ? e.message : String(e),
+        pending: false,
+      })
     }
   }
 

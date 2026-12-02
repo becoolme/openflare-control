@@ -9,8 +9,11 @@
  * Skipped otherwise so unit-only environments pass.
  */
 import { existsSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { gitCatalogFixture } from './gitCatalogFixture.js'
 import { chromium, type Browser, type Page } from 'playwright'
 import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
 
@@ -19,6 +22,7 @@ const hasSpa = existsSync(join(process.cwd(), '.output/public/index.html'))
 const maybe = hasBackend && hasSpa ? describe : describe.skip
 
 maybe('console browser e2e (real chromium clicks)', () => {
+  let catalog: Awaited<ReturnType<typeof gitCatalogFixture>>
   let harness: Harness
   let browser: Browser
   const suffix = Math.random().toString(16).slice(2, 8)
@@ -30,7 +34,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
   const d1Name = `bd-${suffix}`
 
   beforeAll(async () => {
-    harness = await bootHarness()
+    catalog = await gitCatalogFixture()
+    harness = await bootHarness(catalog.config)
     browser = await chromium.launch()
     // seed cell + team through the real API (same path the hello script uses)
     expect((await api(harness.consolePort, 'POST', '/api/v1/cells', { cellId: cell })).status).toBe(
@@ -49,6 +54,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
   afterAll(async () => {
     await browser?.close()
     await harness?.close()
+    await catalog?.close()
   })
 
   /** poll until the locator's text matches or timeout — vitest-compatible */
@@ -135,6 +141,79 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await page.close()
   }, 60_000)
 
+  it('resumes a KV and D1 template in a fresh browser context after interruption', async () => {
+    const name = 'resume-' + suffix
+    const first = await openPage('/workers')
+    try {
+      await first.route('**/template-deployment', (route) =>
+        route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { message: 'Deployment interrupted' } }),
+        })
+      )
+      await first.getByRole('button', { name: 'Create worker', exact: true }).click()
+      const dialog = first.getByRole('dialog', { name: 'Create worker' })
+      await dialog.getByPlaceholder('my-worker').fill(name)
+      await dialog.getByLabel('Source', { exact: true }).selectOption('kv-d1')
+      const reply = first.waitForResponse((r) => r.url().endsWith('/template-deployment'))
+      await dialog.getByRole('button', { name: 'Create and deploy' }).click()
+      expect((await reply).status()).toBe(503)
+    } finally {
+      await first.context().close()
+    }
+    const second = await openPage('/workers')
+    try {
+      const row = second
+        .getByRole('row')
+        .filter({ has: second.getByRole('link', { name, exact: true }) })
+      const reply = second.waitForResponse((r) => r.url().endsWith('/template-deployment'))
+      await row.getByRole('button', { name: 'Resume template' }).click()
+      const response = await reply
+      expect(response.status(), await response.text()).toBe(201)
+      const { data } = await response.json()
+      await row.getByText(data.versionId, { exact: true }).waitFor()
+      const resources = await harness.pool.query(
+        'select row from plane_versions where version_id=$1',
+        [data.versionId]
+      )
+      expect(resources.rows[0].row.bindings.map((b: { type: string }) => b.type).sort()).toEqual([
+        'D1',
+        'KV',
+      ])
+      expect(await row.getByRole('button', { name: 'Resume template' }).count()).toBe(0)
+    } finally {
+      await second.context().close()
+    }
+  }, 60_000)
+
+  it('disables and restores the managed hostname from Domains after a refresh', async () => {
+    const name = 'host-' + suffix
+    const host = name + '.workers.example.com'
+    const base = '/api/v1/cells/' + cell
+    expect(
+      (await api(harness.consolePort, 'POST', base + '/workers', { teamId: team, name })).status
+    ).toBe(201)
+    const page = await openPage('/workers/' + name + '/domains?team=' + team)
+    try {
+      const row = page.getByRole('row').filter({ hasText: host })
+      await row.getByRole('button', { name: 'Disable', exact: true }).click()
+      await row.getByText('DISABLED', { exact: true }).waitFor()
+      expect(await row.getByRole('link').count()).toBe(0)
+      await page.reload()
+      await row.getByRole('button', { name: 'Enable', exact: true }).click()
+      await row.getByRole('link', { name: host }).waitFor()
+      expect(await row.getByRole('link', { name: host }).getAttribute('href')).toBe(
+        'https://' + host
+      )
+      await page
+        .getByRole('status')
+        .filter({ hasText: /Revision/ })
+        .waitFor()
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
   it('kv page: create dialog + detail key browser put/get roundtrip', async () => {
     const page = await openPage('/kv')
     await waitText(page, 'h1', /kv/i)
@@ -200,7 +279,11 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await page.locator('.dlg input[aria-label="Search"]').fill(paletteWorker)
     await new Promise((r) => setTimeout(r, 800))
     await page.keyboard.press('Enter')
-    await page.waitForURL(`**/workers/${paletteWorker}`, { timeout: 8_000 })
+    await page.waitForURL(
+      (url) =>
+        url.pathname === `/workers/${paletteWorker}` && url.searchParams.get('team') === team,
+      { timeout: 8_000 }
+    )
     // real worker detail must render, not the old fixture 404
     await new Promise((r) => setTimeout(r, 2_000))
     const bodyText = (await page.locator('body').textContent())?.toLowerCase() ?? ''
@@ -247,6 +330,1094 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await page.close()
   }, 60_000)
 
+  it('chooses stable compatibility flags and stages a date upgrade without changing the active Worker', async () => {
+    const name = 'flags-' + suffix,
+      root = '/api/v1/cells/' + cell,
+      path = root + '/teams/' + team + '/workers/' + name
+    await api(harness.consolePort, 'POST', root + '/workers', { teamId: team, name })
+    const initial = await api(harness.consolePort, 'POST', path + '/deploy-source', {
+      compatibilityDate: '2024-02-29',
+      modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+    })
+    expect(initial.status).toBe(201)
+    const policy = (await api(harness.consolePort, 'GET', '/api/v1/worker-compatibility')).body.data
+    const page = await openPage('/workers/' + name + '?team=' + team)
+    try {
+      await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+      await dialog.locator('summary', { hasText: 'Version settings' }).click()
+      const date = dialog.getByLabel('Compatibility date', { exact: true })
+      await dialog.locator('input[type=date][max]').waitFor()
+      expect(await date.getAttribute('max')).toBe(policy.maxDate)
+      await date.fill('2100-01-01')
+      expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
+        true
+      )
+      await date.fill(policy.maxDate)
+      await dialog.getByLabel('Configuration', { exact: true }).selectOption('compatibilityFlags')
+      const filter = dialog.getByLabel('Filter compatibility flags')
+      const options = dialog.getByLabel('Available compatibility flags')
+      await filter.fill('nodejs_compat')
+      await options.selectOption('nodejs_compat')
+      await dialog.getByRole('button', { name: 'Add flag', exact: true }).click()
+      await filter.fill('no_nodejs_compat')
+      expect(await options.locator('option[value="no_nodejs_compat"]').isDisabled()).toBe(true)
+      await dialog.getByRole('button', { name: 'Remove nodejs_compat', exact: true }).click()
+      expect(await options.locator('option[value="no_nodejs_compat"]').isEnabled()).toBe(true)
+      await filter.fill('r2_list_honor_include')
+      await options.selectOption('r2_list_honor_include')
+      await dialog.getByRole('button', { name: 'Add flag', exact: true }).click()
+      await dialog.getByLabel('Activate on save').uncheck()
+      const post = page.waitForResponse(
+        (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
+      )
+      await dialog.getByRole('button', { name: 'Save version', exact: true }).click()
+      const response = await post
+      expect(response.status()).toBe(201)
+      expect((await response.json()).data.version).toMatchObject({
+        compatibilityDate: policy.maxDate,
+        compatibilityFlags: ['r2_list_honor_include'],
+      })
+      expect((await api(harness.consolePort, 'GET', path)).body.data.activeCompatibility).toEqual({
+        date: '2024-02-29',
+        flags: [],
+      })
+    } finally {
+      await page.context().close()
+    }
+  }, 30000)
+  it('previews individual JSON variables and stages or publishes changes from Variables', async () => {
+    const prior = (
+      await harness.pool.query('select capabilities from plane_cells where cell_id=$1', [cell])
+    ).rows[0].capabilities
+    await harness.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb) || $2::jsonb where cell_id=$1",
+      [cell, { jsonBindings: true, versionMetadata: true }]
+    )
+    const name = 'typed-' + suffix
+    const root = '/api/v1/cells/' + cell
+    const path = root + '/teams/' + team + '/workers/' + name
+    await api(harness.consolePort, 'POST', root + '/workers', { teamId: team, name })
+    const page = await openPage('/workers/' + name + '/variables?team=' + team)
+    try {
+      await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+      await dialog.locator('summary', { hasText: 'Version settings' }).click()
+      await dialog.getByLabel('Version metadata binding').fill('META')
+      await dialog.getByLabel('Configuration', { exact: true }).selectOption('jsonVars')
+      await dialog.getByRole('button', { name: 'Add JSON variable' }).click()
+      await dialog.getByLabel('JSON variable name').fill('FEATURES')
+      await dialog.getByLabel('JSON value', { exact: true }).fill('{"levels":[1,true]}')
+      expect(await dialog.getByLabel('JSON preview').textContent()).toContain('object')
+      expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
+        true
+      )
+      await dialog.getByRole('button', { name: 'Apply variable' }).click()
+      const first = page.waitForResponse(
+        (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
+      )
+      await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+      expect((await first).status()).toBe(201)
+      const panel = page.getByRole('region', { name: 'JSON variables', exact: true })
+      await panel.getByRole('button', { name: 'Edit FEATURES' }).click()
+      await panel.getByLabel('JSON value', { exact: true }).fill('{')
+      expect(await panel.getByRole('button', { name: 'Apply variable' }).isDisabled()).toBe(true)
+      await panel.getByLabel('JSON value', { exact: true }).fill('false')
+      await panel.getByRole('button', { name: 'Apply variable' }).click()
+      const post = () =>
+        page.waitForResponse(
+          (r) => r.url().endsWith('/json-vars') && r.request().method() === 'POST'
+        )
+      const stage = post()
+      await panel.getByRole('button', { name: 'Save version' }).click()
+      expect((await stage).status()).toBe(201)
+      await panel.getByText(/Saved version/).waitFor()
+      expect((await api(harness.consolePort, 'GET', path)).body.data.jsonVars).toEqual({
+        FEATURES: { levels: [1, true] },
+      })
+      await panel.getByRole('button', { name: 'Remove FEATURES' }).click()
+      const publish = post()
+      await panel.getByRole('button', { name: 'Deploy changes' }).click()
+      const receipt = await publish
+      expect(receipt.status()).toBe(201)
+      const revision = (await receipt.json()).data.revision
+      await page
+        .getByText(new RegExp('Revision ' + revision, 'i'))
+        .first()
+        .waitFor()
+      await page.reload()
+      await panel.getByRole('button', { name: 'Add JSON variable' }).waitFor()
+      expect(await panel.getByRole('button', { name: 'Edit FEATURES' }).count()).toBe(0)
+      expect((await api(harness.consolePort, 'GET', path)).body.data.jsonVars).toBeNull()
+      // On the shipped cell generation, leave configuration edits as candidates.
+      await harness.pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+        cell,
+        prior,
+      ])
+      await page.reload()
+      await panel.getByRole('button', { name: 'Add JSON variable' }).click()
+      await panel.getByLabel('JSON variable name').fill('SCALE')
+      await panel.getByLabel('JSON value', { exact: true }).fill('1.5')
+      await panel.getByRole('button', { name: 'Apply variable' }).click()
+      await panel.getByText(/as a candidate only/).waitFor()
+      expect(await panel.getByRole('button', { name: 'Deploy changes' }).isDisabled()).toBe(true)
+      expect(await panel.getByRole('button', { name: 'Save version' }).isEnabled()).toBe(true)
+      await page.getByRole('link', { name: 'Settings', exact: true }).last().click()
+      const active = page.getByRole('region', { name: 'Active compatibility' })
+      await active.getByText('META', { exact: true }).waitFor()
+      expect(await active.textContent()).toContain('2025-01-01')
+    } finally {
+      await harness.pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+        cell,
+        prior,
+      ])
+      await page.context().close()
+    }
+  }, 45000)
+  it('selects a serving service target and follows its dependency back to the caller', async () => {
+    const base = '/api/v1/cells/' + cell
+    const caller = 'caller-' + suffix
+    const target = 'callee-' + suffix
+    const idle = 'idle-' + suffix
+    for (const name of [caller, target, idle])
+      expect(
+        (await api(harness.consolePort, 'POST', base + '/workers', { teamId: team, name })).status
+      ).toBe(201)
+    const deploy = await api(
+      harness.consolePort,
+      'POST',
+      base + '/teams/' + team + '/workers/' + target + '/deploy-source',
+      {
+        mainModule: 'main.js',
+        modules: [
+          {
+            type: 'esModule',
+            name: 'main.js',
+            text: 'export default {fetch(){return new Response("service")}}',
+          },
+        ],
+      }
+    )
+    expect(deploy.status).toBe(201)
+    const page = await openPage('/workers/' + caller + '?team=' + team)
+    try {
+      await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+      const editor = page.getByRole('dialog', { name: 'Deploy worker' })
+      await editor.locator('summary', { hasText: 'Version settings' }).click()
+      await editor.getByRole('button', { name: 'Choose resource' }).click()
+      await editor.getByLabel('Binding type').selectOption('SERVICE')
+      const choices = editor.getByRole('combobox', { name: 'Resource', exact: true })
+      await choices.selectOption({ label: target })
+      const available = await choices.locator('option').allTextContents()
+      expect(available).not.toContain(caller)
+      expect(available).not.toContain(idle)
+      await editor.getByLabel('Binding name', { exact: true }).fill('BACKEND')
+      await editor.getByRole('button', { name: 'Add binding' }).click()
+      const posted = page.waitForResponse(
+        (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
+      )
+      await editor.getByRole('button', { name: 'Deploy', exact: true }).click()
+      expect((await posted).status()).toBe(201)
+      const references = page.getByRole('region', { name: 'Worker dependencies' })
+      await references.getByRole('cell', { name: 'References', exact: true }).waitFor()
+      await references.getByRole('link', { name: target }).click()
+      await page.waitForURL('**/workers/' + target + '?team=' + team)
+      await references.getByRole('cell', { name: 'Referenced by', exact: true }).waitFor()
+      expect(await references.getByRole('link', { name: caller }).getAttribute('href')).toBe(
+        '/workers/' + caller + '?team=' + team
+      )
+      await references.getByRole('cell', { name: 'BACKEND', exact: true }).waitFor()
+    } finally {
+      await page.context().close()
+    }
+  }, 30000)
+  it('saves a directory and a selected binding to an inactive version', async () => {
+    const worker = 'assets-' + suffix
+    const port = harness.consolePort
+    const base = `/api/v1/cells/${cell}`
+    expect(
+      (await api(port, 'POST', base + '/workers', { teamId: team, name: worker })).status
+    ).toBe(201)
+    const title = 'site-' + suffix
+    expect((await api(port, 'POST', base + '/kv/namespaces', { teamId: team, title })).status).toBe(
+      201
+    )
+    const page = await openPage('/workers/' + worker + '?team=' + team)
+    const dir = await mkdtemp(join(tmpdir(), 'of-public-'))
+    try {
+      await writeFile(join(dir, 'index.html'), '<h1>asset test</h1>')
+      await writeFile(join(dir, 'file.bin'), Buffer.from([0, 128, 255]))
+      await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+      await dialog.locator('summary', { hasText: 'Version settings' }).click()
+      await dialog.getByLabel('Change note').fill('Review static checkout')
+      await dialog.getByRole('button', { name: 'Choose resource' }).click()
+      await dialog
+        .getByRole('combobox', { name: 'Resource', exact: true })
+        .selectOption({ label: title })
+      await dialog.getByRole('textbox', { name: 'Binding name', exact: true }).fill('SITE_KV')
+      await dialog.getByRole('button', { name: 'Add binding' }).click()
+      await dialog.getByLabel('Binding type').selectOption('RATELIMIT')
+      await dialog.getByLabel('Namespace ID').fill('1024')
+      await dialog.getByLabel('Limit', { exact: true }).fill('37')
+      await dialog.getByLabel('Period', { exact: true }).selectOption('10')
+      await dialog.getByRole('textbox', { name: 'Binding name', exact: true }).fill('REQUEST_LIMIT')
+      await dialog.getByRole('button', { name: 'Add binding' }).click()
+      await dialog.locator('summary', { hasText: 'Cron triggers' }).click()
+      await dialog.getByLabel('Schedule ID').fill('heartbeat')
+      await dialog.getByLabel('Cron expression').fill('*/5 * * * *')
+      await dialog.getByRole('button', { name: 'Add trigger' }).click()
+      await dialog.locator('code', { hasText: 'heartbeat' }).waitFor()
+      await dialog.locator('summary', { hasText: 'Static assets' }).click()
+      await dialog.locator('input[webkitdirectory]').setInputFiles(dir)
+      await dialog.getByLabel('Missing path').selectOption('single-page-application')
+      await dialog.getByLabel('Worker-first paths').fill('/api/*\n!/api/public/*')
+      await dialog.locator('summary', { hasText: 'Preview path rules' }).click()
+      await dialog.getByLabel('Request path').fill('/api/public/icon.svg?v=2')
+      expect(await dialog.getByLabel('Routing decision').textContent()).toBe(
+        'Assets · !/api/public/*'
+      )
+      await dialog.getByLabel('Request path').fill('/api/users')
+      expect(await dialog.getByLabel('Routing decision').textContent()).toBe('Worker · /api/*')
+      await dialog.getByLabel('Asset base path').fill('/site/')
+      await dialog.getByLabel('Request path').fill('/index.html')
+      expect(await dialog.getByLabel('Routing decision').textContent()).toBe('Worker')
+      await dialog.getByLabel('Request path').fill('/site/index.html')
+      expect(await dialog.getByLabel('Routing decision').textContent()).toBe('Check asset manifest')
+      await dialog.getByLabel('Activate on save').uncheck()
+      const deployed = page.waitForResponse(
+        (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST',
+        { timeout: 12000 }
+      )
+      await dialog.getByRole('button', { name: 'Save version' }).click()
+      const response = await deployed
+      expect(response.status(), await response.text()).toBe(201)
+      const details = await api(port, 'GET', base + '/teams/' + team + '/workers/' + worker)
+      const data = details.body.data as unknown as {
+        worker: { activeVersionId: string | null }
+        versions: {
+          assetsRouting: string
+          changeNote: string
+          createdById: string
+          assetsRunWorkerFirst: string[]
+          crons: { scheduleId: string; expression: string }[]
+          bindings: { name: string; type: string; resourceId: string }[]
+        }[]
+      }
+      expect(data.worker.activeVersionId).toBeNull()
+      expect(data.versions[0]?.assetsRouting).toBe('ASSETS_FIRST')
+      expect(data.versions[0]).toMatchObject({
+        changeNote: 'Review static checkout',
+        assetsBasePath: '/site/',
+        createdById: 'plane-api',
+      })
+      expect(data.versions[0]?.assetsRunWorkerFirst).toEqual(['/api/*', '!/api/public/*'])
+      expect(data.versions[0]?.crons).toEqual([
+        { scheduleId: 'heartbeat', expression: '*/5 * * * *' },
+      ])
+      expect(data.versions[0]?.bindings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: 'SITE_KV', type: 'KV' }),
+          expect.objectContaining({
+            name: 'REQUEST_LIMIT',
+            type: 'RATELIMIT',
+            resourceId: '1024:37:10',
+          }),
+          expect.objectContaining({
+            name: 'ASSETS',
+            type: 'ASSETS',
+            resourceId: expect.stringMatching(/^[0-9a-f]{64}$/),
+          }),
+        ])
+      )
+      const path = base + '/teams/' + team + '/workers/' + worker
+      const first = data.versions[0]!.bindings.find((b) => b.type === 'ASSETS')!
+      const original = (await api(port, 'GET', path + '/assets/manifests/' + first.resourceId)).body
+        .data
+      expect(original.files.map((f: { path: string }) => f.path)).toContain('/index.html')
+      const withTwo = await api(port, 'POST', path + '/deploy-source', {
+        modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+        bindings: [first, { ...first, name: 'SECOND' }],
+      })
+      expect(withTwo.status).toBe(201)
+      await page.reload({ waitUntil: 'networkidle' })
+      await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+      await dialog.locator('summary', { hasText: 'Static assets' }).click()
+      await dialog.getByLabel('Asset binding', { exact: true }).selectOption('SECOND')
+      const fallback = dialog.getByLabel('Missing path')
+      await fallback.waitFor()
+      expect(await fallback.inputValue()).toBe('single-page-application')
+      await fallback.selectOption('404-page')
+      await dialog.getByLabel('Activate on save').uncheck()
+      const edited = page.waitForResponse(
+        (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
+      )
+      await dialog.getByRole('button', { name: 'Save version' }).click()
+      const saved = await edited
+      expect(saved.status()).toBe(201)
+      const version = (await saved.json()).data.version
+      expect(version.bindings).toHaveLength(2)
+      expect(version.bindings.find((b: { name: string }) => b.name === 'ASSETS').resourceId).toBe(
+        first.resourceId
+      )
+      const second = version.bindings.find((b: { name: string }) => b.name === 'SECOND')
+      expect(second.resourceId).not.toBe(first.resourceId)
+      const updated = (await api(port, 'GET', path + '/assets/manifests/' + second.resourceId)).body
+        .data
+      expect(updated).toEqual({ ...original, notFoundHandling: '404-page' })
+    } finally {
+      await page.context().close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('previews and applies a DO migration, then opens its class from the catalog', async () => {
+    const worker = 'do-ui-' + suffix
+    const base = `/api/v1/cells/${cell}`
+    expect(
+      (await api(harness.consolePort, 'POST', base + '/workers', { teamId: team, name: worker }))
+        .status
+    ).toBe(201)
+    const page = await openPage('/workers/' + worker + '/settings?team=' + team)
+    try {
+      await page.locator('summary', { hasText: 'Durable Object migrations' }).click()
+      await page.getByLabel('Target class').fill('CheckoutCart')
+      await page.getByRole('button', { name: 'Preview migration' }).click()
+      await page.getByText('New storage key', { exact: false }).waitFor()
+      const catalog = () =>
+        api(harness.consolePort, 'GET', base + '/durable-object-classes?teamId=' + team)
+      expect((await catalog()).body.data.classes).not.toContainEqual(
+        expect.objectContaining({ workerId: team + ':' + worker, className: 'CheckoutCart' })
+      )
+      await page.getByRole('button', { name: 'Apply migration' }).click()
+      await page.getByText(/Create SQLite class CheckoutCart · rev/).waitFor()
+      expect((await catalog()).body.data.classes).toContainEqual(
+        expect.objectContaining({
+          workerId: team + ':' + worker,
+          className: 'CheckoutCart',
+          enableSql: true,
+        })
+      )
+      await page.goto(new URL('/durable-objects', page.url()).href)
+      await page.getByRole('link', { name: 'CheckoutCart', exact: true }).click()
+      await page.getByRole('heading', { name: 'CheckoutCart' }).waitFor()
+      expect(new URL(page.url()).searchParams.get('workerId')).toBe(team + ':' + worker)
+    } finally {
+      await page.context().close()
+    }
+  }, 30_000)
+
+  it('creates and edits a hyphenated workflow on the selected team’s worker', async () => {
+    const worker = 'wf-ui-' + suffix
+    const second = team + '-wf'
+    const base = '/api/v1/cells/' + cell
+    expect(
+      (
+        await api(harness.consolePort, 'POST', '/api/v1/teams', {
+          teamId: second,
+          name: 'Workflow owners',
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (await api(harness.consolePort, 'POST', base + '/workers', { teamId: team, name: worker }))
+        .status
+    ).toBe(201)
+    // A worker created before managed hostnames were enabled can have the
+    // same display name in another team without claiming its managed route.
+    await harness.pool.query(
+      'insert into plane_workers (id,team_id,cluster_id,name) values ($1,$2,$3,$4)',
+      [second + ':' + worker, second, cell, worker]
+    )
+    await harness.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb) || $2::jsonb where cell_id=$1",
+      [cell, JSON.stringify({ workflows: true })]
+    )
+    const page = await openPage('/workflows')
+    try {
+      await page.getByRole('button', { name: 'Create workflow' }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('Worker', { exact: true }).selectOption(second + ':' + worker)
+      await dialog.getByLabel('Workflow name').fill('order-pipeline')
+      expect(await dialog.getByLabel('Binding name').inputValue()).toBe('order_pipeline')
+      await dialog.getByLabel('Class name').fill('OrderFlow')
+      await dialog.locator('summary').click()
+      await dialog.getByLabel('Successful run retention').fill('2 days')
+      await dialog.getByLabel('Concurrency limit').fill('17')
+      await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+      const row = page.getByRole('row').filter({ hasText: 'order-pipeline' })
+      await row.getByRole('button', { name: 'More' }).click()
+      await page.getByText('Edit settings', { exact: true }).click()
+      expect(await dialog.getByLabel('Worker', { exact: true }).inputValue()).toBe(
+        second + ':' + worker
+      )
+      await dialog.getByLabel('Binding name').fill('ORDERS')
+      await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      const wf = await api(
+        harness.consolePort,
+        'GET',
+        base + '/teams/' + second + '/workers/' + worker + '/workflows'
+      )
+      expect(wf.body.data.workflows).toEqual([
+        expect.objectContaining({
+          name: 'order-pipeline',
+          binding: 'ORDERS',
+          concurrency_limit: 17,
+          success_retention_ms: '172800000',
+        }),
+      ])
+      expect(
+        (
+          await api(
+            harness.consolePort,
+            'GET',
+            base + '/teams/' + team + '/workers/' + worker + '/workflows'
+          )
+        ).body.data.workflows
+      ).toEqual([])
+    } finally {
+      await page.context().close()
+    }
+  }, 30_000)
+
+  it('shows measured queue history, zero values and missing intervals', async () => {
+    const name = 'history-' + suffix
+    const created = await api(harness.consolePort, 'POST', `/api/v1/cells/${cell}/queues`, {
+      teamId: team,
+      name,
+    })
+    expect(created.status).toBe(201)
+    const id = (created.body.data as unknown as { queue: { queue_id: string } }).queue.queue_id
+    const now = Date.now()
+    await harness.pool.query(
+      `insert into plane_resource_history(cell_id,kind,resource_id,bucket_ms,sampled_ms,values,partial)
+      values($1,'queue',$2,$3,$4,$5,false)`,
+      [cell, id, Math.floor(now / 300_000) * 300_000, now, { backlog: 321, visible: 0 }]
+    )
+    const page = await openPage('/queues/' + name + '?id=' + id)
+    try {
+      const section = page.getByRole('region', { name: 'Resource history' })
+      await section.getByText(/Last sample.*321/).waitFor()
+      await section.getByLabel('History period').selectOption('1h')
+      await section.getByLabel('History metric').selectOption('visible')
+      await section.getByText(/Last sample.*UTC · 0$/).waitFor()
+      await section.getByText('Samples', { exact: true }).click()
+      expect(
+        await section.getByRole('cell', { name: 'No sample', exact: true }).count()
+      ).toBeGreaterThan(0)
+      await section.getByRole('cell', { name: '0', exact: true }).waitFor()
+    } finally {
+      await page.context().close()
+    }
+  })
+
+  it('keeps visible logs on a failed poll and drains the backlog on reconnect', async () => {
+    const worker = 'reconnect-' + suffix
+    const workerId = team + ':' + worker
+    await api(harness.consolePort, 'POST', '/api/v1/cells/' + cell + '/workers', {
+      teamId: team,
+      name: worker,
+    })
+    const insert = (start: number, end: number) =>
+      harness.pool.query(
+        `insert into plane_logs (cell_id,worker_id,seq,ts_ms,message)
+       select $1,$2,n,n,'reconnect-' || n from generate_series($3::int,$4::int) n`,
+        [cell, workerId, start, end]
+      )
+    await insert(1, 1)
+    const page = await openPage('/workers/' + worker + '/logs?team=' + team)
+    try {
+      const row = (n: number) => page.getByRole('cell', { name: 'reconnect-' + n, exact: true })
+      await row(1).waitFor()
+      const live = page.getByLabel('Live', { exact: true })
+      await live.uncheck()
+      await page.route('**/logs?**afterId=*', (route) =>
+        route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'temporarily offline' }),
+        })
+      )
+      await live.check()
+      await page.locator('section.card [role=status]').waitFor()
+      expect(await row(1).isVisible()).toBe(true)
+      await insert(2, 406)
+      await page.unroute('**/logs?**afterId=*')
+      await row(406).waitFor({ timeout: 12000 })
+      expect(await row(207).isVisible()).toBe(true)
+      await page.getByRole('button', { name: 'Older logs' }).click()
+      await row(206).waitFor()
+      await page.getByRole('button', { name: 'Older logs' }).click()
+      await row(1).waitFor()
+    } finally {
+      await page.context().close()
+    }
+  }, 25000)
+
+  it('opens just the selected Worker traffic interval in logs and restores it on refresh', async () => {
+    const worker = 'traffic-' + suffix
+    const workerId = team + ':' + worker
+    const hour = 3_600_000
+    const start = Math.floor(Date.now() / hour) * hour - hour
+    const end = start + hour - 1
+    await api(harness.consolePort, 'POST', '/api/v1/cells/' + cell + '/workers', {
+      teamId: team,
+      name: worker,
+    })
+    await harness.pool.query(
+      `insert into plane_meter_batches (cell_id,pod_id,boot_id,seq,window_start,window_end,payload)
+       values ($1,'meter','traffic',1,$2,$3,$4)`,
+      [cell, new Date(start), new Date(end), { entries: [{ workerId, requests: 5, errors: 2 }] }]
+    )
+    await harness.pool.query(
+      `insert into plane_logs (cell_id,worker_id,seq,ts_ms,message) values
+       ($1,$2,1,$4,'interval start'),($1,$2,2,$5,'interval end'),
+       ($1,$2,3,$6,'next interval'),($1,$3,4,$4,'other worker')`,
+      [cell, workerId, team + ':' + workerName, start, end, end + 1]
+    )
+    const page = await openPage('/workers/' + worker + '?team=' + team)
+    try {
+      await page.getByRole('link', { name: 'View logs' }).click()
+      const endRow = page.getByRole('cell', { name: 'interval end', exact: true })
+      await endRow.waitFor()
+      expect(new URL(page.url()).searchParams.get('until')).toBe(String(end))
+      await page.reload()
+      await endRow.waitFor()
+      expect(await page.getByRole('cell', { name: 'interval start', exact: true }).count()).toBe(1)
+      expect(await page.getByRole('cell', { name: /next interval|other worker/ }).count()).toBe(0)
+      expect(await page.getByLabel('Live', { exact: true }).isDisabled()).toBe(true)
+      await page.getByRole('searchbox', { name: 'Search messages' }).fill('interval end')
+      await page.getByRole('button', { name: 'Apply', exact: true }).click()
+      await page
+        .getByRole('cell', { name: 'interval start', exact: true })
+        .waitFor({ state: 'detached' })
+      expect(await endRow.count()).toBe(1)
+      expect(new URL(page.url()).searchParams.get('since')).toBe(String(start))
+      expect(new URL(page.url()).searchParams.get('until')).toBe(String(end))
+    } finally {
+      await page.context().close()
+    }
+  }, 30_000)
+
+  it('validates execution limits, restores defaults and publishes the selected values', async () => {
+    const name = 'limits-' + suffix
+    await harness.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb) || $2::jsonb where cell_id=$1",
+      [cell, { quotas: true }]
+    )
+    const root = '/api/v1/cells/' + cell
+    expect(
+      (await api(harness.consolePort, 'POST', root + '/workers', { teamId: team, name })).status
+    ).toBe(201)
+    const page = await openPage('/workers/' + name + '?team=' + team)
+    try {
+      await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+      await dialog.locator('summary', { hasText: 'Version settings' }).click()
+      await dialog.getByRole('combobox', { name: /^Configuration/ }).selectOption('quotas')
+      const cpu = dialog.getByLabel('CPU (ms)', { exact: true })
+      await cpu.fill('0')
+      expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
+        true
+      )
+      await dialog.getByRole('button', { name: 'Use platform defaults' }).click()
+      expect(await cpu.inputValue()).toBe('50')
+      await cpu.fill('75')
+      const posted = page.waitForResponse(
+        (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
+      )
+      await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+      const result = await posted
+      expect(result.status(), await result.text()).toBe(201)
+      await page
+        .locator('a[href*="/workers/' + name + '/settings"]')
+        .first()
+        .click()
+      const row = page.getByRole('row').filter({ hasText: 'CPU (ms)' })
+      await row.getByRole('cell', { name: '75', exact: true }).waitFor()
+      expect(await row.textContent()).toContain('Version override')
+    } finally {
+      await page.close()
+    }
+  }, 60_000)
+
+  it('shows wall latency bounds, recorded zeros and report gaps in the Worker overview', async () => {
+    const name = 'lat-' + suffix
+    await api(harness.consolePort, 'POST', '/api/v1/cells/' + cell + '/workers', {
+      teamId: team,
+      name,
+    })
+    const hour = 3600000
+    const start = Math.floor(Date.now() / hour) * hour - 2 * hour
+    const sample = (count: number, sumSeconds: number) => ({
+      pods: [
+        {
+          podId: 'pod',
+          tenants: [],
+          wakes: { ok: 0 },
+          launches: { ready: 0, failed: 0 },
+          workers: [
+            {
+              workerId: team + ':' + name,
+              requests: count,
+              errorRequests: 0,
+              serverErrors: 0,
+              exceptions: 0,
+              requestBytes: 0,
+              responseBytes: 0,
+              inflight: 0,
+              requestDuration: {
+                count,
+                sumSeconds,
+                buckets: [{ le: 0.025, count: Math.floor(count * 0.8) }],
+              },
+            },
+          ],
+        },
+      ],
+    })
+    await harness.pool.query(
+      `insert into plane_cell_metrics(cell_id,sampled_at,payload) values($1,$2,$3),($1,$4,$5)`,
+      [
+        cell,
+        new Date(start + 100),
+        { ...sample(10, 0.35), sampledAtMs: start + 100 },
+        new Date(start + hour + 100),
+        { ...sample(0, 0), sampledAtMs: start + hour + 100 },
+      ]
+    )
+    const page = await openPage('/workers/' + name + '?team=' + team)
+    try {
+      await page.getByLabel('Worker metric').selectOption('latency')
+      const table = page.getByRole('table', { name: /Request wall time/ })
+      const row = table.getByRole('row').filter({ hasText: '≤ 25 ms' })
+      await row.getByRole('cell', { name: '> 25 ms', exact: true }).waitFor()
+      await row.getByRole('cell', { name: '35 ms', exact: true }).waitFor()
+      expect(
+        await table.getByRole('cell', { name: 'No sample', exact: true }).count()
+      ).toBeGreaterThan(0)
+      await table.getByRole('cell', { name: '0', exact: true }).waitFor()
+      await row.getByRole('link', { name: 'View logs' }).click()
+      await page.waitForURL('**/logs?**')
+      expect(new URL(page.url()).searchParams.get('since')).toBe(String(start))
+      expect(new URL(page.url()).searchParams.get('team')).toBe(team)
+    } finally {
+      await page.context().close()
+    }
+  })
+  it('shows team usage across cells and updates advisory thresholds from the Usage page', async () => {
+    const id = 'quota-' + suffix
+    const base = '/api/v1/teams/' + id
+    await api(harness.consolePort, 'POST', '/api/v1/teams', { teamId: id, name: id })
+    const dt = new Date()
+    await harness.pool.query(
+      `insert into plane_meter_batches(cell_id,pod_id,boot_id,seq,window_start,window_end,payload)
+      values($1,'billing','sample',1,$2,$2,$3)`,
+      [
+        cell,
+        dt,
+        {
+          entries: [
+            {
+              workerId: id + ':http',
+              requests: 85,
+              errors: 2,
+              responseBytes: 200,
+              cronInvocations: 0,
+              subrequests: { kv: 42 },
+            },
+          ],
+        },
+      ]
+    )
+    const page = await openPage('/usage')
+    try {
+      await page.getByLabel('Team', { exact: true }).selectOption(id)
+      const section = page.getByRole('region', { name: 'Monthly team usage' })
+      await section.getByRole('cell', { name: '85', exact: true }).waitFor()
+      await section.getByRole('button', { name: 'Edit thresholds' }).click()
+      await section.getByLabel('Requests', { exact: true }).fill('100')
+      await section.getByRole('button', { name: 'Save thresholds' }).click()
+      await section.getByText('Near limit', { exact: true }).waitFor()
+      const res = await api(harness.consolePort, 'GET', base + '/usage')
+      expect(res.body.data).toMatchObject({
+        requests: { used: '85', limit: '100', status: 'near' },
+      })
+      await section.getByText('Subrequests by kind', { exact: true }).click()
+      await section.getByRole('cell', { name: '42', exact: true }).waitFor()
+      await section.getByLabel('Usage month').fill('2025-01')
+      await section.getByRole('cell', { name: 'No samples' }).first().waitFor()
+      expect(await section.getByText('Near limit', { exact: true }).count()).toBe(0)
+    } finally {
+      await page.context().close()
+    }
+  })
+  it('enforces team roles for a personal browser login and attributes publication', async () => {
+    const login = 'user-' + suffix
+    const other = 'other-' + suffix
+    const worker = 'access-' + suffix
+    const cellPath = '/api/v1/cells/' + cell
+    const host = 'http://127.0.0.1:' + harness.consolePort
+    const base = (teamId: string) => cellPath + '/teams/' + teamId + '/workers/' + worker
+    expect(
+      (await api(harness.consolePort, 'POST', '/api/v1/teams', { teamId: other, name: other }))
+        .status
+    ).toBe(201)
+    for (const teamId of [team, other]) {
+      // Seed workers without managed hostnames so both teams can use the same name.
+      await harness.pool.query(
+        `insert into plane_workers(id,name,team_id,cluster_id) values ($1,$2,$3,$4)`,
+        [teamId + ':' + worker, worker, teamId, cell]
+      )
+      await harness.pool.query(
+        'insert into plane_logs(cell_id,worker_id,seq,ts_ms,message) values ($1,$2,1,1,$3)',
+        [cell, teamId + ':' + worker, 'activity for ' + teamId]
+      )
+    }
+    const admin = await openPage('/settings')
+    let ctx: import('playwright').BrowserContext | undefined
+    try {
+      await admin.locator('summary', { hasText: 'Team members' }).click()
+      await admin.getByLabel('Member login').fill(login)
+      await admin.getByLabel('Membership team').selectOption(team)
+      await admin.getByRole('button', { name: 'Create member' }).click()
+      const password = await admin.getByLabel(/Login credential for/).inputValue()
+      const grant = '/api/v1/teams/' + team + '/members/' + login
+      const account = '/api/v1/members/' + login
+      const basic = 'Basic ' + Buffer.from(login + ':' + password).toString('base64')
+      const call = (
+        path: string,
+        authorization = 'Bearer ' + password,
+        method = 'GET',
+        body?: unknown
+      ) =>
+        fetch(host + path, {
+          headers: { authorization, 'content-type': 'application/json' },
+          method,
+          body: body ? JSON.stringify(body) : undefined,
+        })
+      ctx = await browser.newContext({ httpCredentials: { username: login, password } })
+      const page = await ctx.newPage()
+      await page.goto(host)
+      await page.waitForURL('**/workspace')
+      const usage = page.getByRole('region', { name: 'Monthly team usage' })
+      await usage.getByRole('rowheader', { name: 'Requests' }).waitFor()
+      expect(await usage.getByRole('button', { name: 'Edit thresholds' }).count()).toBe(0)
+
+      await page.getByLabel('Worker', { exact: true }).selectOption(team + ':' + worker)
+      await page.getByText('activity for ' + team, { exact: true }).waitFor()
+      expect(await page.getByText('activity for ' + other, { exact: true }).count()).toBe(0)
+      expect(await page.getByRole('button', { name: 'Open source editor' }).count()).toBe(0)
+      const requestBody = {
+        baseVersionId: null,
+        modules: [{ name: 'main.js', text: 'export default {}' }],
+      }
+      expect(
+        (await call(base(team) + '/deploy-source', undefined, 'POST', requestBody)).status
+      ).toBe(403)
+      expect((await call(base(other) + '/metrics')).status).toBe(403)
+      expect((await call(cellPath + '/logs?workerId=' + other + ':' + worker)).status).toBe(403)
+      expect(
+        (
+          await call(
+            cellPath + '/logs?workerId=' + team + ':' + worker + '&workerId=' + other + ':' + worker
+          )
+        ).status
+      ).toBe(403)
+      expect((await call('/api/v1/members')).status).toBe(403)
+      expect((await call('/api/update/status', basic)).status).toBe(403)
+      expect((await call('/api/internal/git-deploy/jobs', basic)).status).toBe(403)
+      expect((await api(harness.consolePort, 'PUT', grant, { role: 'deployer' })).status).toBe(200)
+      expect((await call(base(team) + '/deploy-source', basic, 'POST', requestBody)).status).toBe(
+        403
+      )
+      expect(
+        (
+          await call(base(team) + '/deploy-source', undefined, 'POST', {
+            ...requestBody,
+            bindings: [],
+          })
+        ).status
+      ).toBe(403)
+      await page.getByRole('button', { name: 'Refresh workers' }).click()
+      await page.getByRole('button', { name: 'Open source editor' }).click()
+      await page
+        .getByLabel('Source', { exact: true })
+        .fill('export default {fetch(){ return new Response("team") }}')
+      expect((await api(harness.consolePort, 'PUT', grant, { role: 'viewer' })).status).toBe(200)
+      await page.getByRole('button', { name: 'Publish source' }).click()
+      await page.getByText('Membership does not grant this operation').waitFor()
+      expect((await api(harness.consolePort, 'PUT', grant, { role: 'deployer' })).status).toBe(200)
+      await page.getByRole('button', { name: 'Publish source' }).click()
+      const status = await page.getByText(/Published revision/).textContent()
+      const rev = Number(status?.match(/\d+/)?.[0])
+      const state = await (await call(base(team) + '/deployment-state?revision=' + rev)).json()
+      expect(state.data.publication.publishedById).toBe('member:' + login)
+      expect(
+        (
+          await harness.pool.query(
+            'select row from plane_versions where version_id=$1 and worker_id=$2',
+            [state.data.activeVersionId, team + ':' + worker]
+          )
+        ).rows[0].row.createdById
+      ).toBe('member:' + login)
+      await page.getByRole('button', { name: 'Open source editor' }).click()
+      expect(await page.getByLabel('Source', { exact: true }).inputValue()).toContain(
+        'new Response("team")'
+      )
+      expect(
+        (
+          await api(harness.consolePort, 'PUT', '/api/v1/teams/' + other + '/members/' + login, {
+            role: 'viewer',
+          })
+        ).status
+      ).toBe(200)
+      expect((await call(base(other) + '/metrics')).status).toBe(200)
+      expect(
+        (await call(base(other) + '/deploy-source', undefined, 'POST', requestBody)).status
+      ).toBe(403)
+      // Pause a validated request before its deployment transaction checks the grant.
+      const fence = await harness.pool.connect()
+      let queued
+      try {
+        const {
+          rows: [backend],
+        } = await fence.query('select pg_backend_pid() as pid')
+        await fence.query('begin')
+        await fence.query('select pg_advisory_xact_lock(hashtext($1))', [
+          'plane-env:' + team + ':' + worker,
+        ])
+        queued = call(base(team) + '/deploy-source', undefined, 'POST', {
+          ...requestBody,
+          baseVersionId: state.data.activeVersionId,
+        })
+        const deadline = Date.now() + 5000
+        for (;;) {
+          const blocked = await harness.pool.query(
+            'select 1 from pg_stat_activity where $1=any(pg_blocking_pids(pid))',
+            [backend.pid]
+          )
+          if (blocked.rowCount) break
+          if (Date.now() > deadline) throw new Error('Deploy did not reach the transaction fence')
+          await new Promise((resolve) => setTimeout(resolve, 15))
+        }
+        expect((await api(harness.consolePort, 'DELETE', grant)).status).toBe(200)
+      } finally {
+        await fence.query('rollback')
+        fence.release()
+      }
+      expect((await queued).status).toBe(403)
+      const current = await api(harness.consolePort, 'GET', base(team) + '/deployment-state')
+      expect(current.body.data.activeVersionId).toBe(state.data.activeVersionId)
+      expect((await call(base(team) + '/metrics')).status).toBe(403)
+      const rotation = await api(harness.consolePort, 'POST', account + '/rotate')
+      const replacement = (rotation.body.data as { credential: string }).credential
+      expect((await call('/api/v1/identity')).status).toBe(401)
+      expect((await call('/api/v1/identity', 'Bearer ' + replacement)).status).toBe(200)
+      expect((await api(harness.consolePort, 'DELETE', account)).status).toBe(200)
+      expect((await call(base(other) + '/metrics', 'Bearer ' + replacement)).status).toBe(401)
+    } finally {
+      await ctx?.close()
+      await admin.context().close()
+    }
+  }, 40_000)
+
+  it('issues, scopes and revokes a Worker API token through the console', async () => {
+    const worker = 'credentials-' + suffix
+    const cellPath = '/api/v1/cells/' + cell
+    const base = cellPath + '/teams/' + team + '/workers/' + worker
+    expect(
+      (
+        await api(harness.consolePort, 'POST', cellPath + '/workers', {
+          teamId: team,
+          name: worker,
+        })
+      ).status
+    ).toBe(201)
+    const page = await openPage('/workers/' + worker + '/settings?team=' + team)
+    try {
+      await page.locator('summary', { hasText: 'Worker API tokens' }).click()
+      await page.getByLabel('Token label').fill('CI release')
+      await page.getByLabel('Deploy code').check()
+      await page.getByRole('button', { name: 'Create token' }).click()
+      const field = page.getByLabel('New token · shown once')
+      const token = await field.inputValue()
+      expect(token.startsWith('ofw_')).toBe(true)
+      const request = (path: string, body?: unknown) =>
+        fetch('http://127.0.0.1:' + harness.consolePort + path, {
+          method: body === undefined ? 'GET' : 'POST',
+          headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        })
+      const records = await api(harness.consolePort, 'GET', base + '/api-tokens')
+      const id = (records.body.data.tokens as { id: string }[])[0]!.id
+      expect(JSON.stringify(records.body).includes(token)).toBe(false)
+      await page.getByRole('button', { name: 'Done', exact: true }).click()
+      await field.waitFor({ state: 'detached' })
+      expect((await request(base + '/deployment-state')).status).toBe(200)
+      const logs = cellPath + '/logs?workerId=' + encodeURIComponent(team + ':' + worker)
+      await harness.pool.query(
+        "insert into plane_logs (cell_id,worker_id,seq,ts_ms,message) values ($1,$2,1,1,'release ready'),($1,$3,1,1,'another worker')",
+        [cell, team + ':' + worker, team + ':' + workerName]
+      )
+      const logged = await request(logs)
+      expect(logged.status).toBe(200)
+      expect((await logged.json()).data.logs).toEqual([
+        expect.objectContaining({ message: 'release ready' }),
+      ])
+      expect((await request(logs + '&workerId=other')).status).toBe(403)
+      expect((await request(cellPath + '/logs')).status).toBe(403)
+      expect((await request(base + '/metrics')).status).toBe(403)
+      expect((await request(base + '/api-tokens')).status).toBe(403)
+      expect((await request('/api/v1/cells')).status).toBe(403)
+      expect((await request('/api/internal/clusters/' + cell + '/vrt/desired')).status).toBe(401)
+      const payload = {
+        baseVersionId: null,
+        modules: [
+          {
+            name: 'main.js',
+            type: 'esModule',
+            text: 'export default {fetch(){return new Response("ok")}}',
+          },
+        ],
+      }
+      expect((await request(base + '/deploy-source', { ...payload, bindings: [] })).status).toBe(
+        403
+      )
+      expect(
+        (
+          await request(
+            cellPath + '/teams/' + team + '/workers/' + workerName + '/deploy-source',
+            payload
+          )
+        ).status
+      ).toBe(403)
+      const response = await request(base + '/deploy-source', payload)
+      expect(response.status).toBe(201)
+      const deploy = await response.json()
+      const state = await (
+        await request(base + '/deployment-state?revision=' + deploy.data.revision)
+      ).json()
+      expect(state.data.activeVersionId).toBe(deploy.data.version.versionId)
+      expect(state.data.publication.publishedById).toBe('token:' + id)
+      const replay = await request(base + '/deploy-source', payload)
+      expect(replay.status).toBe(409)
+      const detail = await api(harness.consolePort, 'GET', base)
+      expect(detail.body.data.versions).toContainEqual(
+        expect.objectContaining({ createdById: 'token:' + id })
+      )
+      const readOnly = await api(harness.consolePort, 'POST', base + '/api-tokens', {
+        label: 'Monitoring',
+        scopes: ['metrics:read', 'logs:read'],
+        expiresAt: new Date(Date.now() + 86400000).toISOString(),
+      })
+      const monitor = readOnly.body.data as { token: string; record: { id: string } }
+      const monitorRequest = (path: string, method = 'GET') =>
+        fetch('http://127.0.0.1:' + harness.consolePort + path, {
+          headers: { authorization: 'Bearer ' + monitor.token },
+          method,
+        })
+      expect((await monitorRequest(base + '/metrics')).status).toBe(200)
+      expect((await monitorRequest(base + '/usage/series')).status).toBe(200)
+      expect((await monitorRequest(base + '/deploy-source', 'POST')).status).toBe(403)
+      await harness.pool.query(
+        "update plane_worker_tokens set expires_at=now()-interval '1 second' where id=$1",
+        [monitor.record.id]
+      )
+      expect((await monitorRequest(base + '/metrics')).status).toBe(401)
+      await page.getByRole('button', { name: 'Revoke', exact: true }).click()
+      await page.getByRole('button', { name: 'Confirm revoke' }).click()
+      await page.getByRole('cell', { name: 'Revoked', exact: true }).waitFor()
+      expect((await request(logs)).status).toBe(401)
+    } finally {
+      await page.context().close()
+    }
+  }, 30_000)
+
+  it('creates a Flagship app and only rotates the selected shared secret', async () => {
+    const worker = 'resources-' + suffix
+    const base = `/api/v1/cells/${cell}`
+    await api(harness.consolePort, 'POST', base + '/workers', { teamId: team, name: worker })
+    await harness.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb) || $2::jsonb where cell_id=$1",
+      [cell, JSON.stringify({ flagship: true, secretsStore: true })]
+    )
+    const page = await openPage('/binding-resources')
+    try {
+      await page.getByRole('button', { name: 'Flagship', exact: true }).click()
+      await page.getByRole('button', { name: 'Add', exact: true }).click()
+      const form = page.getByRole('dialog')
+      await form.getByLabel('Name', { exact: true }).fill('checkout')
+      await form.getByRole('button', { name: 'Save' }).click()
+      await page.getByRole('row').filter({ hasText: 'checkout' }).waitFor()
+      await page.getByRole('button', { name: 'Secrets Store', exact: true }).click()
+      await page.getByRole('button', { name: 'Add', exact: true }).click()
+      await form.getByLabel('Store', { exact: true }).fill('shared')
+      await form.getByLabel('Name', { exact: true }).fill('TOKEN')
+      await form.getByLabel('Value', { exact: true }).fill('test-value-1')
+      await form.getByRole('button', { name: 'Save' }).click()
+      const row = page.getByRole('row').filter({ hasText: 'shared / TOKEN' })
+      await row.waitFor()
+      const workerPath = base + '/teams/' + team + '/workers/' + worker
+      const initial = await api(harness.consolePort, 'POST', workerPath + '/deploy-source', {
+        modules: [
+          {
+            name: 'main.js',
+            type: 'esModule',
+            text: 'export default { fetch() { return new Response("ok") } }',
+          },
+        ],
+        bindings: [
+          {
+            type: 'SECRETS_STORE',
+            name: 'TOKEN',
+            resourceId: 'shared:TOKEN',
+            storeId: 'shared',
+            secretName: 'TOKEN',
+            permissionRead: true,
+            permissionWrite: false,
+          },
+        ],
+        activate: false,
+        publish: false,
+      })
+      expect(initial.status).toBe(201)
+      await row.getByRole('button', { name: 'Rotate' }).click()
+      const references = form.getByRole('region', { name: 'Worker references' })
+      await references.getByRole('button', { name: worker, exact: true }).waitFor()
+      expect(await references.textContent()).toContain('Saved versions only')
+      expect(await form.getByLabel('Name', { exact: true }).isEditable()).toBe(false)
+      expect(await form.getByLabel('Value', { exact: true }).inputValue()).toBe('')
+      await form.getByLabel('Value', { exact: true }).fill('test-value-2')
+      await form.getByRole('button', { name: 'Save' }).click()
+      await form.waitFor({ state: 'hidden' })
+      await row.getByRole('button', { name: 'Delete', exact: true }).click()
+      const confirmation = page.getByRole('alertdialog')
+      await confirmation.getByRole('button', { name: worker, exact: true }).waitFor()
+      expect(
+        await confirmation.getByRole('button', { name: 'Delete', exact: true }).isDisabled()
+      ).toBe(true)
+      await confirmation.getByRole('button', { name: worker, exact: true }).click()
+      await page.waitForURL(
+        (url) =>
+          url.pathname.endsWith('/' + worker + '/deployments') &&
+          url.searchParams.get('team') === team
+      )
+      const secrets = await api(
+        harness.consolePort,
+        'GET',
+        base + '/teams/' + team + '/secrets-store'
+      )
+      expect(JSON.stringify(secrets.body)).not.toContain('test-value')
+      expect(secrets.body.data).toMatchObject({
+        secrets: [{ store_id: 'shared', secret_name: 'TOKEN' }],
+      })
+    } finally {
+      await page.context().close()
+    }
+  }, 30_000)
+
   it('worker settings: add an env var and it persists server-side', async () => {
     expect(
       (
@@ -256,7 +1427,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         })
       ).status
     ).toBe(201)
-    const page = await openPage(`/workers/bs-${suffix}/settings`)
+    const page = await openPage(`/workers/bs-${suffix}/variables?team=${team}`)
     await waitText(page, 'body', /environment variables/i)
     // fill the new-var inputs: key then value, then click the add/save button
     const inputs = page.locator('input[placeholder*="KEY" i], input[placeholder*="name" i]')
@@ -734,13 +1905,34 @@ maybe('console browser e2e (real chromium clicks)', () => {
     expect(await gitSection.getByRole('button', { name: /^redeploy$/i }).count()).toBe(0)
 
     // seed a terminal deployment — the binding now has a deployable commit
-    await insertJob('FAILED', 'e'.repeat(40), false)
+    const failedId = await insertJob('FAILED', 'e'.repeat(40), false)
+    await harness.pool.query(
+      "insert into plane_git_stage_logs(deployment_id,attempt,stage,stdout,stderr,truncated) values ($1,1,'build',$2,'stage fixture: build failed',false)",
+      [failedId, 'first diagnostic ' + 'x'.repeat(6000) + ' last diagnostic']
+    )
+
     await page.goto(`http://127.0.0.1:${harness.consolePort}/workers/${worker}/settings`, {
       waitUntil: 'networkidle',
     })
     await waitText(page, 'body', /github deployments/i)
     const redeploy = gitSection.getByRole('button', { name: /^redeploy$/i })
     await redeploy.waitFor({ state: 'visible', timeout: 10_000 })
+    await gitSection.locator('summary', { hasText: 'Stage logs' }).first().click()
+    await gitSection.getByLabel('Attempt and stage').first().selectOption('1/build')
+    await gitSection.getByText('stage fixture: build failed', { exact: true }).waitFor()
+    expect(
+      await gitSection.locator('pre').filter({ hasText: 'first diagnostic' }).textContent()
+    ).toContain('last diagnostic')
+    await gitSection.getByPlaceholder('Commit SHA or prefix').fill('eeeeeeee')
+    await gitSection.getByRole('button', { name: 'Find builds' }).click()
+    await gitSection
+      .locator('summary')
+      .filter({ hasText: /eeeeeeee · FAILED/ })
+      .waitFor()
+    await gitSection.getByPlaceholder('Commit SHA or prefix').fill('abc12345')
+    await gitSection.getByRole('button', { name: 'Find builds' }).click()
+    await gitSection.getByText('No matching builds').waitFor()
+    await gitSection.getByRole('button', { name: 'Reset history' }).click()
     await redeploy.click()
 
     // the click queues a real operator redeployment on the plane
@@ -757,6 +1949,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
     }
     expect(queuedId).toBeTruthy()
     await waitText(page, 'body', /QUEUED/)
+    await gitSection.locator('summary', { hasText: 'Build events' }).first().click()
+    await waitText(page, 'body', /operator redeployment queued/i)
 
     // cancel the queued job — immediate and terminal
     const cancelQueued = gitSection.getByRole('button', { name: /^cancel$/i })
@@ -913,12 +2107,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await waitText(page, 'body', new RegExp(`kd-${suffix}`))
     // open the write dialog and submit a key
     await page
-      .getByRole('button', { name: /write|add|new key/i })
+      .getByRole('button', { name: /^add key$/i })
       .first()
       .click()
     await visible(page, '.dlg')
-    await page.locator('.dlg input').first().fill('browser-key')
-    await page.locator('.dlg textarea, .dlg input').nth(1).fill('written-by-chromium')
+    await page.getByPlaceholder('key name', { exact: true }).fill('browser-key')
+    await page.getByPlaceholder('value', { exact: true }).fill('written-by-chromium')
     await page.locator('.dlg button[type="submit"]').last().click()
     // no cell is connected in this harness — the page must say so honestly,
     // and the op must exist server-side in the plane
@@ -983,6 +2177,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
     // open the deployments tab and activate the older version
     const page = await openPage(`/workers/${wname}/deployments`)
     await waitText(page, 'body', /activate/i)
+    await page.locator('summary', { hasText: 'Compare versions' }).click()
+    await page.locator('.version-diff').getByRole('rowheader', { name: 'bundleSha256' }).waitFor()
     const row = page.locator('tr', { hasText: first }).first()
     await row.getByRole('button', { name: /activate/i }).click()
     // server-side truth: the active version pointer moved
@@ -1032,7 +2228,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       ).status
     ).toBe(201)
 
-    const page = await openPage(`/workers/${w2}/settings`)
+    const page = await openPage(`/workers/${w2}/domains?team=${team}`)
     // canonical managed row: https link, copy button, MANAGED + VERIFIED badges
     await waitText(page, 'body', new RegExp(`${w2}\\.workers\\.example\\.com`))
     expect(
@@ -1105,4 +2301,155 @@ maybe('console browser e2e (real chromium clicks)', () => {
     expect(gone).toBe(true)
     await page.close()
   }, 60_000)
+  it('imports a paginated repository and branch, queues the selected commit once and rolls back conflicts', async () => {
+    const installationId = '771133'
+    const installation = {
+      accountLogin: 'octo',
+      appId: '123456',
+      accountType: 'Organization',
+      status: 'ACTIVE',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    }
+    const installPath = '/api/v1/git-deploy/installations/' + installationId
+    const available = await api(
+      harness.consolePort,
+      'GET',
+      '/api/v1/git-deploy/available-installations'
+    )
+    expect(available.body.data?.installations, JSON.stringify(available.body)).toContainEqual(
+      expect.objectContaining({ installationId, appId: '123456' })
+    )
+    const settings = await openPage('/settings#github')
+    settings.setDefaultTimeout(7500)
+    try {
+      await settings.getByRole('button', { name: 'Add installation', exact: true }).click()
+      const add = settings.getByRole('dialog', { name: 'Add installation' })
+      await add.getByRole('button', { name: 'Find installations' }).click()
+      await add.getByLabel('GitHub account').selectOption(installationId)
+      expect(await add.getByLabel('Installation ID').inputValue()).toBe(installationId)
+      await add.getByRole('button', { name: 'Register', exact: true }).click()
+      await add.waitFor({ state: 'detached' })
+    } finally {
+      await settings.context().close()
+    }
+    expect((await fetch(catalog.config.gitCatalogUrl)).status).toBe(401)
+    expect(
+      (await api(harness.consolePort, 'GET', installPath + '/catalog?repositoryId=99')).status
+    ).toBe(422)
+    const page = await openPage('/workers')
+    page.setDefaultTimeout(7500)
+    const worker = 'import-' + suffix
+    try {
+      await page
+        .getByRole('button', { name: /create worker/i })
+        .first()
+        .click()
+      const form = page.getByRole('dialog', { name: 'Create worker' })
+      await form.getByPlaceholder('my-worker').fill(worker)
+      await form.getByLabel('Source', { exact: true }).selectOption('git')
+      await form.getByLabel('GitHub installation').selectOption(installationId)
+      await form
+        .getByLabel('Authorized repository')
+        .getByRole('option', { name: 'octo/other' })
+        .waitFor({ state: 'attached' })
+      await form.getByRole('button', { name: 'Load repositories' }).click()
+      await form.getByLabel('Authorized repository').selectOption({ label: 'octo/import-me' })
+      await form
+        .getByLabel('Repository branch')
+        .getByRole('option', { name: 'trunk' })
+        .waitFor({ state: 'attached' })
+      await form.getByRole('button', { name: 'Load branches' }).click()
+      await form.getByLabel('Repository branch').selectOption('release/v2')
+      await form.getByLabel('Root directory').fill('services/worker')
+      await form.getByLabel('Build command').fill('npm run build')
+      const buildSecret = 'fixture-secret-for-build-only'
+      await form.getByRole('button', { name: 'Add build variable' }).click()
+      await form.getByLabel('Build variable name').fill('PACKAGE_KEY')
+      await form.getByLabel('Build secret', { exact: true }).check()
+      await form.getByLabel('Build variable value').fill(buildSecret)
+      const endpoint = '/api/v1/cells/' + cell + '/workers'
+      const submitted = page.waitForRequest(
+        (r) => r.method() === 'POST' && new URL(r.url()).pathname === endpoint
+      )
+      await form.getByRole('button', { name: 'Create and queue build' }).click()
+      const payload = (await submitted).postDataJSON()
+      await page.waitForURL('**/workers/' + worker + '/settings?**')
+      const summary = page
+        .locator('section.card')
+        .filter({ has: page.getByText('GitHub deployments', { exact: true }) })
+      await summary.getByRole('link', { name: 'octo/import-me' }).waitFor()
+      const scope =
+        endpoint.replace('/workers', '') +
+        '/teams/' +
+        payload.teamId +
+        '/workers/' +
+        worker +
+        '/git-deploy'
+      expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(buildSecret)
+      const section = page
+        .locator('details')
+        .filter({ has: page.locator('summary', { hasText: 'Git build variables and secrets' }) })
+      await section.locator('summary').click()
+      await section.getByPlaceholder('Stored secret').waitFor()
+      expect(await section.getByLabel('Build variable value').first().inputValue()).toBe('')
+      await section.getByRole('button', { name: 'Add build variable' }).click()
+      await section.getByLabel('Build variable name').nth(1).fill('BUILD_MODE')
+      await section.getByLabel('Build variable value').nth(1).fill('staging')
+      await section.getByRole('button', { name: 'Save build settings' }).click()
+      await section.getByText('Saved for new builds').waitFor()
+      const configured = await api(harness.consolePort, 'GET', scope + '/build-environment')
+      expect(configured.body.data.variables).toEqual([
+        { name: 'BUILD_MODE', secret: false, value: 'staging' },
+        { name: 'PACKAGE_KEY', secret: true },
+      ])
+      expect(JSON.stringify(configured.body)).not.toContain(buildSecret)
+      const changedSecret = {
+        ...payload,
+        git: {
+          ...payload.git,
+          buildEnvironment: [{ name: 'PACKAGE_KEY', secret: true, value: 'changed' }],
+        },
+      }
+      expect((await api(harness.consolePort, 'POST', endpoint, changedSecret)).status).toBe(409)
+      const jobs = (await api(harness.consolePort, 'GET', scope + '/jobs')).body.data.jobs
+      expect(jobs).toEqual([
+        expect.objectContaining({
+          commitSha: catalog.sha,
+          status: 'QUEUED',
+          branch: 'release/v2',
+          rootDirectory: 'services/worker',
+          buildCommand: 'npm run build',
+        }),
+      ])
+      const resumed = await api(harness.consolePort, 'POST', endpoint, payload)
+      expect(resumed.status).toBe(200)
+      expect(resumed.body.data.gitDeploymentId).toBe(jobs[0].deploymentId)
+      expect(
+        (
+          await api(harness.consolePort, 'POST', endpoint, {
+            ...payload,
+            git: { ...payload.git, commitSha: 'a'.repeat(40) },
+          })
+        ).status
+      ).toBe(409)
+      const conflict = 'collision-' + suffix
+      expect(
+        (await api(harness.consolePort, 'POST', endpoint, { ...payload, name: conflict })).status
+      ).toBe(409)
+      expect(
+        (await harness.pool.query('select id from plane_workers where name=$1', [conflict])).rows
+      ).toEqual([])
+      await summary.getByRole('button', { name: 'Edit', exact: true }).click()
+      await summary.getByRole('button', { name: 'Browse repositories' }).click()
+      await summary
+        .getByLabel('Authorized repository')
+        .getByRole('option', { name: 'octo/other' })
+        .waitFor({ state: 'attached' })
+      await api(harness.consolePort, 'PUT', installPath, { ...installation, status: 'SUSPENDED' })
+      expect((await api(harness.consolePort, 'GET', installPath + '/catalog')).status).toBe(409)
+    } finally {
+      await page.context().close()
+    }
+  }, 30_000)
 })

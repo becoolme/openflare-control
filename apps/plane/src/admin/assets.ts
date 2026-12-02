@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
 import { type AdminDeps, parse, readBody, teamId } from './context.js'
@@ -183,6 +183,49 @@ export function registerAssets(app: Hono, deps: AdminDeps): void {
     if (!worker) throw new VrtControlError(404, 'Team has no worker on this cell')
     return { cell, team, workerId: worker.id }
   }
+
+  // A browser may run on a plain HTTP installation without Web Crypto.
+  // Hash uploaded bytes at the plane and attribute the manifest to the actual worker.
+  const scoped = '/api/v1/cells/:cellId/teams/:teamId/workers/:name/assets'
+  async function workerScope(c: Context) {
+    const team = parse(teamId, c.req.param('teamId'))
+    const id = team + ':' + c.req.param('name')
+    const worker = await deps.pool.query(
+      'select 1 from plane_workers where id=$1 and cluster_id=$2',
+      [id, c.req.param('cellId')]
+    )
+    if (!worker.rowCount) throw new VrtControlError(404, 'Worker not found')
+    return { team, id }
+  }
+  app.get(`${scoped}/manifests/:digest`, async (c) => {
+    const { team } = await workerScope(c)
+    const hash = parse(digest, c.req.param('digest'))
+    const claimed = await deps.pool.query(
+      'select 1 from plane_asset_manifests where team_id=$1 and digest=$2',
+      [team, hash]
+    )
+    if (!claimed.rowCount) throw new VrtControlError(404, 'Asset manifest not found')
+    if (!deps.assetStore) throw new VrtControlError(409, 'Asset store is not configured')
+    const bytes = await deps.assetStore.getManifest(team, hash)
+    if (!bytes) throw new VrtControlError(404, 'Asset manifest not found')
+    if (sha(bytes) !== hash) throw new VrtControlError(500, 'Stored asset manifest digest mismatch')
+    return c.json({ data: parsePlaneAssetManifest(bytes) })
+  })
+  async function uploadForWorker(c: Context, kind: 'objects' | 'manifests') {
+    const { team, id } = await workerScope(c)
+    const bytes = new Uint8Array(
+      await readBody(c, kind === 'objects' ? PLANE_ASSET_OBJECT_MAX : 1024 * 1024)
+    )
+    const digest = sha(bytes)
+    if (kind === 'objects') {
+      await uploadPlaneAssetObject(deps, team, digest, bytes)
+      return c.json({ data: { digest, bytes: bytes.length } }, 201)
+    }
+    const result = await uploadPlaneAssetManifest(deps, team, id, digest, bytes)
+    return c.json({ data: { digest, files: result.files } }, 201)
+  }
+  app.post(`${scoped}/objects`, (c) => uploadForWorker(c, 'objects'))
+  app.post(`${scoped}/manifests`, (c) => uploadForWorker(c, 'manifests'))
 
   app.put(`${base}/objects/:digest`, async (c) => {
     const { team } = await requireTeam(c)

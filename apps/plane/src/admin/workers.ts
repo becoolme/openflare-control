@@ -1,15 +1,44 @@
+import {
+  buildEnvironmentDraft,
+  resolveBuildEnvironment,
+  readBuildEnvironment,
+  sealBuildEnvironment,
+} from '../gitBuildEnvironment.js'
+import {
+  isValidGitBranch,
+  isValidGitHubOwner,
+  isValidGitHubRepositoryName,
+  isValidRootDirectory,
+  queueWorkerImport,
+} from '../gitDeployments.js'
+import { describeLimits, quotaNeeds } from '../workerLimits.js'
+import {
+  planTemplate,
+  templateNames,
+  templateBindings,
+  provisionTemplateResources,
+  TemplateReplay,
+  type WorkerTemplatePlan,
+} from '../workerTemplates.js'
+import { nextCronTimes } from '../cronPreview.js'
 import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import {
+  assertWorkerCompatibility,
+  assertSecretsStoreBindings,
+  workerCompatibilityPolicy,
   buildRuntimeBundle,
+  verifyRuntimeBundle,
   VRT_DEFAULT_QUOTAS,
   VRT_MAX_JSON_BINDING_BYTES,
+  VRT_MAX_IDENTIFIER_LEN,
   VrtControlError,
   missingCapabilities,
   serializeBinding,
   validAssetsBasePath,
+  validVrtCronExpression,
   validRunWorkerFirstRules,
   requiredCapabilities,
   workerDoClassNameSchema,
@@ -18,6 +47,8 @@ import {
   type VrtCellTx,
   type VrtCreateVersionInput,
   type VrtQueueConsumerDraft,
+  type VrtQuotasRecord,
+  type VrtCellCapabilities,
 } from 'openflare-control'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { bindingsSchema } from './bindingSchema.js'
@@ -25,6 +56,7 @@ import {
   type AdminDeps,
   claimHostname,
   digest,
+  defaultHostnameFor,
   doClassLockKey,
   doWorkerLockKey,
   key,
@@ -32,6 +64,7 @@ import {
   parse,
   quotas,
   readJson,
+  readBoundedStream,
   requireTeam,
   rows,
   sha256,
@@ -104,6 +137,7 @@ export const versionBody = z
     // CF deploy `--tag`: user label exposed through versionMetadata.
     // Bounded because it becomes part of the immutable version record.
     tag: z.string().max(128).optional(),
+    changeNote: z.string().trim().max(512).optional(),
     // CF `[version_metadata]`: env binding name for `{id, tag, timestamp}`.
     versionMetadata: key.nullable().optional(),
     // Tail consumers are resolved worker ids (`team:name`), same team/cell.
@@ -164,14 +198,65 @@ export const versionBody = z
   })
   .strict()
 
-const moduleSource = z.object({
-  name: z.string().min(1).max(255),
-  type: z.enum(['esModule', 'commonJs']).default('esModule'),
-  text: z
-    .string()
-    .min(1)
-    .max(10 * 1024 * 1024),
-})
+const moduleName = z.string().min(1).max(255)
+const moduleSource = z.union([
+  z
+    .object({
+      name: moduleName,
+      type: z.enum(['esModule', 'commonJs']).default('esModule'),
+      text: z.string().min(1),
+    })
+    .strict(),
+  z.object({ name: moduleName, type: z.enum(['json', 'text']), text: z.string() }).strict(),
+  z.object({ name: moduleName, type: z.enum(['data', 'wasm']), dataBase64: z.string() }).strict(),
+])
+const editorLimit = 10 * 1024 * 1024
+const baseVersionSchema = z.string().min(1).max(128).nullable()
+const configFields = [
+  'compatibilityDate',
+  'compatibilityFlags',
+  'bindings',
+  'crons',
+  'quotas',
+  'queueConsumers',
+  'tailConsumers',
+  'streamingTailConsumers',
+  'tag',
+  'versionMetadata',
+  'observability',
+  'cache',
+  'assetsRouting',
+  'assetsRunWorkerFirst',
+  'assetsBasePath',
+  'exportedClassNames',
+] as const
+
+// Validate without rebuilding the object: JSON binding names and nested property
+// names (including "__proto__") are data, and must survive a configuration edit.
+const jsonVariableMap = z
+  .custom<Record<string, VersionBody['vars'][string]>>(
+    (value) => value !== null && typeof value === 'object' && !Array.isArray(value),
+    'JSON variables must be an object'
+  )
+  .superRefine((values, ctx) => {
+    for (const [name, value] of Object.entries(values)) {
+      if (!key.safeParse(name).success || typeof value === 'string') {
+        ctx.addIssue({
+          code: 'custom',
+          path: [name],
+          message: 'Use a valid binding name and a non-string JSON value',
+        })
+        continue
+      }
+      const encoded = JSON.stringify(value, (_, item) => {
+        if (typeof item === 'number' && !Number.isFinite(item))
+          ctx.addIssue({ code: 'custom', path: [name], message: 'JSON numbers must be finite' })
+        return item
+      })
+      if (Buffer.byteLength(encoded, 'utf8') > VRT_MAX_JSON_BINDING_BYTES)
+        ctx.addIssue({ code: 'custom', path: [name], message: 'JSON value exceeds 16 KiB' })
+    }
+  })
 
 const deploySourceBody = versionBody
   .omit({ bundleSha256: true, bundleBytes: true, modules: true, versionId: true, mainModule: true })
@@ -239,6 +324,8 @@ function versionAdmissionLockKeys(workerId: string, body: VersionAdmissionLockSh
     if (typeof binding.resourceId === 'string') {
       if (binding.type === 'K2') keys.add(`k2-stream:${binding.resourceId}`)
       if (binding.type === 'HYPERDRIVE') keys.add(`hyperdrive:${binding.resourceId}`)
+      if (binding.type === 'R2') keys.add(`r2:${binding.resourceId}`)
+      if (binding.type === 'KV') keys.add(`kv:${binding.resourceId}`)
       if (binding.type === 'D1') keys.add(`d1:${binding.resourceId}`)
       if (binding.type === 'QUEUE') keys.add(`queue:${binding.resourceId}`)
       if (binding.type === 'VECTORIZE') keys.add(`vectorize:${binding.resourceId}`)
@@ -358,8 +445,11 @@ async function createVersionInTransaction(
   deps: AdminDeps,
   workerId: string,
   body: VersionBody,
-  client: PoolClient
+  client: PoolClient,
+  createdById: string
 ): Promise<CreateVersionResult> {
+  assertWorkerCompatibility(body.compatibilityDate, body.compatibilityFlags)
+  assertSecretsStoreBindings(body.bindings)
   const qrows = async (sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> =>
     (await client.query(sql, params)).rows as Record<string, unknown>[]
   const store = deps.store as unknown as TransactionalVersionStore
@@ -416,6 +506,17 @@ async function createVersionInTransaction(
     workerId,
   ])) as { team_id: string; cluster_id: string }[]
   if (!owner) throw new VrtControlError(404, 'Worker not found')
+  const kvIds = body.bindings.filter((b) => b.type === 'KV').map((b) => b.resourceId)
+  if (
+    kvIds.length &&
+    (
+      await qrows(
+        'select 1 from plane_retired_kv_namespaces where team_id=$1 and cluster_id=$2 and namespace_id=any($3::text[]) limit 1',
+        [owner.team_id, owner.cluster_id, kvIds]
+      )
+    ).length
+  )
+    throw new VrtControlError(409, 'KV namespace no longer exists')
 
   for (const binding of body.bindings) {
     if (binding.type !== 'K2' || typeof binding.resourceId !== 'string') continue
@@ -742,6 +843,8 @@ async function createVersionInTransaction(
     }
   }
 
+  if (body.versionMetadata && Buffer.byteLength(body.tag ?? '', 'utf8') > VRT_MAX_IDENTIFIER_LEN)
+    throw new VrtControlError(400, 'Version metadata tag exceeds 128 UTF-8 bytes')
   const capabilities = await store.cellCapabilities(owner.cluster_id, client)
   if (capabilities !== null) {
     const required = requiredCapabilities({
@@ -762,7 +865,7 @@ async function createVersionInTransaction(
         (binding) => binding.type === 'QUEUE' && typeof binding.deliveryDelaySeconds === 'number'
       ).length,
       workerLoaderCount: body.bindings.filter((binding) => binding.type === 'WORKER_LOADER').length,
-      nonDefaultQuotaCount: body.quotas ? 1 : 0,
+      ...quotaNeeds(body.quotas),
       tailConsumerCount: tailConsumers.length,
       streamingTailConsumerCount: streamingTailConsumers.length,
       observabilityDeclared: body.observability != null,
@@ -860,8 +963,11 @@ async function createVersionInTransaction(
     crons: body.crons,
     quotas: effectiveQuotas,
     varValues: stringVars,
-    bindingsFingerprint: fp,
+    // A new note creates a distinct immutable version with the same runtime
+    // configuration. Preserve the existing dedup key for unannotated clients.
+    bindingsFingerprint: body.changeNote ? sha256(JSON.stringify([fp, body.changeNote])) : fp,
     runtimeConfigDigest: fp,
+    changeNote: body.changeNote,
     bindings: body.bindings as unknown as readonly VrtBindingRecord[],
     queueConsumers,
     tailConsumers: tailConsumers.length > 0 ? tailConsumers : undefined,
@@ -875,7 +981,7 @@ async function createVersionInTransaction(
     assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
     assetsBasePath,
     exportedClassNames: body.exportedClassNames,
-    createdById: 'plane-api',
+    createdById,
   }
   return store.createVersionWithBindings(input, client)
 }
@@ -889,13 +995,14 @@ export async function createVersion(
   deps: AdminDeps,
   workerId: string,
   body: VersionBody,
-  opts: { client?: PoolClient } = {}
+  opts: { client?: PoolClient; createdById?: string } = {}
 ): Promise<CreateVersionResult> {
-  if (opts.client) return createVersionInTransaction(deps, workerId, body, opts.client)
+  const actor = opts.createdById ?? 'plane-api'
+  if (opts.client) return createVersionInTransaction(deps, workerId, body, opts.client, actor)
   const client = await deps.pool.connect()
   try {
     await client.query('begin')
-    const created = await createVersionInTransaction(deps, workerId, body, client)
+    const created = await createVersionInTransaction(deps, workerId, body, client, actor)
     await client.query('commit')
     return created
   } catch (error) {
@@ -940,6 +1047,9 @@ async function isActiveTailTarget(
  * reference plane's `PlaneCellTx` exposes `applyVersionVars`; keep this cast
  * local so the portable VrtCellTx interface stays unchanged. */
 export interface ActivatableVersion {
+  readonly compatibilityDate: string
+  readonly compatibilityFlags: readonly string[]
+  readonly quotas?: VrtQuotasRecord | null
   readonly versionId: string
   readonly varValues: Readonly<Record<string, string>>
   readonly bindings?: readonly {
@@ -967,8 +1077,11 @@ export async function activateVersionInTransaction(
   tx: VrtCellTx,
   teamIdValue: string,
   workerIdToActivate: string,
-  version: ActivatableVersion
+  version: ActivatableVersion,
+  publish = true
 ): Promise<void> {
+  assertWorkerCompatibility(version.compatibilityDate, version.compatibilityFlags)
+  assertSecretsStoreBindings(version.bindings ?? [])
   const referenceTx = tx as unknown as {
     assertVersionReferences?: (
       teamId: string,
@@ -980,6 +1093,8 @@ export async function activateVersionInTransaction(
   if (referenceTx.assertVersionReferences) {
     await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
   }
+  // An unpublished selection may stage a peer before its first deployment.
+  if (publish) await tx.assertServiceTargetsInTx(workerIdToActivate, version.versionId)
   await tx.activateVersion(workerIdToActivate, version.versionId)
   if (typeof referenceTx.applyVersionVars !== 'function') {
     throw new VrtControlError(501, 'store does not support version vars')
@@ -1018,6 +1133,62 @@ async function activateVersionWithVarsAndPublish(
 }
 
 export function registerWorkers(app: Hono, deps: AdminDeps): void {
+  app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/limits', async (c) => {
+    const { cellId, teamId, name } = c.req.param()
+    const [row] = await rows(
+      deps,
+      `select w.active_version_id,w.status,c.capabilities,v.row->'quotas' as quotas,
+        (select jsonb_build_object('revision',p.revision::text,'ackStatus',p.ack_status)
+         from plane_publications p where p.cell_id=w.cluster_id and p.worker_id=w.id
+           and p.version_id=w.active_version_id order by p.revision desc limit 1) as publication
+       from plane_workers w join plane_cells c on c.cluster_id=w.cluster_id
+       left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+       where w.id=$1 and w.team_id=$2 and w.cluster_id=$3`,
+      [workerId(teamId, name), teamId, cellId]
+    )
+    if (!row) throw new VrtControlError(404, 'Worker not found')
+    return c.json({
+      data: {
+        activeVersionId: row.active_version_id,
+        workerStatus: row.status,
+        publication: row.publication,
+        limits: describeLimits(
+          row.quotas as VrtQuotasRecord | null,
+          row.capabilities as VrtCellCapabilities | null
+        ),
+      },
+    })
+  })
+
+  app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/dependencies', async (c) => {
+    const { cellId, teamId, name } = c.req.param()
+    const id = workerId(teamId, name)
+    const [worker] = await rows(
+      deps,
+      `select w.id,
+      coalesce((select jsonb_agg(jsonb_build_object('direction',case when d.source_id=w.id then 'outbound' else 'inbound' end,
+        'workerId',p.id,'name',p.name,'teamId',p.team_id,'status',p.status,'kind',d.kind,
+        'binding',d.binding,'entrypoint',d.entrypoint,'versionId',d.version_id)
+        order by d.source_id,d.target_id,d.kind,d.binding)
+        from plane_worker_dependencies d join plane_workers p
+          on p.id=case when d.source_id=w.id then d.target_id else d.source_id end
+          and p.cluster_id=w.cluster_id and p.team_id=w.team_id
+        where d.cell_id=w.cluster_id and d.team_id=w.team_id and d.source_id<>d.target_id
+          and (d.source_id=w.id or d.target_id=w.id)), '[]') as dependencies
+      from plane_workers w where w.id=$1 and w.team_id=$2 and w.cluster_id=$3`,
+      [id, teamId, cellId]
+    )
+    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    return c.json({ data: { workerId: id, dependencies: worker.dependencies } })
+  })
+
+  app.get('/api/v1/worker-compatibility', (c) => c.json({ data: workerCompatibilityPolicy }))
+
+  app.get('/api/v1/cron/preview', (c) => {
+    const expression = parse(z.string().refine(validVrtCronExpression), c.req.query('expression'))
+    return c.json({ data: { times: nextCronTimes(expression, Date.now()) } })
+  })
+
   app.get('/api/v1/cells/:cellId/workers', async (c) => {
     const cell = c.req.param('cellId')
     const team = c.req.query('teamId')
@@ -1025,7 +1196,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       deps,
       `select w.*, v.created_at as deployed_at
          from plane_workers w
-         left join plane_versions v on v.version_id=w.active_version_id
+         left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
         where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
         order by w.team_id, w.name`,
       [cell, team ?? null]
@@ -1040,6 +1211,22 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         .object({
           teamId,
           name: workerName,
+          creationKey: z.string().uuid().optional(),
+          template: z.enum(templateNames).optional(),
+          git: z
+            .object({
+              installationId: z.string().regex(/^[0-9]{1,39}$/),
+              repositoryOwner: z.string().refine(isValidGitHubOwner),
+              repositoryName: z.string().refine(isValidGitHubRepositoryName),
+              branch: z.string().refine(isValidGitBranch),
+              commitSha: z.string().regex(/^(?!0{40}$)[0-9a-f]{40}$/),
+              rootDirectory: z.string().refine(isValidRootDirectory).default('.'),
+              installCommand: z.string().min(1).max(1024).optional(),
+              buildCommand: z.string().min(1).max(1024).optional(),
+              buildEnvironment: buildEnvironmentDraft.optional(),
+            })
+            .strict()
+            .optional(),
           entrypoint: z.string().min(1).max(255).optional(),
           compatibilityDate: z
             .string()
@@ -1049,6 +1236,23 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
+    if (body.template && (!body.creationKey || body.git))
+      throw new VrtControlError(400, 'A template requires a creation key and a single source')
+    if (body.template === 'kv-d1' && body.name.length > 60)
+      throw new VrtControlError(400, 'KV + D1 Worker names must be at most 60 characters')
+    const mainModule = body.entrypoint ?? (body.template ? 'main.js' : 'src/index.ts')
+    const compatibilityDate = body.compatibilityDate ?? '2025-01-01'
+    assertWorkerCompatibility(compatibilityDate, [])
+    const template = body.template
+      ? planTemplate(body.template, mainModule, compatibilityDate)
+      : null
+    if (body.git && !body.creationKey)
+      throw new VrtControlError(400, 'A creation key is required for Git import')
+    const buildEnvironment = resolveBuildEnvironment(body.git?.buildEnvironment ?? [])
+    const importDigest = body.git
+      ? sha256(JSON.stringify({ ...body.git, buildEnvironment: undefined }))
+      : null
+    let gitDeploymentId: string | undefined
     const id = workerId(body.teamId, body.name)
     await requireTeam(deps, body.teamId)
     // Validate before inserting the worker: a reserved label, an invalid base
@@ -1066,23 +1270,25 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     try {
       await client.query('begin')
       const inserted = await client.query(
-        `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
-         values ($1,$2,$3,$4,$5,$6)
+        `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date, creation_key, creation_template)
+         values ($1,$2,$3,$4,$5,$6,$7,$8)
          on conflict (id) do nothing`,
         [
           id,
           body.teamId,
           cell,
           body.name,
-          body.entrypoint ?? 'src/index.ts',
-          body.compatibilityDate ?? '2025-01-01',
+          mainModule,
+          compatibilityDate,
+          body.creationKey ?? null,
+          template,
         ]
       )
       if ((inserted.rowCount ?? 0) === 0) {
         // Worker ids are globally team-scoped, not cell-scoped: a conflict
         // means the worker already exists somewhere. Report a truthful
         // conflict instead of pretending a cross-cell creation succeeded.
-        const existing = await client.query('select cluster_id from plane_workers where id=$1', [
+        const existing = await client.query('select * from plane_workers where id=$1 for update', [
           id,
         ])
         const existingCell = existing.rows[0]?.cluster_id
@@ -1092,6 +1298,58 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
             'Worker already exists in another cell',
             'VRT_WORKER_CONFLICT'
           )
+        }
+        if (body.creationKey && existing.rows[0]?.creation_key === body.creationKey) {
+          const first = await client.query(
+            'select deployment_id,metadata,build_environment from plane_git_deployments where worker_id=$1 and delivery_id=$2',
+            [id, 'worker-import:' + body.creationKey]
+          )
+          if (
+            (first.rows[0]?.metadata?.importDigest ?? null) !== importDigest ||
+            JSON.stringify(
+              readBuildEnvironment(deps.secrets, first.rows[0]?.build_environment ?? null)
+            ) !== JSON.stringify(buildEnvironment)
+          ) {
+            throw new VrtControlError(409, 'Creation key was used with a different Git source')
+          }
+          const previous = existing.rows[0]
+          // An older console had only the creation key. The owner can explicitly
+          // select its template while this Worker still has no deployment.
+          if (
+            template &&
+            !previous.creation_template &&
+            !previous.active_version_id &&
+            !first.rowCount
+          ) {
+            const adopted = planTemplate(
+              template.name,
+              body.entrypoint ?? 'main.js',
+              previous.compatibility_date
+            )
+            await client.query(
+              'update plane_workers set creation_template=$2,entrypoint=$3 where id=$1',
+              [id, adopted, adopted.mainModule]
+            )
+            previous.creation_template = adopted
+            previous.entrypoint = adopted.mainModule
+          }
+          const priorPlan = previous.creation_template as WorkerTemplatePlan | null
+          if (
+            (priorPlan?.name ?? null) !== (body.template ?? null) ||
+            (priorPlan &&
+              ((body.entrypoint && priorPlan.mainModule !== body.entrypoint) ||
+                (body.compatibilityDate && priorPlan.compatibilityDate !== body.compatibilityDate)))
+          ) {
+            throw new VrtControlError(409, 'Creation key was used with different template settings')
+          }
+          await client.query('commit')
+          return c.json({
+            data: {
+              worker: mapWorker(existing.rows[0]),
+              resumed: true,
+              gitDeploymentId: first.rows[0]?.deployment_id,
+            },
+          })
         }
         throw new VrtControlError(409, 'Worker already exists', 'VRT_WORKER_CONFLICT')
       }
@@ -1106,6 +1364,16 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           kind: 'MANAGED',
         })
       }
+      if (body.git && body.creationKey && importDigest) {
+        gitDeploymentId = await queueWorkerImport(
+          client,
+          { id, team: body.teamId, cell, name: body.name },
+          body.git,
+          body.creationKey,
+          importDigest,
+          sealBuildEnvironment(deps.secrets, buildEnvironment)
+        )
+      }
       await client.query('commit')
     } catch (error) {
       await client.query('rollback').catch(() => {})
@@ -1114,7 +1382,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       client.release()
     }
     const [worker] = await rows(deps, 'select * from plane_workers where id=$1', [id])
-    return c.json({ data: { worker: mapWorker(worker!) } }, 201)
+    return c.json({ data: { worker: mapWorker(worker!), gitDeploymentId } }, 201)
   })
 
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name', async (c) => {
@@ -1125,8 +1393,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       cell,
     ])
     if (!worker) throw new VrtControlError(404, 'Worker not found', 'VRT_WORKER_NOT_FOUND')
-    const versions = await deps.store.listVersions(id, { limit: 50 })
     const activeVersionId = (worker.active_version_id as string | null) ?? null
+    const versions = await deps.store.listVersions(id, {
+      limit: 50,
+      alwaysIncludeVersionId: activeVersionId,
+    })
     const activeVersion = activeVersionId
       ? await deps.store.getVersionByVersionId(id, activeVersionId)
       : null
@@ -1142,7 +1413,8 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     )
     const hosts = await rows(
       deps,
-      'select hostname, status, kind from plane_hostnames where worker_id=$1',
+      `select hostname, status, kind, route_enabled, route_revision, verified_at as "verifiedAt", verification_token as "verificationToken",
+        verification_expires_at as "verificationExpiresAt" from plane_hostnames where worker_id=$1`,
       [id]
     )
     return c.json({
@@ -1150,6 +1422,9 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         worker: mapWorker(worker),
         versions,
         vars,
+        activeCompatibility: activeVersion
+          ? { date: activeVersion.compatibilityDate, flags: activeVersion.compatibilityFlags }
+          : null,
         jsonVars: activeVersion?.jsonVars ?? null,
         observability: activeVersion?.observability ?? null,
         cache: activeVersion?.cache ?? null,
@@ -1160,7 +1435,23 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         assetsRouting: activeVersion?.assetsRouting ?? null,
         assetsRunWorkerFirst: activeVersion?.assetsRunWorkerFirst ?? [],
         secretKeys: secrets.map((r) => r.key),
-        hostnames: hosts,
+        defaultHostname: defaultHostnameFor(deps, name),
+        hostnames: hosts.map(
+          ({
+            route_enabled,
+            route_revision,
+            verifiedAt,
+            verificationToken,
+            verificationExpiresAt,
+            ...host
+          }) => ({
+            ...(route_enabled === false ? { routeEnabled: false } : {}),
+            ...(route_revision != null ? { routeRevision: Number(route_revision) } : {}),
+            ...host,
+            ...(verifiedAt ? { verifiedAt } : {}),
+            ...(verificationToken ? { verificationToken, verificationExpiresAt } : {}),
+          })
+        ),
       },
     })
   })
@@ -1213,6 +1504,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
+    if (body.compatibilityDate !== undefined) assertWorkerCompatibility(body.compatibilityDate, [])
     const mutation = await mutateCellAndPublish(
       deps,
       {
@@ -1221,7 +1513,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         target: { workerId: id, requestTeamId: team },
         beforeCellLock: lockWorkerEnvBeforeCell(id),
       },
-      async (client) => {
+      async (client, tx) => {
         const locked = await client.query(
           'select id from plane_workers where id=$1 and cluster_id=$2 for update',
           [id, cell]
@@ -1232,6 +1524,9 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           // once it is acquired, either a referencing activation is already
           // visible here or a later activation blocks and then fails its own
           // target-state revalidation.
+          if (await tx.countServiceDependents(id)) {
+            throw new VrtControlError(409, 'Worker is referenced by a selected service binding')
+          }
           if (await isActiveTailTarget(client, cell, id)) {
             throw new VrtControlError(409, 'Worker is an active tail consumer')
           }
@@ -1300,9 +1595,53 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 
+  app.get(
+    '/api/v1/cells/:cellId/teams/:teamId/workers/:name/versions/:versionId/source',
+    async (c) => {
+      const { cellId, teamId, name, versionId } = c.req.param()
+      const [version] = await rows(
+        deps,
+        `select v.bundle_sha256, v.row from plane_versions v
+      join plane_workers w on w.id=v.worker_id where w.cluster_id=$1 and w.id=$2 and v.version_id=$3`,
+        [cellId, workerId(teamId, name), versionId]
+      )
+      if (!version) throw new VrtControlError(404, 'Version not found')
+      const digest = String(version.bundle_sha256)
+      const object = await deps.bundleStore.get(bundleKeyFor(digest))
+      if (!object) throw new VrtControlError(404, 'Bundle not found')
+      if (object.bytes !== null && object.bytes > editorLimit) {
+        await object.stream.cancel()
+        throw new VrtControlError(413, 'Bundle exceeds the 10 MiB editor limit')
+      }
+      const bytes = await readBoundedStream(
+        object.stream,
+        editorLimit,
+        new VrtControlError(413, 'Bundle exceeds the 10 MiB editor limit')
+      )
+      if (!verifyRuntimeBundle(digest, bytes))
+        throw new VrtControlError(422, 'Bundle has no editable module sources')
+      const bundle = JSON.parse(new TextDecoder().decode(bytes))
+      const row = version.row as Record<string, unknown>
+      const config = Object.fromEntries(configFields.map((field) => [field, row[field]]))
+      return c.json({
+        data: {
+          mainModule: bundle.mainModule,
+          modules: bundle.modules,
+          ...(c.get('member') ? {} : { config: { ...config, jsonVars: row.jsonVars ?? {} } }),
+        },
+      })
+    }
+  )
+
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/versions', async (c) => {
-    const { teamId: team, name } = c.req.param()
-    const versions = await deps.store.listVersions(workerId(team, name), { limit: 100 })
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const id = workerId(team, name)
+    const [worker] = await rows(deps, 'select 1 from plane_workers where id=$1 and cluster_id=$2', [
+      id,
+      cell,
+    ])
+    if (!worker) throw new VrtControlError(404, 'Worker not found', 'VRT_WORKER_NOT_FOUND')
+    const versions = await deps.store.listVersions(id, { limit: 100 })
     return c.json({ data: { versions } })
   })
 
@@ -1317,6 +1656,104 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const body = parse(versionBody, await readJson(c))
     const { version, created } = await createVersion(deps, id, body)
     return c.json({ data: { version, created } }, created ? 201 : 200)
+  })
+
+  // JSON bindings belong to a version. Copy its immutable configuration and
+  // bundle reference, then snapshot the live text vars under the env lock.
+  app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/json-vars', async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const id = workerId(team, name)
+    const request = parse(
+      z
+        .object({
+          baseVersionId: z.string().min(1).max(128),
+          jsonVars: jsonVariableMap,
+          activate: z.boolean().default(true),
+        })
+        .strict(),
+      await readJson(c)
+    )
+    const [base] = await rows(
+      deps,
+      `select w.active_version_id,v.row from plane_workers w left join plane_versions v
+       on v.worker_id=w.id and v.version_id=w.active_version_id where w.cluster_id=$1 and w.id=$2`,
+      [cell, id]
+    )
+    if (!base) throw new VrtControlError(404, 'Worker not found')
+    if (base.active_version_id !== request.baseVersionId || !base.row)
+      throw new VrtControlError(409, 'Active version changed. Reload JSON variables.')
+    const version = base.row as Record<string, unknown>
+    const inherited = Object.fromEntries(
+      configFields.filter((k) => version[k] != null).map((k) => [k, version[k]])
+    )
+    const body = parse(versionBody, {
+      ...inherited,
+      versionId: 'v-' + randomBytes(12).toString('hex'),
+      bundleSha256: version.bundleSha256,
+      bundleBytes: version.bundleBytes,
+      mainModule: version.mainModule,
+      modules: version.modules,
+    })
+    if (request.activate && !deps.signing)
+      throw new VrtControlError(501, 'Signing is not configured')
+    const mutation = await mutateCellAndPublish<CreateVersionResult>(
+      deps,
+      {
+        cellId: cell,
+        cause: 'CONFIG',
+        publish: request.activate,
+        target: ({ version }) => ({
+          workerId: id,
+          versionId: version.versionId,
+          requestTeamId: team,
+        }),
+        beforeCellLock: lockWorkerEnvAndKeysBeforeCell(id, versionAdmissionLockKeys(id, body)),
+      },
+      async (client, tx) => {
+        const current = await client.query(
+          'select active_version_id,status from plane_workers where id=$1 and cluster_id=$2 for update',
+          [id, cell]
+        )
+        if (current.rows[0]?.active_version_id !== request.baseVersionId)
+          throw new VrtControlError(409, 'Active version changed. Reload JSON variables.')
+        if (request.activate && current.rows[0].status !== 'ACTIVE')
+          throw new VrtControlError(409, 'Worker must be active to publish JSON variables')
+        const text = await client.query(
+          'select key,value from plane_vars where worker_id=$1 order by key',
+          [id]
+        )
+        if (text.rows.some((r) => Object.hasOwn(request.jsonVars, r.key)))
+          throw new VrtControlError(409, 'JSON variable conflicts with a text variable')
+        body.vars = {
+          ...request.jsonVars,
+          ...Object.fromEntries(text.rows.map((r) => [r.key, r.value])),
+        }
+        const result = await createVersion(deps, id, body, { client })
+        const routes = await client.query(
+          `select 1 from plane_versions a join plane_versions b on b.worker_id=a.worker_id
+        where a.worker_id=$1 and a.version_id=$2 and b.version_id=$3 and
+        (a.kv_binding_routes<>b.kv_binding_routes or a.r2_binding_routes<>b.r2_binding_routes)`,
+          [id, request.baseVersionId, result.version.versionId]
+        )
+        if (routes.rowCount)
+          throw new VrtControlError(
+            409,
+            'Storage binding target changed. Review bindings before deploying.'
+          )
+        if (request.activate) await activateVersionInTransaction(tx, team, id, result.version)
+        return result
+      }
+    )
+    return c.json(
+      {
+        data: {
+          versionId: mutation.result.version.versionId,
+          activated: request.activate,
+          revision: mutation.revision,
+        },
+      },
+      mutation.result.created ? 201 : 200
+    )
   })
 
   // One-call deploy: create the version, optionally activate it, optionally
@@ -1353,7 +1790,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         const { version, created } = await createVersion(deps, id, body, { client })
         let activated = false
         if (body.activate) {
-          await activateVersionInTransaction(tx, team, id, version)
+          await activateVersionInTransaction(tx, team, id, version, body.publish)
           activated = true
         }
         return { version, created, activated }
@@ -1390,25 +1827,92 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
    * bundling server-side means browser clients never need node primitives,
    * and the deploy boundary validates the same way for every client.
    */
-  app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy-source', async (c) => {
+  const workerDeployPath = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
+  const deployPaths = [
+    `${workerDeployPath}/deploy-source` as const,
+    `${workerDeployPath}/template-deployment` as const,
+  ]
+  app.on('POST', deployPaths, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const id = workerId(team, name)
+    const fromTemplate = c.req.path.endsWith('/template-deployment')
     const [worker] = await rows(
       deps,
-      'select id from plane_workers where id=$1 and cluster_id=$2',
+      'select id,creation_template from plane_workers where id=$1 and cluster_id=$2',
       [id, cell]
     )
     if (!worker) throw new VrtControlError(404, 'Worker not found')
-    const rawBody = await readJson(c)
-    /* `vars` defaults to {} in the schema, so key presence in the raw body
-     * is the only signal of intent: absent means "inherit the worker's
-     * current rows" (the console settings flow), present — even empty —
-     * means exactly those vars. */
-    const clientSentVars =
-      rawBody !== null &&
-      typeof rawBody === 'object' &&
-      Object.prototype.hasOwnProperty.call(rawBody, 'vars')
-    const body = parse(deploySourceBody, rawBody)
+    const input = await readJson(c, fromTemplate ? 1024 : editorLimit)
+    let template: WorkerTemplatePlan | undefined
+    if (fromTemplate) {
+      const { attemptId } = parse(z.object({ attemptId: z.string().uuid() }).strict(), input)
+      const plan = worker.creation_template as WorkerTemplatePlan | null
+      if (!plan || plan.attemptId !== attemptId)
+        throw new VrtControlError(409, 'Template attempt no longer matches this Worker')
+      if (plan.receipt) return c.json({ data: plan.receipt })
+      template = plan
+    }
+    const raw: Record<string, unknown> = template
+      ? {
+          baseVersionId: null,
+          mainModule: template.mainModule,
+          compatibilityDate: template.compatibilityDate,
+          modules: [{ name: template.mainModule, type: 'esModule', text: template.source }],
+          bindings: templateBindings(template),
+        }
+      : parse(z.record(z.unknown()), input)
+    const tokenId = c.get('workerToken')?.id
+    const member = c.get('member')
+    const actor = member ? 'member:' + member.login : tokenId ? 'token:' + tokenId : undefined
+    if (actor) {
+      const allowed = [
+        'baseVersionId',
+        'mainModule',
+        'modules',
+        'changeNote',
+        'activate',
+        'publish',
+      ]
+      if (
+        !Object.hasOwn(raw, 'baseVersionId') ||
+        Object.keys(raw).some((k) => !allowed.includes(k))
+      ) {
+        throw new VrtControlError(
+          403,
+          'Code deployment requires baseVersionId and preserves Worker configuration'
+        )
+      }
+    }
+    const { baseVersionId, jsonVars: jsonPatch, ...request } = raw
+    const baseId = baseVersionId === undefined ? undefined : parse(baseVersionSchema, baseVersionId)
+    const clientSentVars = Object.hasOwn(request, 'vars')
+    if (jsonPatch !== undefined && (baseId === undefined || clientSentVars)) {
+      throw new VrtControlError(
+        400,
+        'jsonVars requires baseVersionId and cannot be combined with vars'
+      )
+    }
+    const defaults: Record<string, unknown> = {}
+    let jsonVars: Record<string, unknown> = {}
+    if (baseId) {
+      const [base] = await rows(
+        deps,
+        'select row from plane_versions where worker_id=$1 and version_id=$2',
+        [id, baseId]
+      )
+      if (!base) throw new VrtControlError(409, 'Base version no longer exists')
+      const previous = base.row as Record<string, unknown>
+      for (const field of configFields)
+        if (previous[field] != null) defaults[field] = previous[field]
+      defaults.mainModule = previous.mainModule
+      jsonVars = (previous.jsonVars ?? {}) as Record<string, unknown>
+    }
+    if (jsonPatch !== undefined) {
+      jsonVars = parse(jsonVariableMap, jsonPatch)
+    }
+    const body = parse(deploySourceBody, { ...defaults, ...request })
+    assertWorkerCompatibility(body.compatibilityDate, body.compatibilityFlags)
+    assertSecretsStoreBindings(body.bindings)
     if (body.publish && !deps.signing) {
       throw new VrtControlError(501, 'Signing is not configured')
     }
@@ -1438,7 +1942,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     await deps.store.registerBundleObject({
       digest: bundle.digest,
       bytes: bytes.byteLength,
-      createdById: 'plane-api',
+      createdById: actor ?? 'plane-api',
     })
     await deps.bundleStore.put(bundleKeyFor(bundle.digest), bytes)
     const { modules: sourceModules, activate, publish, versionId, ...rest } = body
@@ -1462,6 +1966,8 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       {
         cellId: cell,
         cause: 'DEPLOY',
+        allocateRevisionFirst: !!template,
+        publishedById: actor,
         publish,
         target: (result) => ({
           workerId: id,
@@ -1470,31 +1976,90 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         }),
         beforeCellLock: lockWorkerEnvAndKeysBeforeCell(id, admissionKeys),
       },
-      async (client, tx) => {
+      async (client, tx, revision) => {
+        if (tokenId) {
+          const grant = await client.query(
+            'select 1 from plane_worker_tokens where id=$1 and worker_id=$2 and cell_id=$3 and revoked_at is null and expires_at>clock_timestamp() for share',
+            [tokenId, id, cell]
+          )
+          if (!grant.rowCount) throw new VrtControlError(401, 'Worker token expired or revoked')
+        }
+        if (member) {
+          const grant = await client.query(
+            `select 1 from plane_members m join plane_team_members t using(login)
+             where m.login=$1 and m.credential_hash=$2 and m.revoked_at is null
+               and t.team_id=$3 and t.role='deployer' for share of m,t`,
+            [member.login, member.credentialHash, team]
+          )
+          if (!grant.rowCount) throw new VrtControlError(403, 'Deployment permission changed')
+        }
         const versionInput = { ...baseVersionInput }
+        if (baseId !== undefined) {
+          const current = await client.query(
+            'select active_version_id,status,creation_template from plane_workers where id=$1 and cluster_id=$2 for update',
+            [id, cell]
+          )
+          if (template) {
+            const saved = current.rows[0]?.creation_template as WorkerTemplatePlan | null
+            if (saved?.attemptId !== template.attemptId)
+              throw new VrtControlError(409, 'Template attempt no longer matches this Worker')
+            if (saved.receipt) throw new TemplateReplay(saved.receipt)
+            if (current.rows[0]?.status !== 'ACTIVE')
+              throw new VrtControlError(409, 'Worker must be active to deploy the template')
+          }
+          if (!current.rowCount || current.rows[0].active_version_id !== baseId) {
+            throw new VrtControlError(
+              409,
+              'Active version changed. Reopen the editor to load the current version.'
+            )
+          }
+        }
         if (!clientSentVars) {
           const current = await client.query(
             'select key, value from plane_vars where worker_id=$1 order by key',
             [id]
           )
-          if (current.rows.length > 0) {
-            versionInput.vars = Object.fromEntries(
-              (current.rows as { key: string; value: string }[]).map((row) => [row.key, row.value])
-            )
+          const strings = Object.fromEntries(current.rows.map((row) => [row.key, row.value]))
+          if (Object.keys(jsonVars).some((key) => Object.hasOwn(strings, key))) {
+            throw new VrtControlError(409, 'JSON variable conflicts with a string variable')
           }
+          versionInput.vars = { ...jsonVars, ...strings } as VersionBody['vars']
         }
-        const { version, created } = await createVersion(deps, id, versionInput, { client })
+        if (template) await provisionTemplateResources(client, template, team, cell, name)
+        const { version, created } = await createVersion(deps, id, versionInput, {
+          client,
+          createdById: actor,
+        })
         let activated = false
         if (activate) {
-          await activateVersionInTransaction(tx, team, id, version)
+          await activateVersionInTransaction(tx, team, id, version, publish)
           activated = true
         }
+        if (template)
+          await client.query(
+            "update plane_workers set creation_template=jsonb_set(creation_template,'{receipt}',$2::jsonb) where id=$1",
+            [id, JSON.stringify({ versionId: version.versionId, revision })]
+          )
         return { version, created, activated }
       }
-    )
+    ).catch((error: unknown) => {
+      if (error instanceof TemplateReplay) return error
+      throw error
+    })
+    if (mutation instanceof TemplateReplay) return c.json({ data: mutation.receipt })
+    if (template)
+      return c.json(
+        { data: { versionId: mutation.result.version.versionId, revision: mutation.revision } },
+        201
+      )
     return c.json(
       {
-        data: { ...mutation.result, revision: mutation.revision, bundleDigest: bundle.digest },
+        data: {
+          ...mutation.result,
+          ...(actor ? { version: { versionId: mutation.result.version.versionId } } : {}),
+          revision: mutation.revision,
+          bundleDigest: bundle.digest,
+        },
       },
       mutation.result.created ? 201 : 200
     )

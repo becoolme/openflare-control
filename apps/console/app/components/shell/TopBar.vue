@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { workerPath } from '~/utils/workerPath'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Crumb } from '../../utils/nav'
@@ -19,7 +20,7 @@ const { activeCell } = useCellSelection()
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
 const paletteInput = ref<HTMLInputElement | null>(null)
-const paletteWorkers = ref<string[]>([])
+const paletteWorkers = ref<{ name: string; teamId: string }[]>([])
 
 function onKey(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -34,10 +35,10 @@ watch(paletteOpen, async (openNow) => {
   paletteInput.value?.focus()
   if (activeCell.value) {
     try {
-      const data = await consoleApi<{ workers: { name: string }[] }>(
+      const data = await consoleApi<{ workers: { name: string; teamId: string }[] }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/workers`
       )
-      paletteWorkers.value = data.workers.map((w) => w.name)
+      paletteWorkers.value = data.workers
     } catch {
       paletteWorkers.value = []
     }
@@ -59,8 +60,8 @@ const paletteItems = computed(() => {
   const q = paletteQuery.value.trim().toLowerCase()
   const workerEntries = paletteWorkers.value.map((w) => ({
     kind: 'worker',
-    label: w,
-    to: `/workers/${encodeURIComponent(w)}`,
+    label: `${w.teamId} / ${w.name}`,
+    to: workerPath(w),
   }))
   const all = [...PAGES, ...workerEntries]
   if (!q) return all.slice(0, 12)

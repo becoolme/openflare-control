@@ -68,8 +68,10 @@ export const VRT_CELL_CAPABILITY_KEYS = [
   'streamingTailConsumers',
   'unsafeEval',
   /** `{"type":"versionMetadata"}` bindings plus the `activeVersion`
-   * `tag`/`createdAt` wire fields — also recognized-but-not-yet-emitted. */
+   * `tag`/`createdAt` wire fields. */
   'versionMetadata',
+  /** Generic JSON literal bindings. Absent on the pinned reference cell. */
+  'jsonBindings',
   /** `{"type":"browser"}` bindings render a service binding to the
    * `facade-browser` system worker (Browser Rendering `/v1/*` over the
    * vendored kitesurf engine). */
@@ -149,7 +151,7 @@ export interface VrtCapabilityNeeds {
   readonly observabilityDeclared?: boolean
   /** `[cache]` enabled on the version (worker-level wire field). */
   readonly cacheDeclared?: boolean
-  /** `[version_metadata]` declared — emits a `{"type":"json"}` binding. */
+  /** `[version_metadata]` declared — emits the native versionMetadata binding. */
   readonly versionMetadata?: boolean
 }
 

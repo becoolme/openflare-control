@@ -225,9 +225,12 @@ cell API is in [docs/api.md](docs/api.md).
 - The management API requires a separate, at-least-32-character
   `PLANE_ADMIN_TOKEN`; it never falls back to a cell token, so a leaked cell
   credential cannot become a management credential.
-- The console proxies the management API with that token, so it requires HTTP
-  Basic auth (`admin:<CONSOLE_AUTH_PASSWORD>`, at least 16 characters) on every
-  request except its health check.
+- The console accepts the installation administrator over HTTP Basic
+  (`admin:<CONSOLE_AUTH_PASSWORD>`, at least 16 characters). Administrators
+  can issue personal credentials in Settings → Team members. Members sign
+  in with their own login and see Workers in their assigned teams. The
+  console forwards scoped credentials to the plane, which applies the role
+  on each request. The health check is public.
 - Desired snapshots are Ed25519-signed over canonical JSON v2; the key is
   derived from `PLANE_SIGNING_SECRET` and its public key must be listed in each
   component's `trustedKeys`. Cells reject replayed, tampered, mis-scoped or

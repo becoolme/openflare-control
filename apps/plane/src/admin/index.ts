@@ -1,10 +1,14 @@
+import { authorizeMember, registerMembers } from './members.js'
+import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
+import { registerEnvironments } from './environments.js'
 import { Hono } from 'hono'
+import { VrtControlError } from 'openflare-control'
 import {
   DEFAULT_RESERVED_WORKER_LABELS,
   type AdminDeps,
   normalizeBaseDomain,
   normalizeReservedWorkerLabels,
-  requireAdmin,
+  isAdminToken,
 } from './context.js'
 import { registerAssets } from './assets.js'
 import { registerBundles } from './bundles.js'
@@ -19,6 +23,7 @@ import { registerPublications } from './publications.js'
 import { registerServices } from './services/index.js'
 import { registerDoAlarmService } from './doAlarms.js'
 import { registerStats } from './stats.js'
+import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
 import { registerGitDeployments } from './gitDeployments.js'
@@ -55,13 +60,23 @@ export function createAdminApp(deps: AdminDeps): Hono {
   const expected = normalizedDeps.adminToken ?? ''
   app.use('/api/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
-    requireAdmin(c, expected)
+    const header = c.req.header('authorization') ?? ''
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    if (!isAdminToken(token, expected)) {
+      if (!expected) throw new VrtControlError(401, 'Invalid management token')
+      if (/^ofw_[0-9a-f]{64}$/.test(token)) await authorizeWorkerToken(c, normalizedDeps, token)
+      else await authorizeMember(c, normalizedDeps, header)
+    }
     await next()
   })
 
   registerCells(app, normalizedDeps)
+  registerMembers(app, normalizedDeps)
   registerTeams(app, normalizedDeps)
+  registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)
+  registerWorkerTokens(app, normalizedDeps)
+  registerEnvironments(app, normalizedDeps)
   registerConfig(app, normalizedDeps)
   registerAssets(app, normalizedDeps)
   registerBundles(app, normalizedDeps)

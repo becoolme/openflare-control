@@ -23,21 +23,19 @@ import {
   parseHyperdriveResourceId,
 } from './hyperdriveCodec.js'
 import { WORKER_DO_CLASS_NAME_MAX_LEN } from './bindingName.js'
-import { isTenantAllowedCompatFlag } from './compatFlags.js'
-import { findCompatFlagConflict } from './compatFlagConflicts.js'
+import { assertWorkerCompatibility } from './workerCompatibility.js'
 import {
   isLowerHex,
   validVrtBindingName,
   validVrtBucketName,
-  validVrtCompatDate,
-  validVrtCompatFlag,
   validVrtCronExpression,
   validVrtHostname,
+  validVrtEmailAddress,
   validVrtIdentifier,
   validVrtServiceEntrypoint,
   validVrtWorkerName,
   VRT_MAX_BINDINGS_PER_WORKER,
-  VRT_MAX_COMPAT_FLAGS,
+  assertSecretsStoreBindings,
   VRT_MAX_CRONS_PER_WORKER,
   VRT_MAX_IDENTIFIER_LEN,
   VRT_MAX_JSON_BINDING_BYTES,
@@ -151,6 +149,8 @@ export interface WorkerDesired {
   readonly activeVersion: {
     readonly versionId: string
     readonly artifactDigest: string
+    readonly tag?: string
+    readonly createdAt?: string
     readonly compatibilityDate: string
     readonly compatibilityFlags: readonly string[]
   }
@@ -427,6 +427,15 @@ export function serializeBinding(
       if (dest !== undefined && allowedDest.length > 0) {
         throw invalid('bindings.destinationAddress')
       }
+      const addresses = [
+        ...(dest === undefined ? [] : [dest]),
+        ...allowedDest,
+        ...(binding.allowedSenderAddresses ?? []),
+      ]
+      if (
+        addresses.some((address) => typeof address !== 'string' || !validVrtEmailAddress(address))
+      )
+        throw invalid('bindings.address')
       return {
         type: 'sendEmail',
         name,
@@ -1006,27 +1015,10 @@ export function buildComputeDesiredPayload(input: {
 
         if (!validVrtIdentifier(worker.versionId)) throw invalid('activeVersion.versionId')
         if (!isLowerHex(worker.artifactDigest)) throw invalid('activeVersion.artifactDigest')
-        if (!validVrtCompatDate(worker.compatibilityDate)) throw invalid('compatibilityDate')
-        if (worker.compatibilityFlags.length > VRT_MAX_COMPAT_FLAGS) {
-          throw invalid('compatibilityFlags capacity')
-        }
-        if (worker.compatibilityFlags.some((f) => !validVrtCompatFlag(f))) {
-          throw invalid('compatibilityFlags')
-        }
-        // T37b-r2: tenant flags must be KNOWN STABLE — same vendored
-        // workerd list as the zod gate and the Rust emit check.
-        if (worker.compatibilityFlags.some((f) => !isTenantAllowedCompatFlag(f))) {
-          throw invalid('compatibilityFlags experimental/unknown')
-        }
-        // RV-R137: a stored version with duplicate / enable+disable flags would
-        // make workerd refuse the whole cell config. Exclude THIS worker only
-        // (same per-worker path as the other invalid fields) so the rest of the
-        // tenant/cell keeps being published.
-        if (findCompatFlagConflict(worker.compatibilityFlags)) {
-          throw invalid('compatibilityFlags conflict (COMPAT_FLAG_CONFLICT)')
-        }
+        assertWorkerCompatibility(worker.compatibilityDate, worker.compatibilityFlags)
 
         if (worker.bindings.length > VRT_MAX_BINDINGS_PER_WORKER) throw invalid('bindings capacity')
+        assertSecretsStoreBindings(worker.bindings)
         const bindingNames = new Set<string>()
         const bindings = [...worker.bindings]
           .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
@@ -1055,12 +1047,10 @@ export function buildComputeDesiredPayload(input: {
             return serialized
           })
 
-        // CF `[version_metadata]`: `env.<binding>` is `{id, tag,
-        // timestamp}` of the SERVING version — synthesized here (not stored
-        // as a literal) so a rollback reports the reactivated version's own
-        // values. `timestamp` is the version's createdAt in epoch-ms string
-        // form (wrangler shape).
+        // The cell renders the metadata binding from immutable activeVersion fields.
         if (worker.versionMetadata != null) {
+          if (Buffer.byteLength(worker.tag ?? '', 'utf8') > VRT_MAX_IDENTIFIER_LEN)
+            throw invalid('activeVersion.tag')
           if (bindingNames.has(worker.versionMetadata)) {
             throw invalid('versionMetadata.binding')
           }
@@ -1068,15 +1058,7 @@ export function buildComputeDesiredPayload(input: {
             throw invalid('versionMetadata.binding')
           }
           bindingNames.add(worker.versionMetadata)
-          bindings.push({
-            type: 'json',
-            name: worker.versionMetadata,
-            value: JSON.stringify({
-              id: worker.versionId,
-              tag: worker.tag ?? '',
-              timestamp: String(worker.changedAt?.getTime() ?? 0),
-            }),
-          })
+          bindings.push({ type: 'versionMetadata', name: worker.versionMetadata })
         }
 
         // CF typed `[vars]`: non-string values reach env as real JS values
@@ -1086,7 +1068,10 @@ export function buildComputeDesiredPayload(input: {
           if (bindingNames.has(name)) throw invalid('vars')
           if (!validVrtBindingName(name)) throw invalid('vars')
           const value = JSON.stringify(raw)
-          if (value === undefined || value.length > VRT_MAX_JSON_BINDING_BYTES) {
+          if (
+            value === undefined ||
+            Buffer.byteLength(value, 'utf8') > VRT_MAX_JSON_BINDING_BYTES
+          ) {
             throw invalid('vars')
           }
           bindingNames.add(name)
@@ -1322,6 +1307,10 @@ export function buildComputeDesiredPayload(input: {
             artifactDigest: worker.artifactDigest,
             compatibilityDate: worker.compatibilityDate,
             compatibilityFlags: [...worker.compatibilityFlags],
+            ...(worker.versionMetadata && worker.tag ? { tag: worker.tag } : {}),
+            ...(worker.versionMetadata && worker.changedAt
+              ? { createdAt: new Date(worker.changedAt).toISOString() }
+              : {}),
           },
           bindings,
           routes,

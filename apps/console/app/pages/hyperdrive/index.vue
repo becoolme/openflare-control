@@ -79,7 +79,21 @@ function openRowMenu(event: MouseEvent, it: HyperdriveRow) {
   rowMenu.item = it
   rowMenu.open = true
 }
-const rowActions = [{ key: 'delete', label: 'Delete', icon: 'trash', danger: true }]
+const rotateOpen = ref(false)
+const rotationUser = ref('')
+const rotationPassword = ref('')
+watch(rotateOpen, () => { rotationUser.value = ''; rotationPassword.value = '' })
+watch(activeCell, () => { rotateOpen.value = false; rowMenu.open = false })
+async function rotate() {
+  const it = rowMenu.item
+  if (!it || !rotationUser.value || !rotationPassword.value) return
+  const result = await action.run(() => consoleApi(
+    `/api/v1/cells/${encodeURIComponent(activeCell.value)}/hyperdrive/${encodeURIComponent(it.hyperdrive_id)}/credential`,
+    { method: 'PUT', body: { user: rotationUser.value, password: rotationPassword.value } }
+  ), { success: 'Credentials saved' })
+  if (result !== undefined) { rotateOpen.value = false; await refresh() }
+}
+const rowActions = [{ key: 'rotate', label: 'Rotate credentials', icon: 'key' }, { key: 'delete', label: 'Delete', icon: 'trash', danger: true }]
 const router = useRouter()
 const confirmDelete = ref(false)
 function pickRowAction(key: string) {
@@ -87,6 +101,7 @@ function pickRowAction(key: string) {
   rowMenu.open = false
   if (!it) return
   
+  if (key === 'rotate') rotateOpen.value = true
   if (key === 'delete') confirmDelete.value = true
 }
 async function submitDelete() {
@@ -105,7 +120,7 @@ async function submitDelete() {
       <div>
         <div class="gl" style="margin-bottom: 6px">Storage &amp; Databases</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Hyperdrive</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Connection pooling and caching for existing PostgreSQL databases.</p>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">PostgreSQL connection pools.</p>
       </div>
       <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />Create config</UiButton>
     </div>
@@ -120,7 +135,7 @@ async function submitDelete() {
         <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
-        <thead><tr><th>Config</th><th>Origin</th><th>Team</th><th>Credentials</th><th>Caching</th><th></th></tr></thead>
+        <thead><tr><th>Config</th><th>Origin</th><th>Team</th><th>Credentials</th><th>Cache setting</th><th></th></tr></thead>
         <tbody>
           <tr v-if="pending"><td colspan="8" class="muted" style="padding: 18px">Loading…</td></tr>
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
@@ -130,7 +145,7 @@ async function submitDelete() {
             <td class="mono sm">{{ h.origin }}</td>
             <td><span class="wk">{{ h.team_id }}</span></td>
             <td><UiBadge :tone="h.credentialConfigured ? 'ok' : 'warn'">{{ h.credentialConfigured ? 'configured' : 'missing' }}</UiBadge></td>
-            <td><UiBadge :tone="h.caching ? 'ok' : 'neu'">{{ h.caching ? 'on' : 'off' }}</UiBadge></td>
+            <td><UiBadge :tone="h.caching ? 'ok' : 'neu'">{{ h.caching ? 'requested' : 'off' }}</UiBadge></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, h)" /></td>
           </tr>
         </tbody>
@@ -167,6 +182,17 @@ async function submitDelete() {
             </div>
           </div>
         </div>
+      </div>
+    </Teleport>
+    <Teleport to="body">
+      <div v-if="rotateOpen" class="dlg-backdrop" @click.self="rotateOpen = false">
+        <form class="dlg" role="dialog" style="display:grid;gap:12px;padding:18px" @submit.prevent="rotate">
+          <strong>Rotate credentials · {{ rowMenu.item?.name }}</strong>
+          <label>Database username <input v-model="rotationUser" class="inp" autocomplete="off" required maxlength="128"></label>
+          <label>Database password <input v-model="rotationPassword" class="inp" type="password" autocomplete="new-password" required maxlength="1024"></label>
+          <div><UiButton @click="rotateOpen = false">Cancel</UiButton>
+            <UiButton type="submit" variant="primary" :disabled="action.pending.value">Save credentials</UiButton></div>
+        </form>
       </div>
     </Teleport>
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />

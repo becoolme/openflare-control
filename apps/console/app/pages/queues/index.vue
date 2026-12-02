@@ -65,7 +65,7 @@ function pickRowAction(key: string) {
   const it = rowMenu.item
   rowMenu.open = false
   if (!it) return
-  if (key === 'open') void router.push(`/queues/${encodeURIComponent(it.name)}`)
+  if (key === 'open') void router.push(`/queues/${encodeURIComponent(it.name)}?id=${encodeURIComponent(it.queue_id)}`)
   if (key === 'delete') confirmDelete.value = true
 }
 async function submitDelete() {
@@ -104,8 +104,8 @@ async function submitDelete() {
           <tr v-if="pending"><td colspan="8" class="muted" style="padding: 18px">Loading…</td></tr>
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="8" class="muted" style="padding: 18px">No queues — create one above.</td></tr>
-          <UiLinkRow v-for="q in filtered" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}`" @contextmenu="openRowMenu($event, q)">
-            <td><div class="nm"><NuxtLink :to="`/queues/${encodeURIComponent(q.name)}`">{{ q.name }}</NuxtLink></div><div class="sm">{{ q.queue_id }}</div></td>
+          <UiLinkRow v-for="q in filtered" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
+            <td><div class="nm"><NuxtLink :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`">{{ q.name }}</NuxtLink></div><div class="sm">{{ q.queue_id }}</div></td>
             <td><span class="wk">{{ q.team_id }}</span></td>
             <td class="num">{{ q.delivery_delay_seconds ?? 0 }}s</td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, q)" /></td>

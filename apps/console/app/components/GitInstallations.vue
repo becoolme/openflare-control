@@ -27,6 +27,24 @@ const status = defineModel<GitInstallationStatus>('status', { required: true })
 const privateKeySecretRef = defineModel<string>('privateKeySecretRef', { required: true })
 const webhookSecretRef = defineModel<string>('webhookSecretRef', { required: true })
 
+function pickInstallation(
+  choice: Pick<
+    GitInstallationInfo,
+    'installationId' | 'appId' | 'accountLogin' | 'accountType' | 'status'
+  >
+) {
+  installationId.value = choice.installationId
+  appId.value = choice.appId
+  accountLogin.value = choice.accountLogin
+  accountType.value = choice.accountType
+  status.value = choice.status
+  const active = props.installations.find((i) => i.appId === choice.appId && i.status === 'ACTIVE')
+  if (active) {
+    privateKeySecretRef.value = active.privateKeySecretRef
+    webhookSecretRef.value = active.webhookSecretRef
+  }
+}
+
 const emit = defineEmits<{
   add: []
   edit: [installation: GitInstallationInfo]
@@ -183,6 +201,11 @@ const labelStyle = 'display: flex; flex-direction: column; gap: 6px; font-size: 
             style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px"
             @submit.prevent="emit('save')"
           >
+            <GitInstallationPicker
+              v-if="!editing"
+              :registered="installations"
+              @select="pickInstallation"
+            />
             <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
               <label :style="labelStyle">
                 <span class="muted">Installation ID</span>

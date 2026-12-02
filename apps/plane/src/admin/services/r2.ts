@@ -36,17 +36,26 @@ function r2CellPayload(
       return { key }
     case 'R2_PUT': {
       if (!key) throw new VrtControlError(400, 'key is required')
+      const maxObjectBytes = 4 * 1024 * 1024
       let bodyBase64: string
       if (typeof payload.body === 'string') {
+        if (Buffer.byteLength(payload.body) > maxObjectBytes)
+          throw new VrtControlError(413, 'Maximum object size is 4 MiB')
         bodyBase64 = Buffer.from(payload.body, 'utf8').toString('base64')
       } else if (typeof payload.bodyBase64 === 'string') {
+        const bytes = Buffer.from(payload.bodyBase64, 'base64')
+        if (bytes.length > maxObjectBytes)
+          throw new VrtControlError(413, 'Maximum object size is 4 MiB')
+        if (bytes.toString('base64') !== payload.bodyBase64)
+          throw new VrtControlError(400, 'Invalid bodyBase64')
         bodyBase64 = payload.bodyBase64
       } else {
         throw new VrtControlError(400, 'body (text) or bodyBase64 is required')
       }
       const out: Record<string, unknown> = { key, bodyBase64 }
       if (typeof payload.contentType === 'string') out.contentType = payload.contentType
-      if (payload.customMetadata !== undefined) out.customMetadata = payload.customMetadata
+      if (payload.customMetadata !== undefined)
+        out.customMetadata = parse(z.record(z.string()), payload.customMetadata)
       return out
     }
     case 'R2_DELETE': {
@@ -72,7 +81,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId')
     const list = await rows(
       deps,
-      `select bucket_name, bucket_id, team_id, cluster_id, created_at from plane_r2_buckets
+      `select bucket_name, bucket_id, team_id, cluster_id, shared_storage, created_at from plane_r2_buckets
         where cluster_id=$1 and ($2::text is null or team_id=$2)
         order by team_id, bucket_name`,
       [c.req.param('cellId'), team ?? null]
@@ -95,15 +104,18 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       throw new VrtControlError(400, 'Invalid bucket name')
     }
     await requireTeam(deps, body.teamId)
-    const physical = `vrt-${generatedId(`${cell}:${body.teamId}:r2:${body.bucketName}`)}`
+    const physical = `vrt-${generatedId(randomUUID())}`
     await deps.pool.query(
-      `insert into plane_r2_buckets (bucket_name, bucket_id, team_id, cluster_id)
-       values ($1,$2,$3,$4) on conflict (bucket_name) do nothing`,
+      `insert into plane_r2_buckets (bucket_name, bucket_id, team_id, cluster_id, shared_storage)
+       values ($1,$2,$3,$4,true) on conflict (bucket_name) do nothing`,
       [body.bucketName, physical, body.teamId, cell]
     )
     const [bucket] = await rows(deps, 'select * from plane_r2_buckets where bucket_name=$1', [
       body.bucketName,
     ])
+    if (!bucket || bucket.team_id !== body.teamId || bucket.cluster_id !== cell) {
+      throw new VrtControlError(409, 'Bucket name is already owned by another team or cell')
+    }
     return c.json({ data: { bucket } }, 201)
   })
 
@@ -113,22 +125,36 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
-      // Ops key on the bucket's physical id — a re-created bucket name must
-      // not inherit ops minted against the deleted one.
-      await client.query(
-        `delete from plane_cell_ops
-          where cell_id=$1
-            and resource_key=(
-              select bucket_id from plane_r2_buckets
-               where bucket_name=$2 and cluster_id=$1)`,
-        [cell, name]
-      )
-      const deleted = await client.query(
-        'delete from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['r2:' + name])
+      await client.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
+      const {
+        rows: [bucket],
+      } = await client.query(
+        'select * from plane_r2_buckets where bucket_name=$1 and cluster_id=$2 for update',
         [name, cell]
       )
+      if (!bucket) throw new VrtControlError(404, 'R2 bucket not found')
+      if (bucket.shared_storage) {
+        const serving = await client.query(
+          `select 1 from plane_workers w join plane_versions v
+           on v.worker_id=w.id and v.version_id=w.active_version_id
+           where w.cluster_id=$1 and w.team_id=$2 and exists (
+             select 1 from jsonb_each_text(v.r2_binding_routes) r where r.value=$3) limit 1`,
+          [cell, bucket.team_id, bucket.bucket_id]
+        )
+        if (serving.rowCount)
+          throw new VrtControlError(409, 'A selected Worker version references this R2 bucket')
+        await client.query(
+          'insert into plane_retired_r2_buckets(bucket_id,bucket_name,cluster_id,team_id) values($1,$2,$3,$4)',
+          [bucket.bucket_id, name, cell, bucket.team_id]
+        )
+      }
+      await client.query('delete from plane_cell_ops where cell_id=$1 and resource_key=$2', [
+        cell,
+        bucket.bucket_id,
+      ])
+      await client.query('delete from plane_r2_buckets where bucket_id=$1', [bucket.bucket_id])
       await client.query('commit')
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'R2 bucket not found')
       return c.json({ data: { deleted: true } })
     } catch (error) {
       await client.query('rollback')
@@ -143,12 +169,6 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/r2/buckets/:bucketName/ops', async (c) => {
     const cell = c.req.param('cellId')
     const name = parse(serviceName, c.req.param('bucketName'))
-    const [bucket] = await rows(
-      deps,
-      'select * from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
-      [name, cell]
-    )
-    if (!bucket) throw new VrtControlError(404, 'R2 bucket not found')
     const body = parse(
       z
         .object({
@@ -157,28 +177,19 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
           expiresAt: opExpiresAt,
         })
         .strict(),
-      await readJson(c)
+      await readJson(c, 6 * 1024 * 1024)
     )
     if ('tenantId' in body.payload || 'bucketId' in body.payload) {
       throw new VrtControlError(400, 'Scope fields are server-injected')
     }
     const opId = randomUUID()
-    await deps.pool.query(
-      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,null,$3,$4,$5,to_timestamp($6::double precision))`,
-      [
-        opId,
-        cell,
-        bucket.bucket_id,
-        body.kind,
-        {
-          tenantId: bucket.team_id,
-          bucketId: bucket.bucket_id,
-          ...r2CellPayload(body.kind, body.payload),
-        },
-        body.expiresAt ?? null,
-      ]
+    const inserted = await deps.pool.query(
+      `with bucket as (select team_id,bucket_id from plane_r2_buckets where bucket_name=$1 and cluster_id=$2 for share)
+       insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at)
+       select $3,$2,null,bucket.bucket_id,$4,$5::jsonb||jsonb_build_object('tenantId',bucket.team_id,'bucketId',bucket.bucket_id),to_timestamp($6::double precision) from bucket`,
+      [name, cell, opId, body.kind, r2CellPayload(body.kind, body.payload), body.expiresAt ?? null]
     )
+    if (!inserted.rowCount) throw new VrtControlError(404, 'R2 bucket not found')
     return c.json({ data: { opId, channel: 'cell' } }, 202)
   })
 

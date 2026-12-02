@@ -185,169 +185,163 @@ export interface MetricsAggregate {
   workers: WorkerMetrics[]
 }
 
-type Report = CellReport
+type Duration = CellReport['pods'][number]['workers'][number]['requestDuration']
 
-/**
- * Aggregate the deltas of every report in the requested window. `workerId`
- * restricts request/latency numbers; CPU and cold starts are pod/tenant
- * scoped in the runtime, so they stay null for a worker view rather than
- * being attributed to the wrong process.
- */
-export function aggregateMetrics(
-  reports: readonly Report[],
-  windowMs: number,
-  workerIdFilter?: string | null
-): MetricsAggregate {
-  let requests = 0
-  let errors = 0
-  let serverErrors = 0
-  let exceptions = 0
-  let requestBytes = 0
-  let responseBytes = 0
-  let cpuSeconds = 0
-  let coldStarts = 0
-  let launchesReady = 0
-  let launchesFailed = 0
-  let durationCount = 0
-  let durationSum = 0
-  let lastEventMs = 0
-  const buckets = new Map<number, number>()
-  // Gauges: newest pod sample wins, never a sum over time.
-  const newest = new Map<string, { at: number; inflight: number }>()
-  // Same newest-wins rule for hibernation: a pod's tenant list is its
-  // full point-in-time set, so the count comes from each pod's LATEST
-  // report only — a tenant that woke (or left) between reports drops out
-  // instead of double-counting.
-  const newestPodReport = new Map<string, { at: number; hibernated: number; reported: boolean }>()
-  const byWorker = new Map<
-    string,
-    {
-      requests: number
-      errors: number
-      serverErrors: number
-      exceptions: number
-      requestBytes: number
-      responseBytes: number
-      durationCount: number
-      buckets: Map<number, number>
-      inflight: number
-      inflightAt: number
+// Combine only cumulative bounds present in every contributing histogram.
+// A valid request count can exceed the last finite bucket (+Inf is implicit).
+function mergeBounds(current: Map<number, number> | undefined, hist: Duration) {
+  if (!hist.count) return current
+  const next = new Map<number, number>()
+  const seen = new Set<number>()
+  for (const b of hist.buckets) {
+    if (seen.has(b.le)) {
+      next.delete(b.le)
+      continue
     }
-  >()
+    seen.add(b.le)
+    if (b.le < 0 || b.count > hist.count || (current && !current.has(b.le))) continue
+    next.set(b.le, b.count + (current?.get(b.le) ?? 0))
+  }
+  return next
+}
 
-  for (const report of reports) {
+function counters() {
+  return {
+    requests: 0,
+    errors: 0,
+    serverErrors: 0,
+    exceptions: 0,
+    requestBytes: 0,
+    responseBytes: 0,
+    durationCount: 0,
+    durationSumSeconds: 0,
+    bounds: undefined as Map<number, number> | undefined,
+  }
+}
+type Counters = ReturnType<typeof counters>
+
+function addWorker(c: Counters, w: CellReport['pods'][number]['workers'][number]) {
+  c.requests += w.requests
+  c.errors += w.errorRequests
+  c.serverErrors += w.serverErrors
+  c.exceptions += w.exceptions
+  c.requestBytes += w.requestBytes
+  c.responseBytes += w.responseBytes
+  c.durationCount += w.requestDuration.count
+  c.durationSumSeconds += w.requestDuration.sumSeconds
+  c.bounds = mergeBounds(c.bounds, w.requestDuration)
+}
+
+function values(c: Counters) {
+  const { bounds, durationCount, durationSumSeconds, ...requests } = c
+  return {
+    ...requests,
+    durationCount,
+    durationSumSeconds,
+    latency: {
+      p50: bounds ? percentile(bounds, durationCount, 0.5) : null,
+      p99: bounds ? percentile(bounds, durationCount, 0.99) : null,
+    },
+  }
+}
+
+/** Consume reports in bounded batches. Counters describe the whole window;
+ * each pod's last complete snapshot supplies its current gauges. */
+export function createMetricsAccumulator(windowMs: number, workerIdFilter?: string | null) {
+  const total = counters()
+  const byWorker = new Map<string, Counters>()
+  const pods = new Map<
+    string,
+    { at: number; inflight: Map<string, number>; asleep: number | null }
+  >()
+  let lastEventMs = 0,
+    cpuSeconds = 0,
+    coldStarts = 0,
+    launchesReady = 0,
+    launchesFailed = 0
+  function add(report: CellReport) {
     lastEventMs = Math.max(lastEventMs, report.sampledAtMs)
     for (const pod of report.pods) {
-      const prevPod = newestPodReport.get(pod.podId)
-      if (!prevPod || report.sampledAtMs >= prevPod.at) {
-        newestPodReport.set(pod.podId, {
-          at: report.sampledAtMs,
-          hibernated: pod.tenants.filter((t) => (t.hibernatedSeconds ?? 0) > 0).length,
-          reported: pod.tenants.some((t) => t.hibernatedSeconds !== undefined),
-        })
+      const prev = pods.get(pod.podId)
+      const latest = !prev || report.sampledAtMs >= prev.at
+      const inflight = new Map<string, number>()
+      for (const w of pod.workers) {
+        if (workerIdFilter && w.workerId !== workerIdFilter) continue
+        const breakdown = byWorker.get(w.workerId) ?? counters()
+        addWorker(breakdown, w)
+        byWorker.set(w.workerId, breakdown)
+        addWorker(total, w)
+        if (latest) inflight.set(w.workerId, (inflight.get(w.workerId) ?? 0) + w.inflight)
       }
+      if (latest)
+        pods.set(pod.podId, {
+          at: report.sampledAtMs,
+          inflight,
+          asleep: pod.tenants.some((t) => t.hibernatedSeconds !== undefined)
+            ? pod.tenants.filter((t) => (t.hibernatedSeconds ?? 0) > 0).length
+            : null,
+        })
       for (const tenant of pod.tenants) cpuSeconds += tenant.cpuSeconds
       coldStarts += pod.wakes.ok
       launchesReady += pod.launches.ready
       launchesFailed += pod.launches.failed
-      for (const worker of pod.workers) {
-        const breakdown = byWorker.get(worker.workerId) ?? {
-          requests: 0,
-          errors: 0,
-          serverErrors: 0,
-          exceptions: 0,
-          requestBytes: 0,
-          responseBytes: 0,
-          durationCount: 0,
-          buckets: new Map<number, number>(),
-          inflight: 0,
-          inflightAt: 0,
-        }
-        breakdown.requests += worker.requests
-        breakdown.errors += worker.errorRequests
-        breakdown.serverErrors += worker.serverErrors
-        breakdown.exceptions += worker.exceptions
-        breakdown.requestBytes += worker.requestBytes
-        breakdown.responseBytes += worker.responseBytes
-        breakdown.durationCount += worker.requestDuration.count
-        for (const bucket of worker.requestDuration.buckets) {
-          breakdown.buckets.set(bucket.le, (breakdown.buckets.get(bucket.le) ?? 0) + bucket.count)
-        }
-        if (report.sampledAtMs >= breakdown.inflightAt) {
-          breakdown.inflightAt = report.sampledAtMs
-          breakdown.inflight = worker.inflight
-        }
-        byWorker.set(worker.workerId, breakdown)
-
-        if (workerIdFilter && worker.workerId !== workerIdFilter) continue
-        requests += worker.requests
-        errors += worker.errorRequests
-        serverErrors += worker.serverErrors
-        exceptions += worker.exceptions
-        requestBytes += worker.requestBytes
-        responseBytes += worker.responseBytes
-        durationCount += worker.requestDuration.count
-        durationSum += worker.requestDuration.sumSeconds
-        for (const bucket of worker.requestDuration.buckets) {
-          buckets.set(bucket.le, (buckets.get(bucket.le) ?? 0) + bucket.count)
-        }
-        const prev = newest.get(pod.podId)
-        if (!prev || report.sampledAtMs >= prev.at) {
-          newest.set(pod.podId, { at: report.sampledAtMs, inflight: worker.inflight })
-        }
-      }
     }
   }
-  const inflight = [...newest.values()].reduce((sum, v) => sum + v.inflight, 0)
-  const reportedPods = [...newestPodReport.values()].filter((v) => v.reported)
-  const hibernatedTenants =
-    reportedPods.length === 0 ? null : reportedPods.reduce((sum, v) => sum + v.hibernated, 0)
-  return {
-    windowMs,
-    requests,
-    errors,
-    serverErrors,
-    exceptions,
-    requestBytes,
-    responseBytes,
-    inflight,
-    cpuMs: workerIdFilter ? null : Math.round(cpuSeconds * 1000),
-    coldStarts: workerIdFilter ? null : coldStarts,
-    hibernatedTenants: workerIdFilter ? null : hibernatedTenants,
-    launches: workerIdFilter ? null : { ready: launchesReady, failed: launchesFailed },
-    latency: {
-      p50: percentile(buckets, durationCount, 0.5),
-      p99: percentile(buckets, durationCount, 0.99),
-    },
-    durationCount,
-    durationSumSeconds: durationSum,
-    lastEventAt: lastEventMs ? new Date(lastEventMs).toISOString() : null,
-    source: 'runtime',
-    note: workerIdFilter
-      ? 'request/latency metrics are per worker; CPU, launches, cold starts and hibernation are reported per tenant/pod, so they stay null here'
-      : 'metrics from the runtime cell report; CPU is tenant CPU (all workers of the team); coldStarts are scale-to-zero wakes, hibernatedTenants are currently-asleep tenants (null until the runtime reports it), launches are reported separately',
-    workers: (workerIdFilter
-      ? byWorker.has(workerIdFilter)
-        ? [[workerIdFilter, byWorker.get(workerIdFilter)!] as const]
-        : []
-      : [...byWorker.entries()]
-    )
-      .map(([workerId, w]) => ({
-        workerId,
-        requests: w.requests,
-        errors: w.errors,
-        serverErrors: w.serverErrors,
-        exceptions: w.exceptions,
-        requestBytes: w.requestBytes,
-        responseBytes: w.responseBytes,
-        inflight: w.inflight,
-        latency: {
-          p50: percentile(w.buckets, w.durationCount, 0.5),
-          p99: percentile(w.buckets, w.durationCount, 0.99),
-        },
-      }))
-      .sort((a, b) => a.workerId.localeCompare(b.workerId)),
+  function finish(): MetricsAggregate {
+    let inflight = 0,
+      asleep: number | null = null
+    const workerInflight = new Map<string, number>()
+    for (const pod of pods.values()) {
+      if (pod.asleep !== null) asleep = (asleep ?? 0) + pod.asleep
+      for (const [id, n] of pod.inflight) {
+        workerInflight.set(id, (workerInflight.get(id) ?? 0) + n)
+        inflight += n
+      }
+    }
+    const workers = [...byWorker.entries()]
+      .map(([workerId, c]) => {
+        const { requests, errors, serverErrors, exceptions, requestBytes, responseBytes, latency } =
+          values(c)
+        return {
+          workerId,
+          requests,
+          errors,
+          serverErrors,
+          exceptions,
+          requestBytes,
+          responseBytes,
+          latency,
+          inflight: workerInflight.get(workerId) ?? 0,
+        }
+      })
+      .sort((a, b) => a.workerId.localeCompare(b.workerId))
+    return {
+      windowMs,
+      ...values(total),
+      inflight,
+      workers,
+      cpuMs: workerIdFilter ? null : Math.round(cpuSeconds * 1000),
+      coldStarts: workerIdFilter ? null : coldStarts,
+      hibernatedTenants: workerIdFilter ? null : asleep,
+      launches: workerIdFilter ? null : { ready: launchesReady, failed: launchesFailed },
+      lastEventAt: lastEventMs ? new Date(lastEventMs).toISOString() : null,
+      source: 'runtime',
+      note: workerIdFilter
+        ? 'CPU and cold starts are reported by tenant or pod.'
+        : 'CPU sums tenant CPU. Cold starts count successful scale-to-zero wakes.',
+    }
   }
+  return { add, finish }
+}
+
+export function aggregateMetrics(
+  reports: readonly CellReport[],
+  windowMs: number,
+  workerIdFilter?: string | null
+) {
+  const accumulator = createMetricsAccumulator(windowMs, workerIdFilter)
+  for (const report of reports) accumulator.add(report)
+  return accumulator.finish()
 }
 
 /** Bucket upper bound at the requested quantile, in milliseconds. The
@@ -364,7 +358,7 @@ export function percentile(
   const sorted = [...buckets.entries()].sort((a, b) => a[0] - b[0])
   const target = total * q
   for (const [le, cumulative] of sorted) {
-    if (cumulative >= target) return Math.round(le * 1000 * 100) / 100
+    if (cumulative >= target) return le * 1000
   }
   return null
 }

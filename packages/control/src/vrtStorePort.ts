@@ -75,6 +75,8 @@ export interface VrtStoreVersion {
   readonly streamingTailConsumers: readonly string[] | null
   /** CF deploy `--tag`; absent/empty = untagged. */
   readonly tag?: string
+  readonly changeNote?: string
+  readonly createdById?: string
   /** CF `[version_metadata]`: env binding name; `null` = none. */
   readonly versionMetadata: string | null
   /** CF `[observability]`: gates + sampling; `null` = defaults. */
@@ -115,6 +117,7 @@ export type VrtStoreHostnameStatus = 'PENDING' | 'VERIFIED' | 'FAILED'
 export type VrtStoreHostnameKind = 'MANAGED' | 'CUSTOM'
 
 export interface VrtStoreHostname {
+  readonly routeEnabled?: boolean
   readonly id: string
   readonly hostname: string
   /** RV-R61: only VERIFIED rows route / occupy the name. */
@@ -189,6 +192,7 @@ export interface VrtCreateVersionInput {
   readonly streamingTailConsumers?: readonly string[]
   /** CF deploy `--tag` (absent/empty ⇒ untagged). */
   readonly tag?: string
+  readonly changeNote?: string
   /** CF `[version_metadata]`: env binding name (absent ⇒ none). */
   readonly versionMetadata?: string | null
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */

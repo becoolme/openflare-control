@@ -24,6 +24,24 @@ const KV_KINDS = [
   'KV_BULK_DELETE',
 ] as const
 
+function kvPutEntry(input: unknown, label = 'entry'): Record<string, unknown> {
+  const entry = parse(
+    z.object({
+      key: z.string().min(1),
+      value: z.string(),
+      expiration: z.number().int().positive().safe().optional(),
+      expirationTtl: z.number().int().min(60).safe().optional(),
+      metadata: z.unknown().optional(),
+    }),
+    input
+  )
+  if (entry.expiration !== undefined && entry.expirationTtl !== undefined) {
+    throw new VrtControlError(400, `${label}: choose expiration or expirationTtl`)
+  }
+  const { value, ...options } = entry
+  return { ...options, valueBase64: Buffer.from(value, 'utf8').toString('base64') }
+}
+
 /**
  * Build the exact payload the cell's KV executor accepts. The cell
  * deserializes with `deny_unknown_fields`, so spreading the client payload
@@ -43,18 +61,7 @@ function kvCellPayload(
       if (!key) throw new VrtControlError(400, 'key is required')
       return { key }
     case 'KV_PUT': {
-      if (!key) throw new VrtControlError(400, 'key is required')
-      if (typeof payload.value !== 'string') {
-        throw new VrtControlError(400, 'value must be a string')
-      }
-      const out: Record<string, unknown> = {
-        key,
-        valueBase64: Buffer.from(payload.value, 'utf8').toString('base64'),
-      }
-      if (typeof payload.expiration === 'number') out.expiration = payload.expiration
-      if (typeof payload.expirationTtl === 'number') out.expirationTtl = payload.expirationTtl
-      if (payload.metadata !== undefined) out.metadata = payload.metadata
-      return out
+      return kvPutEntry(payload)
     }
     case 'KV_LIST': {
       const out: Record<string, unknown> = {}
@@ -64,30 +71,26 @@ function kvCellPayload(
       return out
     }
     case 'KV_BULK_DELETE': {
-      if (!Array.isArray(payload.keys) || payload.keys.some((k) => typeof k !== 'string')) {
+      if (
+        !Array.isArray(payload.keys) ||
+        !payload.keys.length ||
+        payload.keys.length > 1000 ||
+        payload.keys.some((k) => typeof k !== 'string' || !k)
+      ) {
         throw new VrtControlError(400, 'keys must be an array of strings')
       }
       return { keys: payload.keys }
     }
     case 'KV_BULK_PUT': {
-      if (!Array.isArray(payload.entries)) {
-        throw new VrtControlError(400, 'entries must be an array')
+      if (
+        !Array.isArray(payload.entries) ||
+        !payload.entries.length ||
+        payload.entries.length > 1000
+      ) {
+        throw new VrtControlError(400, 'entries must contain 1–1000 entries')
       }
       return {
-        entries: payload.entries.map((entry, i) => {
-          const e = entry as Record<string, unknown>
-          if (typeof e.key !== 'string' || typeof e.value !== 'string') {
-            throw new VrtControlError(400, `entries[${i}] needs string key and value`)
-          }
-          const out: Record<string, unknown> = {
-            key: e.key,
-            valueBase64: Buffer.from(e.value, 'utf8').toString('base64'),
-          }
-          if (typeof e.expiration === 'number') out.expiration = e.expiration
-          if (typeof e.expirationTtl === 'number') out.expirationTtl = e.expirationTtl
-          if (e.metadata !== undefined) out.metadata = e.metadata
-          return out
-        }),
+        entries: payload.entries.map((entry, index) => kvPutEntry(entry, `entries[${index}]`)),
       }
     }
   }
@@ -98,7 +101,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId')
     const list = await rows(
       deps,
-      `select namespace_id, physical_id, team_id, cluster_id, title, created_at
+      `select namespace_id, physical_id, team_id, cluster_id, title, shared_storage, created_at
          from plane_kv_namespaces
         where cluster_id=$1 and ($2::text is null or team_id=$2)
         order by team_id, title`,
@@ -118,19 +121,20 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    const namespaceId = generatedId(`${cell}:${body.teamId}:kv:${body.title}`)
+    const namespaceId = generatedId(randomUUID())
     const physicalId = `vrtkv_${namespaceId}`
     await requireTeam(deps, body.teamId)
     await deps.pool.query(
-      `insert into plane_kv_namespaces (namespace_id, physical_id, team_id, cluster_id, title)
-       values ($1,$2,$3,$4,$5) on conflict (namespace_id) do nothing`,
+      `insert into plane_kv_namespaces (namespace_id, physical_id, team_id, cluster_id, title, shared_storage)
+       values ($1,$2,$3,$4,$5,true) on conflict do nothing`,
       [namespaceId, physicalId, body.teamId, cell, body.title]
     )
     const [namespace] = await rows(
       deps,
-      'select * from plane_kv_namespaces where namespace_id=$1',
-      [namespaceId]
+      'select * from plane_kv_namespaces where team_id=$1 and cluster_id=$2 and title=$3',
+      [body.teamId, cell, body.title]
     )
+    if (!namespace) throw new VrtControlError(409, 'KV namespace id collision; retry create')
     return c.json({ data: { namespace } }, 201)
   })
 
@@ -140,22 +144,38 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
-      // Ops key on the namespace's physical_id — a re-created namespace id
-      // must not inherit ops minted against the deleted one.
-      await client.query(
-        `delete from plane_cell_ops
-          where cell_id=$1
-            and resource_key=(
-              select physical_id from plane_kv_namespaces
-               where namespace_id=$2 and cluster_id=$1)`,
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', ['kv:' + id])
+      // Activation and deletion serialize on the cell before locking catalog rows.
+      await client.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
+      const namespace = (
+        await client.query(
+          'select physical_id,team_id,shared_storage from plane_kv_namespaces where namespace_id=$1 and cluster_id=$2 for update',
+          [id, cell]
+        )
+      ).rows[0]
+      if (!namespace) throw new VrtControlError(404, 'KV namespace not found')
+      const serving = await client.query(
+        `select 1 from plane_workers w join plane_versions v
+        on v.worker_id=w.id and v.version_id=w.active_version_id
+        where w.cluster_id=$1 and v.kv_binding_routes ? $2 limit 1`,
         [cell, id]
       )
-      const deleted = await client.query(
+      if (serving.rowCount)
+        throw new VrtControlError(409, 'A selected Worker version references this KV namespace')
+      if (namespace.shared_storage)
+        await client.query(
+          'insert into plane_retired_kv_namespaces(namespace_id,cluster_id,team_id) values($1,$2,$3)',
+          [id, cell, namespace.team_id]
+        )
+      await client.query('delete from plane_cell_ops where cell_id=$1 and resource_key=$2', [
+        cell,
+        namespace.physical_id,
+      ])
+      await client.query(
         'delete from plane_kv_namespaces where namespace_id=$1 and cluster_id=$2',
         [id, cell]
       )
       await client.query('commit')
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'KV namespace not found')
       return c.json({ data: { deleted: true } })
     } catch (error) {
       await client.query('rollback')
@@ -168,12 +188,6 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/kv/namespaces/:namespaceId/ops', async (c) => {
     const cell = c.req.param('cellId')
     const id = parse(resourceId, c.req.param('namespaceId'))
-    const [ns] = await rows(
-      deps,
-      'select * from plane_kv_namespaces where namespace_id=$1 and cluster_id=$2',
-      [id, cell]
-    )
-    if (!ns) throw new VrtControlError(404, 'KV namespace not found')
     const body = parse(
       z
         .object({
@@ -188,22 +202,13 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
       throw new VrtControlError(400, 'Scope fields are server-injected')
     }
     const opId = randomUUID()
-    await deps.pool.query(
-      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,null,$3,$4,$5,to_timestamp($6::double precision))`,
-      [
-        opId,
-        cell,
-        ns.physical_id,
-        body.kind,
-        {
-          tenantId: ns.team_id,
-          namespaceId: ns.physical_id,
-          ...kvCellPayload(body.kind, body.payload),
-        },
-        body.expiresAt ?? null,
-      ]
+    const inserted = await deps.pool.query(
+      `with ns as (select team_id,physical_id from plane_kv_namespaces where namespace_id=$1 and cluster_id=$2 for share)
+       insert into plane_cell_ops (id,cell_id,worker_id,resource_key,kind,payload,expires_at)
+       select $3,$2,null,ns.physical_id,$4,$5::jsonb||jsonb_build_object('tenantId',ns.team_id,'namespaceId',ns.physical_id),to_timestamp($6::double precision) from ns`,
+      [id, cell, opId, body.kind, kvCellPayload(body.kind, body.payload), body.expiresAt ?? null]
     )
+    if (!inserted.rowCount) throw new VrtControlError(404, 'KV namespace not found')
     return c.json({ data: { opId, channel: 'cell' } }, 202)
   })
 

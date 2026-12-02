@@ -1,3 +1,4 @@
+import { stageCapture } from './stageLogs.mjs'
 import { join } from 'node:path'
 import { conciseText, failurePayloadForError, PlaneApiError, RunnerError } from './errors.mjs'
 import { validateArtifactDeploymentResult, validateGitDeploymentJob } from './job.mjs'
@@ -288,10 +289,38 @@ export class GitRunnerService {
    * @returns {Promise<{ claimed: true, outcome: 'succeeded' | 'failed', deploymentId: string, errorCode?: string, failureReported?: boolean }>}
    */
   async executeJob(claimedJob) {
-    const job = validateGitDeploymentJob(claimedJob)
+    const { buildEnvironment = [], ...job } = validateGitDeploymentJob(claimedJob)
     const abortController = new AbortController()
     this.activeAbortController = abortController
     if (this.stopRequested) abortController.abort()
+    /** @type {import('./stageLogs.mjs').RecordOutput} */
+    const recordOutput = async (stage, output) => {
+      if (
+        !this.planeClient.putStageLog ||
+        this.planeClient.stageLogsSupported === false ||
+        abortController.signal.aborted
+      )
+        return
+      try {
+        const capture = stageCapture(output, buildEnvironment, this.redactor)
+        await this.planeClient.putStageLog(
+          job.deploymentId,
+          stage,
+          {
+            runnerId: this.config.runnerId,
+            attempt: job.attemptCount,
+            ...capture,
+          },
+          abortController.signal
+        )
+      } catch {
+        // Diagnostics must not turn an already-applied deployment into a failed activation.
+        this.logger.warn(`deployment ${job.deploymentId} could not archive ${stage} output`)
+      }
+    }
+    /** @param {string} stage @param {string} stdout */
+    const recordResult = (stage, stdout) =>
+      recordOutput(stage, { stdout, stderr: '', outputTruncated: false })
     const supervisor = new LeaseSupervisor({
       planeClient: this.planeClient,
       jobId: job.deploymentId,
@@ -302,7 +331,7 @@ export class GitRunnerService {
       logger: this.logger,
       clock: this.clock,
     })
-    supervisor.observe(claimedJob)
+    supervisor.observe(job)
     /** @type {{ rootDir: string, repoDir: string, artifactDir: string, homeDir: string, cleanup(): Promise<void> } | null} */
     let workspace = null
     /** @type {string | null} */
@@ -349,6 +378,7 @@ export class GitRunnerService {
         owner: job.repositoryOwner,
         repo: job.repositoryName,
         commitSha: job.commitSha,
+        recordOutput,
         destination: workspace.repoDir,
         homeDir: workspace.homeDir,
         installationToken,
@@ -359,12 +389,17 @@ export class GitRunnerService {
       await transition('BUILDING', {
         step: 'build',
         message: 'build started',
+        ...(buildEnvironment.some((item) => item.secret)
+          ? { metadata: { buildOutput: 'masked-secrets' } }
+          : {}),
       })
       // The bounded redacted tails the executor returns are carried into the
       // completion metadata below. They are never a complete build log; the
       // hard serialized cap is enforced when the metadata object is assembled.
       const buildOutcome = await this.buildExecutor.execute({
+        recordOutput,
         job,
+        buildEnvironment,
         repoDir: workspace.repoDir,
         artifactDir: workspace.artifactDir,
         signal: abortController.signal,
@@ -380,6 +415,7 @@ export class GitRunnerService {
       // artifact root is the nested path — never the mount root itself.
       const artifactRoot = join(workspace.artifactDir, 'artifact')
       const validated = await this.artifactPipeline.validateArtifact({
+        recordOutput,
         job,
         artifactDir: artifactRoot,
         homeDir: workspace.homeDir,
@@ -392,6 +428,12 @@ export class GitRunnerService {
         validated,
         signal: abortController.signal,
       })
+
+      const upload =
+        /** @type {{uploads?:{bundleBytes:number,assetObjects:number,assetManifestBytes:number}}} */ (
+          uploaded
+        )
+      if (upload?.uploads) await recordResult('upload', JSON.stringify(upload.uploads))
 
       // `deployArtifact` is the point of no return: it activates an externally
       // visible worker deployment. Cancellation observed at or after this
@@ -412,6 +454,10 @@ export class GitRunnerService {
         })
       )
 
+      await recordResult(
+        'deploy',
+        `Version ${deployed.versionId} · revision ${deployed.planeRevision} · artifact ${deployed.artifactDigest}`
+      )
       // No VERIFYING state report here: the atomic plane deploy fence already
       // committed the DEPLOYING→VERIFYING edge (with its own audit event) in
       // the same transaction as the activation, so re-posting the state is an
@@ -424,6 +470,19 @@ export class GitRunnerService {
         deployed,
         signal: abortController.signal,
       })
+
+      const verified = /** @type {{probe?:string, httpStatus?:number,attempts?:number}} */ (
+        verification
+      )
+      if (verified?.probe)
+        await recordResult(
+          'verify',
+          JSON.stringify({
+            probe: verified.probe,
+            httpStatus: verified.httpStatus,
+            attempts: verified.attempts,
+          })
+        )
 
       // Never claim success once cancellation or lease loss has been observed.
       // This is the final checkpoint; a cancellation requested after it but
@@ -472,6 +531,17 @@ export class GitRunnerService {
       this.logger.info(`deployment ${job.deploymentId} succeeded`)
       return { claimed: true, outcome: 'succeeded', deploymentId: job.deploymentId }
     } catch (error) {
+      if (
+        error instanceof RunnerError &&
+        error.step &&
+        ['upload', 'deploy', 'verify'].includes(error.step)
+      ) {
+        await recordOutput(error.step, {
+          stdout: '',
+          stderr: error.code + ' ' + error.message,
+          outputTruncated: false,
+        })
+      }
       supervisor.stop()
       const failure = this.failureForExecutionError(error, supervisor, { deployStarted, deployed })
       const failureReported = await this.reportJobFailure(job, failure)

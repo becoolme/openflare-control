@@ -1,0 +1,139 @@
+<script setup lang="ts">
+import type { QueueInfo } from '~/composables/useConsoleApi'
+interface Consumer {
+  queueId: string
+  queueName: string
+  deadLetterQueueId?: string | null
+  maxBatchSize?: number | null
+  maxBatchTimeoutMs?: number | null
+  maxRetries?: number | null
+  retryDelaySeconds?: number | null
+  maxConcurrency?: number | null
+}
+const props = defineProps<{
+  cell: string
+  team: string
+  consumers: Consumer[]
+  disabled: boolean
+}>()
+const emit = defineEmits<{ change: [consumers: Consumer[]] }>()
+const options = ref<QueueInfo[]>([])
+const form = ref<Partial<Consumer>>({})
+const error = ref('')
+const loading = ref(false)
+const numericFields = [
+  ['maxBatchSize', 'Batch size', 1, 100, 1],
+  ['maxBatchTimeoutMs', 'Batch timeout (ms)', 0, 60000, 1000],
+  ['maxRetries', 'Retries', 0, 100, 1],
+  ['retryDelaySeconds', 'Retry delay (s)', 0, 86400, 1],
+  ['maxConcurrency', 'Concurrency', 1, 1000, 1],
+] as const
+async function load(event: Event) {
+  if (!(event.target as HTMLDetailsElement).open) return
+  loading.value = true
+  error.value = ''
+  try {
+    const { queues } = await consoleApi<{ queues: QueueInfo[] }>(
+      '/api/v1/cells/' +
+        encodeURIComponent(props.cell) +
+        '/queues?teamId=' +
+        encodeURIComponent(props.team)
+    )
+    options.value = queues
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    loading.value = false
+  }
+}
+function choose(id: string) {
+  form.value = { ...(props.consumers.find((c) => c.queueId === id) ?? { queueId: id }) }
+  error.value = ''
+}
+function remove(id: string) {
+  emit(
+    'change',
+    props.consumers.filter((c) => c.queueId !== id)
+  )
+  if (form.value.queueId === id) form.value = {}
+}
+function save() {
+  const source = options.value.find((q) => q.queue_id === form.value.queueId)
+  if (!source) return
+  const next: Consumer = { queueId: source.queue_id, queueName: source.name }
+  for (const [key, label, min, max, step] of numericFields) {
+    const value = form.value[key]
+    if (value == null || String(value) === '') continue
+    if (!Number.isInteger(value) || value < min || value > max || value % step !== 0) {
+      error.value = 'Invalid ' + label
+      return
+    }
+    next[key] = value
+  }
+  if (form.value.deadLetterQueueId) next.deadLetterQueueId = form.value.deadLetterQueueId
+  emit('change', [...props.consumers.filter((c) => c.queueId !== next.queueId), next])
+  form.value = {}
+  error.value = ''
+}
+</script>
+<template>
+  <details @toggle="load"
+    ><summary>Queue consumers · {{ consumers.length }}</summary>
+    <fieldset :disabled="disabled || loading" class="consumer-fields">
+      <div v-for="c in consumers" :key="c.queueId"
+        ><code>{{ c.queueName }}</code>
+        <UiButton size="sm" @click="choose(c.queueId)">Edit</UiButton>
+        <UiButton size="sm" @click="remove(c.queueId)">Remove</UiButton>
+      </div>
+      <label
+        >Queue
+        <select
+          :value="form.queueId || ''"
+          @change="choose(($event.target as HTMLSelectElement).value)"
+          ><option disabled value="">Choose queue</option
+          ><option v-for="q in options" :key="q.queue_id" :value="q.queue_id">{{
+            q.name
+          }}</option></select
+        ></label
+      >
+      <template v-if="form.queueId">
+        <label
+          >Dead letter queue
+          <select v-model="form.deadLetterQueueId"
+            ><option :value="null">None</option
+            ><option
+              v-for="q in options.filter((q) => q.queue_id !== form.queueId)"
+              :key="q.queue_id"
+              :value="q.queue_id"
+              >{{ q.name }}</option
+            ></select
+          ></label
+        >
+        <label v-for="[key, label, min, max, step] in numericFields" :key="key"
+          >{{ label }}
+          <input
+            v-model.number="form[key]"
+            type="number"
+            :min="min"
+            :max="max"
+            :step="step"
+            placeholder="Default"
+        /></label>
+        <UiButton size="sm" @click="save">Apply consumer</UiButton>
+      </template>
+      <span v-if="error" role="alert">{{ error }}</span>
+    </fieldset>
+  </details>
+</template>
+<style scoped>
+.consumer-fields {
+  border: 0;
+  padding: 8px 0;
+  display: grid;
+  gap: 6px;
+}
+.consumer-fields div {
+  display: flex;
+  gap: 6px;
+}
+</style>

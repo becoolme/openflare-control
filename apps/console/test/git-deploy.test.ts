@@ -366,7 +366,8 @@ describe('WorkerGitDeploy', () => {
     expect(wrapper.text()).toContain('pnpm build')
     expect(wrapper.text()).toContain('BUILD_FAILED: pnpm build exited 1')
     expect(wrapper.text()).not.toContain('privateKeySecretRef')
-    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.find('form[aria-label="Repository binding"]').exists()).toBe(false)
+    expect(wrapper.get('[role="search"]').attributes('aria-label')).toBe('Build history')
     expect(wrapper.get('a[href="https://github.com/openflare-test/demo"]').exists()).toBe(true)
   })
 

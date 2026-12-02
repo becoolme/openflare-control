@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { workerPath } from "~/utils/workerPath"
 /** Real usage metering: per-worker aggregates summed from the cell meter
  *  batches the control plane ingests (plane_meter_batches). Entries are
  *  delta windows, so summing over the selected window yields totals without
@@ -7,6 +8,7 @@ definePageMeta({
   crumbs: () => [{ label: 'usage' }],
 })
 const { activeCell } = useCellSelection()
+const { activeTeam } = useTeamSelection()
 const windowMs = ref(86_400_000)
 const windows = [
   { label: '1 hour', ms: 3_600_000 },
@@ -76,7 +78,7 @@ function errorRate(w: UsageWorker): string {
       <div style="min-width: 280px; flex: 1">
         <div class="gl" style="margin-bottom: 6px">Metering</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Usage</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Per-worker request metering reported by the cell. Windows are delta-metered on the host and summed here — nothing is estimated.</p>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Cell · {{ activeCell }}</p>
       </div>
       <div style="display: flex; gap: 8px; align-items: center; flex: none; white-space: nowrap">
         <button
@@ -117,7 +119,7 @@ function errorRate(w: UsageWorker): string {
           <tr v-for="w in workers" :key="w.workerId">
             <td>
               <div style="display: flex; flex-direction: column">
-                <NuxtLink :to="`/workers/${splitWorker(w.workerId).name}`" style="color: var(--t1); text-decoration: none; font-weight: 500">{{ splitWorker(w.workerId).name }}</NuxtLink>
+                <NuxtLink :to="workerPath({ teamId: splitWorker(w.workerId).team, name: splitWorker(w.workerId).name })" style="color: var(--t1); text-decoration: none; font-weight: 500">{{ splitWorker(w.workerId).name }}</NuxtLink>
                 <span class="mono dim" style="font-size: 11.5px">{{ splitWorker(w.workerId).team }}</span>
               </div>
             </td>
@@ -136,5 +138,7 @@ function errorRate(w: UsageWorker): string {
         </tbody>
       </table></div>
     </div>
+
+    <TeamMonthlyUsage v-if="activeTeam" :key="activeTeam" :team="activeTeam" can-edit />
 
   </div></template>
