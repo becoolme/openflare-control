@@ -1,0 +1,72 @@
+import { readFileSync } from 'node:fs'
+
+/**
+ * cell-router configuration. The router is a narrow edge component: it holds
+ * exactly one credential (the edge token, file-first like every other
+ * OpenFlare secret) and knows only the plane's internal API base URL.
+ */
+const envSecret = (name, env) => {
+  const file = env[`${name}_FILE`]
+  if (file) {
+    const value = readFileSync(file, 'utf8').trim()
+    if (!value) throw new Error(`${name}_FILE is empty`)
+    return value
+  }
+  return env[name] ?? ''
+}
+
+const integerInRange = (value, name, fallback, min, max) => {
+  if (value === undefined || value === '') return fallback
+  if (!/^[0-9]+$/.test(value)) throw new Error(`${name} must be an integer`)
+  const parsed = Number(value)
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${name} must be between ${min} and ${max}`)
+  }
+  return parsed
+}
+
+export function loadConfig(env = process.env) {
+  const planeUrl = env.PLANE_URL ?? 'http://plane:8787'
+  let parsed
+  try {
+    parsed = new URL(planeUrl)
+  } catch {
+    throw new Error('PLANE_URL must be a valid URL')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('PLANE_URL must use http or https')
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('PLANE_URL must not contain credentials, query, or fragment')
+  }
+
+  const edgeToken = envSecret('EDGE_TOKEN', env)
+  if (!edgeToken) throw new Error('EDGE_TOKEN_FILE/EDGE_TOKEN is required')
+  if (edgeToken.length < 32) throw new Error('EDGE_TOKEN must be at least 32 characters')
+
+  const fallbackCell = env.EDGE_FALLBACK_CELL ?? 'local'
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(fallbackCell)) {
+    throw new Error('EDGE_FALLBACK_CELL has an invalid cell id shape')
+  }
+
+  const port = integerInRange(env.PORT, 'PORT', 8791, 1, 65_535)
+  return {
+    planeUrl: parsed.toString().replace(/\/+$/, ''),
+    edgeToken,
+    fallbackCell,
+    port,
+    pollIntervalMs: integerInRange(env.EDGE_POLL_INTERVAL_MS, 'EDGE_POLL_INTERVAL_MS', 2000, 250, 60_000),
+    fetchTimeoutMs: integerInRange(env.EDGE_FETCH_TIMEOUT_MS, 'EDGE_FETCH_TIMEOUT_MS', 5000, 500, 30_000),
+    // Idle socket timeout for proxied HTTP traffic. WebSocket tunnels are
+    // exempt: their liveness is the worker/protocol's concern, and killing
+    // idle-but-healthy hibernated sockets would break the WS hibernation
+    // model the runtime relies on.
+    upstreamIdleTimeoutMs: integerInRange(
+      env.EDGE_UPSTREAM_IDLE_TIMEOUT_MS,
+      'EDGE_UPSTREAM_IDLE_TIMEOUT_MS',
+      120_000,
+      5_000,
+      3_600_000
+    ),
+  }
+}
