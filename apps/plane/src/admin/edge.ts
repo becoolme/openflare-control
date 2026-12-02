@@ -14,6 +14,20 @@ const tokenHashParam = z.string().regex(/^[0-9a-f]{64}$/)
  * credential; the plaintext itself is returned exactly once at mint.
  */
 export function registerEdge(app: Hono, deps: AdminDeps): void {
+  // Node enrollment discovery: the signing public key is verification-only
+  // material (not a secret — cells use it to authenticate snapshots), but it
+  // is served under the admin bearer anyway because it is only ever needed
+  // by operators provisioning a node, and exposing key rotation state
+  // unauthenticated would leak upgrade timing.
+  app.get('/api/v1/enrollment-info', (c) => {
+    if (!deps.signing) {
+      throw new VrtControlError(503, 'plane signing key is not configured', 'VRT_SIGNING_UNAVAILABLE')
+    }
+    return c.json({
+      data: { signingKeyId: deps.signing.keyId, signingPublicKey: deps.signing.publicKey },
+    })
+  })
+
   app.post('/api/v1/edge/tokens', async (c) => {
     const token = randomBytes(32).toString('hex')
     const tokenHash = createHash('sha256').update(token).digest('hex')
