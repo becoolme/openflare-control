@@ -56,7 +56,7 @@ services:
       retries: 30
 
   plane:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -141,7 +141,7 @@ services:
     # proxy in front.
 
   console:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     restart: unless-stopped
     depends_on: [plane]
     environment:
@@ -180,7 +180,7 @@ services:
   # socket nor plane/GitHub credentials.
   git-runner:
     profiles: ['gitdeploy']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     restart: unless-stopped
     depends_on:
       plane:
@@ -191,7 +191,7 @@ services:
       GIT_RUNNER_TOKEN_FILE: ${GIT_RUNNER_TOKEN_FILE:-/run/secrets/git_runner_token}
       GITHUB_APP_ID: ${OPENFLARE_GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-/run/secrets/github_app_private_key}
-      GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+      GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
       GIT_RUNNER_WORKER_BASE_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
       GIT_BUILDER_EGRESS: ${GIT_BUILDER_EGRESS:-internal}
       GIT_BUILDER_CPUS: ${GIT_BUILDER_CPUS:-1}
@@ -228,7 +228,7 @@ services:
   # its own job.
   updater:
     profiles: ['update']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     restart: unless-stopped
     environment:
       UPDATER_PORT: '8790'
@@ -274,7 +274,7 @@ services:
   cell-init:
     # The init tooling ships inside the plane image; only the entrypoint
     # differs (overridden below).
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     user: '0:0'
     depends_on:
       plane:
@@ -311,7 +311,7 @@ services:
   #      the FileEnvelopePodChannel contract requires loopback readyz) ----
   vrt-host:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     entrypoint: ['/usr/local/bin/vrt-host', '--config', '/etc/vrt/vrt-host.toml']
     environment:
       # Workers Cache purge gate — same value in the cell-controller
@@ -352,7 +352,7 @@ services:
 
   cell-controller:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     # Shares vrt-host's netns: [[pods]].readyz is loopback-only and the
     # delivery dir is on the shared cell-run volume.
     network_mode: 'service:vrt-host'
@@ -401,7 +401,7 @@ services:
 
   vrt-provider:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     entrypoint: ['/usr/local/bin/vrt-provider', '--config', '/etc/vrt/vrt-provider.toml']
     # Hyperdrive egress terminates on the pod loopback beside the workers.
     # Match the Kubernetes one-pod shape: without this, pgProxy listens on a
@@ -434,7 +434,7 @@ services:
 
   vrt-sql:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     entrypoint: ['/usr/local/bin/vrt-sql', '--config', '/etc/vrt/vrt-sql.toml']
     volumes:
       - cell-run:/run/vrt:ro
@@ -461,7 +461,7 @@ services:
   vrt-sql-follower:
     <<: *vrt-cell
     profiles: ['failover']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.2}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     entrypoint:
       ['/usr/local/bin/vrt-sql', 'follower', '--config', '/etc/vrt-follower/follower.toml']
     volumes:
