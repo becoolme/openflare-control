@@ -56,6 +56,26 @@ create table if not exists plane_cell_endpoints (
 -- history is exactly the set of extant restore points plus any failures not
 -- yet pruned. artifact_file is a bare filename inside the shared backup
 -- directory — never a path — so download validation is a shape check.
+-- Dynamic offsite upload targets for backup artifacts. Multiple rows mean
+-- multiple concurrent copies; the secret key is encrypted at rest with the
+-- plane secrets cipher and only ever leaves the plane through the scoped
+-- internal backup channel. Operators manage rows through the admin API —
+-- no env vars, no service restarts.
+create table if not exists plane_backup_destinations (
+  id text primary key,
+  name text not null,
+  type text not null default 's3',
+  endpoint text not null,
+  bucket text not null,
+  access_key text not null,
+  secret_key text not null,
+  region text not null default 'auto',
+  prefix text not null default 'openflare-backups',
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists plane_backup_jobs (
   id text primary key,
   kind text not null,
@@ -66,8 +86,10 @@ create table if not exists plane_backup_jobs (
   artifact_file text,
   artifact_bytes bigint,
   artifact_sha256 text,
+  uploads jsonb not null default '[]'::jsonb,
   error text
 );
+alter table plane_backup_jobs add column if not exists uploads jsonb not null default '[]'::jsonb;
 
 create table if not exists plane_edge_tokens (
   token_hash text primary key,

@@ -39,23 +39,53 @@ async function executeOne(job) {
   executing = true
   try {
     const artifact = await executeBackup({ config, kind: job.kind, jobId: job.id })
-    // The offsite copy is part of the backup's success contract when S3 is
-    // configured: an upload failure fails the job (artifact kept locally —
-    // the next prune treats it like any other file) instead of silently
-    // recording a backup that exists only on one disk.
-    if (config.s3) {
-      const uploaded = await uploadToS3(
-        config.s3,
-        `${config.backupDir}/${artifact.file}`,
-        artifact.file
+    // Offsite copies are dynamic: the destination set is pulled fresh for
+    // every job, so operator changes through the console apply to the very
+    // next backup without touching this service. Uploads run concurrently
+    // and report per destination — the artifact decides done/failed, while
+    // a failing target neither blocks nor hides the others; its red row is
+    // the honest signal the operator acts on.
+    let uploads = []
+    try {
+      const destinations =
+        (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
+      uploads = await Promise.all(
+        destinations.map(async (dest) => {
+          try {
+            const uploaded = await uploadToS3(
+              {
+                endpoint: dest.endpoint,
+                bucket: dest.bucket,
+                accessKey: dest.accessKey,
+                secretKey: dest.secretKey,
+                region: dest.region,
+                prefix: dest.prefix,
+              },
+              `${config.backupDir}/${artifact.file}`,
+              artifact.file
+            )
+            console.log(
+              `[backup-runner] job ${job.id}: uploaded to '${dest.name}' s3://${dest.bucket}/${uploaded.key}`
+            )
+            return { destinationId: dest.id, name: dest.name, status: 'done', key: uploaded.key }
+          } catch (error) {
+            const message = error instanceof Error ? error.message.slice(0, 500) : String(error)
+            console.error(
+              `[backup-runner] job ${job.id}: upload to '${dest.name}' failed: ${message}`
+            )
+            return { destinationId: dest.id, name: dest.name, status: 'failed', error: message }
+          }
+        })
       )
-      console.log(
-        `[backup-runner] job ${job.id}: uploaded s3://${config.s3.bucket}/${uploaded.key}`
-      )
+    } catch (error) {
+      // The destination LIST failing is not a backup failure — the artifact
+      // exists locally. Report zero uploads and let the log carry the why.
+      console.error(`[backup-runner] job ${job.id}: destination fetch failed: ${error.message}`)
     }
     await api('POST', `/api/internal/backup/jobs/${job.id}/complete`, {
       outcome: 'done',
       artifact,
+      uploads,
     })
   } catch (error) {
     const message = error instanceof Error ? error.message.slice(0, 2000) : String(error)
@@ -130,5 +160,5 @@ if (config.scheduleHours > 0) {
 
 console.log(
   `openflare-backup-runner up; plane=${config.planeUrl} dir=${config.backupDir} ` +
-    `retention=${config.retentionCount} s3=${config.s3 ? `${config.s3.bucket}` : 'disabled'}`
+    `retention=${config.retentionCount} destinations=dynamic(plane)`
 )

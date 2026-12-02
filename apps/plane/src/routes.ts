@@ -90,6 +90,15 @@ const backupJobCreateSchema = z
   .object({ kind: z.enum(['manual', 'scheduled', 'pre-upgrade']).optional() })
   .strict()
 const backupArtifactFile = z.string().regex(/^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz$/)
+const backupUploadReport = z
+  .object({
+    destinationId: z.string().min(1).max(40),
+    name: z.string().min(1).max(80),
+    status: z.enum(['done', 'failed']),
+    key: z.string().max(500).optional(),
+    error: z.string().max(1000).optional(),
+  })
+  .strict()
 const backupJobCompleteSchema = z
   .object({
     outcome: z.enum(['done', 'failed']),
@@ -98,6 +107,10 @@ const backupJobCompleteSchema = z
       .strict()
       .optional(),
     error: z.string().max(4000).optional(),
+    // Per-destination offsite copy results. The artifact itself decides
+    // done/failed; uploads are best-effort copies honestly reported per
+    // destination so one flaky target neither blocks nor hides the others.
+    uploads: z.array(backupUploadReport).max(50).optional(),
   })
   .strict()
 
@@ -271,6 +284,33 @@ export function createApp(deps: AppDeps): Hono {
     return c.json({ data: { job: job ? { id: job.id, kind: job.kind } : null } })
   })
 
+  // The runner pulls its upload targets fresh at execution time — that is
+  // what makes destination changes dynamic: no runner restart, no env vars,
+  // and a destination deleted mid-flight simply stops receiving new copies.
+  // Plaintext secrets are deliberate here: this channel is the same trust
+  // domain as database access itself, and the scoped backup token already
+  // reads the entire control plane over pg_dump.
+  app.get('/api/internal/backup/destinations', async (c) => {
+    const list = await deps.pool.query(
+      'select * from plane_backup_destinations where enabled = true order by created_at asc limit 50'
+    )
+    return c.json({
+      data: {
+        destinations: list.rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          endpoint: r.endpoint,
+          bucket: r.bucket,
+          accessKey: r.access_key,
+          secretKey: deps.secrets.decrypt(String(r.secret_key)),
+          region: r.region,
+          prefix: r.prefix,
+        })),
+      },
+    })
+  })
+
   app.post('/api/internal/backup/jobs/:id/complete', async (c) => {
     const parsed = backupJobCompleteSchema.safeParse(await readJson(c, MAX_BODY))
     if (!parsed.success) throw new VrtControlError(400, 'Invalid backup completion report')
@@ -283,7 +323,7 @@ export function createApp(deps: AppDeps): Hono {
     }
     const updated = await deps.pool.query(
       `update plane_backup_jobs set status=$2, finished_at=now(),
-         artifact_file=$3, artifact_bytes=$4, artifact_sha256=$5, error=$6
+         artifact_file=$3, artifact_bytes=$4, artifact_sha256=$5, error=$6, uploads=$7
         where id=$1 and status='running'`,
       [
         c.req.param('id'),
@@ -292,6 +332,7 @@ export function createApp(deps: AppDeps): Hono {
         report.artifact?.bytes ?? null,
         report.artifact?.sha256 ?? null,
         report.error ?? null,
+        JSON.stringify(report.uploads ?? []),
       ]
     )
     if ((updated.rowCount ?? 0) === 0) {

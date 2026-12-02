@@ -27,6 +27,7 @@ export function mapBackupJob(r: Record<string, unknown>) {
     artifactBytes:
       r.artifact_bytes === null || r.artifact_bytes === undefined ? null : Number(r.artifact_bytes),
     artifactSha256: r.artifact_sha256 ? s(r.artifact_sha256) : null,
+    uploads: Array.isArray(r.uploads) ? r.uploads : [],
     error: r.error ? s(r.error) : null,
   }
 }
@@ -128,6 +129,127 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     // The artifact file itself is the runner's lifecycle: it owns the backup
     // directory write access and sweeps orphans on every pass — the plane
     // mount is read-only by design, so nothing here can unlink.
+    return c.json({ data: { deleted: true } })
+  })
+
+  // ---- backup destinations: dynamic, database-stored, plural ---------------
+  // The offsite targets live here instead of env vars so operators can add,
+  // tune or disable copies without recreating any service. The secret key is
+  // write-only over the admin API and sealed with the plane secrets cipher;
+  // the only plaintext read path is the scoped internal backup channel the
+  // runner uses at execution time.
+
+  const destinationInput = z
+    .object({
+      name: z.string().min(1).max(80),
+      endpoint: z.string().url().max(300),
+      bucket: z.string().min(1).max(120),
+      accessKey: z.string().min(1).max(200),
+      secretKey: z.string().min(1).max(200),
+      region: z.string().min(1).max(60).optional(),
+      prefix: z.string().max(200).optional(),
+      enabled: z.boolean().optional(),
+    })
+    .strict()
+
+  const destinationPatch = z
+    .object({
+      name: z.string().min(1).max(80).optional(),
+      endpoint: z.string().url().max(300).optional(),
+      bucket: z.string().min(1).max(120).optional(),
+      accessKey: z.string().min(1).max(200).optional(),
+      secretKey: z.string().min(1).max(200).optional(),
+      region: z.string().min(1).max(60).optional(),
+      prefix: z.string().max(200).optional(),
+      enabled: z.boolean().optional(),
+    })
+    .strict()
+
+  const mapDestination = (r: Record<string, unknown>) => ({
+    id: r.id,
+    name: r.name,
+    type: r.type,
+    endpoint: r.endpoint,
+    bucket: r.bucket,
+    accessKey: r.access_key,
+    region: r.region,
+    prefix: r.prefix,
+    enabled: r.enabled,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    // secret_key deliberately absent — write-only over this API.
+  })
+
+  app.get('/api/v1/backup-destinations', async (c) => {
+    const list = await rows(
+      deps,
+      'select * from plane_backup_destinations order by created_at asc limit 100'
+    )
+    return c.json({ data: { destinations: list.map(mapDestination) } })
+  })
+
+  app.post('/api/v1/backup-destinations', async (c) => {
+    const body = parse(destinationInput, await readJson(c))
+    const id = randomBytes(8).toString('hex')
+    await deps.pool.query(
+      `insert into plane_backup_destinations
+         (id, name, type, endpoint, bucket, access_key, secret_key, region, prefix, enabled)
+       values ($1,$2,'s3',$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        id,
+        body.name,
+        body.endpoint.replace(/\/+$/, ''),
+        body.bucket,
+        body.accessKey,
+        deps.secrets.encrypt(body.secretKey),
+        body.region ?? 'auto',
+        (body.prefix ?? 'openflare-backups').replace(/^\/+|\/+$/g, ''),
+        body.enabled ?? true,
+      ]
+    )
+    const [row] = await rows(deps, 'select * from plane_backup_destinations where id=$1', [id])
+    return c.json({ data: { destination: mapDestination(row!) } }, 201)
+  })
+
+  app.patch('/api/v1/backup-destinations/:id', async (c) => {
+    const id = c.req.param('id')
+    const [existing] = await rows(deps, 'select * from plane_backup_destinations where id=$1', [id])
+    if (!existing) {
+      throw new VrtControlError(404, 'Backup destination not found', 'VRT_BACKUP_DEST_NOT_FOUND')
+    }
+    const body = parse(destinationPatch, await readJson(c))
+    const sets: string[] = []
+    const values: unknown[] = []
+    const push = (column: string, value: unknown) => {
+      values.push(value)
+      sets.push(`${column}=$${values.length}`)
+    }
+    if (body.name !== undefined) push('name', body.name)
+    if (body.endpoint !== undefined) push('endpoint', body.endpoint.replace(/\/+$/, ''))
+    if (body.bucket !== undefined) push('bucket', body.bucket)
+    if (body.accessKey !== undefined) push('access_key', body.accessKey)
+    if (body.secretKey !== undefined) push('secret_key', deps.secrets.encrypt(body.secretKey))
+    if (body.region !== undefined) push('region', body.region)
+    if (body.prefix !== undefined) push('prefix', body.prefix.replace(/^\/+|\/+$/g, ''))
+    if (body.enabled !== undefined) push('enabled', body.enabled)
+    if (sets.length > 0) {
+      sets.push('updated_at=now()')
+      values.push(id)
+      await deps.pool.query(
+        `update plane_backup_destinations set ${sets.join(', ')} where id=$${values.length}`,
+        values
+      )
+    }
+    const [row] = await rows(deps, 'select * from plane_backup_destinations where id=$1', [id])
+    return c.json({ data: { destination: mapDestination(row!) } })
+  })
+
+  app.delete('/api/v1/backup-destinations/:id', async (c) => {
+    const id = c.req.param('id')
+    const result = await deps.pool.query('delete from plane_backup_destinations where id=$1', [id])
+    if (result.rowCount === 0) {
+      throw new VrtControlError(404, 'Backup destination not found', 'VRT_BACKUP_DEST_NOT_FOUND')
+    }
     return c.json({ data: { deleted: true } })
   })
 }

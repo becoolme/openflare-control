@@ -650,14 +650,9 @@ services:
       OPENFLARE_STATE_DIR: /state
       BACKUP_SCHEDULE_HOURS: ${OPENFLARE_BACKUP_SCHEDULE_HOURS:-24}
       BACKUP_RETENTION_COUNT: ${OPENFLARE_BACKUP_RETENTION_COUNT:-14}
-      # Optional offsite copy. Absent = local-only; present-but-incomplete
-      # fails the runner boot loudly (see config.mjs).
-      S3_ENDPOINT: ${OPENFLARE_BACKUP_S3_ENDPOINT:-}
-      S3_BUCKET: ${OPENFLARE_BACKUP_S3_BUCKET:-}
-      S3_ACCESS_KEY: ${OPENFLARE_BACKUP_S3_ACCESS_KEY:-}
-      S3_SECRET_KEY: ${OPENFLARE_BACKUP_S3_SECRET_KEY:-}
-      S3_REGION: ${OPENFLARE_BACKUP_S3_REGION:-auto}
-      S3_PREFIX: ${OPENFLARE_BACKUP_S3_PREFIX:-openflare-backups}
+      # Offsite upload destinations are database rows managed through the
+      # console/API — deliberately NOT env vars, so they are plural and
+      # dynamic without service recreation.
     secrets:
       - plane_backup_token
     volumes:
