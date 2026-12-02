@@ -37,6 +37,7 @@ RUN set -eux; \
     test -x /usr/local/bin/corepack
 
 COPY --from=of-build /out/of /usr/local/bin/of
+COPY --from=of-build /out/of-bundler /usr/local/bin/of-bundler
 COPY --from=of-build /out/OPENFLARE_CLI_COMMIT /opt/openflare/OPENFLARE_CLI_COMMIT
 COPY --from=of-build /out/of.sha256 /opt/openflare/of.sha256
 RUN set -eux; \
@@ -45,7 +46,8 @@ RUN set -eux; \
     test "$(sha256sum /usr/local/bin/of | awk '{print $1}')" = "$(cat /opt/openflare/of.sha256)"
 
 ENV NODE_ENV=production \
-    COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    OF_BUNDLER=/usr/local/bin/of-bundler
 WORKDIR /work/repo
 # Root is deliberate here: the trusted runner bind-mounts per-job workspaces
 # owned by its own root process, and Docker bind mounts cannot remap ownership.
