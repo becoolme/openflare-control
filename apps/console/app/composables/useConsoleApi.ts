@@ -192,6 +192,7 @@ export interface KvNamespaceInfo {
 }
 
 export interface QueueInfo {
+  http_pull: boolean
   queue_id: string
   team_id: string
   cluster_id: string

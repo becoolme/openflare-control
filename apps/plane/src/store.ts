@@ -956,11 +956,12 @@ class PlaneCellTx {
     }
     for (const consumer of version.queueConsumers ?? []) {
       const [queue] = await this.rows(
-        `select name from plane_queues
+        `select name,http_pull from plane_queues
           where queue_id=$1 and team_id=$2 and cluster_id=$3 for share`,
         [consumer.queueId, teamId, this.clusterId]
       )
       if (!queue) throw new VrtControlError(409, 'Queue consumer target not found')
+      if (queue.http_pull) throw new VrtControlError(409, 'Queue has an HTTP pull consumer')
       if (String(queue.name) !== consumer.queueName) {
         throw new VrtControlError(409, 'Queue consumer name does not match the target queue')
       }

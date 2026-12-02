@@ -686,3 +686,34 @@ CI's `e2e-kind` job runs this on `ubuntu-24.04` with `helm/kind-action`. Scope:
 the **plane** on real Kubernetes networking. It does not deploy the four
 openflare runtime images or a workerd cell; the production cell overlay remains
 a render gate (`k8s` job) plus `vrt-k8s-check`.
+
+### Queues HTTP pull consumers
+
+Cells advertise `queueHttpPull`. A queue can have either a Worker consumer or
+an HTTP pull consumer. Conflicting configuration returns 409.
+
+| Method | Queue-relative path | Body                                                               |
+| ------ | ------------------- | ------------------------------------------------------------------ |
+| POST   | `/consumer/http`    | `{enabled, max_retries?: 3}`, retries 0–100                        |
+| POST   | `/messages/pull`    | `{batch_size?: 5, visibility_timeout_ms?: 30000}`                  |
+| POST   | `/messages/ack`     | `{acks?: [{lease_id}], retries?: [{lease_id, delay_seconds?: 0}]}` |
+
+Paths are under `/api/v1/cells/{cellId}/queues/{queueId}`. Each returns
+202 with `{data:{opId,channel:"cell"}}`. Read the terminal result through
+`GET /api/v1/cells/{cellId}/ops/{opId}?waitMs=12000`. A pull result contains
+`messages` and `message_backlog_count`. Each message includes `id`, an opaque
+`lease_id`, `timestamp_ms`, `attempts`, `body`, and content-type metadata.
+Text bodies are plain UTF-8. JSON and byte bodies are base64 encoded.
+
+Batch size is 1–100, visibility timeout is 1–43,200,000 milliseconds, retry
+delay is 0–86,400 seconds. Pull uses short polling against the queue and
+returns an empty batch when no messages are eligible. Unsettled messages
+are redelivered after visibility expires. Acknowledgements are permissive:
+a stale receipt returns success while leaving a newer delivery untouched.
+Each message has its own receipt. Duplicate delivery of a control-plane
+operation replays its durable result.
+
+The console supports enable/disable, pull, acknowledge, and retry. The Rust
+CLI uses the configured profile through `of queues consumer http add|remove`,
+`of queues pull`, and `of queues ack --file`. HTTP consumers currently use
+a local dead-message audit table after the retry budget is exhausted.
