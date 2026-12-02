@@ -26,7 +26,11 @@ const INGRESS = 'http://127.0.0.1:8080'
 const ADMIN = process.env.PLANE_ADMIN_TOKEN
 const CONSOLE_PW = process.env.CONSOLE_AUTH_PASSWORD
 const CELL = process.env.VRT_CELL_ID ?? 'local'
-const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+// Keep the suffix short: workerd unix socket paths embed the tenant AND
+// worker names (plus their directories), and the all-in-one layout already
+// sits deep enough that long names exceed SUN_LEN — a timestamped suffix
+// made the e2e a dice roll on path length.
+const suffix = Math.random().toString(36).slice(2, 6)
 const team = `team-${suffix}`
 const worker = `aio-${suffix}`
 
