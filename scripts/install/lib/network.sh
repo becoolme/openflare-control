@@ -63,7 +63,7 @@ detect_public_ipv4() {
       best_count=$count
       best_ip=$ip
       ambiguous=0
-    elif ((count == best_count && ip != best_ip)); then
+    elif ((count == best_count)) && [[ $ip != "$best_ip" ]]; then
       ambiguous=1
     fi
   done

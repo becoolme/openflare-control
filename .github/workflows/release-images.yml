@@ -19,7 +19,7 @@ on:
       rust_image:
         description: 'Pinned Rust builder image (name@sha256:...)'
         required: false
-        default: 'rust:1.93.0-bookworm@sha256:d0a4aa3ca2e1088ac0c81690914a0d810f2eee188197034edf366ed010a2b382'
+        default: 'rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6'
       debian_image:
         description: 'Pinned Debian runtime image (name@sha256:...)'
         required: false
@@ -61,7 +61,7 @@ jobs:
               echo "::error::only linux/amd64 is supported — single-arch arm64 pushes would overwrite the canonical amd64 manifest; multi-arch requires a dedicated pipeline"
               exit 1
             fi
-            echo "VRT_RUST_IMAGE=${IN_RUST:-rust:1.93.0-bookworm@sha256:d0a4aa3ca2e1088ac0c81690914a0d810f2eee188197034edf366ed010a2b382}"
+            echo "VRT_RUST_IMAGE=${IN_RUST:-rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6}"
             echo "VRT_DEBIAN_IMAGE=${IN_DEBIAN:-debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e}"
           } >> "$GITHUB_ENV"
           # The release-assets job re-resolves nothing: the exact coordinates
