@@ -71,6 +71,9 @@ watch(selected, (f) => {
 })
 const dirty = computed(() => draft.value !== savedText.value)
 const anyDirty = computed(() => files.value.some((f) => f.text !== originalText(f.name)))
+watch(dirty, (d) => {
+  if (d && (deployPhase.value === 'live' || deployPhase.value === 'stale')) deployPhase.value = 'idle'
+})
 const originals = new Map<string, string>()
 function originalText(n: string): string {
   return originals.get(n) ?? ''
@@ -94,10 +97,34 @@ function select(n: string) {
   selectedName.value = n
 }
 
-/* ---------- save: redeploy the full module set, carrying bindings ---------- */
+/* ---------- save: redeploy the full module set, carrying bindings ----------
+ * Activation is a control-plane fact; the edge only serves the new version
+ * once the cell has applied the publication. Track ack_status honestly. */
 const saveError = ref<string | null>(null)
+type DeployPhase = 'idle' | 'deploying' | 'converging' | 'live' | 'stale'
+const deployPhase = ref<DeployPhase>('idle')
+const deployRevision = ref<number | null>(null)
+
+async function awaitConvergence(revision: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const cell = await consoleApi<{
+        latestPublication?: { revision: number; ack_status: string } | null
+      }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}`)
+      const pub = cell?.latestPublication
+      if (pub && pub.revision >= revision && pub.ack_status === 'APPLIED') return true
+    } catch {
+      /* transient read failure — keep waiting */
+    }
+    await new Promise((r) => setTimeout(r, 1500))
+  }
+  return false
+}
+
 async function save() {
   saveError.value = null
+  deployPhase.value = 'deploying'
   applyDraft()
   const w = worker.value
   if (!w) return
@@ -108,15 +135,33 @@ async function save() {
         modules: files.value.map((f) => ({ name: f.name, type: 'esModule' as const, text: f.text })),
         ...(bindings.length > 0 ? { bindings: bindings as unknown as Record<string, unknown>[] } : {}),
       }),
-    { success: 'deployed', silent: false }
+    { silent: true }
   )
   if (done === undefined) {
     saveError.value = action.error.value
+    deployPhase.value = 'idle'
     return
   }
   loadedDigest.value = null
   await refresh()
+  const rev = (done as { revision?: number | null }).revision ?? null
+  deployRevision.value = rev
+  if (rev === null) {
+    deployPhase.value = 'idle'
+    useToasts().ok('deployed')
+    return
+  }
+  deployPhase.value = 'converging'
+  const applied = await awaitConvergence(rev, 60_000)
+  deployPhase.value = applied ? 'live' : 'stale'
+  if (applied) useToasts().ok('live on the edge')
 }
+const saveButtonLabel = computed(() => {
+  if (deployPhase.value === 'deploying' || (action.pending.value && deployPhase.value !== 'converging'))
+    return 'Deploying…'
+  if (deployPhase.value === 'converging') return 'Converging…'
+  return 'Save & deploy'
+})
 const fmtSize = (t: string) => `${new Blob([t]).size} B`
 </script>
 
@@ -143,12 +188,16 @@ const fmtSize = (t: string) => `${new Blob([t]).size} B`
       <section class="card" style="padding: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden">
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">
           <span class="mono" style="font-size: 12.5px">{{ selectedName }}<span v-if="dirty" class="muted"> ·edited</span></span>
-          <button
-            class="btn-p"
-            style="font-size: 12.5px; padding: 5px 14px"
-            :disabled="action.pending.value || (!dirty && !anyDirty)"
-            @click="save"
-          >{{ action.pending.value ? 'Deploying…' : 'Save & deploy' }}</button>
+          <span style="display: flex; align-items: center; gap: 10px">
+            <span v-if="deployPhase === 'live'" style="color: var(--ok, var(--accent)); font-size: 12px">live · rev {{ deployRevision }}</span>
+            <span v-else-if="deployPhase === 'stale'" class="muted" style="font-size: 12px">edge convergence pending · rev {{ deployRevision }}</span>
+            <button
+              class="btn-p"
+              style="font-size: 12.5px; padding: 5px 14px"
+              :disabled="action.pending.value || deployPhase === 'converging' || (!dirty && !anyDirty)"
+              @click="save"
+            >{{ saveButtonLabel }}</button>
+          </span>
         </div>
         <UiCodeEditor v-model="draft" />
         <div v-if="saveError" style="color: var(--err); font-size: 12.5px; padding: 8px 12px; border-top: 1px solid var(--b1)">{{ saveError }}</div>
