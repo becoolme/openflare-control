@@ -135,7 +135,7 @@ async function submitToggleDrain() {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="pending">
+          <tr v-if="pending && !data">
             <td colspan="6" class="muted" style="padding: 18px">Loading…</td>
           </tr>
           <tr v-else-if="error">

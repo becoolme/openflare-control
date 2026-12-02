@@ -83,7 +83,7 @@ const sampled = computed(() =>
       <table class="tbl">
         <thead><tr><th>Instance id</th><th>Worker</th><th style="text-align: right">Bytes</th></tr></thead>
         <tbody>
-          <tr v-if="pending"><td colspan="3" class="muted" style="padding: 18px">Loading instances…</td></tr>
+          <tr v-if="pending && !data"><td colspan="3" class="muted" style="padding: 18px">Loading instances…</td></tr>
           <tr v-else-if="error"><td colspan="3" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="!instances?.instances.length"><td colspan="3" class="muted" style="padding: 18px">No instances reported.</td></tr>
           <tr v-for="i in instances?.instances ?? []" :key="i.workerId + i.id">

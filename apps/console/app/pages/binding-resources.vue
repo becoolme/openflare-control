@@ -109,7 +109,7 @@ async function remove() {
     <section class="card">
       <header><h2>{{ product }}</h2><UiButton :disabled="!activeTeam || !activeCell" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
       <p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error.message }}</p>
-      <p v-else-if="pending">Loading…</p><p v-else-if="!data?.length">No resources.</p>
+      <p v-else-if="pending && !data">Loading…</p><p v-else-if="!data?.length">No resources.</p>
       <table v-else class="tbl"><tbody><tr v-for="r in data" :key="r.id">
         <td>{{ r.store ? r.store + ' / ' : '' }}{{ r.name }}</td><td class="mono">{{ r.detail }}</td>
         <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' ? 'Rotate' : 'Edit' }}</UiButton>

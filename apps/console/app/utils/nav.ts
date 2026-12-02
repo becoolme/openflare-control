@@ -25,7 +25,6 @@ export interface Crumb {
  *  page does not exist yet does not exist here either. Counts are loaded
  *  live by the SideNav component, not hardcoded here. */
 export const NAV_GROUPS: readonly NavGroup[] = [
-  { items: [{ key: 'Overview', label: 'Overview', to: '/' }] },
   {
     heading: 'Compute',
     items: [

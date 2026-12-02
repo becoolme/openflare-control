@@ -21,6 +21,7 @@ const tabs = computed(() => [
   { label: 'Overview', name: 'workers-name', path: '' },
   { label: 'Deployments', name: 'workers-name-deployments', path: '/deployments' },
   { label: 'Logs', name: 'workers-name-logs', path: '/logs' },
+  { label: 'Cron', name: 'workers-name-cron', path: '/cron' },
   { label: 'Variables', name: 'workers-name-variables', path: '/variables' },
   { label: 'Bindings', name: 'workers-name-bindings', path: '/bindings' },
   { label: 'Files', name: 'workers-name-files', path: '/files' },
