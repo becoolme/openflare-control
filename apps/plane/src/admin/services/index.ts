@@ -11,6 +11,7 @@ import { registerR2PublicService } from '../r2Public.js'
 import { registerWorkflowService } from './workflows.js'
 import { registerVectorizeService } from './vectorize.js'
 import { registerCacheService } from './cache.js'
+import { registerAnalyticsService } from './analytics.js'
 
 export function registerServices(app: Hono, deps: AdminDeps): void {
   registerD1Service(app, deps)
@@ -24,6 +25,7 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
   registerWorkflowService(app, deps)
   registerVectorizeService(app, deps)
   registerCacheService(app, deps)
+  registerAnalyticsService(app, deps)
 
   // One catalog for "what does this cell own?" — used by the console/CLI to
   // assemble worker bindings without knowing every resource table.
