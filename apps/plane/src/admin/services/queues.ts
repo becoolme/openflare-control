@@ -21,7 +21,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId')
     const list = await rows(
       deps,
-      `select queue_id, team_id, cluster_id, name, delivery_delay_seconds, created_at
+      `select queue_id, team_id, cluster_id, name, delivery_delay_seconds, http_pull, created_at
          from plane_queues where cluster_id=$1 and ($2::text is null or team_id=$2)
         order by team_id, name`,
       [c.req.param('cellId'), team ?? null]
@@ -150,6 +150,97 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
     )
     return c.json({ data: { opId, channel: 'cell', messages: messages.length } }, 202)
   })
+
+  for (const operation of ['consumer/http', 'messages/pull', 'messages/ack'] as const) {
+    app.post(`/api/v1/cells/:cellId/queues/:queueId/${operation}`, async (c) => {
+      const cell = c.req.param('cellId')
+      if (!(await deps.store.cellCapabilities(cell))?.queueHttpPull) {
+        throw new VrtControlError(
+          409,
+          'Cell does not support HTTP pull consumers',
+          'VRT_CELL_CAPABILITY_MISSING'
+        )
+      }
+      const id = parse(resourceId, c.req.param('queueId'))
+      const receipt = z.object({ lease_id: z.string().min(1).max(512) }).strict()
+      const schemas = {
+        'consumer/http': z
+          .object({
+            enabled: z.boolean(),
+            max_retries: z.number().int().min(0).max(100).default(3),
+          })
+          .strict(),
+        'messages/pull': z
+          .object({
+            batch_size: z.number().int().min(1).max(100).default(5),
+            visibility_timeout_ms: z.number().int().min(1).max(43_200_000).default(30_000),
+          })
+          .strict(),
+        'messages/ack': z
+          .object({
+            acks: z.array(receipt).max(100).default([]),
+            retries: z
+              .array(
+                receipt.extend({ delay_seconds: z.number().int().min(0).max(86400).default(0) })
+              )
+              .max(100)
+              .default([]),
+          })
+          .strict(),
+      }
+      const body = parse(schemas[operation], await readJson(c))
+      const client = await deps.pool.connect()
+      try {
+        await client.query('begin')
+        // Same cell lock as deployment, so enabling pull and installing a
+        // Worker consumer cannot both pass their conflict checks.
+        await client.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
+        const {
+          rows: [queue],
+        } = await client.query(
+          'select * from plane_queues where queue_id=$1 and cluster_id=$2 for update',
+          [id, cell]
+        )
+        if (!queue) throw new VrtControlError(404, 'Queue not found')
+        if (operation === 'consumer/http') {
+          if ('enabled' in body && body.enabled) {
+            const active = await client.query(
+              `select 1 from plane_workers w join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+               where w.cluster_id=$1 and exists (
+                 select 1 from jsonb_array_elements(coalesce(v.row->'queueConsumers','[]'::jsonb)) item where item->>'queueId'=$2
+               ) limit 1`,
+              [cell, id]
+            )
+            if (active.rowCount) throw new VrtControlError(409, 'Queue has a Worker consumer')
+          }
+          await client.query('update plane_queues set http_pull=$2 where queue_id=$1', [
+            id,
+            'enabled' in body && body.enabled,
+          ])
+        } else if (operation === 'messages/pull' && !queue.http_pull) {
+          throw new VrtControlError(409, 'HTTP pull consumer disabled')
+        }
+        const opId = randomUUID()
+        const kind = {
+          'consumer/http': 'QUEUE_HTTP_CONFIG',
+          'messages/pull': 'QUEUE_PULL',
+          'messages/ack': 'QUEUE_ACK',
+        }[operation]
+        await client.query(
+          `insert into plane_cell_ops(id,cell_id,worker_id,resource_key,kind,payload,expires_at)
+           values($1,$2,null,$3,$4,$5,now()+interval '1 hour')`,
+          [opId, cell, id, kind, { ...body, tenantId: queue.team_id, queueId: id }]
+        )
+        await client.query('commit')
+        return c.json({ data: { opId, channel: 'cell' } }, 202)
+      } catch (error) {
+        await client.query('rollback')
+        throw error
+      } finally {
+        client.release()
+      }
+    })
+  }
 
   app.delete('/api/v1/cells/:cellId/queues/:queueId', async (c) => {
     const cell = c.req.param('cellId')

@@ -929,3 +929,5 @@ alter table plane_r2_mounts add column if not exists last_probe text;
 create index if not exists plane_r2_mount_namespace on plane_r2_mounts(namespace);
 alter table plane_r2_mounts add column if not exists detach_op text;
 alter table plane_r2_mounts add column if not exists temporary_until timestamptz;
+
+alter table plane_queues add column if not exists http_pull boolean not null default false;

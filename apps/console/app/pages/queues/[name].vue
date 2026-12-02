@@ -1,7 +1,6 @@
 <script setup lang="ts">
 /** Real queue detail: live stats from the queue data plane, editable
- *  delivery delay (PATCH), delete. No fake message peeking — the ops
- *  channel does not expose one, and the page says so. */
+ *  delivery delay, publish and HTTP pull consumer operations. */
 definePageMeta({
   nav: 'Queues',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'queues', to: '/queues' }, { label: 'queue' }],
@@ -106,6 +105,43 @@ async function submitSend() {
   if (seq === loadSeq && done) sendStatus.value = done.status + ' · ' + done.id + (done.error ? ' · ' + done.error : '')
 }
 
+interface PulledMessage { id: string; body: string; lease_id: string; attempts: number; metadata: Record<string, string> }
+const pulled = ref<PulledMessage[]>([])
+const batchSize = ref(5)
+const visibilityTimeout = ref(30000)
+const retryDelay = ref(0)
+const pullError = ref('')
+async function queueOperation(endpoint: string, body: Record<string, unknown>) {
+  const cell = activeCell.value
+  const target = queue.value!
+  const submitted = await consoleApi<{opId: string}>(`/api/v1/cells/${encodeURIComponent(cell)}/queues/${encodeURIComponent(target.queue_id)}/${endpoint}`, {method:'POST',body})
+  const result = await waitForOp(cell,submitted.opId,12000)
+  if (result.status !== 'DONE') throw new Error(result.error ?? `Operation ${submitted.opId} ${result.status}`)
+  return result.result
+}
+async function setPull(enabled: boolean) {
+  await action.run(async () => {
+    await queueOperation('consumer/http',{enabled})
+    await load()
+  })
+}
+async function pullMessages() {
+  if (pulled.value.length) return
+  const seq = loadSeq
+  await action.run(async () => {
+    const result = await queueOperation('messages/pull',{batch_size:batchSize.value,visibility_timeout_ms:visibilityTimeout.value}) as {messages:PulledMessage[]}
+    if (seq !== loadSeq) return
+    pulled.value = result.messages
+    pullError.value = result.messages.length ? '' : 'No messages available'
+  })
+}
+async function settleMessage(message: PulledMessage, retry = false) {
+  await action.run(async () => {
+    await queueOperation('messages/ack',retry ? {retries:[{lease_id:message.lease_id,delay_seconds:retryDelay.value}]} : {acks:[{lease_id:message.lease_id}]})
+    pulled.value = pulled.value.filter(item => item.lease_id !== message.lease_id)
+  })
+}
+watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.value=''})
 const fmtNum = (n: number | null | undefined) => (n === null || n === undefined ? '—' : String(n))
 const fmtBytes = (n: number | null | undefined) =>
   n === null || n === undefined ? '—' : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(1)} MiB`
@@ -158,9 +194,25 @@ const fmtAge = (ms: number | null | undefined) =>
 
     <section class="card" style="padding: 16px">
       <div class="ch-h" style="display: flex; align-items: center"><span class="t">Messages</span><UiButton variant="primary" size="sm" style="margin-left: auto" @click="showSend = true">Send message</UiButton></div>
-      <p class="muted" style="font-size: 13px; margin: 6px 0 0">
-        Publish a real message into the queue — the consumer worker receives it through the normal dispatch path with at-least-once semantics. Message peeking is not exposed: backlog depth and dead-letter counts above are the truthful operational surface.
-      </p>
+      <div style="display:flex;gap:12px;align-items:center;margin-top:12px">
+        <span>HTTP pull consumer</span>
+        <UiButton :disabled="action.pending.value" @click="setPull(!queue.http_pull)">{{ queue.http_pull ? 'Disable' : 'Enable' }}</UiButton>
+      </div>
+      <template v-if="queue.http_pull">
+        <form style="display:flex;gap:12px;align-items:end;margin-top:12px" @submit.prevent="pullMessages">
+          <label>Batch size <input v-model.number="batchSize" class="inp" type="number" min="1" max="100" required /></label>
+          <label>Visibility timeout (ms) <input v-model.number="visibilityTimeout" class="inp" type="number" min="1" max="43200000" required /></label>
+          <UiButton type="submit" :disabled="action.pending.value || pulled.length > 0">Pull messages</UiButton>
+        </form>
+        <p v-if="pullError" role="status">{{ pullError }}</p>
+        <label v-if="pulled.length">Retry delay (seconds) <input v-model.number="retryDelay" class="inp" type="number" min="0" max="86400" /></label>
+        <div v-for="message in pulled" :key="message.lease_id" style="margin-top:12px">
+          <span class="mono">{{ message.id }}</span> · {{ message.attempts }} attempts · {{ message.metadata['CF-Content-Type'] }}
+          <pre>{{ message.body }}</pre>
+          <UiButton :disabled="action.pending.value" @click="settleMessage(message)">Acknowledge</UiButton>
+          <UiButton :disabled="action.pending.value || !Number.isInteger(retryDelay) || retryDelay < 0 || retryDelay > 86400" @click="settleMessage(message,true)">Retry</UiButton>
+        </div>
+      </template>
     </section>
 
     <Teleport to="body">
