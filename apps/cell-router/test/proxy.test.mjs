@@ -1,0 +1,263 @@
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import net from 'node:net'
+import { createHttpHandler, createUpgradeHandler, hostKeyOf, forwardHeaders } from '../lib/proxy.mjs'
+import { parseRouteIndex, resolveUpstream, parseEndpoint } from '../lib/routeIndex.mjs'
+
+
+/** Raw GET with an explicit Host header — undici/fetch overrides Host from
+ *  the URL, which is exactly the header this proxy exists to honor. */
+function rawGet(port, path, host, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, path, agent: false, headers: { host, ...headers } },
+      (res) => {
+        const chunks = []
+        res.on('data', (c) => chunks.push(c))
+        res.on('end', () =>
+          resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString(), headers: res.headers })
+        )
+      }
+    )
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+/** Spin up the router with a static table; returns {url, close}. */
+async function startRouter(table, fallbackCell = 'local') {
+  const resolve = (host) => resolveUpstream(table, host, fallbackCell)
+  const server = http.createServer(createHttpHandler({ resolve, idleTimeoutMs: 2000 }))
+  server.on('upgrade', createUpgradeHandler({ resolve }))
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  server.unref()
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    port: server.address().port,
+    close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()) }),
+  }
+}
+
+/** Upstream double recording what it received. */
+async function startUpstream(handler) {
+  const server = http.createServer(
+    handler ??
+      ((req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ host: req.headers.host, xff: req.headers['x-forwarded-for'] ?? null, url: req.url, connection: req.headers.connection ?? null }))
+      })
+  )
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  server.unref()
+  return { port: server.address().port, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(() => r()) }) }
+}
+
+function tableWith(entries) {
+  return {
+    version: 'v1',
+    loadedAt: null,
+    cells: new Map(Object.entries(entries.cells)),
+    routes: new Map(Object.entries(entries.routes)),
+  }
+}
+
+let upstreams = []
+before(() => {})
+after(async () => {
+  for (const u of upstreams) await u.close()
+  upstreams = []
+})
+
+test('hostKeyOf normalizes case and strips ports', () => {
+  assert.equal(hostKeyOf('Foo.Example.com'), 'foo.example.com')
+  assert.equal(hostKeyOf('foo.example.com:8443'), 'foo.example.com')
+  assert.equal(hostKeyOf('[::1]:8080'), '[::1]')
+  assert.equal(hostKeyOf(''), '')
+  assert.equal(hostKeyOf(undefined), '')
+})
+
+test('forwardHeaders strips hop-by-hop and connection nominees, appends xff', () => {
+  const out = forwardHeaders(
+    {
+      host: 'a.example.com',
+      connection: 'keep-alive, x-custom-hop',
+      'x-custom-hop': 'secret',
+      'x-forwarded-for': '1.1.1.1',
+      'user-agent': 'test',
+    },
+    '2.2.2.2'
+  )
+  assert.equal(out.connection, undefined)
+  assert.equal(out['x-custom-hop'], undefined)
+  assert.equal(out['x-forwarded-for'], '1.1.1.1, 2.2.2.2')
+  assert.equal(out['user-agent'], 'test')
+  assert.equal(out.host, 'a.example.com')
+})
+
+test('parseRouteIndex validates strictly and skips unchanged versions', () => {
+  const wire = {
+    data: {
+      version: 'abc',
+      generatedAt: '2026-01-01T00:00:00Z',
+      cells: [{ cellId: 'local', endpoints: ['127.0.0.1:8080'] }],
+      routes: [{ hostname: 'a.example.com', cellId: 'local', workerId: 't:a' }],
+    },
+  }
+  const table = parseRouteIndex(wire)
+  assert.equal(table.cells.get('local')[0], '127.0.0.1:8080')
+  assert.equal(table.routes.get('a.example.com'), 'local')
+  assert.equal(parseRouteIndex(wire, 'abc'), null)
+  assert.throws(() => parseRouteIndex({ data: { version: 'x' } }))
+  assert.throws(() => parseRouteIndex({ data: { version: 'x', cells: [{}], routes: [] } }))
+  assert.throws(() => parseRouteIndex({ data: { version: 'x', cells: [], routes: [{ hostname: 1, cellId: 'a' }] } }))
+})
+
+test('parseEndpoint handles v4, dns and bracketed v6', () => {
+  assert.deepEqual(parseEndpoint('10.0.0.1:8080'), { host: '10.0.0.1', port: 8080 })
+  assert.deepEqual(parseEndpoint('edge.example.com:443'), { host: 'edge.example.com', port: 443 })
+  assert.deepEqual(parseEndpoint('[fd00::1]:8080'), { host: 'fd00::1', port: 8080 })
+})
+
+test('resolveUpstream distinguishes routed, unwired and fallback', () => {
+  const table = tableWith({
+    cells: { local: ['127.0.0.1:1'], edge: [], far: ['10.0.0.9:80'] },
+    routes: { 'a.example.com': 'far', 'b.example.com': 'edge' },
+  })
+  assert.equal(resolveUpstream(table, 'a.example.com', 'local').kind, 'routed')
+  assert.equal(resolveUpstream(table, 'b.example.com', 'local').kind, 'unwired')
+  assert.equal(resolveUpstream(table, 'unknown.example.com', 'local').kind, 'fallback')
+  const empty = tableWith({ cells: {}, routes: {} })
+  assert.equal(resolveUpstream(empty, 'x.example.com', 'local').kind, 'no-fallback')
+})
+
+test('proxies HTTP preserving host and appending xff', async () => {
+  const upstream = await startUpstream()
+  upstreams.push(upstream)
+  const router = await startRouter(
+    tableWith({ cells: { local: [`127.0.0.1:${upstream.port}`] }, routes: { 'w.example.com': 'local' } })
+  )
+  const res = await rawGet(router.port, '/some/path?q=1', 'w.example.com', { 'x-forwarded-for': '203.0.113.7' })
+  assert.equal(res.status, 200)
+  const echo = JSON.parse(res.text)
+  assert.equal(echo.host, 'w.example.com')
+  assert.equal(echo.url, '/some/path?q=1')
+  assert.match(echo.xff, /^203\.0\.113\.7, /)
+  await router.close()
+})
+
+test('unknown host falls back to the fallback cell', async () => {
+  const upstream = await startUpstream()
+  upstreams.push(upstream)
+  const router = await startRouter(
+    tableWith({ cells: { local: [`127.0.0.1:${upstream.port}`] }, routes: {} })
+  )
+  const res = await rawGet(router.port, '/', 'missing.example.com')
+  assert.equal(res.status, 200)
+  const echo = JSON.parse(res.text)
+  assert.equal(echo.host, 'missing.example.com')
+  await router.close()
+})
+
+test('unwired cell yields an honest 503, dead upstream a 502', async () => {
+  const router = await startRouter(
+    tableWith({
+      cells: { edge: [], dead: ['127.0.0.1:1'], local: ['127.0.0.1:1'] },
+      routes: { 'unwired.example.com': 'edge', 'dead.example.com': 'dead' },
+    })
+  )
+  const unwired = await rawGet(router.port, '/', 'unwired.example.com')
+  assert.equal(unwired.status, 503)
+  assert.match(unwired.text, /no edge endpoint/)
+  const dead = await rawGet(router.port, '/', 'dead.example.com')
+  assert.equal(dead.status, 502)
+  await router.close()
+})
+
+test('request bodies stream through unchanged', async () => {
+  const upstream = await startUpstream((req, res) => {
+    let bytes = 0
+    req.on('data', (chunk) => {
+      bytes += chunk.length
+    })
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end(`bytes=${bytes}`)
+    })
+  })
+  upstreams.push(upstream)
+  const router = await startRouter(
+    tableWith({ cells: { local: [`127.0.0.1:${upstream.port}`] }, routes: { 'w.example.com': 'local' } })
+  )
+  const payload = 'x'.repeat(256 * 1024)
+  const res = await new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port: router.port, path: '/upload', method: 'POST', agent: false,
+        headers: { host: 'w.example.com', 'content-type': 'application/octet-stream' } },
+      (r) => {
+        const chunks = []
+        r.on('data', (c) => chunks.push(c))
+        r.on('end', () => resolve(Buffer.concat(chunks).toString()))
+      }
+    )
+    req.on('error', reject)
+    req.end(payload)
+  })
+  assert.equal(res, `bytes=${payload.length}`)
+  await router.close()
+})
+
+test('websocket upgrade tunnels bidirectionally', async () => {
+  // Raw upstream double: complete the WS handshake then echo any frame
+  // payload back. This exercises the raw TCP pipe, not WS semantics.
+  const wsUpstream = net.createServer((socket) => {
+    let upgraded = false
+    socket.on('data', (chunk) => {
+      if (!upgraded) {
+        upgraded = true
+        assert.match(chunk.toString('latin1'), /^GET \/ws HTTP\/1\.1/i)
+        assert.match(chunk.toString('latin1'), /upgrade: websocket/i)
+        socket.write(
+          'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n'
+        )
+      } else {
+        socket.write(chunk) // echo frames verbatim
+      }
+    })
+  })
+  await new Promise((r) => wsUpstream.listen(0, '127.0.0.1', r))
+  wsUpstream.unref()
+  upstreams.push({ close: () => new Promise((r) => { wsUpstream.closeAllConnections?.(); wsUpstream.close(() => r()) }) })
+
+  const router = await startRouter(
+    tableWith({
+      cells: { local: [`127.0.0.1:${wsUpstream.address().port}`] },
+      routes: { 'ws.example.com': 'local' },
+    })
+  )
+  const result = await new Promise((resolve, reject) => {
+    const socket = net.connect({ host: '127.0.0.1', port: router.port }, () => {
+      socket.write(
+        'GET /ws HTTP/1.1\r\nhost: ws.example.com\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n'
+      )
+    })
+    let buffer = Buffer.alloc(0)
+    let handshakeDone = false
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk])
+      if (!handshakeDone && buffer.includes('\r\n\r\n')) {
+        handshakeDone = true
+        assert.match(buffer.toString('latin1'), /101 Switching Protocols/)
+        socket.write(Buffer.from([0x81, 0x05, 0x68, 0x65, 0x6c, 0x6c, 0x6f])) // "hello" text frame
+        buffer = Buffer.alloc(0)
+      } else if (handshakeDone && buffer.length >= 7) {
+        socket.destroy()
+        resolve(buffer.subarray(2).toString())
+      }
+    })
+    socket.on('error', reject)
+    setTimeout(() => reject(new Error('ws tunnel timeout')), 5000)
+  })
+  assert.equal(result, 'hello')
+  await router.close()
+})

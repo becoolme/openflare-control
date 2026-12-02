@@ -1,0 +1,16 @@
+{
+  "name": "openflare-cell-router",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Edge reverse proxy routing worker hostnames to their cell's vrt-host ingress",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
