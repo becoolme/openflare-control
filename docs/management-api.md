@@ -692,11 +692,11 @@ a render gate (`k8s` job) plus `vrt-k8s-check`.
 Cells advertise `queueHttpPull`. A queue can have either a Worker consumer or
 an HTTP pull consumer. Conflicting configuration returns 409.
 
-| Method | Queue-relative path | Body                                                               |
-| ------ | ------------------- | ------------------------------------------------------------------ |
-| POST   | `/consumer/http`    | `{enabled, max_retries?: 3}`, retries 0–100                        |
-| POST   | `/messages/pull`    | `{batch_size?: 5, visibility_timeout_ms?: 30000}`                  |
-| POST   | `/messages/ack`     | `{acks?: [{lease_id}], retries?: [{lease_id, delay_seconds?: 0}]}` |
+| Method | Queue-relative path | Body                                                                           |
+| ------ | ------------------- | ------------------------------------------------------------------------------ |
+| POST   | `/consumer/http`    | `{enabled, max_retries?: 3, dead_letter_queue?: "failed-jobs"}`, retries 0–100 |
+| POST   | `/messages/pull`    | `{batch_size?: 5, visibility_timeout_ms?: 30000}`                              |
+| POST   | `/messages/ack`     | `{acks?: [{lease_id}], retries?: [{lease_id, delay_seconds?: 0}]}`             |
 
 Paths are under `/api/v1/cells/{cellId}/queues/{queueId}`. Each returns
 202 with `{data:{opId,channel:"cell"}}`. Read the terminal result through
@@ -715,5 +715,15 @@ operation replays its durable result.
 
 The console supports enable/disable, pull, acknowledge, and retry. The Rust
 CLI uses the configured profile through `of queues consumer http add|remove`,
-`of queues pull`, and `of queues ack --file`. HTTP consumers currently use
-a local dead-message audit table after the retry budget is exhausted.
+`of queues pull`, and `of queues ack --file`. Set `--dead-letter-queue <name>`
+when adding or updating an HTTP consumer. The target is resolved within the
+source team and cell, and created automatically when missing. Self-targeting
+is rejected. Configured and pending transfer targets are protected from deletion.
+
+Dead-letter configuration requires `queueHttpDlq`. The background runtime
+forwards exhausted messages after visibility expiry, including after restart.
+Explicit retry at the retry limit also schedules forwarding. Destination
+failures preserve a durable source outbox and retry automatically. The target
+persists a receipt alongside the message before the source is removed.
+A repeated transfer cannot enqueue the message again after target consumption.
+Without a dead-letter queue, exhausted messages enter the local audit table.

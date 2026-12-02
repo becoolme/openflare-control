@@ -82,6 +82,7 @@ export const VRT_CELL_CAPABILITY_KEYS = [
    * required only when a purge is actually enqueued. */
   'cachePurge',
   'queueHttpPull',
+  'queueHttpDlq',
   /** Workers Cache serving — the `cache` per-worker desired field renders
    * on this cell generation. A pre-cache cell rejects the unknown worker
    * field via `deny_unknown_fields`, so cache-enabled workers are admitted
