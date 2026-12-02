@@ -108,6 +108,24 @@ maybe('assets', () => {
       body: object,
     })
     expect(objectPut.status).toBe(201)
+    const workerAssets = `${base}/teams/${team}/workers/${worker}/assets`
+    const browserUpload = await app.request(workerAssets + '/objects', {
+      method: 'POST',
+      headers: auth,
+      body: object,
+    })
+    expect(browserUpload.status).toBe(201)
+    expect(await browserUpload.json()).toMatchObject({
+      data: { digest: objectDigest, bytes: object.byteLength },
+    })
+    expect(
+      (
+        await app.request(
+          workerAssets.replace('/workers/' + worker, '/workers/missing-worker') + '/objects',
+          { method: 'POST', headers: auth, body: object }
+        )
+      ).status
+    ).toBe(404)
 
     const manifestBytes = new TextEncoder().encode(
       JSON.stringify({
@@ -124,6 +142,37 @@ maybe('assets', () => {
       { method: 'PUT', headers: auth, body: manifestBytes }
     )
     expect(manifestPut.status).toBe(201)
+    const browserManifest = await app.request(workerAssets + '/manifests', {
+      method: 'POST',
+      headers: json,
+      body: manifestBytes,
+    })
+    expect(browserManifest.status).toBe(201)
+    expect(await browserManifest.json()).toMatchObject({
+      data: { digest: manifestDigest, files: 1 },
+    })
+    const readPath = workerAssets + '/manifests/' + manifestDigest
+    const read = await call('GET', readPath)
+    expect(read.status).toBe(200)
+    expect(read.body.data).toEqual(JSON.parse(new TextDecoder().decode(manifestBytes)))
+    const otherTeam = 'asset-reader-' + suffix
+    expect((await call('POST', '/api/v1/teams', { teamId: otherTeam, name: 'Other' })).status).toBe(
+      201
+    )
+    expect(
+      (await call('POST', base + '/workers', { teamId: otherTeam, name: 'other-reader' })).status
+    ).toBe(201)
+    expect(
+      (
+        await call(
+          'GET',
+          base + '/teams/' + otherTeam + '/workers/other-reader/assets/manifests/' + manifestDigest
+        )
+      ).status
+    ).toBe(404)
+    expect(
+      (await call('GET', readPath.replace('/workers/' + worker, '/workers/missing-worker'))).status
+    ).toBe(404)
     expect(await assets.hasManifest(team, manifestDigest)).toBe(true)
     expect(await assets.hasObject(team, objectDigest)).toBe(true)
 

@@ -91,9 +91,9 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
   app.delete(`${base}/:indexId`, async (c) => {
     const cell = c.req.param('cellId')
     const indexId = parse(resourceId, c.req.param('indexId'))
-    return withAdvisoryLocks(deps, [`vectorize:${indexId}`], async () => {
+    return withAdvisoryLocks(deps, [`vectorize:${indexId}`], async (lockClient) => {
       const [index] = await rows(
-        deps,
+        lockClient,
         `select index_id, team_id
          from plane_vectorize_indexes
         where index_id=$1 and cluster_id=$2`,
@@ -101,7 +101,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
       )
       if (!index) throw new VrtControlError(404, 'Vectorize index not found')
       const [referenced] = await rows(
-        deps,
+        lockClient,
         `select 1
          from plane_workers w
          join plane_versions v on v.worker_id=w.id,
@@ -118,12 +118,20 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
       // Purge is a runtime storage operation. A cell that cannot prove both
       // the storage-purge channel and a Vectorize store must not lose the
       // metadata (which would orphan the data with no retry path).
-      const caps = await deps.store.cellCapabilities(cell)
+      const [capabilityRow] = await rows(
+        lockClient,
+        'select capabilities from plane_cells where cluster_id=$1',
+        [cell]
+      )
+      const caps = capabilityRow?.capabilities as {
+        storagePurge?: boolean
+        vectorizePurge?: boolean
+      } | null
       if (!caps?.storagePurge || !caps.vectorizePurge) {
         throw new VrtControlError(409, 'Cell does not support Vectorize storage purge')
       }
       const [pending] = await rows(
-        deps,
+        lockClient,
         `select id, seq
          from plane_cell_ops
         where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING'
@@ -151,7 +159,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
         storageId: indexId,
         tenantId: String(index.team_id),
       }
-      const inserted = await deps.pool.query(
+      const inserted = await lockClient.query(
         `insert into plane_cell_ops
          (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
        values ($1,$2,'',$3,'STORAGE_PURGE',$4,now() + interval '1 hour')

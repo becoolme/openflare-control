@@ -27,13 +27,15 @@ class NoBundles implements BundleStore {
   }
 }
 
+const anchor = Math.floor(Date.now() / 86_400_000) * 86_400_000 - 86_400_000
+const timestamp = (offset: number) => new Date(anchor + offset).toISOString()
 const batch = (seq: number) => ({
   schemaVersion: 1,
   podId: 'pod-0',
   bootId: 'boot-1',
   seq,
-  windowStart: '2026-11-28T15:00:00.000Z',
-  windowEnd: '2026-11-28T15:00:30.000Z',
+  windowStart: timestamp(0),
+  windowEnd: timestamp(30000),
   entries: [
     {
       workerId: 'team:w',
@@ -125,13 +127,13 @@ maybe('meter ingest e2e', () => {
     await post(batch(20))
     await post({
       ...batch(21),
-      windowStart: '2026-11-28T15:01:00.000Z',
-      windowEnd: '2026-11-28T15:01:30.000Z',
+      windowStart: timestamp(60000),
+      windowEnd: timestamp(90000),
     })
     await post({
       ...batch(22),
-      windowStart: '2026-11-28T15:02:00.000Z',
-      windowEnd: '2026-11-28T15:02:30.000Z',
+      windowStart: timestamp(120000),
+      windowEnd: timestamp(150000),
       entries: [
         {
           workerId: 'other:x',
@@ -156,6 +158,13 @@ maybe('meter ingest e2e', () => {
     expect(mine.subrequests.kv).toBe(9)
     const other = body.data.workers.find((w: { workerId: string }) => w.workerId === 'other:x')
     expect(other.cronInvocations).toBe(2)
+    const series = await app.request(
+      `/api/v1/cells/${cell}/teams/team/workers/w/usage/series?windowMs=604800000`,
+      { headers: json }
+    )
+    expect((await series.json()).data.points).toEqual([
+      { startMs: anchor, requests: 126, errors: 3, responseBytes: 12288, cronInvocations: 0 },
+    ])
     const filtered = await app.request(
       `/api/v1/cells/${cell}/usage?windowMs=604800000&teamId=team`,
       {
@@ -166,5 +175,172 @@ maybe('meter ingest e2e', () => {
     expect(filteredBody.data.workers.map((w: { workerId: string }) => w.workerId)).toEqual([
       'team:w',
     ])
+  })
+  it('reports exact UTC team-period totals across cells and preserves CPU through pruning and replay', async () => {
+    const team = 'usage-' + suffix
+    const other = team + '-b'
+    const login = 'reader-' + suffix
+    const api = async (method: string, path: string, body?: unknown, token = TOKEN) => {
+      const res = await app.request('/api/v1/' + path, {
+        method,
+        headers: { ...json, authorization: 'Bearer ' + token },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      return { status: res.status, data: (await res.json()).data }
+    }
+    for (const id of [team, other])
+      expect((await api('POST', 'teams', { teamId: id, name: id })).status).toBe(201)
+    const month = new Date().toISOString().slice(0, 7)
+    const start = Date.parse(month + '-01T00:00:00Z')
+    const previousMonth = new Date(start - 1).toISOString().slice(0, 7)
+    await pool.query('update plane_teams set created_at=$1 where team_id=any($2)', [
+      new Date(start - 86_400_000),
+      [team, other],
+    ])
+    const base = 'teams/' + team
+    expect(
+      (await api('PATCH', base, { quotas: { requestsMonth: 100, cpuMsMonth: 500, workersMax: 0 } }))
+        .status
+    ).toBe(200)
+    const read = (period = month, token = TOKEN) =>
+      api('GET', base + '/usage?month=' + period, undefined, token)
+    const empty = await read()
+    expect(empty.status).toBe(200)
+    expect(empty.data.requests).toMatchObject({ used: null, limit: '100', status: null })
+    expect(empty.data.currentWorkers).toMatchObject({ used: '0', limit: '0', status: 'at_limit' })
+    async function meter(seq: number, ms: number, requests: number, id: string, where = cell) {
+      const b = batch(seq)
+      b.windowStart = new Date(ms).toISOString()
+      b.windowEnd = new Date(ms + 1000).toISOString()
+      Object.assign(b.entries[0]!, {
+        workerId: id + ':app',
+        requests,
+        subrequests: { kv: 3, d1: 2 },
+      })
+      const res = await app.request(`/api/internal/clusters/${where}/vrt/meter/batch`, {
+        method: 'POST',
+        headers: json,
+        body: JSON.stringify(b),
+      })
+      expect(res.status).toBe(200)
+    }
+    const otherCell = cell + '-b'
+    await pool.query('insert into plane_cells(cell_id,cluster_id) values($1,$1)', [otherCell])
+    await pool.query(
+      'insert into plane_cell_tokens(cell_id,token_hash) select $2,token_hash from plane_cell_tokens where cell_id=$1',
+      [cell, otherCell]
+    )
+    await meter(70, start - 1, 9007199254740991, team)
+    await meter(71, start - 1, 11, team)
+    await meter(72, start, 30, team)
+    await meter(72, start, 30, team)
+    await meter(73, start, 50, team, otherCell)
+    await meter(74, start, 999, other)
+    const fixture = JSON.parse(
+      await readFile(
+        new URL('../../../packages/control/test/fixtures/cell-report.json', import.meta.url),
+        'utf8'
+      )
+    )
+    const pod = fixture.pods[0]
+    const cpuReport = {
+      schemaVersion: 1,
+      cellId: cell,
+      sampledAtMs: start,
+      windowMs: 30000,
+      pods: [
+        {
+          ...pod,
+          tenants: [
+            { ...pod.tenants[0], tenantId: team, cpuSeconds: 0.3 },
+            { ...pod.tenants[0], tenantId: other, cpuSeconds: 19 },
+          ],
+        },
+        {
+          ...pod,
+          podId: 'pod-2',
+          tenants: [{ ...pod.tenants[0], tenantId: team, cpuSeconds: 0.201 }],
+        },
+      ],
+    }
+    const pushCpu = async () => {
+      const r = await app.request(`/api/internal/clusters/${cell}/vrt/metrics`, {
+        method: 'POST',
+        headers: json,
+        body: JSON.stringify(cpuReport),
+      })
+      expect(r.status).toBe(200)
+    }
+    await pushCpu()
+    const current = (await read()).data
+    expect(current.requests).toMatchObject({ used: '80', status: 'near' })
+    expect(current.cpuMs).toMatchObject({ used: '501', status: 'over' })
+    expect(current.subrequests).toEqual({ kv: '6', d1: '4' })
+    expect(
+      current.workers.map((w: { cellId: string; requests: string }) => [w.cellId, w.requests])
+    ).toEqual([
+      [otherCell, '50'],
+      [cell, '30'],
+    ])
+    expect((await read(previousMonth)).data.requests).toMatchObject({
+      used: '9007199254741002',
+      status: null,
+    })
+    await pool.query(
+      "update plane_cell_metrics set created_at=now()-interval '400 days' where cell_id=$1 and sampled_at=$2",
+      [cell, new Date(start)]
+    )
+    expect((await api('POST', 'maintenance/prune', { metricsRetentionDays: 365 })).status).toBe(200)
+    expect(
+      (await pool.query('select cpu_ms from plane_team_cpu_usage where team_id=$1', [team])).rows
+    ).toHaveLength(1)
+    expect((await read()).data.cpuMs).toEqual(current.cpuMs)
+    await pushCpu()
+    expect((await read()).data.cpuMs).toEqual(current.cpuMs)
+    const member = await api('POST', 'members', { login, teamId: team, role: 'viewer' })
+    expect((await read(month, member.data.credential)).status).toBe(200)
+    expect(
+      (await api('GET', 'teams/' + other + '/usage', undefined, member.data.credential)).status
+    ).toBe(404)
+    expect(
+      (await api('PATCH', base, { quotas: { workersMax: 10 } }, member.data.credential)).status
+    ).toBe(403)
+    expect((await read('2049-13')).status).toBe(400)
+    expect((await read('9999-01')).status).toBe(400)
+    expect((await api('PATCH', base, { quotas: { requestsMonth: 9007199254740991 } })).status).toBe(
+      200
+    )
+    expect((await read()).data.requests.limit).toBe('9007199254740991')
+    expect((await api('DELETE', base)).status).toBe(200)
+    expect((await api('POST', 'teams', { teamId: team, name: team })).status).toBe(201)
+    expect((await read()).data.requests.used).toBeNull()
+    expect((await read()).data.cpuMs.used).toBeNull()
+  })
+  it('includes every batch in a busy cell window, including the most recent entries', async () => {
+    const busy = cell + '-busy'
+    const team = 'busy-' + suffix
+    const payload = {
+      entries: [
+        {
+          workerId: team + ':web',
+          requests: 1,
+          errors: 0,
+          responseBytes: 2,
+          subrequests: { kv: 1 },
+        },
+      ],
+    }
+    await pool.query(
+      `insert into plane_meter_batches(cell_id,pod_id,boot_id,seq,window_start,window_end,payload)
+      select $1,'pod','boot',n,now()-interval '1 minute',now(),$2::jsonb from generate_series(1,20001) n`,
+      [busy, payload]
+    )
+    const res = await app.request('/api/v1/cells/' + busy + '/usage', { headers: json })
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toMatchObject({
+      batches: 20001,
+      entries: 20001,
+      workers: [{ requests: 20001, responseBytes: 40002, subrequests: { kv: 20001 } }],
+    })
   })
 })

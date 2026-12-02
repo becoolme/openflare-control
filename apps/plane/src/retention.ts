@@ -56,12 +56,14 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
 }
 
 export interface RetentionReport {
+  gitStageLogsDeleted: number
   logsDeleted: number
   d1OpsDeleted: number
   cellOpsDeleted: number
   /** PENDING ops whose dispatch deadline passed (never executed). */
   expiredD1OpsDeleted: number
   expiredCellOpsDeleted: number
+  resourceHistoryDeleted: number
   metricsDeleted: number
   assetManifestsDeleted: number
   assetObjectsDeleted: number
@@ -90,8 +92,15 @@ export async function pruneRetention(
   cfg: RetentionConfig,
   assets?: AssetStore
 ): Promise<RetentionReport> {
+  await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
+  let gitStageLogsDeleted = 0
   let logsDeleted = 0
   if (cfg.logRetentionDays > 0) {
+    gitStageLogsDeleted = await deleteBatched(pool, (limit) => ({
+      text: `delete from plane_git_stage_logs where (deployment_id,attempt,stage) in (
+        select deployment_id,attempt,stage from plane_git_stage_logs where created_at < now()-($1::int*interval '1 day') order by created_at limit $2)`,
+      values: [cfg.logRetentionDays, limit],
+    }))
     logsDeleted = await deleteBatched(pool, (limit) => ({
       text: `delete from plane_logs where id in (
                select id from plane_logs
@@ -153,14 +162,28 @@ export async function pruneRetention(
           values: [limit],
         }))
       : 0
+  let resourceHistoryDeleted = 0
   let metricsDeleted = 0
   if (cfg.metricsRetentionDays > 0) {
+    resourceHistoryDeleted = await deleteBatched(pool, (limit) => ({
+      text: `delete from plane_resource_history where (cell_id,kind,resource_id,bucket_ms) in (
+        select cell_id,kind,resource_id,bucket_ms from plane_resource_history
+        where bucket_ms < extract(epoch from (now()- $1::int * interval '1 day'))*1000
+        order by bucket_ms limit $2)`,
+      values: [cfg.metricsRetentionDays, limit],
+    }))
     metricsDeleted = await deleteBatched(pool, (limit) => ({
-      text: `delete from plane_cell_metrics where id in (
-               select id from plane_cell_metrics
-                where created_at < now() - ($1::int * interval '1 day')
-                order by id limit $2
-             )`,
+      text: `with victims as materialized (
+               select id,cell_id,sampled_at,payload from plane_cell_metrics
+               where created_at < now() - ($1::int * interval '1 day')
+               order by id limit $2 for update skip locked
+             ), archived as (
+               insert into plane_team_cpu_usage(team_id,sampled_at,cell_id,cpu_ms)
+               select t.team_id,v.sampled_at,v.cell_id,s.cpu_ms from victims v
+               cross join lateral plane_usage_report_cpu(v.payload) s
+               join plane_teams t on t.team_id=s.team_id and v.sampled_at>=t.created_at
+               order by t.team_id,v.sampled_at,v.cell_id on conflict do nothing
+             ) delete from plane_cell_metrics where id in (select id from victims)`,
       values: [cfg.metricsRetentionDays, limit],
     }))
   }
@@ -175,11 +198,13 @@ export async function pruneRetention(
     : { manifestsDeleted: 0, objectsDeleted: 0 }
   return {
     logsDeleted,
+    gitStageLogsDeleted,
     d1OpsDeleted,
     cellOpsDeleted,
     expiredD1OpsDeleted,
     expiredCellOpsDeleted,
     metricsDeleted,
+    resourceHistoryDeleted,
     assetManifestsDeleted: assetsResult.manifestsDeleted,
     assetObjectsDeleted: assetsResult.objectsDeleted,
     publicationsDeleted: publications.deletedRows,

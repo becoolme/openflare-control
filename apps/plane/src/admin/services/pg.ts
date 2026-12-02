@@ -116,9 +116,9 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
   app.delete('/api/v1/cells/:cellId/pg/:pgId', async (c) => {
     const cell = c.req.param('cellId')
     const pgId = parse(resourceId, c.req.param('pgId'))
-    return withAdvisoryLocks(deps, [`pg:vrtpg:${pgId}`], async () => {
+    return withAdvisoryLocks(deps, [`pg:vrtpg:${pgId}`], async (lockClient) => {
       const [referenced] = await rows(
-        deps,
+        lockClient,
         `select 1
          from plane_workers w
          join plane_versions v on v.worker_id=w.id,
@@ -132,7 +132,7 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         [cell, `vrtpg:${pgId}`]
       )
       if (referenced) throw new VrtControlError(409, 'PG tenant is referenced by a version')
-      const deleted = await deps.pool.query(
+      const deleted = await lockClient.query(
         'delete from plane_pg_tenants where pg_id=$1 and cluster_id=$2',
         [pgId, cell]
       )
@@ -163,8 +163,8 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
       )
     }
     const pgId = parse(resourceId, c.req.param('pgId'))
-    return withAdvisoryLocks(deps, [`pg:vrtpg:${pgId}`], async () => {
-      const updated = await deps.pool.query(
+    return withAdvisoryLocks(deps, [`pg:vrtpg:${pgId}`], async (lockClient) => {
+      const updated = await lockClient.query(
         `update plane_pg_tenants
             set endpoint=coalesce($3, endpoint),
                 tenant_slug=coalesce($4, tenant_slug),
@@ -180,7 +180,9 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         ]
       )
       if (updated.rowCount === 0) throw new VrtControlError(404, 'PG tenant not found')
-      const [tenant] = await rows(deps, 'select * from plane_pg_tenants where pg_id=$1', [pgId])
+      const [tenant] = await rows(lockClient, 'select * from plane_pg_tenants where pg_id=$1', [
+        pgId,
+      ])
       return c.json({ data: { pgTenant: publicPgTenant(tenant as Record<string, unknown>) } })
     })
   })

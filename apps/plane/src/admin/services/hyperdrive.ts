@@ -129,9 +129,9 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
   app.delete('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId', async (c) => {
     const cell = c.req.param('cellId')
     const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
-    return withAdvisoryLocks(deps, [`hyperdrive:vrtdb:${hyperdriveId}`], async () => {
+    return withAdvisoryLocks(deps, [`hyperdrive:vrtdb:${hyperdriveId}`], async (lockClient) => {
       const [referenced] = await rows(
-        deps,
+        lockClient,
         `select 1
          from plane_workers w
          join plane_versions v on v.worker_id=w.id,
@@ -145,7 +145,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         [cell, `vrtdb:${hyperdriveId}`]
       )
       if (referenced) throw new VrtControlError(409, 'Hyperdrive is referenced by a version')
-      const deleted = await deps.pool.query(
+      const deleted = await lockClient.query(
         'delete from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
         [hyperdriveId, cell]
       )

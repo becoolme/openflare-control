@@ -100,6 +100,265 @@ maybe('management API e2e', () => {
     return { status: res.status, body: text ? JSON.parse(text) : null }
   }
 
+  it('keeps proxy credentials scoped to a cell and admits only the verified mount incarnation', async () => {
+    const owner = 'proxy-' + suffix
+    const name = 'proxy-' + suffix
+    const root = base + '/r2/buckets'
+    await call('POST', '/api/v1/teams', { teamId: owner, name: owner })
+    const credentials = { accessKeyId: 'fixture-id', secretAccessKey: 'fixture-secret' }
+    const backend = {
+      type: 's3',
+      bucket: 'fixture-remote',
+      region: 'us-east-1',
+      prefix: 'tests/' + suffix + '/',
+      credentials,
+    }
+    const create = (bucketName: string, config = backend) =>
+      call('POST', root, { teamId: owner, bucketName, backend: config })
+    const transient = await call('POST', base + '/r2/backend-tests', {
+      teamId: owner,
+      backend,
+      writeTest: true,
+    })
+    expect(transient.status).toBe(202)
+    expect((await create(name)).status).toBe(409)
+    const {
+      rows: [temp],
+    } = await pool.query(
+      'select m.bucket_id,o.seq,o.payload from plane_r2_mounts m join plane_cell_ops o on o.id=m.probe_id::text where o.id=$1',
+      [transient.body.data.opId]
+    )
+    expect(temp.payload.writeTest).toBe(true)
+    expect(JSON.stringify(temp.payload)).not.toContain(credentials.secretAccessKey)
+    expect((await call('GET', root + '?teamId=' + owner)).body.data.buckets).toHaveLength(0)
+    await call('POST', '/api/internal/clusters/' + cell + '/vrt/cell-ops/ack', {
+      acks: [
+        {
+          seq: Number(temp.seq),
+          status: 'DONE',
+          result: { reachable: true, empty: true, readWrite: true },
+        },
+      ],
+    })
+    expect(
+      (await pool.query('select 1 from plane_r2_mounts where bucket_id=$1', [temp.bucket_id]))
+        .rowCount
+    ).toBe(0)
+    const first = await create(name)
+    expect(first.status).toBe(201)
+    const id = first.body.data.bucket.bucket_id
+    expect(id).toMatch(/^ofp-[0-9a-f]{26}$/)
+    expect((await create(name)).body.data.bucket.bucket_id).toBe(id)
+    expect((await create(name, { ...backend, region: 'us-west-2' })).status).toBe(409)
+    expect((await create(name + '-b', { ...backend, prefix: backend.prefix + 'b/' })).status).toBe(
+      409
+    )
+    const path = '/api/internal/clusters/' + cell + '/vrt/r2-mounts/'
+    const resolve = (key: string, team = owner) => call('GET', path + key + '?team=' + team)
+    expect((await resolve(id)).status).toBe(404)
+    expect(
+      (await call('POST', root + '/' + name + '/ops', { kind: 'R2_LIST', payload: {} })).status
+    ).toBe(409)
+    expect((await call('GET', root + '/' + name + '/stats')).status).toBe(409)
+    const probe = async () =>
+      (
+        await pool.query(
+          'select m.*,o.seq from plane_r2_mounts m join plane_cell_ops o on o.id=m.probe_id::text where m.bucket_id=$1',
+          [id]
+        )
+      ).rows[0]
+    const initial = await probe()
+    expect(initial.credentials).not.toContain(credentials.secretAccessKey)
+    expect((await resolve(initial.probe_key, 'unrelated')).status).toBe(404)
+    expect((await resolve(initial.probe_key)).body.secretAccessKey).toBe(
+      credentials.secretAccessKey
+    )
+    const ack = async (seq: string, reachable: boolean) =>
+      call('POST', '/api/internal/clusters/' + cell + '/vrt/cell-ops/ack', {
+        acks: [
+          {
+            seq: Number(seq),
+            status: reachable ? 'DONE' : 'FAILED',
+            result: { reachable, empty: true, readWrite: reachable },
+          },
+        ],
+      })
+    await ack(initial.seq, true)
+    expect((await resolve(id)).body.region).toBe('us-east-1')
+    const rotate = () =>
+      call('POST', root + '/' + name + '/probe', {
+        credentials: { ...credentials, secretAccessKey: 'replacement' },
+      })
+    await rotate()
+    const older = await probe()
+    await rotate()
+    const newer = await probe()
+    await ack(older.seq, true)
+    await ack(newer.seq, false)
+    expect((await resolve(id)).body.secretAccessKey).toBe(credentials.secretAccessKey)
+    await rotate()
+    const superseded = await probe()
+    await call('POST', root + '/' + name + '/probe', {})
+    const readOnly = await probe()
+    expect((await resolve(readOnly.probe_key)).body.secretAccessKey).toBe(
+      credentials.secretAccessKey
+    )
+    await ack(superseded.seq, true)
+    await ack(readOnly.seq, true)
+    expect((await resolve(id)).body.secretAccessKey).toBe(credentials.secretAccessKey)
+    await rotate()
+    await ack((await probe()).seq, true)
+    expect((await resolve(id)).body.secretAccessKey).toBe('replacement')
+    expect(JSON.stringify((await call('GET', root)).body)).not.toContain('replacement')
+    const detach = async (emptyUploads: boolean) => {
+      const request = await call('DELETE', root + '/' + name)
+      expect(request.status).toBe(202)
+      expect((await create(name)).body.data.bucket.backend_state).toBe('detaching')
+      const {
+        rows: [op],
+      } = await pool.query('select seq from plane_cell_ops where id=$1', [request.body.data.opId])
+      expect((await resolve(id)).status).toBe(404)
+      await call('POST', '/api/internal/clusters/' + cell + '/vrt/cell-ops/ack', {
+        acks: [{ seq: Number(op.seq), status: 'DONE', result: { emptyUploads } }],
+      })
+    }
+    await detach(false)
+    expect((await resolve(id)).body.secretAccessKey).toBe('replacement')
+    await detach(true)
+    expect((await resolve(id)).status).toBe(404)
+    expect((await create(name)).status).toBe(409)
+  })
+
+  it('paginates matching worker logs without losing timestamp ties and tails newer inserts', async () => {
+    const target = `${cell}-log-page`
+    try {
+      await pool.query(
+        `insert into plane_logs (cell_id,worker_id,seq,ts_ms,level,message)
+        values ($1,'a:x',1,100,'warn','disk 100%'),($1,'a:x',2,100,'warn','Disk 100%'),
+        ($1,'b:x',3,100,'warn','disk 100%'),($1,'a:x',4,101,'info','disk 100%')`,
+        [target]
+      )
+      const path = `/api/v1/cells/${target}/logs?workerId=a:x&level=warn&q=100%25&since=99&until=100&limit=1`
+      const first = await call('GET', path)
+      expect(first.status).toBe(200)
+      expect(first.body.data.logs.map((r: { seq: number }) => r.seq)).toEqual([2])
+      const next = await call('GET', path + '&before=' + first.body.data.nextCursor)
+      expect(next.body.data.logs.map((r: { seq: number }) => r.seq)).toEqual([1])
+      expect(next.body.data.nextCursor).toBeNull()
+      await pool.query(
+        `insert into plane_logs(cell_id,worker_id,seq,ts_ms,level,message)
+        values($1,'a:x',5,99,'warn','Disk 100%')`,
+        [target]
+      )
+      const tail = await call('GET', path + '&afterId=' + first.body.data.logs[0].id)
+      expect(tail.body.data.logs.map((r: { seq: number }) => r.seq)).toEqual([5])
+      for (const invalid of [
+        'before=garbage',
+        'afterId=9999999999999999999',
+        'before=2:1&afterId=1',
+        'limit=bad',
+      ]) {
+        expect((await call('GET', `/api/v1/cells/${target}/logs?${invalid}`)).status).toBe(400)
+      }
+    } finally {
+      await pool.query('delete from plane_logs where cell_id=$1', [target])
+    }
+  })
+
+  it('never exposes a higher tail id while an earlier upload for the same cell is pending', async () => {
+    const workerId = team + ':commit-order'
+    const blocker = await pool.connect()
+    const push = (seq: number) =>
+      call('POST', '/api/internal/clusters/' + cell + '/vrt/logs', {
+        records: [{ workerId, seq, tsMs: 42 }],
+      })
+    const timeline = '/api/v1/cells/' + cell + '/logs?workerId=' + workerId
+    try {
+      await blocker.query('begin')
+      const pid = (await blocker.query('select pg_backend_pid() as pid')).rows[0].pid
+      await blocker.query(
+        'insert into plane_logs(cell_id,worker_id,seq,ts_ms) values ($1,$2,1,42)',
+        [cell, workerId]
+      )
+      const first = push(1)
+      async function waitingOn(pid: number) {
+        const wait = await pool.query(
+          'select pid from pg_stat_activity where $1=any(pg_blocking_pids(pid))',
+          [pid]
+        )
+        return wait.rows[0]?.pid as number | undefined
+      }
+      await expect.poll(() => waitingOn(pid)).toBeTypeOf('number')
+      const firstWriter = (await waitingOn(pid))!
+      let secondFinished = false
+      const second = push(2).then((result) => {
+        secondFinished = true
+        return result
+      })
+      // A regressed writer may finish here instead of waiting for the first.
+      await expect
+        .poll(async () => secondFinished || Boolean(await waitingOn(firstWriter)))
+        .toBe(true)
+      const interim = (await call('GET', timeline + '&afterId=0')).body.data.logs
+      const cursor = interim.at(-1)?.id ?? '0'
+      await blocker.query('rollback')
+      expect((await first).body.data.accepted).toBe(1)
+      expect((await second).body.data.accepted).toBe(1)
+      const rest = (await call('GET', timeline + '&afterId=' + cursor)).body.data.logs
+      expect([...interim, ...rest].map((record) => record.seq)).toEqual([1, 2])
+    } finally {
+      await blocker.query('rollback')
+      blocker.release()
+    }
+  })
+
+  it('drains concurrent pod uploads across pages and resumes after replay without gaps', async () => {
+    const workerId = team + ':tail'
+    const path = '/api/v1/cells/' + cell + '/logs?workerId=' + workerId + '&limit=73'
+    const upload = (podId: string) => {
+      const records = Array.from({ length: 300 }, (_, seq) => ({
+        workerId,
+        seq,
+        tsMs: 9000 - seq,
+        message: podId + '-' + seq,
+      }))
+      return call('POST', '/api/internal/clusters/' + cell + '/vrt/logs', {
+        podId,
+        bootId: podId,
+        records: [null, ...records],
+      })
+    }
+    let cursor = '0'
+    const seen = new Set<string>()
+    async function drainPage() {
+      const response = await call('GET', path + '&afterId=' + cursor)
+      expect(response.status).toBe(200)
+      for (const record of response.body.data.logs) {
+        expect(BigInt(record.id)).toBeGreaterThan(BigInt(cursor))
+        expect(seen.has(record.message)).toBe(false)
+        seen.add(record.message)
+        cursor = record.id
+      }
+      return response.body.data.hasMore
+    }
+    const pods = ['east', 'north', 'west']
+    let finished = false
+    const writes = Promise.all(pods.map(upload)).finally(() => {
+      finished = true
+    })
+    do {
+      await drainPage()
+    } while (!finished)
+    for (const result of await writes) {
+      expect(result.body.data).toEqual({ accepted: 300, dropped: 1 })
+    }
+    expect((await upload('east')).body.data).toEqual({ accepted: 0, dropped: 301 })
+    while (await drainPage()) {
+      /* Resume from the last observed id. */
+    }
+    expect(seen.size).toBe(900)
+  })
+
   it('runs the full resource lifecycle over HTTP', async () => {
     // cell + worker
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
@@ -215,7 +474,15 @@ maybe('management API e2e', () => {
     })
     expect(desired.status).toBe(200)
     const envelope = (await desired.json()) as {
-      payload: { tenants: { tenantId: string; workers: { workerId: string }[] }[] }
+      payload: {
+        tenants: {
+          tenantId: string
+          workers: {
+            workerId: string
+            bindings: { type: string; name: string; varRef?: string; secretRef?: string }[]
+          }[]
+        }[]
+      }
       payloadDigest: string
       envelopeDigest?: string
     }
@@ -227,11 +494,14 @@ maybe('management API e2e', () => {
     const inputs = (await render.json()) as {
       tenants: Record<string, { vars: Record<string, string>; secrets: Record<string, string> }>
     }
-    expect(inputs.tenants[team]!.vars.GREETING).toBe('hi')
-    expect(inputs.tenants[team]!.secrets.API_KEY).toBe('super-secret')
+    const bindings = envelope.payload.tenants[0]!.workers[0]!.bindings
+    const varRef = bindings.find((b) => b.type === 'var' && b.name === 'GREETING')!.varRef!
+    const secretRef = bindings.find((b) => b.type === 'secret' && b.name === 'API_KEY')!.secretRef!
+    expect(inputs.tenants[team]!.vars[varRef]).toBe('hi')
+    expect(inputs.tenants[team]!.secrets[secretRef]).toBe('super-secret')
     const adminInputs = await call('GET', `${base}/render-inputs`)
     expect(adminInputs.status).toBe(200)
-    expect(adminInputs.body.data.tenants[team].secrets.API_KEY).toBe('super-secret')
+    expect(adminInputs.body.data.tenants[team].secrets[secretRef]).toBe('super-secret')
 
     // ACK from the cell; the management read sees APPLIED. The digests are
     // server-recorded publication fields (exactly what the cell echoes back).

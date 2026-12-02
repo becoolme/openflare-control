@@ -88,7 +88,7 @@ maybe('ops CLI against Postgres', () => {
     const digest = sha256('cli-smoke-bundle')
     const res = await cli(
       'seed.ts',
-      [...seedArgs(cell, team, `w-${suffix}`, digest), '--secret', 'API_KEY'],
+      [...seedArgs(cell, team, `w-${suffix}`, digest, `cli-v1-${suffix}`), '--secret', 'API_KEY'],
       env
     )
     expect(res.stdout).toContain('published revision')
@@ -102,7 +102,11 @@ maybe('ops CLI against Postgres', () => {
     await expect(
       cli(
         'seed.ts',
-        [...seedArgs(cell, team, `w2-${suffix}`, digest, 'v2'), '--secret', 'API_KEY=x'],
+        [
+          ...seedArgs(cell, team, `w2-${suffix}`, digest, `cli-v2-${suffix}`),
+          '--secret',
+          'API_KEY=x',
+        ],
         env
       )
     ).rejects.toMatchObject({ stderr: expect.stringContaining('takes a KEY only') })

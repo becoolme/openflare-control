@@ -4,14 +4,19 @@
 //
 //   node scripts/cut-release.mjs v0.7.5           validate, tag, push
 //   node scripts/cut-release.mjs v0.7.5 --check   validate only, no side effects
-//   node scripts/cut-release.mjs v0.7.5 --verify  post-publish anonymous GHCR verification
+//   node scripts/cut-release.mjs v0.7.5 --verify  post-publish verification:
+//                                                 anonymous GHCR pulls plus the
+//                                                 installer asset contract on the
+//                                                 GitHub release
 //   node scripts/cut-release.mjs v0.7.5 --yes     skip the confirmation prompt
 //
 // The editorial parts stay manual: bump packages/control's version and turn
 // the CHANGELOG "unreleased" entry into the release version in the final PR
 // before running this. Everything mechanical is validated or executed here.
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import {
   isStableVersion,
@@ -24,6 +29,12 @@ import {
   ghcrRepository,
   queryReleaseUpdate,
 } from '../apps/updater/lib/registry.mjs'
+import { packageInstaller } from './release/package-installer.mjs'
+import {
+  parseGitHubRemote,
+  verifyReleaseInstallerAssets,
+} from './release/lib/installer-release.mjs'
+import { readOpenflareCliPin } from './release/resolve-openflare-cli-pin.mjs'
 
 const REGISTRY = 'ghcr.io/becoolme'
 
@@ -65,6 +76,45 @@ if (VERIFY) {
   }
   if (missing)
     fail(`${missing} image(s) not anonymously pullable — the update check would fail for users`)
+
+  // Installer asset contract: the release must carry a self-contained
+  // install.sh plus install.sh.sha256, the sha256 must match the asset, and
+  // the embedded OPENFLARE_INSTALLER_RELEASE_TAG must be exactly this tag.
+  const remoteUrl = git(['remote', 'get-url', 'origin'])
+  const githubRepo = parseGitHubRemote(remoteUrl)
+  if (!githubRepo) {
+    fail(`origin remote ${remoteUrl} is not a github.com remote — cannot verify release assets`)
+  }
+  // The deterministic bundle is reproducible from the tag's own git blobs,
+  // so the published asset can additionally be byte-compared against a local
+  // repackaging. A missing local tag object is an environment limitation,
+  // not a release defect — the other asset checks still hard-fail.
+  let expectedBundle = null
+  try {
+    git(['fetch', '--tags', 'origin'])
+    expectedBundle = packageInstaller({ tag, gitRef: tag }).bundle
+  } catch (error) {
+    console.error(
+      `release: WARN — cannot repackage ${tag} from local git objects (${error.message}); byte reproducibility will not be verified`
+    )
+  }
+  const assetReport = await verifyReleaseInstallerAssets({
+    ...githubRepo,
+    tag,
+    fetchImpl: fetch,
+    expectedBundle,
+  })
+  for (const warning of assetReport.warnings) console.error(`release: WARN — ${warning}`)
+  if (!assetReport.ok) {
+    for (const error of assetReport.errors) console.error(`release: MISSING — ${error}`)
+    fail(
+      `installer assets of ${tag} failed verification — the release is incomplete; do not announce. ` +
+        'Re-run the release-assets job or republish the assets before users can install this tag'
+    )
+  }
+  ok(
+    `install.sh + install.sh.sha256 verified on the ${tag} release (sha256 ${assetReport.sha256?.slice(0, 12)}…, embedded tag matches${expectedBundle ? ', byte-identical to local repackaging' : ''}, ${assetReport.digestCount} image digests recorded)`
+  )
 
   const view = await queryReleaseUpdate({
     registry: REGISTRY,
@@ -142,6 +192,60 @@ if (unique[0] !== tag) {
 }
 ok(`compose default tag is ${tag} across all ${defaults.length} services`)
 
+// gitdeploy image publication is part of the same release train. Validate the
+// exact artifact-capable CLI pin before tagging so a pending upstream pin fails
+// here, not after a partially published release workflow run.
+try {
+  const cliPin = readOpenflareCliPin(process.cwd())
+  if (cliPin.OPENFLARE_CLI_AVAILABILITY !== 'upstream-fetchable') {
+    fail(
+      `artifact-capable of CLI pin ${cliPin.OPENFLARE_CLI_COMMIT} is marked ${cliPin.OPENFLARE_CLI_AVAILABILITY}; land the upstream openflare branch and flip the lock before cutting a release`
+    )
+  }
+  ok(
+    `artifact-capable of CLI pin is explicit and upstream-fetchable (${cliPin.OPENFLARE_CLI_COMMIT})`
+  )
+} catch (error) {
+  if (String(error?.message ?? error).startsWith('artifact-capable of CLI pin')) throw error
+  fail(
+    `artifact-capable of CLI lock is invalid: ${error instanceof Error ? error.message : String(error)}`
+  )
+}
+
+// Installer asset contract (docs/one-click-installation.zh-CN.md §11.1/§17):
+// this tag must be able to publish a self-contained install.sh whose embedded
+// OPENFLARE_INSTALLER_RELEASE_TAG is exactly the release tag. Packaging is
+// deterministic and validated against the working tree — which is clean and
+// synced at this point, so it is exactly what the tag will contain. Failing
+// here costs nothing; failing in the publish workflow costs a broken release.
+const packagingProbe = mkdtempSync(join(tmpdir(), 'openflare-release-probe-'))
+try {
+  const probe = packageInstaller({ tag, outDir: packagingProbe })
+  ok(
+    `installer packages into a self-contained install.sh aligned with ${tag} (${probe.moduleCount} modules, sha256 ${probe.sha256.slice(0, 12)}…)`
+  )
+} catch (error) {
+  fail(`installer packaging contract is broken — fix it before tagging: ${error.message}`)
+} finally {
+  rmSync(packagingProbe, { recursive: true, force: true })
+}
+
+// The publish wiring must still be present in the release workflow, or the
+// assets validated above would never reach the release.
+const releaseWorkflow = readFileSync('.github/workflows/release-images.yml', 'utf8')
+const missingWiring = [
+  'scripts/release/package-installer.mjs',
+  'install.sh.sha256',
+  'gh release upload',
+  'release-assets:',
+].filter((marker) => !releaseWorkflow.includes(marker))
+if (missingWiring.length) {
+  fail(
+    `release-images.yml no longer publishes installer assets (missing: ${missingWiring.join(', ')}) — restore the release-assets wiring before tagging`
+  )
+}
+ok('release-images.yml still publishes the installer asset contract')
+
 if (CHECK) {
   ok('all validations passed (--check, no side effects)')
   process.exit(0)
@@ -166,6 +270,7 @@ ok(`${tag} pushed — the Release images workflow is now building the train`)
 console.log(`
 next:
   1. watch the publish:  gh run list --workflow release-images.yml --limit 1
+     (the release-assets job then publishes install.sh, install.sh.sha256
+     and image-digests.txt onto the ${tag} release)
   2. when it completes:  node scripts/cut-release.mjs ${tag} --verify
-  3. for arm64:          gh workflow run release-images.yml --ref ${tag} -f platform=linux/arm64
 `)

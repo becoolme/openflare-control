@@ -1,9 +1,29 @@
+import { randomBytes } from 'node:crypto'
+import { Resolver } from 'node:dns/promises'
 import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
-import { type AdminDeps, hostname, key, parse, readJson, rows, workerId } from './context.js'
-import { autoPublishCell } from '../publish.js'
+import {
+  type AdminDeps,
+  claimHostname,
+  defaultHostnameFor,
+  hostname,
+  key,
+  normalizeHostname,
+  parse,
+  readJson,
+  rows,
+  validateCustomHostname,
+  workerId,
+} from './context.js'
+import { runPlaneCellClientTransaction } from '../store.js'
+import { assertHostnameWritesSafe } from '../hostnames.js'
+import {
+  lockWorkerEnvBeforeCell,
+  mutateCellAndPublish,
+  publishCellInTransaction,
+} from '../publish.js'
 
 async function assertEnvNameAvailable(
   client: PoolClient,
@@ -90,38 +110,45 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     const k = c.req.param('key')
     parse(key, k)
     const body = parse(z.object({ value: z.string() }).strict(), await readJson(c))
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      // Serialize env-name claims per worker: the cross-table check and the
-      // insert must hold the same lock or a var and a secret can race into
-      // the same name.
-      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-env:${worker(c)}`])
-      await assertEnvNameAvailable(client, worker(c), k, 'var')
-      await client.query(
-        `insert into plane_vars (worker_id, key, value) values ($1,$2,$3)
-         on conflict (worker_id, key) do update set value=excluded.value`,
-        [worker(c), k, body.value]
-      )
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))
-    return c.json({ data: { key: k, value: body.value, revision } })
+    const mutation = await mutateCellAndPublish(
+      deps,
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: worker(c), requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(worker(c)),
+      },
+      async (client) => {
+        await assertEnvNameAvailable(client, worker(c), k, 'var')
+        await client.query(
+          `insert into plane_vars (worker_id, key, value) values ($1,$2,$3)
+           on conflict (worker_id, key) do update set value=excluded.value`,
+          [worker(c), k, body.value]
+        )
+      }
+    )
+    return c.json({ data: { key: k, value: body.value, revision: mutation.revision } })
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars/:key', async (c) => {
     await assertWorkerOnCell(c)
-    await deps.pool.query('delete from plane_vars where worker_id=$1 and key=$2', [
-      worker(c),
-      c.req.param('key'),
-    ])
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))
-    return c.json({ data: { deleted: true, revision } })
+    const id = worker(c)
+    const mutation = await mutateCellAndPublish(
+      deps,
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: id, requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) => {
+        await client.query('delete from plane_vars where worker_id=$1 and key=$2', [
+          id,
+          c.req.param('key'),
+        ])
+      }
+    )
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets', async (c) => {
@@ -137,35 +164,73 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     const k = c.req.param('key')
     parse(key, k)
     const body = parse(z.object({ value: z.string() }).strict(), await readJson(c))
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plane-env:${worker(c)}`])
-      await assertEnvNameAvailable(client, worker(c), k, 'secret')
-      await client.query(
-        `insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)
-         on conflict (worker_id, key) do update set value=excluded.value`,
-        [worker(c), k, deps.secrets.encrypt(body.value)]
-      )
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))
-    return c.json({ data: { key: k, revision } })
+    const mutation = await mutateCellAndPublish(
+      deps,
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: worker(c), requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(worker(c)),
+      },
+      async (client) => {
+        await assertEnvNameAvailable(client, worker(c), k, 'secret')
+        await client.query(
+          `insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)
+           on conflict (worker_id, key) do update set value=excluded.value`,
+          [worker(c), k, deps.secrets.encrypt(body.value)]
+        )
+      }
+    )
+    return c.json({ data: { key: k, revision: mutation.revision } })
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key', async (c) => {
     await assertWorkerOnCell(c)
-    await deps.pool.query('delete from plane_secrets where worker_id=$1 and key=$2', [
-      worker(c),
-      c.req.param('key'),
-    ])
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))
-    return c.json({ data: { deleted: true, revision } })
+    const id = worker(c)
+    const mutation = await mutateCellAndPublish(
+      deps,
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: id, requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(id),
+      },
+      async (client) => {
+        await client.query('delete from plane_secrets where worker_id=$1 and key=$2', [
+          id,
+          c.req.param('key'),
+        ])
+      }
+    )
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
+  })
+
+  /**
+   * Cell-wide view of custom hostnames needing their own certificate: verified,
+   * route-enabled, and outside the platform wildcard's single-label coverage.
+   * The TLS materializer consumes this — platform-suffix hostnames are already
+   * covered by the DNS-01 wildcard and must not burn per-host ACME budget.
+   */
+  app.get('/api/v1/cells/:cellId/hostnames/external', async (c) => {
+    const cell = c.req.param('cellId')
+    const base = deps.defaultWorkerDomain?.toLowerCase()
+    const list = await rows(
+      deps,
+      `select distinct h.hostname from plane_hostnames h
+         join plane_workers w on w.id=h.worker_id
+        where w.cluster_id=$1 and h.kind='CUSTOM' and h.status='VERIFIED' and h.route_enabled
+        order by h.hostname`,
+      [cell]
+    )
+    const hostnames = list
+      .map((r) => String(r.hostname).toLowerCase())
+      .filter((hostname) => {
+        if (!base) return true
+        if (!hostname.endsWith('.' + base)) return true
+        // Single-label subdomains of the platform base are wildcard-covered.
+        return hostname.slice(0, -(base.length + 1)).includes('.')
+      })
+    return c.json({ data: { hostnames } })
   })
 
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames', async (c) => {
@@ -177,26 +242,180 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     ])
     if (!row) throw new VrtControlError(404, 'Worker not found')
     const body = parse(z.object({ hostname }).strict(), await readJson(c))
-    if (await deps.store.isHostnameTaken(body.hostname, { excludeWorkerId: id })) {
-      throw new VrtControlError(409, 'Hostname already claimed', 'VRT_HOSTNAME_TAKEN')
-    }
-    await deps.pool.query(
-      `insert into plane_hostnames (id, hostname, worker_id) values ($1,$2,$3)
-       on conflict (hostname, worker_id) do nothing`,
-      [`${id}:${body.hostname}`, body.hostname, id]
+    const normalized = validateCustomHostname(body.hostname, {
+      workerBaseDomain: deps.defaultWorkerDomain,
+      reservedWorkerLabels: deps.reservedWorkerLabels,
+    })
+    const mutation = await mutateCellAndPublish(
+      deps,
+      { cellId: cell, cause: 'CONFIG', publish: false },
+      async (client) => {
+        const claim = await claimHostname(client, {
+          workerId: id,
+          hostname: normalized,
+          status: 'PENDING',
+          kind: 'CUSTOM',
+        })
+        if (claim.kind === 'MANAGED') return { status: claim.status }
+        const [challenge] = (
+          await client.query(
+            `update plane_hostnames set
+           verification_token=case when verification_expires_at > now() then verification_token else $2 end,
+           verification_expires_at=case when verification_expires_at > now() then verification_expires_at else now()+interval '24 hours' end
+         where id=$1 and verified_at is null returning verification_token, verification_expires_at`,
+            [claim.id, randomBytes(24).toString('base64url')]
+          )
+        ).rows
+        return {
+          status: claim.status,
+          ...(challenge
+            ? {
+                verification: {
+                  name: `_openflare.${normalized}`,
+                  value: challenge.verification_token,
+                  expiresAt: challenge.verification_expires_at,
+                },
+              }
+            : {}),
+        }
+      }
     )
-    const revision = await autoPublishCell(deps, cell, 'CONFIG', id)
-    return c.json({ data: { hostname: body.hostname, revision } }, 201)
+    return c.json({ data: { hostname: normalized, ...mutation.result, revision: null } }, 201)
+  })
+
+  app.post(
+    '/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames/:hostname/verify',
+    async (c) => {
+      await assertWorkerOnCell(c)
+      const id = worker(c)
+      const cell = c.req.param('cellId')
+      const host = normalizeHostname(c.req.param('hostname'))
+      const [challenge] = await rows(
+        deps,
+        `select id, verification_token from plane_hostnames
+      where worker_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
+        [id, host]
+      )
+      if (!challenge?.verification_token)
+        throw new VrtControlError(409, 'Attach this hostname to request a current TXT record')
+      let records: string[][]
+      try {
+        const name = `_openflare.${host}`
+        records = deps.resolveHostnameTxt
+          ? await deps.resolveHostnameTxt(name)
+          : await new Resolver({ timeout: 2000, tries: 2 }).resolveTxt(name)
+      } catch {
+        throw new VrtControlError(409, 'TXT record unavailable. Check DNS and retry.')
+      }
+      if (!records.some((r) => r.join('') === challenge.verification_token))
+        throw new VrtControlError(409, 'TXT record does not match')
+      const { revision } = await mutateCellAndPublish(
+        deps,
+        {
+          cellId: cell,
+          cause: 'CONFIG',
+          target: { workerId: id, requestTeamId: c.req.param('teamId') },
+        },
+        async (client) => {
+          const updated = await client.query(
+            `update plane_hostnames set status='VERIFIED', verified_at=now(),
+        last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null
+        where id=$1 and worker_id=$2 and verification_token=$3 and verification_expires_at > now()`,
+            [challenge.id, id, challenge.verification_token]
+          )
+          if (!updated.rowCount)
+            throw new VrtControlError(409, 'Verification changed. Refresh the hostname.')
+        }
+      )
+      return c.json({ data: { hostname: host, status: 'VERIFIED', revision } })
+    }
+  )
+
+  app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/default-hostname', async (c) => {
+    const { cellId, teamId, name } = c.req.param()
+    const id = worker(c)
+    const body = parse(z.object({ hostname, enabled: z.boolean() }).strict(), await readJson(c))
+    const host = normalizeHostname(body.hostname)
+    const data = await runPlaneCellClientTransaction(
+      deps.pool,
+      cellId,
+      async (tx, client) => {
+        const owner = await client.query(
+          'select 1 from plane_workers where id=$1 and cluster_id=$2 for share',
+          [id, cellId]
+        )
+        if (!owner.rowCount) throw new VrtControlError(404, 'Worker not found')
+        await assertHostnameWritesSafe(client)
+        const existing = (
+          await client.query(
+            'select kind,route_enabled,route_revision from plane_hostnames where worker_id=$1 and hostname=$2 for update',
+            [id, host]
+          )
+        ).rows[0]
+        if (existing && existing.kind !== 'MANAGED')
+          throw new VrtControlError(409, 'This hostname is attached as a custom domain')
+        if (!existing && defaultHostnameFor(deps, name) !== host)
+          throw new VrtControlError(404, 'Managed hostname not found')
+        if ((!existing && !body.enabled) || existing?.route_enabled === body.enabled) {
+          return {
+            hostname: host,
+            enabled: body.enabled,
+            revision: existing?.route_revision == null ? null : Number(existing.route_revision),
+          }
+        }
+        if (!existing)
+          await claimHostname(client, {
+            workerId: id,
+            hostname: host,
+            status: 'VERIFIED',
+            kind: 'MANAGED',
+          })
+        await client.query(
+          'update plane_hostnames set route_enabled=$3 where worker_id=$1 and hostname=$2',
+          [id, host, body.enabled]
+        )
+        const revision = deps.signing
+          ? await publishCellInTransaction(tx, {
+              cellId,
+              requestTeamId: teamId,
+              workerId: id,
+              cause: 'CONFIG',
+              signing: deps.signing,
+            })
+          : null
+        await client.query(
+          'update plane_hostnames set route_revision=$3 where worker_id=$1 and hostname=$2',
+          [id, host, revision]
+        )
+        return { hostname: host, enabled: body.enabled, revision }
+      },
+      { beforeCellLock: lockWorkerEnvBeforeCell(id) }
+    )
+    return c.json({ data })
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames/:hostname', async (c) => {
     await assertWorkerOnCell(c)
-    const deleted = await deps.pool.query(
-      'delete from plane_hostnames where worker_id=$1 and hostname=$2',
-      [worker(c), c.req.param('hostname')]
+    // Deletion is not a new claim: canonicalize the lookup without applying
+    // create-time reserved-label policy, so a legacy reserved row can still
+    // be removed through the same API.
+    const normalized = normalizeHostname(c.req.param('hostname'))
+    const mutation = await mutateCellAndPublish(
+      deps,
+      {
+        cellId: c.req.param('cellId'),
+        cause: 'CONFIG',
+        target: { workerId: worker(c), requestTeamId: c.req.param('teamId') },
+        beforeCellLock: lockWorkerEnvBeforeCell(worker(c)),
+      },
+      async (client) => {
+        const deleted = await client.query(
+          'delete from plane_hostnames where worker_id=$1 and hostname=$2',
+          [worker(c), normalized]
+        )
+        if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hostname not found')
+      }
     )
-    if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hostname not found')
-    const revision = await autoPublishCell(deps, c.req.param('cellId'), 'CONFIG', worker(c))
-    return c.json({ data: { deleted: true, revision } })
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 }

@@ -1,6 +1,8 @@
+import { resolveMount } from './r2Mounts.js'
+import { storeCellReport } from './resourceHistory.js'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   VrtControlError,
   bundleKeyFor,
@@ -19,6 +21,8 @@ import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
 import { readBody, withAdvisoryLocks } from './admin/context.js'
+import { registerGitHubWebhook, resolveGitHubWebhookSecret } from './githubWebhook.js'
+import { resolveGitRunnerToken } from './gitRunnerAuth.js'
 
 const meterBatchSchema = z
   .object({
@@ -52,6 +56,12 @@ export interface AppDeps {
   bundleStore: BundleStore
   /** Management API token — required, distinct from every cell token. */
   adminToken?: string
+  /** Scoped trusted git-runner credential. Undefined uses the explicit admin-token transition fallback. */
+  gitRunnerToken?: string
+  /** Private URL of the trusted runner's read-only GitHub catalog. */
+  gitCatalogUrl?: string
+  /** Runner execution lease in milliseconds. */
+  gitRunnerLeaseMs?: number
   /** Needed by the management publish endpoint. */
   signing?: SnapshotSigningContext
   /** Refuse to buffer a bundle larger than this (default 128 MiB). */
@@ -62,10 +72,47 @@ export interface AppDeps {
   secrets: import('./secretsCipher.js').SecretsCipher
   /** When set, worker creation auto-attaches `<name>.<domain>` as a MANAGED
       hostname — a fresh worker is browsable with zero extra steps. */
+  resolveHostnameTxt?: (name: string) => Promise<string[][]>
   defaultWorkerDomain?: string
+  /** Replacement reserved-label set. Undefined uses the secure default set. */
+  reservedWorkerLabels?: readonly string[]
   /** Optional content-addressed asset store (shared with the cell provider). */
   assetStore?: import('./assetStore.js').AssetStore
+  /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
+  githubWebhookSecret?: string
+  /** Scoped backup-runner credential for /api/internal/backup. */
+  backupToken?: string
+  /** Read-only mount of the shared backup directory (artifact downloads). */
+  backupDir?: string
 }
+
+const backupJobCreateSchema = z
+  .object({ kind: z.enum(['manual', 'scheduled', 'pre-upgrade']).optional() })
+  .strict()
+const backupArtifactFile = z.string().regex(/^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz$/)
+const backupUploadReport = z
+  .object({
+    destinationId: z.string().min(1).max(40),
+    name: z.string().min(1).max(80),
+    status: z.enum(['done', 'failed']),
+    key: z.string().max(500).optional(),
+    error: z.string().max(1000).optional(),
+  })
+  .strict()
+const backupJobCompleteSchema = z
+  .object({
+    outcome: z.enum(['done', 'failed']),
+    artifact: z
+      .object({ file: backupArtifactFile, bytes: z.number().int().min(1), sha256: z.string() })
+      .strict()
+      .optional(),
+    error: z.string().max(4000).optional(),
+    // Per-destination offsite copy results. The artifact itself decides
+    // done/failed; uploads are best-effort copies honestly reported per
+    // destination so one flaky target neither blocks nor hides the others.
+    uploads: z.array(backupUploadReport).max(50).optional(),
+  })
+  .strict()
 
 const MAX_BODY = 16 * 1024
 
@@ -154,6 +201,7 @@ async function readJson(c: Context, maxBytes: number): Promise<unknown> {
 }
 
 export function createApp(deps: AppDeps): Hono {
+  const gitRunnerToken = resolveGitRunnerToken(deps.gitRunnerToken)
   const app = new Hono()
   // Every typed rejection (auth, schema, store) keeps its status instead of
   // turning into a 500 in Hono's default handler.
@@ -163,7 +211,202 @@ export function createApp(deps: AppDeps): Hono {
     await next()
   })
 
+  // Edge-router channel. Unlike the cell pull API there is no per-cell scope:
+  // the route index is edge-global by construction, so auth is a scoped edge
+  // token (sha256 lookup — the hash itself is the primary key, so a missing
+  // row is indistinguishable from a bad token and no comparison oracle exists).
+  app.use('/api/internal/edge/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    const header = c.req.header('authorization') ?? ''
+    const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    if (!got) throw new VrtControlError(401, 'Invalid edge token', 'VRT_EDGE_UNAUTHORIZED')
+    const hash = createHash('sha256').update(got).digest('hex')
+    const { rows: found } = await deps.pool.query(
+      'select 1 from plane_edge_tokens where token_hash=$1',
+      [hash]
+    )
+    if (found.length === 0) {
+      throw new VrtControlError(401, 'Invalid edge token', 'VRT_EDGE_UNAUTHORIZED')
+    }
+    await next()
+  })
+
+  // Backup-runner channel. One scoped bearer credential (shared-secret
+  // provisioning like the git-runner token) because exactly one consumer
+  // exists; the runner pulls work instead of the plane dialing out, same
+  // as every other internal integration. Execution is serialized by
+  // construction: claim takes the oldest pending row atomically and every
+  // enqueue path refuses while any job is active.
+  app.use('/api/internal/backup/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    const header = c.req.header('authorization') ?? ''
+    const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    const expectedToken = deps.backupToken ?? ''
+    const a = Buffer.from(createHash('sha256').update(got).digest('hex'))
+    const b = Buffer.from(createHash('sha256').update(expectedToken).digest('hex'))
+    if (got.length === 0 || expectedToken.length === 0 || !timingSafeEqual(a, b)) {
+      throw new VrtControlError(401, 'Invalid backup token', 'VRT_BACKUP_UNAUTHORIZED')
+    }
+    await next()
+  })
+
+  app.post('/api/internal/backup/jobs', async (c) => {
+    const body = backupJobCreateSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
+    if (!body.success) throw new VrtControlError(400, 'Invalid backup job request')
+    const busy = await deps.pool.query(
+      "select id from plane_backup_jobs where status in ('pending','running') limit 1"
+    )
+    if (busy.rows.length > 0) {
+      throw new VrtControlError(409, 'A backup job is already active', 'VRT_BACKUP_BUSY')
+    }
+    const id = randomBytes(13).toString('hex')
+    await deps.pool.query('insert into plane_backup_jobs (id, kind, status) values ($1,$2,$3)', [
+      id,
+      body.data.kind ?? 'scheduled',
+      'pending',
+    ])
+    return c.json({ data: { id } }, 201)
+  })
+
+  app.post('/api/internal/backup/jobs/claim', async (c) => {
+    // Single-statement atomic claim: the subselect locks one pending row
+    // (skip locked so concurrent runners never block), the update flips it
+    // to running in the same statement.
+    const claimed = await deps.pool.query(
+      `update plane_backup_jobs set status='running', started_at=now()
+        where id = (
+          select id from plane_backup_jobs where status='pending'
+          order by requested_at limit 1 for update skip locked
+        )
+        returning id, kind`
+    )
+    const job = claimed.rows[0] as { id: string; kind: string } | undefined
+    return c.json({ data: { job: job ? { id: job.id, kind: job.kind } : null } })
+  })
+
+  // The runner pulls its upload targets fresh at execution time — that is
+  // what makes destination changes dynamic: no runner restart, no env vars,
+  // and a destination deleted mid-flight simply stops receiving new copies.
+  // Plaintext secrets are deliberate here: this channel is the same trust
+  // domain as database access itself, and the scoped backup token already
+  // reads the entire control plane over pg_dump.
+  app.get('/api/internal/backup/destinations', async (c) => {
+    const list = await deps.pool.query(
+      'select * from plane_backup_destinations where enabled = true order by created_at asc limit 50'
+    )
+    return c.json({
+      data: {
+        destinations: list.rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          endpoint: r.endpoint,
+          bucket: r.bucket,
+          accessKey: r.access_key,
+          secretKey: deps.secrets.decrypt(String(r.secret_key)),
+          region: r.region,
+          prefix: r.prefix,
+        })),
+      },
+    })
+  })
+
+  app.post('/api/internal/backup/jobs/:id/complete', async (c) => {
+    const parsed = backupJobCompleteSchema.safeParse(await readJson(c, MAX_BODY))
+    if (!parsed.success) throw new VrtControlError(400, 'Invalid backup completion report')
+    const report = parsed.data
+    if (report.outcome === 'done' && !report.artifact) {
+      throw new VrtControlError(400, 'A done report requires artifact metadata')
+    }
+    if (report.artifact && !/^[0-9a-f]{64}$/.test(report.artifact.sha256)) {
+      throw new VrtControlError(400, 'artifact sha256 must be 64 lowercase hex chars')
+    }
+    const updated = await deps.pool.query(
+      `update plane_backup_jobs set status=$2, finished_at=now(),
+         artifact_file=$3, artifact_bytes=$4, artifact_sha256=$5, error=$6, uploads=$7
+        where id=$1 and status='running'`,
+      [
+        c.req.param('id'),
+        report.outcome === 'done' ? 'done' : 'failed',
+        report.artifact?.file ?? null,
+        report.artifact?.bytes ?? null,
+        report.artifact?.sha256 ?? null,
+        report.error ?? null,
+        JSON.stringify(report.uploads ?? []),
+      ]
+    )
+    if ((updated.rowCount ?? 0) === 0) {
+      throw new VrtControlError(
+        404,
+        'Backup job not found or not running',
+        'VRT_BACKUP_JOB_NOT_RUNNING'
+      )
+    }
+    return c.json({ data: { completed: true } })
+  })
+
+  // Retention pruning: the runner unlinks artifact files itself (it owns
+  // the directory write access) and drops the matching rows here — backup
+  // history is exactly the extant restore-point set plus unpruned failures.
+  app.delete('/api/internal/backup/jobs/:id', async (c) => {
+    const deleted = await deps.pool.query(
+      "delete from plane_backup_jobs where id=$1 and status in ('done','failed')",
+      [c.req.param('id')]
+    )
+    return c.json({ data: { deleted: (deleted.rowCount ?? 0) > 0 } })
+  })
+
+  // The route index the cell-router fleet polls: worker hostname → cell →
+  // upstream endpoint. Rows are the exact plane_hostnames binding set joined
+  // to placement; the version is a content digest so a poller can skip
+  // re-applying an unchanged index. Cells without registered endpoints stay
+  // visible — the router needs to tell "worker exists but its cell is not
+  // wired into the edge" apart from "no such worker".
+  app.get('/api/internal/edge/route-index', async (c) => {
+    const [cellsResult, routesResult] = await Promise.all([
+      deps.pool.query(
+        'select cell_id, endpoints, updated_at from plane_cell_endpoints order by cell_id'
+      ),
+      deps.pool.query(
+        `select h.hostname, h.worker_id, w.cluster_id as cell_id
+           from plane_hostnames h
+           join plane_workers w on w.id=h.worker_id
+          order by h.hostname`
+      ),
+    ])
+    const cells = cellsResult.rows.map((r) => ({
+      cellId: r.cell_id as string,
+      endpoints: (r.endpoints ?? []) as string[],
+      updatedAt: new Date(String(r.updated_at)).toISOString(),
+    }))
+    const routes = routesResult.rows.map((r) => ({
+      hostname: r.hostname as string,
+      cellId: r.cell_id as string,
+      workerId: r.worker_id as string,
+    }))
+    const version = createHash('sha256')
+      .update(JSON.stringify({ cells, routes }))
+      .digest('hex')
+      .slice(0, 32)
+    return c.json({
+      data: {
+        version,
+        generatedAt: new Date().toISOString(),
+        cells,
+        routes,
+      },
+    })
+  })
+
   app.get('/healthz', (c) => c.json({ ok: true }))
+
+  // Fixed-path GitHub webhook ingress. This is deliberately separate from the
+  // bearer-authenticated management API; the edge proxy is expected to expose
+  // only this exact path on hooks.<base-domain> when gitdeploy is enabled.
+  registerGitHubWebhook(app, {
+    pool: deps.pool,
+    webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
+  })
 
   app.get('/api/internal/clusters/:clusterId/vrt/desired', async (c) => {
     try {
@@ -228,6 +471,23 @@ export function createApp(deps: AppDeps): Hono {
           ackedAt: updated.ackedAt?.toISOString() ?? null,
         },
       })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
+  app.get('/api/internal/clusters/:clusterId/vrt/r2-mounts/:id', async (c) => {
+    try {
+      const cell = await auth(c, deps)
+      const mount = await resolveMount(
+        deps.pool,
+        deps.secrets,
+        cell,
+        c.req.query('team') ?? '',
+        c.req.param('id')
+      )
+      c.header('Cache-Control', 'no-store')
+      return c.json(mount)
     } catch (error) {
       return errorResponse(c, error)
     }
@@ -610,6 +870,7 @@ export function createApp(deps: AppDeps): Hono {
            from plane_cell_ops
           where cell_id=$1 and status='PENDING'
             and (expires_at is null or expires_at > now())
+            and (kind<>'R2_PROXY_DETACH' or created_at<now()-interval '35 seconds')
           order by seq limit 100`,
         [cellId]
       )
@@ -634,7 +895,7 @@ export function createApp(deps: AppDeps): Hono {
   app.post('/api/internal/clusters/:clusterId/vrt/cell-ops/ack', async (c) => {
     try {
       const cellId = await auth(c, deps)
-      const body = (await readJson(c, 2 * 1024 * 1024)) as { acks?: unknown }
+      const body = (await readJson(c, 16 * 1024 * 1024)) as { acks?: unknown }
       const acks = Array.isArray(body.acks) ? body.acks : []
       let acked = 0
       let malformed = 0
@@ -678,8 +939,8 @@ export function createApp(deps: AppDeps): Hono {
         ) {
           lifecycleKeys.push(`vectorize:${pendingLifecycle.resource_key}`)
         }
-        acked += await withAdvisoryLocks(deps, lifecycleKeys, async () => {
-          const tx = await deps.pool.connect()
+        acked += await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
+          const tx = lockClient
           try {
             await tx.query('begin')
             const r = await tx.query(
@@ -696,6 +957,59 @@ export function createApp(deps: AppDeps): Hono {
             )
             const done = r.rows[0] as
               { id: string; kind: string; payload: unknown; resource_key: string } | undefined
+            if (done?.kind === 'R2_PROXY_DETACH') {
+              const {
+                rows: [m],
+              } = await tx.query(
+                'select * from plane_r2_mounts where detach_op=$1 and cell_id=$2 for update',
+                [done.id, cellId]
+              )
+              if (
+                m &&
+                status === 'DONE' &&
+                (ack.result as { emptyUploads?: boolean })?.emptyUploads === true
+              ) {
+                await tx.query(
+                  `insert into plane_retired_r2_buckets(bucket_id,bucket_name,cluster_id,team_id)
+                  select bucket_id,bucket_name,cluster_id,team_id from plane_r2_buckets where bucket_id=$1`,
+                  [m.bucket_id]
+                )
+                await tx.query('delete from plane_r2_buckets where bucket_id=$1', [m.bucket_id])
+                await tx.query(
+                  "update plane_r2_mounts set state='detached',detach_op=null,credentials=null,next_credentials=null,probe_key=null,probe_id=null where bucket_id=$1",
+                  [m.bucket_id]
+                )
+              } else if (m) {
+                await tx.query(
+                  'update plane_r2_mounts set detach_op=null,probe_key=null,last_probe=$2,checked_at=now() where bucket_id=$1',
+                  [m.bucket_id, status === 'DONE' ? 'unfinished-uploads' : 'detach-check-failed']
+                )
+              }
+            }
+            if (done?.kind === 'R2_PROXY_PROBE') {
+              const result = ack.result as
+                { reachable?: boolean; empty?: boolean; readWrite?: boolean } | undefined
+              const requiresWrite = (done.payload as { writeTest?: boolean })?.writeTest === true
+              const ok =
+                status === 'DONE' &&
+                result?.reachable === true &&
+                (!requiresWrite || result.readWrite === true)
+              await tx.query(
+                `update plane_r2_mounts set
+                last_probe=case when $2 and (initialized or $3) then 'connected' when $2 then 'prefix-in-use' else 'failed' end,
+                state=case when initialized or ($2 and $3) then 'ready' else 'failed' end,
+                credentials=case when $2 and (initialized or $3) then coalesce(next_credentials,credentials) else credentials end,
+                version=case when $2 and (initialized or $3) and next_credentials is not null then probe_id else version end,
+                initialized=initialized or ($2 and $3),probe_key=null,next_credentials=null,checked_at=now()
+                where probe_id=$1 and state<>'detached'`,
+                [done.id, ok, result?.empty === true]
+              )
+            }
+            if (done?.kind === 'R2_PROXY_PROBE')
+              await tx.query(
+                'delete from plane_r2_mounts where probe_id=$1 and temporary_until is not null',
+                [done.id]
+              )
             if (done && status === 'DONE' && done.kind === 'DROP') {
               const p = done.payload as Record<string, unknown> | null
               const result = (ack.result ?? {}) as Record<string, unknown>
@@ -765,8 +1079,6 @@ export function createApp(deps: AppDeps): Hono {
           } catch (error) {
             await tx.query('rollback').catch(() => undefined)
             throw error
-          } finally {
-            tx.release()
           }
         })
       }
@@ -789,35 +1101,47 @@ export function createApp(deps: AppDeps): Hono {
       const records = Array.isArray(body.records) ? body.records.slice(0, 500) : []
       const podId = typeof body.podId === 'string' ? body.podId.slice(0, 128) : null
       const bootId = typeof body.bootId === 'string' ? body.bootId.slice(0, 128) : ''
-      let accepted = 0
+      const params: (string | number | boolean | null)[] = [cellId, podId, bootId]
+      const values: string[] = []
+      const bind = (value: string | number | boolean | null) => '$' + params.push(value)
+      // PostgreSQL text cannot contain NUL, including runtime console.log output.
+      const field = (value: string, max: number) => value.slice(0, max).replaceAll('\0', '�')
       for (const raw of records) {
+        if (!raw || typeof raw !== 'object') continue
         const r = raw as Record<string, unknown>
         const worker = typeof r.workerId === 'string' ? r.workerId : ''
         const seq = Number(r.seq)
-        if (!worker || !Number.isSafeInteger(seq) || seq < 0) continue
-        const insert = await deps.pool.query(
-          `insert into plane_logs
-             (cell_id, pod_id, boot_id, worker_id, seq, ts_ms, level, kind, message, outcome, status, code, truncated)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-           on conflict (cell_id, worker_id, boot_id, seq) do nothing`,
-          [
-            cellId,
-            podId,
-            bootId,
-            worker,
-            seq,
-            Number.isFinite(Number(r.tsMs)) ? Math.trunc(Number(r.tsMs)) : Date.now(),
-            String(r.level ?? 'info').slice(0, 16),
-            String(r.kind ?? '').slice(0, 32),
-            String(r.message ?? '').slice(0, 4096),
-            typeof r.outcome === 'string' ? r.outcome.slice(0, 32) : null,
-            Number.isInteger(Number(r.status)) ? Number(r.status) : null,
-            typeof r.code === 'string' ? r.code.slice(0, 64) : null,
-            r.truncated === true,
-          ]
-        )
-        accepted += insert.rowCount ?? 0
+        if (!worker || worker.includes('\0') || !Number.isSafeInteger(seq) || seq < 0) continue
+        const ts = Math.trunc(Number(r.tsMs))
+        const status = Number(r.status)
+        const row = [
+          worker,
+          seq,
+          Number.isSafeInteger(ts) ? ts : Date.now(),
+          field(String(r.level ?? 'info'), 16),
+          field(String(r.kind ?? ''), 32),
+          field(String(r.message ?? ''), 4096),
+          typeof r.outcome === 'string' ? field(r.outcome, 32) : null,
+          Number.isInteger(status) && status >= -2147483648 && status <= 2147483647 ? status : null,
+          typeof r.code === 'string' ? field(r.code, 64) : null,
+          r.truncated === true,
+        ]
+        values.push('($1,$2,$3,' + row.map(bind).join(',') + ')')
       }
+      // A live reader advances by id across all pods in a cell. Allocate ids
+      // only after the preceding batch commits, including on multiple plane replicas.
+      const accepted = values.length
+        ? await withAdvisoryLocks(deps, ['log-ingest:' + cellId], async (client) => {
+            const insert = await client.query(
+              `insert into plane_logs
+               (cell_id, pod_id, boot_id, worker_id, seq, ts_ms, level, kind, message, outcome, status, code, truncated)
+               values ${values.join(',')}
+               on conflict (cell_id, worker_id, boot_id, seq) do nothing`,
+              params
+            )
+            return insert.rowCount ?? 0
+          })
+        : 0
       return c.json({ data: { accepted, dropped: records.length - accepted } })
     } catch (error) {
       return errorResponse(c, error)
@@ -846,45 +1170,11 @@ export function createApp(deps: AppDeps): Hono {
       if (!Number.isFinite(sampledAt.getTime())) {
         throw new VrtControlError(400, 'Invalid cell report: sampledAtMs')
       }
-      // Store only the metrics window in the history table. The resource
-      // snapshot (instance lists, D1 tables) is point-in-time and already
-      // upserted once; copying it into every 30 s row would multiply storage
-      // and read amplification for no consumer (the metrics API only reads
-      // `pods`).
-      const metricsPayload = {
-        schemaVersion: report.schemaVersion,
-        cellId: report.cellId,
-        sampledAtMs: report.sampledAtMs,
-        windowMs: report.windowMs,
-        pods: report.pods,
-      }
-      const inserted = await deps.pool.query(
-        `insert into plane_cell_metrics (cell_id, sampled_at, window_ms, payload)
-         values ($1,$2,$3,$4)
-         on conflict (cell_id, sampled_at) do nothing`,
-        [cellId, sampledAt, report.windowMs, metricsPayload]
-      )
-      if (report.resources) {
-        const resourcesAt = new Date(report.resources.sampledAtMs)
-        await deps.pool.query(
-          `insert into plane_cell_resources (cell_id, sampled_at, payload, updated_at)
-           values ($1,$2,$3,now())
-           on conflict (cell_id) do update
-             set sampled_at = excluded.sampled_at,
-                 payload = excluded.payload,
-                 updated_at = now()
-           where excluded.sampled_at >= plane_cell_resources.sampled_at`,
-          [
-            cellId,
-            Number.isFinite(resourcesAt.getTime()) ? resourcesAt : sampledAt,
-            report.resources,
-          ]
-        )
-      }
+      const stored = await storeCellReport(deps.pool, report, sampledAt)
       return c.json({
         data: {
-          stored: (inserted.rowCount ?? 0) > 0,
-          duplicate: (inserted.rowCount ?? 0) === 0,
+          stored,
+          duplicate: !stored,
           pods: report.pods.length,
         },
       })
@@ -927,7 +1217,7 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   // Management API (cells/workers/versions/vars/secrets/hostnames/bundles/publish/ops/logs).
-  app.route('/', createAdminApp(deps))
+  app.route('/', createAdminApp({ ...deps, gitRunnerToken }))
 
   return app
 }

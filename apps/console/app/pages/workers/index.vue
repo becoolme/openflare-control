@@ -1,13 +1,22 @@
 <script setup lang="ts">
+import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
+import { workerPath } from "~/utils/workerPath"
 definePageMeta({
   nav: 'Workers',
   crumbs: () => [{ label: 'workers' }],
 })
 
 const overlays = useOverlays(['create', 'confirmDelete'] as const)
-const { activeCell } = useCellSelection()
+const { activeCell, cells } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+/** Placement lifecycle hint for the create dialog: the plane is the
+ *  enforcement point (409 VRT_CELL_DRAINING), this is only the early,
+ *  honest version of that same answer. */
+const activeCellDraining = computed(
+  () => cells.value.find((c) => c.cellId === activeCell.value)?.status === 'DRAINING'
+)
 const action = useAction()
+const { copy } = useCopy()
 
 const { data, pending, error, refresh } = await useAsyncData(
   () => `workers:${activeCell.value}`,
@@ -21,7 +30,7 @@ const { data, pending, error, refresh } = await useAsyncData(
 )
 const workers = computed(() => data.value?.workers ?? [])
 
-const { data: metrics } = await useAsyncData(
+const { data: metrics, error: metricsError } = await useAsyncData(
   () => `metrics:${activeCell.value}`,
   () =>
     activeCell.value
@@ -40,6 +49,7 @@ const fmtDeployed = (iso: string | null | undefined) => (iso ? new Date(iso).toL
 const workerMetrics = computed<Record<string, WorkerMetricsInfo>>(() =>
   Object.fromEntries((metrics.value?.workers ?? []).map((w) => [w.workerId, w]))
 )
+const metricsUnavailable = computed(() => Boolean(metricsError.value))
 const tone = (s: string) => (s === 'ACTIVE' ? 'ok' : s === 'FAILED' ? 'err' : 'neu')
 
 /* ---------- real search / status filter / sort / pagination ---------- */
@@ -109,29 +119,29 @@ interface WorkerTemplate {
   key: string
   title: string
   blurb: string
-  source: string
+  provision?: 'kv-d1'
 }
 const templates: WorkerTemplate[] = [
   {
     key: 'hello',
     title: 'Hello World',
     blurb: 'fetch handler · plain text',
-    source:
-      'export default {\n  fetch(req) {\n    return new Response(`hello from ${req.headers.get("host")}\\n`)\n  },\n}\n',
   },
   {
     key: 'json-api',
     title: 'JSON API',
     blurb: 'routing · /health + /echo',
-    source:
-      'export default {\n  async fetch(req) {\n    const url = new URL(req.url)\n    if (url.pathname === "/health") {\n      return Response.json({ ok: true })\n    }\n    if (url.pathname === "/echo" && req.method === "POST") {\n      return Response.json({ echo: await req.text() })\n    }\n    return Response.json({ error: "not found", routes: ["/health", "POST /echo"] }, { status: 404 })\n  },\n}\n',
   },
   {
     key: 'redirect',
     title: 'Edge redirect',
     blurb: '302 by path map',
-    source:
-      'const MAP = {\n  "/docs": "https://example.com/docs",\n  "/home": "/",\n}\nexport default {\n  fetch(req) {\n    const url = new URL(req.url)\n    const target = MAP[url.pathname]\n    if (target) return Response.redirect(target, 302)\n    return new Response(`no redirect for ${url.pathname}\\n`, { status: 404 })\n  },\n}\n',
+  },
+  {
+    key: 'kv-d1',
+    title: 'KV + D1',
+    blurb: 'KV counter · D1 notes api',
+    provision: 'kv-d1',
   },
 ]
 
@@ -139,13 +149,54 @@ const templates: WorkerTemplate[] = [
 const createName = ref('')
 const createTemplate = ref<string>('hello')
 const createError = ref<string | null>(null)
+const gitInstallations = ref<GitInstallationInfo[]>([])
+const installId = ref('')
+const gitSource = ref<GitSource | null>(null)
+const gitDirectory = ref('.')
+const gitInstallCommand = ref('')
+const gitBuildCommand = ref('')
+const gitBuildEnvironment = ref<GitBuildVariable[]>([])
+const gitLoadError = ref('')
+watch(() => overlays.isOpen('create'), (open) => {
+  if (!open) gitBuildEnvironment.value = []
+})
+async function loadInstallations() {
+  gitLoadError.value = ''
+  try {
+    const { installations } = await apiGitInstallations()
+    gitInstallations.value = installations.filter(i => i.status === 'ACTIVE')
+    if (!gitInstallations.value.some(i => i.installationId === installId.value)) {
+      installId.value = gitInstallations.value[0]?.installationId ?? ''
+    }
+  } catch (e) {
+    gitLoadError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+watch(createTemplate, (mode) => {
+  gitSource.value = null
+  if (mode === 'git') void loadInstallations()
+})
 const workerNameRe = /^[a-z0-9][a-z0-9-]{0,62}$/
 
 function openCreate(templateKey?: string) {
   createName.value = ''
+  gitDirectory.value = '.'
+  gitBuildCommand.value = ''
+  gitBuildEnvironment.value = []
+  gitInstallCommand.value = ''
+  gitSource.value = null
   createTemplate.value = templateKey ?? 'hello'
   createError.value = null
   overlays.toggle('create')
+}
+
+function createAttemptId() {
+  // getRandomValues is available on self-hosted HTTP origins as well.
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-')
 }
 
 async function submitCreate() {
@@ -160,26 +211,84 @@ async function submitCreate() {
     return
   }
   const tpl = templates.find((t) => t.key === createTemplate.value) ?? templates[0]!
+  const cell = activeCell.value
+  const team = activeTeam.value
+  if (tpl.provision && name.length > 60) { createError.value = 'Use up to 60 characters for the KV + D1 template'; return }
+  const importing = createTemplate.value === 'git'
+  if (importing && !gitSource.value) {
+    createError.value = 'Select a repository and branch.'
+    return
+  }
+  const source = importing ? gitSource.value : null
+  const [repositoryOwner, repositoryName] = source?.repository.split('/') ?? []
+  const git = source && repositoryOwner && repositoryName ? {
+    repositoryOwner,
+    repositoryName,
+    branch: source.branch,
+    commitSha: source.commitSha,
+    installationId: installId.value,
+    rootDirectory: gitDirectory.value.trim() || '.',
+    installCommand: gitInstallCommand.value.trim() || undefined,
+    buildCommand: gitBuildCommand.value.trim() || undefined,
+  } : undefined
+  const draftKey = JSON.stringify(['of-create', cell, team, name, git ?? tpl.key])
+  const creationKey = sessionStorage.getItem(draftKey) ?? createAttemptId()
+  sessionStorage.setItem(draftKey, creationKey)
   const created = await action.run(
-    () => apiCreateWorker(activeCell.value, activeTeam.value, name),
+    () => apiCreateWorker(cell, team, name, creationKey, git ? {...git, buildEnvironment: gitBuildEnvironment.value} : undefined, importing ? undefined : tpl.key),
     { silent: true }
   )
   if (!created) {
-    createError.value = 'Could not create the worker (name may already exist).'
+    // The plane error is the honest cause — a taken name, a managed-hostname
+    // conflict (VRT_HOSTNAME_TAKEN) or a reserved label all land here.
+    createError.value = action.error.value ?? 'Could not create the worker.'
     return
   }
-  const deployed = await action.run(
-    () =>
-      apiDeploySource(activeCell.value, activeTeam.value, name, {
-        modules: [{ name: 'main.js', type: 'esModule', text: tpl!.source }],
-      }),
-    { success: `worker ${name} created and deployed` }
-  )
-  if (deployed !== undefined) {
+  if (importing && created.gitDeploymentId) {
+    gitBuildEnvironment.value = []
+    sessionStorage.removeItem(draftKey)
     overlays.close('create')
-    createName.value = ''
-    await refresh()
+    await navigateTo(workerPath(created.worker, '/settings'))
+    return
   }
+  if (importing) {
+    createError.value = 'Plane did not return a Git build.'
+    return
+  }
+  if (created.worker.activeVersionId) {
+    sessionStorage.removeItem(draftKey)
+    overlays.close('create')
+    await refresh()
+    return
+  }
+  if (!created.worker.pendingTemplate) {
+    createError.value = 'Template is unavailable for this Worker.'
+    return
+  }
+  const deployed = await finishTemplate(cell, created.worker)
+  if (!deployed) {
+    createError.value = action.error.value ?? 'Template deployment failed.'
+    await refresh()
+    return
+  }
+  sessionStorage.removeItem(draftKey)
+  overlays.close('create')
+  createName.value = ''
+  await refresh()
+}
+
+const resumeError = ref<{workerId:string;message:string} | null>(null)
+async function finishTemplate(cell:string, w:WorkerInfo) {
+  const attempt = w.pendingTemplate
+  if (!attempt) return
+  return action.run(() => apiDeployTemplate(cell, w.teamId, w.name, attempt.attemptId),
+    {success:`Deployed ${w.name}`})
+}
+async function resumeTemplate(w:WorkerInfo) {
+  resumeError.value = null
+  const deployed = await finishTemplate(activeCell.value, w)
+  if (!deployed) resumeError.value = {workerId:w.workerId, message:action.error.value ?? 'Template deployment failed.'}
+  await refresh()
 }
 
 /* ---------- row menu: click on "more" AND right-click anywhere on the row ---------- */
@@ -199,7 +308,7 @@ function openRowMenu(event: MouseEvent, worker: WorkerInfo) {
 }
 const rowActions = [
   { key: 'open', label: 'Open details', icon: 'chev' },
-  { key: 'copy-url', label: 'Copy ingress hostname', icon: 'copy' },
+  { key: 'copy-url', label: 'Copy URL', icon: 'copy' },
   { key: 'delete', label: 'Delete worker', icon: 'trash', danger: true },
 ]
 const router = useRouter()
@@ -208,7 +317,7 @@ async function pickRowAction(key: string) {
   rowMenu.open = false
   if (!w) return
   if (key === 'open') {
-    void router.push(`/workers/${encodeURIComponent(w.name)}`)
+    void router.push(workerPath(w))
   } else if (key === 'copy-url') {
     await copyIngress(w)
   } else if (key === 'delete') {
@@ -217,22 +326,22 @@ async function pickRowAction(key: string) {
   }
 }
 
-/* ingress hostname lookup for copy: hostnames live on the worker detail API */
+/* canonical hostname lookup for copy: hostnames live on the worker detail
+ * aggregate — there is no standalone hostnames listing endpoint. */
 async function copyIngress(w: WorkerInfo) {
   const detail = await action.run(
     () =>
-      consoleApi<{ hostnames: { hostname: string }[] }>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/hostnames`
+      consoleApi<WorkerDetail>(
+        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}`
       ),
     { silent: true }
   )
-  const host = detail?.hostnames?.[0]?.hostname
+  const host = canonicalHostname(detail?.hostnames ?? [])?.hostname
   if (!host) {
     useToasts().err(`${w.name} has no ingress hostname yet`)
     return
   }
-  await navigator.clipboard.writeText(host)
-  useToasts().ok(`copied ${host}`)
+  await copy(workerUrl(host))
 }
 
 /* ---------- delete (real, confirmed) ---------- */
@@ -269,10 +378,10 @@ onMounted(() => {
 
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard label="Workers"><template #value>{{ workers.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Requests" hint="24h"><template #value>{{ metrics?.requests ?? 0 }}</template><UiMetricFoot>from the {{ metrics?.source ?? 'logs' }} source</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Error rate" hint="24h"><template #value>{{ errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metrics?.errors ?? 0 }} errors</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Latency p50 / p99" hint="24h"><template #value>{{ fmtMs(metrics?.latency.p50) }} / {{ fmtMs(metrics?.latency.p99) }}</template><UiMetricFoot>worker wall time</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="CPU / wakes" hint="24h"><template #value>{{ metrics?.cpuMs === null || metrics?.cpuMs === undefined ? '—' : metrics.cpuMs + ' ms' }}</template><UiMetricFoot>{{ metrics?.launches?.ready ?? 0 }} launches · {{ metrics?.coldStarts ?? 0 }} wakes</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Requests" hint="24h"><template #value>{{ metricsUnavailable ? '—' : metrics?.requests ?? '—' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : metrics ? `from the ${metrics.source} source` : 'metrics unavailable' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Error rate" hint="24h"><template #value>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${metrics?.errors ?? '—'} errors` }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Latency p50 / p99" hint="24h"><template #value>{{ metricsUnavailable ? '—' : `${fmtMs(metrics?.latency.p50)} / ${fmtMs(metrics?.latency.p99)}` }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'worker wall time' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="CPU / wakes" hint="24h"><template #value>{{ metricsUnavailable || metrics?.cpuMs === null || metrics?.cpuMs === undefined ? '—' : metrics.cpuMs + ' ms' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${metrics?.launches?.ready ?? '—'} launches · ${metrics?.coldStarts ?? '—'} wakes` }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <section class="card" style="padding: 0; position: relative">
@@ -306,12 +415,12 @@ onMounted(() => {
             v-for="w in pageRows"
             :key="w.workerId"
             v-else
-            :to="`/workers/${encodeURIComponent(w.name)}`"
+            :to="workerPath(w)"
             @contextmenu="openRowMenu($event, w)"
           >
-            <td><div class="nm"><NuxtLink :to="`/workers/${encodeURIComponent(w.name)}`">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workerId }}</div></td>
+            <td><div class="nm"><NuxtLink :to="workerPath(w)">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workerId }}</div></td>
             <td><UiBadge :tone="tone(w.status)" dot>{{ w.status }}</UiBadge></td>
-            <td><div class="num">{{ w.activeVersionId || '—' }}</div><div class="sm">{{ fmtDeployed(w.deployedAt) }}</div></td>
+            <td><UiButton v-if="w.pendingTemplate" size="sm" :disabled="action.pending.value" @click.stop="resumeTemplate(w)">Resume template</UiButton><div v-if="resumeError?.workerId === w.workerId" role="alert">{{ resumeError.message }}</div><div v-if="!w.pendingTemplate" class="num">{{ w.activeVersionId || '—' }}</div><div class="sm">{{ fmtDeployed(w.deployedAt) }}</div></td>
             <td><span class="sm">entrypoint {{ w.entrypoint }}</span></td>
             <td class="num">{{ workerMetrics[w.workerId]?.requests ?? '—' }}</td>
             <td class="num" :style="workerMetrics[w.workerId]?.errors ? 'color: var(--err)' : ''">{{ workerMetrics[w.workerId]?.errors ?? '—' }}</td>
@@ -336,7 +445,7 @@ onMounted(() => {
           v-for="t in templates"
           :key="t.key"
           class="card tpl"
-          style="padding: 12px; background: var(--s2); text-align: left; cursor: pointer; border: 1px solid var(--b1)"
+          style="padding: 12px; background: var(--s2); text-align: left; cursor: pointer; border: 1px solid var(--b1); color: inherit"
           @click="openCreate(t.key)"
         >
           <div class="nm" style="font-size: 13px">{{ t.title }}</div>
@@ -356,22 +465,37 @@ onMounted(() => {
               <input
                 v-model="createName"
                 class="inp"
-                style="padding: 8px 10px; background: none; border: none; outline: none; color: inherit; font: inherit"
+                style="padding: 8px 10px; color: inherit; font: inherit; height: auto"
                 placeholder="my-worker"
                 autofocus
               />
             </label>
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-              <span class="muted">Template</span>
-              <select v-model="createTemplate" class="inp" style="padding: 8px 10px; background: var(--s1); color: inherit; font: inherit; border: none; outline: none">
+              <span class="muted">Source</span>
+              <select v-model="createTemplate" aria-label="Source" class="inp" style="padding: 8px 10px; color: inherit; font: inherit; height: auto">
                 <option v-for="t in templates" :key="t.key" :value="t.key">{{ t.title }} — {{ t.blurb }}</option>
+                <option value="git">GitHub repository</option>
               </select>
             </label>
-            <p class="muted" style="font-size: 12px; margin: 0">Creates the worker in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span> and deploys the template code immediately.</p>
+            <template v-if="createTemplate === 'git'">
+              <label>GitHub installation
+                <select v-model="installId" aria-label="GitHub installation"><option v-for="i in gitInstallations" :key="i.installationId" :value="i.installationId">{{ i.accountLogin }} · {{ i.installationId }}</option></select>
+              </label>
+              <div v-if="gitLoadError" role="alert">{{ gitLoadError }} <UiButton size="sm" @click="loadInstallations">Retry</UiButton></div>
+              <NuxtLink v-else-if="!installId" to="/settings#github">Manage GitHub installations</NuxtLink>
+              <GitSourcePicker v-if="installId" :installation-id="installId" @select="gitSource = $event" />
+              <span v-if="gitSource" class="mono dim">Commit {{ gitSource.commitSha.slice(0, 12) }}</span>
+              <label>Root directory <input v-model="gitDirectory"></label>
+              <label>Install command <input v-model="gitInstallCommand"></label>
+              <label>Build command <input v-model="gitBuildCommand"></label>
+              <GitBuildVariables v-model="gitBuildEnvironment" />
+            </template>
+            <p v-else class="muted" style="font-size: 12px; margin: 0">Creates the worker in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span> and deploys the template code immediately.</p>
+            <p v-if="activeCellDraining" style="color: var(--err); font-size: 12.5px; margin: 0">Cell <span class="mono">{{ activeCell }}</span> is draining — the plane will refuse new worker placement until it is activated again.</p>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px">
               <UiButton variant="secondary" type="button" @click="overlays.close('create')">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Deploying…' : 'Create and deploy' }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value || (createTemplate === 'git' && !gitSource)">{{ createTemplate === 'git' ? 'Create and queue build' : action.pending.value ? 'Deploying…' : 'Create and deploy' }}</UiButton>
             </div>
           </form>
         </div>

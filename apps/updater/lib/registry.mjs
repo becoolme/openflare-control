@@ -12,6 +12,8 @@ export const RELEASE_IMAGE_NAMES = Object.freeze([
   'openflare-sql',
   'openflare-cell-controller',
   'openflare-updater',
+  'openflare-git-runner',
+  'openflare-git-builder',
 ])
 
 export class UpdateCheckError extends Error {
@@ -48,7 +50,35 @@ async function readJson(response, what) {
   }
 }
 
-export async function listGhcrTags(repository, { fetchImpl = fetch } = {}) {
+// OCI distribution-spec pagination: /tags/list returns at most `n` entries
+// per page and signals continuation with a `Link: <...>; rel="next"` header
+// (or, on registries that omit the header, a full page implies more results
+// reachable through the `last` query parameter). Without following pages, a
+// repository with more than one page of tags silently drops the newest stable
+// releases off the first page and update discovery never offers them again.
+const TAGS_PAGE_SIZE = 100
+// Defensive cap far beyond any real release-train history (5000 tags); a
+// registry that keeps producing pages past it is treated as broken rather
+// than trusted.
+const MAX_TAG_PAGES = 50
+
+function headerValue(headers, name) {
+  if (!headers) return null
+  if (typeof headers.get === 'function') return headers.get(name)
+  return headers[name] ?? headers[name.toLowerCase()] ?? null
+}
+
+/** Extract the rel="next" link target from an RFC 5988 Link header, or null. */
+export function paginationNextLink(header) {
+  if (!header) return null
+  const match = /<([^>]+)>\s*;\s*rel="?next"?/.exec(String(header))
+  return match?.[1] ?? null
+}
+
+export async function listGhcrTags(
+  repository,
+  { fetchImpl = fetch, maxPages = MAX_TAG_PAGES } = {}
+) {
   const scope = `repository:${repository}:pull`
   const tokenUrl = `https://ghcr.io/token?${new URLSearchParams({ scope }).toString()}`
   const tokenRes = await fetchImpl(tokenUrl, { headers: { accept: 'application/json' } })
@@ -56,14 +86,87 @@ export async function listGhcrTags(repository, { fetchImpl = fetch } = {}) {
   if (typeof tokenBody.token !== 'string' || tokenBody.token.length === 0) {
     throw new UpdateCheckError('REGISTRY_RESPONSE', `ghcr token for ${repository}: missing token`)
   }
-  const tagsRes = await fetchImpl(`https://ghcr.io/v2/${repository}/tags/list`, {
-    headers: { accept: 'application/json', authorization: `Bearer ${tokenBody.token}` },
-  })
-  const tagsBody = await readJson(tagsRes, `ghcr tags for ${repository}`)
-  if (!Array.isArray(tagsBody.tags)) {
-    throw new UpdateCheckError('REGISTRY_RESPONSE', `ghcr tags for ${repository}: missing tags`)
+  const authHeaders = {
+    accept: 'application/json',
+    authorization: `Bearer ${tokenBody.token}`,
   }
-  return tagsBody.tags.filter((tag) => typeof tag === 'string')
+  const tags = []
+  const seen = new Set()
+  const visitedPages = new Set()
+  let pageUrl = `https://ghcr.io/v2/${repository}/tags/list?n=${TAGS_PAGE_SIZE}`
+  for (let page = 1; page <= maxPages; page += 1) {
+    // A registry redirecting pagination back to an already-fetched page is a
+    // loop; following it would either spin forever or silently truncate.
+    if (visitedPages.has(pageUrl)) {
+      throw new UpdateCheckError(
+        'REGISTRY_RESPONSE',
+        `ghcr tags for ${repository}: pagination loop — page URL repeated: ${pageUrl}`
+      )
+    }
+    visitedPages.add(pageUrl)
+    const tagsRes = await fetchImpl(pageUrl, { headers: authHeaders })
+    const tagsBody = await readJson(tagsRes, `ghcr tags for ${repository}`)
+    if (!Array.isArray(tagsBody.tags)) {
+      throw new UpdateCheckError('REGISTRY_RESPONSE', `ghcr tags for ${repository}: missing tags`)
+    }
+    let newOnThisPage = 0
+    for (const tag of tagsBody.tags) {
+      if (typeof tag !== 'string') continue
+      if (!seen.has(tag)) {
+        seen.add(tag)
+        tags.push(tag)
+        newOnThisPage += 1
+      }
+    }
+    // An empty page is the clean end-of-pagination signal when continuing
+    // with a `last` cursor: the cursor was the final tag.
+    if (tagsBody.tags.length === 0) return tags
+    // A non-empty continuation page that contributes nothing new means the
+    // registry is ignoring or repeating pagination cursors; completeness can
+    // no longer be trusted, so discovery fails closed instead of offering a
+    // partial truth.
+    if (page > 1 && newOnThisPage === 0) {
+      throw new UpdateCheckError(
+        'REGISTRY_RESPONSE',
+        `ghcr tags for ${repository}: pagination loop — page ${page} returned only duplicate tags`
+      )
+    }
+
+    const linkTarget = paginationNextLink(headerValue(tagsRes.headers, 'link'))
+    if (linkTarget) {
+      let next
+      try {
+        next = new URL(linkTarget, pageUrl)
+      } catch {
+        throw new UpdateCheckError(
+          'REGISTRY_RESPONSE',
+          `ghcr tags for ${repository}: unparseable pagination link: ${linkTarget}`
+        )
+      }
+      // The bearer token is attached to every page request, so a continuation
+      // pointing anywhere but the same registry host would leak it. Refuse.
+      if (next.protocol !== 'https:' || next.host !== 'ghcr.io') {
+        throw new UpdateCheckError(
+          'REGISTRY_RESPONSE',
+          `ghcr tags for ${repository}: refusing off-host pagination link: ${linkTarget}`
+        )
+      }
+      pageUrl = next.toString()
+      continue
+    }
+    // No Link header: a short page is definitively the end. A full page is
+    // ambiguous — some registries omit the header — so continue explicitly
+    // with the `last` cursor; the duplicate-page guard above fails closed if
+    // the registry does not honor it.
+    if (tagsBody.tags.length < TAGS_PAGE_SIZE) return tags
+    const lastTag = tagsBody.tags[tagsBody.tags.length - 1]
+    if (typeof lastTag !== 'string' || lastTag.length === 0) return tags
+    pageUrl = `https://ghcr.io/v2/${repository}/tags/list?n=${TAGS_PAGE_SIZE}&last=${encodeURIComponent(lastTag)}`
+  }
+  throw new UpdateCheckError(
+    'REGISTRY_RESPONSE',
+    `ghcr tags for ${repository}: pagination did not terminate within ${maxPages} pages`
+  )
 }
 
 function intersect(values) {

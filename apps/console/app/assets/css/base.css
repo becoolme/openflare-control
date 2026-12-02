@@ -65,19 +65,19 @@
   white-space: pre;
 }
 .k {
-  color: #c792ea;
+  color: var(--syn-k);
 }
 .s {
-  color: #c3e88d;
+  color: var(--syn-s);
 }
 .v {
-  color: #82aaff;
+  color: var(--syn-v);
 }
 .c {
-  color: #5f5f68;
+  color: var(--syn-c);
 }
 .p {
-  color: #f5b83d;
+  color: var(--syn-p);
 }
 .bar {
   height: 4px;
@@ -132,6 +132,9 @@
   font-weight: 600;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border: 1px solid;
 }
 .badge i {
@@ -161,13 +164,13 @@
   border-color: rgba(94, 176, 255, 0.3);
 }
 .b-vio {
-  color: #b69cff;
-  background: rgba(167, 139, 250, 0.08);
+  color: var(--vio);
+  background: color-mix(in srgb, var(--vio) 9%, transparent);
   border-color: rgba(167, 139, 250, 0.32);
 }
 .b-org {
-  color: #ff9a4d;
-  background: rgba(255, 122, 26, 0.07);
+  color: var(--org);
+  background: color-mix(in srgb, var(--org) 8%, transparent);
   border-color: rgba(255, 122, 26, 0.3);
 }
 .b-neu {
@@ -342,7 +345,7 @@
   gap: 8px;
   height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--b1);
+  border: 1px solid var(--b-input, var(--b1));
   border-radius: 8px;
   background: var(--s1);
   color: var(--t3);

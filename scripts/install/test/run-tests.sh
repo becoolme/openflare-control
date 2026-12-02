@@ -1,0 +1,3068 @@
+#!/usr/bin/env bash
+# Focused unit tests for the bash installer foundation. These tests do not
+# require Docker, root, Linux, Cloudflare, or the public network.
+
+set -Eeuo pipefail
+IFS=$'\n\t'
+umask 077
+
+TEST_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)
+INSTALLER_ROOT=$(cd -- "$TEST_DIR/../.." >/dev/null 2>&1 && pwd -P)
+# shellcheck source=/dev/null
+for module in core args validation preflight network cloudflare release config renderer compose flow; do
+  . "$INSTALLER_ROOT/install/lib/$module.sh"
+done
+
+TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/openflare-installer-test.XXXXXX")
+trap 'rm -rf -- "$TEST_TMP" 2>/dev/null || true' EXIT
+
+TESTS_RUN=0
+TESTS_FAILED=0
+
+test_begin() {
+  TESTS_RUN=$((TESTS_RUN + 1))
+  printf 'test %02d: %s\n' "$TESTS_RUN" "$1"
+}
+
+test_fail() {
+  TESTS_FAILED=$((TESTS_FAILED + 1))
+  printf '  FAIL: %s\n' "$1" >&2
+}
+
+assert_eq() {
+  local expected=$1
+  local actual=$2
+  local label=$3
+  if [[ $actual != "$expected" ]]; then
+    test_fail "$label: expected [$expected], got [$actual]"
+    return 1
+  fi
+}
+
+assert_file_line() {
+  local file=$1
+  local line=$2
+  if ! grep -Fqx -- "$line" "$file"; then
+    test_fail "missing line in $file: $line"
+    return 1
+  fi
+}
+
+assert_content_line() {
+  local content=$1
+  local line=$2
+  if ! printf '%s\n' "$content" | grep -Fqx -- "$line"; then
+    test_fail "missing rendered line: $line"
+    return 1
+  fi
+}
+
+expect_failure_with() {
+  local expected=$1
+  shift
+  local out="$TEST_TMP/expect.out"
+  local err="$TEST_TMP/expect.err"
+  local rc=0
+
+  if ( "$@" ) >"$out" 2>"$err"; then
+    test_fail "expected failure containing [$expected], but command succeeded"
+    return 1
+  else
+    rc=$?
+  fi
+  if ! grep -Fq -- "$expected" "$err"; then
+    test_fail "expected stderr containing [$expected]; rc=$rc stderr=$(cat "$err")"
+    return 1
+  fi
+  return 0
+}
+
+file_mode() {
+  # GNU stat (Linux) treats -f as filesystem stat and exits zero even for
+  # file-mode queries, so -c must be tried first; BSD stat (macOS) lacks -c
+  # entirely and falls through to the BSD-native -f form.
+  if stat -c %a "$1" >/dev/null 2>&1; then
+    stat -c %a "$1"
+  else
+    stat -f %Lp "$1"
+  fi
+}
+
+reset_tracked_input_marks() {
+  local var
+  for var in \
+    OPENFLARE_VERSION OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN \
+    OPENFLARE_CONSOLE_HOST OPENFLARE_API_HOST OPENFLARE_ACME_EMAIL \
+    OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME \
+    TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
+    OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
+    OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
+    OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE; do
+    printf -v "INPUT_EXPLICIT_$var" '%s' 0
+  done
+}
+
+use_isolated_install_paths() {
+  local name=$1
+  OPENFLARE_INSTALL_DIR="$TEST_TMP/$name/install"
+  OPENFLARE_CONFIG_ROOT="$TEST_TMP/$name/config"
+  OPENFLARE_ENV_FILE="$OPENFLARE_CONFIG_ROOT/.env"
+  OPENFLARE_TRAEFIK_STATIC_CONFIG="$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
+  OPENFLARE_TRAEFIK_DYNAMIC_DIR="$OPENFLARE_CONFIG_ROOT/config/traefik-dynamic"
+}
+
+set_valid_inputs() {
+  INSTALLER_DRY_RUN=1
+  INSTALLER_VERBOSE=0
+  INSTALLER_NON_INTERACTIVE=1
+  INSTALLER_RECONFIGURE=0
+  INSTALLER_SKIP_DNS_CHECK=0
+  INSTALLER_DNS_CHECK_SKIPPED=0
+  INSTALLER_ASSUME_YES=0
+  INSTALLER_STAGE=configure
+  OPENFLARE_INSTALL_DOCKER=0
+  OPENFLARE_CREATE_DNS_RECORDS=0
+  OPENFLARE_ENABLE_UPDATER=0
+  OPENFLARE_ENABLE_GIT_DEPLOY=0
+  OPENFLARE_GITHUB_WEBHOOK_HOST=''
+  OPENFLARE_GITHUB_APP_ID=''
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
+  OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$TEST_TMP/gitrunner-workspace"
+  OPENFLARE_GIT_BUILDER_EGRESS=internal
+  OPENFLARE_GIT_BUILDER_CPUS=1
+  OPENFLARE_GIT_BUILDER_MEMORY=512m
+  OPENFLARE_GIT_BUILDER_PIDS_LIMIT=128
+  OPENFLARE_GIT_BUILDER_TIMEOUT_MS=600000
+  OPENFLARE_GIT_VERIFY_PROBE=public
+  OPENFLARE_VERSION=v1.2.3
+  OPENFLARE_BASE_DOMAIN=example.com
+  OPENFLARE_WORKER_BASE_DOMAIN=example.com
+  OPENFLARE_CONSOLE_HOST=console.example.com
+  OPENFLARE_API_HOST=api.example.com
+  OPENFLARE_ACME_EMAIL=admin@example.com
+  OPENFLARE_ACME_CA_SERVER=https://acme-v02.api.letsencrypt.org/directory
+  OPENFLARE_ACME_CA_CERTIFICATES=''
+  OPENFLARE_ACME_CA_SERVER_NAME=''
+  TRAEFIK_LOG_LEVEL=WARN
+  INSTALLER_ACME_CA_CERTIFICATES=()
+  INSTALLER_ACME_CA_HOST_CERTIFICATES=()
+  INSTALLER_TRAEFIK_TRUSTED_IPS=()
+  INSTALLER_CLOUDFLARE_EDGE_MODE=dns-only
+  OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=zone_token_abcdefghijklmnopqrstuvwxyz
+  OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=dns_token_abcdefghijklmnopqrstuvwxyz
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  OPENFLARE_INSTALL_DIR="$TEST_TMP/install"
+  OPENFLARE_CONFIG_ROOT="$TEST_TMP/config"
+  OPENFLARE_ENV_FILE="$OPENFLARE_CONFIG_ROOT/.env"
+  OPENFLARE_TRAEFIK_STATIC_CONFIG="$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
+  OPENFLARE_TRAEFIK_DYNAMIC_DIR="$OPENFLARE_CONFIG_ROOT/config/traefik-dynamic"
+  PLANE_RESERVED_WORKER_LABELS=console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks
+  INSTALLER_TMPDIR="$TEST_TMP/installer-work"
+  mkdir -p "$INSTALLER_TMPDIR"
+}
+
+test_cli_precedence() {
+  test_begin 'CLI flags override environment values'
+  OPENFLARE_BASE_DOMAIN=env.example
+  installer_init_defaults
+  installer_parse_args \
+    --base-domain flag.example --api-host api.flag.example --create-dns --dry-run \
+    --acme-ca-certificates /run/secrets/a.pem,/run/secrets/b.pem \
+    --acme-ca-server-name pebble --traefik-log-level debug --yes --
+  assert_eq flag.example "$OPENFLARE_BASE_DOMAIN" 'base domain precedence' || return 1
+  assert_eq api.flag.example "$OPENFLARE_API_HOST" 'API host parsing' || return 1
+  assert_eq 1 "$OPENFLARE_CREATE_DNS_RECORDS" 'create-dns alias parsing' || return 1
+  assert_eq 1 "$INSTALLER_DRY_RUN" 'dry-run parsing' || return 1
+  assert_eq /run/secrets/a.pem,/run/secrets/b.pem "$OPENFLARE_ACME_CA_CERTIFICATES" 'ACME CA certificate list parsing' || return 1
+  assert_eq pebble "$OPENFLARE_ACME_CA_SERVER_NAME" 'ACME CA server name parsing' || return 1
+  assert_eq debug "$TRAEFIK_LOG_LEVEL" 'Traefik log level parsing before normalization' || return 1
+  assert_eq 1 "$INSTALLER_ASSUME_YES" 'assume-yes parsing' || return 1
+  unset OPENFLARE_BASE_DOMAIN OPENFLARE_API_HOST
+}
+
+test_validation_and_normalization() {
+  test_begin 'input validation normalizes hostnames and rejects unsafe values'
+  set_valid_inputs
+  OPENFLARE_BASE_DOMAIN=Example.COM.
+  OPENFLARE_CONSOLE_HOST=''
+  validate_input_configuration
+  assert_eq example.com "$OPENFLARE_BASE_DOMAIN" 'base domain normalization' || return 1
+  assert_eq console.example.com "$OPENFLARE_CONSOLE_HOST" 'console derivation' || return 1
+
+  set_valid_inputs
+  OPENFLARE_VERSION=main
+  expect_failure_with 'E_RELEASE_TAG' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_PUBLIC_IPV4=192.168.1.10
+  expect_failure_with 'E_IPV4' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_CONSOLE_HOST=deep.console.example.com
+  expect_failure_with 'E_HOST_CONFLICT' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_CONSOLE_HOST=example.com
+  expect_failure_with 'E_HOST_CONFLICT' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BASE_DOMAIN=localhost
+  expect_failure_with 'E_HOSTNAME' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_ACME_CA_CERTIFICATES=relative.pem
+  expect_failure_with 'E_CONFIG_PATH' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_ACME_CA_CERTIFICATES='/run/secrets/a.pem,,/run/secrets/b.pem'
+  expect_failure_with 'empty path' validate_input_configuration || return 1
+
+  set_valid_inputs
+  TRAEFIK_LOG_LEVEL=verbose
+  expect_failure_with 'E_TRAEFIK_INPUT' validate_input_configuration || return 1
+
+  set_valid_inputs
+  TRAEFIK_LOG_LEVEL=debug
+  validate_input_configuration
+  assert_eq DEBUG "$TRAEFIK_LOG_LEVEL" 'Traefik log level normalization' || return 1
+
+  set_valid_inputs
+  OPENFLARE_ENV_FILE="$TEST_TMP/outside.env"
+  expect_failure_with 'inside OPENFLARE_CONFIG_ROOT' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_CONFIG_ROOT="$OPENFLARE_INSTALL_DIR/generated"
+  OPENFLARE_ENV_FILE="$OPENFLARE_CONFIG_ROOT/.env"
+  OPENFLARE_TRAEFIK_STATIC_CONFIG="$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
+  OPENFLARE_TRAEFIK_DYNAMIC_DIR="$OPENFLARE_CONFIG_ROOT/config/traefik-dynamic"
+  expect_failure_with 'E_CONFIG_PATH' validate_input_configuration || return 1
+}
+
+test_gitdeploy_input_validation() {
+  test_begin 'gitdeploy input validation derives the exact hooks host and rejects unsafe secret files'
+  set_valid_inputs
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  expect_failure_with 'OPENFLARE_GITHUB_APP_ID' validate_input_configuration || return 1
+
+  OPENFLARE_GITHUB_APP_ID=123456
+  expect_failure_with 'OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH' validate_input_configuration || return 1
+
+  mkdir -p "$TEST_TMP/gitdeploy-input"
+  printf '%s\n' 'fixture-github-app-private-key' >"$TEST_TMP/gitdeploy-input/app.pem"
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-input/app.pem"
+  expect_failure_with 'OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH' validate_input_configuration || return 1
+
+  printf '%s\n' 'fixture-github-webhook-secret-0123456789' >"$TEST_TMP/gitdeploy-input/webhook-secret"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/webhook-secret"
+  validate_input_configuration
+  assert_eq hooks.example.com "$OPENFLARE_GITHUB_WEBHOOK_HOST" 'default hooks host derivation' || return 1
+  build_tenant_host_exclusions
+  printf '%s' "$OPENFLARE_TENANT_HOST_EXCLUSIONS" | grep -Fq '&& !Host(`hooks.example.com`)' || {
+    test_fail 'tenant exclusions do not protect the exact hooks host'
+    return 1
+  }
+
+  ln -s "$TEST_TMP/gitdeploy-input/webhook-secret" "$TEST_TMP/gitdeploy-input/webhook-link"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/webhook-link"
+  expect_failure_with 'must not be symlinks' validate_input_configuration || return 1
+
+  : >"$TEST_TMP/gitdeploy-input/empty-webhook-secret"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/empty-webhook-secret"
+  expect_failure_with 'webhook secret must not be empty' validate_input_configuration || return 1
+
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-input/webhook-secret"
+  OPENFLARE_GIT_VERIFY_PROBE=disabled
+  expect_failure_with 'OPENFLARE_GIT_VERIFY_PROBE must be public or off' validate_input_configuration || return 1
+
+  OPENFLARE_GIT_VERIFY_PROBE=off
+  validate_input_configuration
+  assert_eq off "$OPENFLARE_GIT_VERIFY_PROBE" 'probe off accepted' || return 1
+  set_valid_inputs
+}
+
+test_env_rendering() {
+  test_begin 'env rendering writes compose mapping without raw Cloudflare tokens'
+  set_valid_inputs
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  local content
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+
+  assert_content_line "$content" 'OPENFLARE_IMAGE_TAG=v1.2.3' || return 1
+  assert_content_line "$content" 'WORKERS_DOMAIN=example.com' || return 1
+  assert_content_line "$content" 'CONSOLE_HOST=console.example.com' || return 1
+  assert_content_line "$content" 'PLANE_API_HOST=api.example.com' || return 1
+  assert_content_line "$content" 'VRT_TLS_EMAIL=admin@example.com' || return 1
+  assert_content_line "$content" 'COMPOSE_PROFILES=tls' || return 1
+  assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only' || return 1
+  assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=' || return 1
+  assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
+  if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
+    test_fail 'raw zone token present in rendered env'
+    return 1
+  fi
+  if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"; then
+    test_fail 'raw DNS token present in rendered env'
+    return 1
+  fi
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_GITHUB_|GITHUB_)'; then
+    test_fail 'GitHub integration keys rendered while gitdeploy is disabled'
+    return 1
+  fi
+
+  OPENFLARE_API_HOST=''
+  validate_input_configuration
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  if printf '%s\n' "$content" | grep -q '^PLANE_API_HOST='; then
+    test_fail 'PLANE_API_HOST rendered although unset'
+    return 1
+  fi
+
+  # The cell runtime derives its client-IP policy from these exact persisted
+  # values. Keep the proxied edge contract byte-shape stable: comma-separated
+  # CIDRs, no whitespace, and the explicit mode beside them.
+  INSTALLER_CLOUDFLARE_EDGE_MODE=proxied
+  INSTALLER_TRAEFIK_TRUSTED_IPS=(104.16.0.0/13 2400:cb00::/32)
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied' || return 1
+  assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=104.16.0.0/13,2400:cb00::/32' || return 1
+}
+
+test_atomic_writes() {
+  test_begin 'atomic writes enforce modes, replacement, symlink refusal, and directory fsync'
+  INSTALLER_DRY_RUN=0
+  installer_init_core
+  local target="$TEST_TMP/atomic/env"
+  mkdir -p "$TEST_TMP/atomic"
+  atomic_write_text "$target" 0600 $'one\n'
+  assert_eq one "$(cat "$target")" 'atomic content' || return 1
+  assert_eq 600 "$(file_mode "$target")" 'atomic mode' || return 1
+  atomic_write_text "$target" 0600 $'two\n'
+  assert_eq two "$(cat "$target")" 'atomic replacement' || return 1
+
+  # Couple both atomic publish primitives to a directory fsync after rename.
+  # The mock only observes the coupling; the real helper is also smoke-tested
+  # against the temporary directory below.
+  local fsync_log="$TEST_TMP/atomic-fsync.log"
+  local fsync_dir="$TEST_TMP/atomic-fsync"
+  mkdir -p "$fsync_dir"
+  printf 'copy-source\n' >"$fsync_dir/source"
+  (
+    fsync_directory_or_die() {
+      printf '%s|%s\n' "$1" "$2" >>"$fsync_log"
+    }
+    atomic_write_text "$fsync_dir/write" 0600 'write'
+    atomic_copy_file "$fsync_dir/source" "$fsync_dir/copy" 0600
+  )
+  grep -Fqx "$fsync_dir|$fsync_dir/write" "$fsync_log" || {
+    test_fail 'atomic_write_text did not fsync the containing directory'; return 1; }
+  grep -Fqx "$fsync_dir|$fsync_dir/copy" "$fsync_log" || {
+    test_fail 'atomic_copy_file did not fsync the containing directory'; return 1; }
+  fsync_directory "$TEST_TMP" >/dev/null 2>&1 || {
+    test_fail 'real directory fsync helper failed'; return 1; }
+
+  local symlink_target="$TEST_TMP/atomic/link"
+  ln -s "$target" "$symlink_target"
+  expect_failure_with 'E_CONFIG_PATH' atomic_write_text "$symlink_target" 0600 'bad' || return 1
+}
+
+test_dotenv_secret_preservation() {
+  test_begin 'existing secrets are preserved and duplicate keys fail closed'
+  set_valid_inputs
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  local existing='existingtoken12345678901234567890123456789012'
+  printf 'PLANE_ADMIN_TOKEN=%s\n' "$existing" >"$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets
+  assert_eq "$existing" "$SECRET_PLANE_ADMIN_TOKEN" 'existing plane admin token' || return 1
+
+  printf 'PLANE_ADMIN_TOKEN=%s\nPLANE_ADMIN_TOKEN=%s\n' "$existing" "$existing" >"$OPENFLARE_ENV_FILE"
+  expect_failure_with 'E_ENV_FILE' collect_or_generate_secrets || return 1
+}
+
+test_reconfigure_fallback_and_precedence() {
+  test_begin 'reconfigure reads non-secret state without overriding explicit input'
+  set_valid_inputs
+  reset_tracked_input_marks
+  INSTALLER_RECONFIGURE=1
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_VERSION=v2.0.0
+OPENFLARE_BASE_DOMAIN=stored.example
+OPENFLARE_WORKER_BASE_DOMAIN=workers.stored.example
+OPENFLARE_CONSOLE_HOST=console.stored.example
+OPENFLARE_ACME_EMAIL=admin@stored.example
+OPENFLARE_PUBLIC_IPV4=8.8.4.4
+OPENFLARE_ENABLE_UPDATER=1
+PLANE_RESERVED_WORKER_LABELS=console,api,hooks
+EOF
+  unset OPENFLARE_VERSION OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_CONSOLE_HOST OPENFLARE_ACME_EMAIL OPENFLARE_PUBLIC_IPV4
+  OPENFLARE_ENABLE_UPDATER=0
+  PLANE_RESERVED_WORKER_LABELS=console
+  reconfigure_load_existing_nonsecrets
+  assert_eq v2.0.0 "$OPENFLARE_VERSION" 'stored version' || return 1
+  assert_eq stored.example "$OPENFLARE_BASE_DOMAIN" 'stored base domain' || return 1
+  assert_eq workers.stored.example "$OPENFLARE_WORKER_BASE_DOMAIN" 'stored worker base' || return 1
+  assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'stored updater flag' || return 1
+  assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
+
+  OPENFLARE_BASE_DOMAIN=explicit.example
+  INPUT_EXPLICIT_OPENFLARE_BASE_DOMAIN=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq explicit.example "$OPENFLARE_BASE_DOMAIN" 'explicit input wins over stored state' || return 1
+}
+
+test_legacy_checkout_env_migration_imports_values_and_preserves_secrets() {
+  test_begin 'legacy checkout env migration imports supported values and preserves secrets exactly'
+  set_valid_inputs
+  use_isolated_install_paths legacy-migration-import
+  reset_tracked_input_marks
+  INSTALLER_DRY_RUN=0
+  mkdir -p "$OPENFLARE_INSTALL_DIR"
+
+  local legacy_env="$OPENFLARE_INSTALL_DIR/.env"
+  local legacy_before="$TEST_TMP/legacy-env.before"
+  local legacy_admin legacy_signing legacy_postgres legacy_updater
+  legacy_admin=$(random_hex 32)
+  legacy_signing=$(random_hex 32)
+  legacy_postgres=$(random_hex 16)
+  legacy_updater=$(random_hex 32)
+  cat >"$legacy_env" <<EOF
+# Generated by scripts/all-in-one-setup.mjs — never commit this file.
+PLANE_ADMIN_TOKEN=$legacy_admin
+PLANE_SIGNING_SECRET=$legacy_signing
+POSTGRES_PASSWORD=$legacy_postgres
+OPENFLARE_UPDATER_TOKEN=$legacy_updater
+OPENFLARE_IMAGE_TAG=v1.2.3
+WORKERS_DOMAIN=workers.legacy.example
+CONSOLE_HOST=console.legacy.example
+PLANE_API_HOST="api.legacy.example" # quoted compose value
+VRT_TLS_EMAIL=admin@legacy.example # unquoted inline comment
+COMPOSE_PROFILES=update
+EOF
+  cp "$legacy_env" "$legacy_before"
+
+  unset OPENFLARE_VERSION OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_CONSOLE_HOST OPENFLARE_ACME_EMAIL
+  OPENFLARE_API_HOST=''
+  OPENFLARE_ENABLE_UPDATER=0
+  legacy_checkout_env_migration_hook 2>/dev/null
+
+  assert_eq v1.2.3 "$OPENFLARE_VERSION" 'legacy image tag imported as installer version' || return 1
+  assert_eq workers.legacy.example "$OPENFLARE_WORKER_BASE_DOMAIN" 'legacy WORKERS_DOMAIN imported' || return 1
+  assert_eq console.legacy.example "$OPENFLARE_CONSOLE_HOST" 'legacy CONSOLE_HOST imported' || return 1
+  assert_eq api.legacy.example "$OPENFLARE_API_HOST" 'legacy PLANE_API_HOST imported' || return 1
+  assert_eq admin@legacy.example "$OPENFLARE_ACME_EMAIL" 'legacy VRT_TLS_EMAIL imported' || return 1
+  assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'legacy update compose profile imported' || return 1
+  assert_eq 1 "$INSTALLER_LEGACY_MIGRATION_ACTIVE" 'legacy migration marked active' || return 1
+  if ! cmp -s "$legacy_before" "$legacy_env"; then
+    test_fail 'legacy env was rewritten during migration'
+    return 1
+  fi
+
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+  validate_existing_env_keys_or_die
+  assert_file_line "$OPENFLARE_ENV_FILE" "PLANE_ADMIN_TOKEN=$legacy_admin" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "PLANE_SIGNING_SECRET=$legacy_signing" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "POSTGRES_PASSWORD=$legacy_postgres" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_UPDATER_TOKEN=$legacy_updater" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_IMAGE_TAG=v1.2.3' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'WORKERS_DOMAIN=workers.legacy.example' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'CONSOLE_HOST=console.legacy.example' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_API_HOST=api.legacy.example' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_API_HOST=api.legacy.example' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'VRT_TLS_EMAIL=admin@legacy.example' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'COMPOSE_PROFILES=tls,update' || return 1
+  legacy_migration_reset_state
+  legacy_checkout_env_migration_hook 2>/dev/null
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/legacy-migrated-env.before-repeat"
+  write_env_configuration
+  if ! cmp -s "$TEST_TMP/legacy-migrated-env.before-repeat" "$OPENFLARE_ENV_FILE"; then
+    test_fail 'repeated migrated env write was not idempotent'
+    return 1
+  fi
+  if ! cmp -s "$legacy_before" "$legacy_env"; then
+    test_fail 'legacy env was rewritten while writing the external env'
+    return 1
+  fi
+  legacy_migration_reset_state
+}
+
+test_legacy_checkout_env_migration_precedence() {
+  test_begin 'legacy migration precedence is explicit input then external env then legacy env'
+  set_valid_inputs
+  use_isolated_install_paths legacy-migration-precedence
+  reset_tracked_input_marks
+  mkdir -p "$OPENFLARE_INSTALL_DIR" "$OPENFLARE_CONFIG_ROOT"
+
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+OPENFLARE_IMAGE_TAG=v0.7.4
+WORKERS_DOMAIN=legacy-workers.example
+CONSOLE_HOST=console.legacy.example
+VRT_TLS_EMAIL=legacy@example.com
+COMPOSE_PROFILES=update
+EOF
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_WORKER_BASE_DOMAIN=external-workers.example
+WORKERS_DOMAIN=external-workers.example
+OPENFLARE_ENABLE_UPDATER=0
+COMPOSE_PROFILES=tls
+EOF
+
+  OPENFLARE_CONSOLE_HOST=console.explicit.example
+  INPUT_EXPLICIT_OPENFLARE_CONSOLE_HOST=1
+  OPENFLARE_ACME_EMAIL=explicit@example.com
+  INPUT_EXPLICIT_OPENFLARE_ACME_EMAIL=1
+  OPENFLARE_ENABLE_UPDATER=1
+  legacy_checkout_env_migration_hook 2>/dev/null
+
+  assert_eq v1.2.3 "$OPENFLARE_VERSION" 'external image tag wins over legacy tag' || return 1
+  assert_eq external-workers.example "$OPENFLARE_WORKER_BASE_DOMAIN" 'external worker domain wins over legacy value' || return 1
+  assert_eq console.explicit.example "$OPENFLARE_CONSOLE_HOST" 'explicit console host wins over legacy value' || return 1
+  assert_eq explicit@example.com "$OPENFLARE_ACME_EMAIL" 'explicit ACME email wins over legacy alias' || return 1
+  assert_eq 0 "$OPENFLARE_ENABLE_UPDATER" 'external updater setting wins over legacy update profile' || return 1
+
+  OPENFLARE_ENABLE_UPDATER=1
+  INPUT_EXPLICIT_OPENFLARE_ENABLE_UPDATER=1
+  legacy_migration_reset_state
+  legacy_checkout_env_migration_hook 2>/dev/null
+  assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'explicit updater enable wins over external and legacy state' || return 1
+  reset_tracked_input_marks
+  legacy_migration_reset_state
+}
+
+run_mocked_legacy_configure_migration() {
+  preflight_platform_gate() {
+    if [[ -n ${LEGACY_TEST_MUTATION_MARKER:-} ]]; then
+      : >"$LEGACY_TEST_MUTATION_MARKER"
+    fi
+  }
+  preflight_all() { :; }
+  detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
+  cloudflare_validate_and_verify() { :; }
+  cloudflare_zone_records_ssl_hook() { :; }
+  ensure_exact_release_checkout() { :; }
+  installer_main --non-interactive --dry-run --stage configure
+}
+
+test_legacy_checkout_env_migration_feeds_missing_inputs_before_prompt() {
+  test_begin 'legacy migration runs before non-interactive input collection and validation'
+  set_valid_inputs
+  use_isolated_install_paths legacy-migration-flow
+  reset_tracked_input_marks
+  mkdir -p "$OPENFLARE_INSTALL_DIR"
+  INSTALLER_STAGE=configure
+  INSTALLER_DRY_RUN=1
+
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+OPENFLARE_IMAGE_TAG=v1.2.3
+WORKERS_DOMAIN=workers.legacy.example
+CONSOLE_HOST=console.legacy.example
+VRT_TLS_EMAIL=admin@legacy.example
+EOF
+  unset OPENFLARE_VERSION OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_CONSOLE_HOST OPENFLARE_ACME_EMAIL
+
+  local out="$TEST_TMP/legacy-flow.out"
+  local err="$TEST_TMP/legacy-flow.err"
+  if ! ( run_mocked_legacy_configure_migration ) >"$out" 2>"$err"; then
+    test_fail "mocked configure migration failed: $(cat "$err")"
+    return 1
+  fi
+  if grep -Fq 'missing required input' "$err"; then
+    test_fail 'migrated legacy inputs were not visible before input collection'
+    return 1
+  fi
+  if grep -Fq 'legacy checkout .env migration and compose-validated reconcile' "$err"; then
+    test_fail 'legacy migration is still reported as an integration gap'
+    return 1
+  fi
+  legacy_migration_reset_state
+}
+
+test_legacy_checkout_env_migration_secret_conflict_fail_closed() {
+  test_begin 'legacy secret conflicts fail before either env file is mutated'
+  set_valid_inputs
+  use_isolated_install_paths legacy-migration-conflict
+  reset_tracked_input_marks
+  mkdir -p "$OPENFLARE_INSTALL_DIR" "$OPENFLARE_CONFIG_ROOT"
+
+  local legacy_admin external_admin
+  legacy_admin=$(random_hex 32)
+  external_admin=$(random_hex 32)
+  printf 'PLANE_ADMIN_TOKEN=%s\n' "$legacy_admin" >"$OPENFLARE_INSTALL_DIR/.env"
+  printf 'PLANE_ADMIN_TOKEN=%s\n' "$external_admin" >"$OPENFLARE_ENV_FILE"
+  cp "$OPENFLARE_INSTALL_DIR/.env" "$TEST_TMP/legacy-conflict.before"
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/external-conflict.before"
+
+  expect_failure_with 'differ for secret PLANE_ADMIN_TOKEN' legacy_checkout_env_migration_hook || return 1
+  if ! cmp -s "$TEST_TMP/legacy-conflict.before" "$OPENFLARE_INSTALL_DIR/.env"; then
+    test_fail 'conflicting migration rewrote the legacy env'
+    return 1
+  fi
+  if ! cmp -s "$TEST_TMP/external-conflict.before" "$OPENFLARE_ENV_FILE"; then
+    test_fail 'conflicting migration rewrote the external env'
+    return 1
+  fi
+
+  printf 'PLANE_ADMIN_TOKEN=%s\n' "$legacy_admin" >"$OPENFLARE_ENV_FILE"
+  legacy_checkout_env_migration_hook 2>/dev/null
+  collect_or_generate_secrets
+  assert_eq "$legacy_admin" "$SECRET_PLANE_ADMIN_TOKEN" 'matching external and legacy secret preserved' || return 1
+  legacy_migration_reset_state
+}
+
+test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state() {
+  test_begin 'legacy migration rejects unknown overrides, ambiguous aliases, duplicates, and invalid secrets'
+  set_valid_inputs
+  use_isolated_install_paths legacy-migration-negative
+  reset_tracked_input_marks
+  mkdir -p "$OPENFLARE_INSTALL_DIR"
+
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+PLANE_ADMIN_TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+VRT_BIND=0.0.0.0
+EOF
+  expect_failure_with 'unsupported active key VRT_BIND' legacy_checkout_env_migration_hook || return 1
+  [[ ! -e $OPENFLARE_ENV_FILE ]] || { test_fail 'unknown-key migration created the external env'; return 1; }
+
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+COMPOSE_PROFILES=update,failover
+EOF
+  expect_failure_with 'unsupported profile failover' legacy_checkout_env_migration_hook || return 1
+
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+COMPOSE_PROFILES=update,
+EOF
+  expect_failure_with 'empty profile' legacy_checkout_env_migration_hook || return 1
+
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+COMPOSE_PROFILES=update
+OPENFLARE_ENABLE_UPDATER=0
+EOF
+  legacy_checkout_env_migration_hook 2>/dev/null
+  assert_eq 0 "$OPENFLARE_ENABLE_UPDATER" 'direct updater setting wins over compose-profile derivation' || return 1
+  legacy_migration_reset_state
+  OPENFLARE_ENABLE_UPDATER=0
+
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+OPENFLARE_CONSOLE_HOST=console.one.example
+CONSOLE_HOST=console.two.example
+EOF
+  expect_failure_with 'OPENFLARE_CONSOLE_HOST and CONSOLE_HOST disagree' legacy_checkout_env_migration_hook || return 1
+
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+PLANE_ADMIN_TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+PLANE_ADMIN_TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+EOF
+  expect_failure_with 'duplicate active PLANE_ADMIN_TOKEN entries' legacy_checkout_env_migration_hook || return 1
+
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+PLANE_ADMIN_TOKEN=short
+EOF
+  expect_failure_with 'E_SECRET' legacy_checkout_env_migration_hook || return 1
+
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+NOT_A_DOTENV_ASSIGNMENT
+EOF
+  expect_failure_with 'unsupported dotenv line' legacy_checkout_env_migration_hook || return 1
+
+  printf 'PLANE_ADMIN_TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n' \
+    >"$TEST_TMP/legacy-symlink-target"
+  rm -f "$OPENFLARE_INSTALL_DIR/.env"
+  ln -s "$TEST_TMP/legacy-symlink-target" "$OPENFLARE_INSTALL_DIR/.env"
+  expect_failure_with 'must not be a symlink' legacy_checkout_env_migration_hook || return 1
+
+  rm -f "$OPENFLARE_INSTALL_DIR/.env"
+  cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
+VRT_BIND=0.0.0.0
+EOF
+  LEGACY_TEST_MUTATION_MARKER="$TEST_TMP/legacy-preflight-called"
+  if ( run_mocked_legacy_configure_migration ) >"$TEST_TMP/legacy-negative-flow.out" \
+      2>"$TEST_TMP/legacy-negative-flow.err"; then
+    test_fail 'unsupported legacy override unexpectedly passed the mocked installer flow'
+    return 1
+  fi
+  if ! grep -Fq 'unsupported active key VRT_BIND' "$TEST_TMP/legacy-negative-flow.err"; then
+    test_fail "mocked installer flow did not fail with the legacy override error: $(cat "$TEST_TMP/legacy-negative-flow.err")"
+    return 1
+  fi
+  [[ ! -e $LEGACY_TEST_MUTATION_MARKER ]] || {
+    test_fail 'unsupported legacy migration reached preflight/host mutation'
+    return 1
+  }
+  unset LEGACY_TEST_MUTATION_MARKER
+  legacy_migration_reset_state
+}
+
+test_env_and_secret_file_writing() {
+  test_begin 'env and Cloudflare secret files are atomic, mode-correct, and idempotent'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+
+  [[ -f $OPENFLARE_ENV_FILE ]] || { test_fail 'env file was not written'; return 1; }
+  assert_eq 600 "$(file_mode "$OPENFLARE_ENV_FILE")" 'env file mode' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_IMAGE_TAG=v1.2.3' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'WORKERS_DOMAIN=example.com' || return 1
+
+  local zone_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_zone_api_token"
+  local dns_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_dns_api_token"
+  assert_eq 600 "$(file_mode "$zone_file")" 'zone token file mode' || return 1
+  assert_eq 600 "$(file_mode "$dns_file")" 'DNS token file mode' || return 1
+  assert_eq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN" "$(cat "$zone_file")" 'zone token file content' || return 1
+  assert_eq "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN" "$(cat "$dns_file")" 'DNS token file content' || return 1
+
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/env-before-repeat"
+  write_env_configuration
+  if ! cmp -s "$TEST_TMP/env-before-repeat" "$OPENFLARE_ENV_FILE"; then
+    test_fail 'repeated env write was not idempotent'
+    return 1
+  fi
+
+  OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=dns_token_abcdefghijklmnopqrstuvwxyz0
+  expect_failure_with 'E_SECRET_ROTATION' write_cloudflare_secret_files || return 1
+}
+
+test_database_url_secret_file() {
+  test_begin 'database_url secret file derives from the persisted POSTGRES_PASSWORD and is rotation-safe'
+  set_valid_inputs
+  # Isolated config root: the rotation probe below leaves a tampered file on
+  # disk, which must not leak into later tests sharing the default paths.
+  use_isolated_install_paths database-url
+  INSTALLER_DRY_RUN=0
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+
+  local db_file="$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+  [[ -f $db_file ]] || { test_fail 'database_url secret file was not written'; return 1; }
+  assert_eq 600 "$(file_mode "$db_file")" 'database_url file mode' || return 1
+
+  local env_password
+  env_password=$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)
+  [[ -n $env_password ]] || { test_fail 'POSTGRES_PASSWORD missing from env file'; return 1; }
+  local expected="postgresql://vrt:$env_password@postgres:5432/vrt_plane"
+  assert_eq "$expected" "$(cat "$db_file")" 'database_url derives from the persisted POSTGRES_PASSWORD' || return 1
+
+  # Repeat write: byte-identical — the password is re-read from the persisted
+  # env file rather than regenerated, so reconfigure never rotates it.
+  cp "$db_file" "$TEST_TMP/database-url-before-repeat"
+  write_env_configuration
+  cmp -s "$TEST_TMP/database-url-before-repeat" "$db_file" || {
+    test_fail 'repeated database_url write was not idempotent'; return 1; }
+  assert_eq "$env_password" "$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)" \
+    'POSTGRES_PASSWORD stable across reconfigure' || return 1
+
+  # Re-collecting secrets from the persisted env file reproduces the same
+  # content: the derivation source is the persisted password, not run state.
+  SECRET_POSTGRES_PASSWORD=''
+  collect_or_generate_secrets
+  assert_eq "$expected" "$(database_url_secret_content)" 'database_url re-derives from the persisted password' || return 1
+
+  # A hand-edited/rotated file fails closed instead of being overwritten.
+  printf '%s' 'postgresql://vrt:tampered-password@postgres:5432/vrt_plane' >"$db_file"
+  expect_failure_with 'E_SECRET_ROTATION' write_database_url_secret_file || return 1
+  set_valid_inputs
+}
+
+test_gitdeploy_env_and_secret_files() {
+  test_begin 'gitdeploy env mapping and external secret files are file-backed and rotation-safe'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  OPENFLARE_GITHUB_APP_ID=123456
+  mkdir -p "$TEST_TMP/gitdeploy-secrets"
+  printf '%s\n' 'fixture-github-app-private-key' >"$TEST_TMP/gitdeploy-secrets/app.pem"
+  printf '%s\n' 'fixture-github-webhook-secret-0123456789' >"$TEST_TMP/gitdeploy-secrets/webhook-secret"
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-secrets/app.pem"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-secrets/webhook-secret"
+
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+
+  assert_file_line "$OPENFLARE_ENV_FILE" 'COMPOSE_PROFILES=tls,gitdeploy' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_GITHUB_WEBHOOK_HOST=hooks.example.com' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_GITHUB_APP_ID=123456' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_BUILDER_EGRESS=internal' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_BUILDER_MEMORY=512m' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_VERIFY_PROBE=public' || return 1
+  if grep -Eq '^GIT_RUNNER_TOKEN=|^PLANE_GIT_RUNNER_TOKEN=' "$OPENFLARE_ENV_FILE"; then
+    test_fail 'raw scoped runner token rendered into env file'
+    return 1
+  fi
+
+  local key_copy="$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"
+  local webhook_copy="$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
+  assert_eq 600 "$(file_mode "$key_copy")" 'GitHub App key copy mode' || return 1
+  assert_eq 600 "$(file_mode "$webhook_copy")" 'GitHub webhook secret copy mode' || return 1
+  cmp -s "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" "$key_copy" || {
+    test_fail 'GitHub App key copy content differs'; return 1; }
+  cmp -s "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" "$webhook_copy" || {
+    test_fail 'GitHub webhook secret copy content differs'; return 1; }
+
+  local runner_token_copy="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
+  assert_eq 600 "$(file_mode "$runner_token_copy")" 'git runner token file mode' || return 1
+  local runner_token_value
+  runner_token_value=$(cat "$runner_token_copy")
+  ((${#runner_token_value} >= 32)) || { test_fail 'generated git runner token is too short'; return 1; }
+
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/gitdeploy-env-before-repeat"
+  write_env_configuration
+  cmp -s "$TEST_TMP/gitdeploy-env-before-repeat" "$OPENFLARE_ENV_FILE" || {
+    test_fail 'repeated gitdeploy env write was not idempotent'; return 1; }
+
+  printf '%s\n' 'rotated-webhook-secret' >"$TEST_TMP/gitdeploy-secrets/webhook-secret"
+  expect_failure_with 'E_SECRET_ROTATION' write_github_secret_files || return 1
+  set_valid_inputs
+}
+
+write_test_ca_pem() {
+  local path=$1
+  openssl req -x509 -newkey rsa:2048 -keyout /dev/null -out "$path" \
+    -days 1 -nodes -subj '/CN=openflare-test-ca' >/dev/null 2>&1
+}
+
+test_acme_ca_pem_copy_pipeline() {
+  test_begin 'custom ACME CA PEMs are pinned in staging, copied atomically, and rendered as container paths'
+  set_valid_inputs
+  reset_tracked_input_marks
+  INSTALLER_DRY_RUN=0
+  local pem_one="$TEST_TMP/operator-pebble-ca.pem"
+  local pem_two="$TEST_TMP/operator-second-ca.pem"
+  local pem_one_expected="$TEST_TMP/operator-pebble-ca.expected"
+  write_test_ca_pem "$pem_one"
+  write_test_ca_pem "$pem_two"
+  cp "$pem_one" "$pem_one_expected"
+  OPENFLARE_ACME_CA_CERTIFICATES="$pem_one,$pem_two"
+  INPUT_EXPLICIT_OPENFLARE_ACME_CA_CERTIFICATES=1
+
+  validate_input_configuration
+  assert_eq '/acme-ca/ca-0.pem' "${INSTALLER_ACME_CA_CERTIFICATES[0]}" 'first container path' || return 1
+  assert_eq '/acme-ca/ca-1.pem' "${INSTALLER_ACME_CA_CERTIFICATES[1]}" 'second container path' || return 1
+  assert_eq "$INSTALLER_TMPDIR/acme-ca-staging/ca-0.pem" "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}" 'first staged path' || return 1
+  assert_eq 700 "$(file_mode "$INSTALLER_TMPDIR/acme-ca-staging")" 'staging directory mode' || return 1
+  assert_eq 600 "$(file_mode "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}")" 'staged PEM mode' || return 1
+
+  installer_prepare_tls_ca_bundle_or_die
+  local staged_cert_marker
+  staged_cert_marker=$(sed -n '2p' "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}")
+  grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE" || {
+    test_fail 'installer TLS bundle does not contain the exact staged CA PEM bytes'; return 1; }
+  assert_eq 600 "$(file_mode "$INSTALLER_TLS_CA_BUNDLE")" 'installer TLS bundle mode' || return 1
+
+  # The operator path is validation/input only. Mutating or deleting it after
+  # validation must not change the bytes later published into the config root.
+  printf 'mutated after validation\n' >"$pem_one"
+  rm -f -- "$pem_two"
+  installer_prepare_tls_ca_bundle_or_die
+  grep -Fqx "$staged_cert_marker" "$INSTALLER_TLS_CA_BUNDLE" || {
+    test_fail 'TLS bundle changed after operator PEM mutation/deletion'; return 1; }
+  prepare_config_layout
+  write_env_configuration
+
+  local copy_zero="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-0.pem"
+  local copy_one="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-1.pem"
+  [[ -f $copy_zero && -f $copy_one ]] || { test_fail 'PEM copies missing from config root'; return 1; }
+  assert_eq 600 "$(file_mode "$copy_zero")" 'copied PEM mode' || return 1
+  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'acme-ca directory mode' || return 1
+  cmp -s "$pem_one_expected" "$copy_zero" || { test_fail 'copied PEM content differs'; return 1; }
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_ACME_CA_CERTIFICATES=/acme-ca/ca-0.pem,/acme-ca/ca-1.pem' || return 1
+  if grep -Fq "$pem_one" "$OPENFLARE_ENV_FILE"; then
+    test_fail 'operator host PEM path leaked into the generated env'
+    return 1
+  fi
+
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/env-before-ca-repeat"
+  write_env_configuration
+  cmp -s "$TEST_TMP/env-before-ca-repeat" "$OPENFLARE_ENV_FILE" || {
+    test_fail 'repeated CA copy/env write was not idempotent'; return 1; }
+
+  printf 'stale\n' >"$OPENFLARE_CONFIG_ROOT/acme-ca/ca-7.pem"
+  printf 'keep\n' >"$OPENFLARE_CONFIG_ROOT/acme-ca/operator-notes.pem"
+  write_env_configuration
+  [[ ! -e $OPENFLARE_CONFIG_ROOT/acme-ca/ca-7.pem ]] || {
+    test_fail 'stale installer-managed PEM copy was not removed'; return 1; }
+  [[ -f $OPENFLARE_CONFIG_ROOT/acme-ca/operator-notes.pem ]] || {
+    test_fail 'unmanaged file in acme-ca directory was removed'; return 1; }
+}
+
+test_acme_ca_pem_managed_reference_reconfigure() {
+  test_begin 'reconfigure reloads installer-managed CA container references without operator input'
+  set_valid_inputs
+  reset_tracked_input_marks
+  INSTALLER_DRY_RUN=0
+  local pem="$TEST_TMP/reconfigure-ca.pem"
+  write_test_ca_pem "$pem"
+  OPENFLARE_ACME_CA_CERTIFICATES="$pem"
+  INPUT_EXPLICIT_OPENFLARE_ACME_CA_CERTIFICATES=1
+
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+  local copy_zero="$OPENFLARE_CONFIG_ROOT/acme-ca/ca-0.pem"
+  [[ -f $copy_zero ]] || { test_fail 'initial PEM copy missing'; return 1; }
+
+  # Reconfigure without operator input: the env-file container paths are
+  # managed references backed by the existing config-root copies.
+  INPUT_EXPLICIT_OPENFLARE_ACME_CA_CERTIFICATES=0
+  OPENFLARE_ACME_CA_CERTIFICATES=''
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq '/acme-ca/ca-0.pem' "$OPENFLARE_ACME_CA_CERTIFICATES" 'stored container path reloaded' || return 1
+  validate_input_configuration
+  assert_eq "$INSTALLER_TMPDIR/acme-ca-staging/ca-0.pem" "${INSTALLER_ACME_CA_HOST_CERTIFICATES[0]}" 'managed reference is pinned into staging' || return 1
+  write_env_configuration
+  cmp -s "$pem" "$copy_zero" || { test_fail 'managed reference copy content changed'; return 1; }
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_ACME_CA_CERTIFICATES=/acme-ca/ca-0.pem' || return 1
+
+  # A missing backing copy must fail closed with an operator-actionable error.
+  rm -f -- "$copy_zero"
+  OPENFLARE_ACME_CA_CERTIFICATES=''
+  reconfigure_load_existing_nonsecrets
+  expect_failure_with 'installer-copied ACME CA certificate is missing' validate_input_configuration || return 1
+  INSTALLER_RECONFIGURE=0
+}
+
+test_acme_ca_pem_fail_closed() {
+  test_begin 'missing, malformed, and key-bearing ACME CA PEMs fail closed'
+  set_valid_inputs
+  reset_tracked_input_marks
+  INPUT_EXPLICIT_OPENFLARE_ACME_CA_CERTIFICATES=1
+
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/missing-ca.pem"
+  expect_failure_with 'does not exist' validate_input_configuration || return 1
+
+  printf 'not a pem at all\n' >"$TEST_TMP/garbage.pem"
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/garbage.pem"
+  expect_failure_with 'no PEM certificate block' validate_input_configuration || return 1
+
+  cat >"$TEST_TMP/corrupt.pem" <<'EOF'
+-----BEGIN CERTIFICATE-----
+!!!!invalid-base64!!!!
+-----END CERTIFICATE-----
+EOF
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/corrupt.pem"
+  expect_failure_with 'not a parseable PEM certificate bundle' validate_input_configuration || return 1
+
+  openssl req -x509 -newkey rsa:2048 -keyout "$TEST_TMP/ca-key.pem" -out /dev/null \
+    -days 1 -nodes -subj '/CN=key-bearing' >/dev/null 2>&1
+  write_test_ca_pem "$TEST_TMP/cert-only.pem"
+  cat "$TEST_TMP/cert-only.pem" "$TEST_TMP/ca-key.pem" >"$TEST_TMP/cert-with-key.pem"
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/cert-with-key.pem"
+  expect_failure_with 'private key material' validate_input_configuration || return 1
+
+  ln -sf "$TEST_TMP/cert-only.pem" "$TEST_TMP/ca-link.pem"
+  OPENFLARE_ACME_CA_CERTIFICATES="$TEST_TMP/ca-link.pem"
+  expect_failure_with 'must not be a symlink' validate_input_configuration || return 1
+
+  # Explicit input is always host-path input, even when it happens to look
+  # like an installer-managed container path.
+  OPENFLARE_ACME_CA_CERTIFICATES='/acme-ca/ca-0.pem'
+  expect_failure_with 'does not exist: /acme-ca/ca-0.pem' validate_input_configuration || return 1
+}
+
+test_acme_ca_server_name_tls_rewrite() {
+  test_begin 'private ACME CA probes use caServerName TLS rewrite and the installer CA bundle'
+  set_valid_inputs
+
+  installer_acme_ca_curl_target_or_die 'https://127.0.0.1:1443/dir' pebble
+  assert_eq 'https://pebble:1443/dir' "$INSTALLER_ACME_CURL_URL" 'rewritten ACME probe URL' || return 1
+  assert_eq 'pebble:1443:127.0.0.1:1443' "$INSTALLER_ACME_CURL_CONNECT_TO" 'ACME probe connect-to mapping' || return 1
+
+  installer_acme_ca_curl_target_or_die 'https://ca.example.test/dir' ''
+  assert_eq 'https://ca.example.test/dir' "$INSTALLER_ACME_CURL_URL" 'unrewritten ACME probe URL' || return 1
+  assert_eq '' "$INSTALLER_ACME_CURL_CONNECT_TO" 'empty connect-to without server name' || return 1
+
+  local curl_args_log="$TEST_TMP/acme-curl.args"
+  (
+    curl() {
+      local rendered='' arg
+      for arg in "$@"; do
+        if [[ -z $rendered ]]; then
+          rendered=$arg
+        else
+          rendered+=" $arg"
+        fi
+      done
+      printf '%s\n' "$rendered" >"$curl_args_log"
+      printf '200'
+    }
+    preflight_http_connectivity 'ACME CA' 'https://127.0.0.1:1443/dir' pebble
+  )
+  grep -Fq -- '--cacert ' "$curl_args_log" || {
+    test_fail 'ACME preflight probe did not use the installer CA bundle'; return 1; }
+  grep -Fq -- '--connect-to pebble:1443:127.0.0.1:1443' "$curl_args_log" || {
+    test_fail 'ACME preflight probe did not use the caServerName connect-to mapping'; return 1; }
+  grep -Fq -- 'https://pebble:1443/dir' "$curl_args_log" || {
+    test_fail 'ACME preflight probe did not use caServerName as URL/SNI/verification host'; return 1; }
+}
+
+test_edge_certificate_structural_san_matching() {
+  test_begin 'certificate SAN matching uses delimited exact names and one-label wildcards'
+  EDGE_CERT_OUTPUT=$'issuer=CN=Test\nX509v3 Subject Alternative Name: \n    DNS:console.example.com.evil.test\nCertificate will not expire\n'
+  if edge_certificate_covers_host console.example.com; then
+    test_fail 'suffix SAN substring falsely matched exact host'
+    return 1
+  fi
+
+  EDGE_CERT_OUTPUT=$'issuer=CN=Test\nX509v3 Subject Alternative Name: \n    DNS:other.test, DNS:console.example.com, DNS:console.example.com.evil.test\nCertificate will not expire\n'
+  edge_certificate_covers_host console.example.com || {
+    test_fail 'comma-delimited exact SAN did not match exact host'; return 1; }
+
+  EDGE_CERT_OUTPUT=$'issuer=CN=Test\nX509v3 Subject Alternative Name: \n    DNS:*.example.com\nCertificate will not expire\n'
+  edge_certificate_covers_host foo.example.com || {
+    test_fail 'wildcard SAN did not match exactly one label'; return 1; }
+  if edge_certificate_covers_host deep.foo.example.com; then
+    test_fail 'wildcard SAN matched multiple labels'
+    return 1
+  fi
+  if edge_certificate_covers_host example.com; then
+    test_fail 'wildcard SAN matched the bare base domain'
+    return 1
+  fi
+  if edge_certificate_covers_host foo.example.com.evil.test; then
+    test_fail 'wildcard SAN matched a suffix lookalike domain'
+    return 1
+  fi
+
+  local unknown='install-probe-unknown-abc123.example.com'
+  EDGE_CERT_OUTPUT=$'issuer=CN=Test\nX509v3 Subject Alternative Name: \n    DNS:install-probe-unknown-abc123.example.com.evil.test\nCertificate will not expire\n'
+  if edge_certificate_has_exact_dns_name "$unknown"; then
+    test_fail 'exact SAN helper substring-matched a longer DNS field'
+    return 1
+  fi
+  EDGE_CERT_OUTPUT=$'issuer=CN=Test\nX509v3 Subject Alternative Name: \n    DNS:*.example.com, DNS:install-probe-unknown-abc123.example.com\nCertificate will not expire\n'
+  edge_certificate_has_exact_dns_name "$unknown" || {
+    test_fail 'exact SAN helper did not match a complete DNS field'; return 1; }
+}
+
+test_acme_ca_renderer_rejects_non_managed_paths() {
+  test_begin 'Traefik renderer refuses ACME CA paths outside the managed /acme-ca contract'
+  set_valid_inputs
+  validate_input_configuration
+  INSTALLER_ACME_CA_CERTIFICATES=(/run/secrets/pebble-ca.pem)
+  expect_failure_with 'installer-managed under /acme-ca/' prepare_traefik_template_values_or_die || return 1
+
+  INSTALLER_ACME_CA_CERTIFICATES=(/acme-ca/ca-0.pem)
+  prepare_traefik_template_values_or_die 2>/dev/null || {
+    test_fail 'managed container path rejected by renderer input preparation'; return 1; }
+}
+
+test_preflight_ports_repeat_install_idempotency() {
+  test_begin 'port preflight tolerates same-project ownership without reconfigure and fails foreign owners'
+  local out="$TEST_TMP/ports-repeat.out"
+  local err="$TEST_TMP/ports-repeat.err"
+
+  # Same-project ownership: ports 80/443 bound by the openflare-all-in-one
+  # compose project must not fail a plain repeat install (no --reconfigure).
+  if ! (
+    INSTALLER_RECONFIGURE=0
+    port_in_use() { return 0; }
+    installer_controlled_docker() {
+      if [[ ${1:-} == ps ]]; then
+        printf '0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp\n'
+      fi
+    }
+    preflight_ports
+  ) >"$out" 2>"$err"; then
+    test_fail "same-project port ownership failed preflight: $(cat "$err")"
+    return 1
+  fi
+
+  # Foreign owner: no compose project binding — still fatal.
+  if (
+    INSTALLER_RECONFIGURE=0
+    port_in_use() { return 0; }
+    installer_controlled_docker() { printf '\n'; }
+    preflight_ports
+  ) >"$out" 2>"$err"; then
+    test_fail 'foreign port owner unexpectedly passed preflight'
+    return 1
+  fi
+  if ! grep -Fq 'E_PORT_BUSY' "$err"; then
+    test_fail "foreign port owner did not fail with E_PORT_BUSY: $(cat "$err")"
+    return 1
+  fi
+
+  # The project exists but does not publish the busy port — a foreign owner
+  # holds it, so preflight must still fail closed.
+  if (
+    INSTALLER_RECONFIGURE=0
+    port_in_use() { return 0; }
+    installer_controlled_docker() {
+      if [[ ${1:-} == ps ]]; then
+        printf '127.0.0.1:8787->8787/tcp\n'
+      fi
+    }
+    preflight_ports
+  ) >"$out" 2>"$err"; then
+    test_fail 'port owned outside the compose project unexpectedly passed preflight'
+    return 1
+  fi
+  if ! grep -Fq 'E_PORT_BUSY' "$err"; then
+    test_fail "unpublished project port did not fail with E_PORT_BUSY: $(cat "$err")"
+    return 1
+  fi
+
+  # Free ports pass regardless of Docker state.
+  if ! (
+    port_in_use() { return 1; }
+    preflight_ports
+  ) >"$out" 2>"$err"; then
+    test_fail "free ports failed preflight: $(cat "$err")"
+    return 1
+  fi
+}
+
+test_compose_controlled_environment() {
+  test_begin 'controlled docker environment strips caller pollution and preserves deliberate secrets'
+  set_valid_inputs
+  local fakebin="$TEST_TMP/controlled-bin"
+  local env_log="$TEST_TMP/controlled.env"
+  local args_log="$TEST_TMP/controlled.args"
+  mkdir -p "$fakebin"
+  cat >"$fakebin/docker" <<EOF
+#!/bin/sh
+/usr/bin/env | sort >'$env_log'
+printf '%s\n' "\$@" >'$args_log'
+EOF
+  chmod 755 "$fakebin/docker"
+
+  (
+    export PATH="$fakebin:$PATH"
+    export HOME="$TEST_TMP/controlled-home"
+    export DOCKER_HOST=tcp://evil.invalid:2375
+    export DOCKER_CONTEXT=evil-context
+    export COMPOSE_PROJECT_NAME=evil-project
+    export OPENFLARE_REGISTRY=evil.invalid/registry
+    export OPENFLARE_IMAGE_TAG=evil-tag
+    export WORKERS_DOMAIN=evil.invalid
+    export VRT_TLS_EMAIL=evil@example.invalid
+    export POSTGRES_PASSWORD=wrongsecret
+    export PLANE_ADMIN_TOKEN=stale-caller-secret
+    unset SECRET_PLANE_ADMIN_TOKEN
+    SECRET_POSTGRES_PASSWORD=correctsecret
+    compose_controlled_docker compose --env-file /tmp/generated.env config
+  )
+
+  grep -Fqx "HOME=$TEST_TMP/controlled-home" "$env_log" || {
+    test_fail 'controlled docker child did not preserve HOME'; return 1; }
+  grep -Eq "^PATH=.*controlled-bin" "$env_log" || {
+    test_fail 'controlled docker child did not preserve PATH'; return 1; }
+  grep -Fqx 'POSTGRES_PASSWORD=correctsecret' "$env_log" || {
+    test_fail 'deliberate compose secret missing or polluted in controlled docker child'; return 1; }
+  if grep -Eq '^(DOCKER_HOST|DOCKER_CONTEXT|COMPOSE_PROJECT_NAME|OPENFLARE_REGISTRY|OPENFLARE_IMAGE_TAG|WORKERS_DOMAIN|VRT_TLS_EMAIL|PLANE_ADMIN_TOKEN|SECRET_POSTGRES_PASSWORD)=' "$env_log"; then
+    test_fail 'caller-controlled docker/compose interpolation variable leaked into controlled docker child'
+    return 1
+  fi
+  assert_eq compose "$(sed -n '1p' "$args_log")" 'controlled docker subcommand' || return 1
+  assert_eq --env-file "$(sed -n '2p' "$args_log")" 'controlled compose env-file flag' || return 1
+  assert_eq config "$(sed -n '4p' "$args_log")" 'controlled compose action' || return 1
+}
+
+test_compose_up_bounded_wait() {
+  test_begin 'compose startup uses bounded wait timeout'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  local wait_log="$TEST_TMP/compose-up.args"
+  (
+    compose_controlled_docker() {
+      local rendered='' arg
+      for arg in "$@"; do
+        if [[ -z $rendered ]]; then
+          rendered=$arg
+        else
+          rendered+=" $arg"
+        fi
+      done
+      printf '%s\n' "$rendered" >>"$wait_log"
+      for arg in "$@"; do
+        if [[ $arg == --services ]]; then
+          printf 'plane\n'
+        fi
+      done
+      return 0
+    }
+    compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
+    installer_controlled_docker() {
+      case ${3:-} in
+        '{{.State.Status}}') printf 'running\n' ;;
+        '{{if .State.Health}}{{.State.Health.Status}}{{end}}') printf 'healthy\n' ;;
+        '{{.State.ExitCode}}') printf '0\n' ;;
+      esac
+    }
+    compose_up_or_die
+  ) || {
+    test_fail 'compose_up_or_die failed with mocked healthy stack'
+    return 1
+  }
+  # The up itself must not delegate waiting to compose --wait: one-shot init
+  # tasks exit 0 and their already-exited state can fail --wait depending on
+  # the exact compose version. The explicit state machine owns readiness.
+  grep -Eq '^compose .* up -d$' "$wait_log" || {
+    test_fail "compose up command missing or malformed: $(cat "$wait_log")"
+    return 1
+  }
+  if grep -q -- '--wait' "$wait_log"; then
+    test_fail "compose up must not use --wait: $(cat "$wait_log")"
+    return 1
+  fi
+  # Readiness enumeration must happen through the project services list, and
+  # the default timeout stays bounded.
+  grep -q -- 'config --services' "$wait_log" || {
+    test_fail "wait state machine did not enumerate services: $(cat "$wait_log")"
+    return 1
+  }
+  [[ ${COMPOSE_WAIT_TIMEOUT_SECONDS:-300} -le 600 ]] || {
+    test_fail "compose wait timeout is unbounded or excessive: ${COMPOSE_WAIT_TIMEOUT_SECONDS:-300}"
+    return 1
+  }
+}
+
+test_integration_gap_fails_closed() {
+  test_begin 'integration gaps fail closed outside dry-run'
+  INSTALLER_DRY_RUN=0
+  INTEGRATION_GAPS=()
+  expect_failure_with 'E_INTEGRATION_GAP' integration_gap 'test feature' 'M3' || return 1
+
+  INSTALLER_DRY_RUN=1
+  INTEGRATION_GAPS=()
+  integration_gap 'test feature' 'M3' >/dev/null 2>&1
+  assert_eq 1 "${#INTEGRATION_GAPS[@]}" 'dry-run integration gap recording' || return 1
+  expect_failure_with 'dry-run plan is incomplete' integration_gaps_fail || return 1
+  INTEGRATION_GAPS=()
+
+  # The runner/build service contract is wired; requesting gitdeploy must no
+  # longer be rejected as the old M6 missing-service integration gap.
+  INSTALLER_DRY_RUN=0
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  assert_requested_feature_hooks
+  OPENFLARE_ENABLE_GIT_DEPLOY=0
+}
+
+run_mocked_full_dry_run() {
+  preflight_platform_gate() { :; }
+  preflight_all() { :; }
+  detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
+  cloudflare_validate_and_verify() { :; }
+  cloudflare_zone_records_ssl_hook() { :; }
+  dns_validation_hook() { :; }
+  ensure_exact_release_checkout() { :; }
+  installer_main --non-interactive --dry-run
+}
+
+test_full_dry_run_enumerates_integration_gaps() {
+  test_begin 'full dry-run enumerates integration gaps instead of pretending success'
+  set_valid_inputs
+  INSTALLER_STAGE=install
+  INSTALLER_DRY_RUN=1
+  OPENFLARE_INSTALLER_RELEASE_TAG=dev
+  INTEGRATION_GAPS=()
+  mkdir -p "$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik"
+  cp "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/traefik.template.yml" \
+    "$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik/traefik.template.yml"
+  cp "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/edge-routes.template.yml" \
+    "$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik/edge-routes.template.yml"
+
+  local out="$TEST_TMP/full-dry-run.out"
+  local err="$TEST_TMP/full-dry-run.err"
+  if ( run_mocked_full_dry_run ) >"$out" 2>"$err"; then
+    test_fail 'full dry-run unexpectedly succeeded'
+    return 1
+  fi
+  for expected in \
+    'dry-run plan is incomplete' \
+    'M5: installer/compose/image release-version alignment'; do
+    if ! grep -Fq -- "$expected" "$err"; then
+      test_fail "missing dry-run integration gap: $expected"
+      return 1
+    fi
+  done
+  for unexpected in \
+    'M3: Traefik static/dynamic configuration rendering' \
+    'M4: Cloudflare zone state, permission, record, CAA, Universal SSL, and SSL-mode validation' \
+    'M3: file-provider Traefik templates'; do
+    if grep -Fq -- "$unexpected" "$err"; then
+      test_fail "removed integration gap is still emitted: $unexpected"
+      return 1
+    fi
+  done
+}
+
+
+render_fixture_case() {
+  local case_name=$1
+  local outdir=$2
+  (
+    set_valid_inputs
+    INSTALLER_DRY_RUN=0
+    INSTALLER_TMPDIR="$outdir/tmp"
+    mkdir -p "$INSTALLER_TMPDIR"
+    OPENFLARE_INSTALL_DIR=$(cd "$INSTALLER_ROOT/.." && pwd -P)
+    OPENFLARE_TRAEFIK_STATIC_CONFIG="$outdir/traefik.yml"
+    OPENFLARE_TRAEFIK_DYNAMIC_DIR="$outdir/dynamic"
+    mkdir -p "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+
+    case $case_name in
+      proxiedWithApi)
+        INSTALLER_TRAEFIK_TRUSTED_IPS=(
+          173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22
+          141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20
+          197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13
+          104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32
+          2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32
+          2a06:98c0::/29 2c0f:f248::/32
+        )
+        ;;
+      dnsOnlyNoApiIndependentWorkerZone)
+        OPENFLARE_API_HOST=''
+        OPENFLARE_WORKER_BASE_DOMAIN=exampleapps.com
+        ;;
+      gitDeployWebhook)
+        OPENFLARE_ENABLE_GIT_DEPLOY=1
+        OPENFLARE_GITHUB_WEBHOOK_HOST=ghooks.example.com
+        ;;
+      pebbleTestCa)
+        OPENFLARE_ACME_CA_SERVER=https://pebble:14000/dir
+        INSTALLER_ACME_CA_CERTIFICATES=(/acme-ca/ca-0.pem)
+        OPENFLARE_ACME_CA_SERVER_NAME=pebble
+        TRAEFIK_LOG_LEVEL=DEBUG
+        ;;
+      *)
+        return 2
+        ;;
+    esac
+    render_traefik_configuration
+  )
+}
+
+test_traefik_renderer_fixture_parity() {
+  test_begin 'pure-Bash Traefik renderer matches Node fixture output byte-for-byte'
+  if ! command_exists node; then
+    test_fail 'node is required for fixture parity tests'
+    return 1
+  fi
+  local node_out="$TEST_TMP/node-rendered"
+  local bash_out="$TEST_TMP/bash-rendered"
+  mkdir -p "$node_out" "$bash_out"
+  if ! node "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/validate-templates.mjs" --emit "$node_out" >"$TEST_TMP/node-render.out" 2>"$TEST_TMP/node-render.err"; then
+    test_fail 'Node fixture renderer failed'
+    return 1
+  fi
+
+  local case_name file_pair expected actual
+  for case_name in proxiedWithApi dnsOnlyNoApiIndependentWorkerZone gitDeployWebhook pebbleTestCa; do
+    mkdir -p "$bash_out/$case_name"
+    if ! render_fixture_case "$case_name" "$bash_out/$case_name" 2>"$TEST_TMP/render-$case_name.err"; then
+      test_fail "Bash renderer failed for $case_name: $(cat "$TEST_TMP/render-$case_name.err")"
+      return 1
+    fi
+    local relative_output
+    for relative_output in traefik.yml edge-routes.yml github-webhook.yml; do
+      case $relative_output in
+        traefik.yml)
+          actual="$bash_out/$case_name/traefik.yml"
+          ;;
+        edge-routes.yml|github-webhook.yml)
+          actual="$bash_out/$case_name/dynamic/$relative_output"
+          ;;
+      esac
+      expected="$node_out/$case_name/$relative_output"
+      if [[ ! -e $expected ]]; then
+        if [[ -e $actual ]]; then
+          test_fail "unexpected rendered output exists for $case_name/$relative_output"
+          return 1
+        fi
+        continue
+      fi
+      if ! cmp -s "$expected" "$actual"; then
+        test_fail "rendered output differs for $case_name/$relative_output"
+        diff -u "$expected" "$actual" >&2 || true
+        return 1
+      fi
+    done
+  done
+}
+
+test_github_webhook_route_rendering_and_disable_cleanup() {
+  test_begin 'GitHub webhook route is exact-host exact-path POST-only and removed when disabled'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  INSTALLER_TMPDIR="$TEST_TMP/github-webhook-render-tmp"
+  mkdir -p "$INSTALLER_TMPDIR"
+  use_isolated_install_paths github-webhook-render
+  OPENFLARE_INSTALL_DIR=$(cd "$INSTALLER_ROOT/.." && pwd -P)
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/config" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  OPENFLARE_GITHUB_WEBHOOK_HOST=ghooks.example.com
+
+  render_traefik_configuration
+  local route_file="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/github-webhook.yml"
+  local edge_file="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
+  [[ -f $route_file ]] || { test_fail 'enabled webhook route was not rendered'; return 1; }
+  grep -Fq 'Host(`ghooks.example.com`) && Path(`/api/integrations/github/webhook`) && Method(`POST`)' "$route_file" || {
+    test_fail 'webhook route is not exact-host/exact-path/POST-only'; return 1; }
+  grep -Fq '/api/v1' "$route_file" && {
+    test_fail 'webhook route exposes the management API path'; return 1; }
+  grep -Fq 'PathPrefix(' "$route_file" && {
+    test_fail 'webhook route uses a prefix match'; return 1; }
+  grep -Fq '&& !Host(`ghooks.example.com`)' "$edge_file" || {
+    test_fail 'tenant wildcard does not exclude the exact hooks host'; return 1; }
+
+  OPENFLARE_ENABLE_GIT_DEPLOY=0
+  render_traefik_configuration
+  [[ ! -e $route_file ]] || { test_fail 'disabled webhook route was not removed'; return 1; }
+  set_valid_inputs
+}
+
+test_template_renderer_escaping_and_fail_closed() {
+  test_begin 'template renderer escapes scalars and fails closed on malformed input'
+  local dir="$TEST_TMP/template-engine"
+  local template="$dir/input.yml"
+  local output="$dir/output.yml"
+  mkdir -p "$dir"
+  cat >"$template" <<'EOF'
+scalar: '{{OPENFLARE_API_HOST}}'
+# @template:if OPENFLARE_ACME_CA_SERVER_NAME
+server_name: '{{OPENFLARE_ACME_CA_SERVER_NAME}}'
+# @template:endif OPENFLARE_ACME_CA_SERVER_NAME
+# @template:each OPENFLARE_ACME_CA_CERTIFICATES
+cert: '{{.}}'
+# @template:endeach OPENFLARE_ACME_CA_CERTIFICATES
+EOF
+
+  template_reset_values
+  template_set_scalar OPENFLARE_API_HOST "api'quote"
+  template_set_scalar OPENFLARE_ACME_CA_SERVER_NAME pebble
+  template_set_array OPENFLARE_ACME_CA_CERTIFICATES /run/secrets/a.pem /run/secrets/b.pem
+  template_render_file_or_die "$template" "$output"
+  assert_file_line "$output" "scalar: 'api''quote'" || return 1
+  assert_file_line "$output" "server_name: 'pebble'" || return 1
+  assert_file_line "$output" "cert: '/run/secrets/a.pem'" || return 1
+  assert_file_line "$output" "cert: '/run/secrets/b.pem'" || return 1
+  if grep -Fq '@template:' "$output"; then
+    test_fail 'template marker emitted in output'
+    return 1
+  fi
+
+  template_reset_values
+  template_set_scalar OPENFLARE_API_HOST $'bad\nvalue'
+  template_set_scalar OPENFLARE_ACME_CA_SERVER_NAME pebble
+  template_set_array OPENFLARE_ACME_CA_CERTIFICATES /run/secrets/a.pem
+  expect_failure_with 'control character' template_render_file_or_die "$template" "$output" || return 1
+
+  template_reset_values
+  template_set_scalar OPENFLARE_API_HOST api.example.com
+  template_set_array OPENFLARE_ACME_CA_CERTIFICATES /run/secrets/a.pem
+  expect_failure_with 'missing template value: OPENFLARE_ACME_CA_SERVER_NAME' template_render_file_or_die "$template" "$output" || return 1
+
+  cat >"$template" <<'EOF'
+# @template:if OPENFLARE_API_HOST
+value: '{{OPENFLARE_API_HOST}}'
+EOF
+  template_reset_values
+  template_set_scalar OPENFLARE_API_HOST api.example.com
+  expect_failure_with 'unclosed template block' template_render_file_or_die "$template" "$output" || return 1
+  template_reset_values
+}
+
+test_traefik_exclusion_suffix_order_and_dedupe() {
+  test_begin 'tenant host exclusions preserve contract order and dedupe exact hosts'
+  set_valid_inputs
+  validate_input_configuration
+  build_tenant_host_exclusions
+  local expected=' && !Host(`console.example.com`) && !Host(`api.example.com`) && !Host(`www.example.com`) && !Host(`mail.example.com`)'
+  # The default reserved list contains console/api first; because those exact
+  # hosts are already inserted in positions one and two, dedupe preserves the
+  # first occurrence rather than repeating them.
+  expected+=' && !Host(`smtp.example.com`) && !Host(`imap.example.com`) && !Host(`pop.example.com`)'
+  expected+=' && !Host(`auth.example.com`) && !Host(`admin.example.com`) && !Host(`status.example.com`)'
+  expected+=' && !Host(`traefik.example.com`) && !Host(`dashboard.example.com`) && !Host(`hooks.example.com`)'
+  assert_eq "$expected" "$OPENFLARE_TENANT_HOST_EXCLUSIONS" 'tenant exclusion suffix' || return 1
+}
+
+
+cf_mock_write_json() {
+  local body=$1
+  local status=${2:-200}
+  printf '%s' "$body" >"$CF_MOCK_OUTFILE"
+  printf '%s' "$status"
+}
+
+cf_mock_curl_common_args() {
+  CF_MOCK_OUTFILE=''
+  CF_MOCK_URL=''
+  CF_MOCK_METHOD=GET
+  local -a args=("$@")
+  local index
+  for ((index = 0; index < ${#args[@]}; index++)); do
+    case ${args[$index]} in
+      -o)
+        index=$((index + 1))
+        CF_MOCK_OUTFILE=${args[$index]}
+        ;;
+      --request)
+        index=$((index + 1))
+        CF_MOCK_METHOD=${args[$index]}
+        ;;
+      --data-binary)
+        index=$((index + 1))
+        CF_MOCK_DATA_FILE=${args[$index]#@}
+        ;;
+      http://*|https://*)
+        CF_MOCK_URL=${args[$index]}
+        ;;
+    esac
+  done
+  [[ -n $CF_MOCK_OUTFILE ]] || return 2
+  printf '%s %s\n' "$CF_MOCK_METHOD" "$CF_MOCK_URL" >>"$CF_MOCK_LOG"
+}
+
+cf_mock_verify_response() {
+  cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"abc","status":"active"}}'
+}
+
+cf_mock_dns_empty() {
+  cf_mock_write_json '{"success":true,"errors":[],"result":[],"result_info":{"total_count":0}}'
+}
+
+cf_mock_a_record_json() {
+  local id=$1
+  local name=$2
+  local content=$3
+  local proxied=$4
+  local ttl=${5:-1}
+  printf '{"success":true,"errors":[],"result":[{"id":"%s","type":"A","name":"%s","content":"%s","ttl":%s,"proxied":%s}],"result_info":{"total_count":1}}' \
+    "$id" "$name" "$content" "$ttl" "$proxied"
+}
+
+cf_mock_zone_json() {
+  local id=$1
+  local name=$2
+  printf '{"success":true,"errors":[],"result":[{"id":"%s","name":"%s","status":"active","type":"full","paused":false,"name_servers":["ada.ns.cloudflare.com","bob.ns.cloudflare.com"]}]}' \
+    "$id" "$name"
+}
+
+cf_mock_prepare_common_inputs() {
+  INSTALLER_DRY_RUN=0
+  INSTALLER_VERBOSE=0
+  INSTALLER_NON_INTERACTIVE=1
+  INSTALLER_ASSUME_YES=0
+  OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=zone_token_abcdefghijklmnopqrstuvwxyz
+  OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=dns_token_abcdefghijklmnopqrstuvwxyz
+  OPENFLARE_BASE_DOMAIN=example.com
+  OPENFLARE_WORKER_BASE_DOMAIN=example.com
+  OPENFLARE_CONSOLE_HOST=console.example.com
+  OPENFLARE_API_HOST=''
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  OPENFLARE_CREATE_DNS_RECORDS=0
+  OPENFLARE_ACME_CA_SERVER=https://acme-v02.api.letsencrypt.org/directory
+  INSTALLER_ACME_CA_CERTIFICATES=()
+  INSTALLER_ACME_CA_HOST_CERTIFICATES=()
+  INSTALLER_TRAEFIK_TRUSTED_IPS=()
+  CF_MOCK_LOG="$INSTALLER_TMPDIR/cf-mock-urls.log"
+  : >"$CF_MOCK_LOG"
+}
+
+run_cloudflare_mock_dns_only() {
+  cf_mock_prepare_common_inputs
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    case $CF_MOCK_URL in
+      *'/user/tokens/verify') cf_mock_verify_response ;;
+      *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+      *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*|*'/dns_records?type=CAA'*) cf_mock_dns_empty ;;
+      *'/dns_records?type=A&name.exact=%2A.example.com'*)
+        cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)" ;;
+      *'/dns_records?type=A&name.exact=console.example.com'*)
+        cf_mock_write_json "$(cf_mock_a_record_json bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb console.example.com 8.8.8.8 false)" ;;
+      *'cloudflare-dns.com/dns-query?'*)
+        cf_mock_write_json '{"Status":0,"Answer":[{"type":1,"data":"8.8.8.8"}]}' ;;
+      *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  dig() { printf '%s. 300 IN A 8.8.8.8\n' "$1"; }
+  cloudflare_validate_and_verify
+  cloudflare_zone_records_ssl_hook
+  printf 'mode=%s trusted=%s wildcard=%s console=%s\n' \
+    "$INSTALLER_CLOUDFLARE_EDGE_MODE" "${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]}" \
+    "$CF_WILDCARD_PROXIED" "$CF_CONSOLE_PROXIED"
+  dns_validation_hook
+  printf 'dns-probe-ok\n'
+}
+
+run_cloudflare_mock_proxied() {
+  cf_mock_prepare_common_inputs
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    case $CF_MOCK_URL in
+      *'/user/tokens/verify') cf_mock_verify_response ;;
+      *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+      *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*|*'/dns_records?type=CAA'*) cf_mock_dns_empty ;;
+      *'/dns_records?type=A&name.exact=%2A.example.com'*)
+        cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 true)" ;;
+      *'/dns_records?type=A&name.exact=console.example.com'*)
+        cf_mock_write_json "$(cf_mock_a_record_json bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb console.example.com 8.8.8.8 true)" ;;
+      *'/ssl/universal/settings')
+        cf_mock_write_json '{"success":true,"errors":[],"result":{"enabled":true}}' ;;
+      *'/ssl/certificate_packs?'*)
+        cf_mock_write_json '{"success":true,"errors":[],"result":[{"type":"universal","status":"active"}]}' ;;
+      *'/settings/ssl')
+        cf_mock_write_json '{"success":true,"errors":[],"result":{"value":"strict"}}' ;;
+      'https://www.cloudflare.com/ips-v4')
+        printf '173.245.48.0/20\n104.16.0.0/13\n' >"$CF_MOCK_OUTFILE" ;;
+      'https://www.cloudflare.com/ips-v6')
+        printf '2400:cb00::/32\n2c0f:f248::/32\n' >"$CF_MOCK_OUTFILE" ;;
+      *'cloudflare-dns.com/dns-query?'*)
+        cf_mock_write_json '{"Status":0,"Answer":[{"type":1,"data":"104.16.1.1"}]}' ;;
+      *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  dig() { printf '%s. 300 IN A 104.16.1.1\n' "$1"; }
+  cloudflare_validate_and_verify
+  cloudflare_zone_records_ssl_hook
+  printf 'mode=%s trusted=%s wildcard=%s console=%s\n' \
+    "$INSTALLER_CLOUDFLARE_EDGE_MODE" "${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]}" \
+    "$CF_WILDCARD_PROXIED" "$CF_CONSOLE_PROXIED"
+  dns_validation_hook
+  printf 'dns-probe-ok\n'
+}
+
+test_cloudflare_mocked_dns_only_and_proxied_preflight() {
+  test_begin 'mocked Cloudflare preflight handles DNS-only and proxied modes'
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mock-dns-only"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local out="$TEST_TMP/cf-dns-only.out"
+  local err="$TEST_TMP/cf-dns-only.err"
+  if ! ( run_cloudflare_mock_dns_only ) >"$out" 2>"$err"; then
+    test_fail "DNS-only Cloudflare mock failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mode=dns-only trusted=0 wildcard=false console=false' || return 1
+  assert_content_line "$(cat "$out")" 'dns-probe-ok' || return 1
+
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mock-proxied"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-proxied.out"
+  err="$TEST_TMP/cf-proxied.err"
+  if ! ( run_cloudflare_mock_proxied ) >"$out" 2>"$err"; then
+    test_fail "proxied Cloudflare mock failed: $(cat "$err")"
+    return 1
+  fi
+  if ! printf '%s\n' "$(cat "$out")" | grep -Fqx 'mode=proxied trusted=4 wildcard=true console=true'; then
+    test_fail "unexpected proxied result: $(cat "$out")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'dns-probe-ok' || return 1
+}
+
+test_cloudflare_caa_fail_closed() {
+  test_begin 'CAA restrictions fail closed unless the ACME CA is authorized'
+  CF_DNS_QUERY_COUNT=1
+  CF_DNS_QUERY_IDS=(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+  CF_DNS_QUERY_TYPES=(CAA)
+  CF_DNS_QUERY_NAMES=(example.com)
+  CF_DNS_QUERY_CONTENTS=('0 issue "other-ca.example"')
+  CF_DNS_QUERY_PROXIED=('')
+  CF_DNS_QUERY_FLAT="$TEST_TMP/caa.flat"
+  cat >"$CF_DNS_QUERY_FLAT" <<'EOF'
+/result	array
+/result/0	object
+/result/0/data	object
+/result/0/data/flags	number	0
+/result/0/data/tag	string	issue
+/result/0/data/value	string	other-ca.example
+EOF
+  expect_failure_with 'E_CLOUDFLARE_CAA' cloudflare_process_caa_rrset_or_die example.com 1 letsencrypt.org || return 1
+
+  sed -i '' 's/other-ca.example/letsencrypt.org/g' "$CF_DNS_QUERY_FLAT" 2>/dev/null || \
+    sed -i 's/other-ca.example/letsencrypt.org/g' "$CF_DNS_QUERY_FLAT"
+  if ! cloudflare_process_caa_rrset_or_die example.com 1 letsencrypt.org 2>"$TEST_TMP/caa-ok.err"; then
+    test_fail "matching CAA policy failed: $(cat "$TEST_TMP/caa-ok.err")"
+    return 1
+  fi
+
+  CF_DNS_QUERY_FLAT="$TEST_TMP/caa-critical.flat"
+  cat >"$CF_DNS_QUERY_FLAT" <<'EOF'
+/result	array
+/result/0	object
+/result/0/data	object
+/result/0/data/flags	number	128
+/result/0/data/tag	string	tbs
+/result/0/data/value	string	x
+EOF
+  expect_failure_with 'critical unknown tag' cloudflare_process_caa_rrset_or_die example.com 1 letsencrypt.org || return 1
+
+  # RFC 8657 parameters restrict the authorization to an account or method
+  # the installer cannot prove, so a parameterized match alone must fail
+  # closed while a sibling parameter-free record still authorizes.
+  CF_DNS_QUERY_FLAT="$TEST_TMP/caa-parameterized.flat"
+  cat >"$CF_DNS_QUERY_FLAT" <<'EOF'
+/result	array
+/result/0	object
+/result/0/data	object
+/result/0/data/flags	number	0
+/result/0/data/tag	string	issue
+/result/0/data/value	string	letsencrypt.org; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123
+EOF
+  expect_failure_with 'cannot evaluate' cloudflare_process_caa_rrset_or_die example.com 0 letsencrypt.org || return 1
+
+  CF_DNS_QUERY_COUNT=2
+  CF_DNS_QUERY_FLAT="$TEST_TMP/caa-mixed.flat"
+  cat >"$CF_DNS_QUERY_FLAT" <<'EOF'
+/result	array
+/result/0	object
+/result/0/data	object
+/result/0/data/flags	number	0
+/result/0/data/tag	string	issue
+/result/0/data/value	string	letsencrypt.org; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123
+/result/1	object
+/result/1/data	object
+/result/1/data/flags	number	0
+/result/1/data/tag	string	issue
+/result/1/data/value	string	letsencrypt.org
+EOF
+  CF_DNS_QUERY_COUNT=2
+  if ! cloudflare_process_caa_rrset_or_die example.com 0 letsencrypt.org 2>"$TEST_TMP/caa-mixed.err"; then
+    test_fail "parameter-free sibling CAA record must still authorize: $(cat "$TEST_TMP/caa-mixed.err")"
+    return 1
+  fi
+  CF_DNS_QUERY_COUNT=1
+}
+
+
+test_cloudflare_response_and_dns_answer_negative_paths() {
+  test_begin 'Cloudflare API and recursive DNS answers fail closed precisely'
+  local body="$TEST_TMP/cf-error.json"
+  local flat="$TEST_TMP/cf-error.flat"
+  printf '%s' '{"success":false,"errors":[{"code":9109,"message":"cannot access zone"}]}' >"$body"
+  CF_HTTP_STATUS=403
+  expect_failure_with 'E_CLOUDFLARE_PERMISSION' \
+    cloudflare_response_flat_or_die "$body" 'test context' "$flat" 'DNS Read or DNS Write' || return 1
+
+  printf '%s' '<html>not json</html>' >"$body"
+  CF_HTTP_STATUS=200
+  expect_failure_with 'malformed JSON' \
+    cloudflare_response_flat_or_die "$body" 'test context' "$flat" || return 1
+
+  local doh_flat="$TEST_TMP/doh.flat"
+  cat >"$doh_flat" <<'EOF'
+	object
+/Status	number	0
+/Answer	array
+/Answer/0	object
+/Answer/0/type	number	1
+/Answer/0/data	string	9.9.9.9
+EOF
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  expect_failure_with 'does not resolve exactly' \
+    cloudflare_validate_dns_answer_or_die "$doh_flat" console.example.com false test || return 1
+  sed -i '' 's/9[.]9[.]9[.]9/8.8.8.8/' "$doh_flat" 2>/dev/null || \
+    sed -i 's/9[.]9[.]9[.]9/8.8.8.8/' "$doh_flat"
+  INSTALLER_TRAEFIK_TRUSTED_IPS=(104.16.0.0/13)
+  expect_failure_with 'resolves to the origin IPv4' \
+    cloudflare_validate_dns_answer_or_die "$doh_flat" console.example.com true test || return 1
+
+  cat >"$doh_flat" <<'EOF'
+	object
+/Status	number	3
+EOF
+  expect_failure_with 'DNS status 3' \
+    cloudflare_validate_dns_answer_or_die "$doh_flat" console.example.com false test || return 1
+}
+
+cf_mock_aaaa_record_json() {
+  local id=$1
+  local name=$2
+  printf '{"success":true,"errors":[],"result":[{"id":"%s","type":"AAAA","name":"%s","content":"2001:db8::1","ttl":1,"proxied":false}],"result_info":{"total_count":1}}' \
+    "$id" "$name"
+}
+
+test_cloudflare_ipv6_unsupported_fail_closed() {
+  test_begin 'wildcard and exact AAAA records fail closed with deliberate E_IPV6_UNSUPPORTED'
+  local out err
+
+  # Case 1: a wildcard AAAA record must fail the preflight deliberately.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-ipv6-wildcard"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-ipv6-wildcard.out"
+  err="$TEST_TMP/cf-ipv6-wildcard.err"
+  if (
+    cf_mock_prepare_common_inputs
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'/user/tokens/verify') cf_mock_verify_response ;;
+        *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+        *'/dns_records?type=AAAA'*) cf_mock_write_json "$(cf_mock_aaaa_record_json cccccccccccccccccccccccccccccccc '*.example.com')" ;;
+        *'/dns_records?type=CNAME'*|*'/dns_records?type=CAA'*) cf_mock_dns_empty ;;
+        *'/dns_records?type=A&name.exact=%2A.example.com'*)
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)" ;;
+        *'/dns_records?type=A'*) cf_mock_dns_empty ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_validate_and_verify
+    cloudflare_zone_records_ssl_hook
+  ) >"$out" 2>"$err"; then
+    test_fail 'wildcard AAAA record unexpectedly passed preflight'
+    return 1
+  fi
+  if ! grep -Fq 'E_IPV6_UNSUPPORTED' "$err"; then
+    test_fail "wildcard AAAA did not fail with E_IPV6_UNSUPPORTED: $(cat "$err")"
+    return 1
+  fi
+
+  # Case 2: the wildcard is clean but the exact console host carries an AAAA
+  # record — same deliberate failure, distinct name in the message.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-ipv6-exact"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-ipv6-exact.out"
+  err="$TEST_TMP/cf-ipv6-exact.err"
+  if (
+    cf_mock_prepare_common_inputs
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'/user/tokens/verify') cf_mock_verify_response ;;
+        *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+        *'/dns_records?type=AAAA&name.exact=console.example.com'*)
+          cf_mock_write_json "$(cf_mock_aaaa_record_json dddddddddddddddddddddddddddddddd console.example.com)" ;;
+        *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*|*'/dns_records?type=CAA'*) cf_mock_dns_empty ;;
+        *'/dns_records?type=A&name.exact=%2A.example.com'*)
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)" ;;
+        *'/dns_records?type=A'*) cf_mock_dns_empty ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_validate_and_verify
+    cloudflare_zone_records_ssl_hook
+  ) >"$out" 2>"$err"; then
+    test_fail 'exact-host AAAA record unexpectedly passed preflight'
+    return 1
+  fi
+  if ! grep -Fq 'E_IPV6_UNSUPPORTED' "$err"; then
+    test_fail "exact-host AAAA did not fail with E_IPV6_UNSUPPORTED: $(cat "$err")"
+    return 1
+  fi
+  if ! grep -Fq 'console.example.com' "$err"; then
+    test_fail "exact-host AAAA error did not name the offending host: $(cat "$err")"
+    return 1
+  fi
+}
+
+test_cloudflare_api_rate_limit_retry() {
+  test_begin 'Cloudflare GET requests retry rate limits with bounded backoff'
+  local out="$TEST_TMP/cf-retry.out"
+  local err="$TEST_TMP/cf-retry.err"
+  if ! (
+    sleep() { :; }
+    curl() {
+      local -a args=("$@")
+      local index output=''
+      for ((index = 0; index < ${#args[@]}; index++)); do
+        if [[ ${args[$index]} == -o ]]; then
+          index=$((index + 1))
+          output=${args[$index]}
+        fi
+      done
+      local count_file="$INSTALLER_TMPDIR/retry-count"
+      local count=0
+      [[ -f $count_file ]] && count=$(cat "$count_file")
+      count=$((count + 1))
+      printf '%s' "$count" >"$count_file"
+      if ((count == 1)); then
+        printf '%s' '{"success":false,"errors":[{"code":429,"message":"slow down"}]}' >"$output"
+        printf '429'
+      else
+        printf '%s' '{"success":true,"errors":[],"result":{}}' >"$output"
+        printf '200'
+      fi
+    }
+    cloudflare_api_request token GET '/test' "$INSTALLER_TMPDIR/retry.json"
+    printf 'status=%s count=%s\n' "$CF_HTTP_STATUS" "$(cat "$INSTALLER_TMPDIR/retry-count")"
+  ) >"$out" 2>"$err"; then
+    test_fail "retry mock failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'status=200 count=2' || return 1
+}
+
+run_cloudflare_create_dns_mock() {
+  cf_mock_prepare_common_inputs
+  OPENFLARE_CREATE_DNS_RECORDS=1
+  CF_WORKER_ZONE_ID=11111111111111111111111111111111
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    case $CF_MOCK_URL in
+      *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*) cf_mock_dns_empty ;;
+      *'/dns_records?type=A&name.exact=%2A.example.com'*)
+        if [[ -f "$INSTALLER_TMPDIR/cf-record-created" ]]; then
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)"
+        else
+          cf_mock_dns_empty
+        fi
+        ;;
+      *'/zones/11111111111111111111111111111111/dns_records')
+        [[ $CF_MOCK_METHOD == POST ]] || return 2
+        cp "$CF_MOCK_DATA_FILE" "$INSTALLER_TMPDIR/cf-post-body"
+        : >"$INSTALLER_TMPDIR/cf-record-created"
+        cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' ;;
+      *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  expect_failure_with '--create-dns in non-interactive mode requires --yes' cloudflare_reconcile_wildcard_or_die || return 1
+  [[ ! -f $INSTALLER_TMPDIR/cf-post-body ]] || return 1
+  INSTALLER_ASSUME_YES=1
+  cloudflare_reconcile_wildcard_or_die 2>/dev/null
+  printf 'post-body=%s\n' "$(cat "$INSTALLER_TMPDIR/cf-post-body")"
+  printf 'proxied=%s\n' "$CF_WILDCARD_PROXIED"
+}
+
+
+run_cloudflare_update_dns_mock() {
+  cf_mock_prepare_common_inputs
+  OPENFLARE_CREATE_DNS_RECORDS=1
+  INSTALLER_ASSUME_YES=1
+  CF_WORKER_ZONE_ID=11111111111111111111111111111111
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    case $CF_MOCK_URL in
+      *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*) cf_mock_dns_empty ;;
+      *'/dns_records?type=A&name.exact=%2A.example.com'*)
+        if [[ -f "$INSTALLER_TMPDIR/cf-record-updated" ]]; then
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 true 3600)"
+        else
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 9.9.9.9 true 3600)"
+        fi
+        ;;
+      *'/zones/11111111111111111111111111111111/dns_records/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+        [[ $CF_MOCK_METHOD == PATCH ]] || return 2
+        cp "$CF_MOCK_DATA_FILE" "$INSTALLER_TMPDIR/cf-patch-body"
+        : >"$INSTALLER_TMPDIR/cf-record-updated"
+        cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' ;;
+      *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  cloudflare_reconcile_wildcard_or_die 2>/dev/null
+  printf 'patch-body=%s\n' "$(cat "$INSTALLER_TMPDIR/cf-patch-body")"
+  printf 'proxied=%s\n' "$CF_WILDCARD_PROXIED"
+}
+
+test_cloudflare_update_dns_preserves_proxy_and_ttl() {
+  test_begin '--create-dns update preserves proxied state and TTL'
+  INSTALLER_TMPDIR="$TEST_TMP/cf-update-dns"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local out="$TEST_TMP/cf-update.out"
+  local err="$TEST_TMP/cf-update.err"
+  if ! ( run_cloudflare_update_dns_mock ) >"$out" 2>"$err"; then
+    test_fail "update-dns mock failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'patch-body={"type":"A","name":"*.example.com","content":"8.8.8.8","ttl":3600,"proxied":true}' || return 1
+  assert_content_line "$(cat "$out")" 'proxied=true' || return 1
+}
+
+test_cloudflare_create_dns_confirmation_and_scope() {
+  test_begin '--create-dns requires explicit confirmation and only mutates the wildcard A record'
+  INSTALLER_TMPDIR="$TEST_TMP/cf-create-dns"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local out="$TEST_TMP/cf-create.out"
+  local err="$TEST_TMP/cf-create.err"
+  if ! ( run_cloudflare_create_dns_mock ) >"$out" 2>"$err"; then
+    test_fail "create-dns mock failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'post-body={"type":"A","name":"*.example.com","content":"8.8.8.8","ttl":1,"proxied":false}' || return 1
+  assert_content_line "$(cat "$out")" 'proxied=false' || return 1
+  if grep -F 'console.example.com' "$INSTALLER_TMPDIR/cf-mock-urls.log" >/dev/null 2>&1; then
+    test_fail 'create-dns reconciliation touched an exact console record'
+    return 1
+  fi
+}
+
+# Mutation-retry harness. The mock curl runs inside command substitution, so
+# all mutation state lives in files under INSTALLER_TMPDIR:
+#   mm-state      — absent|old|new|conflict, the server-side record state
+#   mm-mutations  — one line per observed mutation attempt
+# CF_MM_BEHAVIOR selects how mutation requests behave; CF_MM_NEW_PROXIED is
+# the proxied value an applied mutation converges to.
+cf_mm_write_state_record() {
+  local state=$1
+  case $state in
+    absent) cf_mock_dns_empty ;;
+    old) cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 9.9.9.9 true 3600)" ;;
+    new) cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 "$CF_MM_NEW_PROXIED" 3600)" ;;
+    conflict) cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 9.9.9.9 false 3600)" ;;
+  esac
+}
+
+cf_mm_mutation_count() {
+  local count=0
+  [[ -f $INSTALLER_TMPDIR/mm-mutations ]] && count=$(wc -l <"$INSTALLER_TMPDIR/mm-mutations" | tr -d ' ')
+  printf '%s' "$count"
+}
+
+cf_mm_mock_curl() {
+  cf_mock_curl_common_args "$@" || return 2
+  local state_file="$INSTALLER_TMPDIR/mm-state"
+  local state
+  state=$(cat "$state_file" 2>/dev/null || printf 'absent')
+  case $CF_MOCK_URL in
+    *'/dns_records?type=A&name.exact=%2A.example.com'*)
+      cf_mm_write_state_record "$state"
+      ;;
+    *'/dns_records'*)
+      if [[ $CF_MOCK_METHOD != PATCH && $CF_MOCK_METHOD != POST ]]; then
+        printf 'unexpected non-mutation dns_records request: %s %s\n' "$CF_MOCK_METHOD" "$CF_MOCK_URL" >&2
+        return 2
+      fi
+      printf '%s\n' "$CF_MOCK_METHOD" >>"$INSTALLER_TMPDIR/mm-mutations"
+      local count
+      count=$(cf_mm_mutation_count)
+      case $CF_MM_BEHAVIOR in
+        fail-once-then-succeed)
+          if ((count == 1)); then
+            return 7
+          fi
+          printf 'new' >"$state_file"
+          cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+          ;;
+        lose-response)
+          # Applied server-side, but the installer never observes the result.
+          if ((count == 1)); then
+            printf 'new' >"$state_file"
+            return 7
+          fi
+          printf 'new' >"$state_file"
+          cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+          ;;
+        apply-error500)
+          printf 'new' >"$state_file"
+          cf_mock_write_json '{"success":false,"errors":[{"code":5000,"message":"server error"}]}' 500
+          ;;
+        conflict-during-create)
+          # A conflicting record appears concurrently while the create
+          # response is lost.
+          printf 'conflict' >"$state_file"
+          return 7
+          ;;
+        always-fail)
+          return 7
+          ;;
+        *)
+          printf 'unknown CF_MM_BEHAVIOR: %s\n' "$CF_MM_BEHAVIOR" >&2
+          return 2
+          ;;
+      esac
+      ;;
+    *)
+      printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2
+      return 2
+      ;;
+  esac
+}
+
+cf_mm_prepare() {
+  local behavior=$1
+  local initial_state=$2
+  local new_proxied=$3
+  cf_mock_prepare_common_inputs
+  INSTALLER_ASSUME_YES=1
+  CF_WORKER_ZONE_ID=11111111111111111111111111111111
+  CF_WILDCARD_NAME='*.example.com'
+  CF_WILDCARD_OLD_CONTENT=9.9.9.9
+  CF_MM_BEHAVIOR=$behavior
+  CF_MM_NEW_PROXIED=$new_proxied
+  printf '%s' "$initial_state" >"$INSTALLER_TMPDIR/mm-state"
+  : >"$INSTALLER_TMPDIR/mm-mutations"
+  sleep() { :; }
+  curl() { cf_mm_mock_curl "$@"; }
+}
+
+test_cloudflare_mutation_retry_re_reads_state() {
+  test_begin 'ambiguous Cloudflare mutations re-read state before bounded retries'
+  local out err rc
+
+  # Update: first PATCH lost in the network without applying; the re-read
+  # shows a diverged record, so the idempotent PATCH is safely repeated.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-update-retry"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-update-retry.out"; err="$TEST_TMP/cf-mm-update-retry.err"
+  if ! (
+    cf_mm_prepare fail-once-then-succeed old true
+    cloudflare_apply_wildcard_mutation_or_die update aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa true 3600
+    printf 'mutations=%s\n' "$(cf_mm_mutation_count)"
+  ) >"$out" 2>"$err"; then
+    test_fail "update retry scenario failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mutations=2' || return 1
+
+  # Update: first PATCH applied server-side but the response was lost; the
+  # re-read proves convergence and no second mutation is sent.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-update-converged"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-update-converged.out"; err="$TEST_TMP/cf-mm-update-converged.err"
+  if ! (
+    cf_mm_prepare lose-response old true
+    cloudflare_apply_wildcard_mutation_or_die update aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa true 3600
+    printf 'mutations=%s\n' "$(cf_mm_mutation_count)"
+  ) >"$out" 2>"$err"; then
+    test_fail "update converged scenario failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mutations=1' || return 1
+
+  # Update: a 500 after the server applied the change is ambiguous; the
+  # re-read proves convergence and the mutation is not repeated.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-update-500"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-update-500.out"; err="$TEST_TMP/cf-mm-update-500.err"
+  if ! (
+    cf_mm_prepare apply-error500 old true
+    cloudflare_apply_wildcard_mutation_or_die update aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa true 3600
+    printf 'mutations=%s\n' "$(cf_mm_mutation_count)"
+  ) >"$out" 2>"$err"; then
+    test_fail "update 500 scenario failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mutations=1' || return 1
+
+  # Create: first POST lost without applying; the record is still absent, so
+  # re-posting cannot duplicate anything.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-create-retry"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-create-retry.out"; err="$TEST_TMP/cf-mm-create-retry.err"
+  if ! (
+    cf_mm_prepare fail-once-then-succeed absent false
+    cloudflare_apply_wildcard_mutation_or_die create '' false
+    printf 'mutations=%s\n' "$(cf_mm_mutation_count)"
+  ) >"$out" 2>"$err"; then
+    test_fail "create retry scenario failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mutations=2' || return 1
+
+  # Create: first POST applied but the response was lost; the re-read proves
+  # convergence and no duplicate create is sent.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-create-converged"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-create-converged.out"; err="$TEST_TMP/cf-mm-create-converged.err"
+  if ! (
+    cf_mm_prepare lose-response absent false
+    cloudflare_apply_wildcard_mutation_or_die create '' false
+    printf 'mutations=%s\n' "$(cf_mm_mutation_count)"
+  ) >"$out" 2>"$err"; then
+    test_fail "create converged scenario failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mutations=1' || return 1
+
+  # Create: a conflicting record appears while the response is lost — retrying
+  # could fight a concurrent operator change, so this fails closed.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-create-conflict"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-create-conflict.out"; err="$TEST_TMP/cf-mm-create-conflict.err"
+  rc=0
+  if (
+    cf_mm_prepare conflict-during-create absent false
+    cloudflare_apply_wildcard_mutation_or_die create '' false
+  ) >"$out" 2>"$err"; then
+    test_fail 'conflicting create unexpectedly succeeded'
+    return 1
+  else
+    rc=$?
+  fi
+  if ! grep -Fq 'conflicting A record appeared' "$err"; then
+    test_fail "conflicting create did not fail closed precisely: $(cat "$err")"
+    return 1
+  fi
+
+  # Update: persistent network failure is bounded and ends in an
+  # operator-actionable error instead of an infinite loop.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mm-exhausted"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-mm-exhausted.out"; err="$TEST_TMP/cf-mm-exhausted.err"
+  rc=0
+  if (
+    cf_mm_prepare always-fail old true
+    cloudflare_apply_wildcard_mutation_or_die update aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa true 3600
+  ) >"$out" 2>"$err"; then
+    test_fail 'persistently failing mutation unexpectedly succeeded'
+    return 1
+  else
+    rc=$?
+  fi
+  if ! grep -Fq 'did not complete after 3 attempts' "$err"; then
+    test_fail "exhausted mutation did not fail precisely: $(cat "$err")"
+    return 1
+  fi
+}
+
+test_cloudflare_dns_probe_propagation_polling() {
+  test_begin 'DNS probes poll bounded propagation instead of failing on the first stale answer'
+  local out err rc
+
+  # dig answers inconsistently twice before converging; the DoH resolver
+  # serves NXDOMAIN twice before the record propagates. Both must be retried.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-probe-poll"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-probe-poll.out"; err="$TEST_TMP/cf-probe-poll.err"
+  if ! (
+    cf_mock_prepare_common_inputs
+    sleep() { :; }
+    dig() {
+      local count_file="$INSTALLER_TMPDIR/dig-count"
+      local count=0
+      [[ -f $count_file ]] && count=$(cat "$count_file")
+      count=$((count + 1))
+      printf '%s' "$count" >"$count_file"
+      if ((count <= 2)); then
+        printf 'probe.example.com. 300 IN A 9.9.9.9\n'
+      else
+        printf 'probe.example.com. 300 IN A 8.8.8.8\n'
+      fi
+    }
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'cloudflare-dns.com/dns-query?'*)
+          local count_file="$INSTALLER_TMPDIR/doh-count"
+          local count=0
+          [[ -f $count_file ]] && count=$(cat "$count_file")
+          count=$((count + 1))
+          printf '%s' "$count" >"$count_file"
+          if ((count <= 2)); then
+            cf_mock_write_json '{"Status":3}'
+          else
+            cf_mock_write_json '{"Status":0,"Answer":[{"type":1,"data":"8.8.8.8"}]}'
+          fi
+          ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_probe_dns_name_or_die probe.example.com false $'ada.ns.cloudflare.com'
+    printf 'dig=%s doh=%s\n' "$(cat "$INSTALLER_TMPDIR/dig-count")" "$(cat "$INSTALLER_TMPDIR/doh-count")"
+  ) >"$out" 2>"$err"; then
+    test_fail "propagation polling probe failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'dig=3 doh=3' || return 1
+
+  # Persistent NXDOMAIN exhausts the bounded attempts and reproduces the
+  # underlying validation failure exactly: same message, same exit status.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-probe-exhausted"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-probe-exhausted.out"; err="$TEST_TMP/cf-probe-exhausted.err"
+  rc=0
+  if (
+    cf_mock_prepare_common_inputs
+    sleep() { :; }
+    dig() { printf 'probe.example.com. 300 IN A 8.8.8.8\n'; }
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'cloudflare-dns.com/dns-query?'*) cf_mock_write_json '{"Status":3}' ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_probe_dns_name_or_die probe.example.com false $'ada.ns.cloudflare.com'
+  ) >"$out" 2>"$err"; then
+    :
+  else
+    rc=$?
+  fi
+  if ((rc == 0)); then
+    test_fail 'persistently failing probe unexpectedly succeeded'
+    return 1
+  fi
+  if [[ $rc != "$INSTALLER_EXIT_DATAERR" ]]; then
+    test_fail "probe failure exit status changed: got $rc want $INSTALLER_EXIT_DATAERR"
+    return 1
+  fi
+  if ! grep -Fq 'error[E_DNS_PROBE]: probe.example.com recursive resolution failed with DNS status 3 (public recursive probe)' "$err"; then
+    test_fail "probe failure did not preserve exact error semantics: $(cat "$err")"
+    return 1
+  fi
+}
+
+test_install_lock_concurrency_and_stale_reclaim() {
+  test_begin 'install lock blocks live holders and reclaims stale locks'
+  use_isolated_install_paths locktest
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+
+  # A lock held by a live process must fail the acquisition. The lock is a
+  # single file whose content is the holder pid, published atomically by the
+  # hard link claim.
+  printf '%s\n' "$$" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+  expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
+
+  # A lock whose pid is gone must be reclaimed and acquired.
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+  if ! ( installer_acquire_install_lock ) 2>"$TEST_TMP/lock.err"; then
+    test_fail "stale lock was not reclaimed: $(cat "$TEST_TMP/lock.err")"
+    return 1
+  fi
+  [[ -f $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
+    test_fail 'lock file missing after acquire'
+    return 1
+  }
+
+  # The cleanup path releases the lock file. INSTALLER_TMPDIR is saved
+  # and blanked because the shared harness temp root must survive the test.
+  INSTALLER_LOCK_DIR="$OPENFLARE_CONFIG_ROOT/.install.lock"
+  local saved_tmpdir=$INSTALLER_TMPDIR
+  INSTALLER_TMPDIR=''
+  installer_cleanup
+  INSTALLER_TMPDIR=$saved_tmpdir
+  INSTALLER_LOCK_DIR=''
+  [[ ! -e $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
+    test_fail 'installer_cleanup did not release the install lock'
+    return 1
+  }
+
+  # Concurrent acquisition: exactly one claimant may win even when several
+  # enter at once. The atomic hard-link publish leaves no window in which a
+  # peer observes a lock without its owner pid.
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  local racer winner_count=0 i
+  for i in 1 2 3 4; do
+    (
+      if installer_acquire_install_lock 2>/dev/null; then
+        printf 'won' >"$TEST_TMP/race.$i"
+      fi
+    ) &
+  done
+  wait
+  for i in 1 2 3 4; do
+    [[ -f $TEST_TMP/race.$i ]] && winner_count=$((winner_count + 1))
+    rm -f -- "$TEST_TMP/race.$i"
+  done
+  [[ $winner_count == 1 ]] || {
+    test_fail "expected exactly one lock winner among concurrent claimants, got $winner_count"
+    return 1
+  }
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+
+  # The pre-hardening directory layout is reclaimed rather than fatal.
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  if ! ( installer_acquire_install_lock ) 2>"$TEST_TMP/locklegacy.err"; then
+    test_fail "legacy directory lock was not reclaimed: $(cat "$TEST_TMP/locklegacy.err")"
+    return 1
+  fi
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+
+}
+
+test_compose_wait_state_machine() {
+  test_begin 'compose wait accepts exited-zero init tasks and fails nonzero ones'
+  use_isolated_install_paths composewait
+
+  # Mock seam: two services, plane (long-running) and silo-init (one-shot).
+  # The one-shot has already exited by the time the wait loop evaluates it.
+  mock_wait_environment() {
+    compose_command() { printf 'plane\nsilo-init\n'; }
+    compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
+    compose_print_failure_diagnostics() { :; }
+    installer_controlled_docker() {
+      local fmt=${3:-} ctr=${4:-}
+      local state health exit_code
+      case $ctr in
+        ctr-silo-init)
+          state=$MOCK_SILO_STATE; health=''; exit_code=$MOCK_SILO_EXIT ;;
+        *)
+          state=running; health=healthy; exit_code=0 ;;
+      esac
+      case $fmt in
+        '{{.State.Status}}') printf '%s\n' "$state" ;;
+        '{{if .State.Health}}{{.State.Health.Status}}{{end}}') printf '%s\n' "$health" ;;
+        '{{.State.ExitCode}}') printf '%s\n' "$exit_code" ;;
+      esac
+    }
+  }
+
+  # Case A: silo-init exited 0 before evaluation — the wait must succeed.
+  if ! (
+    mock_wait_environment
+    MOCK_SILO_STATE=exited MOCK_SILO_EXIT=0
+    COMPOSE_WAIT_TIMEOUT_SECONDS=10
+    compose_wait_for_stack_or_die
+  ) 2>"$TEST_TMP/wait-a.err"; then
+    test_fail "exited-zero one-shot task failed the wait: $(cat "$TEST_TMP/wait-a.err")"
+    return 1
+  fi
+
+  # Case B: silo-init exits nonzero — the wait must fail fast and name it.
+  if (
+    mock_wait_environment
+    MOCK_SILO_STATE=exited MOCK_SILO_EXIT=1
+    COMPOSE_WAIT_TIMEOUT_SECONDS=10
+    compose_wait_for_stack_or_die
+  ) 2>"$TEST_TMP/wait-b.err"; then
+    test_fail 'nonzero one-shot exit unexpectedly passed the wait'
+    return 1
+  fi
+  grep -Fq 'E_COMPOSE_UP' "$TEST_TMP/wait-b.err" || {
+    test_fail "nonzero one-shot exit did not fail with E_COMPOSE_UP: $(cat "$TEST_TMP/wait-b.err")"
+    return 1
+  }
+  grep -Fq 'silo-init' "$TEST_TMP/wait-b.err" || {
+    test_fail "failure does not name the failed one-shot service: $(cat "$TEST_TMP/wait-b.err")"
+    return 1
+  }
+
+  # Case C: a long-running service that exits is a failure even with code 0.
+  if (
+    mock_wait_environment
+    MOCK_SILO_STATE=exited MOCK_SILO_EXIT=0
+    COMPOSE_WAIT_TIMEOUT_SECONDS=10
+    installer_controlled_docker() {
+      local fmt=${3:-} ctr=${4:-}
+      case $fmt in
+        '{{.State.Status}}') printf 'exited\n' ;;
+        '{{if .State.Health}}{{.State.Health.Status}}{{end}}') printf '\n' ;;
+        '{{.State.ExitCode}}') printf '0\n' ;;
+      esac
+    }
+    compose_wait_for_stack_or_die
+  ) 2>"$TEST_TMP/wait-c.err"; then
+    test_fail 'exited long-running service unexpectedly passed the wait'
+    return 1
+  fi
+  grep -Fq 'plane' "$TEST_TMP/wait-c.err" || {
+    test_fail "failure does not name the exited long-running service: $(cat "$TEST_TMP/wait-c.err")"
+    return 1
+  }
+}
+
+test_compose_feature_removal_and_traefik_recreate() {
+  test_begin 'disabled feature containers are removed and static change force-recreates traefik'
+  use_isolated_install_paths featremove
+
+  # P1-6: disabling a feature must stop its running container even though the
+  # compose model simply drops the profile.
+  local log="$TEST_TMP/docker-calls.log"
+  if ! (
+    OPENFLARE_ENABLE_UPDATER=0
+    OPENFLARE_ENABLE_GIT_DEPLOY=1
+    compose_container_for_service() {
+      case $1 in updater) printf 'ctr-updater\n' ;; *) printf '\n' ;; esac
+    }
+    installer_controlled_docker() {
+      local joined='' a
+      for a in "$@"; do joined+=${joined:+ }$a; done
+      printf '%s\n' "$joined" >>"$TEST_TMP/docker-calls.log"
+    }
+    compose_remove_disabled_feature_services_or_die
+  ); then
+    test_fail 'feature removal errored'
+    return 1
+  fi
+  grep -Fq 'rm -f -- ctr-updater' "$log" || {
+    test_fail "disabled updater container was not force-removed: $(cat "$log" 2>/dev/null)"
+    return 1
+  }
+
+  # Enabled features are never touched.
+  : >"$log"
+  if ! (
+    OPENFLARE_ENABLE_UPDATER=1
+    OPENFLARE_ENABLE_GIT_DEPLOY=1
+    compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
+    installer_controlled_docker() {
+      local joined='' a
+      for a in "$@"; do joined+=${joined:+ }$a; done
+      printf '%s\n' "$joined" >>"$TEST_TMP/docker-calls.log"
+    }
+    compose_remove_disabled_feature_services_or_die
+  ); then
+    test_fail 'feature removal errored for enabled features'
+    return 1
+  fi
+  [[ ! -s $log ]] || {
+    test_fail "enabled feature containers were touched: $(cat "$log")"
+    return 1
+  }
+
+  # P1-5: a static config content change force-recreates only traefik.
+  : >"$log"
+  if ! (
+    INSTALLER_TRAEFIK_STATIC_CHANGED=1
+    INSTALLER_DRY_RUN=0
+    compose_container_for_service() { printf 'ctr-traefik\n'; }
+    compose_command() {
+      local joined='' a
+      for a in "$@"; do joined+=${joined:+ }$a; done
+      printf 'compose %s\n' "$joined" >>"$TEST_TMP/docker-calls.log"
+    }
+    compose_recreate_traefik_if_static_changed_or_die
+  ); then
+    test_fail 'traefik recreate errored'
+    return 1
+  fi
+  grep -Fq -- 'up -d --force-recreate --no-deps traefik' "$log" || {
+    test_fail "traefik was not force-recreated after static change: $(cat "$log" 2>/dev/null)"
+    return 1
+  }
+
+  # Unchanged static content never recreates.
+  : >"$log"
+  if ! (
+    INSTALLER_TRAEFIK_STATIC_CHANGED=0
+    compose_container_for_service() { printf 'ctr-traefik\n'; }
+    compose_command() {
+      local joined='' a
+      for a in "$@"; do joined+=${joined:+ }$a; done
+      printf 'compose %s\n' "$joined" >>"$TEST_TMP/docker-calls.log"
+    }
+    compose_recreate_traefik_if_static_changed_or_die
+  ); then
+    test_fail 'unchanged static content errored'
+    return 1
+  fi
+  [[ ! -s $log ]] || {
+    test_fail "traefik recreated without a static content change: $(cat "$log")"
+    return 1
+  }
+}
+
+test_dry_run_never_chowns_secret_files() {
+  test_begin 'dry-run secret writes never invoke chown'
+  use_isolated_install_paths drychown
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
+
+  # Fresh install rehearsal: the file does not exist. chown is shadowed by a
+  # shell function so any invocation is recorded — shell functions take
+  # precedence over the binary inside the test subshell.
+  if ! (
+    INSTALLER_DRY_RUN=1
+    SECRET_POSTGRES_PASSWORD='dry-run-password'
+    chown() { printf 'chown %s\n' "$*" >>"$TEST_TMP/chown.log"; }
+    write_database_url_secret_file
+  ) 2>"$TEST_TMP/drychown.err"; then
+    test_fail "dry-run secret write failed: $(cat "$TEST_TMP/drychown.err")"
+    return 1
+  fi
+  [[ ! -e $TEST_TMP/chown.log ]] || {
+    test_fail "dry-run invoked chown on a fresh install rehearsal: $(cat "$TEST_TMP/chown.log")"
+    return 1
+  }
+
+  # Existing-credential rehearsal: a pre-seeded file must keep its metadata
+  # untouched through the dry run.
+  printf 'postgresql://vrt:dry-run-password@postgres:5432/vrt_plane' >"$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+  chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+  local before after
+  before=$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets/database_url")
+  if ! (
+    INSTALLER_DRY_RUN=1
+    SECRET_POSTGRES_PASSWORD='dry-run-password'
+    chown() { printf 'chown %s\n' "$*" >>"$TEST_TMP/chown.log"; }
+    write_database_url_secret_file
+  ) 2>"$TEST_TMP/drychown2.err"; then
+    test_fail "dry-run rewrite rehearsal failed: $(cat "$TEST_TMP/drychown2.err")"
+    return 1
+  fi
+  [[ ! -e $TEST_TMP/chown.log ]] || {
+    test_fail "dry-run invoked chown with an existing credential: $(cat "$TEST_TMP/chown.log")"
+    return 1
+  }
+  after=$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets/database_url")
+  [[ $before == "$after" ]] || {
+    test_fail "dry-run altered secret file mode: $before -> $after"
+    return 1
+  }
+}
+
+test_public_ip_consensus_detection() {
+  test_begin 'public IPv4 consensus detection is noise-free and detects ambiguity'
+  INSTALLER_DRY_RUN=0
+
+  # Consensus case: every endpoint agrees. The arithmetic comparison must not
+  # emit bash syntax noise (string values are not arithmetic expressions) and
+  # the detected value must win.
+  local out err rc
+  out=$(
+    OPENFLARE_PUBLIC_IPV4=''
+    fetch_public_ipv4_endpoint() { printf '23.94.184.85\n'; }
+    assert_not_unacknowledged_nat() { return 0; }
+    detect_public_ipv4 2>/"$TEST_TMP/consensus.err"
+    printf 'ip=%s source=%s' "$OPENFLARE_PUBLIC_IPV4" "$INSTALLER_PUBLIC_IPV4_SOURCE"
+  )
+  [[ $out == *'ip=23.94.184.85'* && $out == *'source=detected'* ]] || {
+    test_fail "consensus detection did not detect the agreed address: $out"
+    return 1
+  }
+  if [[ -s $TEST_TMP/consensus.err ]]; then
+    test_fail "consensus detection emitted stderr noise: $(cat "$TEST_TMP/consensus.err")"
+    return 1
+  fi
+
+  # No-consensus case: three distinct answers must fail closed with
+  # E_PUBLIC_IP rather than picking an arbitrary winner. (A perfect tie is
+  # impossible with three endpoints, so distinctness is the fail-closed path
+  # that also exercises the arithmetic comparison branch.)
+  (
+    OPENFLARE_PUBLIC_IPV4=''
+    fetch_public_ipv4_endpoint() {
+      case $1 in
+        *ipify*)     printf '%s\n' '23.94.184.85' ;;
+        *icanhazip*) printf '%s\n' '8.8.8.8' ;;
+        *)           printf '%s\n' '9.9.9.9' ;;
+      esac
+    }
+    assert_not_unacknowledged_nat() { return 0; }
+    detect_public_ipv4
+  ) 2>"$TEST_TMP/ambiguous.err" && rc=0 || rc=$?
+  [[ $rc -ne 0 ]] || {
+    test_fail 'no-consensus detection unexpectedly succeeded'
+    return 1
+  }
+  grep -q 'E_PUBLIC_IP' "$TEST_TMP/ambiguous.err" || {
+    test_fail "no-consensus failure is not the public-IP error: $(cat "$TEST_TMP/ambiguous.err")"
+    return 1
+  }
+  if grep -q 'syntax error' "$TEST_TMP/ambiguous.err"; then
+    test_fail "no-consensus detection emitted arithmetic syntax noise: $(cat "$TEST_TMP/ambiguous.err")"
+    return 1
+  fi
+}
+
+test_installer_forces_deterministic_locale() {
+  test_begin 'installer forces a deterministic locale before input validation'
+  # glibc UTF-8 locales (notably en_US.UTF-8) order punctuation through
+  # collation rather than byte value, silently corrupting bracket ranges like
+  # [!-~] in the input validators. macOS/BSD libc and C.UTF-8 CI images never
+  # reproduce it, so this is a static contract: install.sh must export
+  # LC_ALL=C before sourcing any lib that validates input.
+  local entry=$INSTALLER_ROOT/install.sh
+  local export_line source_line
+  export_line=$(grep -n '^export LC_ALL=C$' "$entry" 2>/dev/null | head -1 | cut -d: -f1 || true)
+  [[ -n $export_line ]] || {
+    test_fail 'install.sh does not export LC_ALL=C'
+    return 1
+  }
+  source_line=$(grep -n '^\. ' "$entry" 2>/dev/null | head -1 | cut -d: -f1 || true)
+  if [[ -n $source_line && $export_line -gt $source_line ]]; then
+    test_fail 'LC_ALL=C export appears after the first lib sourcing'
+    return 1
+  fi
+}
+
+test_release_checkout_normalizes_permissions() {
+  test_begin 'exact release checkout normalizes umask-077 permissions for containers'
+  # The installer runs with umask 077, so a fresh git clone leaves files
+  # mode 600 and directories 700. Non-root container users (worker-dns et
+  # al.) bind-mount checkout content and fail with permission denied — only
+  # visible on a real host because every test harness runs with umask 022.
+  local fn
+  fn=$(sed -n '/release_checkout_exact_tag_or_die()/,/^}/p' "$INSTALLER_ROOT/install/lib/release.sh")
+  # Behavioral: a file cloned under umask 077 must end up group/other
+  # readable after the normalization the checkout path applies.
+  local probe=$TEST_TMP/perm-probe
+  mkdir -p "$probe"
+  (umask 077; printf 'x\n' >"$probe/file"; mkdir "$probe/dir")
+  chmod -R a+rX "$probe"
+  local mode_file mode_dir
+  mode_file=$(file_mode "$probe/file")
+  mode_dir=$(file_mode "$probe/dir")
+  [[ $mode_file == 644 && $mode_dir == 755 ]] || {
+    test_fail "a+rX normalization yields file=$mode_file dir=$mode_dir, want 644/755"
+    return 1
+  }
+  # Static contract: the normalization must run inside the checkout flow
+  # after the exact tag checkout completes.
+  local flow
+  flow=$(sed -n '/release_fetch_tag_or_die/,/exact release checkout ready/p' "$INSTALLER_ROOT/install/lib/release.sh")
+  [[ $flow == *'chmod -R a+rX'* ]] || {
+    test_fail 'checkout flow does not normalize permissions with chmod -R a+rX'
+    return 1
+  }
+}
+
+test_exact_release_checkout() {
+  test_begin 'exact release checkout uses tags and rejects tracked modifications'
+  INSTALLER_DRY_RUN=0
+  local remote="$TEST_TMP/remote-repo"
+  local checkout="$TEST_TMP/release-checkout"
+  mkdir -p "$remote"
+  git -C "$remote" init -q
+  printf 'one\n' >"$remote/file.txt"
+  git -C "$remote" add file.txt
+  git -C "$remote" -c user.name=Test -c user.email=test@example.com commit -qm initial
+  git -C "$remote" -c user.name=Test -c user.email=test@example.com tag -a v1.2.3 -m release
+  printf 'two\n' >"$remote/file.txt"
+  git -C "$remote" add file.txt
+  git -C "$remote" -c user.name=Test -c user.email=test@example.com commit -qm later
+
+  OPENFLARE_REPO_URL=$remote
+  OPENFLARE_INSTALL_DIR=$checkout
+  OPENFLARE_VERSION=v1.2.3
+  ensure_exact_release_checkout
+  local head target
+  head=$(git -C "$checkout" rev-parse HEAD)
+  target=$(git -C "$remote" rev-parse 'refs/tags/v1.2.3^{commit}')
+  assert_eq "$target" "$head" 'HEAD equals tag commit' || return 1
+  assert_eq one "$(cat "$checkout/file.txt")" 'tag content checked out' || return 1
+
+  printf 'untracked\n' >"$checkout/untrusted-artifact"
+  ensure_exact_release_checkout
+
+  printf 'dirty\n' >"$checkout/file.txt"
+  expect_failure_with 'E_CHECKOUT_DIRTY' ensure_exact_release_checkout || return 1
+
+  # A pre-existing plaintext HTTP origin must never be canonicalized into the
+  # equivalent HTTPS repository and then used for the release fetch.
+  local http_checkout="$TEST_TMP/http-origin-checkout"
+  git clone -q "$remote" "$http_checkout"
+  git -C "$http_checkout" remote set-url origin http://git.example.com/becool/openflare-control.git
+  OPENFLARE_REPO_URL=https://git.example.com/becool/openflare-control.git
+  OPENFLARE_INSTALL_DIR=$http_checkout
+  expect_failure_with 'plaintext HTTP' ensure_exact_release_checkout || return 1
+
+  # Secure spelling differences for the same repository remain equivalent.
+  git -C "$http_checkout" remote set-url origin git@git.example.com:becool/openflare-control.git
+  release_verify_remote_or_die
+  git -C "$http_checkout" remote set-url origin ssh://git@git.example.com/becool/openflare-control.git
+  release_verify_remote_or_die
+}
+
+
+setup_edge_postcheck_mocks() {
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  INSTALLER_EDGE_POST_CHECK_ATTEMPTS=2
+  INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS=0
+  INSTALLER_TMPDIR="$TEST_TMP/edge-postcheck-work"
+  mkdir -p "$INSTALLER_TMPDIR"
+  SECRET_PLANE_ADMIN_TOKEN='plane-admin-token-0123456789abcdef'
+  register_secret_value "$SECRET_PLANE_ADMIN_TOKEN"
+  INSTALLER_CLOUDFLARE_EDGE_MODE=dns-only
+  OPENFLARE_API_HOST=api.example.com
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  INSTALLER_EDGE_PROBE_RESIDUAL=''
+  INSTALLER_EDGE_CHECK_ORIGIN_ONLY=0
+  EDGE_MOCK_LOG="$TEST_TMP/edge-postcheck-calls.log"
+  EDGE_MOCK_PUBLIC_CONSOLE_FAIL=0
+  EDGE_MOCK_PROBE_HTTPS_FAIL=0
+  EDGE_MOCK_API_STATUS=404
+  EDGE_MOCK_DELETE_WORKER_FAIL=0
+  EDGE_MOCK_CERT_EXACT_UNKNOWN=0
+  : >"$EDGE_MOCK_LOG"
+
+  edge_sleep() { :; }
+  edge_host_has_public_ipv4() { return 0; }
+  installer_controlled_docker() {
+    case ${1:-} in
+      ps)
+        printf 'traefik-container\n'
+        ;;
+      cp)
+        printf '{"le":{"account":{}}}\n' >"$3"
+        ;;
+      logs)
+        return 0
+        ;;
+      inspect)
+        printf 'running\n'
+        ;;
+      *)
+        return 0
+        ;;
+    esac
+  }
+  edge_curl() {
+    local method=GET out='' url='' resolve='' cacert='' status=000 body='' rc=0
+    while (($#)); do
+      case $1 in
+        -o)
+          out=$2; shift 2
+          ;;
+        -w)
+          shift 2
+          ;;
+        -X)
+          method=$2; shift 2
+          ;;
+        --cacert)
+          cacert=$2; shift 2
+          ;;
+        --data-binary|-H|--connect-timeout|--max-time|--config)
+          shift 2
+          ;;
+        --resolve)
+          resolve=$2; shift 2
+          ;;
+        -*)
+          shift
+          ;;
+        *)
+          url=$1; shift
+          ;;
+      esac
+    done
+    if [[ $url == https://* && $cacert != */installer-ca-bundle.pem ]]; then
+      printf 'HTTPS edge probe missing installer CA bundle: %s\n' "$url" >&2
+      return 2
+    fi
+    printf '%s %s resolve=%s\n' "$method" "$url" "${resolve:-none}" >>"$EDGE_MOCK_LOG"
+
+    case $url in
+      http://127.0.0.1:8787/api/v1/teams)
+        status=201; body='{"data":{"team":{}}}'
+        ;;
+      http://127.0.0.1:8787/api/v1/cells/local/workers)
+        status=201; body='{"data":{"worker":{}}}'
+        ;;
+      http://127.0.0.1:8787/api/v1/cells/local/teams/*/workers/*/deploy-source)
+        status=201; body='{"data":{"activated":true}}'
+        ;;
+      http://127.0.0.1:8787/api/v1/cells/local/teams/*/workers/*)
+        if [[ $method == DELETE ]]; then
+          if [[ $EDGE_MOCK_DELETE_WORKER_FAIL == 1 ]]; then
+            status=500; body='{"error":"delete failed"}'
+          else
+            status=200; body='{"data":{"deleted":true}}'
+          fi
+        fi
+        ;;
+      http://127.0.0.1:8787/api/v1/teams/*)
+        if [[ $method == DELETE ]]; then
+          status=200; body='{"data":{"deleted":true}}'
+        fi
+        ;;
+      https://console.example.com/console-healthz)
+        if [[ $EDGE_MOCK_PUBLIC_CONSOLE_FAIL == 1 && -z $resolve ]]; then
+          rc=7; status=000; body=''
+        else
+          status=200; body='{"ok":true}'
+        fi
+        ;;
+      https://install-probe-unknown-*.example.com/)
+        status=404; body='not found'
+        ;;
+      https://api.example.com/api/v1/workers)
+        status=$EDGE_MOCK_API_STATUS; body='api probe'
+        ;;
+      https://install-probe-*.example.com/)
+        if [[ $EDGE_MOCK_PROBE_HTTPS_FAIL == 1 ]]; then
+          status=503; body='not ready'
+        else
+          status=200; body='openflare-install-probe-ok'
+        fi
+        ;;
+      *)
+        status=599; body='unmocked URL'
+        ;;
+    esac
+    [[ -n $out ]] && printf '%s' "$body" >"$out"
+    printf '%s' "$status"
+    return "$rc"
+  }
+  edge_openssl() {
+    if [[ ${1:-} == s_client ]]; then
+      local servername='' verify_hostname='' cafile=''
+      while (($#)); do
+        case $1 in
+          -servername)
+            servername=$2
+            shift 2
+            ;;
+          -verify_hostname)
+            verify_hostname=$2
+            shift 2
+            ;;
+          -CAfile)
+            cafile=$2
+            shift 2
+            ;;
+          *)
+            shift
+            ;;
+        esac
+      done
+      printf 'openssl-sclient sni=%s verify=%s cafile=%s\n' "$servername" "$verify_hostname" "$cafile" >>"$EDGE_MOCK_LOG"
+      printf 'sni=%s\n' "$servername"
+      return 0
+    fi
+    if [[ ${1:-} == x509 ]]; then
+      local input host
+      input=$(cat)
+      host=${input#sni=}
+      host=${host%%$'\n'*}
+      printf 'issuer=C=US, O=OpenFlare Test CA, CN=Install Test Issuer\n'
+      printf 'X509v3 Subject Alternative Name: \n'
+      if [[ $EDGE_MOCK_CERT_EXACT_UNKNOWN == 1 && $host == install-probe-unknown-* ]]; then
+        printf '    DNS:%s, DNS:*.example.com\n' "$host"
+      else
+        printf '    DNS:*.example.com, DNS:console.example.com\n'
+      fi
+      printf 'Certificate will not expire\n'
+      return 0
+    fi
+    return 1
+  }
+}
+
+test_edge_postcheck_success_and_cleanup() {
+  test_begin 'edge post-check verifies HTTPS/probe/unknown/API and deletes probe resources'
+  setup_edge_postcheck_mocks
+  compose_edge_post_check_hook
+  local log="$EDGE_MOCK_LOG"
+  grep -Eq '^GET https://console\.example\.com/console-healthz resolve=none$' "$log" || {
+    test_fail 'external console HTTPS probe missing'; return 1; }
+  grep -Eq '^GET https://install-probe-[0-9a-f]+\.example\.com/ resolve=none$' "$log" || {
+    test_fail 'probe worker HTTPS probe missing'; return 1; }
+  grep -Eq '^GET https://install-probe-unknown-[0-9a-f]+\.example\.com/ resolve=none$' "$log" || {
+    test_fail 'unknown-host HTTPS probe missing'; return 1; }
+  grep -Eq '^GET https://api\.example\.com/api/v1/workers resolve=none$' "$log" || {
+    test_fail 'plane management API exposure probe missing'; return 1; }
+  grep -Eq '^openssl-sclient sni=install-probe-unknown-[^ ]+ verify=install-probe-unknown-[^ ]+ cafile=.*/installer-ca-bundle.pem$' "$log" || {
+    test_fail 'origin certificate check did not use verify_hostname plus the installer CA bundle'; return 1; }
+  local worker_deletes team_deletes
+  worker_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/cells/local/teams/install-probe-[0-9a-f]+/workers/install-probe-[0-9a-f]+ resolve=none$' "$log" || true)
+  team_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/teams/install-probe-[0-9a-f]+ resolve=none$' "$log" || true)
+  assert_eq 1 "$worker_deletes" 'probe worker deleted exactly once' || return 1
+  assert_eq 1 "$team_deletes" 'probe team deleted exactly once' || return 1
+  [[ -z ${INSTALLER_EDGE_PROBE_RESIDUAL:-} ]] || {
+    test_fail "unexpected residual probe marker: $INSTALLER_EDGE_PROBE_RESIDUAL"; return 1; }
+}
+
+test_edge_postcheck_probe_failure_still_cleans_up() {
+  test_begin 'edge post-check probe HTTPS failure is fail-closed and still cleans up'
+  setup_edge_postcheck_mocks
+  EDGE_MOCK_PROBE_HTTPS_FAIL=1
+  expect_failure_with 'E_EDGE_POST_CHECK' compose_edge_post_check_hook || return 1
+  local worker_deletes team_deletes
+  worker_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/cells/local/teams/.+/workers/.+ resolve=none$' "$EDGE_MOCK_LOG" || true)
+  team_deletes=$(grep -Ec '^DELETE http://127\.0\.0\.1:8787/api/v1/teams/install-probe-[0-9a-f]+ resolve=none$' "$EDGE_MOCK_LOG" || true)
+  assert_eq 1 "$worker_deletes" 'failed probe worker deleted' || return 1
+  assert_eq 1 "$team_deletes" 'failed probe team deleted' || return 1
+}
+
+test_edge_postcheck_api_exposure_fails_closed() {
+  test_begin 'edge post-check refuses a publicly reachable plane management API path'
+  setup_edge_postcheck_mocks
+  EDGE_MOCK_API_STATUS=401
+  expect_failure_with 'must not be public' compose_edge_post_check_hook || return 1
+  grep -Eq '^DELETE http://127\.0\.0\.1:8787/api/v1/cells/local/teams/.+/workers/.+ resolve=none$' "$EDGE_MOCK_LOG" || {
+    test_fail 'API-exposure failure did not clean up probe worker'; return 1; }
+}
+
+test_edge_postcheck_unknown_exact_certificate_fails_closed() {
+  test_begin 'edge post-check rejects an exact certificate minted for an unknown host'
+  setup_edge_postcheck_mocks
+  EDGE_MOCK_CERT_EXACT_UNKNOWN=1
+  expect_failure_with 'exact per-host certificate' compose_edge_post_check_hook || return 1
+}
+
+test_edge_postcheck_residual_cleanup_warning_is_explicit() {
+  test_begin 'edge post-check surfaces probe residual resources when deletion fails'
+  setup_edge_postcheck_mocks
+  EDGE_MOCK_DELETE_WORKER_FAIL=1
+  local out="$TEST_TMP/edge-residual.out"
+  local err="$TEST_TMP/edge-residual.err"
+  local rc=0
+  if compose_edge_post_check_hook >"$out" 2>"$err"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  assert_eq 0 "$rc" 'post-check succeeds despite residual cleanup warning' || return 1
+  grep -Fq 'EDGE_PROBE_RESIDUAL' "$err" || {
+    test_fail "residual warning missing: $(cat "$err")"; return 1; }
+  [[ -n ${INSTALLER_EDGE_PROBE_RESIDUAL:-} ]] || {
+    test_fail 'residual marker was not retained for the final summary'; return 1; }
+}
+
+test_edge_postcheck_hairpin_fallback_is_explicit() {
+  test_begin 'edge post-check uses origin-local HTTPS only for a NAT host without hairpin'
+  setup_edge_postcheck_mocks
+  EDGE_MOCK_PUBLIC_CONSOLE_FAIL=1
+  edge_host_has_public_ipv4() { return 1; }
+  compose_edge_post_check_hook
+  assert_eq 1 "$INSTALLER_EDGE_CHECK_ORIGIN_ONLY" 'origin-only result marker' || return 1
+  grep -Eq '^GET https://console\.example\.com/console-healthz resolve=console\.example\.com:443:127\.0\.0\.1$' "$EDGE_MOCK_LOG" || {
+    test_fail 'origin-local console probe with SNI resolution missing'; return 1; }
+  grep -Eq '^GET https://install-probe-[0-9a-f]+\.example\.com/ resolve=install-probe-[0-9a-f]+\.example\.com:443:127\.0\.0\.1$' "$EDGE_MOCK_LOG" || {
+    test_fail 'origin-local probe worker HTTPS request missing'; return 1; }
+}
+
+main() {
+  test_cli_precedence
+  test_validation_and_normalization
+  test_gitdeploy_input_validation
+  test_env_rendering
+  test_atomic_writes
+  test_dotenv_secret_preservation
+  test_reconfigure_fallback_and_precedence
+  test_legacy_checkout_env_migration_imports_values_and_preserves_secrets
+  test_legacy_checkout_env_migration_precedence
+  test_legacy_checkout_env_migration_feeds_missing_inputs_before_prompt
+  test_legacy_checkout_env_migration_secret_conflict_fail_closed
+  test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state
+  test_env_and_secret_file_writing
+  test_database_url_secret_file
+  test_gitdeploy_env_and_secret_files
+  test_acme_ca_pem_copy_pipeline
+  test_acme_ca_pem_managed_reference_reconfigure
+  test_acme_ca_pem_fail_closed
+  test_acme_ca_server_name_tls_rewrite
+  test_edge_certificate_structural_san_matching
+  test_acme_ca_renderer_rejects_non_managed_paths
+  test_preflight_ports_repeat_install_idempotency
+  test_compose_controlled_environment
+  test_compose_up_bounded_wait
+  test_integration_gap_fails_closed
+  test_full_dry_run_enumerates_integration_gaps
+  test_traefik_renderer_fixture_parity
+  test_github_webhook_route_rendering_and_disable_cleanup
+  test_template_renderer_escaping_and_fail_closed
+  test_traefik_exclusion_suffix_order_and_dedupe
+  test_cloudflare_mocked_dns_only_and_proxied_preflight
+  test_cloudflare_caa_fail_closed
+  test_cloudflare_response_and_dns_answer_negative_paths
+  test_cloudflare_ipv6_unsupported_fail_closed
+  test_cloudflare_api_rate_limit_retry
+  test_cloudflare_update_dns_preserves_proxy_and_ttl
+  test_cloudflare_create_dns_confirmation_and_scope
+  test_cloudflare_mutation_retry_re_reads_state
+  test_cloudflare_dns_probe_propagation_polling
+  test_edge_postcheck_success_and_cleanup
+  test_edge_postcheck_probe_failure_still_cleans_up
+  test_edge_postcheck_api_exposure_fails_closed
+  test_edge_postcheck_unknown_exact_certificate_fails_closed
+  test_edge_postcheck_residual_cleanup_warning_is_explicit
+  test_edge_postcheck_hairpin_fallback_is_explicit
+  test_install_lock_concurrency_and_stale_reclaim
+  test_compose_wait_state_machine
+  test_compose_feature_removal_and_traefik_recreate
+  test_dry_run_never_chowns_secret_files
+  test_public_ip_consensus_detection
+  test_installer_forces_deterministic_locale
+  test_release_checkout_normalizes_permissions
+  test_exact_release_checkout
+
+  printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
+  ((TESTS_FAILED == 0))
+}
+
+main "$@"

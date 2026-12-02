@@ -27,6 +27,24 @@ describe('serializeBinding', () => {
     expect(() => binding({ type: 'SECRET', resourceId: 'bad ref' })).toThrow(/secretRef/)
   })
 
+  it('validates all configured email addresses before publishing', () => {
+    expect(
+      binding({ type: 'SEND_EMAIL', allowedDestinationAddresses: ['name+tag@example.test'] })
+    ).toMatchObject({ allowedDestinationAddresses: ['name+tag@example.test'] })
+    for (const field of [
+      'destinationAddress',
+      'allowedSenderAddresses',
+      'allowedDestinationAddresses',
+    ]) {
+      expect(() =>
+        binding({
+          type: 'SEND_EMAIL',
+          [field]: field === 'destinationAddress' ? 'invalid' : ['invalid'],
+        })
+      ).toThrow(/bindings.address/)
+    }
+  })
+
   it('KV / R2 / D1 / QUEUE carry permissions and validated ids', () => {
     expect(binding({ type: 'KV', resourceId: 'ns1' })).toEqual({
       type: 'kv',

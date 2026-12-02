@@ -10,7 +10,7 @@ const props = defineProps<{
 }>()
 const classes = computed(() => [
   'btn',
-  props.variant === 'primary' ? 'btn-p' : props.variant === 'secondary' ? 'btn-s' : null,
+  props.variant === 'primary' ? 'btn-p' : 'btn-s',
   props.size === 'sm' ? 'btn-sm' : null,
 ])
 </script>

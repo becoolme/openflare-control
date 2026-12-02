@@ -197,7 +197,7 @@ maybe('k2 stream management e2e', () => {
     ])
     const deployWon = raceDeploy.status === 201 && raceDelete.status === 409
     const deleteWon = raceDeploy.status === 400 && raceDelete.status === 202
-    expect(deployWon || deleteWon).toBe(true)
+    expect(deployWon || deleteWon, JSON.stringify({ raceDeploy, raceDelete })).toBe(true)
     if (deleteWon) {
       const raceOp = await pool.query(
         `select seq from plane_cell_ops

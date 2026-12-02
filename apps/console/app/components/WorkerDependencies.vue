@@ -1,0 +1,84 @@
+<script setup lang="ts">
+import { workerPath } from '~/utils/workerPath'
+const props = defineProps<{ cell: string; team: string; name: string; version: string | null }>()
+interface Dependency {
+  direction: 'inbound' | 'outbound'
+  workerId: string
+  name: string
+  teamId: string
+  status: string
+  kind: 'SERVICE' | 'DO' | 'WORKFLOW'
+  binding: string
+  entrypoint: string | null
+  versionId: string | null
+}
+const path = computed(
+  () =>
+    '/api/v1/cells/' +
+    encodeURIComponent(props.cell) +
+    '/teams/' +
+    encodeURIComponent(props.team) +
+    '/workers/' +
+    encodeURIComponent(props.name) +
+    '/dependencies'
+)
+const { data, error, status, refresh } = await useAsyncData(
+  () => path.value,
+  () => consoleApi<{ dependencies: Dependency[] }>(path.value),
+  { server: false, watch: [() => props.version] }
+)
+const kinds = { SERVICE: 'Service', DO: 'Durable Object', WORKFLOW: 'Workflow' }
+</script>
+<template>
+  <section class="card deps" aria-label="Worker dependencies">
+    <header
+      ><strong>Worker dependencies</strong
+      ><UiButton size="sm" :disabled="status === 'pending'" @click="refresh()"
+        >Refresh</UiButton
+      ></header
+    >
+    <p v-if="status === 'pending' || status === 'idle'">Loading dependencies…</p>
+    <p v-else-if="error" role="alert">{{ error.message }}</p>
+    <p v-else-if="!data?.dependencies.length" class="muted">No cross-Worker references</p>
+    <div v-else class="scroll"
+      ><table class="tbl"
+        ><thead
+          ><tr
+            ><th>Relationship</th><th>Worker</th><th>Type</th><th>Binding</th
+            ><th>Entrypoint / class</th></tr
+          ></thead
+        >
+        <tbody
+          ><tr
+            v-for="d in data.dependencies"
+            :key="JSON.stringify([d.direction, d.workerId, d.kind, d.binding])"
+          >
+            <td>{{ d.direction === 'inbound' ? 'Referenced by' : 'References' }}</td>
+            <td
+              ><NuxtLink :to="workerPath(d)">{{ d.name }}</NuxtLink>
+              <span v-if="d.status !== 'ACTIVE'">{{ d.status }}</span></td
+            ><td>{{ kinds[d.kind] }}</td> <td>{{ d.binding }}</td><td>{{
+              d.entrypoint || 'default'
+            }}</td>
+          </tr></tbody
+        ></table
+      ></div
+    >
+  </section>
+</template>
+<style scoped>
+.deps {
+  padding: 16px;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.scroll {
+  overflow-x: auto;
+}
+p {
+  font-size: 13px;
+}
+</style>

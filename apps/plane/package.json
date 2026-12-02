@@ -11,13 +11,14 @@
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
     "migrate": "tsx src/migrate.ts",
+    "migrate:hostnames": "tsx src/migrateHostnames.ts",
     "seed": "tsx src/seed.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "maintain": "tsx src/maintain.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^1.13.0",
+    "@hono/node-server": "^1.19.19",
     "openflare-control": "workspace:*",
     "hono": "^4.6.0",
     "pg": "^8.13.0",

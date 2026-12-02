@@ -2,7 +2,16 @@ import type { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
-import { type AdminDeps, parse, readJson, requireTeam, teamId, workerName } from '../context.js'
+import {
+  type AdminDeps,
+  mapOp,
+  rows,
+  parse,
+  readJson,
+  requireTeam,
+  teamId,
+  workerName,
+} from '../context.js'
 
 // Workers Cache invalidation. The cell controller fans a CACHE_PURGE op out
 // to every pod's loopback purge endpoint (cache entries are pod-local and
@@ -15,6 +24,18 @@ import { type AdminDeps, parse, readJson, requireTeam, teamId, workerName } from
 // `tenantId` is server-injected from the verified team, never caller input
 // (the generic ops endpoint already rejects it as a scope key).
 export function registerCacheService(app: Hono, deps: AdminDeps): void {
+  app.get('/api/v1/cells/:cellId/teams/:teamId/cache/purges', async (c) => {
+    const team = parse(teamId, c.req.param('teamId'))
+    const name = parse(workerName.optional(), c.req.query('workerName'))
+    const list = await rows(
+      deps,
+      `select * from plane_cell_ops
+      where cell_id=$1 and kind='CACHE_PURGE' and payload->>'tenantId'=$2
+        and ($3::text is null or payload->>'workerId'=$3) order by seq desc limit 20`,
+      [c.req.param('cellId'), team, name ? team + ':' + name : null]
+    )
+    return c.json({ data: { purges: list.map((r) => ({ ...mapOp(r), target: r.payload })) } })
+  })
   app.post('/api/v1/cells/:cellId/teams/:teamId/cache/purge', async (c) => {
     const cell = c.req.param('cellId')
     const team = parse(teamId, c.req.param('teamId'))

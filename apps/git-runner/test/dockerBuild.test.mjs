@@ -1,0 +1,474 @@
+import { stageCapture } from '../lib/stageLogs.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  assertBuildContainerSpecIsolated,
+  buildScriptForJob,
+  createDockerBuildSpec,
+  DockerBuildExecutor,
+  dockerNetworkCreateArguments,
+  dockerRunArguments,
+} from '../lib/dockerBuild.mjs'
+import { Redactor } from '../lib/redaction.mjs'
+import { testConfig, testInstallationToken, testJob, testToken } from './helpers.mjs'
+
+const resources = testConfig().build
+
+function specFixture(overrides = {}) {
+  return createDockerBuildSpec(
+    { image: 'openflare-git-builder:test', resources },
+    {
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+      ...overrides,
+    }
+  )
+}
+
+test('build script runs binding commands only inside the container and ends at the artifact boundary', () => {
+  const script = buildScriptForJob(testJob())
+  assert.match(script, /^set -eu\n/)
+  assert.match(script, /cd '\/work\/repo\/apps\/worker'/)
+  assert.match(script, /pnpm install --frozen-lockfile/)
+  assert.match(script, /pnpm build/)
+  assert.match(script, /of build --format openflare-artifact --output \/out\/artifact \./)
+  assert.equal(script.includes(testToken), false)
+  assert.equal(script.includes(testInstallationToken), false)
+})
+
+test('docker run construction enforces isolation, network, resource, log, and mount constraints', () => {
+  const spec = specFixture()
+  const args = dockerRunArguments(spec)
+  const joined = args.join(' ')
+  for (const expected of [
+    '--rm',
+    '--read-only',
+    '--cap-drop=ALL',
+    '--security-opt=no-new-privileges',
+    '--pids-limit=128',
+    '--memory=512m',
+    '--cpus=1',
+    '--log-driver=json-file',
+    '--log-opt=max-size=8m',
+    '--log-opt=max-file=1',
+    '--stop-timeout=5',
+    `--network=${spec.networkName}`,
+    '--entrypoint=/bin/sh',
+  ]) {
+    assert.equal(args.includes(expected), true, `missing ${expected}`)
+  }
+  assert.equal(joined.includes('/var/run/docker.sock'), false)
+  assert.equal(joined.includes('/opt/openflare'), false)
+  assert.equal(joined.includes('/var/lib/openflare'), false)
+  assert.equal(joined.includes(testToken), false)
+  assert.equal(joined.includes(testInstallationToken), false)
+
+  const mounts = args.filter((arg) => arg.startsWith('--mount='))
+  assert.equal(mounts.length, 2)
+  assert.equal(
+    mounts.some(
+      (arg) => arg.includes('source=/tmp/ofgit-job/repo') && arg.includes('target=/work/repo')
+    ),
+    true
+  )
+  assert.equal(
+    mounts.some(
+      (arg) => arg.includes('source=/tmp/ofgit-job/artifact') && arg.includes('target=/out')
+    ),
+    true
+  )
+
+  const env = args.filter((arg) => arg.startsWith('--env=')).sort()
+  assert.deepEqual(env, [
+    '--env=CI=true',
+    '--env=HOME=/tmp',
+    '--env=OPENFLARE_ROOT_DIRECTORY=apps/worker',
+  ])
+
+  const networkArgs = dockerNetworkCreateArguments(spec)
+  assert.equal(networkArgs.includes('--internal'), true)
+  assert.equal(networkArgs.at(-1), spec.networkName)
+  assert.equal(networkArgs.join(' ').includes('compose'), false)
+})
+
+test('boundary assertion rejects credential env and forbidden trusted-host mounts', () => {
+  const spec = specFixture()
+  spec.env.GITHUB_TOKEN = testInstallationToken
+  assert.throws(() => assertBuildContainerSpecIsolated(spec), /credential-shaped key|BOUNDARY/)
+
+  const mounted = specFixture()
+  mounted.env = { CI: 'true', HOME: '/tmp', OPENFLARE_ROOT_DIRECTORY: 'apps/worker' }
+  mounted.mounts = [
+    { source: '/var/lib/openflare/repo', target: '/work/repo', readOnly: false },
+    { source: '/tmp/ofgit-job/artifact', target: '/out', readOnly: false },
+  ]
+  assert.throws(() => assertBuildContainerSpecIsolated(mounted), /trusted-host boundary/)
+})
+
+test('bridge egress is explicit opt-in while the default network remains internal', () => {
+  const spec = specFixture()
+  spec.resources = { ...spec.resources, networkEgress: 'bridge' }
+  assert.equal(dockerNetworkCreateArguments(spec).includes('--internal'), false)
+})
+
+/** @param {{ runResult?: object, networkResult?: object, onRun?: () => void }} [behavior] */
+function fakeDockerRunner(behavior = {}) {
+  /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
+  const calls = []
+  const success = {
+    code: 0,
+    signal: null,
+    stdout: '',
+    stderr: '',
+    timedOut: false,
+    aborted: false,
+    outputTruncated: false,
+  }
+  return {
+    calls,
+    /** @param {string} command @param {readonly string[]} args @param {Record<string, unknown>} [options] */
+    async run(command, args, options = {}) {
+      calls.push({ command, args, options })
+      if (args[0] === 'network' && args[1] === 'create') {
+        return { ...success, ...(behavior.networkResult ?? {}) }
+      }
+      if (args[0] === 'run') {
+        behavior.onRun?.()
+        return { ...success, ...(behavior.runResult ?? {}) }
+      }
+      if (args[0] === 'rm') {
+        return { ...success, code: 1, stderr: 'Error: No such container: ofgb-test' }
+      }
+      return success
+    },
+  }
+}
+
+/** @param {ReturnType<typeof fakeDockerRunner>} processRunner @param {Redactor} [redactor] */
+function executorWith(processRunner, redactor = new Redactor()) {
+  return new DockerBuildExecutor({
+    processRunner,
+    image: 'openflare-git-builder:test',
+    resources,
+    redactor,
+    hostEnv: { PATH: '/usr/bin', PLANE_ADMIN_TOKEN: 'must-not-inherit' },
+  })
+}
+
+test('executor creates and removes a per-job network and never passes secrets to the container argv/env', async () => {
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner)
+  const result = await executor.execute({
+    job: testJob(),
+    repoDir: '/tmp/ofgit-job/repo',
+    artifactDir: '/tmp/ofgit-job/artifact',
+  })
+  assert.deepEqual(result, { stdoutTail: '', stderrTail: '', outputTruncated: false })
+  assert.deepEqual(
+    runner.calls.map((call) => call.args[0]),
+    ['rm', 'network', 'network', 'run', 'rm', 'network']
+  )
+  const runCall = runner.calls.find((call) => call.args[0] === 'run')
+  assert.ok(runCall)
+  assert.equal(runCall.args.join(' ').includes(testInstallationToken), false)
+  assert.equal(runCall.args.join(' ').includes(testToken), false)
+  const hostEnv = /** @type {Record<string, string>} */ (runCall.options.env)
+  assert.equal(hostEnv.PLANE_ADMIN_TOKEN, undefined)
+  assert.equal(hostEnv.PATH, '/usr/bin')
+})
+
+test('build timeout is typed and cleanup still runs', async () => {
+  const runner = fakeDockerRunner({ runResult: { timedOut: true, code: null, signal: 'SIGTERM' } })
+  const executor = executorWith(runner)
+  try {
+    await executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    })
+    assert.fail('expected build timeout')
+  } catch (error) {
+    assert.equal(/** @type {{ code?: string }} */ (error).code, 'BUILD_TIMEOUT')
+  }
+  assert.deepEqual(
+    runner.calls.map((call) => call.args[0]),
+    ['rm', 'network', 'network', 'run', 'rm', 'network']
+  )
+})
+
+test('nonzero build output is redacted in the typed failure and cleanup still runs', async () => {
+  const redactor = new Redactor([testInstallationToken])
+  const runner = fakeDockerRunner({
+    runResult: { code: 17, stderr: `compiler leaked ${testInstallationToken}` },
+  })
+  const executor = executorWith(runner, redactor)
+  try {
+    await executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    })
+    assert.fail('expected build failure')
+  } catch (error) {
+    const object = /** @type {{ code?: string, message?: string }} */ (error)
+    assert.equal(object.code, 'BUILD_FAILED')
+    assert.equal(String(object.message).includes(testInstallationToken), false)
+    assert.match(String(object.message), /\[redacted-github-token\]|\[redacted\]/)
+  }
+  assert.deepEqual(
+    runner.calls.map((call) => call.args[0]),
+    ['rm', 'network', 'network', 'run', 'rm', 'network']
+  )
+})
+
+test('executor refuses to start a container when a plane command embeds a trusted secret', async () => {
+  const redactor = new Redactor([testToken])
+  const runner = fakeDockerRunner()
+  const executor = executorWith(runner, redactor)
+  const poisonedJob = { ...testJob(), buildCommand: `echo ${testToken}` }
+  try {
+    await executor.execute({
+      job: poisonedJob,
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    })
+    assert.fail('expected secret boundary failure')
+  } catch (error) {
+    assert.equal(/** @type {{ code?: string }} */ (error).code, 'BUILD_CONTAINER_BOUNDARY_INVALID')
+    assert.equal(
+      String(/** @type {{ message?: string }} */ (error).message).includes(testToken),
+      false
+    )
+  }
+  assert.equal(runner.calls.length, 0, 'docker is not invoked before the boundary failure')
+})
+
+test('runner shutdown aborts the build process but still removes container and network', async () => {
+  const controller = new AbortController()
+  const runner = fakeDockerRunner({
+    onRun: () => controller.abort(),
+    runResult: { aborted: true, code: null, signal: 'SIGTERM' },
+  })
+  const executor = executorWith(runner)
+  try {
+    await executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+      signal: controller.signal,
+    })
+    assert.fail('expected canceled build')
+  } catch (error) {
+    assert.equal(/** @type {{ code?: string }} */ (error).code, 'BUILD_CANCELED')
+  }
+  assert.deepEqual(
+    runner.calls.map((call) => call.args[0]),
+    ['rm', 'network', 'network', 'run', 'rm', 'network']
+  )
+  const cleanupNetwork = runner.calls.at(-1)
+  assert.equal(cleanupNetwork?.options.signal, undefined, 'cleanup is not canceled by shutdown')
+})
+
+test('successful build returns genuine bounded tails keeping the end of each stream', async () => {
+  const longStdout = `build-start-${'x'.repeat(2000)}\nfinal-stdout-line`
+  const runner = fakeDockerRunner({
+    runResult: { code: 0, stdout: longStdout, stderr: 'warning: minor\nend-of-stderr' },
+  })
+  const executor = executorWith(runner)
+  const result = await executor.execute({
+    job: testJob(),
+    repoDir: '/tmp/ofgit-job/repo',
+    artifactDir: '/tmp/ofgit-job/artifact',
+  })
+  assert.equal(result.stdoutTail.endsWith('final-stdout-line'), true)
+  assert.equal(
+    result.stdoutTail.startsWith('…'),
+    true,
+    'oversized output is tail-cut with a marker'
+  )
+  assert.equal(result.stdoutTail.includes('build-start-'), false, 'the head is cut away')
+  assert.equal(result.stderrTail, 'warning: minor\nend-of-stderr')
+  assert.equal(result.outputTruncated, false)
+})
+
+test('tails are redacted and ANSI/control sequences never reach the stored output', async () => {
+  const redactor = new Redactor([testInstallationToken])
+  const runner = fakeDockerRunner({
+    runResult: {
+      code: 0,
+      stdout: `[32mok[0m leaked ${testInstallationToken}\tdone`,
+      stderr: '',
+    },
+  })
+  const executor = executorWith(runner, redactor)
+  const result = await executor.execute({
+    job: testJob(),
+    repoDir: '/tmp/ofgit-job/repo',
+    artifactDir: '/tmp/ofgit-job/artifact',
+  })
+  assert.equal(result.stdoutTail.includes(testInstallationToken), false)
+  assert.equal(result.stdoutTail.includes(''), false, 'no raw escape bytes survive')
+  assert.equal(result.stdoutTail.includes('\t'), false, 'control characters are neutralized')
+  assert.match(result.stdoutTail, /ok leaked \[redacted/)
+})
+
+test('build failure metadata carries the bounded redacted tail in honest tail-only shape', async () => {
+  const redactor = new Redactor([testInstallationToken])
+  const runner = fakeDockerRunner({
+    runResult: {
+      code: 17,
+      stdout: 'compile step output',
+      stderr: `error: token ${testInstallationToken} rejected\nfinal-error`,
+    },
+  })
+  const executor = executorWith(runner, redactor)
+  try {
+    await executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    })
+    assert.fail('expected build failure')
+  } catch (error) {
+    const object = /** @type {{ code?: string, metadata?: Record<string, unknown> }} */ (error)
+    assert.equal(object.code, 'BUILD_FAILED')
+    const tail = /** @type {Record<string, unknown>} */ (object.metadata?.buildLogTail)
+    assert.ok(tail, 'build failure metadata carries the log tail')
+    assert.equal(tail.complete, false)
+    assert.equal(tail.stdout, 'compile step output')
+    assert.equal(String(tail.stderr).includes(testInstallationToken), false)
+    assert.equal(String(tail.stderr).endsWith('final-error'), true)
+    assert.equal(
+      Buffer.byteLength(JSON.stringify(tail), 'utf8') <= 3072,
+      true,
+      'failure tail metadata respects the serialized hard cap'
+    )
+  }
+})
+
+test('build timeout metadata carries the partial bounded tail', async () => {
+  const runner = fakeDockerRunner({
+    runResult: {
+      timedOut: true,
+      code: null,
+      signal: 'SIGTERM',
+      stdout: 'partial work',
+      stderr: '',
+    },
+  })
+  const executor = executorWith(runner)
+  try {
+    await executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    })
+    assert.fail('expected build timeout')
+  } catch (error) {
+    const object = /** @type {{ code?: string, metadata?: Record<string, unknown> }} */ (error)
+    assert.equal(object.code, 'BUILD_TIMEOUT')
+    const tail = /** @type {Record<string, unknown>} */ (object.metadata?.buildLogTail)
+    assert.equal(tail?.stdout, 'partial work')
+    assert.equal(tail?.complete, false)
+  }
+})
+
+test('build secrets travel only via stdin and ordinary diagnostics survive masking', async () => {
+  const value = "x.$(id)[]'\nsecret"
+  const encoded = Buffer.from(value).toString('base64')
+  const runner = fakeDockerRunner({
+    runResult: { stdout: 'compiled ' + value + ' ' + encoded, stderr: 'safe diagnostic' },
+  })
+  const request = {
+    job: testJob(),
+    repoDir: '/tmp/ofgit-job/repo',
+    artifactDir: '/tmp/ofgit-job/artifact',
+    buildEnvironment: [{ name: 'PUBLISH_KEY', secret: true, value }],
+  }
+  const outcome = await executorWith(runner).execute(request)
+  assert.equal(outcome.stdoutTail, 'compiled [redacted] [redacted]')
+  assert.equal(outcome.stderrTail, 'safe diagnostic')
+  const run = runner.calls.find((c) => c.args[0] === 'run')
+  assert.ok(run)
+  assert.ok(run.args.includes('--log-driver=none'))
+  assert.ok(run.args.includes('--interactive'))
+  assert.match(String(run.options.stdin), /export PUBLISH_KEY=/)
+  assert.equal(run.args.join(' ').includes('PUBLISH_KEY'), false)
+  assert.equal(JSON.stringify(run.options.env).includes('PUBLISH_KEY'), false)
+  assert.ok(runner.calls.filter((c) => c !== run).every((c) => c.options.stdin === undefined))
+  const truncated = fakeDockerRunner({
+    runResult: { stdout: 'partial x.$(id)', outputTruncated: true },
+  })
+  assert.deepEqual(await executorWith(truncated).execute(request), {
+    stdoutTail: '',
+    stderrTail: '',
+    outputTruncated: true,
+  })
+  await assert.rejects(
+    executorWith(runner).execute({
+      ...request,
+      buildEnvironment: [{ name: 'DOCKER_HOST', secret: false, value: 'invalid' }],
+    }),
+    /Invalid build environment/
+  )
+})
+
+test('archives both ends of a failed build with short, multiline and trusted credentials masked', async () => {
+  const env = [
+    { name: 'BUILD_KEY', secret: true, value: "a'b\nxyz" },
+    { name: 'SHORT', secret: true, value: 'q!' },
+  ]
+  const redactor = new Redactor([testInstallationToken])
+  const long = 'start ' + 'middle '.repeat(1000) + ' end'
+  const stdout = long + ' ' + env[0].value + ' ' + Buffer.from(env[0].value).toString('base64')
+  const stderr = 'failed q! ' + testInstallationToken
+  const runner = fakeDockerRunner({ runResult: { code: 2, stdout, stderr } })
+  /** @type {object[]} */
+  const captures = []
+  /** @type {import('../lib/stageLogs.mjs').RecordOutput} */
+  const recordOutput = async (stage, result) => {
+    captures.push({ stage, ...stageCapture(result, env, redactor) })
+  }
+  await assert.rejects(
+    executorWith(runner, redactor).execute({
+      job: testJob(),
+      repoDir: '/tmp/repo',
+      artifactDir: '/tmp/out',
+      buildEnvironment: env,
+      recordOutput,
+    }),
+    /exited with code 2/
+  )
+  assert.deepEqual(captures, [
+    {
+      stage: 'build',
+      stdout: long + ' [redacted] [redacted]',
+      stderr: 'failed [redacted] [redacted]',
+      truncated: false,
+    },
+  ])
+  assert.deepEqual(
+    stageCapture(
+      { stdout: 'partial ' + env[0].value.slice(0, 3), stderr: '', outputTruncated: true },
+      env,
+      redactor
+    ),
+    { stdout: '', stderr: '', truncated: true }
+  )
+})
+
+test('bounds archived bytes after masking and preserves complete UTF-8 characters', () => {
+  const value = '界'
+  const env = [{ name: 'HIDDEN', secret: true, value: '@' }]
+  const archived = stageCapture(
+    { stdout: '@'.repeat(40), stderr: value.repeat(1400000), outputTruncated: false },
+    env,
+    new Redactor()
+  )
+  assert.equal(archived.stdout, '[redacted]'.repeat(40))
+  assert.equal(archived.stderr.includes('�'), false)
+  assert.equal(archived.truncated, true)
+  const stored = Buffer.byteLength(archived.stdout) + Buffer.byteLength(archived.stderr)
+  assert.ok(stored <= 4 * 1024 * 1024 && stored > 4 * 1024 * 1024 - 3)
+})

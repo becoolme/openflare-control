@@ -68,8 +68,10 @@ export const VRT_CELL_CAPABILITY_KEYS = [
   'streamingTailConsumers',
   'unsafeEval',
   /** `{"type":"versionMetadata"}` bindings plus the `activeVersion`
-   * `tag`/`createdAt` wire fields — also recognized-but-not-yet-emitted. */
+   * `tag`/`createdAt` wire fields. */
   'versionMetadata',
+  /** Generic JSON literal bindings. Absent on the pinned reference cell. */
+  'jsonBindings',
   /** `{"type":"browser"}` bindings render a service binding to the
    * `facade-browser` system worker (Browser Rendering `/v1/*` over the
    * vendored kitesurf engine). */
@@ -79,6 +81,8 @@ export const VRT_CELL_CAPABILITY_KEYS = [
    * an older control plane never rejects a newer cell's ACK — the bit is
    * required only when a purge is actually enqueued. */
   'cachePurge',
+  'queueHttpPull',
+  'queueHttpDlq',
   /** Workers Cache serving — the `cache` per-worker desired field renders
    * on this cell generation. A pre-cache cell rejects the unknown worker
    * field via `deny_unknown_fields`, so cache-enabled workers are admitted
@@ -149,7 +153,7 @@ export interface VrtCapabilityNeeds {
   readonly observabilityDeclared?: boolean
   /** `[cache]` enabled on the version (worker-level wire field). */
   readonly cacheDeclared?: boolean
-  /** `[version_metadata]` declared — emits a `{"type":"json"}` binding. */
+  /** `[version_metadata]` declared — emits the native versionMetadata binding. */
   readonly versionMetadata?: boolean
 }
 

@@ -5,6 +5,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { request } from 'node:http'
+import { verifyStaticAssets } from './verify-static-assets.mjs'
+import { verifySharedSecret } from './verify-shared-secret.mjs'
+import { verifyWorkerCompatibility } from './verify-worker-compatibility.mjs'
+import { verifyJsonBindings } from './verify-json-bindings.mjs'
+import { verifyTemplateRouting } from './verify-template-routing.mjs'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 
 // Compose invocations honor COMPOSE_FILE (colon-separated, the docker
@@ -21,10 +26,13 @@ const INGRESS = 'http://127.0.0.1:8080'
 const ADMIN = process.env.PLANE_ADMIN_TOKEN
 const CONSOLE_PW = process.env.CONSOLE_AUTH_PASSWORD
 const CELL = process.env.VRT_CELL_ID ?? 'local'
-const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+// Keep the suffix short: workerd unix socket paths embed the tenant AND
+// worker names (plus their directories), and the all-in-one layout already
+// sits deep enough that long names exceed SUN_LEN — a timestamped suffix
+// made the e2e a dice roll on path length.
+const suffix = Math.random().toString(36).slice(2, 6)
 const team = `team-${suffix}`
-const worker = 'aio-e2e'
-const hostname = `aio-${suffix}.test`
+const worker = `aio-${suffix}`
 
 const api = async (method, path, body, raw = false) => {
   const headers = { authorization: `Bearer ${ADMIN}` }
@@ -96,10 +104,11 @@ r = await api('POST', '/api/v1/teams', { teamId: team, name: 'E2E' })
 assert.equal(r.status, 201, JSON.stringify(r.body))
 r = await api('POST', `/api/v1/cells/${CELL}/workers`, { teamId: team, name: worker })
 assert.equal(r.status, 201, JSON.stringify(r.body))
-r = await api('POST', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/hostnames`, {
-  hostname,
-})
-assert.equal(r.status, 201, JSON.stringify(r.body))
+r = await api('GET', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}`)
+assert.equal(r.status, 200, JSON.stringify(r.body))
+const managed = r.body.data.hostnames.find((host) => host.kind === 'MANAGED')
+assert.equal(managed?.status, 'VERIFIED', 'worker creation must assign a verified hostname')
+const hostname = managed.hostname
 
 const bundleValue = buildRuntimeBundle({
   mainModule: 'main.js',
@@ -225,13 +234,17 @@ try {
 // Ingress: Host header routes to the worker; the var travels through
 // the cell's render-inputs into the worker env. Raw http.request —
 // fetch treats Host as forbidden.
-const ingress = () =>
+const ingress = (host = hostname, pathname = '/', options = {}) =>
   new Promise((resolve, reject) => {
-    const req = request(INGRESS, { headers: { host: hostname, connection: 'close' } }, (res) => {
-      let body = ''
-      res.on('data', (c) => (body += c))
-      res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers }))
-    })
+    const req = request(
+      new URL(pathname, INGRESS),
+      { method: options.method, headers: { ...options.headers, host, connection: 'close' } },
+      (res) => {
+        let body = ''
+        res.on('data', (c) => (body += c))
+        res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers }))
+      }
+    )
     req.on('error', reject)
     req.end()
   })
@@ -269,6 +282,7 @@ const r2Bundle = buildRuntimeBundle({
       name: 'main.js',
       text:
         'export default { async fetch(req, env) {' +
+        " if(new URL(req.url).pathname === '/admin-object') { const o = await env.BUCKET.get('from-admin'); return new Response(o ? await o.text() : 'missing') }" +
         " await env.BUCKET.put('k', 'r2-ok');" +
         " const o = await env.BUCKET.get('k');" +
         ' return new Response(`aio-r2:${o ? await o.text() : "missing"}`) } }\n',
@@ -301,6 +315,23 @@ await deploy(
   }
 )
 await expectIngress('aio-r2:r2-ok', `${hostname} (r2)`)
+const r2Op = async (kind, payload) => {
+  const created = await api('POST', `/api/v1/cells/${CELL}/r2/buckets/${r2Bucket}/ops`, {
+    kind,
+    payload,
+  })
+  assert.equal(created.status, 202)
+  const done = await api('GET', `/api/v1/cells/${CELL}/ops/${created.body.data.opId}?waitMs=30000`)
+  assert.equal(done.body.data.op.status, 'DONE', done.body.data.op.error)
+  return done.body.data.op.result
+}
+const fromWorker = await r2Op('R2_GET', { key: 'k' })
+assert.equal(fromWorker.found, true)
+assert.equal(Buffer.from(fromWorker.bodyBase64, 'base64').toString(), 'r2-ok')
+await r2Op('R2_PUT', { key: 'from-admin', body: 'plane-r2-ok' })
+const fromAdmin = await ingress(hostname, '/admin-object')
+assert.equal(fromAdmin.status, 200)
+assert.equal(fromAdmin.body, 'plane-r2-ok')
 
 // ---- Workers Cache: enablement → MISS/HIT → purge → cross-version →
 // disable/re-enable through the same ingress. The worker returns a
@@ -429,6 +460,19 @@ assert.notEqual(off2.body, off1.body, 'cache off must run the worker every time'
 // v6 cache on again (cross=true) reuses the surviving * entry.
 await cacheDeploy(`cache-v6-${suffix}`, { enabled: true, crossVersionCache: true })
 await expectHit(coldV3.body, 're-enable-shared')
+
+await verifyTemplateRouting({ api, waitFor, ingress, cell: CELL, team, name: 'tpl-' + suffix })
+await verifyJsonBindings({ api, waitFor, ingress, cell: CELL, team, name: 'json-' + suffix })
+await verifyStaticAssets({ api, waitFor, ingress, cell: CELL, team, name: 'assets-' + suffix })
+await verifySharedSecret({ api, waitFor, ingress, cell: CELL, team, name: 'ss-' + suffix })
+await verifyWorkerCompatibility({
+  api,
+  waitFor,
+  ingress,
+  cell: CELL,
+  team,
+  name: 'compat-' + suffix,
+})
 
 console.log(
   'all-in-one e2e: plane + console auth + cell pull + ingress + r2 + cache (MISS/HIT/purge/cross-version/off) OK'
