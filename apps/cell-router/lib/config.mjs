@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
  * exactly one credential (the edge token, file-first like every other
  * OpenFlare secret) and knows only the plane's internal API base URL.
  */
+/** @param {string} name @param {Record<string, string | undefined>} env */
 const envSecret = (name, env) => {
   const file = env[`${name}_FILE`]
   if (file) {
@@ -15,6 +16,13 @@ const envSecret = (name, env) => {
   return env[name] ?? ''
 }
 
+/**
+ * @param {string | undefined} value
+ * @param {string} name
+ * @param {number} fallback
+ * @param {number} min
+ * @param {number} max
+ */
 const integerInRange = (value, name, fallback, min, max) => {
   if (value === undefined || value === '') return fallback
   if (!/^[0-9]+$/.test(value)) throw new Error(`${name} must be an integer`)
@@ -25,6 +33,7 @@ const integerInRange = (value, name, fallback, min, max) => {
   return parsed
 }
 
+/** @param {Record<string, string | undefined>} [env] */
 export function loadConfig(env = process.env) {
   const planeUrl = env.PLANE_URL ?? 'http://plane:8787'
   let parsed

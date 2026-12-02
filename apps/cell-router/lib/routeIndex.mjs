@@ -8,6 +8,9 @@
  * assignment.
  */
 export class RouteIndexPoller {
+  /**
+   * @param {{ planeUrl: string, token: string, intervalMs?: number, fetchTimeoutMs?: number, logger?: typeof console }} opts
+   */
   constructor({ planeUrl, token, intervalMs = 2000, fetchTimeoutMs = 5000, logger = console }) {
     this.planeUrl = planeUrl
     this.token = token
@@ -91,6 +94,11 @@ function emptyTable() {
  * keep serving the previous one. Returns null when the version matches the
  * incumbent (nothing to do).
  */
+/**
+ * @param {unknown} body wire payload
+ * @param {string | null} [incumbentVersion] version of the table currently served
+ * @returns {{ version: string, loadedAt: string | null, cells: Map<string, string[]>, routes: Map<string, string> } | null}
+ */
 export function parseRouteIndex(body, incumbentVersion = null) {
   const data = body?.data
   if (!data || typeof data !== 'object') throw new Error('route-index payload has no data object')
@@ -129,6 +137,7 @@ export function parseRouteIndex(body, incumbentVersion = null) {
 }
 
 /** Split a validated `host:port` endpoint into connect parameters. Bracketed IPv6 is unbracketed. */
+/** @param {string} endpoint @returns {{ host: string, port: number }} */
 export function parseEndpoint(endpoint) {
   if (endpoint.startsWith('[')) {
     const close = endpoint.indexOf(']')
@@ -146,6 +155,12 @@ export function parseEndpoint(endpoint) {
  *   a distinct 503: the worker exists but cannot be reached at all;
  * - no route -> the fallback cell, so vrt-host itself produces the correct
  *   unknown/expired-worker answer instead of the edge inventing one.
+ */
+/**
+ * @param {{ cells: Map<string, string[]>, routes: Map<string, string> }} table
+ * @param {string} host
+ * @param {string} fallbackCell
+ * @returns {{ kind: 'routed' | 'fallback', cellId: string, endpoint: { host: string, port: number } } | { kind: 'unwired', cellId: string } | { kind: 'no-fallback' }}
  */
 export function resolveUpstream(table, host, fallbackCell) {
   const cellId = table.routes.get(host)

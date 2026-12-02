@@ -30,7 +30,11 @@ const HOP_BY_HOP = new Set([
   'upgrade',
 ])
 
-/** Copy end-to-end headers, dropping hop-by-hop ones and Connection nominees. */
+/** Copy end-to-end headers, dropping hop-by-hop ones and Connection nominees.
+ * @param {Record<string, string | string[] | undefined>} incoming
+ * @param {string | null | undefined} extraXff
+ * @returns {Record<string, string | string[]>}
+ */
 export function forwardHeaders(incoming, extraXff) {
   const nominated = new Set()
   const connection = incoming.connection
@@ -40,6 +44,7 @@ export function forwardHeaders(incoming, extraXff) {
       if (name) nominated.add(name)
     }
   }
+  /** @type {Record<string, string | string[]>} */
   const out = {}
   for (const [name, value] of Object.entries(incoming)) {
     if (HOP_BY_HOP.has(name) || nominated.has(name)) continue
@@ -53,10 +58,14 @@ export function forwardHeaders(incoming, extraXff) {
   return out
 }
 
-/** Normalize the Host header for table lookup: strip any port, lowercase. */
+/** Normalize the Host header for table lookup: strip any port, lowercase.
+ * @param {string | string[] | undefined} hostHeader
+ * @returns {string}
+ */
 export function hostKeyOf(hostHeader) {
   if (!hostHeader) return ''
-  let host = hostHeader.trim().toLowerCase()
+  const raw = Array.isArray(hostHeader) ? (hostHeader[0] ?? '') : hostHeader
+  let host = raw.trim().toLowerCase()
   if (host.startsWith('[')) {
     const close = host.indexOf(']')
     if (close >= 0) return host.slice(0, close + 1)
@@ -68,6 +77,11 @@ export function hostKeyOf(hostHeader) {
   return host
 }
 
+/**
+ * @param {object} res
+ * @param {number} status
+ * @param {string} message
+ */
 function writeError(res, status, message) {
   if (res.headersSent) {
     res.destroy()
@@ -77,6 +91,11 @@ function writeError(res, status, message) {
   res.end(message)
 }
 
+/**
+ * @param {(host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number } }} resolve
+ * @param {string | string[] | undefined} hostHeader
+ * @param {Parameters<typeof writeError>[0]} res
+ */
 function resolveOrError(resolve, hostHeader, res) {
   const host = hostKeyOf(hostHeader)
   if (!host) {
@@ -99,11 +118,18 @@ function resolveOrError(resolve, hostHeader, res) {
  * Create the HTTP request handler. `resolve(host)` implements
  * routeIndex.resolveUpstream for the incumbent table.
  */
+/**
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number } }, idleTimeoutMs: number, logger?: typeof console }} opts
+ */
 export function createHttpHandler({ resolve, idleTimeoutMs, logger = console }) {
+  /**
+   * @param {object} req node IncomingMessage
+   * @param {object} res node ServerResponse
+   */
   return (req, res) => {
     const resolution = resolveOrError(resolve, req.headers.host, res)
     if (!resolution) return
-    const { host, port } = resolution.endpoint
+    const { host, port } = /** @type {{ host: string, port: number }} */ (resolution.endpoint)
 
     const upstream = http.request(
       {
@@ -124,7 +150,7 @@ export function createHttpHandler({ resolve, idleTimeoutMs, logger = console }) 
     upstream.on('timeout', () => {
       upstream.destroy(new Error('upstream idle timeout'))
     })
-    upstream.on('error', (error) => {
+    upstream.on('error', (/** @type {unknown} */ error) => {
       const timeout = error instanceof Error && error.message === 'upstream idle timeout'
       writeError(
         res,
@@ -145,7 +171,15 @@ export function createHttpHandler({ resolve, idleTimeoutMs, logger = console }) 
  * control flow) crosses untouched. Liveness is deliberately not policed —
  * idle WS is a legitimate state for hibernated workers.
  */
+/**
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number } }, logger?: typeof console }} opts
+ */
 export function createUpgradeHandler({ resolve, logger = console }) {
+  /**
+   * @param {object} req node IncomingMessage
+   * @param {object} socket node net.Socket
+   * @param {Uint8Array} head
+   */
   return (req, socket, head) => {
     const hostHeader = req.headers.host
     const host = hostKeyOf(hostHeader)
@@ -159,7 +193,7 @@ export function createUpgradeHandler({ resolve, logger = console }) {
       socket.destroy()
       return
     }
-    const { host: upHost, port } = resolution.endpoint
+    const { host: upHost, port } = /** @type {{ host: string, port: number }} */ (resolution.endpoint)
     const upstream = net.connect({ host: upHost, port })
     upstream.once('connect', () => {
       const headers = forwardHeaders(req.headers, req.socket.remoteAddress)
