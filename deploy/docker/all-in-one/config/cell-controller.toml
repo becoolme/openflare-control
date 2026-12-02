@@ -1,13 +1,14 @@
 # cell-controller — desired pull/ack, envelope+assignment delivery,
 # render-inputs materialization, cron leadership (all-in-one docker).
 cell_id = "__CELL_ID__"
-# The plane-loopback socat sidecar shares vrt-host's netns — which is
-# also this container's netns — so 127.0.0.1:8787 reaches the plane.
-# Needed because render_inputs.rs fail-closed on non-loopback http.
-control_plane_url = "http://127.0.0.1:8787"
-# The compose plane only speaks http on the in-cluster network; TLS
-# terminates at Traefik for anything leaving the host boundary.
-allow_insecure_http = true
+# All-in-one: the plane-loopback socat sidecar shares vrt-host's netns,
+# so 127.0.0.1:8787 reaches the plane — render_inputs.rs fail-closed on
+# non-loopback http. Remote nodes render the plane's https URL here
+# instead (in-cluster http is neither loopback nor TLS).
+control_plane_url = "__CONTROL_PLANE_URL__"
+# True only for the in-cluster loopback forwarder; remote nodes speak
+# TLS to the plane and must render false.
+allow_insecure_http = __ALLOW_INSECURE_HTTP__
 render_inputs_dir = "/run/vrt/render-inputs"
 token_file = "/run/vrt/secrets/cell-token"
 health_listen = "127.0.0.1:9090"

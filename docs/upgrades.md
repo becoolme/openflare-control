@@ -22,11 +22,149 @@ The design deliberately does **not** follow the common pattern of mounting
   published on a host port, sits on a dedicated network no tenant container
   joins, and exposes only a fixed API — there is no endpoint that accepts a
   shell command, an arbitrary image, or an arbitrary compose file;
-- the updater is **opt-in**: it lives behind the `update` compose profile.
-  Uncomment `COMPOSE_PROFILES=update` in `.env` and run `docker compose -f
-docker-compose.all-in-one.yml up -d` to enable it. Existing deployments add
-  the token without rotating secrets via `node
-scripts/all-in-one-setup.mjs --upgrade-env`.
+- the updater is **opt-in** behind the `update` compose profile.
+
+## Authoritative configuration layout
+
+An updater-managed installation has two separate trees:
+
+```text
+/opt/openflare                  exact release-tag git checkout
+/var/lib/openflare              operator configuration and generated state
+/var/lib/openflare/.env         authoritative compose env file (mode 0600)
+```
+
+`OPENFLARE_STATE_DIR` is **not** the host configuration directory. It remains
+the updater container's internal job-state directory, normally `/state`, backed
+by the `updater-state` volume. Host configuration is expressed only through:
+
+- `OPENFLARE_ENV_FILE` — absolute path to the authoritative env file,
+  normally `/var/lib/openflare/.env`;
+- `OPENFLARE_CONFIG_ROOT` — absolute path to generated configuration and
+  file-backed secrets, normally `/var/lib/openflare`.
+
+The updater service must mount the config root at the **same absolute path**
+inside the container. The updater validates that the file exists, is not a
+symlink, is outside the release checkout, and (when declared in the file)
+matches the `OPENFLARE_ENV_FILE` / `OPENFLARE_CONFIG_ROOT` values it contains.
+Every Compose invocation — including rollback and the detached updater
+self-refresh helper — passes that exact file with `--env-file`. There is no
+implicit checkout `.env` fallback.
+
+During an upgrade the updater edits exactly one logical env key:
+`OPENFLARE_IMAGE_TAG`. The replacement is a same-directory temporary file,
+fsync, atomic rename, and best-effort directory fsync. Unrelated keys,
+comments and secrets are preserved byte-for-byte; mode and ownership are
+preserved as far as the filesystem permits. Duplicate active assignments fail
+closed instead of letting the updater guess which one Compose would use.
+
+The env file must be exposed through a **directory** bind mount. Bind-mounting
+the file itself is incorrect: atomic rename creates a new inode and a file
+bind mount would continue to show the old inode.
+
+## Required-config manifest and reconcile gate
+
+Each release declares its configuration contract in:
+
+```text
+apps/updater/release-requirements.json
+```
+
+The schema is intentionally small, strict and deterministic. Unknown fields,
+duplicate keys, unsafe relative paths and unsupported schema versions are
+errors; an older updater must fail closed rather than ignore a requirement it
+does not understand.
+
+```json
+{
+  "schemaVersion": 1,
+  "requiredEnv": [
+    { "key": "POSTGRES_PASSWORD", "secret": true },
+    { "key": "OPENFLARE_UPDATER_TOKEN", "secret": true, "profiles": ["update"] }
+  ],
+  "requiredFiles": [
+    { "path": "${OPENFLARE_TRAEFIK_STATIC_CONFIG}", "profiles": ["tls"] },
+    { "path": "${OPENFLARE_TRAEFIK_DYNAMIC_DIR}", "type": "directory", "profiles": ["tls"] },
+    { "path": "secrets/cloudflare_zone_api_token", "secret": true, "profiles": ["tls"] },
+    { "path": "secrets/cloudflare_dns_api_token", "secret": true, "profiles": ["tls"] }
+  ],
+  "reconcile": {
+    "script": "scripts/all-in-one-reconcile.mjs",
+    "required": true
+  }
+}
+```
+
+Semantics:
+
+- `requiredEnv` values must be present exactly once and non-empty in the
+  authoritative env file. `profiles` limits a requirement to active Compose
+  profiles; omitting it means always required. `secret` only suppresses value
+  exposure and never makes a key optional.
+- `requiredEnv[].aliases` (schema v1 additive extension) lists legacy env keys
+  accepted in place of the primary key, mirroring the reconcile hook's
+  aliased-env contract: satisfying the requirement through any single alias is
+  valid, but defining disagreeing values under two names is a conflict error.
+  Aliases must be upper-case environment keys, must not repeat the primary
+  key, and must not duplicate each other.
+- `requiredEnv[].when` (schema v1 additive extension) makes a requirement
+  conditional: `{ "key": "SOME_KEY", "in": ["value-a", "value-b"] }` requires
+  the entry only while `SOME_KEY`'s active value is one of the listed strings
+  — for example trusted-proxy CIDRs that apply only in `proxied`/`mixed` edge
+  modes. The condition key must itself be a required key in the same manifest
+  (and may not be the conditional key itself), because an absent or optional
+  condition could silently disable the check. `in` must be a non-empty array
+  of distinct non-empty strings.
+- `requiredFiles` entries are regular files or directories. Relative paths are
+  below `OPENFLARE_CONFIG_ROOT`. A `${KEY}` placeholder is expanded only from
+  the authoritative env file, which keeps custom generated-config locations
+  deterministic. Secret files must additionally be non-empty. Symlinks are
+  rejected.
+- Active profiles come from `COMPOSE_PROFILES` in the authoritative env file,
+  plus inference from already-running optional containers for legacy CLI-only
+  `--profile` use. Unknown future profiles present in the env file are carried
+  through unchanged.
+
+Before backup or checkout, the updater fetches the target tag and reads the
+manifest directly with `git show refs/tags/<target>:apps/updater/release-requirements.json`.
+If the manifest is absent/invalid, or any active requirement is missing, the
+job fails in `preflight` with each missing key/path enumerated. It does not
+start the database backup, checkout, env write, pull or service recreate.
+Secret values are never printed.
+
+A release that introduces a new required compose input must update this
+manifest in the same release commit. Otherwise the gate cannot protect that
+input.
+
+### Reconcile hook
+
+After checkout and after pinning `OPENFLARE_IMAGE_TAG`, the updater runs the
+manifest's reconcile script when present. The fixed invocation is argv-only —
+no shell:
+
+```text
+node <checkout>/scripts/all-in-one-reconcile.mjs \
+  --env-file <OPENFLARE_ENV_FILE> \
+  --config-root <OPENFLARE_CONFIG_ROOT> \
+  --target-version <target>
+```
+
+The script also receives `OPENFLARE_TARGET_VERSION`, the env/config locations
+and active `COMPOSE_PROFILES` in its environment. It must be idempotent, may
+fill or re-render non-rotating configuration, must never rotate or print
+secrets, and must leave `OPENFLARE_IMAGE_TAG` equal to the target. The updater
+re-validates the manifest afterwards; hook failure or validation failure enters
+the normal rollback path.
+
+Rollback re-runs the **previous** checked-out release's reconcile hook before
+recreating services. This is necessary because generated configuration is no
+longer restored by `git checkout` when it lives outside the release checkout.
+
+`reconcile.required=false` exists only for the transitional release that
+introduces this updater contract before the shared reconcile script lands.
+When the script is a required part of a release, the manifest must set
+`required=true`; absence then fails the upgrade/rollback instead of being
+silently ignored.
 
 ## What an upgrade is
 
@@ -37,26 +175,32 @@ updater treats "a tag that exists on every release image" as the only thing
 it will ever offer. A tag missing from any single image — a half-failed
 release publish — is reported as incomplete and never installed.
 
-The update check queries GHCR anonymously, filters strict stable semver
-(`vX.Y.Z`, no prereleases), sorts numerically, and intersects across all
-image repositories. Before a mutation starts, the target is re-verified
-against the registry — a stale UI can never start a half-release.
+The update check queries GHCR anonymously, paginating the full tag list of
+every release image (`?n=100` pages, following `rel="next"` Link headers or
+the `last` cursor), filters strict stable semver (`vX.Y.Z`, no prereleases),
+sorts numerically, and intersects across all image repositories. Pagination
+fails closed: a looping/duplicate page, an off-host continuation link, or
+more than 50 pages errors the check rather than silently truncating it — a
+truncated list would make newer releases permanently invisible. Before a
+mutation starts, the target is re-verified against the registry — a stale UI
+can never start a half-release.
 
 ## The upgrade state machine
 
-| step        | what happens                                                                                                    | service impact                                                              |
-| ----------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `preflight` | docker-in-docker path translation, git cleanliness, tag fetch, active profile detection, rollback point capture | none                                                                        |
-| `backup`    | `pg_dump` of the plane database into the `updater-state` volume                                                 | none                                                                        |
-| `checkout`  | git checkout of the target release tag — compose file, config templates and defaults move together              | none                                                                        |
-| `env`       | `OPENFLARE_IMAGE_TAG` pinned in `.env` atomically, secrets untouched                                            | none                                                                        |
-| `plan`      | compute the reconciliation set: base + already-active optional services, never the updater itself               | none                                                                        |
-| `pull`      | pull only the OpenFlare release-train images (third-party images are never blindly upgraded)                    | none                                                                        |
-| `control`   | recreate **plane alone**, gate on healthy                                                                       | management API only — **tenants unaffected**                                |
-| `runtime`   | recreate the vrt-* chain, gate on healthy                                                                       | **tenant traffic interruption window** (seconds — images are already local) |
-| `console`   | recreate console, gate on healthy                                                                               | management UI only                                                          |
-| `verify`    | confirm configured version                                                                                      | none                                                                        |
-| —           | updater self-refresh via a detached helper container                                                            | updater only                                                                |
+| step        | what happens                                                                                                                                       | service impact                                                              |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `preflight` | docker-in-docker path translation, external env/config validation, git cleanliness, tag fetch, active profile detection, target manifest preflight | none                                                                        |
+| `backup`    | `pg_dump` of the plane database into the `updater-state` volume                                                                                    | none                                                                        |
+| `checkout`  | git checkout of the target release tag — compose file, templates and manifest move together                                                        | none                                                                        |
+| `env`       | only `OPENFLARE_IMAGE_TAG` pinned in the external env file atomically                                                                              | none                                                                        |
+| `reconcile` | release reconcile hook runs when present; env tag and required config are revalidated                                                              | none                                                                        |
+| `plan`      | compute the reconciliation set: base + already-active optional services, never the updater itself                                                  | none                                                                        |
+| `pull`      | pull only the OpenFlare release-train images (third-party images are never blindly upgraded)                                                       | none                                                                        |
+| `control`   | recreate **plane alone**, gate on healthy                                                                                                          | management API only — **tenants unaffected**                                |
+| `runtime`   | recreate the vrt-* chain, gate on healthy                                                                                                          | **tenant traffic interruption window** (seconds — images are already local) |
+| `console`   | recreate console, gate on healthy                                                                                                                  | management UI only                                                          |
+| `verify`    | confirm configured version                                                                                                                         | none                                                                        |
+| —           | updater self-refresh via a detached helper container                                                                                               | updater only                                                                |
 
 The Settings page labels the live stage with these exact impact levels rather
 than hiding behind a single opaque progress bar.
@@ -81,9 +225,116 @@ client-side sequence (stop → rm → create → start), so a client killed by i
 own stop would never issue the create. Instead, after the job is safely
 recorded as succeeded, the updater launches a **detached one-shot helper
 container** — outside the compose project, using its own already-local
-image — which performs `compose up -d updater` from the outside. The
-persisted job remains correct regardless of when the old updater process
-dies.
+image — which performs `compose up -d updater` from the outside.
+
+The helper receives the same explicit `--env-file`, active profiles and
+same-path config-root directory mounts. It does not receive
+`OPENFLARE_IMAGE_TAG` as a process environment variable; the env file remains
+the single authority.
+
+### Verifying the handoff
+
+Nobody waits for the helper: the job is already `SUCCEEDED` when it starts,
+and the process that launched it is exactly the container being replaced.
+Because an unverified handoff would mean the panel update surface could
+silently die (or stay on the old version) while the job claims success, the
+handoff carries evidence:
+
+1. **Before** launching the helper, the job durably records
+   `updaterRefresh: { state: "pending", markerFile, ... }`. A crash between
+   launch and recreate can therefore never look like a verified handoff.
+2. The helper runs `/app/lib/selfRefreshHelper.mjs` from the updater image.
+   It performs the compose recreate and then writes a completion marker
+   (`<job-id>-self-refresh.json`) into the shared `updater-state` volume —
+   **on failure as well as success**, with exit code and bounded output. If
+   `docker run` itself fails, the job instead records `state: "start-failed"`
+   immediately.
+3. The next updater process evaluates the marker against the pending record
+   and surfaces the verdict in `GET /v1/status` as `updaterSelfRefresh`:
+
+   | state          | meaning                                                                                                                   |
+   | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+   | `verified`     | the helper completed the recreate successfully                                                                            |
+   | `failed`       | the helper ran but the recreate failed — exit code/output included; the running updater may still be the previous version |
+   | `start-failed` | the helper container never even launched; the updater is still the previous version                                       |
+   | `pending`      | inside a generous 10-minute completion window, no marker yet — usually the handoff simply completing                      |
+   | `missing`      | the window passed with no marker; the recreate most likely did not complete — treat the updater as unverified             |
+
+   A corrupt/unreadable marker is reported as `failed` with an explicit
+   "outcome unknown" note. Deployments whose state directory is not a mounted
+   volume record no pending state at all — job state itself cannot survive
+   there, so claiming verifiability would be a lie; the job log says so.
+
+There is deliberately **no automated recovery**: surfacing the truth is the
+feature. The repair is a one-line operator action (see the runbook), and it
+is safe precisely because the recreate is idempotent — `compose up -d
+updater` either converges the service or reports why not.
+
+## Desired vs observed: the version truth contract
+
+`OPENFLARE_IMAGE_TAG` in the authoritative env file is a **desired-state
+declaration, not a description of what runs**. The updater pins the target
+tag at the `env` step — before pulling and before recreating a single
+container. A crash anywhere between that pin and convergence leaves the pin
+**ahead** of the running containers: the install is stranded, and naive
+version detection (read the pin) would lie about it. The updater therefore
+keeps the two notions strictly separate:
+
+- **desired** — the env pin (or compose default fallback): what the
+  deployment is declared to converge to;
+- **observed** — what the release-train containers actually run, inspected
+  directly from the Docker daemon at preflight time: project-scoped
+  `compose ps` plus `docker inspect` of each container's creation image,
+  restricted to the release-train services (postgres/redis/traefik do not
+  share the train tag, and the updater itself is excluded because its
+  best-effort self-refresh may legitimately lag the train).
+
+The contract:
+
+1. **The rollback point is always the observed running version** when it can
+   be determined — never the pin. Rolling back "to the pin" could restore a
+   version that never ran. When no release-train containers exist at all
+   (the fresh disaster-recovery reinstall shape: checkout/env/config
+   restored, stack not yet started) observation is impossible and the env
+   pin is the only truth left; the fallback is logged honestly in the job
+   log.
+2. **Mixed observed versions fail preflight** with `OBSERVED_VERSION_MIXED`,
+   naming each service's tag. A half-applied rollout has no single running
+   version and therefore no honest rollback point; the updater refuses to
+   guess, even for the recovery resume below. The recovery is to converge
+   the deployment onto one version manually first.
+3. **A container image without a stable tag** (digest-pin, image id, dev
+   build) fails preflight with `OBSERVED_VERSION_UNREADABLE` — there is no
+   version the updater could roll back to.
+4. **Divergence with stranded job evidence blocks new targets.** The server
+   cannot inspect containers itself (project-scoped observation is preflight
+   machinery), but it carries durable proof of the stranded shape: a newest
+   job that is `INTERRUPTED` or `FAILED` _and whose target equals the
+   current pin_ means the pin was driven forward and never re-pinned
+   backward — convergence is at best unproven. In that state
+   `POST /v1/update` for any _different_ target fails with
+   `409 DESIRED_OBSERVED_VERSION_MISMATCH` and operator guidance. This
+   evidence cannot false-positive on a healthy deployment: a successful
+   rollback always re-pins backward, and pre-checkout failures never move
+   the pin, so in both the job target differs from the pin.
+5. **The recovery resume.** In that same stranded state, retrying **the
+   pinned target itself** is admitted despite being "not newer" — it is not
+   a new upgrade at all but the resumption of the convergence the
+   interrupted job never reached, and compose convergence is idempotent.
+   The complete-release-train registry validation still applies (the target
+   must exist on every release image), but it need not be the _newest_
+   train — newer releases may have been published since. The interruption
+   acknowledgment gate applies unchanged: the resume is only reachable after
+   the operator has acknowledged the interruption. The retry's rollback
+   point is the observed running version, so a second failure restores what
+   actually ran — and since that rollback re-pins the env backward, a
+   further retry then becomes an ordinary newer-target upgrade again.
+6. **Residual divergences the job evidence cannot see** — a manually edited
+   pin, a disaster-recovered env file — cannot be refused at admission time
+   because there is no evidence of them. They are still safe: preflight
+   observes the running version, logs the divergence loudly as a warning,
+   and sets the rollback point to the observed version. Worst case, the
+   rollback restores exactly what ran before.
 
 ## Failure handling and automatic rollback
 
@@ -91,15 +342,15 @@ If any post-checkout stage fails, the updater performs **one** best-effort
 automatic rollback:
 
 1. git checkout of the previous release tag (the rollback point captured in
-   preflight — upgrades refuse to start without one);
-2. `.env` re-pinned to the previous version;
-3. reconcile onto the previous images, which are immutable local tags and
+   preflight — the **observed** running container version, not the env pin;
+   upgrades refuse to start without one);
+2. external env re-pinned to the previous version, again atomically;
+3. previous release reconcile hook and requirements validation;
+4. reconcile onto the previous images, which are immutable local tags and
    were never pruned.
 
-The rollback is symmetric with the upgrade because the same mechanism — the
-git checkout — restores compose file, config templates and image pin
-together. The job ends `FAILED` either way (the upgrade did fail), but its
-error text and log state explicitly whether the rollback completed:
+The job ends `FAILED` either way (the upgrade did fail), but its error text
+and log state explicitly whether the rollback completed:
 
 - `rollback to vX.Y.Z requested` — services are back on the old release;
   verify health before resuming normal use;
@@ -122,24 +373,81 @@ error text and log state explicitly whether the rollback completed:
   exists. Upgrades are operator-triggered maintenance events, not background
   noise. Zero-downtime is a multi-cell draining concern, not a single-node
   compose concern.
+- **Reconcile compatibility.** A reconcile hook must be safe to run for both
+  upgrade and rollback of adjacent releases. A release that cannot satisfy
+  this must document a manual migration gate.
 
-## Bootstrap: the first upgrade is manual
+## Interrupted jobs and the acknowledgment gate
 
-The updater itself first ships in the release that introduces it. A
+If the updater process dies while a job is active — host reboot, daemon
+restart, container removal, OOM — the job's compose command may or may not
+have completed. Nothing can know from inside, so on the next boot the updater
+marks the job `INTERRUPTED` rather than silently resuming a possibly
+half-applied release train.
+
+An unacknowledged `INTERRUPTED` newest job **blocks every new update**:
+`POST /v1/update` fails with `409 INTERRUPTED_JOB_UNRESOLVED` naming the
+blocking job. This is deliberate fail-closed behavior — starting a second
+mutating update on top of a half-applied one is how installations become
+unrecoverable.
+
+The resolution is a deliberate operator act, not automation:
+
+```text
+POST /v1/jobs/<job-id>/acknowledge-interrupted
+{ "confirmJobId": "<job-id>" }
+```
+
+Semantics, exactly:
+
+- the endpoint requires the same bearer token as every other updater
+  endpoint, and `confirmJobId` must exactly match the interrupted job's id —
+  the operator cannot acknowledge "whatever is blocking" blindly;
+- by acknowledging, the operator **asserts that they have manually inspected
+  the deployment and repaired or verified its state** — the updater does not
+  and cannot verify that assertion. There is no automatic resume and no
+  automatic rollback of the interrupted job;
+- the job keeps its `INTERRUPTED` status forever — history stays truthful.
+  Only the blocking effect is lifted, recorded as
+  `interruptionAcknowledgedAt` on the job;
+- only the **newest** job gates. Older interrupted jobs are superseded
+  history: a newer job could only have been started after the newest
+  interruption was resolved.
+
+What "inspected and repaired" means concretely: check which step the job
+reached in its log, then verify the deployment matches either the old or the
+new release — checkout revision, `OPENFLARE_IMAGE_TAG` pin, running container
+versions and health — and repair divergences with the manual recovery
+procedure below before acknowledging.
+
+There is one deliberate exception to "repair first": when the job was
+interrupted **after pinning but before convergence** — the pin already
+declares the target while containers still run the old version — the correct
+repair is usually not manual restoration but **resuming the convergence**.
+After acknowledgment, retrying that same target is admitted as the recovery
+resume described in the desired-vs-observed contract above, even though it
+is not newer than the pin. Its rollback point is the observed running
+version, so a second failure cannot strand the install on a version that
+never ran. Starting any _different_ target in that state is refused with
+`DESIRED_OBSERVED_VERSION_MISMATCH` until the divergence is resolved.
+
+## Bootstrap and migration
+
+The updater itself first shipped in the release that introduced it. A
 deployment pinned to an older release has no updater service in its compose
 file at all, so the panel cannot drive the upgrade **into** that first
 updater-bearing release — there is nothing running that could perform it.
 
-The path is therefore:
+The external-env contract has the same bootstrap property for older updater
+installations that still use `<checkout>/.env`. Migrate first: copy the env
+file to `/var/lib/openflare/.env`, preserve mode `0600` and ownership, add
+consistent `OPENFLARE_ENV_FILE` and `OPENFLARE_CONFIG_ROOT` values, validate
+Compose with the explicit file, and only then recreate the updater with the
+config-root mount. Do not delete the legacy file until the new Compose
+rendering and service health have been verified.
 
-1. upgrade **manually once** (fetch tags, checkout the new release, pin
-   `OPENFLARE_IMAGE_TAG`, `docker compose -f docker-compose.all-in-one.yml
-up -d` — the same sequence the updater automates), opting into the
-   `update` profile;
-2. every upgrade after that is panel-driven.
-
-New installations that start on an updater-bearing release never see this
-step.
+New installations should let the installer perform this migration/reconfigure
+path rather than copying commands blindly.
 
 ## Requirements and fail-closed cases
 
@@ -148,33 +456,119 @@ The updater refuses to start (with the reason shown in the UI) when:
 - the deployment is not pinned to a stable `vX.Y.Z` release (source builds,
   dev tags, `latest`);
 - the registry is not the default `ghcr.io` release registry;
+- the env file is missing, a symlink, inside the checkout, internally
+  inconsistent with `OPENFLARE_ENV_FILE` / `OPENFLARE_CONFIG_ROOT`, or the
+  config root is not mounted at the same absolute path;
+- the target release manifest is missing or invalid, or any active required
+  env key/config path/secret is missing;
 - the checkout has tracked local modifications, is not a git checkout, or
   the target tag cannot be fetched;
-- another update job is active, or a previous job was interrupted (updater
-  restarted mid-job) — interrupted jobs are never silently resumed;
+- another update job is active, or the newest job is `INTERRUPTED` (updater
+  restarted mid-job) and not yet acknowledged — interrupted jobs are never
+  silently resumed, and the block lifts only through the explicit operator
+  acknowledgment described above;
+- the newest job pinned the deployment to its target but never converged
+  (stranded desired-vs-observed evidence) and the request is for a different
+  target — the recovery is the same-target resume or manual repair, never a
+  second forward target on top;
+- the running release-train containers disagree about their version
+  (half-applied rollout — no honest rollback point exists) or carry no
+  stable tag at all;
 - the confirmation does not exactly match the target version.
 
 ## Operator runbook
 
-**Enable:** uncomment `COMPOSE_PROFILES=update` in `.env`, then
-`docker compose -f docker-compose.all-in-one.yml up -d`.
+**Enable:** set `COMPOSE_PROFILES` to include `update` in
+`/var/lib/openflare/.env`, then:
+
+```sh
+docker compose \
+  --project-directory /opt/openflare \
+  --env-file /var/lib/openflare/.env \
+  -f /opt/openflare/docker-compose.all-in-one.yml \
+  up -d
+```
 
 **Upgrade:** Console → Settings → Check for updates → type the exact target
 version to confirm. The console may disconnect briefly while it is recreated;
 the page polls through that window.
 
+**If preflight reports missing required configuration:** do not edit files in
+`/opt/openflare`. Run the release's installer/reconcile command or repair the
+named key/file below `/var/lib/openflare`, then retry. The job intentionally
+made no mutation.
+
 **If the job fails with rollback succeeded:** services are on the old
 release. Read the job log in the UI, fix the cause (often environmental —
 disk, network), and retry when ready.
+
+**If the updater restarted mid-job (job `INTERRUPTED`, updates blocked):**
+inspect before acknowledging. Check which step the job reached, then verify
+the checkout (`git -C /opt/openflare describe --tags`), the
+`OPENFLARE_IMAGE_TAG` pin in `/var/lib/openflare/.env` and the actually
+running container images/health tell one consistent story:
+
+```sh
+docker inspect --format '{{.Config.Image}}' $(docker compose   --project-directory /opt/openflare   --env-file /var/lib/openflare/.env   -f /opt/openflare/docker-compose.all-in-one.yml   ps -aq) 2>/dev/null | sort -u
+```
+
+If the pin is ahead of the running containers (pinned to the target, containers
+still on the old version), the usual repair is simply to **acknowledge and
+retry the same target** — the updater admits it as the recovery resume and
+drives the deployment to convergence, with the rollback point set to the
+observed running version. If instead the containers are _mixed_ (some old,
+some new), preflight will refuse even the resume: converge everything onto
+one version manually first — either `up -d` with the current pin or restore
+the older pin/checkout — because there is no single version an automatic
+rollback could return to. Only then acknowledge the interruption, asserting
+you did that inspection:
+
+```sh
+docker compose \
+  --project-directory /opt/openflare \
+  --env-file /var/lib/openflare/.env \
+  -f /opt/openflare/docker-compose.all-in-one.yml \
+  exec updater node -e '
+    const token = require("fs").readFileSync("/run/secrets/openflare_updater_token", "utf8").trim()
+    const id = "<job-id>"
+    fetch(`http://127.0.0.1:8790/v1/jobs/${id}/acknowledge-interrupted`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ confirmJobId: id }),
+    }).then(async (r) => console.log(r.status, await r.text()))
+  '
+```
+
+**If `updaterSelfRefresh` in the status payload is not `verified`:** the core
+platform is fine — this is only about the updater sidecar itself. Confirm
+what is running with
+`docker inspect --format '{{.Image}}' $(docker compose --project-directory /opt/openflare -f /opt/openflare/docker-compose.all-in-one.yml ps -q updater)`.
+Then recreate it manually — the operation is idempotent:
+
+```sh
+docker compose \
+  --project-directory /opt/openflare \
+  --env-file /var/lib/openflare/.env \
+  -f /opt/openflare/docker-compose.all-in-one.yml \
+  up -d updater
+```
+
+If `up -d` reports an error, the `failed` state's captured output in the
+status payload is the starting point; the updater-state volume's
+`<job-id>-self-refresh.json` marker carries the same evidence.
 
 **If rollback failed:** the platform may be partially on the new release.
 Recovery path, in order:
 
 ```sh
-cd <deployment checkout>
+cd /opt/openflare
 git checkout --detach refs/tags/<previous-version>
-# re-pin the previous image tag in .env (OPENFLARE_IMAGE_TAG=...)
-docker compose -f docker-compose.all-in-one.yml up -d
+# re-pin the previous image tag in /var/lib/openflare/.env
+docker compose \
+  --project-directory /opt/openflare \
+  --env-file /var/lib/openflare/.env \
+  -f /opt/openflare/docker-compose.all-in-one.yml \
+  up -d
 ```
 
 The database backup lives in the `updater-state` volume as
@@ -182,29 +576,38 @@ The database backup lives in the `updater-state` volume as
 matching version.
 
 **Manual update without the panel** (or for unsupported deployments):
-fetch tags, checkout the target release, pin `OPENFLARE_IMAGE_TAG`,
-`docker compose ... pull && up -d` — the updater automates exactly this
-sequence with gates around it.
+fetch tags, inspect the target release's
+`apps/updater/release-requirements.json`, satisfy it outside the checkout,
+checkout the target release, run its reconcile hook when present, pin
+`OPENFLARE_IMAGE_TAG`, then `docker compose --env-file ... pull && up -d` —
+the updater automates exactly this sequence with gates around it.
 
 ## Verifying the mechanism: the upgrade drill
 
 `scripts/updater-drill.sh` rehearses the entire mechanism end-to-end against
 real Docker — no mocks for the machinery under test:
 
-- a local registry hosts tiny nginx-based images tagged as three fake
-  releases of every release-train role;
+- a local registry hosts tiny nginx-based images tagged as four fake releases
+  of every release-train role;
 - a real git remote provides the release tags; the deployment checkout is a
   real dirty-check-sensitive git repo on a host-owned path (exercising the
   dubious-ownership handling);
+- the authoritative env file and generated config live in a separate config
+  root, never in the checkout;
 - the **real updater image** runs as a compose service with the real socket
-  mount, and `performUpdate` is driven in-container;
-- scenario 1 upgrades `v1.0.0 → v1.1.0` and asserts: staged rollout order,
-  content actually serving the new version, `.env` pinned, the pg_dump
-  containing a marker row inserted before the upgrade, and the updater
-  container id changing (self-refresh helper);
+  and same-path config-root mounts, and `performUpdate` is driven
+  in-container;
+- scenario 1 upgrades `v1.0.0 → v1.1.0` and asserts: manifest preflight,
+  reconcile hook execution, staged rollout, content actually serving the new
+  version, exact external env pinning, unrelated env preservation, mode
+  `0600`, no checkout `.env`, the pg_dump marker row, and updater
+  self-refresh;
 - scenario 2 upgrades to `v1.2.0` whose vrt-host image crashes on boot, and
-  asserts: job `FAILED` at the runtime stage, automatic rollback restoring
-  `v1.1.0` content and health, `.env` re-pinned.
+  asserts: job `FAILED` at runtime, automatic rollback restoring `v1.1.0`
+  content/health/env pin, and rollback reconcile restoring generated state;
+- scenario 3 makes `v1.3.0` declare a missing required env key and config
+  file, and asserts preflight failure with no backup, checkout, env write,
+  generated-file creation or running-service mutation.
 
 Everything is namespaced `updater-drill*`; a real deployment on the same
 host is never touched. Run it after changing anything in
@@ -214,3 +617,13 @@ host is never touched. Run it after changing anything in
 docker build -f apps/updater/Dockerfile -t openflare-updater:test .
 bash scripts/updater-drill.sh
 ```
+
+## Current integration boundary
+
+This document describes the updater-side contract implemented in
+`apps/updater`. The compose file and one-click installer now pass and mount
+`OPENFLARE_ENV_FILE` and `OPENFLARE_CONFIG_ROOT`, migrate supported legacy
+checkout env files, render generated Traefik configuration, and ship
+`scripts/all-in-one-reconcile.mjs`. Future integration pieces must extend the
+manifest whenever they introduce new required inputs or release-train images
+(including the future gitdeploy services).

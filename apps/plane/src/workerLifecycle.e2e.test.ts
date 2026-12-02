@@ -24,7 +24,7 @@ class MemoryBundles implements BundleStore {
   readonly objects = new Map<string, Uint8Array>()
   async put(key: string, body: Uint8Array) {
     const digest = sha256(body)
-    this.objects.set(digest, body)
+    this.objects.set(key.slice(key.lastIndexOf('/') + 1), body)
     return { key: key ?? bundleKeyFor(digest), sha256: digest }
   }
   async get(key: string) {
@@ -215,4 +215,239 @@ maybe('worker lifecycle e2e', () => {
     expect((await call('POST', `${base}/publish`, { cause: 'TEST' })).status).toBe(201)
     expect(await desiredWorkerIds()).not.toContain(id)
   })
+
+  it('groups independent environments and compares public settings without returning secret values', async () => {
+    const projectTeam = 'p-' + suffix
+    expect((await call('POST', '/api/v1/teams', { teamId: projectTeam, name: 'Web' })).status).toBe(
+      201
+    )
+    const workerPath = (name: string) => `${base}/teams/${projectTeam}/workers/${name}`
+    for (const env of ['staging', 'production']) {
+      expect(
+        (await call('POST', base + '/workers', { teamId: projectTeam, name: env })).status
+      ).toBe(201)
+      expect(
+        (await call('PUT', workerPath(env) + '/environment', { project: 'web', environment: env }))
+          .status
+      ).toBe(200)
+      expect((await call('PUT', workerPath(env) + '/vars/MODE', { value: env })).status).toBe(200)
+    }
+    expect(
+      (await call('PUT', workerPath('staging') + '/secrets/TOKEN', { value: 'private-only' }))
+        .status
+    ).toBe(200)
+    expect(
+      (
+        await call('PUT', workerPath('staging') + '/environment', {
+          project: 'web',
+          environment: 'production',
+        })
+      ).status
+    ).toBe(409)
+    const view = await call('GET', workerPath('staging') + '/environment')
+    expect(view.body.data.members).toMatchObject([
+      { environment: 'production', vars: { MODE: 'production' }, secretKeys: [] },
+      { environment: 'staging', vars: { MODE: 'staging' }, secretKeys: ['TOKEN'] },
+    ])
+    expect(JSON.stringify(view.body)).not.toContain('private-only')
+    expect(
+      (await call('GET', workerPath('staging').replace(cell, 'missing-cell') + '/environment'))
+        .status
+    ).toBe(404)
+    expect((await call('DELETE', workerPath('staging') + '/environment')).status).toBe(200)
+    expect(
+      (await call('GET', workerPath('production') + '/environment')).body.data.members
+    ).toHaveLength(1)
+    expect((await call('GET', workerPath('staging') + '/vars')).body.data.vars).toEqual([
+      { key: 'MODE', value: 'staging' },
+    ])
+  })
+
+  it('lists selected cross-Worker references and protects a referenced service through version changes', async () => {
+    const cell = 'refs-' + suffix
+    const base = '/api/v1/cells/' + cell
+    await provisionCellToken(cell)
+    const endpoint = (name: string) => base + '/teams/' + team + '/workers/' + name
+    for (const name of ['caller', 'callee'])
+      expect((await call('POST', base + '/workers', { teamId: team, name })).status).toBe(201)
+    const source = {
+      mainModule: 'main.js',
+      modules: [
+        {
+          type: 'esModule',
+          name: 'main.js',
+          text: 'export default { fetch() { return new Response("ok") } }',
+        },
+      ],
+    }
+    const target = endpoint('callee')
+    const caller = endpoint('caller')
+    await pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+      cell,
+      { serviceEntrypoint: true, serviceProps: true, workflows: true, workflowsCrossWorker: true },
+    ])
+    const serving = await call('POST', target + '/deploy-source', {
+      ...source,
+      exportedClassNames: ['Counter'],
+    })
+    expect(serving.status, JSON.stringify(serving.body)).toBe(201)
+    const stable = await call('POST', caller + '/deploy-source', source)
+    expect(stable.status).toBe(201)
+    const candidate = await call('POST', caller + '/deploy-source', {
+      ...source,
+      activate: false,
+      bindings: [
+        {
+          type: 'SERVICE',
+          name: 'BILLING',
+          resourceId: team + ':callee',
+          entrypoint: 'Billing',
+          props: '{"credential":"private-fixture"}',
+        },
+        { type: 'DO', name: 'COUNTERS', resourceId: team + ':callee:Counter' },
+      ],
+    })
+    expect(candidate.status, JSON.stringify(candidate.body)).toBe(201)
+    const version = candidate.body.data.version.versionId
+    const deps = async (path: string) =>
+      (await call('GET', path + '/dependencies')).body.data.dependencies
+    expect(await deps(target)).toEqual([])
+    expect((await call('POST', caller + '/versions/' + version + '/activate', {})).status).toBe(200)
+    const incoming = await deps(target)
+    expect(incoming).toMatchObject([
+      {
+        direction: 'inbound',
+        workerId: team + ':caller',
+        kind: 'DO',
+        binding: 'COUNTERS',
+        entrypoint: 'Counter',
+        versionId: version,
+      },
+      {
+        direction: 'inbound',
+        workerId: team + ':caller',
+        kind: 'SERVICE',
+        binding: 'BILLING',
+        entrypoint: 'Billing',
+        versionId: version,
+      },
+    ])
+    expect((await deps(caller)).map((r: any) => r.direction)).toEqual(['outbound', 'outbound'])
+    expect(JSON.stringify(incoming)).not.toContain('private-fixture')
+    expect((await call('DELETE', target)).status).toBe(409)
+    expect((await call('PATCH', target, { status: 'SUSPENDED' })).status).toBe(409)
+    expect(
+      (
+        await call(
+          'POST',
+          caller + '/versions/' + stable.body.data.version.versionId + '/activate',
+          {}
+        )
+      ).status
+    ).toBe(200)
+    expect(await deps(target)).toEqual([])
+    const wf = await call('POST', caller + '/workflows', {
+      name: 'RemoteFlow',
+      binding: 'FLOW',
+      className: 'RemoteFlow',
+      scriptName: 'callee',
+    })
+    expect(wf.status, JSON.stringify(wf.body)).toBe(201)
+    expect(await deps(target)).toMatchObject([
+      {
+        direction: 'inbound',
+        binding: 'FLOW',
+        kind: 'WORKFLOW',
+        entrypoint: 'RemoteFlow',
+        versionId: null,
+      },
+    ])
+    expect((await call('DELETE', caller + '/workflows/RemoteFlow')).status).toBe(200)
+    expect((await call('DELETE', target)).status).toBe(200)
+    expect((await call('POST', caller + '/versions/' + version + '/activate', {})).status).toBe(409)
+    expect((await call('GET', caller)).body.data.worker.activeVersionId).toBe(
+      stable.body.data.version.versionId
+    )
+    expect((await call('GET', target + '/dependencies')).status).toBe(404)
+  })
+
+  it.each(['tail', 'service'])(
+    'serializes a %s target delete against activation of a referencing version',
+    async (kind) => {
+      const target = `race-${kind}-target-${suffix}`
+      const source = `race-${kind}-source-${suffix}`
+      const targetId = `${team}:${target}`
+      const sourceId = `${team}:${source}`
+      for (const name of [target, source]) {
+        expect((await call('POST', `${base}/workers`, { teamId: team, name })).status).toBe(201)
+      }
+      const bytes = new TextEncoder().encode(`export default { fetch: () => new Response('race') }`)
+      const digest = sha256(bytes)
+      expect(
+        (
+          await app.request(`${base}/bundles/${digest}`, {
+            method: 'PUT',
+            headers: auth,
+            body: bytes,
+          })
+        ).status
+      ).toBe(201)
+
+      const targetVersion = `race-${kind}-target-v-${suffix}`
+      const targetDeploy = await call('POST', `${base}/teams/${team}/workers/${target}/deploy`, {
+        versionId: targetVersion,
+        bundleSha256: digest,
+        bundleBytes: bytes.byteLength,
+        vars: {},
+        bindings: [],
+        activate: true,
+        publish: true,
+      })
+      expect(targetDeploy.status).toBe(201)
+
+      const sourceVersion = `race-${kind}-source-v-${suffix}`
+      const sourceDeploy = await call('POST', `${base}/teams/${team}/workers/${source}/deploy`, {
+        versionId: sourceVersion,
+        bundleSha256: digest,
+        bundleBytes: bytes.byteLength,
+        vars: {},
+        bindings:
+          kind === 'service' ? [{ name: 'TARGET', type: 'SERVICE', resourceId: targetId }] : [],
+        tailConsumers: kind === 'tail' ? [targetId] : [],
+        activate: false,
+        publish: false,
+      })
+      expect(sourceDeploy.status).toBe(201)
+
+      const [deleted, activated] = await Promise.all([
+        call('DELETE', `${base}/teams/${team}/workers/${target}`),
+        call(
+          'POST',
+          `${base}/teams/${team}/workers/${source}/versions/${sourceVersion}/activate`,
+          {}
+        ),
+      ])
+      // Exactly one externally visible ordering is legal: either the activation
+      // commits first and deletion sees the tail reference, or deletion commits
+      // first and activation's in-transaction target revalidation fails.
+      if (activated.status === 200) {
+        expect(deleted.status).toBe(409)
+        expect(
+          (await pool.query('select count(*)::int as n from plane_workers where id=$1', [targetId]))
+            .rows[0]!.n
+        ).toBe(1)
+      } else {
+        expect(activated.status).toBe(409)
+        expect(deleted.status).toBe(200)
+        expect(
+          (await pool.query('select count(*)::int as n from plane_workers where id=$1', [targetId]))
+            .rows[0]!.n
+        ).toBe(0)
+        expect(
+          (await pool.query('select active_version_id from plane_workers where id=$1', [sourceId]))
+            .rows[0]?.active_version_id
+        ).toBeNull()
+      }
+    }
+  )
 })

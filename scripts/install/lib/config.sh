@@ -1,0 +1,1142 @@
+# shellcheck shell=bash
+# Configuration-root layout, dotenv rendering, secret preservation, and atomic writes.
+
+if [[ -n ${OPENFLARE_INSTALL_CONFIG_SH:-} ]]; then
+  return 0
+fi
+OPENFLARE_INSTALL_CONFIG_SH=1
+
+DOTENV_VALUE=''
+INSTALLER_SECRET_KEY_LIST=(
+  PLANE_ADMIN_TOKEN
+  PLANE_SIGNING_SECRET
+  PLANE_SECRETS_KEY
+  CONSOLE_AUTH_PASSWORD
+  POSTGRES_PASSWORD
+  REDIS_PASSWORD
+  OPENFLARE_UPDATER_TOKEN
+  PLANE_BACKUP_TOKEN
+  VRT_CACHE_PURGE_TOKEN
+  VRT_R2_ACCESS_KEY
+  VRT_R2_SECRET_KEY
+  VRT_R2_BINDING_ACCESS_KEY
+  VRT_R2_BINDING_SECRET_KEY
+)
+
+INSTALLER_ENV_KNOWN_KEY_LIST=(
+  OPENFLARE_VERSION OPENFLARE_IMAGE_TAG OPENFLARE_INSTALL_DIR OPENFLARE_CONFIG_ROOT
+  OPENFLARE_ENV_FILE OPENFLARE_TRAEFIK_STATIC_CONFIG OPENFLARE_TRAEFIK_DYNAMIC_DIR
+  OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_PUBLIC_IPV4
+  OPENFLARE_ACME_EMAIL OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES
+  OPENFLARE_ACME_CA_SERVER_NAME TRAEFIK_LOG_LEVEL OPENFLARE_CREATE_DNS_RECORDS
+  OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY
+  WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST OPENFLARE_API_HOST PLANE_API_HOST
+  VRT_TLS_EMAIL PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
+  CF_ZONE_API_TOKEN_FILE CF_DNS_API_TOKEN_FILE
+  OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
+  GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
+  OPENFLARE_GIT_RUNNER_TOKEN_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE GIT_RUNNER_WORKSPACE_ROOT PLANE_GIT_RUNNER_TOKEN_FILE GIT_RUNNER_TOKEN_FILE
+  GIT_BUILDER_EGRESS GIT_BUILDER_CPUS GIT_BUILDER_MEMORY GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_TIMEOUT_MS
+  OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
+  OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_RUNNER_VERIFY_PROBE OPENFLARE_GIT_VERIFY_PROBE
+  OPENFLARE_CLOUDFLARE_EDGE_MODE OPENFLARE_TRAEFIK_TRUSTED_IPS
+)
+
+# Keys the installer can translate into the external one-click env without
+# changing their meaning. Deliberately absent keys are not ignored: an active
+# legacy entry such as VRT_BIND or OPENFLARE_REGISTRY is a custom compose
+# override and must stop migration instead of being silently dropped.
+INSTALLER_LEGACY_ENV_SUPPORTED_KEY_LIST=(
+  OPENFLARE_VERSION OPENFLARE_IMAGE_TAG
+  OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN WORKERS_DOMAIN
+  OPENFLARE_CONSOLE_HOST CONSOLE_HOST OPENFLARE_API_HOST PLANE_API_HOST
+  OPENFLARE_ACME_EMAIL VRT_TLS_EMAIL
+  OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME
+  TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS
+  OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY
+  PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
+)
+
+INSTALLER_LEGACY_MIGRATION_ACTIVE=0
+INSTALLER_LEGACY_ENV_PATH=''
+LEGACY_MIGRATION_VALUE=''
+DOTENV_ALIAS_VALUE=''
+LEGACY_MIGRATION_PROFILE_UPDATE_ENABLED=0
+LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED=0
+
+trim_dotenv_whitespace() {
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
+# Compose dotenv permits an inline comment after whitespace for unquoted
+# values, or after the closing quote for quoted values. Strip only those two
+# forms; leave malformed quoting/trailing text intact so strict validation
+# rejects it instead of guessing.
+strip_dotenv_inline_comment() {
+  local value=$1
+  local quote=${value:0:1}
+  local i char previous closing=-1 escaped=0 rest
+
+  if [[ $quote != '"' && $quote != "'" ]]; then
+    for ((i=0; i<${#value}; i++)); do
+      char=${value:i:1}
+      [[ $char == '#' ]] || continue
+      ((i > 0)) || continue
+      previous=${value:i-1:1}
+      if [[ $previous == ' ' || $previous == $'\t' ]]; then
+        printf '%s' "${value:0:i}"
+        return 0
+      fi
+    done
+    printf '%s' "$value"
+    return 0
+  fi
+
+  for ((i=1; i<${#value}; i++)); do
+    char=${value:i:1}
+    if ((escaped)); then
+      escaped=0
+      continue
+    fi
+    if [[ $char == '\' ]]; then
+      escaped=1
+      continue
+    fi
+    if [[ $char == "$quote" ]]; then
+      closing=$i
+      break
+    fi
+  done
+
+  if ((closing >= 0)); then
+    rest=${value:closing+1}
+    rest=$(printf '%s' "$rest" | trim_dotenv_whitespace)
+    if [[ -z $rest || $rest == '#'* ]]; then
+      printf '%s' "${value:0:closing+1}"
+      return 0
+    fi
+  fi
+  printf '%s' "$value"
+}
+
+# Reads without executing dotenv syntax. Returns:
+#   0 found once (DOTENV_VALUE), 1 absent, 2 duplicate/ambiguous.
+dotenv_get() {
+  local file=$1
+  local wanted_key=$2
+  local line key value count=0 found_value=''
+
+  [[ -f $file && -r $file ]] || return 1
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line =~ ^[[:space:]]*$ ]] && continue
+    [[ $line =~ ^[[:space:]]*# ]] && continue
+    if [[ $line =~ ^[[:space:]]*export[[:space:]]+ ]]; then
+      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=${line#export}
+      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+    fi
+    [[ $line == *=* ]] || continue
+    key=${line%%=*}
+    value=${line#*=}
+    key=$(printf '%s' "$key" | tr -d '[:space:]')
+    value=$(printf '%s' "$value" | trim_dotenv_whitespace)
+    value=$(strip_dotenv_inline_comment "$value")
+    value=$(printf '%s' "$value" | trim_dotenv_whitespace)
+    [[ $key == "$wanted_key" ]] || continue
+    count=$((count + 1))
+    found_value=$value
+  done <"$file"
+
+  if ((count == 0)); then
+    return 1
+  fi
+  if ((count != 1)); then
+    return 2
+  fi
+
+  if [[ ( ${#found_value} -ge 2 && ${found_value:0:1} == '"' && ${found_value: -1} == '"' ) || \
+        ( ${#found_value} -ge 2 && ${found_value:0:1} == "'" && ${found_value: -1} == "'" ) ]]; then
+    found_value=${found_value:1:${#found_value}-2}
+  fi
+  DOTENV_VALUE=$found_value
+  return 0
+}
+
+input_is_explicit() {
+  local explicit_var="INPUT_EXPLICIT_$1"
+  [[ ${!explicit_var:-0} == 1 ]]
+}
+
+reconfigure_load_env_key() {
+  local var_name=$1
+  local env_key=$2
+
+  input_is_explicit "$var_name" && return 0
+  if dotenv_get "$OPENFLARE_ENV_FILE" "$env_key"; then
+    printf -v "$var_name" '%s' "$DOTENV_VALUE"
+  fi
+}
+
+reconfigure_load_existing_nonsecrets() {
+  if [[ $INSTALLER_RECONFIGURE != 1 || ! -f $OPENFLARE_ENV_FILE ]]; then
+    return 0
+  fi
+  [[ ! -L $OPENFLARE_ENV_FILE ]] || die_input 'E_CONFIG_PATH' "refusing symlink env file: $OPENFLARE_ENV_FILE"
+  [[ -r $OPENFLARE_ENV_FILE ]] || die_input 'E_ENV_FILE' "env file is not readable: $OPENFLARE_ENV_FILE"
+
+  INSTALLER_STORED_OPENFLARE_VERSION=''
+  if dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_VERSION; then
+    INSTALLER_STORED_OPENFLARE_VERSION=$DOTENV_VALUE
+  elif dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_IMAGE_TAG; then
+    INSTALLER_STORED_OPENFLARE_VERSION=$DOTENV_VALUE
+  fi
+
+  reconfigure_load_env_key OPENFLARE_VERSION OPENFLARE_VERSION
+  if [[ -z ${OPENFLARE_VERSION:-} ]]; then
+    reconfigure_load_env_key OPENFLARE_VERSION OPENFLARE_IMAGE_TAG
+  fi
+  reconfigure_load_env_key OPENFLARE_BASE_DOMAIN OPENFLARE_BASE_DOMAIN
+  reconfigure_load_env_key OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN
+  reconfigure_load_env_key OPENFLARE_CONSOLE_HOST OPENFLARE_CONSOLE_HOST
+  reconfigure_load_env_key OPENFLARE_API_HOST OPENFLARE_API_HOST
+  reconfigure_load_env_key OPENFLARE_ACME_EMAIL OPENFLARE_ACME_EMAIL
+  reconfigure_load_env_key OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_SERVER
+  reconfigure_load_env_key OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_CERTIFICATES
+  reconfigure_load_env_key OPENFLARE_ACME_CA_SERVER_NAME OPENFLARE_ACME_CA_SERVER_NAME
+  reconfigure_load_env_key TRAEFIK_LOG_LEVEL TRAEFIK_LOG_LEVEL
+  reconfigure_load_env_key OPENFLARE_PUBLIC_IPV4 OPENFLARE_PUBLIC_IPV4
+  reconfigure_load_env_key OPENFLARE_CREATE_DNS_RECORDS OPENFLARE_CREATE_DNS_RECORDS
+  reconfigure_load_env_key OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_UPDATER
+  reconfigure_load_env_key OPENFLARE_ENABLE_GIT_DEPLOY OPENFLARE_ENABLE_GIT_DEPLOY
+  reconfigure_load_env_key PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
+  reconfigure_load_env_key OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_WEBHOOK_HOST
+  reconfigure_load_env_key OPENFLARE_GITHUB_APP_ID OPENFLARE_GITHUB_APP_ID
+  reconfigure_load_env_key OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE
+  reconfigure_load_env_key OPENFLARE_GIT_BUILDER_EGRESS GIT_BUILDER_EGRESS
+  reconfigure_load_env_key OPENFLARE_GIT_BUILDER_CPUS GIT_BUILDER_CPUS
+  reconfigure_load_env_key OPENFLARE_GIT_BUILDER_MEMORY GIT_BUILDER_MEMORY
+  reconfigure_load_env_key OPENFLARE_GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_PIDS_LIMIT
+  reconfigure_load_env_key OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_BUILDER_TIMEOUT_MS
+  reconfigure_load_env_key OPENFLARE_GIT_VERIFY_PROBE GIT_RUNNER_VERIFY_PROBE
+}
+
+installer_legacy_env_key_is_supported() {
+  local wanted=$1
+  local key
+  for key in "${INSTALLER_LEGACY_ENV_SUPPORTED_KEY_LIST[@]}" "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    [[ $key == "$wanted" ]] && return 0
+  done
+  return 1
+}
+
+legacy_migration_reset_state() {
+  local key var_name
+  INSTALLER_LEGACY_MIGRATION_ACTIVE=0
+  INSTALLER_LEGACY_ENV_PATH=''
+  LEGACY_MIGRATION_VALUE=''
+  DOTENV_ALIAS_VALUE=''
+  LEGACY_MIGRATION_PROFILE_UPDATE_ENABLED=0
+  LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED=0
+  for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    var_name="INSTALLER_LEGACY_SECRET_$key"
+    unset "$var_name"
+  done
+}
+
+validate_legacy_checkout_env_or_die() {
+  local file=$1
+  local line key seen='|'
+
+  [[ ! -L $file ]] || \
+    die_input 'E_LEGACY_ENV' "legacy env must not be a symlink: $file"
+  [[ -f $file && -r $file ]] || \
+    die_input 'E_LEGACY_ENV' "legacy env is not a readable regular file: $file"
+
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line =~ ^[[:space:]]*$ ]] && continue
+    [[ $line =~ ^[[:space:]]*# ]] && continue
+    if [[ $line =~ ^[[:space:]]*export[[:space:]]+ ]]; then
+      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=${line#export}
+      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+    fi
+    [[ $line == *=* ]] || \
+      die_input 'E_LEGACY_ENV' "unsupported dotenv line in $file; use plain KEY=value lines or reconcile it manually"
+    key=${line%%=*}
+    key=$(printf '%s' "$key" | tr -d '[:space:]')
+    [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || \
+      die_input 'E_LEGACY_ENV' "unsupported dotenv key in $file: $key"
+    case $seen in
+      *"|$key|"*) die_input 'E_LEGACY_ENV' "$file contains duplicate active $key entries" ;;
+    esac
+    seen+="$key|"
+    if ! installer_legacy_env_key_is_supported "$key"; then
+      die_input 'E_LEGACY_ENV' \
+        "$file has unknown or unsupported active key $key; reconcile that compose override manually before migration; refusing to drop it automatically"
+    fi
+  done <"$file"
+}
+
+# Resolve a canonical key and its legacy alias without executing dotenv syntax.
+# Returns 0 when present and stores the value in DOTENV_ALIAS_VALUE. Divergent
+# active aliases are ambiguous and therefore fatal.
+dotenv_alias_value_or_die() {
+  local file=$1
+  local primary=$2
+  local alias=${3:-}
+  local error_code=$4
+  local primary_present=0 alias_present=0 primary_value='' alias_value='' rc
+
+  if dotenv_get "$file" "$primary"; then
+    primary_present=1
+    primary_value=$DOTENV_VALUE
+  else
+    rc=$?
+    [[ $rc == 1 ]] || die_input "$error_code" "$file contains duplicate active $primary entries"
+  fi
+
+  if [[ -n $alias ]]; then
+    if dotenv_get "$file" "$alias"; then
+      alias_present=1
+      alias_value=$DOTENV_VALUE
+    else
+      rc=$?
+      [[ $rc == 1 ]] || die_input "$error_code" "$file contains duplicate active $alias entries"
+    fi
+  fi
+
+  if ((primary_present && alias_present)) && [[ $primary_value != "$alias_value" ]]; then
+    die_input "$error_code" "$primary and $alias disagree in $file; reconcile them explicitly before migration"
+  fi
+
+  if ((primary_present)); then
+    DOTENV_ALIAS_VALUE=$primary_value
+    return 0
+  fi
+  if ((alias_present)); then
+    DOTENV_ALIAS_VALUE=$alias_value
+    return 0
+  fi
+  DOTENV_ALIAS_VALUE=''
+  return 1
+}
+
+# Migration precedence for non-secret settings is:
+#   explicit CLI/environment input > existing external env > legacy checkout env.
+# The external file is already the new authority, so a value there wins; a
+# missing value may still be imported from the legacy file.
+legacy_migration_resolve_value_or_die() {
+  local key=$1
+  local alias=${2:-}
+  local found=0
+  local value=''
+
+  if dotenv_alias_value_or_die "$INSTALLER_LEGACY_ENV_PATH" "$key" "$alias" 'E_LEGACY_ENV'; then
+    found=1
+    value=$DOTENV_ALIAS_VALUE
+  fi
+  if [[ -f $OPENFLARE_ENV_FILE ]]; then
+    if dotenv_alias_value_or_die "$OPENFLARE_ENV_FILE" "$key" "$alias" 'E_ENV_FILE'; then
+      found=1
+      value=$DOTENV_ALIAS_VALUE
+    fi
+  fi
+
+  LEGACY_MIGRATION_VALUE=$value
+  if ((found)); then
+    return 0
+  fi
+  return 1
+}
+
+legacy_migration_import_input() {
+  local var_name=$1
+  local key=$2
+  local alias=${3:-}
+
+  input_is_explicit "$var_name" && return 0
+  if legacy_migration_resolve_value_or_die "$key" "$alias"; then
+    printf -v "$var_name" '%s' "$LEGACY_MIGRATION_VALUE"
+  fi
+}
+
+legacy_migration_import_inputs() {
+  legacy_migration_import_input OPENFLARE_VERSION OPENFLARE_VERSION OPENFLARE_IMAGE_TAG
+  legacy_migration_import_input OPENFLARE_BASE_DOMAIN OPENFLARE_BASE_DOMAIN
+  legacy_migration_import_input OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN WORKERS_DOMAIN
+  legacy_migration_import_input OPENFLARE_CONSOLE_HOST OPENFLARE_CONSOLE_HOST CONSOLE_HOST
+  legacy_migration_import_input OPENFLARE_API_HOST OPENFLARE_API_HOST PLANE_API_HOST
+  legacy_migration_import_input OPENFLARE_ACME_EMAIL OPENFLARE_ACME_EMAIL VRT_TLS_EMAIL
+  legacy_migration_import_input OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_SERVER
+  legacy_migration_import_input OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_CERTIFICATES
+  legacy_migration_import_input OPENFLARE_ACME_CA_SERVER_NAME OPENFLARE_ACME_CA_SERVER_NAME
+  legacy_migration_import_input TRAEFIK_LOG_LEVEL TRAEFIK_LOG_LEVEL
+  legacy_migration_import_input OPENFLARE_PUBLIC_IPV4 OPENFLARE_PUBLIC_IPV4
+  legacy_migration_import_input OPENFLARE_CREATE_DNS_RECORDS OPENFLARE_CREATE_DNS_RECORDS
+  legacy_migration_import_input OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_UPDATER
+  legacy_migration_import_input OPENFLARE_ENABLE_GIT_DEPLOY OPENFLARE_ENABLE_GIT_DEPLOY
+  legacy_migration_import_input PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
+}
+
+legacy_migration_parse_compose_profiles_or_die() {
+  local profiles=$1
+  local error_code=$2
+  local profile rest
+
+  LEGACY_MIGRATION_PROFILE_UPDATE_ENABLED=0
+  LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED=0
+  [[ $profiles != *[[:space:]]* ]] || \
+    die_input "$error_code" 'COMPOSE_PROFILES must not contain whitespace during legacy env migration'
+  [[ $profiles != *, ]] || \
+    die_input "$error_code" 'COMPOSE_PROFILES contains an empty profile during legacy env migration'
+
+  rest=$profiles
+  while [[ -n $rest ]]; do
+    case $rest in
+      *,*)
+        profile=${rest%%,*}
+        rest=${rest#*,}
+        ;;
+      *)
+        profile=$rest
+        rest=''
+        ;;
+    esac
+    [[ -n $profile ]] || \
+      die_input "$error_code" 'COMPOSE_PROFILES contains an empty profile during legacy env migration'
+    case $profile in
+      tls)
+        ;;
+      update)
+        LEGACY_MIGRATION_PROFILE_UPDATE_ENABLED=1
+        ;;
+      gitdeploy)
+        LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED=1
+        ;;
+      *)
+        die_input "$error_code" \
+          "COMPOSE_PROFILES has unsupported profile $profile; only tls, update, and gitdeploy can be migrated safely"
+        ;;
+    esac
+  done
+}
+
+legacy_migration_validate_compose_profiles_or_die() {
+  local file=$1
+  local error_code=$2
+  local profiles rc
+
+  if dotenv_get "$file" COMPOSE_PROFILES; then
+    profiles=$DOTENV_VALUE
+  else
+    rc=$?
+    [[ $rc == 1 ]] && return 0
+    die_input "$error_code" "$file contains duplicate active COMPOSE_PROFILES entries"
+  fi
+
+  legacy_migration_parse_compose_profiles_or_die "$profiles" "$error_code"
+}
+
+# COMPOSE_PROFILES is the legacy indirect representation. A direct
+# OPENFLARE_ENABLE_* value is canonical installer input and wins over the
+# profile-derived default; explicit CLI/environment input still wins over both.
+legacy_migration_import_compose_profiles() {
+  local profiles update_enabled gitdeploy_enabled
+
+  legacy_migration_resolve_value_or_die COMPOSE_PROFILES || return 0
+  profiles=$LEGACY_MIGRATION_VALUE
+  legacy_migration_parse_compose_profiles_or_die "$profiles" 'E_LEGACY_ENV'
+  update_enabled=$LEGACY_MIGRATION_PROFILE_UPDATE_ENABLED
+  gitdeploy_enabled=$LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED
+
+  if ! input_is_explicit OPENFLARE_ENABLE_UPDATER && \
+     ! legacy_migration_resolve_value_or_die OPENFLARE_ENABLE_UPDATER; then
+    OPENFLARE_ENABLE_UPDATER=$update_enabled
+  fi
+  if ! input_is_explicit OPENFLARE_ENABLE_GIT_DEPLOY && \
+     ! legacy_migration_resolve_value_or_die OPENFLARE_ENABLE_GIT_DEPLOY; then
+    OPENFLARE_ENABLE_GIT_DEPLOY=$gitdeploy_enabled
+  fi
+}
+
+legacy_migration_import_secrets() {
+  local key value legacy_present external_present external_value rc minimum var_name
+
+  for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    value=''
+    external_value=''
+    legacy_present=0
+    external_present=0
+
+    if dotenv_get "$INSTALLER_LEGACY_ENV_PATH" "$key"; then
+      legacy_present=1
+      value=$DOTENV_VALUE
+    else
+      rc=$?
+      [[ $rc == 1 ]] || die_input 'E_LEGACY_ENV' "$INSTALLER_LEGACY_ENV_PATH contains duplicate active $key entries"
+    fi
+
+    if [[ -f $OPENFLARE_ENV_FILE ]]; then
+      if dotenv_get "$OPENFLARE_ENV_FILE" "$key"; then
+        external_present=1
+        external_value=$DOTENV_VALUE
+      else
+        rc=$?
+        [[ $rc == 1 ]] || die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate active $key entries"
+      fi
+    fi
+
+    if ((legacy_present && external_present)) && [[ $value != "$external_value" ]]; then
+      die_input 'E_LEGACY_ENV' \
+        "legacy and external env files differ for secret $key; refusing to choose a value or rotate it automatically"
+    fi
+
+    if ((legacy_present)); then
+      minimum=$(secret_minimum_length "$key")
+      validate_secret_material_or_die "$key" "$value" "$minimum"
+      var_name="INSTALLER_LEGACY_SECRET_$key"
+      printf -v "$var_name" '%s' "$value"
+      register_secret_value "$value"
+    fi
+  done
+}
+
+validate_legacy_migration_paths_or_die() {
+  validate_absolute_env_path_or_die OPENFLARE_INSTALL_DIR "$OPENFLARE_INSTALL_DIR"
+  validate_absolute_env_path_or_die OPENFLARE_CONFIG_ROOT "$OPENFLARE_CONFIG_ROOT"
+  validate_absolute_env_path_or_die OPENFLARE_ENV_FILE "$OPENFLARE_ENV_FILE"
+  [[ $OPENFLARE_INSTALL_DIR != / && $OPENFLARE_CONFIG_ROOT != / ]] || \
+    die_input 'E_CONFIG_PATH' 'install directory and config root must not be /'
+  [[ ! -L $OPENFLARE_INSTALL_DIR && ! -L $OPENFLARE_CONFIG_ROOT && ! -L $OPENFLARE_ENV_FILE ]] || \
+    die_input 'E_CONFIG_PATH' 'install directory, config root, and env file must not be symlinks'
+  if path_is_within "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_INSTALL_DIR"; then
+    die_input 'E_CONFIG_PATH' 'OPENFLARE_CONFIG_ROOT must be outside the exact release checkout'
+  fi
+  if [[ $OPENFLARE_ENV_FILE == "$OPENFLARE_CONFIG_ROOT" ]] || ! path_is_within "$OPENFLARE_ENV_FILE" "$OPENFLARE_CONFIG_ROOT"; then
+    die_input 'E_CONFIG_PATH' 'OPENFLARE_ENV_FILE must be inside OPENFLARE_CONFIG_ROOT so the updater container can read and atomically replace it'
+  fi
+  if path_is_within "$OPENFLARE_ENV_FILE" "$OPENFLARE_INSTALL_DIR"; then
+    die_input 'E_CONFIG_PATH' 'generated env configuration must be outside the exact release checkout'
+  fi
+}
+
+legacy_checkout_env_migration_hook() {
+  local legacy_env="$OPENFLARE_INSTALL_DIR/.env"
+
+  validate_legacy_migration_paths_or_die
+  legacy_migration_reset_state
+  [[ $legacy_env != "$OPENFLARE_ENV_FILE" ]] || return 0
+  [[ -e $legacy_env || -L $legacy_env ]] || return 0
+
+  if [[ -e $OPENFLARE_ENV_FILE || -L $OPENFLARE_ENV_FILE ]]; then
+    [[ ! -L $OPENFLARE_ENV_FILE ]] || \
+      die_input 'E_CONFIG_PATH' "refusing symlink env file: $OPENFLARE_ENV_FILE"
+    [[ -f $OPENFLARE_ENV_FILE && -r $OPENFLARE_ENV_FILE ]] || \
+      die_input 'E_ENV_FILE' "env file is not readable: $OPENFLARE_ENV_FILE"
+    validate_existing_env_keys_or_die
+    legacy_migration_validate_compose_profiles_or_die "$OPENFLARE_ENV_FILE" 'E_ENV_FILE'
+  fi
+
+  validate_legacy_checkout_env_or_die "$legacy_env"
+  legacy_migration_validate_compose_profiles_or_die "$legacy_env" 'E_LEGACY_ENV'
+  INSTALLER_LEGACY_ENV_PATH=$legacy_env
+  legacy_migration_import_inputs
+  legacy_migration_import_compose_profiles
+  legacy_migration_import_secrets
+  INSTALLER_LEGACY_MIGRATION_ACTIVE=1
+  log_info "legacy env migration: imported supported values from $legacy_env; leaving it unchanged"
+}
+
+load_existing_cloudflare_tokens() {
+  local zone_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_zone_api_token"
+  local dns_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_dns_api_token"
+
+  if [[ -z ${OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN:-} && -e $zone_file ]]; then
+    [[ -f $zone_file && -r $zone_file && ! -L $zone_file ]] || \
+      die_input 'E_SECRET_FILE' "Cloudflare zone token file is not a readable regular file: $zone_file"
+    OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=$(cat "$zone_file") || \
+      die_unavailable 'E_SECRET_FILE' "unable to read $zone_file"
+  fi
+  if [[ -z ${OPENFLARE_CLOUDFLARE_DNS_API_TOKEN:-} && -e $dns_file ]]; then
+    [[ -f $dns_file && -r $dns_file && ! -L $dns_file ]] || \
+      die_input 'E_SECRET_FILE' "Cloudflare DNS token file is not a readable regular file: $dns_file"
+    OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=$(cat "$dns_file") || \
+      die_unavailable 'E_SECRET_FILE' "unable to read $dns_file"
+  fi
+}
+
+installer_env_key_is_known() {
+  local wanted=$1
+  local key
+  for key in "${INSTALLER_ENV_KNOWN_KEY_LIST[@]}" "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    [[ $key == "$wanted" ]] && return 0
+  done
+  return 1
+}
+
+validate_existing_env_keys_or_die() {
+  local file=$OPENFLARE_ENV_FILE
+  local line key seen='|' rc=0
+
+  [[ -f $file ]] || return 0
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line =~ ^[[:space:]]*$ ]] && continue
+    [[ $line =~ ^[[:space:]]*# ]] && continue
+    if [[ $line =~ ^[[:space:]]*export[[:space:]]+ ]]; then
+      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=${line#export}
+      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+    fi
+    [[ $line == *=* ]] || die_input 'E_ENV_FILE' "unsupported dotenv line in $file"
+    key=${line%%=*}
+    key=$(printf '%s' "$key" | tr -d '[:space:]')
+    [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die_input 'E_ENV_FILE' "unsupported dotenv key in $file: $key"
+    case $seen in
+      *"|$key|"*) die_input 'E_ENV_FILE' "$file contains duplicate $key entries" ;;
+    esac
+    seen+="$key|"
+    if ! installer_env_key_is_known "$key"; then
+      die_input 'E_ENV_FILE' "$file contains unknown key $key; refusing to discard it during rewrite"
+    fi
+  done <"$file"
+
+  local installer_version='' image_tag=''
+  if dotenv_get "$file" OPENFLARE_VERSION; then
+    installer_version=$DOTENV_VALUE
+  fi
+  if dotenv_get "$file" OPENFLARE_IMAGE_TAG; then
+    image_tag=$DOTENV_VALUE
+  fi
+  if [[ -n $installer_version && -n $image_tag && $installer_version != "$image_tag" ]]; then
+    die_input 'E_ENV_FILE' "$file has divergent OPENFLARE_VERSION and OPENFLARE_IMAGE_TAG values; reconcile explicitly"
+  fi
+  return "$rc"
+}
+
+secret_minimum_length() {
+  case $1 in
+    PLANE_ADMIN_TOKEN|PLANE_SIGNING_SECRET|PLANE_SECRETS_KEY|OPENFLARE_UPDATER_TOKEN|VRT_CACHE_PURGE_TOKEN|PLANE_BACKUP_TOKEN)
+      printf '32'
+      ;;
+    *)
+      printf '16'
+      ;;
+  esac
+}
+
+collect_or_generate_secrets() {
+  local key var_name value minimum rc legacy_var_name legacy_value
+  validate_existing_env_keys_or_die
+  for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    var_name="SECRET_$key"
+    legacy_var_name="INSTALLER_LEGACY_SECRET_$key"
+    legacy_value=${!legacy_var_name:-}
+    value=''
+
+    if [[ -f $OPENFLARE_ENV_FILE ]]; then
+      [[ ! -L $OPENFLARE_ENV_FILE ]] || die_input 'E_CONFIG_PATH' "refusing symlink env file: $OPENFLARE_ENV_FILE"
+      if dotenv_get "$OPENFLARE_ENV_FILE" "$key"; then
+        rc=0
+      else
+        rc=$?
+      fi
+      case $rc in
+        0)
+          value=$DOTENV_VALUE
+          ;;
+        1)
+          ;;
+        2)
+          die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate $key entries"
+          ;;
+      esac
+    fi
+
+    if [[ -n $legacy_value ]]; then
+      if [[ -n $value && $value != "$legacy_value" ]]; then
+        die_input 'E_LEGACY_ENV' \
+          "legacy and external env files differ for secret $key; refusing to choose a value or rotate it automatically"
+      fi
+      if [[ -z $value ]]; then
+        value=$legacy_value
+        log_verbose "using migrated legacy secret: $key"
+      fi
+    fi
+
+    if [[ -z $value ]]; then
+      value=$(random_hex 32)
+      log_verbose "generated missing secret: $key"
+    fi
+
+    minimum=$(secret_minimum_length "$key")
+    validate_secret_material_or_die "$key" "$value" "$minimum"
+    printf -v "$var_name" '%s' "$value"
+    register_secret_value "$value"
+  done
+}
+
+render_env_content() {
+  local content=''
+  local profiles='tls'
+  local key var_name value
+  local trusted_ips=''
+  local ca_certificates='' ca_certificate
+
+  case ${INSTALLER_CLOUDFLARE_EDGE_MODE:-unknown} in
+    dns-only)
+      ((${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]} == 0)) || \
+        die_input 'E_ENV_RENDER' 'dns-only edge mode cannot persist trusted proxy CIDRs'
+      ;;
+    proxied|mixed)
+      ((${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]} > 0)) || \
+        die_input 'E_ENV_RENDER' 'proxied/mixed edge mode requires trusted proxy CIDRs'
+      ;;
+    *)
+      die_input 'E_ENV_RENDER' "Cloudflare edge mode is unresolved: ${INSTALLER_CLOUDFLARE_EDGE_MODE:-missing}"
+      ;;
+  esac
+  if ((${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]})); then
+    local cidr
+    for cidr in "${INSTALLER_TRAEFIK_TRUSTED_IPS[@]}"; do
+      if [[ -z $trusted_ips ]]; then
+        trusted_ips=$cidr
+      else
+        trusted_ips+=",$cidr"
+      fi
+    done
+  fi
+
+  if [[ $OPENFLARE_ENABLE_UPDATER == 1 ]]; then
+    profiles+=',update'
+  fi
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
+    profiles+=',gitdeploy'
+  fi
+
+  content+='# Managed by openflare-installer. Do not commit.'$'\n'
+  content+="OPENFLARE_IMAGE_TAG=$OPENFLARE_VERSION"$'\n'
+  content+="OPENFLARE_INSTALL_DIR=$OPENFLARE_INSTALL_DIR"$'\n'
+  content+="OPENFLARE_CONFIG_ROOT=$OPENFLARE_CONFIG_ROOT"$'\n'
+  content+="OPENFLARE_ENV_FILE=$OPENFLARE_ENV_FILE"$'\n'
+  content+="OPENFLARE_TRAEFIK_STATIC_CONFIG=$OPENFLARE_TRAEFIK_STATIC_CONFIG"$'\n'
+  content+="OPENFLARE_TRAEFIK_DYNAMIC_DIR=$OPENFLARE_TRAEFIK_DYNAMIC_DIR"$'\n'
+  content+="OPENFLARE_BASE_DOMAIN=$OPENFLARE_BASE_DOMAIN"$'\n'
+  content+="OPENFLARE_WORKER_BASE_DOMAIN=$OPENFLARE_WORKER_BASE_DOMAIN"$'\n'
+  content+="OPENFLARE_PUBLIC_IPV4=$OPENFLARE_PUBLIC_IPV4"$'\n'
+  content+="OPENFLARE_ACME_EMAIL=$OPENFLARE_ACME_EMAIL"$'\n'
+  content+="OPENFLARE_ACME_CA_SERVER=$OPENFLARE_ACME_CA_SERVER"$'\n'
+  # The env file is installer-generated output consumed by the updater
+  # reconcile renderer, so it stores the stable container paths — never the
+  # operator host paths the copies were sourced from.
+  if ((${#INSTALLER_ACME_CA_CERTIFICATES[@]})); then
+    for ca_certificate in "${INSTALLER_ACME_CA_CERTIFICATES[@]}"; do
+      if [[ -z $ca_certificates ]]; then
+        ca_certificates=$ca_certificate
+      else
+        ca_certificates+=",$ca_certificate"
+      fi
+    done
+    content+="OPENFLARE_ACME_CA_CERTIFICATES=$ca_certificates"$'\n'
+  fi
+  if [[ -n ${OPENFLARE_ACME_CA_SERVER_NAME:-} ]]; then
+    content+="OPENFLARE_ACME_CA_SERVER_NAME=$OPENFLARE_ACME_CA_SERVER_NAME"$'\n'
+  fi
+  content+="TRAEFIK_LOG_LEVEL=$TRAEFIK_LOG_LEVEL"$'\n'
+  content+="OPENFLARE_CREATE_DNS_RECORDS=$OPENFLARE_CREATE_DNS_RECORDS"$'\n'
+  content+="OPENFLARE_ENABLE_UPDATER=$OPENFLARE_ENABLE_UPDATER"$'\n'
+  content+="OPENFLARE_ENABLE_GIT_DEPLOY=$OPENFLARE_ENABLE_GIT_DEPLOY"$'\n'
+  content+="OPENFLARE_CLOUDFLARE_EDGE_MODE=$INSTALLER_CLOUDFLARE_EDGE_MODE"$'\n'
+  content+="OPENFLARE_TRAEFIK_TRUSTED_IPS=$trusted_ips"$'\n'
+  content+="WORKERS_DOMAIN=$OPENFLARE_WORKER_BASE_DOMAIN"$'\n'
+  content+="OPENFLARE_CONSOLE_HOST=$OPENFLARE_CONSOLE_HOST"$'\n'
+  content+="CONSOLE_HOST=$OPENFLARE_CONSOLE_HOST"$'\n'
+  if [[ -n ${OPENFLARE_API_HOST:-} ]]; then
+    content+="OPENFLARE_API_HOST=$OPENFLARE_API_HOST"$'\n'
+    content+="PLANE_API_HOST=$OPENFLARE_API_HOST"$'\n'
+  fi
+  content+="VRT_TLS_EMAIL=$OPENFLARE_ACME_EMAIL"$'\n'
+  content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
+  content+="COMPOSE_PROFILES=$profiles"$'\n'
+  content+='CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token'$'\n'
+  content+='CF_DNS_API_TOKEN_FILE=/run/secrets/cloudflare_dns_api_token'$'\n'
+
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
+    content+="OPENFLARE_GITHUB_WEBHOOK_HOST=$OPENFLARE_GITHUB_WEBHOOK_HOST"$'\n'
+    content+="OPENFLARE_GITHUB_APP_ID=$OPENFLARE_GITHUB_APP_ID"$'\n'
+    # Compose resolves these host paths when attaching file-backed secrets.
+    # They deliberately differ from the container paths below: secret bytes
+    # stay outside the checkout and never become interpolated env values.
+    content+="OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key"$'\n'
+    content+="OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"$'\n'
+    content+='GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key'$'\n'
+    content+='GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret'$'\n'
+    content+="OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"$'\n'
+    content+="OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"$'\n'
+    content+="GIT_RUNNER_WORKSPACE_ROOT=$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"$'\n'
+    content+='PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token'$'\n'
+    content+='GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token'$'\n'
+    content+="GIT_BUILDER_EGRESS=$OPENFLARE_GIT_BUILDER_EGRESS"$'\n'
+    content+="GIT_BUILDER_CPUS=$OPENFLARE_GIT_BUILDER_CPUS"$'\n'
+    content+="GIT_BUILDER_MEMORY=$OPENFLARE_GIT_BUILDER_MEMORY"$'\n'
+    content+="GIT_BUILDER_PIDS_LIMIT=$OPENFLARE_GIT_BUILDER_PIDS_LIMIT"$'\n'
+    content+="GIT_BUILDER_TIMEOUT_MS=$OPENFLARE_GIT_BUILDER_TIMEOUT_MS"$'\n'
+    content+="GIT_RUNNER_VERIFY_PROBE=$OPENFLARE_GIT_VERIFY_PROBE"$'\n'
+  fi
+
+  for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    var_name="SECRET_$key"
+    value=${!var_name}
+    content+="$key=$value"$'\n'
+  done
+
+  printf '%s' "$content"
+}
+
+validate_rendered_env_or_die() {
+  local content=$1
+  local key required_keys line_count duplicates
+  required_keys=(
+    OPENFLARE_IMAGE_TAG OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE
+    OPENFLARE_TRAEFIK_STATIC_CONFIG OPENFLARE_TRAEFIK_DYNAMIC_DIR
+    OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_PUBLIC_IPV4
+    OPENFLARE_ACME_EMAIL WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST VRT_TLS_EMAIL
+    PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
+    PLANE_ADMIN_TOKEN PLANE_SIGNING_SECRET PLANE_SECRETS_KEY CONSOLE_AUTH_PASSWORD
+    POSTGRES_PASSWORD REDIS_PASSWORD OPENFLARE_UPDATER_TOKEN
+  )
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]]; then
+    required_keys+=(
+      OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
+      OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
+      GITHUB_APP_PRIVATE_KEY_FILE GITHUB_WEBHOOK_SECRET_FILE
+      OPENFLARE_GIT_RUNNER_TOKEN_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE GIT_RUNNER_WORKSPACE_ROOT PLANE_GIT_RUNNER_TOKEN_FILE GIT_RUNNER_TOKEN_FILE
+      GIT_BUILDER_EGRESS GIT_BUILDER_CPUS GIT_BUILDER_MEMORY GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_TIMEOUT_MS
+    )
+  fi
+
+  for key in "${required_keys[@]}"; do
+    if ! printf '%s\n' "$content" | grep -Eq "^${key}=.+$"; then
+      die_input 'E_ENV_RENDER' "rendered env is missing a non-empty value for $key"
+    fi
+  done
+
+  if printf '%s\n' "$content" | grep -Eq '\$\{|<cloudflare-ip-range>|\.invalid|REPLACE_ME'; then
+    die_input 'E_ENV_RENDER' 'rendered env contains an unresolved placeholder'
+  fi
+
+  duplicates=$(printf '%s\n' "$content" | awk -F= '/^[A-Z0-9_]+=/ {count[$1]++} END {for (key in count) if (count[key] > 1) print key}' | tr '\n' ' ')
+  if [[ -n $duplicates ]]; then
+    die_input 'E_ENV_RENDER' "rendered env contains duplicate keys: ${duplicates% }"
+  fi
+
+  line_count=$(printf '%s\n' "$content" | wc -l | tr -d '[:space:]')
+  ((line_count > 20)) || die_input 'E_ENV_RENDER' 'rendered env is unexpectedly short'
+}
+
+prepare_git_runner_workspace() {
+  local path=$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would create git runner workspace $path (mode 0700)"
+    return 0
+  fi
+  [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink git runner workspace: $path"
+  if [[ -d $path ]]; then
+    # Pre-existing directory: validate, never mutate. Tightening permissions
+    # on a path the operator merely pointed at could revoke other users'
+    # access to a shared directory the moment the root install runs.
+    local mode owner
+    mode=$(stat -c '%a' "$path" 2>/dev/null || stat -f '%Lp' "$path" 2>/dev/null || echo unknown)
+    owner=$(stat -c '%u' "$path" 2>/dev/null || stat -f '%u' "$path" 2>/dev/null || echo unknown)
+    [[ $owner == 0 ]] || \
+      die_input 'E_CONFIG_PATH' "git runner workspace must be owned by root when reusing an existing directory (owner uid $owner): $path"
+    [[ $mode == 700 ]] || \
+      die_input 'E_CONFIG_PATH' "git runner workspace must be mode 0700 when reusing an existing directory (mode $mode); fix it yourself or choose a dedicated path: $path"
+    return 0
+  fi
+  mkdir -p -- "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to create git runner workspace: $path"
+  [[ -d $path ]] || die_input 'E_CONFIG_PATH' "git runner workspace is not a directory: $path"
+  chmod 0700 "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to chmod git runner workspace: $path"
+}
+
+prepare_config_layout() {
+  local static_parent=${OPENFLARE_TRAEFIK_STATIC_CONFIG%/*}
+  [[ -n $static_parent ]] || static_parent=/
+  ensure_dir "$OPENFLARE_CONFIG_ROOT" 0700
+  ensure_dir "$OPENFLARE_CONFIG_ROOT/secrets" 0700
+  ensure_dir "$OPENFLARE_CONFIG_ROOT/config" 0755
+  ensure_dir "$OPENFLARE_CONFIG_ROOT/acme-ca" 0700
+  ensure_dir "$static_parent" 0755
+  ensure_dir "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" 0755
+  prepare_git_runner_workspace
+}
+
+secret_file_must_match_if_present() {
+  local path=$1
+  local expected=$2
+  local current=''
+  if [[ ! -e $path ]]; then
+    return 0
+  fi
+  [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $path"
+  [[ -f $path && -r $path ]] || die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $path"
+  current=$(cat "$path") || die_unavailable 'E_SECRET_FILE' "unable to read existing secret file: $path"
+  if [[ $current != "$expected" ]]; then
+    die_input 'E_SECRET_ROTATION' "$path already exists and differs; automatic secret rotation is not supported"
+  fi
+}
+
+preflight_cloudflare_secret_files() {
+  secret_file_must_match_if_present \
+    "$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_zone_api_token" \
+    "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"
+  secret_file_must_match_if_present \
+    "$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_dns_api_token" \
+    "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"
+}
+
+# The plane's compose secret is the full postgres URL. It is derived — never
+# independently generated — from the SAME persisted POSTGRES_PASSWORD that the
+# env file carries, so reconfigure/reinstall reproduction is byte-identical
+# and the database credential never rotates underneath a live plane. The
+# installer-managed secret charset [A-Za-z0-9._~-] is RFC 3986 unreserved, so
+# the password embeds into the userinfo segment without percent-encoding.
+database_url_secret_content() {
+  [[ -n ${SECRET_POSTGRES_PASSWORD:-} ]] || \
+    die_input 'E_SECRET' 'POSTGRES_PASSWORD must be collected before rendering the database_url secret'
+  printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$SECRET_POSTGRES_PASSWORD"
+}
+
+preflight_database_url_secret_file() {
+  secret_file_must_match_if_present \
+    "$OPENFLARE_CONFIG_ROOT/secrets/database_url" \
+    "$(database_url_secret_content)"
+}
+
+write_database_url_secret_file() {
+  preflight_database_url_secret_file
+  write_secret_atomically \
+    "$OPENFLARE_CONFIG_ROOT/secrets/database_url" \
+    "$(database_url_secret_content)"
+  chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+}
+
+# The plane container runs as the node user (uid/gid 1000) and compose
+# bind-mounts file secrets with host ownership intact — uid/gid/mode grants
+# in the secrets long syntax are silently ignored outside swarm. Ownership
+# must therefore be handed to uid 1000 or the plane cannot read its own
+# credentials on Linux (macOS Docker Desktop masks this). Only root may
+# chown; non-root dev/test runs already own the file as their own uid.
+# Dry-run never touches ownership: the file may not even exist yet.
+chown_secret_for_plane() {
+  local path=$1
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    return 0
+  fi
+  if [ "$(id -u)" = "0" ]; then
+    chown 1000:1000 "$path" || \
+      die_input 'E_SECRET' "cannot chown $(basename "$path") to the plane container user (uid 1000)"
+  fi
+}
+
+write_cloudflare_secret_files() {
+  local zone_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_zone_api_token"
+  local dns_file="$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_dns_api_token"
+
+  secret_file_must_match_if_present "$zone_file" "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"
+  secret_file_must_match_if_present "$dns_file" "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"
+  write_secret_atomically "$zone_file" "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"
+  write_secret_atomically "$dns_file" "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN"
+}
+
+validate_git_runner_token_material_or_die() {
+  local value=$1
+  ((${#value} >= 32)) || \
+    die_input 'E_GITDEPLOY_INPUT' 'git runner token must be at least 32 characters'
+  [[ $value != *[[:space:]]* ]] || \
+    die_input 'E_GITDEPLOY_INPUT' 'git runner token must be a single printable token without whitespace'
+  [[ $value =~ ^[!-~]+$ ]] || \
+    die_input 'E_GITDEPLOY_INPUT' 'git runner token must contain printable ASCII only'
+}
+
+collect_git_runner_token() {
+  local path="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
+  INSTALLER_GIT_RUNNER_TOKEN=''
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  if [[ -e $path || -L $path ]]; then
+    [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $path"
+    [[ -f $path && -r $path ]] || die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $path"
+    INSTALLER_GIT_RUNNER_TOKEN=$(cat "$path") || \
+      die_unavailable 'E_SECRET_FILE' "unable to read existing secret file: $path"
+  else
+    INSTALLER_GIT_RUNNER_TOKEN=$(random_hex 32)
+    log_verbose 'generated missing secret: git runner token file'
+  fi
+  validate_git_runner_token_material_or_die "$INSTALLER_GIT_RUNNER_TOKEN"
+  register_secret_value "$INSTALLER_GIT_RUNNER_TOKEN"
+}
+
+preflight_git_runner_token_file() {
+  local path="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  if [[ -e $path || -L $path ]]; then
+    [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $path"
+    [[ -f $path && -r $path ]] || die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $path"
+    local current
+    current=$(cat "$path") || die_unavailable 'E_SECRET_FILE' "unable to read existing secret file: $path"
+    if [[ $current != "$INSTALLER_GIT_RUNNER_TOKEN" ]]; then
+      die_input 'E_SECRET_ROTATION' "$path already exists and differs; automatic secret rotation is not supported"
+    fi
+  fi
+}
+
+write_git_runner_token_file() {
+  local path="$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  preflight_git_runner_token_file
+  write_secret_atomically "$path" "$INSTALLER_GIT_RUNNER_TOKEN"
+  # The plane verifies runner calls against this file and runs as uid 1000;
+  # the runner itself is root and reads any ownership.
+  chown_secret_for_plane "$path"
+}
+
+github_secret_copy_must_match_if_present() {
+  local source=$1
+  local target=$2
+  local label=$3
+
+  [[ ! -L $source ]] || die_input 'E_GITDEPLOY_INPUT' "$label input must not be a symlink: $source"
+  [[ -f $source && -r $source ]] || die_input 'E_GITDEPLOY_INPUT' "$label input is not a readable regular file: $source"
+  LC_ALL=C grep -q '[^[:space:]]' "$source" 2>/dev/null || \
+    die_input 'E_GITDEPLOY_INPUT' "$label input must not be empty: $source"
+
+  if [[ ! -e $target && ! -L $target ]]; then
+    return 0
+  fi
+  [[ ! -L $target ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $target"
+  [[ -f $target && -r $target ]] || die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $target"
+  if ! cmp -s -- "$source" "$target"; then
+    die_input 'E_SECRET_ROTATION' "$target already exists and differs; automatic secret rotation is not supported"
+  fi
+}
+
+preflight_github_secret_files() {
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  github_secret_copy_must_match_if_present \
+    "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
+    "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
+    'GitHub App private key'
+  github_secret_copy_must_match_if_present \
+    "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
+    "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
+    'GitHub webhook secret'
+}
+
+write_github_secret_files() {
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
+    return 0
+  fi
+  preflight_github_secret_files
+  atomic_copy_file \
+    "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" \
+    "$OPENFLARE_CONFIG_ROOT/secrets/github_app_private_key" \
+    0600
+  atomic_copy_file \
+    "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" \
+    "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret" \
+    0600
+  # The plane validates webhook signatures against this copy and runs as
+  # uid 1000. The App private key is deliberately left root-owned: only the
+  # runner (root in its container) may read it.
+  chown_secret_for_plane "$OPENFLARE_CONFIG_ROOT/secrets/github_webhook_secret"
+}
+
+# Copy installer-staged ACME CA PEMs into the config root atomically with
+# restrictive permissions. The staged copies were created immediately after
+# validation, so mutable operator input paths cannot affect the bytes published
+# here. The Traefik container bind-mounts this directory at /acme-ca read-only,
+# and the rendered static configuration references only these stable container
+# paths. Copies are re-validated so the exact bytes the container will read must
+# parse as a PEM certificate bundle. Files beyond the current input set are
+# installer-managed leftovers from earlier runs and are removed; files outside
+# the ca-<index>.pem naming contract are never touched.
+write_acme_ca_certificate_files() {
+  local dir="$OPENFLARE_CONFIG_ROOT/acme-ca"
+  local index=0 host_path target existing base existing_index
+
+  for host_path in "${INSTALLER_ACME_CA_HOST_CERTIFICATES[@]}"; do
+    target="$dir/ca-$index.pem"
+    atomic_copy_file "$host_path" "$target" 0600
+    if [[ ${INSTALLER_DRY_RUN:-0} != 1 ]]; then
+      validate_acme_ca_pem_file_or_die 'copied ACME CA certificate' "$target"
+    fi
+    index=$((index + 1))
+  done
+
+  [[ -d $dir ]] || return 0
+  for existing in "$dir"/ca-*.pem; do
+    [[ -e $existing ]] || continue
+    base=${existing##*/}
+    [[ $base =~ ^ca-([0-9]+)\.pem$ ]] || continue
+    existing_index=${BASH_REMATCH[1]}
+    if ((10#$existing_index >= ${#INSTALLER_ACME_CA_HOST_CERTIFICATES[@]})); then
+      if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+        log_info "dry-run: would remove stale ACME CA certificate copy $existing"
+      else
+        rm -f -- "$existing" || \
+          die_unavailable 'E_CONFIG_WRITE' "unable to remove stale ACME CA certificate copy: $existing"
+      fi
+    fi
+  done
+}
+
+write_env_configuration() {
+  local content
+  collect_or_generate_secrets
+  collect_git_runner_token
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  preflight_cloudflare_secret_files
+  preflight_database_url_secret_file
+  preflight_github_secret_files
+  preflight_git_runner_token_file
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would write $OPENFLARE_ENV_FILE (mode 0600)"
+  else
+    atomic_write_text "$OPENFLARE_ENV_FILE" 0600 "$content"$'\n'
+  fi
+
+  write_cloudflare_secret_files
+  write_database_url_secret_file
+  write_github_secret_files
+  write_git_runner_token_file
+  write_acme_ca_certificate_files
+}
+
+assert_installer_release_alignment() {
+  if [[ ${OPENFLARE_INSTALLER_RELEASE_TAG:-dev} != "$OPENFLARE_VERSION" ]]; then
+    integration_gap \
+      'installer/compose/image release-version alignment' \
+      'M5' \
+      "installer release marker is ${OPENFLARE_INSTALLER_RELEASE_TAG:-dev}, target is $OPENFLARE_VERSION"
+  fi
+}
+
+assert_full_install_integrations() {
+  assert_installer_release_alignment
+}

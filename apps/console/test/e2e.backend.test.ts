@@ -72,6 +72,9 @@ maybe('console backend e2e (real plane + real console server)', () => {
       adminToken: TOKEN,
       secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
       signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
+      // Mirror the one-click deployment: worker creation auto-attaches
+      // `<name>.<domain>` as the MANAGED hostname the console renders.
+      defaultWorkerDomain: 'workers.example.com',
     })
     planeServer = createServer((req, res) => {
       app
@@ -140,10 +143,12 @@ maybe('console backend e2e (real plane + real console server)', () => {
   })
 
   async function api(method: string, path: string, body?: unknown) {
+    const mutation = !['GET', 'HEAD'].includes(method.toUpperCase())
     const res = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
       method,
       headers: {
         authorization: AUTH,
+        ...(mutation ? { 'x-openflare-console-request': '1' } : {}),
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -161,6 +166,38 @@ maybe('console backend e2e (real plane + real console server)', () => {
   it('rejects unauthenticated requests (fail closed)', async () => {
     const res = await fetch(`http://127.0.0.1:${consolePort}/api/v1/cells`)
     expect(res.status).toBe(401)
+  })
+
+  it('requires the console CSRF header for proxied management mutations only', async () => {
+    const raw = async (method: string, path: string, csrf: boolean, body?: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
+        method,
+        headers: {
+          authorization: AUTH,
+          ...(csrf ? { 'x-openflare-console-request': '1' } : {}),
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      await res.text()
+      return res.status
+    }
+
+    const cases = [
+      ['POST', '/api/v1/cells', {}, 400],
+      ['PUT', '/api/v1/git-deploy/installations/123456', {}, 400],
+      ['DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/csrf-missing-worker`, undefined, 404],
+    ] as const
+    for (const [method, path, body, proxiedStatus] of cases) {
+      expect(await raw(method, path, false, body)).toBe(403)
+      // With the header the request reaches the plane; these deliberately
+      // invalid/scoped-out requests prove that by surfacing plane statuses.
+      expect(await raw(method, path, true, body)).toBe(proxiedStatus)
+    }
+
+    // Reads remain exempt from the mutation-only CSRF proof.
+    expect(await raw('GET', '/api/v1/cells', false)).not.toBe(403)
+    expect(await raw('HEAD', '/api/v1/cells', false)).not.toBe(403)
   })
 
   it('drives the full worker lifecycle through the console proxy', async () => {
@@ -217,6 +254,423 @@ maybe('console backend e2e (real plane + real console server)', () => {
     ).toBe(false)
   })
 
+  /* Git-deploy slice: these are the exact management calls the worker
+   * settings page makes. Disconnect uses the existing PUT endpoint's DISABLED
+   * state because the plane foundation does not expose a delete endpoint. */
+  it('drives git installation, binding, deployment status and disconnect through the proxy', async () => {
+    const worker = `bg-${suffix}`
+    const installationId = String(100_000_000 + Math.floor(Math.random() * 800_000_000))
+    expect(
+      (
+        await api('POST', `/api/v1/cells/${cell}/workers`, {
+          teamId: team,
+          name: worker,
+        })
+      ).status
+    ).toBe(201)
+    const scoped = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/git-deploy`
+
+    const missing = await api('GET', `${scoped}/binding`)
+    expect(missing.status).toBe(404)
+    expect(missing.body.error?.message).toBe('Git repository binding not found')
+    const noJobs = await api('GET', `${scoped}/jobs?limit=1`)
+    expect(noJobs.status).toBe(200)
+    expect((noJobs.body.data as never as { jobs: unknown[] }).jobs).toEqual([])
+
+    // Private key/webhook material is not an accepted input shape: the same
+    // validation failure the form surfaces inline crosses the console proxy.
+    const invalidSecret = await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+      appId: '123456',
+      accountLogin: 'openflare-console-e2e',
+      accountType: 'Organization',
+      privateKeySecretRef: '-----BEGIN PRIVATE KEY-----not-a-reference',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
+    expect(invalidSecret.status).toBe(400)
+    expect(invalidSecret.body.error?.message).toBe('Invalid request: privateKeySecretRef')
+
+    const installation = await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+      appId: '123456',
+      accountLogin: 'openflare-console-e2e',
+      accountType: 'Organization',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    })
+    expect(installation.status).toBe(201)
+    expect(
+      (installation.body.data as never as { installation: Record<string, unknown> }).installation
+    ).toMatchObject({
+      installationId,
+      appId: '123456',
+      accountLogin: 'openflare-console-e2e',
+      accountType: 'Organization',
+      status: 'ACTIVE',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    })
+    const installations = await api('GET', '/api/v1/git-deploy/installations')
+    expect(installations.status).toBe(200)
+    const listed = (
+      installations.body.data as never as {
+        installations: (Record<string, unknown> & { installationId: string })[]
+      }
+    ).installations.find((row) => row.installationId === installationId)
+    expect(listed).toMatchObject({ status: 'ACTIVE', bindings: 0 })
+
+    // Status is a full-upsert field, not a separate invented endpoint. While
+    // suspended the binding mutation receives the plane's typed inactive 409.
+    const suspended = await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+      appId: '123456',
+      accountLogin: 'openflare-console-e2e',
+      accountType: 'Organization',
+      status: 'SUSPENDED',
+      privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
+    expect(suspended.status).toBe(200)
+    expect(
+      (suspended.body.data as never as { installation: Record<string, unknown> }).installation
+    ).toMatchObject({
+      status: 'SUSPENDED',
+      privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
+    const inactiveConnect = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/console-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+    })
+    expect(inactiveConnect.status).toBe(409)
+    expect(inactiveConnect.body.error?.message).toBe('GitHub installation is not active')
+    const reactivated = await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+      appId: '123456',
+      accountLogin: 'openflare-console-e2e',
+      accountType: 'Organization',
+      status: 'ACTIVE',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    })
+    expect(reactivated.status).toBe(200)
+    expect(
+      (reactivated.body.data as never as { installation: { status: string } }).installation.status
+    ).toBe('ACTIVE')
+
+    const connect = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/console-e2e',
+      branch: 'main',
+      rootDirectory: 'apps/worker',
+      installCommand: 'pnpm install --frozen-lockfile',
+      buildCommand: 'pnpm build',
+    })
+    expect(connect.status).toBe(201)
+    const connected = (
+      connect.body.data as never as { binding: { bindingId: string; workerId: string } }
+    ).binding
+    expect(connected.workerId).toBe(`${team}:${worker}`)
+    const afterConnect = await api('GET', '/api/v1/git-deploy/installations')
+    const listedAfterConnect = (
+      afterConnect.body.data as never as {
+        installations: (Record<string, unknown> & { installationId: string })[]
+      }
+    ).installations.find((row) => row.installationId === installationId)
+    expect(listedAfterConnect).toMatchObject({ status: 'ACTIVE', bindings: 1 })
+
+    const got = await api('GET', `${scoped}/binding`)
+    expect(got.status).toBe(200)
+    expect(
+      (got.body.data as never as { binding: { repository: string; rootDirectory: string } }).binding
+    ).toMatchObject({ repository: 'OpenFlare-Test/console-e2e', rootDirectory: 'apps/worker' })
+
+    const update = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/console-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+      installCommand: null,
+      buildCommand: 'pnpm build:worker',
+      status: 'ACTIVE',
+    })
+    expect(update.status).toBe(200)
+    expect(
+      (
+        update.body.data as never as {
+          binding: { rootDirectory: string; installCommand: string | null; buildCommand: string }
+        }
+      ).binding
+    ).toMatchObject({ rootDirectory: '.', installCommand: null, buildCommand: 'pnpm build:worker' })
+
+    const deploymentId = `gd${Math.random().toString(16).slice(2).padEnd(24, '0').slice(0, 24)}`
+    const commitSha = 'a'.repeat(40)
+    await pool.query(
+      `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id, team_id, cell_id,
+          worker_id, worker_name, repo_owner, repo_name, branch, ref, commit_sha,
+          root_directory, install_command, build_command, status, error_code,
+          error_message, created_at, claimed_at, finished_at, updated_at)
+       values
+         ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'FAILED','BUILD_FAILED',
+          'pnpm build exited 1', now() - interval '3 minutes', now() - interval '2 minutes',
+          now() - interval '1 minute', now() - interval '1 minute')`,
+      [
+        deploymentId,
+        connected.bindingId,
+        `delivery-${deploymentId}`,
+        installationId,
+        team,
+        cell,
+        connected.workerId,
+        worker,
+        'OpenFlare-Test',
+        'console-e2e',
+        'main',
+        'refs/heads/main',
+        commitSha,
+        '.',
+        null,
+        'pnpm build:worker',
+      ]
+    )
+    const jobs = await api('GET', `${scoped}/jobs?limit=1`)
+    expect(jobs.status).toBe(200)
+    const latest = (jobs.body.data as never as { jobs: Record<string, unknown>[] }).jobs[0]
+    expect(latest).toMatchObject({
+      deploymentId,
+      status: 'FAILED',
+      commitSha,
+      errorCode: 'BUILD_FAILED',
+      errorMessage: 'pnpm build exited 1',
+      repository: 'OpenFlare-Test/console-e2e',
+    })
+    expect(latest?.createdAt).toBeTruthy()
+    expect(latest?.claimedAt).toBeTruthy()
+    expect(latest?.finishedAt).toBeTruthy()
+
+    const disconnect = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/console-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+      installCommand: null,
+      buildCommand: 'pnpm build:worker',
+      status: 'DISABLED',
+    })
+    expect(disconnect.status).toBe(200)
+    expect((disconnect.body.data as never as { binding: { status: string } }).binding.status).toBe(
+      'DISABLED'
+    )
+    const reconnect = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/console-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+      installCommand: null,
+      buildCommand: 'pnpm build:worker',
+    })
+    expect(reconnect.status).toBe(200)
+    expect((reconnect.body.data as never as { binding: { status: string } }).binding.status).toBe(
+      'ACTIVE'
+    )
+
+    expect(
+      (await api('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}`)).status
+    ).toBe(200)
+  })
+
+  /* Operator actions: the exact calls the Redeploy and Cancel buttons make.
+   * Redeploy is typed-409/404 until a commit exists for the binding; cancel
+   * is immediate for queued jobs and a request marker for executing ones. */
+  it('drives git redeploy and cancel operator actions through the proxy', async () => {
+    const worker = `bo-${suffix}`
+    const installationId = String(100_000_000 + Math.floor(Math.random() * 800_000_000))
+    expect(
+      (
+        await api('POST', `/api/v1/cells/${cell}/workers`, {
+          teamId: team,
+          name: worker,
+        })
+      ).status
+    ).toBe(201)
+    const scoped = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/git-deploy`
+
+    // redeploy without a binding is the typed 404 the settings page shows inline
+    const noBinding = await api('POST', `${scoped}/redeploy`, {})
+    expect(noBinding.status).toBe(404)
+    expect(noBinding.body.error?.message).toBe('Git repository binding not found')
+
+    expect(
+      (
+        await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+          appId: '123456',
+          accountLogin: 'openflare-console-e2e',
+          accountType: 'Organization',
+          privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+          webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+        })
+      ).status
+    ).toBe(201)
+    const connect = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/operator-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+    })
+    expect(connect.status).toBe(201)
+    const bindingId = (connect.body.data as never as { binding: { bindingId: string } }).binding
+      .bindingId
+
+    // a fresh binding has no known commit: typed 409, and the binding
+    // projection exposes no latestCommitSha (the console hides Redeploy)
+    const noCommit = await api('POST', `${scoped}/redeploy`, {})
+    expect(noCommit.status).toBe(409)
+    expect(noCommit.body.error?.message).toBe(
+      'No known commit is available for the current git binding'
+    )
+    const emptyBinding = await api('GET', `${scoped}/binding`)
+    expect(
+      (emptyBinding.body.data as never as { binding: { latestCommitSha?: string | null } }).binding
+        .latestCommitSha ?? null
+    ).toBeNull()
+
+    // one terminal deployment gives the binding a known commit
+    const sourceId = `gd${Math.random().toString(16).slice(2).padEnd(24, '0').slice(0, 24)}`
+    await pool.query(
+      `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id, team_id, cell_id,
+          worker_id, worker_name, repo_owner, repo_name, branch, ref, commit_sha,
+          root_directory, status, finished_at, created_at, updated_at)
+       values
+         ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'.','FAILED', now(), now(), now())`,
+      [
+        sourceId,
+        bindingId,
+        `delivery-${sourceId}`,
+        installationId,
+        team,
+        cell,
+        `${team}:${worker}`,
+        worker,
+        'OpenFlare-Test',
+        'operator-e2e',
+        'main',
+        'refs/heads/main',
+        'c'.repeat(40),
+      ]
+    )
+    const projected = await api('GET', `${scoped}/binding`)
+    const projectedBinding = (
+      projected.body.data as never as {
+        binding: { latestCommitSha?: string | null; latestDeploymentId?: string | null }
+      }
+    ).binding
+    expect(projectedBinding.latestCommitSha).toBe('c'.repeat(40))
+    expect(projectedBinding.latestDeploymentId).toBe(sourceId)
+
+    // redeploy queues a fresh job for the same commit — 201 with superseded ids
+    const redeployed = await api('POST', `${scoped}/redeploy`, {})
+    expect(redeployed.status).toBe(201)
+    const firstJob = redeployed.body.data as never as {
+      job: { deploymentId: string; status: string; commitSha: string; cancelRequestedAt: unknown }
+      supersededDeploymentIds: string[]
+    }
+    expect(firstJob.job.status).toBe('QUEUED')
+    expect(firstJob.job.commitSha).toBe('c'.repeat(40))
+    expect(firstJob.job.deploymentId).not.toBe(sourceId)
+    expect(firstJob.supersededDeploymentIds).toEqual([])
+    expect(firstJob.job).toHaveProperty('leaseExpiresAt')
+    expect(firstJob.job).toHaveProperty('heartbeatAt')
+    expect(firstJob.job).toHaveProperty('cancelRequestedAt')
+
+    // a second redeploy supersedes the still-queued first one atomically
+    const second = await api('POST', `${scoped}/redeploy`, {})
+    expect(second.status).toBe(201)
+    const secondJob = second.body.data as never as {
+      job: { deploymentId: string }
+      supersededDeploymentIds: string[]
+    }
+    expect(secondJob.supersededDeploymentIds).toEqual([firstJob.job.deploymentId])
+    const supersededList = await api('GET', `${scoped}/jobs?limit=10`)
+    const rows = (supersededList.body.data as never as { jobs: Record<string, unknown>[] }).jobs
+    expect(rows.find((row) => row.deploymentId === firstJob.job.deploymentId)?.status).toBe(
+      'SUPERSEDED'
+    )
+
+    // canceling a queued job is immediate: 200 CANCELED, terminally immutable
+    const canceled = await api('POST', `${scoped}/jobs/${secondJob.job.deploymentId}/cancel`, {})
+    expect(canceled.status).toBe(200)
+    const canceledData = canceled.body.data as never as {
+      outcome: string
+      job: { status: string; finishedAt: string | null }
+    }
+    expect(canceledData.outcome).toBe('CANCELED')
+    expect(canceledData.job.status).toBe('CANCELED')
+    expect(canceledData.job.finishedAt).not.toBeNull()
+    const repeated = await api('POST', `${scoped}/jobs/${secondJob.job.deploymentId}/cancel`, {})
+    expect(repeated.status).toBe(409)
+    expect(repeated.body.error?.message).toBe('cannot cancel deployment in terminal state CANCELED')
+    const unknownJob = await api('POST', `${scoped}/jobs/gd${'0'.repeat(24)}/cancel`, {})
+    expect(unknownJob.status).toBe(404)
+    expect(unknownJob.body.error?.message).toBe('Git deployment not found')
+
+    // an executing job is only marked: 202 CANCEL_REQUESTED, status unchanged
+    const executingId = `gd${Math.random().toString(16).slice(2).padEnd(24, '0').slice(0, 24)}`
+    await pool.query(
+      `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id, team_id, cell_id,
+          worker_id, worker_name, repo_owner, repo_name, branch, ref, commit_sha,
+          root_directory, status, runner_id, claimed_at, heartbeat_at, lease_expires_at,
+          attempt_count, created_at, updated_at)
+       values
+         ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'.','CLONING','runner-e2e',
+          now(), now(), now() + interval '10 minutes', 1, now(), now())`,
+      [
+        executingId,
+        bindingId,
+        `delivery-${executingId}`,
+        installationId,
+        team,
+        cell,
+        `${team}:${worker}`,
+        worker,
+        'OpenFlare-Test',
+        'operator-e2e',
+        'main',
+        'refs/heads/main',
+        'd'.repeat(40),
+      ]
+    )
+    const cancelExecuting = await api('POST', `${scoped}/jobs/${executingId}/cancel`, {})
+    expect(cancelExecuting.status).toBe(202)
+    const requested = cancelExecuting.body.data as never as {
+      outcome: string
+      job: { status: string; cancelRequestedAt: string | null; finishedAt: string | null }
+    }
+    expect(requested.outcome).toBe('CANCEL_REQUESTED')
+    expect(requested.job.status).toBe('CLONING')
+    expect(requested.job.cancelRequestedAt).not.toBeNull()
+    expect(requested.job.finishedAt).toBeNull()
+    // the request is idempotent — a second cancel is still a 202, not an error
+    const reRequested = await api('POST', `${scoped}/jobs/${executingId}/cancel`, {})
+    expect(reRequested.status).toBe(202)
+
+    // a disabled binding rejects redeploy with the typed 409 shown inline
+    await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/operator-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+      status: 'DISABLED',
+    })
+    const disabled = await api('POST', `${scoped}/redeploy`, {})
+    expect(disabled.status).toBe(409)
+    expect(disabled.body.error?.message).toBe('Git repository binding is disabled')
+
+    expect(
+      (await api('DELETE', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}`)).status
+    ).toBe(200)
+  })
+
   it('drives d1 + kv + r2 + queue + hyperdrive creation through the proxy', async () => {
     const resources: [string, string, unknown][] = [
       [`/api/v1/cells/${cell}/d1/databases`, 'd1', { teamId: team, name: 'e2e-db' }],
@@ -232,6 +686,81 @@ maybe('console backend e2e (real plane + real console server)', () => {
     for (const [path, label, body] of resources) {
       const r = await api('POST', path, body)
       expect(r.status, `${label} create: ${JSON.stringify(r.body)}`).toBe(201)
+    }
+  })
+
+  /* Hostname visibility slice: every request below is the exact operation a
+   * console button performs — the worker detail aggregate the settings page
+   * renders, the attach/detach mutations of the hostnames section, and the
+   * create-time conflict the Create dialog surfaces inline. */
+  it('exposes managed hostnames and hostname conflict errors through the proxy', async () => {
+    const wpath = (name: string) =>
+      `/api/v1/cells/${cell}/teams/${team}/workers/${encodeURIComponent(name)}`
+
+    // creation auto-attaches the canonical MANAGED hostname
+    expect(
+      (await api('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: 'e2e-hosts' }))
+        .status
+    ).toBe(201)
+    const detail = await api('GET', wpath('e2e-hosts'))
+    expect(detail.status).toBe(200)
+    const hostnames = (
+      detail.body.data as never as {
+        hostnames: { hostname: string; status: string; kind: string }[]
+      }
+    ).hostnames
+    expect(hostnames).toContainEqual({
+      hostname: 'e2e-hosts.workers.example.com',
+      status: 'VERIFIED',
+      kind: 'MANAGED',
+    })
+
+    // attach — same path as the Attach button
+    const attach = await api('POST', `${wpath('e2e-hosts')}/hostnames`, {
+      hostname: 'extra.example.com',
+    })
+    expect(attach.status).toBe(201)
+
+    // attaching the same name to another worker conflicts with a readable message
+    expect(
+      (await api('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: 'e2e-other' }))
+        .status
+    ).toBe(201)
+    const conflict = await api('POST', `${wpath('e2e-other')}/hostnames`, {
+      hostname: 'extra.example.com',
+    })
+    expect(conflict.status).toBe(409)
+    expect(conflict.body.error?.message).toBe('Hostname already claimed')
+
+    // invalid hostnames are rejected with a 400 the settings page echoes inline
+    const invalid = await api('POST', `${wpath('e2e-other')}/hostnames`, {
+      hostname: 'not a hostname',
+    })
+    expect(invalid.status).toBe(400)
+    expect(invalid.body.error?.message).toBeTruthy()
+
+    // a custom claim blocks the managed hostname of a future worker — the
+    // create-time conflict the Create dialog surfaces instead of a generic guess
+    const preclaim = await api('POST', `${wpath('e2e-other')}/hostnames`, {
+      hostname: 'e2e-blocked.workers.example.com',
+    })
+    expect(preclaim.status).toBe(201)
+    const blocked = await api('POST', `/api/v1/cells/${cell}/workers`, {
+      teamId: team,
+      name: 'e2e-blocked',
+    })
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error?.message).toBe('Hostname already claimed')
+
+    // detach — same path as the Remove button; deleting twice is a readable 404
+    const detach = await api('DELETE', `${wpath('e2e-hosts')}/hostnames/extra.example.com`)
+    expect(detach.status).toBe(200)
+    const missing = await api('DELETE', `${wpath('e2e-hosts')}/hostnames/extra.example.com`)
+    expect(missing.status).toBe(404)
+    expect(missing.body.error?.message).toBe('Hostname not found')
+
+    for (const name of ['e2e-hosts', 'e2e-other']) {
+      expect((await api('DELETE', wpath(name))).status).toBe(200)
     }
   })
 })

@@ -26,16 +26,98 @@ state can be produced and inspected over HTTP.
 
 ## Resources
 
+### Resume a template deployment
+
+Administrators can add `template` and a UUID `creationKey` to `POST /api/v1/cells/{cell}/workers`. The templates are `hello`, `json-api`, `redirect` and `kv-d1`. Worker creation snapshots the source, entrypoint and compatibility date. A Worker with an unfinished template exposes `pendingTemplate: {name, attemptId}` in the Worker list and details. Use this server-issued ID to resume from another client.
+
+`POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/template-deployment` accepts `{"attemptId":"<uuid>"}`. Success returns the original `versionId` and signed publication `revision`, with 201 on creation and 200 on replay. The transaction provisions KV/D1 when needed, activates the version and records the receipt. A failed publication rolls back the resource declarations and activation. An existing resource with the template's proposed name gives 409. A separate first deployment or replacement Worker also gives 409 on an unfinished attempt. Replaying an already completed attempt leaves subsequent deployments intact. Git imports use their existing job workflow.
+
+### Worker dependencies
+
+`GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/dependencies` lists direct references in both directions within that team and cell. Service and Durable Object bindings follow the selected version. Cross-Worker Workflow declarations are independent of version selection. Each entry includes the related Worker, direction, kind, binding, entrypoint or class, and the declaring version ID when applicable. An omitted service entrypoint selects the default export. Service props are private to deployment configuration. Selecting another version changes the references immediately. Pausing or deleting a referenced service target returns 409.
+
+### Worker latency and execution limits
+
+Both routes use `/api/v1/cells/{cell}/teams/{team}/workers/{name}` and allow scoped team readers.
+
+- `GET …/usage/series?metric=latency&windowMs=86400000` returns UTC intervals with `count`, `sampledAtMs`, `meanMs`, `p50Ms`, `p99Ms` and `largestBoundMs`. For 1h, 24h and 7d windows the intervals are respectively one minute, one hour and one day. Reports enter by their sampling timestamp. The mean uses total wall seconds divided by total observed durations. Quantiles are finite upper bounds shared across all contributing pod histograms. With a positive count and a largest common bound, a null quantile exceeds that bound. A null count indicates no report for this Worker. A zero count records a reported empty histogram. Missing or expired reports cannot supply history. Omitting `metric` retains the traffic response.
+- `GET …/limits` returns `activeVersionId`, `workerStatus`, four dimension records and the latest publication targeting that exact Worker/version pair, when available. Each record has its accepted range, platform default, recorded value, source, required capabilities and last reported capability support. A configured zero on the two count dimensions declares no workerd budget. A value matching the platform default emits no explicit runtime limit. No active version or missing historical data yields an unrecorded value. Upload or activate a version to change limits. A cell with reported capabilities must advertise `quotas` for positive overrides and `quotasOutboundConnections` for any non-default outbound value. Cells that have never reported capabilities retain legacy admission. The Worker endpoint does not measure individual limit trips.
+
+### Monthly team usage
+
+`GET /api/v1/teams/{teamId}/usage?month=YYYY-MM` returns one UTC calendar month across all cells. The default is the current month. Administrators and members with a current grant for the team can read it. Administrators can update thresholds through the existing team PATCH endpoint.
+
+- `start` is inclusive and `end` exclusive. Entries are assigned by meter window start for requests and cell report timestamp for CPU. A window that straddles midnight belongs to one month. `asOf` bounds observations for the current month.
+- `requests` and `cpuMs` contain `used`, the current `limit`, and the first and last reported sample times. Counters are decimal strings to preserve precision. Missing input returns null. Tenant CPU deltas across pods are summed before rounding to milliseconds. Gaps count only the usage actually reported.
+- `currentWorkers` counts the team's current catalog entries across cells, including when viewing an older month. `workers` breaks down observed traffic by cell and Worker. `subrequests` contains the kinds published by the meter. Per-resource IDs and individual Worker CPU require additional runtime instrumentation.
+- For comparable measures, `status` is `below`, `near` (at least 80%), `at_limit`, or `over`. Missing measurements or limits have a null status. Historical request and CPU totals have no threshold status because old quota settings are not versioned. Thresholds are advisory and compute no charges.
+- The metrics sweep preserves each team's CPU delta, cell and sample timestamp when it expires a raw pod report. These accounting rows survive raw retention and are removed on team deletion. Reports already purged before upgrade cannot be reconstructed. Replayed windows contribute once.
+
+### Resource metric history
+
+Add `?history=1h`, `24h`, or `7d` to a resource's GET stats endpoint. The window ends at request time. Within each UTC interval the API returns the latest observation, with a 5-minute, 1-hour, or 6-hour interval respectively. For a Durable Object class with multiple declaring Workers, supply `workerId`.
+
+| Path relative to `/api/v1/cells/{cell}`                     | Gauges                                                                                                     |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `/d1/databases/{id}/stats`                                  | Size in bytes, page count, page size, table and index counts                                               |
+| `/queues/{id}/stats`                                        | Backlog count and bytes, visible, in flight, delayed, dead letters and oldest message age at sampling time |
+| `/durable-objects/{class}/stats`                            | Observed instance count and storage bytes for one class                                                    |
+| `/teams/{team}/workers/{worker}/workflows/{workflow}/stats` | Observed instance count and storage bytes for one workflow                                                 |
+| `/r2/buckets/{name}/stats`                                  | Object count and size in bytes from completed bucket scans                                                 |
+
+`data` contains `period`, `sinceMs`, `untilMs`, `intervalMs` and ascending `points`. Each point includes `startMs`, `sampledAtMs`, `values` and `partial`. The last three fields are null for an empty interval. An individual gauge may be null if unavailable. A measured zero is retained. A partial sample means the cell capped that scan. The first and last intervals may cover part of a UTC interval.
+
+Report-based history starts on upgrade and follows `PLANE_METRICS_RETENTION_DAYS`. R2 history reads completed operations retained under `PLANE_OPS_RETENTION_DAYS`, including earlier scans. For older scan results without a sample timestamp, it uses the operation creation time. Reading R2 history does not enqueue an operation.
+
+### Personal access
+
+Administrators manage team memberships under Settings → Team members. A login can
+hold different roles in different teams. The credential is shown once at creation
+or rotation. Use it as the Basic password in the console or as a Bearer token
+against the management API. Basic-auth mutations require
+`X-OpenFlare-Console-Request: 1`.
+
+| Method       | Path                                           | Request or result                                                |
+| ------------ | ---------------------------------------------- | ---------------------------------------------------------------- |
+| GET / POST   | `/api/v1/members`                              | List accounts and grants, or create with `{login, teamId, role}` |
+| POST         | `/api/v1/members/{login}/rotate`               | Replace the credential and return the new value                  |
+| DELETE       | `/api/v1/members/{login}`                      | Revoke all access and reserve the audit identity                 |
+| PUT / DELETE | `/api/v1/teams/{team}/members/{login}`         | Grant or change `{role}`, or remove the membership               |
+| GET          | `/api/v1/identity`, `/api/v1/identity/workers` | Get the current login or the Workers visible to that member      |
+
+A `viewer` can read team Worker logs, metrics and deployment state. A `deployer`
+can also read Worker source and deploy code with the current configuration.
+Versions and publications attribute member deployments to `member:<login>`.
+A role change applies to subsequent requests. Publication also checks the
+credential and role inside its transaction.
+
 ### Cells
 
-| Method | Path                                   | Purpose                                                        |
-| ------ | -------------------------------------- | -------------------------------------------------------------- |
-| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, worker/publication counts |
-| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                 |
-| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token; plaintext returned once      |
-| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest publication                         |
-| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)              |
-| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                       |
+| Method | Path                                   | Purpose                                                                                               |
+| ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, worker/publication counts                                        |
+| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                        |
+| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token; plaintext returned once                                             |
+| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest publication                                                                |
+| PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
+| DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |
+| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `VRT_CELL_DRAINING`)  |
+| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                     |
+| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                              |
+
+### Edge routing (multi-server)
+
+| Method | Path                              | Purpose                                                                |
+| ------ | --------------------------------- | ---------------------------------------------------------------------- |
+| POST   | `/api/v1/edge/tokens`             | mint a cell-router credential; plaintext returned once, hash stored    |
+| GET    | `/api/v1/edge/tokens`             | list token hashes + creation times (rotation inventory)                |
+| DELETE | `/api/v1/edge/tokens/{tokenHash}` | revoke by hash (rotation overlap: mint successor, deploy, revoke)      |
+| GET    | `/api/v1/enrollment-info`         | signing key id + public key for node bootstrap (verification material) |
+
+The data-plane read served to routers is `GET /api/internal/edge/route-index`
+(edge-token scope, not the admin bearer): hostname → cell → endpoints, with a
+content-digest `version` so pollers skip unchanged tables. See
+`docs/multi-server.zh-CN.md` for the full design and as-built record.
 
 ### Teams and quotas
 
@@ -131,8 +213,9 @@ the host enables the optional shared upper tier (`[cacheUpper]` +
 tiers.
 
 `vars` accepts strings and JSON values. Strings stay worker-scoped and are
-served through `render-inputs`; non-strings become version-scoped
-`jsonVars` and render as `{"type":"json"}` bindings. Tail consumers must be
+served through `render-inputs`. Non-strings become version-scoped `jsonVars`.
+Activation requires the cell to explicitly advertise `jsonBindings: true`.
+The pinned cell can store candidates in the plane and rejects activation before publication. Tail consumers must be
 existing workers of the same team and cell; the two tail channels cannot
 contain the same worker.
 
@@ -140,6 +223,26 @@ contain the same worker.
 call `POST /publish` for it to reach the cell. Only `status='ACTIVE'` workers
 are included in `compute.desired`; `SUSPENDED`/`DELETED` workers stop serving
 after the next publish.
+
+### Git build history and logs
+
+Under `/api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy`, the following
+management endpoints expose retained build diagnostics.
+
+| Method | Path                                             | Result                                                                                            |
+| ------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| GET    | `/jobs?commit={prefix}&limit=25&before={cursor}` | Newest jobs first and `nextCursor`. Filters are optional. Commit accepts 4–40 hexadecimal digits. |
+| GET    | `/jobs/{id}/logs`                                | Available stages per attempt, creation time, stored bytes and truncation flag.                    |
+| GET    | `/jobs/{id}/logs/{attempt}/{stage}`              | Redacted stdout and stderr for one finished command or operation.                                 |
+
+Git commands and the artifact verifier capture their own output. Installation,
+repository build and artifact packaging run in one Docker process and share the
+`build` capture. Upload, activation and verification report their results.
+The runner removes terminal escapes and masks registered credentials before
+sending logs. An interrupted output-limit capture is marked truncated and its
+partial streams are withheld. Each stage stores up to 4 MiB after redaction.
+`PLANE_LOG_RETENTION_DAYS` controls expiry. Older jobs can have only legacy
+events or build tails. Failed log delivery leaves those channels available.
 
 ### Secrets Store
 
@@ -152,6 +255,10 @@ advertise the `secretsStore` capability. Secret deletion scans versions and
 deletes the catalog row under the same per-secret advisory lock used by
 version creation, so a concurrent deploy either commits first (DELETE 409)
 or observes the deleted secret and fails closed.
+
+Append `/references` to a secret path to read `{etag, workers}`. Each Worker entry contains `workerId`, `name`, `cellId`, `status`, `selected` and `versionCount`. The scope is the owning team across cells. Saved versions count even if never activated. Multiple binding names in one version count once. A suspended Worker can still have a selected version. Render inputs load shared secret values only for enabled Workers on the requesting cell.
+
+Create with `If-None-Match: *` to avoid replacing an existing secret. Rotate or delete with `If-Match: "<etag>"` from the reference response. A stale condition returns 412. Clients omitting these headers retain unconditional PUT semantics and the existing deletion reference guard. PUT returns a fresh opaque `etag`. This acknowledges the catalog write. Workers pick up the value when their cells refresh render inputs. Two bindings in one Worker may alias the same item. Mapping the same secret name from two different stores in one Worker returns `422 VRT_SECRETS_STORE_NAME_CONFLICT`.
 
 ### Flagship apps
 
@@ -183,6 +290,8 @@ use the runtime grammar (`/` or `!/` prefixes, no duplicates, bounded count
 and length). `WORKER_FIRST` already means worker-first for all paths, so it
 cannot carry a rule list. Invalid combinations are rejected at version
 creation rather than stored as no-op routing state.
+
+The deployment form reads an existing team-owned manifest at `GET …/teams/{team}/workers/{worker}/assets/manifests/{digest}`. It returns the file paths, object digests, byte sizes, MIME types and optional HTML and fallback settings. Changing only the handling policy uploads a new manifest that reuses the existing objects. Multiple binding-only asset manifests may coexist in one version. Setting `assetsBasePath` on a routed binding mounts it at a canonical directory such as `/docs/`.
 
 Asset retention is version-safe: a manifest is live while any retained
 publication or any retained version row references it, and objects are live
@@ -271,11 +380,21 @@ catalog mutation.
 | POST           | `.../hostnames`            | `{hostname}` lowercase FQDN, labels ≤63 chars; global uniqueness enforced |
 | DELETE         | `.../hostnames/{hostname}` | remove a hostname                                                         |
 
+**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 VRT_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
+
+**Compatibility policy.** Authenticated `GET /api/v1/worker-compatibility` returns `data: {workerdVersion, maxDate, maxFlags, flags, conflicts}`. Each conflict is a pair of mutually exclusive flag names. The ceiling follows the workerd release pinned by this plane. Worker defaults require a valid calendar date. Source deployments validate the effective settings before storing the bundle, including when staging a candidate. Version creation and activation also validate the settings. Policy violations return 422 with `VRT_COMPATIBILITY_DATE_INVALID`, `VRT_COMPATIBILITY_FLAGS_LIMIT`, `VRT_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. A rejected activation preserves the current selection.
+
+**Active compatibility and metadata.** Worker detail returns `activeCompatibility` with `date` and `flags`, or null before first selection. A version declaring `versionMetadata` emits the native `{type:"versionMetadata",name}` binding. The cell constructs `{id,tag,timestamp}` from the selected version. The timestamp is the same UTC creation time shown by the versions API.
+
+`PUT .../default-hostname` accepts a hostname and boolean `enabled`. Disabling an attached managed hostname keeps the unique claim and removes only its route from the desired state. Enabling can also restore the installation's configured default if its row is missing. Another owner's claim returns 409. Responses contain the requested state and its publication revision, or null without a publication. Repeating the same setting keeps the prior revision. In the Worker detail, `defaultHostname` is the eligible configured name or null. Disabled rows carry `routeEnabled: false` alongside their original verification status. A stored `routeRevision` can be used to look up the cell ACK after a reload. The existing DELETE endpoint releases the claim.
+
 `PUT .../vars` updates the worker-level var table immediately. Activating a
 version replaces the whole worker var set with that version's `vars` (CF
 version semantics), so direct PUT writes are for bootstrap/pre-version edits;
 put versioned configuration in the version body. Env names must be unique
 across vars, secrets, bindings, `jsonVars`, and `versionMetadata`.
+
+Wire-level `varRef` and `secretRef` in new publications are scoped to the owning Worker, including explicitly declared aliases. Resolve them against the matching tenant map in `render-inputs`. The public Worker API still accepts the original logical key. During upgrade the plane serves unambiguous bare keys used by retained legacy generations until the scoped revision is applied. An ambiguous legacy key is withheld. Publish the cell and check its ACK before relying on same-named keys across Workers on upgraded installations.
 
 The reference plane encrypts secret values in Postgres with AES-256-GCM
 (`enc:v1:<iv>:<tag>:<ciphertext>`) under the dedicated `PLANE_SECRETS_KEY`.
@@ -307,6 +426,20 @@ polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 | Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                    |
 | Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                  |
 | PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`           | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                       |
+
+Per-bucket R2 proxies accept an optional `backend` on creation. The supported types are `cloudflare-r2` and `s3`. Use `POST /r2/backend-tests` for preflight and `POST /r2/buckets/{name}/probe` for a retry or credential rotation. A ready proxy detaches asynchronously and preserves remote objects. [Request examples and operation results](r2-proxy-backends.zh-CN.md)
+
+New catalog KV namespaces and R2 buckets return `shared_storage: true`. Use
+the logical `namespace_id` or `bucket_name` in a Worker binding. Each new
+version pins the matching physical address used by cell operations in the
+same team and cell. Recreating a resource allocates a fresh physical ID.
+Deleting a resource referenced by a selected version or reactivating a
+version pinned to a retired resource returns 409.
+
+Legacy rows return `shared_storage: false`. Existing versions keep their
+original addresses. A name-based R2 binding or a logical KV binding can
+contain different data from the management browser. Inspect both stores
+before migrating. [Migration design](workers-api-parity.zh-CN.md#6-需要上游配合的实施方案)
 
 K2 streams are cell/team-scoped ownership records. The wrangler-facing
 stream name is display-only; version bindings must carry the server-minted
@@ -635,3 +768,44 @@ CI's `e2e-kind` job runs this on `ubuntu-24.04` with `helm/kind-action`. Scope:
 the **plane** on real Kubernetes networking. It does not deploy the four
 openflare runtime images or a workerd cell; the production cell overlay remains
 a render gate (`k8s` job) plus `vrt-k8s-check`.
+
+### Queues HTTP pull consumers
+
+Cells advertise `queueHttpPull`. A queue can have either a Worker consumer or
+an HTTP pull consumer. Conflicting configuration returns 409.
+
+| Method | Queue-relative path | Body                                                                           |
+| ------ | ------------------- | ------------------------------------------------------------------------------ |
+| POST   | `/consumer/http`    | `{enabled, max_retries?: 3, dead_letter_queue?: "failed-jobs"}`, retries 0–100 |
+| POST   | `/messages/pull`    | `{batch_size?: 5, visibility_timeout_ms?: 30000}`                              |
+| POST   | `/messages/ack`     | `{acks?: [{lease_id}], retries?: [{lease_id, delay_seconds?: 0}]}`             |
+
+Paths are under `/api/v1/cells/{cellId}/queues/{queueId}`. Each returns
+202 with `{data:{opId,channel:"cell"}}`. Read the terminal result through
+`GET /api/v1/cells/{cellId}/ops/{opId}?waitMs=12000`. A pull result contains
+`messages` and `message_backlog_count`. Each message includes `id`, an opaque
+`lease_id`, `timestamp_ms`, `attempts`, `body`, and content-type metadata.
+Text bodies are plain UTF-8. JSON and byte bodies are base64 encoded.
+
+Batch size is 1–100, visibility timeout is 1–43,200,000 milliseconds, retry
+delay is 0–86,400 seconds. Pull uses short polling against the queue and
+returns an empty batch when no messages are eligible. Unsettled messages
+are redelivered after visibility expires. Acknowledgements are permissive:
+a stale receipt returns success while leaving a newer delivery untouched.
+Each message has its own receipt. Duplicate delivery of a control-plane
+operation replays its durable result.
+
+The console supports enable/disable, pull, acknowledge, and retry. The Rust
+CLI uses the configured profile through `of queues consumer http add|remove`,
+`of queues pull`, and `of queues ack --file`. Set `--dead-letter-queue <name>`
+when adding or updating an HTTP consumer. The target is resolved within the
+source team and cell, and created automatically when missing. Self-targeting
+is rejected. Configured and pending transfer targets are protected from deletion.
+
+Dead-letter configuration requires `queueHttpDlq`. The background runtime
+forwards exhausted messages after visibility expiry, including after restart.
+Explicit retry at the retry limit also schedules forwarding. Destination
+failures preserve a durable source outbox and retry automatically. The target
+persists a receipt alongside the message before the source is removed.
+A repeated transfer cannot enqueue the message again after target consumption.
+Without a dead-letter queue, exhausted messages enter the local audit table.

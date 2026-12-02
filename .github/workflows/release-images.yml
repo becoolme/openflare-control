@@ -4,7 +4,7 @@ on:
   push:
     # Cutting a v* tag publishes the matching image set with no further
     # operator action: ghcr.io/<owner>/openflare-{host,provider,sql,
-    # cell-controller,plane,console,updater}:<tag>.
+    # cell-controller,plane,console,updater,git-runner,git-builder,cell-router,backup-runner}:<tag>.
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -19,13 +19,13 @@ on:
       rust_image:
         description: 'Pinned Rust builder image (name@sha256:...)'
         required: false
-        default: 'rust:1.93.0-bookworm@sha256:d0a4aa3ca2e1088ac0c81690914a0d810f2eee188197034edf366ed010a2b382'
+        default: 'rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6'
       debian_image:
         description: 'Pinned Debian runtime image (name@sha256:...)'
         required: false
         default: 'debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e'
       platform:
-        description: 'linux/amd64 or linux/arm64'
+        description: 'linux/amd64 only — arm64 requires a true multi-arch manifest pipeline (a single-arch build pushed to the canonical tag would overwrite the amd64 manifest)'
         required: false
         default: linux/amd64
 
@@ -36,9 +36,15 @@ permissions:
 jobs:
   images:
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.coords.outputs.tag }}
+      platform: ${{ steps.coords.outputs.platform }}
+      registry: ${{ steps.coords.outputs.registry }}
+      digests: ${{ steps.digests.outputs.record }}
     steps:
       - uses: actions/checkout@v4
       - name: Resolve release coordinates
+        id: coords
         env:
           IN_REGISTRY: ${{ inputs.registry }}
           IN_TAG: ${{ inputs.tag }}
@@ -51,11 +57,28 @@ jobs:
             # Tag pushes carry no inputs; the ref name is the release tag.
             echo "VRT_IMAGE_TAG=${IN_TAG:-$GITHUB_REF_NAME}"
             echo "VRT_PLATFORM=${IN_PLATFORM:-linux/amd64}"
-            echo "VRT_RUST_IMAGE=${IN_RUST:-rust:1.93.0-bookworm@sha256:d0a4aa3ca2e1088ac0c81690914a0d810f2eee188197034edf366ed010a2b382}"
+            if [ "${IN_PLATFORM:-linux/amd64}" != "linux/amd64" ]; then
+              echo "::error::only linux/amd64 is supported — single-arch arm64 pushes would overwrite the canonical amd64 manifest; multi-arch requires a dedicated pipeline"
+              exit 1
+            fi
+            echo "VRT_RUST_IMAGE=${IN_RUST:-rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6}"
             echo "VRT_DEBIAN_IMAGE=${IN_DEBIAN:-debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e}"
           } >> "$GITHUB_ENV"
+          # The release-assets job re-resolves nothing: the exact coordinates
+          # this build used travel as job outputs.
+          {
+            echo "tag=${IN_TAG:-$GITHUB_REF_NAME}"
+            echo "platform=${IN_PLATFORM:-linux/amd64}"
+            echo "registry=${IN_REGISTRY:-ghcr.io/becoolme}"
+          } >> "$GITHUB_OUTPUT"
       - name: Read the pinned openflare contract revision
         run: echo "CONTRACT_REV=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_ENV"
+      - name: Resolve the exact artifact-capable CLI pin
+        run: |
+          # This hard gate is the supply-chain boundary: while the pinned commit
+          # is only an intended upstream commit, no release train may be built by
+          # silently substituting a public unversioned `of` binary.
+          node scripts/release/resolve-openflare-cli-pin.mjs --require-fetchable >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           repository: becoolme/openflare
@@ -89,7 +112,16 @@ jobs:
       - name: Build and push the four cell images
         env:
           OPENFLARE_DIR: openflare
-        run: ./scripts/vrt-build-images.sh --push --tag "$VRT_IMAGE_TAG"
+        run: |
+          mkdir -p release-digests
+          ./scripts/vrt-build-images.sh --push --tag "$VRT_IMAGE_TAG" 2>&1 | tee /tmp/cell-images.log
+          grep '^IMAGE ' /tmp/cell-images.log >> release-digests/images.txt || true
+          # The digest record is only meaningful when complete: exactly the
+          # four cell images this script pushes.
+          if [ "$(wc -l < release-digests/images.txt | tr -d ' ')" != 4 ]; then
+            echo "FATAL: expected 4 cell image digests in the build output, found $(wc -l < release-digests/images.txt | tr -d ' ')" >&2
+            exit 1
+          fi
       - name: Build and push the plane image
         run: |
           docker buildx build --platform "$VRT_PLATFORM" \
@@ -99,7 +131,7 @@ jobs:
             --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
             -t "${VRT_REGISTRY}/openflare-plane:${VRT_IMAGE_TAG}" \
             --push --metadata-file /tmp/plane-meta.json .
-          node -e 'const m=require("/tmp/plane-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-plane@${m["containerimage.digest"]}\n`)'
+          node -e 'const m=require("/tmp/plane-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-plane@${m["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
       - name: Build and push the console image
         run: |
           docker buildx build --platform "$VRT_PLATFORM" \
@@ -109,7 +141,7 @@ jobs:
             --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
             -t "${VRT_REGISTRY}/openflare-console:${VRT_IMAGE_TAG}" \
             --push --metadata-file /tmp/console-meta.json .
-          node -e 'const c=require("/tmp/console-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-console@${c["containerimage.digest"]}\n`)'
+          node -e 'const c=require("/tmp/console-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-console@${c["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
 
       - name: Build and push the updater image
         run: |
@@ -120,4 +152,170 @@ jobs:
             --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
             -t "${VRT_REGISTRY}/openflare-updater:${VRT_IMAGE_TAG}" \
             --push --metadata-file /tmp/updater-meta.json .
-          node -e 'const u=require("/tmp/updater-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-updater@${u["containerimage.digest"]}\n`)'
+          node -e 'const u=require("/tmp/updater-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-updater@${u["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
+
+      - name: Build and push the git builder image
+        run: |
+          docker buildx build --platform "$VRT_PLATFORM" \
+            -f apps/git-runner/Dockerfile.builder \
+            --build-arg "OPENFLARE_VERSION=${VRT_IMAGE_TAG}" \
+            --build-arg "RUST_IMAGE=${VRT_RUST_IMAGE}" \
+            --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}" \
+            --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
+            --build-arg "OPENFLARE_CLI_COMMIT=${OPENFLARE_CLI_COMMIT}" \
+            --build-arg "OPENFLARE_CLI_REPOSITORY=${OPENFLARE_CLI_REPOSITORY}" \
+            -t "${VRT_REGISTRY}/openflare-git-builder:${VRT_IMAGE_TAG}" \
+            --push --metadata-file /tmp/git-builder-meta.json .
+          node -e 'const m=require("/tmp/git-builder-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-git-builder@${m["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
+
+      - name: Build and push the git runner image
+        run: |
+          docker buildx build --platform "$VRT_PLATFORM" \
+            -f apps/git-runner/Dockerfile \
+            --build-arg "OPENFLARE_VERSION=${VRT_IMAGE_TAG}" \
+            --build-arg "RUST_IMAGE=${VRT_RUST_IMAGE}" \
+            --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}" \
+            --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
+            --build-arg "OPENFLARE_CLI_COMMIT=${OPENFLARE_CLI_COMMIT}" \
+            --build-arg "OPENFLARE_CLI_REPOSITORY=${OPENFLARE_CLI_REPOSITORY}" \
+            -t "${VRT_REGISTRY}/openflare-git-runner:${VRT_IMAGE_TAG}" \
+            --push --metadata-file /tmp/git-runner-meta.json .
+          node -e 'const m=require("/tmp/git-runner-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-git-runner@${m["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
+
+      - name: Build and push the cell-router image
+        run: |
+          docker buildx build --platform "$VRT_PLATFORM" \
+            -f apps/cell-router/Dockerfile \
+            --build-arg "OPENFLARE_VERSION=${VRT_IMAGE_TAG}" \
+            --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}" \
+            --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
+            -t "${VRT_REGISTRY}/openflare-cell-router:${VRT_IMAGE_TAG}" \
+            --push --metadata-file /tmp/cell-router-meta.json .
+          node -e 'const c=require("/tmp/cell-router-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-cell-router@${c["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
+
+      - name: Build and push the backup-runner image
+        run: |
+          docker buildx build --platform "$VRT_PLATFORM" \
+            -f apps/backup-runner/Dockerfile \
+            --build-arg "OPENFLARE_VERSION=${VRT_IMAGE_TAG}" \
+            --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}" \
+            --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}" \
+            -t "${VRT_REGISTRY}/openflare-backup-runner:${VRT_IMAGE_TAG}" \
+            --push --metadata-file /tmp/backup-runner-meta.json .
+          node -e 'const c=require("/tmp/backup-runner-meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-backup-runner@${c["containerimage.digest"]}\n`)' | tee -a release-digests/images.txt
+
+      - name: Assemble the build digest record
+        id: digests
+        run: |
+          # Eleven images make up the release train: four cell images plus
+          # plane, console, updater, git-builder, git-runner, cell-router
+          # and backup-runner. An incomplete record must never
+          # masquerade as the train's digest list.
+          count=$(grep -c '^IMAGE ' release-digests/images.txt || true)
+          if [ "$count" != 11 ]; then
+            echo "FATAL: expected 11 recorded image digests, found $count" >&2
+            exit 1
+          fi
+          {
+            echo "# openflare release-train image digests"
+            echo "# tag: ${VRT_IMAGE_TAG}"
+            echo "# platform: ${VRT_PLATFORM}"
+            echo "# registry: ${VRT_REGISTRY}"
+            echo "# Recorded from this build's own buildx metadata — digests are"
+            echo "# never re-resolved from mutable tags after the push."
+            sed 's/^IMAGE //' release-digests/images.txt
+          } > /tmp/image-digests.txt
+          cat /tmp/image-digests.txt
+          # The record is a handful of short lines — it travels to the
+          # release-assets job as a job output, which survives partial
+          # re-runs, unlike run-attempt-scoped artifact names.
+          {
+            echo 'record<<EOF_IMAGE_DIGESTS'
+            cat /tmp/image-digests.txt
+            echo 'EOF_IMAGE_DIGESTS'
+          } >> "$GITHUB_OUTPUT"
+
+  # The installer asset contract (docs/one-click-installation.zh-CN.md §11.1,
+  # §17): every stable release publishes a self-contained install.sh plus
+  # install.sh.sha256, aligned with the compose file, image tags and updater
+  # expectations of the same tag. This job exists separately from `images`
+  # for two reasons: assets are published strictly after successful image
+  # publication (an installer must never name images that do not exist), and
+  # the release-writing token is scoped to this job alone — the image build
+  # keeps running with read-only contents permission.
+  release-assets:
+    needs: images
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    # Only a tag-triggered build whose image tag IS the checked-out tag can
+    # publish aligned assets: a dispatch with an overridden tag would embed
+    # one tag into another tag's installer content. arm64 auxiliary builds
+    # never republish — the bundle is platform-independent and the canonical
+    # amd64 run owns the release assets — and neither do custom-registry
+    # builds: the installer/compose/updater contract is defined against the
+    # canonical release train, so a fork-registry digest record must never
+    # clobber it.
+    if: github.ref_type == 'tag' && needs.images.outputs.tag == github.ref_name && needs.images.outputs.platform == 'linux/amd64' && needs.images.outputs.registry == 'ghcr.io/becoolme'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gate on the stable release contract
+        id: gate
+        env:
+          TAG: ${{ needs.images.outputs.tag }}
+        run: |
+          if [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "stable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "stable=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$TAG is not a strict stable release tag — publishing images only, no installer assets"
+          fi
+      - name: Package the self-contained installer
+        if: steps.gate.outputs.stable == 'true'
+        env:
+          TAG: ${{ needs.images.outputs.tag }}
+        run: |
+          # --git-ref reads the installer sources from the tagged git blobs,
+          # so the bundle is provably built from the tag's own content.
+          node scripts/release/package-installer.mjs --tag "$TAG" --git-ref "$GITHUB_SHA" --out dist/release-assets
+      - name: Collect the build digest record
+        if: steps.gate.outputs.stable == 'true'
+        env:
+          DIGEST_RECORD: ${{ needs.images.outputs.digests }}
+        run: |
+          if [ -z "$DIGEST_RECORD" ]; then
+            echo 'FATAL: the images job produced no digest record' >&2
+            exit 1
+          fi
+          printf '%s\n' "$DIGEST_RECORD" > dist/release-assets/image-digests.txt
+      - name: Publish the release assets
+        if: steps.gate.outputs.stable == 'true'
+        env:
+          TAG: ${{ needs.images.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            {
+              echo 'Assets:'
+              echo ''
+              echo '- `install.sh` / `install.sh.sha256` — self-contained installer bundle for exactly this release tag (`bash install.sh`; verify with `sha256sum -c install.sh.sha256`). The sha256 is a transport/TOFU integrity check — corruption and asset-mismatch detection, not a supply-chain signature.'
+              echo '- `image-digests.txt` — digests of the release-train images recorded from this build'"'"'s own metadata.'
+            } > /tmp/release-notes.md
+            gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md
+          fi
+          cd dist/release-assets
+          gh release upload "$TAG" install.sh install.sh.sha256 image-digests.txt --clobber
+      - name: Assert the asset contract is published
+        if: steps.gate.outputs.stable == 'true'
+        env:
+          TAG: ${{ needs.images.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for required in install.sh install.sh.sha256 image-digests.txt; do
+            if ! grep -qx "$required" <<< "$assets"; then
+              echo "FATAL: release $TAG is missing asset $required after upload" >&2
+              exit 1
+            fi
+          done
+          echo "release assets published for $TAG — deep verification: node scripts/cut-release.mjs $TAG --verify"

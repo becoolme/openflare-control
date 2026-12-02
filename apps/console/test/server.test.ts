@@ -29,4 +29,16 @@ describe('console proxy surface', () => {
     expect(source).toContain('x-openflare-console-request')
     expect(source).not.toContain('/var/run/docker.sock')
   })
+
+  it('snapshots the control plane before forwarding an update start, failing closed', () => {
+    expect(source).toContain('runPreUpgradeBackup')
+    expect(source).toContain('`${planeUrl}/api/v1/backups`')
+    expect(source).toContain("kind: 'pre-upgrade'")
+    expect(source).toContain('PRE_UPGRADE_BACKUP_FAILED')
+    expect(source).toContain('409')
+    // bounded wait — the hook must never hang the console request forever
+    expect(source).toContain('8 * 60_000')
+    // only the update-start target triggers the snapshot, not status/check
+    expect(source).toContain("update.upstream === '/v1/update'")
+  })
 })

@@ -10,11 +10,13 @@
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import { setImmediate } from 'node:timers'
+import { evaluateTargetAdmission } from './lib/admission.mjs'
 import { JobStore, jobSummary, serializeJob } from './lib/jobs.mjs'
 import { queryReleaseUpdate, UpdateCheckError } from './lib/registry.mjs'
+import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
 import { compareStableVersions, isStableVersion } from './lib/semver.mjs'
 import { performUpdate } from './lib/update.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
@@ -39,12 +41,47 @@ if (token.length < 32) throw new Error('OPENFLARE_UPDATER_TOKEN must be at least
 
 const registry = process.env.OPENFLARE_REGISTRY ?? 'ghcr.io/becoolme'
 const repoDir = process.env.OPENFLARE_REPO_DIR ?? '/openflare'
+// OPENFLARE_STATE_DIR is deliberately container-internal job state (/state).
+// Host configuration is a separate, explicit path contract.
 const stateDir = process.env.OPENFLARE_STATE_DIR ?? '/state'
 const composeFile = process.env.OPENFLARE_COMPOSE_FILE ?? 'docker-compose.all-in-one.yml'
+const envFile = process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
+const configRoot = process.env.OPENFLARE_CONFIG_ROOT ?? null
+if (!isAbsolute(envFile)) throw new Error('OPENFLARE_ENV_FILE must be an absolute path')
+if (configRoot !== null && !isAbsolute(configRoot)) {
+  throw new Error('OPENFLARE_CONFIG_ROOT must be an absolute path')
+}
 const store = new JobStore(stateDir)
 await mkdir(stateDir, { recursive: true, mode: 0o700 })
 await store.init()
 const lastCheckFile = join(stateDir, 'last-check.json')
+
+/** The self-refresh handoff is deliberately not waited on by the job that
+ *  launches it, so the truth about it is evaluated from durable evidence:
+ *  the newest job that recorded updaterRefresh state, plus the completion
+ *  marker the helper writes into this same state volume. */
+async function selfRefreshStatus() {
+  const refreshJob = (await store.list()).find((job) => job?.updaterRefresh)
+  if (!refreshJob) return null
+  const evaluation = await evaluateSelfRefresh(refreshJob.updaterRefresh)
+  if (!evaluation) return null
+  return { jobId: refreshJob.id, targetVersion: refreshJob.targetVersion, ...evaluation }
+}
+
+// Boot-time surfacing: the first truth about the handoff is told in the
+// container log even before anyone polls the API. A non-verified state is
+// a warning, not a crash — the update surface must stay up to show it.
+try {
+  const bootRefresh = await selfRefreshStatus()
+  if (bootRefresh && bootRefresh.state !== 'verified' && bootRefresh.state !== 'pending') {
+    console.error(`[openflare-updater] WARNING — ${bootRefresh.summary} (job ${bootRefresh.jobId})`)
+  }
+} catch (error) {
+  console.error(
+    '[openflare-updater] self-refresh evaluation failed (non-fatal):',
+    error instanceof Error ? error.message : error
+  )
+}
 
 const expectedAuth = Buffer.from(`Bearer ${token}`)
 const authorized = (req) => {
@@ -97,7 +134,7 @@ async function writeLastCheck(check) {
 
 async function currentVersionInfo() {
   try {
-    return await detectConfiguredVersion(repoDir, composeFile)
+    return await detectConfiguredVersion(repoDir, composeFile, envFile)
   } catch (error) {
     return {
       version: null,
@@ -151,6 +188,7 @@ async function statusPayload() {
     checkedAt: lastCheck?.checkedAt ?? null,
     support: supportFor(versionInfo),
     job: jobSummary(job),
+    updaterSelfRefresh: await selfRefreshStatus(),
   }
 }
 
@@ -203,8 +241,61 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    const acknowledgeMatch = /^\/v1\/jobs\/([a-z0-9-]+)\/acknowledge-interrupted$/.exec(
+      url.pathname
+    )
+    if (req.method === 'POST' && acknowledgeMatch) {
+      const body = await readJsonBody(req)
+      const job = await store.get(acknowledgeMatch[1])
+      if (!job) {
+        fail(res, 404, 'JOB_NOT_FOUND', 'update job not found')
+        return
+      }
+      if (job.status !== 'INTERRUPTED') {
+        fail(
+          res,
+          409,
+          'JOB_NOT_INTERRUPTED',
+          `update job ${job.id} is ${job.status}, not INTERRUPTED — there is no interruption to acknowledge`
+        )
+        return
+      }
+      if (body.confirmJobId !== job.id) {
+        fail(
+          res,
+          400,
+          'CONFIRMATION_REQUIRED',
+          'confirmJobId must exactly match the id of the interrupted job being acknowledged'
+        )
+        return
+      }
+      await store.acknowledgeInterruption(job)
+      ok(res, {
+        job: serializeJob(await store.get(job.id)),
+        notice:
+          'interruption acknowledged: by this acknowledgment the operator asserts they have manually inspected the deployment and repaired or verified its state; the updater does not and cannot verify that. The job keeps its INTERRUPTED status as truthful history but no longer blocks new updates.',
+      })
+      return
+    }
+
     if (req.method === 'POST' && url.pathname === '/v1/update') {
       const body = await readJsonBody(req)
+      // Fail closed on an unresolved interruption before any other check: a
+      // job interrupted mid-update means the deployment may be half-applied,
+      // and no mutating update may start until the operator has inspected the
+      // deployment and explicitly acknowledged the interruption. This gate is
+      // deliberately ahead of the support/target validation so the block is
+      // never masked by a secondary error.
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} (target ${interrupted.targetVersion}) was interrupted mid-update — the updater restarted while it was active — so the deployment may be in a half-applied state. Inspect and repair the deployment manually, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before starting another update. Acknowledgment is the operator's assertion that manual inspection/repair happened; it is not verified.`
+        )
+        return
+      }
       const versionInfo = await currentVersionInfo()
       const support = supportFor(versionInfo)
       if (!support.supported) {
@@ -215,53 +306,60 @@ const server = createServer(async (req, res) => {
         fail(res, 409, 'UPDATE_ALREADY_RUNNING', 'an update job is already active')
         return
       }
-
-      let target = typeof body.targetVersion === 'string' ? body.targetVersion : null
-      if (!target) {
-        const check = await readLastCheck()
-        target = check?.latestVersion ?? null
-      }
-      if (!target || !isStableVersion(target)) {
-        fail(res, 400, 'TARGET_INVALID', 'targetVersion must be a stable vX.Y.Z release tag')
-        return
-      }
-      if (compareStableVersions(target, versionInfo.version) <= 0) {
-        fail(res, 409, 'TARGET_NOT_NEWER', 'in-panel update only upgrades to a newer release')
-        return
-      }
-      if (body.confirmTarget !== target) {
-        fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmTarget must exactly match targetVersion')
-        return
-      }
-
-      // Do not trust a stale UI check for a mutating operation. Re-query the
-      // registry now and only allow the newest complete release-train tag; a
-      // tag missing from any published OpenFlare image can never be started.
-      let fresh
-      try {
-        fresh = await writeLastCheck(
-          await queryReleaseUpdate({ registry, currentVersion: versionInfo.version })
-        )
-      } catch (error) {
-        const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
-        fail(res, 502, code, error instanceof Error ? error.message : String(error))
-        return
-      }
-      if (fresh.latestVersion !== target) {
-        fail(
-          res,
-          409,
-          'TARGET_NOT_COMPLETE_RELEASE',
-          'targetVersion is not the newest tag present on every OpenFlare release image'
-        )
-        return
-      }
-
+      // Acquire the start mutex synchronously — before the first validation
+      // await — and hold it until the job row exists. Otherwise two
+      // concurrent requests both pass the check above, both await the
+      // registry, and both mutate the same checkout/env/containers.
       starting = true
       try {
+        let target = typeof body.targetVersion === 'string' ? body.targetVersion : null
+        if (!target) {
+          const check = await readLastCheck()
+          target = check?.latestVersion ?? null
+        }
+        if (!target || !isStableVersion(target)) {
+          fail(res, 400, 'TARGET_INVALID', 'targetVersion must be a stable vX.Y.Z release tag')
+          return
+        }
+        if (body.confirmTarget !== target) {
+          fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmTarget must exactly match targetVersion')
+          return
+        }
+
+        // Do not trust a stale UI check for a mutating operation. Re-query the
+        // registry now: a normal upgrade may only start the newest complete
+        // release-train tag, and even the recovery resume (same-target retry
+        // of an interrupted convergence) still requires the target to be
+        // present on every published OpenFlare image.
+        let queried
+        try {
+          queried = await queryReleaseUpdate({ registry, currentVersion: versionInfo.version })
+          await writeLastCheck(queried)
+        } catch (error) {
+          const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
+          fail(res, 502, code, error instanceof Error ? error.message : String(error))
+          return
+        }
+        const admission = evaluateTargetAdmission({
+          target,
+          currentVersion: versionInfo.version,
+          latestJob: await store.latest(),
+          latestVersion: queried.latestVersion,
+          tagsByImage: queried.tagsByImage,
+        })
+        if (!admission.allowed) {
+          fail(res, 409, admission.code, admission.message)
+          return
+        }
+
         const job = await store.create(target)
         setImmediate(() => {
-          void performUpdate(job, store, { repoDir, composeFile })
+          void performUpdate(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            ...(configRoot === null ? {} : { configRoot }),
+          })
         })
         ok(res, { job: serializeJob(job) }, 202)
       } finally {

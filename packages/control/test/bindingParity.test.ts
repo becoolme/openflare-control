@@ -163,18 +163,30 @@ describe('flagship model', () => {
 })
 
 describe('version-scoped worker fields', () => {
-  it('typed vars and version metadata become json bindings', () => {
+  it('typed variables and native version metadata have distinct wire shapes', () => {
     const payload = build(
-      worker({ jsonVars: { LIMIT: 5, FLAGS: { a: true } }, versionMetadata: 'META' })
+      worker({
+        jsonVars: { LIMIT: 5, FLAGS: { a: true } },
+        versionMetadata: 'META',
+        tag: 'release',
+        changedAt: new Date('2026-01-01T00:00:00Z'),
+      })
     ).payload
     const bindings = payload.tenants[0]!.workers[0]!.bindings as Record<string, unknown>[]
     expect(bindings).toContainEqual({ type: 'json', name: 'LIMIT', value: '5' })
     expect(bindings).toContainEqual({ type: 'json', name: 'FLAGS', value: '{"a":true}' })
-    expect(bindings).toContainEqual({
-      type: 'json',
-      name: 'META',
-      value: expect.stringContaining('"id":"v-1"'),
+    expect(bindings).toContainEqual({ type: 'versionMetadata', name: 'META' })
+    expect(payload.tenants[0]!.workers[0]!.activeVersion).toMatchObject({
+      tag: 'release',
+      createdAt: '2026-01-01T00:00:00.000Z',
     })
+  })
+
+  it('checks the UTF-8 wire bound on version metadata tags', () => {
+    const allowed = build(worker({ versionMetadata: 'META', tag: '雪'.repeat(42) }))
+    expect(allowed.excluded).toHaveLength(0)
+    const rejected = build(worker({ versionMetadata: 'META', tag: '雪'.repeat(43) }))
+    expect(rejected.excluded[0]?.reason).toContain('activeVersion.tag')
   })
 
   it('tail consumers must be same-tenant workers and are deduped', () => {

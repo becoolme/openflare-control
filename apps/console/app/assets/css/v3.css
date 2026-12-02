@@ -25,7 +25,7 @@
   background: var(--s2);
 }
 .tbl tr.sel td {
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--sel);
 }
 .tbl tr.sel td:first-child {
   box-shadow: inset 2px 0 0 var(--accent);
@@ -58,7 +58,7 @@
   gap: 8px;
   height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--b1);
+  border: 1px solid var(--b-input, var(--b1));
   border-radius: 8px;
   background: var(--s1);
   color: var(--t3);
@@ -125,7 +125,7 @@
   font-family: 'Geist Mono', monospace;
   font-size: 12px;
   line-height: 1.75;
-  background: #0b0b0d;
+  background: var(--tail-bg);
   border: 1px solid var(--b1);
   border-radius: 10px;
   padding: 12px 14px;
@@ -192,7 +192,7 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  color: #09090b;
+  color: var(--on-accent);
 }
 .cb.on {
   background: var(--accent);
@@ -242,12 +242,12 @@
 }
 .sw.on::after {
   left: 16px;
-  background: #09090b;
+  background: var(--on-accent);
 }
 .scrim {
   position: absolute;
   inset: 0;
-  background: rgba(5, 5, 6, 0.66);
+  background: var(--scrim);
   backdrop-filter: blur(2px);
   z-index: 8;
 }
@@ -258,7 +258,7 @@
   display: flex;
   padding: 16px;
   overflow-y: auto;
-  background: rgba(5, 5, 6, 0.66);
+  background: var(--scrim);
   backdrop-filter: blur(2px);
 }
 /* Inside the fixed backdrop the dialog re-centers with auto margins, which
@@ -393,31 +393,31 @@
   letter-spacing: 0.03em;
 }
 .bnd.kv b {
-  color: #5eb0ff;
+  color: var(--info);
 }
 .bnd.d1 b {
-  color: #c6f432;
+  color: var(--accent);
 }
 .bnd.r2 b {
-  color: #ff9a4d;
+  color: var(--org);
 }
 .bnd.q b {
-  color: #b69cff;
+  color: var(--vio);
 }
 .bnd.do b {
-  color: #3dd68c;
+  color: var(--ok);
 }
 .bnd.hd b {
-  color: #f5b83d;
+  color: var(--gold);
 }
 .bnd.wf b {
-  color: #ff7ac6;
+  color: var(--pink);
 }
 .bnd.sv b {
   color: var(--t2);
 }
 .bnd.as b {
-  color: #7dd3fc;
+  color: var(--sky);
 }
 .pico {
   width: 32px;
@@ -503,7 +503,7 @@
   gap: 5px;
   font-family: 'Geist Mono', monospace;
   font-size: 10.5px;
-  color: #ff9a4d;
+  color: var(--org);
   border: 1px dashed rgba(255, 122, 26, 0.5);
   border-radius: 5px;
   padding: 1px 6px;

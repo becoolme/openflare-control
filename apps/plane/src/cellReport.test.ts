@@ -106,7 +106,7 @@ describe('aggregateMetrics', () => {
         exceptions: 0,
         requestBytes: 200,
         responseBytes: 400,
-        inflight: 0,
+        inflight: 2,
         latency: { p50: 5, p99: 50 },
       },
     ])

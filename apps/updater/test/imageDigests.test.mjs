@@ -1,0 +1,108 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { chmod, mkdtemp, readFile, stat, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  digestFromRepositoryDigest,
+  formatImageDigestRecord,
+  imageReferenceRepository,
+  inspectImageDigestEvidence,
+  selectRepositoryDigest,
+  writeImageDigestRecordAtomic,
+} from '../lib/imageDigests.mjs'
+
+const digestA = 'a'.repeat(64)
+const digestB = 'b'.repeat(64)
+
+test('imageReferenceRepository strips tags and digests without confusing registry ports', () => {
+  assert.equal(imageReferenceRepository('postgres:16'), 'postgres')
+  assert.equal(
+    imageReferenceRepository('localhost:5555/openflare-plane:v1.2.3'),
+    'localhost:5555/openflare-plane'
+  )
+  assert.equal(
+    imageReferenceRepository('ghcr.io/becoolme/openflare-plane@sha256:abc'),
+    'ghcr.io/becoolme/openflare-plane'
+  )
+})
+
+test('selectRepositoryDigest chooses exact or normalized repository evidence and fails ambiguity', () => {
+  assert.equal(
+    selectRepositoryDigest('localhost:5555/openflare-plane:v1.2.3', [
+      `localhost:5555/openflare-plane@sha256:${digestA}`,
+    ]),
+    `localhost:5555/openflare-plane@sha256:${digestA}`
+  )
+  assert.equal(
+    selectRepositoryDigest('postgres:16', [`postgres@sha256:${digestA}`]),
+    `postgres@sha256:${digestA}`
+  )
+  assert.equal(
+    selectRepositoryDigest('postgres:16', [`docker.io/library/postgres@sha256:${digestA}`]),
+    `docker.io/library/postgres@sha256:${digestA}`
+  )
+  assert.throws(
+    () =>
+      selectRepositoryDigest('example/app:v1', [
+        `other/app@sha256:${digestA}`,
+        `another/app@sha256:${digestB}`,
+      ]),
+    /no repository digest matches/
+  )
+  assert.throws(() => selectRepositoryDigest('example/app:v1', []), /no repository digest/)
+})
+
+test('inspectImageDigestEvidence deduplicates images and returns exact digest evidence', async () => {
+  const inspected = []
+  const entries = await inspectImageDigestEvidence(
+    ['localhost:5555/openflare-plane:v1.2.3', 'localhost:5555/openflare-plane:v1.2.3'],
+    async (cmd, args) => {
+      inspected.push({ cmd, args })
+      return {
+        stdout: `${JSON.stringify([`localhost:5555/openflare-plane@sha256:${digestA}`])}\n`,
+        stderr: '',
+      }
+    }
+  )
+  assert.equal(inspected.length, 1)
+  assert.deepEqual(inspected[0].args.slice(0, 3), [
+    'image',
+    'inspect',
+    'localhost:5555/openflare-plane:v1.2.3',
+  ])
+  assert.deepEqual(entries, [
+    {
+      image: 'localhost:5555/openflare-plane:v1.2.3',
+      repositoryDigest: `localhost:5555/openflare-plane@sha256:${digestA}`,
+      digest: `sha256:${digestA}`,
+    },
+  ])
+  assert.equal(digestFromRepositoryDigest(entries[0].repositoryDigest), `sha256:${digestA}`)
+})
+
+test('digest records use the installer-compatible image plus repository-digest format', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-digests-'))
+  const file = join(dir, 'image-digests.txt')
+  const entries = [
+    {
+      image: 'postgres:16',
+      repositoryDigest: `postgres@sha256:${digestA}`,
+      digest: `sha256:${digestA}`,
+    },
+  ]
+  assert.equal(formatImageDigestRecord(entries), `postgres:16 postgres@sha256:${digestA}\n`)
+
+  await writeImageDigestRecordAtomic(file, entries)
+  assert.equal(await readFile(file, 'utf8'), `postgres:16 postgres@sha256:${digestA}\n`)
+  assert.equal((await stat(file)).mode & 0o777, 0o644)
+
+  await writeFile(file, 'old\n')
+  await chmod(file, 0o600)
+  await writeImageDigestRecordAtomic(file, entries)
+  assert.equal((await stat(file)).mode & 0o777, 0o600)
+
+  const link = join(dir, 'linked-digests.txt')
+  await symlink(file, link)
+  await assert.rejects(writeImageDigestRecordAtomic(link, entries), /refusing to replace symlink/)
+})

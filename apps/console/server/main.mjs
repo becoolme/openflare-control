@@ -107,6 +107,21 @@ function sendFile(req, res, file, status = 200) {
 }
 
 const proxy = createProxy({ planeUrl, adminToken })
+const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true })
+
+// Basic-auth browsers resend credentials cross-site. A custom header is not
+// something a simple cross-site form can add, so every ambient-privileged
+// mutation through the console must explicitly mark itself as console-issued.
+const hasConsoleRequestHeader = (req) => req.headers['x-openflare-console-request'] === '1'
+const mutationMethod = (req) => !['GET', 'HEAD'].includes((req.method ?? 'GET').toUpperCase())
+const sendCsrfRequired = (res) => {
+  res.writeHead(403, { 'content-type': 'application/json' }).end(
+    JSON.stringify({
+      error: { code: 'CSRF_REQUIRED', message: 'missing console request header' },
+    })
+  )
+}
+
 const updateProxy =
   updaterUrl && updaterToken
     ? createProxy({
@@ -118,6 +133,49 @@ const updateProxy =
       })
     : null
 
+/**
+ * Pre-upgrade backup orchestration. The official update path snapshots the
+ * control plane before the updater touches anything: enqueue through the
+ * plane's backup queue, poll the job row, fail closed if the backup cannot
+ * be produced. A failed backup aborts the upgrade with an honest error —
+ * upgrading without a restore point is the operator's explicit decision,
+ * never a silent default. Operators calling the updater API directly bypass
+ * this by construction; the guarantee covers the console path.
+ */
+const runPreUpgradeBackup = async () => {
+  const headers = {
+    authorization: `Bearer ${adminToken}`,
+    'content-type': 'application/json',
+  }
+  const enqueue = await fetch(`${planeUrl}/api/v1/backups`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ kind: 'pre-upgrade' }),
+  })
+  if (!enqueue.ok) {
+    const text = await enqueue.text().catch(() => '')
+    return {
+      ok: false,
+      error: `backup enqueue failed: HTTP ${enqueue.status} ${text.slice(0, 200)}`,
+    }
+  }
+  const { data } = await enqueue.json()
+  const deadline = Date.now() + 8 * 60_000
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 2000))
+    const list = await fetch(`${planeUrl}/api/v1/backups`, { headers })
+    if (!list.ok) continue
+    const jobs = (await list.json())?.data?.backups ?? []
+    const job = jobs.find((j) => j.id === data.id)
+    if (!job) continue
+    if (job.status === 'done') return { ok: true, job }
+    if (job.status === 'failed') {
+      return { ok: false, error: `pre-upgrade backup failed: ${job.error ?? 'unknown error'}` }
+    }
+  }
+  return { ok: false, error: 'pre-upgrade backup timed out after 8 minutes' }
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = req.url ?? '/'
@@ -125,7 +183,63 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
       return
     }
+    // Forward personal and Worker credentials to the plane for scoped authorization.
+    const authorization = req.headers.authorization ?? ''
+    const bearerTarget =
+      /^Bearer of[wm]_[0-9a-f]{64}$/.test(authorization) && authorization !== 'Bearer ' + adminToken
+        ? proxyTarget(url)
+        : null
+    if (bearerTarget) {
+      await scopedProxy(req, res, bearerTarget)
+      return
+    }
     if (wantsAuth(req)) {
+      const memberBasic =
+        authorization.startsWith('Basic ') &&
+        /^[a-z][a-z0-9_-]{0,62}:ofm_[0-9a-f]{64}$/.test(
+          Buffer.from(authorization.slice(6), 'base64').toString('utf8')
+        )
+      if (memberBasic) {
+        const target = proxyTarget(url)
+        if (target) {
+          if (mutationMethod(req) && !hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+          return await scopedProxy(req, res, target)
+        }
+        const path = new URL(url, 'http://console.local').pathname
+        if (mutationMethod(req) || path.startsWith('/api/')) {
+          res.writeHead(403).end('forbidden')
+          return
+        }
+        const identity = await fetch(planeUrl + '/api/v1/identity', {
+          headers: { authorization },
+          redirect: 'manual',
+        })
+        await identity.body?.cancel()
+        if (identity.ok) {
+          if (
+            path === '/workspace' ||
+            path === '/workspace/' ||
+            path.startsWith('/_nuxt/') ||
+            path === '/favicon.ico'
+          ) {
+            const file = safePath(url)
+            if (file && sendFile(req, res, file)) return
+            if (path === '/workspace' || path === '/workspace/') {
+              if (
+                sendFile(req, res, join(publicDir, '200.html')) ||
+                sendFile(req, res, join(publicDir, 'index.html'))
+              )
+                return
+            }
+            res.writeHead(404).end()
+          } else res.writeHead(302, { location: '/workspace', 'cache-control': 'no-store' }).end()
+          return
+        }
+        if (identity.status !== 401) {
+          res.writeHead(503).end('identity service unavailable')
+          return
+        }
+      }
       res
         .writeHead(401, { 'www-authenticate': 'Basic realm="openflare-console"' })
         .end('unauthorized')
@@ -133,16 +247,10 @@ const server = createServer(async (req, res) => {
     }
     const update = updateTarget(url, req.method ?? 'GET')
     if (update) {
-      // Basic-auth browsers resend credentials cross-site. A custom header is
-      // not something a simple cross-site form can add, so requiring it keeps
-      // the privileged update mutation non-ambient; the target itself still
-      // requires exact release confirmation server-side.
-      if (update.mutation && req.headers['x-openflare-console-request'] !== '1') {
-        res.writeHead(403, { 'content-type': 'application/json' }).end(
-          JSON.stringify({
-            error: { code: 'CSRF_REQUIRED', message: 'missing console request header' },
-          })
-        )
+      // The update target itself still requires exact release confirmation
+      // server-side; the custom header keeps the proxied mutation non-ambient.
+      if (update.mutation && !hasConsoleRequestHeader(req)) {
+        sendCsrfRequired(res)
         return
       }
       if (!updateProxy) {
@@ -157,11 +265,29 @@ const server = createServer(async (req, res) => {
         )
         return
       }
+      if (update.upstream === '/v1/update') {
+        const backup = await runPreUpgradeBackup()
+        if (!backup.ok) {
+          res.writeHead(409, { 'content-type': 'application/json' }).end(
+            JSON.stringify({
+              error: {
+                code: 'PRE_UPGRADE_BACKUP_FAILED',
+                message: `${backup.error} — the update was NOT started. Resolve the backup failure first, or update through the updater API directly accepting the risk.`,
+              },
+            })
+          )
+          return
+        }
+      }
       await updateProxy(req, res, update.upstream)
       return
     }
     const target = proxyTarget(url)
     if (target) {
+      if (mutationMethod(req) && !hasConsoleRequestHeader(req)) {
+        sendCsrfRequired(res)
+        return
+      }
       await proxy(req, res, target)
       return
     }

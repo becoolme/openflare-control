@@ -1,0 +1,164 @@
+import { loadConfig } from './lib/config.mjs'
+import { executeBackup, sweepRetention } from './lib/backup.mjs'
+import { uploadToS3 } from './lib/s3.mjs'
+import { mkdir } from 'node:fs/promises'
+
+/**
+ * backup-runner composition. Pull model like every OpenFlare integration:
+ * the loop claims queued jobs from the plane, executes them against local
+ * binaries and read-only state mounts, reports the outcome. The scheduled
+ * cadence is a second flow into the same queue — there is exactly one
+ * execution path, so serialization is the plane's queue invariant rather
+ * than a local discipline.
+ */
+const config = loadConfig()
+await mkdir(config.backupDir, { recursive: true })
+
+const api = async (method, path, body) => {
+  const res = await fetch(`${config.planeUrl}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${config.backupToken}`,
+      'content-type': 'application/json',
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const json = await res.json().catch(() => null)
+  if (!res.ok) {
+    const error = new Error(`plane ${method} ${path}: HTTP ${res.status}`)
+    error.status = res.status
+    error.body = json
+    throw error
+  }
+  return json?.data
+}
+
+let executing = false
+
+async function executeOne(job) {
+  executing = true
+  try {
+    const artifact = await executeBackup({ config, kind: job.kind, jobId: job.id })
+    // Offsite copies are dynamic: the destination set is pulled fresh for
+    // every job, so operator changes through the console apply to the very
+    // next backup without touching this service. Uploads run concurrently
+    // and report per destination — the artifact decides done/failed, while
+    // a failing target neither blocks nor hides the others; its red row is
+    // the honest signal the operator acts on.
+    let uploads = []
+    try {
+      const destinations =
+        (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
+      uploads = await Promise.all(
+        destinations.map(async (dest) => {
+          try {
+            const uploaded = await uploadToS3(
+              {
+                endpoint: dest.endpoint,
+                bucket: dest.bucket,
+                accessKey: dest.accessKey,
+                secretKey: dest.secretKey,
+                region: dest.region,
+                prefix: dest.prefix,
+              },
+              `${config.backupDir}/${artifact.file}`,
+              artifact.file
+            )
+            console.log(
+              `[backup-runner] job ${job.id}: uploaded to '${dest.name}' s3://${dest.bucket}/${uploaded.key}`
+            )
+            return { destinationId: dest.id, name: dest.name, status: 'done', key: uploaded.key }
+          } catch (error) {
+            const message = error instanceof Error ? error.message.slice(0, 500) : String(error)
+            console.error(
+              `[backup-runner] job ${job.id}: upload to '${dest.name}' failed: ${message}`
+            )
+            return { destinationId: dest.id, name: dest.name, status: 'failed', error: message }
+          }
+        })
+      )
+    } catch (error) {
+      // The destination LIST failing is not a backup failure — the artifact
+      // exists locally. Report zero uploads and let the log carry the why.
+      console.error(`[backup-runner] job ${job.id}: destination fetch failed: ${error.message}`)
+    }
+    await api('POST', `/api/internal/backup/jobs/${job.id}/complete`, {
+      outcome: 'done',
+      artifact,
+      uploads,
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message.slice(0, 2000) : String(error)
+    console.error(`[backup-runner] job ${job.id} failed: ${message}`)
+    await api('POST', `/api/internal/backup/jobs/${job.id}/complete`, {
+      outcome: 'failed',
+      error: message,
+    }).catch((reportError) => {
+      console.error(
+        `[backup-runner] job ${job.id}: failure report itself failed: ${reportError.message}`
+      )
+    })
+  } finally {
+    executing = false
+  }
+  // Retention follows every attempt: artifact files pruned here, rows dropped
+  // plane-side through the internal API (job ids ride in the filenames).
+  try {
+    const pruned = await sweepRetention({
+      backupDir: config.backupDir,
+      retentionCount: config.retentionCount,
+    })
+    for (const name of pruned) {
+      const m = /-(?:manual|scheduled|pre-upgrade)-([0-9a-f]{26})\.tar\.gz$/.exec(name)
+      if (m) {
+        await api('DELETE', `/api/internal/backup/jobs/${m[1]}`).catch(() => {})
+      }
+    }
+  } catch (error) {
+    console.error(`[backup-runner] retention sweep failed: ${error.message}`)
+  }
+}
+
+async function pollOnce() {
+  if (executing) return
+  let claimed
+  try {
+    claimed = await api('POST', '/api/internal/backup/jobs/claim')
+  } catch (error) {
+    console.error(`[backup-runner] claim poll failed: ${error.message}`)
+    return
+  }
+  if (claimed?.job) await executeOne(claimed.job)
+}
+
+// Scheduled cadence: enqueue through the same queue. A 409 means a job is
+// already active — the cadence simply yields to it, nothing is lost.
+async function scheduleTick() {
+  try {
+    await api('POST', '/api/internal/backup/jobs', { kind: 'scheduled' })
+    console.log('[backup-runner] scheduled backup enqueued')
+  } catch (error) {
+    if (error.status !== 409) {
+      console.error(`[backup-runner] scheduled enqueue failed: ${error.message}`)
+    }
+  }
+}
+
+const pollTimer = setInterval(() => void pollOnce(), config.pollIntervalMs)
+pollTimer.unref()
+void pollOnce()
+
+if (config.scheduleHours > 0) {
+  const scheduleTimer = setInterval(() => void scheduleTick(), config.scheduleHours * 3_600_000)
+  scheduleTimer.unref()
+  // First scheduled backup runs one minute after boot, not a full cadence
+  // later: a fresh install deserves an early restore point.
+  const first = setTimeout(() => void scheduleTick(), 60_000)
+  first.unref()
+  console.log(`[backup-runner] scheduled cadence every ${config.scheduleHours}h`)
+}
+
+console.log(
+  `openflare-backup-runner up; plane=${config.planeUrl} dir=${config.backupDir} ` +
+    `retention=${config.retentionCount} destinations=dynamic(plane)`
+)

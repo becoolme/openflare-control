@@ -8,39 +8,68 @@ management surface; they differ only in orchestration.
 
 ```
 openflare-system ─────────────────────────────────────────────
- traefik(:443, profile tls) ── console.<host> → console:8788
-                            └─ * (catch-all) → vrt-host:8080
+ traefik(:443, profile tls) ── console.<base-domain>  → console:8788
+                            ├─ api.<base-domain>      → plane:8787  (opt-in, /api/internal/ only)
+                            └─ *.<worker-base-domain> → vrt-host:8080
  plane:8787 ← cell-controller (pull) ← signed desired → vrt-host
  postgres / plane-bundles      /run/vrt (secrets, delivery, listeners)
 ```
 
+All Traefik routes above are generated file-provider configuration — there
+is no catch-all, no Docker API service discovery and no per-SNI magic. See
+**TLS (file provider)** below.
+
 ## Quick start
 
-```sh
-# 1. Fetch the pinned workerd into the openflare checkout (one time):
-(cd $OPENFLARE_DIR && node scripts/vrt-fetch-workerd.mjs)  # or fetch-workerd.sh
-export WORKERD_SHA256=$(node -e "const l=require('$OPENFLARE_DIR/deploy/docker/workerd.lock');const a=l.artifacts[process.arch==='arm64'?'linux-arm64':'linux-x64'];console.log(a.binarySha256)")
+The base compose file pulls the **prebuilt release image set**
+(`${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-*:${OPENFLARE_IMAGE_TAG}`);
+no openflare checkout, no workerd fetch and no Rust build are needed.
 
-# 2. Secrets (all required; generate with `openssl rand -hex 32`; Compose
-#    mounts them as files under /run/secrets — not as container env):
-export PLANE_ADMIN_TOKEN=...      # ≥32 chars, management API
-export PLANE_SIGNING_SECRET=...   # Ed25519 root — derives signing + secrets keys
-export PLANE_SECRETS_KEY=...      # ≥32 chars, secrets at rest
-export CONSOLE_AUTH_PASSWORD=...  # console Basic auth (user: admin)
-export POSTGRES_PASSWORD=...       # control-plane DB (no committed default)
-export REDIS_PASSWORD=...          # tenant KV / purge store (M10)
-export OPENFLARE_DIR=../openflare # sibling checkout with the cell Dockerfiles
+```sh
+# 1. Generate .env once — every required secret is random-generated
+#    (PLANE_ADMIN_TOKEN, PLANE_SIGNING_SECRET, PLANE_SECRETS_KEY,
+#    CONSOLE_AUTH_PASSWORD, POSTGRES_PASSWORD, REDIS_PASSWORD).
+#    Idempotent: refuses to overwrite an existing .env.
+node scripts/all-in-one-setup.mjs
+
+# 2. Pin the release image tag in .env (OPENFLARE_IMAGE_TAG=vX.Y.Z).
 
 # 3. Dev (loopback only):  console :8788, plane :8787, ingress :8080
-docker compose -f docker-compose.all-in-one.yml up --build
+docker compose -f docker-compose.all-in-one.yml up -d
 
-# 4. Public (TLS): Traefik owns :80/:443 and issues one Let's Encrypt
-#    cert per hostname at first handshake.
-export CONSOLE_HOST=console.example.com
-export VRT_TLS_EMAIL=you@example.com  # optional — LE expiry notices
-#    DNS: console.example.com + every worker hostname + *.preview-domain → this host
-docker compose -f docker-compose.all-in-one.yml --profile tls up --build
+# 4. Public (TLS): render the edge configuration FIRST — the tls profile
+#    bind-mounts rendered files and fails closed when they are absent.
+#    See "TLS (file provider)" below; the one-click installer renders
+#    and validates everything for you.
+docker compose --env-file /var/lib/openflare/.env \
+  -f docker-compose.all-in-one.yml --profile tls up -d
 ```
+
+For a production host, prefer the one-click installer (release asset
+`install.sh`), which performs preflight, secrets, edge rendering and
+post-checks — see `docs/one-click-installation.zh-CN.md`.
+
+### Building from source (development)
+
+The base file never builds images. To build everything from source
+instead, clone the openflare checkout pinned in `OPENFLARE_CONTRACT_REV`
+as a sibling, fetch the pinned workerd into it, and layer the dev
+override:
+
+```sh
+git clone https://github.com/becoolme/openflare.git ../openflare
+git -C ../openflare checkout "$(cat OPENFLARE_CONTRACT_REV)"
+export OPENFLARE_DIR=../openflare   # default; only needed for other paths
+node scripts/vrt-fetch-workerd.mjs --arch linux-x64   # or linux-arm64
+export WORKERD_SHA256=<value printed by the fetch script>
+
+docker compose -f docker-compose.all-in-one.yml \
+  -f docker-compose.all-in-one.dev.yml up -d --build
+```
+
+or export `COMPOSE_FILE=docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml`
+and use plain compose unchanged. CI exercises this path so a source build
+can never rot while users ride the prebuilt one.
 
 `cell-init` runs once on every `up`: creates the cell
 (`VRT_CELL_ID`, default `local`), issues its pull token via
@@ -50,13 +79,99 @@ are never overwritten — re-running `up` never rotates credentials.
 
 ## What works / what doesn't (fail closed)
 
-| Capability                                                           | Status                                                                           |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Workers, versions, hostnames, secrets, assets, D1, queue, cron, logs | ✅                                                                               |
-| KV                                                                   | ✅ via bundled, **password-protected** `redis` (override `VRT_KVROCKS_URL`; M10) |
-| R2                                                                   | ✅ via bundled `silo` (maintained MinIO fork; `VRT_R2_*` → real S3)              |
-| Hyperdrive/pg                                                        | ✅ register origin via admin API; worker connects through `pgProxy`              |
-| TLS                                                                  | Traefik profile; cert per SNI hostname on first handshake                        |
+| Capability                                                           | Status                                                                                                                |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Workers, versions, hostnames, secrets, assets, D1, queue, cron, logs | ✅                                                                                                                    |
+| KV                                                                   | ✅ via bundled, **password-protected** `redis` (override `VRT_KVROCKS_URL`; M10)                                      |
+| R2                                                                   | ✅ via bundled `silo` (maintained MinIO fork; `VRT_R2_*` → real S3)                                                   |
+| Hyperdrive/pg                                                        | ✅ register origin via admin API; worker connects through `pgProxy`                                                   |
+| TLS                                                                  | File-provider edge: exact console cert + worker wildcard cert via Cloudflare DNS-01; requires rendered config (below) |
+
+## TLS (file provider)
+
+`--profile tls` runs Traefik (`traefik:v3.7.20` by default — v3.7.0 is the
+first release whose `Host()` matcher supports the single-level wildcard the
+tenant router needs) as a **pure file-provider edge**. Compared with a
+Docker-provider setup the attack surface is gone entirely: no Docker socket
+in the proxy, no socket-proxy sidecar, no container labels — nothing in
+this file grants Traefik any container-runtime access.
+
+All edge configuration is **rendered beforehand onto the host**; the
+compose file only bind-mounts the results read-only:
+
+| Host path (default)                                        | Container path                           | Content                              |
+| ---------------------------------------------------------- | ---------------------------------------- | ------------------------------------ |
+| `$OPENFLARE_TRAEFIK_STATIC_CONFIG`                         | `/etc/traefik/traefik.yml`               | rendered static config (single file) |
+| `$OPENFLARE_TRAEFIK_DYNAMIC_DIR`                           | `/dynamic`                               | rendered routing directory (watched) |
+| `$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_zone_api_token` | `/run/secrets/cloudflare_zone_api_token` | Cloudflare Zone-read token (0600)    |
+| `$OPENFLARE_CONFIG_ROOT/secrets/cloudflare_dns_api_token`  | `/run/secrets/cloudflare_dns_api_token`  | Cloudflare DNS-edit token (0600)     |
+
+Defaults: `OPENFLARE_CONFIG_ROOT=/var/lib/openflare`,
+`OPENFLARE_TRAEFIK_STATIC_CONFIG=/var/lib/openflare/config/traefik.yml`,
+`OPENFLARE_TRAEFIK_DYNAMIC_DIR=/var/lib/openflare/config/traefik-dynamic`.
+The defaults exist so the compose file always renders; they are **not** a
+working configuration. Render the templates in `traefik/` first — the
+one-click installer does this — because starting the profile without the
+files fails closed:
+
+- both config mounts use `create_host_path: false`, so a missing render
+  stops `compose up` with `bind source path does not exist` instead of
+  silently creating empty host directories (honoring the flag needs
+  Docker Engine v23+);
+- the Cloudflare tokens are file-backed compose secrets, so a missing
+  token file fails the same way. Token values never pass through
+  environment interpolation and never appear in `docker compose config`
+  output — only their host paths do. Inside the container lego reads
+  `CF_ZONE_API_TOKEN_FILE` / `CF_DNS_API_TOKEN_FILE` (verified against
+  `traefik:v3.7.20`, lego v5).
+
+The static config is the only configuration input — Traefik starts with
+exactly `--configFile=/etc/traefik/traefik.yml`, and entrypoints, the ACME
+resolver (`le`, Cloudflare DNS-01), trusted proxy CIDRs and the log level
+all live in the rendered file. The rendered dynamic routes are:
+
+- `Host(console.<base-domain>)` → `console:8788` — exact certificate;
+- `Host(api.<base-domain>) && PathPrefix(/api/internal/)` → `plane:8787` —
+  present **only** when the render enables the remote-cell API
+  (`OPENFLARE_API_HOST`); never exposes `/api/v1`;
+- `Host(*.<worker-base-domain>)` minus console/api/reserved-label
+  exclusions → `vrt-host:8080` — one wildcard certificate covering every
+  one-label worker hostname.
+
+Certificates resolve through Cloudflare DNS-01 into the persistent
+`traefik-acme` volume (`/acme/acme.json`, created mode 0600 on first boot).
+Never delete that volume on upgrade — reissuance is possible but burns CA
+rate limit. Traefik renews automatically. Renewal and wildcard issuance
+work behind a Cloudflare-proxied wildcard record, which is exactly why
+DNS-01 is the only challenge type here.
+
+In Cloudflare `proxied`/`mixed` edge mode `cell-init` renders vrt-host's
+`[ingress.clientIp]` as `mode = "cloudflare"` with the same persisted
+Cloudflare edge CIDRs (`OPENFLARE_TRAEFIK_TRUSTED_IPS`) that Traefik trusts.
+Only a verified Cloudflare adjacent XFF hop can supply `cf-connecting-ip`;
+direct mixed-mode traffic falls back to the XFF-derived client. DNS-only
+mode renders `trusted-xff` without trusting upstream `cf-*` identity.
+
+The static file is read only at Traefik startup. The reconcile hook compares
+the previous and rendered static-content hashes and force-recreates only the
+`traefik` service when they differ; dynamic-only route changes are picked up
+by the file provider and never cause that recreation.
+
+Because routes are fixed at render time, `CONSOLE_HOST`/`PLANE_API_HOST`
+are **not** compose variables: the console host comes from
+`OPENFLARE_CONSOLE_HOST` at render time (no `localhost` fallback) and the
+API route simply does not exist unless `OPENFLARE_API_HOST` was set when
+rendering (no `api.invalid` placeholder). Re-render and re-create the
+traefik service to change them. The worker base domain is the one value
+shared with the rest of the stack: the installer writes
+`WORKERS_DOMAIN=<OPENFLARE_WORKER_BASE_DOMAIN>` into the env file, and
+compose feeds it to both `PLANE_DEFAULT_WORKER_DOMAIN` and `worker-dns`,
+keeping the wildcard route, the plane default hostnames and local DNS in
+the same zone.
+
+The non-TLS loopback development mode is unaffected: without the profile
+none of the files above need to exist, and console/plane/ingress stay on
+their loopback `${*_BIND}` ports.
 
 ## Hyperdrive
 
@@ -173,16 +288,15 @@ rewritten by changing the domain. On Linux the script prints the equivalent
 `systemd-resolved` drop-in instead of writing `/etc/resolver`.
 
 Remote cells (outside this host) reach the control plane over TLS via a
-dedicated opt-in router: `export PLANE_API_HOST=api.example.com` (DNS →
-this host, tls profile up) gives plane its own `Host()` route + LE
-cert — the tenant catch-all does not cover it. On the remote cell point
-`control_plane_url`, `bundles.baseUrl` and `assets.baseUrl` at
-`https://api.example.com`.
+dedicated opt-in router: setting `OPENFLARE_API_HOST=api.example.com` at
+render time generates an exact-host file-provider route with its own
+certificate (DNS → this host, tls profile up). Without it no API route
+exists at all. On the remote cell point `control_plane_url`,
+`bundles.baseUrl` and `assets.baseUrl` at `https://api.example.com`.
 
 **Only `/api/internal/*` is published on that router (M11).** The management
 API (`/api/v1`) is never exposed publicly: use the loopback `PLANE_BIND`
 (`127.0.0.1:8787`) over SSH, or front it with your own allowlist/mTLS proxy.
-Unset `PLANE_API_HOST` publishes no route at all.
 
 ## Isolation (C1/H3/M10)
 
@@ -191,9 +305,14 @@ Unset `PLANE_API_HOST` publishes no route at all.
   (`default`) cannot reach it, so a tenant escaping to the host container
   cannot touch the control-plane database. Credentials are required (no
   `vrt/vrt` default).
-- **H3**: Traefik never mounts the raw Docker socket. It talks to a
-  read-only, filtered `docker-socket-proxy` on an internal network restricted
-  to GET endpoints (no POST/exec).
+- **H3**: Traefik has no Docker API access at all — edge routing is
+  file-provider only, so neither the raw socket nor a filtering
+  socket-proxy sidecar exists. Docker-socket access is limited to two
+  independent, explicitly opt-in high-privilege profiles: the `update`
+  profile's updater (compose control for release rollout) and the
+  `gitdeploy` profile's git-runner (ephemeral build containers). Neither
+  is enabled by default, neither implies the other, and no
+  internet-facing service mounts the socket.
 - **M10**: Redis requires a password; the cell gets
   `redis://:<REDIS_PASSWORD>@redis:6379`.
 - **M9**: the master secrets (`PLANE_ADMIN_TOKEN`, `PLANE_SIGNING_SECRET`,

@@ -37,14 +37,15 @@ renderInputsFile = "/run/vrt/render-inputs/render-inputs.json"
 extraArgs = []
 
 [bundles]
-# Loopback to the plane-loopback socat sidecar sharing this netns —
-# vrt-host fail-closed refuses non-loopback http control-plane URLs.
-baseUrl = "http://127.0.0.1:8787/api/internal/clusters/__CELL_ID__"
+# All-in-one: loopback to the plane-loopback socat sidecar sharing this
+# netns — vrt-host fail-closed refuses non-loopback http control-plane
+# URLs. Remote nodes render the plane's https URL here instead.
+baseUrl = "__CONTROL_PLANE_URL__/api/internal/clusters/__CELL_ID__"
 tokenFile = "/run/vrt/secrets/cell-token"
 
 [assets]
 dir = "/data/assets"
-baseUrl = "http://127.0.0.1:8787/api/internal/clusters/__CELL_ID__"
+baseUrl = "__CONTROL_PLANE_URL__/api/internal/clusters/__CELL_ID__"
 tokenFile = "/run/vrt/secrets/cell-token"
 
 [ingress]
@@ -52,11 +53,17 @@ tokenFile = "/run/vrt/secrets/cell-token"
 # inbound client headers are never trusted.
 forwardedProto = "fixed-https"
 
-# The Traefik service shares this stack's docker subnet — trust XFF
-# only from it so cf-connecting-ip reflects the real client.
+# The Traefik service shares this stack's docker subnet — trust proxy
+# identity only from it. In dns-only mode the client IP is the rightmost
+# non-trusted XFF hop. In Cloudflare proxied/mixed mode cell-init renders
+# mode = "cloudflare" plus the installer-persisted Cloudflare edge CIDRs;
+# upstream cf-connecting-ip is believed only when the XFF hop adjacent to
+# Traefik is a verified Cloudflare edge, with XFF fallback for direct
+# mixed-mode traffic.
 [ingress.clientIp]
-mode = "trusted-xff"
+mode = "__CLIENT_IP_MODE__"
 trustedCidrs = ["__TRUSTED_CIDR__"]
+__CLOUDFLARE_CIDRS_TOML__
 
 [limits]
 maxRssBytes = 536870912

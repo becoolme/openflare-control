@@ -1,8 +1,10 @@
+import { workerLatencySeries } from '../workerLatency.js'
+import { resourceHistory } from '../resourceHistory.js'
 import { randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { VrtControlError } from 'openflare-control'
 import {
-  aggregateMetrics,
+  createMetricsAccumulator,
   type CellReport,
   type CellReportInstanceSet,
   type CellReportResources,
@@ -21,21 +23,23 @@ interface R2Aggregate {
 
 /** Validate the cell's op result before exposing it; a malformed result is
  * treated as "no stats", never rendered as a huge/negative number. */
-function parseR2Stats(value: unknown): R2Aggregate | null {
+function parseR2Stats(value: unknown, createdAt: unknown): R2Aggregate | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const v = value as Record<string, unknown>
-  const objects = Number(v.objects)
-  const sizeBytes = Number(v.sizeBytes)
-  const sampledAtMs = Number(v.sampledAtMs)
-  if (!Number.isSafeInteger(objects) || objects < 0) return null
-  if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) return null
-  return {
-    objects,
-    sizeBytes,
-    truncated: v.truncated === true,
-    sampledAtMs:
-      Number.isFinite(sampledAtMs) && sampledAtMs > 0 ? Math.trunc(sampledAtMs) : Date.now(),
-  }
+  const { objects, sizeBytes } = v
+  const sampledAtMs =
+    v.sampledAtMs === undefined && createdAt instanceof Date ? createdAt.getTime() : v.sampledAtMs
+  if (typeof objects !== 'number' || !Number.isSafeInteger(objects) || objects < 0) return null
+  if (typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0)
+    return null
+  if (
+    typeof sampledAtMs !== 'number' ||
+    !Number.isSafeInteger(sampledAtMs) ||
+    sampledAtMs <= 0 ||
+    !Number.isFinite(new Date(sampledAtMs).getTime())
+  )
+    return null
+  return { objects, sizeBytes, truncated: v.truncated === true, sampledAtMs }
 }
 
 /**
@@ -52,17 +56,37 @@ function parseR2Stats(value: unknown): R2Aggregate | null {
  */
 export function registerStats(app: Hono, deps: AdminDeps): void {
   const windowFrom = (raw: string | null | undefined): number =>
-    Math.min(Math.max(Number(raw ?? '86400000') || 86_400_000, 1000), 30 * 86_400_000)
+    Math.min(Math.max(Math.trunc(Number(raw ?? '86400000')) || 86_400_000, 1000), 30 * 86_400_000)
 
-  const loadReports = async (cell: string, windowMs: number): Promise<CellReport[]> => {
-    const list = await rows(
-      deps,
-      `select payload from plane_cell_metrics
-        where cell_id=$1 and sampled_at >= now() - ($2::bigint * interval '1 millisecond')
-        order by sampled_at asc limit 10000`,
-      [cell, windowMs]
-    )
-    return list.map((r) => r.payload as CellReport)
+  const reportMetrics = async (cell: string, windowMs: number, worker?: string | null) => {
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin read only')
+      await client.query(
+        `declare metric_reports no scroll cursor for
+        select payload from plane_cell_metrics where cell_id=$1
+        and sampled_at between now()-($2::bigint * interval '1 millisecond') and now()
+        order by sampled_at`,
+        [cell, windowMs]
+      )
+      const accumulator = createMetricsAccumulator(windowMs, worker)
+      let observed = false
+      for (;;) {
+        const { rows } = await client.query<{ payload: CellReport }>(
+          'fetch forward 16 from metric_reports'
+        )
+        for (const row of rows) accumulator.add(row.payload)
+        observed ||= rows.length > 0
+        if (rows.length < 16) break
+      }
+      await client.query('commit')
+      return observed ? accumulator.finish() : null
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
+    }
   }
 
   const loadResources = async (
@@ -82,10 +106,8 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
 
   const metrics = async (cell: string, worker?: string | null, window?: string | null) => {
     const windowMs = windowFrom(window)
-    const reports = await loadReports(cell, windowMs)
-    if (reports.length > 0) {
-      return aggregateMetrics(reports, windowMs, worker ?? null)
-    }
+    const recorded = await reportMetrics(cell, windowMs, worker)
+    if (recorded) return recorded
     // Older cells before the report channel existed: logs are the only
     // source of request/error counts.
     const since = Date.now() - windowMs
@@ -132,80 +154,81 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/usage', async (c) => {
     const windowMs = windowFrom(c.req.query('windowMs'))
     const team = c.req.query('teamId') ?? null
-    const batches = await rows(
+    const [usage] = await rows(
       deps,
-      `select payload from plane_meter_batches
-        where cell_id=$1 and window_start >= now() - ($2::bigint * interval '1 millisecond')
-        order by window_start asc limit 20000`,
-      [c.req.param('cellId'), windowMs]
+      `
+      with batches as materialized (
+        select window_start,window_end,payload->'entries' as entries from plane_meter_batches
+        where cell_id=$1 and window_start between now()-$2::bigint*interval '1 millisecond' and now()
+      ), entries as materialized (
+        select e->>'workerId' as worker_id,e from batches
+        cross join lateral jsonb_array_elements(batches.entries) e
+        where jsonb_typeof(e->'workerId')='string' and e->>'workerId'<>''
+          and ($3::text is null or starts_with(e->>'workerId',$3 || ':'))
+      ), totals as (
+        select worker_id,sum(coalesce((e->>'requests')::numeric,0)) as requests,
+          sum(coalesce((e->>'errors')::numeric,0)) as errors,
+          sum(coalesce((e->>'requestBytes')::numeric,0)) as request_bytes,
+          sum(coalesce((e->>'responseBytes')::numeric,0)) as response_bytes,
+          sum(coalesce((e->>'cronInvocations')::numeric,0)) as crons
+        from entries group by worker_id
+      ), calls as (
+        select worker_id,k,sum(v::numeric) as total from entries
+        cross join lateral jsonb_each_text(e->'subrequests') s(k,v) group by worker_id,k
+      ), kinds as (
+        select worker_id,jsonb_object_agg(k,total) as subrequests from calls group by worker_id
+      )
+      select count(*)::int as batches,(select count(*)::int from entries) as entries,
+        min(window_start) as "oldestWindow",max(window_end) as "newestWindow",
+        coalesce((select jsonb_agg(jsonb_build_object('workerId',worker_id,'requests',requests,
+          'errors',errors,'requestBytes',request_bytes,'responseBytes',response_bytes,
+          'cronInvocations',crons,'subrequests',coalesce(kinds.subrequests,'{}')) order by requests desc,worker_id)
+          from totals left join kinds using(worker_id)),'[]') as workers from batches`,
+      [c.req.param('cellId'), windowMs, team]
     )
-    const perWorker = new Map<
-      string,
-      {
-        workerId: string
-        requests: number
-        errors: number
-        requestBytes: number
-        responseBytes: number
-        cronInvocations: number
-        subrequests: Record<string, number>
-      }
-    >()
-    let entriesSeen = 0
-    let oldestWindow: string | null = null
-    let newestWindow: string | null = null
-    for (const row of batches) {
-      const payload = row.payload as {
-        windowStart?: string
-        windowEnd?: string
-        entries?: Array<Record<string, unknown>>
-      }
-      if (!payload || !Array.isArray(payload.entries)) continue
-      if (typeof payload.windowStart === 'string') {
-        if (!oldestWindow || payload.windowStart < oldestWindow) oldestWindow = payload.windowStart
-      }
-      if (typeof payload.windowEnd === 'string') {
-        if (!newestWindow || payload.windowEnd > newestWindow) newestWindow = payload.windowEnd
-      }
-      for (const entry of payload.entries) {
-        const wid = typeof entry.workerId === 'string' ? entry.workerId : null
-        if (!wid) continue
-        if (team && !wid.startsWith(`${team}:`)) continue
-        const num = (v: unknown): number =>
-          typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
-        const acc = perWorker.get(wid) ?? {
-          workerId: wid,
-          requests: 0,
-          errors: 0,
-          requestBytes: 0,
-          responseBytes: 0,
-          cronInvocations: 0,
-          subrequests: {},
-        }
-        acc.requests += num(entry.requests)
-        acc.errors += num(entry.errors)
-        acc.requestBytes += num(entry.requestBytes)
-        acc.responseBytes += num(entry.responseBytes)
-        acc.cronInvocations += num(entry.cronInvocations)
-        const subs = entry.subrequests
-        if (subs && typeof subs === 'object' && !Array.isArray(subs)) {
-          for (const [k, v] of Object.entries(subs as Record<string, unknown>)) {
-            acc.subrequests[k] = (acc.subrequests[k] ?? 0) + num(v)
-          }
-        }
-        perWorker.set(wid, acc)
-        entriesSeen += 1
-      }
-    }
-    const workers = [...perWorker.values()].sort((a, b) => b.requests - a.requests)
+    return c.json({ data: { windowMs, ...usage } })
+  })
+
+  app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/usage/series', async (c) => {
+    const { cellId, teamId, name } = c.req.param()
+    const windowMs = windowFrom(c.req.query('windowMs'))
+    const stepMs = windowMs <= 3_600_000 ? 60_000 : windowMs <= 86_400_000 ? 3_600_000 : 86_400_000
+    const metric = c.req.query('metric') ?? 'traffic'
+    if (metric === 'latency')
+      return c.json({
+        data: await workerLatencySeries(
+          deps.pool,
+          cellId,
+          workerId(teamId, name),
+          windowMs,
+          stepMs
+        ),
+      })
+    if (metric !== 'traffic') throw new VrtControlError(400, 'metric must be traffic or latency')
+    const samples = await rows(
+      deps,
+      `select
+        floor(extract(epoch from b.window_start) * 1000 / $4::bigint)::bigint * $4::bigint as start_ms,
+        sum((e->>'requests')::numeric) as requests, sum((e->>'errors')::numeric) as errors,
+        sum((e->>'responseBytes')::numeric) as response_bytes,
+        sum((e->>'cronInvocations')::numeric) as crons
+      from plane_meter_batches b cross join lateral jsonb_array_elements(b.payload->'entries') e
+      where b.cell_id=$1 and b.window_start between now() - $2::bigint * interval '1 millisecond' and now()
+        and e->>'workerId'=$3 group by 1 order by 1`,
+      [cellId, windowMs, workerId(teamId, name), stepMs]
+    )
     return c.json({
       data: {
         windowMs,
-        workers,
-        batches: batches.length,
-        entries: entriesSeen,
-        oldestWindow,
-        newestWindow,
+        stepMs,
+        source: 'meter',
+        points: samples.map((row) => ({
+          startMs: Number(row.start_ms),
+          requests: Number(row.requests),
+          errors: Number(row.errors),
+          responseBytes: Number(row.response_bytes),
+          cronInvocations: Number(row.crons),
+        })),
       },
     })
   })
@@ -233,10 +256,21 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const id = c.req.param('databaseId')
     const [db] = await rows(
       deps,
-      'select database_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
+      'select database_id,created_at from plane_d1_databases where database_id=$1 and cluster_id=$2',
       [id, cell]
     )
     if (!db) throw new VrtControlError(404, 'D1 database not found')
+    if (c.req.query('history') !== undefined)
+      return c.json({
+        data: await resourceHistory(
+          deps.pool,
+          cell,
+          'd1',
+          id,
+          db.created_at as Date,
+          c.req.query('history')!
+        ),
+      })
     const [ops] = await rows(
       deps,
       `select count(*)::int as total,
@@ -267,7 +301,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         tables: stats?.tables ?? null,
         indexCount: stats?.indexCount ?? null,
         userVersion: stats?.userVersion ?? null,
-        sampledAt: snapshot?.sampledAt ?? null,
+        sampledAt: stats ? snapshot?.sampledAt : null,
         note: stats
           ? 'size/tables from the D1 data plane; op counts from the control-plane ledger'
           : 'the runtime has not reported D1 stats yet (it reports every collection interval)',
@@ -280,10 +314,24 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const name = c.req.param('bucketName')
     const [bucket] = await rows(
       deps,
-      'select * from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
+      `select b.*, (m.bucket_id is null or (m.initialized and m.detach_op is null)) as backend_ready
+       from plane_r2_buckets b left join plane_r2_mounts m using(bucket_id)
+       where bucket_name=$1 and cluster_id=$2`,
       [name, cell]
     )
     if (!bucket) throw new VrtControlError(404, 'R2 bucket not found')
+    if (c.req.query('history') !== undefined)
+      return c.json({
+        data: await resourceHistory(
+          deps.pool,
+          cell,
+          'r2',
+          String(bucket.bucket_id),
+          bucket.created_at as Date,
+          c.req.query('history')!
+        ),
+      })
+    if (!bucket.backend_ready) throw new VrtControlError(409, 'R2 proxy backend is not ready')
     const [ops] = await rows(
       deps,
       `select count(*)::int as total,
@@ -308,14 +356,12 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const [cached] = await rows(
       deps,
       `select result, status, created_at from plane_cell_ops
-        where cell_id=$1 and resource_key=$2 and kind='R2_STATS'
+        where cell_id=$1 and resource_key=$2 and kind='R2_STATS' and status='DONE'
         order by seq desc limit 1`,
       [cell, bucket.bucket_id]
     )
-    let stats = parseR2Stats(cached?.status === 'DONE' ? cached.result : null)
-    const cachedAtMs = cached?.created_at ? new Date(String(cached.created_at)).getTime() : 0
-    const stale =
-      !stats || !Number.isFinite(cachedAtMs) || Date.now() - cachedAtMs > R2_STATS_TTL_MS
+    let stats = parseR2Stats(cached?.result, cached?.created_at)
+    const stale = !stats || Date.now() - stats.sampledAtMs > R2_STATS_TTL_MS
     let pending = false
     let opError: string | null = null
     if ((refresh || stale) && waitMs > 0) {
@@ -342,28 +388,33 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
             [opId, cell, bucket.bucket_id, { tenantId: bucket.team_id, bucketId: bucket.bucket_id }]
           )
         }
+        pending = true
         const deadline = Date.now() + waitMs
         while (Date.now() < deadline) {
           const [op] = await rows(
             deps,
-            'select status, result, error from plane_cell_ops where id=$1',
+            'select status, result, error, created_at from plane_cell_ops where id=$1',
             [opId]
           )
-          if (op?.status === 'DONE' && op.result) {
-            stats = parseR2Stats(op.result) ?? stats
+          if (op?.status === 'DONE') {
+            const completed = parseR2Stats(op.result, op.created_at)
+            if (completed) stats = completed
+            else opError = 'cell returned invalid bucket stats'
+            pending = false
             break
           }
           if (op?.status === 'FAILED' || op?.status === 'EXPIRED') {
+            pending = false
             opError = String(op.error ?? op.status)
             break
           }
           await new Promise((r) => setTimeout(r, 100))
         }
-        pending = !stats && !opError
       } else if (!stats) {
         opError = 'cell does not advertise the r2 capability'
       }
     }
+    const sampleIsStale = stats ? Date.now() - stats.sampledAtMs > R2_STATS_TTL_MS : null
     return c.json({
       data: {
         bucketName: name,
@@ -377,11 +428,11 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         sizeBytes: stats?.sizeBytes ?? null,
         truncated: stats?.truncated ?? null,
         sampledAt: stats ? new Date(stats.sampledAtMs).toISOString() : null,
-        stale: stats ? stale : null,
+        stale: sampleIsStale,
         pending,
         error: opError,
         note: stats
-          ? stale
+          ? sampleIsStale
             ? 'cached R2 stats; refresh with refresh=1&waitMs=... to rescan the bucket'
             : 'object/size counts from a bounded R2 list scan; class A/B from the control-plane op ledger'
           : opError
@@ -402,6 +453,17 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       [id, cell]
     )
     if (!queue) throw new VrtControlError(404, 'Queue not found')
+    if (c.req.query('history') !== undefined)
+      return c.json({
+        data: await resourceHistory(
+          deps.pool,
+          cell,
+          'queue',
+          id,
+          queue.created_at as Date,
+          c.req.query('history')!
+        ),
+      })
     // Only the ACTIVE version of workers on this cell binds the queue;
     // inactive versions must not inflate the producer/consumer counts.
     const [consumers] = await rows(
@@ -441,7 +503,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         // The delivered counter lives in the cell-controller's local
         // registry; it is not part of the pod scrape yet.
         delivered: null,
-        sampledAt: snapshot?.sampledAt ?? null,
+        sampledAt: stats ? snapshot?.sampledAt : null,
         note: stats
           ? 'backlog/visible/in-flight/delayed/DLQ from the queue data plane; delivered is not reported yet'
           : 'the runtime has not reported queue stats yet',
@@ -461,6 +523,17 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         [id, workflowName, cell]
       )
       if (!workflow) throw new VrtControlError(404, 'Workflow not found')
+      if (c.req.query('history') !== undefined)
+        return c.json({
+          data: await resourceHistory(
+            deps.pool,
+            cell,
+            'workflow',
+            String(workflow.workflow_id),
+            workflow.created_at as Date,
+            c.req.query('history')!
+          ),
+        })
       const [ops] = await rows(
         deps,
         `select count(*)::int as total,
@@ -471,7 +544,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         [cell, id, workflowName]
       )
       const snapshot = await loadResources(cell)
-      const wfSets = snapshot?.resources.workflows[id]
+      const wfSets = snapshot?.resources.workflows[String(workflow.service_worker_id ?? id)]
       // `__proto__` is a legal identifier here — index with hasOwn so a
       // class name can't read Object.prototype and turn counts into NaN.
       const set = wfSets && Object.hasOwn(wfSets, workflowName) ? wfSets[workflowName] : undefined
@@ -485,7 +558,10 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
           instances: set?.instanceCount ?? null,
           storageBytes: set?.storageBytes ?? null,
           truncated: set?.truncated ?? null,
-          sampledAt: snapshot?.sampledAt ?? null,
+          sampledAt:
+            set && Number.isFinite(new Date(set.sampledAtMs).getTime())
+              ? new Date(set.sampledAtMs).toISOString()
+              : null,
           runningInstances: null,
           waitingInstances: null,
           completedInstances: null,
@@ -501,26 +577,42 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/durable-objects/:className/stats', async (c) => {
     const cell = c.req.param('cellId')
     const className = c.req.param('className')
+    const owner = c.req.query('workerId') ?? null
     const declared = await rows(
       deps,
-      `select w.id
+      `select w.id,c.unique_key,c.created_at
          from plane_workers w
          join plane_do_classes c on c.worker_id = w.id
-        where w.cluster_id=$1 and c.class_name=$2
+        where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)
           and w.status='ACTIVE' and w.active_version_id is not null`,
-      [cell, className]
+      [cell, className, owner]
     )
     if (declared.length === 0) {
       throw new VrtControlError(404, 'Durable Object class not found')
     }
+    if (c.req.query('history') !== undefined) {
+      if (declared.length !== 1) throw new VrtControlError(409, 'Select a workerId for this class')
+      const cls = declared[0]!
+      return c.json({
+        data: await resourceHistory(
+          deps.pool,
+          cell,
+          'do',
+          String(cls.unique_key),
+          cls.created_at as Date,
+          c.req.query('history')!
+        ),
+      })
+    }
     const [bindings] = await rows(
       deps,
       `select count(*)::int as n
-         from plane_workers w join plane_versions v on v.version_id = w.active_version_id,
+         from plane_workers w join plane_versions v on v.worker_id=w.id and v.version_id = w.active_version_id,
               jsonb_array_elements(coalesce(v.row->'bindings','[]'::jsonb)) b
         where w.cluster_id=$1 and b->>'type'='DO'
-          and regexp_replace(b->>'resourceId', '^.*:', '') = $2`,
-      [cell, className]
+          and regexp_replace(b->>'resourceId', '^.*:', '') = $2
+          and ($3::text is null or b->>'resourceId'=$3 || ':' || $2)`,
+      [cell, className, owner]
     )
     const snapshot = await loadResources(cell)
     const sets = declared
@@ -552,7 +644,8 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   const instanceList = async (
     cell: string,
     kind: 'workflow' | 'durableObject',
-    name: string
+    name: string,
+    owner: string | null
   ): Promise<{
     instances: { id: string; bytes: number; workerId: string }[]
     total: number
@@ -566,11 +659,11 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     if (kind === 'workflow') {
       const workflows = await rows(
         deps,
-        'select worker_id from plane_workflows where cluster_id=$1 and name=$2',
-        [cell, name]
+        'select worker_id,service_worker_id from plane_workflows where cluster_id=$1 and name=$2 and ($3::text is null or worker_id=$3)',
+        [cell, name, owner]
       )
       for (const w of workflows) {
-        const wfSets = snapshot?.resources.workflows[w.worker_id as string]
+        const wfSets = snapshot?.resources.workflows[String(w.service_worker_id ?? w.worker_id)]
         // `__proto__` is a legal identifier here — index with hasOwn.
         const set = wfSets && Object.hasOwn(wfSets, name) ? wfSets[name] : undefined
         pairs.push({ workerId: w.worker_id as string, set })
@@ -581,9 +674,9 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         `select w.id
            from plane_workers w
            join plane_do_classes c on c.worker_id=w.id
-          where w.cluster_id=$1 and c.class_name=$2
+          where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)
             and w.status='ACTIVE' and w.active_version_id is not null`,
-        [cell, name]
+        [cell, name, owner]
       )
       for (const w of workers) {
         const bucket = snapshot?.resources.durableObjects[w.id as string]
@@ -607,13 +700,14 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/workflows/:name/instances', async (c) => {
     const cell = c.req.param('cellId')
     const name = c.req.param('name')
+    const owner = c.req.query('workerId') ?? null
     const workflows = await rows(
       deps,
-      'select worker_id from plane_workflows where cluster_id=$1 and name=$2',
-      [cell, name]
+      'select worker_id,service_worker_id from plane_workflows where cluster_id=$1 and name=$2 and ($3::text is null or worker_id=$3)',
+      [cell, name, owner]
     )
     if (workflows.length === 0) throw new VrtControlError(404, 'Workflow not found')
-    const list = await instanceList(cell, 'workflow', name)
+    const list = await instanceList(cell, 'workflow', name, owner)
     return c.json({
       data: {
         workflow: name,
@@ -628,19 +722,20 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/durable-objects/:className/instances', async (c) => {
     const cell = c.req.param('cellId')
     const className = c.req.param('className')
+    const owner = c.req.query('workerId') ?? null
     const declared = await rows(
       deps,
       `select w.id
          from plane_workers w
          join plane_do_classes c on c.worker_id = w.id
-        where w.cluster_id=$1 and c.class_name=$2
+        where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)
           and w.status='ACTIVE' and w.active_version_id is not null`,
-      [cell, className]
+      [cell, className, owner]
     )
     if (declared.length === 0) {
       throw new VrtControlError(404, 'Durable Object class not found')
     }
-    const list = await instanceList(cell, 'durableObject', className)
+    const list = await instanceList(cell, 'durableObject', className, owner)
     return c.json({
       data: {
         className,

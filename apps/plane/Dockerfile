@@ -36,7 +36,7 @@ COPY --from=build /deploy/node_modules ./node_modules
 COPY --from=build /src/apps/plane/dist ./dist
 # The default bundle volume is initialized from this directory; root-owned
 # `/data` would make every bundle PUT fail with EACCES for the `node` user.
-RUN mkdir -p /data/bundles && chown -R node:node /data
+RUN mkdir -p /data/bundles /data/assets && chown -R node:node /data
 USER node
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \

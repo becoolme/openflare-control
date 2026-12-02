@@ -1,13 +1,25 @@
 <script setup lang="ts">
 import {
+  ConsoleApiError,
+  apiGitInstallations,
+  apiPutGitInstallation,
   apiStartUpdate,
   apiUpdateCheck,
   apiUpdateJob,
   apiUpdateStatus,
+  type GitInstallationInfo,
+  type GitInstallationStatus,
   type UpdateJob,
   type UpdateStatus,
 } from '~/composables/useConsoleApi'
 import { useToasts } from '~/composables/useToast'
+import type { ActionErrorInfo } from '~/composables/useAction'
+import {
+  type GitInstallationDraft,
+  gitInstallationInputFrom,
+  normalizeGitInstallationDraft,
+  validateGitInstallationDraft,
+} from '~/utils/gitDeploy'
 
 definePageMeta({
   nav: 'Settings',
@@ -26,6 +38,131 @@ const confirmOpen = ref(false)
 const confirmText = ref('')
 const toasts = useToasts()
 
+/* GitHub App installations are control-plane-global. Management stays here;
+ * worker settings links to this card when repository binding has nothing to select. */
+const defaultGitPrivateKeySecretRef = 'file:/run/secrets/github_app_private_key'
+const defaultGitWebhookSecretRef = 'file:/run/secrets/github_webhook_secret'
+const gitInstallations = ref<GitInstallationInfo[]>([])
+const gitInstallationsLoading = ref(true)
+const gitInstallationsUnavailable = ref(false)
+const gitInstallationsError = ref<string | null>(null)
+const gitInstallationsActionError = ref<ActionErrorInfo | null>(null)
+const gitInstallationDialogOpen = ref(false)
+const gitInstallationEditing = ref(false)
+const gitInstallationFormError = ref<string | null>(null)
+const gitInstallationFormActionError = ref<ActionErrorInfo | null>(null)
+const gitInstallationAction = useAction()
+const gitInstallationForm = reactive<GitInstallationDraft>({
+  installationId: '',
+  appId: '',
+  accountLogin: '',
+  accountType: 'Organization',
+  status: 'ACTIVE',
+  privateKeySecretRef: '',
+  webhookSecretRef: '',
+})
+
+function fillGitInstallationForm(installation?: GitInstallationInfo) {
+  gitInstallationForm.installationId = installation?.installationId ?? ''
+  gitInstallationForm.appId = installation?.appId ?? ''
+  gitInstallationForm.accountLogin = installation?.accountLogin ?? ''
+  gitInstallationForm.accountType = installation?.accountType ?? 'Organization'
+  gitInstallationForm.status = installation?.status ?? 'ACTIVE'
+  gitInstallationForm.privateKeySecretRef =
+    installation?.privateKeySecretRef ?? defaultGitPrivateKeySecretRef
+  gitInstallationForm.webhookSecretRef = installation?.webhookSecretRef ?? defaultGitWebhookSecretRef
+}
+
+async function refreshGitInstallations() {
+  gitInstallationsError.value = null
+  gitInstallationsActionError.value = null
+  try {
+    const data = await apiGitInstallations()
+    gitInstallations.value = data.installations
+    gitInstallationsUnavailable.value = false
+  } catch (error) {
+    gitInstallations.value = []
+    if (
+      error instanceof ConsoleApiError &&
+      (error.status === 404 || [0, 502, 503].includes(error.status))
+    ) {
+      gitInstallationsUnavailable.value = true
+    } else {
+      gitInstallationsError.value = error instanceof Error ? error.message : String(error)
+    }
+  } finally {
+    gitInstallationsLoading.value = false
+  }
+}
+
+function openGitInstallationAdd() {
+  fillGitInstallationForm()
+  gitInstallationEditing.value = false
+  gitInstallationFormError.value = null
+  gitInstallationFormActionError.value = null
+  gitInstallationDialogOpen.value = true
+}
+
+function openGitInstallationEdit(installation: GitInstallationInfo) {
+  fillGitInstallationForm(installation)
+  gitInstallationEditing.value = true
+  gitInstallationFormError.value = null
+  gitInstallationFormActionError.value = null
+  gitInstallationDialogOpen.value = true
+}
+
+function closeGitInstallationDialog() {
+  gitInstallationDialogOpen.value = false
+  gitInstallationFormError.value = null
+  gitInstallationFormActionError.value = null
+}
+
+async function saveGitInstallation() {
+  gitInstallationFormActionError.value = null
+  gitInstallationFormError.value = validateGitInstallationDraft(gitInstallationForm)
+  if (gitInstallationFormError.value) return
+  const normalized = normalizeGitInstallationDraft(gitInstallationForm)
+  const editing = gitInstallationEditing.value
+  const saved = await gitInstallationAction.run(
+    () => apiPutGitInstallation(normalized.installationId, normalized.input),
+    { success: editing ? 'GitHub installation updated' : 'GitHub installation registered' }
+  )
+  if (saved !== undefined) {
+    closeGitInstallationDialog()
+    await refreshGitInstallations()
+  } else {
+    gitInstallationFormActionError.value = gitInstallationAction.errorDetail.value
+  }
+}
+
+async function transitionGitInstallation(
+  installation: GitInstallationInfo,
+  target: GitInstallationStatus
+) {
+  gitInstallationsError.value = null
+  gitInstallationsActionError.value = null
+  const updated = await gitInstallationAction.run(
+    () =>
+      apiPutGitInstallation(
+        installation.installationId,
+        gitInstallationInputFrom(installation, target)
+      ),
+    {
+      success:
+        target === 'ACTIVE' ? 'GitHub installation activated' : 'GitHub installation suspended',
+    }
+  )
+  if (updated !== undefined) await refreshGitInstallations()
+  else gitInstallationsActionError.value = gitInstallationAction.errorDetail.value
+}
+
+const gitInstallationsDisplayError = computed(
+  () => gitInstallationsActionError.value?.message ?? gitInstallationsError.value
+)
+const gitInstallationFormDisplayError = computed(
+  () => gitInstallationFormActionError.value?.message ?? gitInstallationFormError.value
+)
+
 const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
 const latestVersion = computed(() => status.value?.latestVersion ?? null)
 const updateAvailable = computed(() => Boolean(status.value?.updateAvailable))
@@ -42,7 +179,7 @@ const canUpgrade = computed(
 const statusTone = computed(() => {
   if (jobActive.value) return 'info' as const
   if (job.value?.status === 'FAILED' || job.value?.status === 'INTERRUPTED') return 'err' as const
-  if (updateAvailable.value) return 'warn' as const
+  if (updateAvailable.value || !supported.value) return 'warn' as const
   return 'ok' as const
 })
 const statusText = computed(() => {
@@ -50,7 +187,7 @@ const statusText = computed(() => {
   if (job.value?.status === 'FAILED') return 'last update failed'
   if (job.value?.status === 'INTERRUPTED') return 'last update interrupted'
   if (updateAvailable.value) return 'update available'
-  if (!supported.value) return 'manual update required'
+  if (!supported.value) return 'manual update'
   return 'up to date'
 })
 
@@ -204,6 +341,7 @@ function reloadConsole() {
 }
 
 onMounted(async () => {
+  void refreshGitInstallations()
   await refreshStatus()
   // Backend check on page entry, but do not toast interrupt the operator if
   // the registry or updater sidecar is unavailable.
@@ -221,7 +359,7 @@ onBeforeUnmount(stopPolling)
         <div class="gl" style="margin-bottom: 6px">Platform</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Settings</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          Release status and controlled updates for this all-in-one Docker deployment.
+          Platform updates, team access and GitHub deployments.
         </p>
       </div>
       <UiButton variant="secondary" :disabled="checking || loading" @click="checkUpdates()">
@@ -229,6 +367,7 @@ onBeforeUnmount(stopPolling)
       </UiButton>
     </div>
 
+    <TeamMembers />
     <UiBanner v-if="loadError" tone="err" icon="warn">{{ loadError }}</UiBanner>
     <UiBanner v-else-if="status && !status.support.supported" tone="warn" icon="lock">
       {{ status.support.reason }}
@@ -306,6 +445,31 @@ onBeforeUnmount(stopPolling)
       </div>
     </section>
 
+    <GitInstallations
+      v-model:installation-id="gitInstallationForm.installationId"
+      v-model:app-id="gitInstallationForm.appId"
+      v-model:account-login="gitInstallationForm.accountLogin"
+      v-model:account-type="gitInstallationForm.accountType"
+      v-model:status="gitInstallationForm.status"
+      v-model:private-key-secret-ref="gitInstallationForm.privateKeySecretRef"
+      v-model:webhook-secret-ref="gitInstallationForm.webhookSecretRef"
+      :installations="gitInstallations"
+      :loading="gitInstallationsLoading"
+      :unavailable="gitInstallationsUnavailable"
+      :error="gitInstallationsDisplayError"
+      :error-code="gitInstallationsActionError?.code ?? null"
+      :pending="gitInstallationAction.pending.value"
+      :dialog-open="gitInstallationDialogOpen"
+      :editing="gitInstallationEditing"
+      :form-error="gitInstallationFormDisplayError"
+      :form-error-code="gitInstallationFormActionError?.code ?? null"
+      @add="openGitInstallationAdd"
+      @edit="openGitInstallationEdit"
+      @cancel="closeGitInstallationDialog"
+      @save="saveGitInstallation"
+      @transition="transitionGitInstallation"
+    />
+
     <Teleport to="body">
       <div v-if="confirmOpen" class="dlg-backdrop" @click.self="confirmOpen = false">
         <div class="dlg" role="alertdialog" aria-label="Upgrade platform" style="width: 470px">
@@ -320,7 +484,6 @@ onBeforeUnmount(stopPolling)
               <span class="muted">Type <span class="mono">{{ latestVersion }}</span> to confirm</span>
               <input
                 v-model="confirmText"
-                style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none"
                 :placeholder="latestVersion ?? ''"
                 autofocus
               />
@@ -339,9 +502,6 @@ onBeforeUnmount(stopPolling)
 </template>
 
 <style>
-.pg-settings .mono {
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-}
 .pg-settings .progress {
   height: 6px;
   border-radius: 999px;
@@ -352,7 +512,7 @@ onBeforeUnmount(stopPolling)
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--acc, #6e8cff);
+  background: var(--accent);
   transition: width 0.35s ease;
 }
 .pg-settings .update-log {

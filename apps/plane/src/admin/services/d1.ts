@@ -17,13 +17,13 @@ import {
 } from '../context.js'
 import { enqueueVrtSqlDrop } from './vrtSqlDrop.js'
 
+// Submission order is significant: reordering the same migrations is a different op.
 function migrationSetDigest(
   databaseId: string,
   migrations: readonly { name: string; sql: string }[]
 ): string {
   const hash = createHash('sha256').update(databaseId)
-  const sorted = [...migrations].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-  for (const migration of sorted) {
+  for (const migration of migrations) {
     hash
       .update('\0')
       .update(migration.name)
@@ -113,15 +113,15 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.delete('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
     const cell = c.req.param('cellId')
     const id = parse(databaseId, c.req.param('databaseId'))
-    return withAdvisoryLocks(deps, [`d1:${id}`], async () => {
+    return withAdvisoryLocks(deps, [`d1:${id}`], async (lockClient) => {
       const [database] = await rows(
-        deps,
+        lockClient,
         'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
         [id, cell]
       )
       if (!database) throw new VrtControlError(404, 'D1 database not found')
       const [referenced] = await rows(
-        deps,
+        lockClient,
         `select 1
          from plane_workers w
          join plane_versions v on v.worker_id=w.id,
@@ -135,11 +135,16 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         [cell, id]
       )
       if (referenced) throw new VrtControlError(409, 'D1 database is referenced by a version')
-      const op = await enqueueVrtSqlDrop(deps, cell, {
-        kind: 'd1',
-        id,
-        tenantId: String(database.team_id),
-      })
+      const op = await enqueueVrtSqlDrop(
+        deps,
+        cell,
+        {
+          kind: 'd1',
+          id,
+          tenantId: String(database.team_id),
+        },
+        lockClient
+      )
       return c.json(
         { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },
         202
@@ -355,6 +360,13 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         order by seq limit 50`,
       [cell, id]
     )
+    const failedRows = await rows(
+      deps,
+      `select id,seq,database_id,kind,status,result,error,created_at
+      from plane_d1_ops where cell_id=$1 and database_id=$2 and kind='MIGRATIONS_APPLY'
+      and status in ('FAILED','EXPIRED') order by seq desc limit 50`,
+      [cell, id]
+    )
     return c.json({
       data: {
         applied: appliedRows.map((migration) => ({
@@ -363,6 +375,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
           appliedAt: isoString(migration.applied_at),
         })),
         pending: pendingRows.map(mapOp),
+        failed: failedRows.map(mapOp),
       },
     })
   })

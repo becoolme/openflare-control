@@ -116,6 +116,12 @@ maybe('retention e2e', () => {
       `update plane_cell_metrics set created_at = now() - interval '40 days' where cell_id=$1`,
       [cell]
     )
+    const recent = Math.floor(Date.now() / 300_000) * 300_000
+    await pool.query(
+      `insert into plane_resource_history(cell_id,kind,resource_id,bucket_ms,sampled_ms,values,partial)
+      values($1,'d1',$2,0,1,'{}',false),($1,'d1',$2,$3,$3,'{}',false)`,
+      [cell, databaseId, recent]
+    )
     // One expired PENDING D1 op and one expired PENDING cell op: they can
     // never be dispatched, so the sweep reclaims them (one-day grace).
     await call('POST', `/api/v1/cells/${cell}/d1-ops`, {
@@ -158,6 +164,11 @@ maybe('retention e2e', () => {
     expect(pruned.body.data.expiredCellOpsDeleted).toBe(1)
     expect(pruned.body.data.metricsDeleted).toBe(1)
 
+    expect(pruned.body.data.resourceHistoryDeleted).toBe(1)
+    expect(
+      (await pool.query('select bucket_ms from plane_resource_history where cell_id=$1', [cell]))
+        .rows
+    ).toEqual([{ bucket_ms: String(recent) }])
     const logCount = await pool.query(
       'select count(*)::int as n from plane_logs where cell_id=$1',
       [cell]

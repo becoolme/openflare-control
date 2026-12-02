@@ -149,7 +149,12 @@ maybe('reference plane routes', () => {
     expect(desired.headers.get('cache-control')).toBe('no-store')
     const envelope = (await desired.json()) as {
       revision: number
-      payload: { tenants: { tenantId: string; workers: { workerId: string }[] }[] }
+      payload: {
+        tenants: {
+          tenantId: string
+          workers: { workerId: string; bindings: { name: string; varRef?: string }[] }[]
+        }[]
+      }
       payloadDigest: string
     }
     expect(envelope.payload.tenants[0]!.tenantId).toBe(team)
@@ -179,7 +184,10 @@ maybe('reference plane routes', () => {
     const render = (await inputs.json()) as {
       tenants: Record<string, { vars: Record<string, string> }>
     }
-    expect(render.tenants[team]!.vars.GREETING).toBe('hi')
+    const binding = envelope.payload.tenants[0]!.workers.find(
+      (w) => w.workerId === workerId
+    )!.bindings.find((b) => b.name === 'GREETING')
+    expect(render.tenants[team]!.vars[binding!.varRef!]).toBe('hi')
 
     const bundle = await app.request(`/api/internal/clusters/${cluster}/vrt/bundles/${digest}`, {
       headers: auth,
