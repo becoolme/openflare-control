@@ -81,6 +81,7 @@ export const VRT_CELL_CAPABILITY_KEYS = [
    * an older control plane never rejects a newer cell's ACK — the bit is
    * required only when a purge is actually enqueued. */
   'cachePurge',
+  'queueHttpPull',
   /** Workers Cache serving — the `cache` per-worker desired field renders
    * on this cell generation. A pre-cache cell rejects the unknown worker
    * field via `deny_unknown_fields`, so cache-enabled workers are admitted

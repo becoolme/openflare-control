@@ -141,6 +141,10 @@ Git 构建镜像锁定的 Rust `of` 已实现 profile 登录、开发、构建�
 
 同一 Worker 可用两个绑定名引用同一条 Secret。若两个 store 下的 Secret 同名，锁定的 openflare renderer 会将它们映射到同一环境变量槽；控制面在保存或激活版本时返回 422。若要支持这类项目，在 openflare 的 `vrt-config` 中按完整的 store 和 secret 引用分配独立服务实例和环境变量槽，保持 JS 端的 `env.BINDING.get()` 不变。用两个同名但值不同的 Secret 验证读取、单边轮换及重启后隔离。[锁定版渲染器](https://github.com/becoolme/openflare/blob/6e63a106b4e9bf5851386b6ced62686fb428b1a5/vrt-config/src/capnp.rs)
 
+### Queues HTTP pull consumer
+
+控制台、管理 API 与 Rust `of queues consumer http add/remove`、`pull`、`ack` 已接通。逐消息持久回执支持部分确认、延迟重试、可见性到期重投和操作重放。管理接口沿用异步 `opId`；终态结果中的 JSON/bytes 正文为 base64，text 为 UTF-8。重试预算耗尽后进入本地 dead-message 审计表，暂缺可配置的死信转发目标。[管理接口](management-api.md#queues-http-pull-consumers) · [CF HTTP pull](https://developers.cloudflare.com/queues/configuration/pull-consumers/)
+
 ### KV 兼容优先级
 
 以同一段 Worker 在 Cloudflare 上可观察到的行为作为验收标准。先验证读取的类型、缺键与空值、metadata、过期和分页，再验证部署拓扑带来的可见性差异。以下 KV 核对基于运行时 `6c63848`。

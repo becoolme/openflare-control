@@ -18,7 +18,7 @@ import { resolvePlaneSigningKey } from '../../plane/src/signing.js'
 // @ts-expect-error -- same
 import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
 
-export const TOKEN = 'console-e2e-admin-token'
+export const TOKEN = 'console-e2e-admin-token-000000000001'
 export const PASSWORD = 'console-e2e-password'
 export const AUTH = 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64')
 

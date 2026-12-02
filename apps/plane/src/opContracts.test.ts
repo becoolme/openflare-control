@@ -136,6 +136,53 @@ maybe('kv/r2 op payload translation', () => {
     expect(queued.rows[0].payload.keys).toEqual(keys)
   })
 
+  it('gates HTTP pull, validates options and injects queue scope', async () => {
+    const created = await call('POST', `${base}/queues`, { teamId: team, name: `pull-${suffix}` })
+    const id = created.body.data.queue.queue_id
+    const path = `${base}/queues/${id}`
+    expect((await call('POST', `${path}/consumer/http`, { enabled: true })).status).toBe(409)
+    await createPlaneStore(pool).recordCellCapabilities(cell, {
+      cron: true,
+      assets: true,
+      queueHttpPull: true,
+    })
+    expect((await call('POST', `${path}/messages/pull`, {})).status).toBe(409)
+    expect((await call('POST', `${path}/consumer/http`, { enabled: true })).status).toBe(202)
+    expect((await call('POST', `${path}/messages/pull`, { batch_size: 101 })).status).toBe(400)
+    expect((await call('POST', `${path}/messages/pull`, { tenantId: 'other' })).status).toBe(400)
+    expect((await call('POST', `${path}/messages/pull`, {})).status).toBe(202)
+    expect(await lastPayload('QUEUE_PULL')).toMatchObject({
+      tenantId: team,
+      queueId: id,
+      batch_size: 5,
+      visibility_timeout_ms: 30000,
+    })
+    expect(
+      (
+        await call('POST', `${path}/messages/ack`, {
+          retries: [{ lease_id: 'a', delay_seconds: -1 }],
+        })
+      ).status
+    ).toBe(400)
+    expect((await call('POST', `${path}/consumer/http`, { enabled: false })).status).toBe(202)
+    expect((await call('POST', `${path}/messages/pull`, {})).status).toBe(409)
+    const worker = `push-${suffix}`
+    const version = `push-v-${suffix}`
+    await pool.query(
+      'insert into plane_workers(id,team_id,cluster_id,name,active_version_id) values($1,$2,$3,$1,$4)',
+      [worker, team, cell, version]
+    )
+    await pool.query(
+      "insert into plane_versions(version_id,worker_id,bundle_sha256,bindings_fingerprint,row) values($1,$2,'test','test',$3)",
+      [version, worker, { queueConsumers: [{ queueId: id }] }]
+    )
+    expect((await call('POST', `${path}/consumer/http`, { enabled: true })).status).toBe(409)
+    expect(
+      (await pool.query('select http_pull from plane_queues where queue_id=$1', [id])).rows[0]
+        .http_pull
+    ).toBe(false)
+  })
+
   it('R2_PUT translates text body and camelCases contentType', async () => {
     const bucket = await call('POST', `${base}/r2/buckets`, {
       teamId: team,
