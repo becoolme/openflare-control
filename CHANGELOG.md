@@ -51,7 +51,9 @@ validation, public-IP consensus arithmetic).
 - The release workflow publishes `openflare-updater` with the rest of the
   release train and writes OCI version/revision/contract metadata into the
   plane, console, updater and cell images.
+
 ## 2026-12-02 — unreleased: AE retention sweeper
+
 - Contract pin `OPENFLARE_CONTRACT_REV` advances to `a107ad8` (OpenFlare
   #231 — hourly sweeper deletes `dt=YYYY-MM-DD` partitions strictly older
   than `retentionDays` (default 92) from both the pod-local tree and the

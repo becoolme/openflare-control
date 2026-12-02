@@ -182,7 +182,14 @@ describe('custom hostname DNS table', () => {
 
   it('shows no DNS panel for verified or managed rows', () => {
     const wrapper = setup({
-      hostnames: [{ ...pending, verificationToken: null, verifiedAt: new Date().toISOString(), status: 'VERIFIED' }],
+      hostnames: [
+        {
+          ...pending,
+          verificationToken: null,
+          verifiedAt: new Date().toISOString(),
+          status: 'VERIFIED',
+        },
+      ],
     })
     expect(wrapper.find('.dns-box').exists()).toBe(false)
   })
