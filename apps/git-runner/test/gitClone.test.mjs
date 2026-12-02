@@ -110,7 +110,11 @@ test('clone uses exact-sha fetch, shell-free argv, ephemeral auth env, and no cr
   const env = /** @type {Record<string, string>} */ (fetchCall.options.env)
   assert.equal(env.GIT_CONFIG_COUNT, '1')
   assert.equal(env.GIT_CONFIG_KEY_0, 'http.https://github.com/.extraheader')
-  assert.equal(env.GIT_CONFIG_VALUE_0, `AUTHORIZATION: bearer ${testInstallationToken}`)
+  assert.equal(
+    env.GIT_CONFIG_VALUE_0,
+    `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${testInstallationToken}`).toString('base64')}`,
+    'git smart-HTTP requires basic auth with the x-access-token username (live-verified; bearer is silently rejected)'
+  )
   assert.equal(env.GIT_TERMINAL_PROMPT, '0')
   assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null')
   assert.equal(env.GIT_CONFIG_SYSTEM, '/dev/null')

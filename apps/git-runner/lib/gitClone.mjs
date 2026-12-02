@@ -57,6 +57,21 @@ export function gitBaseEnvironment(homeDir, env = process.env) {
 }
 
 /**
+ * Encode an installation token as the HTTP basic credential GitHub's git
+ * smart-HTTP endpoint requires. Verified against the live service: the git
+ * endpoint silently rejects `bearer` tokens (401 → credential prompt) and
+ * only accepts basic auth with the `x-access-token` username — the same
+ * scheme actions/checkout uses. The REST API accepting bearer tokens is
+ * what masked this in every test with a mock remote.
+ *
+ * @param {string} installationToken memory-only token
+ * @returns {string} base64 basic credential payload
+ */
+export function gitHubBasicCredential(installationToken) {
+  return Buffer.from(`x-access-token:${installationToken}`, 'utf8').toString('base64')
+}
+
+/**
  * GitHub HTTPS authentication is supplied as ephemeral git configuration in
  * the child environment. It is not placed in the remote URL, command arguments,
  * `.git/config`, or any credential helper file.
@@ -68,7 +83,7 @@ export function gitHubAuthEnvironment(installationToken) {
   return {
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
-    GIT_CONFIG_VALUE_0: `AUTHORIZATION: bearer ${installationToken}`,
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${gitHubBasicCredential(installationToken)}`,
   }
 }
 
@@ -154,6 +169,7 @@ export class GitCloner {
       })
     }
     this.redactor?.add(input.installationToken)
+    this.redactor?.add(gitHubBasicCredential(input.installationToken))
     const remote = `https://github.com/${input.owner}/${input.repo}.git`
     const baseEnv = gitBaseEnvironment(input.homeDir, input.hostEnv)
     const authEnv = { ...baseEnv, ...gitHubAuthEnvironment(input.installationToken) }
