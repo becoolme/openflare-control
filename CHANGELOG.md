@@ -51,6 +51,7 @@ validation, public-IP consensus arithmetic).
 - The release workflow publishes `openflare-updater` with the rest of the
   release train and writes OCI version/revision/contract metadata into the
   plane, console, updater and cell images.
+
 ## 2026-12-02 — unreleased: AE query hardening + concurrent execution
 
 - Contract pin `OPENFLARE_CONTRACT_REV` advances to `06c495e` (OpenFlare

@@ -4,7 +4,12 @@ import { useRoute } from 'vue-router'
 
 const route = useRoute()
 const navOpen = useState('nav-open', () => false)
-watch(() => route.fullPath, () => { navOpen.value = false })
+watch(
+  () => route.fullPath,
+  () => {
+    navOpen.value = false
+  }
+)
 const crumbs = computed(() => route.meta.crumbs?.(route) ?? [])
 </script>
 

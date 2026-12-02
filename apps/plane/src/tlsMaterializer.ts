@@ -38,7 +38,9 @@ const planeUrl = env('PLANE_URL', 'http://plane:8787').replace(/\/$/, '')
 const token = secretEnv('PLANE_ADMIN_TOKEN')
 const cellId = env('VRT_CELL_ID', 'local')
 const dynamicDir = env('TRAEFIK_DYNAMIC_DIR')
-const pollMs = Number(process.env.TLA_MATERIALIZER_POLL_MS ?? process.env.POLL_INTERVAL_MS ?? 30_000)
+const pollMs = Number(
+  process.env.TLA_MATERIALIZER_POLL_MS ?? process.env.POLL_INTERVAL_MS ?? 30_000
+)
 
 function routerDocument(hostname: string): string {
   // Hostnames are control-plane-normalized ASCII lowercase, so they are safe
@@ -114,13 +116,20 @@ async function tick(): Promise<void> {
     const hostnames = await fetchExternalHostnames()
     const { written, removed } = converge(hostnames)
     if (written || removed)
-      console.log(`tls-materializer: converged ${hostnames.length} hostnames (+${written} -${removed})`)
+      console.log(
+        `tls-materializer: converged ${hostnames.length} hostnames (+${written} -${removed})`
+      )
   } catch (error) {
-    console.error('tls-materializer: poll failed — keeping previous routes:', error instanceof Error ? error.message : error)
+    console.error(
+      'tls-materializer: poll failed — keeping previous routes:',
+      error instanceof Error ? error.message : error
+    )
   }
 }
 
 mkdirSync(dynamicDir, { recursive: true })
-console.log(`tls-materializer: polling ${planeUrl} cell=${cellId} every ${pollMs}ms -> ${dynamicDir}`)
+console.log(
+  `tls-materializer: polling ${planeUrl} cell=${cellId} every ${pollMs}ms -> ${dynamicDir}`
+)
 void tick()
 setInterval(() => void tick(), pollMs)

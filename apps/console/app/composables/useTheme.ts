@@ -24,5 +24,9 @@ export function useTheme() {
     }
   }
 
-  return { theme, setTheme: apply, toggleTheme: () => apply(theme.value === 'light' ? 'dark' : 'light') }
+  return {
+    theme,
+    setTheme: apply,
+    toggleTheme: () => apply(theme.value === 'light' ? 'dark' : 'light'),
+  }
 }
