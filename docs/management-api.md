@@ -414,7 +414,23 @@ linearizable in the same way as the vrt-sql resources.
 Deploying a `VECTORIZE` binding requires a cell new enough to parse the
 vectorize wire variant.
 
-### Stats, metrics and instance observability
+### Analytics Engine SQL query
+
+| Method | Path                                      | Purpose                                                                                                     |
+| ------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/cells/:cell/analytics/query`     | enqueue an `AE_QUERY` cell op — body `{teamId, dataset, sql}` (dataset `[A-Za-z0-9_]{1,256}`, sql ≤ 16 KiB) |
+| GET    | `/api/v1/cells/:cell/analytics/ops/:opId` | single query-op readback (status/result/error)                                                              |
+| GET    | `/api/v1/cells/:cell/analytics/ops`       | recent query ops, `?teamId=` filter                                                                         |
+
+The result arrives inline in the op outcome (`rowsJson`, `rows`,
+`truncated`); clients normally poll the generic `/ops/:opId?waitMs=`
+long-poll rather than these endpoints. Isolation is structural:
+datasets are write-created, so the tenant prefix itself is the
+boundary — a team may query any dataset name but only ever reads its
+own prefix. Queries are pure reads: not journaled cell-side, and cells
+without `[objstore]` leave them PENDING (fail closed).
+
+## Stats, metrics and instance observability
 
 The cell controller periodically reports a resource sample (per-resource
 instance counts, storage bytes, D1 page/table statistics) and the plane keeps
