@@ -21,7 +21,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId')
     const list = await rows(
       deps,
-      `select queue_id, team_id, cluster_id, name, delivery_delay_seconds, http_pull, created_at
+      `select queue_id, team_id, cluster_id, name, delivery_delay_seconds, http_pull, http_max_retries, http_dead_letter_queue, http_dead_letter_queue_id, created_at
          from plane_queues where cluster_id=$1 and ($2::text is null or team_id=$2)
         order by team_id, name`,
       [c.req.param('cellId'), team ?? null]
@@ -167,6 +167,11 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         'consumer/http': z
           .object({
             enabled: z.boolean(),
+            dead_letter_queue: z
+              .string()
+              .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+              .nullable()
+              .optional(),
             max_retries: z.number().int().min(0).max(100).default(3),
           })
           .strict(),
@@ -189,6 +194,17 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
           .strict(),
       }
       const body = parse(schemas[operation], await readJson(c))
+      if (
+        'dead_letter_queue' in body &&
+        body.dead_letter_queue &&
+        !(await deps.store.cellCapabilities(cell))?.queueHttpDlq
+      ) {
+        throw new VrtControlError(
+          409,
+          'Cell does not support HTTP pull dead-letter queues',
+          'VRT_CELL_CAPABILITY_MISSING'
+        )
+      }
       const client = await deps.pool.connect()
       try {
         await client.query('begin')
@@ -202,6 +218,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
           [id, cell]
         )
         if (!queue) throw new VrtControlError(404, 'Queue not found')
+        let deadLetterQueueId: string | null = null
         if (operation === 'consumer/http') {
           if ('enabled' in body && body.enabled) {
             const active = await client.query(
@@ -213,10 +230,42 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
             )
             if (active.rowCount) throw new VrtControlError(409, 'Queue has a Worker consumer')
           }
-          await client.query('update plane_queues set http_pull=$2 where queue_id=$1', [
-            id,
-            'enabled' in body && body.enabled,
-          ])
+          const name = 'dead_letter_queue' in body && body.enabled ? body.dead_letter_queue : null
+          if (name) {
+            if (name === queue.name)
+              throw new VrtControlError(400, 'Dead-letter queue must differ from source')
+            const targetId = generatedId(randomUUID())
+            await client.query(
+              'insert into plane_queues(queue_id,team_id,cluster_id,name) values($1,$2,$3,$4) on conflict(team_id,cluster_id,name) do nothing',
+              [targetId, queue.team_id, cell, name]
+            )
+            const {
+              rows: [target],
+            } = await client.query(
+              'select queue_id from plane_queues where team_id=$1 and cluster_id=$2 and name=$3 for share',
+              [queue.team_id, cell, name]
+            )
+            deadLetterQueueId = target.queue_id
+            await client.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+              'queue:' + deadLetterQueueId,
+            ])
+            const retiring = await client.query(
+              "select 1 from plane_cell_ops where cell_id=$1 and resource_key=$2 and kind='DROP' and status='PENDING' limit 1",
+              [cell, deadLetterQueueId]
+            )
+            if (retiring.rowCount)
+              throw new VrtControlError(409, 'Dead-letter queue is being deleted')
+          }
+          await client.query(
+            'update plane_queues set http_pull=$2,http_max_retries=$3,http_dead_letter_queue=$4,http_dead_letter_queue_id=$5 where queue_id=$1',
+            [
+              id,
+              'enabled' in body && body.enabled,
+              'max_retries' in body ? body.max_retries : 3,
+              name ?? null,
+              deadLetterQueueId,
+            ]
+          )
         } else if (operation === 'messages/pull' && !queue.http_pull) {
           throw new VrtControlError(409, 'HTTP pull consumer disabled')
         }
@@ -229,7 +278,20 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         await client.query(
           `insert into plane_cell_ops(id,cell_id,worker_id,resource_key,kind,payload,expires_at)
            values($1,$2,null,$3,$4,$5,now()+interval '1 hour')`,
-          [opId, cell, id, kind, { ...body, tenantId: queue.team_id, queueId: id }]
+          [
+            opId,
+            cell,
+            id,
+            kind,
+            {
+              ...body,
+              ...(operation === 'consumer/http'
+                ? { deadLetterQueueId, previousDeadLetterQueueId: queue.http_dead_letter_queue_id }
+                : {}),
+              tenantId: queue.team_id,
+              queueId: id,
+            },
+          ]
         )
         await client.query('commit')
         return c.json({ data: { opId, channel: 'cell' } }, 202)
@@ -252,6 +314,19 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         [queueId, cell]
       )
       if (!queue) throw new VrtControlError(404, 'Queue not found')
+      const [httpReference] = await rows(
+        lockClient,
+        `select 1 from plane_queues q where q.cluster_id=$1 and (
+          q.http_dead_letter_queue_id=$2 or exists (
+            select 1 from plane_cell_ops o where o.cell_id=$1 and o.resource_key=q.queue_id
+              and o.kind='QUEUE_HTTP_CONFIG' and o.status in ('PENDING','FAILED')
+              and (o.payload->>'previousDeadLetterQueueId'=$2 or o.payload->>'deadLetterQueueId'=$2)
+              and not exists(select 1 from plane_cell_ops newer where newer.resource_key=q.queue_id and newer.cell_id=$1 and newer.kind='QUEUE_HTTP_CONFIG' and newer.status='DONE' and newer.seq>o.seq)
+          )) limit 1`,
+        [cell, queueId]
+      )
+      if (httpReference)
+        throw new VrtControlError(409, 'Queue is an HTTP consumer dead-letter target')
       const [referenced] = await rows(
         lockClient,
         `select 1

@@ -110,6 +110,9 @@ const pulled = ref<PulledMessage[]>([])
 const batchSize = ref(5)
 const visibilityTimeout = ref(30000)
 const retryDelay = ref(0)
+const maxRetries = ref(3)
+const deadLetterQueue = ref('')
+watch(queue, value => {maxRetries.value=value?.http_max_retries ?? 3;deadLetterQueue.value=value?.http_dead_letter_queue ?? ''})
 const pullError = ref('')
 async function queueOperation(endpoint: string, body: Record<string, unknown>) {
   const cell = activeCell.value
@@ -121,7 +124,7 @@ async function queueOperation(endpoint: string, body: Record<string, unknown>) {
 }
 async function setPull(enabled: boolean) {
   await action.run(async () => {
-    await queueOperation('consumer/http',{enabled})
+    await queueOperation('consumer/http',{enabled,max_retries:maxRetries.value,dead_letter_queue:deadLetterQueue.value || null})
     await load()
   })
 }
@@ -198,6 +201,11 @@ const fmtAge = (ms: number | null | undefined) =>
         <span>HTTP pull consumer</span>
         <UiButton :disabled="action.pending.value" @click="setPull(!queue.http_pull)">{{ queue.http_pull ? 'Disable' : 'Enable' }}</UiButton>
       </div>
+      <form style="display:flex;gap:12px;align-items:end;margin-top:12px" @submit.prevent="setPull(true)">
+        <label>Maximum retries <input v-model.number="maxRetries" class="inp" type="number" min="0" max="100" required /></label>
+        <label>Dead-letter queue <input v-model="deadLetterQueue" class="inp" type="text" pattern="[a-z0-9][a-z0-9-]{0,62}" placeholder="Queue name" /></label>
+        <UiButton type="submit" :disabled="action.pending.value">{{ queue.http_pull ? 'Save consumer' : 'Enable consumer' }}</UiButton>
+      </form>
       <template v-if="queue.http_pull">
         <form style="display:flex;gap:12px;align-items:end;margin-top:12px" @submit.prevent="pullMessages">
           <label>Batch size <input v-model.number="batchSize" class="inp" type="number" min="1" max="100" required /></label>

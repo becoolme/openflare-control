@@ -143,7 +143,7 @@ Git 构建镜像锁定的 Rust `of` 已实现 profile 登录、开发、构建�
 
 ### Queues HTTP pull consumer
 
-控制台、管理 API 与 Rust `of queues consumer http add/remove`、`pull`、`ack` 已接通。逐消息持久回执支持部分确认、延迟重试、可见性到期重投和操作重放。管理接口沿用异步 `opId`；终态结果中的 JSON/bytes 正文为 base64，text 为 UTF-8。重试预算耗尽后进入本地 dead-message 审计表，暂缺可配置的死信转发目标。[管理接口](management-api.md#queues-http-pull-consumers) · [CF HTTP pull](https://developers.cloudflare.com/queues/configuration/pull-consumers/)
+控制台、管理 API 与 Rust `of queues consumer http add/remove`、`pull`、`ack` 已接通。逐消息持久回执支持部分确认、延迟重试、可见性到期重投和操作重放。管理接口沿用异步 `opId`；终态结果中的 JSON/bytes 正文为 base64，text 为 UTF-8。可按名称配置死信队列，缺失目标自动创建；可见性到期后由后台转发，失败保留源消息并自动重试。目标持久回执覆盖转发后源清理前的崩溃窗口。未配置目标时，耗尽消息进入本地审计表。[管理接口](management-api.md#queues-http-pull-consumers) · [CF HTTP pull](https://developers.cloudflare.com/queues/configuration/pull-consumers/)
 
 ### KV 兼容优先级
 

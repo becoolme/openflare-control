@@ -18,7 +18,7 @@ const lock = readFileSync(join(root, '../scripts/release/openflare-cli-lock.env'
 test('artifact CLI lock records the HTTP pull CLI commit as fetchable', () => {
   const pin = parseOpenflareCliPin(lock)
   assert.equal(pin.OPENFLARE_CLI_REPOSITORY, 'https://github.com/becoolme/openflare.git')
-  assert.equal(pin.OPENFLARE_CLI_COMMIT, '293d51d791fc68bb2870e2f65febf667bd8681a0')
+  assert.equal(pin.OPENFLARE_CLI_COMMIT, 'a038839149dbdf2c598e890320716b224710dce5')
   assert.equal(pin.OPENFLARE_CLI_REF, 'codex/queues-http-pull')
   assert.equal(pin.OPENFLARE_CLI_AVAILABILITY, 'upstream-fetchable')
   assert.match(lock, /upstream merge commit of becoolme\/openflare#221/)
