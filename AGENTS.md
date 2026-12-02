@@ -11,3 +11,4 @@ mode, and `of deploy --url --token-file` already speaks HTTP to a remote target.
 Pending merges before CLI work: control#117 (wildcard DNS), openflare#189 (duplicateBundle),
 control#118 (default worker hostname — still needs e2e assertion + live verification).
 After openflare#189 merges: pin bump + runtime image rebuild.
+
