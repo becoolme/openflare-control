@@ -245,6 +245,7 @@ jobs:
       POSTGRES_PASSWORD: aio-e2e-postgres-password
       REDIS_PASSWORD: aio-e2e-redis-password
       VRT_CACHE_PURGE_TOKEN: aio-e2e-purge-token-0123456789abcdef
+      PLANE_BACKUP_TOKEN: aio-e2e-backup-token-0123456789abcdef00
       VRT_R2_ACCESS_KEY: aio-e2e-r2-access-key
       VRT_R2_SECRET_KEY: aio-e2e-r2-secret-key-01234567
       VRT_R2_BINDING_ACCESS_KEY: aio-e2e-r2-binding-access
