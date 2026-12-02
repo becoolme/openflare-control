@@ -112,6 +112,7 @@ interface WorkerTemplate {
   title: string
   blurb: string
   source: string
+  provision?: 'kv-d1'
 }
 const templates: WorkerTemplate[] = [
   {
@@ -134,6 +135,14 @@ const templates: WorkerTemplate[] = [
     blurb: '302 by path map',
     source:
       'const MAP = {\n  "/docs": "https://example.com/docs",\n  "/home": "/",\n}\nexport default {\n  fetch(req) {\n    const url = new URL(req.url)\n    const target = MAP[url.pathname]\n    if (target) return Response.redirect(target, 302)\n    return new Response(`no redirect for ${url.pathname}\\n`, { status: 404 })\n  },\n}\n',
+  },
+  {
+    key: 'kv-d1',
+    title: 'KV + D1',
+    blurb: 'KV counter · D1 notes api',
+    provision: 'kv-d1',
+    source:
+      'export default {\n  async fetch(req, env) {\n    const url = new URL(req.url)\n    if (url.pathname === "/visits") {\n      const n = Number((await env.KV.get("visits")) ?? 0) + 1\n      await env.KV.put("visits", String(n))\n      return Response.json({ visits: n })\n    }\n    if (url.pathname === "/notes") {\n      await env.DB.prepare(\n        "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)"\n      ).run()\n      if (req.method === "POST") {\n        await env.DB.prepare("INSERT INTO notes (body) VALUES (?)").bind(await req.text()).run()\n      }\n      const { results } = await env.DB.prepare("SELECT * FROM notes ORDER BY id DESC LIMIT 20").all()\n      return Response.json({ notes: results })\n    }\n    return new Response("GET /visits \u00b7 GET|POST /notes\n")\n  },\n}\n',
   },
 ]
 
@@ -172,10 +181,32 @@ async function submitCreate() {
     createError.value = action.error.value ?? 'Could not create the worker.'
     return
   }
+  let bindings: Record<string, unknown>[] | undefined
+  if (tpl.provision === 'kv-d1') {
+    const ns = await action.run(() => apiCreateKv(activeCell.value, activeTeam.value, `${name}-kv`), {
+      silent: true,
+    })
+    if (!ns) {
+      createError.value = action.error.value ?? 'Worker created, but the KV namespace could not be provisioned.'
+      return
+    }
+    const db = await action.run(() => apiCreateD1(activeCell.value, activeTeam.value, `${name}-db`), {
+      silent: true,
+    })
+    if (!db) {
+      createError.value = action.error.value ?? 'KV provisioned, but the D1 database could not be provisioned.'
+      return
+    }
+    bindings = [
+      { name: 'KV', type: 'KV', resourceId: ns.namespace.namespace_id },
+      { name: 'DB', type: 'D1', resourceId: db.database.database_id },
+    ]
+  }
   const deployed = await action.run(
     () =>
       apiDeploySource(activeCell.value, activeTeam.value, name, {
         modules: [{ name: 'main.js', type: 'esModule', text: tpl!.source }],
+        ...(bindings ? { bindings } : {}),
       }),
     { success: `worker ${name} created and deployed` }
   )
@@ -340,7 +371,7 @@ onMounted(() => {
           v-for="t in templates"
           :key="t.key"
           class="card tpl"
-          style="padding: 12px; background: var(--s2); text-align: left; cursor: pointer; border: 1px solid var(--b1)"
+          style="padding: 12px; background: var(--s2); text-align: left; cursor: pointer; border: 1px solid var(--b1); color: inherit"
           @click="openCreate(t.key)"
         >
           <div class="nm" style="font-size: 13px">{{ t.title }}</div>
