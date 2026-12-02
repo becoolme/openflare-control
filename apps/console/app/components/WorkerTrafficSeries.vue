@@ -73,7 +73,7 @@ const logs = (since: number, until: number) => ({
         ></label
       ><UiButton size="sm" :disabled="pending" @click="refresh()">Refresh</UiButton></header
     >
-    <p v-if="error" role="alert">{{ error.message }}</p><p v-else-if="pending">Loading…</p>
+    <p v-if="error" role="alert">{{ error.message }}</p><p v-else-if="pending && !data">Loading…</p>
     <template v-else-if="data?.source === 'runtime'">
       <p v-if="!hasLatency">No latency samples in this window</p>
       <div v-else class="time-points"

@@ -173,7 +173,7 @@ async function submitDelete() {
       <table class="tbl">
         <thead><tr><th>Database</th><th>Bound by</th><th style="text-align: right">Size</th><th style="text-align: right">Tables</th><th>Migrations</th><th>Node</th><th>Rows read 24h</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="pending"><td colspan="8" class="muted" style="padding: 18px">Loading databases…</td></tr>
+          <tr v-if="pending && !data"><td colspan="8" class="muted" style="padding: 18px">Loading databases…</td></tr>
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="databases.length === 0"><td colspan="8" class="muted" style="padding: 18px">No D1 databases.</td></tr>
           <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
