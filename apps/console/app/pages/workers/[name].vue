@@ -18,6 +18,8 @@ const tabs = [
   { label: 'Overview', name: 'workers-name', path: '' },
   { label: 'Deployments', name: 'workers-name-deployments', path: '/deployments' },
   { label: 'Logs', name: 'workers-name-logs', path: '/logs' },
+  { label: 'Variables', name: 'workers-name-variables', path: '/variables' },
+  { label: 'Domains', name: 'workers-name-domains', path: '/domains' },
   { label: 'Settings', name: 'workers-name-settings', path: '/settings' },
 ].map((tab) => ({ ...tab, to: `/workers/${name.value}${tab.path}` }))
 
@@ -74,8 +76,20 @@ async function submitDeploy() {
   }
 }
 
-/* header overflow menu incl. delete */
+/* header overflow menu incl. delete — teleported popover anchored to the
+   trigger button so it never participates in document flow */
 const menuOpen = ref(false)
+const menuPos = reactive({ x: 0, y: 0 })
+function toggleMenu(event: MouseEvent) {
+  if (menuOpen.value) {
+    menuOpen.value = false
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  menuPos.x = Math.max(8, rect.right - 180)
+  menuPos.y = rect.bottom + 6
+  menuOpen.value = true
+}
 const confirmDelete = ref(false)
 async function submitDelete() {
   const w = worker.value
@@ -122,14 +136,17 @@ async function submitDelete() {
       <div style="display: flex; gap: 8px; flex: none">
         <UiButton variant="secondary" :disabled="!primaryHostname" :style="!primaryHostname ? 'opacity:.5' : ''" @click="visit"><UiIcon name="ext" :size="13" />Visit</UiButton>
         <UiButton variant="primary" @click="openDeploy"><UiIcon name="upload" :size="13" />Deploy</UiButton>
-        <UiIconButton icon="more" :size="15" label="More" style="width: 34px; height: 34px; border-color: var(--b2)" @click="menuOpen = !menuOpen" />
+        <UiIconButton icon="more" :size="15" label="More" style="width: 34px; height: 34px; border-color: var(--b2)" @click="toggleMenu" />
       </div>
     </div>
-    <div v-if="menuOpen" style="position: relative">
-      <div class="menu" style="position: absolute; right: 0; top: 0; z-index: 60; min-width: 180px">
-        <a href="#" style="color: var(--err)" @click.prevent="menuOpen = false; confirmDelete = true"><UiIcon name="trash" :size="14" />Delete worker</a>
-      </div>
-    </div>
+    <Teleport to="body">
+      <template v-if="menuOpen">
+        <div style="position: fixed; inset: 0; z-index: 250" @click="menuOpen = false" @contextmenu.prevent="menuOpen = false" />
+        <div class="menu" :style="{ position: 'fixed', left: `${menuPos.x}px`, top: `${menuPos.y}px`, zIndex: 260, minWidth: '180px' }" role="menu">
+          <a href="#" role="menuitem" style="color: var(--err)" @click.prevent="menuOpen = false; confirmDelete = true"><UiIcon name="trash" :size="14" />Delete worker</a>
+        </div>
+      </template>
+    </Teleport>
     <UiTabs><UiTab v-for="tab in tabs" :key="tab.label" :to="tab.to" :active="tab.name === route.name" :aria-current="tab.name === route.name ? 'page' : undefined">{{ tab.label }}</UiTab></UiTabs>
 
     <NuxtPage :key="`${name}:${detail?.versions.length ?? 0}`" />

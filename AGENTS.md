@@ -24,3 +24,7 @@ do not apply). Currently CentOS 7 (kernel 3.10) which the installer does NOT
 support — automatic Docker installation covers Debian/Ubuntu only, and the
 release targets modern kernels. Needs an OS reinstall (Ubuntu 24.04) before it
 can run install.sh.
+
+Test-service credentials for colo001 live verification are stored locally at
+`~/.openflare-test/env` (mode 0600, never committed): test domain, ACME email
+and the Cloudflare API token for that domain's zone.

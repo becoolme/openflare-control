@@ -5,7 +5,6 @@ import type {
 } from '~/composables/useConsoleApi'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import { normalizeGitBindingDraft, validateGitBindingDraft } from '~/utils/gitDeploy'
-import { hasObviousHostnameInputError } from '~/utils/hostnames'
 
 /** Real settings: vars, secrets and hostnames CRUD against the plane.
  *  Secrets are write-only — the API never returns their values, only keys. */
@@ -21,9 +20,6 @@ const action = useAction()
 onMounted(() => void refresh())
 
 const worker = computed(() => detail.value?.worker ?? null)
-const varsList = computed(() => detail.value?.vars ?? [])
-const secretKeys = computed(() => detail.value?.secretKeys ?? [])
-const hostnames = computed(() => detail.value?.hostnames ?? [])
 
 /* GitHub deployment binding. The plane has no delete endpoint yet; disconnect
  * writes the binding's DISABLED state through the existing PUT endpoint. */
@@ -173,100 +169,6 @@ const gitInlineError = computed(
   () => gitActionError.value?.message ?? gitError.value ?? git.error.value
 )
 
-const wpath = () => {
-  const w = worker.value!
-  return `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}`
-}
-
-/* vars */
-const newVarKey = ref('')
-const newVarValue = ref('')
-const keyRe = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
-async function addVar() {
-  const key = newVarKey.value.trim()
-  if (!keyRe.test(key)) {
-    useToasts().err('Var keys start with a letter or underscore; letters, digits, underscores.')
-    return
-  }
-  const done = await action.run(
-    () => consoleApi(`${wpath()}/vars/${encodeURIComponent(key)}`, { method: 'PUT', body: { value: newVarValue.value } }),
-    { success: `var ${key} saved — takes effect on next deploy` }
-  )
-  if (done !== undefined) {
-    newVarKey.value = ''
-    newVarValue.value = ''
-    await refresh()
-  }
-}
-async function removeVar(key: string) {
-  const done = await action.run(() => consoleApi(`${wpath()}/vars/${encodeURIComponent(key)}`, { method: 'DELETE' }), { success: `var ${key} removed` })
-  if (done !== undefined) await refresh()
-}
-
-/* secrets */
-const newSecretKey = ref('')
-const newSecretValue = ref('')
-async function addSecret() {
-  const key = newSecretKey.value.trim()
-  if (!keyRe.test(key)) {
-    useToasts().err('Secret keys start with a letter or underscore; letters, digits, underscores.')
-    return
-  }
-  if (!newSecretValue.value) {
-    useToasts().err('Secret value is empty.')
-    return
-  }
-  const done = await action.run(
-    () => consoleApi(`${wpath()}/secrets/${encodeURIComponent(key)}`, { method: 'PUT', body: { value: newSecretValue.value } }),
-    { success: `secret ${key} saved — takes effect on next deploy` }
-  )
-  if (done !== undefined) {
-    newSecretKey.value = ''
-    newSecretValue.value = ''
-    await refresh()
-  }
-}
-async function removeSecret(key: string) {
-  const done = await action.run(() => consoleApi(`${wpath()}/secrets/${encodeURIComponent(key)}`, { method: 'DELETE' }), { success: `secret ${key} removed` })
-  if (done !== undefined) await refresh()
-}
-
-/* hostnames */
-const { copy } = useCopy()
-const newHostname = ref('')
-const hostError = ref<string | null>(null)
-async function addHostname() {
-  hostError.value = null
-  const host = newHostname.value.trim().toLowerCase()
-  if (hasObviousHostnameInputError(newHostname.value)) {
-    hostError.value = 'Enter a valid hostname like api.example.com'
-    return
-  }
-  const done = await action.run(
-    () => consoleApi(`${wpath()}/hostnames`, { method: 'POST', body: { hostname: host } }),
-    { success: `hostname ${host} attached` }
-  )
-  if (done !== undefined) {
-    newHostname.value = ''
-    await refresh()
-  } else {
-    hostError.value = action.error.value
-  }
-}
-async function removeHostname(host: string) {
-  hostError.value = null
-  const done = await action.run(
-    () => consoleApi(`${wpath()}/hostnames/${encodeURIComponent(host)}`, { method: 'DELETE' }),
-    { success: `hostname ${host} detached` }
-  )
-  if (done !== undefined) await refresh()
-  else hostError.value = action.error.value
-}
-async function copyHostname(host: string) {
-  await copy(workerUrl(host))
-}
-
-const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none'
 </script>
 
 <template>
@@ -298,53 +200,7 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
       @cancel-job="cancelGitJob"
     />
 
-    <section class="card" style="padding: 0">
-      <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Environment variables</span><span class="mono dim" style="font-size: 12px; margin-left: 8px">{{ varsList.length }}</span></div>
-      <table class="tbl">
-        <tbody>
-          <tr v-if="varsList.length === 0"><td class="muted" style="padding: 14px 16px">No vars yet.</td></tr>
-          <tr v-for="v in varsList" :key="v.key">
-            <td class="mono" style="width: 220px">{{ v.key }}</td>
-            <td class="mono sm" style="word-break: break-all">{{ v.value }}</td>
-            <td style="text-align: right; width: 80px"><UiButton variant="secondary" size="sm" @click="removeVar(v.key)">Remove</UiButton></td>
-          </tr>
-          <tr>
-            <td><input v-model="newVarKey" placeholder="KEY" :style="inpStyle" style="width: 100%" class="mono" /></td>
-            <td><input v-model="newVarValue" placeholder="value" :style="inpStyle" style="width: 100%" class="mono" @keydown.enter="addVar" /></td>
-            <td style="text-align: right"><UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="addVar">Add var</UiButton></td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
 
-    <section class="card" style="padding: 0">
-      <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Secrets</span><span class="mono dim" style="font-size: 12px; margin-left: 8px">{{ secretKeys.length }}</span><span class="muted" style="font-size: 12px; margin-left: 8px">write-only — values are never readable back</span></div>
-      <table class="tbl">
-        <tbody>
-          <tr v-if="secretKeys.length === 0"><td class="muted" style="padding: 14px 16px">No secrets yet.</td></tr>
-          <tr v-for="k in secretKeys" :key="k">
-            <td class="mono" style="width: 220px">{{ k }}</td>
-            <td class="mono sm dim">••••••••</td>
-            <td style="text-align: right; width: 80px"><UiButton variant="secondary" size="sm" @click="removeSecret(k)">Remove</UiButton></td>
-          </tr>
-          <tr>
-            <td><input v-model="newSecretKey" placeholder="KEY" :style="inpStyle" style="width: 100%" class="mono" /></td>
-            <td><input v-model="newSecretValue" type="password" placeholder="secret value" :style="inpStyle" style="width: 100%" class="mono" @keydown.enter="addSecret" /></td>
-            <td style="text-align: right"><UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="addSecret">Add secret</UiButton></td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
-
-    <WorkerHostnames
-      v-model:draft="newHostname"
-      :hostnames="hostnames"
-      :error="hostError"
-      :pending="action.pending.value"
-      @add="addHostname"
-      @remove="removeHostname"
-      @copy="copyHostname"
-    />
 
   </div>
 </template>
