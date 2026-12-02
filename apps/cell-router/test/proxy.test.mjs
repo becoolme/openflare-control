@@ -309,3 +309,25 @@ test('websocket upgrade tunnels bidirectionally', async () => {
   assert.equal(result, 'hello')
   await router.close()
 })
+
+test('unroutable websocket upgrade receives the 503 response bytes, not a bare reset', async () => {
+  // Regression: the error answer used to be socket.write() + immediate
+  // socket.destroy(), which can discard the not-yet-flushed response —
+  // clients then saw a connection reset with zero diagnostic content.
+  const router = await startRouter(tableWith({ cells: {}, routes: {} }), 'missing-fallback')
+  const response = await new Promise((resolve, reject) => {
+    const socket = net.connect({ host: '127.0.0.1', port: router.port }, () => {
+      socket.write(
+        'GET /ws HTTP/1.1\r\nhost: nowhere.example.com\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n'
+      )
+    })
+    const chunks = []
+    socket.on('data', (c) => chunks.push(c))
+    socket.on('close', () => resolve(Buffer.concat(chunks).toString('latin1')))
+    socket.on('error', reject)
+    setTimeout(() => reject(new Error('unroutable upgrade timeout')), 5000)
+  })
+  assert.match(response, /^HTTP\/1\.1 503 Service Unavailable/)
+  assert.match(response, /cell-router: no upstream for websocket/)
+  await router.close()
+})

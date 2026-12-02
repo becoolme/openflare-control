@@ -193,11 +193,12 @@ export function createUpgradeHandler({ resolve }) {
     const resolution = host ? resolve(host) : { kind: 'no-fallback' }
     if (resolution.kind !== 'routed' && resolution.kind !== 'fallback') {
       // There is no status channel in an upgrade once the socket is ours;
-      // answer with a plain HTTP error and close.
-      socket.write(
+      // answer with a plain HTTP error and close. end(), never write() +
+      // destroy(): destroy discards bytes not yet flushed to the kernel,
+      // so the client would see a bare reset instead of this response.
+      socket.end(
         'HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: no upstream for websocket\n'
       )
-      socket.destroy()
       return
     }
     const { host: upHost, port } = /** @type {{ host: string, port: number }} */ (

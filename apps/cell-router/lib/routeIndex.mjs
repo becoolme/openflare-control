@@ -28,11 +28,16 @@ export class RouteIndexPoller {
     return this.table
   }
 
+  /** Starts polling and returns the first tick's promise. tick() never
+   *  rejects (failures are logged and the incumbent table kept), so awaiting
+   *  the return is a safe gate for "the first poll attempt has finished",
+   *  successful or not. */
   start() {
-    if (this.timer) return
-    void this.tick()
+    if (this.timer) return Promise.resolve()
+    const first = this.tick()
     this.timer = setInterval(() => void this.tick(), this.intervalMs)
     this.timer.unref()
+    return first
   }
 
   stop() {
