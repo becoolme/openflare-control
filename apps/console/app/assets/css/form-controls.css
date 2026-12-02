@@ -1,0 +1,22 @@
+/* Global form-control baseline for the dark console theme.
+ *
+ * Bare <select> elements otherwise render with OS-native light chrome —
+ * white background, black text — violating the design system. Token values
+ * mirror .inp in v3.css. color-scheme dark makes native dropdown popups
+ * follow the theme. Inputs are deliberately untouched here: the design
+ * system already styles them through .inp wrappers with local variants. */
+select {
+  font: inherit;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s1);
+  color: var(--t1);
+  font-size: 13px;
+  outline: none;
+  color-scheme: dark;
+}
+select:focus {
+  border-color: var(--t3);
+}
