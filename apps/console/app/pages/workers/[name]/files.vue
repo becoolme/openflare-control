@@ -71,6 +71,9 @@ watch(selected, (f) => {
 })
 const dirty = computed(() => draft.value !== savedText.value)
 const anyDirty = computed(() => files.value.some((f) => f.text !== originalText(f.name)))
+watch(dirty, (d) => {
+  if (d && (deployPhase.value === 'live' || deployPhase.value === 'stale')) deployPhase.value = 'idle'
+})
 const originals = new Map<string, string>()
 function originalText(n: string): string {
   return originals.get(n) ?? ''
@@ -94,10 +97,34 @@ function select(n: string) {
   selectedName.value = n
 }
 
-/* ---------- save: redeploy the full module set, carrying bindings ---------- */
+/* ---------- save: redeploy the full module set, carrying bindings ----------
+ * Activation is a control-plane fact; the edge only serves the new version
+ * once the cell has applied the publication. Track ack_status honestly. */
 const saveError = ref<string | null>(null)
+type DeployPhase = 'idle' | 'deploying' | 'converging' | 'live' | 'stale'
+const deployPhase = ref<DeployPhase>('idle')
+const deployRevision = ref<number | null>(null)
+
+async function awaitConvergence(revision: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const cell = await consoleApi<{
+        latestPublication?: { revision: number; ack_status: string } | null
+      }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}`)
+      const pub = cell?.latestPublication
+      if (pub && pub.revision >= revision && pub.ack_status === 'APPLIED') return true
+    } catch {
+      /* transient read failure — keep waiting */
+    }
+    await new Promise((r) => setTimeout(r, 1500))
+  }
+  return false
+}
+
 async function save() {
   saveError.value = null
+  deployPhase.value = 'deploying'
   applyDraft()
   const w = worker.value
   if (!w) return
@@ -108,15 +135,34 @@ async function save() {
         modules: files.value.map((f) => ({ name: f.name, type: 'esModule' as const, text: f.text })),
         ...(bindings.length > 0 ? { bindings: bindings as unknown as Record<string, unknown>[] } : {}),
       }),
-    { success: 'deployed', silent: false }
+    { silent: true }
   )
   if (done === undefined) {
     saveError.value = action.error.value
+    deployPhase.value = 'idle'
     return
   }
   loadedDigest.value = null
   await refresh()
+  const rev = (done as { revision?: number | null }).revision ?? null
+  deployRevision.value = rev
+  if (rev === null) {
+    deployPhase.value = 'idle'
+    useToasts().ok('deployed')
+    return
+  }
+  useToasts().ok('deployed — waiting for the edge')
+  deployPhase.value = 'converging'
+  const applied = await awaitConvergence(rev, 60_000)
+  deployPhase.value = applied ? 'live' : 'stale'
+  if (applied) useToasts().ok('live on the edge')
 }
+const saveButtonLabel = computed(() => {
+  if (deployPhase.value === 'deploying' || (action.pending.value && deployPhase.value !== 'converging'))
+    return 'Deploying…'
+  if (deployPhase.value === 'converging') return 'Converging…'
+  return 'Save & deploy'
+})
 const fmtSize = (t: string) => `${new Blob([t]).size} B`
 </script>
 
@@ -125,7 +171,7 @@ const fmtSize = (t: string) => `${new Blob([t]).size} B`
   <div v-else-if="!activeVersion" class="muted" style="padding: 20px 0">No deployed version yet.</div>
   <div v-else style="display: flex; flex-direction: column; gap: 12px">
     <div v-if="bundleError" style="color: var(--err); font-size: 12.5px">{{ bundleError }}</div>
-    <div style="display: flex; gap: 12px; min-height: 420px">
+    <div style="display: flex; gap: 12px; min-height: 420px; flex-wrap: wrap">
       <section class="card" style="padding: 8px; width: 200px; flex-shrink: 0; align-self: flex-start">
         <button
           v-for="f in files"
@@ -134,27 +180,30 @@ const fmtSize = (t: string) => `${new Blob([t]).size} B`
           :style="f.name === selectedName ? 'background: var(--s2); color: var(--t1)' : 'color: var(--t3)'"
           @click="select(f.name)"
         >
-          <span class="mono">{{ f.name }}</span>
+          <span class="mono">{{ f.name }}</span><span v-if="f.text !== originalText(f.name)" style="color: var(--warn, #d97706); margin-left: 4px">●</span>
           <span class="muted" style="font-size: 11px; margin-left: 6px">{{ fmtSize(f.text) }}</span>
         </button>
         <div v-if="files.length === 0 && !bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">No files.</div>
         <div v-if="bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">Loading…</div>
       </section>
-      <section class="card" style="padding: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden">
+      <section class="card" style="padding: 0; flex: 1; min-width: 320px; display: flex; flex-direction: column; overflow: hidden">
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">
-          <span class="mono" style="font-size: 12.5px">{{ selectedName }}<span v-if="dirty" class="muted"> ·edited</span></span>
-          <UiButton
-            variant="primary"
-            size="sm"
-            :disabled="action.pending.value || (!dirty && !anyDirty)"
-            @click="save"
-          >{{ action.pending.value ? 'Deploying…' : 'Save & deploy' }}</UiButton>
+          <span class="mono" style="font-size: 12.5px">{{ selectedName }}<span v-if="dirty" style="color: var(--warn, #d97706)"> ●</span></span>
+          <span style="display: flex; align-items: center; gap: 10px">
+            <span v-if="deployPhase === 'deploying'" class="muted" style="font-size: 12px">deploying…</span>
+            <span v-else-if="deployPhase === 'converging'" class="muted" style="font-size: 12px">rolling out to the edge…</span>
+            <span v-else-if="deployPhase === 'live'" style="color: var(--ok, var(--accent)); font-size: 12px">live · rev {{ deployRevision }}</span>
+            <span v-else-if="deployPhase === 'stale'" class="muted" style="font-size: 12px">edge convergence pending · rev {{ deployRevision }}</span>
+            <span v-else-if="dirty || anyDirty" style="color: var(--warn, #d97706); font-size: 12px">unsaved changes</span>
+            <UiButton
+              variant="primary"
+              size="sm"
+              :disabled="action.pending.value || deployPhase === 'converging' || (!dirty && !anyDirty)"
+              @click="save"
+            >{{ saveButtonLabel }}</UiButton>
+          </span>
         </div>
-        <textarea
-          v-model="draft"
-          spellcheck="false"
-          style="flex: 1; width: 100%; min-height: 380px; background: transparent; border: none; outline: none; resize: none; padding: 12px; color: var(--t1); font-family: 'Geist Mono', monospace; font-size: 12.5px; line-height: 1.6"
-        />
+        <UiCodeEditor v-model="draft" />
         <div v-if="saveError" style="color: var(--err); font-size: 12.5px; padding: 8px 12px; border-top: 1px solid var(--b1)">{{ saveError }}</div>
       </section>
     </div>

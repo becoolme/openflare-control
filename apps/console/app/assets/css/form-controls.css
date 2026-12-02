@@ -38,6 +38,15 @@
   line-height: 1.45;
 }
 
+select {
+  height: 32px;
+  padding: 0 8px;
+  border-color: var(--b1);
+}
+select:focus {
+  border-color: var(--t3);
+}
+
 :where(fieldset) {
   min-inline-size: 0;
   margin: 0;

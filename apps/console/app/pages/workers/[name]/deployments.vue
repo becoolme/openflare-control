@@ -108,6 +108,29 @@ const pubByVersion = computed(() => {
   for (const p of workerPubs.value) if (p.versionId && !m.has(p.versionId)) m.set(p.versionId, p)
   return m
 })
+
+/* While a rollout is in a non-final state the facts are moving — poll until
+ * the cell reports APPLIED (or the entry is superseded), then stop. */
+let pollTimer: ReturnType<typeof setInterval> | null = null
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+watch(
+  stuckPub,
+  (stuck) => {
+    stopPolling()
+    if (!stuck) return
+    pollTimer = setInterval(() => {
+      void refreshPublications()
+      void refresh()
+    }, 2500)
+  },
+  { immediate: true }
+)
+onBeforeUnmount(stopPolling)
 </script>
 
 <template>
@@ -121,6 +144,7 @@ const pubByVersion = computed(() => {
     <div v-if="stuckPub" style="padding: 10px 16px; border-bottom: 1px solid var(--b1); background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent)">
       <div style="font-size: 13px">
         <strong>Rollout {{ stuckPub.ackStatus.toLowerCase() }}</strong>
+        <span v-if="publicationsPending" class="muted" style="font-size: 11.5px; margin-left: 8px">refreshing…</span>
         <span class="muted"> — rev {{ stuckPub.revision }} ({{ (stuckPub.cause ?? '').toLowerCase() }}){{ stuckPub.ackReason ? ': ' + stuckPub.ackReason : '' }}. {{ stuckFailed ? 'The cell reported a rollout failure.' : 'The cell has not reported this publication as applied yet.' }}</span>
       </div>
       <pre v-if="stuckPub.ackTenantFailures?.[0]?.detail" class="mono" style="margin: 8px 0 0; font-size: 11px; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; color: var(--warn, #d97706)">{{ stuckPub.ackTenantFailures[0].detail }}</pre>
