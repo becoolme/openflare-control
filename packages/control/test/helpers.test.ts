@@ -69,6 +69,7 @@ describe('capability bits', () => {
         jsonBindings: false,
         browser: false,
         cachePurge: false,
+        queueHttpDlq: false,
         queueHttpPull: false,
         cache: false,
       }
