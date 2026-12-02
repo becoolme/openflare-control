@@ -54,7 +54,11 @@ export function clientIpTemplateValues({ edgeMode, trustedProxyCidr, cloudflareC
       `OPENFLARE_CLOUDFLARE_EDGE_MODE must be dns-only, proxied, or mixed for cell client-IP rendering (got ${modeInput || '(empty)'})`
     )
   }
-  validateCidr(trustedProxyCidr, 'VRT_TRUSTED_CIDR')
+  const trusted = parseCidrList(trustedProxyCidr, 'VRT_TRUSTED_CIDR')
+  if (trusted.length === 0) fail('VRT_TRUSTED_CIDR must contain at least one CIDR')
+  for (const cidr of trusted) {
+    validateCidr(cidr, 'VRT_TRUSTED_CIDR')
+  }
 
   const cloudflare = parseCidrList(cloudflareCidrs ?? '', 'OPENFLARE_TRAEFIK_TRUSTED_IPS')
   for (const cidr of cloudflare) {
@@ -85,6 +89,16 @@ export function clientIpTemplateValues({ edgeMode, trustedProxyCidr, cloudflareC
   }
 }
 
+/**
+ * Render the trusted-CIDR list as the body of the template's
+ * trustedCidrs = ["..."] list. Entries are validated CIDRs, so no quote
+ * or whitespace smuggling is possible; joining with `", "` simply closes
+ * one string and opens the next inside the existing template quotes.
+ */
+function trustedCidrTomlListBody(value) {
+  return parseCidrList(value, 'VRT_TRUSTED_CIDR').join('", "')
+}
+
 /** Render the security-sensitive client-IP placeholders in vrt-host.toml.
  * The runtime keys are camelCase by contract: mode, trustedCidrs and
  * cloudflareCidrs under [ingress.clientIp]. */
@@ -101,7 +115,7 @@ export function renderClientIpTemplate(template, input) {
   const values = clientIpTemplateValues(input)
   const rendered = template
     .replaceAll('__CLIENT_IP_MODE__', values.mode)
-    .replaceAll('__TRUSTED_CIDR__', input.trustedProxyCidr)
+    .replaceAll('__TRUSTED_CIDR__', trustedCidrTomlListBody(input.trustedProxyCidr))
     .replaceAll('__CLOUDFLARE_CIDRS_TOML__', values.cloudflareCidrsToml)
   if (
     rendered.includes('__CLIENT_IP_MODE__') ||
