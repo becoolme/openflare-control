@@ -174,6 +174,8 @@ export interface R2BucketInfo {
   last_probe?: string | null
   checked_at?: string | null
   shared_storage?: boolean
+  public_access?: boolean
+  domains?: string[]
   bucket_name: string
   bucket_id: string
   team_id: string

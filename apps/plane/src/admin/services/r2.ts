@@ -22,6 +22,7 @@ import {
   r2Backend,
   mountCredentials,
 } from '../../r2Mounts.js'
+import { deleteR2PublicWorkerInTransaction } from '../r2Public.js'
 
 const R2_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE'] as const
 
@@ -89,7 +90,9 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId')
     const list = await rows(
       deps,
-      `select b.*, m.target as backend,case when m.detach_op is not null then 'detaching' else m.state end as backend_state,m.checked_at,m.last_probe,m.probe_id as probe_id from plane_r2_buckets b left join plane_r2_mounts m using(bucket_id)
+      `select b.*, m.target as backend,case when m.detach_op is not null then 'detaching' else m.state end as backend_state,m.checked_at,m.last_probe,m.probe_id as probe_id,
+          coalesce((select jsonb_agg(d.hostname order by d.hostname) from plane_r2_bucket_domains d where d.bucket_name=b.bucket_name),'[]'::jsonb) as domains
+        from plane_r2_buckets b left join plane_r2_mounts m using(bucket_id)
         where b.cluster_id=$1 and ($2::text is null or b.team_id=$2)
         order by b.team_id, bucket_name`,
       [c.req.param('cellId'), team ?? null]
@@ -288,6 +291,10 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         [name, cell]
       )
       if (!bucket) throw new VrtControlError(404, 'R2 bucket not found')
+      // The public-access system worker is owned by the bucket, not the user:
+      // it never blocks deletion. Removing it first keeps the serving-version
+      // reference check honest about genuinely user-owned references.
+      await deleteR2PublicWorkerInTransaction(client, bucket)
       if (bucket.shared_storage) {
         const serving = await client.query(
           `select 1 from plane_workers w join plane_versions v

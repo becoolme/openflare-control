@@ -7,6 +7,7 @@ import { registerPgService } from './pg.js'
 import { registerKvService } from './kv.js'
 import { registerQueueService } from './queues.js'
 import { registerR2Service } from './r2.js'
+import { registerR2PublicService } from '../r2Public.js'
 import { registerWorkflowService } from './workflows.js'
 import { registerVectorizeService } from './vectorize.js'
 import { registerCacheService } from './cache.js'
@@ -14,6 +15,7 @@ import { registerCacheService } from './cache.js'
 export function registerServices(app: Hono, deps: AdminDeps): void {
   registerD1Service(app, deps)
   registerR2Service(app, deps)
+  registerR2PublicService(app, deps)
   registerKvService(app, deps)
   registerHyperdriveService(app, deps)
   registerPgService(app, deps)
