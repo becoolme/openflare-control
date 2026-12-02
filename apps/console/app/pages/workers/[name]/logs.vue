@@ -28,8 +28,8 @@ const fetchError = ref('')
 const nextCursor = ref<string | null>(null)
 const live = ref(true)
 const historical = ref(false)
-const form = reactive({ q: '', level: '', outcome: '', since: '', until: '' })
-const filterKeys = ['q', 'level', 'outcome', 'since', 'until'] as const
+const form = reactive({ q: '', level: '', outcome: '', kind: '', since: '', until: '' })
+const filterKeys = ['q', 'level', 'outcome', 'kind', 'since', 'until'] as const
 const filters = computed(() => {
   const params = new URLSearchParams()
   for (const key of filterKeys) {
@@ -41,7 +41,7 @@ const filters = computed(() => {
 const hasEndTime = computed(() => Boolean(route.query.until))
 watch(filters, (encoded) => {
   const params = new URLSearchParams(encoded)
-  for (const key of ['q', 'level', 'outcome'] as const) form[key] = params.get(key) ?? ''
+  for (const key of ['q', 'level', 'outcome', 'kind'] as const) form[key] = params.get(key) ?? ''
   for (const key of ['since', 'until'] as const) {
     const value = params.get(key)
     const date = new Date(Number(value))
@@ -136,6 +136,7 @@ const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' :
     <form class="log-filters" @submit.prevent="applyFilters">
       <input v-model="form.q" type="search" placeholder="Search messages" aria-label="Search messages" maxlength="256">
       <select v-model="form.level" aria-label="Level"><option value="">All levels</option><option v-for="level in ['debug','info','warn','error']" :key="level">{{ level }}</option></select>
+      <select v-model="form.kind" aria-label="Kind"><option value="">All kinds</option><option v-for="k in ['log','exception','outcome','cron']" :key="k">{{ k }}</option></select>
       <input v-model="form.outcome" placeholder="Outcome" aria-label="Outcome" maxlength="64">
       <label>From (UTC) <input v-model="form.since" type="datetime-local" step="0.001"></label>
       <label>To (UTC) <input v-model="form.until" type="datetime-local" step="0.001" :min="form.since"></label>

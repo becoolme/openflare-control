@@ -31,6 +31,7 @@ const logQuery = z
     afterId: logId.optional(),
     level: z.string().min(1).max(32).optional(),
     outcome: z.string().min(1).max(64).optional(),
+    kind: z.string().min(1).max(32).optional(),
     q: z.string().max(256).optional(),
   })
   .refine((q) => q.since === undefined || q.until === undefined || q.since <= q.until)
@@ -46,6 +47,7 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
     if (owner) where.push(`worker_id=${param(owner)}`)
     if (q.level) where.push(`level=${param(q.level)}`)
     if (q.outcome) where.push(`outcome=${param(q.outcome)}`)
+    if (q.kind) where.push(`kind=${param(q.kind)}`)
     if (q.q) where.push(`strpos(lower(message),lower(${param(q.q)}))>0`)
     if (q.since !== undefined) where.push(`ts_ms>=${param(q.since)}`)
     if (q.until !== undefined) where.push(`ts_ms<=${param(q.until)}`)
