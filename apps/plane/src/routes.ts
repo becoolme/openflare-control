@@ -174,6 +174,68 @@ export function createApp(deps: AppDeps): Hono {
     await next()
   })
 
+  // Edge-router channel. Unlike the cell pull API there is no per-cell scope:
+  // the route index is edge-global by construction, so auth is a scoped edge
+  // token (sha256 lookup — the hash itself is the primary key, so a missing
+  // row is indistinguishable from a bad token and no comparison oracle exists).
+  app.use('/api/internal/edge/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    const header = c.req.header('authorization') ?? ''
+    const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    if (!got) throw new VrtControlError(401, 'Invalid edge token', 'VRT_EDGE_UNAUTHORIZED')
+    const hash = createHash('sha256').update(got).digest('hex')
+    const { rows: found } = await deps.pool.query(
+      'select 1 from plane_edge_tokens where token_hash=$1',
+      [hash]
+    )
+    if (found.length === 0) {
+      throw new VrtControlError(401, 'Invalid edge token', 'VRT_EDGE_UNAUTHORIZED')
+    }
+    await next()
+  })
+
+  // The route index the cell-router fleet polls: worker hostname → cell →
+  // upstream endpoint. Rows are the exact plane_hostnames binding set joined
+  // to placement; the version is a content digest so a poller can skip
+  // re-applying an unchanged index. Cells without registered endpoints stay
+  // visible — the router needs to tell "worker exists but its cell is not
+  // wired into the edge" apart from "no such worker".
+  app.get('/api/internal/edge/route-index', async (c) => {
+    const [cellsResult, routesResult] = await Promise.all([
+      deps.pool.query(
+        'select cell_id, endpoints, updated_at from plane_cell_endpoints order by cell_id'
+      ),
+      deps.pool.query(
+        `select h.hostname, h.worker_id, w.cluster_id as cell_id
+           from plane_hostnames h
+           join plane_workers w on w.id=h.worker_id
+          order by h.hostname`
+      ),
+    ])
+    const cells = cellsResult.rows.map((r) => ({
+      cellId: r.cell_id as string,
+      endpoints: (r.endpoints ?? []) as string[],
+      updatedAt: new Date(String(r.updated_at)).toISOString(),
+    }))
+    const routes = routesResult.rows.map((r) => ({
+      hostname: r.hostname as string,
+      cellId: r.cell_id as string,
+      workerId: r.worker_id as string,
+    }))
+    const version = createHash('sha256')
+      .update(JSON.stringify({ cells, routes }))
+      .digest('hex')
+      .slice(0, 32)
+    return c.json({
+      data: {
+        version,
+        generatedAt: new Date().toISOString(),
+        cells,
+        routes,
+      },
+    })
+  })
+
   app.get('/healthz', (c) => c.json({ ok: true }))
 
   // Fixed-path GitHub webhook ingress. This is deliberately separate from the

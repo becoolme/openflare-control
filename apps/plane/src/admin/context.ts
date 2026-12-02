@@ -235,6 +235,13 @@ export const mapCell = (r: Row) => ({
   clusterId: s(r.cluster_id),
   revision: n(r.revision),
   capabilities: r.capabilities ?? null,
+  ...(r.status === undefined ? {} : { status: s(r.status) }),
+  ...(r.endpoints === undefined
+    ? {}
+    : {
+        endpoints: r.endpoints ?? null,
+        endpointsUpdatedAt: iso(r.endpoints_updated_at),
+      }),
   ...(r.workers === undefined
     ? {}
     : {
