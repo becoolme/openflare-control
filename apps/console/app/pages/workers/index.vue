@@ -7,8 +7,14 @@ definePageMeta({
 })
 
 const overlays = useOverlays(['create', 'confirmDelete'] as const)
-const { activeCell } = useCellSelection()
+const { activeCell, cells } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+/** Placement lifecycle hint for the create dialog: the plane is the
+ *  enforcement point (409 VRT_CELL_DRAINING), this is only the early,
+ *  honest version of that same answer. */
+const activeCellDraining = computed(
+  () => cells.value.find((c) => c.cellId === activeCell.value)?.status === 'DRAINING'
+)
 const action = useAction()
 const { copy } = useCopy()
 
@@ -485,6 +491,7 @@ onMounted(() => {
               <GitBuildVariables v-model="gitBuildEnvironment" />
             </template>
             <p v-else class="muted" style="font-size: 12px; margin: 0">Creates the worker in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span> and deploys the template code immediately.</p>
+            <p v-if="activeCellDraining" style="color: var(--err); font-size: 12.5px; margin: 0">Cell <span class="mono">{{ activeCell }}</span> is draining — the plane will refuse new worker placement until it is activated again.</p>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px">
               <UiButton variant="secondary" type="button" @click="overlays.close('create')">Cancel</UiButton>

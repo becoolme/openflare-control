@@ -93,14 +93,31 @@ credential and role inside its transaction.
 
 ### Cells
 
-| Method | Path                                   | Purpose                                                        |
-| ------ | -------------------------------------- | -------------------------------------------------------------- |
-| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, worker/publication counts |
-| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                 |
-| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token; plaintext returned once      |
-| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest publication                         |
-| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)              |
-| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                       |
+| Method | Path                                   | Purpose                                                                                               |
+| ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, worker/publication counts                                        |
+| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                        |
+| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token; plaintext returned once                                             |
+| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest publication                                                                |
+| PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
+| DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |
+| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `VRT_CELL_DRAINING`)  |
+| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                     |
+| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                              |
+
+### Edge routing (multi-server)
+
+| Method | Path                              | Purpose                                                                |
+| ------ | --------------------------------- | ---------------------------------------------------------------------- |
+| POST   | `/api/v1/edge/tokens`             | mint a cell-router credential; plaintext returned once, hash stored    |
+| GET    | `/api/v1/edge/tokens`             | list token hashes + creation times (rotation inventory)                |
+| DELETE | `/api/v1/edge/tokens/{tokenHash}` | revoke by hash (rotation overlap: mint successor, deploy, revoke)      |
+| GET    | `/api/v1/enrollment-info`         | signing key id + public key for node bootstrap (verification material) |
+
+The data-plane read served to routers is `GET /api/internal/edge/route-index`
+(edge-token scope, not the admin bearer): hostname → cell → endpoints, with a
+content-digest `version` so pollers skip unchanged tables. See
+`docs/multi-server.zh-CN.md` for the full design and as-built record.
 
 ### Teams and quotas
 

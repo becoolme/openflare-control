@@ -16,6 +16,102 @@ create table if not exists plane_cell_tokens (
   created_at timestamptz not null default now()
 );
 
+-- Lifecycle state for multi-server placement. ACTIVE accepts new workers;
+-- DRAINING refuses new placements (the operator is evacuating it) while
+-- existing workers keep publishing. Cells spring into existence lazily on
+-- first publish, so a missing row behaves as ACTIVE — the status only
+-- constrains cells an operator explicitly registered and marked.
+alter table plane_cells add column if not exists status text not null default 'ACTIVE';
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_cells_status_check'
+  ) then
+    alter table plane_cells
+      add constraint plane_cells_status_check check (status in ('ACTIVE','DRAINING'));
+  end if;
+end $$;
+
+-- Edge-registry of where a cell's vrt-host ingress is reachable
+-- ("host:port" entries, overlay or private-network addresses). The plane
+-- never dials these itself — the sync model is strictly cell-pull — so this
+-- table exists purely to serve the edge route-index. Write access is the
+-- admin API; read access is the scoped edge token below.
+create table if not exists plane_cell_endpoints (
+  cell_id text primary key references plane_cells(cell_id) on delete cascade,
+  endpoints jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+-- Scoped edge-router credentials for GET /api/internal/edge/route-index.
+-- Hash-only storage for the same reason as plane_cell_tokens. Unlike cell
+-- tokens, several may coexist deliberately: rotation overlaps by minting the
+-- successor, deploying it to the router fleet, then revoking the predecessor
+-- by its hash. The route index is edge-global, so the tokens carry no cell
+-- scope — but they read no secrets either (hostnames and endpoints only).
+-- Backup job queue. The backup-runner polls this (pull model, same as
+-- cells and the git-runner): the plane never dials the runner. Rows are the
+-- backup history; retention pruning removes row and artifact together, so
+-- history is exactly the set of extant restore points plus any failures not
+-- yet pruned. artifact_file is a bare filename inside the shared backup
+-- directory — never a path — so download validation is a shape check.
+-- Dynamic offsite upload targets for backup artifacts. Multiple rows mean
+-- multiple concurrent copies; the secret key is encrypted at rest with the
+-- plane secrets cipher and only ever leaves the plane through the scoped
+-- internal backup channel. Operators manage rows through the admin API —
+-- no env vars, no service restarts.
+-- Operator API keys for the management surface. Unlike the master admin
+-- token these are plural, labeled, expirable and scoped; the plaintext is
+-- returned exactly once at creation and only the sha256 lives here. Key
+-- management itself is master-token-only: no key may mint or mutate keys,
+-- so a leaked scoped key can never escalate itself.
+create table if not exists plane_api_keys (
+  id text primary key,
+  label text not null,
+  token_hash text not null unique,
+  scopes jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  last_used_at timestamptz
+);
+
+create table if not exists plane_backup_destinations (
+  id text primary key,
+  name text not null,
+  type text not null default 's3',
+  endpoint text not null,
+  bucket text not null,
+  access_key text not null,
+  secret_key text not null,
+  region text not null default 'auto',
+  prefix text not null default 'openflare-backups',
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists plane_backup_jobs (
+  id text primary key,
+  kind text not null,
+  status text not null,
+  requested_at timestamptz not null default now(),
+  started_at timestamptz,
+  finished_at timestamptz,
+  artifact_file text,
+  artifact_bytes bigint,
+  artifact_sha256 text,
+  uploads jsonb not null default '[]'::jsonb,
+  error text
+);
+alter table plane_backup_jobs add column if not exists uploads jsonb not null default '[]'::jsonb;
+
+create table if not exists plane_edge_tokens (
+  token_hash text primary key,
+  created_at timestamptz not null default now()
+);
+
 create table if not exists plane_teams (
   team_id text primary key,
   name text not null,

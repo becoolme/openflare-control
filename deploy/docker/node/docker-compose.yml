@@ -1,0 +1,191 @@
+# OpenFlare worker node — the cell half of the all-in-one deployment,
+# without the control plane. This compose runs on a REMOTE server and
+# pulls desired state from the management plane over HTTPS.
+#
+# Rendered/provisioned by scripts/install-node.sh — do not hand-edit the
+# secrets model. Everything stateful bind-mounts under OPENFLARE_NODE_ROOT
+# (default /var/lib/openflare-node) so the operator can inspect, back up
+# and migrate node state without docker volume spelunking.
+#
+# Services deliberately absent vs the all-in-one:
+#   postgres/plane/console/git-runner/updater — control-plane only
+#   traefik/cell-router                      — edge lives on the mgmt node
+#   plane-loopback/cell-init                 — plane is remote HTTPS; the
+#                                              host installer renders configs
+#   worker-dns                               — local-dev convenience only
+#   vrt-sql-follower                         — failover drill only
+
+x-vrt-cell: &vrt-cell
+  user: '${VRT_UID:-10001}:${VRT_GID:-10001}'
+  restart: unless-stopped
+
+services:
+  vrt-host:
+    <<: *vrt-cell
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    entrypoint: ['/usr/local/bin/vrt-host', '--config', '/etc/vrt/vrt-host.toml']
+    environment:
+      VRT_CACHE_PURGE_TOKEN: ${VRT_CACHE_PURGE_TOKEN:?set VRT_CACHE_PURGE_TOKEN}
+      VRT_CACHE_UPPER_URL: ${VRT_CACHE_UPPER_URL:-}
+    # The cell-router fleet reaches the ingress here — this is the one port
+    # a node must expose, and the installer documents firewalling it down
+    # to the management node's egress addresses.
+    ports: ['${VRT_BIND:-0.0.0.0}:${VRT_PORT:-8080}:8080']
+    volumes:
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/vrt
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/config:/etc/vrt:ro
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/data:/data
+    depends_on:
+      vrt-sql:
+        condition: service_started
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          "test -d /proc/1 && grep -Eq '^ *[0-9]+: 0100007F:2516 [0-9A-F:]+ 0A ' /proc/net/tcp && grep -q workerd /proc/[0-9]*/cmdline 2>/dev/null",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 20s
+
+  cell-controller:
+    <<: *vrt-cell
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    # Shares vrt-host's netns: [[pods]].readyz is loopback-only and the
+    # delivery dir is on the shared run volume.
+    network_mode: 'service:vrt-host'
+    environment:
+      VRT_KVROCKS_URL: ${VRT_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
+      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
+      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
+      VRT_CACHE_PURGE_TOKEN: ${VRT_CACHE_PURGE_TOKEN:?set VRT_CACHE_PURGE_TOKEN}
+    volumes:
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/vrt
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/config:/etc/vrt:ro
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/cc-data:/data
+    depends_on:
+      vrt-host:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', "grep -Eq '^ *[0-9]+: 0100007F:2382 [0-9A-F:]+ 0A ' /proc/net/tcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  vrt-provider:
+    <<: *vrt-cell
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    entrypoint: ['/usr/local/bin/vrt-provider', '--config', '/etc/vrt/vrt-provider.toml']
+    network_mode: 'service:vrt-host'
+    environment:
+      VRT_KVROCKS_URL: ${VRT_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
+      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
+      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
+    volumes:
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/vrt
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/config:/etc/vrt:ro
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/data:/data:ro
+    depends_on:
+      vrt-host:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', "grep -Eq '^ *[0-9]+: 0100007F:4C57 [0-9A-F:]+ 0A ' /proc/net/tcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  vrt-sql:
+    <<: *vrt-cell
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    entrypoint: ['/usr/local/bin/vrt-sql', '--config', '/etc/vrt/vrt-sql.toml']
+    volumes:
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/vrt:ro
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/config:/etc/vrt:ro
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/sql-data:/data
+    networks:
+      default:
+        # The d1sql endpoint validator accepts only loopback or
+        # `<svc>.<ns>.svc[.cluster.local]` — keep the exact alias shape.
+        aliases: ['vrt-sql.openflare.svc']
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', "grep -Eq '^ *[0-9]+: 00000000:1F92 [0-9A-F:]+ 0A ' /proc/net/tcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  redis:
+    # RESP store backing the KV binding + purge ops. Same password-in-env
+    # tradeoff as the all-in-one: never in argv, never in the rendered
+    # model, owner-only /proc/pid/environ.
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes: ['${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/kv-data:/data']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    command:
+      - sh
+      - -c
+      - >-
+        case $$REDIS_PASSWORD in
+        *[!A-Za-z0-9._~-]*|'')
+        echo 'redis: REDIS_PASSWORD must be non-empty and within [A-Za-z0-9._~-]' >&2;
+        exit 1;;
+        esac;
+        umask 077;
+        printf 'requirepass %s\nappendonly yes\nsave ""\n' "$$REDIS_PASSWORD" > /tmp/redis.conf;
+        exec redis-server /tmp/redis.conf
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  # R2: same bundled-Silo dev shape as the all-in-one. A node carrying
+  # serious state should swap envs + endpoints for a real external S3 —
+  # the binding credentials model stays identical either way.
+  silo:
+    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
+    restart: unless-stopped
+    command: ['server', '/data']
+    environment:
+      MINIO_ROOT_USER: ${VRT_R2_ACCESS_KEY:?set VRT_R2_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${VRT_R2_SECRET_KEY:?set VRT_R2_SECRET_KEY}
+    volumes: ['${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/r2-data:/data']
+    networks:
+      default:
+        aliases: ['silo.openflare.svc']
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fs http://127.0.0.1:9000/minio/health/live || exit 1']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  silo-init:
+    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
+    restart: 'no'
+    depends_on:
+      silo:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${VRT_R2_ACCESS_KEY:?set VRT_R2_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${VRT_R2_SECRET_KEY:?set VRT_R2_SECRET_KEY}
+      VRT_R2_BUCKET: ${VRT_R2_BUCKET:-vrt-r2}
+      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
+      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - >-
+        mc alias set local http://silo.openflare.svc:9000
+        "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" &&
+        mc mb --ignore-existing "local/$$VRT_R2_BUCKET" &&
+        printf '%s' "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:*\"],\"Resource\":[\"arn:aws:s3:::$$VRT_R2_BUCKET\",\"arn:aws:s3:::$$VRT_R2_BUCKET/*\"]}]}" > /tmp/vrt-r2-binding.json &&
+        (mc admin policy create local vrt-r2-binding /tmp/vrt-r2-binding.json || true) &&
+        (mc admin user add local "$$VRT_R2_BINDING_ACCESS_KEY" "$$VRT_R2_BINDING_SECRET_KEY" || true) &&
+        mc admin policy attach local vrt-r2-binding --user "$$VRT_R2_BINDING_ACCESS_KEY"

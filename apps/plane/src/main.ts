@@ -60,6 +60,21 @@ if (gitRunnerToken) {
     throw new Error('PLANE_GIT_RUNNER_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
   }
 }
+// Backup integration: the runner authenticates with a scoped shared secret
+// (same provisioning model as the git-runner token), and artifact downloads
+// stream from a directory the plane mounts read-only. Both are optional so
+// non-compose/test planes boot unchanged — backup APIs fail closed with 401
+// (no token) or 503 (no directory) instead of silently working half-way.
+const backupToken = envSecret('PLANE_BACKUP_TOKEN')
+if (backupToken) {
+  if (backupToken.length < 32) {
+    throw new Error('PLANE_BACKUP_TOKEN must be at least 32 characters')
+  }
+  if (backupToken === adminToken) {
+    throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
+  }
+}
+const backupDir = process.env.PLANE_BACKUP_DIR
 const gitRunnerLeaseMs = Number(process.env.PLANE_GIT_RUNNER_LEASE_MS ?? 15 * 60_000)
 if (
   !Number.isSafeInteger(gitRunnerLeaseMs) ||
@@ -96,6 +111,8 @@ const app = createApp({
   // envSecret(); when neither file nor env exists the fixed webhook path stays
   // disabled instead of failing closed for non-gitdeploy installations.
   githubWebhookSecret: envSecret('GITHUB_WEBHOOK_SECRET'),
+  backupToken: backupToken || undefined,
+  backupDir,
 })
 
 console.log(`openflare-plane listening on :${port}`)
@@ -115,7 +132,6 @@ if (retention.sweepMs > 0) {
   timer.unref()
 }
 
-
 // Snapshot publications embed their expiry in the signature and cells
 // reject expired desired state, so a control plane that only publishes on
 // mutations takes the edge down after one quiet TTL. T9 renewal: sweep the
@@ -127,9 +143,7 @@ if (retention.sweepMs > 0) {
 const heartbeatMs = Number(process.env.PLANE_PUBLISH_HEARTBEAT_MS ?? 15 * 60_000)
 if (heartbeatMs > 0) {
   const republish = async (): Promise<void> => {
-    const { rows } = await pool.query<{ cluster_id: string }>(
-      'select cluster_id from plane_cells'
-    )
+    const { rows } = await pool.query<{ cluster_id: string }>('select cluster_id from plane_cells')
     for (const row of rows) {
       await store
         .runCellTransaction(row.cluster_id, (tx) =>

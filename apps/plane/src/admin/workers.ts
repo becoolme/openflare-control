@@ -1267,6 +1267,20 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     let gitDeploymentId: string | undefined
     const id = workerId(body.teamId, body.name)
     await requireTeam(deps, body.teamId)
+    // Placement lifecycle gate. A missing row is not an error: cells spring
+    // into existence lazily on first publish, so only an explicitly
+    // registered DRAINING cell refuses new workers. This is an advisory
+    // pre-check — drain is an operator workflow, so the millisecond race
+    // against a concurrent status flip carries no meaningful correctness
+    // weight and needs no row lock.
+    const [cellRow] = await rows(deps, 'select status from plane_cells where cell_id=$1', [cell])
+    if (cellRow && String(cellRow.status) === 'DRAINING') {
+      throw new VrtControlError(
+        409,
+        'Cell is draining: new worker placement is refused until it is activated again',
+        'VRT_CELL_DRAINING'
+      )
+    }
     // Validate before inserting the worker: a reserved label, an invalid base
     // domain, or a generated name that violates the single-label managed
     // invariant must not leave a worker row without its ingress hostname.

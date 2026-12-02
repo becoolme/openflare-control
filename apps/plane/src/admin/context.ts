@@ -37,6 +37,8 @@ export interface AdminDeps {
   /** Replacement reserved-label set. Undefined uses the secure default set. */
   reservedWorkerLabels?: readonly string[]
   assetStore?: import('../assetStore.js').AssetStore
+  /** Read-only mount of the shared backup directory (artifact downloads). */
+  backupDir?: string
 }
 
 export {
@@ -236,6 +238,13 @@ export const mapCell = (r: Row) => ({
   clusterId: s(r.cluster_id),
   revision: n(r.revision),
   capabilities: r.capabilities ?? null,
+  ...(r.status === undefined ? {} : { status: s(r.status) }),
+  ...(r.endpoints === undefined
+    ? {}
+    : {
+        endpoints: r.endpoints ?? null,
+        endpointsUpdatedAt: iso(r.endpoints_updated_at),
+      }),
   ...(r.workers === undefined
     ? {}
     : {

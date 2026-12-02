@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# install-node.sh — provision this server as an OpenFlare worker node.
+#
+# A node runs only the cell stack (vrt-host + cell-controller + provider +
+# sql + redis + silo) and pulls desired state from the management plane
+# over HTTPS. It has no control plane, no database of record, no edge
+# proxy — the management node's Traefik/cell-router reach this node's
+# vrt-host ingress for tenant traffic.
+#
+# Prerequisites (see scripts/enroll-node.sh on the management node):
+#   export VRT_CELL_ID=...            # cell identity, chosen at enrollment
+#   export VRT_CELL_TOKEN=...         # scoped pull credential (64 hex)
+#   export VRT_SIGNING_KEY_ID=...     # snapshot verification key id
+#   export VRT_SIGNING_PUBLIC_KEY=... # snapshot verification public key
+#
+# Usage:
+#   sudo ./scripts/install-node.sh \
+#     --plane-url https://api.example.com \
+#     --trusted-cidr 203.0.113.10/32
+#
+# --trusted-cidr is the management node's egress address as this node will
+# see it (public IP for NATed docker egress, or the tunnel/LAN address for
+# private interconnects). It governs client-IP attribution trust, not
+# reachability — but do firewall the ingress port down to it anyway.
+set -euo pipefail
+
+die() { echo "install-node: error: $*" >&2; exit 1; }
+info() { echo "install-node: $*" >&2; }
+
+# ---------- arguments ----------
+PLANE_URL=''
+CONFIG_ROOT='/var/lib/openflare-node'
+TRUSTED_CIDR=''
+TRAEFIK_IP='172.31.42.250'
+EDGE_MODE='dns-only'
+CF_CIDRS=''
+VRT_BIND='0.0.0.0'
+VRT_PORT='8080'
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --plane-url) PLANE_URL="${2:-}"; shift 2 ;;
+    --config-root) CONFIG_ROOT="${2:-}"; shift 2 ;;
+    --trusted-cidr) TRUSTED_CIDR="${2:-}"; shift 2 ;;
+    --traefik-ip) TRAEFIK_IP="${2:-}"; shift 2 ;;
+    --edge-mode) EDGE_MODE="${2:-}"; shift 2 ;;
+    --cf-cidrs) CF_CIDRS="${2:-}"; shift 2 ;;
+    --bind) VRT_BIND="${2:-}"; shift 2 ;;
+    --port) VRT_PORT="${2:-}"; shift 2 ;;
+    -h|--help)
+      sed -n '2,30p' "$0"; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+# ---------- input validation ----------
+[ -n "$PLANE_URL" ] || die "--plane-url is required (the plane internal API as reachable from this node)"
+case "$PLANE_URL" in
+  https://*) ;;
+  *) die "--plane-url must use https — remote cells refuse plaintext non-loopback control planes" ;;
+esac
+PLANE_URL="${PLANE_URL%/}"
+[ -n "$TRUSTED_CIDR" ] || die "--trusted-cidr is required (management node egress CIDR, e.g. 203.0.113.10/32)"
+case "$EDGE_MODE" in
+  dns-only|proxied|mixed) ;;
+  *) die "--edge-mode must be dns-only, proxied, or mixed" ;;
+esac
+if [ "$EDGE_MODE" != 'dns-only' ] && [ -z "$CF_CIDRS" ]; then
+  die "--cf-cidrs is required when --edge-mode is $EDGE_MODE (copy OPENFLARE_TRAEFIK_TRUSTED_IPS from the management install)"
+fi
+
+: "${VRT_CELL_ID:?set VRT_CELL_ID (enroll-node.sh output)}"
+: "${VRT_CELL_TOKEN:?set VRT_CELL_TOKEN (enroll-node.sh output)}"
+: "${VRT_SIGNING_KEY_ID:?set VRT_SIGNING_KEY_ID (enroll-node.sh output)}"
+: "${VRT_SIGNING_PUBLIC_KEY:?set VRT_SIGNING_PUBLIC_KEY (enroll-node.sh output)}"
+case "$VRT_CELL_TOKEN" in
+  *[!0-9a-fA-F]*|'') die 'VRT_CELL_TOKEN must be hex (64 chars)' ;;
+esac
+[ "${#VRT_CELL_TOKEN}" -eq 64 ] || die 'VRT_CELL_TOKEN must be exactly 64 hex chars'
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+TEMPLATE_DIR="${REPO_ROOT}/deploy/docker/all-in-one/config"
+NODE_COMPOSE="${REPO_ROOT}/deploy/docker/node/docker-compose.yml"
+[ -f "${TEMPLATE_DIR}/vrt-host.toml" ] || die "config templates not found at ${TEMPLATE_DIR} — run from the repository checkout"
+[ -f "$NODE_COMPOSE" ] || die "node compose file not found at ${NODE_COMPOSE}"
+
+# ---------- preflight ----------
+[ "$(id -u)" -eq 0 ] || die 'must run as root (writes /var/lib and talks to the docker daemon)'
+command -v docker >/dev/null || die 'docker is not installed — install Docker first (see install.sh preflight for supported distros)'
+docker info >/dev/null 2>&1 || die 'docker daemon is not reachable'
+docker compose version >/dev/null 2>&1 || die 'docker compose plugin is required'
+command -v node >/dev/null || die 'node >= 20 is required for config rendering'
+NODE_MAJOR="$(node -e 'process.stdout.write(String(process.versions.node.split(".")[0]))')"
+[ "$NODE_MAJOR" -ge 20 ] || die "node >= 20 is required (found $(node --version))"
+
+# Probe the plane with the cell token before touching anything: a 401 here
+# is a wrong/revoked token, a connection failure is a wrong URL or missing
+# firewall rule — both are far easier to diagnose now than from a
+# crash-looping cell-controller.
+# -f must NOT be here: curl -f exits nonzero on HTTP errors, and because -w
+# has already printed the status code by then, a trailing `|| echo` fallback
+# concatenates onto it ("401" + "000" = "401000") — every outcome used to
+# fall through to the success branch, making this probe decoration. Without
+# -f, curl exits 0 for any HTTP response and prints exactly the code; on
+# transport failure it prints 000 itself (nonzero exit, swallowed by ||true).
+info "probing ${PLANE_URL} with the cell token"
+PROBE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
+  -H "authorization: Bearer ${VRT_CELL_TOKEN}" \
+  "${PLANE_URL}/api/internal/clusters/${VRT_CELL_ID}/vrt/desired" 2>/dev/null || true)"
+PROBE="${PROBE:-000}"
+case "$PROBE" in
+  000) die "plane is unreachable at ${PLANE_URL} — check the URL, DNS, and the management node's firewall" ;;
+  401|403) die "plane rejected the cell token (HTTP ${PROBE}) — re-run enroll-node.sh; tokens are mint-once" ;;
+  2*|404) info "plane answered HTTP ${PROBE} — credentials accepted" ;;
+  *) die "plane answered HTTP ${PROBE} — neither an auth failure nor a healthy answer; check the plane before installing" ;;
+esac
+
+# ---------- layout ----------
+info "preparing ${CONFIG_ROOT}"
+mkdir -p "${CONFIG_ROOT}"/{run,config,data,cc-data,sql-data,kv-data,r2-data}
+mkdir -p "${CONFIG_ROOT}/run/secrets" "${CONFIG_ROOT}/run/pod-delivery" \
+  "${CONFIG_ROOT}/run/render-inputs" "${CONFIG_ROOT}/run/listeners"
+
+ENV_FILE="${CONFIG_ROOT}/.env"
+touch "$ENV_FILE"
+chmod 600 "$ENV_FILE"
+
+# get-or-generate: .env is the persistent secret store for container-level
+# credentials, same model as the all-in-one installer. Re-running the
+# installer never rotates — rotation is an explicit operator act.
+env_or_generate() {
+  local name="$1"
+  local existing
+  existing="$(grep -E "^${name}=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+  if [ -n "$existing" ]; then
+    printf '%s' "$existing"
+    return
+  fi
+  local value
+  value="$(openssl rand -hex 32)"
+  printf '%s=%s\n' "$name" "$value" >>"$ENV_FILE"
+  printf '%s' "$value"
+}
+
+# The compose file interpolates OPENFLARE_NODE_ROOT/VRT_BIND/VRT_PORT into
+# every bind mount and the published port. These must live in .env — not
+# just inline env of the installer's own `up` invocation — because the
+# project is operator-managed afterwards: a bare `docker compose up` in the
+# state root resolves variables from .env, and without them a custom
+# --config-root silently mounts the DEFAULT /var/lib/openflare-node paths
+# (an empty, unprovisioned tree) instead of the real state.
+persist_env() { # key value — write once; later operator edits win
+  grep -qE "^$1=" "$ENV_FILE" || printf '%s=%s\n' "$1" "$2" >>"$ENV_FILE"
+}
+persist_env OPENFLARE_NODE_ROOT "$CONFIG_ROOT"
+persist_env VRT_BIND "$VRT_BIND"
+persist_env VRT_PORT "$VRT_PORT"
+
+command -v openssl >/dev/null || die 'openssl is required for secret generation'
+REDIS_PASSWORD="$(env_or_generate REDIS_PASSWORD)"
+VRT_R2_ACCESS_KEY="$(env_or_generate VRT_R2_ACCESS_KEY)"
+VRT_R2_SECRET_KEY="$(env_or_generate VRT_R2_SECRET_KEY)"
+VRT_R2_BINDING_ACCESS_KEY="$(env_or_generate VRT_R2_BINDING_ACCESS_KEY)"
+VRT_R2_BINDING_SECRET_KEY="$(env_or_generate VRT_R2_BINDING_SECRET_KEY)"
+VRT_CACHE_PURGE_TOKEN="$(env_or_generate VRT_CACHE_PURGE_TOKEN)"
+# shellcheck disable=SC2034 # consumed through .env, not this shell
+VRT_R2_BUCKET="${VRT_R2_BUCKET:-vrt-r2}"
+grep -qE '^VRT_R2_BUCKET=' "$ENV_FILE" || printf 'VRT_R2_BUCKET=%s\n' "$VRT_R2_BUCKET" >>"$ENV_FILE"
+
+# ---------- container-facing secrets (write-once, uid 10001) ----------
+write_once_file() { # path content
+  local path="$1"
+  if [ -s "$path" ]; then return 0; fi
+  local tmp="${path}.tmp.$$"
+  printf '%s' "$2" >"$tmp"
+  chmod 600 "$tmp"
+  chown 10001:10001 "$tmp" 2>/dev/null || true
+  mv "$tmp" "$path"
+}
+
+write_once_file "${CONFIG_ROOT}/run/secrets/cell-token" "${VRT_CELL_TOKEN}
+"
+write_once_file "${CONFIG_ROOT}/run/secrets/vrt-sql-auth-secret" "$(openssl rand -hex 32)
+"
+write_once_file "${CONFIG_ROOT}/run/secrets/vrt-sql-bookmark-secret" "$(openssl rand -hex 32)
+"
+write_once_file "${CONFIG_ROOT}/run/secrets/cursor-secret" "$(openssl rand -hex 32)
+"
+write_once_file "${CONFIG_ROOT}/run/render-inputs/render-inputs.json" '{"vars":{},"secrets":{}}'
+write_once_file "${CONFIG_ROOT}/run/render-inputs/pg-credentials.json" '{"vars":{},"secrets":{}}'
+
+# ---------- render configs ----------
+info 'rendering cell configs'
+NODE_PLANE_URL="$PLANE_URL" \
+NODE_TRUSTED_CIDRS="${TRUSTED_CIDR},${TRAEFIK_IP}/32" \
+NODE_TEMPLATE_DIR="$TEMPLATE_DIR" \
+NODE_OUT_DIR="${CONFIG_ROOT}/config" \
+OPENFLARE_CLOUDFLARE_EDGE_MODE="$EDGE_MODE" \
+OPENFLARE_TRAEFIK_TRUSTED_IPS="$CF_CIDRS" \
+VRT_R2_BUCKET="${VRT_R2_BUCKET:-vrt-r2}" \
+node "${SCRIPT_DIR}/install-node-render.mjs"
+
+# ---------- compose project ----------
+cp "$NODE_COMPOSE" "${CONFIG_ROOT}/docker-compose.yml"
+chown -R 10001:10001 "${CONFIG_ROOT}/run" "${CONFIG_ROOT}/data" "${CONFIG_ROOT}/cc-data" "${CONFIG_ROOT}/sql-data" 2>/dev/null || true
+
+info 'starting the cell stack'
+docker compose --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
+  -f "${CONFIG_ROOT}/docker-compose.yml" pull --quiet
+VRT_BIND="$VRT_BIND" VRT_PORT="$VRT_PORT" \
+  docker compose --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
+  -f "${CONFIG_ROOT}/docker-compose.yml" up -d
+
+# ---------- verification ----------
+info 'waiting for vrt-host to become healthy (first snapshot pull can take a minute)'
+PROJECT="$(docker compose --project-directory "$CONFIG_ROOT" -f "${CONFIG_ROOT}/docker-compose.yml" ps -q vrt-host 2>/dev/null || true)"
+[ -n "$PROJECT" ] || die 'vrt-host container did not start — check: docker compose -f '"${CONFIG_ROOT}"'/docker-compose.yml ps'
+HEALTH=''
+for _ in $(seq 1 60); do
+  HEALTH="$(docker inspect -f '{{.State.Health.Status}}' "$PROJECT" 2>/dev/null || echo missing)"
+  [ "$HEALTH" = 'healthy' ] && break
+  [ "$HEALTH" = 'missing' ] && die 'vrt-host container disappeared during startup'
+  sleep 2
+done
+if [ "$HEALTH" != 'healthy' ]; then
+  docker compose --project-directory "$CONFIG_ROOT" -f "${CONFIG_ROOT}/docker-compose.yml" logs --tail 30 vrt-host cell-controller >&2 || true
+  die "vrt-host did not become healthy (last: ${HEALTH}) — logs above"
+fi
+
+cat <<EOF
+
+install-node: cell '${VRT_CELL_ID}' is up and pulling from ${PLANE_URL}
+
+Next steps on the MANAGEMENT node:
+  1. Register/refresh this node's ingress endpoint so the edge router can
+     reach it (enroll-node.sh already did this if you passed endpoints):
+       PUT /api/v1/cells/${VRT_CELL_ID}/endpoint  ["<this-node-ip>:${VRT_PORT}"]
+  2. Firewall port ${VRT_PORT} down to the management egress (${TRUSTED_CIDR}) —
+     the cell-router is the only legitimate client of the ingress listener.
+  3. Create a worker with placement in this cell and watch it route:
+       POST /api/v1/cells/${VRT_CELL_ID}/teams/<team>/workers
+
+Node state root: ${CONFIG_ROOT} (configs, secrets, .env, compose project)
+EOF
