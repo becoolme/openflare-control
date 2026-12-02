@@ -169,7 +169,7 @@ async function sendAction(verb: string) {
     <section class="card" style="padding: 0">
       <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Inspect an instance</span></div>
       <div style="padding: 14px 16px; display: flex; gap: 10px; align-items: center">
-        <input v-model="inspectId" placeholder="instance id" class="mono" style="flex: 1; max-width: 420px; padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" @keydown.enter="submitInspect" />
+        <input v-model="inspectId" placeholder="instance id" class="mono" style="flex: 1; max-width: 420px" @keydown.enter="submitInspect" />
         <UiButton variant="primary" size="sm" @click="submitInspect">Inspect</UiButton>
         <template v-if="inspecting">
           <UiButton variant="secondary" size="sm" @click="sendAction('pause')">Pause</UiButton>
@@ -195,7 +195,7 @@ async function sendAction(verb: string) {
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span class="muted">Params (JSON)</span>
-              <textarea v-model="instanceParams" rows="6" class="mono" spellcheck="false" style="padding: 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font-size: 12px; resize: vertical" />
+              <textarea v-model="instanceParams" rows="6" class="mono" spellcheck="false" />
             </label>
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>

@@ -24,9 +24,6 @@ const emit = defineEmits<{
   remove: [hostname: string]
   copy: [hostname: string]
 }>()
-
-const inpStyle =
-  'padding: 7px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none'
 </script>
 
 <template>
@@ -126,7 +123,6 @@ const inpStyle =
             <input
               v-model="draft"
               placeholder="api.example.com"
-              :style="inpStyle"
               style="width: 100%"
               class="mono"
               @keydown.enter="emit('add')"

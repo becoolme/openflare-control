@@ -227,7 +227,6 @@ async function submitDelete() {
                 rows="12"
                 spellcheck="false"
                 class="mono"
-                style="padding: 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font-size: 12px; resize: vertical"
               />
             </label>
             <span v-if="selectedModule && 'dataBase64' in selectedModule">Binary module · {{ selectedModule.name }}</span>

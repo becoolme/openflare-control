@@ -66,7 +66,7 @@ onMounted(refresh)
 <template>
   <section class="card cache-purge">
     <header
-      ><strong>Workers Cache</strong
+      ><h2 class="h2">Workers Cache</h2
       ><UiButton size="sm" :disabled="busy" @click="refresh">Refresh</UiButton></header
     >
     <div v-if="!worker" class="controls">

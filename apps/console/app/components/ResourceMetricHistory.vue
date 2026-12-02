@@ -123,13 +123,6 @@ header {
 header strong {
   margin-right: auto;
 }
-select {
-  background: var(--s2);
-  color: inherit;
-  border: 1px solid var(--b1);
-  border-radius: 5px;
-  padding: 4px;
-}
 p,
 summary {
   font-size: 13px;

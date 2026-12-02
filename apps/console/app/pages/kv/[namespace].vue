@@ -256,10 +256,10 @@ const fmtBytes = (n?: number) => (n === undefined ? '—' : n < 1024 ? `${n} B` 
         <div class="dlg" role="dialog" style="width: 480px">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Add key</div>
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitAdd">
-            <input v-model="addKey" placeholder="key name" autofocus class="mono" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+            <input v-model="addKey" placeholder="key name" autofocus class="mono" />
             <label>TTL (seconds) <input v-model="ttl" type="number" min="60" step="1" class="inp"></label>
             <label>Metadata (JSON) <textarea v-model="metadata" class="inp" /></label>
-            <textarea v-model="addValue" placeholder="value" rows="6" class="mono" style="padding: 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font-size: 12px; resize: vertical" />
+            <textarea v-model="addValue" placeholder="value" rows="6" class="mono" />
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <UiButton variant="secondary" type="button" @click="addOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Write key</UiButton>

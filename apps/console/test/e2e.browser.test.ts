@@ -681,7 +681,27 @@ maybe('console browser e2e (real chromium clicks)', () => {
     const page = await openPage('/workers/' + worker + '/settings?team=' + team)
     try {
       await page.locator('summary', { hasText: 'Durable Object migrations' }).click()
-      await page.getByLabel('Target class').fill('CheckoutCart')
+      const target = page.getByLabel('Target class')
+      const refresh = page.getByRole('button', { name: 'Refresh history' })
+      // Compare rendered colors with the console tokens. A class-name assertion
+      // alone cannot catch a missing stylesheet or a native browser background.
+      for (const [control, token] of [
+        [target, '--s1'],
+        [refresh, '--s2'],
+      ] as const) {
+        expect(
+          await control.evaluate((el, name) => {
+            const sample = document.createElement('span')
+            sample.style.backgroundColor = 'var(' + name + ')'
+            el.parentElement!.appendChild(sample)
+            const matches =
+              getComputedStyle(el).backgroundColor === getComputedStyle(sample).backgroundColor
+            sample.remove()
+            return matches
+          }, token)
+        ).toBe(true)
+      }
+      await target.fill('CheckoutCart')
       await page.getByRole('button', { name: 'Preview migration' }).click()
       await page.getByText('New storage key', { exact: false }).waitFor()
       const catalog = () =>

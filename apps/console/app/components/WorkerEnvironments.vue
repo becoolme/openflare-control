@@ -88,7 +88,7 @@ const diff = computed(() => {
 <template>
   <section class="card environments">
     <header
-      ><strong>Project environments</strong
+      ><h2 class="h2">Project environments</h2
       ><UiButton size="sm" @click="edit">{{
         data?.project ? 'Edit' : 'Assign environment'
       }}</UiButton></header
@@ -96,8 +96,8 @@ const diff = computed(() => {
     <p v-if="error || action.error.value" role="alert">{{
       error?.message || action.error.value
     }}</p>
-    <form v-if="editing" @submit.prevent="save()">
-      <label
+    <form v-if="editing" class="control-row" @submit.prevent="save()">
+      <label class="control-field"
         >Project
         <input
           v-model.trim="project"
@@ -105,7 +105,7 @@ const diff = computed(() => {
           pattern="[a-z0-9][a-z0-9\-]{0,62}"
           placeholder="my-app"
       /></label>
-      <label
+      <label class="control-field"
         >Environment
         <input
           v-model.trim="environment"
@@ -113,7 +113,8 @@ const diff = computed(() => {
           pattern="[a-z0-9][a-z0-9\-]{0,62}"
           placeholder="staging"
       /></label>
-      <UiButton type="submit" size="sm" :disabled="action.pending.value">Save</UiButton
+      <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
+        >Save</UiButton
       ><UiButton size="sm" @click="editing = false">Cancel</UiButton>
       <UiButton v-if="data?.project" size="sm" :disabled="action.pending.value" @click="save(true)"
         >Unlink Worker</UiButton
@@ -169,8 +170,7 @@ const diff = computed(() => {
   padding: 16px;
   overflow: auto;
 }
-.environments header,
-.environments form {
+.environments header {
   display: flex;
   gap: 8px;
   align-items: center;

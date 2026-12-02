@@ -209,7 +209,6 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
               spellcheck="false"
               class="mono"
               placeholder="KEY=value&#10;OTHER=some value&#10;# comments and blank lines are ignored"
-              style="padding: 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font-size: 12px; resize: vertical"
             />
             <div class="muted" style="font-size: 12px">{{ parsedFile.entries.length }} valid entries detected</div>
             <p v-if="parsedFile.errors.length" role="alert">{{ parsedFile.errors.join('; ') }}</p>

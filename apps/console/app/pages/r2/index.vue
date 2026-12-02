@@ -263,23 +263,23 @@ async function submitDelete() {
 
     <Teleport to="body">
       <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
-        <div class="dlg" role="dialog" style="width: 420px">
+        <div class="dlg" role="dialog" aria-label="Create bucket" style="width: min(420px, 100%)">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create bucket</div>
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <input v-model="createName" placeholder="my-bucket" autofocus style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+            <label class="control-field">Bucket name <input v-model="createName" placeholder="my-bucket" autofocus required /></label>
 
-            <label>Backend <select v-model="backendType" aria-label="Backend"><option value="default">Cell default</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></select></label>
+            <label class="control-field">Backend <select v-model="backendType" aria-label="Backend"><option value="default">Cell default</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></select></label>
             <template v-if="backendType!=='default'">
-              <label>Remote bucket <input v-model.trim="remote.bucket" required></label>
-              <label>Prefix <input v-model.trim="remote.prefix" placeholder="Automatic"></label>
+              <label class="control-field">Remote bucket <input v-model.trim="remote.bucket" required></label>
+              <label class="control-field">Prefix <input v-model.trim="remote.prefix" placeholder="Automatic"></label>
               <label v-if="backendType==='s3'">AWS region <input v-model.trim="remote.region" required></label>
               <template v-else>
-                <label>Account ID <input v-model.trim="remote.accountId" pattern="[0-9a-f]{32}" required></label>
-                <label>Jurisdiction <select v-model="remote.jurisdiction"><option v-for="j in ['default','eu','us','fedramp']" :key="j">{{ j }}</option></select></label>
+                <label class="control-field">Account ID <input v-model.trim="remote.accountId" pattern="[0-9a-f]{32}" required></label>
+                <label class="control-field">Jurisdiction <select v-model="remote.jurisdiction"><option v-for="j in ['default','eu','us','fedramp']" :key="j">{{ j }}</option></select></label>
               </template>
-              <label>Access Key ID <input v-model="remote.accessKeyId" autocomplete="off" required></label>
-              <label>Secret Access Key <input v-model="remote.secretAccessKey" type="password" autocomplete="new-password" required></label>
-              <label>Test write and cleanup <input v-model="writeTest" type="checkbox"></label>
+              <label class="control-field">Access Key ID <input v-model="remote.accessKeyId" autocomplete="off" required></label>
+              <label class="control-field">Secret Access Key <input v-model="remote.secretAccessKey" type="password" autocomplete="new-password" required></label>
+              <label class="chk"><input v-model="writeTest" type="checkbox">Test write and cleanup</label>
               <UiButton type="button" :disabled="testing || !remote.bucket || !remote.accessKeyId || !remote.secretAccessKey" @click="testDraft">Test connection</UiButton>
               <output v-if="probeMessage" role="status">{{ probeMessage }}</output>
             </template>
@@ -308,8 +308,8 @@ async function submitDelete() {
     </Teleport>
     <Teleport to="body"><div v-if="rotate" class="dlg-backdrop"><form class="dlg proxy-rotate" role="dialog" @submit.prevent="probe(rotate,true)">
       <strong>Rotate credentials · {{ rotate.bucket_name }}</strong>
-      <label>Access Key ID <input v-model="remote.accessKeyId" required autocomplete="off"></label>
-      <label>Secret Access Key <input v-model="remote.secretAccessKey" required type="password" autocomplete="new-password"></label>
+      <label class="control-field">Access Key ID <input v-model="remote.accessKeyId" required autocomplete="off"></label>
+      <label class="control-field">Secret Access Key <input v-model="remote.secretAccessKey" required type="password" autocomplete="new-password"></label>
       <p v-if="action.error.value">{{ action.error.value }}</p>
       <UiButton type="button" @click="rotate=null">Cancel</UiButton><UiButton type="submit" :disabled="action.pending.value">Test and rotate</UiButton>
     </form></div></Teleport>
@@ -317,7 +317,6 @@ async function submitDelete() {
   </div></template>
 
 <style scoped>
-.dlg label { display:flex; align-items:center; justify-content:space-between; gap:12px }
-.dlg label input,.dlg select { padding:6px; border:1px solid var(--b1); background:var(--s2); color:inherit; border-radius:5px }
+.dlg { max-height: calc(100dvh - 32px); overflow-y: auto; }
 .proxy-rotate {display:grid;gap:12px;padding:18px}
 </style>

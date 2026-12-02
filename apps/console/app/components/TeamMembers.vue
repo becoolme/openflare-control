@@ -127,13 +127,13 @@ watch([team, selected], () => {
       <UiButton @click="secret = ''">Done</UiButton></div
     >
     <p v-if="error" role="alert">{{ error }}</p>
-    <table v-if="members.length"
+    <table v-if="members.length" class="tbl"
       ><thead
         ><tr><th>Member</th><th>Teams and roles</th></tr></thead
       ><tbody>
         <tr v-for="m in members" :key="m.login"
           ><td
-            ><button type="button" @click="login = m.login">{{ m.login }}</button></td
+            ><UiButton size="sm" @click="login = m.login">{{ m.login }}</UiButton></td
           ><td>{{
             m.revokedAt
               ? 'Revoked'
@@ -165,10 +165,5 @@ fieldset {
 label {
   display: grid;
   gap: 4px;
-}
-td,
-th {
-  padding: 4px 12px 4px 0;
-  text-align: left;
 }
 </style>

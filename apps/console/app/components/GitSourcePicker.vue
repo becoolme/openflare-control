@@ -148,14 +148,6 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 4px;
 }
-.git-source select {
-  min-width: 0;
-  padding: 6px;
-  color: inherit;
-  background: var(--s2);
-  border: 1px solid var(--b1);
-  border-radius: 5px;
-}
 .git-source button {
   justify-self: start;
 }
