@@ -24,11 +24,11 @@ const { data, pending } = await useAsyncData(
   { watch: [activeCell] }
 )
 const types = computed((): { key: 'kv' | 'd1' | 'r2' | 'q' | 'hd'; label: string; desc: string; to: string; count: number; color: string }[] => [
-  { key: 'kv', label: 'KV', desc: 'namespaces', to: '/kv', count: data.value?.kv ?? 0, color: '#5EB0FF' },
-  { key: 'd1', label: 'D1 SQL', desc: 'databases', to: '/d1', count: data.value?.d1 ?? 0, color: '#C6F432' },
-  { key: 'r2', label: 'R2 Object Storage', desc: 'buckets', to: '/r2', count: data.value?.r2 ?? 0, color: '#FF9A4D' },
-  { key: 'q', label: 'Queues', desc: 'queues', to: '/queues', count: data.value?.queues ?? 0, color: '#B69CFF' },
-  { key: 'hd', label: 'Hyperdrive', desc: 'configs', to: '/hyperdrive', count: data.value?.hyperdrive ?? 0, color: '#F5B83D' },
+  { key: 'kv', label: 'KV', desc: 'namespaces', to: '/kv', count: data.value?.kv ?? 0, color: 'var(--info)' },
+  { key: 'd1', label: 'D1 SQL', desc: 'databases', to: '/d1', count: data.value?.d1 ?? 0, color: 'var(--accent)' },
+  { key: 'r2', label: 'R2 Object Storage', desc: 'buckets', to: '/r2', count: data.value?.r2 ?? 0, color: 'var(--org)' },
+  { key: 'q', label: 'Queues', desc: 'queues', to: '/queues', count: data.value?.queues ?? 0, color: 'var(--vio)' },
+  { key: 'hd', label: 'Hyperdrive', desc: 'configs', to: '/hyperdrive', count: data.value?.hyperdrive ?? 0, color: 'var(--gold)' },
 ])
 </script>
 
@@ -53,7 +53,7 @@ const types = computed((): { key: 'kv' | 'd1' | 'r2' | 'q' | 'hd'; label: string
       <NuxtLink to="/durable-objects" style="text-decoration: none; color: inherit">
         <div class="card pc" style="cursor: pointer">
           <div class="hd"><span class="nmx">Durable Objects</span><ResourceBindingChip kind="do" label="code" style="margin-left: auto"> from workers</ResourceBindingChip></div>
-          <div class="big" style="color: #3DD68C">—</div>
+          <div class="big" style="color: var(--ok)">—</div>
           <div class="ft"><span>declared in worker migrations →</span></div>
         </div>
       </NuxtLink>

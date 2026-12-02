@@ -2,7 +2,6 @@
 import { resolveComponent } from 'vue'
 import { NAV_FOOTER, NAV_GROUPS, type NavItem, type NavKey } from '../../utils/nav'
 import UiNavIcon from '../ui/NavIcon.vue'
-import ShellCliCard from './CliCard.vue'
 
 const NuxtLink = resolveComponent('NuxtLink')
 
@@ -30,7 +29,6 @@ const footer: readonly NavItem[] = NAV_FOOTER
       >
     </template>
     <div style="flex: 1; min-height: 16px"></div>
-    <ShellCliCard />
     <component
       :is="item.to ? NuxtLink : 'a'"
       v-for="item in footer"

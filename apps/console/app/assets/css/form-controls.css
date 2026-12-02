@@ -5,6 +5,9 @@
   color-scheme: dark;
   accent-color: var(--accent);
 }
+:root[data-theme='light'] {
+  color-scheme: light;
+}
 
 :where(
   input:not([type]),

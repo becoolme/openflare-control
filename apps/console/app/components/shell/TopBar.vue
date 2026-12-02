@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Crumb } from '../../utils/nav'
 import ShellLogo from './Logo.vue'
+import ThemeToggle from './ThemeToggle.vue'
 
 defineProps<{ crumbs: Crumb[] }>()
 const { cells, cellId, refresh } = useCellSelection()
@@ -152,6 +153,7 @@ function goFirst() {
       style="color: var(--t3)"
       >Docs</a
     >
+    <ThemeToggle />
     <Teleport to="body">
       <div
         v-if="paletteOpen"

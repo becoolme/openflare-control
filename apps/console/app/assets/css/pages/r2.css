@@ -23,7 +23,7 @@
 }
 :where(.pg-r2) .on2 .fi.fo {
   background: rgba(255, 176, 32, 0.12);
-  color: #ffb020;
+  color: var(--gold);
 }
 :where(.pg-r2) .crumbp {
   display: flex;

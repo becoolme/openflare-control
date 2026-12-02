@@ -90,7 +90,7 @@ function errorRate(w: UsageWorker): string {
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px">
       <UiMetricCard label="Requests"><template #value>{{ pending ? '…' : fmtInt(totals.requests) }}</template></UiMetricCard>
-      <UiMetricCard label="Errors" :value-style="totals.errors ? 'color: #FF6B6B' : ''"><template #value>{{ pending ? '…' : fmtInt(totals.errors) }}</template></UiMetricCard>
+      <UiMetricCard label="Errors" :value-style="totals.errors ? 'color: var(--err)' : ''"><template #value>{{ pending ? '…' : fmtInt(totals.errors) }}</template></UiMetricCard>
       <UiMetricCard label="Egress"><template #value>{{ pending ? '…' : fmtBytes(totals.responseBytes) }}</template></UiMetricCard>
       <UiMetricCard label="Cron invocations"><template #value>{{ pending ? '…' : fmtInt(totals.cronInvocations) }}</template></UiMetricCard>
     </div>
@@ -119,7 +119,7 @@ function errorRate(w: UsageWorker): string {
               </div>
             </td>
             <td class="mono" style="text-align: right">{{ fmtInt(w.requests) }}</td>
-            <td class="mono" style="text-align: right" :style="w.errors ? 'color: #FF6B6B' : ''">{{ fmtInt(w.errors) }}</td>
+            <td class="mono" style="text-align: right" :style="w.errors ? 'color: var(--err)' : ''">{{ fmtInt(w.errors) }}</td>
             <td class="mono" style="text-align: right">{{ errorRate(w) }}</td>
             <td class="mono" style="text-align: right">{{ fmtBytes(w.requestBytes) }}</td>
             <td class="mono" style="text-align: right">{{ fmtBytes(w.responseBytes) }}</td>

@@ -18,6 +18,14 @@ export default defineNuxtConfig({
       title: 'OpenFlare',
       htmlAttrs: { lang: 'en' },
       meta: [{ name: 'viewport', content: 'width=device-width, initial-scale=1' }],
+      // Runs before first paint so a saved (or system) light theme never flashes dark.
+      script: [
+        {
+          tagPosition: 'head',
+          innerHTML:
+            "try{var t=localStorage.getItem('openflare-theme');if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}",
+        },
+      ],
       link: [
         { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
         { rel: 'icon', href: '/favicon.ico', sizes: 'any' },
