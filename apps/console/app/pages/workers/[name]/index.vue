@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isRoutedHostname } from '~/utils/hostnames'
+import { workerPath } from "~/utils/workerPath"
 /** Real overview: live worker facts (versions, bindings, vars, hostnames)
  *  plus the worker's slice of the cell metrics. No demo charts — where a
  *  series backend does not exist yet, the console says so instead of
@@ -37,16 +39,11 @@ async function cancelGitJob() {
   await git.refresh()
 }
 
-const { data: metrics, error: metricsError } = await useAsyncData(
-  () => `metrics:${activeCell.value}`,
-  () =>
-    activeCell.value
-      ? consoleApi<MetricsInfo>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/metrics`)
-      : Promise.resolve(null),
-  { watch: [activeCell] }
-)
-const workerMetrics = computed(() =>
-  (metrics.value?.workers ?? []).find((w) => w.workerId === worker.value?.workerId) ?? null
+const metricsPath = computed(() => worker.value && activeCell.value ? '/api/v1/cells/' + encodeURIComponent(activeCell.value)
+  + '/teams/' + encodeURIComponent(worker.value.teamId) + '/workers/' + encodeURIComponent(worker.value.name) + '/metrics' : '')
+const { data: workerMetrics, error: metricsError } = await useAsyncData(
+  () => 'worker-metrics:' + metricsPath.value,
+  () => metricsPath.value ? consoleApi<MetricsInfo>(metricsPath.value) : Promise.resolve(null)
 )
 const metricsUnavailable = computed(() => Boolean(metricsError.value))
 const fmtMs = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${v} ms`)
@@ -81,20 +78,21 @@ const errRate = computed(() => {
         </div>
       </section>
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">Hostnames</span><NuxtLink :to="`/workers/${encodeURIComponent(worker.name)}/settings`" class="muted" style="font-size: 12.5px">manage →</NuxtLink></div>
+        <div class="ch-h"><span class="t">Hostnames</span><NuxtLink :to="workerPath(worker, '/domains')" class="muted" style="font-size: 12.5px">manage →</NuxtLink></div>
         <div v-if="(detail?.hostnames.length ?? 0) === 0" class="muted" style="font-size: 13px">No hostnames — the worker is unreachable from the ingress.</div>
         <div v-for="h in detail?.hostnames ?? []" :key="h.hostname" style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; padding: 4px 0">
           <span class="mono" style="display: flex; align-items: center; gap: 6px; min-width: 0">
-            <a :href="workerUrl(h.hostname)" target="_blank" rel="noopener" style="color: inherit">{{ h.hostname }}</a>
-            <UiIconButton icon="copy" :size="12" :label="`Copy ${h.hostname} URL`" style="width: 22px; height: 22px" @click="copy(workerUrl(h.hostname))" />
+            <span v-if="!isRoutedHostname(h)">{{ h.hostname }}</span>
+            <a v-else :href="workerUrl(h.hostname)" target="_blank" rel="noopener" style="color: inherit">{{ h.hostname }}</a>
+            <UiIconButton v-if="isRoutedHostname(h)" icon="copy" :size="12" :label="`Copy ${h.hostname} URL`" style="width: 22px; height: 22px" @click="copy(workerUrl(h.hostname))" />
           </span>
-          <UiBadge :tone="hostnameTone(h.status)" dot>{{ h.status }}</UiBadge>
+          <UiBadge :tone="h.routeEnabled === false ? 'neu' : hostnameTone(h.status)" dot>{{ h.routeEnabled === false ? 'DISABLED' : h.status }}</UiBadge>
         </div>
       </section>
     </div>
 
     <section class="card" style="padding: 16px">
-      <div class="ch-h"><span class="t">GitHub deployment</span><NuxtLink :to="`/workers/${encodeURIComponent(worker.name)}/settings`" class="muted" style="font-size: 12.5px">manage →</NuxtLink></div>
+      <div class="ch-h"><span class="t">GitHub deployment</span><NuxtLink :to="workerPath(worker, '/settings')" class="muted" style="font-size: 12.5px">manage →</NuxtLink></div>
       <div v-if="git.pending.value && !git.latestJob.value" class="muted" style="font-size: 13px">Loading…</div>
       <GitDeploymentSummary
         v-else
@@ -120,12 +118,8 @@ const errRate = computed(() => {
       </div>
     </section>
 
-    <section class="card" style="padding: 16px">
-      <div class="ch-h"><span class="t">Traffic series</span></div>
-      <p class="muted" style="font-size: 13px; margin: 6px 0 0">
-        Time-series storage is not wired into the plane yet — counters above are live aggregates from the cell's metrics feed. When the series API lands this panel graphs them; until then this console does not draw invented data.
-      </p>
-    </section>
+    <WorkerDependencies :cell="activeCell" :team="worker.teamId" :name="worker.name" :version="worker.activeVersionId" />
+    <WorkerTrafficSeries :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
 
   </div>
 </template>

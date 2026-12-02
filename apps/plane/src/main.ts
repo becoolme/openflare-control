@@ -82,6 +82,7 @@ const app = createApp({
   bundleStore: new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles')),
   adminToken,
   gitRunnerToken,
+  gitCatalogUrl: process.env.PLANE_GIT_CATALOG_URL,
   gitRunnerLeaseMs,
   signing,
   // Worker secrets get an independent at-rest key: rotating

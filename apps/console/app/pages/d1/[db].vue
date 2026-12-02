@@ -3,6 +3,7 @@
  *  (the data plane executes SQLite on the cell); results render as tables.
  *  When no cell is connected the op stays PENDING and the UI says so. */
 definePageMeta({
+  key: (route) => route.fullPath,
   nav: 'D1',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'd1', to: '/d1' }, { label: 'database' }],
 })
@@ -20,15 +21,20 @@ interface D1Row {
 }
 const db = ref<D1Row | null>(null)
 const notFound = ref(false)
+let lookup = 0
 async function resolveDb() {
+  const request = ++lookup
+  db.value = null
   if (!activeCell.value) return
   const data = await consoleApi<{ databases: D1Row[] }>(
     `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`
   )
-  db.value = data.databases.find((d) => d.name === dbName.value) ?? null
+  if (request !== lookup) return
+  const matches = data.databases.filter((d) => d.name === dbName.value && (!route.query.id || d.database_id === route.query.id))
+  db.value = matches.length === 1 ? matches[0]! : null
   notFound.value = !db.value
 }
-watch(activeCell, (c) => { if (c) void resolveDb() }, { immediate: true })
+watch(activeCell, () => { void resolveDb() }, { immediate: true })
 
 interface OpResult {
   status: string
@@ -62,11 +68,12 @@ function unwrapD1Result(result: unknown): { rows: Record<string, unknown>[]; met
 async function runQuery(sql: string): Promise<OpResult | undefined> {
   return action.run(
     async () => {
+      const cell = activeCell.value
       const submitted = await consoleApi<{ opId: string }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases/${encodeURIComponent(db.value!.database_id)}/query`,
         { method: 'POST', body: { sql, params: [] } }
       )
-      return waitForOp(activeCell.value, submitted.opId, 15_000)
+      return waitForOp(cell, submitted.opId, 15_000)
     },
     { silent: true }
   )
@@ -297,6 +304,9 @@ async function submitCreate() {
         </div>
       </div>
     </Teleport>
+
+    <ResourceMetricHistory v-if="db && activeCell" kind="d1" :path="`/api/v1/cells/${encodeURIComponent(activeCell)}/d1/databases/${encodeURIComponent(db.database_id)}/stats`" />
+    <D1Migrations v-if="db" :key="db.database_id" :cell="activeCell" :database="db.database_id" />
 
     <!-- create table dialog -->
     <Teleport to="body">

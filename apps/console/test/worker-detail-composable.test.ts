@@ -5,6 +5,12 @@ import type { WorkerDetail, WorkerInfo } from '~/composables/useConsoleApi'
 const stateStore = new Map<string, ReturnType<typeof ref>>()
 const cookieStore = new Map<string, ReturnType<typeof ref>>()
 
+const routeQuery = ref<{ team?: string }>({})
+vi.stubGlobal('useRoute', () => ({
+  get query() {
+    return routeQuery.value
+  },
+}))
 vi.stubGlobal('computed', computed)
 vi.stubGlobal('useState', (key: string, init: () => unknown) => {
   if (!stateStore.has(key)) stateStore.set(key, ref(init()))
@@ -67,6 +73,7 @@ describe('useWorkerDetail scoped state', () => {
   const calls: { url: string; deferred: ReturnType<typeof deferred> }[] = []
 
   beforeEach(() => {
+    routeQuery.value = {}
     calls.length = 0
     stateStore.clear()
     cookieStore.clear()
@@ -82,6 +89,34 @@ describe('useWorkerDetail scoped state', () => {
   const workersPayload = () => ({ data: { workers: [worker('a'), worker('b')] } })
   const detailPayload = (name: string, versionId: string) => ({
     data: detailFor(name, versionId),
+  })
+
+  it('reads a team-qualified name directly and isolates its cache', async () => {
+    routeQuery.value = { team: 'team-a' }
+    const state = api.useWorkerDetail(ref('demo'))
+    const read = state.refresh()
+    expect(calls[0]!.url).toContain('/teams/team-a/workers/demo')
+    routeQuery.value = { team: 'team-b' }
+    calls[0]!.deferred.resolve(detailPayload('demo', 'a1'))
+    await read
+    expect(state.detail.value).toBeNull()
+    const next = state.refresh()
+    expect(calls[1]!.url).toContain('/teams/team-b/workers/demo')
+    calls[1]!.deferred.resolve(detailPayload('demo', 'b1'))
+    await next
+    expect(state.detail.value?.worker.activeVersionId).toBe('b1')
+  })
+
+  it('rejects an ambiguous legacy URL without fetching either team', async () => {
+    const state = api.useWorkerDetail(ref('demo'))
+    const read = state.refresh()
+    calls[0]!.deferred.resolve({
+      data: { workers: [worker('demo'), { ...worker('demo'), teamId: 'other' }] },
+    })
+    await read
+    expect(calls).toHaveLength(1)
+    expect(state.error.value).toContain('Multiple teams')
+    expect(state.detail.value).toBeNull()
   })
 
   it('never renders the previous worker while the next worker loads', async () => {

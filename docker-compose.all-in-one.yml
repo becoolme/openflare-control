@@ -101,6 +101,7 @@ services:
       # still tolerated; the installer always writes the file path when the
       # gitdeploy profile is enabled, after which plane accepts only this token.
       PLANE_GIT_RUNNER_TOKEN_FILE: ${PLANE_GIT_RUNNER_TOKEN_FILE:-}
+      PLANE_GIT_CATALOG_URL: http://git-runner:8791/catalog
       PLANE_BUNDLE_DIR: /data/bundles
       PORT: '8787'
       # Cosmetic: hello.js prints the host-side curl with this port.
@@ -186,6 +187,7 @@ services:
       plane:
         condition: service_healthy
     environment:
+      GIT_RUNNER_CATALOG_PORT: '8791'
       GIT_RUNNER_PLANE_URL: http://plane:8787
       GIT_RUNNER_ID: ${GIT_RUNNER_ID:-all-in-one}
       GIT_RUNNER_TOKEN_FILE: ${GIT_RUNNER_TOKEN_FILE:-/run/secrets/git_runner_token}
@@ -312,7 +314,12 @@ services:
   vrt-host:
     <<: *vrt-cell
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
-    entrypoint: ['/usr/local/bin/vrt-host', '--config', '/etc/vrt/vrt-host.toml']
+    # The provider opens this store on a read-only mount as soon as the first
+    # snapshot arrives, even if that deployment has no static assets.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - mkdir -p -m 0700 /data/assets && exec /usr/local/bin/vrt-host --config /etc/vrt/vrt-host.toml
     environment:
       # Workers Cache purge gate — same value in the cell-controller
       # service below (they share this netns; the host mounts

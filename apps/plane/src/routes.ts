@@ -1,3 +1,4 @@
+import { storeCellReport } from './resourceHistory.js'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -56,6 +57,8 @@ export interface AppDeps {
   adminToken?: string
   /** Scoped trusted git-runner credential. Undefined uses the explicit admin-token transition fallback. */
   gitRunnerToken?: string
+  /** Private URL of the trusted runner's read-only GitHub catalog. */
+  gitCatalogUrl?: string
   /** Runner execution lease in milliseconds. */
   gitRunnerLeaseMs?: number
   /** Needed by the management publish endpoint. */
@@ -68,6 +71,7 @@ export interface AppDeps {
   secrets: import('./secretsCipher.js').SecretsCipher
   /** When set, worker creation auto-attaches `<name>.<domain>` as a MANAGED
       hostname — a fresh worker is browsable with zero extra steps. */
+  resolveHostnameTxt?: (name: string) => Promise<string[][]>
   defaultWorkerDomain?: string
   /** Replacement reserved-label set. Undefined uses the secure default set. */
   reservedWorkerLabels?: readonly string[]
@@ -653,7 +657,7 @@ export function createApp(deps: AppDeps): Hono {
   app.post('/api/internal/clusters/:clusterId/vrt/cell-ops/ack', async (c) => {
     try {
       const cellId = await auth(c, deps)
-      const body = (await readJson(c, 2 * 1024 * 1024)) as { acks?: unknown }
+      const body = (await readJson(c, 16 * 1024 * 1024)) as { acks?: unknown }
       const acks = Array.isArray(body.acks) ? body.acks : []
       let acked = 0
       let malformed = 0
@@ -806,35 +810,47 @@ export function createApp(deps: AppDeps): Hono {
       const records = Array.isArray(body.records) ? body.records.slice(0, 500) : []
       const podId = typeof body.podId === 'string' ? body.podId.slice(0, 128) : null
       const bootId = typeof body.bootId === 'string' ? body.bootId.slice(0, 128) : ''
-      let accepted = 0
+      const params: (string | number | boolean | null)[] = [cellId, podId, bootId]
+      const values: string[] = []
+      const bind = (value: string | number | boolean | null) => '$' + params.push(value)
+      // PostgreSQL text cannot contain NUL, including runtime console.log output.
+      const field = (value: string, max: number) => value.slice(0, max).replaceAll('\0', '�')
       for (const raw of records) {
+        if (!raw || typeof raw !== 'object') continue
         const r = raw as Record<string, unknown>
         const worker = typeof r.workerId === 'string' ? r.workerId : ''
         const seq = Number(r.seq)
-        if (!worker || !Number.isSafeInteger(seq) || seq < 0) continue
-        const insert = await deps.pool.query(
-          `insert into plane_logs
-             (cell_id, pod_id, boot_id, worker_id, seq, ts_ms, level, kind, message, outcome, status, code, truncated)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-           on conflict (cell_id, worker_id, boot_id, seq) do nothing`,
-          [
-            cellId,
-            podId,
-            bootId,
-            worker,
-            seq,
-            Number.isFinite(Number(r.tsMs)) ? Math.trunc(Number(r.tsMs)) : Date.now(),
-            String(r.level ?? 'info').slice(0, 16),
-            String(r.kind ?? '').slice(0, 32),
-            String(r.message ?? '').slice(0, 4096),
-            typeof r.outcome === 'string' ? r.outcome.slice(0, 32) : null,
-            Number.isInteger(Number(r.status)) ? Number(r.status) : null,
-            typeof r.code === 'string' ? r.code.slice(0, 64) : null,
-            r.truncated === true,
-          ]
-        )
-        accepted += insert.rowCount ?? 0
+        if (!worker || worker.includes('\0') || !Number.isSafeInteger(seq) || seq < 0) continue
+        const ts = Math.trunc(Number(r.tsMs))
+        const status = Number(r.status)
+        const row = [
+          worker,
+          seq,
+          Number.isSafeInteger(ts) ? ts : Date.now(),
+          field(String(r.level ?? 'info'), 16),
+          field(String(r.kind ?? ''), 32),
+          field(String(r.message ?? ''), 4096),
+          typeof r.outcome === 'string' ? field(r.outcome, 32) : null,
+          Number.isInteger(status) && status >= -2147483648 && status <= 2147483647 ? status : null,
+          typeof r.code === 'string' ? field(r.code, 64) : null,
+          r.truncated === true,
+        ]
+        values.push('($1,$2,$3,' + row.map(bind).join(',') + ')')
       }
+      // A live reader advances by id across all pods in a cell. Allocate ids
+      // only after the preceding batch commits, including on multiple plane replicas.
+      const accepted = values.length
+        ? await withAdvisoryLocks(deps, ['log-ingest:' + cellId], async (client) => {
+            const insert = await client.query(
+              `insert into plane_logs
+               (cell_id, pod_id, boot_id, worker_id, seq, ts_ms, level, kind, message, outcome, status, code, truncated)
+               values ${values.join(',')}
+               on conflict (cell_id, worker_id, boot_id, seq) do nothing`,
+              params
+            )
+            return insert.rowCount ?? 0
+          })
+        : 0
       return c.json({ data: { accepted, dropped: records.length - accepted } })
     } catch (error) {
       return errorResponse(c, error)
@@ -863,45 +879,11 @@ export function createApp(deps: AppDeps): Hono {
       if (!Number.isFinite(sampledAt.getTime())) {
         throw new VrtControlError(400, 'Invalid cell report: sampledAtMs')
       }
-      // Store only the metrics window in the history table. The resource
-      // snapshot (instance lists, D1 tables) is point-in-time and already
-      // upserted once; copying it into every 30 s row would multiply storage
-      // and read amplification for no consumer (the metrics API only reads
-      // `pods`).
-      const metricsPayload = {
-        schemaVersion: report.schemaVersion,
-        cellId: report.cellId,
-        sampledAtMs: report.sampledAtMs,
-        windowMs: report.windowMs,
-        pods: report.pods,
-      }
-      const inserted = await deps.pool.query(
-        `insert into plane_cell_metrics (cell_id, sampled_at, window_ms, payload)
-         values ($1,$2,$3,$4)
-         on conflict (cell_id, sampled_at) do nothing`,
-        [cellId, sampledAt, report.windowMs, metricsPayload]
-      )
-      if (report.resources) {
-        const resourcesAt = new Date(report.resources.sampledAtMs)
-        await deps.pool.query(
-          `insert into plane_cell_resources (cell_id, sampled_at, payload, updated_at)
-           values ($1,$2,$3,now())
-           on conflict (cell_id) do update
-             set sampled_at = excluded.sampled_at,
-                 payload = excluded.payload,
-                 updated_at = now()
-           where excluded.sampled_at >= plane_cell_resources.sampled_at`,
-          [
-            cellId,
-            Number.isFinite(resourcesAt.getTime()) ? resourcesAt : sampledAt,
-            report.resources,
-          ]
-        )
-      }
+      const stored = await storeCellReport(deps.pool, report, sampledAt)
       return c.json({
         data: {
-          stored: (inserted.rowCount ?? 0) > 0,
-          duplicate: (inserted.rowCount ?? 0) === 0,
+          stored,
+          duplicate: !stored,
           pods: report.pods.length,
         },
       })

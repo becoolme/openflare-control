@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
+import { collectRenderInputs } from './renderInputs.js'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
@@ -76,6 +77,65 @@ maybe('service resource API e2e', () => {
     const text = await res.text()
     return { status: res.status, body: text ? JSON.parse(text) : null }
   }
+
+  it('locates selected and saved references across cells within the owning team', async () => {
+    const owner = 'ref-owner-' + suffix,
+      outsider = 'ref-other-' + suffix
+    const entry = 'pair',
+      remote = 'ref-b-' + suffix,
+      local = 'ref-a-' + suffix
+    await pool.query(
+      'insert into plane_secrets_store (team_id,store_id,secret_name,value) values ($1,$2,$3,$4)',
+      [owner, 'default', entry, TEST_SECRETS_CIPHER.encrypt('fixture')]
+    )
+    for (const [id, tenant, cluster, selected] of [
+      ['one', owner, local, true],
+      ['two', owner, remote, false],
+      ['other', outsider, local, true],
+    ] as const) {
+      const wid = tenant + ':' + id,
+        vid = 'ref-version-' + wid
+      await pool.query(
+        'insert into plane_workers (id,team_id,cluster_id,name,active_version_id) values ($1,$2,$3,$4,$5)',
+        [wid, tenant, cluster, id, selected ? vid : null]
+      )
+      await pool.query(
+        'insert into plane_versions (version_id,worker_id,bundle_sha256,bindings_fingerprint,row) values ($1,$2,$3,$4,$5)',
+        [
+          vid,
+          wid,
+          '0'.repeat(64),
+          '1'.repeat(64),
+          {
+            bindings: [
+              { type: 'SECRETS_STORE', name: 'FIRST', secretName: entry, storeId: 'default' },
+              { type: 'SECRETS_STORE', name: 'ALIAS', secretName: entry, storeId: 'default' },
+            ],
+          },
+        ]
+      )
+    }
+    const refPath = (tenant: string) =>
+      `/api/v1/cells/${local}/teams/${tenant}/secrets-store/default/${entry}/references`
+    const response = await call('GET', refPath(owner))
+    expect(response.status).toBe(200)
+    expect(response.body.data.workers).toEqual([
+      expect.objectContaining({ name: 'one', cellId: local, selected: true, versionCount: 1 }),
+      expect.objectContaining({ name: 'two', cellId: remote, selected: false, versionCount: 1 }),
+    ])
+    const key = 'secrets-store:default:pair'
+    await pool.query(
+      "insert into plane_secrets_store (team_id,store_id,secret_name,value) values ($1,'unused','bad','enc:v1:invalid')",
+      [owner]
+    )
+    const inputs = (cellId: string) => collectRenderInputs(pool, cellId, TEST_SECRETS_CIPHER)
+    expect((await inputs(local)).tenants[owner]?.secrets[key]).toBe('fixture')
+    expect((await inputs(remote)).tenants[owner]?.secrets[key]).toBeUndefined()
+    expect((await inputs(local)).tenants[outsider]?.secrets[key]).toBeUndefined()
+    await pool.query("update plane_workers set status='SUSPENDED' where id=$1", [owner + ':one'])
+    expect((await inputs(local)).tenants[owner]?.secrets[key]).toBeUndefined()
+    expect((await call('GET', refPath(outsider))).status).toBe(404)
+  })
 
   async function ackCellOp(
     opId: string,
@@ -154,6 +214,27 @@ maybe('service resource API e2e', () => {
     })
     expect(r2Op.status).toBe(202)
     await ackCellOp(r2Op.body.data.opId)
+
+    // Both HTTP boundaries must fit the pinned cell's 4 MiB inline object.
+    const binary = Buffer.alloc(4 * 1024 * 1024, 0xff).toString('base64')
+    const path = `/api/v1/cells/${cell}/r2/buckets/${bucket}/ops`
+    const put = await call('POST', path, {
+      kind: 'R2_PUT',
+      payload: { key: 'raw.bin', bodyBase64: binary },
+    })
+    expect(put.status).toBe(202)
+    const storedObject = await pool.query('select payload from plane_cell_ops where id=$1', [
+      put.body.data.opId,
+    ])
+    expect(storedObject.rows[0].payload.bodyBase64 === binary).toBe(true)
+    const get = await call('POST', path, { kind: 'R2_GET', payload: { key: 'raw.bin' } })
+    await ackCellOp(get.body.data.opId, { found: true, bodyBase64: binary })
+    const fetched = await call('GET', `/api/v1/cells/${cell}/ops/${get.body.data.opId}`)
+    expect(fetched.body.data.op.result.bodyBase64 === binary).toBe(true)
+    expect(
+      (await call('POST', path, { kind: 'R2_PUT', payload: { key: 'bad', bodyBase64: '???' } }))
+        .status
+    ).toBe(400)
 
     // KV namespace + data op
     const kv = await call('POST', `/api/v1/cells/${cell}/kv/namespaces`, {
@@ -743,6 +824,70 @@ maybe('service resource API e2e', () => {
     const secretBody = (await secretInputs.json()) as any
     expect(secretBody.tenants[team].secrets['secrets-store:default:API_KEY']).toBe('store-secret')
 
+    const storePath = `/api/v1/cells/${cell}/teams/${team}/secrets-store`
+    const secretPath = storePath + '/default/API_KEY'
+    const before = (await call('GET', secretPath + '/references')).body.data
+    expect(before.workers).toEqual([
+      { workerId, name: worker, cellId: cell, status: 'ACTIVE', selected: true, versionCount: 1 },
+    ])
+    expect(JSON.stringify(before)).not.toContain('store-secret')
+    async function conditionalPut(header: Record<string, string>, value: string) {
+      return app.request(secretPath, {
+        method: 'PUT',
+        headers: { ...json, ...header },
+        body: JSON.stringify({ value }),
+      })
+    }
+    expect((await conditionalPut({ 'If-None-Match': '*' }, 'accidental duplicate')).status).toBe(
+      412
+    )
+    const concurrent = await Promise.all(
+      [1, 2].map((n) => conditionalPut({ 'If-Match': '"' + before.etag + '"' }, 'rotated-' + n))
+    )
+    expect(concurrent.map((r) => r.status).sort()).toEqual([200, 412])
+    const winner = concurrent.findIndex((r) => r.status === 200) + 1
+    expect(
+      (
+        await app.request(secretPath, {
+          method: 'DELETE',
+          headers: { ...auth, 'If-Match': '"' + before.etag + '"' },
+        })
+      ).status
+    ).toBe(412)
+    expect((await call('DELETE', secretPath)).status).toBe(409)
+    expect((await call('GET', secretPath + '/references')).body.data.etag).not.toBe(before.etag)
+    const bindings = ['ONE', 'TWO'].map((name) => ({
+      type: 'SECRETS_STORE',
+      name,
+      resourceId: 'default:API_KEY',
+      storeId: 'default',
+      secretName: 'API_KEY',
+      permissionRead: true,
+      permissionWrite: false,
+    }))
+    const candidate = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`
+    const secretVersionDraft = { bundleSha256: digest, bundleBytes: bundle.byteLength, bindings }
+    expect(
+      (await call('POST', candidate, { ...secretVersionDraft, versionId: 'aliases-' + suffix }))
+        .status
+    ).toBe(201)
+    expect(
+      (await call('PUT', storePath + '/other/API_KEY', { value: 'second-store' })).status
+    ).toBe(200)
+    const ambiguous = await call('POST', candidate, {
+      ...secretVersionDraft,
+      versionId: 'ambiguous-' + suffix,
+      bindings: [bindings[0], { ...bindings[1], storeId: 'other', resourceId: 'other:API_KEY' }],
+    })
+    expect(ambiguous.status).toBe(422)
+    expect(ambiguous.body.error.code).toBe('VRT_SECRETS_STORE_NAME_CONFLICT')
+    expect((await call('GET', secretPath + '/references')).body.data.workers[0].versionCount).toBe(
+      2
+    )
+    expect((await call('GET', storePath + '/other/API_KEY/references')).body.data.workers).toEqual(
+      []
+    )
+
     // A secrets-store value no active binding references must NOT ship to
     // the cell — disclosure is scoped to what deployments actually bind.
     expect(
@@ -757,7 +902,9 @@ maybe('service resource API e2e', () => {
     })
     const reboundBody = (await reboundInputs.json()) as any
     expect(reboundBody.tenants[team].secrets['secrets-store:default:UNBOUND']).toBeUndefined()
-    expect(reboundBody.tenants[team].secrets['secrets-store:default:API_KEY']).toBe('store-secret')
+    expect(reboundBody.tenants[team].secrets['secrets-store:default:API_KEY']).toBe(
+      'rotated-' + winner
+    )
     const secretsDesired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
       headers: auth,
     })
@@ -815,6 +962,35 @@ maybe('service resource API e2e', () => {
       }
     )
     expect(wf.status).toBe(201)
+    const wfPath = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/workflows`
+    const wfConfig = {
+      name: 'OrderWorkflow',
+      className: 'OrderWorkflow',
+      defaultRetention: { successRetention: '3 days', errorRetention: 86_400_000 },
+      concurrencyLimit: 100,
+    }
+    const etag = '"' + wf.body.data.workflow.config_etag + '"'
+    const conditional = (condition: Record<string, string>) =>
+      app.request(wfPath, {
+        method: 'POST',
+        headers: { ...json, ...condition },
+        body: JSON.stringify(wfConfig),
+      })
+    expect((await conditional({ 'if-none-match': '*' })).status).toBe(412)
+    const updates = await Promise.all([
+      conditional({ 'if-match': etag }),
+      conditional({ 'if-match': etag }),
+    ])
+    expect(updates.map((r) => r.status).sort()).toEqual([201, 412])
+    expect(
+      (
+        await app.request(wfPath + '/OrderWorkflow', {
+          method: 'DELETE',
+          headers: { ...json, 'if-match': etag },
+        })
+      ).status
+    ).toBe(412)
+
     expect(
       (
         await call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/workflows`, {
@@ -902,6 +1078,10 @@ maybe('service resource API e2e', () => {
     // Catalog sees every resource; bindings are ready to paste into a version.
     const services = await call('GET', `/api/v1/cells/${cell}/services`)
     expect(services.status).toBe(200)
+    const ownCatalog = await call('GET', `/api/v1/cells/${cell}/services?teamId=${team}`)
+    expect(ownCatalog.body.data.d1[0].binding.resourceId).toBe(databaseId)
+    const otherCatalog = await call('GET', `/api/v1/cells/${cell}/services?teamId=empty-team`)
+    for (const collection of Object.values(otherCatalog.body.data)) expect(collection).toEqual([])
     expect(services.body.data.d1[0].binding).toMatchObject({
       type: 'D1',
       resourceId: databaseId,

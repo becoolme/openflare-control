@@ -1,0 +1,526 @@
+<script setup lang="ts">
+const props = defineProps<{
+  cell: string
+  team: string
+  worker: string
+  workerId: string
+  current: Record<string, unknown>
+}>()
+const edits = defineModel<Record<string, unknown>>({ required: true })
+const invalid = defineModel<boolean>('invalid', { required: true })
+const fieldInvalid = ref(false)
+const fields = [
+  ['crons', 'Cron triggers'],
+  ['compatibilityFlags', 'Compatibility flags'],
+  ['jsonVars', 'JSON variables'],
+  ['quotas', 'Limits'],
+  ['queueConsumers', 'Queue consumers'],
+  ['observability', 'Observability'],
+  ['cache', 'Response cache'],
+  ['tailConsumers', 'Tail Workers'],
+  ['streamingTailConsumers', 'Streaming tail Workers'],
+  ['bindings', 'Binding definitions'],
+] as const
+const field = ref<string>('crons')
+const input = ref('')
+const error = ref('')
+const defaults: Record<string, unknown> = {
+  quotas: null,
+  jsonVars: {},
+  cache: null,
+  observability: null,
+}
+function currentValue(key: string): unknown {
+  return Object.hasOwn(edits.value, key) ? edits.value[key] : props.current[key]
+}
+const jsonValues = computed(() => (currentValue('jsonVars') ?? {}) as Record<string, unknown>)
+interface CompatibilityPolicy {
+  workerdVersion: string
+  maxDate: string
+  maxFlags: number
+  flags: string[]
+  conflicts: [string, string][]
+}
+const {
+  data: policy,
+  error: policyError,
+  refresh: reloadPolicy,
+} = useAsyncData('worker-compatibility-policy', () =>
+  consoleApi<CompatibilityPolicy>('/api/v1/worker-compatibility')
+)
+const date = computed(() => String(currentValue('compatibilityDate') ?? ''))
+const flags = computed(() => (currentValue('compatibilityFlags') ?? []) as string[])
+const selectedFlag = ref('')
+const filterFlags = ref('')
+const visibleFlags = computed(() =>
+  (policy.value?.flags ?? []).filter(
+    (flag) => !flags.value.includes(flag) && flag.includes(filterFlags.value.trim().toLowerCase())
+  )
+)
+watch(visibleFlags, (options) => {
+  if (!options.includes(selectedFlag.value)) selectedFlag.value = ''
+})
+const conflicts = computed(() => {
+  const selected = new Set(flags.value)
+  const result = new Map<string, string>()
+  for (const [a, b] of policy.value?.conflicts ?? []) {
+    if (selected.has(a)) result.set(b, a)
+    if (selected.has(b)) result.set(a, b)
+  }
+  return result
+})
+const compatibilityError = computed(() => {
+  if (!date.value) return 'Choose a compatibility date'
+  const p = policy.value
+  if (!p) return ''
+  if (date.value > p.maxDate) return 'Latest supported date: ' + p.maxDate
+  if (flags.value.length > p.maxFlags) return 'Maximum ' + p.maxFlags + ' compatibility flags'
+  const unknown = flags.value.find((f) => !p.flags.includes(f))
+  if (unknown) return 'Unsupported flag: ' + unknown
+  if (new Set(flags.value).size !== flags.value.length)
+    return 'Remove duplicate compatibility flags'
+  const pair = p.conflicts.find(([a, b]) => flags.value.includes(a) && flags.value.includes(b))
+  return pair ? 'Conflicting flags: ' + pair.join(', ') : ''
+})
+watchEffect(() => {
+  invalid.value = fieldInvalid.value || !!compatibilityError.value
+})
+function addFlag() {
+  const flag = selectedFlag.value
+  if (
+    !policy.value ||
+    !visibleFlags.value.includes(flag) ||
+    conflicts.value.has(flag) ||
+    flags.value.length >= policy.value.maxFlags
+  )
+    return
+  edits.value = { ...edits.value, compatibilityFlags: [...flags.value, flag] }
+  selectedFlag.value = ''
+  filterFlags.value = ''
+}
+function removeFlag(index: number) {
+  edits.value = { ...edits.value, compatibilityFlags: flags.value.filter((_, i) => i !== index) }
+}
+const configuredLimits = computed(() => currentValue('quotas') as Record<string, number> | null)
+function readField() {
+  const value =
+    currentValue(field.value) ?? (Object.hasOwn(defaults, field.value) ? defaults[field.value] : [])
+  input.value = JSON.stringify(value, null, 2)
+  error.value = ''
+  fieldInvalid.value = false
+}
+watch(field, readField, { immediate: true })
+function editJson() {
+  try {
+    const value = JSON.parse(input.value)
+    edits.value = { ...edits.value, [field.value]: value }
+    error.value = ''
+    fieldInvalid.value = false
+  } catch {
+    fieldInvalid.value = true
+    error.value = 'Invalid JSON'
+  }
+}
+const triggers = computed(() => {
+  const value = currentValue('crons')
+  return Array.isArray(value) ? (value as { scheduleId: string; expression: string }[]) : []
+})
+function setTriggers(value: { scheduleId: string; expression: string }[]) {
+  edits.value = { ...edits.value, crons: value }
+  if (field.value === 'crons') readField()
+}
+const consumers = computed(() => {
+  const value = currentValue('queueConsumers')
+  return Array.isArray(value) ? value : []
+})
+function setConsumers(value: unknown[]) {
+  edits.value = { ...edits.value, queueConsumers: value }
+  if (field.value === 'queueConsumers') readField()
+}
+const catalogs = {
+  KV: 'kv',
+  R2: 'r2',
+  D1: 'd1',
+  QUEUE: 'queues',
+  VECTORIZE: 'vectorize',
+  PG: 'pg',
+  HYPERDRIVE: 'hyperdrive',
+  K2: 'k2',
+} as const
+type CatalogType = keyof typeof catalogs | 'DO' | 'SERVICE' | 'SECRETS_STORE' | 'FLAGSHIP'
+const runtimeTypes = [
+  'RATELIMIT',
+  'ANALYTICS_ENGINE',
+  'SEND_EMAIL',
+  'BROWSER',
+  'IMAGES',
+  'WORKER_LOADER',
+  'UNSAFE_EVAL',
+] as const
+type RuntimeType = (typeof runtimeTypes)[number]
+type BindingType = CatalogType | RuntimeType
+function isCatalog(kind: BindingType): kind is CatalogType {
+  return !runtimeTypes.some((t) => t === kind)
+}
+const runtimeFields = useTemplateRef('runtimeFields')
+interface BindingOption {
+  label: string
+  binding: { type: BindingType; resourceId: string; [key: string]: unknown }
+}
+const types: BindingType[] = [
+  ...(Object.keys(catalogs) as (keyof typeof catalogs)[]),
+  'DO',
+  'SERVICE',
+  'SECRETS_STORE',
+  'FLAGSHIP',
+  ...runtimeTypes,
+]
+const type = ref<BindingType>('KV')
+const options = ref<BindingOption[]>([])
+const resource = ref('')
+const bindingName = ref('')
+const resourceError = ref('')
+const showResources = ref(false)
+async function getOptions(kind: CatalogType): Promise<BindingOption[]> {
+  const base = '/api/v1/cells/' + encodeURIComponent(props.cell)
+  const team = encodeURIComponent(props.team)
+  if (kind === 'DO') {
+    const { classes } = await consoleApi<{ classes: { workerId: string; className: string }[] }>(
+      base + '/durable-object-classes?teamId=' + team
+    )
+    return classes.map((c) => ({
+      label: c.workerId + ' / ' + c.className,
+      binding: { type: kind, resourceId: c.workerId + ':' + c.className },
+    }))
+  }
+  if (kind === 'SERVICE') {
+    const { workers } = await consoleApi<{
+      workers: {
+        workerId: string
+        name: string
+        runtime: string
+        status: string
+        activeVersionId: string | null
+      }[]
+    }>(base + '/workers?teamId=' + team)
+    return workers
+      .filter(
+        (w) =>
+          w.workerId !== props.workerId &&
+          w.runtime === 'VRT' &&
+          w.status === 'ACTIVE' &&
+          w.activeVersionId
+      )
+      .map((w) => ({ label: w.name, binding: { type: kind, resourceId: w.workerId } }))
+  }
+  if (kind === 'SECRETS_STORE') {
+    const { secrets } = await consoleApi<{ secrets: { store_id: string; secret_name: string }[] }>(
+      base + '/teams/' + team + '/secrets-store'
+    )
+    return secrets.map(({ store_id: storeId, secret_name: secretName }) => ({
+      label: storeId + '/' + secretName,
+      binding: { type: kind, resourceId: storeId + ':' + secretName, storeId, secretName },
+    }))
+  }
+  if (kind === 'FLAGSHIP') {
+    const { apps } = await consoleApi<{ apps: { appId: string }[] }>(
+      base + '/teams/' + team + '/flagship/apps'
+    )
+    return apps.map(({ appId }) => ({ label: appId, binding: { type: kind, resourceId: appId } }))
+  }
+  const catalog = await consoleApi<
+    Record<
+      string,
+      {
+        name?: string
+        title?: string
+        bucketName?: string
+        binding: BindingOption['binding']
+      }[]
+    >
+  >(base + '/services?teamId=' + team)
+  return (catalog[catalogs[kind]] ?? []).map((row) => ({
+    label: row.name ?? row.title ?? row.bucketName ?? row.binding.resourceId,
+    binding: row.binding,
+  }))
+}
+watch(
+  [type, showResources, () => props.cell, () => props.team, () => props.workerId],
+  async (_, __, cleanup) => {
+    let stale = false
+    cleanup(() => {
+      stale = true
+    })
+    options.value = []
+    resource.value = ''
+    resourceError.value = ''
+    if (!showResources.value || !isCatalog(type.value)) return
+    try {
+      const data = await getOptions(type.value)
+      if (!stale) options.value = data
+    } catch (e) {
+      if (!stale) resourceError.value = e instanceof Error ? e.message : String(e)
+    }
+  }
+)
+const bindings = computed(() => {
+  const value = currentValue('bindings')
+  return Array.isArray(value)
+    ? (value as {
+        name: string
+        type: string
+        resourceId?: string
+        storeId?: string
+        secretName?: string
+      }[])
+    : []
+})
+function setBindings(value: unknown[]) {
+  const removedAssets =
+    bindings.value.some((b) => b.type === 'ASSETS') &&
+    !value.some((b) => b && typeof b === 'object' && 'type' in b && b.type === 'ASSETS')
+  edits.value = {
+    ...edits.value,
+    bindings: value,
+    ...(removedAssets
+      ? { assetsRouting: null, assetsRunWorkerFirst: [], assetsBasePath: null }
+      : {}),
+  }
+  if (field.value === 'bindings') readField()
+}
+function addBinding() {
+  const name = bindingName.value.trim()
+  const selected = options.value.find((row) => row.binding.resourceId === resource.value)
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(name)) {
+    resourceError.value = 'Enter a valid binding name'
+    return
+  }
+  if (isCatalog(type.value) && !selected) {
+    resourceError.value = 'Choose a resource'
+    return
+  }
+  const binding = selected?.binding
+  if (
+    binding?.type === 'SECRETS_STORE' &&
+    bindings.value.some(
+      (b) =>
+        b.type === binding.type &&
+        b.secretName === binding.secretName &&
+        b.storeId !== binding.storeId
+    )
+  ) {
+    resourceError.value = 'This Worker already binds the same secret name from another store'
+    return
+  }
+  if (bindings.value.some((b) => b.name === name)) {
+    resourceError.value = 'Binding name already exists'
+    return
+  }
+  try {
+    const fields = runtimeFields.value?.binding(name) ?? {}
+    setBindings([...bindings.value, { ...selected?.binding, ...fields, type: type.value, name }])
+  } catch (e) {
+    resourceError.value = e instanceof Error ? e.message : String(e)
+    return
+  }
+  bindingName.value = ''
+  resourceError.value = ''
+}
+</script>
+
+<template>
+  <details class="version-settings">
+    <summary>Version settings</summary>
+    <label
+      >Compatibility date
+      <input
+        class="inp"
+        type="date"
+        :value="date"
+        :max="policy?.maxDate"
+        required
+        @input="edits = { ...edits, compatibilityDate: ($event.target as HTMLInputElement).value }"
+    /></label>
+    <span v-if="policy" class="muted"
+      >workerd {{ policy.workerdVersion }} · through {{ policy.maxDate }}</span
+    >
+    <p v-if="compatibilityError" role="alert">{{ compatibilityError }}</p>
+    <label
+      >Version tag
+      <input
+        class="inp"
+        maxlength="128"
+        :value="currentValue('tag')"
+        @input="edits = { ...edits, tag: ($event.target as HTMLInputElement).value }"
+    /></label>
+    <label
+      >Version metadata binding
+      <input
+        class="inp mono"
+        maxlength="64"
+        pattern="[A-Za-z_$][A-Za-z0-9_$]{0,63}"
+        placeholder="CF_VERSION_METADATA"
+        :value="currentValue('versionMetadata') ?? ''"
+        @input="
+          edits = { ...edits, versionMetadata: ($event.target as HTMLInputElement).value || null }
+        "
+      />
+    </label>
+    <label
+      >Change note
+      <textarea
+        class="inp"
+        maxlength="512"
+        rows="2"
+        :value="typeof edits.changeNote === 'string' ? edits.changeNote : ''"
+        @input="edits = { ...edits, changeNote: ($event.target as HTMLTextAreaElement).value }"
+      />
+    </label>
+    <WorkerQueueConsumers
+      :cell="cell"
+      :team="team"
+      :consumers="consumers"
+      :disabled="invalid"
+      @change="setConsumers"
+    />
+    <CronTriggers :triggers="triggers" :disabled="invalid" @change="setTriggers" />
+    <strong>Resource bindings</strong>
+    <div v-for="binding in bindings" :key="binding.name" class="binding-row">
+      <code>{{ binding.name }}</code> {{ binding.type }} · {{ binding.resourceId }}
+      <UiButton
+        size="sm"
+        :disabled="invalid"
+        @click="setBindings(bindings.filter((b) => b.name !== binding.name))"
+        >Remove</UiButton
+      >
+    </div>
+    <UiButton size="sm" @click="showResources = !showResources">Choose resource</UiButton>
+    <div v-if="showResources" class="binding-row">
+      <select v-model="type" aria-label="Binding type"
+        ><option v-for="kind in types" :key="kind">{{ kind }}</option></select
+      >
+      <select v-if="isCatalog(type)" v-model="resource" aria-label="Resource"
+        ><option disabled value="">Resource</option
+        ><option v-for="r in options" :key="r.binding.resourceId" :value="r.binding.resourceId">{{
+          r.label
+        }}</option></select
+      >
+      <RuntimeBindingFields :key="type" ref="runtimeFields" :kind="type" />
+      <input v-model="bindingName" placeholder="Binding name" aria-label="Binding name" />
+      <UiButton size="sm" :disabled="invalid" @click="addBinding">Add binding</UiButton>
+      <span v-if="resourceError" role="alert">{{ resourceError }}</span>
+    </div>
+    <label
+      >Configuration
+      <select v-model="field" aria-label="Configuration" :disabled="fieldInvalid"
+        ><option v-for="[key, label] in fields" :key="key" :value="key">{{ label }}</option></select
+      >
+    </label>
+    <fieldset
+      v-if="field === 'compatibilityFlags'"
+      class="flag-editor"
+      aria-label="Compatibility flags"
+    >
+      <div v-for="(flag, index) in flags" :key="index" class="binding-row">
+        <code>{{ flag }}</code><UiButton
+          size="sm"
+          type="button"
+          :aria-label="'Remove ' + flag"
+          @click="removeFlag(index)"
+          >Remove</UiButton
+        >
+      </div>
+      <div v-if="policyError" role="alert"
+        >Could not load flags.
+        <UiButton size="sm" type="button" @click="reloadPolicy()">Retry</UiButton></div
+      >
+      <template v-if="policy">
+        <input
+          v-model="filterFlags"
+          class="inp"
+          type="search"
+          aria-label="Filter compatibility flags"
+          placeholder="Filter flags"
+        />
+        <div class="binding-row">
+          <select v-model="selectedFlag" aria-label="Available compatibility flags">
+            <option value="" disabled>{{
+              visibleFlags.length ? 'Choose flag' : 'No matching flags'
+            }}</option>
+            <option
+              v-for="flag in visibleFlags"
+              :key="flag"
+              :value="flag"
+              :disabled="conflicts.has(flag)"
+              >{{ flag
+              }}{{ conflicts.has(flag) ? ' · conflicts with ' + conflicts.get(flag) : '' }}</option
+            >
+          </select>
+          <UiButton
+            size="sm"
+            type="button"
+            :disabled="!selectedFlag || flags.length >= policy.maxFlags"
+            @click="addFlag"
+            >Add flag</UiButton
+          >
+        </div>
+      </template>
+    </fieldset>
+    <JsonVariableEditor
+      v-else-if="field === 'jsonVars'"
+      :values="jsonValues"
+      @change="edits = { ...edits, jsonVars: $event }"
+      @editing="fieldInvalid = $event"
+    />
+    <WorkerExecutionLimits
+      v-else-if="field === 'quotas'"
+      editing
+      :cell="cell"
+      :team="team"
+      :worker="worker"
+      :configured="configuredLimits"
+      @change="edits = { ...edits, quotas: $event }"
+      @validity="fieldInvalid = !$event"
+    />
+    <textarea
+      v-else
+      v-model="input"
+      :aria-label="field"
+      class="mono inp"
+      rows="5"
+      @input="editJson"
+    />
+    <div v-if="error" role="alert"
+      >{{ error }} <UiButton size="sm" @click="readField">Discard invalid edit</UiButton></div
+    >
+  </details>
+</template>
+
+<style scoped>
+.version-settings[open] {
+  display: grid;
+  gap: 8px;
+}
+.flag-editor {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.flag-editor select {
+  max-width: 100%;
+}
+.binding-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.version-settings label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+</style>

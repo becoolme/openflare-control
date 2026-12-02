@@ -259,7 +259,7 @@ export function resetHostnameWriteGateForTests(): void {
   hostnameWritesVerifiedClean = false
 }
 
-async function assertHostnameWritesSafe(client: PoolClient): Promise<void> {
+export async function assertHostnameWritesSafe(client: PoolClient): Promise<void> {
   if (hostnameWritesVerifiedClean) return
   const plan = await inspectHostnameMigration(client)
   const clean =
@@ -307,9 +307,10 @@ export async function claimHostname(
   await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
     `plane-hostname:${hostname}`,
   ])
-  const existing = (
+  const claims = (
     await client.query(
-      `select id, hostname, worker_id, status, kind
+      `select id, hostname, worker_id, status, kind,
+          (kind='CUSTOM' and status='PENDING' and verification_expires_at<=now()) as expired
          from plane_hostnames
         where hostname=$1
         for update`,
@@ -319,10 +320,17 @@ export async function claimHostname(
     id: string
     hostname: string
     worker_id: string
+    expired?: boolean
     status: VrtStoreHostname['status']
     kind: VrtStoreHostname['kind']
   }[]
 
+  const expired = claims.filter((row) => row.expired)
+  if (expired.length)
+    await client.query('delete from plane_hostnames where id=any($1::text[])', [
+      expired.map((row) => row.id),
+    ])
+  const existing = claims.filter((row) => !row.expired)
   if (existing.some((row) => row.worker_id !== input.workerId)) throw hostnameTaken()
   const own = existing.find((row) => row.worker_id === input.workerId)
   if (own) {

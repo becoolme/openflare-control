@@ -236,6 +236,11 @@ maybe('git push to deployment: real runner against real plane', () => {
     const owner = 'OpenFlare-Test'
     const repo = `repo-${suffix}`
     expect((await admin('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    // The reference artifact includes the numeric var N in addition to KV, Assets, Cron and a consumer.
+    await pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+      cell,
+      { cron: true, assets: true, kv: true, queue: true, jsonBindings: true },
+    ])
     expect(
       (await admin('POST', '/api/v1/teams', { teamId: team, name: 'Runner E2E' })).status
     ).toBe(201)
@@ -665,6 +670,31 @@ maybe('git push to deployment: real runner against real plane', () => {
     const result = await harness.service.runOnce()
     expect(result).toMatchObject({ claimed: true, outcome: 'succeeded', deploymentId })
 
+    const logsPath = `/api/v1/cells/${fixture.cell}/teams/${fixture.team}/workers/${fixture.worker}/git-deploy/jobs/${deploymentId}/logs`
+    const archived = await admin('GET', logsPath)
+    expect(archived.body.data.logs.map((log: any) => log.stage)).toEqual([
+      'artifact',
+      'upload',
+      'deploy',
+      'verify',
+    ])
+    for (const stage of ['artifact', 'upload', 'deploy', 'verify']) {
+      const detail = await admin('GET', logsPath + '/1/' + stage)
+      expect(detail.body.data.log.stdout.length).toBeGreaterThan(0)
+      assertNoSecretMaterial(JSON.stringify(detail.body), 'stage archive')
+    }
+    expect((await admin('GET', logsPath + '/1/upload')).body.data.log.stdout).toContain(
+      'bundleBytes'
+    )
+    expect(
+      (
+        await admin(
+          'GET',
+          logsPath.replace('/teams/' + fixture.team + '/', '/teams/other/') + '/1/artifact'
+        )
+      ).status
+    ).toBe(404)
+
     // Exact clone contract: repository coordinates, commit, isolated destination.
     expect(harness.cloneCalls).toHaveLength(1)
     expect(harness.cloneCalls[0]).toMatchObject({
@@ -787,6 +817,11 @@ maybe('git push to deployment: real runner against real plane', () => {
     const row = await jobRow(deploymentId)
     expect(row.status).toBe('FAILED')
     expect(row.error_code).toBe('ARTIFACT_VERIFY_FAILED')
+    const failedCapture = await pool.query(
+      "select stderr from plane_git_stage_logs where deployment_id=$1 and stage='artifact'",
+      [deploymentId]
+    )
+    expect(failedCapture.rows[0]?.stderr).toBeTruthy()
     // Nothing external happened: no resources, no uploads, no version.
     expect(
       (

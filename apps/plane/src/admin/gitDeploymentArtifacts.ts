@@ -31,6 +31,7 @@ import {
   key as bindingKey,
   parse,
   readBody,
+  readBoundedStream,
   readJson,
   resourceId,
   sha256,
@@ -181,30 +182,6 @@ function artifactRunnerId(c: { req: { header: (name: string) => string | undefin
   return parse(runnerId, c.req.header('x-git-runner-id') ?? '')
 }
 
-async function readStreamWithLimit(
-  stream: ReadableStream<Uint8Array>,
-  max: number
-): Promise<Uint8Array> {
-  const reader = stream.getReader()
-  const chunks: Buffer[] = []
-  let total = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > max) {
-        await reader.cancel().catch(() => {})
-        throw new VrtControlError(409, 'Stored bundle exceeds the bundle size limit')
-      }
-      chunks.push(Buffer.from(value))
-    }
-  } finally {
-    reader.releaseLock()
-  }
-  return Buffer.concat(chunks)
-}
-
 async function readStoredBundle(deps: AdminDeps, bundleDigest: string): Promise<Uint8Array> {
   const object = await deps.bundleStore.get(bundleKeyFor(bundleDigest))
   if (!object) {
@@ -214,7 +191,11 @@ async function readStoredBundle(deps: AdminDeps, bundleDigest: string): Promise<
   if (object.bytes !== null && object.bytes > max) {
     throw new VrtControlError(409, 'Stored bundle exceeds the bundle size limit')
   }
-  return readStreamWithLimit(object.stream, max)
+  return readBoundedStream(
+    object.stream,
+    max,
+    new VrtControlError(409, 'Stored bundle exceeds the bundle size limit')
+  )
 }
 
 const TEXT_MODULE_TYPES: ReadonlySet<RuntimeModuleType> = new Set([
@@ -890,7 +871,10 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
       // inert until activated.
       let createdVersion: Awaited<ReturnType<typeof createVersion>>
       try {
-        createdVersion = await createVersion(deps, lockedScope.workerId, body.version, { client })
+        createdVersion = await createVersion(deps, lockedScope.workerId, body.version, {
+          client,
+          createdById: `git-job:${jobId}`,
+        })
       } catch (error) {
         if (isUniqueViolation(error)) {
           throw new VrtControlError(

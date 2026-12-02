@@ -3,6 +3,8 @@ import { conciseText, GitHubApiError } from './errors.mjs'
 import { isValidCommitSha, isValidGitHubOwner, isValidGitHubRepositoryName } from './job.mjs'
 import { hasControlCharacters } from './text.mjs'
 
+/** @typedef {{ method: string, token: string, body?: Record<string, unknown>, failureCode: string, step: string }} GitHubRequest */
+
 /** @param {string | Uint8Array} value */
 function base64url(value) {
   return Buffer.from(value)
@@ -69,10 +71,10 @@ export class GitHubAppClient {
 
   /**
    * @param {string} path API path beginning with `/`
-   * @param {{ method: string, token: string, body?: Record<string, unknown>, failureCode: string, step: string }} request
-   * @returns {Promise<Record<string, unknown>>}
+   * @param {GitHubRequest} request
+   * @returns {Promise<{payload: unknown, hasNext: boolean}>}
    */
-  async requestJson(path, request) {
+  async requestPage(path, request) {
     const controller = new AbortController()
     let timedOut = false
     const timeout = setTimeout(() => {
@@ -90,7 +92,8 @@ export class GitHubAppClient {
           'user-agent': 'openflare-git-runner',
           'x-github-api-version': '2022-11-28',
         },
-        body: JSON.stringify(request.body ?? {}),
+        body: request.method === 'GET' ? undefined : JSON.stringify(request.body ?? {}),
+        redirect: 'error',
         signal: controller.signal,
       })
     } catch (cause) {
@@ -125,15 +128,16 @@ export class GitHubAppClient {
         { step: request.step }
       )
     }
-    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
-      throw new GitHubApiError(
-        request.failureCode,
-        response.status,
-        'GitHub returned an invalid response',
-        {
-          step: request.step,
-        }
-      )
+    return { payload, hasNext: /;\s*rel="next"/i.test(response.headers.get('link') ?? '') }
+  }
+
+  /** @param {string} path @param {GitHubRequest} request */
+  async requestJson(path, request) {
+    const { payload } = await this.requestPage(path, request)
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new GitHubApiError(request.failureCode, 502, 'GitHub returned an invalid response', {
+        step: request.step,
+      })
     }
     return /** @type {Record<string, unknown>} */ (payload)
   }
@@ -143,9 +147,10 @@ export class GitHubAppClient {
    * token is returned to the caller and intentionally not cached on `this`.
    *
    * @param {string} installationId numeric GitHub installation id
+   * @param {{permissions: Record<string,string>, repository_ids?: number[]}} [scope]
    * @returns {Promise<{ token: string, expiresAt: string | null }>}
    */
-  async createInstallationToken(installationId) {
+  async createInstallationToken(installationId, scope) {
     if (!/^[0-9]{1,39}$/.test(installationId)) {
       throw new GitHubApiError(
         'GITHUB_TOKEN_EXCHANGE_FAILED',
@@ -164,6 +169,7 @@ export class GitHubAppClient {
       {
         method: 'POST',
         token: jwt,
+        body: scope,
         failureCode: 'GITHUB_TOKEN_EXCHANGE_FAILED',
         step: 'github-token',
       }
@@ -185,6 +191,111 @@ export class GitHubAppClient {
     return {
       token,
       expiresAt: typeof payload.expires_at === 'string' ? payload.expires_at : null,
+    }
+  }
+
+  /** @param {number} page */
+  async listInstallations(page) {
+    const jwt = createGitHubAppJwt({
+      appId: this.appId,
+      privateKey: this.privateKey,
+      now: this.now,
+    })
+    const { payload, hasNext } = await this.requestPage(
+      '/app/installations?per_page=100&page=' + page,
+      {
+        method: 'GET',
+        token: jwt,
+        failureCode: 'GITHUB_CATALOG_FAILED',
+        step: 'github-catalog',
+      }
+    )
+    if (!Array.isArray(payload))
+      throw new GitHubApiError('GITHUB_CATALOG_FAILED', 502, 'Invalid GitHub installation list')
+    const installations = payload
+      .filter((row) => ['User', 'Organization'].includes(row?.account?.type))
+      .map((row) => {
+        if (
+          !Number.isSafeInteger(row.id) ||
+          row.id <= 0 ||
+          String(row.app_id) !== this.appId ||
+          !isValidGitHubOwner(row.account.login)
+        ) {
+          throw new GitHubApiError('GITHUB_CATALOG_FAILED', 502, 'Invalid GitHub installation')
+        }
+        return {
+          installationId: String(row.id),
+          appId: this.appId,
+          accountLogin: String(row.account.login),
+          accountType: String(row.account.type),
+          status: row.suspended_at ? 'SUSPENDED' : 'ACTIVE',
+        }
+      })
+    return { installations, nextPage: hasNext ? page + 1 : null }
+  }
+
+  /**
+   * The token for branch discovery can see only the selected repository. Resolve
+   * its current name from GitHub; callers never supply an arbitrary repo URL.
+   * @param {string} installationId @param {number} page @param {number | null} repositoryId
+   */
+  async catalog(installationId, page, repositoryId) {
+    const paging = 'per_page=100&page=' + page
+    const { token } = await this.createInstallationToken(
+      installationId,
+      repositoryId === null
+        ? { permissions: { metadata: 'read' } }
+        : { permissions: { contents: 'read' }, repository_ids: [repositoryId] }
+    )
+    const request = {
+      method: 'GET',
+      token,
+      failureCode: 'GITHUB_CATALOG_FAILED',
+      step: 'github-catalog',
+    }
+    const invalid = () =>
+      new GitHubApiError(request.failureCode, 502, 'Invalid GitHub catalog response', {
+        step: request.step,
+      })
+    const repos = await this.requestPage(
+      '/installation/repositories?' + (repositoryId === null ? paging : 'per_page=1'),
+      request
+    )
+    const list = /** @type {{repositories?: unknown}} */ (repos.payload)?.repositories
+    if (!Array.isArray(list)) throw invalid()
+    const repositories = list.map((row) => {
+      const owner = row?.owner?.login
+      if (
+        !Number.isSafeInteger(row?.id) ||
+        row.id <= 0 ||
+        !isValidGitHubOwner(owner) ||
+        !isValidGitHubRepositoryName(row?.name) ||
+        typeof row.default_branch !== 'string'
+      )
+        throw invalid()
+      return {
+        id: Number(row.id),
+        name: String(owner) + '/' + row.name,
+        defaultBranch: String(row.default_branch),
+      }
+    })
+    if (repositoryId === null) return { repositories, nextPage: repos.hasNext ? page + 1 : null }
+    const repo = repositories[0]
+    if (!repo || repo.id !== repositoryId || repositories.length !== 1) throw invalid()
+    const branches = await this.requestPage('/repos/' + repo.name + '/branches?' + paging, request)
+    if (!Array.isArray(branches.payload)) throw invalid()
+    return {
+      branches: branches.payload.map((row) => {
+        if (
+          typeof row?.name !== 'string' ||
+          row.name.length === 0 ||
+          row.name.length > 255 ||
+          !isValidCommitSha(row?.commit?.sha)
+        )
+          throw invalid()
+        return { name: String(row.name), sha: String(row.commit.sha) }
+      }),
+      nextPage: branches.hasNext ? page + 1 : null,
     }
   }
 

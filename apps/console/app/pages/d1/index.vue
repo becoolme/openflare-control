@@ -127,7 +127,7 @@ async function pickRowAction(key: string) {
   const db = rowMenu.db
   rowMenu.open = false
   if (!db) return
-  if (key === 'open') void router.push(`/d1/${encodeURIComponent(db.name)}`)
+  if (key === 'open') void router.push(`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`)
   if (key === 'delete') confirmDelete.value = true
 }
 async function submitDelete() {
@@ -176,8 +176,8 @@ async function submitDelete() {
           <tr v-if="pending"><td colspan="8" class="muted" style="padding: 18px">Loading databases…</td></tr>
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="databases.length === 0"><td colspan="8" class="muted" style="padding: 18px">No D1 databases.</td></tr>
-          <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}`" @contextmenu="openRowMenu($event, db)">
-            <td><div class="nm"><NuxtLink :to="`/d1/${encodeURIComponent(db.name)}`">{{ db.name }}</NuxtLink></div><div class="sm">{{ db.database_id }}</div></td>
+          <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
+            <td><div class="nm"><NuxtLink :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`">{{ db.name }}</NuxtLink></div><div class="sm">{{ db.database_id }}</div></td>
             <td><span class="wk">{{ db.team_id }}</span></td>
             <td class="num dim" style="text-align: right">{{ formatBytes(statsById[db.database_id]?.sizeBytes) }}</td>
             <td class="num dim" style="text-align: right">{{ statsById[db.database_id]?.tableCount ?? '—' }}</td>

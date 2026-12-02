@@ -17,6 +17,7 @@ const props = defineProps<{
   unavailable?: boolean
   error?: string | null
   pending?: boolean
+  readOnly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -56,7 +57,7 @@ const buildLogTailLabel = computed(() =>
       <span class="muted sm">{{ formatGitTimestamp(gitDeploymentStatusTime(job)) }}</span>
       <div style="flex: 1"></div>
       <UiButton
-        v-if="cancellable"
+        v-if="cancellable && !readOnly"
         variant="secondary"
         size="sm"
         :disabled="pending"

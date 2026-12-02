@@ -3,6 +3,11 @@
 export interface WorkerHostname {
   hostname: string
   status: string
+  routeEnabled?: boolean
+  routeRevision?: number
+  verifiedAt?: string | null
+  verificationToken?: string | null
+  verificationExpiresAt?: string | null
   kind: string
 }
 
@@ -48,5 +53,10 @@ export function hasObviousHostnameInputError(value: string): boolean {
  * callers must never index [0] directly.
  */
 export function canonicalHostname(hostnames: readonly WorkerHostname[]): WorkerHostname | null {
-  return hostnames.find((h) => h.kind === 'MANAGED') ?? hostnames[0] ?? null
+  const routed = hostnames.filter(isRoutedHostname)
+  return routed.find((h) => h.kind === 'MANAGED') ?? routed[0] ?? null
+}
+
+export function isRoutedHostname(host: WorkerHostname) {
+  return host.status === 'VERIFIED' && host.routeEnabled !== false
 }

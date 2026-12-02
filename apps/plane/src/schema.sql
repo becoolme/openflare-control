@@ -23,6 +23,18 @@ create table if not exists plane_teams (
   created_at timestamptz not null default now()
 );
 
+create table if not exists plane_members (
+  login text primary key,
+  credential_hash text unique not null,
+  revoked_at timestamptz
+);
+create table if not exists plane_team_members (
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  login text not null references plane_members(login),
+  role text not null check (role in ('viewer','deployer')),
+  primary key (login,team_id)
+);
+
 create table if not exists plane_team_quotas (
   team_id text primary key references plane_teams(team_id) on delete cascade,
   requests_month bigint not null default 100000000 check (requests_month >= 0),
@@ -80,7 +92,25 @@ create table if not exists plane_workers (
   unique (team_id, cluster_id, name)
 );
 
+alter table plane_workers add column if not exists creation_key uuid;
+alter table plane_workers add column if not exists creation_template jsonb;
+alter table plane_workers add column if not exists project_name text;
+alter table plane_workers add column if not exists environment_name text;
+create unique index if not exists plane_workers_project_environment on plane_workers(team_id,project_name,environment_name) where project_name is not null;
 alter table plane_workers alter column compatibility_date set default '2025-01-01';
+
+create table if not exists plane_worker_tokens (
+  id uuid primary key default gen_random_uuid(),
+  cell_id text not null,
+  worker_id text not null references plane_workers(id) on delete cascade,
+  label text not null,
+  scopes text[] not null,
+  token_hash text not null unique,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  revoked_at timestamptz
+);
+create index if not exists plane_worker_tokens_owner on plane_worker_tokens(worker_id,created_at desc);
 
 create table if not exists plane_versions (
   version_id text primary key,
@@ -94,6 +124,9 @@ create table if not exists plane_versions (
   created_at timestamptz not null default now(),
   unique (worker_id, bundle_sha256, bindings_fingerprint)
 );
+
+-- Wire storage targets captured when a version binds a newly managed KV namespace.
+alter table plane_versions add column if not exists kv_binding_routes jsonb not null default '{}';
 
 create table if not exists plane_publications (
   id uuid primary key default gen_random_uuid(),
@@ -118,7 +151,12 @@ create table if not exists plane_publications (
   ack_tenant_failures jsonb,
   unique (cell_id, revision)
 );
+alter table plane_publications add column if not exists scoped_worker_env boolean not null default false;
+create index if not exists plane_publications_legacy_env on plane_publications (cell_id,revision) where not scoped_worker_env;
+create index if not exists plane_publications_applied on plane_publications (cell_id,revision desc) where ack_status='APPLIED';
 create index if not exists plane_publications_cell_rev on plane_publications (cell_id, revision desc);
+
+create index if not exists plane_publications_worker_rev on plane_publications (cell_id, worker_id, revision desc);
 
 create table if not exists plane_vars (
   worker_id text not null references plane_workers(id) on delete cascade,
@@ -149,6 +187,10 @@ create table if not exists plane_hostnames (
   unique (hostname, worker_id)
 );
 
+alter table plane_hostnames add column if not exists route_enabled boolean not null default true;
+alter table plane_hostnames add column if not exists route_revision bigint;
+alter table plane_hostnames add column if not exists verification_token text;
+alter table plane_hostnames add column if not exists verification_expires_at timestamptz;
 alter table plane_hostnames add column if not exists verification_error text;
 alter table plane_hostnames add column if not exists verified_at timestamptz;
 alter table plane_hostnames add column if not exists last_checked_at timestamptz;
@@ -219,18 +261,17 @@ create table if not exists plane_git_repositories (
     references plane_workers(team_id, cluster_id, name) on delete cascade,
   check (worker_id = team_id || ':' || worker_name)
 );
--- The first version deliberately does not fan one push out to several
--- monorepo workers, so a repository+branch can have only one plane binding.
--- Dropping this index is the migration seam for the later multi-root design.
-create unique index if not exists plane_git_repositories_repo_unique
-  on plane_git_repositories (lower(repo_owner), lower(repo_name), branch);
+-- Independent roots can build the same push for different Workers.
+create unique index if not exists plane_git_repositories_repo_root_unique
+  on plane_git_repositories (lower(repo_owner), lower(repo_name), branch, root_directory);
+drop index if exists plane_git_repositories_repo_unique;
 
 -- Immutable deployment-job snapshots. Build inputs are copied from the binding
 -- at enqueue time so reconnecting/editing a binding cannot mutate a queued job.
 create table if not exists plane_git_deployments (
   deployment_id text primary key check (deployment_id ~ '^[a-z0-9]{26}$'),
   binding_id text references plane_git_repositories(binding_id) on delete set null,
-  delivery_id text not null unique check (length(delivery_id) between 1 and 255),
+  delivery_id text not null check (length(delivery_id) between 1 and 255),
   installation_id text not null references plane_github_installations(installation_id),
   team_id text not null,
   cell_id text not null,
@@ -299,6 +340,9 @@ update plane_git_deployments
  where status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
    and runner_id is not null
    and lease_expires_at is null;
+create unique index if not exists plane_git_deployments_delivery_worker
+  on plane_git_deployments (delivery_id, worker_id);
+alter table plane_git_deployments drop constraint if exists plane_git_deployments_delivery_id_key;
 create index if not exists plane_git_deployments_queue
   on plane_git_deployments (created_at, deployment_id) where status = 'QUEUED';
 create index if not exists plane_git_deployments_worker_created
@@ -314,8 +358,12 @@ create index if not exists plane_git_deployments_lease_expiry
 create unique index if not exists plane_git_deployments_worker_commit_queued
   on plane_git_deployments (worker_id, commit_sha) where status = 'QUEUED';
 
--- State transitions and bounded log/reference metadata. Raw build logs stay in
--- the runner/object log sink; the plane stores only concise messages and refs.
+-- State transitions carry bounded metadata. Stage captures are stored separately.
+-- Git build inputs are sealed separately from the Worker runtime environment.
+alter table plane_git_repositories add column if not exists build_environment text;
+alter table plane_git_repositories add column if not exists build_env_revision text;
+alter table plane_git_deployments add column if not exists build_environment text;
+
 create table if not exists plane_git_deployment_events (
   event_id bigserial primary key,
   deployment_id text not null references plane_git_deployments(deployment_id) on delete cascade,
@@ -329,6 +377,20 @@ create table if not exists plane_git_deployment_events (
 );
 create index if not exists plane_git_deployment_events_deployment
   on plane_git_deployment_events (deployment_id, event_id);
+
+-- Captures are redacted by the runner and expire under the plane log policy.
+create table if not exists plane_git_stage_logs (
+  deployment_id text not null references plane_git_deployments(deployment_id) on delete cascade,
+  attempt integer not null check(attempt>0),
+  stage text not null,
+  stdout text not null,
+  stderr text not null,
+  truncated boolean not null,
+  created_at timestamptz not null default now(),
+  primary key (deployment_id,attempt,stage),
+  check(octet_length(stdout)+octet_length(stderr)<=4194304)
+);
+create index if not exists plane_git_stage_logs_retention on plane_git_stage_logs(created_at);
 
 -- Receipts make GitHub delivery ids idempotency keys even when a push is a
 -- no-op (wrong branch/repository). Payloads are deliberately not persisted.
@@ -350,6 +412,10 @@ create table if not exists plane_git_webhook_deliveries (
   received_at timestamptz not null default now(),
   processed_at timestamptz
 );
+
+-- Receipt snapshot includes jobs reused from an earlier delivery. Legacy
+-- receipts have NULL here and callers fall back to their single deployment_id.
+alter table plane_git_webhook_deliveries add column if not exists deployment_ids text[];
 
 create table if not exists plane_asset_objects (
   team_id text not null,
@@ -407,6 +473,8 @@ create table if not exists plane_secrets_store (
   updated_at timestamptz not null default now(),
   primary key (team_id, store_id, secret_name)
 );
+
+alter table plane_secrets_store add column if not exists config_etag uuid not null default gen_random_uuid();
 
 create table if not exists plane_flagship_apps (
   team_id text not null,
@@ -475,6 +543,26 @@ create table if not exists plane_kv_namespaces (
   unique (team_id, cluster_id, title)
 );
 
+-- Older Workers and cell ops addressed separate keyspaces. Preserve them on upgrade.
+alter table plane_kv_namespaces add column if not exists shared_storage boolean not null default false;
+-- Keep legacy name-based R2 bindings in their original object prefix.
+alter table plane_r2_buckets add column if not exists shared_storage boolean not null default false;
+alter table plane_versions add column if not exists r2_binding_routes jsonb not null default '{}';
+create table if not exists plane_retired_r2_buckets (
+  bucket_id text primary key,
+  bucket_name text not null,
+  cluster_id text not null,
+  team_id text not null references plane_teams(team_id) on delete cascade
+);
+create index if not exists plane_retired_r2_name on plane_retired_r2_buckets(team_id, cluster_id, bucket_name);
+
+-- Distinguish retired catalog references from standalone Worker namespace IDs.
+create table if not exists plane_retired_kv_namespaces (
+  namespace_id text primary key,
+  cluster_id text not null,
+  team_id text not null references plane_teams(team_id) on delete cascade
+);
+
 create table if not exists plane_queues (
   queue_id text primary key,
   team_id text not null,
@@ -506,6 +594,18 @@ create table if not exists plane_do_classes (
 create unique index if not exists plane_do_classes_unique_key
   on plane_do_classes (unique_key);
 
+create table if not exists plane_do_migrations (
+  id bigserial primary key,
+  cell_id text not null,
+  worker_id text not null references plane_workers(id) on delete cascade,
+  source_worker_ids text[] not null,
+  revision bigint not null,
+  changes jsonb not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_do_migrations_worker on plane_do_migrations (worker_id, id desc);
+create index if not exists plane_do_migrations_sources on plane_do_migrations using gin (source_worker_ids);
+
 create table if not exists plane_do_tombstones (
   id text primary key,
   cell_id text not null,
@@ -536,6 +636,7 @@ create table if not exists plane_workflows (
   created_at timestamptz not null default now(),
   unique (worker_id, name)
 );
+alter table plane_workflows add column if not exists config_etag uuid not null default gen_random_uuid();
 -- Upgrade rows created before workflow declarations were wired. Nullable
 -- columns keep old rows readable; cellView ignores incomplete declarations.
 alter table plane_workflows add column if not exists binding text;
@@ -549,6 +650,23 @@ create unique index if not exists plane_workflows_worker_binding
   on plane_workflows (worker_id, binding) where binding is not null;
 create unique index if not exists plane_workflows_target_name
   on plane_workflows (coalesce(service_worker_id, worker_id), name);
+
+-- Direct cross-Worker references. Version-scoped bindings follow the
+-- selected version pointer; workflow declarations have their own lifetime.
+create or replace view plane_worker_dependencies as
+  select w.cluster_id as cell_id,w.team_id,w.id as source_id,
+         case when b->>'type'='SERVICE' then b->>'resourceId'
+              else regexp_replace(b->>'resourceId', ':[^:]+$', '') end as target_id,
+         b->>'type' as kind,b->>'name' as binding,
+         case when b->>'type'='SERVICE' then b->>'entrypoint' else split_part(b->>'resourceId',':',3) end as entrypoint,
+         v.version_id
+    from plane_workers w join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+    cross join lateral jsonb_array_elements(case when jsonb_typeof(v.row->'bindings')='array'
+      then v.row->'bindings' else '[]'::jsonb end) b
+    where b->>'type' in ('SERVICE','DO')
+  union all
+  select f.cluster_id,f.team_id,f.worker_id,f.service_worker_id,'WORKFLOW',coalesce(f.binding,f.name),f.class_name,null
+    from plane_workflows f where f.service_worker_id is not null;
 
 create table if not exists plane_logs (
   id bigserial primary key,
@@ -569,6 +687,8 @@ create table if not exists plane_logs (
   unique (cell_id, worker_id, boot_id, seq)
 );
 create index if not exists plane_logs_cell_ts on plane_logs (cell_id, ts_ms desc);
+create index if not exists plane_logs_worker_ts_id on plane_logs (cell_id, worker_id, ts_ms desc, id desc);
+create index if not exists plane_logs_worker_id on plane_logs (cell_id, worker_id, id);
 create index if not exists plane_logs_created on plane_logs (created_at);
 
 create table if not exists plane_d1_ops (
@@ -670,6 +790,26 @@ create unique index if not exists plane_cell_metrics_cell_sampled_unique
   on plane_cell_metrics (cell_id, sampled_at);
 create index if not exists plane_cell_metrics_created on plane_cell_metrics (created_at);
 
+-- Keep the tenant CPU deltas needed for monthly accounting when the raw pod
+-- reports expire. A replay after raw retention has the same cell/sample key.
+create table if not exists plane_team_cpu_usage (
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  sampled_at timestamptz not null,
+  cell_id text not null,
+  cpu_ms numeric not null,
+  primary key(team_id,sampled_at,cell_id)
+);
+create index if not exists plane_cell_metrics_usage_time on plane_cell_metrics(sampled_at);
+create or replace function plane_usage_report_cpu(report jsonb)
+returns table(team_id text, cpu_ms numeric)
+language sql immutable parallel safe as $$
+  select t->>'tenantId',sum((t->>'cpuSeconds')::numeric)*1000
+  from jsonb_array_elements(report->'pods') p
+  cross join lateral jsonb_array_elements(p->'tenants') t
+  where jsonb_typeof(t->'cpuSeconds')='number' and t->>'tenantId' is not null
+  group by 1
+$$;
+
 -- M-add: cell meter batches (per-worker usage windows). Dedupe on the
 -- sender's identity tuple: retried pushes after uncertain outcomes must not
 -- double-count a window.
@@ -686,6 +826,8 @@ create table if not exists plane_meter_batches (
 );
 create unique index if not exists plane_meter_batches_dedupe
   on plane_meter_batches (cell_id, pod_id, boot_id, seq);
+create index if not exists plane_meter_batches_cell_window on plane_meter_batches (cell_id, window_start);
+create index if not exists plane_meter_batches_usage_time on plane_meter_batches(window_start);
 create index if not exists plane_meter_batches_cell_created on plane_meter_batches (cell_id, created_at desc);
 
 create table if not exists plane_cell_resources (
@@ -694,6 +836,20 @@ create table if not exists plane_cell_resources (
   payload jsonb not null,
   updated_at timestamptz not null default now()
 );
+
+create table if not exists plane_resource_history (
+  cell_id text not null references plane_cells(cell_id) on delete cascade,
+  kind text not null,
+  resource_id text not null,
+  bucket_ms bigint not null,
+  sampled_ms bigint not null,
+  values jsonb not null,
+  partial boolean not null,
+  primary key(cell_id,kind,resource_id,bucket_ms)
+);
+create index if not exists plane_resource_history_age on plane_resource_history(bucket_ms);
+create index if not exists plane_r2_scan_history on plane_cell_ops(cell_id,resource_key)
+  where kind='R2_STATS' and status='DONE';
 
 -- Older deployments constrained only (hostname, worker_id), so a global
 -- unique index cannot be created unconditionally at boot: doing so would make

@@ -360,6 +360,13 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         order by seq limit 50`,
       [cell, id]
     )
+    const failedRows = await rows(
+      deps,
+      `select id,seq,database_id,kind,status,result,error,created_at
+      from plane_d1_ops where cell_id=$1 and database_id=$2 and kind='MIGRATIONS_APPLY'
+      and status in ('FAILED','EXPIRED') order by seq desc limit 50`,
+      [cell, id]
+    )
     return c.json({
       data: {
         applied: appliedRows.map((migration) => ({
@@ -368,6 +375,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
           appliedAt: isoString(migration.applied_at),
         })),
         pending: pendingRows.map(mapOp),
+        failed: failedRows.map(mapOp),
       },
     })
   })
