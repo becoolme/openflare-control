@@ -32,7 +32,10 @@ export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
             .min(1)
             .max(256)
             .regex(/^[A-Za-z0-9_]+$/),
-          sql: z.string().min(1).max(16 * 1024),
+          sql: z
+            .string()
+            .min(1)
+            .max(16 * 1024),
           expiresAt: opExpiresAt,
         })
         .strict(),
