@@ -61,6 +61,22 @@ create table if not exists plane_cell_endpoints (
 -- plane secrets cipher and only ever leaves the plane through the scoped
 -- internal backup channel. Operators manage rows through the admin API —
 -- no env vars, no service restarts.
+-- Operator API keys for the management surface. Unlike the master admin
+-- token these are plural, labeled, expirable and scoped; the plaintext is
+-- returned exactly once at creation and only the sha256 lives here. Key
+-- management itself is master-token-only: no key may mint or mutate keys,
+-- so a leaked scoped key can never escalate itself.
+create table if not exists plane_api_keys (
+  id text primary key,
+  label text not null,
+  token_hash text not null unique,
+  scopes jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  last_used_at timestamptz
+);
+
 create table if not exists plane_backup_destinations (
   id text primary key,
   name text not null,
