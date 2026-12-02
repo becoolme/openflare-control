@@ -256,7 +256,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         })
       ).status
     ).toBe(201)
-    const page = await openPage(`/workers/bs-${suffix}/settings`)
+    const page = await openPage(`/workers/bs-${suffix}/variables`)
     await waitText(page, 'body', /environment variables/i)
     // fill the new-var inputs: key then value, then click the add/save button
     const inputs = page.locator('input[placeholder*="KEY" i], input[placeholder*="name" i]')
@@ -1032,7 +1032,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       ).status
     ).toBe(201)
 
-    const page = await openPage(`/workers/${w2}/settings`)
+    const page = await openPage(`/workers/${w2}/domains`)
     // canonical managed row: https link, copy button, MANAGED + VERIFIED badges
     await waitText(page, 'body', new RegExp(`${w2}\\.workers\\.example\\.com`))
     expect(
