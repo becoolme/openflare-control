@@ -1,0 +1,157 @@
+<script setup lang="ts">
+/** Files tab: source files of the active version, editable in place.
+ * Saving redeploys the full module set as a new activated version. */
+definePageMeta({
+  nav: 'Workers',
+  crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'files' }],
+})
+const route = useRoute()
+const name = computed(() => String((route.params as { name?: string }).name))
+const { detail, pending, refresh } = useWorkerDetail(name)
+const { activeCell } = useCellSelection()
+const action = useAction()
+onMounted(() => void refresh())
+
+const worker = computed(() => detail.value?.worker ?? null)
+const activeVersion = computed(() => {
+  const versions = detail.value?.versions ?? []
+  return versions.find((v) => v.versionId === worker.value?.activeVersionId) ?? versions[0] ?? null
+})
+
+/* ---------- bundle loading ---------- */
+interface ModuleFile {
+  name: string
+  text: string
+}
+const files = ref<ModuleFile[]>([])
+const bundleError = ref<string | null>(null)
+const bundleLoading = ref(false)
+const loadedDigest = ref<string | null>(null)
+
+async function loadBundle() {
+  const v = activeVersion.value
+  if (!v?.bundleSha256 || !activeCell.value) return
+  if (loadedDigest.value === v.bundleSha256) return
+  bundleLoading.value = true
+  bundleError.value = null
+  try {
+    const bundle = await consoleApi<{ modules?: { name: string; text: string }[] }>(
+      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/bundles/${encodeURIComponent(v.bundleSha256)}`
+    )
+    files.value = (bundle?.modules ?? []).map((m) => ({ name: m.name, text: m.text }))
+    loadedDigest.value = v.bundleSha256
+    if (!selectedName.value && files.value.length > 0) {
+      selectedName.value =
+        files.value.find((f) => f.name === 'main.js' || f.name === 'index.js')?.name ??
+        files.value[0]!.name
+    }
+  } catch (e) {
+    bundleError.value = e instanceof Error ? e.message : 'could not load the bundle'
+  } finally {
+    bundleLoading.value = false
+  }
+}
+watch(activeVersion, () => void loadBundle(), { immediate: false })
+onMounted(() => void loadBundle())
+watch(detail, () => void loadBundle())
+
+/* ---------- editing ---------- */
+const selectedName = ref('')
+const selected = computed(() => files.value.find((f) => f.name === selectedName.value) ?? null)
+const draft = ref('')
+const savedText = ref('')
+watch(selected, (f) => {
+  draft.value = f?.text ?? ''
+  savedText.value = f?.text ?? ''
+})
+const dirty = computed(() => draft.value !== savedText.value)
+const anyDirty = computed(() => files.value.some((f) => f.text !== originalText(f.name)))
+const originals = new Map<string, string>()
+function originalText(n: string): string {
+  return originals.get(n) ?? ''
+}
+watch(
+  files,
+  (fs) => {
+    originals.clear()
+    for (const f of fs) originals.set(f.name, f.text)
+  },
+  { immediate: true }
+)
+function applyDraft() {
+  const f = selected.value
+  if (!f) return
+  f.text = draft.value
+  savedText.value = draft.value
+}
+function select(n: string) {
+  applyDraft()
+  selectedName.value = n
+}
+
+/* ---------- save: redeploy the full module set, carrying bindings ---------- */
+const saveError = ref<string | null>(null)
+async function save() {
+  saveError.value = null
+  applyDraft()
+  const w = worker.value
+  if (!w) return
+  const bindings = activeVersion.value?.bindings ?? []
+  const done = await action.run(
+    () =>
+      apiDeploySource(activeCell.value, w.teamId, w.name, {
+        modules: files.value.map((f) => ({ name: f.name, type: 'esModule' as const, text: f.text })),
+        ...(bindings.length > 0 ? { bindings: bindings as unknown as Record<string, unknown>[] } : {}),
+      }),
+    { success: 'deployed', silent: false }
+  )
+  if (done === undefined) {
+    saveError.value = action.error.value
+    return
+  }
+  loadedDigest.value = null
+  await refresh()
+}
+const fmtSize = (t: string) => `${new Blob([t]).size} B`
+</script>
+
+<template>
+  <div v-if="pending && !detail" class="muted" style="padding: 20px 0">Loading…</div>
+  <div v-else-if="!activeVersion" class="muted" style="padding: 20px 0">No deployed version yet.</div>
+  <div v-else style="display: flex; flex-direction: column; gap: 12px">
+    <div v-if="bundleError" style="color: var(--err); font-size: 12.5px">{{ bundleError }}</div>
+    <div style="display: flex; gap: 12px; min-height: 420px">
+      <section class="card" style="padding: 8px; width: 200px; flex-shrink: 0; align-self: flex-start">
+        <button
+          v-for="f in files"
+          :key="f.name"
+          style="display: block; width: 100%; text-align: left; padding: 7px 10px; border: none; background: none; cursor: pointer; font-size: 12.5px; border-radius: 4px; color: inherit"
+          :style="f.name === selectedName ? 'background: var(--s2); color: var(--t1)' : 'color: var(--t3)'"
+          @click="select(f.name)"
+        >
+          <span class="mono">{{ f.name }}</span>
+          <span class="muted" style="font-size: 11px; margin-left: 6px">{{ fmtSize(f.text) }}</span>
+        </button>
+        <div v-if="files.length === 0 && !bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">No files.</div>
+        <div v-if="bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">Loading…</div>
+      </section>
+      <section class="card" style="padding: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden">
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">
+          <span class="mono" style="font-size: 12.5px">{{ selectedName }}<span v-if="dirty" class="muted"> ·edited</span></span>
+          <button
+            class="btn-p"
+            style="font-size: 12.5px; padding: 5px 14px"
+            :disabled="action.pending.value || (!dirty && !anyDirty)"
+            @click="save"
+          >{{ action.pending.value ? 'Deploying…' : 'Save & deploy' }}</button>
+        </div>
+        <textarea
+          v-model="draft"
+          spellcheck="false"
+          style="flex: 1; width: 100%; min-height: 380px; background: transparent; border: none; outline: none; resize: none; padding: 12px; color: var(--t1); font-family: 'Geist Mono', monospace; font-size: 12.5px; line-height: 1.6"
+        />
+        <div v-if="saveError" style="color: var(--err); font-size: 12.5px; padding: 8px 12px; border-top: 1px solid var(--b1)">{{ saveError }}</div>
+      </section>
+    </div>
+  </div>
+</template>
