@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# enroll-node.sh — run on the MANAGEMENT node to provision a new cell.
+# Prints the exact environment the node installer consumes. Nothing here
+# is magic: it is a thin wrapper over the plane admin API so the operator
+# does not hand-assemble curl calls, and its output is meant to be copied
+# onto the new server verbatim.
+#
+#   ./scripts/enroll-node.sh <cell-id> <endpoint>...
+#
+# Example:
+#   ./scripts/enroll-node.sh cell-east 10.8.0.12:8080
+#   OPENFLARE_CELL_CELL_EAST_TOKEN=... ./scripts/install-node.sh ...  (on the node)
+#
+# Requires: PLANE_ADMIN_TOKEN (or PLANE_ADMIN_TOKEN_FILE) and either
+# PLANE_URL or the default management-plane URL.
+set -euo pipefail
+
+die() { echo "enroll-node: $*" >&2; exit 1; }
+[ $# -ge 2 ] || die "usage: $0 <cell-id> <endpoint> [<endpoint>...]"
+CELL="$1"; shift
+ENDPOINTS=("$@")
+
+secret() {
+  local name="$1"
+  local file_var="${name}_FILE"
+  if [ -n "${!file_var:-}" ]; then
+    tr -d '[:space:]' <"${!file_var}"
+    return
+  fi
+  printf '%s' "${!name:-}"
+}
+ADMIN="$(secret PLANE_ADMIN_TOKEN)"
+[ -n "$ADMIN" ] || die "PLANE_ADMIN_TOKEN(_FILE) is required"
+PLANE_URL="${PLANE_URL:-http://127.0.0.1:8787}"
+command -v curl >/dev/null || die "curl is required"
+command -v python3 >/dev/null || die "python3 is required for JSON assembly"
+
+api() {
+  local method="$1" path="$2" body="${3:-}"
+  local args=(-fsS -X "$method" -H "authorization: Bearer ${ADMIN}" -H 'content-type: application/json')
+  [ -n "$body" ] && args+=(-d "$body")
+  curl "${args[@]}" "${PLANE_URL}${path}"
+}
+
+json_endpoints="$(python3 - "$@" <<'PY'
+import json, sys
+print(json.dumps(sys.argv[1:]))
+PY
+)"
+
+echo "enroll-node: creating cell ${CELL}" >&2
+# 200/201 both fine — cell creation is idempotent upsert.
+api POST /api/v1/cells "{\"cellId\":\"${CELL}\"}" >/dev/null
+
+echo "enroll-node: registering endpoint(s): ${ENDPOINTS[*]}" >&2
+api PUT "/api/v1/cells/${CELL}/endpoint" "{\"endpoints\":${json_endpoints}}" >/dev/null
+
+echo "enroll-node: minting cell token" >&2
+TOKEN_JSON="$(api POST "/api/v1/cells/${CELL}/token")"
+TOKEN="$(printf '%s' "$TOKEN_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["token"])')"
+
+echo "enroll-node: reading enrollment-info" >&2
+INFO_JSON="$(api GET /api/v1/enrollment-info)"
+KEY_ID="$(printf '%s' "$INFO_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["signingKeyId"])')"
+PUBKEY="$(printf '%s' "$INFO_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["signingPublicKey"])')"
+
+cat <<OUT
+# ---- copy everything below onto the new server --------------------------
+# Provisioned cell ${CELL} with endpoint(s): ${ENDPOINTS[*]}
+# The token is shown exactly once; the plane stores only its hash.
+export VRT_CELL_ID='${CELL}'
+export VRT_CELL_TOKEN='${TOKEN}'
+export VRT_SIGNING_KEY_ID='${KEY_ID}'
+export VRT_SIGNING_PUBLIC_KEY='${PUBKEY}'
+# Then run the node installer with the plane's INTERNAL API URL as the
+# nodes reach it (https via OPENFLARE_API_HOST, or a private-network URL):
+#   ./scripts/install-node.sh --plane-url https://api.example.com
+OUT
