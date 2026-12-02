@@ -58,7 +58,7 @@
   gap: 8px;
   height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--b1);
+  border: 1px solid var(--b-input, var(--b1));
   border-radius: 8px;
   background: var(--s1);
   color: var(--t3);
