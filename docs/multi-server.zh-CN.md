@@ -315,9 +315,10 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 
 ## 10. 开放问题
 
-1. **cell-router 实现语言与 ws 正确性验证方案**（倾向 Rust；需要流式+upgrade
-   的 conformance 测试，可复用 fullstack-e2e 的 WS 用例）。
-2. 无缝 token 轮转（双 token 宽限窗口）是否值得做，还是接受「轮转=计划内事件」。
+1. ~~cell-router 实现语言与 ws 正确性验证方案~~（**已解决**，见 §12：Node 零依赖
+   实现 + 原始 TCP 隧道 e2e 测试）。
+2. ~~无缝 token 轮转~~（**已解决**：`plane_edge_tokens` 天然支持多 token 并存，
+   轮转 = 签新 token → 部署 → 吊销旧 token 的交叠流程，无需宽限窗口机制）。
 3. endpoints 多值时的语义（v1 取第一个；冗余/ failover 是方案 B 时代的题）。
 4. route index 的推送化（现在秒级轮询足够；将来量大后是否改 SSE/长轮询）。
 5. 节点的本地 redis/kvrocks 是否允许替换为外部托管服务（k8s 文档已有外部化
@@ -347,3 +348,56 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
   「创建时 least-allocated」也已超出业界基准，这支持「第一期不做」的决定。
 - 两家对多机构建的硬前提都是 registry；OpenFlare 的 content-addressed bundle
   store 天生内置了这个角色，是架构优势。
+
+## 12. 第一期实现状态（as-built，2026-12-02）
+
+第一期已在 `feat/multi-server` 分支实现。与上文设计的偏差和补充决策记录在此。
+
+### 12.1 已交付组件
+
+| 组件 | 位置 | 说明 |
+|---|---|---|
+| cell 注册表/生命周期 | `apps/plane/src/admin/cells.ts` | `PUT/DELETE /api/v1/cells/:id/endpoint`（严格校验 host:port、IPv6 方括号、去重、1-8 个）；`PUT /api/v1/cells/:id/status`（ACTIVE/DRAINING） |
+| edge token 管理 | `apps/plane/src/admin/edge.ts` | `POST/GET/DELETE /api/v1/edge/tokens`，hash-only 存储，明文仅签发时返回一次 |
+| route index | `apps/plane/src/routes.ts` | `GET /api/internal/edge/route-index`，edge token 鉴权（sha256 查库，无比较 oracle）；version 为内容 sha256 前 32 hex，不变可跳过 |
+| enrollment discovery | `GET /api/v1/enrollment-info` | 返回签名公钥+keyId（设计稿未列出，实现时发现节点自举必需） |
+| cell-router | `apps/cell-router/` | **Node 零依赖 `.mjs`**（非设计稿倾向的 Rust）——与 updater/git-runner 同构；10 个行为测试含原始 WebSocket 隧道 |
+| compose/traefik | `docker-compose.all-in-one.yml` | wildcard 上游 `vrt-host:8080` → `cell-router:8791`；init-cell 自动注册本地 endpoint + 签发 write-once edge token（edge-secrets 卷） |
+| 节点安装 | `scripts/install-node.sh` + `deploy/docker/node/docker-compose.yml` | 7 服务 cell 栈、状态 bind-mount 在 `$OPENFLARE_NODE_ROOT`、https 强制 |
+| 管理侧 provisioning | `scripts/enroll-node.sh` | 建 cell + 注册 endpoint + 签 token + 读 enrollment-info，输出节点环境 |
+| console | `apps/console/app/pages/cells.vue` | `/cells` 管理页：状态徽章、endpoint 编辑、drain/activate；worker 创建对话框对 draining cell 提前警告 |
+
+### 12.2 实现期发现的关键约束（设计稿未预见）
+
+1. **cell 二进制对非 loopback HTTP fail-closed**：`vrt-host` 的 `[bundles]/[assets]`
+   baseUrl 和 cell-controller 的 `control_plane_url` 都拒绝非 loopback 明文 HTTP。
+   因此远程节点**只能**用 HTTPS 连 plane（即 `OPENFLARE_API_HOST` 的 exact-host
+   ingress——它存在的意义在此兑现）。模板因此参数化为
+   `__CONTROL_PLANE_URL__`/`__ALLOW_INSECURE_HTTP__`（all-in-one 渲染值不变）。
+2. **Docker 出口 NAT 改变 trusted-CIDR 推导**：cell-router 从 compose 网络出访时
+   源地址被 masquerade 成管理宿主机**公网 IP**，但 XFF 链里保留的是 Traefik 的
+   pinned compose IP（172.31.42.250）。节点端 client-IP 信任列表因此必须是两者
+   的并集——`client-ip-config.mjs` 已扩展为逗号分隔列表校验，
+   `--trusted-cidr`（管理节点出口）+ `--traefik-ip`（默认 pinned 值）在安装时合成。
+3. **lazy-cell 语义必须保留**：cell 在首次 publish 时惰性建行，因此 draining 校验
+   只对**显式注册且为 DRAINING** 的 cell 拒绝创建（409 `VRT_CELL_DRAINING`）；
+   未注册的 cell 按 ACTIVE 处理，全部为建议性预检，无行锁——drain 是运维流程，
+   毫秒级竞态无正确性权重。
+
+### 12.3 明确的设计遵循
+
+- 未知 hostname 落到 fallback cell 由 vrt-host 自己回答「未知/过期 worker」——
+  edge 不发明答案；worker 存在但 cell 无 endpoint 时 router 直接答 503（unwired），
+  与「查无此人」严格区分。
+- WebSocket 隧道不做空闲超时（hibernation 安全：休眠是合法状态）；HTTP 有空闲
+  超时（默认 120s）。
+- XFF 只追加不替换；hop-by-hop 头（含 Connection 提名头）不过代理。
+- 单节点拓扑 = 多节点拓扑（本地 cell 就是 fallback cell），无特例。
+
+### 12.4 暂未实现（设计稿内但推迟）
+
+- cell token 的**注册驱动签发**（enrollment token 一次性交换）：当前 flow 是管理
+  侧直接操作 admin API（enroll-node.sh 封装）。一次性 enrollment token 仍是值得
+  做的安全收紧，但不阻塞第一期。
+- console 的 edge token 管理 UI（目前仅 API）。
+- 节点容量元数据登记（开放问题 6 的预埋字段）。
