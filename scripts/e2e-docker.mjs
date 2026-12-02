@@ -107,6 +107,7 @@ async function main() {
     hostname: `hello-${suffix}.example.test`,
   })
   assert.equal(r.status, 201)
+  assert.equal(r.body.data.status, 'PENDING')
 
   r = await request('POST', `/api/v1/cells/${cell}/teams/${team}/workers/hello/versions`, {
     versionId: `v-${suffix}`,

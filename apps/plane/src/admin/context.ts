@@ -2,6 +2,7 @@
  * Shared management-API context: deps, auth, body parsing, SQL helpers and
  * wire mappers. Route modules under `admin/` stay small and focused.
  */
+import { validateManagedHostname as managedHostname } from '../hostnames.js'
 import type { Context } from 'hono'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
@@ -20,6 +21,8 @@ export interface AdminDeps {
   adminToken?: string
   /** Scoped credential for /api/internal/git-deploy; admin fallback applies only when absent. */
   gitRunnerToken?: string
+  /** Private URL of the trusted runner's read-only GitHub catalog. */
+  gitCatalogUrl?: string
   /** Runner execution lease in milliseconds. */
   gitRunnerLeaseMs?: number
   signing?: SnapshotSigningContext
@@ -29,6 +32,7 @@ export interface AdminDeps {
   secrets: import('../secretsCipher.js').SecretsCipher
   /** When set, worker creation auto-attaches `<name>.<domain>` as a MANAGED
       hostname — a fresh worker is browsable with zero extra steps. */
+  resolveHostnameTxt?: (name: string) => Promise<string[][]>
   defaultWorkerDomain?: string
   /** Replacement reserved-label set. Undefined uses the secure default set. */
   reservedWorkerLabels?: readonly string[]
@@ -76,23 +80,12 @@ export const opExpiresAt = z.number().int().min(0).max(4_102_444_800).optional()
 // deliberately larger than 253 because a valid FQDN may carry one extra root
 // dot and because Unicode input expands when converted to punycode.
 export const hostname = z.string().min(1).max(1024)
-export const quotas = z
-  .object({
-    cpuMs: z.number().int().min(1).max(300_000),
-    memoryMb: z.number().int().min(1).max(4096),
-    subrequests: z.number().int().min(0).max(10_000),
-    outboundConnections: z.number().int().min(0).max(1024),
-  })
-  .strict()
+export { vrtQuotaSchema as quotas } from 'openflare-control'
 
-export function requireAdmin(c: Context, expected: string): void {
-  const header = c.req.header('authorization') ?? ''
-  const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+export function isAdminToken(got: string, expected: string): boolean {
   const a = createHash('sha256').update(got).digest()
   const b = createHash('sha256').update(expected).digest()
-  if (!got || !timingSafeEqual(a, b)) {
-    throw new VrtControlError(401, 'Invalid management token')
-  }
+  return !!expected && !!got && timingSafeEqual(a, b)
 }
 
 /**
@@ -107,7 +100,15 @@ export async function readBody(c: Context, max: number): Promise<Buffer> {
   }
   const body = c.req.raw.body
   if (!body) return Buffer.alloc(0)
-  const reader = body.getReader()
+  return readBoundedStream(body, max, new VrtControlError(413, 'Payload too large'))
+}
+
+export async function readBoundedStream(
+  stream: ReadableStream<Uint8Array>,
+  max: number,
+  onOverflow: VrtControlError
+): Promise<Buffer> {
+  const reader = stream.getReader()
   const chunks: Buffer[] = []
   let total = 0
   try {
@@ -117,7 +118,7 @@ export async function readBody(c: Context, max: number): Promise<Buffer> {
       total += value.byteLength
       if (total > max) {
         await reader.cancel().catch(() => {})
-        throw new VrtControlError(413, 'Payload too large')
+        throw onOverflow
       }
       chunks.push(Buffer.from(value))
     }
@@ -272,19 +273,44 @@ export const mapTeam = (r: Row) => ({
       }),
 })
 
-export const mapWorker = (r: Row) => ({
-  workerId: s(r.id),
-  teamId: s(r.team_id),
-  clusterId: s(r.cluster_id),
-  name: s(r.name),
-  runtime: s(r.runtime),
-  status: s(r.status),
-  activeVersionId: nullableString(r.active_version_id),
-  entrypoint: s(r.entrypoint),
-  compatibilityDate: s(r.compatibility_date),
-  statusReason: nullableString(r.status_reason),
-  deployedAt: iso(r.deployed_at),
-})
+/** Existing Workers may predate the configured suffix or have a reserved label. */
+export function defaultHostnameFor(deps: AdminDeps, name: string) {
+  if (!deps.defaultWorkerDomain) return null
+  try {
+    return managedHostname(
+      name + '.' + deps.defaultWorkerDomain,
+      deps.defaultWorkerDomain,
+      deps.reservedWorkerLabels
+    ).hostname
+  } catch (error) {
+    if (error instanceof VrtControlError && error.status === 400) return null
+    throw error
+  }
+}
+
+export const mapWorker = (r: Row) => {
+  const template = r.creation_template as {
+    name: string
+    attemptId: string
+    receipt?: unknown
+  } | null
+  return {
+    workerId: s(r.id),
+    teamId: s(r.team_id),
+    clusterId: s(r.cluster_id),
+    name: s(r.name),
+    runtime: s(r.runtime),
+    status: s(r.status),
+    activeVersionId: nullableString(r.active_version_id),
+    entrypoint: s(r.entrypoint),
+    compatibilityDate: s(r.compatibility_date),
+    statusReason: nullableString(r.status_reason),
+    deployedAt: iso(r.deployed_at),
+    ...(template && !template.receipt && r.active_version_id == null && r.status === 'ACTIVE'
+      ? { pendingTemplate: { name: template.name, attemptId: template.attemptId } }
+      : {}),
+  }
+}
 
 /**
  * Cell op results cross the JSON channel with binary values base64-encoded

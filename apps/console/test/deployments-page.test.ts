@@ -1,15 +1,19 @@
-import { mount } from '@vue/test-utils'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import DeploymentsPage from '~/pages/workers/[name]/deployments.vue'
+import WorkerVersionDiff from '~/components/WorkerVersionDiff.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
 import type { WorkerDetail } from '~/composables/useConsoleApi'
+
+enableAutoUnmount(afterEach)
 
 vi.stubGlobal('computed', computed)
 vi.stubGlobal('ref', ref)
 vi.stubGlobal('watch', watch)
 vi.stubGlobal('onMounted', onMounted)
+vi.stubGlobal('onBeforeUnmount', onBeforeUnmount)
 vi.stubGlobal('definePageMeta', () => undefined)
 
 const consoleApiMock = vi.fn()
@@ -72,6 +76,7 @@ function mountPage() {
     global: {
       components: {
         NuxtLink: { props: ['to'], template: '<a><slot /></a>' },
+        WorkerVersionDiff,
         UiBadge: Badge,
         UiButton: Button,
       },
@@ -107,7 +112,7 @@ describe('worker deployments publications', () => {
   it('fetches publications before worker detail is ready and renders the unwrapped state', async () => {
     const wrapper = mountPage()
     await flush()
-    expect(consoleApiMock).toHaveBeenCalledWith('/api/v1/cells/cell-1/publications?limit=20')
+    expect(consoleApiMock).toHaveBeenCalledWith('/api/v1/cells/cell-1/publications?limit=1')
     expect(consoleApiMock.mock.calls[0]?.[0]).toContain('/publications')
 
     detail.value = {
@@ -115,6 +120,9 @@ describe('worker deployments publications', () => {
       worker: { ...workerDetail.worker, activeVersionId: 'version-1' },
     }
     await flush()
+    expect(consoleApiMock).toHaveBeenCalledWith(
+      '/api/v1/cells/cell-1/publications?limit=50&workerId=team-1%3Aworker-a'
+    )
     expect(wrapper.text()).toContain('applied · rev 7')
     expect(wrapper.text()).toContain('ACTIVE')
     expect(wrapper.text()).not.toContain('LIVE')
@@ -138,7 +146,7 @@ describe('worker deployments publications', () => {
     await flush()
     const publicationCalls = () =>
       consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/publications')).length
-    expect(publicationCalls()).toBe(1)
+    expect(publicationCalls()).toBe(2)
 
     await wrapper
       .findAll('button')
@@ -149,7 +157,7 @@ describe('worker deployments publications', () => {
       true
     )
     expect(refreshDetail).toHaveBeenCalled()
-    expect(publicationCalls()).toBe(2)
+    expect(publicationCalls()).toBe(4)
   })
 })
 

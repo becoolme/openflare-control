@@ -107,6 +107,7 @@ function sendFile(req, res, file, status = 200) {
 }
 
 const proxy = createProxy({ planeUrl, adminToken })
+const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true })
 
 // Basic-auth browsers resend credentials cross-site. A custom header is not
 // something a simple cross-site form can add, so every ambient-privileged
@@ -182,7 +183,63 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
       return
     }
+    // Forward personal and Worker credentials to the plane for scoped authorization.
+    const authorization = req.headers.authorization ?? ''
+    const bearerTarget =
+      /^Bearer of[wm]_[0-9a-f]{64}$/.test(authorization) && authorization !== 'Bearer ' + adminToken
+        ? proxyTarget(url)
+        : null
+    if (bearerTarget) {
+      await scopedProxy(req, res, bearerTarget)
+      return
+    }
     if (wantsAuth(req)) {
+      const memberBasic =
+        authorization.startsWith('Basic ') &&
+        /^[a-z][a-z0-9_-]{0,62}:ofm_[0-9a-f]{64}$/.test(
+          Buffer.from(authorization.slice(6), 'base64').toString('utf8')
+        )
+      if (memberBasic) {
+        const target = proxyTarget(url)
+        if (target) {
+          if (mutationMethod(req) && !hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+          return await scopedProxy(req, res, target)
+        }
+        const path = new URL(url, 'http://console.local').pathname
+        if (mutationMethod(req) || path.startsWith('/api/')) {
+          res.writeHead(403).end('forbidden')
+          return
+        }
+        const identity = await fetch(planeUrl + '/api/v1/identity', {
+          headers: { authorization },
+          redirect: 'manual',
+        })
+        await identity.body?.cancel()
+        if (identity.ok) {
+          if (
+            path === '/workspace' ||
+            path === '/workspace/' ||
+            path.startsWith('/_nuxt/') ||
+            path === '/favicon.ico'
+          ) {
+            const file = safePath(url)
+            if (file && sendFile(req, res, file)) return
+            if (path === '/workspace' || path === '/workspace/') {
+              if (
+                sendFile(req, res, join(publicDir, '200.html')) ||
+                sendFile(req, res, join(publicDir, 'index.html'))
+              )
+                return
+            }
+            res.writeHead(404).end()
+          } else res.writeHead(302, { location: '/workspace', 'cache-control': 'no-store' }).end()
+          return
+        }
+        if (identity.status !== 401) {
+          res.writeHead(503).end('identity service unavailable')
+          return
+        }
+      }
       res
         .writeHead(401, { 'www-authenticate': 'Basic realm="openflare-console"' })
         .end('unauthorized')

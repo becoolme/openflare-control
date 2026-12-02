@@ -14,6 +14,7 @@ import {
 import { runPlaneCellClientTransaction, runPlaneCellClientTransactionOnClient } from './store.js'
 
 export interface PublishCellOptions {
+  publishedById?: string
   cellId: string
   signing: SnapshotSigningContext
   cause?: string
@@ -52,7 +53,7 @@ export async function publishCellInTransaction(
     cause: opts.cause ?? 'DEPLOY',
     workerId: targetWorkerId,
     versionId: opts.versionId,
-    publishedById: null,
+    publishedById: opts.publishedById ?? null,
     now: new Date(),
     signing: opts.signing,
     requestTeamId,
@@ -89,6 +90,7 @@ export interface CellMutationPublicationTarget {
 }
 
 export interface MutateCellAndPublishOptions<T> {
+  publishedById?: string
   cellId: string
   cause: string
   /** Static target, or one derived from the mutation result (deploys only know
@@ -156,6 +158,7 @@ export async function mutateCellAndPublish<T>(
         cellId: opts.cellId,
         signing: deps.signing,
         cause: opts.cause,
+        publishedById: opts.publishedById,
         workerId: target.workerId ?? null,
         versionId: target.versionId,
         requestTeamId: target.requestTeamId,

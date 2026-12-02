@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto'
+import { Resolver } from 'node:dns/promises'
 import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
@@ -5,6 +7,7 @@ import { VrtControlError } from 'openflare-control'
 import {
   type AdminDeps,
   claimHostname,
+  defaultHostnameFor,
   hostname,
   key,
   normalizeHostname,
@@ -14,7 +17,13 @@ import {
   validateCustomHostname,
   workerId,
 } from './context.js'
-import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
+import { runPlaneCellClientTransaction } from '../store.js'
+import { assertHostnameWritesSafe } from '../hostnames.js'
+import {
+  lockWorkerEnvBeforeCell,
+  mutateCellAndPublish,
+  publishCellInTransaction,
+} from '../publish.js'
 
 async function assertEnvNameAvailable(
   client: PoolClient,
@@ -209,30 +218,152 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       workerBaseDomain: deps.defaultWorkerDomain,
       reservedWorkerLabels: deps.reservedWorkerLabels,
     })
-    // Friendly pre-check only. Correctness comes from claimHostname's
-    // transaction-scoped advisory serialization plus the database unique
-    // constraint; this SELECT cannot close the TOCTOU race by itself.
-    if (await deps.store.isHostnameTaken(normalized, { excludeWorkerId: id })) {
-      throw new VrtControlError(409, 'Hostname already claimed', 'VRT_HOSTNAME_TAKEN')
-    }
     const mutation = await mutateCellAndPublish(
       deps,
-      {
-        cellId: cell,
-        cause: 'CONFIG',
-        target: { workerId: id, requestTeamId: c.req.param('teamId') },
-        beforeCellLock: lockWorkerEnvBeforeCell(id),
-      },
+      { cellId: cell, cause: 'CONFIG', publish: false },
       async (client) => {
-        await claimHostname(client, {
+        const claim = await claimHostname(client, {
           workerId: id,
           hostname: normalized,
-          status: 'VERIFIED',
+          status: 'PENDING',
           kind: 'CUSTOM',
         })
+        if (claim.kind === 'MANAGED') return { status: claim.status }
+        const [challenge] = (
+          await client.query(
+            `update plane_hostnames set
+           verification_token=case when verification_expires_at > now() then verification_token else $2 end,
+           verification_expires_at=case when verification_expires_at > now() then verification_expires_at else now()+interval '24 hours' end
+         where id=$1 and verified_at is null returning verification_token, verification_expires_at`,
+            [claim.id, randomBytes(24).toString('base64url')]
+          )
+        ).rows
+        return {
+          status: claim.status,
+          ...(challenge
+            ? {
+                verification: {
+                  name: `_openflare.${normalized}`,
+                  value: challenge.verification_token,
+                  expiresAt: challenge.verification_expires_at,
+                },
+              }
+            : {}),
+        }
       }
     )
-    return c.json({ data: { hostname: normalized, revision: mutation.revision } }, 201)
+    return c.json({ data: { hostname: normalized, ...mutation.result, revision: null } }, 201)
+  })
+
+  app.post(
+    '/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames/:hostname/verify',
+    async (c) => {
+      await assertWorkerOnCell(c)
+      const id = worker(c)
+      const cell = c.req.param('cellId')
+      const host = normalizeHostname(c.req.param('hostname'))
+      const [challenge] = await rows(
+        deps,
+        `select id, verification_token from plane_hostnames
+      where worker_id=$1 and hostname=$2 and kind='CUSTOM' and verification_expires_at > now()`,
+        [id, host]
+      )
+      if (!challenge?.verification_token)
+        throw new VrtControlError(409, 'Attach this hostname to request a current TXT record')
+      let records: string[][]
+      try {
+        const name = `_openflare.${host}`
+        records = deps.resolveHostnameTxt
+          ? await deps.resolveHostnameTxt(name)
+          : await new Resolver({ timeout: 2000, tries: 2 }).resolveTxt(name)
+      } catch {
+        throw new VrtControlError(409, 'TXT record unavailable. Check DNS and retry.')
+      }
+      if (!records.some((r) => r.join('') === challenge.verification_token))
+        throw new VrtControlError(409, 'TXT record does not match')
+      const { revision } = await mutateCellAndPublish(
+        deps,
+        {
+          cellId: cell,
+          cause: 'CONFIG',
+          target: { workerId: id, requestTeamId: c.req.param('teamId') },
+        },
+        async (client) => {
+          const updated = await client.query(
+            `update plane_hostnames set status='VERIFIED', verified_at=now(),
+        last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null
+        where id=$1 and worker_id=$2 and verification_token=$3 and verification_expires_at > now()`,
+            [challenge.id, id, challenge.verification_token]
+          )
+          if (!updated.rowCount)
+            throw new VrtControlError(409, 'Verification changed. Refresh the hostname.')
+        }
+      )
+      return c.json({ data: { hostname: host, status: 'VERIFIED', revision } })
+    }
+  )
+
+  app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/default-hostname', async (c) => {
+    const { cellId, teamId, name } = c.req.param()
+    const id = worker(c)
+    const body = parse(z.object({ hostname, enabled: z.boolean() }).strict(), await readJson(c))
+    const host = normalizeHostname(body.hostname)
+    const data = await runPlaneCellClientTransaction(
+      deps.pool,
+      cellId,
+      async (tx, client) => {
+        const owner = await client.query(
+          'select 1 from plane_workers where id=$1 and cluster_id=$2 for share',
+          [id, cellId]
+        )
+        if (!owner.rowCount) throw new VrtControlError(404, 'Worker not found')
+        await assertHostnameWritesSafe(client)
+        const existing = (
+          await client.query(
+            'select kind,route_enabled,route_revision from plane_hostnames where worker_id=$1 and hostname=$2 for update',
+            [id, host]
+          )
+        ).rows[0]
+        if (existing && existing.kind !== 'MANAGED')
+          throw new VrtControlError(409, 'This hostname is attached as a custom domain')
+        if (!existing && defaultHostnameFor(deps, name) !== host)
+          throw new VrtControlError(404, 'Managed hostname not found')
+        if ((!existing && !body.enabled) || existing?.route_enabled === body.enabled) {
+          return {
+            hostname: host,
+            enabled: body.enabled,
+            revision: existing?.route_revision == null ? null : Number(existing.route_revision),
+          }
+        }
+        if (!existing)
+          await claimHostname(client, {
+            workerId: id,
+            hostname: host,
+            status: 'VERIFIED',
+            kind: 'MANAGED',
+          })
+        await client.query(
+          'update plane_hostnames set route_enabled=$3 where worker_id=$1 and hostname=$2',
+          [id, host, body.enabled]
+        )
+        const revision = deps.signing
+          ? await publishCellInTransaction(tx, {
+              cellId,
+              requestTeamId: teamId,
+              workerId: id,
+              cause: 'CONFIG',
+              signing: deps.signing,
+            })
+          : null
+        await client.query(
+          'update plane_hostnames set route_revision=$3 where worker_id=$1 and hostname=$2',
+          [id, host, revision]
+        )
+        return { hostname: host, enabled: body.enabled, revision }
+      },
+      { beforeCellLock: lockWorkerEnvBeforeCell(id) }
+    )
+    return c.json({ data })
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames/:hostname', async (c) => {

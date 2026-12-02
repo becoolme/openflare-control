@@ -264,6 +264,157 @@ maybe('GitHub git-deploy plane foundation', () => {
     return result.rows
   }
 
+  it('concurrent Git imports create one Worker and one claimable build without disturbing other roots', async () => {
+    const f = await createFixture()
+    const endpoint = '/api/v1/cells/' + f.cell + '/workers'
+    const name = 'import-' + f.suffix
+    const body = {
+      teamId: f.team,
+      name,
+      creationKey: randomUUID(),
+      git: {
+        installationId: f.installationId,
+        repositoryOwner: f.owner,
+        repositoryName: f.repo,
+        branch: f.branch,
+        commitSha: commitSha(),
+        rootDirectory: 'packages/api',
+      },
+    }
+    const requests = await Promise.all([api('POST', endpoint, body), api('POST', endpoint, body)])
+    expect(requests.map((r) => r.status).sort()).toEqual([200, 201])
+    const deploymentId = requests[0]!.body.data.gitDeploymentId
+    expect(requests[1]!.body.data.gitDeploymentId).toBe(deploymentId)
+    const claimed = await api('POST', '/api/internal/git-deploy/jobs/claim', {
+      runnerId: 'import-runner',
+    })
+    expect(claimed.body.data.job).toMatchObject({
+      deploymentId,
+      commitSha: body.git.commitSha,
+      rootDirectory: 'packages/api',
+      workerId: f.team + ':' + name,
+    })
+    expect((await api('POST', endpoint, body)).body.data.gitDeploymentId).toBe(deploymentId)
+    const conflict = await api('POST', endpoint, { ...body, git: { ...body.git, branch: 'other' } })
+    expect(conflict.status).toBe(409)
+    const duplicateRoot = await api('POST', endpoint, {
+      ...body,
+      name: name + '-2',
+      creationKey: randomUUID(),
+    })
+    expect(duplicateRoot.status).toBe(409)
+    expect(
+      (await pool.query('select id from plane_workers where id=$1', [f.team + ':' + name + '-2']))
+        .rows
+    ).toEqual([])
+  })
+
+  it('seals build inputs, snapshots at enqueue and limits their delivery to a compatible runner claim', async () => {
+    const f = await createFixture()
+    const scope = scopedPath(f)
+    const path = scope + '/build-environment'
+    const current = () => api('GET', path)
+    const save = (vars: unknown, revision: string) =>
+      api('PUT', path, vars, app, { ...json, 'if-match': '"' + revision + '"' })
+    const revision = (await current()).body.data.revision
+    const secret = 'private-build-credential'
+    const initial = [
+      { name: 'REGISTRY_KEY', secret: true, value: secret },
+      { name: 'MODE', secret: false, value: 'first' },
+    ]
+    expect(
+      (await save([{ name: 'DOCKER_HOST', secret: false, value: 'no' }], revision)).status
+    ).toBe(400)
+    const result = await save(initial, revision)
+    expect(result.status).toBe(200)
+    expect(result.body.data.variables).toContainEqual({ name: 'REGISTRY_KEY', secret: true })
+    expect(JSON.stringify(result.body)).not.toContain(secret)
+    expect((await save([], revision)).status).toBe(412)
+    const push = await webhook(payloadFor(f, commitSha()), { delivery: randomUUID() })
+    const jobId = push.body.data.deploymentId
+    const ciphertext = (
+      await pool.query(
+        'select build_environment from plane_git_deployments where deployment_id=$1',
+        [jobId]
+      )
+    ).rows[0].build_environment
+    expect(ciphertext).toMatch(/^enc:v1:/)
+    const updated = [
+      { name: 'REGISTRY_KEY', secret: true },
+      { name: 'MODE', secret: false, value: 'second' },
+    ]
+    expect((await save(updated, result.body.data.revision)).status).toBe(200)
+    expect((await api('GET', scope + '/jobs')).body.data.jobs[0]).not.toHaveProperty(
+      'buildEnvironment'
+    )
+    const claimPath = '/api/internal/git-deploy/jobs/claim'
+    expect((await api('POST', claimPath, { runnerId: 'legacy' })).body.data.job).toBeNull()
+    const claimed = await api('POST', claimPath, { runnerId: 'env-aware' }, app, {
+      ...runnerJson,
+      'x-openflare-build-environment': '1',
+    })
+    expect(claimed.body.data.job.buildEnvironment).toEqual([initial[1], initial[0]])
+    const runtime = await api('GET', scope.replace('/git-deploy', '') + '/vars')
+    expect(runtime.status).toBe(200)
+    expect(JSON.stringify(runtime.body)).not.toContain('REGISTRY_KEY')
+    const next = await api('POST', scope + '/redeploy', {})
+    expect(next.status).toBe(201)
+    expect(next.body.data.job).not.toHaveProperty('buildEnvironment')
+    const stored = await pool.query(
+      'select build_environment from plane_git_deployments where deployment_id=$1',
+      [next.body.data.job.deploymentId]
+    )
+    expect(JSON.parse(TEST_SECRETS_CIPHER.decrypt(stored.rows[0].build_environment))).toEqual([
+      updated[1],
+      initial[0],
+    ])
+    const rebind = await api('PUT', scope + '/binding', {
+      installationId: f.installationId,
+      repository: f.owner + '/' + f.repo,
+      branch: 'new-source',
+    })
+    expect(rebind.status).toBe(200)
+    expect((await current()).body.data.variables).toEqual([])
+  })
+
+  it('queues distinct monorepo roots atomically and replays every job ID', async () => {
+    const fixture = await createFixture({ rootDirectory: 'apps/api' })
+    const web = 'web-' + randomUUID().slice(0, 8)
+    const webId = await insertWorker(fixture.cell, fixture.team, web)
+    const path = scopedPath({ ...fixture, worker: web }) + '/binding'
+    const binding = {
+      installationId: fixture.installationId,
+      repositoryOwner: fixture.owner,
+      repositoryName: fixture.repo,
+      branch: fixture.branch,
+      rootDirectory: 'apps/api',
+      buildCommand: 'pnpm build:web',
+    }
+    expect((await api('PUT', path, binding)).status).toBe(409)
+    expect((await api('PUT', path, { ...binding, rootDirectory: 'apps/web' })).status).toBe(201)
+    const delivery = 'mono-' + randomUUID()
+    const push = payloadFor(fixture, 'a'.repeat(40))
+    const [a, b] = await Promise.all([webhook(push, { delivery }), webhook(push, { delivery })])
+    expect([a.status, b.status].sort()).toEqual([200, 202])
+    expect(a.body.data.deploymentIds).toHaveLength(2)
+    expect(b.body.data.deploymentIds).toEqual(a.body.data.deploymentIds)
+    const one = await jobsFor(fixture.workerId),
+      two = await jobsFor(webId)
+    expect(one).toMatchObject([
+      { root_directory: 'apps/api', build_command: fixture.buildCommand, delivery_id: delivery },
+    ])
+    expect(two).toMatchObject([
+      { root_directory: 'apps/web', build_command: 'pnpm build:web', delivery_id: delivery },
+    ])
+    const duplicateCommit = await webhook(push)
+    expect(duplicateCommit.body.data.outcome).toBe('DEDUPLICATED')
+    expect(duplicateCommit.body.data.deploymentIds).toEqual(a.body.data.deploymentIds)
+    const next = await webhook(payloadFor(fixture, 'b'.repeat(40)))
+    expect(next.body.data.supersededDeploymentIds.sort()).toEqual(
+      [...a.body.data.deploymentIds].sort()
+    )
+  })
+
   async function receiptOutcome(deliveryId: string): Promise<string | null> {
     const result = await pool.query(
       'select outcome from plane_git_webhook_deliveries where delivery_id=$1',
@@ -445,7 +596,7 @@ maybe('GitHub git-deploy plane foundation', () => {
         repositoryOwner: 'openflare-test',
         repositoryName: 'REPO-ONE',
         branch: 'main',
-        rootDirectory: 'different-root',
+        rootDirectory: '.',
       }
     )
     expect(conflict.status).toBe(409)
@@ -820,6 +971,67 @@ maybe('GitHub git-deploy plane foundation', () => {
       deploymentId: first.body.data.deploymentId,
     })
     expect(await jobsFor(fixture.workerId)).toHaveLength(1)
+  })
+
+  it('pages and filters commit history without skipping deployments sharing a timestamp', async () => {
+    const fixture = await createFixture()
+    const ids = []
+    for (const suffix of ['a', 'b', 'c']) {
+      const push = await webhook(payloadFor(fixture, '0123' + suffix.repeat(36)))
+      ids.push(push.body.data.deploymentId)
+    }
+    await pool.query(
+      "update plane_git_deployments set created_at='2026-01-01' where worker_id=$1",
+      [fixture.workerId]
+    )
+    const base = scopedPath(fixture) + '/jobs?limit=2&commit=0123'
+    const first = (await api('GET', base)).body.data
+    expect(first.jobs).toHaveLength(2)
+    const next = (await api('GET', base + '&before=' + first.nextCursor)).body.data
+    expect(next.nextCursor).toBeNull()
+    expect([...first.jobs, ...next.jobs].map((j) => j.deploymentId)).toEqual(ids.sort().reverse())
+    const specific = (await api('GET', scopedPath(fixture) + '/jobs?commit=0123AA')).body.data
+    expect(specific.jobs.map((j: any) => j.commitSha)).toEqual(['0123' + 'a'.repeat(36)])
+  })
+
+  it('fences stage logs by job, attempt, stage, runner and lease and applies log retention', async () => {
+    const fixture = await createFixture()
+    const push = await webhook(payloadFor(fixture, commitSha()))
+    const id = push.body.data.deploymentId
+    await api('POST', '/api/internal/git-deploy/jobs/claim', { runnerId: 'archiver' })
+    const target = '/api/internal/git-deploy/jobs/' + id + '/logs/git-fetch'
+    const read = scopedPath(fixture) + '/jobs/' + id + '/logs'
+    const capture = {
+      runnerId: 'archiver',
+      attempt: 1,
+      stdout: 'fetched',
+      stderr: '',
+      truncated: false,
+    }
+    expect((await api('PUT', target, { ...capture, runnerId: 'other' })).status).toBe(409)
+    expect((await api('PUT', target, { ...capture, attempt: 2 })).status).toBe(409)
+    expect((await api('PUT', target.replace('git-fetch', 'build'), capture)).status).toBe(409)
+    expect((await api('PUT', target, capture)).status).toBe(200)
+    expect((await api('PUT', target, capture)).status).toBe(200)
+    expect((await api('PUT', target, { ...capture, stdout: 'different' })).status).toBe(409)
+    expect((await api('GET', read)).body.data.logs).toEqual([
+      expect.objectContaining({ stage: 'git-fetch', attempt: 1, bytes: 7 }),
+    ])
+    expect((await api('GET', read + '/1/git-fetch')).body.data.log.stdout).toBe('fetched')
+    await pool.query(
+      "update plane_git_deployments set lease_expires_at=now()-interval '1 second' where deployment_id=$1",
+      [id]
+    )
+    expect((await api('PUT', target, capture)).status).toBe(409)
+    await pool.query(
+      "update plane_git_stage_logs set created_at=now()-interval '2 days' where deployment_id=$1",
+      [id]
+    )
+    expect(
+      (await api('POST', '/api/v1/maintenance/prune', { logRetentionDays: 1 })).body.data
+        .gitStageLogsDeleted
+    ).toBeGreaterThan(0)
+    expect((await api('GET', read + '/1/git-fetch')).status).toBe(404)
   })
 
   it('supersedes queued jobs but lets an in-progress execution finish before the replacement', async () => {

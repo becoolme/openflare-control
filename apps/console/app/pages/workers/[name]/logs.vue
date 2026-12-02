@@ -6,11 +6,13 @@ definePageMeta({
   crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'logs' }],
 })
 const route = useRoute()
+const router = useRouter()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
 
 interface LogRow {
+  id: string
   workerId: string
   tsMs: number
   level: string
@@ -19,36 +21,107 @@ interface LogRow {
   outcome: string | null
   status: number | null
 }
+interface LogPage { logs: LogRow[]; nextCursor: string | null; hasMore: boolean }
 const logs = ref<LogRow[]>([])
-const loading = ref(true)
-const fetchError = ref<string | null>(null)
-
-async function load() {
-  if (!activeCell.value || !detail.value?.worker) return
+const loading = ref(false)
+const fetchError = ref('')
+const nextCursor = ref<string | null>(null)
+const live = ref(true)
+const historical = ref(false)
+const form = reactive({ q: '', level: '', outcome: '', since: '', until: '' })
+const filterKeys = ['q', 'level', 'outcome', 'since', 'until'] as const
+const filters = computed(() => {
+  const params = new URLSearchParams()
+  for (const key of filterKeys) {
+    const value = route.query[key]
+    if (typeof value === 'string' && value) params.set(key, value)
+  }
+  return params.toString()
+})
+const hasEndTime = computed(() => Boolean(route.query.until))
+watch(filters, (encoded) => {
+  const params = new URLSearchParams(encoded)
+  for (const key of ['q', 'level', 'outcome'] as const) form[key] = params.get(key) ?? ''
+  for (const key of ['since', 'until'] as const) {
+    const value = params.get(key)
+    const date = new Date(Number(value))
+    form[key] = value && Number.isFinite(date.getTime()) ? date.toISOString().slice(0, -1) : ''
+  }
+}, { immediate: true })
+const url = computed(() => {
+  const w = detail.value?.worker
+  return w && activeCell.value
+    ? `/api/v1/cells/${encodeURIComponent(activeCell.value)}/logs?workerId=${encodeURIComponent(w.workerId)}&limit=200&${filters.value}`
+    : ''
+})
+let seq = 0
+let newestId: string | null = null
+let timer: ReturnType<typeof setTimeout>
+function schedule(delay: number) {
+  clearTimeout(timer)
+  if (live.value && !hasEndTime.value && !historical.value && url.value) timer = setTimeout(() => void load(newestId === null ? 'latest' : 'tail'), delay)
+}
+async function load(mode: 'latest' | 'older' | 'tail') {
+  if (!url.value || (mode === 'older' && !nextCursor.value)) return
+  const id = ++seq
+  clearTimeout(timer)
+  if (mode === 'older') historical.value = true
+  if (mode === 'latest') historical.value = false
+  const suffix = mode === 'older' ? '&before=' + encodeURIComponent(nextCursor.value!)
+    : mode === 'tail' ? '&afterId=' + newestId : ''
+  loading.value = true
+  let delay = 5000
   try {
-    const data = await consoleApi<{ logs: LogRow[] }>(
-      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/logs?workerId=${encodeURIComponent(detail.value.worker.workerId)}&limit=200`
-    )
-    logs.value = data.logs
-    fetchError.value = null
+    const data = await consoleApi<LogPage>(url.value + suffix)
+    if (seq !== id) return
+    fetchError.value = ''
+    if (mode === 'tail') {
+      if (data.logs.length) {
+        newestId = data.logs[data.logs.length - 1]!.id
+        const merged = new Map([...logs.value, ...data.logs].map((row) => [row.id, row]))
+        const ordered = [...merged.values()].sort((a,b) => b.tsMs - a.tsMs || compareId(b.id, a.id))
+        logs.value = ordered.slice(0, 200)
+        const end = logs.value.at(-1)
+        if (end && (nextCursor.value || ordered.length > 200)) nextCursor.value = `${end.tsMs}:${end.id}`
+      }
+      if (data.hasMore) delay = 250
+    } else {
+      logs.value = data.logs
+      nextCursor.value = data.nextCursor
+      newestId = data.logs.reduce((max, row) => compareId(row.id, max) > 0 ? row.id : max, '0')
+    }
   } catch (e) {
-    fetchError.value = e instanceof Error ? e.message : String(e)
+    if (seq === id) fetchError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    loading.value = false
+    if (seq === id) { loading.value = false; schedule(delay) }
   }
 }
+function compareId(a: string, b: string) { return a.length - b.length || a.localeCompare(b) }
+async function applyFilters() {
+  const query = { ...route.query }
+  for (const key of filterKeys) {
+    const value = form[key]
+    if (!value) delete query[key]
+    else if (key === 'since' || key === 'until') query[key] = String(Date.parse(value + 'Z'))
+    else query[key] = value
+  }
+  if (router.resolve({ path: route.path, query }).fullPath === route.fullPath) await load('latest')
+  else await router.push({ path: route.path, query })
+}
+watch(url, () => {
+  ++seq
+  clearTimeout(timer)
+  logs.value = []
+  fetchError.value = ''
+  nextCursor.value = null
+  newestId = null
+  void load('latest')
+}, { immediate: true })
+watch(live, () => schedule(0))
+onMounted(() => void refresh())
+onBeforeUnmount(() => { ++seq; clearTimeout(timer) })
 
-let timer: ReturnType<typeof setInterval> | null = null
-onMounted(async () => {
-  await refresh()
-  await load()
-  timer = setInterval(load, 5000)
-})
-onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
-})
-
-const fmtTs = (ms: number) => new Date(ms).toLocaleTimeString()
+const fmtTs = (ms: number) => new Date(ms).toLocaleString()
 const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' : undefined)
 </script>
 
@@ -56,17 +129,26 @@ const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' :
   <section class="card" style="padding: 0">
     <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--b1)">
       <span class="sec-t" style="font-size: 14px">Logs</span>
-      <span class="mono dim" style="font-size: 12px">{{ logs.length }} rows · refreshes every 5s</span>
+      <span class="mono dim" style="font-size: 12px">{{ logs.length }} rows</span>
       <div style="flex: 1"></div>
-      <UiButton variant="secondary" size="sm" @click="load"><UiIcon name="redo" :size="12" />Refresh</UiButton>
+      <UiButton variant="secondary" size="sm" @click="load('latest')"><UiIcon name="redo" :size="12" />Refresh</UiButton>
     </div>
-    <div v-if="loading" class="muted" style="padding: 16px">Loading logs…</div>
-    <div v-else-if="fetchError" style="padding: 16px; color: var(--err)">{{ fetchError }}</div>
-    <div v-else-if="logs.length === 0" class="muted" style="padding: 16px">No invocations recorded yet — hit the worker through its ingress hostname and logs appear here.</div>
-    <table v-else class="tbl">
+    <form class="log-filters" @submit.prevent="applyFilters">
+      <input v-model="form.q" type="search" placeholder="Search messages" aria-label="Search messages" maxlength="256">
+      <select v-model="form.level" aria-label="Level"><option value="">All levels</option><option v-for="level in ['debug','info','warn','error']" :key="level">{{ level }}</option></select>
+      <input v-model="form.outcome" placeholder="Outcome" aria-label="Outcome" maxlength="64">
+      <label>From (UTC) <input v-model="form.since" type="datetime-local" step="0.001"></label>
+      <label>To (UTC) <input v-model="form.until" type="datetime-local" step="0.001" :min="form.since"></label>
+      <UiButton type="submit" size="sm">Apply</UiButton>
+      <label><input type="checkbox" :checked="live && !hasEndTime && !historical" :disabled="hasEndTime || historical" @change="live = ($event.target as HTMLInputElement).checked"> Live</label>
+    </form>
+    <div v-if="fetchError" role="status" style="padding: 16px; color: var(--err)">{{ fetchError }}</div>
+    <div v-if="loading && !logs.length" class="muted" style="padding: 16px">Loading logs…</div>
+    <div v-else-if="!fetchError && !logs.length" class="muted" style="padding: 16px">No matching logs.</div>
+    <table v-else-if="logs.length" class="tbl">
       <thead><tr><th style="width: 100px">Time</th><th style="width: 80px">Level</th><th style="width: 110px">Kind</th><th>Message</th><th style="width: 90px">Outcome</th><th style="width: 70px">Status</th></tr></thead>
       <tbody>
-        <tr v-for="(l, i) in logs" :key="i">
+        <tr v-for="l in logs" :key="l.id">
           <td class="mono sm">{{ fmtTs(l.tsMs) }}</td>
           <td><UiBadge :tone="levelTone(l.level) ?? 'neu'">{{ l.level }}</UiBadge></td>
           <td class="sm">{{ l.kind }}</td>
@@ -76,5 +158,13 @@ const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' :
         </tr>
       </tbody>
     </table>
+    <div class="log-filters">
+      <UiButton v-if="historical" size="sm" @click="load('latest')">Latest</UiButton>
+      <UiButton v-if="nextCursor" size="sm" :disabled="loading" @click="load('older')">Older logs</UiButton>
+    </div>
   </section>
 </template>
+
+<style scoped>
+.log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; }
+</style>

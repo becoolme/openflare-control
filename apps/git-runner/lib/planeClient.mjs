@@ -179,14 +179,42 @@ export class PlaneClient {
 
   /** @param {string} runnerId */
   async claimJob(runnerId) {
-    const payload = await this.request(
+    const payload = await this.requestRaw(
       'POST',
       '/api/internal/git-deploy/jobs/claim',
-      { runnerId },
+      { json: { runnerId }, headers: { 'x-openflare-build-environment': '1' } },
       'claim'
     )
     const data = this.dataObject(payload, 'claim')
+    this.stageLogsSupported = data.stageLogs === true
     return data.job ?? null
+  }
+
+  /** @param {string} jobId @param {string} stage @param {Record<string,unknown>} data @param {AbortSignal} signal */
+  async putStageLog(jobId, stage, data, signal) {
+    if (this.stageLogsSupported === false) return
+    const save = () =>
+      this.requestRaw(
+        'PUT',
+        '/api/internal/git-deploy/jobs/' +
+          encodeURIComponent(jobId) +
+          '/logs/' +
+          encodeURIComponent(stage),
+        { json: data, signal },
+        'logs'
+      )
+    try {
+      await save()
+    } catch (error) {
+      if (
+        signal.aborted ||
+        !(error instanceof PlaneApiError) ||
+        (error.status !== 0 && error.status < 500)
+      )
+        throw error
+      // Replaying the same attempt and bytes also covers a lost success response.
+      await save()
+    }
   }
 
   /**

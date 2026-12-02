@@ -113,9 +113,10 @@ export class GitCloner {
    * @param {Record<string, string>} env child environment
    * @param {string} step runner step
    * @param {AbortSignal} [signal] runner shutdown signal
+   * @param {import('./stageLogs.mjs').RecordOutput} [recordOutput]
    * @returns {Promise<import('./process.mjs').ProcessResult>}
    */
-  async runGit(label, args, env, step, signal) {
+  async runGit(label, args, env, step, signal, recordOutput) {
     let result
     try {
       result = await this.processRunner.run(this.gitBinary, args, {
@@ -130,6 +131,13 @@ export class GitCloner {
         step,
       })
     }
+    const logStage =
+      label === 'remote configuration'
+        ? 'remote'
+        : label === 'commit verification'
+          ? 'revision'
+          : label
+    await recordOutput?.('git-' + logStage, result)
     if (result.aborted) {
       throw new RunnerError('GIT_CLONE_CANCELED', `git ${label} canceled by runner shutdown`, {
         step,
@@ -154,7 +162,7 @@ export class GitCloner {
    * itself is credential-free HTTPS; authentication exists only in the fetch
    * child process environment.
    *
-   * @param {{ owner: string, repo: string, commitSha: string, destination: string, homeDir: string, installationToken: string, hostEnv?: Record<string, string | undefined>, signal?: AbortSignal }} input
+   * @param {{ owner: string, repo: string, commitSha: string, destination: string, homeDir: string, installationToken: string, hostEnv?: Record<string, string | undefined>, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput }} input
    * @returns {Promise<void>}
    */
   async cloneExactCommit(input) {
@@ -175,34 +183,45 @@ export class GitCloner {
     const authEnv = { ...baseEnv, ...gitHubAuthEnvironment(input.installationToken) }
     const step = 'clone'
 
-    await this.runGit('init', ['init', '--quiet', input.destination], baseEnv, step, input.signal)
+    await this.runGit(
+      'init',
+      ['init', '--quiet', input.destination],
+      baseEnv,
+      step,
+      input.signal,
+      input.recordOutput
+    )
     await this.runGit(
       'remote configuration',
       ['-C', input.destination, 'remote', 'add', 'origin', remote],
       baseEnv,
       step,
-      input.signal
+      input.signal,
+      input.recordOutput
     )
     await this.runGit(
       'fetch',
       ['-C', input.destination, 'fetch', '--depth=1', '--no-tags', 'origin', input.commitSha],
       authEnv,
       step,
-      input.signal
+      input.signal,
+      input.recordOutput
     )
     await this.runGit(
       'checkout',
       ['-C', input.destination, 'checkout', '--quiet', '--detach', 'FETCH_HEAD'],
       baseEnv,
       step,
-      input.signal
+      input.signal,
+      input.recordOutput
     )
     const revParse = await this.runGit(
       'commit verification',
       ['-C', input.destination, 'rev-parse', 'HEAD'],
       baseEnv,
       step,
-      input.signal
+      input.signal,
+      input.recordOutput
     )
     if (revParse.stdout.trim() !== input.commitSha) {
       throw new RunnerError(

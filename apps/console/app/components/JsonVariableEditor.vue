@@ -1,0 +1,146 @@
+<script setup lang="ts">
+const props = defineProps<{ values: Record<string, unknown>; disabled?: boolean }>()
+const emit = defineEmits<{ change: [value: Record<string, unknown>]; editing: [value: boolean] }>()
+const editing = ref(false)
+const original = ref<string | null>(null)
+const name = ref('')
+const source = ref('')
+function edit(key: string | null) {
+  original.value = key
+  name.value = key ?? ''
+  source.value = key === null ? '' : JSON.stringify(props.values[key], null, 2)
+  editing.value = true
+  emit('editing', true)
+}
+function close() {
+  editing.value = false
+  emit('editing', false)
+}
+function kind(value: unknown): string {
+  if (value === null) return 'null'
+  return Array.isArray(value) ? 'array' : typeof value
+}
+const parsed = computed(() => {
+  if (!source.value.trim()) return { error: 'Enter a JSON value' }
+  try {
+    const value: unknown = JSON.parse(source.value, (_, v) => {
+      if (typeof v === 'number' && !Number.isFinite(v)) throw new Error()
+      return v
+    })
+    if (typeof value === 'string') return { error: 'Use Environment variables for text' }
+    if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 16 * 1024)
+      return { error: 'Maximum 16 KiB per value' }
+    return { value }
+  } catch {
+    return { error: 'Enter valid JSON with finite numbers' }
+  }
+})
+const keyError = computed(() => {
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(name.value)) return 'Enter a valid binding name'
+  if (original.value === null && Object.hasOwn(props.values, name.value))
+    return 'Name already exists'
+  return ''
+})
+function apply() {
+  if (keyError.value || parsed.value.error) return
+  emit('change', { ...props.values, [name.value]: parsed.value.value })
+  close()
+}
+function remove(key: string) {
+  emit('change', Object.fromEntries(Object.entries(props.values).filter(([name]) => name !== key)))
+}
+</script>
+
+<template>
+  <fieldset class="json-editor" :disabled="disabled" aria-label="JSON variable editor">
+    <div v-for="[key, value] in Object.entries(values)" :key="key" class="json-row">
+      <div
+        ><code>{{ key }}</code> <span class="dim">{{ kind(value) }}</span><pre>{{
+          JSON.stringify(value, null, 2)
+        }}</pre>
+      </div>
+      <UiButton
+        type="button"
+        size="sm"
+        :aria-label="'Edit ' + key"
+        :disabled="editing"
+        @click="edit(key)"
+        >Edit</UiButton
+      >
+      <UiButton
+        type="button"
+        size="sm"
+        :aria-label="'Remove ' + key"
+        :disabled="editing"
+        @click="remove(key)"
+        >Remove</UiButton
+      >
+    </div>
+    <div v-if="editing" class="json-fields">
+      <label
+        >Name
+        <input
+          v-model="name"
+          class="inp mono"
+          aria-label="JSON variable name"
+          :readonly="original !== null"
+      /></label>
+      <label
+        >JSON value <textarea v-model="source" class="inp mono" rows="4" spellcheck="false" />
+      </label>
+      <p v-if="(name && keyError) || (source && parsed.error)" role="alert">{{
+        (name && keyError) || parsed.error
+      }}</p>
+      <output v-if="!parsed.error" aria-label="JSON preview"
+        ><span>{{ kind(parsed.value) }}</span
+        ><pre>{{ JSON.stringify(parsed.value, null, 2) }}</pre>
+      </output>
+      <div
+        ><UiButton type="button" size="sm" @click="close">Cancel edit</UiButton>
+        <UiButton type="button" size="sm" :disabled="!!keyError || !!parsed.error" @click="apply"
+          >Apply variable</UiButton
+        ></div
+      >
+    </div>
+    <UiButton v-else type="button" size="sm" @click="edit(null)">Add JSON variable</UiButton>
+  </fieldset>
+</template>
+
+<style scoped>
+.json-editor,
+.json-fields {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.json-editor {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  justify-items: start;
+}
+.json-row {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  width: 100%;
+}
+.json-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.json-fields {
+  width: 100%;
+}
+.json-fields label {
+  display: grid;
+  gap: 4px;
+}
+pre {
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 10rem;
+  overflow: auto;
+}
+</style>

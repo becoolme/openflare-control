@@ -107,6 +107,13 @@ function keepLastChars(text, count) {
   return cut
 }
 
+/** Normalize terminal output while preserving line breaks, including the last one.
+ * @param {unknown} input */
+export function normalizedLogText(input) {
+  const stripped = stripAnsiSequences(String(input ?? ''))
+  return cleanLogControlCharacters(stripped.replace(/\r\n?/g, '\n'))
+}
+
 /**
  * Produce a genuine bounded tail of arbitrary process output: ANSI sequences
  * stripped, newlines normalized, control characters neutralized, trailing
@@ -120,9 +127,7 @@ function keepLastChars(text, count) {
  * @returns {string}
  */
 export function logTailText(input, maxChars = LOG_TAIL_MAX_CHARS) {
-  const stripped = stripAnsiSequences(String(input ?? ''))
-  const normalized = stripped.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-  const cleaned = cleanLogControlCharacters(normalized).replace(/[\s]+$/, '')
+  const cleaned = normalizedLogText(input).trimEnd()
   if (cleaned.length <= maxChars) return cleaned
   return `…${keepLastChars(cleaned, maxChars - 1)}`
 }

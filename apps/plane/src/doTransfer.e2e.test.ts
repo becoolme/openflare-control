@@ -154,13 +154,37 @@ maybe('durable object transfer lifecycle e2e', () => {
     )
     expect(legacy.status).toBe(201)
     const legacyKey = legacy.body.data.uniqueKey
-    expect(
-      (
-        await migrate(dest, {
-          transferredClasses: [{ from: 'LegacyDO', fromScript: source, to: 'MovedDO' }],
-        })
-      ).status
-    ).toBe(200)
+    const path = (worker: string) =>
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/durable-object-classes/migrations`
+    const move = { transferredClasses: [{ from: 'LegacyDO', fromScript: source, to: 'MovedDO' }] }
+    const preview = await call('POST', path(dest) + '/preview', move)
+    expect(preview.status).toBe(200)
+    expect(preview.body.data.before).toEqual([
+      expect.objectContaining({ workerId: sourceId, uniqueKey: legacyKey }),
+    ])
+    expect(preview.body.data.after).toEqual([
+      expect.objectContaining({ className: 'MovedDO', uniqueKey: legacyKey }),
+    ])
+    expect(await classes(source)).toHaveLength(1)
+    expect((await call('GET', path(dest))).body.data.migrations).toEqual([])
+    const guarded = (digest: string) =>
+      app.request(path(dest), {
+        method: 'POST',
+        headers: { ...json, 'x-preview-digest': digest },
+        body: JSON.stringify(move),
+      })
+    expect((await guarded('outdated')).status).toBe(409)
+    expect((await guarded(preview.body.data.digest)).status).toBe(200)
+    for (const name of [source, dest]) {
+      const events = await call('GET', path(name))
+      expect(events.body.data.migrations).toEqual([
+        expect.objectContaining({
+          changes: move,
+          workerId: `${team}:${dest}`,
+          ackStatus: 'PENDING',
+        }),
+      ])
+    }
     expect(await classes(source)).toEqual([])
     expect(await classes(dest)).toEqual([
       expect.objectContaining({

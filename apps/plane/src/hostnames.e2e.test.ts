@@ -7,6 +7,7 @@ import { applySchema } from './applySchema.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { createPlaneStore } from './store.js'
 import { createApp } from './routes.js'
+import { resolvePlaneSigningKey } from './signing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -36,6 +37,7 @@ class MemoryBundles implements BundleStore {
 }
 
 maybe('hostname API correctness', () => {
+  const dns = new Map<string, string[][]>()
   let pool: Pool
   let app: ReturnType<typeof createApp>
   const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`
@@ -73,8 +75,10 @@ maybe('hostname API correctness', () => {
     app = createApp({
       store: createPlaneStore(pool),
       pool,
+      resolveHostnameTxt: async (host) => dns.get(host) ?? [],
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
+      signing: resolvePlaneSigningKey('test-hostname-signing-key-0123456789abcdef'),
       secrets: createSecretsCipher('hostname-test-secrets-key-0001'),
       // Intentionally non-canonical: composition must normalize this once.
       defaultWorkerDomain: 'ExAmple.COM.',
@@ -161,6 +165,39 @@ maybe('hostname API correctness', () => {
     expect(rows.rows).toHaveLength(1)
   })
 
+  it('requires a current worker-specific TXT record before routing a custom hostname', async () => {
+    const name = `dns${suffix}`
+    await createWorker(teamA, name)
+    const host = `${name}.example.net`
+    const path = `${base}/teams/${teamA}/workers/${name}/hostnames`
+    const post = await call('POST', path, { hostname: host })
+    expect(post.body.data.status).toBe('PENDING')
+    const challenge = post.body.data.verification
+    expect((await call('POST', path, { hostname: host })).body.data.verification.value).toBe(
+      challenge.value
+    )
+    const verify = `${path}/${host}/verify`
+    expect((await call('POST', verify)).status).toBe(409)
+    await pool.query(
+      "update plane_hostnames set verification_expires_at=now()-interval '1 second' where hostname=$1",
+      [host]
+    )
+    dns.set(challenge.name, [[challenge.value]])
+    expect((await call('POST', verify)).status).toBe(409)
+    const fresh = (await call('POST', path, { hostname: host })).body.data.verification
+    expect(fresh.value).not.toBe(challenge.value)
+    expect((await call('POST', verify)).status).toBe(409)
+    dns.set(fresh.name, [[fresh.value.slice(0, 12), fresh.value.slice(12)]])
+    expect((await call('POST', verify)).body.data.status).toBe('VERIFIED')
+    const detail = await call('GET', path.slice(0, -'/hostnames'.length))
+    expect(
+      detail.body.data.hostnames.find((h: { hostname: string }) => h.hostname === host)
+    ).toMatchObject({
+      status: 'VERIFIED',
+      verifiedAt: expect.any(String),
+    })
+  })
+
   it('keeps repeated claims by the same worker idempotent', async () => {
     const name = `idem${suffix}`
     expect((await createWorker(teamA, name)).status).toBe(201)
@@ -176,5 +213,75 @@ maybe('hostname API correctness', () => {
       [`${teamA}:${name}`, `idem${suffix}.example.net`]
     )
     expect(rows.rows).toHaveLength(1)
+  })
+  it('toggles the managed route in signed snapshots, retaining ownership and custom routes', async () => {
+    const name = 'route' + suffix
+    const host = name + '.example.com'
+    const custom = name + '.example.net'
+    await createWorker(teamA, name)
+    const path = base + '/teams/' + teamA + '/workers/' + name
+    const set = (enabled: boolean, hostname = host) =>
+      call('PUT', path + '/default-hostname', { enabled, hostname })
+    expect(
+      (
+        await call('POST', path + '/deploy-source', {
+          modules: [
+            {
+              name: 'main.js',
+              type: 'esModule',
+              text: 'export default {fetch(){return new Response("routing")}}',
+            },
+          ],
+        })
+      ).status
+    ).toBe(201)
+    const challenge = (await call('POST', path + '/hostnames', { hostname: custom })).body.data
+      .verification
+    dns.set(challenge.name, [[challenge.value]])
+    expect((await call('POST', path + '/hostnames/' + custom + '/verify')).status).toBe(200)
+    const routeNames = async (revision: number) => {
+      const { rows } = await pool.query(
+        'select envelope from plane_publications where cell_id=$1 and revision=$2',
+        [cell, revision]
+      )
+      const tenant = rows[0].envelope.payload.tenants.find((t: any) =>
+        t.workers.some((w: any) => w.workerId === teamA + ':' + name)
+      )
+      return tenant.workers
+        .find((w: any) => w.workerId === teamA + ':' + name)
+        .routes.map((r: any) => r.hostname)
+        .sort()
+    }
+    const off = await set(false)
+    expect(off.status).toBe(200)
+    expect(await routeNames(off.body.data.revision)).toEqual([custom])
+    expect((await set(false)).body.data).toEqual(off.body.data)
+    expect((await call('GET', path)).body.data.hostnames).toContainEqual(
+      expect.objectContaining({
+        hostname: host,
+        status: 'VERIFIED',
+        routeEnabled: false,
+        routeRevision: off.body.data.revision,
+      })
+    )
+    expect((await createWorker(teamB, name)).status).toBe(409)
+    expect((await set(false, custom)).status).toBe(409)
+    expect((await set(true, 'arbitrary.example.net')).status).toBe(404)
+    const on = await set(true)
+    expect(await routeNames(on.body.data.revision)).toEqual([custom, host].sort())
+    expect(
+      (
+        await call(
+          'PUT',
+          path.replace('/cells/' + cell, '/cells/wrong-cell') + '/default-hostname',
+          { hostname: host, enabled: false }
+        )
+      ).status
+    ).toBe(404)
+    // Old installations could remove the managed row. The configured default can be claimed again.
+    expect((await call('DELETE', path + '/hostnames/' + host)).status).toBe(200)
+    expect((await call('GET', path)).body.data.defaultHostname).toBe(host)
+    const reclaimed = await set(true)
+    expect(await routeNames(reclaimed.body.data.revision)).toEqual([custom, host].sort())
   })
 })

@@ -1,4 +1,5 @@
 import { GitArtifactPipeline } from './lib/artifactPipeline.mjs'
+import { createCatalogServer } from './lib/catalogServer.mjs'
 import { loadConfig } from './lib/config.mjs'
 import { DockerBuildExecutor } from './lib/dockerBuild.mjs'
 import { conciseText } from './lib/errors.mjs'
@@ -110,7 +111,16 @@ try {
   logger.info(
     `git-runner ${config.runnerId} polling ${config.planeUrl}; build network=${config.build.networkEgress}`
   )
-  await service.run()
+  const catalog =
+    process.env.GIT_RUNNER_CATALOG_PORT && config.bearerTokenName === 'GIT_RUNNER_TOKEN'
+      ? createCatalogServer(githubClient, config.bearerToken)
+      : null
+  catalog?.listen(Number(process.env.GIT_RUNNER_CATALOG_PORT), '0.0.0.0')
+  try {
+    await service.run()
+  } finally {
+    catalog?.close()
+  }
 } catch (error) {
   const message = error instanceof Error ? error.message : 'unexpected startup error'
   fallbackLogger.error(`startup failed: ${conciseText(message, 500)}`)

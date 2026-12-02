@@ -1287,7 +1287,7 @@ activation 基线栅栏：runner claim job（QUEUED→CLONING）时 plane 在同
 
 过时的 git deployment 绝不覆盖较新的激活状态。恢复方式不是重试原 job：先检查 worker 当前激活版本是否符合预期，再通过 console Redeploy 或新的 push 发起一次明确的重新部署。
 
-资源供给语义：UPLOADING/DEPLOYING 阶段 runner 调用 plane 的 resource resolution 端点，把 artifact 中的逻辑引用翻译为 plane 资源 id。KV namespace、R2 bucket、D1 database、queue 缺失时在 job 的 team/cell 作用域内**自动创建**；这些是普通的 team 资源，deployment 失败也不会回收（id 是 `(cell, team, kind, name)` 的确定性函数，重复 resolution 幂等）。反向边界同样 fail closed：形似 server-minted id（26 位小写字母数字）的引用缺失时不创建、直接报错；service/tail 目标 worker、secrets-store secret、worker 级 secret 必须已存在，绝不自动供给；不支持的 binding 族（hyperdrive/pg/k2/assets/vectorize 等）直接拒绝。
+资源供给语义：UPLOADING/DEPLOYING 阶段 runner 调用 plane 的 resource resolution 端点，把 artifact 中的逻辑引用翻译为 plane 资源 id。KV namespace、R2 bucket、D1 database、queue 缺失时在 job 的 team/cell 作用域内**自动创建**；这些是普通的 team 资源，deployment 失败也不会回收（同一作用域内按名称重试会复用已有记录，KV 和 R2 删除后同名重建会获得新的存储标识）。反向边界同样 fail closed：形似 server-minted id（26 位小写字母数字）的引用缺失时不创建、直接报错；service/tail 目标 worker、secrets-store secret、worker 级 secret 必须已存在，绝不自动供给；不支持的 binding 族（hyperdrive/pg/k2/assets/vectorize 等）直接拒绝。
 
 ### 16.7 repo binding 配置
 

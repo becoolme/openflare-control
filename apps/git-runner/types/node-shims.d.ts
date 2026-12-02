@@ -75,6 +75,8 @@ declare module 'node:crypto' {
     update(data: string | Uint8Array): Hash
     digest(encoding: 'hex'): string
   }
+  export function createHmac(algorithm: string, key: string): Hash
+  export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean
   export function createHash(algorithm: string): Hash
   export interface KeyObject {
     asymmetricKeyType?: string
@@ -107,6 +109,10 @@ declare module 'node:crypto' {
 
 declare module 'node:child_process' {
   export interface ChildProcessWithoutNullStreams {
+    stdin: {
+      on(event: 'error', listener: (error: Error) => void): void
+      end(data: string): void
+    } | null
     stdout: {
       on(event: 'data', listener: (chunk: Uint8Array) => void): void
     }
@@ -124,7 +130,7 @@ declare module 'node:child_process' {
       cwd?: string
       env?: Record<string, string | undefined>
       shell?: false
-      stdio?: ['ignore', 'pipe', 'pipe']
+      stdio?: ['ignore' | 'pipe', 'pipe', 'pipe']
       windowsHide?: boolean
     }
   ): ChildProcessWithoutNullStreams
@@ -152,4 +158,21 @@ declare module 'node:assert/strict' {
     fail(message?: string): never
   }
   export default assert
+}
+
+declare module 'node:http' {
+  interface ServerResponse {
+    setHeader(name: string, value: string): void
+    writeHead(status: number): ServerResponse
+    end(body?: string): void
+  }
+  export function createServer(
+    handler: (
+      req: { method?: string; url?: string; headers: { authorization?: string } },
+      res: ServerResponse
+    ) => Promise<void>
+  ): {
+    listen(port: number, host: string): void
+    close(): void
+  }
 }

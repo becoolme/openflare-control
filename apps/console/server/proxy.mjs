@@ -26,6 +26,7 @@ const HOP_BY_HOP = new Set([
 export function createProxy({
   planeUrl,
   adminToken,
+  forwardAuthorization = false,
   unavailableCode = 'PLANE_UNAVAILABLE',
   unavailableMessage,
 }) {
@@ -35,7 +36,7 @@ export function createProxy({
     for (const [key, value] of Object.entries(req.headers)) {
       if (!HOP_BY_HOP.has(key)) headers[key] = value
     }
-    headers.authorization = `Bearer ${adminToken}`
+    if (!forwardAuthorization) headers.authorization = `Bearer ${adminToken}`
     delete headers.host
     delete headers.cookie
     // Request bytes are streamed, so a client-supplied length cannot be

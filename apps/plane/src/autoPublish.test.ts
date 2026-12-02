@@ -120,14 +120,15 @@ maybe('auto-publish on lifecycle mutations', () => {
     return { digest, bytes }
   }
 
-  it('publishes when a hostname is added', async () => {
+  it('reserves a new hostname until DNS verification', async () => {
     const before = await revisionCount()
     const res = await call('POST', `${base}/teams/${team}/workers/${worker}/hostnames`, {
       hostname: `ap-${suffix}.workers.local`,
     })
     expect(res.status).toBe(201)
-    expect(res.body.data.revision).toEqual(expect.any(Number))
-    expect(await revisionCount()).toBe(before + 1)
+    expect(res.body.data.status).toBe('PENDING')
+    expect(res.body.data.revision).toBeNull()
+    expect(await revisionCount()).toBe(before)
   })
 
   it('publishes when a var is written', async () => {

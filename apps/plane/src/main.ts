@@ -5,6 +5,7 @@ import { createApp } from './routes.js'
 import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { renewCellPublicationIfDue } from 'openflare-control'
 import { DirAssetStore } from './assetStore.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
@@ -97,6 +98,7 @@ const app = createApp({
   bundleStore: new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles')),
   adminToken,
   gitRunnerToken,
+  gitCatalogUrl: process.env.PLANE_GIT_CATALOG_URL,
   gitRunnerLeaseMs,
   signing,
   // Worker secrets get an independent at-rest key: rotating
@@ -128,6 +130,42 @@ if (retention.sweepMs > 0) {
     })
   }, retention.sweepMs)
   timer.unref()
+}
+
+
+// Snapshot publications embed their expiry in the signature and cells
+// reject expired desired state, so a control plane that only publishes on
+// mutations takes the edge down after one quiet TTL. T9 renewal: sweep the
+// cells and re-sign any publication inside its renewal window (the final
+// third of its TTL). Renewal allocates a fresh revision even when the
+// payload is unchanged — the cell-side revision fence forbids re-signing
+// at the same revision — and is marked SYSTEM_RENEWAL so user-facing
+// publication history can filter it out.
+const heartbeatMs = Number(process.env.PLANE_PUBLISH_HEARTBEAT_MS ?? 15 * 60_000)
+if (heartbeatMs > 0) {
+  const republish = async (): Promise<void> => {
+    const { rows } = await pool.query<{ cluster_id: string }>(
+      'select cluster_id from plane_cells'
+    )
+    for (const row of rows) {
+      await store
+        .runCellTransaction(row.cluster_id, (tx) =>
+          renewCellPublicationIfDue(tx, { now: new Date(), signing })
+        )
+        .catch((error) => {
+          console.error(`[openflare-plane] renewal failed for ${row.cluster_id}:`, error)
+        })
+    }
+  }
+  void republish().catch((error) => {
+    console.error('[openflare-plane] initial renewal sweep failed:', error)
+  })
+  const beat = setInterval(() => {
+    void republish().catch((error) => {
+      console.error('[openflare-plane] renewal sweep failed:', error)
+    })
+  }, heartbeatMs)
+  beat.unref()
 }
 
 let shuttingDown = false

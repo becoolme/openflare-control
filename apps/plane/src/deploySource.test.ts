@@ -137,6 +137,55 @@ maybe('deploy-source endpoint', () => {
     ).toBe(true)
   })
 
+  it('opens the active modules, saves an inactive edit with current config and rejects stale editors', async () => {
+    await pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb) || $2::jsonb where cell_id=$1",
+      [cell, { jsonBindings: true }]
+    )
+    const name = `edit-${suffix}`
+    expect((await call('POST', `${base}/workers`, { teamId: team, name })).status).toBe(201)
+    const path = `${base}/teams/${team}/workers/${name}`
+    const original = await call('POST', path + '/deploy-source', {
+      ...source,
+      vars: { greetingValue: 'old', OPTIONS: { pages: 3 } },
+      modules: [...source.modules, { type: 'data', name: 'data.bin', dataBase64: '/wA=' }],
+    })
+    expect(original.status).toBe(201)
+    const id = original.body.data.version.versionId
+    const opened = await call('GET', path + `/versions/${id}/source`)
+    expect(opened.body.data.modules).toContainEqual({
+      type: 'data',
+      name: 'data.bin',
+      dataBase64: '/wA=',
+    })
+    await call('PUT', path + '/vars/greetingValue', { value: 'updated' })
+    const edit = {
+      modules: opened.body.data.modules,
+      mainModule: opened.body.data.mainModule,
+      baseVersionId: id,
+      activate: false,
+      publish: false,
+      tag: 'review',
+    }
+    const draft = await call('POST', path + '/deploy-source', edit)
+    expect(draft.status).toBe(201)
+    expect(draft.body.data).toMatchObject({
+      activated: false,
+      revision: null,
+      version: {
+        bindings: original.body.data.version.bindings,
+        jsonVars: { OPTIONS: { pages: 3 } },
+        varValues: { greetingValue: 'updated' },
+        compatibilityDate: source.compatibilityDate,
+      },
+    })
+    expect((await call('GET', path)).body.data.worker.activeVersionId).toBe(id)
+    expect(
+      (await call('POST', path + `/versions/${draft.body.data.version.versionId}/activate`)).status
+    ).toBe(200)
+    expect((await call('POST', path + '/deploy-source', edit)).status).toBe(409)
+  })
+
   it('rejects empty module arrays and empty source text', async () => {
     const empty = await call('POST', `${base}/teams/${team}/workers/${worker}/deploy-source`, {
       ...source,

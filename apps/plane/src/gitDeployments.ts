@@ -1,3 +1,5 @@
+import { readBuildEnvironment, type BuildVariable } from './gitBuildEnvironment.js'
+import type { SecretsCipher } from './secretsCipher.js'
 /**
  * Durable model and queue semantics for managed GitHub push deployments.
  *
@@ -115,6 +117,7 @@ export interface GitInstallationDto {
 }
 
 export interface GitRepositoryBindingDto {
+  hasBuildEnvironment?: boolean
   bindingId: string
   installationId: string
   teamId: string
@@ -216,6 +219,7 @@ export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
   const owner = text(row.repo_owner)
   const name = text(row.repo_name)
   return {
+    ...(row.build_environment ? { hasBuildEnvironment: true } : {}),
     bindingId: text(row.binding_id),
     installationId: text(row.installation_id),
     teamId: text(row.team_id),
@@ -823,13 +827,14 @@ export interface GitHubWebhookProcessResult {
   outcome: GitWebhookOutcome
   bindingId: string | null
   deploymentId: string | null
+  deploymentIds: string[]
   supersededDeploymentIds: string[]
 }
 
 const zeroCommit = (sha: string | null): boolean => sha !== null && /^0{40}$/.test(sha)
 
 /**
- * Claim a delivery receipt and enqueue at most one replacement job. Receipt,
+ * Claim a delivery receipt and enqueue at most one replacement job per matching worker. Receipt,
  * supersede markers, job, and queue event commit atomically: a crash cannot
  * both acknowledge GitHub and lose the deployment intent.
  */
@@ -869,7 +874,7 @@ export async function processGitHubWebhook(
     )
     if ((inserted.rowCount ?? 0) === 0) {
       const existing = await client.query(
-        `select outcome, binding_id, deployment_id
+        `select outcome, binding_id, deployment_id, deployment_ids
            from plane_git_webhook_deliveries where delivery_id=$1`,
         [input.deliveryId]
       )
@@ -879,6 +884,11 @@ export async function processGitHubWebhook(
         outcome: text(row?.outcome) as GitWebhookOutcome,
         bindingId: nullableText(row?.binding_id),
         deploymentId: nullableText(row?.deployment_id),
+        deploymentIds: Array.isArray(row?.deployment_ids)
+          ? row.deployment_ids.map(String)
+          : row?.deployment_id
+            ? [String(row.deployment_id)]
+            : [],
         supersededDeploymentIds: [],
       }
     }
@@ -887,15 +897,23 @@ export async function processGitHubWebhook(
       outcome: GitWebhookOutcome,
       bindingId: string | null = null,
       deploymentId: string | null = null,
-      supersededDeploymentIds: string[] = []
+      supersededDeploymentIds: string[] = [],
+      deploymentIds: string[] = []
     ): Promise<GitHubWebhookProcessResult> => {
       await client.query(
         `update plane_git_webhook_deliveries
-            set outcome=$2, binding_id=$3, deployment_id=$4, processed_at=now()
+            set outcome=$2, binding_id=$3, deployment_id=$4, deployment_ids=$5, processed_at=now()
           where delivery_id=$1`,
-        [input.deliveryId, outcome, bindingId, deploymentId]
+        [input.deliveryId, outcome, bindingId, deploymentId, deploymentIds]
       )
-      return { duplicate: false, outcome, bindingId, deploymentId, supersededDeploymentIds }
+      return {
+        duplicate: false,
+        outcome,
+        bindingId,
+        deploymentId,
+        deploymentIds,
+        supersededDeploymentIds,
+      }
     }
 
     if (input.eventType !== 'push') {
@@ -921,116 +939,217 @@ export async function processGitHubWebhook(
           and lower(b.repo_name)=lower($3)
           and b.status='ACTIVE'
           and i.status='ACTIVE'
-        order by b.created_at asc`,
+        order by b.worker_id asc`,
       [input.installationId, repositoryOwner, repositoryName]
     )
     if (bindings.rows.length === 0) {
       return finish('IGNORED_REPOSITORY')
     }
-    const binding = (bindings.rows as SqlRow[]).find((row) => text(row.branch) === input.branch)
-    if (!binding) {
-      return finish('IGNORED_BRANCH')
-    }
+    const candidates = (bindings.rows as SqlRow[]).filter(
+      (row) => text(row.branch) === input.branch
+    )
+    if (!candidates.length) return finish('IGNORED_BRANCH')
 
-    // Serialize queue mutation per worker before touching job rows. The
-    // advisory predicate lock also protects lease recovery, which must reason
-    // about the absence of queued replacements. The binding row lock remains
-    // as the narrower installation/binding ordering primitive.
-    await lockWorkerDeploymentQueue(client, text(binding.worker_id))
-    // Re-read and revalidate under the row lock: the unlocked snapshot above
-    // may be stale if the operator disabled the binding, moved it to another
-    // repository/branch, or suspended the installation concurrently.
-    const locked = await client.query(
-      `select b.*
+    const jobs: PushJob[] = []
+    let ignored: 'IGNORED_REPOSITORY' | 'IGNORED_BRANCH' = 'IGNORED_REPOSITORY'
+    // The query orders all worker locks consistently across competing pushes.
+    for (const row of candidates) {
+      const result = await enqueueBoundPush(client, row, input, metadata)
+      if (typeof result === 'string') ignored = result
+      else jobs.push(result)
+    }
+    const first = jobs[0]
+    if (!first) return finish(ignored)
+    return finish(
+      jobs.some((j) => j.outcome === 'ENQUEUED') ? 'ENQUEUED' : 'DEDUPLICATED',
+      first.bindingId,
+      first.deploymentId,
+      jobs.flatMap((j) => j.supersededIds),
+      jobs.map((j) => j.deploymentId)
+    )
+  })
+}
+
+export interface GitWorkerImport {
+  installationId: string
+  repositoryOwner: string
+  repositoryName: string
+  branch: string
+  commitSha: string
+  rootDirectory: string
+  installCommand?: string
+  buildCommand?: string
+}
+
+/** Called only inside the transaction inserting a brand new Worker and its hostname. */
+export async function queueWorkerImport(
+  client: PoolClient,
+  worker: { id: string; cell: string; team: string; name: string },
+  source: GitWorkerImport,
+  creationKey: string,
+  importDigest: string,
+  sealedEnvironment: string | null
+): Promise<string> {
+  const installation = await client.query(
+    'select status from plane_github_installations where installation_id=$1 for share',
+    [source.installationId]
+  )
+  if (!installation.rows.length) throw new VrtControlError(404, 'GitHub installation not found')
+  if (installation.rows[0].status !== 'ACTIVE')
+    throw new VrtControlError(409, 'GitHub installation is not active')
+  const binding = await client.query(
+    `insert into plane_git_repositories
+       (binding_id,installation_id,team_id,cell_id,worker_id,worker_name,repo_owner,repo_name,branch,root_directory,install_command,build_command,status,build_environment)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'ACTIVE',$13)
+     on conflict do nothing returning binding_id,worker_id`,
+    [
+      newResourceId('gb'),
+      source.installationId,
+      worker.team,
+      worker.cell,
+      worker.id,
+      worker.name,
+      source.repositoryOwner,
+      source.repositoryName,
+      source.branch,
+      normalizeRootDirectory(source.rootDirectory),
+      source.installCommand ?? null,
+      source.buildCommand ?? null,
+      sealedEnvironment,
+    ]
+  )
+  if (!binding.rows.length)
+    throw new VrtControlError(
+      409,
+      'Repository branch is already bound at this root directory',
+      'VRT_GIT_BINDING_CONFLICT'
+    )
+  const job = await enqueueBoundPush(
+    client,
+    binding.rows[0],
+    {
+      ...source,
+      deliveryId: 'worker-import:' + creationKey,
+      eventType: 'worker-import',
+      ref: 'refs/heads/' + source.branch,
+    },
+    { trigger: 'WORKER_IMPORT', importDigest }
+  )
+  if (typeof job === 'string') throw new VrtControlError(409, 'Git binding changed during import')
+  return job.deploymentId
+}
+
+interface PushJob {
+  outcome: 'ENQUEUED' | 'DEDUPLICATED'
+  bindingId: string
+  deploymentId: string
+  supersededIds: string[]
+}
+
+async function enqueueBoundPush(
+  client: PoolClient,
+  candidate: SqlRow,
+  input: GitHubWebhookInput,
+  metadata: JsonObject
+): Promise<PushJob | 'IGNORED_REPOSITORY' | 'IGNORED_BRANCH'> {
+  // Serialize queue mutation per worker before touching job rows. The
+  // advisory predicate lock also protects lease recovery, which must reason
+  // about the absence of queued replacements. The binding row lock remains
+  // as the narrower installation/binding ordering primitive.
+  await lockWorkerDeploymentQueue(client, text(candidate.worker_id))
+  // Re-read and revalidate under the row lock: the unlocked snapshot above
+  // may be stale if the operator disabled the binding, moved it to another
+  // repository/branch, or suspended the installation concurrently.
+  const locked = await client.query(
+    `select b.*
          from plane_git_repositories b
          join plane_github_installations i using (installation_id)
         where b.binding_id=$1
           and b.status='ACTIVE'
           and i.status='ACTIVE'
         for update of b`,
-      [binding.binding_id]
-    )
-    const lockedBinding = locked.rows[0] as SqlRow | undefined
-    if (
-      !lockedBinding ||
-      text(lockedBinding.installation_id) !== input.installationId ||
-      text(lockedBinding.repo_owner).toLowerCase() !== repositoryOwner.toLowerCase() ||
-      text(lockedBinding.repo_name).toLowerCase() !== repositoryName.toLowerCase()
-    ) {
-      // Disabled, rebound to another installation/repository, or suspended
-      // upstream: the push no longer matches the live binding state.
-      return finish('IGNORED_REPOSITORY')
-    }
-    if (text(lockedBinding.branch) !== input.branch) {
-      return finish('IGNORED_BRANCH')
-    }
-    // From here on the locked row — not the stale snapshot — is authoritative.
-    binding.root_directory = lockedBinding.root_directory
-    binding.install_command = lockedBinding.install_command
-    binding.build_command = lockedBinding.build_command
+    [candidate.binding_id]
+  )
+  const lockedBinding = locked.rows[0] as SqlRow | undefined
+  if (
+    !lockedBinding ||
+    text(lockedBinding.installation_id) !== input.installationId ||
+    text(lockedBinding.repo_owner).toLowerCase() !== input.repositoryOwner?.toLowerCase() ||
+    text(lockedBinding.repo_name).toLowerCase() !== input.repositoryName?.toLowerCase()
+  ) {
+    // Disabled, rebound to another installation/repository, or suspended
+    // upstream: the push no longer matches the live binding state.
+    return 'IGNORED_REPOSITORY'
+  }
+  if (text(lockedBinding.branch) !== input.branch) {
+    return 'IGNORED_BRANCH'
+  }
+  const binding = lockedBinding
 
-    const existingQueued = await client.query(
-      `select deployment_id, binding_id
+  const existingQueued = await client.query(
+    `select deployment_id, binding_id
          from plane_git_deployments
         where worker_id=$1 and commit_sha=$2 and status='QUEUED'
         order by created_at asc limit 1
         for update`,
-      [binding.worker_id, input.commitSha]
-    )
-    const queued = existingQueued.rows[0] as SqlRow | undefined
-    if (queued) {
-      return finish(
-        'DEDUPLICATED',
-        nullableText(queued.binding_id),
-        nullableText(queued.deployment_id)
-      )
+    [binding.worker_id, input.commitSha]
+  )
+  const queued = existingQueued.rows[0] as SqlRow | undefined
+  if (queued) {
+    return {
+      outcome: 'DEDUPLICATED',
+      bindingId: text(binding.binding_id),
+      deploymentId: text(queued.deployment_id),
+      supersededIds: [],
     }
+  }
 
-    const deploymentId = newResourceId('gd')
-    const insertedDeployment = await client.query(
-      `insert into plane_git_deployments
+  const deploymentId = newResourceId('gd')
+  const insertedDeployment = await client.query(
+    `insert into plane_git_deployments
          (deployment_id, binding_id, delivery_id, installation_id,
           team_id, cell_id, worker_id, worker_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
           root_directory, install_command, build_command,
-          status, metadata)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb)
+          status, metadata, build_environment)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20)
        returning *`,
-      [
-        deploymentId,
-        binding.binding_id,
-        input.deliveryId,
-        binding.installation_id,
-        binding.team_id,
-        binding.cell_id,
-        binding.worker_id,
-        binding.worker_name,
-        binding.repo_owner,
-        binding.repo_name,
-        binding.branch,
-        input.ref,
-        input.commitSha,
-        input.beforeCommitSha ?? null,
-        input.actorLogin ?? null,
-        binding.root_directory,
-        binding.install_command,
-        binding.build_command,
-        JSON.stringify(metadata),
-      ]
-    )
-    const deployment = insertedDeployment.rows[0] as SqlRow
-    await insertDeploymentEvent(client, deploymentId, {
-      state: 'QUEUED',
-      step: 'queue',
-      message: 'deployment queued',
-      metadata: { deliveryId: input.deliveryId },
-    })
+    [
+      deploymentId,
+      binding.binding_id,
+      input.deliveryId,
+      binding.installation_id,
+      binding.team_id,
+      binding.cell_id,
+      binding.worker_id,
+      binding.worker_name,
+      binding.repo_owner,
+      binding.repo_name,
+      binding.branch,
+      input.ref,
+      input.commitSha,
+      input.beforeCommitSha ?? null,
+      input.actorLogin ?? null,
+      binding.root_directory,
+      binding.install_command,
+      binding.build_command,
+      JSON.stringify(metadata),
+      binding.build_environment,
+    ]
+  )
+  const deployment = insertedDeployment.rows[0] as SqlRow
+  await insertDeploymentEvent(client, deploymentId, {
+    state: 'QUEUED',
+    step: 'queue',
+    message: 'deployment queued',
+    metadata: { deliveryId: input.deliveryId },
+  })
 
-    // Only QUEUED jobs are superseded. A job that already entered CLONING or a
-    // later executing state is allowed to finish; the newly queued replacement
-    // becomes claimable once that execution reaches a terminal state.
-    const superseded = await client.query(
-      `update plane_git_deployments
+  // Only QUEUED jobs are superseded. A job that already entered CLONING or a
+  // later executing state is allowed to finish; the newly queued replacement
+  // becomes claimable once that execution reaches a terminal state.
+  const superseded = await client.query(
+    `update plane_git_deployments
           set status='SUPERSEDED',
               superseded_by_deployment_id=$2,
               error_code=coalesce(error_code,'SUPERSEDED'),
@@ -1038,20 +1157,24 @@ export async function processGitHubWebhook(
               updated_at=now()
         where worker_id=$1 and status='QUEUED' and deployment_id<>$2
         returning deployment_id`,
-      [binding.worker_id, deploymentId]
-    )
-    const supersededIds = (superseded.rows as SqlRow[]).map((row) => text(row.deployment_id))
-    for (const supersededId of supersededIds) {
-      await insertDeploymentEvent(client, supersededId, {
-        state: 'SUPERSEDED',
-        step: 'queue',
-        message: 'superseded by a newer push',
-        metadata: { supersededByDeploymentId: deploymentId },
-      })
-    }
+    [binding.worker_id, deploymentId]
+  )
+  const supersededIds = (superseded.rows as SqlRow[]).map((row) => text(row.deployment_id))
+  for (const supersededId of supersededIds) {
+    await insertDeploymentEvent(client, supersededId, {
+      state: 'SUPERSEDED',
+      step: 'queue',
+      message: 'superseded by a newer push',
+      metadata: { supersededByDeploymentId: deploymentId },
+    })
+  }
 
-    return finish('ENQUEUED', text(deployment.binding_id), deploymentId, supersededIds)
-  })
+  return {
+    outcome: 'ENQUEUED',
+    bindingId: text(deployment.binding_id),
+    deploymentId,
+    supersededIds,
+  }
 }
 
 /**
@@ -1062,15 +1185,15 @@ export async function processGitHubWebhook(
 export async function claimNextGitDeployment(
   pool: Pool,
   runnerId: string,
-  options: GitDeploymentExecutionOptions = {}
-): Promise<GitDeploymentDto | null> {
+  options: GitDeploymentExecutionOptions & { buildCipher?: SecretsCipher } = {}
+): Promise<(GitDeploymentDto & { buildEnvironment?: BuildVariable[] }) | null> {
   const leaseMs = normalizeGitDeploymentLeaseMs(options.leaseMs)
   return inTransaction(pool, async (client) => {
     await expireGitDeploymentLeasesWithClient(client)
     const selected = await client.query(
       `select d.*
          from plane_git_deployments d
-        where d.status='QUEUED'
+        where d.status='QUEUED' and (d.build_environment is null or $1::boolean)
           and not exists (
             select 1
               from plane_git_deployments active
@@ -1079,7 +1202,8 @@ export async function claimNextGitDeployment(
           )
         order by d.created_at asc, d.deployment_id asc
         limit 1
-        for update skip locked`
+        for update skip locked`,
+      [Boolean(options.buildCipher)]
     )
     const row = selected.rows[0] as SqlRow | undefined
     if (!row) return null
@@ -1105,7 +1229,16 @@ export async function claimNextGitDeployment(
       message: 'deployment claimed',
       metadata: { runnerId, leaseExpiresAt: timestamp(claimed.lease_expires_at) },
     })
-    return mapGitDeployment(claimed)
+    const job = mapGitDeployment(claimed)
+    return claimed.build_environment && options.buildCipher
+      ? {
+          ...job,
+          buildEnvironment: readBuildEnvironment(
+            options.buildCipher,
+            String(claimed.build_environment)
+          ),
+        }
+      : job
   })
 }
 
@@ -1648,8 +1781,8 @@ export async function redeployGitDeployment(
           team_id, cell_id, worker_id, worker_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
           root_directory, install_command, build_command,
-          status, metadata)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb)
+          status, metadata, build_environment)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20)
        returning *`,
       [
         deploymentId,
@@ -1671,6 +1804,7 @@ export async function redeployGitDeployment(
         binding.install_command,
         binding.build_command,
         JSON.stringify(metadata),
+        binding.build_environment,
       ]
     )
     if (supersededIds.length > 0) {

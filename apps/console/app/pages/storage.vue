@@ -16,7 +16,7 @@ const { data, pending } = await useAsyncData(
         consoleApi<{ databases: unknown[] }>(`/api/v1/cells/${cell}/d1/databases`).then((r) => r.databases.length),
         consoleApi<{ buckets: unknown[] }>(`/api/v1/cells/${cell}/r2/buckets`).then((r) => r.buckets.length),
         consoleApi<{ queues: unknown[] }>(`/api/v1/cells/${cell}/queues`).then((r) => r.queues.length),
-        consoleApi<{ configs: unknown[] }>(`/api/v1/cells/${cell}/hyperdrive/configs`).then((r) => r.configs.length),
+        consoleApi<{ hyperdrives: unknown[] }>(`/api/v1/cells/${cell}/hyperdrive`).then((r) => r.hyperdrives.length),
       ].map((p) => p.catch(() => 0))
     )
     return { kv, d1, r2, queues, hyperdrive }

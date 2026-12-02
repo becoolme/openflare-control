@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DoStatsInfo, WorkerInfo } from '../../composables/useConsoleApi'
+import type { DoStatsInfo } from '../../composables/useConsoleApi'
 definePageMeta({
   nav: 'DurableObjects',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'durable-objects' }],
@@ -8,19 +8,9 @@ const { activeCell } = useCellSelection()
 const { data, pending, error } = await useAsyncData(
   () => `do:${activeCell.value}`,
   async () => {
-    if (!activeCell.value) return { classes: [] as { className: string; workerId: string; versionId: string }[] }
-    const { workers } = await consoleApi<{ workers: WorkerInfo[] }>(
-      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/workers`
-    )
-    const rows: { className: string; workerId: string; versionId: string }[] = []
-    for (const worker of workers) {
-      const detail = await consoleApi<{ classes: string[]; versionId?: string }>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(worker.teamId)}/workers/${encodeURIComponent(worker.name)}/durable-objects`
-      )
-      for (const className of detail.classes)
-        rows.push({ className, workerId: worker.workerId, versionId: detail.versionId ?? '' })
-    }
-    return { classes: rows }
+    type ClassRow = { className:string; workerId:string; enableSql:boolean }
+    if (!activeCell.value) return { classes: [] as ClassRow[] }
+    return consoleApi<{ classes:ClassRow[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/durable-object-classes`)
   },
   { watch: [activeCell] }
 )
@@ -33,30 +23,38 @@ const formatBytes = (n: number | null | undefined) => {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
   return `${(n / (1024 * 1024)).toFixed(1)} MiB`
 }
-const totalInstances = computed(() =>
-  Object.values(statsByClass.value).reduce((n, s) => n + (s.instances ?? 0), 0)
-)
-const totalStorage = computed(() =>
-  Object.values(statsByClass.value).reduce((n, s) => n + (s.storageBytes ?? 0), 0)
-)
+function total(field: 'instances'|'storageBytes') {
+  if (!data.value || pending.value || error.value) return null
+  let count=0
+  for(const c of classes.value) {
+    const n=statsByClass.value[c.workerId+':'+c.className]?.[field]
+    if(n==null) return null
+    count+=n
+  }
+  return count
+}
+const totalInstances = computed(()=>total('instances'))
+const totalStorage = computed(()=>total('storageBytes'))
 watch(
   [activeCell, classes],
   async () => {
     const seq = ++statsSeq
+    statsByClass.value = {}
     if (!activeCell.value) {
       statsByClass.value = {}
       return
     }
-    const names = [...new Set(classes.value.slice(0, 100).map((c) => c.className))]
+    const rows = classes.value.slice(0, 100)
     const entries = await Promise.all(
-      names.map(async (className) => {
+      rows.map(async ({ className, workerId }) => {
+        const key = workerId + ':' + className
         try {
           const stats = await consoleApi<DoStatsInfo>(
-            `/api/v1/cells/${encodeURIComponent(activeCell.value)}/durable-objects/${encodeURIComponent(className)}/stats`
+            `/api/v1/cells/${encodeURIComponent(activeCell.value)}/durable-objects/${encodeURIComponent(className)}/stats?workerId=${encodeURIComponent(workerId)}`
           )
-          return [className, stats] as const
+          return [key, stats] as const
         } catch {
-          return [className, null] as const
+          return [key, null] as const
         }
       })
     )
@@ -86,14 +84,14 @@ const filtered = computed(() => {
       <div>
         <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="do" />Storage &amp; Databases</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Durable Objects</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Classes exported by workers and declared in <span class="mono" style="color: var(--t2)">[[durable_objects.bindings]]</span>. Classes come from code; add one by deploying a worker with a new migration.</p>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Declare and migrate classes in Worker settings.</p>
       </div>
       <NuxtLink to="/workers"><UiButton variant="primary"><UiIcon name="plus" />Deploy via a worker</UiButton></NuxtLink>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard label="Classes"><template #value>{{ classes.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Instances"><template #value>{{ totalInstances }}</template><UiMetricFoot>{{ formatBytes(totalStorage) }} on disk</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Instances"><template #value>{{ totalInstances ?? '—' }}</template><UiMetricFoot>{{ formatBytes(totalStorage) }} on disk</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Active now"><template #value>—</template><UiMetricFoot>the runtime has no liveness index</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Storage"><template #value>{{ formatBytes(totalStorage) }}</template><UiMetricFoot>all declared class dirs</UiMetricFoot></UiMetricCard>
     </div>
@@ -112,17 +110,17 @@ const filtered = computed(() => {
         <tbody>
           <tr v-if="pending"><td colspan="9" class="muted" style="padding: 18px">Loading classes…</td></tr>
           <tr v-else-if="error"><td colspan="9" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
-          <tr v-else-if="classes.length === 0"><td colspan="9" class="muted" style="padding: 18px">No exported DO classes.</td></tr>
+          <tr v-else-if="classes.length === 0"><td colspan="9" class="muted" style="padding: 18px">No declared classes.</td></tr>
           <tr v-for="c in filtered" :key="c.workerId + ':' + c.className">
-            <td><div class="nm"><NuxtLink :to="`/durable-objects/${encodeURIComponent(c.className)}`">{{ c.className }}</NuxtLink></div><div class="sm">{{ c.workerId }}</div></td>
+            <td><div class="nm"><NuxtLink :to="`/durable-objects/${encodeURIComponent(c.className)}?workerId=${encodeURIComponent(c.workerId)}`">{{ c.className }}</NuxtLink></div><div class="sm">{{ c.workerId }}</div></td>
             <td><span class="wk">{{ c.workerId }}</span></td>
-            <td class="num dim">{{ statsByClass[c.className]?.bindings ?? '—' }}</td>
-            <td><UiBadge tone="neu" dot>{{ c.versionId || 'default' }}</UiBadge></td>
-            <td class="num" style="text-align: right">{{ statsByClass[c.className]?.instances ?? '—' }}</td>
+            <td class="num dim">{{ statsByClass[c.workerId + ':' + c.className]?.bindings ?? '—' }}</td>
+            <td><UiBadge tone="neu" dot>{{ c.enableSql ? 'SQLite' : 'KV' }}</UiBadge></td>
+            <td class="num" style="text-align: right">{{ statsByClass[c.workerId + ':' + c.className]?.instances ?? '—' }}</td>
             <td class="num dim" style="text-align: right">—</td>
-            <td class="num dim" style="text-align: right">{{ formatBytes(statsByClass[c.className]?.storageBytes) }}</td>
-            <td class="num muted">{{ statsByClass[c.className]?.sampledAt ? new Date(statsByClass[c.className]!.sampledAt!).toLocaleTimeString() : 'waiting' }}</td>
-            <td style="text-align: right"><NuxtLink :to="`/durable-objects/${encodeURIComponent(c.className)}`"><UiIcon name="chevr" /></NuxtLink></td>
+            <td class="num dim" style="text-align: right">{{ formatBytes(statsByClass[c.workerId + ':' + c.className]?.storageBytes) }}</td>
+            <td class="num muted">{{ statsByClass[c.workerId + ':' + c.className]?.sampledAt ? new Date(statsByClass[c.workerId + ':' + c.className]!.sampledAt!).toLocaleTimeString() : 'waiting' }}</td>
+            <td style="text-align: right"><NuxtLink :to="`/durable-objects/${encodeURIComponent(c.className)}?workerId=${encodeURIComponent(c.workerId)}`"><UiIcon name="chevr" /></NuxtLink></td>
           </tr>
         </tbody>
       </table>
@@ -131,6 +129,6 @@ const filtered = computed(() => {
       </div>
     </section>
 
-    <UiBanner tone="info" icon="info"><div>Classes are listed from each worker's Durable Object bindings. <span class="miss"><UiIcon name="warn" :size="10" />account-level DO namespace list API</span> Instance counts come from the per-class detail API.</div></UiBanner>
+
 
   </div></template>

@@ -1,3 +1,4 @@
+import { shellQuote, maskBuildOutput } from './stageLogs.mjs'
 import { isAbsolute } from 'node:path'
 import { conciseText, RunnerError } from './errors.mjs'
 import { isValidRootDirectory } from './job.mjs'
@@ -27,9 +28,36 @@ import { hasControlCharacters } from './text.mjs'
  * @property {string} deploymentId
  */
 
-/** @param {string} value */
-function shellQuote(value) {
-  return `'${value.replace(/'/g, `'\\''`)}'`
+/**
+ * Feed quoted assignments only to the container shell after Docker starts.
+ * Values never enter the Docker client's environment, argv or inspect output.
+ * @param {import('./job.mjs').BuildVariable[]} items
+ */
+export function buildEnvironmentInput(items) {
+  if (!Array.isArray(items) || items.length > 64)
+    throw new RunnerError('BUILD_INPUT_INVALID', 'Invalid build environment')
+  if (!items.length) return undefined
+  const lines = []
+  for (const item of items) {
+    if (
+      !item ||
+      typeof item.name !== 'string' ||
+      !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(item.name) ||
+      /^(?:CI|HOME|PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PS4|OPENFLARE_.*|PLANE_.*|GIT_RUNNER_.*|DOCKER_.*)$/.test(
+        item.name
+      ) ||
+      typeof item.secret !== 'boolean' ||
+      typeof item.value !== 'string' ||
+      item.value.length > 8192 ||
+      item.value.includes('\0') ||
+      Buffer.from(item.value).toString('utf8') !== item.value
+    ) {
+      throw new RunnerError('BUILD_INPUT_INVALID', 'Invalid build environment entry')
+    }
+    lines.push('export ' + item.name + '=' + shellQuote(item.value))
+  }
+  lines.push('OPENFLARE_ENV_READY=1')
+  return lines.join('\n') + '\n'
 }
 
 /** @param {import('./job.mjs').GitDeploymentJob} job */
@@ -173,9 +201,10 @@ export function assertBuildContainerSpecIsolated(spec) {
  * runtime resource constraints; wall-clock timeout is enforced by the runner.
  *
  * @param {DockerBuildSpec} spec
+ * @param {{hasInput?:boolean, privateOutput?:boolean}} [mode]
  * @returns {string[]}
  */
-export function dockerRunArguments(spec) {
+export function dockerRunArguments(spec, mode = {}) {
   assertBuildContainerSpecIsolated(spec)
   const args = [
     'run',
@@ -193,9 +222,10 @@ export function dockerRunArguments(spec) {
     `--memory=${spec.resources.memory}`,
     `--cpus=${spec.resources.cpus}`,
     '--tmpfs=/tmp:rw,nosuid,nodev,size=134217728',
-    '--log-driver=json-file',
-    '--log-opt=max-size=8m',
-    '--log-opt=max-file=1',
+    ...(mode.privateOutput
+      ? ['--log-driver=none']
+      : ['--log-driver=json-file', '--log-opt=max-size=8m', '--log-opt=max-file=1']),
+    ...(mode.hasInput ? ['--interactive'] : []),
     '--stop-timeout=5',
   ]
   if (spec.resources.user !== null) args.push(`--user=${spec.resources.user}`)
@@ -206,7 +236,10 @@ export function dockerRunArguments(spec) {
   }
   args.push('--workdir=/work/repo')
   for (const [key, value] of Object.entries(spec.env)) args.push(`--env=${key}=${value}`)
-  args.push('--entrypoint=/bin/sh', spec.image, '-lc', spec.script)
+  const initialize = mode.hasInput
+    ? 'unset OPENFLARE_ENV_READY; . /dev/stdin && [ "$OPENFLARE_ENV_READY" = 1 ] || exit 125; unset OPENFLARE_ENV_READY\n'
+    : ''
+  args.push('--entrypoint=/bin/sh', spec.image, '-lc', initialize + spec.script)
   return args
 }
 
@@ -269,10 +302,12 @@ export class DockerBuildExecutor {
    * @param {readonly string[]} args
    * @param {number} timeoutMs
    * @param {AbortSignal} [signal]
+   * @param {{stdin?:string}} [input]
    * @returns {Promise<import('./process.mjs').ProcessResult>}
    */
-  async runDocker(args, timeoutMs, signal) {
+  async runDocker(args, timeoutMs, signal, input = {}) {
     return this.processRunner.run(this.dockerBinary, args, {
+      ...input,
       env: dockerHostEnvironment(this.hostEnv ?? process.env),
       timeoutMs,
       maxOutputBytes: this.resources.outputLimitBytes,
@@ -309,17 +344,23 @@ export class DockerBuildExecutor {
    * Execute one untrusted build inside a one-shot container on a per-job
    * network. Cleanup of both container and network is unconditional.
    *
-   * @param {{ job: import('./job.mjs').GitDeploymentJob, repoDir: string, artifactDir: string, signal?: AbortSignal }} request
+   * @param {{ job: import('./job.mjs').GitDeploymentJob, repoDir: string, artifactDir: string, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput, buildEnvironment?: import('./job.mjs').BuildVariable[] }} request
    * @returns {Promise<{ stdoutTail: string, stderrTail: string, outputTruncated: boolean }>}
    */
   async execute(request) {
     const spec = createDockerBuildSpec({ image: this.image, resources: this.resources }, request)
     const networkArgs = dockerNetworkCreateArguments(spec)
-    const runArgs = dockerRunArguments(spec)
+    const env = request.buildEnvironment ?? []
+    const stdin = buildEnvironmentInput(env)
+    const privateOutput = env.some((item) => item.secret)
+    const runArgs = dockerRunArguments(spec, { hasInput: stdin !== undefined, privateOutput })
     // Defense in depth: the plane-supplied build commands must never smuggle a
     // known control-plane/GitHub secret into the untrusted container, including
     // through a shell command line or environment assignment.
-    if (this.redactor?.containsRegisteredSecret?.(runArgs.join('\n'))) {
+    if (
+      this.redactor?.containsRegisteredSecret?.(runArgs.join('\n')) ||
+      env.some((item) => this.redactor?.containsRegisteredSecret?.(item.value))
+    ) {
       throw new RunnerError(
         'BUILD_CONTAINER_BOUNDARY_INVALID',
         'build command or environment contains a trusted secret',
@@ -390,7 +431,11 @@ export class DockerBuildExecutor {
 
       let result
       try {
-        result = await this.runDocker(runArgs, this.resources.timeoutMs, request.signal)
+        result = await this.runDocker(runArgs, this.resources.timeoutMs, request.signal, {
+          stdin,
+        })
+        await request.recordOutput?.('build', result)
+        if (privateOutput) result = maskBuildOutput(result, env)
       } catch (cause) {
         throw new RunnerError('BUILD_INFRASTRUCTURE_FAILED', 'docker build could not be executed', {
           cause,

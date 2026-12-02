@@ -1,5 +1,7 @@
 # Console × Cloudflare Workers parity matrix
 
+This field checklist records the initial findings. For the source-verified status on the one-click-install branch, see [Workers 功能对照与验收清单](workers-parity.zh-CN.md).
+
 Live-verification driven (2026-12-02). Sources: CF Workers/Pages/D1 docs,
 user feedback during live console testing. Status legend:
 `plane+console` = both exist · `plane-only` = API exists, console missing ·

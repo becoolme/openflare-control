@@ -1,12 +1,5 @@
 <script setup lang="ts">
-/**
- * Variables tab: runtime vars + write-only secrets. Bulk paste accepts
- * .env-formatted text; copy exports the current vars in .env format.
- * Every mutation offers a one-click redeploy, which re-deploys the active
- * version's bundle by content reference — the new version inherits the
- * worker's current vars rows (plane-side inheritance), so the edited values
- * become live without re-uploading source.
- */
+import { formatEnvFile, parseEnvFile } from '~/utils/envFile'
 definePageMeta({
   nav: 'Workers',
   crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'variables' }],
@@ -14,7 +7,8 @@ definePageMeta({
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
-const { activeCell } = useCellSelection()
+const { activeCell, cells } = useCellSelection()
+const jsonSupported = computed(() => cells.value.find(cell => cell.cellId === activeCell.value)?.capabilities?.jsonBindings === true)
 const action = useAction()
 const toasts = useToasts()
 const { copy } = useCopy()
@@ -34,44 +28,13 @@ function validKey(key: string) {
   return keyRe.test(key)
 }
 
-/* ---------- redeploy prompt: shown after any mutation, one-click deploy ---------- */
-const redeployOpen = ref(false)
-const redeployError = ref<string | null>(null)
-function offerRedeploy() {
-  redeployError.value = null
-  redeployOpen.value = true
-}
-async function redeployNow() {
-  redeployError.value = null
-  const w = worker.value
-  if (!w || !activeCell.value) return
-  const activeVersion = (detail.value?.versions ?? []).find(
-    (v) => v.versionId === w.activeVersionId
-  )
-  if (!activeVersion?.bundleSha256) {
-    redeployError.value = 'No deployable version found — deploy source first.'
-    return
-  }
-  const done = await action.run(
-    () =>
-      consoleApi(`${wpath()}/deploy`, {
-        method: 'POST',
-        body: {
-          versionId: `v-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`,
-          bundleSha256: activeVersion.bundleSha256,
-          mainModule: w.entrypoint || 'main.js',
-          activate: true,
-          publish: true,
-        },
-      }),
-    { success: `redeployed ${w.name} — vars are live` }
-  )
-  if (done !== undefined) {
-    redeployOpen.value = false
-    await refresh()
-  } else {
-    redeployError.value = action.error.value ?? 'Redeploy failed.'
-  }
+// The write endpoints already publish the config and return its revision.
+const publication = ref<{ cell: string; revision: number | null } | null>(null)
+async function writeEnv(path: string, method: 'PUT' | 'DELETE', body?: { value: string }) {
+  const cell = activeCell.value
+  const result = await consoleApi<{ revision: number | null }>(path, { method, body })
+  if (activeCell.value === cell) publication.value = { cell, revision: result.revision }
+  return result
 }
 
 /* ---------- vars ---------- */
@@ -84,22 +47,25 @@ async function addVar() {
     return
   }
   const done = await action.run(
-    () => consoleApi(`${wpath()}/vars/${encodeURIComponent(key)}`, { method: 'PUT', body: { value: newVarValue.value } }),
+    () => writeEnv(`${wpath()}/vars/${encodeURIComponent(key)}`, 'PUT', { value: newVarValue.value }),
     { success: `var ${key} saved` }
   )
   if (done !== undefined) {
     newVarKey.value = ''
     newVarValue.value = ''
     await refresh()
-    offerRedeploy()
   }
 }
 async function removeVar(key: string) {
-  const done = await action.run(() => consoleApi(`${wpath()}/vars/${encodeURIComponent(key)}`, { method: 'DELETE' }), { success: `var ${key} removed` })
+  const done = await action.run(() => writeEnv(`${wpath()}/vars/${encodeURIComponent(key)}`, 'DELETE'), { success: `var ${key} removed` })
   if (done !== undefined) {
     await refresh()
-    offerRedeploy()
   }
+}
+
+async function jsonPublished(revision: number | null) {
+  publication.value = { cell: activeCell.value, revision }
+  await refresh()
 }
 
 /* ---------- secrets ---------- */
@@ -116,21 +82,19 @@ async function addSecret() {
     return
   }
   const done = await action.run(
-    () => consoleApi(`${wpath()}/secrets/${encodeURIComponent(key)}`, { method: 'PUT', body: { value: newSecretValue.value } }),
+    () => writeEnv(`${wpath()}/secrets/${encodeURIComponent(key)}`, 'PUT', { value: newSecretValue.value }),
     { success: `secret ${key} saved` }
   )
   if (done !== undefined) {
     newSecretKey.value = ''
     newSecretValue.value = ''
     await refresh()
-    offerRedeploy()
   }
 }
 async function removeSecret(key: string) {
-  const done = await action.run(() => consoleApi(`${wpath()}/secrets/${encodeURIComponent(key)}`, { method: 'DELETE' }), { success: `secret ${key} removed` })
+  const done = await action.run(() => writeEnv(`${wpath()}/secrets/${encodeURIComponent(key)}`, 'DELETE'), { success: `secret ${key} removed` })
   if (done !== undefined) {
     await refresh()
-    offerRedeploy()
   }
 }
 
@@ -140,49 +104,23 @@ const pasteText = ref('')
 const pasteError = ref<string | null>(null)
 const pasteTarget = ref<'vars' | 'secrets'>('vars')
 
-/** Parse .env text: KEY=value lines, ignores blanks/# comments, strips
- *  optional `export ` prefix and surrounding quotes. */
-function parseEnvText(text: string): Array<{ key: string; value: string }> {
-  const out: Array<{ key: string; value: string }> = []
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('#')) continue
-    const stripped = line.startsWith('export ') ? line.slice(7).trim() : line
-    const eq = stripped.indexOf('=')
-    if (eq < 1) continue
-    const key = stripped.slice(0, eq).trim()
-    let value = stripped.slice(eq + 1).trim()
-    if (
-      value.length >= 2 &&
-      ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
-    ) {
-      value = value.slice(1, -1)
-    }
-    if (validKey(key)) out.push({ key, value })
-  }
-  return out
-}
-
+const parsedFile = computed(() => parseEnvFile(pasteText.value))
 async function applyPaste() {
   pasteError.value = null
-  const entries = parseEnvText(pasteText.value)
-  if (entries.length === 0) {
-    pasteError.value = 'No valid KEY=value lines found.'
-    return
-  }
+  const { entries, errors } = parsedFile.value
+  if (!entries.length || errors.length) return
+  const base = wpath()
   const kind = pasteTarget.value
-  let failed = 0
+  const failed: string[] = []
   for (const entry of entries) {
     const done = await action.run(() =>
-      consoleApi(`${wpath()}/${kind === 'vars' ? 'vars' : 'secrets'}/${encodeURIComponent(entry.key)}`, {
-        method: 'PUT',
-        body: { value: entry.value },
-      })
+      writeEnv(`${base}/${kind === 'vars' ? 'vars' : 'secrets'}/${encodeURIComponent(entry.key)}`, 'PUT', { value: entry.value })
     )
-    if (done === undefined) failed += 1
+    if (done === undefined) failed.push(entry.key)
   }
-  if (failed > 0) {
-    pasteError.value = `${failed} of ${entries.length} entries failed — check keys and retry.`
+  if (failed.length) {
+    pasteError.value = `Failed: ${failed.join(', ')}`
+    pasteText.value = formatEnvFile(entries.filter((entry) => failed.includes(entry.key)))
     await refresh()
     return
   }
@@ -190,12 +128,11 @@ async function applyPaste() {
   pasteText.value = ''
   toasts.ok(`${entries.length} ${kind === 'vars' ? 'vars' : 'secrets'} saved`)
   await refresh()
-  offerRedeploy()
 }
 
 /* ---------- copy as .env ---------- */
 async function copyEnv() {
-  const text = varsList.value.map((v) => `${v.key}=${v.value}`).join('\n')
+  const text = formatEnvFile(varsList.value)
   if (!text) {
     toasts.err('No vars to copy.')
     return
@@ -210,6 +147,7 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
   <div v-if="pending && !detail" class="muted" style="padding: 20px 0">Loading…</div>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
 
+    <ConfigPublication v-if="publication" v-bind="publication" />
     <section class="card" style="padding: 0">
       <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1); display: flex; align-items: center; justify-content: space-between">
         <div><span class="sec-t" style="font-size: 14px">Environment variables</span><span class="mono dim" style="font-size: 12px; margin-left: 8px">{{ varsList.length }}</span><span class="muted" style="font-size: 12px; margin-left: 8px">runtime — per-request env binding</span></div>
@@ -234,6 +172,8 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
         </tbody>
       </table>
     </section>
+
+    <WorkerJsonVariables v-if="worker" :path="wpath()" :supported="jsonSupported" :version="worker.activeVersionId" :values="detail?.jsonVars ?? null" @saved="jsonPublished" @reload="refresh" />
 
     <section class="card" style="padding: 0">
       <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1); display: flex; align-items: center; justify-content: space-between">
@@ -269,35 +209,20 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
               spellcheck="false"
               class="mono"
               placeholder="KEY=value&#10;OTHER=some value&#10;# comments and blank lines are ignored"
-              style="padding: 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font-size: 12px; resize: vertical"
             />
-            <div class="muted" style="font-size: 12px">{{ parseEnvText(pasteText).length }} valid entries detected</div>
+            <div class="muted" style="font-size: 12px">{{ parsedFile.entries.length }} valid entries detected</div>
+            <p v-if="parsedFile.errors.length" role="alert">{{ parsedFile.errors.join('; ') }}</p>
             <p v-if="pasteError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ pasteError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <UiButton variant="secondary" @click="pasteOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" :disabled="action.pending.value || parseEnvText(pasteText).length === 0" @click="applyPaste">{{ action.pending.value ? 'Saving…' : 'Save entries' }}</UiButton>
+              <UiButton variant="primary" :disabled="action.pending.value || !parsedFile.entries.length || parsedFile.errors.length > 0" @click="applyPaste">{{ action.pending.value ? 'Saving…' : 'Save entries' }}</UiButton>
             </div>
           </div>
         </div>
       </div>
     </Teleport>
 
-    <!-- redeploy prompt -->
-    <Teleport to="body">
-      <div v-if="redeployOpen" class="dlg-backdrop" @click.self="redeployOpen = false">
-        <div class="dlg" role="alertdialog" aria-label="Redeploy" style="width: 420px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Redeploy to apply changes?</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
-            <p class="muted" style="font-size: 13px; margin: 0">Variable changes take effect on the next deployment. Redeploy now with the same build to apply them immediately.</p>
-            <p v-if="redeployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ redeployError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
-              <UiButton variant="secondary" @click="redeployOpen = false">Later</UiButton>
-              <UiButton variant="primary" :disabled="action.pending.value" @click="redeployNow">{{ action.pending.value ? 'Redeploying…' : 'Redeploy now' }}</UiButton>
-            </div>
-          </div>
-        </div>
-      </div>
-    </Teleport>
+
 
   </div>
 </template>

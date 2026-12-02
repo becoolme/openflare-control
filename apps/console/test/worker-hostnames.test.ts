@@ -76,7 +76,10 @@ describe('hostname helpers', () => {
 
   it('prefers the platform-managed hostname as canonical', () => {
     expect(canonicalHostname(rows)?.hostname).toBe('demo.example.com')
-    expect(canonicalHostname([rows[1]!])?.hostname).toBe('api.example.com')
+    expect(canonicalHostname([rows[1]!])).toBeNull()
+    expect(canonicalHostname([{ ...rows[1]!, status: 'VERIFIED' }])?.hostname).toBe(
+      'api.example.com'
+    )
     expect(canonicalHostname([])).toBeNull()
   })
 })
@@ -86,6 +89,7 @@ describe('WorkerHostnames', () => {
     const w = setup()
     const links = w.findAll('tbody tr a')
     expect(links[0]!.attributes('href')).toBe('https://demo.example.com')
+    expect(links).toHaveLength(1)
     expect(links[0]!.attributes('target')).toBe('_blank')
     expect(links[0]!.text()).toBe('demo.example.com')
     const badges = w.findAll('.badge')
@@ -111,7 +115,7 @@ describe('WorkerHostnames', () => {
     const w = setup()
     const remove = w.findAll('button').find((b) => b.text() === 'Remove')!
     await remove.trigger('click')
-    expect(w.emitted('remove')).toEqual([['demo.example.com']])
+    expect(w.emitted('remove')).toEqual([['api.example.com']])
   })
 
   it('emits add from the button and from enter, keeping the draft in the model', async () => {

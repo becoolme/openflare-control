@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process'
  * @typedef {object} ProcessRunOptions
  * @property {Record<string, string | undefined>} [env]
  * @property {string} [cwd]
+ * @property {string} [stdin]
  * @property {number} [timeoutMs]
  * @property {number} [maxOutputBytes]
  * @property {AbortSignal} [signal]
@@ -46,12 +47,19 @@ export class SpawnProcessRunner {
           cwd: options.cwd,
           env: options.env,
           shell: false,
-          stdio: ['ignore', 'pipe', 'pipe'],
+          stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
           windowsHide: true,
         })
       } catch (error) {
         reject(error)
         return
+      }
+
+      if (options.stdin !== undefined && child.stdin) {
+        // A failed/aborted executable may close its input before consuming it.
+        // The close handler still returns the process status and bounded output.
+        child.stdin.on('error', () => {})
+        child.stdin.end(options.stdin)
       }
 
       let settled = false
