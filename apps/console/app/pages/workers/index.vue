@@ -465,14 +465,14 @@ onMounted(() => {
               <input
                 v-model="createName"
                 class="inp"
-                style="padding: 8px 10px; background: none; border: none; outline: none; color: inherit; font: inherit"
+                style="padding: 8px 10px; color: inherit; font: inherit; height: auto"
                 placeholder="my-worker"
                 autofocus
               />
             </label>
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span class="muted">Source</span>
-              <select v-model="createTemplate" aria-label="Source" class="inp" style="padding: 8px 10px; background: var(--s1); color: inherit; font: inherit; border: none; outline: none">
+              <select v-model="createTemplate" aria-label="Source" class="inp" style="padding: 8px 10px; color: inherit; font: inherit; height: auto">
                 <option v-for="t in templates" :key="t.key" :value="t.key">{{ t.title }} — {{ t.blurb }}</option>
                 <option value="git">GitHub repository</option>
               </select>
