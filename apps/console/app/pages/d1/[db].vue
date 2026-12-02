@@ -35,6 +35,30 @@ interface OpResult {
   result?: unknown
   error?: string | null
 }
+/* D1 ops return a multi-statement envelope: result.results is an array of
+ * per-statement { meta, results, success } — the rows live one level deeper.
+ * Flat shapes are tolerated for forward/backward compat. */
+function unwrapD1Result(result: unknown): { rows: Record<string, unknown>[]; meta: Record<string, unknown> | null } {
+  const r = result as {
+    results?: unknown
+    rows?: Record<string, unknown>[]
+    meta?: Record<string, unknown>
+  } | null
+  const outer = r?.results ?? r?.rows
+  if (
+    Array.isArray(outer) &&
+    outer.length > 0 &&
+    outer[0] !== null &&
+    typeof outer[0] === 'object' &&
+    Array.isArray((outer[0] as { results?: unknown }).results) &&
+    ('meta' in (outer[0] as object) || 'success' in (outer[0] as object))
+  ) {
+    const first = outer[0] as { results: Record<string, unknown>[]; meta?: Record<string, unknown> }
+    return { rows: first.results, meta: first.meta ?? null }
+  }
+  return { rows: (outer as Record<string, unknown>[]) ?? [], meta: r?.meta ?? null }
+}
+
 async function runQuery(sql: string): Promise<OpResult | undefined> {
   return action.run(
     async () => {
@@ -72,17 +96,14 @@ async function execute() {
         : op.error ?? `op ${op.status}`
     return
   }
-  const result = op.result as {
-    results?: Record<string, unknown>[]
-    rows?: Record<string, unknown>[]
-    meta?: { changes?: number; rows_read?: number; duration_ms?: number }
-  }
-  const rowsOut = result?.results ?? result?.rows ?? []
+  const { rows: rowsOut, meta: m } = unwrapD1Result(op.result)
   resultRows.value = rowsOut
-  lastRawResult.value = result
-  const m = result?.meta
+  lastRawResult.value = op.result
+  const changes = (m?.changes ?? 0) as number
+  const rowsRead = (m?.rows_read ?? '—') as number | string
+  const duration = (m?.duration ?? m?.duration_ms) as number | undefined
   resultMeta.value = m
-    ? `${rowsOut.length} row${rowsOut.length === 1 ? '' : 's'} · ${m.changes ?? 0} changes · ${m.rows_read ?? '—'} read${m.duration_ms !== undefined ? ` · ${m.duration_ms} ms` : ''}`
+    ? `${rowsOut.length} row${rowsOut.length === 1 ? '' : 's'} · ${changes} changes · ${rowsRead} read${duration !== undefined ? ` · ${Math.round(duration)} ms` : ''}`
     : `${rowsOut.length} row${rowsOut.length === 1 ? '' : 's'}`
 }
 const columns = computed(() => {
@@ -100,8 +121,8 @@ async function loadSchema() {
   if (!db.value) return
   const op = await runQuery('SELECT name FROM sqlite_master WHERE type = \'table\' AND name NOT LIKE \'sqlite_%\' AND name NOT LIKE \'_litestream%\' ORDER BY name;')
   if (op?.status === 'DONE') {
-    const result = op.result as { results?: { name: string }[]; rows?: { name: string }[] }
-    tables.value = (result?.results ?? result?.rows ?? []).map((r) => r.name)
+    const { rows } = unwrapD1Result(op.result)
+    tables.value = rows.map((r) => r.name as string)
   }
 }
 watch(db, () => {
