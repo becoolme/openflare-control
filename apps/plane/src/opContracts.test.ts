@@ -147,6 +147,43 @@ maybe('kv/r2 op payload translation', () => {
       queueHttpPull: true,
     })
     expect((await call('POST', `${path}/messages/pull`, {})).status).toBe(409)
+    expect(
+      (await call('POST', `${path}/consumer/http`, { enabled: true, dead_letter_queue: 'dlq' }))
+        .status
+    ).toBe(409)
+    await createPlaneStore(pool).recordCellCapabilities(cell, {
+      cron: true,
+      assets: true,
+      queueHttpPull: true,
+      queueHttpDlq: true,
+    })
+    expect(
+      (
+        await call('POST', `${path}/consumer/http`, {
+          enabled: true,
+          dead_letter_queue: `pull-${suffix}`,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await call('POST', `${path}/consumer/http`, {
+          enabled: true,
+          dead_letter_queue: 'failed-jobs',
+        })
+      ).status
+    ).toBe(202)
+    const {
+      rows: [target],
+    } = await pool.query(
+      "select * from plane_queues where team_id=$1 and cluster_id=$2 and name='failed-jobs'",
+      [team, cell]
+    )
+    expect(target).toBeDefined()
+    expect(await lastPayload('QUEUE_HTTP_CONFIG')).toMatchObject({
+      deadLetterQueueId: target.queue_id,
+    })
+    expect((await call('DELETE', `${base}/queues/${target.queue_id}`)).status).toBe(409)
     expect((await call('POST', `${path}/consumer/http`, { enabled: true })).status).toBe(202)
     expect((await call('POST', `${path}/messages/pull`, { batch_size: 101 })).status).toBe(400)
     expect((await call('POST', `${path}/messages/pull`, { tenantId: 'other' })).status).toBe(400)

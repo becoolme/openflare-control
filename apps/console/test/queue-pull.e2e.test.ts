@@ -34,6 +34,7 @@ maybe(
         cron: true,
         assets: true,
         queueHttpPull: true,
+        queueHttpDlq: true,
       })
       const made = await call('POST', `/api/v1/cells/${cell}/queues`, {
         teamId: team,
@@ -149,6 +150,59 @@ maybe(
       await page.getByRole('button', { name: 'Enable', exact: true }).waitFor()
       await page.getByRole('button', { name: 'Enable', exact: true }).click()
       await page.getByRole('button', { name: 'Disable', exact: true }).waitFor()
+      await page.getByLabel('Maximum retries').fill('0')
+      await page.getByLabel('Dead-letter queue').fill('failed-jobs')
+      await page.getByRole('button', { name: 'Save consumer', exact: true }).click()
+      await expect
+        .poll(async () => {
+          const {
+            rows: [queue],
+          } = await harness.pool.query(
+            'select http_dead_letter_queue_id from plane_queues where queue_id=$1',
+            [id]
+          )
+          return queue.http_dead_letter_queue_id as string | null
+        })
+        .not.toBeNull()
+      const {
+        rows: [configured],
+      } = await harness.pool.query(
+        'select http_dead_letter_queue_id from plane_queues where queue_id=$1',
+        [id]
+      )
+      const dlqId = configured.http_dead_letter_queue_id as string
+      expect((await call('DELETE', `/api/v1/cells/${cell}/queues/${dlqId}`)).status).toBe(409)
+      expect((await cli('consumer', 'http', 'add', dlqId)).enabled).toBe(true)
+      await operation('messages', { messages: [{ body: 'dead-letter-body', contentType: 'text' }] })
+      const doomed = await cli('pull', id, '--visibility-timeout-ms', '1')
+      expect(doomed.messages[0].body).toBe('dead-letter-body')
+      // The data-plane sweeper must forward on visibility expiry even
+      // when the external consumer never polls the source again.
+      let forwarded = { messages: [] as { body: string; attempts: number }[] }
+      for (let attempt = 0; attempt < 20 && !forwarded.messages.length; attempt++) {
+        await new Promise((r) => setTimeout(r, 150))
+        forwarded = await cli('pull', dlqId)
+      }
+      expect(forwarded.messages).toHaveLength(1)
+      expect(forwarded.messages[0].body).toBe('dead-letter-body')
+      expect(forwarded.messages[0].attempts).toBe(1)
+      // Configure the same route through the profile-aware CLI as well.
+      expect(
+        (
+          await cli(
+            'consumer',
+            'http',
+            'add',
+            id,
+            '--dead-letter-queue',
+            'failed-jobs',
+            '--max-retries',
+            '0'
+          )
+        ).deadLetterQueueId
+      ).toBe(dlqId)
+      expect((await cli('pull', id)).messages).toEqual([])
+      expect((await cli('pull', dlqId)).messages).toEqual([])
       expect((await cli('consumer', 'http', 'remove', id)).enabled).toBe(false)
       expect((await call('POST', base + '/messages/pull', {})).status).toBe(409)
     } finally {
