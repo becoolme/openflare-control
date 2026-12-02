@@ -132,7 +132,6 @@ if (retention.sweepMs > 0) {
   timer.unref()
 }
 
-
 // Snapshot publications embed their expiry in the signature and cells
 // reject expired desired state, so a control plane that only publishes on
 // mutations takes the edge down after one quiet TTL. T9 renewal: sweep the
@@ -144,9 +143,7 @@ if (retention.sweepMs > 0) {
 const heartbeatMs = Number(process.env.PLANE_PUBLISH_HEARTBEAT_MS ?? 15 * 60_000)
 if (heartbeatMs > 0) {
   const republish = async (): Promise<void> => {
-    const { rows } = await pool.query<{ cluster_id: string }>(
-      'select cluster_id from plane_cells'
-    )
+    const { rows } = await pool.query<{ cluster_id: string }>('select cluster_id from plane_cells')
     for (const row of rows) {
       await store
         .runCellTransaction(row.cluster_id, (tx) =>

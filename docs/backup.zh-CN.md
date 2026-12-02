@@ -22,11 +22,11 @@ console 升级前快照   ─┘                            ├─ pg_dump -Fc�
 
 ## 触发方式
 
-| 方式 | 路径 |
-|---|---|
-| 定时自动 | `OPENFLARE_BACKUP_SCHEDULE_HOURS`（默认 24），首次备份在启动 1 分钟后 |
-| 手动 | console Backups 页「Back up now」或 `POST /api/v1/backups` |
-| 升级前快照 | console 驱动的升级自动先备份，失败则阻止升级（fail-closed） |
+| 方式       | 路径                                                                  |
+| ---------- | --------------------------------------------------------------------- |
+| 定时自动   | `OPENFLARE_BACKUP_SCHEDULE_HOURS`（默认 24），首次备份在启动 1 分钟后 |
+| 手动       | console Backups 页「Back up now」或 `POST /api/v1/backups`            |
+| 升级前快照 | console 驱动的升级自动先备份，失败则阻止升级（fail-closed）           |
 
 ## 异地副本（可选）
 
