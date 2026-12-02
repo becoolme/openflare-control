@@ -2592,6 +2592,81 @@ test_dry_run_never_chowns_secret_files() {
   }
 }
 
+test_public_ip_consensus_detection() {
+  test_begin 'public IPv4 consensus detection is noise-free and detects ambiguity'
+  INSTALLER_DRY_RUN=0
+
+  # Consensus case: every endpoint agrees. The arithmetic comparison must not
+  # emit bash syntax noise (string values are not arithmetic expressions) and
+  # the detected value must win.
+  local out err rc
+  out=$(
+    OPENFLARE_PUBLIC_IPV4=''
+    fetch_public_ipv4_endpoint() { printf '23.94.184.85\n'; }
+    assert_not_unacknowledged_nat() { return 0; }
+    detect_public_ipv4 2>/"$TEST_TMP/consensus.err"
+    printf 'ip=%s source=%s' "$OPENFLARE_PUBLIC_IPV4" "$INSTALLER_PUBLIC_IPV4_SOURCE"
+  )
+  [[ $out == *'ip=23.94.184.85'* && $out == *'source=detected'* ]] || {
+    test_fail "consensus detection did not detect the agreed address: $out"
+    return 1
+  }
+  if [[ -s $TEST_TMP/consensus.err ]]; then
+    test_fail "consensus detection emitted stderr noise: $(cat "$TEST_TMP/consensus.err")"
+    return 1
+  fi
+
+  # No-consensus case: three distinct answers must fail closed with
+  # E_PUBLIC_IP rather than picking an arbitrary winner. (A perfect tie is
+  # impossible with three endpoints, so distinctness is the fail-closed path
+  # that also exercises the arithmetic comparison branch.)
+  (
+    OPENFLARE_PUBLIC_IPV4=''
+    fetch_public_ipv4_endpoint() {
+      case $1 in
+        *ipify*)     printf '%s\n' '23.94.184.85' ;;
+        *icanhazip*) printf '%s\n' '8.8.8.8' ;;
+        *)           printf '%s\n' '9.9.9.9' ;;
+      esac
+    }
+    assert_not_unacknowledged_nat() { return 0; }
+    detect_public_ipv4
+  ) 2>"$TEST_TMP/ambiguous.err" && rc=0 || rc=$?
+  [[ $rc -ne 0 ]] || {
+    test_fail 'no-consensus detection unexpectedly succeeded'
+    return 1
+  }
+  grep -q 'E_PUBLIC_IP' "$TEST_TMP/ambiguous.err" || {
+    test_fail "no-consensus failure is not the public-IP error: $(cat "$TEST_TMP/ambiguous.err")"
+    return 1
+  }
+  if grep -q 'syntax error' "$TEST_TMP/ambiguous.err"; then
+    test_fail "no-consensus detection emitted arithmetic syntax noise: $(cat "$TEST_TMP/ambiguous.err")"
+    return 1
+  fi
+}
+
+test_installer_forces_deterministic_locale() {
+  test_begin 'installer forces a deterministic locale before input validation'
+  # glibc UTF-8 locales (notably en_US.UTF-8) order punctuation through
+  # collation rather than byte value, silently corrupting bracket ranges like
+  # [!-~] in the input validators. macOS/BSD libc and C.UTF-8 CI images never
+  # reproduce it, so this is a static contract: install.sh must export
+  # LC_ALL=C before sourcing any lib that validates input.
+  local entry=$INSTALLER_ROOT/install.sh
+  local export_line source_line
+  export_line=$(grep -n '^export LC_ALL=C$' "$entry" 2>/dev/null | head -1 | cut -d: -f1 || true)
+  [[ -n $export_line ]] || {
+    test_fail 'install.sh does not export LC_ALL=C'
+    return 1
+  }
+  source_line=$(grep -n '^\. ' "$entry" 2>/dev/null | head -1 | cut -d: -f1 || true)
+  if [[ -n $source_line && $export_line -gt $source_line ]]; then
+    test_fail 'LC_ALL=C export appears after the first lib sourcing'
+    return 1
+  fi
+}
+
 test_exact_release_checkout() {
   test_begin 'exact release checkout uses tags and rejects tracked modifications'
   INSTALLER_DRY_RUN=0
@@ -2950,6 +3025,8 @@ main() {
   test_compose_wait_state_machine
   test_compose_feature_removal_and_traefik_recreate
   test_dry_run_never_chowns_secret_files
+  test_public_ip_consensus_detection
+  test_installer_forces_deterministic_locale
   test_exact_release_checkout
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"

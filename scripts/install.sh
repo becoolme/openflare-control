@@ -5,6 +5,13 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 umask 077
 
+# Locale must be deterministic: glibc UTF-8 locales (notably en_US.UTF-8)
+# order punctuation through collation rather than byte value, which silently
+# corrupts bracket ranges such as [!-~] and every other range-based input
+# validation in the installer. macOS (BSD libc) and C.UTF-8 CI images mask
+# this completely; a stock Ubuntu desktop/server locale does not.
+export LC_ALL=C
+
 OPENFLARE_INSTALLER_VERSION='m2-scaffold'
 # Release packaging replaces this dev marker with the exact OpenFlare release tag
 # in M5. It is deliberately not configurable through the environment.
