@@ -1,10 +1,14 @@
 # Changelog
 
-## 2026-12-01 — 0.8.0-rc.1: one-click installation + git-push deployment (prerelease)
+## 2026-12-02 — 0.8.0-rc.2: one-click installation + git-push deployment (prerelease)
 
 Prerelease for live verification. Stable-version update checks never offer
 this train; it exists to prove the release supply chain and the installer on
-real infrastructure before 0.8.0.
+real infrastructure before 0.8.0. rc.2 supersedes the never-published rc.1
+whose image build failed on the pinned Rust toolchain (upstream bundler
+dependencies now require rustc 1.97+); it also carries two installer fixes
+exposed by the first live dry-run on Ubuntu 24.04 (locale-dependent input
+validation, public-IP consensus arithmetic).
 
 - `install.sh` one-click installer: exact-release checkout, Debian/Ubuntu
   Docker installation, Cloudflare DNS-01 wildcard ACME with preflighted CAA
