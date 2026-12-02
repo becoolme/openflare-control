@@ -318,8 +318,8 @@ async function submitCreate() {
               <input v-model="createName" class="mono" placeholder="users" />
             </label>
             <div style="display: flex; flex-direction: column; gap: 6px">
-              <div class="mono dim" style="font-size: 11px; display: grid; grid-template-columns: 1fr 110px 52px 64px 28px; gap: 6px"><span>column</span><span>type</span><span>pk</span><span>not null</span><span></span></div>
-              <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: 1fr 110px 52px 64px 28px; gap: 6px; align-items: center">
+              <div class="mono dim" style="font-size: 11px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>column</span><span>type</span><span>pk</span><span>not null</span><span></span></div>
+              <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px; align-items: center">
                 <input v-model="col.name" class="mono" placeholder="name" />
                 <select v-model="col.type" class="mono">
                   <option>INTEGER</option><option>TEXT</option><option>REAL</option><option>BLOB</option>

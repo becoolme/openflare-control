@@ -101,15 +101,21 @@
   font-size: 12.5px;
   color: var(--t3);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px 8px;
+  min-width: 0;
 }
 .met .val {
   font-family: 'Geist Mono', monospace;
-  font-size: 21px;
+  font-size: clamp(16px, 1.5vw, 21px);
   font-weight: 500;
   letter-spacing: -0.02em;
-  white-space: nowrap;
+  /* long values (e.g. "5 ms / 50 ms", "1,114,230 ms") wrap instead of
+     spilling out of the card */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .met .val small {
   font-size: 13px;
@@ -120,6 +126,7 @@
   font-family: 'Geist Mono', monospace;
   font-size: 11.5px;
   color: var(--t3);
+  overflow-wrap: anywhere;
 }
 .badge {
   display: inline-flex;

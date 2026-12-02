@@ -342,6 +342,27 @@ body {
   border: 1px solid var(--b1);
   border-radius: 12px;
 }
+.met {
+  overflow: hidden;
+}
+/* Tables never spill past their card: scroll inside it at every width, and
+   let toolbars above them wrap. */
+.card:has(.tbl),
+.card:has(table) {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.card > div[style*='border-bottom'][style*='display: flex'] {
+  flex-wrap: wrap;
+}
+.tbl td .num {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tbl td .nm,
+.tbl td .sm {
+  overflow-wrap: anywhere;
+}
 .h2 {
   font-size: 14px;
   font-weight: 600;

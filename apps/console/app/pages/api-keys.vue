@@ -130,7 +130,7 @@ async function copyToken() {
     <section v-if="showCreate" class="card" style="padding: 16px 18px">
       <h2 style="margin: 0 0 12px; font-size: 15px; font-weight: 600">New API key</h2>
       <form style="display: flex; flex-direction: column; gap: 14px" @submit.prevent="createKey">
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px">
           <label class="sm">Label<input v-model="label" required class="inp" placeholder="ci-deploy"></label>
           <label class="sm">Expires at (optional)<input v-model="expiresAt" type="datetime-local" class="inp"></label>
         </div>

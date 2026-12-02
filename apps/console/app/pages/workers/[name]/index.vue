@@ -65,7 +65,7 @@ const errRate = computed(() => {
       <UiMetricCard label="Versions"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ worker.activeVersionId ? `active ${worker.activeVersionId.slice(0, 24)}` : 'none active' }}</UiMetricFoot></UiMetricCard>
     </div>
 
-    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
+    <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px">
       <section class="card" style="padding: 16px">
         <div class="ch-h"><span class="t">Configuration</span></div>
         <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">

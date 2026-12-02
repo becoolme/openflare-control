@@ -173,7 +173,7 @@ function downloadUrl(job: BackupJob) {
         </UiButton>
       </div>
 
-      <form v-if="showDestForm" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 14px" @submit.prevent="addDestination">
+      <form v-if="showDestForm" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px" @submit.prevent="addDestination">
         <label class="sm">Name<input v-model="destForm.name" required class="inp" placeholder="offsite-r2"></label>
         <label class="sm">Endpoint<input v-model="destForm.endpoint" required class="inp" placeholder="https://<account>.r2.cloudflarestorage.com"></label>
         <label class="sm">Bucket<input v-model="destForm.bucket" required class="inp"></label>
