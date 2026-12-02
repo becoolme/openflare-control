@@ -87,7 +87,10 @@ function writeError(res, status, message) {
     res.destroy()
     return
   }
-  res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+  res.writeHead(status, {
+    'content-type': 'text/plain; charset=utf-8',
+    'cache-control': 'no-store',
+  })
   res.end(message)
 }
 
@@ -104,7 +107,11 @@ function resolveOrError(resolve, hostHeader, res) {
   }
   const resolution = resolve(host)
   if (resolution.kind === 'unwired') {
-    writeError(res, 503, `cell-router: worker is placed in cell ${resolution.cellId} which has no edge endpoint\n`)
+    writeError(
+      res,
+      503,
+      `cell-router: worker is placed in cell ${resolution.cellId} which has no edge endpoint\n`
+    )
     return null
   }
   if (resolution.kind === 'no-fallback') {
@@ -119,9 +126,9 @@ function resolveOrError(resolve, hostHeader, res) {
  * routeIndex.resolveUpstream for the incumbent table.
  */
 /**
- * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number } }, idleTimeoutMs: number, logger?: typeof console }} opts
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number } }, idleTimeoutMs: number }} opts
  */
-export function createHttpHandler({ resolve, idleTimeoutMs, logger = console }) {
+export function createHttpHandler({ resolve, idleTimeoutMs }) {
   /**
    * @param {object} req node IncomingMessage
    * @param {object} res node ServerResponse
@@ -172,9 +179,9 @@ export function createHttpHandler({ resolve, idleTimeoutMs, logger = console }) 
  * idle WS is a legitimate state for hibernated workers.
  */
 /**
- * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number } }, logger?: typeof console }} opts
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number } } }} opts
  */
-export function createUpgradeHandler({ resolve, logger = console }) {
+export function createUpgradeHandler({ resolve }) {
   /**
    * @param {object} req node IncomingMessage
    * @param {object} socket node net.Socket
@@ -193,7 +200,9 @@ export function createUpgradeHandler({ resolve, logger = console }) {
       socket.destroy()
       return
     }
-    const { host: upHost, port } = /** @type {{ host: string, port: number }} */ (resolution.endpoint)
+    const { host: upHost, port } = /** @type {{ host: string, port: number }} */ (
+      resolution.endpoint
+    )
     const upstream = net.connect({ host: upHost, port })
     upstream.once('connect', () => {
       const headers = forwardHeaders(req.headers, req.socket.remoteAddress)

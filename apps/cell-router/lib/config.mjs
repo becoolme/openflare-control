@@ -64,8 +64,20 @@ export function loadConfig(env = process.env) {
     edgeToken,
     fallbackCell,
     port,
-    pollIntervalMs: integerInRange(env.EDGE_POLL_INTERVAL_MS, 'EDGE_POLL_INTERVAL_MS', 2000, 250, 60_000),
-    fetchTimeoutMs: integerInRange(env.EDGE_FETCH_TIMEOUT_MS, 'EDGE_FETCH_TIMEOUT_MS', 5000, 500, 30_000),
+    pollIntervalMs: integerInRange(
+      env.EDGE_POLL_INTERVAL_MS,
+      'EDGE_POLL_INTERVAL_MS',
+      2000,
+      250,
+      60_000
+    ),
+    fetchTimeoutMs: integerInRange(
+      env.EDGE_FETCH_TIMEOUT_MS,
+      'EDGE_FETCH_TIMEOUT_MS',
+      5000,
+      500,
+      30_000
+    ),
     // Idle socket timeout for proxied HTTP traffic. WebSocket tunnels are
     // exempt: their liveness is the worker/protocol's concern, and killing
     // idle-but-healthy hibernated sockets would break the WS hibernation
