@@ -381,7 +381,7 @@ onMounted(() => {
       <UiMetricCard label="Requests" hint="24h"><template #value>{{ metricsUnavailable ? '—' : metrics?.requests ?? '—' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : metrics ? `from the ${metrics.source} source` : 'metrics unavailable' }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Error rate" hint="24h"><template #value>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${metrics?.errors ?? '—'} errors` }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Latency p50 / p99" hint="24h"><template #value>{{ metricsUnavailable ? '—' : `${fmtMs(metrics?.latency.p50)} / ${fmtMs(metrics?.latency.p99)}` }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'worker wall time' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="CPU / wakes" hint="24h"><template #value>{{ metricsUnavailable || metrics?.cpuMs === null || metrics?.cpuMs === undefined ? '—' : metrics.cpuMs + ' ms' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${metrics?.launches?.ready ?? '—'} launches · ${metrics?.coldStarts ?? '—'} wakes` }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="CPU / wakes" hint="24h"><template #value>{{ metricsUnavailable || metrics?.cpuMs === null || metrics?.cpuMs === undefined ? '—' : metrics.cpuMs.toLocaleString() + ' ms' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${metrics?.launches?.ready ?? '—'} launches · ${metrics?.coldStarts ?? '—'} wakes` }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <section class="card" style="padding: 0; position: relative">
@@ -440,7 +440,7 @@ onMounted(() => {
 
     <section class="card" style="padding: 16px">
       <div class="ch-h"><span class="t">Start from a template</span><span class="muted" style="font-size: 12.5px">creates a real, deployed worker</span></div>
-      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px">
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
         <button
           v-for="t in templates"
           :key="t.key"
