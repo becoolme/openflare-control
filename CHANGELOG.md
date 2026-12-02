@@ -7,7 +7,7 @@
   plus `GET .../analytics/ops/:opId` and the filtered list for readback.
   Results arrive inline in the op outcome; clients normally long-poll the
   generic `/ops/:opId?waitMs=` endpoint.
-- Contract pin `OPENFLARE_CONTRACT_REV` advances to `0650d5f` (OpenFlare
+- Contract pin `OPENFLARE_CONTRACT_REV` advances to `6305e04` (OpenFlare
   #222 + #223 — parquet object-store sync, cell-side DataFusion execution
   with structural tenant isolation, `of analytics query`).
 
