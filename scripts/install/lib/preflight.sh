@@ -145,7 +145,10 @@ preflight_clock() {
   installer_prepare_tls_ca_bundle_or_die
   headers=$(curl -sS -I --connect-timeout 5 --max-time 10 "${INSTALLER_CURL_CA_ARGS[@]}" 'https://github.com/' 2>"$err") || \
     die_unavailable 'E_PREFLIGHT_CLOCK' 'unable to verify system clock against GitHub HTTPS Date header'
-  http_date=$(printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="date:" {sub(/^[^:]*:[[:space:]]*/,""); print; exit}')
+  # No early exit in awk: exiting after the first match SIGPIPEs tr under
+  # pipefail on exactly the wrong scheduling (observed intermittently on a
+  # Linux host). Consume the whole stream and print only the first hit.
+  http_date=$(printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="date:" && !found {sub(/^[^:]*:[[:space:]]*/,""); print; found=1}')
   [[ -n $http_date ]] || die_unavailable 'E_PREFLIGHT_CLOCK' 'GitHub response did not contain a Date header'
   remote_epoch=$(date -u -d "$http_date" +%s 2>/dev/null) || \
     die_unavailable 'E_PREFLIGHT_CLOCK' 'unable to parse remote Date header'
