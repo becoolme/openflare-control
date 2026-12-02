@@ -942,3 +942,15 @@ update plane_queues q set http_max_retries=coalesce((
 ),3) where q.http_max_retries is null;
 alter table plane_queues alter column http_max_retries set default 3;
 alter table plane_queues alter column http_max_retries set not null;
+-- R2 public access: buckets can expose objects over HTTP through a
+-- plane-synthesized system worker. Domains are desired state; the worker's
+-- hostname claims are materialized from them whenever public access or any
+-- domain exists.
+alter table plane_r2_buckets add column if not exists public_access boolean not null default false;
+create table if not exists plane_r2_bucket_domains (
+  bucket_name text not null references plane_r2_buckets(bucket_name) on delete cascade,
+  hostname text not null,
+  created_at timestamptz not null default now(),
+  primary key (bucket_name, hostname)
+);
+create unique index if not exists plane_r2_bucket_domains_hostname on plane_r2_bucket_domains(hostname);

@@ -441,7 +441,7 @@ async function assertAssetBindingsInTransaction(
  * same admission validation/fingerprint/resource-reference pipeline as the
  * management deploy endpoints rather than a divergent copy.
  */
-async function createVersionInTransaction(
+export async function createVersionInTransaction(
   deps: AdminDeps,
   workerId: string,
   body: VersionBody,
@@ -1132,6 +1132,15 @@ async function activateVersionWithVarsAndPublish(
   return mutation.revision
 }
 
+/** System workers (r2 public access and future plane-owned infrastructure)
+ * live in the reserved sys- namespace. They are fully managed by the plane:
+ * user-driven deploys, activation or deletion would silently break the
+ * feature they implement, so the mutation endpoints reject them. */
+function assertNotSystemWorker(name: string): void {
+  if (name.startsWith('sys-'))
+    throw new VrtControlError(403, 'This Worker is managed by the platform')
+}
+
 export function registerWorkers(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/limits', async (c) => {
     const { cellId, teamId, name } = c.req.param()
@@ -1198,6 +1207,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
          from plane_workers w
          left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
         where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
+          and w.name not like 'sys-\\%'
         order by w.team_id, w.name`,
       [cell, team ?? null]
     )
@@ -1240,6 +1250,8 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       throw new VrtControlError(400, 'A template requires a creation key and a single source')
     if (body.template === 'kv-d1' && body.name.length > 60)
       throw new VrtControlError(400, 'KV + D1 Worker names must be at most 60 characters')
+    if (body.name.startsWith('sys-'))
+      throw new VrtControlError(400, 'The sys- name prefix is reserved')
     const mainModule = body.entrypoint ?? (body.template ? 'main.js' : 'src/index.ts')
     const compatibilityDate = body.compatibilityDate ?? '2025-01-01'
     assertWorkerCompatibility(compatibilityDate, [])
@@ -1549,6 +1561,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name', async (c) => {
+    assertNotSystemWorker(c.req.param('name'))
     const { cellId: cell, teamId: team, name } = c.req.param()
     const id = workerId(team, name)
     const mutation = await mutateCellAndPublish(
@@ -1834,6 +1847,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
   ]
   app.on('POST', deployPaths, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
+    assertNotSystemWorker(name)
     const id = workerId(team, name)
     const fromTemplate = c.req.path.endsWith('/template-deployment')
     const [worker] = await rows(
