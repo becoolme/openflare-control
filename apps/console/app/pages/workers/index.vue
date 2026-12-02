@@ -138,6 +138,11 @@ const templates: WorkerTemplate[] = [
     blurb: '302 by path map',
   },
   {
+    key: 'cron',
+    title: 'Cron job',
+    blurb: 'scheduled() every 5 min · logs',
+  },
+  {
     key: 'kv-d1',
     title: 'KV + D1',
     blurb: 'KV counter · D1 notes api',
