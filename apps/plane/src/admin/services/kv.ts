@@ -24,10 +24,15 @@ const KV_KINDS = [
   'KV_BULK_DELETE',
 ] as const
 
+const kvKey = z
+  .string()
+  .min(1)
+  .refine((key) => key !== '.' && key !== '..' && Buffer.byteLength(key, 'utf8') <= 512)
+
 function kvPutEntry(input: unknown, label = 'entry'): Record<string, unknown> {
   const entry = parse(
     z.object({
-      key: z.string().min(1),
+      key: kvKey,
       value: z.string(),
       expiration: z.number().int().positive().safe().optional(),
       expirationTtl: z.number().int().min(60).safe().optional(),
@@ -54,12 +59,10 @@ function kvCellPayload(
   kind: (typeof KV_KINDS)[number],
   payload: Record<string, unknown>
 ): Record<string, unknown> {
-  const key = typeof payload.key === 'string' && payload.key ? payload.key : null
   switch (kind) {
     case 'KV_GET':
     case 'KV_DELETE':
-      if (!key) throw new VrtControlError(400, 'key is required')
-      return { key }
+      return parse(z.object({ key: kvKey }), payload)
     case 'KV_PUT': {
       return kvPutEntry(payload)
     }
@@ -71,15 +74,7 @@ function kvCellPayload(
       return out
     }
     case 'KV_BULK_DELETE': {
-      if (
-        !Array.isArray(payload.keys) ||
-        !payload.keys.length ||
-        payload.keys.length > 1000 ||
-        payload.keys.some((k) => typeof k !== 'string' || !k)
-      ) {
-        throw new VrtControlError(400, 'keys must be an array of strings')
-      }
-      return { keys: payload.keys }
+      return parse(z.object({ keys: z.array(kvKey).min(1).max(1000) }), payload)
     }
     case 'KV_BULK_PUT': {
       if (

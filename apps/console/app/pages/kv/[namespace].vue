@@ -130,7 +130,7 @@ async function submitBulk() {
   } else if (op) useToasts().err(op.error ?? `Batch ${op.status}`)
 }
 async function submitAdd() {
-  if (!addKey.value.trim()) return
+  if (!addKey.value.length) return
   let meta: unknown
   try { if (metadata.value.trim()) meta = JSON.parse(metadata.value) } catch { useToasts().err('Invalid metadata JSON'); return }
   const op = await runOp('KV_PUT', { key: addKey.value, value: addValue.value, expirationTtl: ttl.value ? Number(ttl.value) : undefined, metadata: meta })
@@ -207,7 +207,7 @@ const fmtBytes = (n?: number) => (n === undefined ? '—' : n < 1024 ? `${n} B` 
         <tbody>
           <tr v-if="listState === 'pending'"><td colspan="4" class="muted" style="padding: 16px">Listing keys…</td></tr>
           <tr v-else-if="listState === 'error'"><td colspan="4" style="padding: 16px; color: var(--err)">{{ listNote }}</td></tr>
-          <tr v-else-if="keys.length === 0"><td colspan="4" class="muted" style="padding: 16px">No keys{{ prefix ? ` with prefix "${prefix}"` : '' }}.</td></tr>
+          <tr v-else-if="keys.length === 0 && !nextCursor"><td colspan="4" class="muted" style="padding: 16px">No keys{{ appliedPrefix ? ` with prefix "${appliedPrefix}"` : '' }}.</td></tr>
           <tr v-for="k in keys" :key="k.name">
             <td><a href="#" class="mono" style="color: var(--accent)" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
             <td class="num dim" style="text-align: right">{{ fmtBytes(k.bytes) }}</td>
@@ -256,7 +256,7 @@ const fmtBytes = (n?: number) => (n === undefined ? '—' : n < 1024 ? `${n} B` 
         <div class="dlg" role="dialog" style="width: 480px">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Add key</div>
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitAdd">
-            <input v-model="addKey" placeholder="key name" autofocus class="mono" />
+            <input v-model="addKey" required placeholder="key name" autofocus class="mono" />
             <label>TTL (seconds) <input v-model="ttl" type="number" min="60" step="1" class="inp"></label>
             <label>Metadata (JSON) <textarea v-model="metadata" class="inp" /></label>
             <textarea v-model="addValue" placeholder="value" rows="6" class="mono" />

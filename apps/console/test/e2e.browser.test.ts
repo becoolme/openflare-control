@@ -2131,7 +2131,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       .first()
       .click()
     await visible(page, '.dlg')
-    await page.getByPlaceholder('key name', { exact: true }).fill('browser-key')
+    await page.getByPlaceholder('key name', { exact: true }).fill('   ')
     await page.getByPlaceholder('value', { exact: true }).fill('written-by-chromium')
     await page.locator('.dlg button[type="submit"]').last().click()
     // no cell is connected in this harness — the page must say so honestly,
