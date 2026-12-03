@@ -203,6 +203,8 @@ export class JobStore {
 export function serializeJob(job, { logTail = 200 } = {}) {
   return {
     ...jobSummary(job),
+    kind: job?.kind ?? 'update',
+    edgeModeTarget: job?.edgeModeTarget ?? null,
     result: job?.result ?? null,
     imageDigests: job?.imageDigests ?? null,
     rollback: job?.rollback ?? null,

@@ -14,6 +14,7 @@ import { isAbsolute, join } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import { setImmediate } from 'node:timers'
 import { evaluateTargetAdmission } from './lib/admission.mjs'
+import { edgeModeState, normalizeEdgeMode, performEdgeModeSwitch } from './lib/edgeMode.mjs'
 import { JobStore, jobSummary, serializeJob } from './lib/jobs.mjs'
 import { queryReleaseUpdate, UpdateCheckError } from './lib/registry.mjs'
 import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
@@ -162,6 +163,16 @@ function supportFor(versionInfo) {
   return { supported: true, reason: null }
 }
 
+async function edgeModePayload() {
+  try {
+    const envText = await readFile(envFile, 'utf8')
+    const state = edgeModeState(envText)
+    return { mode: state.mode, baseDomain: state.baseDomain, available: true }
+  } catch {
+    return { mode: null, baseDomain: null, available: false }
+  }
+}
+
 async function statusPayload() {
   const versionInfo = await currentVersionInfo()
   const lastCheck = await readLastCheck()
@@ -178,6 +189,7 @@ async function statusPayload() {
   return {
     enabled: true,
     mode: 'git-checkout-compose',
+    edgeMode: await edgeModePayload(),
     registry,
     currentVersion: versionInfo.version,
     currentVersionSource: versionInfo.source,
@@ -275,6 +287,57 @@ const server = createServer(async (req, res) => {
         notice:
           'interruption acknowledged: by this acknowledgment the operator asserts they have manually inspected the deployment and repaired or verified its state; the updater does not and cannot verify that. The job keeps its INTERRUPTED status as truthful history but no longer blocks new updates.',
       })
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/edge-mode') {
+      const body = await readJsonBody(req)
+      // The same unresolved-interruption gate as release updates: a job that
+      // died mid-convergence means the deployment may be half-applied, and no
+      // further infrastructure mutation may stack on top of that unknown.
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} was interrupted mid-update — inspect and repair the deployment, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before switching edge mode.`
+        )
+        return
+      }
+      const targetMode = normalizeEdgeMode(body.mode)
+      if (!targetMode) {
+        fail(res, 400, 'MODE_INVALID', 'mode must be proxied or dns-only')
+        return
+      }
+      if (body.confirmMode !== targetMode) {
+        fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmMode must exactly match mode')
+        return
+      }
+      if (starting || (await store.active())) {
+        fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or edge-mode job is already active')
+        return
+      }
+      starting = true
+      try {
+        const versionInfo = await currentVersionInfo()
+        const job = await store.create(versionInfo.version ?? 'unknown')
+        job.kind = 'edge-mode'
+        job.edgeModeTarget = targetMode
+        await store.save(job)
+        setImmediate(() => {
+          void performEdgeModeSwitch(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            configRoot: configRoot ?? '/var/lib/openflare',
+            targetMode,
+          })
+        })
+        ok(res, { job: serializeJob(job) }, 202)
+      } finally {
+        starting = false
+      }
       return
     }
 
