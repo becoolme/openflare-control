@@ -55,6 +55,25 @@ installer_acquire_install_lock() {
   local staging="$lockpath.$$.tmp"
   local holder_pid='' attempt
 
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    # Dry-run promises no host changes, and a mutation-free run has nothing
+    # to protect: creating the config root or a lock file would itself break
+    # that promise on a fresh host. The check stays read-only — a lock held
+    # by a live installer still fails the run, because a plan drawn from
+    # state a concurrent mutation is rewriting is no plan at all — but a
+    # stale lock is left in place rather than reclaimed.
+    if [[ -d $lockpath ]]; then
+      holder_pid=$(cat "$lockpath/pid" 2>/dev/null || printf '')
+    elif [[ -e $lockpath ]]; then
+      holder_pid=$(cat "$lockpath" 2>/dev/null || printf '')
+    fi
+    if [[ $holder_pid =~ ^[0-9]+$ ]] && kill -0 "$holder_pid" 2>/dev/null; then
+      die_input 'E_INSTALL_LOCK' "another installer run (pid $holder_pid) holds $lockpath; wait for it to finish before rehearsing a plan"
+    fi
+    log_verbose 'dry-run: read-only install lock check complete'
+    return 0
+  fi
+
   if ! mkdir -p -- "$OPENFLARE_CONFIG_ROOT" 2>/dev/null; then
     # Permission problems surface with proper errors in prepare_config_layout;
     # a lock we cannot create must not mask the real failure here.

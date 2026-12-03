@@ -1270,6 +1270,7 @@ run_mocked_full_dry_run() {
 test_full_dry_run_enumerates_integration_gaps() {
   test_begin 'full dry-run enumerates integration gaps instead of pretending success'
   set_valid_inputs
+  use_isolated_install_paths full-dry-run
   INSTALLER_STAGE=install
   INSTALLER_DRY_RUN=1
   OPENFLARE_INSTALLER_RELEASE_TAG=dev
@@ -1303,6 +1304,13 @@ test_full_dry_run_enumerates_integration_gaps() {
       return 1
     fi
   done
+
+  # The dry-run promise is no host changes: the full rehearsal must not
+  # leave even an empty config root (or a lock inside it) behind.
+  [[ ! -e $OPENFLARE_CONFIG_ROOT ]] || {
+    test_fail "full dry-run mutated the host: $OPENFLARE_CONFIG_ROOT exists"
+    return 1
+  }
 }
 
 
@@ -2702,34 +2710,81 @@ test_installer_forces_deterministic_locale() {
 }
 
 test_release_checkout_normalizes_permissions() {
-  test_begin 'exact release checkout normalizes umask-077 permissions for containers'
+  test_begin 'checkout permission normalization covers git-tracked content only and never untracked secrets'
   # The installer runs with umask 077, so a fresh git clone leaves files
   # mode 600 and directories 700. Non-root container users (worker-dns et
-  # al.) bind-mount checkout content and fail with permission denied — only
-  # visible on a real host because every test harness runs with umask 022.
-  local fn
-  fn=$(sed -n '/release_checkout_exact_tag_or_die()/,/^}/p' "$INSTALLER_ROOT/install/lib/release.sh")
-  # Behavioral: a file cloned under umask 077 must end up group/other
-  # readable after the normalization the checkout path applies.
-  local probe=$TEST_TMP/perm-probe
-  mkdir -p "$probe"
-  (umask 077; printf 'x\n' >"$probe/file"; mkdir "$probe/dir")
-  chmod -R a+rX "$probe"
-  local mode_file mode_dir
-  mode_file=$(file_mode "$probe/file")
-  mode_dir=$(file_mode "$probe/dir")
-  [[ $mode_file == 644 && $mode_dir == 755 ]] || {
-    test_fail "a+rX normalization yields file=$mode_file dir=$mode_dir, want 644/755"
+  # al.) bind-mount checkout content and fail with permission denied. But
+  # the checkout is not exclusively public content: legacy migrations leave
+  # an untracked mode-0600 .env with master secrets and untracked
+  # .aio-config/secrets material inside it. Normalization must reach every
+  # tracked file and its parent directories while leaving untracked content
+  # byte-for-byte untouched.
+  use_isolated_install_paths permnorm
+  INSTALLER_TMPDIR="$TEST_TMP/permnorm-work"
+  mkdir -p "$INSTALLER_TMPDIR"
+  git init -q "$OPENFLARE_INSTALL_DIR"
+
+  (
+    umask 077
+    mkdir -p "$OPENFLARE_INSTALL_DIR/nested/deep"
+    printf 'public\n' >"$OPENFLARE_INSTALL_DIR/tracked.txt"
+    printf 'public\n' >"$OPENFLARE_INSTALL_DIR/nested/name with space.txt"
+    printf 'public\n' >"$OPENFLARE_INSTALL_DIR/nested/deep/tracked.sh"
+    chmod 700 "$OPENFLARE_INSTALL_DIR/nested/deep/tracked.sh"
+    printf 'master-secret\n' >"$OPENFLARE_INSTALL_DIR/.env"
+    chmod 600 "$OPENFLARE_INSTALL_DIR/.env"
+    mkdir -p "$OPENFLARE_INSTALL_DIR/.aio-config/secrets"
+    printf 'postgresql://secret\n' >"$OPENFLARE_INSTALL_DIR/.aio-config/secrets/database_url"
+    chmod 600 "$OPENFLARE_INSTALL_DIR/.aio-config/secrets/database_url"
+  )
+  # A tracked symlink into untracked secret material must not become a chmod
+  # vector: symlinks carry no permission bits of their own.
+  ln -s .env "$OPENFLARE_INSTALL_DIR/tracked-link"
+  git -C "$OPENFLARE_INSTALL_DIR" add tracked.txt 'nested/name with space.txt' nested/deep/tracked.sh tracked-link
+  git -C "$OPENFLARE_INSTALL_DIR" -c user.name=Test -c user.email=test@example.com commit -qm fixture
+
+  release_normalize_checkout_permissions_or_die
+
+  assert_eq 644 "$(file_mode "$OPENFLARE_INSTALL_DIR/tracked.txt")" 'tracked file is world-readable' || return 1
+  assert_eq 644 "$(file_mode "$OPENFLARE_INSTALL_DIR/nested/name with space.txt")" 'tracked file with whitespace in its name is world-readable' || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_INSTALL_DIR/nested/deep/tracked.sh")" 'tracked executable keeps its execute bit' || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_INSTALL_DIR/nested")" 'tracked parent directory is traversable' || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_INSTALL_DIR/nested/deep")" 'nested tracked parent directory is traversable' || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_INSTALL_DIR")" 'checkout top-level directory is traversable' || return 1
+  assert_eq 600 "$(file_mode "$OPENFLARE_INSTALL_DIR/.env")" 'untracked secret env keeps mode 0600' || return 1
+  assert_eq 700 "$(file_mode "$OPENFLARE_INSTALL_DIR/.aio-config")" 'untracked secret directory is not opened' || return 1
+  assert_eq 700 "$(file_mode "$OPENFLARE_INSTALL_DIR/.aio-config/secrets")" 'untracked nested secret directory is not opened' || return 1
+  assert_eq 600 "$(file_mode "$OPENFLARE_INSTALL_DIR/.aio-config/secrets/database_url")" 'untracked database_url secret keeps mode 0600' || return 1
+  [[ -L $OPENFLARE_INSTALL_DIR/tracked-link ]] || {
+    test_fail 'tracked symlink was replaced during normalization'
     return 1
   }
+
+  # Enumeration failure is fail-closed: a non-checkout must die rather than
+  # fall back to any recursive normalization.
+  local not_a_repo="$TEST_TMP/permnorm-not-a-repo"
+  mkdir -p "$not_a_repo"
+  printf 'secret\n' >"$not_a_repo/untracked-secret"
+  chmod 600 "$not_a_repo/untracked-secret"
+  local saved_install_dir=$OPENFLARE_INSTALL_DIR
+  OPENFLARE_INSTALL_DIR=$not_a_repo
+  expect_failure_with 'E_CHECKOUT' release_normalize_checkout_permissions_or_die || return 1
+  OPENFLARE_INSTALL_DIR=$saved_install_dir
+  assert_eq 600 "$(file_mode "$not_a_repo/untracked-secret")" 'failed enumeration changed no permissions' || return 1
+
   # Static contract: the normalization must run inside the checkout flow
-  # after the exact tag checkout completes.
+  # after the exact tag checkout completes, and no recursive chmod fallback
+  # may survive anywhere in the release module.
   local flow
   flow=$(sed -n '/release_fetch_tag_or_die/,/exact release checkout ready/p' "$INSTALLER_ROOT/install/lib/release.sh")
-  [[ $flow == *'chmod -R a+rX'* ]] || {
-    test_fail 'checkout flow does not normalize permissions with chmod -R a+rX'
+  [[ $flow == *'release_normalize_checkout_permissions_or_die'* ]] || {
+    test_fail 'checkout flow does not invoke the tracked-only permission normalization'
     return 1
   }
+  if grep -q 'chmod -R' "$INSTALLER_ROOT/install/lib/release.sh"; then
+    test_fail 'release module still contains a recursive chmod'
+    return 1
+  fi
 }
 
 test_exact_release_checkout() {
@@ -2758,7 +2813,13 @@ test_exact_release_checkout() {
   assert_eq one "$(cat "$checkout/file.txt")" 'tag content checked out' || return 1
 
   printf 'untracked\n' >"$checkout/untrusted-artifact"
+  chmod 600 "$checkout/untrusted-artifact"
   ensure_exact_release_checkout
+  # The repeat-install normalization pass must open up tracked content for
+  # non-root container users while leaving the untracked artifact exactly as
+  # restrictive as the operator left it.
+  assert_eq 644 "$(file_mode "$checkout/file.txt")" 'tracked checkout file is world-readable after repeat install' || return 1
+  assert_eq 600 "$(file_mode "$checkout/untrusted-artifact")" 'untracked artifact keeps mode 0600 after repeat install' || return 1
 
   printf 'dirty\n' >"$checkout/file.txt"
   expect_failure_with 'E_CHECKOUT_DIRTY' ensure_exact_release_checkout || return 1
@@ -3040,6 +3101,112 @@ test_edge_postcheck_hairpin_fallback_is_explicit() {
     test_fail 'origin-local probe worker HTTPS request missing'; return 1; }
 }
 
+test_plane_api_base_is_loopback_only() {
+  test_begin 'plane API base override is loopback-only and never carries the admin token elsewhere'
+  # Every plane probe request attaches SECRET_PLANE_ADMIN_TOKEN as a bearer
+  # credential, and the installer advises sudo -E — so a base URL surviving
+  # in the operator environment is a token exfiltration vector unless it is
+  # pinned to loopback. The mock-server contract used throughout the edge
+  # post-check tests (127.0.0.1) must keep working.
+  setup_edge_postcheck_mocks
+  : >"$TEST_TMP/plane-base-urls.log"
+
+  plane_probe_with_base() (
+    INSTALLER_PLANE_API_BASE=$1
+    edge_plane_api_request GET /api/v1/teams
+  )
+
+  local base
+  for base in \
+    'http://evil.example.com' \
+    'http://127.0.0.1@evil.example.com' \
+    'http://169.254.169.254/latest/meta-data' \
+    'http://127.0.0.1.evil.example.com' \
+    '127.0.0.1:8787'; do
+    expect_failure_with 'E_PLANE_API_BASE' plane_probe_with_base "$base" || return 1
+  done
+  # The rejection happens before curl is even invoked: the mock edge_curl
+  # logs every request it sees, and it must have seen none.
+  [[ ! -s $EDGE_MOCK_LOG ]] || {
+    test_fail "a rejected base still reached curl: $(cat "$EDGE_MOCK_LOG")"
+    return 1
+  }
+
+  (
+    edge_curl() {
+      local arg last=''
+      for arg in "$@"; do last=$arg; done
+      printf '%s\n' "$last" >>"$TEST_TMP/plane-base-urls.log"
+      printf '200'
+    }
+    INSTALLER_PLANE_API_BASE='http://127.0.0.1:8787' edge_plane_api_request GET /api/v1/teams >/dev/null
+    INSTALLER_PLANE_API_BASE='http://localhost:9999' edge_plane_api_request GET /api/v1/teams >/dev/null
+    INSTALLER_PLANE_API_BASE='http://[::1]:8787' edge_plane_api_request GET /api/v1/teams >/dev/null
+    INSTALLER_PLANE_API_BASE='http://LOCALHOST:8787' edge_plane_api_request GET /api/v1/teams >/dev/null
+  ) 2>"$TEST_TMP/plane-base-accept.err" || {
+    test_fail "loopback base rejected: $(cat "$TEST_TMP/plane-base-accept.err")"
+    return 1
+  }
+  assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://127.0.0.1:8787/api/v1/teams' || return 1
+  assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://localhost:9999/api/v1/teams' || return 1
+  assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://[::1]:8787/api/v1/teams' || return 1
+  assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://LOCALHOST:8787/api/v1/teams' || return 1
+  unset -f plane_probe_with_base
+}
+
+test_dry_run_install_lock_is_read_only() {
+  test_begin 'dry-run install lock check creates nothing and still reports live contention'
+  # Dry-run promises no host changes, and a mutation-free rehearsal has
+  # nothing to protect: acquiring the persistent lock would itself be the
+  # first host mutation on a fresh host. The check degrades to read-only —
+  # a live holder is still fatal because any plan drawn from state a
+  # concurrent installer is rewriting is no plan at all.
+  use_isolated_install_paths drylock
+
+  if ! (
+    INSTALLER_DRY_RUN=1
+    installer_acquire_install_lock
+  ) 2>"$TEST_TMP/drylock-fresh.err"; then
+    test_fail "dry-run lock check failed on a fresh host: $(cat "$TEST_TMP/drylock-fresh.err")"
+    return 1
+  fi
+  [[ ! -e $OPENFLARE_CONFIG_ROOT ]] || {
+    test_fail 'dry-run lock acquisition created the config root on a fresh host'
+    return 1
+  }
+
+  # A live holder under either the current file layout or the legacy
+  # directory layout is still reported as contention.
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  printf '%s\n' "$$" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+  INSTALLER_DRY_RUN=1
+  expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
+
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  printf '%s\n' "$$" >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  rmdir -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+
+  # A stale lock neither blocks the rehearsal nor gets reclaimed: read-only
+  # means the dead lock is exactly where the failed run left it.
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+  if ! (
+    INSTALLER_DRY_RUN=1
+    installer_acquire_install_lock
+  ) 2>"$TEST_TMP/drylock-stale.err"; then
+    test_fail "dry-run was blocked by a stale lock: $(cat "$TEST_TMP/drylock-stale.err")"
+    return 1
+  fi
+  [[ -f $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
+    test_fail 'dry-run reclaimed the stale lock instead of treating it as read-only'
+    return 1
+  }
+  assert_eq 999999 "$(cat "$OPENFLARE_CONFIG_ROOT/.install.lock")" 'stale lock content unchanged by dry-run' || return 1
+  INSTALLER_DRY_RUN=0
+}
+
 main() {
   test_cli_precedence
   test_validation_and_normalization
@@ -3087,6 +3254,8 @@ main() {
   test_edge_postcheck_unknown_exact_certificate_fails_closed
   test_edge_postcheck_residual_cleanup_warning_is_explicit
   test_edge_postcheck_hairpin_fallback_is_explicit
+  test_plane_api_base_is_loopback_only
+  test_dry_run_install_lock_is_read_only
   test_install_lock_concurrency_and_stale_reclaim
   test_compose_wait_state_machine
   test_compose_feature_removal_and_traefik_recreate
