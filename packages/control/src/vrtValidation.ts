@@ -467,7 +467,7 @@ export const VRT_ROUTE_LABEL_BLOCKLIST: ReadonlySet<string> = new Set([
   'abuse',
   'noc',
   'security',
-  'vibeploy',
+  'openflare',
   'vrt',
   'wdl',
   'gateway',
