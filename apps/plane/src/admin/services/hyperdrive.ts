@@ -186,6 +186,48 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { credentialConfigured: true } })
   })
 
+  // Workers whose versions bind this config — the same reference set that
+  // blocks deletion, with whether the active version is among them.
+  app.get('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/workers', async (c) => {
+    const cell = c.req.param('cellId')
+    const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
+    const [exists] = await rows(
+      deps,
+      'select 1 from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
+      [hyperdriveId, cell]
+    )
+    if (!exists) throw new VrtControlError(404, 'Hyperdrive not found')
+    const list = await rows(
+      deps,
+      `select w.id as worker_id, w.name, w.team_id,
+              bool_or(v.version_id = w.active_version_id) as active,
+              coalesce(array_agg(distinct binding->>'name')
+                filter (where binding->>'name' is not null), '{}') as binding_names
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and binding->>'type'='HYPERDRIVE'
+          and binding->>'resourceId'=$2
+        group by w.id, w.name, w.team_id
+        order by w.team_id, w.name`,
+      [cell, `vrtdb:${hyperdriveId}`]
+    )
+    return c.json({
+      data: {
+        workers: list.map((r) => ({
+          workerId: String(r.worker_id),
+          name: String(r.name),
+          teamId: String(r.team_id),
+          active: r.active === true,
+          bindingNames: (r.binding_names as string[] | null) ?? [],
+        })),
+      },
+    })
+  })
+
   // The binding carries only a server-minted identity; credential material is
   // write-only here and is exposed solely through the cell render-inputs channel.
   app.get('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/binding', async (c) => {
