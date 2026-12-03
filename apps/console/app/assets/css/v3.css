@@ -18,7 +18,8 @@
   border-bottom: 1px solid var(--b1);
   vertical-align: middle;
 }
-.tbl tbody tr:last-child td {
+.tbl tbody tr:last-child td,
+.tbl tbody tr:last-child th {
   border-bottom: 0;
 }
 .tbl tbody tr:hover td {
