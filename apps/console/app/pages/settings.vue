@@ -593,13 +593,17 @@ onBeforeUnmount(stopPolling)
             <p class="muted" style="font-size: 13px; margin: 0">
               The wildcard DNS record for <span class="mono">*.{{ edgeMode?.baseDomain }}</span> is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.
             </p>
-            <p class="muted" style="font-size: 13px; margin: 0">
-              <template v-if="edgeTargetMode === 'proxied'">
-                After the switch, worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.
-              </template>
-              <template v-else>
-                After the switch, worker hostnames resolve directly to this server's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.
-              </template>
+            <p v-if="edgeTargetMode === 'proxied'" class="muted" style="font-size: 13px; margin: 0">
+              After the switch, worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.
+            </p>
+            <p v-else class="muted" style="font-size: 13px; margin: 0">
+              After the switch, worker hostnames resolve directly to this server's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.
+            </p>
+            <p
+              v-if="edgeTargetMode === 'proxied'"
+              style="font-size: 13px; margin: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn)"
+            >
+              Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be <strong>Full</strong> or <strong>Full (strict)</strong>. On Flexible, Cloudflare connects to this server over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.
             </p>
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span class="muted">Type <span class="mono">{{ edgeTargetMode }}</span> to confirm</span>
