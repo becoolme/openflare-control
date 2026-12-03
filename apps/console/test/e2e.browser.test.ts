@@ -2060,6 +2060,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
     })
     const staleRedeploy = gitSection.getByRole('button', { name: /^redeploy$/i })
     await staleRedeploy.waitFor({ state: 'visible', timeout: 10_000 })
+    // Redeploy stays disabled until the installation list has loaded; wait
+    // for it to be clickable before pulling the binding out from under it
+    await expect.poll(() => staleRedeploy.isEnabled(), { timeout: 15_000 }).toBe(true)
     await api(harness.consolePort, 'PUT', `${scoped}/binding`, {
       installationId,
       repository: `OpenFlare-Test/${repo}`,
