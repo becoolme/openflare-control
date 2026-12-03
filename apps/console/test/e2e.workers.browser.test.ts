@@ -88,10 +88,6 @@ describe.skipIf(!run)('workers browser e2e', () => {
     return page
   }
   const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
-  const path = (page: Page) => {
-    const u = new URL(page.url())
-    return u.pathname + u.search
-  }
 
   /* ------------------------------------------------------------------ */
   /* Workers list                                                       */

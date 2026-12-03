@@ -912,6 +912,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await page
         .getByRole('cell', { name: 'interval start', exact: true })
         .waitFor({ state: 'detached' })
+      // Apply clears the list before refetching, so wait for the filtered row to return.
+      await endRow.waitFor()
       expect(await endRow.count()).toBe(1)
       expect(new URL(page.url()).searchParams.get('since')).toBe(String(start))
       expect(new URL(page.url()).searchParams.get('until')).toBe(String(end))

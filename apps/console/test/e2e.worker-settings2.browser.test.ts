@@ -1,4 +1,5 @@
 // @vitest-environment node
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
 /**
  * Browser e2e for worker settings components the other suites do not click:
  * panel Refresh buttons, JSON variable discard/reload/cancel, the traffic
