@@ -77,6 +77,16 @@ create table if not exists plane_api_keys (
   last_used_at timestamptz
 );
 
+-- One-time codes for browser login of the `of` CLI (loopback + PKCE). Only
+-- the code hash is stored; rows are short-lived and pruned on approve.
+create table if not exists plane_cli_auth_codes (
+  code_hash text primary key,
+  challenge text not null,
+  label text not null,
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+
 create table if not exists plane_backup_destinations (
   id text primary key,
   name text not null,

@@ -1,0 +1,110 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/** Browser login for `of`: PKCE approve/exchange, one-time codes, master-only approval. */
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import type { BundleStore } from 'openflare-control'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const ADMIN = 'cliauth-admin-token-0123456789abcdef'
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+maybe('cli browser login e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const json = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
+
+  async function call(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = json
+  ): Promise<any> {
+    const res = await app.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    return { status: res.status, body: await res.json().catch(() => null) }
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    app = createApp({
+      store: createPlaneStore(pool),
+      pool,
+      adminToken: ADMIN,
+      signing: resolvePlaneSigningKey('cliauth-signing-secret-test-000000001'),
+      secrets: createSecretsCipher('cliauth-secrets-key-test-000000000001'),
+      bundleStore: new NoBundles(),
+    })
+  })
+
+  const verifier = 'v'.repeat(50)
+  const challenge = createHash('sha256').update(verifier).digest('base64url')
+  const anon = { 'content-type': 'application/json' }
+
+  it('approve is master-only, exchange issues a revocable key once', async () => {
+    const denied = await call('POST', '/api/v1/cli-auth/approve', { challenge, label: 'x' }, anon)
+    expect(denied.status).toBe(401)
+    const ok = await call('POST', '/api/v1/cli-auth/approve', { challenge, label: 'of on laptop' })
+    expect(ok.status).toBe(200)
+    const code = ok.body.data.code as string
+    const wrong = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code, verifier: 'w'.repeat(50) },
+      anon
+    )
+    expect(wrong.status).toBe(400)
+    // a failed attempt burns the code
+    const again = await call('POST', '/api/v1/cli-auth/exchange', { code, verifier }, anon)
+    expect(again.status).toBe(400)
+
+    const ok2 = await call('POST', '/api/v1/cli-auth/approve', { challenge, label: 'of on laptop' })
+    const done = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: ok2.body.data.code, verifier },
+      anon
+    )
+    expect(done.status).toBe(200)
+    const token = done.body.data.token as string
+    expect(token).toMatch(/^ofk_[0-9a-f]{48}$/)
+    const list = await call('GET', '/api/v1/cells', undefined, { authorization: `Bearer ${token}` })
+    expect(list.status).toBe(200)
+    const reuse = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: ok2.body.data.code, verifier },
+      anon
+    )
+    expect(reuse.status).toBe(400)
+  })
+
+  it('a scoped key cannot approve logins', async () => {
+    const created = await call('POST', '/api/v1/api-keys', { label: 'k', scopes: ['*'] })
+    const res = await call(
+      'POST',
+      '/api/v1/cli-auth/approve',
+      { challenge, label: 'x' },
+      { authorization: `Bearer ${created.body.data.key.token}`, 'content-type': 'application/json' }
+    )
+    expect(res.status).toBe(403)
+  })
+})
