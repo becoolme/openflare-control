@@ -87,7 +87,8 @@ async function deploy() {
     <p v-if="error" role="alert">{{ error.message }}</p>
     <template v-else-if="data"
       ><p
-        >{{ data.metrics.requests }} requests · {{ data.metrics.errors }} errors · last
+        ><UiNum :value="data.metrics.requests" /> requests ·
+        <UiNum :value="data.metrics.errors" /> errors · last
         {{ data.metrics.windowMs / 60000 }} min</p
       >
       <h2>Recent logs</h2><p v-if="!data.logs.length">No log entries</p>

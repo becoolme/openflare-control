@@ -46,7 +46,6 @@ const { data: workerMetrics, error: metricsError } = await useAsyncData(
   () => metricsPath.value ? consoleApi<MetricsInfo>(metricsPath.value) : Promise.resolve(null)
 )
 const metricsUnavailable = computed(() => Boolean(metricsError.value))
-const fmtMs = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${v} ms`)
 const errRate = computed(() => {
   const m = workerMetrics.value
   if (!m || !m.requests) return null
@@ -59,9 +58,9 @@ const errRate = computed(() => {
   <div v-else-if="worker" style="display: flex; flex-direction: column; gap: 16px">
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard label="Requests" hint="24h"><template #value>{{ metricsUnavailable ? '—' : workerMetrics?.requests ?? 0 }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'this worker' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Errors" hint="24h"><template #value>{{ metricsUnavailable ? '—' : workerMetrics?.errors ?? 0 }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : errRate ?? 'no traffic yet' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="p50 / p99" hint="24h"><template #value>{{ metricsUnavailable ? '—' : `${fmtMs(workerMetrics?.latency.p50)} / ${fmtMs(workerMetrics?.latency.p99)}` }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'worker wall time' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Requests" hint="24h"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'this worker' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Errors" hint="24h"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.errors ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : errRate ?? 'no traffic yet' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="p50 / p99" hint="24h"><template #value><template v-if="metricsUnavailable">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'worker wall time' }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Versions"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ worker.activeVersionId ? `active ${worker.activeVersionId.slice(0, 24)}` : 'none active' }}</UiMetricFoot></UiMetricCard>
     </div>
 

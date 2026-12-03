@@ -18,12 +18,6 @@ const { data, pending, error, refresh } = await useAsyncData(
 const workflows = computed(() => data.value?.workflows ?? [])
 const statsById = ref<Record<string, WorkflowStatsInfo>>({})
 let statsSeq = 0
-const formatBytes = (n: number | null | undefined) => {
-  if (n === null || n === undefined) return '—'
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MiB`
-}
 const totalInstances = computed(() =>
   Object.values(statsById.value).reduce((n, s) => n + (s.instances ?? 0), 0)
 )
@@ -155,8 +149,8 @@ async function submitDelete() {
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard label="Workflows"><template #value>{{ workflows.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Instances"><template #value>{{ totalInstances }}</template><UiMetricFoot>{{ formatBytes(totalStorage) }} on disk</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Ops" hint="all time"><template #value>{{ totalOps }}</template><UiMetricFoot>{{ totalPending }} pending</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Instances"><template #value><UiNum :value="totalInstances" /></template><UiMetricFoot><UiNum :value="totalStorage" kind="bytes" /> on disk</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Ops" hint="all time"><template #value><UiNum :value="totalOps" /></template><UiMetricFoot><UiNum :value="totalPending" /> pending</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Per-state counters"><template #value>—</template><UiMetricFoot>the engine has no status index yet</UiMetricFoot></UiMetricCard>
     </div>
 
@@ -185,7 +179,7 @@ async function submitDelete() {
             <td><span class="wk">{{ w.workerId }}</span></td>
             <td class="num muted">{{ w.className }}</td>
             <td class="num" style="text-align: right">{{ statsById[w.workflowId]?.instances ?? '—' }}</td>
-            <td class="num dim" style="text-align: right">{{ formatBytes(statsById[w.workflowId]?.storageBytes) }}</td>
+            <td class="num dim" style="text-align: right"><UiNum :value="statsById[w.workflowId]?.storageBytes" kind="bytes" /></td>
             <td class="num dim" style="text-align: right">{{ statsById[w.workflowId]?.ops ?? '—' }}</td>
             <td class="num dim" style="text-align: right">{{ statsById[w.workflowId]?.pendingOps ?? '—' }}</td>
             <td class="num muted">{{ statsById[w.workflowId]?.sampledAt ? new Date(statsById[w.workflowId]!.sampledAt!).toLocaleTimeString() : 'waiting' }}</td>

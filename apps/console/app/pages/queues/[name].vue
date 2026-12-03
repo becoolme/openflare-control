@@ -145,11 +145,6 @@ async function settleMessage(message: PulledMessage, retry = false) {
   })
 }
 watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.value=''})
-const fmtNum = (n: number | null | undefined) => (n === null || n === undefined ? '—' : String(n))
-const fmtBytes = (n: number | null | undefined) =>
-  n === null || n === undefined ? '—' : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(1)} MiB`
-const fmtAge = (ms: number | null | undefined) =>
-  ms === null || ms === undefined ? '—' : ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${(ms / 60_000).toFixed(1)} min`
 </script>
 
 <template><div class="wrap pg-queue" style="display: flex; flex-direction: column; gap: 18px">
@@ -171,10 +166,10 @@ const fmtAge = (ms: number | null | undefined) =>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard label="Backlog"><template #value>{{ fmtNum(stats?.backlog) }}</template><UiMetricFoot>{{ fmtBytes(stats?.backlogBytes) }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="In flight"><template #value>{{ fmtNum(stats?.inFlight) }}</template><UiMetricFoot>{{ fmtNum(stats?.visible) }} visible · {{ fmtNum(stats?.delayed) }} delayed</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Oldest message"><template #value>{{ fmtAge(stats?.oldestMessageAgeMs) }}</template><UiMetricFoot>age of the backlog head</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Dead letter"><template #value>{{ fmtNum(stats?.deadLetterDepth) }}</template><UiMetricFoot>{{ stats?.note ?? 'live from the cell' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Backlog"><template #value><UiNum :value="stats?.backlog" /></template><UiMetricFoot><UiNum :value="stats?.backlogBytes" kind="bytes" /></UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="In flight"><template #value><UiNum :value="stats?.inFlight" /></template><UiMetricFoot><UiNum :value="stats?.visible" /> visible · <UiNum :value="stats?.delayed" /> delayed</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Oldest message"><template #value><UiNum :value="stats?.oldestMessageAgeMs" kind="duration" /></template><UiMetricFoot>age of the backlog head</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Dead letter"><template #value><UiNum :value="stats?.deadLetterDepth" /></template><UiMetricFoot>{{ stats?.note ?? 'live from the cell' }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <ResourceMetricHistory kind="queue" :path="`/api/v1/cells/${encodeURIComponent(activeCell)}/queues/${encodeURIComponent(queue.queue_id)}/stats`" />
