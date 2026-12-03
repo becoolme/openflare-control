@@ -112,7 +112,7 @@ const fmt = (v: string | number | null | undefined) => (v ? new Date(v).toLocale
             </template>
             <span v-else class="dim">never</span>
           </td>
-          <td style="text-align: right"><NuxtLink :to="logsLink(t.expression)" class="sm" style="color: var(--accent)">View runs →</NuxtLink></td>
+          <td style="text-align: right"><NuxtLink :to="logsLink(t.expression)" class="sm" style="color: var(--link)">View runs →</NuxtLink></td>
         </tr>
       </tbody>
     </table>
