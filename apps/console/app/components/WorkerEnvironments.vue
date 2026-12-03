@@ -22,7 +22,7 @@ const url = computed(
     encodeURIComponent(props.worker) +
     '/environment'
 )
-const { data, error, refresh } = await useAsyncData(
+const { data, error, refresh } = useAsyncData(
   () => url.value,
   () =>
     consoleApi<{ project: string | null; environment: string | null; members: Member[] }>(url.value)
@@ -86,7 +86,7 @@ const diff = computed(() => {
 })
 </script>
 <template>
-  <section class="card environments">
+  <section class="card environments" :style="data ? undefined : 'min-height: 96px'">
     <header
       ><h2 class="h2">Project environments</h2
       ><UiButton size="sm" @click="edit">{{

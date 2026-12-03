@@ -200,7 +200,7 @@ const gitInlineError = computed(
       @redeploy="redeployGit"
       @cancel-job="cancelGitJob"
     />
-    <GitBuildSettings @saved="git.refresh" v-if="worker && activeCell && git.binding.value" :key="activeCell + worker.workerId + git.binding.value.updatedAt" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <GitBuildSettings @saved="git.refresh" v-if="worker && activeCell && git.binding.value" :key="'build:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
     <section v-if="detail?.activeCompatibility" class="card" style="padding:16px" aria-label="Active compatibility">
       <h3>Active compatibility</h3>
       <dl><dt>Compatibility date</dt><dd class="mono">{{ detail.activeCompatibility.date }}</dd>

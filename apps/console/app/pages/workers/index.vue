@@ -55,7 +55,7 @@ const tone = (s: string) => (s === 'ACTIVE' ? 'ok' : s === 'FAILED' ? 'err' : 'n
 /* ---------- real search / status filter / sort / pagination ---------- */
 const query = ref('')
 const statusFilter = ref<'ALL' | 'ACTIVE' | 'FAILED' | 'OTHER'>('ALL')
-const sortKey = ref<'name' | 'requests' | 'errors' | 'p99'>('name')
+const sortKey = ref<'deployed' | 'name' | 'requests' | 'errors' | 'p99'>('deployed')
 const page = ref(0)
 const pageSize = 20
 
@@ -76,6 +76,11 @@ const filtered = computed(() => {
   }
   const sorted = [...list]
   const metric = (w: WorkerInfo) => workerMetrics.value[w.workerId]
+  if (sortKey.value === 'deployed') {
+    // Most recent deployment first; never-deployed workers last, ties by name.
+    const at = (w: WorkerInfo) => (w.deployedAt ? Date.parse(w.deployedAt) || 0 : 0)
+    sorted.sort((a, b) => at(b) - at(a) || a.name.localeCompare(b.name))
+  }
   if (sortKey.value === 'name') sorted.sort((a, b) => a.name.localeCompare(b.name))
   if (sortKey.value === 'requests')
     sorted.sort((a, b) => (metric(b)?.requests ?? -1) - (metric(a)?.requests ?? -1))
@@ -104,13 +109,14 @@ const statusCounts = computed(() => {
   return c
 })
 const sortLabels: Record<typeof sortKey.value, string> = {
+  deployed: 'Recently deployed',
   name: 'Name',
   requests: 'Requests',
   errors: 'Errors',
   p99: 'p99 latency',
 }
 function cycleSort() {
-  const order: (typeof sortKey.value)[] = ['name', 'requests', 'errors', 'p99']
+  const order: (typeof sortKey.value)[] = ['deployed', 'name', 'requests', 'errors', 'p99']
   sortKey.value = order[(order.indexOf(sortKey.value) + 1) % order.length]!
 }
 
