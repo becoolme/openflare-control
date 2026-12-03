@@ -34,7 +34,7 @@ const props = defineProps<{
 const period = ref('24h')
 const options = computed(() => Object.entries(metrics[props.kind]))
 const selected = ref(options.value[0]![0])
-const { data, status, error, refresh } = await useAsyncData(
+const { data, status, error, refresh } = useLazyAsyncData(
   () => 'resource-history:' + props.path + ':' + period.value,
   () =>
     consoleApi<{ points: Point[] }>(
@@ -61,36 +61,40 @@ const label = (p: Point) =>
 </script>
 
 <template>
-  <section class="card history" aria-label="Resource history">
-    <header>
-      <strong>Resource history</strong>
-      <select v-model="selected" aria-label="History metric">
-        <option v-for="[key, title] in options" :key="key" :value="key">{{ title }}</option>
-      </select>
-      <select v-model="period" aria-label="History period">
-        <option value="1h">Last hour</option
-        ><option value="24h">Last 24 hours</option
-        ><option value="7d">Last 7 days</option>
-      </select>
-      <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Refresh</UiButton>
+  <section class="card pnl history" aria-label="Resource history">
+    <header class="pnl-h">
+      <h3 class="pnl-t">Resource history</h3>
+      <div class="pnl-acts">
+        <select v-model="selected" aria-label="History metric">
+          <option v-for="[key, title] in options" :key="key" :value="key">{{ title }}</option>
+        </select>
+        <select v-model="period" aria-label="History period">
+          <option value="1h">Last hour</option
+          ><option value="24h">Last 24 hours</option
+          ><option value="7d">Last 7 days</option>
+        </select>
+        <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Refresh</UiButton>
+      </div>
     </header>
-    <p v-if="!data && (status === 'pending' || status === 'idle')" role="status"
-      >Loading history…</p
-    >
+    <UiSkeleton
+      v-if="!data && (status === 'pending' || status === 'idle')"
+      :lines="3"
+      label="Loading history…"
+    />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
-    <p v-else-if="!latest" class="muted">No samples in this period</p>
+    <p v-else-if="!latest" class="pnl-empty">No samples in this period</p>
     <template v-else>
-      <p>Last sample · {{ utc(latest.sampledAtMs!) }} UTC · {{ label(latest) }}</p>
-      <div class="bars" aria-hidden="true">
+      <p class="pnl-note">Last sample · {{ utc(latest.sampledAtMs!) }} UTC · {{ label(latest) }}</p>
+      <div class="rh-bars" aria-hidden="true">
         <span
           v-for="p in points"
           :key="p.startMs"
-          :class="{ missing: value(p) === null }"
+          :class="{ 'rh-missing': value(p) === null }"
           :style="{ height: Math.max(3, (100 * (value(p) ?? 0)) / maximum) + '%' }"
           :title="utc(p.startMs) + ' UTC · ' + label(p)"
         />
       </div>
-      <details
+      <details class="rh-samples"
         ><summary>Samples</summary>
         <table class="tbl"
           ><thead
@@ -114,37 +118,25 @@ const label = (p: Point) =>
 
 <style scoped>
 .history {
-  padding: 14px 16px;
+  min-width: 0;
 }
-header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+.rh-samples > summary {
+  margin-bottom: 10px;
+  font-size: 12.5px;
 }
-header strong {
-  margin-right: auto;
-}
-p,
-summary {
-  font-size: 13px;
-}
-summary {
-  cursor: pointer;
-}
-.bars {
+.rh-bars {
   display: flex;
   align-items: end;
   gap: 3px;
   height: 54px;
-  margin: 12px 0;
 }
-.bars span {
+.rh-bars span {
   flex: 1;
+  border-radius: 2px 2px 0 0;
   background: var(--accent);
   min-height: 2px;
 }
-.bars .missing {
+.rh-bars .rh-missing {
   background: transparent;
   border-top: 1px dashed var(--t3);
 }

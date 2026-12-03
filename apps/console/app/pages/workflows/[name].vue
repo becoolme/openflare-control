@@ -67,7 +67,7 @@ async function runOp(kind: string, extra: Record<string, unknown> = {}) {
 const eventType = ref('')
 const eventPayload = ref('{}')
 const observedStatus = ref('')
-const { data: recent, refresh: refreshInstances } = await useAsyncData(
+const { data: recent, refresh: refreshInstances } = useLazyAsyncData(
   () => `wf-instances:${wfBase.value}:${observedStatus.value}`,
   () => wfBase.value ? consoleApi<{ instances: { id: string; status: string | null; lastSeen: string }[] }>(
     wfBase.value + '/instances' + (observedStatus.value ? '?status=' + encodeURIComponent(observedStatus.value) : '')
@@ -206,4 +206,5 @@ async function sendAction(verb: string) {
       </div>
     </Teleport>
     </template>
+    <UiSkeletonPage v-else :tiles="2" />
   </div></template>

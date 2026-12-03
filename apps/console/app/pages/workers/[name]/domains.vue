@@ -85,7 +85,7 @@ async function copyHostname(host: string) {
 </script>
 
 <template>
-  <div v-if="pending && !detail" class="muted" style="padding: 20px 0">Loading…</div>
+  <UiSkeletonPage v-if="pending && !detail"/>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
     <ConfigPublication v-if="lastPublication" v-bind="lastPublication" />
     <WorkerHostnames

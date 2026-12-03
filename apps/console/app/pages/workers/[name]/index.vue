@@ -41,7 +41,7 @@ async function cancelGitJob() {
 
 const metricsPath = computed(() => worker.value && activeCell.value ? '/api/v1/cells/' + encodeURIComponent(activeCell.value)
   + '/teams/' + encodeURIComponent(worker.value.teamId) + '/workers/' + encodeURIComponent(worker.value.name) + '/metrics' : '')
-const { data: workerMetrics, error: metricsError } = await useAsyncData(
+const { data: workerMetrics, error: metricsError } = useLazyAsyncData(
   () => 'worker-metrics:' + metricsPath.value,
   () => metricsPath.value ? consoleApi<MetricsInfo>(metricsPath.value) : Promise.resolve(null)
 )
@@ -54,7 +54,7 @@ const errRate = computed(() => {
 </script>
 
 <template>
-  <div v-if="pending && !detail" class="muted" style="padding: 20px 0">Loading…</div>
+  <UiSkeletonPage v-if="pending && !detail"/>
   <div v-else-if="worker" style="display: flex; flex-direction: column; gap: 16px">
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
@@ -92,7 +92,7 @@ const errRate = computed(() => {
 
     <section class="card" style="padding: 16px">
       <div class="ch-h"><span class="t">GitHub deployment</span><NuxtLink :to="workerPath(worker, '/settings')" class="muted" style="font-size: 12.5px">manage →</NuxtLink></div>
-      <div v-if="git.pending.value && !git.latestJob.value" class="muted" style="font-size: 13px">Loading…</div>
+      <UiSkeleton v-if="git.pending.value && !git.latestJob.value" :lines="2" />
       <GitDeploymentSummary
         v-else
         :job="git.latestJob.value"

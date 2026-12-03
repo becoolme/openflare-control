@@ -6,6 +6,7 @@ import { defineComponent, h } from 'vue'
 import DoAlarmsView from '~/components/DoAlarmsView.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
+import Skeleton from '~/components/ui/Skeleton.vue'
 import UiError from '~/components/ui/Error.vue'
 import MetricCard from '~/components/ui/MetricCard.vue'
 
@@ -21,6 +22,7 @@ const global = {
     NuxtLink,
     UiBadge: Badge,
     UiButton: Button,
+    UiSkeleton: Skeleton,
     UiError,
     UiMetricCard: MetricCard,
   },

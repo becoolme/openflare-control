@@ -23,7 +23,7 @@ const RESOURCES = [
 ] as const
 
 const action = useAction()
-const { data, pending, error, refresh } = await useAsyncData('api-keys', () =>
+const { data, pending, error, refresh } = useLazyAsyncData('api-keys', () =>
   consoleApi<{ keys: ApiKey[] }>('/api/v1/api-keys')
 )
 const keys = computed(() => data.value?.keys ?? [])
@@ -176,7 +176,7 @@ async function copyToken() {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="pending && !data"><td colspan="6" class="muted" style="padding: 18px">Loading…</td></tr>
+          <UiSkeletonRows v-if="pending && !data" :cols="6" />
           <tr v-else-if="error"><td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="keys.length === 0">
             <td colspan="6" class="muted" style="padding: 18px">No API keys yet.</td>

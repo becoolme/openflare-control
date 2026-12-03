@@ -26,7 +26,7 @@ interface WriterDetail {
 
 const { activeCell } = useCellSelection()
 const selected = ref('')
-const { data: databases } = await useAsyncData(
+const { data: databases } = useLazyAsyncData(
   () => `d1-writer:dbs:${activeCell.value}`,
   () =>
     activeCell.value
@@ -45,7 +45,7 @@ watch(
   },
   { immediate: true }
 )
-const { data: detail, pending, error, refresh } = await useAsyncData(
+const { data: detail, pending, error, refresh } = useLazyAsyncData(
   () => `d1-writer:${activeCell.value}:${selected.value}`,
   () =>
     activeCell.value && selected.value

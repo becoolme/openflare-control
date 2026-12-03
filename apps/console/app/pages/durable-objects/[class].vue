@@ -15,7 +15,7 @@ const route = useRoute()
 const { activeCell } = useCellSelection()
 const className = computed(() => decodeURIComponent(String(route.params.class ?? '')))
 const owner = computed(() => typeof route.query.workerId === 'string' ? route.query.workerId : '')
-const { data, pending, error } = await useAsyncData(
+const { data, pending, error } = useLazyAsyncData(
   () => `do-class:${activeCell.value}:${className.value}:${owner.value}`,
   async () => {
     if (!activeCell.value) return { stats: null, instances: null }
@@ -76,7 +76,7 @@ const sampled = computed(() =>
       <table class="tbl">
         <thead><tr><th>Instance id</th><th>Worker</th><th style="text-align: right">Bytes</th></tr></thead>
         <tbody>
-          <tr v-if="pending && !data"><td colspan="3" class="muted" style="padding: 18px">Loading instances…</td></tr>
+          <UiSkeletonRows v-if="pending && !data" :cols="3" label="Loading instances…" />
           <tr v-else-if="error"><td colspan="3" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="!instances?.instances.length"><td colspan="3" class="muted" style="padding: 18px">No instances reported.</td></tr>
           <tr v-for="i in instances?.instances ?? []" :key="i.workerId + i.id">

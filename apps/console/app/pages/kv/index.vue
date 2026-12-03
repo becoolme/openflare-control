@@ -8,7 +8,7 @@ const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 onMounted(() => { if (teams.value.length === 0) void refreshTeams() })
 
-const { data, pending, error, refresh } = await useAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `kv:${activeCell.value}`,
   () =>
     activeCell.value
@@ -100,7 +100,7 @@ async function submitDelete() {
       <table class="tbl">
         <thead><tr><th>Namespace</th><th>Team</th><th>Binding</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="pending && !data"><td colspan="4" class="muted" style="padding: 18px">Loading…</td></tr>
+          <UiSkeletonRows v-if="pending && !data" :cols="4" />
           <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ items.length === 0 ? 'No KV namespaces — create one above.' : 'No matches.' }}</td></tr>
           <UiLinkRow v-for="n in filtered" :key="n.namespace_id" :to="`/kv/${encodeURIComponent(n.namespace_id)}`" @contextmenu="openRowMenu($event, n)">

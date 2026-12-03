@@ -35,6 +35,12 @@ beforeEach(() => {
       error: ref(null),
       refresh: vi.fn(),
     }),
+    useLazyAsyncData: () => ({
+      data: ref(null),
+      pending: ref(false),
+      error: ref(null),
+      refresh: vi.fn(),
+    }),
     useRouter: () => ({ push: vi.fn() }),
     consoleApi: api,
     apiCreateHyperdrive: createHyperdrive,

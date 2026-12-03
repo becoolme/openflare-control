@@ -4,6 +4,7 @@ import { defineComponent, h } from 'vue'
 import GitInstallations from '~/components/GitInstallations.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
+import Skeleton from '~/components/ui/Skeleton.vue'
 import {
   apiPutGitInstallation,
   type GitInstallationInfo,
@@ -45,6 +46,7 @@ const global = {
     NuxtLink,
     UiBadge: Badge,
     UiButton: Button,
+    UiSkeleton: Skeleton,
   },
   stubs: { teleport: true },
 }

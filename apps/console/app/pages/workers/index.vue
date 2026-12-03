@@ -18,7 +18,7 @@ const activeCellDraining = computed(
 const action = useAction()
 const { copy } = useCopy()
 
-const { data, pending, error, refresh } = await useAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `workers:${activeCell.value}`,
   () =>
     activeCell.value
@@ -30,7 +30,7 @@ const { data, pending, error, refresh } = await useAsyncData(
 )
 const workers = computed(() => data.value?.workers ?? [])
 
-const { data: metrics, error: metricsError } = await useAsyncData(
+const { data: metrics, error: metricsError } = useLazyAsyncData(
   () => `metrics:${activeCell.value}`,
   () =>
     activeCell.value
@@ -397,7 +397,7 @@ onMounted(() => {
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard label="Workers"><template #value>{{ workers.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Workers"><template #value><UiSkeleton v-if="pending && !data" width="40px" height="22px" /><template v-else>{{ workers.length }}</template></template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Requests" hint="24h"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.requests" /></template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : metrics ? `from the ${metrics.source} source` : 'metrics unavailable' }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Error rate" hint="24h"><template #value>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${formatCount(metrics?.errors)} errors` }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Latency p50 / p99" hint="24h"><template #value><template v-if="metricsUnavailable">—</template><template v-else><UiNum :value="metrics?.latency.p50" kind="duration" /> / <UiNum :value="metrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'worker wall time' }}</UiMetricFoot></UiMetricCard>
@@ -428,7 +428,7 @@ onMounted(() => {
       <table class="tbl">
         <thead><tr><th>Worker</th><th>Status</th><th>Deployment</th><th>Bindings</th><th>Requests 24h</th><th>Errors</th><th>p99 latency</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="pending && !data"><td colspan="8" class="muted" style="padding: 18px">Loading workers…</td></tr>
+          <UiSkeletonRows v-if="pending && !data" :cols="8" label="Loading workers…" />
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="pageRows.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ workers.length === 0 ? `No workers on ${activeCell || 'this cell'} — create one above.` : 'No workers match this filter.' }}</td></tr>
           <UiLinkRow

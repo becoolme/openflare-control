@@ -22,7 +22,7 @@ interface AlarmSnapshot {
 }
 
 const { activeCell } = useCellSelection()
-const { data, pending, error, refresh } = await useAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `do-alarms:${activeCell.value}`,
   () =>
     activeCell.value

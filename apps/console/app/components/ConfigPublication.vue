@@ -35,17 +35,30 @@ watch(
 </script>
 
 <template>
-  <div class="card" style="padding: 12px 16px" role="status">
-    <span v-if="revision === null">Saved · unpublished</span>
+  <div class="card cfgpub-bar" role="status">
+    <span v-if="revision === null" class="cfgpub-txt">Saved · unpublished</span>
     <template v-else>
-      <span>Revision {{ revision }} · {{ error || status.toLowerCase() || 'published' }}</span>
-      <UiButton
-        v-if="error || ['PENDING', 'PARTIAL'].includes(status)"
-        variant="secondary"
-        size="sm"
-        @click="refreshKey++"
-        >Refresh</UiButton
+      <span class="cfgpub-txt"
+        >Revision {{ revision }} · {{ error || status.toLowerCase() || 'published' }}</span
       >
+      <div v-if="error || ['PENDING', 'PARTIAL'].includes(status)" class="pnl-acts">
+        <UiButton variant="secondary" size="sm" @click="refreshKey++"
+          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+        >
+      </div>
     </template>
   </div>
 </template>
+<style scoped>
+.cfgpub-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+}
+.cfgpub-txt {
+  color: var(--t2);
+  font-size: 13px;
+}
+</style>

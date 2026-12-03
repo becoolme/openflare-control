@@ -60,20 +60,28 @@ function toggle(event: Event) {
 </script>
 <template>
   <details class="card build-settings" @toggle="toggle">
-    <summary>Git build variables and secrets</summary>
-    <form @submit.prevent="request(true)">
-      <fieldset :disabled="pending || !revision"
+    <summary
+      ><span>Git build variables and secrets</span
+      ><span class="pnl-sub">Injected into new builds only</span></summary
+    >
+    <form class="gbs-form" @submit.prevent="request(true)">
+      <fieldset class="gbs-fields" :disabled="pending || !revision"
         ><GitBuildVariables v-model="variables" @update:model-value="saved = false"
       /></fieldset>
-      <div
-        ><UiButton size="sm" type="submit" :disabled="pending || !revision"
-          >Save build settings</UiButton
+      <div class="gbs-foot">
+        <span v-if="error" role="alert">{{ error }}</span><span
+          v-else-if="saved"
+          class="pnl-note"
+          role="status"
+          >Saved for new builds</span
         >
-        <UiButton size="sm" :disabled="pending" @click="request()">Reload</UiButton></div
-      >
-      <span v-if="error" role="alert">{{ error }}</span><span v-else-if="saved" role="status"
-        >Saved for new builds</span
-      >
+        <div class="pnl-acts">
+          <UiButton size="sm" :disabled="pending" @click="request()">Reload</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="pending || !revision"
+            >Save build settings</UiButton
+          >
+        </div>
+      </div>
     </form>
   </details>
 </template>
@@ -81,14 +89,23 @@ function toggle(event: Event) {
 .build-settings {
   padding: 14px 16px;
 }
-.build-settings form {
-  display: grid;
-  gap: 12px;
-  margin-top: 12px;
+.gbs-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
-.build-settings fieldset {
-  border: 0;
-  padding: 0;
+.gbs-fields {
+  min-width: 0;
   margin: 0;
+  padding: 0;
+  border: 0;
+}
+.gbs-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--b1);
 }
 </style>
