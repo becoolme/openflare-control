@@ -13,6 +13,7 @@ function consoleRoutes(namespace: string) {
   const values: Record<string, string> = {
     '/workers/[name]': '/workers/shop',
     '/durable-objects/[class]': '/durable-objects/Cart',
+    '/containers/[class]': '/containers/Cart',
     '/r2/[bucket]': '/r2/design-test',
     '/kv/[namespace]': '/kv/' + namespace,
     '/d1/[db]': '/d1/shop-db',
@@ -28,7 +29,7 @@ function consoleRoutes(namespace: string) {
     expect(path, 'Seed a catalog record for this route').not.toContain('[')
     const query = path.startsWith('/workers/shop')
       ? '?team=design'
-      : ['/workflows/shop-flow', '/durable-objects/Cart'].includes(path)
+      : ['/workflows/shop-flow', '/durable-objects/Cart', '/containers/Cart'].includes(path)
         ? '?workerId=design:shop'
         : ''
     paths.add(path + query)
