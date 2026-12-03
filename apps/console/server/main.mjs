@@ -18,6 +18,9 @@ import { createProxy } from './proxy.mjs'
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
 
+// Mirrors the plane's CLI_AUTH_EXCHANGE_PATH (apps/plane/src/admin/cliAuth.ts).
+const CLI_AUTH_EXCHANGE_PATH = '/api/v1/cli-auth/exchange'
+
 const here = fileURLToPath(new URL('.', import.meta.url))
 const built = resolve(here, '../public')
 const generated = resolve(here, '../.output/public')
@@ -183,10 +186,27 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
       return
     }
-    // Forward personal and Worker credentials to the plane for scoped authorization.
+    // `of login --browser --url <console>` reaches the plane through this
+    // origin: the CLI preflights `/healthz` and then redeems its one-time code.
+    // Both are unauthenticated on the plane itself (the PKCE verifier is the
+    // proof for the exchange), so they pass without the console credential —
+    // and without one: any caller-supplied authorization is dropped so the
+    // console never lends ambient privilege to them.
+    const path0 = url.split('?')[0]
+    const publicTarget =
+      (path0 === '/healthz' && (req.method ?? 'GET') === 'GET') ||
+      (path0 === CLI_AUTH_EXCHANGE_PATH && req.method === 'POST')
+    if (publicTarget) {
+      delete req.headers.authorization
+      await scopedProxy(req, res, path0)
+      return
+    }
+    // Forward personal, Worker and CLI-login (`ofk_`) credentials to the plane
+    // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
     const bearerTarget =
-      /^Bearer of[wm]_[0-9a-f]{64}$/.test(authorization) && authorization !== 'Bearer ' + adminToken
+      /^Bearer (of[wm]_[0-9a-f]{64}|ofk_[0-9a-f]{48})$/.test(authorization) &&
+      authorization !== 'Bearer ' + adminToken
         ? proxyTarget(url)
         : null
     if (bearerTarget) {

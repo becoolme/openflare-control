@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — `of login` through the console origin
+
+The plane's management API stays on loopback, so a remote `of` could not
+complete browser login. The console now passes three CLI paths through
+without its own credential: `GET /healthz` (the CLI preflight), `POST
+/api/v1/cli-auth/exchange` (PKCE-verified on the plane; any caller
+authorization is stripped), and `Bearer ofk_…` API-key requests to
+`/api/v1/*` (validated, expired and revoked keys rejected by the plane). This
+also lets keys from the API Keys page be used against the console origin.
+`of login --browser --console-url https://<console> --url https://<console>`
+now works end to end.
+
 ## Unreleased — browser login for the `of` CLI
 
 `of login --browser` signs in through the console (loopback + PKCE, like
