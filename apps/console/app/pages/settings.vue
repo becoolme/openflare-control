@@ -385,6 +385,7 @@ function reloadConsole() {
 onMounted(async () => {
   void refreshGitInstallations()
   await refreshStatus()
+  useUpdateAvailable().latest.value = status.value?.updateAvailable ? status.value.latestVersion : null
   // Backend check on page entry, but do not toast interrupt the operator if
   // the registry or updater sidecar is unavailable.
   const active = status.value?.job
