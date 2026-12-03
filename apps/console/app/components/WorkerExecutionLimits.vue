@@ -38,7 +38,7 @@ const url = computed(
     encodeURIComponent(props.worker) +
     '/limits'
 )
-const { data, error, pending, refresh } = await useAsyncData(
+const { data, error, pending, refresh } = useAsyncData(
   () => url.value,
   () => consoleApi<Limits>(url.value)
 )
@@ -77,7 +77,7 @@ const support = {
 }
 </script>
 <template>
-  <section class="card limits">
+  <section class="card limits" :style="data ? undefined : 'min-height: 132px'">
     <header
       ><strong>Execution limits</strong
       ><UiButton size="sm" v-if="!editing || error" :disabled="pending" @click="refresh()"
