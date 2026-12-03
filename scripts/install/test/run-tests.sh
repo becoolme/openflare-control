@@ -423,6 +423,114 @@ test_containers_inputs_env_and_compose() {
     test_fail "disabled containers services were not removed: $(cat "$log")"
     return 1
   }
+  if grep -Fq 'rm -f -- ctr-plane-loopback' "$log"; then
+    test_fail "plane-loopback removed while containers are disabled: $(cat "$log")"
+    return 1
+  fi
+  # Rollback leaves tenant workloads in place but tells the operator.
+  grep -Fq 'ps -a --filter name=^workerd-' "$log" || {
+    test_fail "disabling containers did not look for leftover tenant containers: $(cat "$log")"
+    return 1
+  }
+
+  # Enabling on an existing install retires the stale bridge-mode
+  # plane-loopback and leaves every other service alone.
+  : >"$log"
+  if ! (
+    OPENFLARE_ENABLE_UPDATER=1
+    OPENFLARE_ENABLE_GIT_DEPLOY=1
+    OPENFLARE_ENABLE_CONTAINERS=1
+    INSTALLER_DRY_RUN=0
+    compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
+    installer_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/containers-compose.log"; echo >>"$TEST_TMP/containers-compose.log"; }
+    compose_remove_disabled_feature_services_or_die
+  ); then
+    test_fail 'enabling containers errored while retiring plane-loopback'
+    return 1
+  fi
+  assert_eq 'rm -f -- ctr-plane-loopback ' "$(cat "$log")" 'enable removes only plane-loopback' || return 1
+  set_valid_inputs
+}
+
+test_containers_enable_on_existing_install() {
+  test_begin 'enabling containers on an existing install only adds keys and keeps every secret'
+  set_valid_inputs
+  use_isolated_install_paths ctrs-upgrade
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  local before after
+  before=$(render_env_content)
+  printf '%s\n' "$before" >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+
+  # Rerun: --reconfigure --enable-containers, fresh process state.
+  set_valid_inputs
+  use_isolated_install_paths ctrs-upgrade
+  reset_tracked_input_marks
+  INSTALLER_RECONFIGURE=1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=1
+  reconfigure_load_existing_nonsecrets
+  validate_input_configuration
+  collect_or_generate_secrets
+  INSTALLER_DOCKER_SOCKET_GID=998
+  after=$(render_env_content)
+  validate_rendered_env_or_die "$after"
+
+  local removed added
+  removed=$(comm -23 <(printf '%s\n' "$before" | sort) <(printf '%s\n' "$after" | sort))
+  added=$(comm -13 <(printf '%s\n' "$before" | sort) <(printf '%s\n' "$after" | sort))
+  assert_eq 'COMPOSE_PROFILES=tls' "$removed" 'only the profile line changes' || return 1
+  if printf '%s\n' "$added" | grep -Ev '^(COMPOSE_PROFILES=tls,containers|OPENFLARE_ENABLE_CONTAINERS=1|VRT_CONTAINER_[A-Z_]+=.*|VRT_DOCKER_SOCKET_GID=998)$' | grep -q .; then
+    test_fail "enabling containers added unexpected env lines: $added"
+    return 1
+  fi
+  assert_content_line "$after" 'COMPOSE_PROFILES=tls,containers' || return 1
+  local key
+  for key in "${INSTALLER_SECRET_KEY_LIST[@]}"; do
+    assert_eq "$(printf '%s\n' "$before" | grep "^$key=" || true)" "$(printf '%s\n' "$after" | grep "^$key=" || true)" "secret $key unchanged" || return 1
+  done
+
+  # Precheck on the running default install: the cell's loopback ports live
+  # in the bridge netns today, so any host listener on them is foreign.
+  local sock="$TEST_TMP/ctrs-docker.sock" busy
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$sock"
+  for busy in 9090 9091 9493 9494 9495 19543 18080; do
+    (
+      INSTALLER_DOCKER_SOCKET_PATH=$sock
+      installer_controlled_docker() {
+        case "$1" in
+          info) printf '{"runc":{},"runsc":{}}\n' ;;
+          ps) [[ "$*" == *service=vrt-host* ]] && printf 'abc\n' ;;
+        esac
+        return 0
+      }
+      command_exists() { [[ $1 == docker ]]; }
+      port_in_use() { [[ $1 == "$busy" ]]; }
+      print_port_diagnostics() { :; }
+      stat() { printf '998\n'; }
+      preflight_containers
+    ) >/dev/null 2>"$TEST_TMP/ctrs-port.err" && {
+      test_fail "preflight accepted busy tcp/$busy"
+      return 1
+    }
+    grep -Fq "E_PORT_BUSY" "$TEST_TMP/ctrs-port.err" && grep -Fq "tcp/$busy " "$TEST_TMP/ctrs-port.err" || {
+      test_fail "unexpected preflight failure for tcp/$busy: $(cat "$TEST_TMP/ctrs-port.err")"
+      return 1
+    }
+  done
+  # All free, runsc registered, gid readable: the precheck passes and
+  # records the socket gid for the env file.
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    installer_controlled_docker() { [[ $1 == info ]] && printf '{"runsc":{}}\n'; return 0; }
+    command_exists() { [[ $1 == docker ]]; }
+    port_in_use() { return 1; }
+    stat() { printf '998\n'; }
+    preflight_containers
+    [[ $INSTALLER_DOCKER_SOCKET_GID == 998 ]]
+  ) || { test_fail 'preflight rejected a ready host'; return 1; }
   set_valid_inputs
 }
 
@@ -3018,7 +3126,8 @@ test_compose_feature_removal_and_traefik_recreate() {
     test_fail 'feature removal errored for enabled features'
     return 1
   fi
-  [[ ! -s $log ]] || {
+  # With containers on, the only removal is the retired plane-loopback.
+  [[ $(cat "$log") == 'rm -f -- ctr-plane-loopback' ]] || {
     test_fail "enabled feature containers were touched: $(cat "$log")"
     return 1
   }
@@ -3812,6 +3921,7 @@ main() {
   test_dotenv_secret_preservation
   test_containers_inputs_env_and_compose
   test_containers_preflight_fails_closed
+  test_containers_enable_on_existing_install
   test_reconfigure_fallback_and_precedence
   test_release_upgrade_bypass_guard
   test_legacy_checkout_env_migration_imports_values_and_preserves_secrets

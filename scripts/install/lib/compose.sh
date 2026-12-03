@@ -238,7 +238,15 @@ compose_remove_disabled_feature_services_or_die() {
   local -a disabled=()
   [[ $OPENFLARE_ENABLE_UPDATER == 1 ]] || disabled+=(updater)
   [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]] || disabled+=(git-runner)
-  [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]] || disabled+=(vrt-container-agent vrt-ingress-loopback)
+  if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
+    # Enabling on an existing install: plane-loopback shares the old bridge
+    # vrt-host's netns and the overlay retires it (its listener would collide
+    # with the plane's 127.0.0.1:8787 in the host netns). Its profile is
+    # inactive, so compose up would leave the stale container behind.
+    disabled+=(plane-loopback)
+  else
+    disabled+=(vrt-container-agent vrt-ingress-loopback)
+  fi
   ((${#disabled[@]} > 0)) || return 0
 
   for service in "${disabled[@]}"; do
@@ -248,10 +256,25 @@ compose_remove_disabled_feature_services_or_die() {
       log_info "dry-run: would stop and remove disabled $service container $container"
       continue
     fi
-    log_info "removing disabled $service container $container (feature toggled off)"
+    log_info "removing disabled $service container $container (not part of the enabled feature set)"
     installer_controlled_docker rm -f -- "$container" >/dev/null 2>&1 || \
       die_unavailable 'E_COMPOSE_UP' "unable to remove disabled $service container $container"
+    if [[ $service == vrt-container-agent ]]; then
+      compose_warn_leftover_tenant_containers
+    fi
   done
+}
+
+# Turning Containers off never deletes tenant workloads: the cell stops
+# reporting the capability (new Container deploys are refused) and already
+# deployed Container Workers keep their versions but can no longer start a
+# container. Tenant containers the supervisor started are left for the
+# operator to inspect and remove.
+compose_warn_leftover_tenant_containers() {
+  local leftovers
+  leftovers=$(installer_controlled_docker ps -a --filter 'name=^workerd-' --format '{{.Names}}' 2>/dev/null || true)
+  [[ -n $leftovers ]] || return 0
+  log_warn "Containers disabled; $(printf '%s\n' "$leftovers" | grep -c .) tenant container(s) started by the supervisor are still present (names workerd-*). Remove them with: docker ps -aq --filter name=^workerd- | xargs -r docker rm -f"
 }
 
 # The static config is a single-file bind mount whose in-container inode can

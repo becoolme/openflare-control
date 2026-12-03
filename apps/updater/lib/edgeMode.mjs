@@ -198,10 +198,8 @@ export async function performEdgeModeSwitch(job, store, options) {
         OPENFLARE_CONFIG_ROOT: configRoot,
         COMPOSE_PROFILES: profiles.join(','),
       }
-      const base = [
-        'compose',
-        ...composeArgs(hostRepoDir, composeFile, envFile, composeOverlaysForEnv(envNow)),
-      ]
+      const overlays = composeOverlaysForEnv(envNow)
+      const base = ['compose', ...composeArgs(hostRepoDir, composeFile, envFile, overlays)]
       const compose = (args) =>
         execTextImpl('docker', [...base, ...args], {
           cwd: hostRepoDir,
@@ -225,17 +223,14 @@ export async function performEdgeModeSwitch(job, store, options) {
       // companions share its network namespace, and a plain restart of the
       // owner leaves them attached to a dead namespace — recreate the chain
       // in one compose operation so dependency ordering applies. Tenant
-      // traffic sees a brief interruption window here.
-      await compose([
-        'up',
-        '-d',
-        '--force-recreate',
-        '--no-deps',
-        'vrt-host',
-        'cell-controller',
-        'plane-loopback',
-        'vrt-provider',
-      ])
+      // traffic sees a brief interruption window here. With the Containers
+      // overlay the chain runs in the host netns and plane-loopback is
+      // retired: naming it would re-activate its profile and bind
+      // 127.0.0.1:8787 on the host, colliding with the plane's own port.
+      const chain = overlays.length
+        ? ['vrt-host', 'cell-controller', 'vrt-provider']
+        : ['vrt-host', 'cell-controller', 'plane-loopback', 'vrt-provider']
+      await compose(['up', '-d', '--force-recreate', '--no-deps', ...chain])
       await log('restart: vrt-host chain recreated; client-IP trust now matches the edge mode')
     }
 

@@ -100,11 +100,11 @@ async function makeDeployment() {
   return { dir, envFile, configRoot }
 }
 
-async function runSwitch(targetMode, initialMode, { recordProxied = false } = {}) {
+async function runSwitch(targetMode, initialMode, { recordProxied = false, extraEnv = '' } = {}) {
   const { envFile, configRoot } = await makeDeployment()
   await writeFile(
     envFile,
-    `OPENFLARE_CLOUDFLARE_EDGE_MODE=${initialMode}\nOPENFLARE_TRAEFIK_TRUSTED_IPS=\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\nOPENFLARE_IMAGE_TAG=v0.8.0-rc.3\n`
+    `OPENFLARE_CLOUDFLARE_EDGE_MODE=${initialMode}\nOPENFLARE_TRAEFIK_TRUSTED_IPS=\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\nOPENFLARE_IMAGE_TAG=v0.8.0-rc.3\n${extraEnv}`
   )
   const fx = fixtures()
   fx.record.proxied = recordProxied
@@ -166,6 +166,24 @@ test('switch restarts traefik, cell-init and the vrt-host chain', async () => {
   assert.ok(
     composeCalls.every((c) => !c.includes(' up ') || c.includes('--no-deps')),
     'no compose up may omit --no-deps — dependency expansion cascades on divergent deployments'
+  )
+})
+
+test('with Containers enabled the chain keeps the overlay and leaves plane-loopback retired', async () => {
+  const { calls, job } = await runSwitch('proxied', 'dns-only', {
+    extraEnv: 'OPENFLARE_ENABLE_CONTAINERS=1\nCOMPOSE_PROFILES=tls,containers\n',
+  })
+  assert.equal(job.status, 'SUCCEEDED')
+  const ups = calls.filter((c) => c.startsWith('exec:docker') && c.includes(' up '))
+  assert.ok(ups.length > 0)
+  for (const c of ups) {
+    assert.ok(c.includes('-f /openflare/docker-compose.all-in-one.containers.yml'), c)
+    assert.ok(!c.includes('plane-loopback'), `plane-loopback must stay retired: ${c}`)
+  }
+  assert.ok(
+    ups.some(
+      (c) => c.includes('vrt-host') && c.includes('cell-controller') && c.includes('vrt-provider')
+    )
   )
 })
 

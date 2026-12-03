@@ -435,11 +435,12 @@ preflight_containers() {
   if [[ $runtimes != *"\"$OPENFLARE_CONTAINER_RUNTIME\""* ]]; then
     die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$OPENFLARE_CONTAINER_RUNTIME' runtime registered; install gVisor and run 'runsc install' then restart dockerd (see the Containers guide)"
   fi
-  [[ -S /var/run/docker.sock ]] || \
-    die_unavailable 'E_CONTAINERS_DOCKER_SOCKET' 'Containers needs the local Docker socket at /var/run/docker.sock'
-  INSTALLER_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock 2>/dev/null || true)
+  local socket=${INSTALLER_DOCKER_SOCKET_PATH:-/var/run/docker.sock}
+  [[ -S $socket ]] || \
+    die_unavailable 'E_CONTAINERS_DOCKER_SOCKET' "Containers needs the local Docker socket at $socket"
+  INSTALLER_DOCKER_SOCKET_GID=$(stat -c %g "$socket" 2>/dev/null || true)
   [[ $INSTALLER_DOCKER_SOCKET_GID =~ ^[0-9]+$ ]] || \
-    die_unavailable 'E_CONTAINERS_DOCKER_SOCKET' 'cannot read the group id of /var/run/docker.sock'
+    die_unavailable 'E_CONTAINERS_DOCKER_SOCKET' "cannot read the group id of $socket"
 
   # vrt-host and its sidecars join the host network namespace: their
   # loopback listeners become host listeners.
