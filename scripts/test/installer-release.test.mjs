@@ -491,12 +491,18 @@ test('release-images.yml publishes the installer asset contract after the images
 
   const assets = doc.jobs['release-assets']
   assert.ok(assets, 'release-assets job missing')
-  assert.equal(assets.needs, 'images', 'assets must publish strictly after image publication')
+  // matrix structure: images build in parallel legs, the digests job assembles
+  // the eleven-image record, and assets publish strictly after both.
+  assert.deepEqual(
+    [...assets.needs].sort(),
+    ['digests', 'prepare'],
+    'assets must publish strictly after coordinate resolution and digest assembly (which itself needs every image leg)'
+  )
   assert.match(assets.if, /github\.ref_type == 'tag'/, 'assets must be limited to tag builds')
   assert.match(assets.if, /linux\/amd64/, 'arm64 auxiliary builds must not republish assets')
   assert.match(
     assets.if,
-    /needs\.images\.outputs\.tag == github\.ref_name/,
+    /needs\.prepare\.outputs\.tag == github\.ref_name/,
     'a dispatch overriding the image tag must not publish a misaligned installer'
   )
   assert.match(
@@ -520,30 +526,48 @@ test('release-images.yml publishes the installer asset contract after the images
   assert.ok(!/cosign/i.test(source), 'workflow must not claim cosign support')
 
   // image verification behavior is preserved: the build still refuses
-  // mutable-tag digest re-resolution
+  // mutable-tag digest re-resolution. In the matrix layout each parallel leg
+  // records its own digest evidence as an artifact, and the digests job
+  // assembles the eleven-image record in canonical order.
   const imageSteps = doc.jobs.images.steps.map((step) => step.run ?? '').join('\n')
   assert.match(imageSteps, /metadata-file/, 'buildx metadata capture regressed')
-  assert.match(imageSteps, /release-digests\/images\.txt/, 'digest recording missing')
-  assert.match(
-    imageSteps,
-    /resolve-openflare-cli-pin\.mjs --require-fetchable/,
-    'exact CLI pin gate missing'
-  )
-  assert.match(imageSteps, /openflare-git-builder/, 'git-builder image build missing')
-  assert.match(imageSteps, /openflare-git-runner/, 'git-runner image build missing')
-  assert.match(imageSteps, /openflare-cell-router/, 'cell-router image build missing')
-  assert.match(imageSteps, /openflare-backup-runner/, 'backup-runner image build missing')
+  assert.match(imageSteps, /release-digests\//, 'per-leg digest recording missing')
+  // the matrix builds images as openflare-${{ matrix.leg }} — coverage of
+  // every train member is asserted through the legs list below, not literals
+  assert.match(imageSteps, /openflare-\$\{\{ matrix\.leg \}\}/, 'matrix-interpolated image naming missing')
   assert.match(
     imageSteps,
     /OPENFLARE_CLI_COMMIT/,
     'image builds must receive the exact pinned CLI commit'
   )
+  // parallel legs fan out: one leg per image family instead of a serial chain
+  const legs = (doc.jobs.images.strategy?.matrix?.include ?? []).map((l) => l.leg)
+  for (const required of ['cells', 'plane', 'console', 'updater', 'git-builder', 'git-runner', 'cell-router', 'backup-runner']) {
+    assert.ok(legs.includes(required), `matrix leg ${required} missing`)
+  }
+  assert.equal(doc.jobs.images.strategy['fail-fast'], false, 'legs must be independent — one flaky leg must not cancel the rest')
+  // registry-backed layer cache on every leg, mode=max so the rust dependency
+  // compile survives across releases
+  assert.match(imageSteps, /cache-from "type=registry/, 'buildx registry cache import missing')
+  assert.match(imageSteps, /cache-to "type=registry/, 'buildx registry cache export missing')
+  assert.match(imageSteps, /mode=max/, 'cache export must include intermediate layers')
+  assert.doesNotMatch(imageSteps, /--cache-to "type=registry[^"]*latest/, 'cache refs must be scoped per leg, never latest')
+
+  const prepareSteps = doc.jobs.prepare.steps.map((step) => step.run ?? '').join('\n')
   assert.match(
-    imageSteps,
+    prepareSteps,
+    /resolve-openflare-cli-pin\.mjs --require-fetchable/,
+    'exact CLI pin gate missing'
+  )
+
+  const digestSteps = doc.jobs.digests.steps.map((step) => step.run ?? '').join('\n')
+  assert.match(
+    digestSteps,
     /expected 11 recorded image digests/,
     'digest count must cover the eleven-image train'
   )
-  assert.doesNotMatch(imageSteps, /latest/, 'workflow must not use a latest CLI/image fallback')
+  assert.equal(doc.jobs.digests.needs.includes('images'), true, 'digest assembly must wait for every image leg')
+  assert.doesNotMatch(imageSteps + prepareSteps + digestSteps, /latest/, 'workflow must not use a latest CLI/image fallback')
 })
 
 test('ci still runs the script test suite that includes this file', () => {
