@@ -72,19 +72,70 @@ async function waitFor(fn, label, timeoutMs = 120_000, intervalMs = 500) {
 
 await waitFor(async () => (await fetch(`${PLANE}/healthz`)).ok, 'plane healthz', 60_000)
 
+// Every active container must reach its cold-start steady state before the
+// platform assertions begin: long-running services running (and healthy where
+// that probe is meaningful before the first deployment), one-shot initializers
+// exited 0. Besides being a useful invariant in its own right, this is what
+// makes the lane a compose-semantics test rather than only a control-plane API test.
+const readComposeStates = () => {
+  const ps = execFileSync('docker', ['compose', ...composeArgs, 'ps', '-a', '--format', 'json'], {
+    encoding: 'utf8',
+  })
+  // `--format json` is NDJSON on older compose, a JSON array on newer.
+  const trimmed = ps.trim()
+  if (!trimmed) return []
+  return trimmed.startsWith('[')
+    ? JSON.parse(trimmed)
+    : trimmed
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+}
+
+const serviceStateSummary = (s) =>
+  `${s.Service}(${s.State}${s.Health ? `/${s.Health}` : ''},exit=${s.ExitCode})`
+
+const waitForServiceHealthy = (service, label, timeoutMs = 120_000) =>
+  waitFor(
+    () => {
+      const state = readComposeStates().find((s) => s.Service === service)
+      if (!state) throw new Error(`${service} container missing`)
+      if (state.State !== 'running' || state.Health !== 'healthy') {
+        throw new Error(serviceStateSummary(state))
+      }
+      return state
+    },
+    label,
+    timeoutMs
+  )
+
+const states = await waitFor(
+  () => {
+    const current = readComposeStates()
+    if (current.length === 0) throw new Error('no compose containers found')
+    const oneShots = new Set(['cell-init', 'silo-init'])
+    const notReady = current
+      .filter((s) => {
+        if (oneShots.has(s.Service)) return s.State !== 'exited' || Number(s.ExitCode) !== 0
+        if (s.State !== 'running') return true
+        // vrt-provider's pgProxy listener is desired-state-dependent: it
+        // binds only after the first compute.desired snapshot arrives. On a
+        // fresh stack there is deliberately no snapshot yet, so health is a
+        // post-deploy invariant, not a startup invariant. Require liveness
+        // here and tighten to health after the first deployment below.
+        if (s.Service === 'vrt-provider') return false
+        return Boolean(s.Health) && s.Health !== 'healthy'
+      })
+      .map(serviceStateSummary)
+    if (notReady.length > 0) throw new Error(`services not ready: ${notReady.join(', ')}`)
+    return current
+  },
+  'compose services running/healthy',
+  300_000
+)
+
 // cell-init must have finished cleanly — the whole cell wiring depends
 // on the token/config/secrets it seeds.
-const ps = execFileSync('docker', ['compose', ...composeArgs, 'ps', '-a', '--format', 'json'], {
-  encoding: 'utf8',
-})
-// `--format json` is NDJSON on older compose, a JSON array on newer.
-const trimmed = ps.trim()
-const states = trimmed.startsWith('[')
-  ? JSON.parse(trimmed)
-  : trimmed
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => JSON.parse(l))
 const init = states.find((s) => s.Service === 'cell-init')
 assert.ok(init, 'cell-init container missing')
 assert.equal(init.State + '|' + init.ExitCode, 'exited|0', `cell-init: ${init.Status}`)
@@ -190,6 +241,15 @@ const deploy = async (versionId, vars, opts = {}) => {
 // against the by-then-populated render-inputs, exercising both the
 // vars path and a rolling upgrade.
 await deploy(`v1-${suffix}`, {})
+// The first APPLIED publication means compute.desired has converged onto the
+// cell. Only now is vrt-provider's health contract meaningful: its pgProxy
+// listener intentionally does not exist before that first snapshot, so the
+// startup gate above accepted liveness and this post-deploy gate tightens it.
+await waitForServiceHealthy(
+  'vrt-provider',
+  'vrt-provider healthy after first desired snapshot',
+  120_000
+)
 await deploy(
   `v2-${suffix}`,
   { E2E_STORE: 'all-in-one-var' },
@@ -286,6 +346,18 @@ const expectIngress = async (want, label) =>
   })
 
 await expectIngress('aio:all-in-one-var', hostname)
+
+// The prebuilt-image CI lane is a smoke test of compose packaging/wiring,
+// not a second full platform matrix: container health, cell-init, console
+// auth, one deploy and one ingress roundtrip are the release-install contract
+// it exists to prove. The source-build lane continues below with the full
+// cell-router/R2/cache/template/assets/secret/compatibility/queue/backup matrix.
+if (process.env.E2E_ALL_IN_ONE_SMOKE === '1') {
+  console.log(
+    'all-in-one smoke e2e: healthy compose stack + cell-init + console auth + deploy + ingress OK'
+  )
+  process.exit(0)
+}
 
 // ---- cell-router data path: the request must cross route-index poll →
 // host resolution → reverse proxy → vrt-host ingress. Direct ingress above

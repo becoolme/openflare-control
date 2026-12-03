@@ -310,6 +310,103 @@ jobs:
       - if: always()
         run: docker compose down -v
 
+  # Release-install compose e2e: users run the base file alone against
+  # prebuilt ghcr.io/becoolme/openflare-*:${OPENFLARE_IMAGE_TAG} images.
+  # An unreleased commit has no such images, so this lane first builds the
+  # active image set through the dev override, retags it to the exact base
+  # references, then discards the override and boots with --pull never.
+  # Runtime verification is deliberately smoke-only; the full data-plane
+  # matrix remains in e2e-all-in-one above.
+  e2e-all-in-one-prebuilt:
+    needs: quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PLANE_ADMIN_TOKEN: prebuilt-e2e-admin-token-0123456789abcdef
+      PLANE_SIGNING_SECRET: prebuilt-e2e-signing-secret-0123456789
+      PLANE_SECRETS_KEY: prebuilt-e2e-secrets-key-0123456789abcdef
+      CONSOLE_AUTH_PASSWORD: prebuilt-e2e-console-password
+      POSTGRES_PASSWORD: prebuilt-e2e-postgres-password
+      REDIS_PASSWORD: prebuilt-e2e-redis-password
+      VRT_CACHE_PURGE_TOKEN: prebuilt-e2e-purge-token-0123456789abcdef
+      PLANE_BACKUP_TOKEN: prebuilt-e2e-backup-token-0123456789abcdef00
+      VRT_R2_ACCESS_KEY: prebuilt-e2e-r2-access-key
+      VRT_R2_SECRET_KEY: prebuilt-e2e-r2-secret-key-01234567
+      VRT_R2_BINDING_ACCESS_KEY: prebuilt-e2e-r2-binding-access
+      VRT_R2_BINDING_SECRET_KEY: prebuilt-e2e-r2-binding-secret-01
+      OPENFLARE_DIR: ${{ github.workspace }}/openflare
+      OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-prebuilt-config
+      OPENFLARE_TRAEFIK_DYNAMIC_DIR: ${{ github.workspace }}/aio-prebuilt-config/config/traefik-dynamic
+      VRT_CELL_ID: aio-prebuilt-e2e
+      OPENFLARE_IMAGE_TAG: ci-prebuilt
+      E2E_ALL_IN_ONE_SMOKE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - id: contract
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: becoolme/openflare
+          path: openflare
+          ref: ${{ steps.contract.outputs.sha }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter openflare-control build
+      - name: Fetch the pinned workerd binary
+        run: node scripts/vrt-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+      - name: Write the required compose state
+        run: |
+          mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+          printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          # Same ownership contract the installer enforces: the plane container
+          # reads the bind-mounted file as uid 1000.
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+      - name: Build the active all-in-one images from source
+        run: |
+          docker compose \
+            -f docker-compose.all-in-one.yml \
+            -f docker-compose.all-in-one.dev.yml \
+            build plane console cell-router backup-runner vrt-host cell-controller vrt-provider vrt-sql
+      - name: Retag the builds as the base file's prebuilt image set
+        run: |
+          registry="${OPENFLARE_REGISTRY:-ghcr.io/becoolme}"
+          retag() {
+            src="$1"
+            dst="$2"
+            if ! docker image inspect "$src" >/dev/null 2>&1; then
+              echo "FATAL: expected local build $src is missing" >&2
+              exit 1
+            fi
+            docker tag "$src" "$dst"
+            echo "$src -> $dst"
+          }
+          retag openflare-plane:local "$registry/openflare-plane:${OPENFLARE_IMAGE_TAG}"
+          retag openflare-console:local "$registry/openflare-console:${OPENFLARE_IMAGE_TAG}"
+          retag openflare-cell-router:local "$registry/openflare-cell-router:${OPENFLARE_IMAGE_TAG}"
+          retag openflare-backup-runner:local "$registry/openflare-backup-runner:${OPENFLARE_IMAGE_TAG}"
+          retag openflare-cell-host:local "$registry/openflare-host:${OPENFLARE_IMAGE_TAG}"
+          retag openflare-cell-controller:local "$registry/openflare-cell-controller:${OPENFLARE_IMAGE_TAG}"
+          retag openflare-cell-provider:local "$registry/openflare-provider:${OPENFLARE_IMAGE_TAG}"
+          retag openflare-cell-sql:local "$registry/openflare-sql:${OPENFLARE_IMAGE_TAG}"
+      - name: Pull the base stack's third-party images
+        run: |
+          docker compose -f docker-compose.all-in-one.yml pull \
+            postgres plane-loopback worker-dns redis silo silo-init
+      - name: Validate and start the base compose file alone
+        run: |
+          docker compose -f docker-compose.all-in-one.yml config -q
+          docker compose -f docker-compose.all-in-one.yml up -d --pull never
+      - run: node scripts/e2e-all-in-one.mjs
+        env:
+          COMPOSE_FILE: docker-compose.all-in-one.yml
+      - if: always()
+        run: docker compose -f docker-compose.all-in-one.yml logs --no-color
+      - if: always()
+        run: docker compose -f docker-compose.all-in-one.yml down -v
+
   k8s:
     needs: quality
     runs-on: ubuntu-24.04

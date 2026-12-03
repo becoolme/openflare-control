@@ -51,6 +51,15 @@ services:
     build: { context: ., dockerfile: apps/plane/Dockerfile }
     pull_policy: never
 
+  tls-materializer:
+    # Same plane image content as the base compose reference. Without an
+    # override the source lane silently pulls the released plane image, which
+    # can predate the materializer entrypoint and restart-loop on a missing
+    # /app/dist/tlsMaterializer.js.
+    image: openflare-tls-materializer:local
+    build: { context: ., dockerfile: apps/plane/Dockerfile }
+    pull_policy: never
+
   vrt-host:
     image: openflare-cell-host:local
     build:
