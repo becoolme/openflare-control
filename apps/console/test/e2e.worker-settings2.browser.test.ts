@@ -1,5 +1,4 @@
 // @vitest-environment node
-/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
 /**
  * Browser e2e for worker settings components the other suites do not click:
  * panel Refresh buttons, JSON variable discard/reload/cancel, the traffic
@@ -32,7 +31,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
     expect(res.status, `${method} ${path}: ${JSON.stringify(res.body).slice(0, 300)}`).toBeLessThan(
       300
     )
-    return res.body.data as never as Record<string, any>
+    return res.body.data as never as Record<string, unknown>
   }
   const source = {
     name: 'main.js',
@@ -447,7 +446,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       await dialog.getByRole('button', { name: 'Save version', exact: true }).click()
       const response = await posted
       expect(response.status(), await response.text()).toBe(201)
-      const version = (await response.json()).data.version as { queueConsumers: any[] }
+      const version = (await response.json()).data.version as { queueConsumers: unknown[] }
       const byQueue = Object.fromEntries(version.queueConsumers.map((c) => [c.queueId, c]))
       expect(Object.keys(byQueue).sort()).toEqual([ids.q1, ids.q3].sort())
       expect(byQueue[ids.q1!]).toMatchObject({ maxBatchSize: 10 })

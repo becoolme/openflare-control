@@ -1,9 +1,17 @@
 export interface ParsedHyperdriveOrigin {
-  /** Postgres URL with any embedded userinfo removed — the shape the plane stores. */
+  /** Postgres URL with any embedded userinfo and query removed — the shape the plane stores. */
   origin: string
   /** Percent-decoded credentials embedded in the input; empty strings when absent. */
   user: string
   password: string
+  /**
+   * The raw query string that was stripped, without the leading `?` — empty
+   * when the input carried none. Provider connection strings almost always
+   * end in `?sslmode=...`; the plane stores the strict CF-shape origin, so the
+   * parameters are dropped here — but the caller must say so, because sslmode
+   * carries TLS semantics the user may be relying on.
+   */
+  strippedQuery: string
 }
 
 /** Percent-decoding that tolerates literal `%` characters: a password pasted
@@ -32,8 +40,12 @@ export function parseHyperdriveOrigin(raw: string): ParsedHyperdriveOrigin | nul
   if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return null
   const user = decodeUserinfo(url.username)
   const password = decodeUserinfo(url.password)
-  if (!url.username && !url.password) return { origin: raw, user: '', password: '' }
+  const strippedQuery = url.search.replace(/^\?/, '')
+  url.search = ''
+  url.hash = ''
+  if (!url.username && !url.password && !strippedQuery)
+    return { origin: raw, user: '', password: '', strippedQuery: '' }
   url.username = ''
   url.password = ''
-  return { origin: url.toString(), user, password }
+  return { origin: url.toString(), user, password, strippedQuery }
 }
