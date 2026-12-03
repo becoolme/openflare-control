@@ -534,7 +534,11 @@ test('release-images.yml publishes the installer asset contract after the images
   assert.match(imageSteps, /release-digests\//, 'per-leg digest recording missing')
   // the matrix builds images as openflare-${{ matrix.leg }} — coverage of
   // every train member is asserted through the legs list below, not literals
-  assert.match(imageSteps, /openflare-\$\{\{ matrix\.leg \}\}/, 'matrix-interpolated image naming missing')
+  assert.match(
+    imageSteps,
+    /openflare-\$\{\{ matrix\.leg \}\}/,
+    'matrix-interpolated image naming missing'
+  )
   assert.match(
     imageSteps,
     /OPENFLARE_CLI_COMMIT/,
@@ -542,16 +546,33 @@ test('release-images.yml publishes the installer asset contract after the images
   )
   // parallel legs fan out: one leg per image family instead of a serial chain
   const legs = (doc.jobs.images.strategy?.matrix?.include ?? []).map((l) => l.leg)
-  for (const required of ['cells', 'plane', 'console', 'updater', 'git-builder', 'git-runner', 'cell-router', 'backup-runner']) {
+  for (const required of [
+    'cells',
+    'plane',
+    'console',
+    'updater',
+    'git-builder',
+    'git-runner',
+    'cell-router',
+    'backup-runner',
+  ]) {
     assert.ok(legs.includes(required), `matrix leg ${required} missing`)
   }
-  assert.equal(doc.jobs.images.strategy['fail-fast'], false, 'legs must be independent — one flaky leg must not cancel the rest')
+  assert.equal(
+    doc.jobs.images.strategy['fail-fast'],
+    false,
+    'legs must be independent — one flaky leg must not cancel the rest'
+  )
   // registry-backed layer cache on every leg, mode=max so the rust dependency
   // compile survives across releases
   assert.match(imageSteps, /cache-from "type=registry/, 'buildx registry cache import missing')
   assert.match(imageSteps, /cache-to "type=registry/, 'buildx registry cache export missing')
   assert.match(imageSteps, /mode=max/, 'cache export must include intermediate layers')
-  assert.doesNotMatch(imageSteps, /--cache-to "type=registry[^"]*latest/, 'cache refs must be scoped per leg, never latest')
+  assert.doesNotMatch(
+    imageSteps,
+    /--cache-to "type=registry[^"]*latest/,
+    'cache refs must be scoped per leg, never latest'
+  )
 
   const prepareSteps = doc.jobs.prepare.steps.map((step) => step.run ?? '').join('\n')
   assert.match(
@@ -566,8 +587,16 @@ test('release-images.yml publishes the installer asset contract after the images
     /expected 11 recorded image digests/,
     'digest count must cover the eleven-image train'
   )
-  assert.equal(doc.jobs.digests.needs.includes('images'), true, 'digest assembly must wait for every image leg')
-  assert.doesNotMatch(imageSteps + prepareSteps + digestSteps, /latest/, 'workflow must not use a latest CLI/image fallback')
+  assert.equal(
+    doc.jobs.digests.needs.includes('images'),
+    true,
+    'digest assembly must wait for every image leg'
+  )
+  assert.doesNotMatch(
+    imageSteps + prepareSteps + digestSteps,
+    /latest/,
+    'workflow must not use a latest CLI/image fallback'
+  )
 })
 
 test('ci still runs the script test suite that includes this file', () => {
