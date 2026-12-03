@@ -115,11 +115,11 @@ async function copyToken() {
     </div>
 
     <!-- one-time token display -->
-    <section v-if="createdToken" class="card" style="border-color: var(--ok)">
+    <section v-if="createdToken" class="card" style="border-color: var(--ok); padding: 16px 18px">
       <h2 style="margin: 0 0 8px; font-size: 15px; font-weight: 600">
         Copy this key now — it will never be shown again
       </h2>
-      <div style="display: flex; gap: 10px; align-items: center">
+      <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
         <code class="mono" style="font-size: 13px; word-break: break-all">{{ createdToken }}</code>
         <UiButton variant="secondary" size="sm" @click="copyToken">{{ copied ? 'copied' : 'copy' }}</UiButton>
         <UiButton variant="secondary" size="sm" @click="createdToken = null">done</UiButton>
