@@ -69,8 +69,7 @@ const label = (p: Point) =>
           <option v-for="[key, title] in options" :key="key" :value="key">{{ title }}</option>
         </UiSelect>
         <UiSelect v-model="period" aria-label="History period">
-          <option value="1h">Last hour</option
-          ><option value="24h">Last 24 hours</option
+          <option value="1h">Last hour</option><option value="24h">Last 24 hours</option
           ><option value="7d">Last 7 days</option>
         </UiSelect>
         <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Refresh</UiButton>

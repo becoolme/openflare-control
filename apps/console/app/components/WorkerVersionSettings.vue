@@ -427,7 +427,9 @@ function addBinding() {
     <label class="control-field"
       >Configuration
       <UiSelect v-model="field" aria-label="Configuration" :disabled="fieldInvalid"
-        ><option v-for="[key, label] in fields" :key="key" :value="key">{{ label }}</option></UiSelect
+        ><option v-for="[key, label] in fields" :key="key" :value="key">{{
+          label
+        }}</option></UiSelect
       >
     </label>
     <fieldset

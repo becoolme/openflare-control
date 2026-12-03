@@ -68,8 +68,7 @@ const logs = (since: number, until: number) => ({
         ><label class="ts-win"
           >Window
           <UiSelect v-model.number="windowMs"
-            ><option :value="3600000">1 hour</option
-            ><option :value="86400000">24 hours</option
+            ><option :value="3600000">1 hour</option><option :value="86400000">24 hours</option
             ><option :value="604800000">7 days</option></UiSelect
           ></label
         ><UiButton size="sm" :disabled="pending" @click="refresh()">Refresh</UiButton></div

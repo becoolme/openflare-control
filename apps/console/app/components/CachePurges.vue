@@ -78,8 +78,7 @@ onMounted(refresh)
         <label class="control-field"
           >Team {{ team }}
           <UiSelect v-model="mode" :disabled="confirming"
-            ><option value="tags">Tags</option
-            ><option value="pathPrefix">Path prefix</option
+            ><option value="tags">Tags</option><option value="pathPrefix">Path prefix</option
             ><option value="all">All entries</option></UiSelect
           ></label
         >
