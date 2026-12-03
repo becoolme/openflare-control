@@ -10,6 +10,8 @@ import { verifySharedSecret } from './verify-shared-secret.mjs'
 import { verifyWorkerCompatibility } from './verify-worker-compatibility.mjs'
 import { verifyJsonBindings } from './verify-json-bindings.mjs'
 import { verifyTemplateRouting } from './verify-template-routing.mjs'
+import { verifyQueueRoundtrip } from './verify-queue-roundtrip.mjs'
+import { verifyBackupDrill } from './verify-backup-drill.mjs'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 
 // Compose invocations honor COMPOSE_FILE (colon-separated, the docker
@@ -23,6 +25,7 @@ const composeArgs = composeFiles.flatMap((f) => ['-f', f])
 const PLANE = 'http://127.0.0.1:8787'
 const CONSOLE = 'http://127.0.0.1:8788'
 const INGRESS = 'http://127.0.0.1:8080'
+const CELL_ROUTER = 'http://127.0.0.1:8791'
 const ADMIN = process.env.PLANE_ADMIN_TOKEN
 const CONSOLE_PW = process.env.CONSOLE_AUTH_PASSWORD
 const CELL = process.env.VRT_CELL_ID ?? 'local'
@@ -249,6 +252,25 @@ const ingress = (host = hostname, pathname = '/', options = {}) =>
     req.end()
   })
 
+// Same raw-Host probing, but through the edge data-plane router published by
+// the development override. A bounded client timeout makes the unknown-host
+// assertion below prove a fallback response rather than silently hanging.
+const throughCellRouter = (host = hostname, pathname = '/') =>
+  new Promise((resolve, reject) => {
+    const req = request(
+      new URL(pathname, CELL_ROUTER),
+      { headers: { host, connection: 'close' } },
+      (res) => {
+        let body = ''
+        res.on('data', (c) => (body += c))
+        res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers }))
+      }
+    )
+    req.setTimeout(10_000, () => req.destroy(new Error('cell-router request timed out')))
+    req.on('error', reject)
+    req.end()
+  })
+
 let lastIngress = 'none'
 const expectIngress = async (want, label) =>
   waitFor(
@@ -264,6 +286,29 @@ const expectIngress = async (want, label) =>
   })
 
 await expectIngress('aio:all-in-one-var', hostname)
+
+// ---- cell-router data path: the request must cross route-index poll →
+// host resolution → reverse proxy → vrt-host ingress. Direct ingress above
+// proves the cell; this proves the edge component is not a dead sidecar.
+let lastRouter = 'none'
+await waitFor(
+  async () => {
+    const res = await throughCellRouter()
+    lastRouter = `${res.status} ${res.body?.slice(0, 120)}`
+    return res.status === 200 && res.body === 'aio:all-in-one-var'
+  },
+  'cell-router routed worker hostname',
+  60_000
+).catch((e) => {
+  throw new Error(`${e.message} (last: ${lastRouter})`)
+})
+// Unknown hosts miss the route-index and deliberately fall through to the
+// fallback cell, whose typed 404 is the honest edge answer.
+const workerDomain = hostname.split('.').slice(1).join('.')
+const unknown = await throughCellRouter(`missing-${suffix}.${workerDomain}`)
+assert.equal(unknown.status, 404, `unknown host through cell-router: ${unknown.body}`)
+assert.equal(unknown.headers['x-vrt-error'], 'unknown_host')
+assert.ok(unknown.body.includes('unknown_host'), unknown.body)
 
 // ---- R2 data path: logical bucket → binding → facade → provider →
 // bundled Silo → read-back through ingress.
@@ -473,7 +518,9 @@ await verifyWorkerCompatibility({
   team,
   name: 'compat-' + suffix,
 })
+await verifyQueueRoundtrip({ api, waitFor, ingress, cell: CELL, team, name: 'q-' + suffix })
+await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + r2 + cache (MISS/HIT/purge/cross-version/off) OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + backup drill OK'
 )
