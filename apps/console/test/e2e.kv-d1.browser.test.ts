@@ -1,0 +1,770 @@
+// @vitest-environment node
+/**
+ * Browser e2e for the KV and D1 console surfaces: real plane + real console
+ * server + real Chromium, with a fake cell (test/fakeCell.ts) executing the
+ * cell ops (KV_* on the cell channel; EXECUTE / MIGRATIONS_APPLY / PROMOTE on
+ * the d1 channel) so the success paths are reachable. Every interaction is a
+ * real click/keypress; results are asserted in the DOM, in the op payloads the
+ * fake cell received, and through the plane API.
+ */
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright'
+import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { startFakeCell, type CellOp, type FakeCell, type OpHandler } from './fakeCell.js'
+
+const run =
+  Boolean(process.env.DATABASE_URL) && existsSync(join(process.cwd(), '.output/public/index.html'))
+
+describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
+  let h: Harness
+  let browser: Browser
+  let cell: FakeCell
+  const contexts: BrowserContext[] = []
+  const suffix = Math.random().toString(16).slice(2, 8)
+  const cellId = `kd-${suffix}`
+  const team = `kdt-${suffix}`
+  const base = `/api/v1/cells/${cellId}`
+
+  /* ---------------- fake cell state ---------------- */
+  type KvEntry = { value: string; metadata?: unknown; expirationTtl?: number }
+  const kvStores = new Map<string, Map<string, KvEntry>>()
+  const kvStore = (ns: string) => {
+    if (!kvStores.has(ns)) kvStores.set(ns, new Map())
+    return kvStores.get(ns)!
+  }
+  /** page size the fake cell answers KV_LIST with (drives complete:false + cursor) */
+  let kvPageSize = 1000
+
+  const kvHandlers: Record<string, OpHandler> = {
+    KV_PUT: (op) => {
+      const p = op.payload as {
+        namespaceId: string
+        key: string
+        valueBase64: string
+        expirationTtl?: number
+        metadata?: unknown
+      }
+      kvStore(p.namespaceId).set(p.key, {
+        value: Buffer.from(p.valueBase64, 'base64').toString('utf8'),
+        metadata: p.metadata,
+        expirationTtl: p.expirationTtl,
+      })
+      return { status: 'DONE', result: { ok: true } }
+    },
+    KV_GET: (op) => {
+      const p = op.payload as { namespaceId: string; key: string }
+      const e = kvStore(p.namespaceId).get(p.key)
+      if (!e) return { status: 'DONE', result: { found: false } }
+      return {
+        status: 'DONE',
+        result: {
+          found: true,
+          value: e.value,
+          ...(e.metadata !== undefined ? { metadata: e.metadata } : {}),
+          ...(e.expirationTtl ? { expiresAtMs: Date.UTC(2030, 0, 2, 3, 4, 5) } : {}),
+        },
+      }
+    },
+    KV_DELETE: (op) => {
+      const p = op.payload as { namespaceId: string; key: string }
+      kvStore(p.namespaceId).delete(p.key)
+      return { status: 'DONE', result: { ok: true } }
+    },
+    KV_LIST: (op) => {
+      const p = op.payload as {
+        namespaceId: string
+        prefix?: string
+        cursor?: string
+        limit?: number
+      }
+      const store = kvStore(p.namespaceId)
+      const names = [...store.keys()].filter((k) => k.startsWith(p.prefix ?? '')).sort()
+      const start = p.cursor ? Number(p.cursor) : 0
+      const size = Math.min(p.limit ?? 1000, kvPageSize)
+      const slice = names.slice(start, start + size)
+      const complete = start + size >= names.length
+      return {
+        status: 'DONE',
+        result: {
+          keys: slice.map((name) => ({
+            name,
+            bytes: Buffer.byteLength(store.get(name)!.value),
+            expiration: store.get(name)!.expirationTtl ? 1_900_000_000 : null,
+          })),
+          complete,
+          cursor: complete ? null : String(start + size),
+        },
+      }
+    },
+    KV_BULK_PUT: (op) => {
+      const p = op.payload as {
+        namespaceId: string
+        entries: { key: string; valueBase64: string }[]
+      }
+      for (const e of p.entries)
+        kvStore(p.namespaceId).set(e.key, {
+          value: Buffer.from(e.valueBase64, 'base64').toString('utf8'),
+        })
+      return { status: 'DONE', result: { stored: p.entries.length } }
+    },
+    KV_BULK_DELETE: (op) => {
+      const p = op.payload as { namespaceId: string; keys: string[] }
+      let deleted = 0
+      for (const k of p.keys) if (kvStore(p.namespaceId).delete(k)) deleted++
+      return { status: 'DONE', result: { deleted } }
+    },
+    // D1 delete purges storage through a cell DROP op; success retires the row
+    DROP: () => ({ status: 'DONE', result: { success: true } }),
+  }
+
+  /** per-database fake SQLite: table name -> rows */
+  const d1Tables = new Map<string, Map<string, Record<string, unknown>[]>>()
+  const dbTables = (db: string) => {
+    if (!d1Tables.has(db)) d1Tables.set(db, new Map())
+    return d1Tables.get(db)!
+  }
+  const envelope = (rows: Record<string, unknown>[], changes = 0) => ({
+    results: [
+      { results: rows, success: true, meta: { changes, rows_read: rows.length, duration: 3 } },
+    ],
+  })
+  /** mutable d1 handler table (fakeCell.on() only reaches the cell channel) */
+  const d1: Record<string, OpHandler | undefined> = {
+    EXECUTE: (op) => {
+      const sql = String(op.payload.sql)
+      const tables = dbTables(op.databaseId!)
+      if (/sqlite_master/i.test(sql)) {
+        const names = [...tables.keys()].sort()
+        return {
+          status: 'DONE',
+          result: envelope(
+            /SELECT name, sql/i.test(sql)
+              ? names.map((name) => ({ name, sql: `CREATE TABLE "${name}" (...)` }))
+              : names.map((name) => ({ name }))
+          ),
+        }
+      }
+      const create = /^CREATE TABLE "([^"]+)"/i.exec(sql)
+      if (create) {
+        tables.set(create[1]!, [])
+        return { status: 'DONE', result: envelope([], 0) }
+      }
+      const select = /^SELECT \* FROM "([^"]+)"/i.exec(sql)
+      if (select) return { status: 'DONE', result: envelope(tables.get(select[1]!) ?? []) }
+      const lit = /^SELECT (\d+) AS (\w+)/i.exec(sql)
+      if (lit) return { status: 'DONE', result: envelope([{ [lit[2]!]: Number(lit[1]) }]) }
+      return { status: 'DONE', result: envelope([]) }
+    },
+    MIGRATIONS_APPLY: (op) => {
+      if (holdMigrationsFor.has(op.databaseId!)) return undefined
+      const migrations = op.payload.migrations as { name: string; sql: string }[]
+      if (migrations.some((m) => /BOGUS/.test(m.sql)))
+        return { status: 'FAILED', error: 'near "BOGUS": syntax error', result: { applied: [] } }
+      return { status: 'DONE', result: { applied: migrations.map((m) => m.name) } }
+    },
+    PROMOTE: () => ({
+      status: 'DONE',
+      result: { epoch: 5, lsn: 11, writerAddr: 'https://w2.example.com' },
+    }),
+  }
+  const holdMigrationsFor = new Set<string>()
+  const d1Handlers: Record<string, OpHandler> = Object.fromEntries(
+    ['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE'].map((k) => [k, (op: CellOp) => d1[k]?.(op)])
+  )
+
+  /* ---------------- helpers ---------------- */
+  async function create(path: string, body: unknown) {
+    const res = await api(h.consolePort, 'POST', path, body)
+    expect(res.status, `${path}: ${res.body?.error?.message}`).toBeLessThan(300)
+    return res.body.data as unknown as Record<string, Record<string, string>>
+  }
+  async function createKv(title: string) {
+    return (await create(base + '/kv/namespaces', { teamId: team, title })).namespace!
+  }
+  async function createD1(name: string) {
+    return (await create(base + '/d1/databases', { teamId: team, name })).database!
+  }
+  async function listD1() {
+    const res = await api(h.consolePort, 'GET', base + '/d1/databases')
+    return (res.body.data as unknown as { databases: { name: string; database_id: string }[] })
+      .databases
+  }
+  async function listKv() {
+    const res = await api(h.consolePort, 'GET', base + '/kv/namespaces')
+    return (res.body.data as unknown as { namespaces: { title: string }[] }).namespaces
+  }
+
+  async function openPage(path: string): Promise<Page> {
+    const ctx = await browser.newContext({
+      httpCredentials: { username: 'admin', password: PASSWORD },
+    })
+    contexts.push(ctx)
+    const origin = `http://127.0.0.1:${h.consolePort}`
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+    const page = await ctx.newPage()
+    page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
+    await page.goto(origin + path, { waitUntil: 'networkidle', timeout: 20_000 })
+    return page
+  }
+  const shown = (l: Locator, timeout = 15_000) => l.first().waitFor({ state: 'visible', timeout })
+  const gone = (l: Locator, timeout = 15_000) => l.first().waitFor({ state: 'hidden', timeout })
+  const toast = (page: Page, text: string | RegExp) => page.locator('.toast', { hasText: text })
+  const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
+  const opsOf = (kind: string, pred: (op: CellOp) => boolean = () => true) =>
+    cell.seen.filter((op) => op.kind === kind && pred(op))
+
+  beforeAll(async () => {
+    h = await bootHarness()
+    browser = await chromium.launch()
+    await create('/api/v1/cells', { cellId })
+    await create('/api/v1/teams', { teamId: team, name: 'KV D1 e2e' })
+    // D1 delete enqueues a storage purge, which needs the d1 cell-op capability
+    await h.pool.query(
+      `update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb
+        where cell_id=$2`,
+      [JSON.stringify({ d1: true, d1CellOps: true }), cellId]
+    )
+    cell = await startFakeCell(h, cellId, kvHandlers, { d1Handlers, intervalMs: 100 })
+  }, 60_000)
+
+  afterAll(async () => {
+    for (const ctx of contexts) await ctx.close().catch(() => undefined)
+    await browser?.close()
+    await cell?.stop()
+    await h?.close()
+  })
+
+  /* =============================== KV =============================== */
+
+  it('KV list: filter, open from the row menu, delete a namespace', async () => {
+    const keep = await createKv(`alpha-kv-${suffix}`)
+    await createKv(`beta-kv-${suffix}`)
+    const page = await openPage('/kv')
+    const rows = page.locator('tbody tr')
+    await shown(page.getByRole('link', { name: `alpha-kv-${suffix}` }))
+    await shown(page.getByRole('link', { name: `beta-kv-${suffix}` }))
+
+    // filter by title
+    await page.getByLabel('Filter namespaces').fill('beta')
+    await gone(page.getByRole('link', { name: `alpha-kv-${suffix}` }))
+    expect(await rows.count()).toBe(1)
+    await shown(page.getByText(/^1 of \d+$/))
+    // filter by id
+    await page.getByLabel('Filter namespaces').fill(keep.namespace_id)
+    await shown(page.getByRole('link', { name: `alpha-kv-${suffix}` }))
+    await gone(page.getByRole('link', { name: `beta-kv-${suffix}` }))
+    // no matches
+    await page.getByLabel('Filter namespaces').fill('zzz-nothing')
+    await shown(page.getByText('No matches.'))
+    await page.getByLabel('Filter namespaces').fill('')
+
+    // open via the row "More" menu
+    await rows
+      .filter({ hasText: `alpha-kv-${suffix}` })
+      .getByRole('button', { name: 'More' })
+      .click()
+    await page.getByRole('menuitem', { name: 'Open namespace' }).click()
+    await page.waitForURL(`**/kv/${keep.namespace_id}`)
+    await shown(page.getByRole('heading', { name: `alpha-kv-${suffix}` }))
+
+    // back to the list, delete beta via the row menu
+    await page.goBack()
+    await shown(page.getByRole('link', { name: `beta-kv-${suffix}` }))
+    await rows
+      .filter({ hasText: `beta-kv-${suffix}` })
+      .getByRole('button', { name: 'More' })
+      .click()
+    await page.getByRole('menuitem', { name: 'Delete namespace' }).click()
+    const confirm = page.getByRole('alertdialog')
+    await shown(confirm.getByText(`Delete beta-kv-${suffix}?`))
+    await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
+    await shown(toast(page, 'namespace deleted'))
+    await gone(page.getByRole('link', { name: `beta-kv-${suffix}` }))
+    await shown(page.getByRole('link', { name: `alpha-kv-${suffix}` }))
+    expect((await listKv()).map((n) => n.title)).not.toContain(`beta-kv-${suffix}`)
+  }, 60_000)
+
+  it('KV detail: add key with TTL + metadata, list/get round-trip, view, delete key', async () => {
+    const ns = await createKv(`detail-kv-${suffix}`)
+    const physical = ns.physical_id!
+    const page = await openPage(`/kv/${ns.namespace_id}`)
+    await shown(page.getByText('No keys.'))
+    // the initial list went through the cell with the server-injected scope
+    const firstList = await cell.waitFor(
+      (op) => op.kind === 'KV_LIST' && op.payload.namespaceId === physical
+    )
+    expect(firstList.payload).toMatchObject({ tenantId: team, namespaceId: physical, limit: 200 })
+
+    // add a key (DONE path)
+    await page.getByRole('button', { name: 'Add key' }).click()
+    const dlg = page.getByRole('dialog')
+    await dlg.getByPlaceholder('key name').fill('greeting')
+    await dlg.getByLabel('TTL (seconds)').fill('3600')
+    await dlg.getByLabel('Metadata (JSON)').fill('{"owner":"qa","v":2}')
+    await dlg.getByPlaceholder('value').fill('hello kv ✓')
+    await dlg.getByRole('button', { name: 'Write key' }).click()
+    await shown(toast(page, 'key greeting written'))
+    await gone(dlg)
+    const put = opsOf('KV_PUT', (op) => op.payload.namespaceId === physical)
+    expect(put).toHaveLength(1)
+    expect(put[0]!.payload).toEqual({
+      key: 'greeting',
+      valueBase64: Buffer.from('hello kv ✓').toString('base64'),
+      expirationTtl: 3600,
+      metadata: { owner: 'qa', v: 2 },
+      tenantId: team,
+      namespaceId: physical,
+    })
+
+    // list re-ran and renders the key with its size + expiration
+    const row = page
+      .locator('tbody tr')
+      .filter({ has: page.getByRole('link', { name: 'greeting' }) })
+    await shown(row)
+    expect(await row.textContent()).toContain(`${Buffer.byteLength('hello kv ✓')} B`)
+    expect(await row.locator('td').nth(2).textContent()).not.toBe('—')
+
+    // view the key: KV_GET round-trip shows value + metadata + expiry
+    await page.getByRole('link', { name: 'greeting' }).click()
+    const viewer = page.getByRole('dialog')
+    await shown(viewer.getByText('hello kv ✓'))
+    expect(await viewer.textContent()).toContain('"owner": "qa"')
+    await shown(viewer.getByText(/^Expires /))
+    const get = opsOf('KV_GET', (op) => op.payload.namespaceId === physical)
+    expect(get.at(-1)!.payload).toEqual({ key: 'greeting', tenantId: team, namespaceId: physical })
+    await viewer.getByRole('button', { name: 'Close' }).click()
+    await gone(viewer)
+
+    // delete the key from its row
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await shown(toast(page, 'key greeting deleted'))
+    await gone(page.getByRole('link', { name: 'greeting' }))
+    await shown(page.getByText('No keys.'))
+    expect(opsOf('KV_DELETE', (op) => op.payload.namespaceId === physical)[0]!.payload).toEqual({
+      key: 'greeting',
+      tenantId: team,
+      namespaceId: physical,
+    })
+    expect(kvStore(physical).has('greeting')).toBe(false)
+  }, 60_000)
+
+  it('KV detail: bulk write, bulk delete, prefix filter', async () => {
+    const ns = await createKv(`bulk-kv-${suffix}`)
+    const physical = ns.physical_id!
+    const page = await openPage(`/kv/${ns.namespace_id}`)
+    await shown(page.getByText('No keys.'))
+
+    // bulk write
+    await page.getByRole('button', { name: 'Bulk write' }).click()
+    const dlg = page.getByRole('dialog')
+    await dlg.getByLabel('Entries (JSON)').fill(
+      JSON.stringify([
+        { key: 'user:1', value: 'ada' },
+        { key: 'user:2', value: 'grace' },
+        { key: 'cfg:theme', value: 'dark' },
+      ])
+    )
+    await dlg.getByRole('button', { name: 'Write keys' }).click()
+    await shown(toast(page, '3 keys written'))
+    await gone(dlg)
+    for (const k of ['user:1', 'user:2', 'cfg:theme'])
+      await shown(page.getByRole('link', { name: k }))
+    const bulkPut = opsOf('KV_BULK_PUT', (op) => op.payload.namespaceId === physical)
+    expect(bulkPut[0]!.payload).toEqual({
+      entries: [
+        { key: 'user:1', valueBase64: Buffer.from('ada').toString('base64') },
+        { key: 'user:2', valueBase64: Buffer.from('grace').toString('base64') },
+        { key: 'cfg:theme', valueBase64: Buffer.from('dark').toString('base64') },
+      ],
+      tenantId: team,
+      namespaceId: physical,
+    })
+
+    // prefix filter (Enter in the prefix box)
+    const prefix = page.getByLabel('Filter keys by prefix')
+    await prefix.fill('user:')
+    await prefix.press('Enter')
+    await gone(page.getByRole('link', { name: 'cfg:theme' }))
+    await shown(page.getByRole('link', { name: 'user:1' }))
+    expect(await page.locator('tbody tr').count()).toBe(2)
+    expect(
+      opsOf('KV_LIST', (op) => op.payload.namespaceId === physical && op.payload.prefix === 'user:')
+    ).not.toHaveLength(0)
+    // a prefix with no keys says so; Refresh button applies the prefix too
+    await prefix.fill('zzz')
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await shown(page.getByText('No keys with prefix "zzz".'))
+    await prefix.fill('')
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await shown(page.getByRole('link', { name: 'cfg:theme' }))
+
+    // bulk delete
+    await page.getByRole('button', { name: 'Bulk delete' }).click()
+    await dlg.getByLabel('Keys to delete (JSON)').fill(JSON.stringify(['user:1', 'cfg:theme']))
+    await dlg.getByRole('button', { name: 'Delete keys' }).click()
+    await shown(toast(page, '2 keys deleted'))
+    await gone(page.getByRole('link', { name: 'cfg:theme' }))
+    await gone(page.getByRole('link', { name: 'user:1' }))
+    await shown(page.getByRole('link', { name: 'user:2' }))
+    expect(
+      opsOf('KV_BULK_DELETE', (op) => op.payload.namespaceId === physical)[0]!.payload
+    ).toEqual({ keys: ['user:1', 'cfg:theme'], tenantId: team, namespaceId: physical })
+  }, 60_000)
+
+  it('KV detail: load more pages with complete:false + cursor, Copy ID', async () => {
+    const ns = await createKv(`page-kv-${suffix}`)
+    const physical = ns.physical_id!
+    for (const k of ['p1', 'p2', 'p3', 'p4', 'p5']) kvStore(physical).set(k, { value: k })
+    kvPageSize = 2
+    try {
+      const page = await openPage(`/kv/${ns.namespace_id}`)
+      const links = page.locator('tbody a')
+      await shown(page.getByRole('link', { name: 'p2' }))
+      expect(await links.allTextContents()).toEqual(['p1', 'p2'])
+      const more = page.getByRole('button', { name: 'Load more keys' })
+      await more.click()
+      await shown(page.getByRole('link', { name: 'p4' }))
+      expect(await links.allTextContents()).toEqual(['p1', 'p2', 'p3', 'p4'])
+      await more.click()
+      await shown(page.getByRole('link', { name: 'p5' }))
+      await gone(more)
+      expect(await links.allTextContents()).toEqual(['p1', 'p2', 'p3', 'p4', 'p5'])
+      const cursors = opsOf('KV_LIST', (op) => op.payload.namespaceId === physical).map(
+        (op) => op.payload.cursor ?? null
+      )
+      expect(cursors).toEqual([null, '2', '4'])
+
+      // Copy ID
+      await page.getByRole('button', { name: 'Copy ID' }).click()
+      await shown(toast(page, 'namespace id copied'))
+      expect(await clipboard(page)).toBe(ns.namespace_id)
+    } finally {
+      kvPageSize = 1000
+    }
+  }, 60_000)
+
+  it('KV detail: unknown namespace shows not-found with a working back link', async () => {
+    const page = await openPage('/kv/doesnotexist0000000000000')
+    await shown(page.getByRole('heading', { name: 'Namespace not found' }))
+    await page.getByRole('link', { name: '← Back to KV' }).click()
+    await page.waitForURL(/\/kv$/)
+    await shown(page.getByRole('heading', { name: 'KV namespaces' }))
+  }, 30_000)
+
+  /* =============================== D1 =============================== */
+
+  it('D1 list: stats, filter, open and delete from the row menu', async () => {
+    const alpha = await createD1(`alpha-db-${suffix}`)
+    const beta = await createD1(`beta-db-${suffix}`)
+    await createD1(`gamma-db-${suffix}`)
+    // runtime-reported size/tables for alpha (what a real cell's report writes)
+    await h.pool.query(
+      `insert into plane_cell_resources (cell_id, sampled_at, payload) values ($1, now(), $2)
+       on conflict (cell_id) do update set payload=excluded.payload, sampled_at=now()`,
+      [
+        cellId,
+        JSON.stringify({
+          sampledAtMs: Date.now(),
+          d1: {
+            [alpha.database_id!]: {
+              sizeBytes: 2048,
+              pageCount: 2,
+              pageSize: 1024,
+              tableCount: 3,
+              tables: ['a', 'b', 'c'],
+              indexCount: 0,
+              userVersion: 0,
+            },
+          },
+          queues: {},
+          workflows: {},
+          durableObjects: {},
+          errors: [],
+        }),
+      ]
+    )
+    // a migration the cell has not executed yet on beta → pending stats
+    holdMigrationsFor.add(beta.database_id!)
+    const mig = await api(
+      h.consolePort,
+      'POST',
+      `${base}/d1/databases/${beta.database_id}/migrations`,
+      {
+        migrations: [{ name: '0001_hold.sql', sql: 'create table t(x);' }],
+      }
+    )
+    expect(mig.status).toBe(202)
+
+    const page = await openPage('/d1')
+    const rowOf = (name: string) =>
+      page.locator('tbody tr').filter({ has: page.getByRole('link', { name, exact: true }) })
+    await shown(rowOf(`gamma-db-${suffix}`))
+
+    // stats: per-row and the summary metric cards
+    await expect
+      .poll(() => rowOf(`alpha-db-${suffix}`).textContent(), { timeout: 10_000 })
+      .toContain('2.0 KiB')
+    const alphaCells = await rowOf(`alpha-db-${suffix}`).locator('td').allTextContents()
+    expect(alphaCells[3]!.trim()).toBe('3')
+    expect(alphaCells[4]).toContain('0 pending')
+    const betaCells = await rowOf(`beta-db-${suffix}`).locator('td').allTextContents()
+    expect(betaCells[2]!.trim()).toBe('—')
+    expect(betaCells[4]).toContain('1 pending')
+    expect(betaCells[6]).toContain('1 ops')
+    const metric = (label: string) => page.locator('.card.met', { hasText: label })
+    expect(await metric('Storage').locator('.val').textContent()).toBe('2.0 KiB')
+    expect(await metric('Tables').locator('.val').textContent()).toBe('3')
+    expect(await metric('Tables').textContent()).toContain('1 pending migration')
+    expect(await metric('Migrations').locator('.val').textContent()).toBe('1')
+
+    // filter
+    const filter = page.getByLabel('Filter databases')
+    await filter.fill('beta')
+    await gone(rowOf(`alpha-db-${suffix}`))
+    expect(await page.locator('tbody tr').count()).toBe(1)
+    await filter.fill(alpha.database_id!)
+    await shown(rowOf(`alpha-db-${suffix}`))
+    expect(await page.locator('tbody tr').count()).toBe(1)
+    await filter.fill('')
+    await shown(rowOf(`gamma-db-${suffix}`))
+
+    // open via row menu
+    await rowOf(`alpha-db-${suffix}`).getByRole('button', { name: 'More' }).click()
+    await page.getByRole('menuitem', { name: 'Open database' }).click()
+    await page.waitForURL(`**/d1/alpha-db-${suffix}?id=${alpha.database_id}`)
+    await shown(page.getByRole('heading', { name: `alpha-db-${suffix}` }))
+    await page.goBack()
+
+    // delete gamma via row menu → DROP op on the cell → row retired
+    await rowOf(`gamma-db-${suffix}`).getByRole('button', { name: 'More' }).click()
+    await page.getByRole('menuitem', { name: 'Delete database' }).click()
+    const confirm = page.getByRole('alertdialog', { name: 'Delete database' })
+    await shown(confirm.getByText(`Delete gamma-db-${suffix}?`))
+    await confirm.getByRole('button', { name: 'Delete database' }).click()
+    await shown(toast(page, `database gamma-db-${suffix} deleted`))
+    await gone(confirm)
+    const drop = await cell.waitFor((op) => op.kind === 'DROP')
+    expect(drop.payload).toEqual({ kind: 'd1', tenantId: team })
+    await expect
+      .poll(async () => (await listD1()).map((d) => d.name), { timeout: 10_000 })
+      .not.toContain(`gamma-db-${suffix}`)
+    await page.reload({ waitUntil: 'networkidle' })
+    await shown(rowOf(`alpha-db-${suffix}`))
+    expect(await rowOf(`gamma-db-${suffix}`).count()).toBe(0)
+  }, 60_000)
+
+  it('D1 detail: run query (button + ⌘/Ctrl+Enter), raw json, create table, reload, browse, cell viewer, Copy ID', async () => {
+    const db = await createD1(`main-db-${suffix}`)
+    const id = db.database_id!
+    dbTables(id).set('users', [{ id: 1, name: 'ada', profile: { role: 'admin' } }])
+    const page = await openPage(`/d1/main-db-${suffix}?id=${id}`)
+    // schema loaded through an EXECUTE op on the d1 channel
+    await shown(page.getByRole('link', { name: 'users', exact: true }))
+    const sqlBox = page.locator('textarea')
+    const resultCell = (text: string) =>
+      page.locator('td.mono').filter({ hasText: new RegExp(`^${text.replace(/[{}"]/g, '\\$&')}$`) })
+
+    // run by button
+    await sqlBox.fill('SELECT 42 AS answer')
+    await page.getByRole('button', { name: 'Run query' }).click()
+    await shown(page.locator('thead th', { hasText: /^answer$/ }))
+    await shown(resultCell('42'))
+    await shown(page.getByText('1 row · 0 changes · 1 read · 3 ms'))
+    const exec = await cell.waitFor(
+      (op) => op.kind === 'EXECUTE' && op.payload.sql === 'SELECT 42 AS answer'
+    )
+    expect(exec.databaseId).toBe(id)
+    expect(exec.payload).toEqual({ sql: 'SELECT 42 AS answer', params: [] })
+
+    // run by Ctrl+Enter, then ⌘+Enter
+    await sqlBox.fill('SELECT 7 AS seven')
+    await sqlBox.press('Control+Enter')
+    await shown(page.locator('thead th', { hasText: /^seven$/ }))
+    await shown(resultCell('7'))
+    await sqlBox.fill('SELECT 9 AS nine')
+    await sqlBox.press('Meta+Enter')
+    await shown(page.locator('thead th', { hasText: /^nine$/ }))
+    expect(opsOf('EXECUTE', (op) => op.payload.sql === 'SELECT 7 AS seven')).toHaveLength(1)
+    expect(opsOf('EXECUTE', (op) => op.payload.sql === 'SELECT 9 AS nine')).toHaveLength(1)
+
+    // raw json viewer of the last result
+    await page.getByRole('link', { name: 'raw json' }).click()
+    const viewer = page.getByRole('dialog', { name: 'Value viewer' })
+    await shown(viewer.getByText('raw query result'))
+    const raw = JSON.parse((await viewer.locator('pre').textContent())!)
+    expect(raw).toEqual(envelope([{ nine: 9 }]))
+    await viewer.getByRole('button', { name: 'Close' }).click()
+    await gone(viewer)
+
+    // create table through the dialog
+    await page.getByRole('button', { name: 'New table' }).first().click()
+    const create = page.getByRole('dialog', { name: 'Create table' })
+    await create.getByLabel('Table name').fill('orders')
+    await create.getByRole('button', { name: 'Add column' }).click()
+    await create.getByPlaceholder('name').nth(1).fill('total')
+    await create.locator('select').nth(1).selectOption('REAL')
+    await create.locator('input[type=checkbox]').nth(3).check() // not null on "total"
+    const expectedSql =
+      'CREATE TABLE "orders" (\n  "id" INTEGER PRIMARY KEY NOT NULL,\n  "total" REAL NOT NULL\n);'
+    expect(await create.locator('pre').textContent()).toBe(expectedSql)
+    await create.getByRole('button', { name: 'Create table' }).click()
+    await shown(toast(page, 'table created'))
+    await gone(create)
+    await shown(page.getByRole('link', { name: 'orders', exact: true }))
+    expect(opsOf('EXECUTE', (op) => op.payload.sql === expectedSql)).toHaveLength(1)
+
+    // schema reload picks up a table that appeared on the cell
+    dbTables(id).set('audit', [])
+    await page.getByRole('button', { name: 'Reload' }).click()
+    await shown(page.getByRole('link', { name: 'audit', exact: true }))
+
+    // browse a table
+    await page.getByRole('link', { name: 'users', exact: true }).click()
+    await shown(resultCell('ada'))
+    expect(await sqlBox.inputValue()).toBe('SELECT * FROM "users" LIMIT 100;')
+    expect(
+      opsOf('EXECUTE', (op) => op.payload.sql === 'SELECT * FROM "users" LIMIT 100;')
+    ).toHaveLength(1)
+
+    // cell viewer on an object column, copy its JSON
+    await resultCell('{"role":"admin"}').click()
+    await shown(viewer.getByText('profile — row 1'))
+    expect(await viewer.locator('pre').textContent()).toBe('{\n  "role": "admin"\n}')
+    await viewer.getByRole('button', { name: 'Copy' }).click()
+    await shown(toast(page, /^copied/))
+    expect(await clipboard(page)).toBe('{\n  "role": "admin"\n}')
+    await viewer.getByRole('button', { name: 'Close' }).click()
+    await gone(viewer)
+
+    // Copy ID
+    await page.getByRole('button', { name: 'Copy ID' }).click()
+    await shown(toast(page, 'database id copied'))
+    expect(await clipboard(page)).toBe(id)
+  }, 90_000)
+
+  it('D1Migrations: apply (MIGRATIONS_APPLY) success + failure, status table, refresh', async () => {
+    const db = await createD1(`mig-db-${suffix}`)
+    const id = db.database_id!
+    const page = await openPage(`/d1/mig-db-${suffix}?id=${id}`)
+    const section = page
+      .locator('section.card')
+      .filter({ has: page.getByLabel('Migration SQL file') })
+    await shown(section)
+    const apply = section.getByRole('button', { name: 'Apply migration' })
+    expect(await apply.isDisabled()).toBe(true)
+
+    // success
+    const sql1 = 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);'
+    await section.getByLabel('Migration SQL file').setInputFiles({
+      name: '0001_notes.sql',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(sql1),
+    })
+    await apply.click()
+    await shown(section.getByRole('status').filter({ hasText: 'DONE' }))
+    const applied = section.locator('tr').filter({ hasText: '0001_notes.sql' })
+    await shown(applied)
+    expect(await applied.textContent()).toContain('Applied')
+    const op1 = await cell.waitFor((op) => op.kind === 'MIGRATIONS_APPLY' && op.databaseId === id)
+    expect(op1.payload).toEqual({ migrations: [{ name: '0001_notes.sql', sql: sql1 }] })
+    expect(await section.getByLabel('Migration SQL file').inputValue()).toBe('')
+
+    // re-applying the same file is a no-op on the plane
+    await section.getByLabel('Migration SQL file').setInputFiles({
+      name: '0001_notes.sql',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(sql1),
+    })
+    await apply.click()
+    await shown(section.getByRole('status').filter({ hasText: 'Already applied' }))
+    expect(opsOf('MIGRATIONS_APPLY', (op) => op.databaseId === id)).toHaveLength(1)
+
+    // failure: the cell rejects the SQL; status lists the failed op
+    await section.getByLabel('Migration SQL file').setInputFiles({
+      name: '0002_bad.sql',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('BOGUS STATEMENT;'),
+    })
+    await apply.click()
+    await shown(section.getByRole('status').filter({ hasText: 'near "BOGUS": syntax error' }))
+    const op2 = await cell.waitFor(
+      (op) =>
+        op.kind === 'MIGRATIONS_APPLY' &&
+        op.databaseId === id &&
+        (op.payload.migrations as { name: string }[])[0]!.name === '0002_bad.sql'
+    )
+    const failedRow = section.locator('tr').filter({ hasText: op2.id })
+    await shown(failedRow)
+    expect(await failedRow.textContent()).toContain('FAILED')
+    expect(await failedRow.textContent()).toContain('syntax error')
+
+    // Refresh re-reads status: an applied row recorded out-of-band shows up
+    await h.pool.query(
+      `insert into plane_d1_migrations (id, cell_id, database_id, name, op_id)
+       values (gen_random_uuid()::text, $1, $2, '0000_manual.sql', null)`,
+      [cellId, id]
+    )
+    await section.getByRole('button', { name: 'Refresh' }).click()
+    await shown(section.locator('tr').filter({ hasText: '0000_manual.sql' }))
+    const status = await api(h.consolePort, 'GET', `${base}/d1/databases/${id}/migrations/status`)
+    const data = status.body.data as unknown as {
+      applied: { name: string }[]
+      failed: { id: string }[]
+    }
+    expect(data.applied.map((m) => m.name).sort()).toEqual(['0000_manual.sql', '0001_notes.sql'])
+    expect(data.failed.map((f) => f.id)).toEqual([op2.id])
+  }, 60_000)
+
+  it('/d1-writer: select a database, Refresh shows a promotion and the new writer', async () => {
+    const dbs = await listD1()
+    const target = dbs.find((d) => d.name === `alpha-db-${suffix}`)
+    expect(target).toBeTruthy()
+    const page = await openPage('/d1-writer')
+    const select = page.locator('.pg-d1 select')
+    await shown(select)
+    await select.selectOption(target!.database_id)
+    await shown(page.getByText('No promotions yet.'))
+    const card = (label: string) => page.locator('.card.met', { hasText: label })
+    expect((await card('Writer epoch').locator('.val').textContent())!.trim()).toBe('1')
+    expect(await card('Writer epoch').textContent()).toContain(target!.database_id)
+    expect(await card('Writer address').textContent()).toContain('static [vrtSql].addr')
+
+    // a promotion runs on the cell; Refresh reflects it
+    const promote = await api(
+      h.consolePort,
+      'POST',
+      `${base}/d1/databases/${target!.database_id}/promote`,
+      { reason: 'e2e' }
+    )
+    expect(promote.status).toBe(202)
+    await expect
+      .poll(
+        async () => {
+          const r = await api(
+            h.consolePort,
+            'GET',
+            `${base}/d1/databases/${target!.database_id}/promotions`
+          )
+          return (r.body.data as unknown as { promotions: { status: string }[] }).promotions[0]
+            ?.status
+        },
+        { timeout: 10_000 }
+      )
+      .toBe('DONE')
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    const promoRow = page.locator('tbody tr').filter({ hasText: 'DONE' })
+    await shown(promoRow)
+    const cells = await promoRow.locator('td').allTextContents()
+    expect(cells[2]!.trim()).toBe('5')
+    expect(cells[3]!.trim()).toBe('11')
+    await expect
+      .poll(() => card('Writer address').textContent())
+      .toContain('https://w2.example.com')
+    expect((await card('Writer epoch').locator('.val').textContent())!.trim()).toBe('5')
+    expect(opsOf('PROMOTE', (op) => op.databaseId === target!.database_id)[0]!.payload).toEqual({
+      reason: 'e2e',
+    })
+  }, 60_000)
+})

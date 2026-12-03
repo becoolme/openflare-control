@@ -1,0 +1,713 @@
+// @vitest-environment node
+/**
+ * Browser e2e for the admin surfaces: API keys, CLI login approval, cells,
+ * backups, platform update (against a fake updater sidecar) and the
+ * TeamMembers card. Real plane + real console server + real Chromium.
+ *
+ * The harness has no backup-runner and no backup directory, so this file
+ * plays the runner itself by flipping plane_backup_jobs rows the same way
+ * the internal /api/internal/backup/jobs/:id/complete route does. The
+ * updater sidecar is a tiny in-process fake wired through
+ * OPENFLARE_UPDATER_URL / OPENFLARE_UPDATER_TOKEN (bootHarness forwards
+ * process.env to the console child process).
+ */
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { chromium, type Browser, type Page } from 'playwright'
+import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+
+const run =
+  !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
+
+const UPDATER_TOKEN = 'fake-updater-token-0123456789abcdef'
+
+interface FakeJob {
+  id: string
+  targetVersion: string
+  status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED'
+  step: string
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  error: string | null
+  log: string[]
+  polls: number
+}
+
+/** Minimal stand-in for apps/updater/server.mjs speaking the same {data} envelope. */
+function startFakeUpdater() {
+  const state = {
+    currentVersion: 'v1.0.0',
+    latestVersion: null as string | null,
+    checkedAt: null as string | null,
+    checks: 0,
+    updateBodies: [] as unknown[],
+    unauthorized: 0,
+    job: null as FakeJob | null,
+  }
+  const summary = (j: FakeJob | null) => {
+    if (!j) return null
+    const { log: _log, polls: _polls, ...rest } = j
+    return rest
+  }
+  const serialize = (j: FakeJob) => {
+    const { polls: _polls, ...rest } = j
+    return rest
+  }
+  const readBody = (req: IncomingMessage) =>
+    new Promise<string>((resolve) => {
+      let buf = ''
+      req.on('data', (d) => (buf += String(d)))
+      req.on('end', () => resolve(buf))
+    })
+  const server: Server = createServer(async (req, res) => {
+    const send = (status: number, body: unknown) =>
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    if (req.headers.authorization !== `Bearer ${UPDATER_TOKEN}`) {
+      state.unauthorized++
+      return send(401, { error: { code: 'UNAUTHORIZED', message: 'unauthorized' } })
+    }
+    const url = new URL(req.url ?? '/', 'http://u')
+    if (req.method === 'GET' && url.pathname === '/v1/status') {
+      return send(200, {
+        data: {
+          enabled: true,
+          mode: 'git-checkout-compose',
+          registry: 'ghcr.io/openflare',
+          currentVersion: state.currentVersion,
+          currentVersionSource: 'env',
+          currentVersionValid: true,
+          latestVersion: state.latestVersion,
+          updateAvailable: !!state.latestVersion && state.latestVersion !== state.currentVersion,
+          incompleteVersion: null,
+          checkedAt: state.checkedAt,
+          support: { supported: true, reason: null },
+          job: summary(state.job),
+        },
+      })
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/check') {
+      state.checks++
+      state.latestVersion = 'v1.1.0'
+      state.checkedAt = new Date().toISOString()
+      return send(200, {
+        data: {
+          currentVersion: state.currentVersion,
+          latestVersion: state.latestVersion,
+          updateAvailable: true,
+          incompleteVersion: null,
+          checkedAt: state.checkedAt,
+        },
+      })
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/update') {
+      const body = JSON.parse((await readBody(req)) || '{}')
+      state.updateBodies.push(body)
+      if (body.confirmTarget !== body.targetVersion) {
+        return send(400, { error: { code: 'CONFIRMATION_REQUIRED', message: 'confirm' } })
+      }
+      state.job = {
+        id: 'job-' + randomBytes(4).toString('hex'),
+        targetVersion: body.targetVersion,
+        status: 'QUEUED',
+        step: 'queued',
+        createdAt: new Date().toISOString(),
+        startedAt: null,
+        finishedAt: null,
+        error: null,
+        log: ['queued'],
+        polls: 0,
+      }
+      return send(202, { data: { job: serialize(state.job) } })
+    }
+    const m = /^\/v1\/jobs\/([a-z0-9-]+)$/.exec(url.pathname)
+    if (req.method === 'GET' && m) {
+      const j = state.job
+      if (!j || j.id !== m[1]) return send(404, { error: { code: 'JOB_NOT_FOUND', message: 'nf' } })
+      j.polls++
+      // queued -> running(runtime) -> succeeded, one transition per poll
+      if (j.polls === 1) {
+        j.status = 'RUNNING'
+        j.step = 'runtime'
+        j.startedAt = new Date().toISOString()
+        j.log.push('updating worker runtime')
+      } else if (j.polls >= 3) {
+        j.status = 'SUCCEEDED'
+        j.step = 'done'
+        j.finishedAt = new Date().toISOString()
+        j.log.push('verified release ' + j.targetVersion)
+        state.currentVersion = j.targetVersion
+      }
+      return send(200, { data: { job: serialize(j) } })
+    }
+    send(404, { error: { code: 'NOT_FOUND', message: 'nf' } })
+  })
+  return { server, state }
+}
+
+describe.skipIf(!run)('admin surfaces browser e2e', () => {
+  let h: Harness
+  let browser: Browser
+  let updater: ReturnType<typeof startFakeUpdater>
+  const suffix = Math.random().toString(16).slice(2, 8)
+  const cell = `adm-${suffix}`
+  const team = `adm-team-${suffix}`
+
+  beforeAll(async () => {
+    updater = startFakeUpdater()
+    await new Promise<void>((r) => updater.server.listen(0, '127.0.0.1', r))
+    const updaterPort = (updater.server.address() as { port: number }).port
+    // bootHarness spreads process.env into the console child's env.
+    process.env.OPENFLARE_UPDATER_URL = `http://127.0.0.1:${updaterPort}`
+    process.env.OPENFLARE_UPDATER_TOKEN = UPDATER_TOKEN
+    h = await bootHarness()
+    browser = await chromium.launch()
+    expect((await api(h.consolePort, 'POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    expect(
+      (await api(h.consolePort, 'POST', '/api/v1/teams', { teamId: team, name: 'Admin E2E' }))
+        .status
+    ).toBe(201)
+  }, 60_000)
+
+  afterAll(async () => {
+    await browser?.close()
+    await h?.close()
+    updater?.server.close()
+    delete process.env.OPENFLARE_UPDATER_URL
+    delete process.env.OPENFLARE_UPDATER_TOKEN
+  })
+
+  async function openPage(path: string, opts: { clipboard?: boolean } = {}): Promise<Page> {
+    const ctx = await browser.newContext({
+      httpCredentials: { username: 'admin', password: PASSWORD },
+      baseURL: `http://127.0.0.1:${h.consolePort}`,
+    })
+    if (opts.clipboard) {
+      await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], {
+        origin: `http://127.0.0.1:${h.consolePort}`,
+      })
+    }
+    const page = await ctx.newPage()
+    page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
+    await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
+    return page
+  }
+
+  const listKeys = async () =>
+    (
+      (await api(h.consolePort, 'GET', '/api/v1/api-keys')).body.data as never as {
+        keys: {
+          id: string
+          label: string
+          scopes: string[]
+          expiresAt: string | null
+          revokedAt: string | null
+        }[]
+      }
+    ).keys
+
+  const planePort = () => (h.planeServer.address() as { port: number }).port
+
+  /** Plays the backup-runner: completes the oldest pending job as `done`. */
+  async function completePendingBackup(kind?: string): Promise<string | null> {
+    const { rows } = await h.pool.query(
+      `update plane_backup_jobs set status='done', started_at=now(), finished_at=now(),
+         artifact_file='openflare-backup-' || id || '.tar.gz', artifact_bytes=2097152,
+         artifact_sha256=$1, uploads='[]'::jsonb
+        where id = (select id from plane_backup_jobs where status='pending'
+                    ${kind ? 'and kind=$2' : ''} order by requested_at limit 1)
+        returning id`,
+      kind ? ['a'.repeat(64), kind] : ['a'.repeat(64)]
+    )
+    return rows[0]?.id ?? null
+  }
+
+  // ---------------------------------------------------------------- api keys
+  it('api keys: full access, per-resource grants with expiry, copy/done, revoke', async () => {
+    const page = await openPage('/api-keys', { clipboard: true })
+    await expect.poll(() => page.getByText('No API keys yet.').isVisible()).toBe(true)
+
+    // open the create options, then close them again with Cancel
+    const toggle = page.getByRole('button', { name: 'Create API key' })
+    await toggle.click()
+    await expect
+      .poll(() => page.getByRole('heading', { name: 'New API key' }).isVisible())
+      .toBe(true)
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect.poll(() => page.getByRole('heading', { name: 'New API key' }).count()).toBe(0)
+    await page.getByRole('button', { name: 'Create API key' }).click()
+
+    // empty grant set is refused client-side
+    await page.getByLabel('Label').fill(`none-${suffix}`)
+    await page.getByRole('button', { name: 'Create key' }).click()
+    await expect.poll(() => page.getByText('Select at least one permission').isVisible()).toBe(true)
+
+    // ---- full access
+    await page.getByLabel('Label').fill(`full-${suffix}`)
+    await page.getByRole('checkbox').check()
+    // the per-resource table disappears under full access
+    await expect.poll(() => page.locator('td.mono', { hasText: 'hyperdrive' }).count()).toBe(0)
+    await page.getByRole('button', { name: 'Create key' }).click()
+    await expect
+      .poll(() => page.getByText('Copy this key now — it will never be shown again').isVisible())
+      .toBe(true)
+    const fullToken = (await page.locator('section code.mono').first().textContent())!.trim()
+    expect(fullToken.length).toBeGreaterThan(20)
+    await page.getByRole('button', { name: 'copy', exact: true }).click()
+    await expect.poll(() => page.getByRole('button', { name: 'copied' }).isVisible()).toBe(true)
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(fullToken)
+    await page.getByRole('button', { name: 'done', exact: true }).click()
+    await expect
+      .poll(() => page.getByText('Copy this key now — it will never be shown again').count())
+      .toBe(0)
+
+    let keys = await listKeys()
+    const full = keys.find((k) => k.label === `full-${suffix}`)!
+    expect(full.scopes).toEqual(['*'])
+    expect(full.expiresAt).toBeNull()
+    // the token is a working bearer credential on the plane
+    const probe = await fetch(`http://127.0.0.1:${planePort()}/api/v1/cells`, {
+      headers: { authorization: `Bearer ${fullToken}` },
+    })
+    expect(probe.status).toBe(200)
+
+    // ---- per-resource grants + expiry (form was reset after the create)
+    await expect.poll(() => page.getByRole('checkbox').isChecked()).toBe(false)
+    await page.getByLabel('Label').fill(`scoped-${suffix}`)
+    await page.getByLabel('Expires at (optional)').fill('2030-01-02T03:04')
+    const row = (r: string) =>
+      page.locator('tr', { has: page.locator('td.mono', { hasText: new RegExp(`^${r}$`) }) })
+    await row('workers').locator('select').selectOption('both')
+    await row('kv').locator('select').selectOption('read')
+    await row('backups').locator('select').selectOption('write')
+    await page.getByRole('button', { name: 'Create key' }).click()
+    await expect
+      .poll(() => page.getByText('Copy this key now — it will never be shown again').isVisible())
+      .toBe(true)
+    await page.getByRole('button', { name: 'done', exact: true }).click()
+
+    keys = await listKeys()
+    const scoped = keys.find((k) => k.label === `scoped-${suffix}`)!
+    expect(scoped.scopes.sort()).toEqual([
+      'backups:write',
+      'kv:read',
+      'workers:read',
+      'workers:write',
+    ])
+    expect(new Date(scoped.expiresAt!).getTime()).toBe(new Date('2030-01-02T03:04').getTime())
+    const scopedRow = page.locator('tbody tr', { hasText: `scoped-${suffix}` })
+    await expect.poll(() => scopedRow.textContent()).toContain('kv:read')
+
+    // ---- revoke the scoped key
+    await scopedRow.getByRole('button', { name: 'revoke' }).click()
+    await expect.poll(() => scopedRow.textContent()).toMatch(/revoked/)
+    await expect.poll(() => scopedRow.getByRole('button', { name: 'revoke' }).count()).toBe(0)
+    keys = await listKeys()
+    expect(keys.find((k) => k.label === `scoped-${suffix}`)!.revokedAt).not.toBeNull()
+    expect(keys.find((k) => k.label === `full-${suffix}`)!.revokedAt).toBeNull()
+    await page.context().close()
+  }, 60_000)
+
+  // ---------------------------------------------------------------- cli auth
+  it('cli-auth: Approve redirects to the loopback callback with a code; Deny sends access_denied', async () => {
+    const hits: URL[] = []
+    const cb = createServer((req, res) => {
+      hits.push(new URL(req.url ?? '/', 'http://127.0.0.1'))
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('cli callback ok')
+    })
+    await new Promise<void>((r) => cb.listen(0, '127.0.0.1', r))
+    const port = (cb.address() as { port: number }).port
+    try {
+      const verifier = randomBytes(48).toString('base64url')
+      const challenge = createHash('sha256').update(verifier).digest('base64url')
+      const state = randomBytes(16).toString('base64url')
+      const qs = (s: string) =>
+        new URLSearchParams({ challenge, port: String(port), state: s, label: `cli-${suffix}` })
+
+      // malformed request is refused by the page itself
+      const bad = await openPage('/cli-auth?challenge=short&port=80&state=x')
+      await expect
+        .poll(() => bad.getByText('This link is not a valid CLI login request.').isVisible())
+        .toBe(true)
+      expect(await bad.getByRole('button', { name: 'Approve' }).count()).toBe(0)
+      await bad.context().close()
+
+      // ---- approve
+      const page = await openPage(`/cli-auth?${qs(state)}`)
+      await expect.poll(() => page.getByText(`127.0.0.1:${port}`).isVisible()).toBe(true)
+      await expect
+        .poll(() => page.locator('code', { hasText: `cli-${suffix}` }).isVisible())
+        .toBe(true)
+      await Promise.all([
+        page.waitForURL(`http://127.0.0.1:${port}/callback?**`, { timeout: 15_000 }),
+        page.getByRole('button', { name: 'Approve' }).click(),
+      ])
+      expect(await page.textContent('body')).toContain('cli callback ok')
+      const approved = hits.find((u) => u.searchParams.get('code'))!
+      expect(approved.pathname).toBe('/callback')
+      expect(approved.searchParams.get('state')).toBe(state)
+      const code = approved.searchParams.get('code')!
+      // the CLI half: exchange code + verifier for a key
+      const ex = await fetch(`http://127.0.0.1:${planePort()}/api/v1/cli-auth/exchange`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code, verifier }),
+      })
+      expect(ex.status).toBe(200)
+      const keys = await listKeys()
+      const cliKey = keys.find((k) => k.label === `cli-${suffix}`)
+      expect(cliKey).toBeTruthy()
+      expect(cliKey!.expiresAt).not.toBeNull()
+      await page.context().close()
+
+      // ---- deny
+      const denyState = randomBytes(16).toString('base64url')
+      const page2 = await openPage(`/cli-auth?${qs(denyState)}`)
+      const before = hits.length
+      await Promise.all([
+        page2.waitForURL(`http://127.0.0.1:${port}/callback?**`, { timeout: 15_000 }),
+        page2.getByRole('button', { name: 'Deny' }).click(),
+      ])
+      expect(hits.length).toBe(before + 1)
+      const denied = hits[hits.length - 1]!
+      expect(denied.searchParams.get('error')).toBe('access_denied')
+      expect(denied.searchParams.get('state')).toBe(denyState)
+      expect(denied.searchParams.get('code')).toBeNull()
+      // denying mints nothing
+      expect((await listKeys()).filter((k) => k.label === `cli-${suffix}`)).toHaveLength(1)
+      await page2.context().close()
+    } finally {
+      cb.close()
+    }
+  }, 60_000)
+
+  // ---------------------------------------------------------------- cells
+  it('cells: endpoints save / cancel / clear, drain and activate with confirmation', async () => {
+    const page = await openPage('/cells')
+    const row = page.locator('tbody tr', { hasText: cell })
+    await expect.poll(() => row.textContent()).toContain('not registered')
+    const dialog = page.getByRole('dialog')
+    const endpointsRow = async () =>
+      (await h.pool.query('select endpoints from plane_cell_endpoints where cell_id=$1', [cell]))
+        .rows[0]?.endpoints ?? null
+
+    // save two endpoints
+    await row.getByRole('button', { name: 'Endpoints' }).click()
+    await expect.poll(() => dialog.textContent()).toContain(`Edge endpoints — ${cell}`)
+    await dialog.locator('textarea').fill('10.8.0.12:8080\n\n 10.8.0.13:8080 ')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(() => dialog.count()).toBe(0)
+    await expect.poll(() => row.textContent()).toContain('10.8.0.13:8080')
+    expect(await row.textContent()).toContain('10.8.0.12:8080')
+    expect(await endpointsRow()).toEqual(['10.8.0.12:8080', '10.8.0.13:8080'])
+
+    // invalid input keeps the dialog open with the plane's error
+    await row.getByRole('button', { name: 'Endpoints' }).click()
+    await dialog.locator('textarea').fill('http://bad/path')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(() => dialog.textContent()).toMatch(/Invalid endpoints/)
+
+    // cancel discards the edit
+    await dialog.locator('textarea').fill('10.9.9.9:1')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect.poll(() => dialog.count()).toBe(0)
+    expect(await row.textContent()).not.toContain('10.9.9.9')
+    expect(await endpointsRow()).toEqual(['10.8.0.12:8080', '10.8.0.13:8080'])
+
+    // reopening shows the saved value, clearing all lines deletes the registration
+    await row.getByRole('button', { name: 'Endpoints' }).click()
+    expect(await dialog.locator('textarea').inputValue()).toBe('10.8.0.12:8080\n10.8.0.13:8080')
+    await dialog.locator('textarea').fill('')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(() => dialog.count()).toBe(0)
+    await expect.poll(() => row.textContent()).toContain('not registered')
+    expect(await endpointsRow()).toBeNull()
+
+    // ---- drain (with a cancelled attempt first)
+    const confirm = page.getByRole('alertdialog')
+    const cellStatus = async () =>
+      (await h.pool.query('select status from plane_cells where cell_id=$1', [cell])).rows[0]
+        ?.status
+    expect(await row.locator('.st').textContent()).toContain('active')
+    await row.getByRole('button', { name: 'Drain' }).click()
+    await expect.poll(() => confirm.textContent()).toContain(`Drain ${cell}?`)
+    await confirm.getByRole('button', { name: 'Cancel' }).click()
+    await expect.poll(() => confirm.count()).toBe(0)
+    expect(await cellStatus()).toBe('ACTIVE')
+
+    await row.getByRole('button', { name: 'Drain' }).click()
+    await expect.poll(() => confirm.textContent()).toContain('refuses')
+    await confirm.getByRole('button', { name: 'Drain' }).click()
+    await expect.poll(() => confirm.count()).toBe(0)
+    await expect.poll(() => row.locator('.st').textContent()).toContain('draining')
+    expect(await cellStatus()).toBe('DRAINING')
+
+    // ---- activate
+    await row.getByRole('button', { name: 'Activate' }).click()
+    await expect.poll(() => confirm.textContent()).toContain(`Activate ${cell}?`)
+    await confirm.getByRole('button', { name: 'Activate' }).click()
+    await expect.poll(() => confirm.count()).toBe(0)
+    await expect.poll(() => row.locator('.st').textContent()).toContain('active')
+    expect(await cellStatus()).toBe('ACTIVE')
+    await expect.poll(() => row.getByRole('button', { name: 'Drain' }).isVisible()).toBe(true)
+    await page.context().close()
+  }, 60_000)
+
+  // ---------------------------------------------------------------- backups
+  it('backups: back up now, destinations add/toggle/remove, download', async () => {
+    const page = await openPage('/backups')
+    await expect.poll(() => page.getByText('No backups yet.').isVisible()).toBe(true)
+
+    // ---- back up now: enqueues a pending manual job (no runner in the harness)
+    await page.getByRole('button', { name: 'Back up now' }).click()
+    const jobRow = page.locator('tbody tr', { hasText: 'manual' })
+    await expect.poll(() => jobRow.textContent()).toContain('pending')
+    // a second trigger while one is pending gets the plane's honest 409
+    await page.getByRole('button', { name: 'Back up now' }).click()
+    await expect
+      .poll(() =>
+        page.getByRole('main').getByText('A backup job is already pending or running').isVisible()
+      )
+      .toBe(true)
+    const { rows } = await h.pool.query('select id, kind, status from plane_backup_jobs')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ kind: 'manual', status: 'pending' })
+
+    // play the runner: the page polls active jobs and flips to done by itself
+    const jobId = await completePendingBackup('manual')
+    expect(jobId).toBe(rows[0].id)
+    await expect.poll(() => jobRow.textContent(), { timeout: 10_000 }).toContain('done')
+    expect(await jobRow.textContent()).toContain('2.0 MiB')
+
+    // ---- download: harness plane has no backupDir, so the link answers 503
+    const link = jobRow.getByRole('link', { name: 'download' })
+    expect(await link.getAttribute('href')).toBe(`/api/v1/backups/${jobId}/download`)
+    // Chromium hands an <a download> response to the download manager, so
+    // the click surfaces as a download whose transfer fails on the 503.
+    const dlP = page.waitForEvent('download', { timeout: 10_000 })
+    await link.click()
+    const download = await dlP
+    expect(download.url()).toContain(`/api/v1/backups/${jobId}/download`)
+    // the plane answers 503 JSON (no backup dir), so no artifact is served
+    expect(await download.failure()).not.toBeNull()
+    expect(download.suggestedFilename()).not.toMatch(/\.tar\.gz$/)
+    const direct = await api(h.consolePort, 'GET', `/api/v1/backups/${jobId}/download`)
+    expect(direct.status).toBe(503)
+    expect(direct.body.error?.message).toMatch(/Backup directory is not configured/)
+
+    // ---- destinations
+    const page2 = await openPage('/backups')
+    await expect.poll(() => page2.getByText('No offsite destinations').isVisible()).toBe(true)
+    await page2.getByRole('button', { name: 'Add destination' }).click()
+    // the built SPA and the current source differ in the form markup (ids vs
+    // wrapping labels, "Add" vs "Add destination"); label + submit-type
+    // selectors hold for both.
+    const form = page2.locator('main form')
+    await form.getByLabel('Endpoint', { exact: true }).fill('https://acct.r2.cloudflarestorage.com')
+    await form.getByLabel('Name', { exact: true }).fill(`offsite-${suffix}`)
+    await form.getByLabel('Bucket', { exact: true }).fill('bk-backups')
+    await form.getByLabel('Access key', { exact: true }).fill('AKIAFAKE')
+    await form.getByLabel('Secret key', { exact: true }).fill('fake-secret-value')
+    await form.getByLabel('Key prefix', { exact: true }).fill('nightly')
+    await form.locator('button[type="submit"]').click()
+    const destRow = page2.locator('tbody tr', { hasText: `offsite-${suffix}` })
+    await expect.poll(() => destRow.textContent()).toContain('enabled')
+    expect(await destRow.textContent()).toContain('bk-backups/nightly')
+    expect(await form.count()).toBe(0)
+    const destDb = async () =>
+      (
+        await h.pool.query(
+          'select enabled, secret_key from plane_backup_destinations where name=$1',
+          [`offsite-${suffix}`]
+        )
+      ).rows[0]
+    const d0 = await destDb()
+    expect(d0.enabled).toBe(true)
+    expect(d0.secret_key).not.toBe('fake-secret-value') // sealed at rest
+
+    await destRow.getByRole('button', { name: 'enabled' }).click()
+    await expect.poll(() => destRow.textContent()).toContain('disabled')
+    expect((await destDb()).enabled).toBe(false)
+    await destRow.getByRole('button', { name: 'disabled' }).click()
+    await expect.poll(() => destRow.textContent()).toMatch(/\benabled\b/)
+    expect((await destDb()).enabled).toBe(true)
+
+    await destRow.getByRole('button', { name: 'remove' }).click()
+    await expect.poll(() => destRow.count()).toBe(0)
+    await expect.poll(() => page2.getByText('No offsite destinations').isVisible()).toBe(true)
+    expect(await destDb()).toBeUndefined()
+    await page.context().close()
+    await page2.context().close()
+  }, 60_000)
+
+  // ---------------------------------------------------------------- settings
+  it('settings: check for updates, upgrade confirm, job polling, reload console', async () => {
+    // play the backup-runner for the console's pre-upgrade snapshot
+    let runnerOn = true
+    const runner = (async () => {
+      while (runnerOn) {
+        await completePendingBackup('pre-upgrade').catch(() => null)
+        await new Promise((r) => setTimeout(r, 300))
+      }
+    })()
+    try {
+      const page = await openPage('/settings')
+      // the page checks silently on entry when the updater supports it
+      await expect.poll(() => updater.state.checks).toBeGreaterThanOrEqual(1)
+      const metric = (label: string) => page.locator('.card', { hasText: label }).first()
+      await expect.poll(() => metric('Current release').textContent()).toContain('v1.0.0')
+      expect(updater.state.unauthorized).toBe(0)
+
+      // ---- explicit check
+      const checksBefore = updater.state.checks
+      await page.getByRole('button', { name: 'Check for updates' }).click()
+      await expect.poll(() => updater.state.checks).toBe(checksBefore + 1)
+      await expect.poll(() => page.getByText('release check complete').isVisible()).toBe(true)
+      await expect.poll(() => metric('Latest stable').textContent()).toContain('v1.1.0')
+      await expect.poll(() => page.getByText('v1.0.0 → v1.1.0').isVisible()).toBe(true)
+
+      // ---- upgrade confirmation: cancel, then exact-match gate
+      await page.getByRole('button', { name: 'Upgrade to v1.1.0' }).click()
+      const dlg = page.getByRole('alertdialog', { name: 'Upgrade platform' })
+      await expect.poll(() => dlg.textContent()).toContain('Upgrade platform to v1.1.0?')
+      await dlg.getByRole('button', { name: 'Cancel' }).click()
+      await expect.poll(() => dlg.count()).toBe(0)
+      expect(updater.state.updateBodies).toHaveLength(0)
+
+      await page.getByRole('button', { name: 'Upgrade to v1.1.0' }).click()
+      const start = dlg.getByRole('button', { name: 'Start upgrade' })
+      expect(await start.isDisabled()).toBe(true)
+      await dlg.locator('input').fill('v1.1')
+      expect(await start.isDisabled()).toBe(true)
+      await dlg.locator('input').fill('v1.1.0')
+      expect(await start.isDisabled()).toBe(false)
+      await start.click()
+
+      // console runs the pre-upgrade backup first, then hands off to the updater
+      await expect.poll(() => updater.state.updateBodies.length, { timeout: 20_000 }).toBe(1)
+      expect(updater.state.updateBodies[0]).toEqual({
+        targetVersion: 'v1.1.0',
+        confirmTarget: 'v1.1.0',
+      })
+      const pre = await h.pool.query(
+        "select status from plane_backup_jobs where kind='pre-upgrade'"
+      )
+      expect(pre.rows.map((r) => r.status)).toEqual(['done'])
+      await expect.poll(() => dlg.count()).toBe(0)
+      const jobId = updater.state.job!.id
+
+      // ---- job polling: running(runtime) with tenant-impact badge, then succeeded
+      const jobCard = page.locator('.update-job')
+      await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain(jobId)
+      await expect
+        .poll(() => jobCard.textContent(), { timeout: 15_000 })
+        .toMatch(/SUCCEEDED|tenant traffic interruption window/)
+      await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
+      expect(updater.state.job!.polls).toBeGreaterThanOrEqual(3)
+      expect(await jobCard.textContent()).toContain('100%')
+      expect(await jobCard.locator('pre.update-log').textContent()).toContain(
+        'verified release v1.1.0'
+      )
+      await expect.poll(() => page.getByText('platform updated to v1.1.0').isVisible()).toBe(true)
+      await expect.poll(() => metric('Current release').textContent()).toContain('v1.1.0')
+
+      // ---- reload console
+      await page.evaluate(() => ((window as unknown as { __marker: number }).__marker = 1))
+      await Promise.all([
+        page.waitForEvent('load'),
+        jobCard.getByRole('button', { name: 'Reload console' }).click(),
+      ])
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __marker?: number }).__marker))
+        .toBeUndefined()
+      // after reload the finished job is still reported from /v1/status
+      await expect.poll(() => page.locator('.update-job').textContent()).toContain(jobId)
+      await page.context().close()
+    } finally {
+      runnerOn = false
+      await runner
+    }
+  }, 90_000)
+
+  // ---------------------------------------------------------------- team members
+  it('team members: create, done, row select, change role, rotate, remove, revoke', async () => {
+    const page = await openPage('/settings')
+    page.on('dialog', (d) => void d.accept())
+    const card = page.locator('details.members')
+    await card.locator('summary', { hasText: 'Team members' }).click()
+    const teamSelect = card.getByLabel('Membership team')
+    await expect.poll(() => teamSelect.inputValue()).toBe(team)
+    const login = `alice${suffix}`
+    const grants = async () =>
+      (await h.pool.query('select team_id, role from plane_team_members where login=$1', [login]))
+        .rows
+    const loginInput = card.getByLabel('Member login')
+
+    // ---- create (one-time credential + Done)
+    await loginInput.fill(login)
+    await card.getByLabel('Team role').selectOption('deployer')
+    await card.getByRole('button', { name: 'Create member' }).click()
+    const secretBox = card.locator('input[readonly]')
+    await expect.poll(() => secretBox.inputValue()).toMatch(/^ofm_[0-9a-f]{64}$/)
+    const firstSecret = await secretBox.inputValue()
+    expect(await card.textContent()).toContain(`Login credential for ${login} · shown once`)
+    expect(await loginInput.isDisabled()).toBe(true)
+    await card.getByRole('button', { name: 'Done' }).click()
+    await expect.poll(() => secretBox.count()).toBe(0)
+    expect(await grants()).toEqual([{ team_id: team, role: 'deployer' }])
+    const memberRow = card.locator('tbody tr', { hasText: login })
+    await expect.poll(() => memberRow.textContent()).toContain(`${team} · deployer`)
+
+    // ---- row select fills the form from the table
+    await loginInput.fill('')
+    await expect
+      .poll(() => card.getByRole('button', { name: 'Create member' }).isVisible())
+      .toBe(true)
+    await memberRow.getByRole('button', { name: login }).click()
+    await expect.poll(() => loginInput.inputValue()).toBe(login)
+    await expect.poll(() => card.getByLabel('Team role').inputValue()).toBe('deployer')
+    await expect
+      .poll(() => card.getByRole('button', { name: 'Save team role' }).isVisible())
+      .toBe(true)
+
+    // ---- change role and save
+    await card.getByLabel('Team role').selectOption('viewer')
+    await card.getByRole('button', { name: 'Save team role' }).click()
+    await expect.poll(() => memberRow.textContent()).toContain(`${team} · viewer`)
+    expect(await grants()).toEqual([{ team_id: team, role: 'viewer' }])
+
+    // ---- rotate credential (window.confirm accepted)
+    const hashBefore = (
+      await h.pool.query('select credential_hash from plane_members where login=$1', [login])
+    ).rows[0].credential_hash
+    await card.getByRole('button', { name: 'Rotate credential' }).click()
+    await expect.poll(() => secretBox.inputValue().catch(() => '')).toMatch(/^ofm_[0-9a-f]{64}$/)
+    expect(await secretBox.inputValue()).not.toBe(firstSecret)
+    const hashAfter = (
+      await h.pool.query('select credential_hash from plane_members where login=$1', [login])
+    ).rows[0].credential_hash
+    expect(hashAfter).not.toBe(hashBefore)
+    await card.getByRole('button', { name: 'Done' }).click()
+    await expect.poll(() => secretBox.count()).toBe(0)
+
+    // ---- remove from team
+    await card.getByRole('button', { name: 'Remove from team' }).click()
+    await expect.poll(() => memberRow.textContent()).toContain('No teams')
+    expect(await grants()).toEqual([])
+    expect(await card.getByRole('button', { name: 'Remove from team' }).count()).toBe(0)
+
+    // ---- revoke all access
+    await card.getByRole('button', { name: 'Revoke all access' }).click()
+    await expect.poll(() => memberRow.textContent()).toContain('Revoked')
+    const revoked = (
+      await h.pool.query('select revoked_at from plane_members where login=$1', [login])
+    ).rows[0].revoked_at
+    expect(revoked).not.toBeNull()
+    expect(await card.getByRole('button', { name: 'Rotate credential' }).count()).toBe(0)
+    expect(await card.getByRole('button', { name: 'Save team role' }).isDisabled()).toBe(true)
+    await page.context().close()
+  }, 60_000)
+})
