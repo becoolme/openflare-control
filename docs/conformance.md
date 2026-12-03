@@ -1,7 +1,7 @@
 # Implementing another store
 
 `openflare-control` exports the store port and the cases any implementation must
-satisfy. This is how the OpenFlare Prisma store and the reference Postgres store
+satisfy. This is how a Prisma-backed store and the reference Postgres store
 stay interchangeable.
 
 ```ts

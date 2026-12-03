@@ -22,10 +22,6 @@ Requirements for a change:
 - **Portable boundary.** `packages/control/src` may import only `node:*`,
   `zod` and same-directory modules. `boundary.test.ts` enforces it; Prisma and
   platform path aliases belong outside.
-- **Sync with OpenFlare.** During the migration the same files exist at
-  `server/src/vrt-control` in OpenFlare. Run
-  `VIBEPLOY_DIR=../openflare node scripts/check-vibeploy-sync.mjs` and include
-  the mirrored change in the OpenFlare commit.
 - **Manifests.** Anything under `deploy/k8s` must render in template mode and
   must not contain real addresses, secrets or registry names:
   `pnpm run check:sanitized` fails on private host addresses, cell tokens,

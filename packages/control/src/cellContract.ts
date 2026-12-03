@@ -2,7 +2,7 @@
  * Cell wire contract — the JSON/Zod shapes the cell-controller exchanges
  * with the control plane, plus the pure helpers derived from them.
  *
- * Portable: this is the part both the openflare control plane and the OSS
+ * Portable: this is the part both a hosted control plane and the OSS
  * plane must interpret identically. Stateful ACK handling stays in
  * `vrtCellSync` until the error/logger ports land.
  */

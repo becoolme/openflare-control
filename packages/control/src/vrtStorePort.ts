@@ -2,7 +2,7 @@
  * VrtControlStore — the persistence port for the VRT runtime adapter.
  *
  * Portable: implementations live on the consumer side (Prisma on the
- * openflare side, a SQL store on the OSS plane side). Domain shapes come
+ * product side, a SQL store on the OSS plane side). Domain shapes come
  * from ./domainTypes.js; nothing here may import Prisma or platform code.
  */
 import type { VrtAckStatus, VrtAckTenantFailure } from './cellContract.js'

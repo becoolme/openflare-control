@@ -1,7 +1,7 @@
 /**
  * Portable error type for the cell plane.
  *
- * The openflare routes translate it to the platform HTTP envelope; the OSS
+ * A product control plane's routes translate it to the platform HTTP envelope; the OSS
  * plane maps it directly. Keeping the status/errorCode fields on the error
  * means callers and tests can assert the same shape on both sides.
  */

@@ -6,10 +6,10 @@ import { describe, expect, it } from 'vitest'
  * Boundary gate for the portable plane.
  *
  * This directory is published as the `openflare-control` package and must run
- * inside both OpenFlare and the OSS plane, so it may only
+ * inside both a hosted control plane and the OSS plane, so it may only
  * depend on Node builtins, `zod` and modules in this directory. Platform
  * aliases (`#lib/*`, `#modules/*`, `#services/*`, ...) and Prisma are
- * adapter details and belong on the openflare side of the port.
+ * adapter details and belong on the product side of the port.
  */
 const DIR = __dirname
 const FILES = readdirSync(DIR).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'))

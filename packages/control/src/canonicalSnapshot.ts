@@ -1,6 +1,6 @@
 /**
  * Canonical JSON v2 — byte-identical to the snapshot-protocol crate's
- * `StrictValue::canonical`. Portable: both the openflare control plane and
+ * `StrictValue::canonical`. Portable: both a hosted control plane and
  * the OSS plane sign the same bytes.
  *
  * Strings use JSON escaping after rejecting unpaired UTF-16 surrogates;

@@ -1,6 +1,6 @@
 /**
  * Store conformance suite — the anti-drift gate between the Prisma store
- * (openflare) and the SQL store (OSS plane).
+ * (product control plane) and the SQL store (OSS plane).
  *
  * Both implementations must pass the SAME cases; a new store method that
  * changes observable semantics lands with a case here, otherwise the two

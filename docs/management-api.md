@@ -618,8 +618,7 @@ reference plane, not snapshot-version-scoped: activating or rolling back a
 version does not restore the declaration rowset. Re-POST the desired
 declarations/migrations when rolling back across a declaration change. The
 portable store contract supports version-scoped application
-(`applyWorkflowDeclarations` / `applyDoClasses`) for product control planes such
-as OpenFlare; the minimal reference plane intentionally keeps them worker-level.
+(`applyWorkflowDeclarations` / `applyDoClasses`) for product control planes; the minimal reference plane intentionally keeps them worker-level.
 
 Workflow declarations are worker-scoped in the reference plane: POST accepts
 `{name, className, binding?, limitsSteps?, scriptName?, defaultRetention?, concurrencyLimit?}`.
