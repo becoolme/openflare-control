@@ -105,30 +105,22 @@ function goFirst() {
     <span class="sep" aria-hidden="true">/</span>
     <label class="crumb" title="Team">
       <span class="av" style="background: #e8e8ec">{{ (teamId ?? '?')[0]?.toUpperCase() }}</span>
-      <select
-        v-model="teamId"
-        aria-label="Team"
-        style="border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer"
-      >
+      <UiSelect v-model="teamId" aria-label="Team" variant="bare">
         <option v-if="teams.length === 0" :value="null">no team</option>
         <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{
           t.name ?? t.teamId
         }}</option>
-      </select>
+      </UiSelect>
     </label>
     <span class="sep" aria-hidden="true">/</span>
     <label class="crumb" title="Cell">
       <span class="st ok" style="font-size: 13.5px"><i></i></span>
-      <select
-        v-model="cellId"
-        aria-label="Cell"
-        style="border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer"
-      >
+      <UiSelect v-model="cellId" aria-label="Cell" variant="bare">
         <option v-if="cells.length === 0" :value="null">no cell</option>
         <option v-for="cell in cells" :key="cell.cellId" :value="cell.cellId">
           {{ cell.cellId }}
         </option>
-      </select>
+      </UiSelect>
     </label>
     <template v-for="(crumb, index) in crumbs" :key="index">
       <span class="sep" aria-hidden="true">/</span>

@@ -328,14 +328,14 @@ async function removeDomain(hostname: string) {
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
             <label class="control-field">Bucket name <input v-model="createName" placeholder="my-bucket" autofocus required /></label>
 
-            <label class="control-field">Backend <select v-model="backendType" aria-label="Backend"><option value="default">Cell default</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></select></label>
+            <label class="control-field">Backend <UiSelect v-model="backendType" aria-label="Backend"><option value="default">Cell default</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></UiSelect></label>
             <template v-if="backendType!=='default'">
               <label class="control-field">Remote bucket <input v-model.trim="remote.bucket" required></label>
               <label class="control-field">Prefix <input v-model.trim="remote.prefix" placeholder="Automatic"></label>
               <label v-if="backendType==='s3'">AWS region <input v-model.trim="remote.region" required></label>
               <template v-else>
                 <label class="control-field">Account ID <input v-model.trim="remote.accountId" pattern="[0-9a-f]{32}" required></label>
-                <label class="control-field">Jurisdiction <select v-model="remote.jurisdiction"><option v-for="j in ['default','eu','us','fedramp']" :key="j">{{ j }}</option></select></label>
+                <label class="control-field">Jurisdiction <UiSelect v-model="remote.jurisdiction"><option v-for="j in ['default','eu','us','fedramp']" :key="j">{{ j }}</option></UiSelect></label>
               </template>
               <label class="control-field">Access Key ID <input v-model="remote.accessKeyId" autocomplete="off" required></label>
               <label class="control-field">Secret Access Key <input v-model="remote.secretAccessKey" type="password" autocomplete="new-password" required></label>

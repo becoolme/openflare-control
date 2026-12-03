@@ -118,8 +118,8 @@ async function deploy() {
       <fieldset v-if="modules.length" class="pnl-form mw-editor" :disabled="busy || uploading"
         ><label class="control-field"
           >Module
-          <select v-model="file"
-            ><option v-for="m in modules" :key="m.name">{{ m.name }}</option></select
+          <UiSelect v-model="file"
+            ><option v-for="m in modules" :key="m.name">{{ m.name }}</option></UiSelect
           ></label
         >
         <label v-if="active && 'text' in active" class="control-field"

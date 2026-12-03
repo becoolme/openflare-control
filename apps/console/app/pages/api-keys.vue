@@ -148,12 +148,12 @@ async function copyToken() {
               <tr v-for="r in RESOURCES" :key="r">
                 <td class="sm mono">{{ r }}</td>
                 <td>
-                  <select v-model="picks[r]" class="inp" style="padding: 4px 8px; font-size: 12.5px">
+                  <UiSelect v-model="picks[r]" style="height: 28px; font-size: 12.5px">
                     <option :value="undefined">no access</option>
                     <option value="read">read</option>
                     <option value="write">write</option>
                     <option value="both">read + write</option>
-                  </select>
+                  </UiSelect>
                 </td>
               </tr>
             </tbody>

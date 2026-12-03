@@ -82,9 +82,8 @@ defineExpose({ binding })
     /></label>
     <label class="control-field"
       >Period
-      <select v-model="period" aria-label="Period"
-        ><option value="10">10 seconds</option
-        ><option value="60">60 seconds</option></select
+      <UiSelect v-model="period" aria-label="Period"
+        ><option value="10">10 seconds</option><option value="60">60 seconds</option></UiSelect
       ></label
     >
   </template>
@@ -102,10 +101,9 @@ defineExpose({ binding })
   <template v-else-if="kind === 'SEND_EMAIL'">
     <label class="control-field"
       >Destinations
-      <select v-model="delivery"
-        ><option value="any">Any permitted address</option
-        ><option value="fixed">One address</option
-        ><option value="list">Allowlist</option></select
+      <UiSelect v-model="delivery"
+        ><option value="any">Any permitted address</option><option value="fixed">One address</option
+        ><option value="list">Allowlist</option></UiSelect
       ></label
     >
     <label v-if="delivery === 'fixed'" class="control-field"

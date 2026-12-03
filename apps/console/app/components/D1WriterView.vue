@@ -48,7 +48,7 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
         </p>
       </div>
       <div style="display: flex; gap: 8px; align-items: center">
-        <select
+        <UiSelect
           v-model="selected"
           class="mono"
           style="
@@ -62,7 +62,7 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
           <option v-for="db in props.databases ?? []" :key="db.database_id" :value="db.database_id">
             {{ db.name || db.database_id }}
           </option>
-        </select>
+        </UiSelect>
         <UiButton variant="secondary" size="sm" @click="emit('refresh')">Refresh</UiButton>
       </div>
     </div>

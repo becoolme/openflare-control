@@ -135,8 +135,8 @@ const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' :
     </div>
     <form class="log-filters" @submit.prevent="applyFilters">
       <input v-model="form.q" type="search" placeholder="Search messages" aria-label="Search messages" maxlength="256">
-      <select v-model="form.level" aria-label="Level"><option value="">All levels</option><option v-for="level in ['debug','info','warn','error']" :key="level">{{ level }}</option></select>
-      <select v-model="form.kind" aria-label="Kind"><option value="">All kinds</option><option v-for="k in ['log','exception','outcome','cron']" :key="k">{{ k }}</option></select>
+      <UiSelect v-model="form.level" aria-label="Level"><option value="">All levels</option><option v-for="level in ['debug','info','warn','error']" :key="level">{{ level }}</option></UiSelect>
+      <UiSelect v-model="form.kind" aria-label="Kind"><option value="">All kinds</option><option v-for="k in ['log','exception','outcome','cron']" :key="k">{{ k }}</option></UiSelect>
       <input v-model="form.outcome" placeholder="Outcome" aria-label="Outcome" maxlength="64">
       <label>From (UTC) <input v-model="form.since" type="datetime-local" step="0.001"></label>
       <label>To (UTC) <input v-model="form.until" type="datetime-local" step="0.001" :min="form.since"></label>
