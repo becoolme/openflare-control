@@ -228,6 +228,13 @@ details {
   text-align: left;
   width: 100%;
 }
+/* This card pads its tables instead of running them edge to edge, so the
+   last row keeps its rule (td and the row-header th alike): every table
+   ends with one complete line. */
+.tbl tbody tr:last-child td,
+.tbl tbody tr:last-child th {
+  border-bottom: 1px solid var(--b1);
+}
 .flag {
   color: var(--warn);
   font-weight: 600;
