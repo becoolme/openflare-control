@@ -177,6 +177,8 @@ async function submitDelete() {
     <div v-else-if="error" style="padding: 30px 0; color: var(--err)">{{ error }}</div>
 
     <template v-else-if="worker">
+    <!-- Identity + tabs stay pinned under the top bar while the tab content scrolls. -->
+    <div class="wk-head">
     <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 16px">
       <div style="display: flex; gap: 14px; align-items: center; min-width: 0">
         <span class="pico" style="width: 44px; height: 44px; border-radius: 11px; color: var(--accent)"><UiIcon name="zap" :size="20" /></span>
@@ -211,6 +213,7 @@ async function submitDelete() {
       </template>
     </Teleport>
     <UiTabs><UiTab v-for="tab in tabs" :key="tab.label" :to="tab.to" :active="tab.name === route.name" :aria-current="tab.name === route.name ? 'page' : undefined">{{ tab.label }}</UiTab></UiTabs>
+    </div>
 
     <NuxtPage :key="`${activeCell}:${worker.workerId}:${selfRefreshingTabs.has(String(route.name)) ? '' : detail?.versions.length ?? 0}`" />
 
@@ -266,3 +269,23 @@ async function submitDelete() {
     </Teleport>
     </template>
   </div></template>
+
+<style>
+.wk-head {
+  position: sticky;
+  top: 53px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: -12px -32px 0;
+  padding: 12px 32px 0;
+  background: var(--bg);
+}
+@media (max-width: 900px) {
+  .wk-head {
+    margin-inline: -16px;
+    padding-inline: 16px;
+  }
+}
+</style>

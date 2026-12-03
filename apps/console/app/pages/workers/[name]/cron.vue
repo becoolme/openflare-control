@@ -1,131 +1,121 @@
 <script setup lang="ts">
-/** Cron Events: recent scheduled() runs of this worker, rebuilt from the
- *  runtime's `kind=cron` log records. Every record of a run carries kind
- *  "cron"; the record with an outcome closes the run, so walking newest →
- *  oldest each outcome opens a group and the lines before it belong to it. */
+/** Cron triggers of the active version. Run history lives in Logs (kind=cron);
+ *  this tab shows what is scheduled, when it fires next, how the last run went,
+ *  and links into Logs pre-filtered to that schedule. */
 definePageMeta({
   nav: 'Workers',
-  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'cron events' }],
+  crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'cron' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
 
-interface LogRow {
-  id: string
-  tsMs: number
-  level: string
-  message: string | null
-  outcome: string | null
-}
-interface Run {
-  key: string
-  endMs: number
-  cron: string
-  scheduled: string
-  outcome: string
-  level: string
-  lines: LogRow[]
-}
+interface Trigger { scheduleId: string; expression: string }
+interface LastRun { at: number; outcome: string }
 
-const rows = ref<LogRow[]>([])
-const loading = ref(false)
-const error = ref('')
-const open = ref<string | null>(null)
-let timer: ReturnType<typeof setTimeout>
-
-const url = computed(() => {
-  const w = detail.value?.worker
-  return w && activeCell.value
-    ? `/api/v1/cells/${encodeURIComponent(activeCell.value)}/logs?workerId=${encodeURIComponent(w.workerId)}&kind=cron&limit=1000`
-    : ''
+const worker = computed(() => detail.value?.worker ?? null)
+const activeVersion = computed(() => {
+  const id = worker.value?.activeVersionId
+  return id ? detail.value?.versions.find((v) => v.versionId === id) ?? null : null
+})
+const triggers = computed<Trigger[]>(() => {
+  const crons = activeVersion.value?.crons
+  return Array.isArray(crons) ? (crons as Trigger[]) : []
 })
 
-async function load() {
-  if (!url.value) return
-  loading.value = true
-  try {
-    const data = await consoleApi<{ logs: LogRow[] }>(url.value)
-    rows.value = data.logs
-    error.value = ''
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    loading.value = false
-    clearTimeout(timer)
-    timer = setTimeout(() => void load(), 10000)
-  }
+/** Logs filtered to cron records; `expression` narrows to the run-closing
+ *  record of that schedule ("cron <expr> scheduled <iso>"). */
+function logsLink(expression?: string) {
+  const w = worker.value
+  if (!w) return '/workers'
+  const q = expression ? `&q=${encodeURIComponent(`cron ${expression} scheduled`)}` : ''
+  return `${workerPath(w, '/logs')}&kind=cron${q}`
 }
 
-const runs = computed<Run[]>(() => {
-  const out: Run[] = []
-  let cur: Run | null = null
-  for (const r of rows.value) {
-    if (r.outcome) {
-      const m = /^cron (.*?) scheduled (\S+)/.exec(r.message ?? '')
-      cur = { key: r.id, endMs: r.tsMs, cron: m?.[1] ?? '', scheduled: m?.[2] ?? '', outcome: r.outcome, level: r.level, lines: [] }
-      out.push(cur)
-    } else if (cur) {
-      cur.lines.push(r)
+const nextRun = ref<Record<string, string | null>>({})
+const lastRun = ref<Record<string, LastRun>>({})
+const loadError = ref('')
+
+async function loadNext(list: Trigger[]) {
+  const out: Record<string, string | null> = {}
+  await Promise.all([...new Set(list.map((t) => t.expression))].map(async (expression) => {
+    try {
+      const { times } = await consoleApi<{ times: string[] }>('/api/v1/cron/preview?expression=' + encodeURIComponent(expression))
+      out[expression] = times[0] ?? null
+    } catch {
+      out[expression] = null
     }
-  }
-  return out.slice(0, 100)
-})
-
-watch(url, () => { rows.value = []; void load() }, { immediate: true })
-onMounted(() => void refresh())
-onBeforeUnmount(() => clearTimeout(timer))
-
-const fmt = (iso: string | number) => (iso ? new Date(iso).toLocaleString() : '—')
-const delay = (r: Run) => {
-  const s = Date.parse(r.scheduled)
-  return Number.isFinite(s) ? Math.max(0, r.endMs - s) : null
+  }))
+  nextRun.value = out
 }
+
+async function loadLast() {
+  const w = worker.value
+  if (!w || !activeCell.value) return
+  try {
+    const { logs } = await consoleApi<{ logs: { tsMs: number; message: string | null; outcome: string | null }[] }>(
+      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/logs?workerId=${encodeURIComponent(w.workerId)}&kind=cron&limit=500`
+    )
+    const out: Record<string, LastRun> = {}
+    // Newest first: the first run-closing record per expression is its last run.
+    for (const r of logs) {
+      if (!r.outcome) continue
+      const expression = /^cron (.*?) scheduled /.exec(r.message ?? '')?.[1]
+      if (expression && !out[expression]) out[expression] = { at: r.tsMs, outcome: r.outcome }
+    }
+    lastRun.value = out
+    loadError.value = ''
+  } catch (e) {
+    loadError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
+watch(triggers, (list) => void loadNext(list), { immediate: true })
+watch(() => [worker.value?.workerId, activeCell.value], () => void loadLast(), { immediate: true })
+onMounted(() => void refresh())
+
+const fmt = (v: string | number | null | undefined) => (v ? new Date(v).toLocaleString() : '—')
 </script>
 
 <template>
   <section class="card" style="padding: 0">
     <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--b1)">
-      <span class="sec-t" style="font-size: 14px">Cron events</span>
-      <span class="mono dim" style="font-size: 12px">{{ runs.length }} runs</span>
+      <span class="sec-t" style="font-size: 14px">Cron triggers</span>
+      <span class="mono dim" style="font-size: 12px">{{ triggers.length }} schedule{{ triggers.length === 1 ? '' : 's' }}</span>
       <div style="flex: 1"></div>
-      <UiButton variant="secondary" size="sm" @click="load()"><UiIcon name="redo" :size="12" />Refresh</UiButton>
+      <UiButton variant="secondary" size="sm" :to="logsLink()">View cron events in Logs →</UiButton>
     </div>
-    <div v-if="error" role="status" style="padding: 16px; color: var(--err)">{{ error }}</div>
-    <div v-if="loading && !runs.length" class="muted" style="padding: 16px">Loading…</div>
-    <div v-else-if="!error && !runs.length" class="muted" style="padding: 16px">
-      No cron runs yet. Add a cron trigger in Settings; each scheduled() invocation appears here.
+    <div v-if="!activeVersion" class="muted" style="padding: 16px">No active version — deploy the worker to schedule cron triggers.</div>
+    <div v-else-if="!triggers.length" class="muted" style="padding: 16px">
+      The active version has no cron triggers. Add one with Deploy → Version settings → Cron triggers.
     </div>
-    <table v-else-if="runs.length" class="tbl">
+    <table v-else class="tbl">
       <thead>
         <tr>
-          <th style="width: 190px">Scheduled</th>
-          <th style="width: 140px">Cron</th>
-          <th style="width: 110px">Outcome</th>
-          <th style="width: 100px">Started late</th>
-          <th>Logs</th>
+          <th style="width: 180px">Schedule</th>
+          <th style="width: 160px">Expression</th>
+          <th>Next run (UTC schedule)</th>
+          <th>Last run</th>
+          <th style="width: 120px"></th>
         </tr>
       </thead>
       <tbody>
-        <template v-for="r in runs" :key="r.key">
-          <tr style="cursor: pointer" @click="open = open === r.key ? null : r.key">
-            <td class="mono sm">{{ fmt(r.scheduled) }}</td>
-            <td class="mono sm">{{ r.cron || '—' }}</td>
-            <td><UiBadge :tone="r.outcome === 'ok' ? 'ok' : 'err'" dot>{{ r.outcome }}</UiBadge></td>
-            <td class="num">{{ delay(r) === null ? '—' : delay(r)! + ' ms' }}</td>
-            <td class="sm">{{ r.lines.length }} line{{ r.lines.length === 1 ? '' : 's' }}</td>
-          </tr>
-          <tr v-if="open === r.key">
-            <td colspan="5" style="padding: 8px 16px 12px">
-              <div v-if="!r.lines.length" class="muted sm">No console output.</div>
-              <div v-for="l in [...r.lines].reverse()" :key="l.id" class="mono sm" style="word-break: break-all" :style="l.level === 'error' ? 'color: var(--err)' : ''">
-                {{ new Date(l.tsMs).toLocaleTimeString() }} {{ l.message }}
-              </div>
-            </td>
-          </tr>
-        </template>
+        <tr v-for="t in triggers" :key="t.scheduleId">
+          <td class="mono sm">{{ t.scheduleId }}</td>
+          <td class="mono sm">{{ t.expression }}</td>
+          <td class="sm">{{ fmt(nextRun[t.expression]) }}</td>
+          <td class="sm">
+            <template v-if="lastRun[t.expression]">
+              <UiBadge :tone="lastRun[t.expression]!.outcome === 'ok' ? 'ok' : 'err'" dot>{{ lastRun[t.expression]!.outcome }}</UiBadge>
+              <span class="dim" style="margin-left: 8px">{{ fmt(lastRun[t.expression]!.at) }}</span>
+            </template>
+            <span v-else class="dim">never</span>
+          </td>
+          <td style="text-align: right"><NuxtLink :to="logsLink(t.expression)" class="sm" style="color: var(--accent)">View runs →</NuxtLink></td>
+        </tr>
       </tbody>
     </table>
+    <div v-if="loadError" role="status" class="sm" style="padding: 8px 16px; color: var(--err)">Last-run lookup failed: {{ loadError }}</div>
   </section>
 </template>
