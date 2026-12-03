@@ -33,7 +33,8 @@ Common options:
   --yes                         confirm DNS mutation in non-interactive mode
   --enable-updater | --disable-updater
   --enable-git-deploy | --disable-git-deploy
-  --reconfigure                 update non-secret configuration only
+  --reconfigure                 update non-secret configuration only; the
+                                requested release must equal the stored release
   --skip-dns-check              mark result DNS_CHECK_SKIPPED
   --install-docker              allow Docker installation on supported Debian/Ubuntu
   --stage STAGE                 preflight, checkout, configure, install (default)
@@ -66,8 +67,19 @@ Advanced options:
   --git-builder-timeout-ms MS     default 600000
   --git-verify-probe MODE       public (default) or off
 
+Environment-only advanced knobs:
+  VRT_PORT                      vrt-host loopback port (default 8080)
+  WORKERS_DNS_PORT              worker-dns loopback port (default 15353)
+  COMPOSE_WAIT_TIMEOUT_SECONDS  compose readiness timeout, 30-3600 (default 300)
+
 Flags override environment variables. Secret tokens should be supplied through
 the environment rather than command-line arguments.
+
+Repeat installs must target the exact release stored in the existing env file.
+A different release is an upgrade/downgrade and is refused: use the updater so
+backup, staged rollout, digest recording, and rollback semantics apply. There
+is no force-reinstall flag; disaster recovery means backing up first and then
+deliberately moving/removing the existing env file before a fresh install.
 USAGE
 }
 
@@ -82,6 +94,7 @@ installer_mark_environment_inputs() {
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE
+    VRT_PORT WORKERS_DNS_PORT
   )
 
   for var in "${tracked[@]}"; do
@@ -122,6 +135,8 @@ installer_init_defaults() {
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=${OPENFLARE_GIT_BUILDER_PIDS_LIMIT:-128}
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=${OPENFLARE_GIT_BUILDER_TIMEOUT_MS:-600000}
   OPENFLARE_GIT_VERIFY_PROBE=${OPENFLARE_GIT_VERIFY_PROBE:-public}
+  VRT_PORT=${VRT_PORT:-8080}
+  WORKERS_DNS_PORT=${WORKERS_DNS_PORT:-15353}
   OPENFLARE_ACME_CA_SERVER=${OPENFLARE_ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
   OPENFLARE_ACME_CA_CERTIFICATES=${OPENFLARE_ACME_CA_CERTIFICATES:-}
   OPENFLARE_ACME_CA_SERVER_NAME=${OPENFLARE_ACME_CA_SERVER_NAME:-}

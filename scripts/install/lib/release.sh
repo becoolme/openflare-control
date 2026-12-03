@@ -49,6 +49,42 @@ checkout_directory_is_empty() {
   [[ -z $(find "$1" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]]
 }
 
+release_install_dir_has_source_layout_evidence() {
+  local evidence=0 path
+  for path in \
+    docker-compose.all-in-one.yml \
+    package.json \
+    apps \
+    scripts \
+    deploy \
+    packages; do
+    [[ -e $OPENFLARE_INSTALL_DIR/$path ]] && evidence=$((evidence + 1))
+  done
+  ((evidence >= 2))
+}
+
+# An interrupted clone can leave either a corrupt `.git` or working-tree
+# fragments without `.git`. Never auto-delete a non-empty directory: it may
+# contain operator material, and deletion is the kind of cleanup that must be
+# an explicit human decision. Detection exists only to replace the misleading
+# generic "not a checkout" error with exact safe remediation.
+release_install_dir_looks_like_failed_clone() {
+  if [[ -e $OPENFLARE_INSTALL_DIR/.git || -L $OPENFLARE_INSTALL_DIR/.git ]]; then
+    ! git -C "$OPENFLARE_INSTALL_DIR" rev-parse --show-toplevel >/dev/null 2>&1
+    return $?
+  fi
+  release_install_dir_has_source_layout_evidence
+}
+
+release_fail_if_incomplete_clone_or_die() {
+  [[ -d $OPENFLARE_INSTALL_DIR ]] || return 0
+  checkout_directory_is_empty "$OPENFLARE_INSTALL_DIR" && return 0
+  release_install_dir_looks_like_failed_clone || return 0
+
+  die_input 'E_CHECKOUT_INCOMPLETE' \
+    "$OPENFLARE_INSTALL_DIR is non-empty but is not a usable git checkout; its shape is consistent with an interrupted or corrupt clone. The installer will not delete a non-empty directory automatically: inspect it, preserve anything you need, then move/remove the directory yourself (or repair it into a clean checkout of the configured release repository) and rerun the installer"
+}
+
 release_verify_top_level_or_die() {
   local top top_physical dir_physical
   if ! top=$(git -C "$OPENFLARE_INSTALL_DIR" rev-parse --show-toplevel 2>/dev/null); then
@@ -217,6 +253,8 @@ release_normalize_checkout_permissions_or_die() {
 ensure_exact_release_checkout() {
   validate_repo_url_or_die "$OPENFLARE_REPO_URL"
   release_print_plan
+
+  release_fail_if_incomplete_clone_or_die
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     log_info "dry-run: would ensure $OPENFLARE_INSTALL_DIR is exactly $OPENFLARE_VERSION"
