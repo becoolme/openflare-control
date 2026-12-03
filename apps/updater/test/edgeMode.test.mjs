@@ -1,0 +1,227 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { edgeModeState, performEdgeModeSwitch } from '../lib/edgeMode.mjs'
+
+test('edgeModeState parses mode, trusted IPs and base domain', () => {
+  const state = edgeModeState(
+    'OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied\nOPENFLARE_TRAEFIK_TRUSTED_IPS=1.2.3.0/24\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\n'
+  )
+  assert.equal(state.mode, 'proxied')
+  assert.equal(state.trustedIps, '1.2.3.0/24')
+  assert.equal(state.baseDomain, 'example.com')
+})
+
+test('edgeModeState falls back to WORKERS_DOMAIN for the base domain', () => {
+  const state = edgeModeState('WORKERS_DOMAIN=workers.example.com\n')
+  assert.equal(state.baseDomain, 'workers.example.com')
+  assert.equal(state.mode, null)
+})
+
+function fixtures() {
+  const calls = []
+  const store = {
+    async appendLog(job, line) {
+      job.log.push(line)
+    },
+    async transition(job, status, step, extra = {}) {
+      job.status = status
+      job.step = step
+      Object.assign(job, extra)
+      calls.push(`transition:${step}`)
+    },
+  }
+  const job = { id: 'test-job', log: [], status: 'QUEUED', step: 'queued' }
+
+  const record = {
+    id: 'rec123',
+    type: 'A',
+    name: '*.example.com',
+    content: '203.0.113.10',
+    ttl: 1,
+    proxied: false,
+  }
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET'
+    calls.push(`cf:${method}:${url}`)
+    const json = (body, status = 200) => ({
+      ok: status < 400,
+      status,
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+    })
+    if (url.startsWith('https://cloudflare.com/ips-v4')) {
+      return { ok: true, status: 200, text: async () => '104.16.0.0/13\n' }
+    }
+    if (url.startsWith('https://cloudflare.com/ips-v6')) {
+      return { ok: true, status: 200, text: async () => '2400:cb00::/32\n' }
+    }
+    if (url.includes('/zones?')) {
+      return json({ success: true, result: [{ id: 'zone1', name: 'example.com' }] })
+    }
+    if (url.includes('/dns_records?') && method === 'GET') {
+      return json({ success: true, result: [record] })
+    }
+    if (url.includes('/dns_records/rec123') && method === 'PATCH') {
+      const body = JSON.parse(init.body)
+      record.proxied = body.proxied
+      return json({ success: true, result: { ...record } })
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`)
+  }
+
+  const execTextImpl = async (cmd, args) => {
+    calls.push(`exec:${cmd} ${args.join(' ')}`)
+    // The daemon path translation inspects the updater container's mounts;
+    // answer with a bind mount whose host path matches the container path so
+    // tests never care about the aliasing.
+    if (cmd === 'docker' && args[0] === 'inspect') {
+      return {
+        stdout: JSON.stringify([{ Type: 'bind', Source: '/openflare', Destination: '/openflare' }]),
+        stderr: '',
+      }
+    }
+    return { stdout: '', stderr: '' }
+  }
+
+  return { calls, store, job, fetchImpl, execTextImpl, record }
+}
+
+async function makeDeployment() {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-edge-mode-'))
+  const envFile = join(dir, '.env')
+  const configRoot = join(dir, 'config')
+  await mkdir(join(configRoot, 'secrets'), { recursive: true })
+  await writeFile(join(configRoot, 'secrets', 'cloudflare_dns_api_token'), 'cf-token-test\n', {
+    mode: 0o600,
+  })
+  return { dir, envFile, configRoot }
+}
+
+async function runSwitch(targetMode, initialMode, { recordProxied = false } = {}) {
+  const { envFile, configRoot } = await makeDeployment()
+  await writeFile(
+    envFile,
+    `OPENFLARE_CLOUDFLARE_EDGE_MODE=${initialMode}\nOPENFLARE_TRAEFIK_TRUSTED_IPS=\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\nOPENFLARE_IMAGE_TAG=v0.8.0-rc.3\n`
+  )
+  const fx = fixtures()
+  fx.record.proxied = recordProxied
+  await performEdgeModeSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot,
+    targetMode,
+    fetchImpl: fx.fetchImpl,
+    execTextImpl: fx.execTextImpl,
+  })
+  const envAfter = await readFile(envFile, 'utf8')
+  return { ...fx, envAfter, job: fx.job }
+}
+
+test('switch to proxied flips DNS before converging infrastructure', async () => {
+  const { calls, job, envAfter } = await runSwitch('proxied', 'dns-only')
+  assert.equal(job.status, 'SUCCEEDED')
+  const patchIndex = calls.findIndex((c) => c.startsWith('cf:PATCH'))
+  const envIndex = calls.findIndex((c) => c === 'transition:env')
+  assert.ok(patchIndex !== -1 && envIndex !== -1)
+  assert.ok(patchIndex < envIndex, 'DNS flip must happen before the env rewrite')
+  assert.match(envAfter, /OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied/)
+  assert.match(envAfter, /OPENFLARE_TRAEFIK_TRUSTED_IPS=104\.16\.0\.0\/13,2400:cb00::\/32/)
+})
+
+test('switch to dns-only converges infrastructure before flipping DNS', async () => {
+  const { calls, job, envAfter } = await runSwitch('dns-only', 'proxied', { recordProxied: true })
+  assert.equal(job.status, 'SUCCEEDED')
+  const patchIndex = calls.findIndex((c) => c.startsWith('cf:PATCH'))
+  const envIndex = calls.findIndex((c) => c === 'transition:env')
+  assert.ok(patchIndex !== -1 && envIndex !== -1)
+  assert.ok(envIndex < patchIndex, 'env rewrite must happen before the DNS flip')
+  assert.match(envAfter, /OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only/)
+  assert.match(envAfter, /OPENFLARE_TRAEFIK_TRUSTED_IPS=\n/)
+})
+
+test('switch restarts traefik, cell-init and the vrt-host chain', async () => {
+  const { calls, job } = await runSwitch('proxied', 'dns-only')
+  assert.equal(job.status, 'SUCCEEDED')
+  const composeCalls = calls.filter((c) => c.startsWith('exec:docker'))
+  assert.ok(
+    composeCalls.some((c) => c.includes('up -d --force-recreate --no-deps traefik')),
+    'traefik must be force-recreated without dependency expansion'
+  )
+  assert.ok(composeCalls.some((c) => c.includes('up -d --force-recreate --no-deps cell-init')))
+  assert.ok(
+    composeCalls.some(
+      (c) =>
+        c.includes('--force-recreate') &&
+        c.includes('vrt-host') &&
+        c.includes('cell-controller') &&
+        c.includes('plane-loopback') &&
+        c.includes('vrt-provider')
+    ),
+    'the vrt-host netns chain must be recreated together'
+  )
+  assert.ok(
+    composeCalls.every((c) => !c.includes(' up ') || c.includes('--no-deps')),
+    'no compose up may omit --no-deps — dependency expansion cascades on divergent deployments'
+  )
+})
+
+test('no-op when already in the target mode', async () => {
+  const { calls, job } = await runSwitch('dns-only', 'dns-only')
+  assert.equal(job.status, 'SUCCEEDED')
+  assert.equal(job.result?.changed, false)
+  assert.equal(calls.filter((c) => c.startsWith('cf:')).length, 0)
+})
+
+test('fails closed when the wildcard record does not exist', async () => {
+  const { envFile, configRoot } = await makeDeployment()
+  await writeFile(
+    envFile,
+    'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\n'
+  )
+  const fx = fixtures()
+  fx.fetchImpl = async (url) => {
+    if (url.includes('/zones?')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, result: [{ id: 'zone1', name: 'example.com' }] }),
+      }
+    }
+    if (url.includes('/dns_records?')) {
+      return { ok: true, status: 200, json: async () => ({ success: true, result: [] }) }
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+  await performEdgeModeSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot,
+    targetMode: 'proxied',
+    fetchImpl: fx.fetchImpl,
+    execTextImpl: fx.execTextImpl,
+  })
+  assert.equal(fx.job.status, 'FAILED')
+  assert.match(fx.job.error ?? '', /no A record/)
+})
+
+test('rejects an invalid target mode', async () => {
+  const { envFile, configRoot } = await makeDeployment()
+  await writeFile(envFile, 'OPENFLARE_WORKER_BASE_DOMAIN=example.com\n')
+  const fx = fixtures()
+  await performEdgeModeSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot,
+    targetMode: 'mixed',
+    fetchImpl: fx.fetchImpl,
+    execTextImpl: fx.execTextImpl,
+  })
+  assert.equal(fx.job.status, 'FAILED')
+  assert.match(fx.job.error ?? '', /proxied or dns-only/)
+})

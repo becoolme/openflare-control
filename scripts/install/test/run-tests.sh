@@ -1925,7 +1925,13 @@ run_cloudflare_create_dns_mock() {
       *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*) cf_mock_dns_empty ;;
       *'/dns_records?type=A&name.exact=%2A.example.com'*)
         if [[ -f "$INSTALLER_TMPDIR/cf-record-created" ]]; then
-          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)"
+          # Echo back the proxied state the mutation actually posted — the
+          # re-read must reflect server-side truth, not a hardcoded value.
+          if grep -q '"proxied":true' "$INSTALLER_TMPDIR/cf-post-body" 2>/dev/null; then
+            cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 true)"
+          else
+            cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)"
+          fi
         else
           cf_mock_dns_empty
         fi
@@ -2000,12 +2006,29 @@ test_cloudflare_create_dns_confirmation_and_scope() {
     test_fail "create-dns mock failed: $(cat "$err")"
     return 1
   fi
-  assert_content_line "$(cat "$out")" 'post-body={"type":"A","name":"*.example.com","content":"8.8.8.8","ttl":1,"proxied":false}' || return 1
-  assert_content_line "$(cat "$out")" 'proxied=false' || return 1
+  # The installer-created wildcard record defaults to proxied — Cloudflare
+  # edge protection is the fresh-install expectation. --edge-mode=dns-only
+  # opts out (covered by the dns-only variant test below).
+  assert_content_line "$(cat "$out")" 'post-body={"type":"A","name":"*.example.com","content":"8.8.8.8","ttl":1,"proxied":true}' || return 1
+  assert_content_line "$(cat "$out")" 'proxied=true' || return 1
   if grep -F 'console.example.com' "$INSTALLER_TMPDIR/cf-mock-urls.log" >/dev/null 2>&1; then
     test_fail 'create-dns reconciliation touched an exact console record'
     return 1
   fi
+}
+
+test_cloudflare_create_dns_edge_mode_dns_only() {
+  test_begin '--edge-mode=dns-only creates the wildcard record without proxying'
+  INSTALLER_TMPDIR="$TEST_TMP/cf-create-dns-only"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local out="$TEST_TMP/cf-create-dns-only.out"
+  local err="$TEST_TMP/cf-create-dns-only.err"
+  if ! ( OPENFLARE_EDGE_MODE_CHOICE=dns-only; run_cloudflare_create_dns_mock ) >"$out" 2>"$err"; then
+    test_fail "create-dns dns-only mock failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'post-body={"type":"A","name":"*.example.com","content":"8.8.8.8","ttl":1,"proxied":false}' || return 1
+  assert_content_line "$(cat "$out")" 'proxied=false' || return 1
 }
 
 # Mutation-retry harness. The mock curl runs inside command substitution, so
@@ -3055,6 +3078,7 @@ main() {
   test_cloudflare_api_rate_limit_retry
   test_cloudflare_update_dns_preserves_proxy_and_ttl
   test_cloudflare_create_dns_confirmation_and_scope
+  test_cloudflare_create_dns_edge_mode_dns_only
   test_cloudflare_mutation_retry_re_reads_state
   test_cloudflare_dns_probe_propagation_polling
   test_edge_postcheck_success_and_cleanup

@@ -1,0 +1,254 @@
+// Edge-mode switching: flip the Cloudflare wildcard record's proxied state
+// and converge the cell's client-IP trust chain to match. The two must never
+// drift apart — in proxied mode traefik/vrt-host trust the Cloudflare edge
+// ranges so tenant client IPs survive the proxy hop; in dns-only mode they
+// trust nothing, because internet-supplied forwarding headers would then be
+// spoofable.
+//
+// Ordering is fail-closed in both directions:
+//   -> proxied:  flip DNS first, then converge. A convergence failure leaves
+//      CF-terminated traffic with misattributed client IPs — degraded, never
+//      spoofable.
+//   -> dns-only: converge first, then flip DNS. A flip failure leaves the
+//      still-proxied traffic untrusted — again degraded, never spoofable.
+
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { composeArgs, ensureDaemonPathAlias, resolveDaemonRepoPath } from './dockerCompose.mjs'
+import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
+import { execText } from './proc.mjs'
+import {
+  fetchCloudflareEdgeCidrs,
+  findWildcardRecord,
+  resolveZoneForName,
+  setRecordProxied,
+} from './cloudflareDns.mjs'
+
+export class EdgeModeError extends Error {
+  constructor(step, message) {
+    super(message)
+    this.name = 'EdgeModeError'
+    this.step = step
+  }
+}
+
+const VALID_MODES = new Set(['proxied', 'dns-only'])
+const COMPOSE_TIMEOUT_MS = 10 * 60 * 1000
+const RECONCILE_TIMEOUT_MS = 5 * 60 * 1000
+const CF_API_TIMEOUT_MS = 30 * 1000
+
+function fail(step, message) {
+  throw new EdgeModeError(step, message)
+}
+
+export function normalizeEdgeMode(mode) {
+  return VALID_MODES.has(mode) ? mode : null
+}
+
+/** The edge-mode relevant slice of the deployment env file. */
+export function edgeModeState(envText) {
+  const mode = readEnvValue(envText, 'OPENFLARE_CLOUDFLARE_EDGE_MODE')
+  const baseDomain =
+    readEnvValue(envText, 'OPENFLARE_WORKER_BASE_DOMAIN') ?? readEnvValue(envText, 'WORKERS_DOMAIN')
+  return {
+    mode: mode ?? null,
+    trustedIps: readEnvValue(envText, 'OPENFLARE_TRAEFIK_TRUSTED_IPS') ?? '',
+    baseDomain: baseDomain ?? null,
+  }
+}
+
+async function timedFetch(url, init) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), CF_API_TIMEOUT_MS)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function performEdgeModeSwitch(job, store, options) {
+  const {
+    repoDir,
+    composeFile,
+    envFile,
+    configRoot,
+    targetMode,
+    fetchImpl = timedFetch,
+    execTextImpl = execText,
+  } = options
+
+  const log = (line) => store.appendLog(job, line)
+  let step = 'inspect'
+  await store.transition(job, 'RUNNING', step)
+
+  try {
+    if (!VALID_MODES.has(targetMode)) {
+      fail(step, `target mode must be proxied or dns-only (got ${targetMode})`)
+    }
+    const envText = await readFile(envFile, 'utf8')
+    const state = edgeModeState(envText)
+    if (!state.baseDomain) {
+      fail(
+        step,
+        'neither OPENFLARE_WORKER_BASE_DOMAIN nor WORKERS_DOMAIN is set in the env file; cannot locate the wildcard record'
+      )
+    }
+    if (state.mode === targetMode) {
+      await log(`inspect: edge mode is already ${targetMode}; nothing to do`)
+      await store.transition(job, 'SUCCEEDED', 'done', {
+        result: { mode: targetMode, changed: false },
+      })
+      return
+    }
+    await log(`inspect: current edge mode is ${state.mode ?? '(unset)'}; target is ${targetMode}`)
+
+    const proxied = targetMode === 'proxied'
+    const tokenFile = join(configRoot, 'secrets', 'cloudflare_dns_api_token')
+    let token
+    try {
+      token = (await readFile(tokenFile, 'utf8')).trim()
+    } catch {
+      fail(
+        step,
+        `cannot read the Cloudflare DNS API token at ${tokenFile}; the edge-mode switch needs DNS-write access to flip the wildcard record`
+      )
+    }
+    if (!token) fail(step, `Cloudflare DNS API token at ${tokenFile} is empty`)
+
+    step = 'dns-flip'
+    const flipDns = async () => {
+      await store.transition(job, 'RUNNING', step)
+      const zone = await resolveZoneForName(fetchImpl, token, state.baseDomain)
+      await log(`dns-flip: zone ${zone.name} (${zone.id})`)
+      const record = await findWildcardRecord(fetchImpl, token, zone.id, state.baseDomain)
+      if (!record) {
+        fail(
+          step,
+          `no A record for *.${state.baseDomain} exists in zone ${zone.name}; create it (or rerun the installer) before switching edge mode`
+        )
+      }
+      if (Boolean(record.proxied) === proxied) {
+        await log(`dns-flip: *.${state.baseDomain} already has proxied=${proxied}`)
+        return
+      }
+      await setRecordProxied(fetchImpl, token, zone.id, record, proxied)
+      await log(`dns-flip: *.${state.baseDomain} proxied=${!proxied} -> ${proxied}`)
+    }
+
+    const converge = async () => {
+      step = 'env'
+      await store.transition(job, 'RUNNING', step)
+      // Docker-in-Docker path translation: compose resolves bind-mount
+      // sources on the daemon's filesystem, so the project directory must be
+      // the host-visible checkout path, not the container-internal one. The
+      // reconcile hook shells out to compose internally, so the translation
+      // must happen before it runs.
+      const hostRepoDir = await resolveDaemonRepoPath({
+        containerPath: repoDir,
+        hostname: process.env.HOSTNAME,
+        execTextImpl,
+        timeoutMs: 30_000,
+      })
+      await ensureDaemonPathAlias(hostRepoDir, repoDir)
+      let trustedIps = ''
+      if (proxied) {
+        const cidrs = await fetchCloudflareEdgeCidrs(fetchImpl)
+        trustedIps = cidrs.join(',')
+        await log(`env: fetched ${cidrs.length} Cloudflare edge CIDRs for trusted-proxy rendering`)
+      }
+      let updated = await readFile(envFile, 'utf8')
+      updated = upsertEnvValue(updated, 'OPENFLARE_CLOUDFLARE_EDGE_MODE', targetMode)
+      updated = upsertEnvValue(updated, 'OPENFLARE_TRAEFIK_TRUSTED_IPS', trustedIps)
+      await writeEnvAtomic(envFile, updated)
+      await log(`env: OPENFLARE_CLOUDFLARE_EDGE_MODE=${targetMode} written to ${envFile}`)
+
+      step = 'reconcile'
+      await store.transition(job, 'RUNNING', step)
+      const scriptPath = join(hostRepoDir, 'scripts', 'all-in-one-reconcile.mjs')
+      // No --target-version: the switch does not move the release pin, so the
+      // reconcile converges against whatever the deployment is pinned to
+      // (including source-build/dev pins the updater itself would refuse).
+      await execTextImpl('node', [scriptPath, '--env-file', envFile, '--config-root', configRoot], {
+        cwd: hostRepoDir,
+        env: { ...process.env, OPENFLARE_REPO_DIR: hostRepoDir },
+        timeoutMs: RECONCILE_TIMEOUT_MS,
+      })
+      await log('reconcile: edge configuration re-rendered')
+
+      step = 'restart'
+      await store.transition(job, 'RUNNING', step)
+      const envNow = await readFile(envFile, 'utf8')
+      const profiles = (readEnvValue(envNow, 'COMPOSE_PROFILES') ?? '')
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean)
+      const composeEnv = {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        ...(typeof process.env.COMPOSE_PROJECT_NAME === 'string'
+          ? { COMPOSE_PROJECT_NAME: process.env.COMPOSE_PROJECT_NAME }
+          : {}),
+        OPENFLARE_ENV_FILE: envFile,
+        OPENFLARE_CONFIG_ROOT: configRoot,
+        COMPOSE_PROFILES: profiles.join(','),
+      }
+      const base = ['compose', ...composeArgs(hostRepoDir, composeFile, envFile)]
+      const compose = (args) =>
+        execTextImpl('docker', [...base, ...args], {
+          cwd: hostRepoDir,
+          env: composeEnv,
+          timeoutMs: COMPOSE_TIMEOUT_MS,
+        })
+      // --no-deps on every mutation: the job must never touch containers
+      // outside its explicit set. Without it, compose converges the dependency
+      // graph of the named services — harmless on a coherent release
+      // deployment, but any local compose divergence turns that into a
+      // cascade recreating half the stack with the wrong model.
+      // Traefik's trustedIPs is static config — a file-content change the
+      // compose model cannot see — so recreation is mandatory, not optional.
+      await compose(['up', '-d', '--force-recreate', '--no-deps', 'traefik'])
+      await log('restart: traefik recreated with re-rendered trusted-proxy configuration')
+      // cell-init re-renders the vrt-host client-IP contract from the updated
+      // env values; it is a one-shot service, so recreate forces a fresh run.
+      await compose(['up', '-d', '--force-recreate', '--no-deps', 'cell-init'])
+      await log('restart: cell-init re-ran the client-IP config render')
+      // vrt-host reads the rendered config from its config volume. The
+      // companions share its network namespace, and a plain restart of the
+      // owner leaves them attached to a dead namespace — recreate the chain
+      // in one compose operation so dependency ordering applies. Tenant
+      // traffic sees a brief interruption window here.
+      await compose([
+        'up',
+        '-d',
+        '--force-recreate',
+        '--no-deps',
+        'vrt-host',
+        'cell-controller',
+        'plane-loopback',
+        'vrt-provider',
+      ])
+      await log('restart: vrt-host chain recreated; client-IP trust now matches the edge mode')
+    }
+
+    // Fail-closed ordering: the spoof-risky half of the transition never
+    // comes first. See the module header for the two directions.
+    if (proxied) {
+      await flipDns()
+      await converge()
+    } else {
+      await converge()
+      step = 'dns-flip'
+      await flipDns()
+    }
+
+    await store.transition(job, 'SUCCEEDED', 'done', {
+      result: { mode: targetMode, changed: true },
+    })
+    await log(`done: edge mode is now ${targetMode}`)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    await log(`error: ${message}`)
+    await store.transition(job, 'FAILED', step, { error: message })
+  }
+}
