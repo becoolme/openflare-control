@@ -1,8 +1,12 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
-import { defineComponent, h } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, ref } from 'vue'
 import SideNav from '~/components/shell/SideNav.vue'
 import { NAV_FOOTER, NAV_GROUPS } from '~/utils/nav'
+
+// SideNav relies on Nuxt auto-imports for the update hint; stub them out here.
+vi.stubGlobal('useUpdateAvailable', () => ({ latest: ref<string | null>(null) }))
+vi.stubGlobal('useUpdatePolling', () => {})
 
 const NuxtLink = defineComponent({
   inheritAttrs: false,
