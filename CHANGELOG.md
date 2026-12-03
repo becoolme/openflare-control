@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — contract pin advances to openflare 6eae2b4
+
+`OPENFLARE_CONTRACT_REV` moves to `6eae2b4`, so runtime images built from it tag
+scheduled() runs with `kind:"cron"` log records (the Cron events tab needs
+them). Vendored desired-ack fixtures refreshed (adds the `queueHttpDlq` /
+`queueHttpPull` capability bits).
+
 ## 2026-12-02 — 0.8.0-rc.3: one-click installation + git-push deployment (prerelease)
 
 Prerelease for live verification. Stable-version update checks never offer
