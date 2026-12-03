@@ -101,7 +101,7 @@ async function makeDeployment() {
 }
 
 async function runSwitch(targetMode, initialMode, { recordProxied = false } = {}) {
-  const { dir, envFile, configRoot } = await makeDeployment()
+  const { envFile, configRoot } = await makeDeployment()
   await writeFile(
     envFile,
     `OPENFLARE_CLOUDFLARE_EDGE_MODE=${initialMode}\nOPENFLARE_TRAEFIK_TRUSTED_IPS=\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\nOPENFLARE_IMAGE_TAG=v0.8.0-rc.3\n`
@@ -177,7 +177,7 @@ test('no-op when already in the target mode', async () => {
 })
 
 test('fails closed when the wildcard record does not exist', async () => {
-  const { dir, envFile, configRoot } = await makeDeployment()
+  const { envFile, configRoot } = await makeDeployment()
   await writeFile(
     envFile,
     'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\n'
@@ -210,7 +210,7 @@ test('fails closed when the wildcard record does not exist', async () => {
 })
 
 test('rejects an invalid target mode', async () => {
-  const { dir, envFile, configRoot } = await makeDeployment()
+  const { envFile, configRoot } = await makeDeployment()
   await writeFile(envFile, 'OPENFLARE_WORKER_BASE_DOMAIN=example.com\n')
   const fx = fixtures()
   await performEdgeModeSwitch(fx.job, fx.store, {
