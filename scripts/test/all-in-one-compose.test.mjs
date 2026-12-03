@@ -358,9 +358,32 @@ test('traefik service shape matches the file-provider contract', { skip: skipCom
   const dependsOn = Object.keys(traefik.depends_on ?? {})
   assert.deepEqual(dependsOn.sort(), ['console', 'vrt-host'], 'no socket-proxy dependency')
 
+  assert.ok(traefik.healthcheck, 'traefik listener healthcheck missing')
+  assert.equal(traefik.healthcheck.test?.[0], 'CMD-SHELL')
+  assert.match(String(traefik.healthcheck.test?.[1]), /:0050/)
+  assert.match(String(traefik.healthcheck.test?.[1]), /:01BB/)
+
   const networks = Object.keys(traefik.networks ?? {})
   assert.deepEqual(networks, ['default'], 'no socketproxy network attachment')
 })
+
+test(
+  'tls-materializer stays inside the tls profile and follows the cell id',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    writeFileSync(
+      fixture.envFile,
+      `${readFileSync(fixture.envFile, 'utf8')}VRT_CELL_ID=fixture-cell\n`
+    )
+    const { model } = renderCompose(fixture.envFile, ['tls'])
+    const materializer = model.services['tls-materializer']
+    assert.ok(materializer, 'tls-materializer missing from tls render')
+    assert.deepEqual(materializer.profiles, ['tls'])
+    assert.equal(materializer.environment?.VRT_CELL_ID, 'fixture-cell')
+    assert.equal(materializer.environment?.TRAEFIK_DYNAMIC_DIR, '/dynamic-out')
+  }
+)
 
 test(
   'file-backed Cloudflare secrets resolve under OPENFLARE_CONFIG_ROOT',

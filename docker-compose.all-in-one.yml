@@ -687,6 +687,7 @@ services:
   # deploy/docker/all-in-one/traefik/ (the one-click installer does this):
   #   static config  -> $OPENFLARE_TRAEFIK_STATIC_CONFIG
   tls-materializer:
+    profiles: ['tls']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     restart: unless-stopped
     depends_on:
@@ -702,7 +703,7 @@ services:
       # a file secret, never a container env value.
       PLANE_URL: http://plane:8787
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
-      VRT_CELL_ID: local
+      VRT_CELL_ID: ${VRT_CELL_ID:-local}
       TRAEFIK_DYNAMIC_DIR: /dynamic-out
     secrets:
       - plane_admin_token
@@ -788,6 +789,17 @@ services:
         condition: service_started
       vrt-host:
         condition: service_started
+    healthcheck:
+      # There is deliberately no public Traefik API/dashboard to probe. The
+      # edge's startup contract is exactly its two listeners; a wedged ACME
+      # renewal is caught separately by certificate expiry, not hidden here.
+      test:
+        - CMD-SHELL
+        - '(grep -Eq ":0050 .* 0A " /proc/net/tcp 2>/dev/null || grep -Eq ":0050 .* 0A " /proc/net/tcp6 2>/dev/null) && (grep -Eq ":01BB .* 0A " /proc/net/tcp 2>/dev/null || grep -Eq ":01BB .* 0A " /proc/net/tcp6 2>/dev/null)'
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
 
 secrets:
   # The plane's database credential is the full postgres URL assembled from

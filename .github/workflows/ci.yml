@@ -311,6 +311,104 @@ jobs:
       - if: always()
         run: docker compose down -v
 
+  # Hermetic TLS-edge compose e2e: the tls profile runs for the first time in
+  # CI. Pebble is the ACME CA; pebble-challtestsrv provides the DNS validation
+  # surface. The lane uses the source-build override because it tests current
+  # edge semantics, not release-image packaging (the prebuilt lane covers that).
+  e2e-tls-edge:
+    needs: quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PLANE_ADMIN_TOKEN: tls-edge-admin-token-0123456789abcdef
+      PLANE_SIGNING_SECRET: tls-edge-signing-secret-0123456789ab
+      PLANE_SECRETS_KEY: tls-edge-secrets-key-0123456789abcdef
+      CONSOLE_AUTH_PASSWORD: tls-edge-console-password
+      POSTGRES_PASSWORD: tls-edge-postgres-password
+      REDIS_PASSWORD: tls-edge-redis-password
+      VRT_CACHE_PURGE_TOKEN: tls-edge-purge-token-0123456789abcdef
+      PLANE_BACKUP_TOKEN: tls-edge-backup-token-0123456789abcdef00
+      VRT_R2_ACCESS_KEY: tls-edge-r2-access-key
+      VRT_R2_SECRET_KEY: tls-edge-r2-secret-key-01234567
+      VRT_R2_BINDING_ACCESS_KEY: tls-edge-r2-binding-access
+      VRT_R2_BINDING_SECRET_KEY: tls-edge-r2-binding-secret-01
+      OPENFLARE_DIR: ${{ github.workspace }}/openflare
+      OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-tls-config
+      OPENFLARE_TRAEFIK_STATIC_CONFIG: ${{ github.workspace }}/aio-tls-config/config/traefik.yml
+      OPENFLARE_TRAEFIK_DYNAMIC_DIR: ${{ github.workspace }}/aio-tls-config/config/traefik-dynamic
+      VRT_CELL_ID: tls-edge
+      WORKERS_DOMAIN: workers.edge.example.com
+      OPENFLARE_CONSOLE_HOST: console.edge.example.com
+      OPENFLARE_API_HOST: api.edge.example.com
+      OPENFLARE_ACME_EMAIL: tls-edge-e2e@example.com
+      OPENFLARE_ACME_CA_SERVER: https://pebble:14000/dir
+      OPENFLARE_ACME_CA_SERVER_NAME: pebble
+      TRAEFIK_LOG_LEVEL: INFO
+      VRT_TLS_BIND: 127.0.0.1
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:docker-compose.all-in-one.tls-e2e.yml
+      COMPOSE_PROFILES: tls
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble:2.10.3
+      PEBBLE_CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3
+    steps:
+      - uses: actions/checkout@v4
+      - id: contract
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: becoolme/openflare
+          path: openflare
+          ref: ${{ steps.contract.outputs.sha }}
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter openflare-control build
+      - name: Fetch the pinned workerd binary
+        run: node scripts/vrt-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+      - name: Export the Pebble API trust root
+        run: |
+          docker pull "$PEBBLE_IMAGE"
+          cid=$(docker create "$PEBBLE_IMAGE")
+          mkdir -p "$OPENFLARE_CONFIG_ROOT/acme-ca"
+          docker cp "$cid:/test/certs/pebble.minica.pem" "$OPENFLARE_CONFIG_ROOT/acme-ca/ca-0.pem"
+          docker rm "$cid" >/dev/null
+          chmod 0644 "$OPENFLARE_CONFIG_ROOT/acme-ca/ca-0.pem"
+      - name: Write compose secrets and render the TLS edge fixture
+        run: |
+          mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+          printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          # Same ownership contract the installer enforces: the plane container
+          # reads the bind-mounted file as uid 1000.
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          node scripts/prepare-tls-edge-e2e.mjs
+          test -s "$OPENFLARE_TRAEFIK_STATIC_CONFIG"
+          test -s "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
+      - name: Validate the composed TLS edge model
+        run: docker compose config -q
+      - name: Start Pebble and its challenge DNS server first
+        run: docker compose up -d --no-deps pebble pebble-challtestsrv
+      - name: Wait for Pebble management HTTPS
+        run: |
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS --max-time 2 --cacert "$OPENFLARE_CONFIG_ROOT/acme-ca/ca-0.pem" \
+              https://127.0.0.1:15000/roots/0 -o /tmp/openflare-pebble-root.pem; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+      - name: Build and start the TLS edge stack
+        run: docker compose up -d --build
+      - run: node scripts/e2e-tls-edge.mjs
+      - if: always()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down -v
+
   # Release-install compose e2e: users run the base file alone against
   # prebuilt ghcr.io/becoolme/openflare-*:${OPENFLARE_IMAGE_TAG} images.
   # An unreleased commit has no such images, so this lane first builds the

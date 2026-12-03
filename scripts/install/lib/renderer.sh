@@ -475,6 +475,11 @@ prepare_traefik_template_values_or_die() {
   template_set_scalar OPENFLARE_ACME_CA_SERVER "$OPENFLARE_ACME_CA_SERVER"
   template_set_array OPENFLARE_ACME_CA_CERTIFICATES "${INSTALLER_ACME_CA_CERTIFICATES[@]}"
   template_set_scalar OPENFLARE_ACME_CA_SERVER_NAME "${OPENFLARE_ACME_CA_SERVER_NAME:-}"
+  # Production installs always use Cloudflare DNS-01. The template's exec
+  # provider branch is deliberately reserved for hermetic ACME integration
+  # tests, which render outside the installer and provide their own helper.
+  template_set_scalar OPENFLARE_ACME_DNS_PROVIDER 'cloudflare'
+  template_set_scalar OPENFLARE_ACME_DNS_PROPAGATION_DISABLE_CHECKS ''
   template_set_array OPENFLARE_TRAEFIK_TRUSTED_IPS "${INSTALLER_TRAEFIK_TRUSTED_IPS[@]}"
   template_set_scalar TRAEFIK_LOG_LEVEL "$TRAEFIK_LOG_LEVEL"
   template_set_scalar OPENFLARE_CONSOLE_HOST "$OPENFLARE_CONSOLE_HOST"
