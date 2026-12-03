@@ -33,7 +33,7 @@ interface LatencyPoint {
 type Series =
   | { source: 'meter'; stepMs: number; points: Point[] }
   | { source: 'runtime'; sinceMs: number; untilMs: number; stepMs: number; points: LatencyPoint[] }
-const { data, pending, error, refresh } = await useAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => url.value,
   () => consoleApi<Series>(url.value)
 )
@@ -76,7 +76,7 @@ const logs = (since: number, until: number) => ({
       ></header
     >
     <p v-if="error" role="alert">{{ error.message }}</p>
-    <p v-else-if="pending && !data" class="pnl-note">Loading…</p>
+    <UiSkeleton v-else-if="pending && !data" :lines="3" height="12px" />
     <template v-else-if="data?.source === 'runtime'">
       <p v-if="!hasLatency" class="pnl-empty">No latency samples in this window</p>
       <div v-else class="time-points"

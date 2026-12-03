@@ -7,7 +7,7 @@ interface Worker {
   name: string
   role: 'viewer' | 'deployer'
 }
-const { data, error, pending, refresh } = await useAsyncData('member-workers', () =>
+const { data, error, pending, refresh } = useLazyAsyncData('member-workers', () =>
   consoleApi<{ workers: Worker[]; teams: {teamId:string}[] }>('/api/v1/identity/workers')
 )
 const id = ref('')
@@ -38,7 +38,8 @@ watch(data, (value)=>{
         ></select
       ></label
     >
-    <p v-else-if="!pending">No assigned workers</p>
+    <UiSkeleton v-else-if="pending && !data" :lines="2" />
+    <p v-else>No assigned workers</p>
     <MemberWorker
       v-if="worker"
       :key="worker.workerId + ':' + worker.role"

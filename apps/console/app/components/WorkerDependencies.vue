@@ -22,7 +22,7 @@ const path = computed(
     encodeURIComponent(props.name) +
     '/dependencies'
 )
-const { data, error, status, refresh } = await useAsyncData(
+const { data, error, status, refresh } = useLazyAsyncData(
   () => path.value,
   () => consoleApi<{ dependencies: Dependency[] }>(path.value),
   { server: false, watch: [() => props.version] }
@@ -40,9 +40,7 @@ const kinds = { SERVICE: 'Service', DO: 'Durable Object', WORKFLOW: 'Workflow' }
         ></div
       ></header
     >
-    <p v-if="!data && (status === 'pending' || status === 'idle')" class="pnl-note"
-      >Loading dependencies…</p
-    >
+    <UiSkeleton v-if="!data && (status === 'pending' || status === 'idle')" :lines="3" label="Loading dependencies…" />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
     <p v-else-if="!data?.dependencies.length" class="pnl-empty">No cross-Worker references</p>
     <div v-else class="dep-scroll"

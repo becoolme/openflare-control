@@ -34,7 +34,7 @@ const props = defineProps<{
 const period = ref('24h')
 const options = computed(() => Object.entries(metrics[props.kind]))
 const selected = ref(options.value[0]![0])
-const { data, status, error, refresh } = await useAsyncData(
+const { data, status, error, refresh } = useLazyAsyncData(
   () => 'resource-history:' + props.path + ':' + period.value,
   () =>
     consoleApi<{ points: Point[] }>(
@@ -76,9 +76,7 @@ const label = (p: Point) =>
         <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Refresh</UiButton>
       </div>
     </header>
-    <p v-if="!data && (status === 'pending' || status === 'idle')" role="status" class="pnl-note"
-      >Loading history…</p
-    >
+    <UiSkeleton v-if="!data && (status === 'pending' || status === 'idle')" :lines="3" label="Loading history…" />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
     <p v-else-if="!latest" class="pnl-empty">No samples in this period</p>
     <template v-else>

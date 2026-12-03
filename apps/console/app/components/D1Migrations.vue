@@ -4,7 +4,7 @@ const base = computed(
   () =>
     `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.database)}/migrations`
 )
-const { data, error, refresh } = await useAsyncData(
+const { data, error, refresh } = useLazyAsyncData(
   () => base.value,
   () =>
     consoleApi<{

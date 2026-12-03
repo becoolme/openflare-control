@@ -197,7 +197,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       </UiButton>
     </div>
 
-    <div v-if="initiallyLoading" class="muted" style="padding: 14px 16px">Loading…</div>
+    <div v-if="initiallyLoading" style="padding: 14px 16px"><UiSkeleton :lines="3" /></div>
     <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">Not configured</div>
 
     <template v-else>

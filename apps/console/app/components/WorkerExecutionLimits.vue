@@ -85,7 +85,7 @@ const support = {
       ></header
     >
     <p v-if="error" role="alert">{{ error.message }}</p>
-    <p v-else-if="!data" class="pnl-note">Loading…</p>
+    <UiSkeleton v-else-if="!data" :lines="3" />
     <template v-else-if="editing">
       <div class="control-row lim-fields">
         <label v-for="l in data.limits" :key="l.key" class="control-field"

@@ -35,7 +35,7 @@ interface UsageResponse {
   newestWindow: string | null
 }
 
-const { data, pending, refresh } = await useAsyncData(
+const { data, pending, refresh } = useLazyAsyncData(
   () => `usage:${activeCell.value}:${windowMs.value}`,
   async (): Promise<UsageResponse | null> => {
     if (!activeCell.value) return null
@@ -81,10 +81,10 @@ function errorRate(w: UsageWorker): string {
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px">
-      <UiMetricCard label="Requests"><template #value><UiNum v-if="!pending" :value="totals.requests" /><template v-else>…</template></template></UiMetricCard>
-      <UiMetricCard label="Errors" :value-style="totals.errors ? 'color: var(--err)' : ''"><template #value><UiNum v-if="!pending" :value="totals.errors" /><template v-else>…</template></template></UiMetricCard>
-      <UiMetricCard label="Egress"><template #value><UiNum v-if="!pending" :value="totals.responseBytes" kind="bytes" /><template v-else>…</template></template></UiMetricCard>
-      <UiMetricCard label="Cron invocations"><template #value><UiNum v-if="!pending" :value="totals.cronInvocations" /><template v-else>…</template></template></UiMetricCard>
+      <UiMetricCard label="Requests"><template #value><UiNum v-if="data || !pending" :value="totals.requests" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard label="Errors" :value-style="totals.errors ? 'color: var(--err)' : ''"><template #value><UiNum v-if="data || !pending" :value="totals.errors" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard label="Egress"><template #value><UiNum v-if="data || !pending" :value="totals.responseBytes" kind="bytes" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard label="Cron invocations"><template #value><UiNum v-if="data || !pending" :value="totals.cronInvocations" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
     </div>
 
     <div class="card">
@@ -100,6 +100,7 @@ function errorRate(w: UsageWorker): string {
           <tr><th style="text-align: left">Worker</th><th style="text-align: right">Requests</th><th style="text-align: right">Errors</th><th style="text-align: right">Error rate</th><th style="text-align: right">Req bytes</th><th style="text-align: right">Resp bytes</th><th style="text-align: right">Cron</th><th style="width: 30%"></th></tr>
         </thead>
         <tbody>
+          <UiSkeletonRows v-if="pending && !data" :cols="8" :rows="3" />
           <tr v-if="!pending && workers.length === 0">
             <td colspan="8" class="muted" style="padding: 18px 16px">No metered traffic in this window yet. Meter batches arrive from the cell every few seconds once workers serve requests.</td>
           </tr>

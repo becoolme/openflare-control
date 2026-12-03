@@ -37,7 +37,7 @@ async function openWorker(ref: WorkerReference) {
       ></header
     >
     <p v-if="error" role="alert">{{ error.message }}</p>
-    <p v-else-if="status !== 'success'" class="pnl-note">Loading…</p>
+    <UiSkeleton v-else-if="status !== 'success'" :lines="2" />
     <p v-else-if="!data?.workers.length" class="pnl-empty">No version references</p>
     <table v-else class="tbl">
       <thead

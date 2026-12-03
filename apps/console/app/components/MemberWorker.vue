@@ -13,7 +13,7 @@ const base =
   encodeURIComponent(props.team) +
   '/workers/' +
   encodeURIComponent(props.name)
-const { data, error, refresh, pending } = await useAsyncData('member-status:' + base, async () => {
+const { data, error, refresh, pending } = useLazyAsyncData('member-status:' + base, async () => {
   const [metrics, events] = await Promise.all([
     consoleApi<{ requests: number; errors: number; windowMs: number }>(base + '/metrics'),
     consoleApi<{ logs: { id: string; tsMs: number; message: string }[] }>(

@@ -83,9 +83,7 @@ watch(base, () => {
           ><UiIcon name="redo" :size="12" />Refresh stages</UiButton
         ></div
       >
-      <p v-if="error" role="alert">{{ error }}</p><p v-else-if="pending" class="pnl-note"
-        >Loading…</p
-      >
+      <p v-if="error" role="alert">{{ error }}</p><UiSkeleton v-else-if="pending" :lines="4" />
       <p v-else-if="!stages.length" class="pnl-empty">No retained stage logs</p>
       <div v-else-if="output" class="gsl-out"
         ><p v-if="output.truncated" class="pnl-note">Output exceeded the capture limit.</p>

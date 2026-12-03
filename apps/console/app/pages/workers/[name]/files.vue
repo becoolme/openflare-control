@@ -167,7 +167,7 @@ const fmtSize = (t: string) => formatBytes(new Blob([t]).size)
 </script>
 
 <template>
-  <div v-if="pending && !detail" class="muted" style="padding: 20px 0">Loading…</div>
+  <UiSkeletonPage v-if="pending && !detail"/>
   <div v-else-if="!activeVersion" class="muted" style="padding: 20px 0">No deployed version yet.</div>
   <div v-else style="display: flex; flex-direction: column; gap: 12px">
     <div v-if="bundleError" style="color: var(--err); font-size: 12.5px">{{ bundleError }}</div>
@@ -184,7 +184,7 @@ const fmtSize = (t: string) => formatBytes(new Blob([t]).size)
           <span class="muted" style="font-size: 11px; margin-left: 6px">{{ fmtSize(f.text) }}</span>
         </button>
         <div v-if="files.length === 0 && !bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">No files.</div>
-        <div v-if="bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">Loading…</div>
+        <div v-if="bundleLoading" style="padding: 8px"><UiSkeleton :lines="5" /></div>
       </section>
       <section class="card" style="padding: 0; flex: 1; min-width: 320px; display: flex; flex-direction: column; overflow: hidden">
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">

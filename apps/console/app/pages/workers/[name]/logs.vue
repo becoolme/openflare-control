@@ -144,7 +144,7 @@ const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' :
       <label><input type="checkbox" :checked="live && !hasEndTime && !historical" :disabled="hasEndTime || historical" @change="live = ($event.target as HTMLInputElement).checked"> Live</label>
     </form>
     <div v-if="fetchError" role="status" style="padding: 16px; color: var(--err)">{{ fetchError }}</div>
-    <div v-if="loading && !logs.length" class="muted" style="padding: 16px">Loading logs…</div>
+    <div v-if="loading && !logs.length" style="padding: 16px"><UiSkeleton :lines="6" label="Loading logs…" /></div>
     <div v-else-if="!fetchError && !logs.length" class="muted" style="padding: 16px">No matching logs.</div>
     <table v-else-if="logs.length" class="tbl">
       <thead><tr><th style="width: 100px">Time</th><th style="width: 80px">Level</th><th style="width: 110px">Kind</th><th>Message</th><th style="width: 90px">Outcome</th><th style="width: 70px">Status</th></tr></thead>

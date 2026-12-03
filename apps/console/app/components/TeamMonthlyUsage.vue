@@ -28,7 +28,7 @@ const props = defineProps<{ team: string; canEdit?: boolean }>()
 const currentMonth = new Date().toISOString().slice(0, 7)
 const month = ref(currentMonth)
 const base = computed(() => '/api/v1/teams/' + encodeURIComponent(props.team))
-const { data, status, error, refresh } = await useAsyncData(
+const { data, status, error, refresh } = useLazyAsyncData(
   () => 'team-usage:' + props.team + ':' + month.value,
   () => consoleApi<Usage>(base.value + '/usage?month=' + encodeURIComponent(month.value)),
   { server: false }
@@ -127,9 +127,7 @@ async function save() {
         ></div
       ></header
     >
-    <p v-if="!data && (status === 'pending' || status === 'idle')" role="status" class="pnl-note"
-      >Loading usage…</p
-    >
+    <UiSkeleton v-if="!data && (status === 'pending' || status === 'idle')" :lines="3" label="Loading usage…" />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
     <template v-else-if="data">
       <div class="tmu-scroll"
