@@ -1,6 +1,28 @@
 import type { Hono } from 'hono'
 import type { VrtContainerView } from 'openflare-control'
+import { VrtControlError } from 'openflare-control'
 import { type AdminDeps, rows } from './context.js'
+
+/** Public projection of a container declaration. Registry credential refs are
+ * names of plane-held secrets: only their presence is exposed. */
+function view(container: VrtContainerView) {
+  return {
+    className: container.className,
+    schedulingPolicy: container.schedulingPolicy,
+    image: container.imageName ?? null,
+    registryCredential: !!container.imageCredentialRef,
+    namedImages: (container.namedImages ?? []).map((image) => ({
+      name: image.name,
+      image: image.image,
+      registryCredential: !!image.credentialRef,
+    })),
+    instance: container.instance ?? null,
+    maxInstances: container.maxInstances ?? null,
+  }
+}
+
+const iso = (value: unknown) =>
+  value instanceof Date ? value.toISOString() : value == null ? null : String(value)
 
 /** One row per container-enabled DO class on a worker's ACTIVE version.
  * Declarations are version-scoped, so a worker that rolls back to a
@@ -23,22 +45,82 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
     )
     const containers = list.flatMap((worker) =>
       ((worker.containers as VrtContainerView[] | null) ?? []).map((container) => ({
-        className: container.className,
+        ...view(container),
         workerId: String(worker.id),
         workerName: String(worker.name),
         teamId: String(worker.team_id),
         versionId: String(worker.active_version_id),
-        schedulingPolicy: container.schedulingPolicy,
-        image: container.imageName ?? null,
-        namedImages: (container.namedImages ?? []).map((image) => ({
-          name: image.name,
-          image: image.image,
-        })),
-        instance: container.instance ?? null,
-        maxInstances: container.maxInstances ?? null,
         instances: null,
       }))
     )
     return c.json({ data: { containers } })
+  })
+
+  /** Detail for one container class. `workerId` (team:name) disambiguates when
+   * several workers on the cell declare the same class name. Includes the
+   * declaring DO class and the recent version history of the declaration. */
+  app.get('/api/v1/cells/:cellId/containers/:className', async (c) => {
+    const cell = c.req.param('cellId')
+    const className = c.req.param('className')
+    const workerId = c.req.query('workerId') ?? null
+    const matches = await rows(
+      deps,
+      `select w.id, w.team_id, w.name, w.active_version_id, v.created_at, d.enable_sql,
+              (select x from jsonb_array_elements(v.row->'containers') x
+                where x->>'className'=$2 limit 1) as container
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+         left join plane_do_classes d on d.worker_id=w.id and d.class_name=$2
+        where w.cluster_id=$1 and ($3::text is null or w.id=$3)
+          and jsonb_typeof(v.row->'containers')='array'
+          and exists (select 1 from jsonb_array_elements(v.row->'containers') x
+                       where x->>'className'=$2)
+        order by w.id`,
+      [cell, className, workerId]
+    )
+    if (matches.length === 0) throw new VrtControlError(404, 'Container not found')
+    if (matches.length > 1)
+      throw new VrtControlError(
+        409,
+        `Container class ${className} is declared by several workers; pass ?workerId=`
+      )
+    const [worker] = matches as [Record<string, unknown>]
+    const history = await rows(
+      deps,
+      `select v.version_id, v.status, v.created_at,
+              (select x from jsonb_array_elements(
+                 case when jsonb_typeof(v.row->'containers')='array' then v.row->'containers'
+                      else '[]'::jsonb end) x
+                where x->>'className'=$2 limit 1) as container
+         from plane_versions v
+        where v.worker_id=$1
+        order by v.created_at desc, v.version_id desc
+        limit 20`,
+      [worker.id, className]
+    )
+    return c.json({
+      data: {
+        container: {
+          ...view(worker.container as VrtContainerView),
+          workerId: String(worker.id),
+          workerName: String(worker.name),
+          teamId: String(worker.team_id),
+          versionId: String(worker.active_version_id),
+          activatedVersionCreatedAt: iso(worker.created_at),
+          instances: null,
+        },
+        durableObjectClass: {
+          className,
+          enableSql: worker.enable_sql == null ? null : Boolean(worker.enable_sql),
+        },
+        history: history.map((version) => ({
+          versionId: String(version.version_id),
+          status: String(version.status),
+          active: version.version_id === worker.active_version_id,
+          createdAt: iso(version.created_at),
+          container: version.container ? view(version.container as VrtContainerView) : null,
+        })),
+      },
+    })
   })
 }

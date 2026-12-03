@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ConsoleApiError } from '../../composables/useConsoleApi'
 import { workerPath } from '~/utils/workerPath'
+import { containerInstanceLabel, containerPath, splitContainerImage } from '~/utils/containers'
 definePageMeta({
   nav: 'Containers',
   crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'containers' }],
@@ -73,21 +74,8 @@ const totalCeiling = computed(() => {
   return containers.value.reduce((n, c) => n + (c.maxInstances ?? 0), 0)
 })
 
-/** `{vcpuMicros:1e6, memoryMib:4096, diskMb:8000}` → "1 vCPU · 4 GiB · 8 GB". */
-const instanceLabel = (i: ContainerRow['instance']) => {
-  if (!i) return 'default'
-  const vcpu = +(i.vcpuMicros / 1_000_000).toFixed(4)
-  const mem = i.memoryMib % 1024 === 0 ? `${i.memoryMib / 1024} GiB` : `${i.memoryMib} MiB`
-  const disk = i.diskMb % 1000 === 0 ? `${i.diskMb / 1000} GB` : `${i.diskMb} MB`
-  return `${vcpu} vCPU · ${mem} · ${disk}`
-}
-
-/** `registry/app@sha256:abcdef…` → name plus a short digest. */
-const splitImage = (ref: string) => {
-  const at = ref.lastIndexOf('@')
-  if (at < 0) return { name: ref, digest: '' }
-  return { name: ref.slice(0, at), digest: ref.slice(at + 1).replace(/^sha256:/, '').slice(0, 12) }
-}
+const instanceLabel = containerInstanceLabel
+const splitImage = splitContainerImage
 </script>
 
 <template>
@@ -134,7 +122,7 @@ const splitImage = (ref: string) => {
           <tr v-else-if="error"><td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="containers.length === 0"><td colspan="6" class="muted" style="padding: 18px">No containers declared. Add a <code>[[containers]]</code> block to a worker and deploy it.</td></tr>
           <tr v-for="c in filtered" :key="c.workerId + ':' + c.className" :data-container="c.workerId + ':' + c.className">
-            <td><div class="nm">{{ c.className }}</div></td>
+            <td><NuxtLink class="nm" :to="containerPath(c)">{{ c.className }}</NuxtLink></td>
             <td>
               <NuxtLink class="wk" :to="workerPath({ teamId: c.teamId, name: c.workerName })">{{ c.workerName }}</NuxtLink>
               <div class="sm">{{ c.teamId }}</div>

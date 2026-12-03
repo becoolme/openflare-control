@@ -233,6 +233,7 @@ maybe('containers API e2e', () => {
         versionId: `ctr-${suffix}`,
         schedulingPolicy: 'default',
         image: IMAGE,
+        registryCredential: false,
         namedImages: [],
         instance: { vcpuMicros: 1_000_000, memoryMib: 4096, diskMb: 8000 },
         maxInstances: 5,
@@ -348,5 +349,68 @@ maybe('containers API e2e', () => {
       await pool.query('select row from plane_versions where version_id=$1', [`plain-${suffix}`])
     ).rows
     expect('containers' in row.row).toBe(false)
+  })
+  it('serves a container detail with its DO class and version history', async () => {
+    const detailPath = `/api/v1/cells/${cell}/containers`
+    const one = await call('GET', `${detailPath}/Sandbox`)
+    expect(one.status, JSON.stringify(one.body)).toBe(200)
+    const { container, durableObjectClass, history } = one.body.data
+    expect(container).toMatchObject({
+      className: 'Sandbox',
+      workerId: `${team}:sandbox`,
+      workerName: 'sandbox',
+      teamId: team,
+      schedulingPolicy: 'default',
+      image: IMAGE,
+      registryCredential: false,
+      instance: { vcpuMicros: 1_000_000, memoryMib: 4096, diskMb: 8000 },
+      maxInstances: 5,
+      instances: null,
+    })
+    expect(typeof container.activatedVersionCreatedAt).toBe('string')
+    expect(durableObjectClass).toEqual({ className: 'Sandbox', enableSql: true })
+    // json-vars derived a second version; newest first, only the head is active.
+    expect(history.map((v: any) => v.active)).toEqual([true, false])
+    expect(history[0].versionId).toBe(container.versionId)
+    expect(history[1].versionId).toBe(`ctr-${suffix}`)
+    expect(history.every((v: any) => v.container?.image === IMAGE)).toBe(true)
+
+    expect((await call('GET', `${detailPath}/Nope`)).status).toBe(404)
+    expect((await call('GET', `${detailPath}/Sandbox?workerId=${team}:plain`)).status).toBe(404)
+    expect((await call('GET', `/api/v1/cells/${otherCell}/containers/Sandbox`)).status).toBe(404)
+
+    // A second worker declaring the same class makes the bare lookup ambiguous.
+    try {
+      await setCapabilities(cell, {
+        cron: true,
+        assets: true,
+        containers: true,
+        containerRegistryCredentials: true,
+        containerInstanceTypes: true,
+        containerMaxInstances: true,
+        jsonBindings: true,
+      })
+      const activated = await call(
+        'POST',
+        `${versionsPath(cell, team, 'gated')}/gated-${suffix}/activate`,
+        {}
+      )
+      expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+    } finally {
+      await setCapabilities(cell, null)
+    }
+    const ambiguous = await call('GET', `${detailPath}/Sandbox`)
+    expect(ambiguous.status).toBe(409)
+    expect(ambiguous.body.error.message).toContain('workerId')
+    const gated = await call('GET', `${detailPath}/Sandbox?workerId=${team}:gated`)
+    expect(gated.status).toBe(200)
+    expect(gated.body.data.container).toMatchObject({
+      schedulingPolicy: 'durable_object',
+      image: null,
+      namedImages: [{ name: 'runner', image: IMAGE, registryCredential: true }],
+    })
+    expect(JSON.stringify(gated.body)).not.toContain('ghcr-pull')
+    const listed = await call('GET', detailPath)
+    expect(JSON.stringify(listed.body)).not.toContain('ghcr-pull')
   })
 })

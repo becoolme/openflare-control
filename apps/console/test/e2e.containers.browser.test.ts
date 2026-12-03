@@ -173,4 +173,42 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     expect(await page.locator('[data-container]').count()).toBe(0)
     await page.context().close()
   })
+  it('class link opens the detail: declaration, history and DO link', async () => {
+    const page = await openPage('/containers')
+    const row = page.locator(`[data-container="${team}:sandbox-api:Sandbox"]`)
+    await expect.poll(() => row.count(), T).toBe(1)
+    await row.getByRole('link', { name: 'Sandbox', exact: true }).click()
+    await expect.poll(() => new URL(page.url()).pathname, T).toBe('/containers/Sandbox')
+    expect(new URL(page.url()).searchParams.get('workerId')).toBe(`${team}:sandbox-api`)
+    await expect.poll(() => page.locator('[data-image]').count(), T).toBe(1)
+    expect(await page.locator('[data-image]').innerText()).toBe(IMAGE)
+    const body = (await page.locator('main, body').first().innerText()).replace(/\s+/g, ' ')
+    expect(body).toContain('1 vCPU · 4 GiB · 8 GB')
+    expect(body).toContain('SQLite storage')
+    expect(body).toContain('configured') // registry credential present, ref not shown
+    expect(body).not.toContain('ghcr-pull')
+    expect(body).toContain('not reported yet')
+    const versions = page.locator('[data-version]')
+    expect(await versions.count()).toBe(1)
+    expect(await versions.first().innerText()).toContain('active')
+    await page.getByRole('link', { name: 'Durable Object', exact: true }).click()
+    await expect.poll(() => new URL(page.url()).pathname, T).toBe('/durable-objects/Sandbox')
+    await page.context().close()
+  })
+
+  it('detail lists named images for per-object scheduling', async () => {
+    const page = await openPage(
+      `/containers/Runner?workerId=${encodeURIComponent(`${team}:runner`)}`
+    )
+    await expect.poll(() => page.locator('[data-named-image]').count(), T).toBe(2)
+    expect(await page.locator('[data-named-image="python"]').innerText()).toContain(PY_IMAGE)
+    expect(await page.getByText('durable_object · image chosen per object').count()).toBe(1)
+    await page.context().close()
+  })
+
+  it('detail shows not-found for an undeclared class', async () => {
+    const page = await openPage('/containers/Nope')
+    await expect.poll(() => page.getByText('Container not found').count(), T).toBe(1)
+    await page.context().close()
+  })
 })
