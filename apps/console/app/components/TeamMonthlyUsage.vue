@@ -127,7 +127,11 @@ async function save() {
         ></div
       ></header
     >
-    <UiSkeleton v-if="!data && (status === 'pending' || status === 'idle')" :lines="3" label="Loading usage…" />
+    <UiSkeleton
+      v-if="!data && (status === 'pending' || status === 'idle')"
+      :lines="3"
+      label="Loading usage…"
+    />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
     <template v-else-if="data">
       <div class="tmu-scroll"

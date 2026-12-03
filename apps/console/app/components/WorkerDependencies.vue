@@ -40,7 +40,11 @@ const kinds = { SERVICE: 'Service', DO: 'Durable Object', WORKFLOW: 'Workflow' }
         ></div
       ></header
     >
-    <UiSkeleton v-if="!data && (status === 'pending' || status === 'idle')" :lines="3" label="Loading dependencies…" />
+    <UiSkeleton
+      v-if="!data && (status === 'pending' || status === 'idle')"
+      :lines="3"
+      label="Loading dependencies…"
+    />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
     <p v-else-if="!data?.dependencies.length" class="pnl-empty">No cross-Worker references</p>
     <div v-else class="dep-scroll"

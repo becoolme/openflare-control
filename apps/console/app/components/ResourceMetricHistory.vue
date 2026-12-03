@@ -76,7 +76,11 @@ const label = (p: Point) =>
         <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Refresh</UiButton>
       </div>
     </header>
-    <UiSkeleton v-if="!data && (status === 'pending' || status === 'idle')" :lines="3" label="Loading history…" />
+    <UiSkeleton
+      v-if="!data && (status === 'pending' || status === 'idle')"
+      :lines="3"
+      label="Loading history…"
+    />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
     <p v-else-if="!latest" class="pnl-empty">No samples in this period</p>
     <template v-else>
