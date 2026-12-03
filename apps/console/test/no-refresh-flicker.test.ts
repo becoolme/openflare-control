@@ -14,8 +14,11 @@ function vueFiles(dir: string): string[] {
  *  table flashes. Loading placeholders must also require that no data exists. */
 describe('refresh does not flash loading placeholders', () => {
   it('has no bare `v-if="pending"` loading rows', () => {
-    const offenders = [...vueFiles('app/pages'), ...vueFiles('app/components')].filter((f) =>
-      /v-(else-)?if="pending"/.test(readFileSync(f, 'utf8')) && !f.endsWith('kit/api.vue') && !f.endsWith('GitStageLogs.vue') // local, user-triggered loads (not polled)
+    const offenders = [...vueFiles('app/pages'), ...vueFiles('app/components')].filter(
+      (f) =>
+        /v-(else-)?if="pending"/.test(readFileSync(f, 'utf8')) &&
+        !f.endsWith('kit/api.vue') &&
+        !f.endsWith('GitStageLogs.vue') // local, user-triggered loads (not polled)
     )
     expect(offenders).toEqual([])
   })

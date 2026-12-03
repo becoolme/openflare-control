@@ -144,19 +144,30 @@ const emit = defineEmits<{
                     <td>
                       <span class="dns-cell"
                         ><code>_openflare.{{ h.hostname }}</code>
-                        <button type="button" class="dns-copy" @click="copyText(`_openflare.${h.hostname}`)">{{ copied === `_openflare.${h.hostname}` ? 'Copied' : 'Copy' }}</button></span
+                        <button
+                          type="button"
+                          class="dns-copy"
+                          @click="copyText(`_openflare.${h.hostname}`)"
+                          >{{ copied === `_openflare.${h.hostname}` ? 'Copied' : 'Copy' }}</button
+                        ></span
                       >
                     </td>
                     <td>
                       <span class="dns-cell"
                         ><code>{{ h.verificationToken }}</code>
-                        <button type="button" class="dns-copy" @click="copyText(h.verificationToken!)">{{ copied === h.verificationToken ? 'Copied' : 'Copy' }}</button></span
+                        <button
+                          type="button"
+                          class="dns-copy"
+                          @click="copyText(h.verificationToken!)"
+                          >{{ copied === h.verificationToken ? 'Copied' : 'Copy' }}</button
+                        ></span
                       >
                     </td>
                     <td class="dim"
                       >Proves you own the domain.
                       <template v-if="h.verificationExpiresAt"
-                        >Valid until {{ new Date(h.verificationExpiresAt).toLocaleString() }}.</template
+                        >Valid until
+                        {{ new Date(h.verificationExpiresAt).toLocaleString() }}.</template
                       ></td
                     >
                   </tr>
@@ -166,13 +177,17 @@ const emit = defineEmits<{
                     <td>
                       <span class="dns-cell"
                         ><code>{{ h.hostname }}</code>
-                        <button type="button" class="dns-copy" @click="copyText(h.hostname)">{{ copied === h.hostname ? 'Copied' : 'Copy' }}</button></span
+                        <button type="button" class="dns-copy" @click="copyText(h.hostname)">{{
+                          copied === h.hostname ? 'Copied' : 'Copy'
+                        }}</button></span
                       >
                     </td>
                     <td>
                       <span v-if="defaultHostname" class="dns-cell"
                         ><code>{{ defaultHostname }}</code>
-                        <button type="button" class="dns-copy" @click="copyText(defaultHostname)">{{ copied === defaultHostname ? 'Copied' : 'Copy' }}</button></span
+                        <button type="button" class="dns-copy" @click="copyText(defaultHostname)">{{
+                          copied === defaultHostname ? 'Copied' : 'Copy'
+                        }}</button></span
                       >
                       <span v-else class="dim">Enable the managed hostname first</span>
                     </td>
@@ -181,14 +196,31 @@ const emit = defineEmits<{
                 </tbody>
               </table>
               <ul class="dns-notes">
-                <li>Enter Name relative to your zone if your provider appends it (e.g. <code>_openflare.api</code> for <code>api.example.com</code>).</li>
-                <li>Apex domains can't use CNAME — use ALIAS / ANAME / CNAME flattening, or attach a subdomain.</li>
-                <li>Behind Cloudflare? Set the CNAME to <b>DNS only</b> (grey cloud) so TLS terminates here.</li>
+                <li
+                  >Enter Name relative to your zone if your provider appends it (e.g.
+                  <code>_openflare.api</code> for <code>api.example.com</code>).</li
+                >
+                <li
+                  >Apex domains can't use CNAME — use ALIAS / ANAME / CNAME flattening, or attach a
+                  subdomain.</li
+                >
+                <li
+                  >Behind Cloudflare? Set the CNAME to <b>DNS only</b> (grey cloud) so TLS
+                  terminates here.</li
+                >
                 <li>Challenge expired? Press <b>Refresh challenge</b> and update the TXT value.</li>
               </ul>
               <div class="dns-actions">
-                <UiButton size="sm" variant="primary" :disabled="pending" @click="emit('verify', h.hostname)">Verify DNS</UiButton>
-                <UiButton size="sm" :disabled="pending" @click="emit('renew', h.hostname)">Refresh challenge</UiButton>
+                <UiButton
+                  size="sm"
+                  variant="primary"
+                  :disabled="pending"
+                  @click="emit('verify', h.hostname)"
+                  >Verify DNS</UiButton
+                >
+                <UiButton size="sm" :disabled="pending" @click="emit('renew', h.hostname)"
+                  >Refresh challenge</UiButton
+                >
               </div>
             </div>
           </td>
@@ -234,14 +266,61 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-.dns-box { border: 1px solid var(--b1); border-radius: 8px; padding: 12px 14px; }
-.dns-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
-.dns-lead { margin: 6px 0 10px; font-size: 12.5px; opacity: 0.8; }
-.dns-tbl { width: 100%; font-size: 12.5px; }
-.dns-tbl th { text-align: left; font-weight: 600; font-size: 11.5px; opacity: 0.7; }
-.dns-tbl code { overflow-wrap: anywhere; }
-.dns-cell { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.dns-copy { font-size: 11px; padding: 1px 6px; border: 1px solid var(--b1); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
-.dns-notes { margin: 10px 0; padding-left: 18px; font-size: 12px; opacity: 0.8; display: grid; gap: 3px; }
-.dns-actions { display: flex; gap: 8px; }
+.dns-box {
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.dns-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.dns-lead {
+  margin: 6px 0 10px;
+  font-size: 12.5px;
+  opacity: 0.8;
+}
+.dns-tbl {
+  width: 100%;
+  font-size: 12.5px;
+}
+.dns-tbl th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 11.5px;
+  opacity: 0.7;
+}
+.dns-tbl code {
+  overflow-wrap: anywhere;
+}
+.dns-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dns-copy {
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--b1);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.dns-notes {
+  margin: 10px 0;
+  padding-left: 18px;
+  font-size: 12px;
+  opacity: 0.8;
+  display: grid;
+  gap: 3px;
+}
+.dns-actions {
+  display: flex;
+  gap: 8px;
+}
 </style>

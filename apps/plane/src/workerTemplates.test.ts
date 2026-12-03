@@ -38,7 +38,9 @@ describe('worker templates', () => {
   it('only the cron template ships a valid cron trigger', () => {
     for (const name of templateNames) {
       const crons = templateCrons(planTemplate(name, 'main.js', '2025-01-01'))
-      expect(crons).toEqual(name === 'cron' ? [{ scheduleId: 'every-5-min', expression: '*/5 * * * *' }] : [])
+      expect(crons).toEqual(
+        name === 'cron' ? [{ scheduleId: 'every-5-min', expression: '*/5 * * * *' }] : []
+      )
     }
     expect(planTemplate('cron', 'main.js', '2025-01-01').source).toContain('async scheduled(')
   })
