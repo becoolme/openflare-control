@@ -51,7 +51,8 @@ services:
     image: openflare-cell-host:local
     build:
       context: ${OPENFLARE_DIR:-../openflare}
-      dockerfile: deploy/docker/Dockerfile.vrt-host
+      dockerfile: deploy/docker/Dockerfile.cells
+      target: vrt-host
       args:
         WORKERD_SOURCE: ${WORKERD_SOURCE:-file}
         WORKERD_SHA256: ${WORKERD_SHA256:-}
@@ -63,21 +64,24 @@ services:
     image: openflare-cell-controller:local
     build:
       context: ${OPENFLARE_DIR:-../openflare}
-      dockerfile: deploy/docker/Dockerfile.cell-controller
+      dockerfile: deploy/docker/Dockerfile.cells
+      target: cell-controller
     pull_policy: never
 
   vrt-provider:
     image: openflare-cell-provider:local
     build:
       context: ${OPENFLARE_DIR:-../openflare}
-      dockerfile: deploy/docker/Dockerfile.vrt-provider
+      dockerfile: deploy/docker/Dockerfile.cells
+      target: vrt-provider
     pull_policy: never
 
   vrt-sql:
     image: openflare-cell-sql:local
     build:
       context: ${OPENFLARE_DIR:-../openflare}
-      dockerfile: deploy/docker/Dockerfile.vrt-sql
+      dockerfile: deploy/docker/Dockerfile.cells
+      target: vrt-sql
     pull_policy: never
 
   vrt-sql-follower:

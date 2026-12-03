@@ -149,40 +149,82 @@ fi
 META_DIR="$(mktemp -d)"
 trap 'rm -rf "$META_DIR"' EXIT
 
-build_one() {
-  local name="$1" dockerfile="$2"; shift 2
-  local image="${REGISTRY}/${name}:${TAG}"
-  local meta="${META_DIR}/${name}.json"
-  local args=(--platform "$PLATFORM" -f "${CTX}/deploy/docker/${dockerfile}" -t "$image" --metadata-file "$meta")
-  args+=(
-    --label "org.opencontainers.image.version=${TAG}"
-    --label "org.opencontainers.image.revision=${SOURCE_SHA}"
-    --label "org.opencontainers.image.source=https://github.com/becoolme/openflare"
-    --label "openflare.contract_rev=${SOURCE_SHA}"
-  )
-  if [ "$PUSH" -eq 1 ]; then args+=(--push); else args+=(--load); fi
-  args+=("$@")
-  [ -n "$RUST_IMAGE_ARG" ] && args+=(--build-arg "RUST_IMAGE=${RUST_IMAGE_ARG}")
-  [ -n "$DEBIAN_IMAGE_ARG" ] && args+=(--build-arg "DEBIAN_IMAGE=${DEBIAN_IMAGE_ARG}")
-  [ -n "$WORKERD_IMAGE_ARG" ] && args+=(--build-arg "WORKERD_IMAGE=${WORKERD_IMAGE_ARG}")
-  docker buildx build "${args[@]}" "$CTX"
-  if [ "$PUSH" -eq 1 ]; then
-    # Digest of THIS build, from buildx's own metadata — a mutable tag
-    # re-read after the push could name someone else's image.
-    local digest
+# All four cell images build in a single bake invocation against the unified
+# multi-target Dockerfile (deploy/docker/Dockerfile.cells in the runtime
+# repo). Within one build graph, buildkit deduplicates the shared cargo-chef
+# stages, so the rust workspace compiles exactly once per invocation instead
+# of once per image; the dependency layer is additionally keyed by the
+# workspace recipe alone, so source-only changes skip dependency compilation
+# entirely on cache-warm builders.
+node - "$CTX" "$REGISTRY" "$TAG" "$SOURCE_SHA" "$PLATFORM" "$PUSH" \
+     "$RUST_IMAGE_ARG" "$DEBIAN_IMAGE_ARG" "$WORKERD_IMAGE_ARG" \
+     "${WORKERD_SOURCE:-file}" "${WORKERD_SHA256:-unused}" \
+     "${VRT_CACHE_FROM:-}" "${VRT_CACHE_TO:-}" <<'BAKEEOF' > "${META_DIR}/bake.json"
+// argv[1] is '-' for stdin scripts — real arguments start at index 2.
+const [ctx, registry, tag, sha, platform, push, rust, debian, workerdImage, workerdSource, workerdSha, cacheFrom, cacheTo] =
+  process.argv.slice(2);
+const labels = {
+  'org.opencontainers.image.version': tag,
+  'org.opencontainers.image.revision': sha,
+  'org.opencontainers.image.source': 'https://github.com/becoolme/openflare',
+  'openflare.contract_rev': sha,
+};
+const args = {};
+if (rust) args.RUST_IMAGE = rust;
+if (debian) args.DEBIAN_IMAGE = debian;
+if (workerdImage) args.WORKERD_IMAGE = workerdImage;
+const targets = {};
+for (const [name, stage] of [
+  ['openflare-cell-controller', 'cell-controller'],
+  ['openflare-provider', 'vrt-provider'],
+  ['openflare-sql', 'vrt-sql'],
+  ['openflare-host', 'vrt-host'],
+]) {
+  const t = {
+    context: ctx,
+    dockerfile: 'deploy/docker/Dockerfile.cells',
+    target: stage,
+    platforms: [platform],
+    tags: [`${registry}/${name}:${tag}`],
+    labels,
+    args: { ...args },
+  };
+  if (stage === 'vrt-host') {
+    t.args.WORKERD_SOURCE = workerdSource;
+    t.args.WORKERD_SHA256 = workerdSha;
+  }
+  if (cacheFrom) t['cache-from'] = [cacheFrom];
+  // cache-to goes on exactly one target: all four share the same chef/planner/
+  // builder chain, so a single export already carries every expensive layer.
+  // Concurrent exports of four overlapping chains to one registry ref would
+  // race, and the last writer's record can drop the others' runtime stages.
+  if (cacheTo && name === 'openflare-cell-controller') t['cache-to'] = [cacheTo];
+  targets[name] = t;
+}
+process.stdout.write(JSON.stringify({ target: targets }, null, 2));
+BAKEEOF
+# Explicit target list: buildx bake (at least through v0.33) does not honor
+# a JSON-declared default group, and omitting targets errors with
+# "failed to find target default".
+BAKE_TARGETS="openflare-cell-controller openflare-provider openflare-sql openflare-host"
+if [ "$PUSH" -eq 1 ]; then
+  # shellcheck disable=SC2086
+  docker buildx bake -f "${META_DIR}/bake.json" --push --metadata-file "${META_DIR}/bake-meta.json" $BAKE_TARGETS
+else
+  # shellcheck disable=SC2086
+  docker buildx bake -f "${META_DIR}/bake.json" --load $BAKE_TARGETS
+fi
+if [ "$PUSH" -eq 1 ]; then
+  for name in openflare-cell-controller openflare-provider openflare-sql openflare-host; do
     digest="$(node -e '
       const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-      process.stdout.write(String(m["containerimage.digest"] ?? ""));
-    ' "$meta")"
+      const t = m[process.argv[2]] ?? {};
+      process.stdout.write(String(t["containerimage.digest"] ?? ""));
+    ' "${META_DIR}/bake-meta.json" "$name")"
     if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
-      echo "FATAL: build metadata for ${name} carries no valid containerimage.digest" >&2
+      echo "FATAL: bake metadata for ${name} carries no valid containerimage.digest" >&2
       exit 1
     fi
     echo "IMAGE ${REGISTRY}/${name}@${digest}"
-  fi
-}
-
-build_one openflare-cell-controller Dockerfile.cell-controller
-build_one openflare-provider        Dockerfile.vrt-provider
-build_one openflare-sql             Dockerfile.vrt-sql
-build_one openflare-host            Dockerfile.vrt-host   --build-arg "WORKERD_SOURCE=${WORKERD_SOURCE:-file}"   --build-arg "WORKERD_SHA256=${WORKERD_SHA256:-unused}"
+  done
+fi
