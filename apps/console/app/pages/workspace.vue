@@ -32,10 +32,10 @@ watch(data, (value)=>{
     <UiBanner v-if="error" tone="err" icon="warn">{{ error.message }}</UiBanner>
     <label v-else-if="data?.workers.length"
       >Worker
-      <select v-model="id" aria-label="Worker"
+      <UiSelect v-model="id" aria-label="Worker"
         ><option v-for="w in data.workers" :key="w.workerId" :value="w.workerId"
           >{{ w.teamId }} / {{ w.name }} · {{ w.cellId }}</option
-        ></select
+        ></UiSelect
       ></label
     >
     <UiSkeleton v-else-if="pending && !data" :lines="2" />
@@ -49,7 +49,7 @@ watch(data, (value)=>{
       :role="worker.role"
     />
     <label v-if="data && data.teams.length>1">Usage team
-      <select v-model="selectedTeam"><option v-for="t in data.teams" :key="t.teamId" :value="t.teamId">{{t.teamId}}</option></select>
+      <UiSelect v-model="selectedTeam"><option v-for="t in data.teams" :key="t.teamId" :value="t.teamId">{{t.teamId}}</option></UiSelect>
     </label>
     <TeamMonthlyUsage v-if="selectedTeam" :key="selectedTeam" :team="selectedTeam" />
   </main>

@@ -104,12 +104,12 @@ onBeforeUnmount(() => {
     <div class="gsp-row">
       <label class="control-field"
         >Authorized repository
-        <select v-model.number="repositoryId" aria-label="Authorized repository">
+        <UiSelect v-model.number="repositoryId" aria-label="Authorized repository">
           <option :value="0" disabled>Select repository</option>
           <option v-for="repo in repositories" :key="repo.id" :value="repo.id">{{
             repo.name
           }}</option>
-        </select>
+        </UiSelect>
       </label>
       <UiButton
         v-if="nextRepos"
@@ -122,10 +122,10 @@ onBeforeUnmount(() => {
     <div v-if="repositoryId" class="gsp-row">
       <label class="control-field"
         >Repository branch
-        <select v-model="branchName" aria-label="Repository branch">
+        <UiSelect v-model="branchName" aria-label="Repository branch">
           <option value="" disabled>Select branch</option>
           <option v-for="branch in branches" :key="branch.name">{{ branch.name }}</option>
-        </select>
+        </UiSelect>
       </label>
       <UiButton
         v-if="nextBranches"

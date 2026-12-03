@@ -492,14 +492,14 @@ onMounted(() => {
             </label>
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span class="muted">Source</span>
-              <select v-model="createTemplate" aria-label="Source" class="inp" style="padding: 8px 10px; color: inherit; font: inherit; height: auto">
+              <UiSelect v-model="createTemplate" aria-label="Source" style="height: 36px">
                 <option v-for="t in templates" :key="t.key" :value="t.key">{{ t.title }} — {{ t.blurb }}</option>
                 <option value="git">GitHub repository</option>
-              </select>
+              </UiSelect>
             </label>
             <template v-if="createTemplate === 'git'">
               <label>GitHub installation
-                <select v-model="installId" aria-label="GitHub installation"><option v-for="i in gitInstallations" :key="i.installationId" :value="i.installationId">{{ i.accountLogin }} · {{ i.installationId }}</option></select>
+                <UiSelect v-model="installId" aria-label="GitHub installation"><option v-for="i in gitInstallations" :key="i.installationId" :value="i.installationId">{{ i.accountLogin }} · {{ i.installationId }}</option></UiSelect>
               </label>
               <div v-if="gitLoadError" role="alert">{{ gitLoadError }} <UiButton size="sm" @click="loadInstallations">Retry</UiButton></div>
               <NuxtLink v-else-if="!installId" to="/settings#github">Manage GitHub installations</NuxtLink>

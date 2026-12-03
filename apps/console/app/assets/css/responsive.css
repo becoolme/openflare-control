@@ -55,7 +55,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .top .crumb select {
+  .top .crumb .ui-select {
     min-width: 0;
     max-width: 120px;
     text-overflow: ellipsis;
@@ -118,7 +118,7 @@
   .top > a[href='/'] {
     display: none;
   }
-  .top .crumb select {
+  .top .crumb .ui-select {
     max-width: 84px;
   }
   .top .sep {

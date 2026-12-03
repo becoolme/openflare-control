@@ -113,11 +113,11 @@ async function save() {
             <label class="control-field wf-wide"
               >Worker
               <input v-if="existing" aria-label="Worker" :value="owner" readonly />
-              <select v-else aria-label="Worker" v-model="owner" required
+              <UiSelect v-else aria-label="Worker" v-model="owner" required
                 ><option disabled value="">Select a worker</option
                 ><option v-for="w in workers" :key="w.workerId" :value="w.workerId"
                   >{{ w.teamId }} / {{ w.name }}</option
-                ></select
+                ></UiSelect
               ></label
             >
             <label class="control-field"
@@ -145,11 +145,11 @@ async function save() {
             /></label>
             <label class="control-field"
               >Class exported by
-              <select aria-label="Class exported by" v-model="target"
+              <UiSelect aria-label="Class exported by" v-model="target"
                 ><option value="">This Worker</option
                 ><option v-for="w in targets" :key="w.workerId" :value="w.workerId">{{
                   w.name
-                }}</option></select
+                }}</option></UiSelect
               ></label
             >
             <details class="wf-more wf-wide"

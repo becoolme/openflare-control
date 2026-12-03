@@ -176,7 +176,7 @@ async function submit(apply: boolean) {
       <fieldset class="pnl-form control-row dm-form" :disabled="busy || loading">
         <label class="control-field"
           >Operation
-          <select v-model="mode"
+          <UiSelect v-model="mode"
             ><option
               v-for="v in [
                 'Create SQLite class',
@@ -187,19 +187,19 @@ async function submit(apply: boolean) {
               ]"
               :key="v"
               >{{ v }}</option
-            ></select
+            ></UiSelect
           ></label
         >
         <label v-if="needSource" class="control-field"
           >Source class
-          <select v-model="source"
+          <UiSelect v-model="source"
             ><option value="" disabled>Select a class</option
             ><option
               v-for="c in choices"
               :key="c.workerId + ':' + c.className"
               :value="c.workerId + ':' + c.className"
               >{{ c.workerId }} / {{ c.className }}</option
-            ></select
+            ></UiSelect
           ></label
         >
         <label v-if="mode !== 'Delete'" class="control-field"

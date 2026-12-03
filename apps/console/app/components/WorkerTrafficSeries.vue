@@ -62,15 +62,14 @@ const logs = (since: number, until: number) => ({
     <header class="pnl-h"
       ><h3 class="pnl-t">Worker metrics</h3
       ><div class="pnl-acts"
-        ><select aria-label="Worker metric" v-model="metric"
+        ><UiSelect aria-label="Worker metric" v-model="metric"
           ><option value="traffic">Traffic</option
-          ><option value="latency">Request latency</option></select
+          ><option value="latency">Request latency</option></UiSelect
         ><label class="ts-win"
           >Window
-          <select v-model.number="windowMs"
-            ><option :value="3600000">1 hour</option
-            ><option :value="86400000">24 hours</option
-            ><option :value="604800000">7 days</option></select
+          <UiSelect v-model.number="windowMs"
+            ><option :value="3600000">1 hour</option><option :value="86400000">24 hours</option
+            ><option :value="604800000">7 days</option></UiSelect
           ></label
         ><UiButton size="sm" :disabled="pending" @click="refresh()">Refresh</UiButton></div
       ></header

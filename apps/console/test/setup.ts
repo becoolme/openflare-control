@@ -1,5 +1,6 @@
 import { config } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
+import UiSelect from '../app/components/ui/Select.vue'
 
 /**
  * Nuxt auto-registers NuxtLink and every app component, but these unit tests
@@ -41,4 +42,7 @@ for (const path of Object.keys(modules)) {
     },
   })
 }
+// UiSelect wraps a native <select>: tests read and drive the real control, so
+// it is registered for real rather than stubbed like the other components.
+stubs.UiSelect = UiSelect
 config.global.components = { ...config.global.components, ...stubs }

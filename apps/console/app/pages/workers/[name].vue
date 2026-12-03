@@ -225,9 +225,9 @@ async function submitDelete() {
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitDeploy">
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span v-if="loadingSource">Loading source…</span>
-              <select v-if="modules.length" v-model="selectedFile" aria-label="Module" class="inp mono">
+              <UiSelect v-if="modules.length" v-model="selectedFile" aria-label="Module" class="mono">
                 <option v-for="file in modules" :key="file.name" :value="file.name">{{ file.name }} · {{ file.type }}</option>
-              </select>
+              </UiSelect>
               <textarea
                 v-if="selectedModule && 'text' in selectedModule"
                 v-model="selectedModule.text"

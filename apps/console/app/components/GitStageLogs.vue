@@ -65,7 +65,7 @@ watch(base, () => {
       ><div class="pnl-form control-row"
         ><label class="control-field"
           >Attempt and stage
-          <select
+          <UiSelect
             aria-label="Attempt and stage"
             :value="selected"
             @change="load(($event.target as HTMLSelectElement).value)"
@@ -76,7 +76,7 @@ watch(base, () => {
               :key="s.attempt + '/' + s.stage"
               :value="s.attempt + '/' + s.stage"
               >Attempt {{ s.attempt }} · {{ s.stage }} · {{ formatBytes(s.bytes) }}</option
-            ></select
+            ></UiSelect
           ></label
         >
         <UiButton size="sm" :disabled="pending" @click="load()"
