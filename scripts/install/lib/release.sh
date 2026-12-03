@@ -156,6 +156,64 @@ release_clone_initial_checkout_or_die() {
   fi
 }
 
+# The installer runs with umask 077, so a fresh clone leaves every file
+# mode 600 and every directory mode 700. Containers running as non-root
+# (worker-dns/CoreDNS and friends) read checkout content through bind
+# mounts and fail with permission denied. Tracked content is public upstream
+# material, but the checkout directory also carries untracked files that a
+# blanket recursive chmod would expose to every local user: the legacy
+# migration leaves a mode-0600 .env with master secrets and
+# .aio-config/secrets/database_url inside the checkout, and operators drop
+# their own files there. Normalize only what git tracks — files plus their
+# parent directories — never recursively, so untracked material keeps its
+# restrictive modes. a+rX preserves every existing execute bit, keeping
+# git's tracked-mode state clean. Enumeration failure is fatal: there is no
+# safe recursive fallback.
+release_normalize_checkout_permissions_or_die() {
+  local lsfiles="$INSTALLER_TMPDIR/git-lsfiles.out"
+  local err="$INSTALLER_TMPDIR/git-lsfiles.err"
+  local rel parent path
+  local -a batch=()
+
+  # Enumeration comes before the first mutation: when the directory is not
+  # a readable git checkout, nothing gets chmodded at all.
+  if ! git -C "$OPENFLARE_INSTALL_DIR" ls-files -z >"$lsfiles" 2>"$err"; then
+    print_file_tail_sanitized "$err" 40 >&2
+    die_unavailable 'E_CHECKOUT' "unable to enumerate tracked files in $OPENFLARE_INSTALL_DIR; refusing to normalize permissions"
+  fi
+
+  chmod a+rX "$OPENFLARE_INSTALL_DIR" 2>/dev/null || \
+    die_unavailable 'E_CHECKOUT' "unable to normalize checkout permissions in $OPENFLARE_INSTALL_DIR"
+
+  # Filenames are NUL-delimited because tracked paths may contain whitespace
+  # or newlines; newline-splitting would turn a crafted filename into extra
+  # chmod targets. Symlinks are skipped: a tracked symlink carries no
+  # permission bits of its own, and chmod would follow it onto whatever it
+  # points at — potentially an untracked secret or a file outside the
+  # checkout. Duplicate parent directories are harmless because chmod is
+  # idempotent; batching only bounds the argv size.
+  while IFS= read -r -d '' rel; do
+    path="$OPENFLARE_INSTALL_DIR/$rel"
+    if [[ ! -L $path ]]; then
+      batch+=("$path")
+    fi
+    parent=$rel
+    while [[ $parent == */* ]]; do
+      parent=${parent%/*}
+      batch+=("$OPENFLARE_INSTALL_DIR/$parent")
+    done
+    if ((${#batch[@]} >= 200)); then
+      chmod a+rX "${batch[@]}" 2>/dev/null || \
+        die_unavailable 'E_CHECKOUT' "unable to normalize checkout permissions in $OPENFLARE_INSTALL_DIR"
+      batch=()
+    fi
+  done <"$lsfiles"
+  if ((${#batch[@]} > 0)); then
+    chmod a+rX "${batch[@]}" 2>/dev/null || \
+      die_unavailable 'E_CHECKOUT' "unable to normalize checkout permissions in $OPENFLARE_INSTALL_DIR"
+  fi
+}
+
 ensure_exact_release_checkout() {
   validate_repo_url_or_die "$OPENFLARE_REPO_URL"
   release_print_plan
@@ -185,13 +243,7 @@ ensure_exact_release_checkout() {
   fi
   release_checkout_exact_tag_or_die
   release_assert_tracked_clean_or_die
-  # The installer runs with umask 077, so a fresh clone leaves every file
-  # mode 600 and every directory mode 700. Containers running as non-root
-  # (worker-dns/CoreDNS and friends) read checkout content through bind
-  # mounts and fail with permission denied. The checkout is public upstream
-  # content — never secrets — so normalize it world-readable. a+rX preserves
-  # every existing execute bit, keeping git's tracked-mode state clean.
-  chmod -R a+rX "$OPENFLARE_INSTALL_DIR" 2>/dev/null ||     die_unavailable 'E_CHECKOUT' "unable to normalize checkout permissions in $OPENFLARE_INSTALL_DIR"
+  release_normalize_checkout_permissions_or_die
   log_verbose "exact release checkout ready: $OPENFLARE_VERSION"
 }
 
