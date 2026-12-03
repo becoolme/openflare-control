@@ -80,7 +80,10 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     )
     assertOriginNoCredentials(body.origin)
     if (!validTcpOrigin(body.origin)) {
-      throw new VrtControlError(400, 'Hyperdrive origin must be postgres://host[:port]/database')
+      throw new VrtControlError(
+        400,
+        'Hyperdrive origin must be postgres://host[:port]/database — connection-string query parameters like ?sslmode= are not accepted; strip them before submitting'
+      )
     }
     const id = generatedId(`${cell}:${body.teamId}:hyperdrive:${body.name}`)
     await requireTeam(deps, body.teamId)
