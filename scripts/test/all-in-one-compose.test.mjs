@@ -671,10 +671,7 @@ test('every long-running service carries a healthcheck or a documented skip', ()
   //     service_completed_successfully / exit-0, health is meaningless.
   //   worker-dns — the coredns image is distroless: the server binary is the
   //     only executable inside, so no probe command could exec at all.
-  //   traefik — no ping endpoint in the rendered static config, and the Go
-  //     entrypoint listeners are dual-stack (tcp4-vs-tcp6 visibility is
-  //     kernel-dependent), so no environment-independent probe exists yet.
-  assert.deepEqual(missing, ['cell-init', 'silo-init', 'traefik', 'worker-dns'])
+  assert.deepEqual(missing, ['cell-init', 'silo-init', 'worker-dns'])
 })
 
 test('console and git-runner probes match their serving contracts', () => {
