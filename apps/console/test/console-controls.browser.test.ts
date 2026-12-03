@@ -19,6 +19,7 @@ function consoleRoutes(namespace: string) {
     '/d1/[db]': '/d1/shop-db',
     '/queues/[name]': '/queues/shop-queue',
     '/workflows/[name]': '/workflows/shop-flow',
+    '/hyperdrive/[name]': '/hyperdrive/shop-pg',
   }
   const paths = new Set<string>()
   for (const file of readdirSync(resolve('app/pages'), { recursive: true, encoding: 'utf8' })) {
@@ -84,6 +85,11 @@ it.skipIf(!hasApp)(
       await create(base + '/r2/buckets', { teamId: 'design', bucketName: 'design-test' })
       await create(base + '/d1/databases', { teamId: 'design', name: 'shop-db' })
       await create(base + '/queues', { teamId: 'design', name: 'shop-queue' })
+      await create(base + '/hyperdrive', {
+        teamId: 'design',
+        name: 'shop-pg',
+        origin: 'postgres://db.example.com:5432/shop',
+      })
       const kv = (await create(base + '/kv/namespaces', {
         teamId: 'design',
         title: 'shop-kv',

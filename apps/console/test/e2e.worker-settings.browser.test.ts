@@ -1,4 +1,5 @@
 // @vitest-environment node
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
 /**
  * Browser e2e for the worker detail sub-pages (Domains, Variables, Logs) and
  * the settings components inside the deploy dialog (version settings, cron

@@ -33,7 +33,6 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   const base = `/api/v1/cells/${cellId}`
   const teamBase = `${base}/teams/${team}`
   const shopPath = `${teamBase}/workers/${shop}`
-  const ledgerPath = `${teamBase}/workers/${ledger}`
   const d1Name = 'hist-db'
   const bucketName = 'hist-bucket'
   /** fake engine state: instanceId -> status */

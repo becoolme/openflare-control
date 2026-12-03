@@ -34,6 +34,7 @@ jobs:
       - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c docker compose config -q
 
   control:
+    needs: quality
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +57,7 @@ jobs:
       - run: pnpm run check:package-consumption
 
   plane:
+    needs: quality
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -83,12 +85,14 @@ jobs:
         run: pnpm --filter openflare-plane test:coverage
 
   image:
+    needs: quality
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f apps/plane/Dockerfile -t openflare-plane:ci .
 
   console:
+    needs: quality
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -122,6 +126,7 @@ jobs:
       - run: pnpm --filter openflare-console typecheck
 
   updater-drill:
+    needs: quality
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -132,6 +137,7 @@ jobs:
       - run: bash scripts/updater-drill.sh
 
   e2e-docker:
+    needs: quality
     runs-on: ubuntu-24.04
     env:
       PLANE_ADMIN_TOKEN: docker-e2e-admin-token-0123456789ab
@@ -150,6 +156,7 @@ jobs:
         run: docker compose down -v
 
   e2e-kind:
+    needs: quality
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -174,6 +181,7 @@ jobs:
   # is asserted to return v1; a second deploy must serve v2. The runtime is
   # checked out at OPENFLARE_CONTRACT_REV (the same pin the contract gate uses).
   e2e-fullstack:
+    needs: quality
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -235,6 +243,7 @@ jobs:
   # comes up via docker compose — cell-init bootstrap, cell pull, deploy,
   # and an ingress invoke through the real workerd image.
   e2e-all-in-one:
+    needs: quality
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -300,6 +309,7 @@ jobs:
         run: docker compose down -v
 
   k8s:
+    needs: quality
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
