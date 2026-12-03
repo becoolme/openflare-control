@@ -41,6 +41,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_RUNNER_VERIFY_PROBE OPENFLARE_GIT_VERIFY_PROBE
   OPENFLARE_CLOUDFLARE_EDGE_MODE OPENFLARE_TRAEFIK_TRUSTED_IPS
+  VRT_PORT WORKERS_DNS_PORT
 )
 
 # Keys the installer can translate into the external one-click env without
@@ -179,18 +180,53 @@ reconfigure_load_env_key() {
   fi
 }
 
+# The stored release pin is installation identity in every mode, not just
+# reconfigure: a non-reconfigure rerun that targets another release would
+# silently perform an upgrade/downgrade without the updater's backup, staged
+# rollout, digest recording, or rollback semantics. Read it without executing
+# dotenv syntax whenever an env file exists.
+load_existing_release_version() {
+  local rc
+  INSTALLER_STORED_OPENFLARE_VERSION=''
+
+  [[ ! -L $OPENFLARE_ENV_FILE ]] || die_input 'E_CONFIG_PATH' "refusing symlink env file: $OPENFLARE_ENV_FILE"
+  [[ -e $OPENFLARE_ENV_FILE ]] || return 0
+  [[ -f $OPENFLARE_ENV_FILE && -r $OPENFLARE_ENV_FILE ]] || \
+    die_input 'E_ENV_FILE' "env file is not readable: $OPENFLARE_ENV_FILE"
+
+  local version_value='' image_value=''
+  if dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_VERSION; then
+    version_value=$DOTENV_VALUE
+  else
+    rc=$?
+    [[ $rc == 1 ]] || die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate active OPENFLARE_VERSION entries"
+  fi
+  if dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_IMAGE_TAG; then
+    image_value=$DOTENV_VALUE
+  else
+    rc=$?
+    [[ $rc == 1 ]] || die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate active OPENFLARE_IMAGE_TAG entries"
+  fi
+
+  if [[ -n $version_value && -n $image_value && $version_value != "$image_value" ]]; then
+    die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE has conflicting OPENFLARE_VERSION ($version_value) and OPENFLARE_IMAGE_TAG ($image_value)"
+  fi
+  INSTALLER_STORED_OPENFLARE_VERSION=${version_value:-$image_value}
+}
+
+assert_release_version_matches_existing_or_die() {
+  [[ -n ${INSTALLER_STORED_OPENFLARE_VERSION:-} ]] || return 0
+  [[ -n ${OPENFLARE_VERSION:-} ]] || return 0
+  if [[ $OPENFLARE_VERSION != "$INSTALLER_STORED_OPENFLARE_VERSION" ]]; then
+    die_input 'E_RELEASE_UPGRADE_BYPASS' \
+      "existing installation is pinned to $INSTALLER_STORED_OPENFLARE_VERSION, but this installer run targets $OPENFLARE_VERSION; installer reruns must not upgrade or downgrade because that bypasses updater backup, staged rollout, digest recording, and rollback. Use the updater release train for a version change. For same-version repair target $INSTALLER_STORED_OPENFLARE_VERSION; for deliberate disaster recovery, back up config and data first and move/remove $OPENFLARE_ENV_FILE yourself — there is no force-reinstall shortcut"
+  fi
+}
+
 reconfigure_load_existing_nonsecrets() {
+  load_existing_release_version
   if [[ $INSTALLER_RECONFIGURE != 1 || ! -f $OPENFLARE_ENV_FILE ]]; then
     return 0
-  fi
-  [[ ! -L $OPENFLARE_ENV_FILE ]] || die_input 'E_CONFIG_PATH' "refusing symlink env file: $OPENFLARE_ENV_FILE"
-  [[ -r $OPENFLARE_ENV_FILE ]] || die_input 'E_ENV_FILE' "env file is not readable: $OPENFLARE_ENV_FILE"
-
-  INSTALLER_STORED_OPENFLARE_VERSION=''
-  if dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_VERSION; then
-    INSTALLER_STORED_OPENFLARE_VERSION=$DOTENV_VALUE
-  elif dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_IMAGE_TAG; then
-    INSTALLER_STORED_OPENFLARE_VERSION=$DOTENV_VALUE
   fi
 
   reconfigure_load_env_key OPENFLARE_VERSION OPENFLARE_VERSION
@@ -220,6 +256,8 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_PIDS_LIMIT
   reconfigure_load_env_key OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_BUILDER_TIMEOUT_MS
   reconfigure_load_env_key OPENFLARE_GIT_VERIFY_PROBE GIT_RUNNER_VERIFY_PROBE
+  reconfigure_load_env_key VRT_PORT VRT_PORT
+  reconfigure_load_env_key WORKERS_DNS_PORT WORKERS_DNS_PORT
 }
 
 installer_legacy_env_key_is_supported() {
@@ -759,6 +797,8 @@ render_env_content() {
     content+="PLANE_API_HOST=$OPENFLARE_API_HOST"$'\n'
   fi
   content+="VRT_TLS_EMAIL=$OPENFLARE_ACME_EMAIL"$'\n'
+  content+="VRT_PORT=$VRT_PORT"$'\n'
+  content+="WORKERS_DNS_PORT=$WORKERS_DNS_PORT"$'\n'
   content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
   content+="COMPOSE_PROFILES=$profiles"$'\n'
   content+='CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token'$'\n'
@@ -804,7 +844,7 @@ validate_rendered_env_or_die() {
     OPENFLARE_TRAEFIK_STATIC_CONFIG OPENFLARE_TRAEFIK_DYNAMIC_DIR
     OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_PUBLIC_IPV4
     OPENFLARE_ACME_EMAIL WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST VRT_TLS_EMAIL
-    PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
+    VRT_PORT WORKERS_DNS_PORT PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
     PLANE_ADMIN_TOKEN PLANE_SIGNING_SECRET PLANE_SECRETS_KEY CONSOLE_AUTH_PASSWORD
     POSTGRES_PASSWORD REDIS_PASSWORD OPENFLARE_UPDATER_TOKEN
   )

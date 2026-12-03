@@ -50,10 +50,66 @@ print_install_summary() {
 # second run before any mutation.
 INSTALLER_LOCK_DIR=''
 
+# A pid existing is not proof that the installer still holds the lock: pid
+# reuse can attach a stale numeric lock to an unrelated long-lived process and
+# deadlock every future install. Linux /proc gives a positive process identity
+# signal. A clearly unrelated process means the lock is stale; an unreadable
+# or absent cmdline is ambiguous and must still fail closed rather than being
+# reclaimed from under a possibly-live installer.
+installer_lock_pid_state() {
+  local pid=$1
+  local cmdline
+
+  [[ $pid =~ ^[0-9]+$ ]] || {
+    printf 'stale'
+    return 0
+  }
+  if ! kill -0 "$pid" 2>/dev/null; then
+    printf 'stale'
+    return 0
+  fi
+  if [[ ! -r /proc/$pid/cmdline ]]; then
+    printf 'ambiguous'
+    return 0
+  fi
+  if ! cmdline=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null); then
+    printf 'ambiguous'
+    return 0
+  fi
+  if [[ -z $cmdline ]]; then
+    printf 'ambiguous'
+    return 0
+  fi
+  case $cmdline in
+    *install.sh*|*openflare-installer*)
+      printf 'installer'
+      ;;
+    *)
+      printf 'foreign'
+      ;;
+  esac
+}
+
+installer_lock_contention_or_die() {
+  local lockpath=$1
+  local holder_pid=$2
+  local holder_state=$3
+  local context=$4
+
+  case $holder_state in
+    installer)
+      die_input 'E_INSTALL_LOCK' "another installer run (pid $holder_pid) holds $lockpath; wait for it to finish or remove the lock after verifying it exited$context"
+      ;;
+    ambiguous)
+      die_input 'E_INSTALL_LOCK' "lock $lockpath names live pid $holder_pid, but /proc cannot verify whether that pid is an installer; failing closed. Inspect the pid and remove the lock only after verifying no installer is running$context"
+      ;;
+  esac
+}
+
 installer_acquire_install_lock() {
   local lockpath="$OPENFLARE_CONFIG_ROOT/.install.lock"
   local staging="$lockpath.$$.tmp"
-  local holder_pid='' attempt
+  local holder_pid='' holder_state='' attempt
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     # Dry-run promises no host changes, and a mutation-free run has nothing
@@ -67,8 +123,9 @@ installer_acquire_install_lock() {
     elif [[ -e $lockpath ]]; then
       holder_pid=$(cat "$lockpath" 2>/dev/null || printf '')
     fi
-    if [[ $holder_pid =~ ^[0-9]+$ ]] && kill -0 "$holder_pid" 2>/dev/null; then
-      die_input 'E_INSTALL_LOCK' "another installer run (pid $holder_pid) holds $lockpath; wait for it to finish before rehearsing a plan"
+    if [[ -n $holder_pid ]]; then
+      holder_state=$(installer_lock_pid_state "$holder_pid")
+      installer_lock_contention_or_die "$lockpath" "$holder_pid" "$holder_state" '; the plan would otherwise observe state being rewritten concurrently'
     fi
     log_verbose 'dry-run: read-only install lock check complete'
     return 0
@@ -103,8 +160,12 @@ installer_acquire_install_lock() {
     else
       holder_pid=$(cat "$lockpath" 2>/dev/null || printf '')
     fi
-    if [[ $holder_pid =~ ^[0-9]+$ ]] && kill -0 "$holder_pid" 2>/dev/null; then
-      die_input 'E_INSTALL_LOCK' "another installer run (pid $holder_pid) holds $lockpath; wait for it to finish or remove the lock after verifying it exited"
+    if [[ -n $holder_pid ]]; then
+      holder_state=$(installer_lock_pid_state "$holder_pid")
+      installer_lock_contention_or_die "$lockpath" "$holder_pid" "$holder_state" ''
+      if [[ $holder_state == foreign ]]; then
+        log_verbose "install lock at $lockpath names live non-installer pid $holder_pid; treating it as a stale pid-reuse artifact"
+      fi
     fi
     if ((attempt == 1)); then
       log_verbose "reclaiming stale install lock at $lockpath"
@@ -126,6 +187,128 @@ installer_acquire_install_lock() {
   die_input 'E_INSTALL_LOCK' "cannot acquire install lock at $lockpath"
 }
 
+# The updater keeps job state in its container-internal `/state` volume by
+# design, so the host installer cannot inspect job files directly. When the
+# compose project's updater container is running, probe its narrow localhost
+# API from inside that container instead; the probe reads the bearer token
+# from the container secret and never places it in host argv. This is the
+# strongest point-in-time exclusion available without updater participation in
+# the installer lock: a job can still start immediately after the probe, which
+# is why the remaining race is documented rather than hidden.
+updater_status_probe_script() {
+  cat <<'JS'
+const { readFileSync } = require('node:fs')
+
+const clean = (value) => String(value ?? '').replace(/[|\r\n\t]/g, '_') || 'unknown'
+
+async function main() {
+  const token = readFileSync('/run/secrets/openflare_updater_token', 'utf8').trim()
+  if (!token) throw new Error('updater token secret is empty')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 2500)
+  try {
+    const response = await fetch('http://127.0.0.1:8790/v1/status', {
+      headers: { authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    })
+    if (!response.ok) throw new Error(`updater status returned ${response.status}`)
+    const payload = await response.json()
+    if (!payload || typeof payload !== 'object' || !payload.data || typeof payload.data !== 'object') {
+      throw new Error('updater status payload has an unexpected shape')
+    }
+    const job = payload.data.job
+    if (job === null) {
+      console.log('INACTIVE')
+      return
+    }
+    if (!job || typeof job !== 'object' || typeof job.status !== 'string' || typeof job.id !== 'string') {
+      throw new Error('updater job summary has an unexpected shape')
+    }
+    const terminal = new Set(['SUCCEEDED', 'FAILED', 'INTERRUPTED'])
+    if (!terminal.has(job.status)) {
+      console.log(`ACTIVE|${clean(job.status)}|${clean(job.id)}|${clean(job.targetVersion)}`)
+    } else if (job.status === 'INTERRUPTED' && !job.interruptionAcknowledgedAt) {
+      console.log(`INTERRUPTED|${clean(job.id)}|${clean(job.targetVersion)}`)
+    } else {
+      console.log('INACTIVE')
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+main().catch(() => process.exit(2))
+JS
+}
+
+updater_query_job_state() {
+  local container=$1
+  local script
+  script=$(updater_status_probe_script)
+  installer_controlled_docker exec "$container" node -e "$script" 2>/dev/null | head -n 1
+}
+
+updater_state_unknown_or_die() {
+  local container=$1
+  local reason=$2
+  die_unavailable 'E_UPDATER_STATE_UNKNOWN' \
+    "updater container $container is running but its job state cannot be verified ($reason); refusing installer mutation because an update may be active. Retry when the updater is healthy, or stop it only after independently verifying that no update job is active"
+}
+
+installer_updater_exclusion_check() {
+  local container state line status job_id target
+
+  if ! command_exists docker; then
+    log_verbose 'updater exclusion: docker is absent, so no updater container can be running'
+    return 0
+  fi
+
+  container=$(compose_container_for_service updater)
+  if [[ -z $container ]]; then
+    log_verbose 'updater exclusion: no updater container in the openflare-all-in-one project'
+    return 0
+  fi
+
+  state=$(installer_controlled_docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || printf 'unknown')
+  case $state in
+    running)
+      ;;
+    restarting)
+      updater_state_unknown_or_die "$container" 'container is restarting'
+      ;;
+    unknown)
+      updater_state_unknown_or_die "$container" 'container state cannot be inspected'
+      ;;
+    *)
+      log_verbose "updater exclusion: updater container $container is $state"
+      return 0
+      ;;
+  esac
+
+  if ! line=$(updater_query_job_state "$container"); then
+    updater_state_unknown_or_die "$container" 'status API probe failed'
+  fi
+  case $line in
+    INACTIVE)
+      log_verbose "updater exclusion: updater container $container reports no active job"
+      return 0
+      ;;
+    ACTIVE\|*)
+      IFS='|' read -r _ status job_id target <<<"$line"
+      die_input 'E_UPDATER_ACTIVE' \
+        "updater job $job_id targeting $target is $status in container $container; wait for it to finish and inspect the result before running the installer"
+      ;;
+    INTERRUPTED\|*)
+      IFS='|' read -r _ job_id target <<<"$line"
+      die_input 'E_UPDATER_INTERRUPTED' \
+        "updater job $job_id targeting $target is INTERRUPTED and unacknowledged; inspect/repair the deployment and acknowledge the interruption through the updater before running the installer"
+      ;;
+    *)
+      updater_state_unknown_or_die "$container" 'status API probe returned an unrecognized result'
+      ;;
+  esac
+}
+
 installer_main() {
   installer_init_core
   installer_init_defaults
@@ -134,10 +317,12 @@ installer_main() {
   installer_acquire_install_lock
   legacy_checkout_env_migration_hook
   validate_existing_env_keys_or_die
+  load_existing_release_version
   reconfigure_load_existing_nonsecrets
   load_existing_cloudflare_tokens
   installer_prompt_missing_inputs
   validate_input_configuration
+  assert_release_version_matches_existing_or_die
   preflight_platform_gate
 
   if [[ $INSTALLER_SKIP_DNS_CHECK == 1 ]]; then
@@ -145,13 +330,6 @@ installer_main() {
   fi
 
   assert_requested_feature_hooks
-  if [[ $INSTALLER_RECONFIGURE == 1 && -n ${INSTALLER_STORED_OPENFLARE_VERSION:-} && \
-        $OPENFLARE_VERSION != "$INSTALLER_STORED_OPENFLARE_VERSION" ]]; then
-    integration_gap \
-      'installer-driven release upgrade and updater reconcile' \
-      'M5' \
-      "stored version is $INSTALLER_STORED_OPENFLARE_VERSION, requested $OPENFLARE_VERSION"
-  fi
 
   # Full installation must fail before checkout, Docker installation, or any
   # other host mutation when mandatory integration contracts are absent. In
@@ -161,6 +339,7 @@ installer_main() {
     assert_full_install_integrations
   fi
   preflight_all
+  installer_updater_exclusion_check
   detect_public_ipv4
   validate_public_ipv4_or_die "$OPENFLARE_PUBLIC_IPV4"
   cloudflare_validate_and_verify

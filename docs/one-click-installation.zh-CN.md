@@ -861,7 +861,7 @@ bash install.sh --reconfigure [需要变更的 flags]
 - `--reconfigure` 从既有 `/var/lib/openflare/.env` 重新加载所有非 secret 设置（域名、edge mode、builder 资源、`OPENFLARE_ENABLE_UPDATER`/`OPENFLARE_ENABLE_GIT_DEPLOY` 等）；显式传入的 flag/环境变量优先于已存值；
 - **不带 `--reconfigure` 重跑 installer 不是增量操作**：可选功能输入回落到默认值。只传必填值重跑会把 updater/gitdeploy 重置为关闭（`COMPOSE_PROFILES` 掉回 `tls`）、把 builder egress/资源/`OPENFLARE_API_HOST` 等重置为默认。要保留已启用功能，必须每次显式传全量输入，或用 `--reconfigure`；
 - secret 行为与 `--reconfigure` 无关：无论哪种模式，`.env` 中已存在的 secret 一律保留，缺失的按新安装规则生成，绝不自动轮换；
-- `--reconfigure` 不允许变更 release 版本：存储版本与请求版本不一致时 fail closed（`E_INTEGRATION_GAP`）。升级走 updater 的 release train（§14），不走 installer；
+- 任何模式都不允许变更 release 版本：只要既有 `.env` 存有 `OPENFLARE_IMAGE_TAG`/`OPENFLARE_VERSION`，installer 请求不同版本即 fail closed（`E_RELEASE_UPGRADE_BYPASS`），因为那会绕过 updater 的备份、staged rollout、digest 记录和 rollback。升级走 updater 的 release train（§14），不走 installer；没有 `--force-reinstall` 逃生门，灾难恢复必须先备份，再由 operator 明确移走/删除旧 env 后全新安装；
 - `.env` 中未知 key、同一 secret 在 legacy/外部 env 中不一致等情况 fail closed，installer 不会静默丢弃或替 operator 选择。
 
 ### 11.4 preflight
@@ -872,7 +872,7 @@ bash install.sh --reconfigure [需要变更的 flags]
 - root 或 sudo；
 - `uname -m`；
 - 内存、磁盘；
-- 80/443 是否空闲——若已被 openflare-all-in-one compose project 自己占用（重复安装/reconfigure），不算冲突；被其他进程或无关容器占用则 fail closed 并显示占用者；
+- 80/443 以及固定 loopback 发布端口是否空闲——plane 8787、console 8788、vrt-host `$VRT_PORT`（默认 8080）、worker-dns `$WORKERS_DNS_PORT`（默认 15353，tcp+udp）。若端口已被 openflare-all-in-one compose project 自己占用（重复安装/reconfigure），不算冲突；被其他进程或无关容器占用则 fail closed 并显示占用者。`PLANE_BIND`/`CONSOLE_BIND`/`VRT_BIND` 只改 bind 地址，不改端口；
 - git/curl/openssl/ca-certificates 是否存在；
 - 系统时钟是否明显偏移；
 - 是否能访问 GitHub/GHCR/Cloudflare API/Let’s Encrypt；
@@ -884,7 +884,7 @@ bash install.sh --reconfigure [需要变更的 flags]
 
 #### Docker 检查
 
-- Docker 已安装：检查版本和 compose plugin；
+- Docker 已安装：检查 Engine v23+（compose `create_host_path: false` 正确语义所需）和 compose plugin v2.20+；
 - 未安装且系统是受支持 Debian/Ubuntu：可以自动安装；
 - 其他发行版：退出并显示手动要求；
 - 不静默修改未知系统。
