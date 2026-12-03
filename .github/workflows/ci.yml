@@ -131,8 +131,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      # The drill drives the real updater image through happy-path, rollback
-      # and fail-closed required-config scenarios against real Docker.
+      # The drill drives the real updater image through its authenticated HTTP
+      # admission API in happy-path, rollback and fail-closed required-config
+      # scenarios against real Docker.
       - run: docker build -f apps/updater/Dockerfile -t openflare-updater:test .
       - run: bash scripts/updater-drill.sh
 
