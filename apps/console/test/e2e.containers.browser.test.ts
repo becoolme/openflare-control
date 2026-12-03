@@ -22,6 +22,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   const suffix = Math.random().toString(16).slice(2, 8)
   const cellId = `ctr-${suffix}`
   const emptyCell = `ctr-empty-${suffix}`
+  const tplCell = `ctr-tpl-${suffix}`
   const team = `acme-${suffix}`
   const T = { timeout: 15_000 }
 
@@ -49,7 +50,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   beforeAll(async () => {
     h = await bootHarness()
     browser = await chromium.launch()
-    for (const c of [cellId, emptyCell]) await ok('POST', '/api/v1/cells', { cellId: c })
+    for (const c of [cellId, emptyCell, tplCell]) await ok('POST', '/api/v1/cells', { cellId: c })
     await ok('POST', '/api/v1/teams', { teamId: team, name: 'Acme' })
     await h.pool.query(
       "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
@@ -62,6 +63,10 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
         }),
         cellId,
       ]
+    )
+    await h.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+      [JSON.stringify({ containers: true }), tplCell]
     )
     await deployWithContainers('sandbox-api', 'Sandbox', [
       {
@@ -211,4 +216,23 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await expect.poll(() => page.getByText('Container not found').count(), T).toBe(1)
     await page.context().close()
   })
+
+  it('the Container template deploys a worker whose container shows up on /containers', async () => {
+    const page = await openPage('/workers', tplCell)
+    await page.getByRole('button', { name: /^Container/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
+    await dialog.getByPlaceholder('my-worker').fill('box')
+    await dialog.getByRole('button', { name: 'Create and deploy' }).click()
+    await dialog.waitFor({ state: 'detached', timeout: 20_000 })
+
+    await page.goto('/containers', { waitUntil: 'networkidle' })
+    const row = page.locator(`[data-container="${team}:box:Sandbox"]`)
+    await expect.poll(() => row.count(), T).toBe(1)
+    expect(await row.innerText()).toContain('nginx')
+    await row.getByRole('link', { name: 'Sandbox', exact: true }).click()
+    await page.waitForURL(/\/containers\/Sandbox\?workerId=/, T)
+    await page.getByText('SQLite storage').waitFor(T)
+    await page.context().close()
+  }, 60_000)
 })

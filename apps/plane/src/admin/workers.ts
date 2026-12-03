@@ -18,6 +18,7 @@ import {
   templateBindings,
   templateCrons,
   templateDurableObjects,
+  templateContainers,
   provisionTemplateResources,
   TemplateReplay,
   type WorkerTemplatePlan,
@@ -1957,6 +1958,9 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           bindings: templateBindings(template, id),
           durableObjectClasses: templateDurableObjects(template),
           crons: templateCrons(template),
+          ...(templateContainers(template).length
+            ? { containers: templateContainers(template) }
+            : {}),
         }
       : parse(z.record(z.unknown()), input)
     const tokenId = c.get('workerToken')?.id

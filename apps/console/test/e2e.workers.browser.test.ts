@@ -223,6 +223,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       ['Edge redirect', 'redirect'],
       ['Cron job', 'cron'],
       ['Durable Object', 'durable-object'],
+      ['Container', 'container'],
       ['KV + D1', 'kv-d1'],
     ]
     for (const [title, key] of cards) {

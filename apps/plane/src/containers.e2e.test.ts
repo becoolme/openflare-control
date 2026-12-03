@@ -4,7 +4,7 @@
  * same normalizer publication uses, carried to the cell snapshot, gated on
  * the cell's container capability bits and listed per cell.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
@@ -13,6 +13,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
+import { TEMPLATE_CONTAINER_IMAGE } from './workerTemplates.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -412,5 +413,51 @@ maybe('containers API e2e', () => {
     expect(JSON.stringify(gated.body)).not.toContain('ghcr-pull')
     const listed = await call('GET', detailPath)
     expect(JSON.stringify(listed.body)).not.toContain('ghcr-pull')
+  })
+
+  it('deploys the container template on a cell with the containers capability', async () => {
+    const tplCell = `ctr-tpl-${suffix}`
+    const root = `/api/v1/cells/${tplCell}`
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
+      [tplCell]
+    )
+    const create = (name: string) =>
+      call('POST', `${root}/workers`, {
+        teamId: team,
+        name,
+        creationKey: randomUUID(),
+        template: 'container',
+      })
+    const deploy = (name: string, attemptId: string) =>
+      call('POST', `${root}/teams/${team}/workers/${name}/template-deployment`, { attemptId })
+
+    // A cell without the bit refuses the template with a reason the console can show.
+    await setCapabilities(tplCell, { cron: true, assets: true })
+    const refused = await create('box-denied')
+    expect(refused.status).toBe(201)
+    const denied = await deploy('box-denied', refused.body.data.worker.pendingTemplate.attemptId)
+    expect(denied.status).toBe(409)
+    expect(denied.body.error.message).toContain('containers')
+
+    await setCapabilities(tplCell, { cron: true, assets: true, containers: true })
+    const created = await create('box')
+    expect(created.status).toBe(201)
+    const deployed = await deploy('box', created.body.data.worker.pendingTemplate.attemptId)
+    expect(deployed.status).toBeLessThan(300)
+
+    const listed = (await call('GET', `${root}/containers?teamId=${team}`)).body.data.containers
+    expect(listed).toEqual([
+      expect.objectContaining({
+        workerName: 'box',
+        className: 'Sandbox',
+        schedulingPolicy: 'default',
+        image: TEMPLATE_CONTAINER_IMAGE,
+        registryCredential: false,
+      }),
+    ])
+    const detail = await call('GET', `${root}/containers/Sandbox?workerId=${team}:box`)
+    expect(detail.status).toBe(200)
+    expect(detail.body.data.durableObjectClass).toEqual({ className: 'Sandbox', enableSql: true })
   })
 })
