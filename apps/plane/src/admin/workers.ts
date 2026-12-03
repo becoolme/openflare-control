@@ -43,6 +43,8 @@ import {
   validVrtCronExpression,
   validRunWorkerFirstRules,
   requiredCapabilities,
+  containerCapabilityNeeds,
+  normalizeVrtContainers,
   workerDoClassNameSchema,
   bundleKeyFor,
   type VrtBindingRecord,
@@ -197,6 +199,43 @@ export const versionBody = z
       )
       .max(64)
       .optional(),
+    // M2.2: container-enabled DO classes. Shape is checked here; the full
+    // invariants (digest-pinned images, declared SQLite class, ceilings) run
+    // through the same normalizer publication uses, after DO classes exist.
+    containers: z
+      .array(
+        z
+          .object({
+            className: workerDoClassNameSchema,
+            schedulingPolicy: z.enum(['default', 'durable_object']),
+            instance: z
+              .object({
+                vcpuMicros: z.number().int(),
+                memoryMib: z.number().int(),
+                diskMb: z.number().int(),
+              })
+              .strict()
+              .optional(),
+            maxInstances: z.number().int().optional(),
+            imageName: z.string().max(512).optional(),
+            imageCredentialRef: z.string().max(128).optional(),
+            namedImages: z
+              .array(
+                z
+                  .object({
+                    name: z.string().max(128),
+                    image: z.string().max(512),
+                    credentialRef: z.string().max(128).optional(),
+                  })
+                  .strict()
+              )
+              .max(100)
+              .optional(),
+          })
+          .strict()
+      )
+      .max(32)
+      .optional(),
   })
   .strict()
 
@@ -231,6 +270,7 @@ const configFields = [
   'assetsRunWorkerFirst',
   'assetsBasePath',
   'exportedClassNames',
+  'containers',
 ] as const
 
 // Validate without rebuilding the object: JSON binding names and nested property
@@ -725,6 +765,27 @@ export async function createVersionInTransaction(
     )
   }
 
+  // Containers attach to this worker's SQLite DO classes. Validate with the
+  // publication normalizer now so a bad declaration is a 400 at deploy, not
+  // a failed publication later.
+  const containers = body.containers?.length
+    ? normalizeVrtContainers(
+        body.containers,
+        new Map(
+          (
+            await qrows('select class_name, enable_sql from plane_do_classes where worker_id=$1', [
+              workerId,
+            ])
+          ).map((row) => [String(row.class_name), { enableSql: row.enable_sql === true }] as const)
+        ),
+        (detail) =>
+          new VrtControlError(
+            400,
+            `Invalid container declaration: ${detail.replace(/^containers\.?/, '') || 'containers'}`
+          )
+      )
+    : []
+
   for (const binding of body.bindings) {
     if (binding.type !== 'DO' || typeof binding.resourceId !== 'string') continue
     const sep = binding.resourceId.lastIndexOf(':')
@@ -872,6 +933,7 @@ export async function createVersionInTransaction(
       streamingTailConsumerCount: streamingTailConsumers.length,
       observabilityDeclared: body.observability != null,
       cacheDeclared: body.cache?.enabled === true,
+      ...containerCapabilityNeeds(body.containers),
       versionMetadata: body.versionMetadata != null,
     })
     const missing = missingCapabilities(required, capabilities)
@@ -949,6 +1011,9 @@ export async function createVersionInTransaction(
       assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
       assetsBasePath,
       exportedClassNames: body.exportedClassNames ?? [],
+      // Only fingerprinted when declared so container-free versions keep
+      // their existing dedup keys.
+      ...(containers.length ? { containers } : {}),
     })
   )
   const effectiveQuotas = body.quotas ?? VRT_DEFAULT_QUOTAS
@@ -983,6 +1048,7 @@ export async function createVersionInTransaction(
     assetsRunWorkerFirst: body.assetsRunWorkerFirst ?? [],
     assetsBasePath,
     exportedClassNames: body.exportedClassNames,
+    ...(containers.length ? { containers } : {}),
     createdById,
   }
   return store.createVersionWithBindings(input, client)

@@ -30,6 +30,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { key: 'Workers', label: 'Workers', to: '/workers' },
       { key: 'Workflows', label: 'Workflows', to: '/workflows' },
+      { key: 'Containers', label: 'Containers', to: '/containers' },
     ],
   },
   {

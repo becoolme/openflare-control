@@ -79,6 +79,7 @@ import {
   type VrtCellWorkerView,
   type VrtCronRecord,
   type VrtDoClassView,
+  type VrtContainerView,
   type VrtQueueConsumerView,
   type VrtQuotasRecord,
   type VrtWorkflowView,
@@ -181,7 +182,7 @@ export interface WorkerDesired {
   readonly durableObjectClasses?: readonly Record<string, unknown>[]
   /** M2.2: container-enabled DO classes. Omitted when empty so old cells
    * keep accepting non-container snapshots. */
-  readonly containers?: readonly Record<string, unknown>[]
+  readonly containers?: readonly VrtContainerView[]
   /** W2: declared workflows → engine-DO binding + durableObject
    * namespace in capnp. Optional: omitted when empty so old cells
    * (deny_unknown_fields) keep accepting non-workflow snapshots —
@@ -290,6 +291,129 @@ function invalid(detail: string): Error {
   // Publishing-time validation failures are a control-plane bug or corrupted
   // state — a generic Error surfaces as a logged 500, never a silent pass.
   return new Error(`compute.desired payload invalid: ${detail}`)
+}
+
+/** M2.2: validate + canonicalize container declarations, mirroring the Rust
+ * validator. Shared by deploy-time admission (plane) and publication. Each
+ * container's `className` must name a declared SQLite-backed DO class. */
+export function normalizeVrtContainers(
+  input: readonly VrtContainerView[] | null | undefined,
+  declaredClassRows: ReadonlyMap<string, { readonly enableSql: boolean }>,
+  fail: (detail: string) => Error = invalid
+): VrtContainerView[] {
+  // M2.2: containers — same invariants as the Rust validator. The
+  // signed wire carries immutable digest references only and never
+  // carries Docker privileges, rollout policy, or sizing fields.
+  const seenContainerClasses = new Set<string>()
+  if ((input ?? []).length > 32) throw fail('containers capacity')
+  const containers = [...(input ?? [])]
+    .sort((a, b) => (a.className < b.className ? -1 : a.className > b.className ? 1 : 0))
+    .map((c) => {
+      for (const key of Object.keys(c)) {
+        if (
+          ![
+            'className',
+            'schedulingPolicy',
+            'instance',
+            'maxInstances',
+            'imageName',
+            'imageCredentialRef',
+            'namedImages',
+          ].includes(key)
+        ) {
+          throw fail('containers unknown field')
+        }
+      }
+      if (!validDoClassName(c.className)) throw fail('containers.className')
+      if (seenContainerClasses.has(c.className)) throw fail('containers.className')
+      seenContainerClasses.add(c.className)
+      const declared = declaredClassRows.get(c.className)
+      if (!declared || declared.enableSql !== true) throw fail('containers.className')
+      if (c.schedulingPolicy === 'default') {
+        if (typeof c.imageName !== 'string' || !validContainerImageReference(c.imageName)) {
+          throw fail('containers.imageName')
+        }
+        if (
+          c.imageCredentialRef !== undefined &&
+          (typeof c.imageCredentialRef !== 'string' ||
+            !validVrtIdentifier(c.imageCredentialRef, 128))
+        ) {
+          throw fail('containers.imageCredentialRef')
+        }
+        if ((c.namedImages ?? []).length > 0) throw fail('containers.namedImages')
+        if (c.instance !== undefined && !validContainerInstance(c.instance)) {
+          throw fail('containers.instance')
+        }
+        if (
+          c.maxInstances !== undefined &&
+          (!Number.isInteger(c.maxInstances) || c.maxInstances < 0 || c.maxInstances > 1024)
+        ) {
+          throw fail('containers.maxInstances')
+        }
+        return {
+          className: c.className,
+          schedulingPolicy: c.schedulingPolicy,
+          ...(c.maxInstances !== undefined ? { maxInstances: c.maxInstances } : {}),
+          ...(c.instance !== undefined
+            ? {
+                instance: {
+                  vcpuMicros: c.instance.vcpuMicros,
+                  memoryMib: c.instance.memoryMib,
+                  diskMb: c.instance.diskMb,
+                },
+              }
+            : {}),
+          imageName: c.imageName,
+          ...(c.imageCredentialRef !== undefined
+            ? { imageCredentialRef: c.imageCredentialRef }
+            : {}),
+        }
+      }
+      if (c.schedulingPolicy !== 'durable_object') throw fail('containers.schedulingPolicy')
+      if (c.imageName !== undefined) throw fail('containers.imageName')
+      if (c.imageCredentialRef !== undefined) throw fail('containers.imageCredentialRef')
+      if (c.instance !== undefined) throw fail('containers.instance')
+      if (c.maxInstances !== undefined) throw fail('containers.maxInstances')
+      if ((c.namedImages ?? []).length > 100) throw fail('containers.namedImages capacity')
+      const named = [...(c.namedImages ?? [])]
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+        .map((image) => {
+          for (const key of Object.keys(image)) {
+            if (!['name', 'image', 'credentialRef'].includes(key)) {
+              throw fail('containers.namedImages')
+            }
+          }
+          if (!validContainerImageName(image.name)) {
+            throw fail('containers.namedImages.name')
+          }
+          if (!validContainerImageReference(image.image)) {
+            throw fail('containers.namedImages.image')
+          }
+          if (
+            image.credentialRef !== undefined &&
+            (typeof image.credentialRef !== 'string' ||
+              !validVrtIdentifier(image.credentialRef, 128))
+          ) {
+            throw fail('containers.namedImages.credentialRef')
+          }
+          return {
+            name: image.name,
+            image: image.image,
+            ...(image.credentialRef !== undefined ? { credentialRef: image.credentialRef } : {}),
+          }
+        })
+      if (named.length > 100) throw fail('containers.namedImages capacity')
+      if (new Set(named.map((image) => image.name)).size !== named.length) {
+        throw fail('containers.namedImages.name')
+      }
+      return {
+        className: c.className,
+        schedulingPolicy: c.schedulingPolicy,
+        ...(named.length ? { namedImages: named } : {}),
+      }
+    })
+  if (containers.length > 32) throw fail('containers capacity')
+  return containers as VrtContainerView[]
 }
 
 /** Exported for unit tests (binding → snapshot wire record). */
@@ -1268,124 +1392,10 @@ export function buildComputeDesiredPayload(input: {
           })
         if (durableObjectClasses.length > 64) throw invalid('durableObjectClasses capacity')
 
-        // M2.2: containers — same invariants as the Rust validator. The
-        // signed wire carries immutable digest references only and never
-        // carries Docker privileges, rollout policy, or sizing fields.
-        const declaredClassRows = new Map(
-          (worker.durableObjectClasses ?? []).map((c) => [c.className, c] as const)
+        const containers = normalizeVrtContainers(
+          worker.containers,
+          new Map((worker.durableObjectClasses ?? []).map((c) => [c.className, c] as const))
         )
-        const seenContainerClasses = new Set<string>()
-        if ((worker.containers ?? []).length > 32) throw invalid('containers capacity')
-        const containers = [...(worker.containers ?? [])]
-          .sort((a, b) => (a.className < b.className ? -1 : a.className > b.className ? 1 : 0))
-          .map((c) => {
-            for (const key of Object.keys(c)) {
-              if (
-                ![
-                  'className',
-                  'schedulingPolicy',
-                  'instance',
-                  'maxInstances',
-                  'imageName',
-                  'imageCredentialRef',
-                  'namedImages',
-                ].includes(key)
-              ) {
-                throw invalid('containers unknown field')
-              }
-            }
-            if (!validDoClassName(c.className)) throw invalid('containers.className')
-            if (seenContainerClasses.has(c.className)) throw invalid('containers.className')
-            seenContainerClasses.add(c.className)
-            const declared = declaredClassRows.get(c.className)
-            if (!declared || declared.enableSql !== true) throw invalid('containers.className')
-            if (c.schedulingPolicy === 'default') {
-              if (typeof c.imageName !== 'string' || !validContainerImageReference(c.imageName)) {
-                throw invalid('containers.imageName')
-              }
-              if (
-                c.imageCredentialRef !== undefined &&
-                (typeof c.imageCredentialRef !== 'string' ||
-                  !validVrtIdentifier(c.imageCredentialRef, 128))
-              ) {
-                throw invalid('containers.imageCredentialRef')
-              }
-              if ((c.namedImages ?? []).length > 0) throw invalid('containers.namedImages')
-              if (c.instance !== undefined && !validContainerInstance(c.instance)) {
-                throw invalid('containers.instance')
-              }
-              if (
-                c.maxInstances !== undefined &&
-                (!Number.isInteger(c.maxInstances) || c.maxInstances < 0 || c.maxInstances > 1024)
-              ) {
-                throw invalid('containers.maxInstances')
-              }
-              return {
-                className: c.className,
-                schedulingPolicy: c.schedulingPolicy,
-                ...(c.maxInstances !== undefined ? { maxInstances: c.maxInstances } : {}),
-                ...(c.instance !== undefined
-                  ? {
-                      instance: {
-                        vcpuMicros: c.instance.vcpuMicros,
-                        memoryMib: c.instance.memoryMib,
-                        diskMb: c.instance.diskMb,
-                      },
-                    }
-                  : {}),
-                imageName: c.imageName,
-                ...(c.imageCredentialRef !== undefined
-                  ? { imageCredentialRef: c.imageCredentialRef }
-                  : {}),
-              }
-            }
-            if (c.schedulingPolicy !== 'durable_object')
-              throw invalid('containers.schedulingPolicy')
-            if (c.imageName !== undefined) throw invalid('containers.imageName')
-            if (c.imageCredentialRef !== undefined) throw invalid('containers.imageCredentialRef')
-            if (c.instance !== undefined) throw invalid('containers.instance')
-            if (c.maxInstances !== undefined) throw invalid('containers.maxInstances')
-            if ((c.namedImages ?? []).length > 100) throw invalid('containers.namedImages capacity')
-            const named = [...(c.namedImages ?? [])]
-              .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-              .map((image) => {
-                for (const key of Object.keys(image)) {
-                  if (!['name', 'image', 'credentialRef'].includes(key)) {
-                    throw invalid('containers.namedImages')
-                  }
-                }
-                if (!validContainerImageName(image.name)) {
-                  throw invalid('containers.namedImages.name')
-                }
-                if (!validContainerImageReference(image.image)) {
-                  throw invalid('containers.namedImages.image')
-                }
-                if (
-                  image.credentialRef !== undefined &&
-                  (typeof image.credentialRef !== 'string' ||
-                    !validVrtIdentifier(image.credentialRef, 128))
-                ) {
-                  throw invalid('containers.namedImages.credentialRef')
-                }
-                return {
-                  name: image.name,
-                  image: image.image,
-                  ...(image.credentialRef !== undefined
-                    ? { credentialRef: image.credentialRef }
-                    : {}),
-                }
-              })
-            if (named.length > 100) throw invalid('containers.namedImages capacity')
-            if (new Set(named.map((image) => image.name)).size !== named.length) {
-              throw invalid('containers.namedImages.name')
-            }
-            return {
-              className: c.className,
-              schedulingPolicy: c.schedulingPolicy,
-              ...(named.length ? { namedImages: named } : {}),
-            }
-          })
-        if (containers.length > 32) throw invalid('containers capacity')
 
         // W2: declared workflows — validated like the Rust
         // `validate_workflows` (name ^[A-Za-z0-9_-]{1,64}$, binding /

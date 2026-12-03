@@ -11,6 +11,7 @@ const PAGE_FOR: Record<string, string> = {
   '/': 'index.vue',
   '/workers': 'workers/index.vue',
   '/workflows': 'workflows/index.vue',
+  '/containers': 'containers/index.vue',
   '/kv': 'kv/index.vue',
   '/d1': 'd1/index.vue',
   '/r2': 'r2/index.vue',

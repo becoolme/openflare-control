@@ -66,6 +66,12 @@ const LIST_PAGES: readonly ListPage[] = [
     detail: { to: '/durable-objects/RoomDO', file: 'durable-objects/[class].vue', label: 'RoomDO' },
   },
   {
+    list: '/containers',
+    file: 'containers/index.vue',
+    nav: 'Containers',
+    parent: { label: 'workers', to: '/workers' },
+  },
+  {
     list: '/hyperdrive',
     file: 'hyperdrive/index.vue',
     nav: 'Hyperdrive',
