@@ -79,9 +79,11 @@ function remove(trigger: Trigger) {
 }
 </script>
 <template>
-  <details class="card cron-card"
-    ><summary>Cron triggers · {{ triggers.length }}</summary>
-    <fieldset :disabled="disabled" class="cron-triggers">
+  <details class="fsec fsec-sub"
+    ><summary
+      >Cron triggers<span class="fsec-n"> · {{ triggers.length }}</span></summary
+    >
+    <fieldset :disabled="disabled" class="fsec-b cron-triggers">
       <div v-for="trigger in triggers" :key="trigger.scheduleId" class="cron-row">
         <code class="cron-id">{{ trigger.scheduleId }}</code><code class="cron-expr">{{
           trigger.expression
@@ -92,7 +94,7 @@ function remove(trigger: Trigger) {
         </div>
       </div>
       <p v-if="!triggers.length" class="pnl-empty">No cron triggers yet.</p>
-      <div class="pnl-form control-row">
+      <div class="pnl-form cron-form">
         <input v-model="id" placeholder="Schedule ID" aria-label="Schedule ID" />
         <input
           v-model="expression"
@@ -105,6 +107,7 @@ function remove(trigger: Trigger) {
         >
         <UiButton
           variant="primary"
+          size="sm"
           :disabled="busy || !id.trim() || !expression.trim()"
           @click="save"
           >{{ editing ? 'Update trigger' : 'Add trigger' }}</UiButton
@@ -119,26 +122,28 @@ function remove(trigger: Trigger) {
   </details>
 </template>
 <style scoped>
-.cron-card {
-  padding: 14px 16px;
-}
-.cron-triggers {
+.cron-form {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cron-form input {
+  flex: 1 1 140px;
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 .cron-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 14px;
-  padding: 8px 12px;
+  padding: 6px 10px;
   border: 1px solid var(--b1);
-  border-radius: 10px;
+  border-radius: 8px;
+  background: var(--s1);
+}
+.cron-row .pnl-acts {
+  gap: 6px;
 }
 .cron-id {
   color: var(--t1);

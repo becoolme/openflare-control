@@ -220,10 +220,11 @@ async function submitDelete() {
     <!-- deploy dialog -->
     <Teleport to="body">
       <div v-if="deployOpen" class="dlg-backdrop" @click.self="deployOpen = false">
-        <div class="dlg" role="dialog" aria-label="Deploy worker" style="width:min(640px,95vw);max-height:90vh;overflow:auto">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Deploy {{ worker.name }}</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitDeploy">
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+        <div class="dlg dd" role="dialog" aria-label="Deploy worker">
+          <div class="dd-h">Deploy {{ worker.name }}</div>
+          <form class="dd-f" @submit.prevent="submitDeploy">
+            <div class="dd-body">
+            <label class="dd-src">
               <span v-if="loadingSource">Loading source…</span>
               <UiSelect v-if="modules.length" v-model="selectedFile" aria-label="Module" class="mono">
                 <option v-for="file in modules" :key="file.name" :value="file.name">{{ file.name }} · {{ file.type }}</option>
@@ -233,17 +234,18 @@ async function submitDelete() {
                 v-model="selectedModule.text"
                 rows="12"
                 spellcheck="false"
-                class="mono"
+                class="mono dd-code"
               />
             </label>
-            <span v-if="selectedModule && 'dataBase64' in selectedModule">Binary module · {{ selectedModule.name }}</span>
+            <span v-if="selectedModule && 'dataBase64' in selectedModule" class="pnl-note">Binary module · {{ selectedModule.name }}</span>
             <WorkerModules v-if="modules.length" v-model="modules" v-model:main="mainModule" v-model:selected="selectedFile" v-model:loading="loadingModule" />
             <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" />
             <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" />
-            <p v-if="unsupportedJson" role="status">This cell supports saving JSON variables as a candidate only.</p>
-            <label><input v-model="activate" type="checkbox"> Activate on save</label>
+            <p v-if="unsupportedJson" role="status" class="pnl-note">This cell supports saving JSON variables as a candidate only.</p>
             <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            </div>
+            <div class="dd-foot">
+              <label class="dd-act"><input v-model="activate" type="checkbox"> Activate on save</label>
               <UiButton variant="secondary" type="button" @click="deployOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? 'Saving…' : activate ? 'Deploy' : 'Save version' }}</UiButton>
             </div>
@@ -281,6 +283,63 @@ async function submitDelete() {
   margin: -12px -32px 0;
   padding: 12px 32px 0;
   background: var(--bg);
+}
+.dd {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 95vw);
+  max-height: 90vh;
+  overflow: hidden;
+}
+.dd-h {
+  flex: none;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--b1);
+  font-weight: 600;
+}
+.dd-f {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.dd-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow: auto;
+}
+.dd-src {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.dd-code {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 220px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.dd-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--b1);
+  background: var(--s2);
+}
+.dd-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  color: var(--t1);
+  font-size: 13px;
 }
 @media (max-width: 900px) {
   .wk-head {

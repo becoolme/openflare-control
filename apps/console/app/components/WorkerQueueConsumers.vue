@@ -77,9 +77,11 @@ function save() {
 }
 </script>
 <template>
-  <details @toggle="load"
-    ><summary>Queue consumers · {{ consumers.length }}</summary>
-    <fieldset :disabled="disabled || loading" class="consumer-fields">
+  <details class="fsec fsec-sub" @toggle="load"
+    ><summary
+      >Queue consumers<span class="fsec-n"> · {{ consumers.length }}</span></summary
+    >
+    <fieldset :disabled="disabled || loading" class="fsec-b consumer-fields">
       <div v-for="c in consumers" :key="c.queueId" class="qc-row"
         ><code>{{ c.queueName }}</code>
         <span class="pnl-acts"
@@ -87,7 +89,7 @@ function save() {
           <UiButton size="sm" class="danger" @click="remove(c.queueId)">Remove</UiButton></span
         >
       </div>
-      <p v-if="!consumers.length" class="pnl-empty qc-empty">No queue consumers.</p>
+      <p v-if="!consumers.length" class="pnl-empty">No queue consumers.</p>
       <div class="pnl-form control-row qc-form">
         <label class="control-field"
           >Queue
@@ -134,14 +136,6 @@ function save() {
   </details>
 </template>
 <style scoped>
-.consumer-fields {
-  border: 0;
-  margin: 8px 0 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
 .qc-row {
   display: flex;
   align-items: center;
@@ -154,11 +148,7 @@ function save() {
 .qc-row .pnl-acts {
   gap: 6px;
 }
-.qc-empty {
-  padding: 4px 0;
-}
-.consumer-fields [role='alert'] {
-  color: var(--err);
-  font-size: 13px;
+.qc-form .control-field {
+  flex: 1 1 150px;
 }
 </style>

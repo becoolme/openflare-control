@@ -44,18 +44,27 @@ useUpdatePolling()
       ><UiNavIcon :name="item.key" /><span>{{ item.label }}</span
       ><span
         v-if="item.key === 'Settings' && updateLatest"
-        class="cnt upd-dot"
+        class="upd-dot"
+        role="img"
+        :aria-label="`Update available: ${updateLatest}`"
         :title="`Update available: ${updateLatest}`"
-        >update</span
-      ></component
-    >
+        ><UiIcon name="arrup" :size="11" /></span
+    ></component>
   </nav>
 </template>
 
 <style scoped>
 .upd-dot {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  border-radius: 50%;
   color: var(--ok, #2f9e44);
-  font-size: 10.5px;
-  font-weight: 600;
+  background: color-mix(in srgb, var(--ok, #2f9e44) 14%, transparent);
+}
+.upd-dot :deep(svg) {
+  stroke-width: 2.5;
 }
 </style>
