@@ -28,6 +28,9 @@ const tabs = computed(() => [
   { label: 'Domains', name: 'workers-name-domains', path: '/domains' },
   { label: 'Settings', name: 'workers-name-settings', path: '/settings' },
 ].map((tab) => ({ ...tab, to: detail.value ? workerPath(detail.value.worker, tab.path) : '/workers' })))
+// Tabs that reload their own data after a deploy. Remounting them on every new
+// version would wipe in-flight state (Variables drafts, the Files rollout status).
+const selfRefreshingTabs = new Set(['workers-name-variables', 'workers-name-files'])
 
 const worker = computed(() => detail.value?.worker ?? null)
 const primaryHostname = computed(
@@ -209,7 +212,7 @@ async function submitDelete() {
     </Teleport>
     <UiTabs><UiTab v-for="tab in tabs" :key="tab.label" :to="tab.to" :active="tab.name === route.name" :aria-current="tab.name === route.name ? 'page' : undefined">{{ tab.label }}</UiTab></UiTabs>
 
-    <NuxtPage :key="`${activeCell}:${worker.workerId}:${route.name === 'workers-name-variables' ? '' : detail?.versions.length ?? 0}`" />
+    <NuxtPage :key="`${activeCell}:${worker.workerId}:${selfRefreshingTabs.has(String(route.name)) ? '' : detail?.versions.length ?? 0}`" />
 
     <!-- deploy dialog -->
     <Teleport to="body">
