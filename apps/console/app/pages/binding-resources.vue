@@ -106,7 +106,7 @@ async function remove() {
   <div class="wrap resources">
     <h1>Binding resources</h1>
     <nav aria-label="Resource type"><UiButton v-for="p in products" :key="p" :variant="product === p ? 'primary' : 'secondary'" @click="product = p">{{ p }}</UiButton></nav>
-    <section class="card">
+    <section class="card" style="padding: 14px 16px">
       <header><h2>{{ product }}</h2><UiButton :disabled="!activeTeam || !activeCell" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
       <p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error.message }}</p>
       <p v-else-if="pending && !data">Loading…</p><p v-else-if="!data?.length">No resources.</p>
