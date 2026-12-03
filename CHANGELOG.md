@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — browser login for the `of` CLI
+
+`of login --browser` signs in through the console (loopback + PKCE, like
+`wrangler login`). New plane routes `POST /api/v1/cli-auth/approve` (master
+token only) and `POST /api/v1/cli-auth/exchange` (unauthenticated, PKCE
+verifier required); new console page `/cli-auth`. Issues a revocable `ofk_` key
+(`*` scope, 90 days). New table `plane_cli_auth_codes`.
+
 ## Unreleased — contract pin advances to openflare 6eae2b4
 
 `OPENFLARE_CONTRACT_REV` moves to `6eae2b4`, so runtime images built from it tag

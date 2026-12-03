@@ -1,5 +1,6 @@
 import { authorizeMember, registerMembers } from './members.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
+import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
 import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
 import { Hono } from 'hono'
@@ -63,6 +64,8 @@ export function createAdminApp(deps: AdminDeps): Hono {
   const expected = normalizedDeps.adminToken ?? ''
   app.use('/api/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
+    // Login-code exchange is authenticated by the PKCE verifier, not a bearer.
+    if (c.req.method === 'POST' && c.req.path === CLI_AUTH_EXCHANGE_PATH) return next()
     const header = c.req.header('authorization') ?? ''
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
     if (!isAdminToken(token, expected)) {
@@ -98,5 +101,6 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerEdge(app, normalizedDeps)
   registerBackups(app, normalizedDeps)
   registerApiKeys(app, normalizedDeps)
+  registerCliAuth(app, normalizedDeps)
   return app
 }
