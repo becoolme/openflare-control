@@ -154,6 +154,11 @@ const templates: WorkerTemplate[] = [
     blurb: 'Counter class · persistent state',
   },
   {
+    key: 'container',
+    title: 'Container',
+    blurb: 'Sandbox DO · nginx container',
+  },
+  {
     key: 'kv-d1',
     title: 'KV + D1',
     blurb: 'KV counter · D1 notes api',

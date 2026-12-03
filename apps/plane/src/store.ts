@@ -19,6 +19,8 @@ import {
   type VrtBindingRecord,
   type VrtAckWriteResult,
   type VrtCellCapabilities,
+  type VrtContainerView,
+  containerCapabilityNeeds,
   type VrtCellTx,
   type VrtQuotasRecord,
   type VrtCellWorkerView,
@@ -412,6 +414,7 @@ export class PlaneStore {
       assetsRunWorkerFirst: input.assetsRunWorkerFirst ?? [],
       assetsBasePath: input.assetsBasePath ?? null,
       exportedClassNames: input.exportedClassNames ?? null,
+      ...(input.containers?.length ? { containers: input.containers } : {}),
       status: 'UPLOADED',
       statusReason: null,
       createdAt: new Date(),
@@ -895,6 +898,7 @@ class PlaneCellTx {
         | null
       readonly tailConsumers?: readonly string[] | null
       readonly streamingTailConsumers?: readonly string[] | null
+      readonly containers?: readonly VrtContainerView[] | null
     }
   ): Promise<void> {
     if (version.bindings?.some((b) => b.type === 'KV')) {
@@ -923,8 +927,10 @@ class PlaneCellTx {
     }
     const needs = quotaNeeds(version.quotas)
     const hasJson = Object.keys(version.jsonVars ?? {}).length > 0
+    const containerNeeds = containerCapabilityNeeds(version.containers)
     if (
       hasJson ||
+      containerNeeds.containersDeclared ||
       version.versionMetadata ||
       needs.quotaDeviation ||
       needs.quotaOutboundDeviation
@@ -943,6 +949,16 @@ class PlaneCellTx {
       if (caps) {
         const missing = []
         if (version.versionMetadata && !caps.versionMetadata) missing.push('versionMetadata')
+        if (containerNeeds.containersDeclared && !caps.containers) missing.push('containers')
+        if (containerNeeds.containerInstanceTypesDeclared && !caps.containerInstanceTypes)
+          missing.push('containerInstanceTypes')
+        if (containerNeeds.containerMaxInstancesDeclared && !caps.containerMaxInstances)
+          missing.push('containerMaxInstances')
+        if (
+          containerNeeds.containerRegistryCredentialsDeclared &&
+          !caps.containerRegistryCredentials
+        )
+          missing.push('containerRegistryCredentials')
         if (needs.quotaDeviation && !caps.quotas) missing.push('quotas')
         if (needs.quotaOutboundDeviation && !caps.quotasOutboundConnections)
           missing.push('quotasOutboundConnections')
@@ -1691,6 +1707,7 @@ class PlaneCellTx {
         assetsRouting: version.assetsRouting ?? null,
         assetsRunWorkerFirst: version.assetsRunWorkerFirst ?? [],
         assetsBasePath: version.assetsBasePath ?? null,
+        ...(version.containers?.length ? { containers: version.containers } : {}),
         changedAt: r.version_created_at as Date,
       } as VrtCellWorkerView)
     }

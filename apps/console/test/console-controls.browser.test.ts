@@ -13,11 +13,13 @@ function consoleRoutes(namespace: string) {
   const values: Record<string, string> = {
     '/workers/[name]': '/workers/shop',
     '/durable-objects/[class]': '/durable-objects/Cart',
+    '/containers/[class]': '/containers/Cart',
     '/r2/[bucket]': '/r2/design-test',
     '/kv/[namespace]': '/kv/' + namespace,
     '/d1/[db]': '/d1/shop-db',
     '/queues/[name]': '/queues/shop-queue',
     '/workflows/[name]': '/workflows/shop-flow',
+    '/hyperdrive/[name]': '/hyperdrive/shop-pg',
   }
   const paths = new Set<string>()
   for (const file of readdirSync(resolve('app/pages'), { recursive: true, encoding: 'utf8' })) {
@@ -28,7 +30,7 @@ function consoleRoutes(namespace: string) {
     expect(path, 'Seed a catalog record for this route').not.toContain('[')
     const query = path.startsWith('/workers/shop')
       ? '?team=design'
-      : ['/workflows/shop-flow', '/durable-objects/Cart'].includes(path)
+      : ['/workflows/shop-flow', '/durable-objects/Cart', '/containers/Cart'].includes(path)
         ? '?workerId=design:shop'
         : ''
     paths.add(path + query)
@@ -83,6 +85,11 @@ it.skipIf(!hasApp)(
       await create(base + '/r2/buckets', { teamId: 'design', bucketName: 'design-test' })
       await create(base + '/d1/databases', { teamId: 'design', name: 'shop-db' })
       await create(base + '/queues', { teamId: 'design', name: 'shop-queue' })
+      await create(base + '/hyperdrive', {
+        teamId: 'design',
+        name: 'shop-pg',
+        origin: 'postgres://db.example.com:5432/shop',
+      })
       const kv = (await create(base + '/kv/namespaces', {
         teamId: 'design',
         title: 'shop-kv',
