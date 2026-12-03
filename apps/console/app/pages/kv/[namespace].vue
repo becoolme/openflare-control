@@ -172,7 +172,7 @@ async function copyId() {
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Namespace not found</h1>
       <p class="muted" style="font-size: 13.5px">No KV namespace <span class="mono">{{ nsId }}</span> on this cell.</p>
-      <NuxtLink to="/kv" style="color: var(--accent); font-size: 13.5px">← Back to KV</NuxtLink>
+      <NuxtLink to="/kv" style="color: var(--link); font-size: 13.5px">← Back to KV</NuxtLink>
     </div>
     <template v-else>
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
@@ -208,7 +208,7 @@ async function copyId() {
           <tr v-else-if="listState === 'error'"><td colspan="4" style="padding: 16px; color: var(--err)">{{ listNote }}</td></tr>
           <tr v-else-if="keys.length === 0 && !nextCursor"><td colspan="4" class="muted" style="padding: 16px">No keys{{ appliedPrefix ? ` with prefix "${appliedPrefix}"` : '' }}.</td></tr>
           <tr v-for="k in keys" :key="k.name">
-            <td><a href="#" class="mono" style="color: var(--accent)" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
+            <td><a href="#" class="mono" style="color: var(--link)" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
             <td class="num dim" style="text-align: right"><UiNum :value="k.bytes" kind="bytes" /></td>
             <td class="sm">{{ k.expiration ? new Date(k.expiration * 1000).toLocaleString() : '—' }}</td>
             <td style="text-align: right">

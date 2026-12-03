@@ -137,7 +137,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Config not found</h1>
       <p class="muted" style="font-size: 13.5px">No Hyperdrive config named <span class="mono">{{ hname }}</span> on this cell.</p>
-      <NuxtLink to="/hyperdrive" style="color: var(--accent); font-size: 13.5px">← Back to Hyperdrive</NuxtLink>
+      <NuxtLink to="/hyperdrive" style="color: var(--link); font-size: 13.5px">← Back to Hyperdrive</NuxtLink>
     </div>
     <p v-else-if="!hd && !loadError" class="muted" style="font-size: 13.5px">Loading…</p>
     <template v-else-if="hd">

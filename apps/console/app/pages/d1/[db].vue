@@ -221,7 +221,7 @@ async function submitCreate() {
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Database not found</h1>
       <p class="muted" style="font-size: 13.5px">No D1 database named <span class="mono">{{ dbName }}</span> on this cell.</p>
-      <NuxtLink to="/d1" style="color: var(--accent); font-size: 13.5px">← Back to D1</NuxtLink>
+      <NuxtLink to="/d1" style="color: var(--link); font-size: 13.5px">← Back to D1</NuxtLink>
     </div>
     <template v-else>
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
@@ -240,7 +240,7 @@ async function submitCreate() {
       <section class="card" style="padding: 12px">
         <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">Tables</span><span style="display: flex; gap: 2px"><UiIconButton icon="plus" :size="12" label="New table" style="width: 22px; height: 22px" @click="createOpen = true" /><UiIconButton icon="redo" :size="12" label="Reload" style="width: 22px; height: 22px" @click="loadSchema" /></span></div>
         <div v-if="tables.length === 0" class="muted" style="font-size: 12.5px">No user tables yet — or the schema query is still pending on the cell.</div>
-        <a v-for="t in tables" :key="t" href="#" class="mono" style="display: block; padding: 5px 6px; border-radius: 5px; font-size: 12.5px; color: var(--accent)" @click.prevent="browseTable(t)">{{ t }}</a>
+        <a v-for="t in tables" :key="t" href="#" class="mono" style="display: block; padding: 5px 6px; border-radius: 5px; font-size: 12.5px; color: var(--link)" @click.prevent="browseTable(t)">{{ t }}</a>
         <UiButton variant="secondary" size="sm" style="margin-top: 8px; width: 100%" @click="createOpen = true"><UiIcon name="plus" :size="12" />New table</UiButton>
       </section>
 
@@ -263,7 +263,7 @@ async function submitCreate() {
             <span class="muted" style="font-size: 12px">⌘⏎ to run</span>
             <div style="flex: 1"></div>
             <span v-if="resultMeta" class="mono dim" style="font-size: 12px">{{ resultMeta }}</span>
-            <a v-if="lastRawResult" href="#" style="font-size: 12px; color: var(--accent)" @click.prevent="openRawResult">raw json</a>
+            <a v-if="lastRawResult" href="#" style="font-size: 12px; color: var(--link)" @click.prevent="openRawResult">raw json</a>
           </div>
           <div v-if="queryError" style="color: var(--err); font-size: 12.5px">{{ queryError }}</div>
         </div>

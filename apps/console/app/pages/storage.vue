@@ -25,7 +25,7 @@ const { data, pending } = await useAsyncData(
 )
 const types = computed((): { key: 'kv' | 'd1' | 'r2' | 'q' | 'hd'; label: string; desc: string; to: string; count: number; color: string }[] => [
   { key: 'kv', label: 'KV', desc: 'namespaces', to: '/kv', count: data.value?.kv ?? 0, color: 'var(--info)' },
-  { key: 'd1', label: 'D1 SQL', desc: 'databases', to: '/d1', count: data.value?.d1 ?? 0, color: 'var(--accent)' },
+  { key: 'd1', label: 'D1 SQL', desc: 'databases', to: '/d1', count: data.value?.d1 ?? 0, color: 'var(--sky)' },
   { key: 'r2', label: 'R2 Object Storage', desc: 'buckets', to: '/r2', count: data.value?.r2 ?? 0, color: 'var(--org)' },
   { key: 'q', label: 'Queues', desc: 'queues', to: '/queues', count: data.value?.queues ?? 0, color: 'var(--vio)' },
   { key: 'hd', label: 'Hyperdrive', desc: 'configs', to: '/hyperdrive', count: data.value?.hyperdrive ?? 0, color: 'var(--gold)' },
