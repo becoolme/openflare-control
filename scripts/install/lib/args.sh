@@ -27,6 +27,9 @@ Common options:
   --config-root PATH            default: /var/lib/openflare
   --env-file PATH               default: <config-root>/.env
   --create-dns | --create-dns-records | --no-create-dns-records
+  --edge-mode MODE              proxied (default) or dns-only — the proxied
+                                state of an installer-created wildcard record;
+                                pre-existing records are always preserved
   --yes                         confirm DNS mutation in non-interactive mode
   --enable-updater | --disable-updater
   --enable-git-deploy | --disable-git-deploy
@@ -375,6 +378,14 @@ installer_parse_args() {
       --no-create-dns-records)
         OPENFLARE_CREATE_DNS_RECORDS=0
         ;;
+      --edge-mode)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_EDGE_MODE_CHOICE=$1
+        ;;
+      --edge-mode=*)
+        OPENFLARE_EDGE_MODE_CHOICE=${arg#*=}
+        ;;
       --yes|--assume-yes)
         INSTALLER_ASSUME_YES=1
         ;;
@@ -535,6 +546,10 @@ installer_parse_args() {
     esac
     shift
   done
+
+  if [[ -n ${OPENFLARE_EDGE_MODE_CHOICE:-} && ${OPENFLARE_EDGE_MODE_CHOICE} != proxied && ${OPENFLARE_EDGE_MODE_CHOICE} != dns-only ]]; then
+    die_usage 'E_CLI' "--edge-mode must be proxied or dns-only (got ${OPENFLARE_EDGE_MODE_CHOICE})"
+  fi
 }
 
 installer_is_interactive() {

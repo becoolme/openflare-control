@@ -23,6 +23,9 @@ export function updateTarget(url, method) {
     if (method === 'POST' && decoded === '/api/update/start') {
       return { upstream: '/v1/update', mutation: true }
     }
+    if (method === 'POST' && decoded === '/api/update/edge-mode') {
+      return { upstream: '/v1/edge-mode', mutation: true }
+    }
     const job = /^\/api\/update\/jobs\/([a-z0-9-]+)$/.exec(decoded)
     if (method === 'GET' && job) {
       return { upstream: `/v1/jobs/${job[1]}`, mutation: false }

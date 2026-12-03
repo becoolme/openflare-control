@@ -493,6 +493,8 @@ export interface UpdateJob {
   startedAt: string | null
   finishedAt: string | null
   error: string | null
+  kind?: 'update' | 'edge-mode'
+  edgeModeTarget?: 'proxied' | 'dns-only' | null
   log: string[]
 }
 
@@ -508,6 +510,7 @@ export interface UpdateStatus {
   incompleteVersion: string | null
   checkedAt: string | null
   support: { supported: boolean; reason: string | null }
+  edgeMode?: { mode: string | null; baseDomain: string | null; available: boolean } | null
   job: Omit<UpdateJob, 'log'> | null
 }
 
@@ -536,6 +539,13 @@ export function apiStartUpdate(targetVersion: string) {
 
 export function apiUpdateJob(jobId: string) {
   return consoleApi<{ job: UpdateJob }>(`/api/update/jobs/${encodeURIComponent(jobId)}`)
+}
+
+export function apiSwitchEdgeMode(mode: 'proxied' | 'dns-only') {
+  return consoleApi<{ job: UpdateJob }>('/api/update/edge-mode', {
+    method: 'POST',
+    body: { mode, confirmMode: mode },
+  })
 }
 
 /* ---------- typed mutation helpers ----------

@@ -4,6 +4,7 @@ import {
   apiGitInstallations,
   apiPutGitInstallation,
   apiStartUpdate,
+  apiSwitchEdgeMode,
   apiUpdateCheck,
   apiUpdateJob,
   apiUpdateStatus,
@@ -223,6 +224,47 @@ const STEP_INFO: Record<string, { label: string; impact: 'none' | 'management' |
   rollback: { label: 'rolling back to previous release', impact: 'tenant' },
   done: { label: 'done', impact: 'none' },
 }
+/* ---------- Cloudflare edge proxy mode ----------
+ * The switch job shares the updater's job store, so the generic polling
+ * infrastructure covers it — the two cards partition jobs by kind. */
+const edgeMode = computed(() => status.value?.edgeMode ?? null)
+const edgeModeCurrent = computed(() => edgeMode.value?.mode ?? null)
+const edgeModeJob = computed(() => (job.value?.kind === 'edge-mode' ? job.value : null))
+const platformJob = computed(() => (job.value?.kind === 'edge-mode' ? null : job.value))
+const edgeSwitchOpen = ref(false)
+const edgeSwitchText = ref('')
+const edgeSwitching = ref(false)
+const edgeTargetMode = computed<'proxied' | 'dns-only'>(() =>
+  edgeModeCurrent.value === 'proxied' ? 'dns-only' : 'proxied'
+)
+const edgeModeLabel = computed(() => {
+  if (!edgeMode.value?.available) return 'unavailable'
+  if (!edgeModeCurrent.value) return 'unknown'
+  return edgeModeCurrent.value
+})
+
+function openEdgeSwitch() {
+  edgeSwitchText.value = ''
+  edgeSwitchOpen.value = true
+}
+
+async function submitEdgeSwitch() {
+  const target = edgeTargetMode.value
+  if (edgeSwitchText.value !== target || edgeSwitching.value) return
+  edgeSwitching.value = true
+  try {
+    const started = await apiSwitchEdgeMode(target)
+    job.value = started.job
+    edgeSwitchOpen.value = false
+    toasts.ok(`edge mode switch to ${target} started`)
+    void pollJob(started.job.id)
+  } catch (error) {
+    toasts.err(error instanceof Error ? error.message : String(error))
+  } finally {
+    edgeSwitching.value = false
+  }
+}
+
 const stepInfo = computed(() => STEP_INFO[job.value?.step ?? ''] ?? { label: job.value?.step ?? '', impact: 'none' })
 const impactTone = computed(() => {
   if (stepInfo.value.impact === 'tenant') return 'err'
@@ -418,30 +460,74 @@ onBeforeUnmount(stopPolling)
         </UiButton>
       </div>
 
-      <div v-if="job" class="update-job" style="border-top: 1px solid var(--b1); padding-top: 14px">
+      <div v-if="platformJob" class="update-job" style="border-top: 1px solid var(--b1); padding-top: 14px">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
           <div style="display: flex; align-items: center; gap: 8px">
-            <UiBadge :tone="statusTone" dot>{{ job.status }}</UiBadge>
-            <span class="mono" style="font-size: 12.5px">{{ job.id }}</span>
-            <span class="muted" style="font-size: 12.5px">target {{ job.targetVersion }}</span>
+            <UiBadge :tone="statusTone" dot>{{ platformJob.status }}</UiBadge>
+            <span class="mono" style="font-size: 12.5px">{{ platformJob.id }}</span>
+            <span class="muted" style="font-size: 12.5px">target {{ platformJob.targetVersion }}</span>
           </div>
-          <UiButton v-if="job.status === 'SUCCEEDED'" variant="secondary" size="sm" @click="reloadConsole">
+          <UiButton v-if="platformJob.status === 'SUCCEEDED'" variant="secondary" size="sm" @click="reloadConsole">
             Reload console
           </UiButton>
         </div>
         <div class="progress" style="margin-top: 12px"><i :style="{ width: `${progress}%` }"></i></div>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 12px" class="muted">
           <span style="display: flex; align-items: center; gap: 8px">
-            <span>{{ stepInfo.label }} <span class="mono" style="opacity: 0.7">({{ job.step }})</span></span>
-            <UiBadge v-if="job.status === 'RUNNING' || job.status === 'QUEUED'" :tone="impactTone" dot>{{ impactText }}</UiBadge>
+            <span>{{ stepInfo.label }} <span class="mono" style="opacity: 0.7">({{ platformJob.step }})</span></span>
+            <UiBadge v-if="platformJob.status === 'RUNNING' || platformJob.status === 'QUEUED'" :tone="impactTone" dot>{{ impactText }}</UiBadge>
           </span>
           <span>{{ progress }}%</span>
         </div>
-        <UiBanner v-if="job.error" tone="err" icon="warn" style="margin-top: 10px">{{ job.error }}</UiBanner>
+        <UiBanner v-if="platformJob.error" tone="err" icon="warn" style="margin-top: 10px">{{ platformJob.error }}</UiBanner>
         <UiBanner v-else-if="pollError && jobActive" tone="info" icon="redo" style="margin-top: 10px">
           Console is reconnecting while containers are recreated…
         </UiBanner>
-        <pre v-if="job.log?.length" class="update-log">{{ job.log.join('\n') }}</pre>
+        <pre v-if="platformJob.log?.length" class="update-log">{{ platformJob.log.join('\n') }}</pre>
+      </div>
+    </section>
+
+    <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <div class="ch-h">
+        <span class="t">Cloudflare edge proxy</span>
+        <span class="muted" style="font-size: 12.5px">who terminates TLS for worker domains</span>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">
+            <UiBadge :tone="edgeModeCurrent === 'proxied' ? 'ok' : edgeModeCurrent === 'dns-only' ? 'warn' : 'neu'" dot>{{ edgeModeLabel }}</UiBadge>
+            <span v-if="edgeMode?.baseDomain" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">*.{{ edgeMode.baseDomain }}</span>
+          </div>
+          <div class="muted" style="font-size: 12.5px; max-width: 640px">
+            <template v-if="edgeModeCurrent === 'proxied'">
+              Worker hostnames resolve to Cloudflare and traffic is proxied through its network — DDoS protection and edge caching apply. Custom hostnames only work when the customer's domain is itself on Cloudflare with the proxy enabled.
+            </template>
+            <template v-else-if="edgeModeCurrent === 'dns-only'">
+              Worker hostnames resolve directly to this server's public IP — the address is visible to anyone. Custom hostnames work universally: TLS is terminated here for any domain pointed at the edge.
+            </template>
+            <template v-else>
+              The edge mode could not be determined from the deployment environment.
+            </template>
+          </div>
+        </div>
+        <UiButton
+          v-if="edgeMode?.available && (edgeModeCurrent === 'proxied' || edgeModeCurrent === 'dns-only')"
+          variant="secondary"
+          :disabled="jobActive || edgeSwitching"
+          @click="openEdgeSwitch"
+        >
+          <UiIcon name="redo" />Switch to {{ edgeTargetMode }}
+        </UiButton>
+      </div>
+
+      <div v-if="edgeModeJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <UiBadge :tone="edgeModeJob.status === 'SUCCEEDED' ? 'ok' : edgeModeJob.status === 'FAILED' || edgeModeJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ edgeModeJob.status }}</UiBadge>
+          <span class="muted" style="font-size: 12.5px">switching to {{ edgeModeJob.edgeModeTarget }} · step {{ edgeModeJob.step }}</span>
+        </div>
+        <UiBanner v-if="edgeModeJob.error" tone="err" icon="warn" style="margin-top: 10px">{{ edgeModeJob.error }}</UiBanner>
+        <pre v-if="edgeModeJob.log?.length" class="update-log">{{ edgeModeJob.log.join('\n') }}</pre>
       </div>
     </section>
 
@@ -492,6 +578,41 @@ onBeforeUnmount(stopPolling)
               <UiButton variant="secondary" type="button" @click="confirmOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
                 {{ starting ? 'Starting…' : 'Start upgrade' }}
+              </UiButton>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div v-if="edgeSwitchOpen" class="dlg-backdrop" @click.self="edgeSwitchOpen = false">
+        <div class="dlg" role="alertdialog" aria-label="Switch edge mode" style="width: 500px">
+          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">
+            Switch edge mode to {{ edgeTargetMode }}?
+          </div>
+          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitEdgeSwitch">
+            <p class="muted" style="font-size: 13px; margin: 0">
+              The wildcard DNS record for <span class="mono">*.{{ edgeMode?.baseDomain }}</span> is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.
+            </p>
+            <p class="muted" style="font-size: 13px; margin: 0">
+              <template v-if="edgeTargetMode === 'proxied'">
+                After the switch, worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.
+              </template>
+              <template v-else>
+                After the switch, worker hostnames resolve directly to this server's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.
+              </template>
+            </p>
+            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+              <span class="muted">Type <span class="mono">{{ edgeTargetMode }}</span> to confirm</span>
+              <input
+                v-model="edgeSwitchText"
+                :placeholder="edgeTargetMode"
+                autofocus
+              />
+            </label>
+            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px">
+              <UiButton variant="secondary" type="button" @click="edgeSwitchOpen = false">Cancel</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
+                {{ edgeSwitching ? 'Starting…' : 'Switch edge mode' }}
               </UiButton>
             </div>
           </form>

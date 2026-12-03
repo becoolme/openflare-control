@@ -837,9 +837,15 @@ cloudflare_reconcile_wildcard_or_die() {
         die_input 'E_CLOUDFLARE_DNS' "missing required A record $CF_WILDCARD_NAME -> $OPENFLARE_PUBLIC_IPV4; create it or pass --create-dns"
       fi
       # No pre-existing proxied state can be preserved. A newly installer-created
-      # record is explicitly DNS-only; operators can pre-create a proxied record
-      # when they want Cloudflare edge proxying.
-      cloudflare_apply_wildcard_mutation_or_die create '' false
+      # record defaults to proxied — Cloudflare edge protection is the operator
+      # expectation for a fresh install — and --edge-mode=dns-only opts out.
+      # Operators can also pre-create the record in either state to override
+      # this default; pre-existing state is always preserved.
+      if [[ ${OPENFLARE_EDGE_MODE_CHOICE:-proxied} == dns-only ]]; then
+        cloudflare_apply_wildcard_mutation_or_die create '' false
+      else
+        cloudflare_apply_wildcard_mutation_or_die create '' true
+      fi
       ;;
     1)
       cloudflare_require_record_proxied_or_die "${CF_DNS_QUERY_PROXIED[0]}" "$CF_WILDCARD_NAME"
