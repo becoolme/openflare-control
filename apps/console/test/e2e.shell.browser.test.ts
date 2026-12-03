@@ -403,7 +403,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
         cellB,
         '500',
         '5',
-        '0',
+        '0 B',
         '0',
       ])
       await section
