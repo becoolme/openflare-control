@@ -489,10 +489,13 @@ reuses that op (`reused:true`) and a different set returns 409 instead of
 interleaving two migration chains. The ledger filter, in-flight check and op
 insert are one transaction serialized on the database row lock.
 
-`GET .../migrations` returns applied ledger entries; `GET .../migrations/status`
-returns those entries plus pending migration ops. DONE and FAILED migration
-acks both record the committed prefix reported in `result.applied`, because the
-cell executes migrations in payload order and stops at the first failure.
+`GET .../migrations` returns applied ledger entries in the same numeric-aware
+path order used by runtime migration discovery (`9_...` before `10_...`;
+numerically equal prefixes fall back to lexicographic order).
+`GET .../migrations/status` returns those entries plus pending migration ops. DONE
+and FAILED migration acks both record the committed prefix reported in
+`result.applied`, because the cell executes migrations in payload order and stops
+at the first failure.
 Reports outside the op payload or after the first unreported name are dropped
 fail-closed, so a contradictory cell cannot make unapplied migrations vanish
 from future retries.

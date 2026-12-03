@@ -210,6 +210,32 @@ maybe('d1 migrations ledger e2e', () => {
     expect((await ledger()).includes('0004_rest')).toBe(false)
   })
 
+  it('lists ledger entries in numeric-aware migration path order', async () => {
+    const created = await call('POST', `${base}/d1/databases`, {
+      teamId: team,
+      name: `order-${suffix}`.slice(0, 62),
+    })
+    expect(created.status).toBe(201)
+    const orderedDatabaseId = created.body.data.database.database_id as string
+    const migrations = [
+      { name: '9_nested/migration.sql', sql: 'create table nested_nine(v int)' },
+      { name: '10_nested/migration.sql', sql: 'create table nested_ten(v int)' },
+    ]
+    const submitted = await call('POST', `${base}/d1/databases/${orderedDatabaseId}/migrations`, {
+      migrations,
+    })
+    expect(submitted.status).toBe(202)
+    await ackSeq(submitted.body.data.seq, 'DONE', { applied: migrations.map((m) => m.name) })
+
+    const expected = ['9_nested/migration.sql', '10_nested/migration.sql']
+    const list = await call('GET', `${base}/d1/databases/${orderedDatabaseId}/migrations`)
+    expect(list.status).toBe(200)
+    expect(list.body.data.migrations.map((m: any) => m.name)).toEqual(expected)
+    const status = await call('GET', `${base}/d1/databases/${orderedDatabaseId}/migrations/status`)
+    expect(status.status).toBe(200)
+    expect(status.body.data.applied.map((m: any) => m.name)).toEqual(expected)
+  })
+
   it('startup backfill ignores migration history for deleted databases', async () => {
     const deletedDatabaseId = createHash('sha256')
       .update(`deleted-backfill-${suffix}`)

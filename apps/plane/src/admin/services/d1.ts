@@ -16,6 +16,7 @@ import {
   withAdvisoryLocks,
 } from '../context.js'
 import { enqueueVrtSqlDrop } from './vrtSqlDrop.js'
+import { orderD1MigrationRows } from './d1MigrationOrder.js'
 
 // Submission order is significant: reordering the same migrations is a different op.
 function migrationSetDigest(
@@ -321,12 +322,14 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const id = parse(databaseId, c.req.param('databaseId'))
     await requireDatabase(deps, cell, id)
-    const migrations = await rows(
-      deps,
-      `select name, op_id, applied_at from plane_d1_migrations
-        where database_id=$1 and cell_id=$2
-        order by applied_at asc, name asc limit 10000`,
-      [id, cell]
+    const migrations = orderD1MigrationRows(
+      await rows(
+        deps,
+        `select name, op_id, applied_at from plane_d1_migrations
+          where database_id=$1 and cell_id=$2
+          order by applied_at asc, name asc limit 10000`,
+        [id, cell]
+      )
     )
     return c.json({
       data: {
@@ -343,12 +346,14 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const id = parse(databaseId, c.req.param('databaseId'))
     await requireDatabase(deps, cell, id)
-    const appliedRows = await rows(
-      deps,
-      `select name, op_id, applied_at from plane_d1_migrations
-        where database_id=$1 and cell_id=$2
-        order by applied_at asc, name asc limit 10000`,
-      [id, cell]
+    const appliedRows = orderD1MigrationRows(
+      await rows(
+        deps,
+        `select name, op_id, applied_at from plane_d1_migrations
+          where database_id=$1 and cell_id=$2
+          order by applied_at asc, name asc limit 10000`,
+        [id, cell]
+      )
     )
     const pendingRows = await rows(
       deps,
