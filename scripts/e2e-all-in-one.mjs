@@ -11,6 +11,7 @@ import { verifyWorkerCompatibility } from './verify-worker-compatibility.mjs'
 import { verifyJsonBindings } from './verify-json-bindings.mjs'
 import { verifyTemplateRouting } from './verify-template-routing.mjs'
 import { verifyQueueRoundtrip } from './verify-queue-roundtrip.mjs'
+import { verifyCronWebSocket } from './verify-cron-websocket.mjs'
 import { verifyBackupDrill } from './verify-backup-drill.mjs'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 
@@ -591,8 +592,18 @@ await verifyWorkerCompatibility({
   name: 'compat-' + suffix,
 })
 await verifyQueueRoundtrip({ api, waitFor, ingress, cell: CELL, team, name: 'q-' + suffix })
+await verifyCronWebSocket({
+  api,
+  waitFor,
+  ingress,
+  throughCellRouter,
+  cellRouter: CELL_ROUTER,
+  cell: CELL,
+  team,
+  name: worker,
+})
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + backup drill OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + cron firing + websocket roundtrip + backup drill OK'
 )
