@@ -13,6 +13,25 @@ const sources = {
   'kv-d1':
     'export default {\n  async fetch(req, env) {\n    const url = new URL(req.url)\n    if (url.pathname === "/visits") {\n      const n = Number((await env.KV.get("visits")) ?? 0) + 1\n      await env.KV.put("visits", String(n))\n      return Response.json({ visits: n })\n    }\n    if (url.pathname === "/notes") {\n      await env.DB.prepare(\n        "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)"\n      ).run()\n      if (req.method === "POST") {\n        await env.DB.prepare("INSERT INTO notes (body) VALUES (?)").bind(await req.text()).run()\n      }\n      const { results } = await env.DB.prepare("SELECT * FROM notes ORDER BY id DESC LIMIT 20").all()\n      return Response.json({ notes: results })\n    }\n    return new Response("GET /visits \u00b7 GET|POST /notes\\n")\n  },\n}\n',
   cron: 'export default {\n  async scheduled(event, env, ctx) {\n    console.log(`cron ${event.cron} fired at ${new Date(event.scheduledTime).toISOString()}`)\n  },\n  fetch() {\n    return new Response("scheduled worker: a cron trigger runs every 5 minutes, see Logs\\n")\n  },\n}\n',
+  'durable-object': [
+    'export class Counter {',
+    '  constructor(state) {',
+    '    this.state = state',
+    '  }',
+    '  async fetch() {',
+    '    const count = ((await this.state.storage.get("count")) ?? 0) + 1',
+    '    await this.state.storage.put("count", count)',
+    '    return Response.json({ count })',
+    '  }',
+    '}',
+    'export default {',
+    '  fetch(req, env) {',
+    '    const stub = env.COUNTER.get(env.COUNTER.idFromName("global"))',
+    '    return stub.fetch(req)',
+    '  },',
+    '}',
+    '',
+  ].join('\n'),
 } as const
 export type TemplateName = keyof typeof sources
 export const templateNames = Object.keys(sources) as [TemplateName, ...TemplateName[]]
@@ -38,7 +57,14 @@ export function planTemplate(
   return { name, attemptId: randomUUID(), source: sources[name], mainModule, compatibilityDate }
 }
 
-export function templateBindings(plan: WorkerTemplatePlan) {
+/** Durable Object classes a template declares (additive, SQLite off). */
+export function templateDurableObjects(plan: WorkerTemplatePlan) {
+  return plan.name === 'durable-object' ? [{ className: 'Counter', enableSql: false }] : []
+}
+
+export function templateBindings(plan: WorkerTemplatePlan, workerId: string) {
+  if (plan.name === 'durable-object')
+    return [{ name: 'COUNTER', type: 'DO', resourceId: `${workerId}:Counter` }]
   if (plan.name !== 'kv-d1') return []
   return [
     { name: 'KV', type: 'KV', resourceId: generatedId(plan.attemptId + ':kv') },
@@ -58,7 +84,7 @@ export async function provisionTemplateResources(
   cell: string,
   name: string
 ) {
-  for (const b of templateBindings(plan)) {
+  for (const b of templateBindings(plan, '').filter((x) => x.type !== 'DO')) {
     const kv = b.type === 'KV'
     const title = name + (kv ? '-kv' : '-db')
     const inserted = kv

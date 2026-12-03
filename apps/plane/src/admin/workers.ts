@@ -17,6 +17,7 @@ import {
   templateNames,
   templateBindings,
   templateCrons,
+  templateDurableObjects,
   provisionTemplateResources,
   TemplateReplay,
   type WorkerTemplatePlan,
@@ -1887,7 +1888,8 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           mainModule: template.mainModule,
           compatibilityDate: template.compatibilityDate,
           modules: [{ name: template.mainModule, type: 'esModule', text: template.source }],
-          bindings: templateBindings(template),
+          bindings: templateBindings(template, id),
+          durableObjectClasses: templateDurableObjects(template),
           crons: templateCrons(template),
         }
       : parse(z.record(z.unknown()), input)

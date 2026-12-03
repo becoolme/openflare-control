@@ -9,7 +9,12 @@ describe('worker templates', () => {
     it(`${name} source parses as a valid es module body`, () => {
       const plan = planTemplate(name, 'main.js', '2025-01-01')
       expect(
-        () => new Function(plan.source.replace('export default', 'const __default ='))
+        () =>
+          new Function(
+            plan.source
+              .replace('export default', 'const __default =')
+              .replace('export class', 'class')
+          )
       ).not.toThrow()
     })
     it(`${name} source has no raw newline inside a string literal`, () => {
