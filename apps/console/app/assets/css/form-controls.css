@@ -170,3 +170,120 @@ summary::marker {
   opacity: 0.8;
   cursor: progress;
 }
+
+/* ---------------------------------------------------------------- panels
+   Shared layout for feature cards that are not ported v3 boards. Use:
+     <section class="card pnl">
+       <header class="pnl-h"><h3 class="pnl-t">Title</h3><span class="pnl-sub">hint</span>
+         <div class="pnl-acts">…buttons…</div></header>
+       <form class="pnl-form control-row">…label.control-field…</form>
+       <p class="pnl-note" role="status">…</p>
+       <table class="tbl">…</table>
+     </section>
+   A collapsible card is <details class="card pnl"> with <summary> as the
+   header; its chevron comes from here. */
+.pnl {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+.pnl-h,
+details.card > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 28px;
+  margin: 0;
+}
+.pnl-t,
+details.card > summary {
+  margin: 0;
+  color: var(--t1);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+.pnl-sub {
+  color: var(--t3);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.pnl-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+details.card > summary {
+  list-style: none;
+}
+details.card > summary::-webkit-details-marker {
+  display: none;
+}
+details.card > summary::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 4px 2px 2px;
+  border-right: 1.5px solid var(--t3);
+  border-bottom: 1.5px solid var(--t3);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+details.card[open] > summary::before {
+  transform: rotate(45deg);
+  margin-bottom: 4px;
+}
+details.card[open] > summary {
+  margin-bottom: 14px;
+}
+/* Inset form area inside a card: soft background, aligned fields. */
+.pnl-form {
+  padding: 12px 14px;
+  border: 1px solid var(--b1);
+  border-radius: 10px;
+  background: var(--s2);
+}
+.pnl-form .control-field :is(input:not([type='checkbox']):not([type='radio']), select) {
+  min-width: 160px;
+}
+.pnl-note {
+  margin: 0;
+  color: var(--t2);
+  font-size: 12.5px;
+}
+.pnl-empty {
+  margin: 0;
+  padding: 18px 0 6px;
+  color: var(--t3);
+  font-size: 13px;
+  text-align: center;
+}
+:where(.pnl) [role='alert'] {
+  margin: 0;
+  color: var(--err);
+  font-size: 13px;
+}
+/* One-time secret reveal (tokens, credentials). */
+.pnl-secret {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--b2);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: var(--s1);
+}
+.pnl-secret input {
+  width: 100%;
+  font-family: 'Geist Mono', monospace;
+  font-size: 12.5px;
+}
+.btn.danger {
+  color: var(--err);
+}
