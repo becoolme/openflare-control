@@ -440,6 +440,26 @@ cexec cat "/state/jobs/${JOB}.json" > "$JOBJSON" || fail "cannot read job state 
 STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
 [ "$STATUS" = "SUCCEEDED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error);console.log((j.log||[]).join('\n'))"; fail "scenario 1 job status $STATUS"; }
 
+# Wait for the self-refresh BEFORE any cexec assertion: the helper recreates
+# the updater container asynchronously, and a `docker exec` racing that
+# recreate fails silently (stderr is dropped), turning random checks below
+# into false failures. The container id must change (helper recreate) and the
+# new container must accept exec; the helper runs detached after the job is
+# already recorded as succeeded.
+UPDATER_AFTER=""
+for i in $(seq 1 45); do
+  UPDATER_AFTER=$(docker inspect -f '{{.Id}}' updater-drill-updater-1 2>/dev/null || echo gone)
+  if [ -n "$UPDATER_AFTER" ] && [ "$UPDATER_AFTER" != "gone" ] && [ "$UPDATER_AFTER" != "$UPDATER_BEFORE" ] \
+    && docker exec "$UPDATER_CTR" true >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+echo "updater ids: before=${UPDATER_BEFORE:0:12} after=${UPDATER_AFTER:0:12}"
+[ -n "$UPDATER_AFTER" ] && [ "$UPDATER_AFTER" != "gone" ] || fail "updater container missing after self-refresh"
+[ "$UPDATER_AFTER" != "$UPDATER_BEFORE" ] || fail "updater container was not recreated by the self-refresh helper"
+echo "updater self-refresh ok: ${UPDATER_BEFORE:0:12} -> ${UPDATER_AFTER:0:12}"
+
 # content proves the rollout actually happened
 sleep 5
 [ "$(version_of plane)" = "v1.1.0" ] || fail "plane did not roll to v1.1.0 (got $(version_of plane))"
@@ -476,21 +496,6 @@ BACKUP=$(cexec sh -c 'ls /state/backups/*-postgres.sql 2>/dev/null' | head -1 | 
 [ -n "$BACKUP" ] || fail "no postgres backup written"
 cexec cat "$BACKUP" | grep -q "drill_marker" || fail "backup does not contain the drill marker table"
 echo "backup ok: $(cexec cat "$BACKUP" | wc -c | tr -d ' ') bytes, contains drill_marker"
-
-# updater self-refresh: container id must change (helper recreate). Poll —
-# the helper runs detached after the job is already recorded as succeeded.
-UPDATER_AFTER=""
-for i in $(seq 1 45); do
-  UPDATER_AFTER=$(docker inspect -f '{{.Id}}' updater-drill-updater-1 2>/dev/null || echo gone)
-  if [ -n "$UPDATER_AFTER" ] && [ "$UPDATER_AFTER" != "gone" ] && [ "$UPDATER_AFTER" != "$UPDATER_BEFORE" ]; then
-    break
-  fi
-  sleep 1
-done
-echo "updater ids: before=${UPDATER_BEFORE:0:12} after=${UPDATER_AFTER:0:12}"
-[ -n "$UPDATER_AFTER" ] && [ "$UPDATER_AFTER" != "gone" ] || fail "updater container missing after self-refresh"
-[ "$UPDATER_AFTER" != "$UPDATER_BEFORE" ] || fail "updater container was not recreated by the self-refresh helper"
-echo "updater self-refresh ok: ${UPDATER_BEFORE:0:12} -> ${UPDATER_AFTER:0:12}"
 
 # ============================================================ scenario 2
 say "scenario 2: broken runtime upgrade v1.1.0 -> v1.2.0 (expect rollback)"
