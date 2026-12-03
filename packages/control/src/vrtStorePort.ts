@@ -8,6 +8,7 @@
 import type { VrtAckStatus, VrtAckTenantFailure } from './cellContract.js'
 import type { VrtCellCapabilities } from './vrtCapabilities.js'
 import type {
+  VrtContainerView,
   VrtBindingRecord,
   VrtCacheDesired,
   VrtCellWorkerView,
@@ -107,6 +108,9 @@ export interface VrtStoreVersion {
    * bytes (T15/B2). `null` = row predates W3-r2 → the
    * VRT_ROLLBACK_EXPORTS_UNKNOWN rule applies. */
   readonly exportedClassNames: readonly string[] | null
+  /** M2.2: immutable signed-wire container declarations for this version;
+   * `null` on pre-feature rows. */
+  readonly containers?: readonly VrtContainerView[] | null
   readonly status: 'UPLOADED' | 'ACTIVE' | 'SUPERSEDED' | 'FAILED'
   readonly statusReason: string | null
   readonly createdAt: Date
@@ -213,6 +217,8 @@ export interface VrtCreateVersionInput {
   /** W3-r2: exports extracted from the in-memory bundle at deploy —
    * persisted metadata for bundle-free rollback revalidation. */
   readonly exportedClassNames?: readonly string[]
+  /** M2.2: signed-wire container declarations (absent ⇒ none). */
+  readonly containers?: readonly VrtContainerView[]
   readonly createdById: string
   /** RV-R142: per-team stored-bundle byte quota, enforced inside the
    * version-insert tx under a per-team advisory lock (409
