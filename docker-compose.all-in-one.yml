@@ -176,6 +176,23 @@ services:
     # C1: reaches the plane on `backend`; published by Traefik on `default`.
     # `updatectl` is the narrow console<->updater control network only.
     networks: ['default', 'backend', 'updatectl']
+    healthcheck:
+      # node:slim has no curl — probe with the runtime itself. Hits the
+      # unauthenticated /console-healthz liveness endpoint (server/main.mjs),
+      # which answers unconditionally: deliberately independent of plane
+      # reachability, so a plane outage does not cascade into console
+      # restarts. The image carries the same probe as its Dockerfile
+      # HEALTHCHECK; declaring it here keeps the operator-visible compose
+      # contract explicit — the updater convergence gate reads health off
+      # whichever probe the container ends up with.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8788/console-healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 12
     # No Traefik labels: the tls profile publishes the management UI
     # through the rendered exact-host console route instead. The console
     # hostname is fixed at render time (OPENFLARE_CONSOLE_HOST); there is
@@ -222,6 +239,30 @@ services:
       # the runner. The installer creates it mode 0700 outside the config root.
       - ${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}:${GIT_RUNNER_WORKSPACE_ROOT:-/var/lib/openflare-gitrunner/workspace}
     networks: ['gitdeploy']
+    healthcheck:
+      # The runner polls the plane instead of serving a public API, but in
+      # this compose shape it always carries the scoped GIT_RUNNER_TOKEN:
+      # envSecret fails closed on the disabled zero-byte placeholder, so a
+      # tokenless runner exits at startup rather than running degraded, and
+      # no PLANE_ADMIN_TOKEN fallback is ever mounted here. A live runner
+      # therefore always serves the plane-facing catalog API on
+      # 0.0.0.0:8791 (GIT_RUNNER_CATALOG_PORT). That API is HMAC-authenticated
+      # by design — there is no 200 healthz — so the probe accepts ANY HTTP
+      # response, unauthenticated 401 included: answering at all proves the
+      # node event loop still runs, while a wedged poll loop (the "hung with
+      # no symptom" case) or a dead process fails the connect. node:slim has
+      # no curl; probe with the runtime itself.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8791/catalog').then(()=>process.exit(0)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      # Startup sweeps stale docker build resources before the catalog
+      # listener binds; the sweep is one docker roundtrip per leftover.
+      start_period: 10s
     deploy:
       resources:
         limits:
@@ -416,6 +457,22 @@ services:
     command:
       - 'tcp-listen:8787,fork,reuseaddr,bind=127.0.0.1'
       - 'tcp:plane:8787'
+    healthcheck:
+      # Same /proc/net/tcp shape as the other vrt-host-netns probes: socat's
+      # only job is the loopback listener 127.0.0.1:8787 (0x2253), which is
+      # the cell's entire control-plane path. The listener is the honest
+      # contract — it exists exactly while a live socat holds it, so the
+      # socket check subsumes process liveness; the explicit /proc/1 test
+      # only keeps the probe shape consistent with vrt-host's.
+      test:
+        [
+          'CMD-SHELL',
+          "test -d /proc/1 && grep -Eq '^ *[0-9]+: 0100007F:2253 [0-9A-F:]+ 0A ' /proc/net/tcp",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
 
   vrt-provider:
     <<: *vrt-cell
@@ -491,6 +548,19 @@ services:
       default:
         aliases: ['vrt-sql-follower.openflare.svc']
     restart: 'no'
+    healthcheck:
+      # Same /proc/net/tcp shape as vrt-sql: the mounted follower.toml is
+      # written exclusively by scripts/e2e-d1-failover-docker.mjs, which pins
+      # listenTcp = 0.0.0.0:8092 (0x1F9C). The follower binary binds that
+      # replica listener during startup and exits closed when it cannot, so
+      # a running container without the listener is a wedged replica rather
+      # than a standby — exactly what the failover drill must never mistake
+      # for readiness.
+      test: ['CMD-SHELL', "grep -Eq '^ *[0-9]+: 00000000:1F9C [0-9A-F:]+ 0A ' /proc/net/tcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
 
   # Wildcard DNS for worker hostnames: resolves *.${WORKERS_DOMAIN:-workers.local}
   # to 127.0.0.1 so a browser can reach any registered worker hostname at the
@@ -500,6 +570,12 @@ services:
   worker-dns:
     image: coredns/coredns:1.12.2
     restart: unless-stopped
+    # No healthcheck, deliberately: the coredns image is distroless — the
+    # server binary is the only executable inside, so no probe command could
+    # exec at all (verified: not even /bin/sh). Health therefore means
+    # running-state only in the convergence gates; a wedged CoreDNS still
+    # surfaces honestly as worker-hostname resolution failure, and the
+    # resolver is a local-dev convenience rather than tenant-path critical.
     command: ['-conf', '/Corefile']
     environment:
       WORKERS_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
@@ -735,6 +811,14 @@ services:
     # verified patch release, never a floating tag.
     image: ${TRAEFIK_IMAGE:-traefik:v3.7.20}
     restart: unless-stopped
+    # No healthcheck, deliberately. The rendered static config enables no
+    # ping/health endpoint (adding one is tls-render surface, not a compose
+    # concern), and the entrypoint listeners are Go dual-stack sockets: they
+    # appear in /proc/net/tcp6 on ipv6-enabled kernels but /proc/net/tcp
+    # where ipv6 is disabled, so a socket grep cannot be pinned without
+    # environment-dependent false negatives — a wrong probe here would fail
+    # tls updates inside the updater convergence gate, which is strictly
+    # worse than the running-state signal.
     # The rendered static config is the single source of truth — exactly
     # one flag, no duplicated entrypoint/provider/resolver/log CLI flags.
     command: ['--configFile=/etc/traefik/traefik.yml']
