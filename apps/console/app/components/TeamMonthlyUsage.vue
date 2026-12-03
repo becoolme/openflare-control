@@ -33,13 +33,32 @@ const { data, status, error, refresh } = await useAsyncData(
   () => consoleApi<Usage>(base.value + '/usage?month=' + encodeURIComponent(month.value)),
   { server: false }
 )
-const fields: { key: Metric; setting: LimitKey; label: string }[] = [
-  { key: 'requests', setting: 'requestsMonth', label: 'Requests' },
-  { key: 'cpuMs', setting: 'cpuMsMonth', label: 'CPU (ms)' },
-  { key: 'currentWorkers', setting: 'workersMax', label: 'Workers now' },
+// `label` names the threshold input (entered in raw units); `heading` names
+// the table row, whose values are shown compactly (CPU ms as s / min / h).
+const fields: {
+  key: Metric
+  setting: LimitKey
+  label: string
+  heading: string
+  kind: 'count' | 'duration'
+}[] = [
+  {
+    key: 'requests',
+    setting: 'requestsMonth',
+    label: 'Requests',
+    heading: 'Requests',
+    kind: 'count',
+  },
+  { key: 'cpuMs', setting: 'cpuMsMonth', label: 'CPU (ms)', heading: 'CPU time', kind: 'duration' },
+  {
+    key: 'currentWorkers',
+    setting: 'workersMax',
+    label: 'Workers now',
+    heading: 'Workers now',
+    kind: 'count',
+  },
 ]
 const flags = { near: 'Near limit', at_limit: 'At limit', over: 'Over limit', below: '' }
-const format = (n: string | null) => (n === null ? '—' : BigInt(n).toLocaleString())
 const utc = (date: string) => new Date(date).toISOString().slice(0, 19).replace('T', ' ')
 const editing = ref(false)
 const saving = ref(false)
@@ -121,11 +140,12 @@ async function save() {
           >
           <tbody
             ><tr v-for="f in fields" :key="f.key">
-              <th scope="row">{{ f.label }}</th><td>{{
-                data[f.key].used === null ? 'No samples' : format(data[f.key].used)
-              }}</td>
+              <th scope="row">{{ f.heading }}</th><td
+                ><template v-if="data[f.key].used === null">No samples</template
+                ><UiNum v-else :value="data[f.key].used" :kind="f.kind"
+              /></td>
               <td
-                >{{ format(data[f.key].limit) }}
+                ><UiNum :value="data[f.key].limit" :kind="f.kind" />
                 <strong v-if="data[f.key].status && flags[data[f.key].status!]" class="flag">{{
                   flags[data[f.key].status!]
                 }}</strong></td
@@ -145,7 +165,7 @@ async function save() {
           ><table class="tbl"
             ><thead
               ><tr
-                ><th>Worker</th><th>Cell</th><th>Requests</th><th>Errors</th><th>Egress (bytes)</th
+                ><th>Worker</th><th>Cell</th><th>Requests</th><th>Errors</th><th>Egress</th
                 ><th>Cron</th></tr
               ></thead
             >
@@ -153,14 +173,10 @@ async function save() {
               ><tr v-for="w in data.workers" :key="w.cellId + ':' + w.workerId"
                 ><td>{{ w.workerId }}</td
                 ><td>{{ w.cellId }}</td
-                ><td>{{ format(w.requests) }}</td
-                ><td>{{ format(w.errors) }}</td
-                ><td>{{ format(w.responseBytes) }}</td
-                ><td>{{ format(w.cronInvocations) }}</td></tr
-              ></tbody
-            ></table
-          ></div
-        >
+                ><td><UiNum :value="w.requests" /></td><td><UiNum :value="w.errors" /></td
+                ><td><UiNum :value="w.responseBytes" kind="bytes" /></td
+                ><td><UiNum :value="w.cronInvocations" /></td></tr></tbody></table
+        ></div>
       </details>
       <details v-if="Object.keys(data.subrequests).length"
         ><summary>Subrequests by kind</summary>
@@ -170,10 +186,8 @@ async function save() {
           ><tbody
             ><tr v-for="(n, k) in data.subrequests" :key="k"
               ><td>{{ k }}</td
-              ><td>{{ format(n) }}</td></tr
-            ></tbody
-          ></table
-        >
+              ><td><UiNum :value="n" /></td></tr></tbody
+        ></table>
       </details>
       <UiButton v-if="canEdit && !editing" size="sm" @click="edit">Edit thresholds</UiButton>
       <form v-if="canEdit && editing" @submit.prevent="save">

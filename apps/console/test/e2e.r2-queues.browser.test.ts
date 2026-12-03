@@ -568,7 +568,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await stats.getByRole('button', { name: 'Scan bucket' }).click()
     await expect
       .poll(() => stats.textContent(), { timeout: 15_000 })
-      .toMatch(/5 objects ·\s+38 bytes/)
+      .toMatch(/5 objects ·\s+38 B ·/)
     await cell.waitFor((o) => o.kind === 'R2_STATS')
     expect(await stats.textContent()).toMatch(/Class A [1-9]/)
     await page.context().close()

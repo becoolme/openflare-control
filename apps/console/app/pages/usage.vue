@@ -54,15 +54,6 @@ const totals = computed(() => ({
 }))
 const maxRequests = computed(() => Math.max(1, ...workers.value.map((w) => w.requests)))
 
-function fmtBytes(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
-}
-function fmtInt(n: number): string {
-  return n.toLocaleString('en-US')
-}
 function splitWorker(id: string): { team: string; name: string } {
   const idx = id.indexOf(':')
   return idx < 0 ? { team: '', name: id } : { team: id.slice(0, idx), name: id.slice(idx + 1) }
@@ -90,10 +81,10 @@ function errorRate(w: UsageWorker): string {
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px">
-      <UiMetricCard label="Requests"><template #value>{{ pending ? '…' : fmtInt(totals.requests) }}</template></UiMetricCard>
-      <UiMetricCard label="Errors" :value-style="totals.errors ? 'color: var(--err)' : ''"><template #value>{{ pending ? '…' : fmtInt(totals.errors) }}</template></UiMetricCard>
-      <UiMetricCard label="Egress"><template #value>{{ pending ? '…' : fmtBytes(totals.responseBytes) }}</template></UiMetricCard>
-      <UiMetricCard label="Cron invocations"><template #value>{{ pending ? '…' : fmtInt(totals.cronInvocations) }}</template></UiMetricCard>
+      <UiMetricCard label="Requests"><template #value><UiNum v-if="!pending" :value="totals.requests" /><template v-else>…</template></template></UiMetricCard>
+      <UiMetricCard label="Errors" :value-style="totals.errors ? 'color: var(--err)' : ''"><template #value><UiNum v-if="!pending" :value="totals.errors" /><template v-else>…</template></template></UiMetricCard>
+      <UiMetricCard label="Egress"><template #value><UiNum v-if="!pending" :value="totals.responseBytes" kind="bytes" /><template v-else>…</template></template></UiMetricCard>
+      <UiMetricCard label="Cron invocations"><template #value><UiNum v-if="!pending" :value="totals.cronInvocations" /><template v-else>…</template></template></UiMetricCard>
     </div>
 
     <div class="card">
@@ -119,12 +110,12 @@ function errorRate(w: UsageWorker): string {
                 <span class="mono dim" style="font-size: 11.5px">{{ splitWorker(w.workerId).team }}</span>
               </div>
             </td>
-            <td class="mono" style="text-align: right">{{ fmtInt(w.requests) }}</td>
-            <td class="mono" style="text-align: right" :style="w.errors ? 'color: var(--err)' : ''">{{ fmtInt(w.errors) }}</td>
+            <td class="mono" style="text-align: right"><UiNum :value="w.requests" /></td>
+            <td class="mono" style="text-align: right" :style="w.errors ? 'color: var(--err)' : ''"><UiNum :value="w.errors" /></td>
             <td class="mono" style="text-align: right">{{ errorRate(w) }}</td>
-            <td class="mono" style="text-align: right">{{ fmtBytes(w.requestBytes) }}</td>
-            <td class="mono" style="text-align: right">{{ fmtBytes(w.responseBytes) }}</td>
-            <td class="mono" style="text-align: right">{{ fmtInt(w.cronInvocations) }}</td>
+            <td class="mono" style="text-align: right"><UiNum :value="w.requestBytes" kind="bytes" /></td>
+            <td class="mono" style="text-align: right"><UiNum :value="w.responseBytes" kind="bytes" /></td>
+            <td class="mono" style="text-align: right"><UiNum :value="w.cronInvocations" /></td>
             <td>
               <div style="height: 6px; border-radius: 3px; background: var(--b1); overflow: hidden; min-width: 80px">
                 <div style="height: 100%; background: var(--accent); border-radius: 3px" :style="{ width: `${Math.max(2, (w.requests / maxRequests) * 100)}%` }"></div>

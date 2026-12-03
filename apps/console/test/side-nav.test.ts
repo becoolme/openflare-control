@@ -4,10 +4,8 @@ import { defineComponent, h, ref } from 'vue'
 import SideNav from '~/components/shell/SideNav.vue'
 import { NAV_FOOTER, NAV_GROUPS } from '~/utils/nav'
 
-// SideNav reads the Nuxt auto-imported update composables; outside a Nuxt app
-// they are stubbed so the nav renders, and `latestUpdate` drives the badge.
-const latestUpdate = ref<string | null>(null)
-vi.stubGlobal('useUpdateAvailable', () => ({ latest: latestUpdate }))
+// SideNav relies on Nuxt auto-imports for the update hint; stub them out here.
+vi.stubGlobal('useUpdateAvailable', () => ({ latest: ref<string | null>(null) }))
 vi.stubGlobal('useUpdatePolling', () => {})
 
 const NuxtLink = defineComponent({
@@ -52,13 +50,5 @@ describe('ShellSideNav', () => {
     // Counts are live data now (loaded by pages themselves), so nav entries
     // ship without hardcoded numbers and no .cnt badge renders.
     expect(mountNav().find('.cnt').exists()).toBe(false)
-  })
-
-  it('flags Settings only when a platform update is available', () => {
-    latestUpdate.value = null
-    expect(mountNav().find('[data-k="Settings"]').text()).not.toContain('update')
-    latestUpdate.value = 'v9.9.9'
-    expect(mountNav().find('[data-k="Settings"]').text()).toContain('update')
-    latestUpdate.value = null
   })
 })

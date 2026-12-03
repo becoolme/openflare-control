@@ -18,7 +18,7 @@ describe('metrics failure honesty', () => {
     const src = read('workers/[name]/index.vue')
     expect(src).toContain('error: metricsError')
     expect(src).toContain('metricsUnavailable')
-    expect(src).toContain("metricsUnavailable ? '—' : workerMetrics?.requests ?? 0")
+    expect(src).toContain('<UiNum v-else :value="workerMetrics?.requests ?? 0" />')
     expect(src).toContain('metrics unavailable')
   })
 })

@@ -17,12 +17,6 @@ const { data, pending, error } = await useAsyncData(
 const classes = computed(() => data.value?.classes ?? [])
 const statsByClass = ref<Record<string, DoStatsInfo>>({})
 let statsSeq = 0
-const formatBytes = (n: number | null | undefined) => {
-  if (n === null || n === undefined) return '—'
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MiB`
-}
 function total(field: 'instances'|'storageBytes') {
   if (!data.value || pending.value || error.value) return null
   let count=0
@@ -91,9 +85,9 @@ const filtered = computed(() => {
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard label="Classes"><template #value>{{ classes.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Instances"><template #value>{{ totalInstances ?? '—' }}</template><UiMetricFoot>{{ formatBytes(totalStorage) }} on disk</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Instances"><template #value><UiNum :value="totalInstances" /></template><UiMetricFoot><UiNum :value="totalStorage" kind="bytes" /> on disk</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Active now"><template #value>—</template><UiMetricFoot>the runtime has no liveness index</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Storage"><template #value>{{ formatBytes(totalStorage) }}</template><UiMetricFoot>all declared class dirs</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Storage"><template #value><UiNum :value="totalStorage" kind="bytes" /></template><UiMetricFoot>all declared class dirs</UiMetricFoot></UiMetricCard>
     </div>
 
     <section class="card" style="padding: 0">
@@ -118,7 +112,7 @@ const filtered = computed(() => {
             <td><UiBadge tone="neu" dot>{{ c.enableSql ? 'SQLite' : 'KV' }}</UiBadge></td>
             <td class="num" style="text-align: right">{{ statsByClass[c.workerId + ':' + c.className]?.instances ?? '—' }}</td>
             <td class="num dim" style="text-align: right">—</td>
-            <td class="num dim" style="text-align: right">{{ formatBytes(statsByClass[c.workerId + ':' + c.className]?.storageBytes) }}</td>
+            <td class="num dim" style="text-align: right"><UiNum :value="statsByClass[c.workerId + ':' + c.className]?.storageBytes" kind="bytes" /></td>
             <td class="num muted">{{ statsByClass[c.workerId + ':' + c.className]?.sampledAt ? new Date(statsByClass[c.workerId + ':' + c.className]!.sampledAt!).toLocaleTimeString() : 'waiting' }}</td>
             <td style="text-align: right"><NuxtLink :to="`/durable-objects/${encodeURIComponent(c.className)}?workerId=${encodeURIComponent(c.workerId)}`"><UiIcon name="chevr" /></NuxtLink></td>
           </tr>

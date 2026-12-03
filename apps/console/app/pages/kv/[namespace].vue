@@ -166,7 +166,6 @@ async function copyId() {
   await navigator.clipboard.writeText(ns.value.namespace_id)
   useToasts().ok('namespace id copied')
 }
-const fmtBytes = (n?: number) => (n === undefined ? '—' : n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KiB`)
 </script>
 
 <template><div class="wrap pg-kv" style="display: flex; flex-direction: column; gap: 18px">
@@ -210,7 +209,7 @@ const fmtBytes = (n?: number) => (n === undefined ? '—' : n < 1024 ? `${n} B` 
           <tr v-else-if="keys.length === 0 && !nextCursor"><td colspan="4" class="muted" style="padding: 16px">No keys{{ appliedPrefix ? ` with prefix "${appliedPrefix}"` : '' }}.</td></tr>
           <tr v-for="k in keys" :key="k.name">
             <td><a href="#" class="mono" style="color: var(--accent)" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
-            <td class="num dim" style="text-align: right">{{ fmtBytes(k.bytes) }}</td>
+            <td class="num dim" style="text-align: right"><UiNum :value="k.bytes" kind="bytes" /></td>
             <td class="sm">{{ k.expiration ? new Date(k.expiration * 1000).toLocaleString() : '—' }}</td>
             <td style="text-align: right">
               <UiButton variant="secondary" size="sm" :disabled="deleting === k.name" @click="deleteKey(k.name)">{{ deleting === k.name ? 'Deleting…' : 'Delete' }}</UiButton>

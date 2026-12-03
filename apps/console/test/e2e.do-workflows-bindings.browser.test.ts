@@ -893,7 +893,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await expect.poll(() => history.textContent(), T).toContain('No samples in this period')
     const stats = page.getByRole('region', { name: 'Bucket statistics' })
     await stats.getByRole('button', { name: 'Scan bucket' }).click()
-    await expect.poll(() => stats.textContent(), T).toMatch(/7 objects\s*·\s*2,048 bytes/)
+    await expect.poll(() => stats.textContent(), T).toMatch(/7 objects\s*·\s*2\.0 KiB/)
     const scan = await cell.waitFor((op) => op.kind === 'R2_STATS')
     expect(scan.payload).toMatchObject({ tenantId: team })
     await expect.poll(() => history.textContent(), T).toMatch(/Last sample · [^·]* UTC · 7\b/)

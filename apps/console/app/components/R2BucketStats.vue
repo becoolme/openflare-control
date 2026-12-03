@@ -39,17 +39,17 @@ onMounted(() => load(false))
     <p v-if="error || stats?.error" role="alert">{{ error || stats?.error }}</p>
     <template v-if="stats">
       <p v-if="stats.sampledAt">
-        {{ stats.truncated ? 'At least ' : '' }}{{ stats.objects?.toLocaleString() }} objects ·
-        {{ stats.truncated ? 'at least ' : '' }}{{ stats.sizeBytes?.toLocaleString() }} bytes ·
+        {{ stats.truncated ? 'At least ' : '' }}<UiNum :value="stats.objects" /> objects ·
+        {{ stats.truncated ? 'at least ' : '' }}<UiNum :value="stats.sizeBytes" kind="bytes" /> ·
         <time :datetime="stats.sampledAt">{{ new Date(stats.sampledAt).toLocaleString() }}</time>
         <span v-if="stats.stale"> · Stale</span>
       </p>
       <p v-else>No sample yet</p>
       <p v-if="stats.pending" role="status">Scan pending on cell</p>
       <p class="muted"
-        >Management operations · 24h · Class A {{ stats.classAOps.toLocaleString() }} · Class B
-        {{ stats.classBOps.toLocaleString() }}</p
-      >
+        >Management operations · 24h · Class A <UiNum :value="stats.classAOps" /> · Class B
+        <UiNum :value="stats.classBOps"
+      /></p>
     </template>
   </section>
   <ResourceMetricHistory kind="r2" :path="path + '/stats'" :refresh-key="stats?.sampledAt" />
