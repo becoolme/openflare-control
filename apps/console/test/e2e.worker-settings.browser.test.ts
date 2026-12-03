@@ -32,7 +32,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
     expect(res.status, `${method} ${path}: ${JSON.stringify(res.body).slice(0, 300)}`).toBeLessThan(
       300
     )
-    return res.body.data as never as Record<string, any>
+    return res.body.data as never as Record<string, unknown>
   }
   async function createWorker(name: string, deploy = false) {
     await ok('POST', `${root}/workers`, { teamId: team, name })
@@ -96,7 +96,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
     const response = await posted
     expect(response.status(), await response.text()).toBe(201)
     await dialog.waitFor({ state: 'hidden' })
-    return (await response.json()).data.version as Record<string, any>
+    return (await response.json()).data.version as Record<string, unknown>
   }
 
   /* ------------------------------------------------------------------ */
