@@ -707,6 +707,15 @@ services:
       - source: ${OPENFLARE_TRAEFIK_DYNAMIC_DIR:-/var/lib/openflare/config/traefik-dynamic}
         target: /dynamic-out
         type: bind
+    healthcheck:
+      # The plane image's Dockerfile healthcheck probes :8787/healthz, but this
+      # entrypoint is the materializer poller — it serves no HTTP, so the
+      # inherited probe fails forever and the container reads unhealthy while
+      # working fine, poisoning update convergence waits. Process-alive check
+      # only, consistent with backup-runner: a wedged poller still fails the
+      # drill that matters (custom-domain routes stop converging).
+      test: ['CMD-SHELL', 'test -d /proc/1']
+      interval: 30s
 
   #   dynamic routes -> $OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml
   # Both bind mounts use create_host_path: false, so a missing render
