@@ -36,6 +36,7 @@ const loadError = ref<string | null>(null)
 const checkError = ref<string | null>(null)
 const pollError = ref<string | null>(null)
 const confirmOpen = ref(false)
+const successOpen = ref(false)
 const confirmText = ref('')
 const toasts = useToasts()
 
@@ -302,6 +303,7 @@ async function refreshStatus() {
       void pollJob(summary.id)
     } else if (!active && job.value?.id !== summary.id) {
       job.value = { ...summary, log: [] }
+      maybeCelebrateUpdate(summary)
     }
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : String(error)
@@ -358,6 +360,7 @@ async function pollJob(jobId: string) {
       job.value = found.job
       if (found.job.status === 'SUCCEEDED') {
         toasts.ok(`platform updated to ${found.job.targetVersion}`)
+        maybeCelebrateUpdate(found.job)
         stopPolling()
         await refreshStatus()
         return
@@ -376,6 +379,36 @@ async function pollJob(jobId: string) {
     pollTimer = setTimeout(tick, 1500)
   }
   void tick()
+}
+
+// A finished upgrade is easy to miss when the operator is not watching the
+// job card at the right second: surface one prominent dialog per succeeded
+// job, whether the success is observed live through polling or discovered
+// on a later visit. Dismissal is remembered per job so the dialog never
+// nags twice for the same upgrade.
+function celebratedKey(jobId: string) {
+  return `openflare-update-celebrated-${jobId}`
+}
+
+function maybeCelebrateUpdate(found: { id: string; status: string }) {
+  if (found.status !== 'SUCCEEDED') return
+  try {
+    if (window.localStorage.getItem(celebratedKey(found.id))) return
+  } catch {
+    // storage can be unavailable (private mode) — the dialog simply reappears
+  }
+  successOpen.value = true
+}
+
+function dismissSuccess() {
+  if (job.value) {
+    try {
+      window.localStorage.setItem(celebratedKey(job.value.id), '1')
+    } catch {
+      // best-effort persistence only
+    }
+  }
+  successOpen.value = false
 }
 
 function reloadConsole() {
@@ -480,7 +513,7 @@ onBeforeUnmount(stopPolling)
           </span>
           <span>{{ progress }}%</span>
         </div>
-        <UiBanner v-if="platformJob.error" tone="err" icon="warn" style="margin-top: 10px">{{ platformJob.error }}</UiBanner>
+        <UiErrorDetail v-if="platformJob.error" :error="platformJob.error" style="margin-top: 10px" />
         <UiBanner v-else-if="pollError && jobActive" tone="info" icon="redo" style="margin-top: 10px">
           Console is reconnecting while containers are recreated…
         </UiBanner>
@@ -527,7 +560,7 @@ onBeforeUnmount(stopPolling)
           <UiBadge :tone="edgeModeJob.status === 'SUCCEEDED' ? 'ok' : edgeModeJob.status === 'FAILED' || edgeModeJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ edgeModeJob.status }}</UiBadge>
           <span class="muted" style="font-size: 12.5px">switching to {{ edgeModeJob.edgeModeTarget }} · step {{ edgeModeJob.step }}</span>
         </div>
-        <UiBanner v-if="edgeModeJob.error" tone="err" icon="warn" style="margin-top: 10px">{{ edgeModeJob.error }}</UiBanner>
+        <UiErrorDetail v-if="edgeModeJob.error" :error="edgeModeJob.error" style="margin-top: 10px" />
         <pre v-if="edgeModeJob.log?.length" class="update-log">{{ edgeModeJob.log.join('\n') }}</pre>
       </div>
     </section>
@@ -558,6 +591,27 @@ onBeforeUnmount(stopPolling)
     />
 
     <Teleport to="body">
+      <div v-if="successOpen && platformJob" class="dlg-backdrop" @click.self="dismissSuccess">
+        <div class="dlg" role="alertdialog" aria-label="Update complete" style="width: 440px">
+          <div style="padding: 20px 18px 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
+            <span class="success-badge"><UiIcon name="check" :size="26" /></span>
+            <div style="font-weight: 700; font-size: 17px">Update complete</div>
+            <div class="muted" style="font-size: 13.5px">
+              The platform is now running <span class="mono" style="font-weight: 600">{{ platformJob.targetVersion }}</span>.
+            </div>
+          </div>
+          <div style="padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px">
+            <p class="muted" style="font-size: 13px; margin: 0; text-align: center">
+              The console container was recreated during the upgrade — reload to pick up the latest interface.
+            </p>
+            <div style="display: flex; justify-content: center; gap: 8px">
+              <UiButton variant="secondary" type="button" @click="dismissSuccess">Later</UiButton>
+              <UiButton variant="primary" type="button" @click="reloadConsole">Reload console</UiButton>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div v-if="confirmOpen" class="dlg-backdrop" @click.self="confirmOpen = false">
         <div class="dlg" role="alertdialog" aria-label="Upgrade platform" style="width: 470px">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">
@@ -653,5 +707,16 @@ onBeforeUnmount(stopPolling)
   font-size: 11.5px;
   line-height: 1.5;
   white-space: pre-wrap;
+}
+.success-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--ok-bg, rgba(46, 160, 67, 0.15));
+  color: var(--ok, #3fb950);
+  border: 1px solid var(--ok, #3fb950);
 }
 </style>
