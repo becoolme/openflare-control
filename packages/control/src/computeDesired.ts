@@ -179,6 +179,9 @@ export interface WorkerDesired {
    * entirely when empty so old cells (deny_unknown_fields) keep
    * accepting non-DO snapshots. */
   readonly durableObjectClasses?: readonly Record<string, unknown>[]
+  /** M2.2: container-enabled DO classes. Omitted when empty so old cells
+   * keep accepting non-container snapshots. */
+  readonly containers?: readonly Record<string, unknown>[]
   /** W2: declared workflows → engine-DO binding + durableObject
    * namespace in capnp. Optional: omitted when empty so old cells
    * (deny_unknown_fields) keep accepting non-workflow snapshots —
@@ -188,6 +191,54 @@ export interface WorkerDesired {
    * for deterministic "most recently changed first" budget eviction
    * (T11/F1). Optional only so legacy test fixtures keep compiling. */
   readonly changedAt?: Date
+}
+
+function validContainerImageReference(value: string): boolean {
+  if (
+    value.length === 0 ||
+    Buffer.byteLength(value, 'utf8') > 512 ||
+    value.includes('://') ||
+    [...value].some((ch) => {
+      const c = ch.charCodeAt(0)
+      return c <= 0x20 || c === 0x7f || ch === '"' || ch === '\\'
+    })
+  ) {
+    return false
+  }
+  const parts = value.split('@')
+  if (parts.length !== 2 || parts[0]!.length === 0) return false
+  return /^sha256:[0-9a-f]{64}$/.test(parts[1]!)
+}
+
+function validContainerImageName(value: string): boolean {
+  return (
+    value.length > 0 &&
+    Buffer.byteLength(value, 'utf8') <= 128 &&
+    [...value].every((ch) => {
+      const c = ch.charCodeAt(0)
+      return c >= 0x20 && c !== 0x7f
+    })
+  )
+}
+
+function validContainerInstance(
+  value: unknown
+): value is { vcpu: number; memoryMib: number; diskMb: number } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const row = value as Record<string, unknown>
+  if (!Object.keys(row).every((key) => ['vcpuMicros', 'memoryMib', 'diskMb'].includes(key)))
+    return false
+  return (
+    Number.isInteger(row.vcpuMicros) &&
+    (row.vcpuMicros as number) >= 62_500 &&
+    (row.vcpuMicros as number) <= 4_000_000 &&
+    Number.isInteger(row.memoryMib) &&
+    (row.memoryMib as number) >= 256 &&
+    (row.memoryMib as number) <= 12_288 &&
+    Number.isInteger(row.diskMb) &&
+    (row.diskMb as number) >= 2_000 &&
+    (row.diskMb as number) <= 20_000
+  )
 }
 
 /** Validate one `run_worker_first` rule set, mirroring the runtime validator. */
@@ -1217,6 +1268,125 @@ export function buildComputeDesiredPayload(input: {
           })
         if (durableObjectClasses.length > 64) throw invalid('durableObjectClasses capacity')
 
+        // M2.2: containers — same invariants as the Rust validator. The
+        // signed wire carries immutable digest references only and never
+        // carries Docker privileges, rollout policy, or sizing fields.
+        const declaredClassRows = new Map(
+          (worker.durableObjectClasses ?? []).map((c) => [c.className, c] as const)
+        )
+        const seenContainerClasses = new Set<string>()
+        if ((worker.containers ?? []).length > 32) throw invalid('containers capacity')
+        const containers = [...(worker.containers ?? [])]
+          .sort((a, b) => (a.className < b.className ? -1 : a.className > b.className ? 1 : 0))
+          .map((c) => {
+            for (const key of Object.keys(c)) {
+              if (
+                ![
+                  'className',
+                  'schedulingPolicy',
+                  'instance',
+                  'maxInstances',
+                  'imageName',
+                  'imageCredentialRef',
+                  'namedImages',
+                ].includes(key)
+              ) {
+                throw invalid('containers unknown field')
+              }
+            }
+            if (!validDoClassName(c.className)) throw invalid('containers.className')
+            if (seenContainerClasses.has(c.className)) throw invalid('containers.className')
+            seenContainerClasses.add(c.className)
+            const declared = declaredClassRows.get(c.className)
+            if (!declared || declared.enableSql !== true) throw invalid('containers.className')
+            if (c.schedulingPolicy === 'default') {
+              if (typeof c.imageName !== 'string' || !validContainerImageReference(c.imageName)) {
+                throw invalid('containers.imageName')
+              }
+              if (
+                c.imageCredentialRef !== undefined &&
+                (typeof c.imageCredentialRef !== 'string' ||
+                  !validVrtIdentifier(c.imageCredentialRef, 128))
+              ) {
+                throw invalid('containers.imageCredentialRef')
+              }
+              if ((c.namedImages ?? []).length > 0) throw invalid('containers.namedImages')
+              if (c.instance !== undefined && !validContainerInstance(c.instance)) {
+                throw invalid('containers.instance')
+              }
+              if (
+                c.maxInstances !== undefined &&
+                (!Number.isInteger(c.maxInstances) || c.maxInstances < 0 || c.maxInstances > 1024)
+              ) {
+                throw invalid('containers.maxInstances')
+              }
+              return {
+                className: c.className,
+                schedulingPolicy: c.schedulingPolicy,
+                ...(c.maxInstances !== undefined ? { maxInstances: c.maxInstances } : {}),
+                ...(c.instance !== undefined
+                  ? {
+                      instance: {
+                        vcpuMicros: c.instance.vcpuMicros,
+                        memoryMib: c.instance.memoryMib,
+                        diskMb: c.instance.diskMb,
+                      },
+                    }
+                  : {}),
+                imageName: c.imageName,
+                ...(c.imageCredentialRef !== undefined
+                  ? { imageCredentialRef: c.imageCredentialRef }
+                  : {}),
+              }
+            }
+            if (c.schedulingPolicy !== 'durable_object')
+              throw invalid('containers.schedulingPolicy')
+            if (c.imageName !== undefined) throw invalid('containers.imageName')
+            if (c.imageCredentialRef !== undefined) throw invalid('containers.imageCredentialRef')
+            if (c.instance !== undefined) throw invalid('containers.instance')
+            if (c.maxInstances !== undefined) throw invalid('containers.maxInstances')
+            if ((c.namedImages ?? []).length > 100) throw invalid('containers.namedImages capacity')
+            const named = [...(c.namedImages ?? [])]
+              .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+              .map((image) => {
+                for (const key of Object.keys(image)) {
+                  if (!['name', 'image', 'credentialRef'].includes(key)) {
+                    throw invalid('containers.namedImages')
+                  }
+                }
+                if (!validContainerImageName(image.name)) {
+                  throw invalid('containers.namedImages.name')
+                }
+                if (!validContainerImageReference(image.image)) {
+                  throw invalid('containers.namedImages.image')
+                }
+                if (
+                  image.credentialRef !== undefined &&
+                  (typeof image.credentialRef !== 'string' ||
+                    !validVrtIdentifier(image.credentialRef, 128))
+                ) {
+                  throw invalid('containers.namedImages.credentialRef')
+                }
+                return {
+                  name: image.name,
+                  image: image.image,
+                  ...(image.credentialRef !== undefined
+                    ? { credentialRef: image.credentialRef }
+                    : {}),
+                }
+              })
+            if (named.length > 100) throw invalid('containers.namedImages capacity')
+            if (new Set(named.map((image) => image.name)).size !== named.length) {
+              throw invalid('containers.namedImages.name')
+            }
+            return {
+              className: c.className,
+              schedulingPolicy: c.schedulingPolicy,
+              ...(named.length ? { namedImages: named } : {}),
+            }
+          })
+        if (containers.length > 32) throw invalid('containers capacity')
+
         // W2: declared workflows — validated like the Rust
         // `validate_workflows` (name ^[A-Za-z0-9_-]{1,64}$, binding /
         // class_name JS ident <=64, uniqueKey exactly-64 lower-hex,
@@ -1357,6 +1527,7 @@ export function buildComputeDesiredPayload(input: {
           // capnp fields are meaningless to an old binary). New cells
           // read old snapshots fine (`#[serde(default)]`).
           ...(durableObjectClasses.length ? { durableObjectClasses } : {}),
+          ...(containers.length ? { containers } : {}),
           ...(workflows.length ? { workflows } : {}),
         })
         workerIds.add(worker.workerId)

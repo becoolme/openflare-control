@@ -148,3 +148,195 @@ describe('compute.desired validation and eviction', () => {
     expect(built.payload.deletions).toHaveLength(1)
   })
 })
+
+describe('containers wire emission', () => {
+  const key = 'a'.repeat(64)
+  const image = `registry.example.com/vrt/app@sha256:${'c'.repeat(64)}`
+  const containerView = (over: Partial<VrtCellWorkerView> = {}) =>
+    view({
+      durableObjectClasses: [{ className: 'Counter', uniqueKey: key, enableSql: true }],
+      containers: [{ className: 'Counter', schedulingPolicy: 'default', imageName: image }],
+      ...over,
+    })
+
+  it('emits typed digest-pinned containers only for SQLite DO classes', () => {
+    const built = build([containerView()])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers[0]!.containers).toEqual([
+      { className: 'Counter', schedulingPolicy: 'default', imageName: image },
+    ])
+  })
+
+  it('emits bounded default-policy maxInstances and rejects invalid or durable-object values', () => {
+    const built = build([
+      containerView({
+        containers: [
+          { className: 'Counter', schedulingPolicy: 'default', imageName: image, maxInstances: 7 },
+        ],
+      }),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers[0]!.containers).toEqual([
+      { className: 'Counter', schedulingPolicy: 'default', imageName: image, maxInstances: 7 },
+    ])
+
+    for (const containers of [
+      [{ className: 'Counter', schedulingPolicy: 'default', imageName: image, maxInstances: -1 }],
+      [{ className: 'Counter', schedulingPolicy: 'default', imageName: image, maxInstances: 1025 }],
+      [{ className: 'Counter', schedulingPolicy: 'default', imageName: image, maxInstances: 1.5 }],
+      [{ className: 'Counter', schedulingPolicy: 'durable_object', maxInstances: 1 }],
+    ] as const) {
+      const rejected = build([containerView({ containers: containers as never })])
+      expect(rejected.payload.tenants[0]!.workers).toEqual([])
+      expect(rejected.excluded).toHaveLength(1)
+    }
+  })
+
+  it('omits the field when empty and rejects mutable or undeclared linkage', () => {
+    expect(JSON.stringify(build([view()]).payload)).not.toContain('containers')
+    for (const containers of [
+      [{ className: 'Ghost', schedulingPolicy: 'default', imageName: image }],
+      [
+        {
+          className: 'Counter',
+          schedulingPolicy: 'default',
+          imageName: 'registry.example.com/vrt/app:latest',
+        },
+      ],
+      [
+        {
+          className: 'Counter',
+          schedulingPolicy: 'default',
+          // Rust validates the 512-byte cap in bytes; UTF-16 length alone
+          // must not let an oversized non-ASCII reference through.
+          imageName: `${'镜'.repeat(170)}@sha256:${'c'.repeat(64)}`,
+        },
+      ],
+    ] as const) {
+      const built = build([containerView({ containers: containers as never })])
+      expect(built.payload.tenants[0]!.workers).toEqual([])
+      expect(built.excluded).toHaveLength(1)
+    }
+  })
+
+  it('canonicalizes named images and rejects duplicate names', () => {
+    const namedImages = [
+      { name: 'z', image },
+      { name: 'a', image },
+    ]
+    const built = build([
+      containerView({
+        containers: [{ className: 'Counter', schedulingPolicy: 'durable_object', namedImages }],
+      }),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(
+      (
+        built.payload.tenants[0]!.workers[0]!.containers as readonly {
+          namedImages: readonly { name: string }[]
+        }[]
+      )[0]!.namedImages.map((x) => x.name)
+    ).toEqual(['a', 'z'])
+
+    const dup = build([
+      containerView({
+        containers: [
+          {
+            className: 'Counter',
+            schedulingPolicy: 'durable_object',
+            namedImages: [
+              { name: 'a', image },
+              { name: 'a', image },
+            ],
+          },
+        ],
+      }),
+    ])
+    expect(dup.excluded).toHaveLength(1)
+
+    const oversizedUtf8Name = build([
+      containerView({
+        containers: [
+          {
+            className: 'Counter',
+            schedulingPolicy: 'durable_object',
+            namedImages: [{ name: '镜'.repeat(43), image }],
+          },
+        ],
+      }),
+    ])
+    expect(oversizedUtf8Name.excluded).toHaveLength(1)
+  })
+  it('emits and validates signed registry credential provenance narrowly', () => {
+    const built = build([
+      containerView({
+        containers: [
+          {
+            className: 'Counter',
+            schedulingPolicy: 'default',
+            imageName: image,
+            imageCredentialRef: 'platform-runtime-images',
+          },
+        ],
+      }),
+    ])
+    expect(built.excluded).toEqual([])
+    expect(built.payload.tenants[0]!.workers[0]!.containers).toEqual([
+      {
+        className: 'Counter',
+        schedulingPolicy: 'default',
+        imageName: image,
+        imageCredentialRef: 'platform-runtime-images',
+      },
+    ])
+
+    const named = build([
+      containerView({
+        containers: [
+          {
+            className: 'Counter',
+            schedulingPolicy: 'durable_object',
+            namedImages: [{ name: 'img', image, credentialRef: 'platform-runtime-images' }],
+          },
+        ],
+      }),
+    ])
+    expect(named.excluded).toEqual([])
+    expect(named.payload.tenants[0]!.workers[0]!.containers).toEqual([
+      {
+        className: 'Counter',
+        schedulingPolicy: 'durable_object',
+        namedImages: [{ name: 'img', image, credentialRef: 'platform-runtime-images' }],
+      },
+    ])
+
+    for (const containers of [
+      [
+        {
+          className: 'Counter',
+          schedulingPolicy: 'default',
+          imageName: image,
+          imageCredentialRef: 'bad ref',
+        },
+      ],
+      [
+        {
+          className: 'Counter',
+          schedulingPolicy: 'durable_object',
+          imageCredentialRef: 'platform-runtime-images',
+        },
+      ],
+      [
+        {
+          className: 'Counter',
+          schedulingPolicy: 'durable_object',
+          namedImages: [{ name: 'img', image, credentialRef: 'bad ref' }],
+        },
+      ],
+    ] as const) {
+      const rejected = build([containerView({ containers: containers as never })])
+      expect(rejected.payload.tenants[0]!.workers).toEqual([])
+      expect(rejected.excluded).toHaveLength(1)
+    }
+  })
+})

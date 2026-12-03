@@ -80,6 +80,33 @@ export interface VrtDoClassView {
   readonly transferFromWorkerId?: string | null
 }
 
+/** M2.2: one container-enabled DO class in the signed runtime wire.
+ * Images are immutable digest references only; Dockerfile paths and mutable
+ * tags must be resolved by the deploy supply chain before publication. */
+export interface VrtContainerInstanceView {
+  readonly vcpuMicros: number
+  readonly memoryMib: number
+  readonly diskMb: number
+}
+
+export interface VrtContainerView {
+  readonly className: string
+  readonly schedulingPolicy: 'default' | 'durable_object'
+  readonly instance?: VrtContainerInstanceView
+  /** Default-policy application concurrency ceiling. CF default is 20;
+   * durable_object scheduling must not carry this field. */
+  readonly maxInstances?: number
+  readonly imageName?: string
+  /** Signed host-only registry credential reference for `imageName`. */
+  readonly imageCredentialRef?: string
+  readonly namedImages?: readonly {
+    readonly name: string
+    readonly image: string
+    /** Signed host-only registry credential reference for this image. */
+    readonly credentialRef?: string
+  }[]
+}
+
 export interface VrtQueueConsumerView {
   readonly queueId: string
   readonly queueName: string
@@ -167,6 +194,9 @@ export interface VrtCellWorkerView {
    * worker owns no namespace and any `durableObject` binding pointing
    * at it resolves to nothing (fail closed at validation). */
   readonly durableObjectClasses?: readonly VrtDoClassView[]
+  /** M2.2: container-enabled DO classes declared by the serving version.
+   * Absent/empty keeps pre-container snapshots byte-identical. */
+  readonly containers?: readonly VrtContainerView[]
   /** W2: workflow declarations (rows from
    * `vrt_workflow_declarations` — worker-scoped, uniqueKey stable
    * across redeploys while the name persists). Absent ⇒ the worker
