@@ -412,6 +412,15 @@ function dismissSuccess() {
 }
 
 function reloadConsole() {
+  // reloading is itself an acknowledgment of the finished upgrade — without
+  // this the celebration dialog would resurface right after the reload
+  if (job.value) {
+    try {
+      window.localStorage.setItem(celebratedKey(job.value.id), '1')
+    } catch {
+      // storage unavailable — worst case the dialog reappears once more
+    }
+  }
   window.location.reload()
 }
 

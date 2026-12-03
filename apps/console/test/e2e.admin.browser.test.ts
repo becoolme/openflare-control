@@ -614,11 +614,16 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect.poll(() => page.getByText('platform updated to v1.1.0').isVisible()).toBe(true)
       await expect.poll(() => metric('Current release').textContent()).toContain('v1.1.0')
 
-      // ---- reload console
+      // ---- reload console: a succeeded upgrade surfaces a celebration
+      // dialog whose primary action is the reload — the dialog owns the
+      // viewport, so it is the path the operator actually takes
+      const success = page.getByRole('alertdialog', { name: 'Update complete' })
+      await expect.poll(() => success.isVisible(), { timeout: 15_000 }).toBe(true)
+      await expect.poll(() => success.textContent()).toContain('v1.1.0')
       await page.evaluate(() => ((window as unknown as { __marker: number }).__marker = 1))
       await Promise.all([
         page.waitForEvent('load'),
-        jobCard.getByRole('button', { name: 'Reload console' }).click(),
+        success.getByRole('button', { name: 'Reload console' }).click(),
       ])
       await expect
         .poll(() => page.evaluate(() => (window as unknown as { __marker?: number }).__marker))
