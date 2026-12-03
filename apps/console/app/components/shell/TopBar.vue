@@ -104,7 +104,6 @@ function goFirst() {
     <slot name="logo"><ShellLogo /></slot>
     <span class="sep" aria-hidden="true">/</span>
     <label class="crumb" title="Team">
-      <span class="av" style="background: #e8e8ec">{{ (teamId ?? '?')[0]?.toUpperCase() }}</span>
       <UiSelect v-model="teamId" aria-label="Team" variant="bare">
         <option v-if="teams.length === 0" :value="null">no team</option>
         <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{
