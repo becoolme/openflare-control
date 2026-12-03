@@ -715,6 +715,19 @@ export async function performUpdate(job, store, config) {
     await git(['fetch', '--tags', 'origin'])
     const tagRef = `refs/tags/${target}^{commit}`
     await git(['rev-parse', '--verify', tagRef])
+    // Containers is opt-in through a compose overlay. A target release
+    // without it would drop the cell back onto the bridge network while the
+    // env still says containers are on; refuse before touching the checkout.
+    for (const overlay of overlays) {
+      try {
+        await git(['cat-file', '-e', `refs/tags/${target}:${overlay}`])
+      } catch {
+        throw new UpdateFailed(
+          step,
+          `release ${target} has no ${overlay} but Containers is enabled on this install (OPENFLARE_ENABLE_CONTAINERS=1); choose a newer release, or disable containers with the installer first`
+        )
+      }
+    }
 
     await log('preflight: discovering the running compose services')
     const existingServices = lines(

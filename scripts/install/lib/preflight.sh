@@ -433,7 +433,7 @@ preflight_containers() {
   local runtimes
   runtimes=$(installer_controlled_docker info --format '{{json .Runtimes}}' 2>/dev/null || true)
   if [[ $runtimes != *"\"$OPENFLARE_CONTAINER_RUNTIME\""* ]]; then
-    die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$OPENFLARE_CONTAINER_RUNTIME' runtime registered; install gVisor and run 'runsc install' then restart dockerd (see the Containers guide)"
+    die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$OPENFLARE_CONTAINER_RUNTIME' runtime registered; install gVisor, run 'runsc install', then 'systemctl reload docker' (see the Containers guide)"
   fi
   local socket=${INSTALLER_DOCKER_SOCKET_PATH:-/var/run/docker.sock}
   [[ -S $socket ]] || \
