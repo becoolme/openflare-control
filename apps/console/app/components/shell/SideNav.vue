@@ -8,6 +8,8 @@ const NuxtLink = resolveComponent('NuxtLink')
 defineProps<{ active?: NavKey }>()
 const groups = NAV_GROUPS
 const footer: readonly NavItem[] = NAV_FOOTER
+const { latest: updateLatest } = useUpdateAvailable()
+useUpdatePolling()
 </script>
 
 <template>
@@ -39,7 +41,21 @@ const footer: readonly NavItem[] = NAV_FOOTER
       :class="{ on: item.key === active }"
       :aria-current="item.key === active ? 'page' : undefined"
       :data-k="item.key"
-      ><UiNavIcon :name="item.key" /><span>{{ item.label }}</span></component
+      ><UiNavIcon :name="item.key" /><span>{{ item.label }}</span
+      ><span
+        v-if="item.key === 'Settings' && updateLatest"
+        class="cnt upd-dot"
+        :title="`Update available: ${updateLatest}`"
+        >update</span
+      ></component
     >
   </nav>
 </template>
+
+<style scoped>
+.upd-dot {
+  color: var(--ok, #2f9e44);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+</style>
