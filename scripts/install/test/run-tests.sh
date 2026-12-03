@@ -1592,6 +1592,8 @@ run_cloudflare_mock_dns_only() {
         cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)" ;;
       *'/dns_records?type=A&name.exact=console.example.com'*)
         cf_mock_write_json "$(cf_mock_a_record_json bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb console.example.com 8.8.8.8 false)" ;;
+      *'/settings/ssl')
+        cf_mock_write_json "{\"success\":true,\"errors\":[],\"result\":{\"value\":\"${CF_MOCK_SSL_MODE:-strict}\"}}" ;;
       *'cloudflare-dns.com/dns-query?'*)
         cf_mock_write_json '{"Status":0,"Answer":[{"type":1,"data":"8.8.8.8"}]}' ;;
       *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
@@ -1656,6 +1658,15 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
   fi
   assert_content_line "$(cat "$out")" 'mode=dns-only trusted=0 wildcard=false console=false' || return 1
   assert_content_line "$(cat "$out")" 'dns-probe-ok' || return 1
+
+  # Full (strict) is enforced for DNS-only installs too.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mock-dns-only-flexible"
+  mkdir -p "$INSTALLER_TMPDIR"
+  if ( CF_MOCK_SSL_MODE=flexible run_cloudflare_mock_dns_only ) >"$out" 2>"$err"; then
+    test_fail "DNS-only install passed with SSL mode flexible"
+    return 1
+  fi
+  grep -Fq 'Full (strict) is required' "$err" || { test_fail "unexpected flexible-mode error: $(cat "$err")"; return 1; }
 
   INSTALLER_TMPDIR="$TEST_TMP/cf-mock-proxied"
   mkdir -p "$INSTALLER_TMPDIR"

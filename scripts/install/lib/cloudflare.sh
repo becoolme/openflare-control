@@ -1142,15 +1142,7 @@ cloudflare_check_ssl_mode_or_die() {
   value=$(json_path_value "$flat" '/result/value' 2>/dev/null || true)
   [[ -n $value ]] || die_unavailable 'E_CLOUDFLARE_SSL' "Cloudflare did not expose an SSL mode for $zone_name"
   [[ $value == strict ]] || \
-    die_input 'E_CLOUDFLARE_SSL' "Cloudflare SSL/TLS mode for proxied zone $zone_name is $value; Full (strict) is required"
-}
-
-cloudflare_check_proxied_zone_ssl_or_die() {
-  local zone_id=$1
-  local zone_name=$2
-  cloudflare_check_universal_ssl_or_die "$zone_id" "$zone_name"
-  cloudflare_check_ssl_mode_or_die "$zone_id" "$zone_name"
-  log_verbose "proxied Cloudflare zone $zone_name has Universal SSL enabled/active and Full (strict) mode"
+    die_input 'E_CLOUDFLARE_SSL' "Cloudflare SSL/TLS mode for zone $zone_name is $value; Full (strict) is required in every mode (set it under SSL/TLS > Overview)"
 }
 
 cloudflare_fetch_edge_ip_ranges_or_die() {
@@ -1236,19 +1228,22 @@ cloudflare_zone_records_ssl_hook() {
   fi
 
   cloudflare_finalize_proxy_mode_or_die
+  # Full (strict) is required for every install, DNS-only included: it has no
+  # effect on grey-cloud records, and having it set up front keeps a later
+  # switch to proxied a one-step change. Universal SSL is only needed once a
+  # zone actually carries proxied records.
   if [[ ${CF_WORKER_ZONE_HAS_PROXIED:-0} == 1 ]]; then
-    cloudflare_check_proxied_zone_ssl_or_die "$CF_WORKER_ZONE_ID" "$CF_WORKER_ZONE_NAME"
+    cloudflare_check_universal_ssl_or_die "$CF_WORKER_ZONE_ID" "$CF_WORKER_ZONE_NAME"
   fi
-  if [[ ${CF_BASE_ZONE_HAS_PROXIED:-0} == 1 && $CF_BASE_ZONE_ID != "$CF_WORKER_ZONE_ID" ]]; then
-    cloudflare_check_proxied_zone_ssl_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
-  elif [[ ${CF_BASE_ZONE_HAS_PROXIED:-0} == 1 && $CF_BASE_ZONE_ID == "$CF_WORKER_ZONE_ID" ]]; then
-    : # The shared zone was checked above when any proxied target marked it.
-  fi
-
-  # In a shared zone it is possible that only the base-zone marker was set by an
-  # exact management record. Ensure the check is not accidentally skipped.
-  if [[ ${CF_BASE_ZONE_HAS_PROXIED:-0} == 1 && $CF_BASE_ZONE_ID == "$CF_WORKER_ZONE_ID" && ${CF_WORKER_ZONE_HAS_PROXIED:-0} != 1 ]]; then
-    cloudflare_check_proxied_zone_ssl_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
+  cloudflare_check_ssl_mode_or_die "$CF_WORKER_ZONE_ID" "$CF_WORKER_ZONE_NAME"
+  if [[ $CF_BASE_ZONE_ID != "$CF_WORKER_ZONE_ID" ]]; then
+    if [[ ${CF_BASE_ZONE_HAS_PROXIED:-0} == 1 ]]; then
+      cloudflare_check_universal_ssl_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
+    fi
+    cloudflare_check_ssl_mode_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
+  elif [[ ${CF_BASE_ZONE_HAS_PROXIED:-0} == 1 && ${CF_WORKER_ZONE_HAS_PROXIED:-0} != 1 ]]; then
+    # Shared zone where only the base-zone marker was set (exact management record).
+    cloudflare_check_universal_ssl_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
   fi
 }
 
