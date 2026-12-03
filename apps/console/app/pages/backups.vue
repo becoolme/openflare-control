@@ -13,7 +13,13 @@ interface BackupJob {
   artifactFile: string | null
   artifactBytes: number | null
   artifactSha256: string | null
-  uploads: Array<{ destinationId: string; name: string; status: string; key?: string; error?: string }> | null
+  uploads: Array<{
+    destinationId: string
+    name: string
+    status: string
+    key?: string
+    error?: string
+  }> | null
   error: string | null
 }
 
@@ -84,8 +90,13 @@ async function addDestination() {
   )
   if (done !== undefined) {
     Object.assign(destForm, {
-      name: '', endpoint: '', bucket: '', accessKey: '', secretKey: '',
-      region: 'auto', prefix: 'openflare-backups',
+      name: '',
+      endpoint: '',
+      bucket: '',
+      accessKey: '',
+      secretKey: '',
+      region: 'auto',
+      prefix: 'openflare-backups',
     })
     showDestForm.value = false
     await refreshDests()
@@ -126,7 +137,8 @@ const triggerError = ref<string | null>(null)
 async function triggerBackup() {
   triggerError.value = null
   const done = await action.run(
-    () => consoleApi('/api/v1/backups', { method: 'POST', body: JSON.stringify({ kind: 'manual' }) }),
+    () =>
+      consoleApi('/api/v1/backups', { method: 'POST', body: JSON.stringify({ kind: 'manual' }) }),
     { success: 'backup job enqueued' }
   )
   if (done !== undefined) await refresh()
@@ -156,16 +168,25 @@ function downloadUrl(job: BackupJob) {
       <UiButton variant="primary" :disabled="action.pending.value" @click="triggerBackup">
         Back up now
       </UiButton>
-      <span v-if="triggerError" style="color: var(--err); font-size: 12.5px">{{ triggerError }}</span>
+      <span v-if="triggerError" style="color: var(--err); font-size: 12.5px">{{
+        triggerError
+      }}</span>
     </div>
 
     <section class="card" style="padding: 16px 18px">
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px">
+      <div
+        style="
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          margin-bottom: 10px;
+        "
+      >
         <div>
           <h2 style="margin: 0; font-size: 15px; font-weight: 600">Offsite destinations</h2>
           <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
-            Every backup uploads to all enabled destinations. Secret keys are stored encrypted
-            and write-only — they never come back through this API.
+            Every backup uploads to all enabled destinations. Secret keys are stored encrypted and
+            write-only — they never come back through this API.
           </p>
         </div>
         <UiButton variant="secondary" size="sm" @click="showDestForm = !showDestForm">
@@ -173,36 +194,102 @@ function downloadUrl(job: BackupJob) {
         </UiButton>
       </div>
 
-      <form v-if="showDestForm" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px" @submit.prevent="addDestination">
-        <label class="sm">Name<input v-model="destForm.name" required class="inp" placeholder="offsite-r2"></label>
-        <label class="sm">Endpoint<input v-model="destForm.endpoint" required class="inp" placeholder="https://<account>.r2.cloudflarestorage.com"></label>
-        <label class="sm">Bucket<input v-model="destForm.bucket" required class="inp"></label>
-        <label class="sm">Region<input v-model="destForm.region" class="inp" placeholder="auto"></label>
-        <label class="sm">Access key<input v-model="destForm.accessKey" required class="inp"></label>
-        <label class="sm">Secret key<input v-model="destForm.secretKey" required type="password" class="inp"></label>
-        <label class="sm">Key prefix<input v-model="destForm.prefix" class="inp"></label>
-        <div style="display: flex; align-items: flex-end; gap: 10px">
-          <UiButton variant="primary" type="submit" :disabled="action.pending.value">Add</UiButton>
+      <form v-if="showDestForm" class="dest-form" @submit.prevent="addDestination">
+        <div class="field span-2">
+          <label class="flb" for="dest-endpoint">Endpoint</label>
+          <div class="inp"
+            ><input
+              id="dest-endpoint"
+              v-model="destForm.endpoint"
+              required
+              placeholder="https://<account>.r2.cloudflarestorage.com"
+          /></div>
+        </div>
+        <div class="field">
+          <label class="flb" for="dest-name">Name</label>
+          <div class="inp"
+            ><input id="dest-name" v-model="destForm.name" required placeholder="offsite-r2"
+          /></div>
+        </div>
+        <div class="field">
+          <label class="flb" for="dest-bucket">Bucket</label>
+          <div class="inp"><input id="dest-bucket" v-model="destForm.bucket" required /></div>
+        </div>
+        <div class="field">
+          <label class="flb" for="dest-access">Access key</label>
+          <div class="inp"
+            ><input id="dest-access" v-model="destForm.accessKey" required autocomplete="off"
+          /></div>
+        </div>
+        <div class="field">
+          <label class="flb" for="dest-secret">Secret key</label>
+          <div class="inp"
+            ><input
+              id="dest-secret"
+              v-model="destForm.secretKey"
+              required
+              type="password"
+              autocomplete="new-password"
+          /></div>
+        </div>
+        <div class="field">
+          <label class="flb" for="dest-region">Region</label>
+          <div class="inp"
+            ><input id="dest-region" v-model="destForm.region" placeholder="auto"
+          /></div>
+        </div>
+        <div class="field">
+          <label class="flb" for="dest-prefix">Key prefix</label>
+          <div class="inp"
+            ><input id="dest-prefix" v-model="destForm.prefix" placeholder="openflare-backups"
+          /></div>
+        </div>
+        <div class="dest-actions span-2">
+          <UiButton variant="primary" type="submit" :disabled="action.pending.value"
+            >Add destination</UiButton
+          >
           <span v-if="destError" style="color: var(--err); font-size: 12.5px">{{ destError }}</span>
         </div>
       </form>
 
       <table v-if="destinations.length > 0" class="tbl">
         <thead>
-          <tr><th>Name</th><th>Endpoint</th><th>Bucket</th><th>Enabled</th><th style="text-align: right"></th></tr>
+          <tr
+            ><th>Name</th><th>Endpoint</th><th>Bucket</th><th>Enabled</th
+            ><th style="text-align: right"></th
+          ></tr>
         </thead>
         <tbody>
           <tr v-for="dest in destinations" :key="dest.id">
             <td class="nm" style="font-weight: 500">{{ dest.name }}</td>
             <td class="sm mono">{{ dest.endpoint }}</td>
-            <td class="sm mono">{{ dest.bucket }}<span class="muted">/{{ dest.prefix }}</span></td>
+            <td class="sm mono"
+              >{{ dest.bucket }}<span class="muted">/{{ dest.prefix }}</span></td
+            >
             <td>
-              <button class="sm" style="cursor: pointer; background: none; border: none; padding: 0" @click="toggleDestination(dest)">
-                <span class="st" :class="dest.enabled ? 'ok' : ''" style="font-size: 12.5px"><i></i>{{ dest.enabled ? 'enabled' : 'disabled' }}</span>
+              <button
+                class="sm"
+                style="cursor: pointer; background: none; border: none; padding: 0"
+                @click="toggleDestination(dest)"
+              >
+                <span class="st" :class="dest.enabled ? 'ok' : ''" style="font-size: 12.5px"
+                  ><i></i>{{ dest.enabled ? 'enabled' : 'disabled' }}</span
+                >
               </button>
             </td>
             <td style="text-align: right">
-              <button class="mono" style="font-size: 12.5px; color: var(--err); background: none; border: none; cursor: pointer" @click="removeDestination(dest)">remove</button>
+              <button
+                class="mono"
+                style="
+                  font-size: 12.5px;
+                  color: var(--err);
+                  background: none;
+                  border: none;
+                  cursor: pointer;
+                "
+                @click="removeDestination(dest)"
+                >remove</button
+              >
             </td>
           </tr>
         </tbody>
@@ -279,3 +366,28 @@ function downloadUrl(job: BackupJob) {
     </section>
   </div>
 </template>
+
+<style scoped>
+.dest-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+  max-width: 720px;
+  margin: 14px 0 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--b1);
+}
+.dest-form .span-2 {
+  grid-column: 1 / -1;
+}
+.dest-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+@media (max-width: 640px) {
+  .dest-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>
