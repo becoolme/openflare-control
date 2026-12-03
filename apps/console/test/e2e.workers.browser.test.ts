@@ -780,23 +780,19 @@ describe.skipIf(!run)('workers browser e2e', () => {
     }
   }, 60_000)
 
-  it('cron: lists runs, expands a row, Refresh picks up new runs', async () => {
+  it('cron: lists the active triggers and links into cron-filtered logs', async () => {
     const name = 'cron-w'
     await createWorker(name)
     await deploy(name, src('cron'), cell, {
-      crons: [{ scheduleId: 'five', expression: '*/5 * * * *' }],
+      crons: [
+        { scheduleId: 'five', expression: '*/5 * * * *' },
+        { scheduleId: 'hourly', expression: '0 * * * *' },
+      ],
     })
     const workerId = `${team}:${name}`
     let seq = 0
     const t0 = Date.parse('2026-12-01T00:00:00.000Z')
-    async function seedRun(at: number, outcome: string, lines: string[]) {
-      for (const [i, line] of lines.entries()) {
-        await h.pool.query(
-          `insert into plane_logs(cell_id,worker_id,boot_id,seq,ts_ms,level,kind,message)
-           values ($1,$2,'b',$3,$4,'info','cron',$5)`,
-          [cell, workerId, ++seq, at + i, line]
-        )
-      }
+    async function seedRun(at: number, outcome: string) {
       await h.pool.query(
         `insert into plane_logs(cell_id,worker_id,boot_id,seq,ts_ms,level,kind,message,outcome)
          values ($1,$2,'b',$3,$4,$5,'cron',$6,$7)`,
@@ -811,30 +807,29 @@ describe.skipIf(!run)('workers browser e2e', () => {
         ]
       )
     }
-    await seedRun(t0, 'ok', ['tick one', 'tock one'])
-    await seedRun(t0 + 300_000, 'exception', ['boom two'])
+    await seedRun(t0, 'ok')
+    await seedRun(t0 + 300_000, 'exception')
 
     const page = await openPage(`/workers/${name}/cron?team=${team}`)
-    await page.getByText('2 runs').waitFor()
+    await page.getByText('2 schedules').waitFor()
     const rows = page.locator('tbody tr')
     expect(await rows.count()).toBe(2)
-    expect(await rows.nth(0).textContent()).toContain('exception')
-    expect(await rows.nth(1).textContent()).toContain('2 lines')
-    expect(await rows.nth(1).textContent()).toContain('500 ms')
-    await rows.nth(1).click()
-    await page.getByText(/tick one/).waitFor()
-    await page.getByText(/tock one/).waitFor()
-    // collapse again
-    await rows.nth(1).click()
-    await expect.poll(() => page.getByText(/tick one/).count()).toBe(0)
+    // last run = newest run-closing record of that expression
+    await expect.poll(() => rows.nth(0).textContent()).toContain('exception')
+    expect(await rows.nth(1).textContent()).toContain('never')
 
-    await seedRun(t0 + 600_000, 'ok', [])
-    const reloaded = page.waitForResponse((r) => r.url().includes('kind=cron'))
-    await page.getByRole('button', { name: 'Refresh' }).click()
-    await reloaded
-    await page.getByText('3 runs').waitFor()
-    await rows.first().click()
-    await page.getByText('No console output.').waitFor()
+    const all = page.getByRole('link', { name: 'View cron events in Logs' })
+    expect(await all.getAttribute('href')).toContain('kind=cron')
+
+    await rows.nth(0).getByRole('link', { name: 'View runs →' }).click()
+    await page.waitForURL(/\/logs\?/)
+    const url = new URL(page.url())
+    expect(url.searchParams.get('kind')).toBe('cron')
+    expect(url.searchParams.get('q')).toBe('cron */5 * * * * scheduled')
+    await page
+      .getByText(/cron \*\/5 \* \* \* \* scheduled/)
+      .first()
+      .waitFor()
     await page.context().close()
   }, 60_000)
 
