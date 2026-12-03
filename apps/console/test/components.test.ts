@@ -125,7 +125,7 @@ describe('UiButton busy state', () => {
     expect(bystander.find('.btn-spin').exists()).toBe(false)
   })
 
-  it('honours the explicit loading prop and keeps a rejected handler visible to Vue', async () => {
+  it('honours the explicit loading prop', async () => {
     const wrapper = mount(Button, { props: { loading: true }, global })
     expect(wrapper.attributes('disabled')).toBeDefined()
     expect(wrapper.find('.btn-spin').exists()).toBe(true)
