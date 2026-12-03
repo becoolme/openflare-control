@@ -439,15 +439,13 @@ name}`) matching Rust's `deny_unknown_fields` BrowserBinding.
   is the integration gate for `files`/`exports`/`dist` mistakes that in-repo
   source tests cannot catch. Wired into the `control` CI job.
 
-## 2026-11-21 — OpenFlare consumes the package
+## 2026-11-21 — Product control plane consumes the package
 
-- OpenFlare switched from the byte-identical `server/src/vrt-control` copy to
-  the git dependency
+- The hosted product control plane switched from a byte-identical in-tree copy
+  to the git dependency
   `github:becoolme/openflare-control#v0.2.1&path:packages/control`.
   The package's `prepare` script builds `dist/` during install.
-- `check-vibeploy-sync.mjs` now verifies the dependency is declared and fails if
-  the old copy is reintroduced; it no longer byte-compares sources.
-- `docs/migration.md` records the Git interim and the optional npm switch.
+- The interim source-sync script was retired (since removed).
 
 ## 2026-11-21 — runtime contract dependency + capability coverage
 
@@ -529,8 +527,7 @@ name}`) matching Rust's `deny_unknown_fields` BrowserBinding.
 
 ## 2026-11-21 — initial split
 
-- `openflare-control`: portable cell plane extracted from openflare
-  (`server/src/openflare-control`): wire contract (desired/ACK), desired builder,
+- `openflare-control`: portable cell plane extracted from a product control plane: wire contract (desired/ACK), desired builder,
   Ed25519 signer over canonical JSON v2, store/bundle ports, and the shared
   store-conformance suite (same cases run against Prisma and Postgres).
 - `apps/plane`: reference plane — Hono service, Postgres store, filesystem
@@ -541,4 +538,4 @@ name}`) matching Rust's `deny_unknown_fields` BrowserBinding.
   renders it and fails closed on placeholders, tag-only images or unsafe
   ingress/egress.
 - `scripts`: pinned workerd fetch, ELF arch check, image build (4 images,
-  digest-pinned pushes) and the openflare source-sync gate.
+  digest-pinned pushes) and a source-sync gate (since removed).
