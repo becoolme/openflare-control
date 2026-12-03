@@ -241,3 +241,36 @@ export function missingCapabilities(
 ): VrtCellCapabilityKey[] {
   return required.filter((k) => caps?.[k] !== true)
 }
+
+/** Capability needs implied by a version's container declarations. Shared by
+ * deploy admission and activation/rollback so both gate identically. */
+export function containerCapabilityNeeds(
+  containers:
+    | readonly {
+        readonly schedulingPolicy?: string
+        readonly instance?: unknown
+        readonly maxInstances?: number
+        readonly imageCredentialRef?: string
+        readonly namedImages?: readonly { readonly credentialRef?: string }[]
+      }[]
+    | null
+    | undefined
+): Pick<
+  VrtCapabilityNeeds,
+  | 'containersDeclared'
+  | 'containerInstanceTypesDeclared'
+  | 'containerMaxInstancesDeclared'
+  | 'containerRegistryCredentialsDeclared'
+> {
+  const list = containers ?? []
+  return {
+    containersDeclared: list.length > 0,
+    containerInstanceTypesDeclared: list.some((c) => c.instance !== undefined),
+    containerMaxInstancesDeclared: list.some((c) => c.maxInstances !== undefined),
+    containerRegistryCredentialsDeclared: list.some(
+      (c) =>
+        c.imageCredentialRef !== undefined ||
+        (c.namedImages ?? []).some((image) => image.credentialRef !== undefined)
+    ),
+  }
+}
