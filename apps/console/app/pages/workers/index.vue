@@ -149,6 +149,11 @@ const templates: WorkerTemplate[] = [
     blurb: 'scheduled() every 5 min · logs',
   },
   {
+    key: 'durable-object',
+    title: 'Durable Object',
+    blurb: 'Counter class · persistent state',
+  },
+  {
     key: 'kv-d1',
     title: 'KV + D1',
     blurb: 'KV counter · D1 notes api',
