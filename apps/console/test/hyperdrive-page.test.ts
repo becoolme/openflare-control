@@ -1,0 +1,166 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { Suspense, computed, defineComponent, h, onMounted, reactive, ref, watch } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import HyperdrivePage from '~/pages/hyperdrive/index.vue'
+import UiBadge from '~/components/ui/Badge.vue'
+import UiButton from '~/components/ui/Button.vue'
+import UiIcon from '~/components/ui/Icon.vue'
+import UiIconButton from '~/components/ui/IconButton.vue'
+import { useAction } from '~/composables/useAction'
+import { parseHyperdriveOrigin } from '~/utils/hyperdriveOrigin'
+
+const createHyperdrive = vi.fn()
+const deleteHyperdrive = vi.fn()
+const api = vi.fn()
+
+beforeEach(() => {
+  createHyperdrive.mockReset()
+  deleteHyperdrive.mockReset()
+  api.mockReset()
+  for (const [name, value] of Object.entries({
+    computed,
+    ref,
+    watch,
+    reactive,
+    onMounted,
+    definePageMeta: () => undefined,
+    parseHyperdriveOrigin,
+    useAction,
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useCellSelection: () => ({ activeCell: ref('cell-1') }),
+    useTeamSelection: () => ({ activeTeam: ref('team-1'), teams: ref([]), refresh: vi.fn() }),
+    useAsyncData: () => ({
+      data: ref(null),
+      pending: ref(false),
+      error: ref(null),
+      refresh: vi.fn(),
+    }),
+    useRouter: () => ({ push: vi.fn() }),
+    consoleApi: api,
+    apiCreateHyperdrive: createHyperdrive,
+    apiDeleteHyperdrive: deleteHyperdrive,
+  }))
+    vi.stubGlobal(name, value)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+function mountPage() {
+  return mount(
+    defineComponent({
+      setup: () => () => h(Suspense, null, { default: () => h(HyperdrivePage) }),
+    }),
+    {
+      global: {
+        components: { UiBadge, UiButton, UiIcon, UiIconButton },
+        stubs: { teleport: true, RowMenu: true },
+      },
+    }
+  )
+}
+
+async function openCreateForm(panel: ReturnType<typeof mountPage>) {
+  await flushPromises()
+  const open = panel.findAll('button').find((b) => b.text().includes('Create config'))!
+  await open.trigger('click')
+  const form = panel.get('form')
+  const [name, origin, user, password] = form.findAll('input')
+  return { form, name: name!, origin: origin!, user: user!, password: password! }
+}
+
+describe('hyperdrive create form', () => {
+  it('splits credentials embedded in the connection URI instead of asking twice', async () => {
+    createHyperdrive.mockResolvedValue({ hyperdrive: {} })
+    const panel = mountPage()
+    const { form, name, origin } = await openCreateForm(panel)
+    await name.setValue('pg-main')
+    await origin.setValue('postgresql://alice:s3cret@db.example.com:5432/app')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createHyperdrive).toHaveBeenCalledWith(
+      'cell-1',
+      'team-1',
+      'pg-main',
+      'postgresql://db.example.com:5432/app',
+      { user: 'alice', password: 's3cret' }
+    )
+    expect(createHyperdrive).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the split result in the form when the create fails', async () => {
+    createHyperdrive.mockRejectedValue(new Error('plane says no'))
+    const panel = mountPage()
+    const { form, name, origin } = await openCreateForm(panel)
+    await name.setValue('pg-main')
+    await origin.setValue('postgresql://alice:s3cret@db.example.com:5432/app')
+    await form.trigger('submit')
+    await flushPromises()
+    // the password no longer sits in the plaintext origin input, and the
+    // write-only fields show exactly what was sent — re-queried because the
+    // dialog re-renders its inputs
+    const [, freshOrigin, freshUser, freshPassword] = panel.get('form').findAll('input')
+    expect((freshOrigin!.element as HTMLInputElement).value).toBe(
+      'postgresql://db.example.com:5432/app'
+    )
+    expect((freshUser!.element as HTMLInputElement).value).toBe('alice')
+    expect((freshPassword!.element as HTMLInputElement).value).toBe('s3cret')
+  })
+
+  it('uses the explicit fields when the URI carries no credentials', async () => {
+    createHyperdrive.mockResolvedValue({ hyperdrive: {} })
+    const panel = mountPage()
+    const { form, name, origin, user, password } = await openCreateForm(panel)
+    await name.setValue('pg-main')
+    await origin.setValue('postgres://db.example.com/app')
+    await user.setValue('alice')
+    await password.setValue('s3cret')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createHyperdrive).toHaveBeenCalledWith(
+      'cell-1',
+      'team-1',
+      'pg-main',
+      'postgres://db.example.com/app',
+      { user: 'alice', password: 's3cret' }
+    )
+  })
+
+  it('lets explicit fields win over credentials embedded in the URI', async () => {
+    createHyperdrive.mockResolvedValue({ hyperdrive: {} })
+    const panel = mountPage()
+    const { form, name, origin, user } = await openCreateForm(panel)
+    await name.setValue('pg-main')
+    await origin.setValue('postgres://bob:uri-pass@db.example.com/app')
+    await user.setValue('alice')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createHyperdrive).toHaveBeenCalledWith(
+      'cell-1',
+      'team-1',
+      'pg-main',
+      'postgres://db.example.com/app',
+      { user: 'alice', password: 'uri-pass' }
+    )
+  })
+
+  it('still requires credentials when neither the URI nor the fields carry them', async () => {
+    const panel = mountPage()
+    const { form, name, origin } = await openCreateForm(panel)
+    await name.setValue('pg-main')
+    await origin.setValue('postgres://db.example.com/app')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createHyperdrive).not.toHaveBeenCalled()
+    expect(panel.text()).toContain('embed user:password in the URI')
+  })
+
+  it('rejects origins that are not postgres URLs before calling the API', async () => {
+    const panel = mountPage()
+    const { form, name, origin } = await openCreateForm(panel)
+    await name.setValue('pg-main')
+    await origin.setValue('db.example.com:5432/app')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createHyperdrive).not.toHaveBeenCalled()
+    expect(panel.text()).toContain('Origin must be a postgres URL')
+  })
+})

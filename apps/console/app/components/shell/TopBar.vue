@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { workerPath } from '~/utils/workerPath'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Crumb } from '../../utils/nav'
 import ShellLogo from './Logo.vue'
+import ThemeToggle from './ThemeToggle.vue'
 
 defineProps<{ crumbs: Crumb[] }>()
 const { cells, cellId, refresh } = useCellSelection()
@@ -14,12 +16,13 @@ onMounted(() => {
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
+const navOpen = useState('nav-open', () => false)
 const router = useRouter()
 const { activeCell } = useCellSelection()
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
 const paletteInput = ref<HTMLInputElement | null>(null)
-const paletteWorkers = ref<string[]>([])
+const paletteWorkers = ref<{ name: string; teamId: string }[]>([])
 
 function onKey(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -34,10 +37,10 @@ watch(paletteOpen, async (openNow) => {
   paletteInput.value?.focus()
   if (activeCell.value) {
     try {
-      const data = await consoleApi<{ workers: { name: string }[] }>(
+      const data = await consoleApi<{ workers: { name: string; teamId: string }[] }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/workers`
       )
-      paletteWorkers.value = data.workers.map((w) => w.name)
+      paletteWorkers.value = data.workers
     } catch {
       paletteWorkers.value = []
     }
@@ -59,8 +62,8 @@ const paletteItems = computed(() => {
   const q = paletteQuery.value.trim().toLowerCase()
   const workerEntries = paletteWorkers.value.map((w) => ({
     kind: 'worker',
-    label: w,
-    to: `/workers/${encodeURIComponent(w)}`,
+    label: `${w.teamId} / ${w.name}`,
+    to: workerPath(w),
   }))
   const all = [...PAGES, ...workerEntries]
   if (!q) return all.slice(0, 12)
@@ -78,6 +81,26 @@ function goFirst() {
 
 <template>
   <header class="top">
+    <button
+      type="button"
+      class="ibtn nav-toggle"
+      aria-label="Toggle navigation"
+      :aria-expanded="navOpen"
+      @click="navOpen = !navOpen"
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        aria-hidden="true"
+      >
+        <path d="M4 7h16M4 12h16M4 17h16" />
+      </svg>
+    </button>
     <slot name="logo"><ShellLogo /></slot>
     <span class="sep" aria-hidden="true">/</span>
     <label class="crumb" title="Team">
@@ -141,6 +164,7 @@ function goFirst() {
       style="color: var(--t3)"
       >Docs</a
     >
+    <ThemeToggle />
     <Teleport to="body">
       <div
         v-if="paletteOpen"
@@ -180,6 +204,7 @@ function goFirst() {
               v-for="item in paletteItems"
               :key="item.to"
               href="#"
+              class="pal-item"
               style="
                 display: flex;
                 gap: 10px;
@@ -205,3 +230,21 @@ function goFirst() {
     </Teleport>
   </header>
 </template>
+
+<style>
+.pal-item,
+.pal-item:visited {
+  color: inherit;
+  text-decoration: none;
+  font-size: 13.5px;
+}
+.pal-item:hover,
+.pal-item:focus-visible {
+  background: var(--b1);
+  outline: none;
+}
+.pal-item .kind {
+  color: var(--dim, inherit);
+  opacity: 0.7;
+}
+</style>

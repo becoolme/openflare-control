@@ -1,0 +1,33 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+// @ts-expect-error — plain .mjs module, no types
+import { updateTarget } from '../server/updatePath.mjs'
+
+describe('updateTarget', () => {
+  it('maps only the fixed update API surface', () => {
+    expect(updateTarget('/api/update/status', 'GET')).toEqual({
+      upstream: '/v1/status',
+      mutation: false,
+    })
+    expect(updateTarget('/api/update/check', 'POST')).toEqual({
+      upstream: '/v1/check',
+      mutation: true,
+    })
+    expect(updateTarget('/api/update/start', 'POST')).toEqual({
+      upstream: '/v1/update',
+      mutation: true,
+    })
+    expect(updateTarget('/api/update/jobs/abc-123', 'GET')).toEqual({
+      upstream: '/v1/jobs/abc-123',
+      mutation: false,
+    })
+  })
+
+  it('rejects methods, traversal and non-update paths', () => {
+    expect(updateTarget('/api/update/status', 'POST')).toBeNull()
+    expect(updateTarget('/api/update/start', 'GET')).toBeNull()
+    expect(updateTarget('/api/update/jobs/../status', 'GET')).toBeNull()
+    expect(updateTarget('/api/v1/cells', 'GET')).toBeNull()
+    expect(updateTarget('/api/update/jobs/not_valid!', 'GET')).toBeNull()
+  })
+})

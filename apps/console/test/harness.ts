@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import { Pool } from 'pg'
 // @ts-expect-error -- plane has no exported types entrypoint for its src
 import { createApp } from '../../plane/src/routes.js'
+// @ts-expect-error -- same workspace source import as the plane factory
+import { MemoryAssetStore } from '../../plane/src/assetStore.js'
 // @ts-expect-error -- same
 import { createPlaneStore } from '../../plane/src/store.js'
 // @ts-expect-error -- same
@@ -16,7 +18,7 @@ import { resolvePlaneSigningKey } from '../../plane/src/signing.js'
 // @ts-expect-error -- same
 import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
 
-export const TOKEN = 'console-e2e-admin-token'
+export const TOKEN = 'console-e2e-admin-token-000000000001'
 export const PASSWORD = 'console-e2e-password'
 export const AUTH = 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64')
 
@@ -49,7 +51,10 @@ export interface Harness {
   close: () => Promise<void>
 }
 
-export async function bootHarness(): Promise<Harness> {
+export async function bootHarness(git?: {
+  gitCatalogUrl: string
+  gitRunnerToken: string
+}): Promise<Harness> {
   const url = process.env.DATABASE_URL
   if (!url) throw new Error('DATABASE_URL required')
   // hermetic database per harness: vitest runs test files in parallel, and
@@ -64,12 +69,17 @@ export async function bootHarness(): Promise<Harness> {
   const pool = new Pool({ connectionString: base.toString() })
   await pool.query(await readFile(join(process.cwd(), '../plane/src/schema.sql'), 'utf8'))
   const app = createApp({
+    ...git,
     store: createPlaneStore(pool),
     pool,
     bundleStore: new MemoryBundles() as never,
+    assetStore: new MemoryAssetStore(),
     adminToken: TOKEN,
     secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
     signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
+    // Mirror the one-click deployment: worker creation auto-attaches
+    // `<name>.<domain>` as the MANAGED hostname the console renders.
+    defaultWorkerDomain: 'workers.example.com',
   })
   const planeServer = createServer((req, res) => {
     app
@@ -143,10 +153,12 @@ export async function api(
   path: string,
   body?: unknown
 ): Promise<{ status: number; body: { data?: never; error?: { message: string } } }> {
+  const mutation = !['GET', 'HEAD'].includes(method.toUpperCase())
   const res = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
     method,
     headers: {
       authorization: AUTH,
+      ...(mutation ? { 'x-openflare-console-request': '1' } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),

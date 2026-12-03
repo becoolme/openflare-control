@@ -1,0 +1,45 @@
+import { describe, it, expect } from 'vitest'
+import { templateNames, planTemplate, templateCrons } from './workerTemplates.js'
+
+/* Every template ships source that tenants run verbatim — a syntax error
+ * bricks the worker on the cell (config-load failure, rollout PARTIAL) and
+ * only surfaces at runtime. Parse-check them all. */
+describe('worker templates', () => {
+  for (const name of templateNames) {
+    it(`${name} source parses as a valid es module body`, () => {
+      const plan = planTemplate(name, 'main.js', '2025-01-01')
+      expect(
+        () => new Function(plan.source.replace('export default', 'const __default ='))
+      ).not.toThrow()
+    })
+    it(`${name} source has no raw newline inside a string literal`, () => {
+      // The classic template-escaping bug: "\n" intended as a two-character
+      // escape in the worker source gets written as a real newline inside a
+      // string literal — always a syntax error in single/double-quoted strings.
+      const src = planTemplate(name, 'main.js', '2025-01-01').source
+      let quote: string | null = null
+      for (let i = 0; i < src.length; i++) {
+        const ch = src[i]!
+        if (quote) {
+          if (ch === '\\') {
+            i++
+            continue
+          }
+          if (ch === quote) quote = null
+          else if (ch === '\n' && quote !== '`') {
+            throw new Error(`raw newline inside ${quote}-quoted string at offset ${i}`)
+          }
+        } else if (ch === '"' || ch === "'" || ch === '`') {
+          quote = ch
+        }
+      }
+    })
+  }
+  it('only the cron template ships a valid cron trigger', () => {
+    for (const name of templateNames) {
+      const crons = templateCrons(planTemplate(name, 'main.js', '2025-01-01'))
+      expect(crons).toEqual(name === 'cron' ? [{ scheduleId: 'every-5-min', expression: '*/5 * * * *' }] : [])
+    }
+    expect(planTemplate('cron', 'main.js', '2025-01-01').source).toContain('async scheduled(')
+  })
+})

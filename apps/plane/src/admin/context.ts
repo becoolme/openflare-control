@@ -2,9 +2,10 @@
  * Shared management-API context: deps, auth, body parsing, SQL helpers and
  * wire mappers. Route modules under `admin/` stay small and focused.
  */
+import { validateManagedHostname as managedHostname } from '../hostnames.js'
 import type { Context } from 'hono'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import {
   VrtControlError,
@@ -18,6 +19,12 @@ export interface AdminDeps {
   store: VrtControlStore
   bundleStore: BundleStore
   adminToken?: string
+  /** Scoped credential for /api/internal/git-deploy; admin fallback applies only when absent. */
+  gitRunnerToken?: string
+  /** Private URL of the trusted runner's read-only GitHub catalog. */
+  gitCatalogUrl?: string
+  /** Runner execution lease in milliseconds. */
+  gitRunnerLeaseMs?: number
   signing?: SnapshotSigningContext
   maxBundleBytes?: number
   retention?: import('../retention.js').RetentionConfig
@@ -25,9 +32,33 @@ export interface AdminDeps {
   secrets: import('../secretsCipher.js').SecretsCipher
   /** When set, worker creation auto-attaches `<name>.<domain>` as a MANAGED
       hostname — a fresh worker is browsable with zero extra steps. */
+  resolveHostnameTxt?: (name: string) => Promise<string[][]>
   defaultWorkerDomain?: string
+  /** Replacement reserved-label set. Undefined uses the secure default set. */
+  reservedWorkerLabels?: readonly string[]
   assetStore?: import('../assetStore.js').AssetStore
+  /** Read-only mount of the shared backup directory (artifact downloads). */
+  backupDir?: string
 }
+
+export {
+  DEFAULT_RESERVED_WORKER_LABELS,
+  assertNotReservedLabel,
+  claimHostname,
+  isUniqueViolation,
+  normalizeBaseDomain,
+  normalizeHostname,
+  normalizeReservedWorkerLabels,
+  parseReservedWorkerLabels,
+  validateCustomHostname,
+  validateManagedHostname,
+} from '../hostnames.js'
+export type {
+  ClaimHostnameInput,
+  CustomHostnameValidationOptions,
+  HostnameClaim,
+  ValidatedManagedHostname,
+} from '../hostnames.js'
 
 export const MAX_JSON = 1024 * 1024
 
@@ -44,28 +75,17 @@ export const serviceName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
 // Op expiry as epoch seconds. `to_timestamp()` throws out of range on
 // absurd integers — bound at the boundary so bad input is a 400, not a 500.
 export const opExpiresAt = z.number().int().min(0).max(4_102_444_800).optional()
-export const hostname = z
-  .string()
-  .min(1)
-  .max(253)
-  .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/)
-export const quotas = z
-  .object({
-    cpuMs: z.number().int().min(1).max(300_000),
-    memoryMb: z.number().int().min(1).max(4096),
-    subrequests: z.number().int().min(0).max(10_000),
-    outboundConnections: z.number().int().min(0).max(1024),
-  })
-  .strict()
+// Shape-only precheck: canonicalization and DNS validation are centralized in
+// hostnames.ts so every route applies identical rules. The raw input cap is
+// deliberately larger than 253 because a valid FQDN may carry one extra root
+// dot and because Unicode input expands when converted to punycode.
+export const hostname = z.string().min(1).max(1024)
+export { vrtQuotaSchema as quotas } from 'openflare-control'
 
-export function requireAdmin(c: Context, expected: string): void {
-  const header = c.req.header('authorization') ?? ''
-  const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+export function isAdminToken(got: string, expected: string): boolean {
   const a = createHash('sha256').update(got).digest()
   const b = createHash('sha256').update(expected).digest()
-  if (!got || !timingSafeEqual(a, b)) {
-    throw new VrtControlError(401, 'Invalid management token')
-  }
+  return !!expected && !!got && timingSafeEqual(a, b)
 }
 
 /**
@@ -80,7 +100,15 @@ export async function readBody(c: Context, max: number): Promise<Buffer> {
   }
   const body = c.req.raw.body
   if (!body) return Buffer.alloc(0)
-  const reader = body.getReader()
+  return readBoundedStream(body, max, new VrtControlError(413, 'Payload too large'))
+}
+
+export async function readBoundedStream(
+  stream: ReadableStream<Uint8Array>,
+  max: number,
+  onOverflow: VrtControlError
+): Promise<Buffer> {
+  const reader = stream.getReader()
   const chunks: Buffer[] = []
   let total = 0
   try {
@@ -90,7 +118,7 @@ export async function readBody(c: Context, max: number): Promise<Buffer> {
       total += value.byteLength
       if (total > max) {
         await reader.cancel().catch(() => {})
-        throw new VrtControlError(413, 'Payload too large')
+        throw onOverflow
       }
       chunks.push(Buffer.from(value))
     }
@@ -136,10 +164,61 @@ export const sha256 = (value: string | Uint8Array): string =>
 
 export const workerId = (team: string, name: string): string => `${team}:${name}`
 
-export const rows = async (deps: AdminDeps, sql: string, params: unknown[] = []): Promise<Row[]> =>
-  (await deps.pool.query(sql, params)).rows as Row[]
+/** Advisory-lock key for the mutable class row addressed by a DO binding
+ * resourceId (`<declaringWorkerId>:<className>`). */
+export const doClassLockKey = (resourceId: string): string => `do-class:${resourceId}`
+export const doWorkerLockKey = (id: string): string => `do-worker:${id}`
+
+export const rows = async (
+  deps: AdminDeps | PoolClient,
+  sql: string,
+  params: unknown[] = []
+): Promise<Row[]> => {
+  const runner = ('pool' in deps ? deps.pool : deps) as {
+    query(text: string, values: unknown[]): Promise<{ rows: unknown[] }>
+  }
+  return (await runner.query(sql, params)).rows as Row[]
+}
 
 export type Row = Record<string, unknown>
+
+/**
+ * Serialize a control-plane critical section across otherwise independent
+ * pool transactions. `pg_advisory_lock` is session-scoped, so the lock client
+ * is held for the whole callback; sorted keys make multi-resource deploys
+ * deadlock-free. The same client is passed to the callback: critical-section
+ * queries and transactions must never ask the pool for a second connection
+ * while every pool connection may already be held by a lock waiter.
+ */
+export async function withAdvisoryLocks<T>(
+  deps: AdminDeps,
+  keys: readonly string[],
+  fn: (client: PoolClient) => Promise<T>
+): Promise<T> {
+  const unique = [...new Set(keys)].sort()
+  if (unique.length === 0) {
+    const client = await deps.pool.connect()
+    try {
+      return await fn(client)
+    } finally {
+      client.release()
+    }
+  }
+  const client = await deps.pool.connect()
+  try {
+    for (const value of unique) {
+      await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [value])
+    }
+    return await fn(client)
+  } finally {
+    for (const value of [...unique].reverse()) {
+      await client
+        .query('select pg_advisory_unlock(hashtextextended($1, 0))', [value])
+        .catch(() => undefined)
+    }
+    client.release()
+  }
+}
 
 /** Resource creates must not accept a team that doesn't exist — orphan rows
  * would outlive the typo. */
@@ -159,6 +238,13 @@ export const mapCell = (r: Row) => ({
   clusterId: s(r.cluster_id),
   revision: n(r.revision),
   capabilities: r.capabilities ?? null,
+  ...(r.status === undefined ? {} : { status: s(r.status) }),
+  ...(r.endpoints === undefined
+    ? {}
+    : {
+        endpoints: r.endpoints ?? null,
+        endpointsUpdatedAt: iso(r.endpoints_updated_at),
+      }),
   ...(r.workers === undefined
     ? {}
     : {
@@ -187,19 +273,44 @@ export const mapTeam = (r: Row) => ({
       }),
 })
 
-export const mapWorker = (r: Row) => ({
-  workerId: s(r.id),
-  teamId: s(r.team_id),
-  clusterId: s(r.cluster_id),
-  name: s(r.name),
-  runtime: s(r.runtime),
-  status: s(r.status),
-  activeVersionId: nullableString(r.active_version_id),
-  entrypoint: s(r.entrypoint),
-  compatibilityDate: s(r.compatibility_date),
-  statusReason: nullableString(r.status_reason),
-  deployedAt: iso(r.deployed_at),
-})
+/** Existing Workers may predate the configured suffix or have a reserved label. */
+export function defaultHostnameFor(deps: AdminDeps, name: string) {
+  if (!deps.defaultWorkerDomain) return null
+  try {
+    return managedHostname(
+      name + '.' + deps.defaultWorkerDomain,
+      deps.defaultWorkerDomain,
+      deps.reservedWorkerLabels
+    ).hostname
+  } catch (error) {
+    if (error instanceof VrtControlError && error.status === 400) return null
+    throw error
+  }
+}
+
+export const mapWorker = (r: Row) => {
+  const template = r.creation_template as {
+    name: string
+    attemptId: string
+    receipt?: unknown
+  } | null
+  return {
+    workerId: s(r.id),
+    teamId: s(r.team_id),
+    clusterId: s(r.cluster_id),
+    name: s(r.name),
+    runtime: s(r.runtime),
+    status: s(r.status),
+    activeVersionId: nullableString(r.active_version_id),
+    entrypoint: s(r.entrypoint),
+    compatibilityDate: s(r.compatibility_date),
+    statusReason: nullableString(r.status_reason),
+    deployedAt: iso(r.deployed_at),
+    ...(template && !template.receipt && r.active_version_id == null && r.status === 'ACTIVE'
+      ? { pendingTemplate: { name: template.name, attemptId: template.attemptId } }
+      : {}),
+  }
+}
 
 /**
  * Cell op results cross the JSON channel with binary values base64-encoded

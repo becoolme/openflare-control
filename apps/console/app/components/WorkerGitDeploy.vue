@@ -1,0 +1,390 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import type {
+  GitSource,
+  GitDeploymentJobInfo,
+  GitInstallationInfo,
+  GitRepositoryBindingInfo,
+} from '~/composables/useConsoleApi'
+import { apiGitDeploymentJobs } from '~/composables/useConsoleApi'
+import { formatGitTimestamp } from '~/utils/gitDeploy'
+
+const props = defineProps<{
+  installations: GitInstallationInfo[]
+  binding: GitRepositoryBindingInfo | null
+  jobs?: GitDeploymentJobInfo[]
+  latestJob: GitDeploymentJobInfo | null
+  loading: boolean
+  unavailable: boolean
+  error: string | null
+  errorCode?: string | null
+  pending: boolean
+  editing: boolean
+}>()
+
+const installationId = defineModel<string>('installationId', { required: true })
+const repository = defineModel<string>('repository', { required: true })
+const branch = defineModel<string>('branch', { required: true })
+const rootDirectory = defineModel<string>('rootDirectory', { required: true })
+const installCommand = defineModel<string>('installCommand', { required: true })
+const buildCommand = defineModel<string>('buildCommand', { required: true })
+
+const emit = defineEmits<{
+  edit: []
+  cancel: []
+  save: []
+  disconnect: []
+  reconnect: []
+  redeploy: []
+  cancelJob: []
+}>()
+
+const activeInstallations = computed(() =>
+  props.installations.filter((installation) => installation.status === 'ACTIVE')
+)
+const bindingInstallation = computed(() =>
+  props.installations.find(
+    (installation) => installation.installationId === props.binding?.installationId
+  )
+)
+const bindingInstallationActive = computed(() => bindingInstallation.value?.status === 'ACTIVE')
+
+/* Redeploy is gated on the binding projection plus installation lifecycle:
+ * the plane only exposes latestCommitSha when a commit exists, and mutations
+ * against a suspended/removed installation are rejected server-side. */
+const canRedeploy = computed(
+  () =>
+    props.binding?.status === 'ACTIVE' &&
+    bindingInstallationActive.value &&
+    Boolean(props.binding.latestCommitSha)
+)
+const canDisconnect = computed(
+  () => props.binding?.status === 'ACTIVE' && bindingInstallationActive.value
+)
+const installationLifecycleBlocked = computed(
+  () => Boolean(props.binding) && !bindingInstallationActive.value
+)
+const showForm = computed(
+  () =>
+    !props.unavailable && activeInstallations.value.length > 0 && (props.editing || !props.binding)
+)
+const browsing = ref(false)
+function pickSource(source: GitSource | null) {
+  if (!source) return
+  repository.value = source.repository
+  branch.value = source.branch
+}
+watch([installationId, showForm], () => {
+  browsing.value = false
+})
+const changingSource = computed(() => {
+  const current = props.binding
+  return Boolean(
+    current &&
+    (installationId.value !== current.installationId ||
+      repository.value.trim().toLowerCase() !== current.repository.toLowerCase() ||
+      branch.value.trim() !== current.branch ||
+      (rootDirectory.value.trim() || '.') !== current.rootDirectory)
+  )
+})
+const commitDraft = ref('')
+const commitFilter = ref('')
+const history = ref<GitDeploymentJobInfo[] | null>(null)
+const nextCursor = ref<string | null>(null)
+const searching = ref(false)
+const historyError = ref('')
+let historyRequest = 0
+const scopeKey = computed(() =>
+  props.latestJob
+    ? [props.latestJob.cellId, props.latestJob.teamId, props.latestJob.workerName].join('/')
+    : ''
+)
+function resetHistory() {
+  historyRequest++
+  history.value = null
+  commitFilter.value = ''
+  commitDraft.value = ''
+  nextCursor.value = null
+  historyError.value = ''
+  searching.value = false
+}
+watch(scopeKey, resetHistory)
+const visibleHistory = computed(() => history.value ?? props.jobs?.slice(1) ?? [])
+const olderCursor = computed(() =>
+  history.value !== null
+    ? nextCursor.value
+    : props.jobs?.length === 25
+      ? props.jobs.at(-1)?.deploymentId
+      : null
+)
+async function readHistory(older = false) {
+  const scope = props.latestJob
+  if (!scope) return
+  const commit = older ? commitFilter.value : commitDraft.value.trim()
+  const before = older ? olderCursor.value : null
+  if (older && !before) return
+  if (!older && !commit) {
+    resetHistory()
+    return
+  }
+  const prior = older ? visibleHistory.value : []
+  const request = ++historyRequest
+  searching.value = true
+  historyError.value = ''
+  try {
+    const result = await apiGitDeploymentJobs(scope.cellId, scope.teamId, scope.workerName, 25, {
+      commit,
+      before: before ?? undefined,
+    })
+    if (request !== historyRequest) return
+    history.value = [...prior, ...result.jobs]
+    nextCursor.value = result.nextCursor ?? null
+    commitFilter.value = commit
+  } catch (e) {
+    if (request === historyRequest) historyError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (request === historyRequest) searching.value = false
+  }
+}
+const initiallyLoading = computed(() => props.loading && !props.binding && !props.latestJob)
+</script>
+
+<template>
+  <section class="card" style="padding: 0">
+    <div
+      style="
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--b1);
+      "
+    >
+      <span class="sec-t" style="font-size: 14px">GitHub deployments</span>
+      <UiBadge v-if="binding" :tone="binding.status === 'ACTIVE' ? 'ok' : 'neu'" dot>
+        {{ binding.status }}
+      </UiBadge>
+      <div style="flex: 1"></div>
+      <UiButton
+        v-if="binding?.status === 'ACTIVE' && Boolean(binding.latestCommitSha)"
+        variant="secondary"
+        size="sm"
+        :disabled="pending || !canRedeploy"
+        @click="emit('redeploy')"
+      >
+        Redeploy
+      </UiButton>
+      <UiButton v-if="binding && !editing" variant="secondary" size="sm" @click="emit('edit')">
+        Edit
+      </UiButton>
+      <UiButton
+        v-if="binding?.status === 'ACTIVE'"
+        variant="secondary"
+        size="sm"
+        :disabled="pending || !canDisconnect"
+        @click="emit('disconnect')"
+      >
+        Disconnect
+      </UiButton>
+      <UiButton
+        v-if="binding?.status === 'DISABLED'"
+        variant="secondary"
+        size="sm"
+        :disabled="pending"
+        @click="emit('reconnect')"
+      >
+        Connect
+      </UiButton>
+    </div>
+
+    <div v-if="initiallyLoading" class="muted" style="padding: 14px 16px">Loading…</div>
+    <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">Not configured</div>
+
+    <template v-else>
+      <div
+        v-if="installationLifecycleBlocked"
+        class="muted"
+        style="padding: 10px 16px; border-bottom: 1px solid var(--b1); font-size: 12.5px"
+      >
+        GitHub installation is not active.
+      </div>
+      <div v-if="binding && !editing" style="padding: 12px 16px; font-size: 13px">
+        <div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); row-gap: 8px">
+          <span class="muted">Repository</span>
+          <a
+            class="mono"
+            :href="`https://github.com/${binding.repository}`"
+            target="_blank"
+            rel="noopener"
+            style="color: inherit; word-break: break-all"
+            >{{ binding.repository }}</a
+          >
+          <span class="muted">Installation</span>
+          <span class="mono">{{
+            bindingInstallation?.accountLogin ?? binding.installationId
+          }}</span>
+          <span class="muted">Branch</span><span class="mono">{{ binding.branch }}</span>
+          <span class="muted">Root directory</span
+          ><span class="mono">{{ binding.rootDirectory }}</span>
+          <span class="muted">Install command</span
+          ><span class="mono" style="word-break: break-all">{{
+            binding.installCommand ?? '—'
+          }}</span>
+          <span class="muted">Build command</span
+          ><span class="mono" style="word-break: break-all">{{ binding.buildCommand ?? '—' }}</span>
+          <span class="muted">Updated</span><span>{{ formatGitTimestamp(binding.updatedAt) }}</span>
+        </div>
+      </div>
+
+      <form
+        aria-label="Repository binding"
+        v-if="showForm"
+        style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px"
+        @submit.prevent="emit('save')"
+      >
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+          <label class="control-field">
+            <span class="muted">Installation</span>
+            <select v-model="installationId">
+              <option v-if="!installationId" value="" disabled>Installation</option>
+              <option
+                v-for="installation in activeInstallations"
+                :key="installation.installationId"
+                :value="installation.installationId"
+              >
+                {{ installation.accountLogin }} · {{ installation.installationId }}
+              </option>
+            </select>
+          </label>
+          <label class="control-field">
+            <span class="muted">Repository</span>
+            <input v-model="repository" placeholder="owner/repo" class="mono" />
+          </label>
+          <label class="control-field">
+            <span class="muted">Branch</span>
+            <input v-model="branch" placeholder="main" class="mono" />
+          </label>
+          <label class="control-field">
+            <span class="muted">Root directory</span>
+            <input v-model="rootDirectory" placeholder="." class="mono" />
+          </label>
+          <label class="control-field">
+            <span class="muted">Install command</span>
+            <input v-model="installCommand" class="mono" />
+          </label>
+          <label class="control-field">
+            <span class="muted">Build command</span>
+            <input v-model="buildCommand" class="mono" />
+          </label>
+        </div>
+        <UiButton size="sm" @click="browsing = !browsing">{{
+          browsing ? 'Close repository list' : 'Browse repositories'
+        }}</UiButton>
+        <p v-if="changingSource && binding?.hasBuildEnvironment" class="muted"
+          >Changing the Git source clears its build variables and secrets for future builds.</p
+        >
+        <GitSourcePicker v-if="browsing" :installation-id="installationId" @select="pickSource" />
+        <div style="display: flex; justify-content: flex-end; gap: 8px">
+          <UiButton v-if="binding" variant="secondary" size="sm" @click="emit('cancel')">
+            Cancel
+          </UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="pending">
+            {{ binding?.status === 'ACTIVE' ? 'Update' : 'Connect' }}
+          </UiButton>
+        </div>
+      </form>
+
+      <div
+        v-if="!binding && !showForm && !error"
+        class="muted"
+        style="padding: 14px 16px; font-size: 13px"
+      >
+        <div
+          v-if="installations.length === 0"
+          style="display: flex; align-items: center; gap: 10px"
+        >
+          <span>No installations</span>
+          <UiButton variant="secondary" size="sm" to="/settings#github">Add installation</UiButton>
+        </div>
+        <div
+          v-else-if="activeInstallations.length === 0"
+          style="display: flex; align-items: center; gap: 10px"
+        >
+          <span>No active installations</span>
+          <UiButton variant="secondary" size="sm" to="/settings#github">
+            Manage installations
+          </UiButton>
+        </div>
+        <template v-else>Not configured</template>
+      </div>
+
+      <div v-if="binding || latestJob" style="padding: 12px 16px; border-top: 1px solid var(--b1)">
+        <div class="sec-t" style="font-size: 13px; margin-bottom: 8px">Latest deployment</div>
+        <GitDeploymentSummary :job="latestJob" :pending="pending" @cancel="emit('cancelJob')" />
+        <GitDeploymentEvents v-if="latestJob" :key="latestJob.deploymentId" :job="latestJob" />
+        <form
+          v-if="latestJob"
+          role="search"
+          aria-label="Build history"
+          class="history-filter"
+          @submit.prevent="readHistory()"
+          ><label
+            >Commit
+            <input
+              v-model.trim="commitDraft"
+              pattern="[0-9a-fA-F]{4,40}"
+              placeholder="Commit SHA or prefix"
+          /></label>
+          <UiButton size="sm" type="submit" :disabled="searching">Find builds</UiButton>
+          <UiButton v-if="history !== null" size="sm" type="button" @click="resetHistory()"
+            >Reset history</UiButton
+          >
+        </form>
+        <p v-if="historyError" role="alert">{{ historyError }}</p><p
+          v-else-if="history && !history.length"
+          >No matching builds</p
+        >
+        <details v-for="job in visibleHistory" :key="job.deploymentId" style="margin-top: 8px">
+          <summary class="mono"
+            >{{ job.commitSha.slice(0, 8) }} · {{ job.status }} ·
+            {{ formatGitTimestamp(job.createdAt) }}</summary
+          >
+          <GitDeploymentSummary :job="job" read-only />
+          <GitDeploymentEvents :job="job" />
+          <div v-if="job.versionId || job.planeRevision" class="sm"
+            >Version {{ job.versionId ?? '—' }} · revision {{ job.planeRevision ?? '—' }}</div
+          >
+        </details>
+        <UiButton v-if="olderCursor" size="sm" :disabled="searching" @click="readHistory(true)"
+          >Older builds</UiButton
+        >
+      </div>
+    </template>
+
+    <div
+      v-if="error"
+      role="alert"
+      style="
+        padding: 10px 16px;
+        border-top: 1px solid var(--b1);
+        color: var(--err);
+        font-size: 12.5px;
+      "
+    >
+      {{ error }}
+      <span v-if="errorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
+        {{ errorCode }}
+      </span>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.history-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+</style>

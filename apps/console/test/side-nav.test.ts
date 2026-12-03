@@ -31,9 +31,7 @@ describe('ShellSideNav', () => {
       href: '/workers',
       'data-link': '',
     })
-    const overview = nav.find('[data-k="Overview"]')
-    expect(overview.attributes('href')).toBe('/')
-    expect(overview.attributes('data-link')).toBe('')
+    expect(nav.find('[data-k="Overview"]').exists()).toBe(false)
   })
 
   it('marks only the active section', () => {

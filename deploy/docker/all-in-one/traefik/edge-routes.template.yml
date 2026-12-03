@@ -1,0 +1,107 @@
+# OpenFlare one-click Traefik dynamic edge-routing template.
+#
+# Render this file as edge-routes.yml inside OPENFLARE_TRAEFIK_DYNAMIC_DIR
+# (normally /var/lib/openflare/config/traefik-dynamic). The rendered directory
+# is the only directory Traefik may mount at /dynamic. Do not copy or mount
+# tenant-ingress.yml; that file is a legacy anti-pattern example only. Write
+# the rendered file atomically because Traefik watches this directory live.
+# The optional github-webhook.yml route is rendered separately from
+# github-webhook.template.yml and is absent unless gitdeploy is enabled.
+#
+# This file uses the same double-brace placeholder and indented template
+# marker contract as traefik.template.yml. Rendering must fail rather than
+# emit an unresolved placeholder, an empty hostname, or a malformed exclusion
+# fragment.
+#
+# Values:
+# - OPENFLARE_CONSOLE_HOST: required normalized exact console hostname. TLS
+#   mode has no implicit loopback or placeholder-TLD fallback.
+# - OPENFLARE_API_HOST: optional normalized exact remote-cell API hostname.
+#   When empty, both plane-api blocks are omitted completely. When set, only
+#   /api/internal/ and paths below it are exposed; the management API under
+#   /api/v1 must never match this router.
+# - OPENFLARE_WORKER_BASE_DOMAIN: required normalized worker base domain. It
+#   must be the apex of the Cloudflare zone used for tenant DNS-01, not a
+#   nested subdomain of another zone. Workers occupy exactly one label below
+#   this domain. The wildcard neither matches the apex nor nested subdomains,
+#   and that invariant is intentional.
+# - OPENFLARE_TENANT_HOST_EXCLUSIONS: required rule suffix derived by the
+#   installer. It is concatenated inside a YAML single-quoted scalar, so it
+#   may be built only from validated ASCII hostnames. Build it in this order:
+#     1. one exclusion for OPENFLARE_CONSOLE_HOST;
+#     2. one exclusion for OPENFLARE_API_HOST when the API router is enabled;
+#     3. one exclusion for OPENFLARE_GITHUB_WEBHOOK_HOST when gitdeploy
+#        ingress preparation is enabled;
+#     4. one exclusion for every normalized PLANE_RESERVED_WORKER_LABELS
+#        entry, rendered as <label>.<worker-base-domain> in configured order.
+#   Each item is exactly the following rule text, including the leading
+#   separator space:
+#     && !Host(`<exact-host>`)
+#   Deduplicate by final exact host and preserve first occurrence order.
+#   The suffix is mandatory even though exact routers are more specific to
+#   a reader: Traefik's default priority is derived from rule-string length,
+#   not human specificity. Overlapping exact/wildcard routes must not be left
+#   to that implementation detail.
+#
+# The tenant tls.domains entry is the certificate declaration. It deliberately
+# contains only the single-level wildcard. Do not add the apex: apex plus
+# wildcard would create concurrent same-name DNS-01 TXT challenges, and the
+# first release does not route the apex. Custom domains must use separate
+# exact-host generated routes in a later milestone; they must not reuse or
+# weaken this wildcard router.
+
+http:
+  routers:
+    console:
+      rule: 'Host(`{{OPENFLARE_CONSOLE_HOST}}`)'
+      entryPoints:
+        - websecure
+      service: console
+      tls:
+        certResolver: le
+
+    # @template:if OPENFLARE_API_HOST
+    plane-api:
+      rule: 'Host(`{{OPENFLARE_API_HOST}}`) && PathPrefix(`/api/internal/`)'
+      entryPoints:
+        - websecure
+      service: plane-api
+      tls:
+        certResolver: le
+    # @template:endif OPENFLARE_API_HOST
+
+    tenant-ingress:
+      rule: 'Host(`*.{{OPENFLARE_WORKER_BASE_DOMAIN}}`){{OPENFLARE_TENANT_HOST_EXCLUSIONS}}'
+      entryPoints:
+        - websecure
+      # Every exact-host router has a default priority greater than 1. Keep
+      # the wildcard at the bottom so future exact custom-domain routers win
+      # deterministically instead of losing to this rule's long exclusion list.
+      priority: 1
+      service: tenant-ingress
+      tls:
+        certResolver: le
+        domains:
+          - main: '*.{{OPENFLARE_WORKER_BASE_DOMAIN}}'
+
+  services:
+    console:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: 'http://console:8788'
+
+    # @template:if OPENFLARE_API_HOST
+    plane-api:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: 'http://plane:8787'
+    # @template:endif OPENFLARE_API_HOST
+
+    tenant-ingress:
+      loadBalancer:
+        # vrt-host selects the worker from the original Host header.
+        passHostHeader: true
+        servers:
+          - url: 'http://cell-router:8791'

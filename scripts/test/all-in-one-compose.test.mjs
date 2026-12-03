@@ -1,0 +1,1050 @@
+// Static validation of docker-compose.all-in-one.yml against the one-click
+// file-provider TLS contract in docs/one-click-installation.zh-CN.md.
+// Runs `docker compose config` renders with fixture env files — no containers
+// are started and no real secrets are involved. Skips when Docker Compose is
+// unavailable.
+//
+//   node --test scripts/test/all-in-one-compose.test.mjs
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  mkdirSync,
+  statSync,
+  readdirSync,
+  truncateSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse as parseYaml } from 'yaml'
+import { parse as parseToml } from 'smol-toml'
+import {
+  clientIpTemplateValues,
+  renderClientIpTemplate,
+} from '../../deploy/docker/all-in-one/client-ip-config.mjs'
+import {
+  fileUsable,
+  writeFileAtomic,
+  writeOnce,
+} from '../../deploy/docker/all-in-one/atomic-write.mjs'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const composeFile = join(root, 'docker-compose.all-in-one.yml')
+
+const hasCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0
+const skipCompose = !hasCompose && 'docker compose unavailable'
+
+// Sentinel token values: they must reach containers exclusively as mounted
+// files, so their contents may never appear in the rendered compose model.
+const ZONE_TOKEN_SENTINEL = 'zone-token-sentinel-7f3a9c1e-never-in-config'
+const DNS_TOKEN_SENTINEL = 'dns-token-sentinel-2b8d4f6a-never-in-config'
+const GITHUB_KEY_SENTINEL = 'github-private-key-sentinel-6d2b4f8a-never-in-config'
+const GITHUB_WEBHOOK_SENTINEL = 'github-webhook-secret-sentinel-1c3e5a7b-never-in-config'
+const GIT_RUNNER_TOKEN_SENTINEL = 'git-runner-token-sentinel-9e8d7c6b-never-in-config'
+// The installer assembles the plane database URL from the persisted
+// POSTGRES_PASSWORD; the sentinel rides inside the fixture secret file and
+// must never leak into the rendered compose model.
+const DATABASE_URL_SENTINEL =
+  'postgresql://vrt:database-url-sentinel-4c5e6f7a-never-in-config@postgres:5432/vrt_plane'
+
+function writeFixture({
+  withRenderedFiles = true,
+  gitDeploy = false,
+  edgeMode = 'dns-only',
+  trustedIps = '',
+} = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-compose-test-'))
+  const configRoot = join(dir, 'config-root')
+  mkdirSync(join(configRoot, 'secrets'), { recursive: true })
+  writeFileSync(join(configRoot, 'secrets', 'cloudflare_zone_api_token'), ZONE_TOKEN_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'cloudflare_dns_api_token'), DNS_TOKEN_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'github_app_private_key'), GITHUB_KEY_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'github_webhook_secret'), GITHUB_WEBHOOK_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'git_runner_token'), GIT_RUNNER_TOKEN_SENTINEL)
+  writeFileSync(join(configRoot, 'secrets', 'database_url'), DATABASE_URL_SENTINEL)
+
+  const staticConfig = join(configRoot, 'config', 'traefik.yml')
+  const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
+  if (withRenderedFiles) {
+    mkdirSync(dynamicDir, { recursive: true })
+    writeFileSync(staticConfig, '# fixture static config placeholder\n')
+    writeFileSync(join(dynamicDir, 'edge-routes.yml'), '# fixture routes placeholder\n')
+  }
+
+  const envFile = join(dir, 'env')
+  const envLines = [
+    'PLANE_ADMIN_TOKEN=fixture-admin-token-0123456789abcdef',
+    'PLANE_SIGNING_SECRET=fixture-signing-secret-0123456789ab',
+    'PLANE_SECRETS_KEY=fixture-secrets-key-0123456789abcdef',
+    'CONSOLE_AUTH_PASSWORD=fixture-console-password',
+    'POSTGRES_PASSWORD=fixture-postgres-password',
+    'REDIS_PASSWORD=fixture-redis-password',
+    'VRT_CACHE_PURGE_TOKEN=fixture-purge-token',
+    'VRT_R2_ACCESS_KEY=fixture-r2-access',
+    'VRT_R2_SECRET_KEY=fixture-r2-secret',
+    'VRT_R2_BINDING_ACCESS_KEY=fixture-r2-binding-access',
+    'VRT_R2_BINDING_SECRET_KEY=fixture-r2-binding-secret',
+    'OPENFLARE_UPDATER_TOKEN=fixture-updater-token-0123456789ab',
+    `OPENFLARE_CONFIG_ROOT=${configRoot}`,
+    `OPENFLARE_ENV_FILE=${envFile}`,
+    `OPENFLARE_TRAEFIK_STATIC_CONFIG=${staticConfig}`,
+    `OPENFLARE_TRAEFIK_DYNAMIC_DIR=${dynamicDir}`,
+    'WORKERS_DOMAIN=example.com',
+    'PLANE_RESERVED_WORKER_LABELS=console,api,hooks',
+    'CONSOLE_HOST=console.example.com',
+    `OPENFLARE_CLOUDFLARE_EDGE_MODE=${edgeMode}`,
+    `OPENFLARE_TRAEFIK_TRUSTED_IPS=${trustedIps}`,
+  ]
+  if (gitDeploy) {
+    envLines.push(
+      'OPENFLARE_ENABLE_GIT_DEPLOY=1',
+      `OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=${join(configRoot, 'secrets', 'github_app_private_key')}`,
+      `OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=${join(configRoot, 'secrets', 'github_webhook_secret')}`,
+      'GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key',
+      'GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret',
+      `OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=${join(configRoot, 'secrets', 'git_runner_token')}`,
+      'OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=/var/lib/openflare-gitrunner/workspace',
+      'GIT_RUNNER_WORKSPACE_ROOT=/var/lib/openflare-gitrunner/workspace',
+      'PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token',
+      'GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token',
+      'OPENFLARE_GITHUB_APP_ID=123456',
+      'GIT_BUILDER_EGRESS=internal',
+      'GIT_BUILDER_CPUS=1',
+      'GIT_BUILDER_MEMORY=512m',
+      'GIT_BUILDER_PIDS_LIMIT=128',
+      'GIT_BUILDER_TIMEOUT_MS=600000'
+    )
+  }
+  writeFileSync(envFile, `${envLines.join('\n')}\n`)
+  return { dir, envFile, configRoot, staticConfig, dynamicDir }
+}
+
+function renderCompose(envFile, profiles = []) {
+  const args = ['compose', '--env-file', envFile, '-f', composeFile]
+  for (const profile of profiles) args.push('--profile', profile)
+  args.push('config')
+  const result = spawnSync('docker', args, { encoding: 'utf8' })
+  assert.equal(result.status, 0, `compose config failed:\n${result.stderr}`)
+  return { text: result.stdout, model: parseYaml(result.stdout) }
+}
+
+const forbiddenPatterns = [
+  [/api\.invalid/, 'api.invalid placeholder TLD'],
+  [/docker-socket-proxy/, 'docker-socket-proxy service'],
+  [/socketproxy/, 'socketproxy network'],
+  [/--providers\.docker/, 'docker provider CLI flag'],
+  [/--entrypoints\./, 'entrypoint CLI flags (static config owns them)'],
+  [/--certificatesresolvers\./, 'certresolver CLI flags (static config owns them)'],
+  [/--log\.level/, 'log CLI flag (static config owns it)'],
+  [/--api=/, 'api CLI flag'],
+  [/tlschallenge/i, 'TLS-ALPN challenge (DNS-01 is the only challenge)'],
+  [/PathPrefix\(`\/`\)/, 'tenant catch-all route'],
+  [/Host\(`localhost`\)/, 'localhost hostname fallback'],
+]
+
+test('vrt-host client-IP rendering matches the runtime edge-mode contract', () => {
+  const template = readFileSync(
+    join(root, 'deploy', 'docker', 'all-in-one', 'config', 'vrt-host.toml'),
+    'utf8'
+  )
+  const trustedProxyCidr = '172.31.42.250/32'
+  const cloudflareCidrs = '104.16.0.0/13,2400:cb00::/32'
+
+  const dnsOnly = renderClientIpTemplate(template, {
+    edgeMode: 'dns-only',
+    trustedProxyCidr,
+    cloudflareCidrs: '',
+  })
+  assert.match(
+    dnsOnly,
+    /\[ingress\.clientIp\]\nmode = "trusted-xff"\ntrustedCidrs = \["172\.31\.42\.250\/32"\]/
+  )
+  assert.equal(dnsOnly.includes('cloudflareCidrs'), false)
+  assert.equal(dnsOnly.includes('__CLIENT_IP_MODE__'), false)
+  assert.deepEqual(
+    { ...parseToml(dnsOnly).ingress.clientIp },
+    {
+      mode: 'trusted-xff',
+      trustedCidrs: [trustedProxyCidr],
+    }
+  )
+
+  for (const edgeMode of ['proxied', 'mixed']) {
+    const rendered = renderClientIpTemplate(template, {
+      edgeMode,
+      trustedProxyCidr,
+      cloudflareCidrs,
+    })
+    assert.match(
+      rendered,
+      /\[ingress\.clientIp\]\nmode = "cloudflare"\ntrustedCidrs = \["172\.31\.42\.250\/32"\]\ncloudflareCidrs = \["104\.16\.0\.0\/13", "2400:cb00::\/32"\]/
+    )
+    assert.equal(rendered.includes('__CLOUDFLARE_CIDRS_TOML__'), false)
+    assert.deepEqual(
+      { ...parseToml(rendered).ingress.clientIp },
+      {
+        mode: 'cloudflare',
+        trustedCidrs: [trustedProxyCidr],
+        cloudflareCidrs: ['104.16.0.0/13', '2400:cb00::/32'],
+      }
+    )
+  }
+
+  assert.deepEqual(
+    clientIpTemplateValues({ edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs }),
+    {
+      mode: 'cloudflare',
+      cloudflareCidrsToml: 'cloudflareCidrs = ["104.16.0.0/13", "2400:cb00::/32"]',
+    }
+  )
+  for (const [input, pattern] of [
+    [
+      { edgeMode: 'dns-only', trustedProxyCidr, cloudflareCidrs },
+      /must be empty when OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '' },
+      /OPENFLARE_TRAEFIK_TRUSTED_IPS is required/,
+    ],
+    [
+      { edgeMode: 'mixed', trustedProxyCidr, cloudflareCidrs: '' },
+      /OPENFLARE_TRAEFIK_TRUSTED_IPS is required/,
+    ],
+    [
+      { edgeMode: 'unknown', trustedProxyCidr, cloudflareCidrs: '' },
+      /must be dns-only, proxied, or mixed/,
+    ],
+    [{ edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '10.0.0.0/7' }, /over-broad CIDR/],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '2400:cb00::/15' },
+      /over-broad CIDR/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '0.0.0.0/0' },
+      /must not trust every address/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '::/0' },
+      /must not trust every address/,
+    ],
+    [{ edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: 'not-a-cidr' }, /invalid CIDR/],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '104.16.0.0/13,' },
+      /empty list item/,
+    ],
+    [
+      { edgeMode: 'dns-only', trustedProxyCidr: '0.0.0.0/0', cloudflareCidrs: '' },
+      /VRT_TRUSTED_CIDR must not trust every address/,
+    ],
+    [
+      { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '104.16.0.0/13, 2400:cb00::/32' },
+      /must not contain whitespace/,
+    ],
+  ]) {
+    assert.throws(() => clientIpTemplateValues(input), pattern)
+  }
+})
+
+test(
+  'cell-init receives the persisted edge mode and Cloudflare CIDRs',
+  { skip: skipCompose },
+  () => {
+    const proxied = writeFixture({
+      edgeMode: 'proxied',
+      trustedIps: '104.16.0.0/13,2400:cb00::/32',
+    })
+    const { model } = renderCompose(proxied.envFile, ['tls'])
+    const environment = model.services['cell-init'].environment
+    assert.equal(environment.OPENFLARE_CLOUDFLARE_EDGE_MODE, 'proxied')
+    assert.equal(environment.OPENFLARE_TRAEFIK_TRUSTED_IPS, '104.16.0.0/13,2400:cb00::/32')
+    assert.equal(environment.VRT_TRUSTED_CIDR, '172.31.42.250/32')
+
+    const dnsOnly = writeFixture()
+    const { model: dnsOnlyModel } = renderCompose(dnsOnly.envFile, ['tls'])
+    assert.equal(
+      dnsOnlyModel.services['cell-init'].environment.OPENFLARE_CLOUDFLARE_EDGE_MODE,
+      'dns-only'
+    )
+    assert.equal(dnsOnlyModel.services['cell-init'].environment.OPENFLARE_TRAEFIK_TRUSTED_IPS, '')
+  }
+)
+
+test(
+  'tls render contains no legacy Docker-provider or catch-all artifacts',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { text } = renderCompose(fixture.envFile, ['tls'])
+    for (const [pattern, label] of forbiddenPatterns) {
+      assert.equal(pattern.test(text), false, `rendered compose contains ${label}`)
+    }
+    assert.equal(text.includes('/var/run/docker.sock'), false, 'no Docker socket anywhere')
+  }
+)
+
+test('tls render token contents never appear in the compose model', { skip: skipCompose }, () => {
+  const fixture = writeFixture()
+  const { text } = renderCompose(fixture.envFile, ['tls'])
+  assert.equal(text.includes(ZONE_TOKEN_SENTINEL), false, 'zone token content leaked into config')
+  assert.equal(text.includes(DNS_TOKEN_SENTINEL), false, 'dns token content leaked into config')
+})
+
+test('traefik service shape matches the file-provider contract', { skip: skipCompose }, () => {
+  const fixture = writeFixture()
+  const { model } = renderCompose(fixture.envFile, ['tls'])
+  const traefik = model.services.traefik
+  assert.ok(traefik, 'traefik service missing from tls render')
+
+  assert.equal(traefik.image, 'traefik:v3.7.20', 'default image pin')
+  assert.deepEqual(
+    traefik.command,
+    ['--configFile=/etc/traefik/traefik.yml'],
+    'exactly one static-config flag'
+  )
+
+  assert.equal(
+    traefik.environment?.CF_ZONE_API_TOKEN_FILE,
+    '/run/secrets/cloudflare_zone_api_token'
+  )
+  assert.equal(traefik.environment?.CF_DNS_API_TOKEN_FILE, '/run/secrets/cloudflare_dns_api_token')
+  assert.equal(
+    Object.keys(traefik.environment).length,
+    2,
+    'no other environment entries on the edge'
+  )
+
+  const secretTargets = (traefik.secrets ?? []).map((secret) => secret.target).sort()
+  assert.deepEqual(secretTargets, [
+    '/run/secrets/cloudflare_dns_api_token',
+    '/run/secrets/cloudflare_zone_api_token',
+  ])
+
+  const binds = Object.fromEntries((traefik.volumes ?? []).map((volume) => [volume.target, volume]))
+  const staticMount = binds['/etc/traefik/traefik.yml']
+  assert.ok(staticMount, 'static config mount missing')
+  assert.equal(staticMount.type, 'bind')
+  assert.equal(staticMount.source, fixture.staticConfig)
+  assert.equal(staticMount.read_only, true)
+
+  const dynamicMount = binds['/dynamic']
+  assert.ok(dynamicMount, 'dynamic dir mount missing')
+  assert.equal(dynamicMount.type, 'bind')
+  assert.equal(dynamicMount.source, fixture.dynamicDir)
+  assert.equal(dynamicMount.read_only, true)
+
+  const acmeCaMount = binds['/acme-ca']
+  assert.ok(acmeCaMount, 'custom ACME CA certificate dir mount missing')
+  assert.equal(acmeCaMount.type, 'bind')
+  assert.equal(acmeCaMount.source, join(fixture.configRoot, 'acme-ca'))
+  assert.equal(acmeCaMount.read_only, true)
+
+  const acmeMount = binds['/acme']
+  assert.ok(acmeMount, 'ACME storage mount missing')
+  assert.equal(acmeMount.type, 'volume')
+  assert.equal(acmeMount.source, 'traefik-acme')
+
+  assert.equal(
+    (traefik.volumes ?? []).some((volume) => String(volume.source).includes('docker.sock')),
+    false,
+    'traefik must not mount the Docker socket'
+  )
+  assert.equal(traefik.labels, undefined, 'file-provider edge carries no Docker labels')
+
+  const dependsOn = Object.keys(traefik.depends_on ?? {})
+  assert.deepEqual(dependsOn.sort(), ['console', 'vrt-host'], 'no socket-proxy dependency')
+
+  const networks = Object.keys(traefik.networks ?? {})
+  assert.deepEqual(networks, ['default'], 'no socketproxy network attachment')
+})
+
+test(
+  'file-backed Cloudflare secrets resolve under OPENFLARE_CONFIG_ROOT',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { model } = renderCompose(fixture.envFile, ['tls'])
+    const zone = model.secrets?.cloudflare_zone_api_token
+    const dns = model.secrets?.cloudflare_dns_api_token
+    assert.equal(zone?.file, join(fixture.configRoot, 'secrets', 'cloudflare_zone_api_token'))
+    assert.equal(dns?.file, join(fixture.configRoot, 'secrets', 'cloudflare_dns_api_token'))
+    assert.equal(zone?.environment, undefined, 'zone token must not be environment-backed')
+    assert.equal(dns?.environment, undefined, 'dns token must not be environment-backed')
+  }
+)
+
+test(
+  'plane database URL is file-first with a byte-exact backward-compat env pass',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { text, model } = renderCompose(fixture.envFile, ['tls'])
+    const plane = model.services.plane
+
+    // M9 transitional contract: images up to v0.7.4 read DATABASE_URL only,
+    // so the prebuilt quickstart cannot boot without the env pass. Newer plane
+    // builds prefer the file. The env value must be the byte-exact composite
+    // derived from the SAME password — never an independently specified
+    // credential that could drift or rotate out of sync.
+    assert.equal(
+      plane.environment?.DATABASE_URL,
+      'postgresql://vrt:fixture-postgres-password@postgres:5432/vrt_plane',
+      'plane DATABASE_URL must be the exact composite of the persisted POSTGRES_PASSWORD'
+    )
+    for (const [key, value] of Object.entries(plane.environment ?? {})) {
+      if (key === 'DATABASE_URL') continue
+      assert.equal(
+        String(value).includes('fixture-postgres-password'),
+        false,
+        `postgres password leaked into plane env key ${key}`
+      )
+    }
+    assert.equal(plane.environment?.DATABASE_URL_FILE, '/run/secrets/database_url')
+    assert.ok(
+      (plane.secrets ?? []).some((secret) => String(secret.source ?? secret) === 'database_url'),
+      'plane must mount the database_url compose secret'
+    )
+
+    // File-backed from the config-root secrets directory, never
+    // environment-backed, and the assembled URL never enters the render.
+    const databaseUrl = model.secrets?.database_url
+    assert.equal(databaseUrl?.file, join(fixture.configRoot, 'secrets', 'database_url'))
+    assert.equal(databaseUrl?.environment, undefined, 'database_url must not be environment-backed')
+    assert.equal(
+      text.includes(DATABASE_URL_SENTINEL),
+      false,
+      'database URL content leaked into the compose model'
+    )
+    // The backward-compat env pass renders the composite exactly once — the
+    // plane env line. The raw password was always in the model through the
+    // postgres service env, so reassembly adds no marginal exposure; the
+    // invariant that matters is the composite never appearing anywhere else.
+    const compositeOccurrences = text.split('fixture-postgres-password@postgres').length - 1
+    assert.equal(
+      compositeOccurrences,
+      1,
+      'composite credential must appear exactly once (the plane backward-compat env line)'
+    )
+  }
+)
+
+test(
+  'GitHub secret files stay disabled behind a zero-byte placeholder by default',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { text, model } = renderCompose(fixture.envFile, ['tls'])
+    const plane = model.services.plane
+
+    assert.equal(
+      plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
+      undefined,
+      'plane never carries the GitHub App private key'
+    )
+    assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '')
+    // Least privilege in the default render: the App private key is referenced
+    // only by the inactive git-runner service, so compose prunes the secret
+    // entirely — no key material path exists anywhere in the active model.
+    assert.equal(
+      model.secrets?.github_app_private_key,
+      undefined,
+      'github_app_private_key must be pruned from renders without the gitdeploy profile'
+    )
+    for (const name of ['github_webhook_secret']) {
+      const source = model.secrets?.[name]?.file
+      assert.ok(source, `${name} compose secret missing`)
+      assert.ok(
+        source.endsWith(join('scripts', 'install', 'gitdeploy-disabled-empty-secret')),
+        `${name} must use the checked-in disabled placeholder by default`
+      )
+      assert.equal(statSync(source).size, 0, `${name} placeholder must be empty`)
+      assert.equal(model.secrets?.[name]?.environment, undefined, `${name} must be file-backed`)
+    }
+    assert.ok(plane.secrets?.some((secret) => secret.source === 'github_webhook_secret'))
+    assert.equal(text.includes(GITHUB_KEY_SENTINEL), false, 'GitHub key content leaked into config')
+    assert.equal(
+      text.includes(GITHUB_WEBHOOK_SENTINEL),
+      false,
+      'GitHub webhook secret content leaked into config'
+    )
+    assert.equal(
+      text.includes(GIT_RUNNER_TOKEN_SENTINEL),
+      false,
+      'runner token content leaked into config'
+    )
+    assert.equal(
+      model.services['git-runner'],
+      undefined,
+      'git-runner stays absent without the gitdeploy profile'
+    )
+    assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '')
+    const runnerPlaceholder = model.secrets?.git_runner_token?.file
+    assert.ok(runnerPlaceholder, 'git_runner_token compose secret missing')
+    assert.ok(
+      runnerPlaceholder.endsWith(join('scripts', 'install', 'gitdeploy-disabled-empty-secret'))
+    )
+    assert.equal(statSync(runnerPlaceholder).size, 0)
+    assert.equal(model.secrets?.git_runner_token?.environment, undefined)
+  }
+)
+
+test(
+  'gitdeploy env binds GitHub secrets from the external config root without exposing values',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture({ gitDeploy: true })
+    const { text, model } = renderCompose(fixture.envFile, ['tls', 'gitdeploy'])
+    const plane = model.services.plane
+
+    assert.equal(
+      plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
+      undefined,
+      'plane must not mount the GitHub App private key: only the runner mints installation tokens'
+    )
+    assert.equal(
+      (plane.secrets ?? []).some(
+        (secret) => String(secret.source ?? secret) === 'github_app_private_key'
+      ),
+      false,
+      'plane secrets must not include github_app_private_key'
+    )
+    assert.equal(
+      plane.environment?.GITHUB_WEBHOOK_SECRET_FILE,
+      '/run/secrets/github_webhook_secret'
+    )
+    assert.equal(
+      model.secrets?.github_app_private_key?.file,
+      join(fixture.configRoot, 'secrets', 'github_app_private_key')
+    )
+    assert.equal(
+      model.secrets?.github_webhook_secret?.file,
+      join(fixture.configRoot, 'secrets', 'github_webhook_secret')
+    )
+    assert.equal(model.secrets?.github_app_private_key?.environment, undefined)
+    assert.equal(model.secrets?.github_webhook_secret?.environment, undefined)
+    assert.equal(text.includes(GITHUB_KEY_SENTINEL), false, 'GitHub key content leaked into config')
+    assert.equal(
+      text.includes(GITHUB_WEBHOOK_SENTINEL),
+      false,
+      'GitHub webhook secret content leaked into config'
+    )
+
+    assert.equal(
+      text.includes(GIT_RUNNER_TOKEN_SENTINEL),
+      false,
+      'runner token content leaked into config'
+    )
+
+    const runner = model.services['git-runner']
+    assert.ok(runner, 'git-runner missing from gitdeploy render')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.8.0-rc.3')
+    assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
+    assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
+    assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
+    assert.equal(
+      model.secrets?.git_runner_token?.file,
+      join(fixture.configRoot, 'secrets', 'git_runner_token')
+    )
+    assert.equal(model.secrets?.git_runner_token?.environment, undefined)
+    assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
+    assert.equal(
+      runner.environment?.GIT_BUILDER_IMAGE,
+      'ghcr.io/becoolme/openflare-git-builder:v0.8.0-rc.3'
+    )
+    assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
+    assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
+    assert.equal(runner.environment?.GIT_BUILDER_MEMORY, '512m')
+    assert.equal(runner.environment?.GIT_RUNNER_VERIFY_PROBE, 'public')
+    assert.equal(
+      runner.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
+      '/run/secrets/github_app_private_key',
+      'the runner is the only service holding the GitHub App private key'
+    )
+    assert.deepEqual(Object.keys(runner.networks ?? {}), ['gitdeploy'])
+    assert.ok(
+      (plane.networks ?? {}).gitdeploy !== undefined,
+      'plane joins the narrow runner network'
+    )
+    assert.ok(
+      (runner.volumes ?? []).some((volume) => String(volume.source) === '/var/run/docker.sock'),
+      'runner keeps the only gitdeploy Docker socket mount'
+    )
+    assert.ok(
+      (runner.volumes ?? []).some(
+        (volume) =>
+          volume.source === '/var/lib/openflare-gitrunner/workspace' &&
+          volume.target === '/var/lib/openflare-gitrunner/workspace'
+      ),
+      'runner workspace volume missing'
+    )
+    assert.equal(runner.deploy?.resources?.limits?.pids, 256)
+    for (const [name, service] of Object.entries(model.services)) {
+      if (name !== 'git-runner') {
+        assert.equal(
+          (service.volumes ?? []).some((volume) => String(volume.source).includes('docker.sock')),
+          false,
+          `${name} must not mount the Docker socket in the tls+gitdeploy profile`
+        )
+      }
+    }
+  }
+)
+
+test(
+  'plane/console keep env-backed secrets and drop Docker provider labels',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { model } = renderCompose(fixture.envFile, ['tls'])
+
+    for (const serviceName of ['plane', 'console']) {
+      const service = model.services[serviceName]
+      const labelKeys = Object.keys(service.labels ?? {})
+      assert.equal(
+        labelKeys.some((key) => key.startsWith('traefik')),
+        false,
+        `${serviceName} must not carry traefik labels`
+      )
+    }
+
+    assert.equal(model.secrets?.plane_admin_token?.environment, 'PLANE_ADMIN_TOKEN')
+    assert.equal(model.secrets?.console_auth_password?.environment, 'CONSOLE_AUTH_PASSWORD')
+    assert.equal(model.secrets?.plane_admin_token?.file, undefined)
+    assert.ok(model.services.plane.secrets?.some((secret) => secret.source === 'plane_admin_token'))
+  }
+)
+
+test(
+  'worker base domain stays aligned through the single WORKERS_DOMAIN variable',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { model } = renderCompose(fixture.envFile, ['tls'])
+    assert.equal(model.services.plane.environment?.PLANE_DEFAULT_WORKER_DOMAIN, 'example.com')
+    assert.equal(model.services['worker-dns'].environment?.WORKERS_DOMAIN, 'example.com')
+    assert.equal(
+      model.services.plane.environment?.PLANE_RESERVED_WORKER_LABELS,
+      'console,api,hooks'
+    )
+  }
+)
+
+test('compose source never interpolates render-time host variables', () => {
+  const source = readFileSync(composeFile, 'utf8')
+  assert.equal(
+    source.includes('${PLANE_API_HOST'),
+    false,
+    'PLANE_API_HOST is render-time only — no compose interpolation, no api.invalid fallback'
+  )
+  assert.equal(
+    source.includes('${CONSOLE_HOST'),
+    false,
+    'CONSOLE_HOST is render-time only — no compose interpolation, no localhost fallback'
+  )
+  assert.equal(source.includes('${VRT_TLS_EMAIL'), false, 'ACME email renders into the template')
+  assert.equal(
+    source.includes('deploy/docker/all-in-one/traefik:/dynamic'),
+    false,
+    'the raw template source directory must never be mounted'
+  )
+})
+
+test('compose source declares fail-closed mounts and file-backed secrets', () => {
+  // These attributes are asserted on the compose source rather than the
+  // rendered model: create_host_path is honored at container-create time
+  // across compose v2/v5 but older compose v2 releases do not serialize it
+  // back into `config` output (verified against v2.32.4 and v5.1.2).
+  const source = parseYaml(readFileSync(composeFile, 'utf8'))
+  const volumes = source.services.traefik.volumes
+  const byTarget = Object.fromEntries(volumes.map((volume) => [volume.target, volume]))
+
+  for (const target of ['/etc/traefik/traefik.yml', '/dynamic', '/acme-ca']) {
+    const mount = byTarget[target]
+    assert.ok(mount, `${target} mount missing from compose source`)
+    assert.equal(mount.type, 'bind')
+    assert.equal(mount.read_only, true)
+    assert.equal(mount.bind?.create_host_path, false, `${target} must fail closed when absent`)
+  }
+  assert.match(
+    byTarget['/acme-ca'].source,
+    /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/acme-ca$/,
+    'custom ACME CA dir source is derived from the config root'
+  )
+  assert.match(
+    byTarget['/etc/traefik/traefik.yml'].source,
+    /^\$\{OPENFLARE_TRAEFIK_STATIC_CONFIG:-/,
+    'static config source is the external host path with a render-safe default'
+  )
+  assert.match(
+    byTarget['/dynamic'].source,
+    /^\$\{OPENFLARE_TRAEFIK_DYNAMIC_DIR:-/,
+    'dynamic dir source is the external host path with a render-safe default'
+  )
+
+  const zone = source.secrets.cloudflare_zone_api_token
+  const dns = source.secrets.cloudflare_dns_api_token
+  assert.match(
+    zone.file,
+    /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/secrets\/cloudflare_zone_api_token$/
+  )
+  assert.match(dns.file, /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/secrets\/cloudflare_dns_api_token$/)
+  assert.equal(zone.environment, undefined)
+  assert.equal(dns.environment, undefined)
+
+  // The plane database credential follows the same config-root file-backed
+  // contract: the compose source never interpolates POSTGRES_PASSWORD into a
+  // plane environment value.
+  const databaseUrl = source.secrets.database_url
+  assert.ok(databaseUrl, 'database_url compose secret missing from source')
+  assert.match(
+    databaseUrl.file,
+    /^\$\{OPENFLARE_CONFIG_ROOT:-[^}]*\}\/secrets\/database_url$/,
+    'database_url is file-backed from the config-root secrets directory'
+  )
+  assert.equal(databaseUrl.environment, undefined)
+  const planeEnv = source.services.plane.environment ?? {}
+  // The backward-compat env pass is only acceptable as the derived composite:
+  // interpolation from the SAME fail-closed POSTGRES_PASSWORD the postgres
+  // service consumes, never an independent value that could drift.
+  assert.equal(
+    planeEnv.DATABASE_URL,
+    'postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane',
+    'compose source DATABASE_URL must be the exact derived composite interpolation'
+  )
+  assert.equal(planeEnv.DATABASE_URL_FILE, '/run/secrets/database_url')
+  assert.ok(
+    (source.services.plane.secrets ?? []).includes('database_url'),
+    'plane source secrets must include database_url'
+  )
+
+  for (const name of ['github_app_private_key', 'github_webhook_secret']) {
+    assert.match(
+      source.secrets[name].file,
+      /^\$\{OPENFLARE_GITHUB_[A-Z_]+_SOURCE:-\.\/scripts\/install\/gitdeploy-disabled-empty-secret\}$/,
+      `${name} must default to the fail-closed empty placeholder and allow an external source override`
+    )
+    assert.equal(source.secrets[name].environment, undefined)
+  }
+
+  assert.ok(
+    source.services['git-runner'],
+    'git-runner service is wired behind the gitdeploy profile'
+  )
+  assert.deepEqual(source.services['git-runner'].profiles, ['gitdeploy'])
+  assert.equal(
+    source.services['git-builder'],
+    undefined,
+    'git-builder is an ephemeral image, never a compose service'
+  )
+  assert.equal(source.services['docker-socket-proxy'], undefined)
+  assert.equal(source.networks.socketproxy, undefined)
+  assert.deepEqual(source.services.traefik.command, ['--configFile=/etc/traefik/traefik.yml'])
+  assert.match(source.services.traefik.image, /traefik:v3\.7\.20/)
+})
+
+test(
+  'non-tls render keeps loopback dev mode working without any TLS material',
+  { skip: skipCompose },
+  () => {
+    // No rendered files at all — even the config root is missing — and the
+    // default profile still renders: profile-inactive services are pruned
+    // before mount/secret resolution.
+    const fixture = writeFixture({ withRenderedFiles: false })
+    const { text, model } = renderCompose(fixture.envFile)
+    assert.equal(model.services.traefik, undefined, 'traefik must be inactive without the profile')
+    assert.equal(model.secrets?.cloudflare_zone_api_token, undefined)
+    assert.equal(model.secrets?.cloudflare_dns_api_token, undefined)
+    for (const [pattern, label] of forbiddenPatterns) {
+      assert.equal(pattern.test(text), false, `non-tls render contains ${label}`)
+    }
+
+    const plane = model.services.plane
+    assert.ok(
+      (plane.ports ?? []).some((port) => port.host_ip === '127.0.0.1'),
+      'plane loopback bind'
+    )
+    const consoleService = model.services.console
+    assert.ok(
+      (consoleService.ports ?? []).some((port) => port.host_ip === '127.0.0.1'),
+      'console loopback bind'
+    )
+    const host = model.services['vrt-host']
+    assert.ok(
+      (host.ports ?? []).some((port) => port.host_ip === '127.0.0.1'),
+      'ingress loopback bind'
+    )
+  }
+)
+
+test(
+  'tls render succeeds even before the rendered files exist (installer pre-validation)',
+  { skip: skipCompose },
+  () => {
+    // `docker compose config` is a pure model render: it must not stat the
+    // bind/secret sources, so the installer can statically validate before
+    // or after rendering. `compose up` is the fail-closed gate instead.
+    const fixture = writeFixture({ withRenderedFiles: false })
+    const result = spawnSync(
+      'docker',
+      [
+        'compose',
+        '--env-file',
+        fixture.envFile,
+        '-f',
+        composeFile,
+        '--profile',
+        'tls',
+        'config',
+        '-q',
+      ],
+      { encoding: 'utf8' }
+    )
+    assert.equal(result.status, 0, `config render failed:\n${result.stderr}`)
+  }
+)
+
+test(
+  'tls+update profiles render together with the external-state updater',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    const { model } = renderCompose(fixture.envFile, ['tls', 'update'])
+    const updater = model.services.updater
+    assert.ok(updater, 'updater missing from update profile render')
+    assert.equal(model.secrets?.openflare_updater_token?.environment, 'OPENFLARE_UPDATER_TOKEN')
+    // The updater is the only service that may touch the Docker socket. It
+    // also receives the external env/config contract at the same absolute
+    // path so atomic env-file replacement remains visible.
+    assert.ok(
+      (updater.volumes ?? []).some((volume) => String(volume.source).includes('docker.sock')),
+      'updater keeps its existing docker socket mount'
+    )
+    assert.equal(updater.environment?.OPENFLARE_ENV_FILE, fixture.envFile)
+    assert.equal(updater.environment?.OPENFLARE_CONFIG_ROOT, fixture.configRoot)
+    assert.ok(
+      (updater.volumes ?? []).some(
+        (volume) => volume.source === fixture.configRoot && volume.target === fixture.configRoot
+      ),
+      'updater mounts config root at the same absolute path'
+    )
+    assert.equal(model.services.traefik.image, 'traefik:v3.7.20')
+  }
+)
+
+test('redis password never appears in the redis-server command argv', { skip: skipCompose }, () => {
+  const fixture = writeFixture()
+  const { model } = renderCompose(fixture.envFile, ['tls'])
+  const redis = model.services.redis
+  assert.ok(redis, 'redis service missing')
+  const argv = (redis.command ?? []).map((part) => String(part))
+  assert.ok(argv.length >= 3, 'redis command is the entrypoint shell shape')
+
+  // The one true secret value must not survive into ANY argv element. The
+  // world-readable /proc/pid/cmdline exposure was the original finding: a
+  // `sh -c` wrapper only references the variable name and the conf path —
+  // the value itself expands inside the shell, never on a command line.
+  for (const part of argv) {
+    assert.equal(
+      part.includes('fixture-redis-password'),
+      false,
+      'redis password value leaked into command argv'
+    )
+    assert.equal(part.includes('--requirepass'), false, 'requirepass must not be an argv flag')
+  }
+
+  const script = argv[2]
+  // Startup execs redis-server with only the rendered conf path — the exec
+  // replaces the shell so this is the process argv for the container's
+  // whole lifetime.
+  assert.match(script, /exec redis-server \/tmp\/redis\.conf\s*$/)
+  // The conf carries every setting the argv form used to pass, as redis
+  // config directives: requirepass (valid config directive), appendonly,
+  // and the snapshot-disabling empty save rule.
+  assert.match(script, /printf 'requirepass %s\\nappendonly yes\\nsave ""\\n'/)
+  // Conf is written through umask 077 — 0600, not world-readable inside the
+  // container either.
+  assert.match(script, /umask 077/)
+  // The charset guard fails closed before rendering: installer-managed
+  // secrets are [A-Za-z0-9._~-] so a hand-edited value with whitespace,
+  // quotes or a newline (config-line injection) can never reach the conf.
+  assert.match(script, /\*\[!A-Za-z0-9\._~-\]\*\|''\)/)
+  assert.match(script, /exit 1/)
+})
+
+test('redis env exposure is the deliberate owner-only tradeoff', { skip: skipCompose }, () => {
+  const fixture = writeFixture()
+  const { model } = renderCompose(fixture.envFile, ['tls'])
+  const redis = model.services.redis
+  // Unlike argv, /proc/pid/environ is owner-only — the same accepted
+  // upstream-image tradeoff as POSTGRES_PASSWORD. The healthcheck keeps
+  // working because redis-cli reads REDISCLI_AUTH, and both variables must
+  // interpolate the same value or auth would drift.
+  assert.equal(redis.environment?.REDIS_PASSWORD, 'fixture-redis-password')
+  assert.equal(redis.environment?.REDISCLI_AUTH, 'fixture-redis-password')
+  const healthcheck = (redis.healthcheck?.test ?? []).map((part) => String(part)).join(' ')
+  assert.equal(healthcheck.includes('fixture-redis-password'), false, 'healthcheck argv is clean')
+  assert.equal(healthcheck.includes('-a'), false, 'healthcheck must not pass -a')
+})
+
+test('compose source never passes the redis password as a server argv flag', () => {
+  const source = readFileSync(composeFile, 'utf8')
+  assert.equal(
+    source.includes('--requirepass'),
+    false,
+    'requirepass as an argv flag is the world-readable-cmdline finding — it must not return'
+  )
+  const redisSource = parseYaml(source).services.redis
+  assert.deepEqual(redisSource.command.slice(0, 2), ['sh', '-c'])
+  // The rendered conf must collect every directive the argv form carried.
+  const script = redisSource.command[2]
+  for (const directive of ['requirepass', 'appendonly yes', 'save ""']) {
+    assert.ok(script.includes(directive), `rendered redis.conf is missing ${directive}`)
+  }
+})
+
+test('writeFileAtomic writes content with mode and ownership in one shot', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-atomic-write-'))
+  const target = join(dir, 'cell-token')
+  await writeFileAtomic(target, 'deadbeef\n', {
+    mode: 0o600,
+    uid: process.getuid(),
+    gid: process.getgid(),
+  })
+  assert.equal(readFileSync(target, 'utf8'), 'deadbeef\n')
+  assert.equal(statSync(target).mode & 0o777, 0o600)
+  assert.equal(statSync(target).uid, process.getuid())
+  // No tmp debris: the rename is the only visible end state.
+  assert.deepEqual(readdirSync(dir), ['cell-token'])
+})
+
+test('writeOnce never rotates a complete existing file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-'))
+  const target = join(dir, 'vrt-sql-auth-secret')
+  writeFileSync(target, 'original-complete-secret-content-here\n')
+  const written = await writeOnce(target, 'original-complete-secret-content-here\n', {
+    mode: 0o600,
+  })
+  assert.equal(written, false, 'a complete file must be left untouched')
+  assert.equal(readFileSync(target, 'utf8'), 'original-complete-secret-content-here\n')
+
+  const absent = join(dir, 'cursor-secret')
+  const created = await writeOnce(absent, 'fresh-secret\n', { mode: 0o600 })
+  assert.equal(created, true)
+  assert.equal(readFileSync(absent, 'utf8'), 'fresh-secret\n')
+  assert.equal(statSync(absent).mode & 0o777, 0o600)
+})
+
+test('writeOnce rewrites a pre-existing zero-byte file (crash recovery self-heals)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-zero-'))
+  for (const name of ['cell-token', 'vrt-sql-auth-secret', 'render-inputs.json']) {
+    const target = join(dir, name)
+    writeFileSync(target, '')
+    assert.equal(statSync(target).size, 0)
+    const content = 'recovered-content-that-is-long-enough\n'
+    const written =
+      name === 'render-inputs.json'
+        ? await writeOnce(target, content, { mode: 0o600, minBytes: 1 })
+        : await writeOnce(target, content, { mode: 0o600 })
+    assert.equal(written, true, `${name}: zero-byte file must be treated as absent`)
+    assert.equal(readFileSync(target, 'utf8'), content)
+  }
+})
+
+test('writeOnce rewrites truncated files under the byte-length floor', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-truncated-'))
+  const target = join(dir, 'vrt-sql-bookmark-secret')
+  const content = `${'a'.repeat(64)}\n` // 65 bytes, the hex-secret shape
+  // 64 of 65 bytes: a one-byte truncation is still never a valid credential.
+  writeFileSync(target, content.slice(0, -1))
+  const written = await writeOnce(target, content, { mode: 0o600 })
+  assert.equal(written, true, 'a file shorter than the content floor is rewritten')
+  assert.equal(readFileSync(target, 'utf8'), content)
+
+  // Exactly at the floor: plausible complete content, never rotated.
+  writeFileSync(target, content)
+  const rotated = await writeOnce(target, `${'b'.repeat(64)}\n`, { mode: 0o600 })
+  assert.equal(rotated, false)
+  assert.equal(readFileSync(target, 'utf8'), content)
+})
+
+test('writeOnce minBytes 1 keeps non-empty controller-owned seeds untouched', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-seed-'))
+  const target = join(dir, 'pg-credentials.json')
+  // Simulated controller-populated content smaller than the seed: init must
+  // not clobber it — after the first pull the file is the controller's.
+  writeFileSync(target, '{}')
+  const written = await writeOnce(target, '{"vars":{},"secrets":{}}', { mode: 0o600, minBytes: 1 })
+  assert.equal(written, false, 'non-empty controller content is never clobbered')
+  assert.equal(readFileSync(target, 'utf8'), '{}')
+})
+
+test('concurrent atomic writes to one path never expose mixed content', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-atomic-race-'))
+  const target = join(dir, 'secret')
+  const alpha = `${'a'.repeat(4096)}\n`
+  const beta = `${'b'.repeat(2048)}\n`
+  await Promise.all([
+    writeFileAtomic(target, alpha, { mode: 0o600 }),
+    writeFileAtomic(target, beta, { mode: 0o600 }),
+  ])
+  const final = readFileSync(target, 'utf8')
+  assert.ok(
+    final === alpha || final === beta,
+    'final content must be one complete write, never an interleave'
+  )
+  assert.deepEqual(readdirSync(dir), ['secret'], 'no tmp debris after racing renames')
+})
+
+test('writeFileAtomic orders write/fsync/rename/dirsync and leaves no partial state on failure', async () => {
+  // Behavioral ordering proof is the race test above; this pins the syscall
+  // ordering contract itself against regressions: content is fsynced before
+  // the rename, and the directory is fsynced after it.
+  const source = readFileSync(
+    join(root, 'deploy', 'docker', 'all-in-one', 'atomic-write.mjs'),
+    'utf8'
+  )
+  const bodyStart = source.indexOf('export const writeFileAtomic')
+  const bodyEnd = source.indexOf('export const fileUsable')
+  assert.ok(bodyStart >= 0 && bodyEnd > bodyStart, 'writeFileAtomic body located')
+  const body = source.slice(bodyStart, bodyEnd)
+  const writeIdx = body.indexOf('handle.writeFile')
+  const syncIdx = body.indexOf('handle.sync()')
+  const renameIdx = body.indexOf('rename(tmp, path)')
+  const dirsyncIdx = body.indexOf('await fsyncParentDir(path)')
+  for (const [label, idx] of [
+    ['write', writeIdx],
+    ['fsync', syncIdx],
+    ['rename', renameIdx],
+    ['directory fsync', dirsyncIdx],
+  ]) {
+    assert.ok(idx >= 0, `atomic-write.mjs is missing its ${label} step`)
+  }
+  assert.ok(
+    writeIdx < syncIdx && syncIdx < renameIdx && renameIdx < dirsyncIdx,
+    'write -> fsync -> rename -> directory-fsync ordering must hold'
+  )
+  assert.match(source, /open\(tmp, 'wx'/, 'tmp creation is exclusive')
+  assert.match(source, /\.write-tmp-/, 'tmp files are recognizably transient')
+
+  // Failure before the rename leaves no partial file at the final path and
+  // no tmp debris: write into a directory that does not exist.
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-atomic-fail-'))
+  await assert.rejects(writeFileAtomic(join(dir, 'missing', 'secret'), 'x', { mode: 0o600 }))
+  assert.deepEqual(readdirSync(dir), [])
+})
+
+test('fileUsable floors and regular-file semantics', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-file-usable-'))
+  const target = join(dir, 'cell-token')
+  assert.equal(await fileUsable(target, 1), false, 'missing file is never usable')
+  writeFileSync(target, 'x'.repeat(64))
+  assert.equal(await fileUsable(target, 65), false, 'one byte under the floor is unusable')
+  assert.equal(await fileUsable(target, 64), true, 'at the floor exactly is usable')
+  truncateSync(target, 0)
+  assert.equal(await fileUsable(target, 1), false, 'zero-byte is unusable at any positive floor')
+  assert.equal(await fileUsable(dir, 1), false, 'a directory is not a usable secret file')
+})

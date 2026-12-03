@@ -3,16 +3,20 @@ import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
 import { collectRenderInputs } from '../renderInputs.js'
+import { validateCellEndpoints } from '../cellEndpoints.js'
 import { type AdminDeps, cellId, mapCell, parse, readJson, rows } from './context.js'
 
 export function registerCells(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells', async (c) => {
     const list = await rows(
       deps,
-      `select c.cell_id, c.cluster_id, c.revision, c.capabilities,
+      `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status,
+              e.endpoints, e.updated_at as endpoints_updated_at,
               (select count(*)::int from plane_workers w where w.cluster_id=c.cell_id) as workers,
               (select max(revision) from plane_publications p where p.cell_id=c.cell_id) as latest_revision
-         from plane_cells c order by c.cell_id`
+         from plane_cells c
+         left join plane_cell_endpoints e on e.cell_id=c.cell_id
+        order by c.cell_id`
     )
     return c.json({ data: { cells: list.map(mapCell) } })
   })
@@ -46,9 +50,79 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { cellId: cell, token } }, 201)
   })
 
+  // Edge-registry writes: the addresses the edge router uses to reach this
+  // cell's vrt-host ingress. The plane never dials them (strict cell-pull
+  // sync), so the registry is operator-authored truth, validated in shape
+  // only — reachability is the installer/operator's responsibility and is
+  // verified end-to-end by the first real request through the edge.
+  app.put('/api/v1/cells/:cellId/endpoint', async (c) => {
+    const cell = c.req.param('cellId')
+    parse(cellId, cell)
+    const body = parse(
+      z.object({ endpoints: z.array(z.string().min(1).max(300)).min(1).max(8) }).strict(),
+      await readJson(c)
+    )
+    const endpoints = validateCellEndpoints(body.endpoints)
+    if (!endpoints) {
+      throw new VrtControlError(
+        400,
+        'Invalid endpoints: expect 1-8 distinct host:port entries (bracketed IPv6 allowed), no scheme/credentials/path'
+      )
+    }
+    const [exists] = await rows(deps, 'select 1 from plane_cells where cell_id=$1', [cell])
+    if (!exists) throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
+    const result = await deps.pool.query(
+      `insert into plane_cell_endpoints (cell_id, endpoints) values ($1,$2)
+       on conflict (cell_id) do update set endpoints=excluded.endpoints, updated_at=now()
+       returning endpoints, updated_at`,
+      [cell, JSON.stringify(endpoints)]
+    )
+    const row = result.rows[0] as { endpoints: string[]; updated_at: Date }
+    return c.json({
+      data: { cellId: cell, endpoints: row.endpoints, updatedAt: row.updated_at.toISOString() },
+    })
+  })
+
+  app.delete('/api/v1/cells/:cellId/endpoint', async (c) => {
+    const cell = c.req.param('cellId')
+    parse(cellId, cell)
+    const deleted = await deps.pool.query('delete from plane_cell_endpoints where cell_id=$1', [
+      cell,
+    ])
+    return c.json({ data: { deleted: (deleted.rowCount ?? 0) > 0 } })
+  })
+
+  // Placement lifecycle. DRAINING refuses new worker creation in this cell
+  // (enforced in the workers route) while existing workers keep publishing —
+  // evacuation itself is a deliberate operator workflow, never an automatic
+  // migration, because cell-local state (KV/D1/R2/queues/DO) does not move.
+  app.put('/api/v1/cells/:cellId/status', async (c) => {
+    const cell = c.req.param('cellId')
+    parse(cellId, cell)
+    const body = parse(
+      z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict(),
+      await readJson(c)
+    )
+    const updated = await deps.pool.query('update plane_cells set status=$2 where cell_id=$1', [
+      cell,
+      body.status,
+    ])
+    if ((updated.rowCount ?? 0) === 0) {
+      throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
+    }
+    return c.json({ data: { cellId: cell, status: body.status } })
+  })
+
   app.get('/api/v1/cells/:cellId', async (c) => {
     const cell = c.req.param('cellId')
-    const [state] = await rows(deps, 'select * from plane_cells where cell_id=$1', [cell])
+    const [state] = await rows(
+      deps,
+      `select c.*, e.endpoints, e.updated_at as endpoints_updated_at
+         from plane_cells c
+         left join plane_cell_endpoints e on e.cell_id=c.cell_id
+        where c.cell_id=$1`,
+      [cell]
+    )
     if (!state) throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
     const [counts] = await rows(
       deps,
@@ -96,6 +170,8 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_r2_buckets where cluster_id=$1', [cell])
       await client.query('delete from plane_kv_namespaces where cluster_id=$1', [cell])
       await client.query('delete from plane_queues where cluster_id=$1', [cell])
+      await client.query('delete from plane_k2_streams where cluster_id=$1', [cell])
+      await client.query('delete from plane_pg_tenants where cluster_id=$1', [cell])
       await client.query('delete from plane_cell_metrics where cell_id=$1', [cell])
       await client.query('delete from plane_cell_resources where cell_id=$1', [cell])
       const deleted = await client.query('delete from plane_cells where cell_id=$1', [cell])

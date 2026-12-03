@@ -34,10 +34,14 @@ must inject them as bindings). Therefore:
 ## Secrets at rest
 
 `PLANE_SECRETS_KEY` (at least 32 characters) roots the AES-256-GCM cipher for
-`plane_secrets.value`. It is required at boot and must not be derived from or
-rotated with the signing key: a signing-key rotation would otherwise make every
-stored secret unreadable. Pre-encryption plaintext rows are re-sealed on their
-first `render-inputs` read.
+`plane_secrets.value`, Secrets Store values, Hyperdrive passwords, and PG
+tenant tokens. It is required at boot and must not be derived from or rotated
+with the signing key: a signing-key rotation would otherwise make every stored
+secret unreadable. Pre-encryption plaintext worker-secret rows are re-sealed
+on their first `render-inputs` read. Rotating `PLANE_SECRETS_KEY` requires a
+decrypt/re-encrypt migration for every encrypted column; simply changing the
+key makes existing credentials unreadable and causes render-inputs to fail
+closed.
 
 ## Signing key
 
@@ -70,7 +74,7 @@ window (set these in the plane's Deployment/env):
 | `PLANE_LOG_RETENTION_DAYS`     | `7`             | ingested worker logs (fallback request/error source)                                                                                    |
 | `PLANE_OPS_RETENTION_DAYS`     | `30`            | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace |
 | `PLANE_METRICS_RETENTION_DAYS` | `14`            | runtime cell reports (metrics + resource snapshot history)                                                                              |
-| `PLANE_ASSET_RETENTION_DAYS`   | `7`             | unreferenced asset manifests/objects (referenced ones are never deleted)                                                                |
+| `PLANE_ASSET_RETENTION_DAYS`   | `7`             | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                         |
 | `PLANE_PUBLICATION_KEEP`       | `20`            | terminal-acked publications per cell                                                                                                    |
 | `PLANE_RETENTION_SWEEP_MS`     | `21600000` (6h) | background sweep interval; `0` disables it                                                                                              |
 
@@ -91,21 +95,123 @@ deadline-passed ops that can never be dispatched) so the action is observable.
 
 ## Cutting a release
 
-1. Land the changes on `main`, bump `packages/control`'s version and add the
-   CHANGELOG entry in the final PR.
-2. Update the compose default: `OPENFLARE_IMAGE_TAG` in
-   `docker-compose.all-in-one.yml` must name the tag being cut — the
-   prebuilt path is only coherent when the two move together.
-3. `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag trigger runs
-   `Release images`, publishing all six `openflare-*` images under that tag
-   (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
-4. First release only: the ghcr packages are created private — flip each of
-   the six to public under the org's package settings, or external users
-   cannot pull. (One-time per package, not per release.)
-5. For `linux/arm64` images, dispatch the workflow manually with
+1. Land the changes on `main` in the final PR: bump `packages/control`'s
+   version to the release version, turn the CHANGELOG `unreleased` entry
+   into `— X.Y.Z:`, and update the compose default — `OPENFLARE_IMAGE_TAG`
+   in `docker-compose.all-in-one.yml` must name the tag being cut, because
+   the prebuilt path is only coherent when the two move together.
+2. Cut and verify with the executable checklist:
+
+   ```sh
+   node scripts/cut-release.mjs vX.Y.Z # validate everything, tag, push
+   node scripts/cut-release.mjs vX.Y.Z --verify # after the publish workflow finishes
+   ```
+
+   The script refuses to tag unless main is clean and synced, the tag is a
+   strict newer semver, the control version and CHANGELOG document it, and
+   every compose service defaults to it. It also refuses when the installer
+   cannot be packaged for the tag or when the release workflow no longer
+   publishes installer assets. The pushed tag triggers
+   `Release images`, publishing every `openflare-*` release-train image
+   under that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
+   Once the images are out, the workflow's `release-assets` job publishes the
+   self-contained `install.sh`, `install.sh.sha256` and `image-digests.txt`
+   onto the GitHub release — the installer bundle embeds exactly this tag in
+   `OPENFLARE_INSTALLER_RELEASE_TAG`, so installer, compose, images and
+   updater expectations cannot drift apart. The sha256 asset is a
+   transport/TOFU integrity check, not a supply-chain signature.
+
+3. `--verify` anonymously checks that every image carries the tag, then checks
+   the installer asset contract on the release: both assets present, published
+   sha256 matching the asset, embedded tag equal to the release tag, and —
+   when the tag's git objects are available locally — byte-identical
+   reproduction of the deterministic bundle. Missing or misaligned installer
+   assets fail the verification. Finally it prints
+   exactly what in-panel update checks will resolve to. This matters most
+   for the first release shipping a **new** image repository (e.g.
+   `openflare-updater`): the update check is anonymous, so a private package
+   breaks it for everyone. If verification reports a registry error, flip
+   the package to public under the org's package settings — a one-time step.
+   (In the rehearsal, packages pushed from a public repo's workflow were
+   anonymously readable immediately, but verify rather than assume.)
+4. For `linux/arm64` images, dispatch the workflow manually with
    `platform=linux/arm64`; the tag default publishes amd64 only.
 
 ## Upgrades
+
+See [upgrades.md](upgrades.md) for the full upgrade architecture, the staged
+rollout state machine, interruption windows, rollback semantics, the operator
+runbook and the end-to-end upgrade drill.
+
+### Docker all-in-one in-panel upgrades
+
+The console **Settings** page can check GHCR for a newer stable release and
+start a one-click upgrade when the optional `update` compose profile is
+enabled. New installations generate `OPENFLARE_UPDATER_TOKEN`; opt in by
+uncommenting `COMPOSE_PROFILES=update` in `.env` and running:
+
+```sh
+docker compose -f docker-compose.all-in-one.yml up -d
+```
+
+The update boundary is deliberate: the console never mounts
+`/var/run/docker.sock`. It proxies a fixed status/check/start/job API to the
+internal `updater` service with a server-side token. The updater verifies
+that the target tag exists for every release image, requires the operator to
+confirm the exact tag, dumps Postgres into the `updater-state` volume,
+checks out the matching release tag in the deployment checkout, pins
+`OPENFLARE_IMAGE_TAG`, pulls only the OpenFlare release-train images, and
+reconciles the compose services in stages. It never recreates the updater
+service halfway through its own job.
+
+### Staged rollout, interruption windows and rollback
+
+Compose recreation is not transactional: a container whose replacement fails
+to start is down, not degraded. The updater therefore orders the rollout to
+minimize blast radius and gates each stage on health before proceeding:
+
+1. **control** — plane first. Tenant traffic never touches plane, so a
+   control-plane failure here leaves tenants completely unaffected.
+2. **runtime** — the vrt-* chain. This is the only stage with a tenant-facing
+   interruption window (seconds, since images are already pulled).
+3. **console** — the management UI last.
+
+The console Settings page labels each stage with its real service impact
+instead of hiding behind a single progress bar.
+
+If any post-checkout stage fails, the updater attempts **one automatic
+rollback**: it checks out the previous release tag, re-pins
+`OPENFLARE_IMAGE_TAG`, and reconciles back to the previous (still local,
+immutable) images. Rollback is symmetric because the git checkout restore
+covers compose file, config templates and image pin together. Two honest
+caveats:
+
+- rollback of the plane relies on the project's additive-only schema
+  convention (old binary tolerates a newer, strictly additive schema). A
+  release that breaks this convention must say so in its release notes and
+  disable in-panel upgrades to it.
+- if the rollback itself fails, the job says so explicitly and the Postgres
+  backup in the `updater-state` volume is the recovery point. A backup is a
+  data recovery tool, not an availability mechanism: the correct posture is
+  that upgrades are operator-triggered maintenance events.
+
+Existing installations can add only the new updater key without rotating the
+secrets that encrypt plane state:
+
+```sh
+node scripts/all-in-one-setup.mjs --upgrade-env
+# then uncomment COMPOSE_PROFILES=update in .env
+docker compose -f docker-compose.all-in-one.yml up -d
+```
+
+In-panel updates require a normal git checkout with no tracked local
+modifications and a stable `vX.Y.Z` deployment tag. Source builds, custom
+registries and dirty checkouts fail closed and must be updated manually. The
+database backup is a safety point, not a general downgrade mechanism: rolling
+back across schema changes may still require restoring the backup. The core
+services converge before the updater sidecar refreshes itself; if that final
+self-refresh fails, the completed platform update is still valid and the old
+updater can be recreated manually with `docker compose ... up -d updater`.
 
 The plane applies `src/schema.sql` at boot by default
 (`PLANE_MIGRATE_ON_BOOT=0` disables it for least-privilege DB roles); the

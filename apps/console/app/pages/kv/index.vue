@@ -100,7 +100,7 @@ async function submitDelete() {
       <table class="tbl">
         <thead><tr><th>Namespace</th><th>Team</th><th>Binding</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="pending"><td colspan="4" class="muted" style="padding: 18px">Loading…</td></tr>
+          <tr v-if="pending && !data"><td colspan="4" class="muted" style="padding: 18px">Loading…</td></tr>
           <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ items.length === 0 ? 'No KV namespaces — create one above.' : 'No matches.' }}</td></tr>
           <UiLinkRow v-for="n in filtered" :key="n.namespace_id" :to="`/kv/${encodeURIComponent(n.namespace_id)}`" @contextmenu="openRowMenu($event, n)">
@@ -118,7 +118,7 @@ async function submitDelete() {
         <div class="dlg" role="dialog" style="width: 420px">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create KV namespace</div>
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <input v-model="createName" placeholder="namespace title" autofocus style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+            <input v-model="createName" placeholder="namespace title" autofocus />
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>

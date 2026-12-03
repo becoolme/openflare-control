@@ -12,6 +12,7 @@ import {
   resourceId,
   rows,
   teamId,
+  withAdvisoryLocks,
 } from '../context.js'
 
 function publicHyperdrive(row: Record<string, unknown>): Record<string, unknown> {
@@ -33,7 +34,9 @@ function validTcpOrigin(origin: string): boolean {
     return (
       (url.protocol === 'postgres:' || url.protocol === 'postgresql:') &&
       url.hostname.length > 0 &&
-      url.pathname.length > 1
+      url.pathname.length > 1 &&
+      url.search.length === 0 &&
+      url.hash.length === 0
     )
   } catch {
     return false
@@ -76,18 +79,15 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     assertOriginNoCredentials(body.origin)
-    if (body.credentials && !validTcpOrigin(body.origin)) {
-      throw new VrtControlError(
-        400,
-        'Hyperdrive credential origin must be postgres://host[:port]/database'
-      )
+    if (!validTcpOrigin(body.origin)) {
+      throw new VrtControlError(400, 'Hyperdrive origin must be postgres://host[:port]/database')
     }
     const id = generatedId(`${cell}:${body.teamId}:hyperdrive:${body.name}`)
     await requireTeam(deps, body.teamId)
-    await deps.pool.query(
+    const inserted = await deps.pool.query(
       `insert into plane_hyperdrives
          (hyperdrive_id, team_id, cluster_id, name, origin, caching, credential_user, credential_password)
-       values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (hyperdrive_id) do nothing`,
+       values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict do nothing`,
       [
         id,
         body.teamId,
@@ -99,6 +99,11 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         body.credentials ? deps.secrets.encrypt(body.credentials.password) : null,
       ]
     )
+    // Credentials are write-only, so returning an existing row here would be
+    // a false success: the caller cannot tell whether the credential they
+    // just supplied was applied. Creation is therefore explicitly
+    // non-idempotent; rotation must go through the credential endpoint.
+    if (inserted.rowCount === 0) throw new VrtControlError(409, 'Hyperdrive already exists')
     const [hyperdrive] = await rows(
       deps,
       'select * from plane_hyperdrives where hyperdrive_id=$1',
@@ -122,12 +127,31 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId', async (c) => {
-    const deleted = await deps.pool.query(
-      'delete from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
-      [parse(resourceId, c.req.param('hyperdriveId')), c.req.param('cellId')]
-    )
-    if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hyperdrive not found')
-    return c.json({ data: { deleted: true } })
+    const cell = c.req.param('cellId')
+    const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
+    return withAdvisoryLocks(deps, [`hyperdrive:vrtdb:${hyperdriveId}`], async (lockClient) => {
+      const [referenced] = await rows(
+        lockClient,
+        `select 1
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and binding->>'type'='HYPERDRIVE'
+          and binding->>'resourceId'=$2
+        limit 1`,
+        [cell, `vrtdb:${hyperdriveId}`]
+      )
+      if (referenced) throw new VrtControlError(409, 'Hyperdrive is referenced by a version')
+      const deleted = await lockClient.query(
+        'delete from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
+        [hyperdriveId, cell]
+      )
+      if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hyperdrive not found')
+      return c.json({ data: { deleted: true } })
+    })
   })
 
   app.put('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/credential', async (c) => {
@@ -140,18 +164,25 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    const updated = await deps.pool.query(
+    const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
+    const [existing] = await rows(
+      deps,
+      'select origin from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
+      [hyperdriveId, c.req.param('cellId')]
+    )
+    if (!existing) throw new VrtControlError(404, 'Hyperdrive not found')
+    if (!validTcpOrigin(String(existing.origin))) {
+      throw new VrtControlError(
+        409,
+        'Hyperdrive origin is not a valid postgres TCP URL; recreate the resource before configuring credentials'
+      )
+    }
+    await deps.pool.query(
       `update plane_hyperdrives
           set credential_user=$3, credential_password=$4, credential_version=credential_version+1
         where hyperdrive_id=$1 and cluster_id=$2`,
-      [
-        parse(resourceId, c.req.param('hyperdriveId')),
-        c.req.param('cellId'),
-        body.user,
-        deps.secrets.encrypt(body.password),
-      ]
+      [hyperdriveId, c.req.param('cellId'), body.user, deps.secrets.encrypt(body.password)]
     )
-    if (updated.rowCount === 0) throw new VrtControlError(404, 'Hyperdrive not found')
     return c.json({ data: { credentialConfigured: true } })
   })
 

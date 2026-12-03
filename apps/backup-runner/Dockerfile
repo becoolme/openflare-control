@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+# openflare-backup-runner — pull-model backup execution. Holds the scoped
+# backup token, the postgres password for pg_dump, and optionally the S3
+# upload credential; deliberately no docker socket (unlike the updater) —
+# everything it needs arrives over TCP or read-only mounts.
+
+ARG NODE_IMAGE=node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+
+FROM ${NODE_IMAGE}
+ARG OPENFLARE_VERSION=dev
+ARG OPENFLARE_REVISION=dev
+ARG OPENFLARE_CONTRACT_REV=dev
+LABEL org.opencontainers.image.title="openflare-backup-runner" \
+      org.opencontainers.image.version="${OPENFLARE_VERSION}" \
+      org.opencontainers.image.revision="${OPENFLARE_REVISION}" \
+      org.opencontainers.image.source="https://github.com/becoolme/openflare-control" \
+      openflare.contract_rev="${OPENFLARE_CONTRACT_REV}"
+
+# pg_dump must match the server major (16). Alpine's official repo carries
+# versioned clients with proper dependency resolution — no fragile binary
+# copying, no third-party apt repository trust expansion. tar/gzip/cp/mv
+# are busybox built-ins, sufficient for the flat archive layout here.
+RUN apk add --no-cache postgresql16-client ca-certificates
+
+WORKDIR /app
+COPY apps/backup-runner/package.json apps/backup-runner/server.mjs ./
+COPY apps/backup-runner/lib ./lib
+ENTRYPOINT ["node", "server.mjs"]

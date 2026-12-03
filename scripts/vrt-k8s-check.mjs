@@ -858,6 +858,58 @@ export function cachePurgeFailures(rendered) {
   return out
 }
 
+export function cacheUpperFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out
+  }
+  const files = {}
+  for (const d of docs.filter((x) => x.kind === 'ConfigMap')) {
+    for (const [k, v] of Object.entries(d.data ?? {})) {
+      if (k.endsWith('.toml')) {
+        try {
+          files[k] = parseToml(String(v))
+        } catch {
+          // malformed toml is already reported by configContractFailures
+        }
+      }
+    }
+  }
+  const section = files['vrt-host.toml']?.cacheUpper
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'vrt-host')
+  const container = (dep?.spec?.template?.spec?.containers ?? []).find(
+    (c) => c?.name === 'vrt-host'
+  )
+  const envs = container?.env ?? []
+  const hasValue = (e) =>
+    Boolean(e?.valueFrom?.secretKeyRef || e?.valueFrom?.configMapKeyRef) ||
+    (typeof e?.value === 'string' && e.value.trim() !== '')
+  if (section) {
+    const envName = section.urlEnv ?? 'VRT_CACHE_UPPER_URL'
+    const e = envs.find((x) => x?.name === envName)
+    if (!e) {
+      out.push(
+        `cacheUpper: [cacheUpper] is enabled but the vrt-host container has no env ${envName} — half-wired; the host would log and stay local-only`
+      )
+    } else if (!hasValue(e)) {
+      out.push(
+        `cacheUpper: env ${envName} must be a non-empty URL literal or valueFrom when [cacheUpper] is enabled`
+      )
+    }
+    return out
+  }
+  const stray = envs.find((x) => x?.name === 'VRT_CACHE_UPPER_URL' && hasValue(x))
+  if (stray) {
+    out.push(
+      'cacheUpper: VRT_CACHE_UPPER_URL is set but vrt-host.toml has no [cacheUpper] — the env is inert (misleading)'
+    )
+  }
+  return out
+}
+
 export function r2BindingFailures(rendered) {
   const out = []
   let docs
@@ -1436,6 +1488,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...configContractFailures(rendered),
     ...kvrocksFailures(rendered),
     ...cachePurgeFailures(rendered),
+    ...cacheUpperFailures(rendered),
     ...r2BindingFailures(rendered),
     ...tenantIngressNetpolFailures(rendered),
     ...tenantEgressNetpolFailures(rendered),

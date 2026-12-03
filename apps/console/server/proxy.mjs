@@ -23,16 +23,25 @@ const HOP_BY_HOP = new Set([
   'expect',
 ])
 
-export function createProxy({ planeUrl, adminToken }) {
+export function createProxy({
+  planeUrl,
+  adminToken,
+  forwardAuthorization = false,
+  unavailableCode = 'PLANE_UNAVAILABLE',
+  unavailableMessage,
+}) {
   const base = planeUrl.replace(/\/$/, '')
   return async function proxy(req, res, target) {
     const headers = {}
     for (const [key, value] of Object.entries(req.headers)) {
       if (!HOP_BY_HOP.has(key)) headers[key] = value
     }
-    headers.authorization = `Bearer ${adminToken}`
+    if (!forwardAuthorization) headers.authorization = `Bearer ${adminToken}`
     delete headers.host
     delete headers.cookie
+    // Request bytes are streamed, so a client-supplied length cannot be
+    // trusted across the proxy hop. undici recomputes valid upstream framing.
+    delete headers['content-length']
     // undici transparently decodes compressed bodies; asking for identity
     // keeps the bytes we forward identical to what the headers describe.
     headers['accept-encoding'] = 'identity'
@@ -47,7 +56,10 @@ export function createProxy({ planeUrl, adminToken }) {
     } catch (error) {
       res.writeHead(502, { 'content-type': 'application/json' })
       res.end(
-        JSON.stringify({ data: null, error: { code: 'PLANE_UNAVAILABLE', message: String(error) } })
+        JSON.stringify({
+          data: null,
+          error: { code: unavailableCode, message: unavailableMessage ?? String(error) },
+        })
       )
       return
     }

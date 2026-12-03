@@ -1,0 +1,75 @@
+<script setup lang="ts">
+const props = defineProps<{ cell: string; database: string }>()
+const base = computed(
+  () =>
+    `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.database)}/migrations`
+)
+const { data, error, refresh } = await useAsyncData(
+  () => base.value,
+  () =>
+    consoleApi<{
+      applied: { name: string; opId: string; appliedAt: string }[]
+      pending: OpInfo[]
+      failed: OpInfo[]
+    }>(base.value + '/status')
+)
+const action = useAction()
+const file = shallowRef<File | null>(null)
+const input = ref<HTMLInputElement | null>(null)
+const note = ref('')
+async function apply() {
+  const sqlFile = file.value
+  if (!sqlFile) return
+  note.value = ''
+  const done = await action.run(async () => {
+    if (sqlFile.size > 1024 * 1024) throw new Error('SQL file exceeds 1 MiB')
+    const migration = { name: sqlFile.name, sql: await sqlFile.text() }
+    const result = await consoleApi<{ status: string; opId?: string }>(base.value, {
+      method: 'POST',
+      body: { migrations: [migration] },
+    })
+    if (!result.opId) return 'Already applied'
+    const op = await waitForOp(props.cell, result.opId, 12000)
+    return op.error ?? op.status
+  })
+  if (done !== undefined) {
+    note.value = done
+    if (done === 'DONE' || done === 'Already applied') {
+      file.value = null
+      if (input.value) input.value.value = ''
+    }
+  }
+  await refresh()
+}
+</script>
+
+<template>
+  <section class="card" style="padding: 16px; display: grid; gap: 10px">
+    <div><strong>Migrations</strong> <UiButton size="sm" @click="refresh()">Refresh</UiButton></div>
+    <form style="display: flex; gap: 8px" @submit.prevent="apply">
+      <input
+        ref="input"
+        type="file"
+        accept=".sql,text/plain"
+        aria-label="Migration SQL file"
+        @change="file = ($event.target as HTMLInputElement).files?.[0] ?? null"
+      />
+      <UiButton type="submit" :disabled="!file || action.pending.value">Apply migration</UiButton>
+    </form>
+    <span v-if="note" role="status">{{ note }}</span>
+    <span v-if="error" role="alert">{{ error.message }}</span>
+    <table v-if="data" class="tbl"
+      ><tbody>
+        <tr v-for="op in [...data.pending, ...(data.failed ?? [])]" :key="op.id"
+          ><td class="mono">{{ op.id }}</td
+          ><td>{{ op.status }}</td
+          ><td>{{ op.error }}</td></tr
+        >
+        <tr v-for="m in data.applied" :key="m.name"
+          ><td class="mono">{{ m.name }}</td
+          ><td>Applied</td><td>{{ new Date(m.appliedAt).toLocaleString() }}</td></tr
+        >
+      </tbody></table
+    >
+  </section>
+</template>

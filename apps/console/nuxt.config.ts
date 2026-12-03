@@ -7,15 +7,29 @@ const fromHere = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 export default defineNuxtConfig({
   compatibilityDate: '2026-11-01',
   ssr: false,
+  // Not `public/`: server/main.mjs prefers `<console>/public` over the generated
+  // output when it exists, so a source `public/` would shadow the built SPA.
+  dir: { public: 'brand' },
   devtools: { enabled: false },
   telemetry: false,
-  css: [fromHere('./app/assets/css/console.css')],
+  css: [fromHere('./app/assets/css/console.css'), fromHere('./app/assets/css/form-controls.css')],
   app: {
     head: {
       title: 'OpenFlare',
       htmlAttrs: { lang: 'en' },
       meta: [{ name: 'viewport', content: 'width=device-width, initial-scale=1' }],
+      // Runs before first paint so a saved (or system) light theme never flashes dark.
+      script: [
+        {
+          tagPosition: 'head',
+          innerHTML:
+            "try{var t=localStorage.getItem('openflare-theme');if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}",
+        },
+      ],
       link: [
+        { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
+        { rel: 'icon', href: '/favicon.ico', sizes: 'any' },
+        { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
         {

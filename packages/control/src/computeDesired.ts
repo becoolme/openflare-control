@@ -23,21 +23,19 @@ import {
   parseHyperdriveResourceId,
 } from './hyperdriveCodec.js'
 import { WORKER_DO_CLASS_NAME_MAX_LEN } from './bindingName.js'
-import { isTenantAllowedCompatFlag } from './compatFlags.js'
-import { findCompatFlagConflict } from './compatFlagConflicts.js'
+import { assertWorkerCompatibility } from './workerCompatibility.js'
 import {
   isLowerHex,
   validVrtBindingName,
   validVrtBucketName,
-  validVrtCompatDate,
-  validVrtCompatFlag,
   validVrtCronExpression,
   validVrtHostname,
+  validVrtEmailAddress,
   validVrtIdentifier,
   validVrtServiceEntrypoint,
   validVrtWorkerName,
   VRT_MAX_BINDINGS_PER_WORKER,
-  VRT_MAX_COMPAT_FLAGS,
+  assertSecretsStoreBindings,
   VRT_MAX_CRONS_PER_WORKER,
   VRT_MAX_IDENTIFIER_LEN,
   VRT_MAX_JSON_BINDING_BYTES,
@@ -151,6 +149,8 @@ export interface WorkerDesired {
   readonly activeVersion: {
     readonly versionId: string
     readonly artifactDigest: string
+    readonly tag?: string
+    readonly createdAt?: string
     readonly compatibilityDate: string
     readonly compatibilityFlags: readonly string[]
   }
@@ -241,6 +241,51 @@ function validContainerInstance(
   )
 }
 
+/** Validate one `run_worker_first` rule set, mirroring the runtime validator. */
+export function validRunWorkerFirstRules(rules: readonly string[]): boolean {
+  if (rules.length === 0 || rules.length > 100) return false
+  const seen = new Set<string>()
+  let hasNegative = false
+  let hasPositive = false
+  for (const rule of rules) {
+    if (
+      rule.length === 0 ||
+      Buffer.byteLength(rule, 'utf8') > 100 ||
+      ![...rule].every((ch) => {
+        const code = ch.charCodeAt(0)
+        return code >= 0x20 && code <= 0x7e
+      })
+    ) {
+      return false
+    }
+    const body = rule.startsWith('!') ? rule.slice(1) : rule
+    if (rule.startsWith('!')) hasNegative = true
+    else hasPositive = true
+    if (!body.startsWith('/')) return false
+    if (seen.has(rule)) return false
+    seen.add(rule)
+  }
+  return !hasNegative || hasPositive
+}
+
+/** Canonical assets base path, mirroring the runtime snapshot validator. */
+export function validAssetsBasePath(value: string): boolean {
+  if (value === '/') return true
+  if (
+    Buffer.byteLength(value, 'utf8') > 1024 ||
+    !value.startsWith('/') ||
+    !value.endsWith('/') ||
+    /[\\?#%]/.test(value) ||
+    [...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
+  ) {
+    return false
+  }
+  return value
+    .slice(1, -1)
+    .split('/')
+    .every((seg) => seg !== '' && seg !== '.' && seg !== '..')
+}
+
 function invalid(detail: string): Error {
   // Publishing-time validation failures are a control-plane bug or corrupted
   // state — a generic Error surfaces as a logged 500, never a silent pass.
@@ -252,7 +297,8 @@ export function serializeBinding(
   binding: VrtBindingRecord,
   selfWorkerId: string,
   assetsRouting: 'ASSETS_FIRST' | 'WORKER_FIRST' | null,
-  assetsRunWorkerFirst: readonly string[]
+  assetsRunWorkerFirst: readonly string[],
+  assetsBasePath: string | null = null
 ): Record<string, unknown> {
   const { name, type, resourceId } = binding
   switch (type) {
@@ -432,6 +478,15 @@ export function serializeBinding(
       if (dest !== undefined && allowedDest.length > 0) {
         throw invalid('bindings.destinationAddress')
       }
+      const addresses = [
+        ...(dest === undefined ? [] : [dest]),
+        ...allowedDest,
+        ...(binding.allowedSenderAddresses ?? []),
+      ]
+      if (
+        addresses.some((address) => typeof address !== 'string' || !validVrtEmailAddress(address))
+      )
+        throw invalid('bindings.address')
       return {
         type: 'sendEmail',
         name,
@@ -546,6 +601,15 @@ export function serializeBinding(
       // T31c: the routing mode is VERSION-scoped — emit it on the assets
       // binding so the cell can wire `router-<workerId>` only for
       // opted-in deployments. Absent fields = legacy worker-first.
+      if (assetsBasePath !== null && !validAssetsBasePath(assetsBasePath))
+        throw invalid('assetsBasePath')
+      if ((assetsBasePath ?? '/') !== '/') out.basePath = assetsBasePath
+      if (
+        assetsRunWorkerFirst.length > 0 &&
+        (assetsRouting !== 'ASSETS_FIRST' || !validRunWorkerFirstRules(assetsRunWorkerFirst))
+      ) {
+        throw invalid('assetsRunWorkerFirst')
+      }
       if (assetsRouting === 'ASSETS_FIRST' || assetsRouting === 'WORKER_FIRST') {
         out.assetsFirst = true
         if (assetsRouting === 'WORKER_FIRST') {
@@ -1002,27 +1066,10 @@ export function buildComputeDesiredPayload(input: {
 
         if (!validVrtIdentifier(worker.versionId)) throw invalid('activeVersion.versionId')
         if (!isLowerHex(worker.artifactDigest)) throw invalid('activeVersion.artifactDigest')
-        if (!validVrtCompatDate(worker.compatibilityDate)) throw invalid('compatibilityDate')
-        if (worker.compatibilityFlags.length > VRT_MAX_COMPAT_FLAGS) {
-          throw invalid('compatibilityFlags capacity')
-        }
-        if (worker.compatibilityFlags.some((f) => !validVrtCompatFlag(f))) {
-          throw invalid('compatibilityFlags')
-        }
-        // T37b-r2: tenant flags must be KNOWN STABLE — same vendored
-        // workerd list as the zod gate and the Rust emit check.
-        if (worker.compatibilityFlags.some((f) => !isTenantAllowedCompatFlag(f))) {
-          throw invalid('compatibilityFlags experimental/unknown')
-        }
-        // RV-R137: a stored version with duplicate / enable+disable flags would
-        // make workerd refuse the whole cell config. Exclude THIS worker only
-        // (same per-worker path as the other invalid fields) so the rest of the
-        // tenant/cell keeps being published.
-        if (findCompatFlagConflict(worker.compatibilityFlags)) {
-          throw invalid('compatibilityFlags conflict (COMPAT_FLAG_CONFLICT)')
-        }
+        assertWorkerCompatibility(worker.compatibilityDate, worker.compatibilityFlags)
 
         if (worker.bindings.length > VRT_MAX_BINDINGS_PER_WORKER) throw invalid('bindings capacity')
+        assertSecretsStoreBindings(worker.bindings)
         const bindingNames = new Set<string>()
         const bindings = [...worker.bindings]
           .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
@@ -1034,7 +1081,8 @@ export function buildComputeDesiredPayload(input: {
               binding,
               worker.workerId,
               worker.assetsRouting ?? null,
-              worker.assetsRunWorkerFirst ?? []
+              worker.assetsRunWorkerFirst ?? [],
+              worker.assetsBasePath ?? null
             )
             // CF Flagship: a `FLAGSHIP` binding names an appId that must be
             // one of THIS tenant's `flagshipApps` — the wrapped `innerBinding`
@@ -1050,12 +1098,10 @@ export function buildComputeDesiredPayload(input: {
             return serialized
           })
 
-        // CF `[version_metadata]`: `env.<binding>` is `{id, tag,
-        // timestamp}` of the SERVING version — synthesized here (not stored
-        // as a literal) so a rollback reports the reactivated version's own
-        // values. `timestamp` is the version's createdAt in epoch-ms string
-        // form (wrangler shape).
+        // The cell renders the metadata binding from immutable activeVersion fields.
         if (worker.versionMetadata != null) {
+          if (Buffer.byteLength(worker.tag ?? '', 'utf8') > VRT_MAX_IDENTIFIER_LEN)
+            throw invalid('activeVersion.tag')
           if (bindingNames.has(worker.versionMetadata)) {
             throw invalid('versionMetadata.binding')
           }
@@ -1063,15 +1109,7 @@ export function buildComputeDesiredPayload(input: {
             throw invalid('versionMetadata.binding')
           }
           bindingNames.add(worker.versionMetadata)
-          bindings.push({
-            type: 'json',
-            name: worker.versionMetadata,
-            value: JSON.stringify({
-              id: worker.versionId,
-              tag: '',
-              timestamp: String(worker.changedAt?.getTime() ?? 0),
-            }),
-          })
+          bindings.push({ type: 'versionMetadata', name: worker.versionMetadata })
         }
 
         // CF typed `[vars]`: non-string values reach env as real JS values
@@ -1081,7 +1119,10 @@ export function buildComputeDesiredPayload(input: {
           if (bindingNames.has(name)) throw invalid('vars')
           if (!validVrtBindingName(name)) throw invalid('vars')
           const value = JSON.stringify(raw)
-          if (value === undefined || value.length > VRT_MAX_JSON_BINDING_BYTES) {
+          if (
+            value === undefined ||
+            Buffer.byteLength(value, 'utf8') > VRT_MAX_JSON_BINDING_BYTES
+          ) {
             throw invalid('vars')
           }
           bindingNames.add(name)
@@ -1436,6 +1477,10 @@ export function buildComputeDesiredPayload(input: {
             artifactDigest: worker.artifactDigest,
             compatibilityDate: worker.compatibilityDate,
             compatibilityFlags: [...worker.compatibilityFlags],
+            ...(worker.versionMetadata && worker.tag ? { tag: worker.tag } : {}),
+            ...(worker.versionMetadata && worker.changedAt
+              ? { createdAt: new Date(worker.changedAt).toISOString() }
+              : {}),
           },
           bindings,
           routes,

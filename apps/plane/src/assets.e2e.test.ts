@@ -6,6 +6,7 @@ import { Pool } from 'pg'
 import { bundleKeyFor, type BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
 import { MemoryAssetStore } from './assetStore.js'
+import { pruneAssets } from './assetRetention.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
@@ -107,6 +108,24 @@ maybe('assets', () => {
       body: object,
     })
     expect(objectPut.status).toBe(201)
+    const workerAssets = `${base}/teams/${team}/workers/${worker}/assets`
+    const browserUpload = await app.request(workerAssets + '/objects', {
+      method: 'POST',
+      headers: auth,
+      body: object,
+    })
+    expect(browserUpload.status).toBe(201)
+    expect(await browserUpload.json()).toMatchObject({
+      data: { digest: objectDigest, bytes: object.byteLength },
+    })
+    expect(
+      (
+        await app.request(
+          workerAssets.replace('/workers/' + worker, '/workers/missing-worker') + '/objects',
+          { method: 'POST', headers: auth, body: object }
+        )
+      ).status
+    ).toBe(404)
 
     const manifestBytes = new TextEncoder().encode(
       JSON.stringify({
@@ -123,6 +142,37 @@ maybe('assets', () => {
       { method: 'PUT', headers: auth, body: manifestBytes }
     )
     expect(manifestPut.status).toBe(201)
+    const browserManifest = await app.request(workerAssets + '/manifests', {
+      method: 'POST',
+      headers: json,
+      body: manifestBytes,
+    })
+    expect(browserManifest.status).toBe(201)
+    expect(await browserManifest.json()).toMatchObject({
+      data: { digest: manifestDigest, files: 1 },
+    })
+    const readPath = workerAssets + '/manifests/' + manifestDigest
+    const read = await call('GET', readPath)
+    expect(read.status).toBe(200)
+    expect(read.body.data).toEqual(JSON.parse(new TextDecoder().decode(manifestBytes)))
+    const otherTeam = 'asset-reader-' + suffix
+    expect((await call('POST', '/api/v1/teams', { teamId: otherTeam, name: 'Other' })).status).toBe(
+      201
+    )
+    expect(
+      (await call('POST', base + '/workers', { teamId: otherTeam, name: 'other-reader' })).status
+    ).toBe(201)
+    expect(
+      (
+        await call(
+          'GET',
+          base + '/teams/' + otherTeam + '/workers/other-reader/assets/manifests/' + manifestDigest
+        )
+      ).status
+    ).toBe(404)
+    expect(
+      (await call('GET', readPath.replace('/workers/' + worker, '/workers/missing-worker'))).status
+    ).toBe(404)
     expect(await assets.hasManifest(team, manifestDigest)).toBe(true)
     expect(await assets.hasObject(team, objectDigest)).toBe(true)
 
@@ -309,5 +359,97 @@ maybe('assets', () => {
         })
       ).status
     ).toBe(400)
+  })
+
+  it('serializes asset retention with version creation', async () => {
+    const raceCell = `${cell}-race`
+    const raceTeam = `race-${suffix}`
+    const raceWorker = 'assets-race'
+    expect((await call('POST', '/api/v1/cells', { cellId: raceCell })).status).toBe(201)
+    await provisionCellToken(raceCell)
+    await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
+      raceCell,
+      JSON.stringify({ assets: true }),
+    ])
+    expect((await call('POST', '/api/v1/teams', { teamId: raceTeam, name: 'Race' })).status).toBe(
+      201
+    )
+    expect(
+      (
+        await call('POST', `/api/v1/cells/${raceCell}/workers`, {
+          teamId: raceTeam,
+          name: raceWorker,
+        })
+      ).status
+    ).toBe(201)
+
+    const object = new TextEncoder().encode('race-object')
+    const objectDigest = sha256(object)
+    expect(
+      (
+        await app.request(
+          `/api/v1/cells/${raceCell}/teams/${raceTeam}/assets/objects/${objectDigest}`,
+          {
+            method: 'PUT',
+            headers: auth,
+            body: object,
+          }
+        )
+      ).status
+    ).toBe(201)
+    const manifestBytes = new TextEncoder().encode(
+      JSON.stringify({
+        schemaVersion: 1,
+        files: [
+          { path: '/race.txt', sha256: objectDigest, size: object.byteLength, mime: 'text/plain' },
+        ],
+      })
+    )
+    const manifestDigest = sha256(manifestBytes)
+    expect(
+      (
+        await app.request(
+          `/api/v1/cells/${raceCell}/teams/${raceTeam}/assets/manifests/${manifestDigest}`,
+          { method: 'PUT', headers: auth, body: manifestBytes }
+        )
+      ).status
+    ).toBe(201)
+    await pool.query(
+      `update plane_asset_manifests set created_at=now() - interval '30 days'
+        where team_id=$1 and digest=$2`,
+      [raceTeam, manifestDigest]
+    )
+    await pool.query(
+      `update plane_asset_objects set created_at=now() - interval '30 days'
+        where team_id=$1 and digest=$2`,
+      [raceTeam, objectDigest]
+    )
+
+    const bundle = new TextEncoder().encode('race worker')
+    const bundleDigest = sha256(bundle)
+    expect(
+      (
+        await app.request(`/api/v1/cells/${raceCell}/bundles/${bundleDigest}`, {
+          method: 'PUT',
+          headers: auth,
+          body: bundle,
+        })
+      ).status
+    ).toBe(201)
+    const deploy = call(
+      'POST',
+      `/api/v1/cells/${raceCell}/teams/${raceTeam}/workers/${raceWorker}/versions`,
+      {
+        versionId: `asset-race-${suffix}`,
+        bundleSha256: bundleDigest,
+        bundleBytes: bundle.byteLength,
+        bindings: [{ type: 'ASSETS', name: 'ASSETS', resourceId: manifestDigest }],
+      }
+    )
+    const [created, pruned] = await Promise.all([deploy, pruneAssets(pool, assets, 7)])
+    const deployWon = created.status === 201 && pruned.manifestsDeleted === 0
+    const pruneWon = created.status === 400 && pruned.manifestsDeleted === 1
+    expect(deployWon || pruneWon).toBe(true)
+    expect(await assets.hasManifest(raceTeam, manifestDigest)).toBe(deployWon)
   })
 })

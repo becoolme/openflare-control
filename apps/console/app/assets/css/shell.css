@@ -1,10 +1,10 @@
 /* Ported verbatim from the v3 console design. Do not hand-edit; regenerate. */
 body {
   margin: 0;
-  background: #09090b;
+  background: var(--bg);
   /* Dialogs and menus are teleported to <body>, outside .app — the base
      font and color must inherit there too, not only inside the shell. */
-  color: #fafafa;
+  color: var(--t1);
   font-family: Geist, Inter, system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.5;
@@ -23,6 +23,7 @@ body {
   --s3: #1f1f23;
   --b1: #232327;
   --b2: #2e2e33;
+  --b-input: #2e2e33;
   --t1: #fafafa;
   --t2: #c9c9cf;
   --t3: #8a8a93;
@@ -31,6 +32,66 @@ body {
   --warn: #f5b83d;
   --err: #ff5c57;
   --info: #5eb0ff;
+  --vio: #b69cff;
+  --org: #ff9a4d;
+  --pink: #ff7ac6;
+  --sky: #7dd3fc;
+  --gold: #f5b83d;
+  --on-accent: #09090b;
+  --top-bg: rgba(9, 9, 11, 0.86);
+  --scrim: rgba(5, 5, 6, 0.66);
+  --sel: rgba(255, 255, 255, 0.035);
+  --tail-bg: #0b0b0d;
+  --term-bg: #050506;
+  --proj-hover: #131316;
+  --logo-ring: #fafaf8;
+  --logo-flame: #ff7a45;
+  --syn-k: #c792ea;
+  --syn-s: #c3e88d;
+  --syn-v: #82aaff;
+  --syn-c: #5f5f68;
+  --syn-p: #f5b83d;
+}
+/* Light theme: the same tokens, tuned for a paper-white canvas. Text-tone
+   colors are darkened so badges and links keep AA contrast on white. */
+:root[data-theme='light'] {
+  --accent: #6b8700;
+  --accent-soft: rgba(107, 135, 0, 0.14);
+  --accent-glow: rgba(107, 135, 0, 0.06);
+  --bg: #fafaf8;
+  --s1: #ffffff;
+  --s2: #f3f3ef;
+  --s3: #e9e9e3;
+  --b1: #e3e3de;
+  --b2: #d2d2ca;
+  --b-input: #a9a9a0;
+  --t1: #0e0e10;
+  --t2: #3a3a40;
+  --t3: #66666e;
+  --t4: #94949c;
+  --ok: #138a50;
+  --warn: #a96a00;
+  --err: #d3302b;
+  --info: #1d68c7;
+  --vio: #6d4fd6;
+  --org: #bd5208;
+  --pink: #b8307f;
+  --sky: #0a76ad;
+  --gold: #a96a00;
+  --on-accent: #ffffff;
+  --top-bg: rgba(250, 250, 248, 0.86);
+  --scrim: rgba(14, 14, 16, 0.38);
+  --sel: rgba(14, 14, 16, 0.045);
+  --tail-bg: #f3f3ef;
+  --term-bg: #f3f3ef;
+  --proj-hover: #f6f6f2;
+  --logo-ring: #0e0e10;
+  --logo-flame: #f6501e;
+  --syn-k: #7b3fbf;
+  --syn-s: #3c7a14;
+  --syn-v: #2457c5;
+  --syn-c: #8a8a93;
+  --syn-p: #a96a00;
 }
 .app {
   font-family: Geist, Inter, system-ui, sans-serif;
@@ -64,8 +125,6 @@ body {
 .logo {
   width: 26px;
   height: 26px;
-  border-radius: 7px;
-  background: var(--accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -167,7 +226,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 5;
-  background: rgba(9, 9, 11, 0.86);
+  background: var(--top-bg);
   backdrop-filter: blur(10px);
 }
 .shell {
@@ -211,7 +270,8 @@ body {
 }
 .nv.on {
   color: var(--t1);
-  background: var(--s2);
+  font-weight: 600;
+  background: var(--accent-soft);
 }
 .nv.on svg {
   color: var(--accent);
@@ -233,8 +293,10 @@ body {
   min-width: 0;
 }
 .wrap {
-  max-width: 1180px;
-  margin: 0 auto;
+  /* Left-aligned beside the sidebar with a fixed 32px gutter; the right edge
+     follows the window until the cap, so ultra-wide screens don't stretch
+     tables and text lines. */
+  max-width: 1600px;
   padding: 28px 32px 56px;
 }
 .btn {
@@ -253,13 +315,13 @@ body {
 }
 .btn-p {
   background: var(--accent);
-  color: #09090b;
+  color: var(--on-accent);
   border: 0;
 }
 .btn-p kbd {
-  background: rgba(9, 9, 11, 0.12);
-  border-color: rgba(9, 9, 11, 0.18);
-  color: #09090b;
+  background: color-mix(in srgb, var(--on-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--on-accent) 20%, transparent);
+  color: var(--on-accent);
 }
 .btn-s {
   background: var(--s2);
@@ -279,6 +341,27 @@ body {
   background: var(--s1);
   border: 1px solid var(--b1);
   border-radius: 12px;
+}
+.met {
+  overflow: hidden;
+}
+/* Tables never spill past their card: scroll inside it at every width, and
+   let toolbars above them wrap. */
+.card:has(.tbl),
+.card:has(table) {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.card > div[style*='border-bottom'][style*='display: flex'] {
+  flex-wrap: wrap;
+}
+.tbl td .num {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tbl td .nm,
+.tbl td .sm {
+  overflow-wrap: anywhere;
 }
 .h2 {
   font-size: 14px;
@@ -358,7 +441,7 @@ body {
 }
 .proj:hover {
   border-color: var(--b2);
-  background: #131316;
+  background: var(--proj-hover);
 }
 .pi {
   width: 32px;
@@ -381,7 +464,7 @@ body {
   min-width: 0;
 }
 .term {
-  background: #050506;
+  background: var(--term-bg);
   border: 1px solid var(--b1);
   border-radius: 10px;
   padding: 12px 14px;

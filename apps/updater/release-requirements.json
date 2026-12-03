@@ -1,0 +1,194 @@
+{
+  "schemaVersion": 1,
+  "requiredEnv": [
+    {
+      "key": "OPENFLARE_IMAGE_TAG"
+    },
+    {
+      "key": "OPENFLARE_CONFIG_ROOT"
+    },
+    {
+      "key": "OPENFLARE_ENV_FILE"
+    },
+    {
+      "key": "OPENFLARE_TRAEFIK_STATIC_CONFIG"
+    },
+    {
+      "key": "OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+    },
+    {
+      "key": "OPENFLARE_BASE_DOMAIN"
+    },
+    {
+      "key": "OPENFLARE_WORKER_BASE_DOMAIN",
+      "aliases": ["WORKERS_DOMAIN"]
+    },
+    {
+      "key": "OPENFLARE_CONSOLE_HOST",
+      "aliases": ["CONSOLE_HOST"]
+    },
+    {
+      "key": "OPENFLARE_ACME_EMAIL",
+      "aliases": ["VRT_TLS_EMAIL"]
+    },
+    {
+      "key": "OPENFLARE_ACME_CA_SERVER"
+    },
+    {
+      "key": "TRAEFIK_LOG_LEVEL"
+    },
+    {
+      "key": "PLANE_RESERVED_WORKER_LABELS"
+    },
+    {
+      "key": "COMPOSE_PROFILES"
+    },
+    {
+      "key": "OPENFLARE_CLOUDFLARE_EDGE_MODE"
+    },
+    {
+      "key": "OPENFLARE_TRAEFIK_TRUSTED_IPS",
+      "when": {
+        "key": "OPENFLARE_CLOUDFLARE_EDGE_MODE",
+        "in": ["proxied", "mixed"]
+      }
+    },
+    {
+      "key": "OPENFLARE_GITHUB_WEBHOOK_HOST",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "OPENFLARE_GITHUB_APP_ID",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "PLANE_GIT_RUNNER_TOKEN_FILE",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_RUNNER_TOKEN_FILE",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_BUILDER_EGRESS",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_BUILDER_CPUS",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_BUILDER_MEMORY",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_BUILDER_PIDS_LIMIT",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_BUILDER_TIMEOUT_MS",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "GIT_RUNNER_VERIFY_PROBE",
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "key": "POSTGRES_PASSWORD",
+      "secret": true
+    },
+    {
+      "key": "REDIS_PASSWORD",
+      "secret": true
+    },
+    {
+      "key": "VRT_CACHE_PURGE_TOKEN",
+      "secret": true
+    },
+    {
+      "key": "VRT_R2_ACCESS_KEY",
+      "secret": true
+    },
+    {
+      "key": "VRT_R2_SECRET_KEY",
+      "secret": true
+    },
+    {
+      "key": "VRT_R2_BINDING_ACCESS_KEY",
+      "secret": true
+    },
+    {
+      "key": "VRT_R2_BINDING_SECRET_KEY",
+      "secret": true
+    },
+    {
+      "key": "PLANE_ADMIN_TOKEN",
+      "secret": true
+    },
+    {
+      "key": "PLANE_SIGNING_SECRET",
+      "secret": true
+    },
+    {
+      "key": "PLANE_SECRETS_KEY",
+      "secret": true
+    },
+    {
+      "key": "CONSOLE_AUTH_PASSWORD",
+      "secret": true
+    },
+    {
+      "key": "OPENFLARE_UPDATER_TOKEN",
+      "secret": true,
+      "profiles": ["update"]
+    }
+  ],
+  "requiredFiles": [
+    {
+      "path": "${OPENFLARE_TRAEFIK_STATIC_CONFIG}"
+    },
+    {
+      "path": "${OPENFLARE_TRAEFIK_DYNAMIC_DIR}",
+      "type": "directory"
+    },
+    {
+      "path": "secrets/cloudflare_zone_api_token",
+      "secret": true
+    },
+    {
+      "path": "secrets/cloudflare_dns_api_token",
+      "secret": true
+    },
+    {
+      "path": "secrets/database_url",
+      "secret": true
+    },
+    {
+      "path": "secrets/github_app_private_key",
+      "secret": true,
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "path": "secrets/github_webhook_secret",
+      "secret": true,
+      "profiles": ["gitdeploy"]
+    },
+    {
+      "path": "secrets/git_runner_token",
+      "secret": true,
+      "profiles": ["gitdeploy"]
+    }
+  ],
+  "reconcile": {
+    "script": "scripts/all-in-one-reconcile.mjs",
+    "required": true
+  }
+}

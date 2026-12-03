@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import { workerPath } from '~/utils/workerPath'
+const props = defineProps<{ path: string; team: string }>()
+const emit = defineEmits<{ loaded: [etag: string, referenced: boolean] }>()
+interface WorkerReference {
+  workerId: string
+  name: string
+  cellId: string
+  status: string
+  selected: boolean
+  versionCount: number
+}
+const { data, error, status, refresh } = useAsyncData(
+  () => 'secret-references:' + props.path,
+  () => consoleApi<{ etag: string; workers: WorkerReference[] }>(props.path + '/references'),
+  { server: false, getCachedData: () => undefined }
+)
+watchEffect(() => {
+  const current = status.value === 'success' ? data.value : undefined
+  emit('loaded', current?.etag ?? '', !!current?.workers.length)
+})
+const { cellId } = useCellSelection()
+const router = useRouter()
+async function openWorker(ref: WorkerReference) {
+  cellId.value = ref.cellId
+  await router.push(workerPath({ name: ref.name, teamId: props.team }, '/deployments'))
+}
+</script>
+<template>
+  <section aria-label="Worker references">
+    <header
+      ><strong>Worker references</strong
+      ><UiButton size="sm" :disabled="status === 'pending'" @click="refresh()"
+        >Refresh</UiButton
+      ></header
+    >
+    <p v-if="error" role="alert">{{ error.message }}</p>
+    <p v-else-if="status !== 'success'">Loading…</p>
+    <p v-else-if="!data?.workers.length">No version references</p>
+    <table v-else class="tbl">
+      <thead
+        ><tr><th>Worker</th><th>Cell</th><th>Reference</th><th>Versions</th></tr></thead
+      >
+      <tbody
+        ><tr v-for="w in data.workers" :key="w.workerId">
+          <td
+            ><UiButton size="sm" @click="openWorker(w)">{{ w.name }}</UiButton></td
+          >
+          <td>{{ w.cellId }}</td><td>{{
+            w.selected
+              ? w.status === 'ACTIVE'
+                ? 'Selected version'
+                : 'Selected · ' + w.status
+              : 'Saved versions only'
+          }}</td>
+          <td>{{ w.versionCount }}</td>
+        </tr></tbody
+      >
+    </table>
+  </section>
+</template>
+<style scoped>
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+section {
+  max-height: 16rem;
+  overflow: auto;
+}
+</style>
