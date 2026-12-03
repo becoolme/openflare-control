@@ -359,3 +359,92 @@ details.card[open] > summary {
     animation: none;
   }
 }
+
+/* Form section: a bordered, optionally collapsible block used in long forms
+   (the deploy dialog). <details class="fsec"><summary>Title</summary>
+   <div class="fsec-b">…</div></details>, or <section class="fsec"> with a
+   .fsec-h header. .fsec-sub nests one section inside another. */
+.fsec {
+  min-width: 0;
+  border: 1px solid var(--b1);
+  border-radius: 10px;
+  background: var(--s1);
+}
+details.fsec > summary,
+.fsec-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  padding: 11px 14px;
+  color: var(--t1);
+  font-size: 13px;
+  font-weight: 600;
+  list-style: none;
+}
+details.fsec > summary {
+  gap: 0;
+}
+details.fsec > summary::-webkit-details-marker {
+  display: none;
+}
+details.fsec > summary::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 11px 2px 1px;
+  border-right: 1.5px solid var(--t3);
+  border-bottom: 1.5px solid var(--t3);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+details.fsec[open] > summary::before {
+  transform: rotate(45deg);
+  margin-bottom: 4px;
+}
+details.fsec[open] > summary,
+.fsec-h {
+  border-bottom: 1px solid var(--b1);
+}
+.fsec-n {
+  white-space: pre;
+  color: var(--t3);
+  font-weight: 500;
+}
+.fsec-h > :last-child:not(:first-child) {
+  margin-left: auto;
+}
+.fsec-b {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+  border: 0;
+}
+.fsec-sub {
+  background: var(--s2);
+}
+.fsec-sub > summary,
+.fsec-sub > .fsec-h {
+  padding: 9px 12px;
+  font-size: 12.5px;
+}
+.fsec-sub > .fsec-b {
+  gap: 10px;
+  padding: 12px;
+}
+.fsec-sub .pnl-form {
+  background: var(--s1);
+}
+.fsec .pnl-empty {
+  padding: 0;
+  font-size: 12.5px;
+  text-align: left;
+}
+.fsec [role='alert'] {
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
+}

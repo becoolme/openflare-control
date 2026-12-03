@@ -218,9 +218,9 @@ async function prepare() {
 defineExpose({ prepare })
 </script>
 <template>
-  <details>
+  <details class="fsec">
     <summary>Static assets</summary>
-    <fieldset :disabled="busy" class="asset-fields control-row">
+    <fieldset :disabled="busy" class="fsec-b asset-fields control-row">
       <label v-if="assetBindings.length" class="control-field"
         >Asset binding
         <UiSelect v-model="target" aria-label="Asset binding"
@@ -323,10 +323,7 @@ defineExpose({ prepare })
 </template>
 <style scoped>
 .asset-fields {
-  margin: 8px 0 0;
-  border: 0;
-  padding: 0;
-  min-width: 0;
+  display: flex;
 }
 .asset-wide {
   flex: 1 0 100%;
