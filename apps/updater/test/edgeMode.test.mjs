@@ -74,6 +74,15 @@ function fixtures() {
 
   const execTextImpl = async (cmd, args) => {
     calls.push(`exec:${cmd} ${args.join(' ')}`)
+    // The daemon path translation inspects the updater container's mounts;
+    // answer with a bind mount whose host path matches the container path so
+    // tests never care about the aliasing.
+    if (cmd === 'docker' && args[0] === 'inspect') {
+      return {
+        stdout: JSON.stringify([{ Type: 'bind', Source: '/openflare', Destination: '/openflare' }]),
+        stderr: '',
+      }
+    }
     return { stdout: '', stderr: '' }
   }
 
@@ -100,7 +109,7 @@ async function runSwitch(targetMode, initialMode, { recordProxied = false } = {}
   const fx = fixtures()
   fx.record.proxied = recordProxied
   await performEdgeModeSwitch(fx.job, fx.store, {
-    repoDir: dir,
+    repoDir: '/openflare',
     composeFile: 'docker-compose.all-in-one.yml',
     envFile,
     configRoot,
@@ -139,20 +148,24 @@ test('switch restarts traefik, cell-init and the vrt-host chain', async () => {
   assert.equal(job.status, 'SUCCEEDED')
   const composeCalls = calls.filter((c) => c.startsWith('exec:docker'))
   assert.ok(
-    composeCalls.some((c) => c.includes('up -d --force-recreate traefik')),
-    'traefik must be force-recreated'
+    composeCalls.some((c) => c.includes('up -d --force-recreate --no-deps traefik')),
+    'traefik must be force-recreated without dependency expansion'
   )
-  assert.ok(composeCalls.some((c) => c.includes('up -d --force-recreate cell-init')))
+  assert.ok(composeCalls.some((c) => c.includes('up -d --force-recreate --no-deps cell-init')))
   assert.ok(
     composeCalls.some(
       (c) =>
-        c.includes('restart') &&
+        c.includes('--force-recreate') &&
         c.includes('vrt-host') &&
         c.includes('cell-controller') &&
         c.includes('plane-loopback') &&
         c.includes('vrt-provider')
     ),
-    'the vrt-host netns chain must restart together'
+    'the vrt-host netns chain must be recreated together'
+  )
+  assert.ok(
+    composeCalls.every((c) => !c.includes(' up ') || c.includes('--no-deps')),
+    'no compose up may omit --no-deps — dependency expansion cascades on divergent deployments'
   )
 })
 
@@ -184,7 +197,7 @@ test('fails closed when the wildcard record does not exist', async () => {
     throw new Error(`unexpected fetch: ${url}`)
   }
   await performEdgeModeSwitch(fx.job, fx.store, {
-    repoDir: dir,
+    repoDir: '/openflare',
     composeFile: 'docker-compose.all-in-one.yml',
     envFile,
     configRoot,
@@ -201,7 +214,7 @@ test('rejects an invalid target mode', async () => {
   await writeFile(envFile, 'OPENFLARE_WORKER_BASE_DOMAIN=example.com\n')
   const fx = fixtures()
   await performEdgeModeSwitch(fx.job, fx.store, {
-    repoDir: dir,
+    repoDir: '/openflare',
     composeFile: 'docker-compose.all-in-one.yml',
     envFile,
     configRoot,
