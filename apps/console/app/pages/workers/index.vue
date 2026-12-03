@@ -125,6 +125,9 @@ interface WorkerTemplate {
   title: string
   blurb: string
   provision?: 'kv-d1'
+  /** Cell capabilities the template's first version needs. Mirrors
+   * templateRequiredCapabilities in the plane, which refuses the create. */
+  requires?: string[]
 }
 const templates: WorkerTemplate[] = [
   {
@@ -146,6 +149,7 @@ const templates: WorkerTemplate[] = [
     key: 'cron',
     title: 'Cron job',
     blurb: 'scheduled() every 5 min · logs',
+    requires: ['cron'],
   },
   {
     key: 'durable-object',
@@ -156,14 +160,31 @@ const templates: WorkerTemplate[] = [
     key: 'container',
     title: 'Container',
     blurb: 'Sandbox DO · nginx container',
+    requires: ['containers'],
   },
   {
     key: 'kv-d1',
     title: 'KV + D1',
     blurb: 'KV counter · D1 notes api',
     provision: 'kv-d1',
+    requires: ['kv', 'd1'],
   },
 ]
+
+/** Capabilities the active cell lacks for a template. A cell that has not
+ * reported capabilities yet is not gated, the same as the plane. */
+const cellCapabilities = computed(
+  () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
+)
+function templateMissing(t: WorkerTemplate): string[] {
+  const caps = cellCapabilities.value
+  if (!caps) return []
+  return (t.requires ?? []).filter((k) => caps[k] !== true)
+}
+function templateUnavailable(t: WorkerTemplate): string | null {
+  const missing = templateMissing(t)
+  return missing.length ? `Cell ${activeCell.value} lacks ${missing.join(', ')}` : null
+}
 
 /* ---------- create worker (real) ---------- */
 const createName = ref('')
@@ -231,6 +252,8 @@ async function submitCreate() {
     return
   }
   const tpl = templates.find((t) => t.key === createTemplate.value) ?? templates[0]!
+  const unavailable = createTemplate.value === 'git' ? null : templateUnavailable(tpl)
+  if (unavailable) { createError.value = unavailable; return }
   const cell = activeCell.value
   const team = activeTeam.value
   if (tpl.provision && name.length > 60) { createError.value = 'Use up to 60 characters for the KV + D1 template'; return }
@@ -466,10 +489,12 @@ onMounted(() => {
           :key="t.key"
           class="card tpl"
           style="padding: 12px; background: var(--s2); text-align: left; cursor: pointer; border: 1px solid var(--b1); color: inherit"
+          :disabled="!!templateUnavailable(t)"
+          :title="templateUnavailable(t) ?? undefined"
           @click="openCreate(t.key)"
         >
           <div class="nm" style="font-size: 13px">{{ t.title }}</div>
-          <div class="muted" style="font-size: 12px; margin-top: 3px">{{ t.blurb }}</div>
+          <div class="muted" style="font-size: 12px; margin-top: 3px">{{ templateUnavailable(t) ?? t.blurb }}</div>
         </button>
       </div>
     </section>
@@ -493,7 +518,7 @@ onMounted(() => {
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span class="muted">Source</span>
               <UiSelect v-model="createTemplate" aria-label="Source" style="height: 36px">
-                <option v-for="t in templates" :key="t.key" :value="t.key">{{ t.title }} — {{ t.blurb }}</option>
+                <option v-for="t in templates" :key="t.key" :value="t.key" :disabled="!!templateUnavailable(t)">{{ t.title }} — {{ templateUnavailable(t) ?? t.blurb }}</option>
                 <option value="git">GitHub repository</option>
               </UiSelect>
             </label>

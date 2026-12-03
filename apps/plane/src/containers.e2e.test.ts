@@ -432,11 +432,24 @@ maybe('containers API e2e', () => {
     const deploy = (name: string, attemptId: string) =>
       call('POST', `${root}/teams/${team}/workers/${name}/template-deployment`, { attemptId })
 
-    // A cell without the bit refuses the template with a reason the console can show.
+    // A cell without the bit refuses the template at creation, before any
+    // Worker row exists, with a reason the console can show.
     await setCapabilities(tplCell, { cron: true, assets: true })
     const refused = await create('box-denied')
-    expect(refused.status).toBe(201)
-    const denied = await deploy('box-denied', refused.body.data.worker.pendingTemplate.attemptId)
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('VRT_CELL_CAPABILITY_MISSING')
+    expect(refused.body.error.message).toContain('containers')
+    const leftover = await pool.query('select 1 from plane_workers where id=$1', [
+      `${team}:box-denied`,
+    ])
+    expect(leftover.rowCount).toBe(0)
+
+    // The deploy step still re-checks: the bit can disappear after creation.
+    await setCapabilities(tplCell, { cron: true, assets: true, containers: true })
+    const lost = await create('box-lost')
+    expect(lost.status).toBe(201)
+    await setCapabilities(tplCell, { cron: true, assets: true })
+    const denied = await deploy('box-lost', lost.body.data.worker.pendingTemplate.attemptId)
     expect(denied.status).toBe(409)
     expect(denied.body.error.message).toContain('containers')
 

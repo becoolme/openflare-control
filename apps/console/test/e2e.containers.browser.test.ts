@@ -23,6 +23,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   const cellId = `ctr-${suffix}`
   const emptyCell = `ctr-empty-${suffix}`
   const tplCell = `ctr-tpl-${suffix}`
+  const noCapCell = `ctr-nocap-${suffix}`
   const team = `acme-${suffix}`
   const T = { timeout: 15_000 }
 
@@ -50,7 +51,8 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   beforeAll(async () => {
     h = await bootHarness()
     browser = await chromium.launch()
-    for (const c of [cellId, emptyCell, tplCell]) await ok('POST', '/api/v1/cells', { cellId: c })
+    for (const c of [cellId, emptyCell, tplCell, noCapCell])
+      await ok('POST', '/api/v1/cells', { cellId: c })
     await ok('POST', '/api/v1/teams', { teamId: team, name: 'Acme' })
     await h.pool.query(
       "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
@@ -238,6 +240,64 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await row.getByRole('link', { name: 'Sandbox', exact: true }).click()
     await page.waitForURL(/\/containers\/Sandbox\?workerId=/, T)
     await page.getByText('SQLite storage').waitFor(T)
+    await page.context().close()
+  }, 60_000)
+  async function setCaps(c: string, caps: Record<string, boolean>) {
+    await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id=$2', [
+      JSON.stringify(caps),
+      c,
+    ])
+  }
+
+  it('a cell without the containers capability disables the Container template', async () => {
+    await setCaps(noCapCell, { cron: true })
+    const page = await openPage('/workers', noCapCell)
+    const card = page.getByRole('button', { name: /^Container/ })
+    expect(await card.isDisabled()).toBe(true)
+    expect(await card.innerText()).toContain('lacks containers')
+    await page.getByRole('button', { name: /^Hello World/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    const option = dialog.locator('select[aria-label="Source"] option[value="container"]')
+    expect(await option.evaluate((o) => (o as HTMLOptionElement).disabled)).toBe(true)
+    // The custom list shows it too, and a click on it does not pick it.
+    await dialog.getByLabel('Source', { exact: true }).click()
+    const listed = page.locator('.ui-select__list').getByRole('option', { name: /^Container/ })
+    expect(await listed.getAttribute('aria-disabled')).toBe('true')
+    await listed.click({ force: true })
+    expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('hello')
+    // Creating through the API is refused before any Worker exists.
+    const refused = await api(h.consolePort, 'POST', `/api/v1/cells/${noCapCell}/workers`, {
+      teamId: team,
+      name: 'box-nocap',
+      creationKey: crypto.randomUUID(),
+      template: 'container',
+    })
+    expect(refused.status).toBe(409)
+    const workers = await api(h.consolePort, 'GET', `/api/v1/cells/${noCapCell}/workers`)
+    expect(JSON.stringify(workers.body)).not.toContain('box-nocap')
+    await page.context().close()
+  }, 60_000)
+
+  it('a Worker whose template never deployed says so instead of showing starter code', async () => {
+    await setCaps(noCapCell, { cron: true, containers: true })
+    await ok('POST', `/api/v1/cells/${noCapCell}/workers`, {
+      teamId: team,
+      name: 'box-pending',
+      creationKey: crypto.randomUUID(),
+      template: 'container',
+    })
+    await setCaps(noCapCell, { cron: true })
+    const page = await openPage(`/workers/box-pending?team=${team}`, noCapCell)
+    const banner = page.getByRole('status').filter({ hasText: 'template has not been deployed' })
+    await banner.waitFor(T)
+    expect(await banner.innerText()).toContain('container')
+    await banner.getByRole('button', { name: 'Resume template' }).click()
+    await expect
+      .poll(() => page.getByRole('alert').filter({ hasText: 'containers' }).count(), T)
+      .toBeGreaterThan(0)
+    await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    await dialog.getByText('was never deployed').waitFor(T)
     await page.context().close()
   }, 60_000)
 })

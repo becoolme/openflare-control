@@ -1,6 +1,11 @@
 import type { PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { VrtControlError } from 'openflare-control'
+import {
+  VrtControlError,
+  containerCapabilityNeeds,
+  requiredCapabilities,
+  type VrtCellCapabilityKey,
+} from 'openflare-control'
 import { generatedId } from './admin/context.js'
 
 const sources = {
@@ -138,6 +143,21 @@ export function templateBindings(plan: WorkerTemplatePlan, workerId: string) {
 /** Cron triggers a template ships with; the `cron` template fires every 5 minutes. */
 export function templateCrons(plan: WorkerTemplatePlan) {
   return plan.name === 'cron' ? [{ scheduleId: 'every-5-min', expression: '*/5 * * * *' }] : []
+}
+
+/** Cell capabilities the template's first version needs. Checked when the
+ * Worker is created, so a cell that cannot run the template refuses up front
+ * instead of leaving a Worker with no deployable version behind. */
+export function templateRequiredCapabilities(plan: WorkerTemplatePlan): VrtCellCapabilityKey[] {
+  return requiredCapabilities({
+    cronCount: templateCrons(plan).length,
+    bindingTypes: templateBindings(plan, '').map((b) => b.type),
+    queueConsumerCount: 0,
+    workflowCount: 0,
+    crossWorkerWorkflowCount: 0,
+    serviceEntrypointCount: 0,
+    ...containerCapabilityNeeds(templateContainers(plan)),
+  })
 }
 
 export async function provisionTemplateResources(

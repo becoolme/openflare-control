@@ -19,6 +19,7 @@ import {
   templateCrons,
   templateDurableObjects,
   templateContainers,
+  templateRequiredCapabilities,
   provisionTemplateResources,
   TemplateReplay,
   type WorkerTemplatePlan,
@@ -1327,6 +1328,19 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const template = body.template
       ? planTemplate(body.template, mainModule, compatibilityDate)
       : null
+    if (template) {
+      // Refuse before any row exists: deploying the template would fail the
+      // same check later and leave an empty Worker behind.
+      const caps = await deps.store.cellCapabilities(cell)
+      const missing =
+        caps === null ? [] : missingCapabilities(templateRequiredCapabilities(template), caps)
+      if (missing.length > 0)
+        throw new VrtControlError(
+          409,
+          `Cell lacks capabilities: ${missing.join(', ')}`,
+          'VRT_CELL_CAPABILITY_MISSING'
+        )
+    }
     if (body.git && !body.creationKey)
       throw new VrtControlError(400, 'A creation key is required for Git import')
     const buildEnvironment = resolveBuildEnvironment(body.git?.buildEnvironment ?? [])
