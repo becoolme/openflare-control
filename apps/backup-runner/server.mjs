@@ -144,8 +144,13 @@ async function scheduleTick() {
   }
 }
 
-const pollTimer = setInterval(() => void pollOnce(), config.pollIntervalMs)
-pollTimer.unref()
+// The poll timer is deliberately NOT unref'd: it is the daemon's keep-alive
+// handle. With every timer unref'd the event loop drains right after boot and
+// the process exits 0 — the restart policy then resurrects it forever, which
+// poisons update convergence waits (a long-running service stuck in
+// 'Restarting' never converges). The schedule timers below may stay unref'd —
+// one ref'd handle is enough to keep the process alive.
+setInterval(() => void pollOnce(), config.pollIntervalMs)
 void pollOnce()
 
 if (config.scheduleHours > 0) {
