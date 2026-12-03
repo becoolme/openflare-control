@@ -193,6 +193,14 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
+    // A fresh context has no localStorage, so settings re-offers the one-time
+    // "Update complete" celebration after the updater test; dismiss it so its
+    // backdrop doesn't swallow later clicks.
+    const celebration = page.getByRole('alertdialog', { name: 'Update complete' })
+    if (await celebration.isVisible()) {
+      await celebration.getByRole('button', { name: 'Later' }).click()
+      await celebration.waitFor({ state: 'hidden' })
+    }
     return page
   }
 
