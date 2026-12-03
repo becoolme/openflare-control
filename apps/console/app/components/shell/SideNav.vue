@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { resolveComponent } from 'vue'
+import { computed, resolveComponent } from 'vue'
 import { NAV_FOOTER, NAV_GROUPS, type NavItem, type NavKey } from '../../utils/nav'
 import UiNavIcon from '../ui/NavIcon.vue'
 
 const NuxtLink = resolveComponent('NuxtLink')
 
 defineProps<{ active?: NavKey }>()
-const groups = NAV_GROUPS
+const { has } = useCellCapabilities()
+const enabled = (item: NavItem) => !item.requires || has(item.requires)
+const groups = computed(() => NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(enabled) })))
 const footer: readonly NavItem[] = NAV_FOOTER
 const { latest: updateLatest } = useUpdateAvailable()
 useUpdatePolling()

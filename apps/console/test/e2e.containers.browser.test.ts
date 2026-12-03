@@ -249,22 +249,37 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     ])
   }
 
-  it('a cell without the containers capability disables the Container template', async () => {
-    await setCaps(noCapCell, { cron: true })
+  it('a cell without containers hides the Containers nav and template', async () => {
+    // A cell with containers shows both.
+    const withCaps = await openPage('/workers', tplCell)
+    await withCaps.locator('.side [data-k="Containers"]').waitFor(T)
+    await withCaps.getByRole('button', { name: /^Container/ }).waitFor(T)
+    await withCaps.context().close()
+
+    await setCaps(noCapCell, { kv: true, d1: true })
     const page = await openPage('/workers', noCapCell)
-    const card = page.getByRole('button', { name: /^Container/ })
-    expect(await card.isDisabled()).toBe(true)
-    expect(await card.innerText()).toContain('lacks containers')
+    await page.getByRole('button', { name: /^Hello World/ }).waitFor(T)
+    expect(await page.locator('.side [data-k="Containers"]').count()).toBe(0)
+    expect(await page.locator('.side [data-k="Workflows"]').count()).toBe(1)
+    expect(await page.getByRole('button', { name: /^Container/ }).count()).toBe(0)
+    // Other templates the cell cannot run stay visible but disabled.
+    const cron = page.getByRole('button', { name: /^Cron job/ })
+    expect(await cron.isDisabled()).toBe(true)
+    expect(await cron.innerText()).toContain('lacks cron')
     await page.getByRole('button', { name: /^Hello World/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
-    const option = dialog.locator('select[aria-label="Source"] option[value="container"]')
-    expect(await option.evaluate((o) => (o as HTMLOptionElement).disabled)).toBe(true)
-    // The custom list shows it too, and a click on it does not pick it.
+    expect(
+      await dialog.locator('select[aria-label="Source"] option[value="container"]').count()
+    ).toBe(0)
     await dialog.getByLabel('Source', { exact: true }).click()
-    const listed = page.locator('.ui-select__list').getByRole('option', { name: /^Container/ })
+    const listed = page.locator('.ui-select__list').getByRole('option', { name: /^Cron job/ })
     expect(await listed.getAttribute('aria-disabled')).toBe('true')
-    await listed.click({ force: true })
-    expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('hello')
+    expect(
+      await page
+        .locator('.ui-select__list')
+        .getByRole('option', { name: /^Container/ })
+        .count()
+    ).toBe(0)
     // Creating through the API is refused before any Worker exists.
     const refused = await api(h.consolePort, 'POST', `/api/v1/cells/${noCapCell}/workers`, {
       teamId: team,

@@ -128,8 +128,11 @@ interface WorkerTemplate {
   /** Cell capabilities the template's first version needs. Mirrors
    * templateRequiredCapabilities in the plane, which refuses the create. */
   requires?: string[]
+  /** Opt-in cell feature: the template is hidden, not just disabled, unless
+   * the active cell reports it enabled. */
+  feature?: string
 }
-const templates: WorkerTemplate[] = [
+const allTemplates: WorkerTemplate[] = [
   {
     key: 'hello',
     title: 'Hello World',
@@ -161,6 +164,7 @@ const templates: WorkerTemplate[] = [
     title: 'Container',
     blurb: 'Sandbox DO · nginx container',
     requires: ['containers'],
+    feature: 'containers',
   },
   {
     key: 'kv-d1',
@@ -170,6 +174,9 @@ const templates: WorkerTemplate[] = [
     requires: ['kv', 'd1'],
   },
 ]
+
+const { has: cellHas } = useCellCapabilities()
+const templates = computed(() => allTemplates.filter((t) => !t.feature || cellHas(t.feature)))
 
 /** Capabilities the active cell lacks for a template. A cell that has not
  * reported capabilities yet is not gated, the same as the plane. */
@@ -189,6 +196,11 @@ function templateUnavailable(t: WorkerTemplate): string | null {
 /* ---------- create worker (real) ---------- */
 const createName = ref('')
 const createTemplate = ref<string>('hello')
+/** Switching to a cell without an opt-in feature drops its template. */
+watch(templates, (list) => {
+  if (createTemplate.value !== 'git' && !list.some((t) => t.key === createTemplate.value))
+    createTemplate.value = 'hello'
+})
 const createError = ref<string | null>(null)
 const gitInstallations = ref<GitInstallationInfo[]>([])
 const installId = ref('')
@@ -251,7 +263,7 @@ async function submitCreate() {
     createError.value = 'No cell or team selected.'
     return
   }
-  const tpl = templates.find((t) => t.key === createTemplate.value) ?? templates[0]!
+  const tpl = templates.value.find((t) => t.key === createTemplate.value) ?? templates.value[0]!
   const unavailable = createTemplate.value === 'git' ? null : templateUnavailable(tpl)
   if (unavailable) { createError.value = unavailable; return }
   const cell = activeCell.value

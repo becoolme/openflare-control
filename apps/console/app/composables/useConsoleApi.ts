@@ -465,6 +465,17 @@ export function useCellSelection() {
   return { cellId, activeCell, cells, pending, error, refresh }
 }
 
+/** Capabilities the active cell reported; `has(key)` is true only for an
+ *  explicit `true`. Opt-in features (containers) are shown only then: a
+ *  cell that has not reported capabilities does not count as enabled. */
+export function useCellCapabilities() {
+  const { activeCell, cells } = useCellSelection()
+  const caps = computed(
+    () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
+  )
+  return { caps, has: (key: string) => caps.value?.[key] === true }
+}
+
 /** Poll a management op to a terminal state (for D1/R2/KV/workflow data ops). */
 export async function waitForOp(cellId: string, opId: string, timeoutMs = 15_000): Promise<OpInfo> {
   const started = Date.now()
