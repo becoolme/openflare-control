@@ -1,0 +1,238 @@
+// @vitest-environment node
+/**
+ * Browser e2e for the Containers page: real plane + real console server +
+ * Chromium. Containers are declared through deploy-source (the same path the
+ * CLI uses), activated, and must then show up on /containers for the cell.
+ */
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { chromium, type Browser, type Page } from 'playwright'
+import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+
+const run =
+  !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
+
+const IMAGE = `registry.example.com/team/app@sha256:${'ab'.repeat(32)}`
+const PY_IMAGE = `registry.example.com/team/py@sha256:${'cd'.repeat(32)}`
+
+describe.skipIf(!run)('console browser e2e: containers', () => {
+  let h: Harness
+  let browser: Browser
+  const suffix = Math.random().toString(16).slice(2, 8)
+  const cellId = `ctr-${suffix}`
+  const emptyCell = `ctr-empty-${suffix}`
+  const tplCell = `ctr-tpl-${suffix}`
+  const team = `acme-${suffix}`
+  const T = { timeout: 15_000 }
+
+  async function ok(method: string, path: string, body?: unknown) {
+    const r = await api(h.consolePort, method, path, body)
+    expect(r.status, `${method} ${path}: ${JSON.stringify(r.body)}`).toBeLessThan(300)
+    return r.body?.data as unknown as Record<string, unknown>
+  }
+  async function deployWithContainers(name: string, className: string, containers: unknown[]) {
+    await ok('POST', `/api/v1/cells/${cellId}/workers`, { teamId: team, name })
+    const worker = `/api/v1/cells/${cellId}/teams/${team}/workers/${name}`
+    await ok('POST', `${worker}/durable-object-classes`, { className, enableSql: true })
+    await ok('POST', `${worker}/deploy-source`, {
+      modules: [
+        {
+          name: 'main.js',
+          type: 'esModule',
+          text: 'export default{fetch(){return new Response("ok")}}',
+        },
+      ],
+      containers,
+    })
+  }
+
+  beforeAll(async () => {
+    h = await bootHarness()
+    browser = await chromium.launch()
+    for (const c of [cellId, emptyCell, tplCell]) await ok('POST', '/api/v1/cells', { cellId: c })
+    await ok('POST', '/api/v1/teams', { teamId: team, name: 'Acme' })
+    await h.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+      [
+        JSON.stringify({
+          containers: true,
+          containerInstanceTypes: true,
+          containerMaxInstances: true,
+          containerRegistryCredentials: true,
+        }),
+        cellId,
+      ]
+    )
+    await h.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+      [JSON.stringify({ containers: true }), tplCell]
+    )
+    await deployWithContainers('sandbox-api', 'Sandbox', [
+      {
+        className: 'Sandbox',
+        schedulingPolicy: 'default',
+        imageName: IMAGE,
+        imageCredentialRef: 'ghcr-pull',
+        instance: { vcpuMicros: 1_000_000, memoryMib: 4096, diskMb: 8000 },
+        maxInstances: 5,
+      },
+    ])
+    await deployWithContainers('runner', 'Runner', [
+      {
+        className: 'Runner',
+        schedulingPolicy: 'durable_object',
+        namedImages: [
+          { name: 'python', image: PY_IMAGE },
+          { name: 'node', image: IMAGE },
+        ],
+      },
+    ])
+  }, 60_000)
+
+  afterAll(async () => {
+    await browser?.close()
+    await h?.close()
+  })
+
+  async function openPage(path: string, c = cellId): Promise<Page> {
+    const origin = `http://127.0.0.1:${h.consolePort}`
+    const ctx = await browser.newContext({
+      httpCredentials: { username: 'admin', password: PASSWORD },
+      baseURL: origin,
+    })
+    await ctx.addCookies([
+      { name: 'openflare-cell', value: c, url: origin },
+      { name: 'openflare-team', value: team, url: origin },
+    ])
+    const page = await ctx.newPage()
+    page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
+    await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
+    return page
+  }
+
+  it('API never leaks the registry credential ref', async () => {
+    const r = await api(h.consolePort, 'GET', `/api/v1/cells/${cellId}/containers`)
+    expect(r.status).toBe(200)
+    expect(JSON.stringify(r.body)).not.toContain('ghcr-pull')
+  })
+
+  it('lists declared containers with image, instance type and ceiling', async () => {
+    const page = await openPage('/containers')
+    const sandbox = page.locator(`[data-container="${team}:sandbox-api:Sandbox"]`)
+    await expect.poll(() => sandbox.count(), T).toBe(1)
+    const text = (await sandbox.innerText()).replace(/\s+/g, ' ')
+    expect(text).toContain('Sandbox')
+    expect(text).toContain('sandbox-api')
+    expect(text).toContain('registry.example.com/team/app')
+    expect(text).toContain(`sha256:${'ab'.repeat(6)}`)
+    expect(text).toContain('1 vCPU · 4 GiB · 8 GB')
+    expect(text).toContain('5')
+
+    const runner = page.locator(`[data-container="${team}:runner:Runner"]`)
+    const rtext = (await runner.innerText()).replace(/\s+/g, ' ')
+    expect(rtext).toContain('2 named images')
+    expect(rtext).toContain('node, python')
+    expect(rtext).toContain('per object')
+    expect(rtext).toContain('—')
+
+    // Runner has no ceiling, so the aggregate ceiling is unknown; nothing
+    // reports live instances yet.
+    expect(await page.getByText('not reported yet').count()).toBeGreaterThan(0)
+    expect(await page.getByText('2 container classes').count()).toBe(1)
+    // sidebar entry points at the page
+    expect(await page.locator('a[href="/containers"]').count()).toBeGreaterThan(0)
+    await page.context().close()
+  })
+
+  it('filter narrows by class, worker and image', async () => {
+    const page = await openPage('/containers')
+    const rows = page.locator('[data-container]')
+    await expect.poll(() => rows.count(), T).toBe(2)
+    const filter = page.getByLabel('Filter containers')
+    await filter.fill('runner')
+    await expect.poll(() => rows.count(), T).toBe(1)
+    await filter.fill('team/py')
+    await expect.poll(() => rows.count(), T).toBe(1)
+    expect(await rows.first().getAttribute('data-container')).toBe(`${team}:runner:Runner`)
+    await filter.fill('team/app')
+    await expect.poll(() => rows.count(), T).toBe(2)
+    await filter.fill('nothing-matches')
+    await expect.poll(() => rows.count(), T).toBe(0)
+    expect(await page.getByText('0 container classes').count()).toBe(1)
+    await page.context().close()
+  })
+
+  it('worker link opens the worker detail', async () => {
+    const page = await openPage('/containers')
+    const row = page.locator(`[data-container="${team}:sandbox-api:Sandbox"]`)
+    await expect.poll(() => row.count(), T).toBe(1)
+    await row.getByRole('link', { name: 'sandbox-api' }).click()
+    await expect.poll(() => new URL(page.url()).pathname, T).toBe('/workers/sandbox-api')
+    await page.context().close()
+  })
+
+  it('a cell without containers shows the empty state', async () => {
+    const page = await openPage('/containers', emptyCell)
+    await expect.poll(() => page.getByText('No containers declared').count(), T).toBe(1)
+    expect(await page.locator('[data-container]').count()).toBe(0)
+    await page.context().close()
+  })
+  it('class link opens the detail: declaration, history and DO link', async () => {
+    const page = await openPage('/containers')
+    const row = page.locator(`[data-container="${team}:sandbox-api:Sandbox"]`)
+    await expect.poll(() => row.count(), T).toBe(1)
+    await row.getByRole('link', { name: 'Sandbox', exact: true }).click()
+    await expect.poll(() => new URL(page.url()).pathname, T).toBe('/containers/Sandbox')
+    expect(new URL(page.url()).searchParams.get('workerId')).toBe(`${team}:sandbox-api`)
+    await expect.poll(() => page.locator('[data-image]').count(), T).toBe(1)
+    expect(await page.locator('[data-image]').innerText()).toBe(IMAGE)
+    const body = (await page.locator('main, body').first().innerText()).replace(/\s+/g, ' ')
+    expect(body).toContain('1 vCPU · 4 GiB · 8 GB')
+    expect(body).toContain('SQLite storage')
+    expect(body).toContain('configured') // registry credential present, ref not shown
+    expect(body).not.toContain('ghcr-pull')
+    expect(body).toContain('not reported yet')
+    const versions = page.locator('[data-version]')
+    expect(await versions.count()).toBe(1)
+    expect(await versions.first().innerText()).toContain('active')
+    await page.getByRole('link', { name: 'Durable Object', exact: true }).click()
+    await expect.poll(() => new URL(page.url()).pathname, T).toBe('/durable-objects/Sandbox')
+    await page.context().close()
+  })
+
+  it('detail lists named images for per-object scheduling', async () => {
+    const page = await openPage(
+      `/containers/Runner?workerId=${encodeURIComponent(`${team}:runner`)}`
+    )
+    await expect.poll(() => page.locator('[data-named-image]').count(), T).toBe(2)
+    expect(await page.locator('[data-named-image="python"]').innerText()).toContain(PY_IMAGE)
+    expect(await page.getByText('durable_object · image chosen per object').count()).toBe(1)
+    await page.context().close()
+  })
+
+  it('detail shows not-found for an undeclared class', async () => {
+    const page = await openPage('/containers/Nope')
+    await expect.poll(() => page.getByText('Container not found').count(), T).toBe(1)
+    await page.context().close()
+  })
+
+  it('the Container template deploys a worker whose container shows up on /containers', async () => {
+    const page = await openPage('/workers', tplCell)
+    await page.getByRole('button', { name: /^Container/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
+    await dialog.getByPlaceholder('my-worker').fill('box')
+    await dialog.getByRole('button', { name: 'Create and deploy' }).click()
+    await dialog.waitFor({ state: 'detached', timeout: 20_000 })
+
+    await page.goto('/containers', { waitUntil: 'networkidle' })
+    const row = page.locator(`[data-container="${team}:box:Sandbox"]`)
+    await expect.poll(() => row.count(), T).toBe(1)
+    expect(await row.innerText()).toContain('nginx')
+    await row.getByRole('link', { name: 'Sandbox', exact: true }).click()
+    await page.waitForURL(/\/containers\/Sandbox\?workerId=/, T)
+    await page.getByText('SQLite storage').waitFor(T)
+    await page.context().close()
+  }, 60_000)
+})

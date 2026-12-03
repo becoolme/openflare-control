@@ -88,10 +88,6 @@ describe.skipIf(!run)('workers browser e2e', () => {
     return page
   }
   const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
-  const _path = (page: Page) => {
-    const u = new URL(page.url())
-    return u.pathname + u.search
-  }
 
   /* ------------------------------------------------------------------ */
   /* Workers list                                                       */
@@ -223,6 +219,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       ['Edge redirect', 'redirect'],
       ['Cron job', 'cron'],
       ['Durable Object', 'durable-object'],
+      ['Container', 'container'],
       ['KV + D1', 'kv-d1'],
     ]
     for (const [title, key] of cards) {

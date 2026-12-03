@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { templateNames, planTemplate, templateCrons } from './workerTemplates.js'
+import { normalizeVrtContainers } from 'openflare-control'
+import {
+  templateNames,
+  planTemplate,
+  templateBindings,
+  templateContainers,
+  templateCrons,
+  templateDurableObjects,
+} from './workerTemplates.js'
 
 /* Every template ships source that tenants run verbatim — a syntax error
  * bricks the worker on the cell (config-load failure, rollout PARTIAL) and
@@ -12,6 +20,7 @@ describe('worker templates', () => {
         () =>
           new Function(
             plan.source
+              .replace(/^import .*$/gm, '')
               .replace('export default', 'const __default =')
               .replace('export class', 'class')
           )
@@ -48,5 +57,23 @@ describe('worker templates', () => {
       )
     }
     expect(planTemplate('cron', 'main.js', '2025-01-01').source).toContain('async scheduled(')
+  })
+  it('the container template declares a SQLite DO class with a digest-pinned container', () => {
+    for (const name of templateNames) {
+      const plan = planTemplate(name, 'main.js', '2025-01-01')
+      if (name !== 'container') {
+        expect(templateContainers(plan)).toEqual([])
+        continue
+      }
+      expect(templateDurableObjects(plan)).toEqual([{ className: 'Sandbox', enableSql: true }])
+      expect(templateBindings(plan, 'team:box')).toEqual([
+        { name: 'SANDBOX', type: 'DO', resourceId: 'team:box:Sandbox' },
+      ])
+      const containers = templateContainers(plan)
+      const classes = new Map(templateDurableObjects(plan).map((d) => [d.className, d]))
+      expect(normalizeVrtContainers(containers, classes)).toEqual(containers)
+      expect(plan.source).toContain('export class Sandbox')
+      expect(plan.source).toContain('env.SANDBOX')
+    }
   })
 })
