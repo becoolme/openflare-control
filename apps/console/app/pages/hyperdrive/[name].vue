@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Hyperdrive config detail: connection target, credential state and
- *  rotation, the binding to paste into a Worker, and which Workers bind it. */
+ *  connection editing, the binding to paste into a Worker, and which Workers bind it. */
 interface HyperdriveDetail {
   hyperdrive_id: string
   team_id: string
@@ -98,19 +98,54 @@ async function copy(key: string, text: string) {
   } catch { /* clipboard unavailable */ }
 }
 
-/* credentials */
-const rotateOpen = ref(false)
-const rotationUser = ref('')
-const rotationPassword = ref('')
-watch(rotateOpen, () => { rotationUser.value = ''; rotationPassword.value = '' })
-async function rotate() {
+/* connection */
+const connectionOpen = ref(false)
+async function onConnectionSaved() {
+  connectionOpen.value = false
+  await load()
+}
+
+/* deploy a starter Worker bound to this config */
+const deployOpen = ref(false)
+const deployName = ref('')
+const deployError = ref<string | null>(null)
+watch(deployOpen, (open) => {
+  if (open) { deployName.value = `${hd.value?.name ?? 'hyperdrive'}-worker`.slice(0, 63); deployError.value = null }
+})
+async function submitDeployWorker() {
+  deployError.value = null
   const it = hd.value
-  if (!it || !rotationUser.value || !rotationPassword.value) return
-  const result = await action.run(() => consoleApi(
-    `${base()}/${encodeURIComponent(it.hyperdrive_id)}/credential`,
-    { method: 'PUT', body: { user: rotationUser.value, password: rotationPassword.value } }
-  ), { success: 'Credentials saved' })
-  if (result !== undefined) { rotateOpen.value = false; await load() }
+  const cell = activeCell.value
+  const name = deployName.value.trim()
+  if (!it || !cell) return
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) {
+    deployError.value = 'Lowercase letters, digits and dashes; must start with a letter or digit.'
+    return
+  }
+  if (name.startsWith('sys-')) {
+    deployError.value = 'The sys- prefix is reserved.'
+    return
+  }
+  const deployed = await action.run(async () => {
+    const { binding } = await apiHyperdriveBinding(cell, it.hyperdrive_id)
+    const { worker } = await apiCreateWorker(cell, it.team_id, name)
+    await apiDeploySource(cell, it.team_id, name, {
+      baseVersionId: null,
+      compatibilityDate: '2025-01-01',
+      mainModule: 'index.js',
+      modules: [{ name: 'index.js', type: 'esModule', text: hyperdriveStarterSource(bindingName.value) }],
+      bindings: [{ name: bindingName.value, type: 'HYPERDRIVE', resourceId: binding.resourceId }],
+      activate: true,
+      publish: true,
+    })
+    return worker
+  }, { success: `deployed ${name}` })
+  if (deployed) {
+    deployOpen.value = false
+    await navigateTo(workerPath({ teamId: it.team_id, name }))
+  } else {
+    deployError.value = action.error.value ?? 'Deploy failed'
+  }
 }
 
 /* delete */
@@ -123,7 +158,8 @@ async function submitDelete() {
 }
 
 watch([activeCell, hname, () => route.query.id], () => {
-  rotateOpen.value = false
+  connectionOpen.value = false
+  deployOpen.value = false
   confirmDelete.value = false
   void load()
 }, { immediate: true })
@@ -148,14 +184,14 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
           <p class="muted" style="margin: 6px 0 0; font-size: 13.5px"><span class="mono">{{ hd.hyperdrive_id }}</span> · team <span class="mono" style="color: var(--t2)">{{ hd.team_id }}</span></p>
         </div>
         <div style="display: flex; gap: 8px">
-          <UiButton variant="secondary" @click="rotateOpen = true"><UiIcon name="key" :size="13" />Rotate credentials</UiButton>
+          <UiButton variant="secondary" @click="connectionOpen = true"><UiIcon name="key" :size="13" />Edit connection</UiButton>
           <UiButton variant="secondary" style="color: var(--err)" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />Delete</UiButton>
         </div>
       </div>
 
       <UiBanner v-if="!hd.credentialConfigured" tone="warn" icon="warn">
         No database credentials are stored — Workers bound to this config cannot connect until you set them.
-        <UiButton size="sm" variant="secondary" style="margin-left: 8px" @click="rotateOpen = true">Set credentials</UiButton>
+        <UiButton size="sm" variant="secondary" style="margin-left: 8px" @click="connectionOpen = true">Set connection</UiButton>
       </UiBanner>
 
       <div class="hd-metrics">
@@ -188,7 +224,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         </template>
         <UiKeyValueRow label="Credentials">
           <span class="muted">{{ hd.credentialConfigured ? 'Stored encrypted — never shown again.' : 'Not set.' }}</span>
-          <UiButton size="sm" variant="secondary" style="margin-left: 10px" @click="rotateOpen = true">{{ hd.credentialConfigured ? 'Rotate' : 'Set' }}</UiButton>
+          <UiButton size="sm" variant="secondary" style="margin-left: 10px" @click="connectionOpen = true">Edit connection</UiButton>
         </UiKeyValueRow>
       </section>
 
@@ -202,6 +238,10 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         <div class="hd-snip" style="margin-top: 10px">
           <div class="hd-snip-h"><span>src/index.js</span><UiButton size="sm" variant="secondary" @click="copy('code', codeSnippet)">{{ copied === 'code' ? 'Copied' : 'Copy' }}</UiButton></div>
           <pre class="mono">{{ codeSnippet }}</pre>
+        </div>
+        <div class="hd-connect-foot">
+          <span class="muted">Or deploy a starter Worker with this binding already attached.</span>
+          <UiButton variant="primary" size="sm" @click="deployOpen = true"><UiIcon name="plus" :size="13" />Deploy to Worker</UiButton>
         </div>
       </section>
 
@@ -224,16 +264,16 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
       </section>
 
       <Teleport to="body">
-        <div v-if="rotateOpen" class="dlg-backdrop" @click.self="rotateOpen = false">
+        <div v-if="deployOpen" class="dlg-backdrop" @click.self="deployOpen = false">
           <div class="dlg" role="dialog" style="width: 420px">
-            <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">{{ hd.credentialConfigured ? 'Rotate' : 'Set' }} credentials · {{ hd.name }}</div>
-            <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="rotate">
-              <input v-model="rotationUser" placeholder="database username" autocomplete="off" required maxlength="128" autofocus />
-              <input v-model="rotationPassword" placeholder="database password" type="password" autocomplete="new-password" required maxlength="1024" />
-              <p class="muted" style="font-size: 12.5px; margin: 0">Replaces the stored credentials. Bound Workers pick them up on the next render.</p>
+            <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Deploy to Worker · {{ hd.name }}</div>
+            <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitDeployWorker">
+              <input v-model="deployName" placeholder="worker name" autocomplete="off" spellcheck="false" required maxlength="63" autofocus aria-label="Worker name" />
+              <p class="muted" style="font-size: 12.5px; margin: 0">Creates a new Worker in team <span class="mono">{{ hd.team_id }}</span> bound as <span class="mono">env.{{ bindingName }}</span>, with a starter that runs <span class="mono">select now()</span>.</p>
+              <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
               <div style="display: flex; justify-content: flex-end; gap: 8px">
-                <UiButton variant="secondary" type="button" @click="rotateOpen = false">Cancel</UiButton>
-                <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save credentials</UiButton>
+                <UiButton variant="secondary" type="button" @click="deployOpen = false">Cancel</UiButton>
+                <UiButton variant="primary" type="submit" :disabled="action.pending.value">Deploy</UiButton>
               </div>
             </form>
           </div>
@@ -254,6 +294,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
           </div>
         </div>
       </Teleport>
+      <HyperdriveConnectionDialog v-if="connectionOpen" :cell="activeCell" :hyperdrive="hd" @close="connectionOpen = false" @saved="onConnectionSaved" />
     </template>
   </div></template>
 
@@ -280,6 +321,17 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
   border-bottom: 1px solid var(--b1);
   font-size: 12px;
   color: var(--t2);
+}
+.hd-connect-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px -16px -16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--b1);
+  font-size: 13px;
 }
 .hd-snip pre {
   margin: 0;

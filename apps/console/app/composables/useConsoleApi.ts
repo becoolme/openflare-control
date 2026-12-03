@@ -815,6 +815,25 @@ export function apiCreateHyperdrive(
   })
 }
 
+/** Replace the whole connection target — origin and the credentials that
+ *  were embedded in the connection URL — in one write. */
+export function apiUpdateHyperdriveConnection(
+  cell: string,
+  hyperdriveId: string,
+  connection: { origin: string; user: string; password: string }
+) {
+  return consoleApi<{ hyperdrive: unknown }>(
+    `/api/v1/cells/${enc(cell)}/hyperdrive/${enc(hyperdriveId)}/connection`,
+    { method: 'PUT', body: connection }
+  )
+}
+
+export function apiHyperdriveBinding(cell: string, hyperdriveId: string) {
+  return consoleApi<{ binding: { type: 'HYPERDRIVE'; resourceId: string } }>(
+    `/api/v1/cells/${enc(cell)}/hyperdrive/${enc(hyperdriveId)}/binding`
+  )
+}
+
 export function apiDeleteHyperdrive(cell: string, hyperdriveId: string) {
   return consoleApi(`/api/v1/cells/${enc(cell)}/hyperdrive/${enc(hyperdriveId)}`, {
     method: 'DELETE',
