@@ -6,6 +6,7 @@ import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
 import Icon from '~/components/ui/Icon.vue'
 import IconButton from '~/components/ui/IconButton.vue'
+import ErrorDetail from '~/components/ui/ErrorDetail.vue'
 
 /** Renders NuxtLink as a plain anchor so tests do not need a router. */
 const NuxtLink = defineComponent({
@@ -162,5 +163,32 @@ describe('ResourceBindingChip', () => {
   it('lets the board override the label', () => {
     const wrapper = mount(BindingChip, { props: { kind: 'kv', label: 'SESSIONS' } })
     expect(wrapper.find('b').text()).toBe('SESSIONS')
+  })
+})
+
+describe('UiErrorDetail', () => {
+  const longError = Array.from(
+    { length: 40 },
+    (_, i) => `line ${i + 1} of the failure output`
+  ).join('\n')
+
+  it('renders short errors in full with no expander', () => {
+    const w = mount(ErrorDetail, { props: { error: 'preflight failed: checkout dirty' } })
+    expect(w.text()).toContain('preflight failed: checkout dirty')
+    expect(w.find('button').exists()).toBe(false)
+  })
+
+  it('collapses long errors to the first lines and expands on click', async () => {
+    const w = mount(ErrorDetail, { props: { error: longError } })
+    expect(w.text()).toContain('line 1 of the failure output')
+    expect(w.text()).toContain('line 6 of the failure output')
+    expect(w.text()).not.toContain('line 7 of the failure output')
+    const toggle = w.find('button')
+    expect(toggle.text()).toBe('Show all 40 lines')
+    await toggle.trigger('click')
+    expect(w.text()).toContain('line 40 of the failure output')
+    expect(w.find('button').text()).toBe('Collapse')
+    await w.find('button').trigger('click')
+    expect(w.text()).not.toContain('line 7 of the failure output')
   })
 })
