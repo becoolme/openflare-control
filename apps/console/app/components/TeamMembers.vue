@@ -173,7 +173,9 @@ watch([team, selected], () => {
             :class="{ sel: m.login === login, dim: !!m.revokedAt }"
             ><td
               ><button type="button" class="tm-who" @click="login = m.login"
-                ><span class="tm-av" aria-hidden="true">{{ m.login.slice(0, 1).toUpperCase() }}</span
+                ><span class="tm-av" aria-hidden="true">{{
+                  m.login.slice(0, 1).toUpperCase()
+                }}</span
                 ><span class="mono">{{ m.login }}</span></button
               ></td
             ><td
@@ -193,7 +195,9 @@ watch([team, selected], () => {
           >
         </tbody></table
       >
-      <p v-else-if="loaded" class="muted tm-empty">No members yet — create the first login above.</p>
+      <p v-else-if="loaded" class="muted tm-empty"
+        >No members yet — create the first login above.</p
+      >
     </div>
   </details>
 </template>
