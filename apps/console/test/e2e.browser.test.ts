@@ -1067,6 +1067,10 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await section.getByText('Subrequests by kind', { exact: true }).click()
       await section.getByRole('cell', { name: '42', exact: true }).waitFor()
       await section.getByLabel('Usage month').fill('2025-01')
+      // The cpuMs row has no samples in the current month either, so waiting
+      // for a 'No samples' cell can resolve against the pre-switch render.
+      // The unambiguous post-switch signal is the badge detaching.
+      await section.getByText('Near limit', { exact: true }).waitFor({ state: 'detached' })
       await section.getByRole('cell', { name: 'No samples' }).first().waitFor()
       expect(await section.getByText('Near limit', { exact: true }).count()).toBe(0)
     } finally {
