@@ -126,6 +126,11 @@ set_valid_inputs() {
   OPENFLARE_CREATE_DNS_RECORDS=0
   OPENFLARE_ENABLE_UPDATER=0
   OPENFLARE_ENABLE_GIT_DEPLOY=0
+  OPENFLARE_ENABLE_CONTAINERS=0
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
+  OPENFLARE_CONTAINER_RUNTIME=runsc
+  OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=0
+  INSTALLER_DOCKER_SOCKET_GID=''
   OPENFLARE_GITHUB_WEBHOOK_HOST=''
   OPENFLARE_GITHUB_APP_ID=''
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
@@ -324,6 +329,123 @@ test_gitdeploy_input_validation() {
   expect_failure_with 'must stay outside the release checkout' validate_input_configuration || return 1
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$OPENFLARE_CONFIG_ROOT/workspace"
   expect_failure_with 'must stay outside the release checkout' validate_input_configuration || return 1
+  set_valid_inputs
+}
+
+test_containers_inputs_env_and_compose() {
+  test_begin 'containers is opt-in: digest/runtime validation, env keys, overlay and disabled cleanup'
+  set_valid_inputs
+  use_isolated_install_paths ctrs
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  local content
+  content=$(render_env_content)
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_CONTAINERS|VRT_CONTAINER_|VRT_DOCKER_SOCKET_GID)'; then
+    test_fail 'containers keys rendered while the feature is disabled'
+    return 1
+  fi
+  assert_content_line "$content" 'COMPOSE_PROFILES=tls' || return 1
+
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE='cloudflare/proxy-everything:latest'
+  expect_failure_with 'digest-pinned' validate_input_configuration || return 1
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="cloudflare/proxy-everything@sha256:$(printf 'A%.0s' {1..64})"
+  expect_failure_with 'digest-pinned' validate_input_configuration || return 1
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE="https://r.example/x@sha256:$(printf 'a%.0s' {1..64})"
+  expect_failure_with 'digest-pinned' validate_input_configuration || return 1
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
+  OPENFLARE_CONTAINER_RUNTIME=runc
+  expect_failure_with 'container-allow-runc-dev' validate_input_configuration || return 1
+  OPENFLARE_CONTAINER_RUNTIME=kata
+  expect_failure_with 'runsc or runc' validate_input_configuration || return 1
+  OPENFLARE_CONTAINER_RUNTIME=runc
+  OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1
+  validate_input_configuration
+  OPENFLARE_CONTAINER_RUNTIME=runsc
+  OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=0
+  validate_input_configuration
+
+  INSTALLER_DOCKER_SOCKET_GID=998
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'OPENFLARE_ENABLE_CONTAINERS=1' || return 1
+  assert_content_line "$content" "VRT_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" || return 1
+  assert_content_line "$content" 'VRT_CONTAINER_RUNTIME=runsc' || return 1
+  assert_content_line "$content" 'VRT_CONTAINER_ALLOW_RUNC_DEV=0' || return 1
+  assert_content_line "$content" 'VRT_DOCKER_SOCKET_GID=998' || return 1
+  assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
+
+  # compose_command layers the overlay + profile only when enabled, and
+  # refuses a release checkout that predates the overlay.
+  local log="$TEST_TMP/containers-compose.log"
+  mkdir -p "$OPENFLARE_INSTALL_DIR"
+  : >"$log"
+  if ! (
+    compose_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/containers-compose.log"; echo >>"$TEST_TMP/containers-compose.log"; }
+    OPENFLARE_ENABLE_CONTAINERS=0
+    compose_command config
+  ); then
+    test_fail 'compose_command failed with containers disabled'
+    return 1
+  fi
+  if grep -Fq 'containers' "$log"; then
+    test_fail "disabled containers changed the compose command: $(cat "$log")"
+    return 1
+  fi
+  expect_failure_with 'has no Containers overlay' compose_command config || return 1
+  : >"$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
+  : >"$log"
+  (
+    compose_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/containers-compose.log"; echo >>"$TEST_TMP/containers-compose.log"; }
+    compose_command config
+  ) || { test_fail 'compose_command failed with containers enabled'; return 1; }
+  grep -Fq -- "-f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml --profile containers" "$log" || {
+    test_fail "enabled containers did not layer the overlay: $(cat "$log")"
+    return 1
+  }
+
+  # Disabling removes the supervisor and the ingress forwarder.
+  : >"$log"
+  if ! (
+    OPENFLARE_ENABLE_UPDATER=1
+    OPENFLARE_ENABLE_GIT_DEPLOY=1
+    OPENFLARE_ENABLE_CONTAINERS=0
+    INSTALLER_DRY_RUN=0
+    compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
+    installer_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/containers-compose.log"; echo >>"$TEST_TMP/containers-compose.log"; }
+    compose_remove_disabled_feature_services_or_die
+  ); then
+    test_fail 'containers removal errored'
+    return 1
+  fi
+  grep -Fq 'rm -f -- ctr-vrt-container-agent' "$log" && grep -Fq 'rm -f -- ctr-vrt-ingress-loopback' "$log" || {
+    test_fail "disabled containers services were not removed: $(cat "$log")"
+    return 1
+  }
+  set_valid_inputs
+}
+
+test_containers_preflight_fails_closed() {
+  test_begin 'containers preflight fails closed without the sandbox runtime'
+  set_valid_inputs
+  OPENFLARE_ENABLE_CONTAINERS=1
+  (
+    installer_controlled_docker() { printf '{"io.containerd.runc.v2":{},"runc":{}}\n'; }
+    preflight_containers
+  ) >/dev/null 2>"$TEST_TMP/containers-preflight.err" && {
+    test_fail 'preflight accepted a dockerd without runsc'
+    return 1
+  }
+  grep -Fq 'E_CONTAINERS_RUNTIME' "$TEST_TMP/containers-preflight.err" || {
+    test_fail "unexpected preflight failure: $(cat "$TEST_TMP/containers-preflight.err")"
+    return 1
+  }
+  OPENFLARE_ENABLE_CONTAINERS=0
+  (
+    installer_controlled_docker() { return 1; }
+    preflight_containers
+  ) || { test_fail 'disabled containers preflight must be a no-op'; return 1; }
   set_valid_inputs
 }
 
@@ -2884,6 +3006,7 @@ test_compose_feature_removal_and_traefik_recreate() {
   if ! (
     OPENFLARE_ENABLE_UPDATER=1
     OPENFLARE_ENABLE_GIT_DEPLOY=1
+    OPENFLARE_ENABLE_CONTAINERS=1
     compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
     installer_controlled_docker() {
       local joined='' a
@@ -3687,6 +3810,8 @@ main() {
   test_env_rendering
   test_atomic_writes
   test_dotenv_secret_preservation
+  test_containers_inputs_env_and_compose
+  test_containers_preflight_fails_closed
   test_reconfigure_fallback_and_precedence
   test_release_upgrade_bypass_guard
   test_legacy_checkout_env_migration_imports_values_and_preserves_secrets

@@ -778,6 +778,20 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 
 注意：**不存在** `OPENFLARE_GIT_RUNNER_VERIFY_PROBE` 这个输入——installer 侧是 `OPENFLARE_GIT_VERIFY_PROBE`，持久化/容器侧是 `GIT_RUNNER_VERIFY_PROBE`。
 
+#### Containers（opt-in）输入 → 持久化 key
+
+`--enable-containers` 打开 Container 模板（每租户 OCI 容器）。关闭时（默认）`.env` 不写入下表任何 key，`COMPOSE_PROFILES` 与 compose 模型和未启用前逐字节一致。启用后 installer 在 `COMPOSE_PROFILES` 追加 `containers`，并对每次 compose 调用叠加 `docker-compose.all-in-one.containers.yml`（updater/reconcile 读 `OPENFLARE_ENABLE_CONTAINERS` 做同样的事）。
+
+| installer 输入 / flag                                                     | 持久化 `.env` key                 | 默认值/取值                                                                                                                                     |
+| ------------------------------------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENFLARE_ENABLE_CONTAINERS` / `--enable-containers`                     | `OPENFLARE_ENABLE_CONTAINERS`     | `0`（默认）/`1`                                                                                                                                 |
+| `OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE` / `--container-interceptor-image` | `VRT_CONTAINER_INTERCEPTOR_IMAGE` | 必须 digest-pinned（`repo@sha256:<64 hex>`）；同一值同时进 vrt-host `containerEgressInterceptorImage` 和 supervisor `--platform-allowed-digest` |
+| `OPENFLARE_CONTAINER_RUNTIME` / `--container-runtime`                     | `VRT_CONTAINER_RUNTIME`           | `runsc`（默认，生产）/`runc`（仅开发，需同时 `--container-allow-runc-dev`）                                                                     |
+| `OPENFLARE_CONTAINER_ALLOW_RUNC_DEV` / `--container-allow-runc-dev`       | `VRT_CONTAINER_ALLOW_RUNC_DEV`    | `0`；`1` 只在开发主机使用（runc 无沙箱）                                                                                                        |
+| （preflight 自动探测）                                                    | `VRT_DOCKER_SOCKET_GID`           | `/var/run/docker.sock` 的 gid，只授予 `vrt-container-agent`                                                                                     |
+
+preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `runsc`）、宿主机 9090/9091/9493/9494/9495/19543/18080 端口被占用，或 ufw 启用但未放行 `ufw allow from 172.31.42.0/24 to any port 18080 proto tcp` 时拒绝继续。网络取舍（vrt-host/cell-controller/vrt-provider 进入宿主机网络命名空间）见 overlay 文件头注释。
+
 兼容性要求：
 
 - 保留现有 `VRT_TLS_EMAIL` 作为 deprecated alias；

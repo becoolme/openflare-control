@@ -51,7 +51,15 @@ compose_controlled_docker() {
 
 compose_command() {
   local compose_file="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml"
-  local -a cmd=(compose --env-file "$OPENFLARE_ENV_FILE" -f "$compose_file" --profile tls)
+  local -a cmd=(compose --env-file "$OPENFLARE_ENV_FILE" -f "$compose_file")
+
+  if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
+    local overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
+    [[ -f $overlay ]] || \
+      die_input 'E_COMPOSE_CONFIG' "release $OPENFLARE_VERSION has no Containers overlay ($overlay); choose a newer release or drop --enable-containers"
+    cmd+=(-f "$overlay" --profile containers)
+  fi
+  cmd+=(--profile tls)
 
   if [[ $OPENFLARE_ENABLE_UPDATER == 1 ]]; then
     cmd+=(--profile update)
@@ -153,6 +161,14 @@ compose_pull_images_or_die() {
     compose_print_failure_diagnostics
     die_unavailable 'E_COMPOSE_PULL' 'image pull failed'
   fi
+  if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
+    # Pre-pull the digest-pinned interceptor so the first Container start
+    # does not race a registry pull inside the supervisor.
+    if ! installer_controlled_docker pull "$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE" >"$INSTALLER_TMPDIR/compose-interceptor-pull.out" 2>"$err"; then
+      print_file_tail_sanitized "$err" 80 >&2
+      die_unavailable 'E_COMPOSE_PULL' "container egress interceptor pull failed: $OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE"
+    fi
+  fi
   local builder_image
   if builder_image=$(compose_git_builder_image_or_die); then
     if ! installer_controlled_docker pull "$builder_image" >"$INSTALLER_TMPDIR/compose-builder-pull.out" 2>"$err"; then
@@ -222,6 +238,7 @@ compose_remove_disabled_feature_services_or_die() {
   local -a disabled=()
   [[ $OPENFLARE_ENABLE_UPDATER == 1 ]] || disabled+=(updater)
   [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]] || disabled+=(git-runner)
+  [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]] || disabled+=(vrt-container-agent vrt-ingress-loopback)
   ((${#disabled[@]} > 0)) || return 0
 
   for service in "${disabled[@]}"; do

@@ -2,6 +2,7 @@ import { lstat, readFile, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   composeArgs,
+  composeOverlaysForEnv,
   convergenceState,
   ensureDaemonPathAlias,
   gitBuilderImageFromComposeModel,
@@ -541,6 +542,7 @@ export async function performUpdate(job, store, config) {
   let compose = null
   let composeEnv = process.env
   let profiles = []
+  let overlays = []
   let composeEnvHostRepo = repoDir
   let previousVersion = null
   let checkoutDone = false
@@ -671,12 +673,22 @@ export async function performUpdate(job, store, config) {
     await log(`preflight: authoritative env file ${envFile}; config root ${configRoot}`)
 
     composeEnv = controlledComposeEnvironment({ profiles: [], envFile, configRoot })
+    overlays = composeOverlaysForEnv(envText)
+    if (overlays.length) await log(`preflight: compose overlays ${overlays.join(', ')}`)
     compose = (args, options = {}) =>
-      execTextImpl('docker', ['compose', ...composeArgs(repo, composeFile, envFile), ...args], {
-        env: composeEnv,
-        ...options,
-      })
-    const composeArgv = (args) => ['compose', ...composeArgs(repo, composeFile, envFile), ...args]
+      execTextImpl(
+        'docker',
+        ['compose', ...composeArgs(repo, composeFile, envFile, overlays), ...args],
+        {
+          env: composeEnv,
+          ...options,
+        }
+      )
+    const composeArgv = (args) => [
+      'compose',
+      ...composeArgs(repo, composeFile, envFile, overlays),
+      ...args,
+    ]
 
     await log('preflight: checking git deployment checkout')
     // The updater runs as root inside its container while the bind-mounted
@@ -1333,7 +1345,7 @@ export async function performUpdate(job, store, config) {
 
       const recreateArgs = [
         'compose',
-        ...composeArgs(hostRepo, composeFile, envFile),
+        ...composeArgs(hostRepo, composeFile, envFile, overlays),
         'up',
         '-d',
         'updater',

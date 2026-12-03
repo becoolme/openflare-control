@@ -381,7 +381,8 @@ preflight_one_published_port() {
     # compose project name is fixed, so re-running the installer reconciles
     # that same stack. Only foreign port owners are fatal. Host/container
     # ports differ for worker-dns and can differ for vrt-host through VRT_PORT.
-    if openflare_project_owns_port "$host_port" "$container_port" "$proto"; then
+    if openflare_project_owns_port "$host_port" "$container_port" "$proto" || \
+       { [[ $service == vrt-host ]] && openflare_project_has_service vrt-ingress-loopback; }; then
       log_verbose "$proto/$host_port ($service) is owned by the existing OpenFlare compose project"
       return 0
     fi
@@ -411,6 +412,54 @@ preflight_ports() {
   preflight_one_published_port "$worker_dns_port" 5353 udp worker-dns
 }
 
+# Containers (opt-in). Fails closed: the sandbox runtime must already be
+# registered with dockerd, and every host-netns listener the overlay moves
+# onto the host must be free (or already ours).
+INSTALLER_CONTAINERS_HOST_PORT=18080
+INSTALLER_CONTAINERS_SUBNET=172.31.42.0/24
+
+openflare_project_has_service() {
+  command_exists docker || return 1
+  [[ -n $(installer_controlled_docker ps -q \
+    --filter label=com.docker.compose.project=openflare-all-in-one \
+    --filter "label=com.docker.compose.service=$1" 2>/dev/null) ]]
+}
+
+preflight_containers() {
+  [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]] || return 0
+  if [[ ${DOCKER_INSTALL_DEFERRED:-0} == 1 ]]; then
+    die_unavailable 'E_CONTAINERS_RUNTIME' 'Containers needs Docker with gVisor (runsc) registered before install; install Docker and runsc first, then re-run'
+  fi
+  local runtimes
+  runtimes=$(installer_controlled_docker info --format '{{json .Runtimes}}' 2>/dev/null || true)
+  if [[ $runtimes != *"\"$OPENFLARE_CONTAINER_RUNTIME\""* ]]; then
+    die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$OPENFLARE_CONTAINER_RUNTIME' runtime registered; install gVisor and run 'runsc install' then restart dockerd (see the Containers guide)"
+  fi
+  [[ -S /var/run/docker.sock ]] || \
+    die_unavailable 'E_CONTAINERS_DOCKER_SOCKET' 'Containers needs the local Docker socket at /var/run/docker.sock'
+  INSTALLER_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock 2>/dev/null || true)
+  [[ $INSTALLER_DOCKER_SOCKET_GID =~ ^[0-9]+$ ]] || \
+    die_unavailable 'E_CONTAINERS_DOCKER_SOCKET' 'cannot read the group id of /var/run/docker.sock'
+
+  # vrt-host and its sidecars join the host network namespace: their
+  # loopback listeners become host listeners.
+  if ! openflare_project_has_service vrt-host || ! openflare_project_has_service vrt-container-agent; then
+    local port
+    for port in 9090 9091 9493 9494 9495 19543 "$INSTALLER_CONTAINERS_HOST_PORT"; do
+      if port_in_use "$port" tcp; then
+        print_port_diagnostics "$port" tcp
+        die_unavailable 'E_PORT_BUSY' "tcp/$port is needed on the host by the Containers cell (host network) and is already in use"
+      fi
+    done
+  fi
+
+  if command_exists ufw && ufw status 2>/dev/null | grep -qi '^Status: active'; then
+    if ! ufw status 2>/dev/null | grep -Eq "^${INSTALLER_CONTAINERS_HOST_PORT}(/tcp)?[[:space:]]+ALLOW"; then
+      die_unavailable 'E_PREFLIGHT_FIREWALL' "ufw is active; allow the cell ingress from the compose bridge first: ufw allow from $INSTALLER_CONTAINERS_SUBNET to any port $INSTALLER_CONTAINERS_HOST_PORT proto tcp"
+    fi
+  fi
+}
+
 preflight_platform_gate() {
   preflight_os_arch
   preflight_identity
@@ -425,4 +474,5 @@ preflight_all() {
   preflight_firewall
   preflight_docker
   preflight_ports
+  preflight_containers
 }

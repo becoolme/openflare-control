@@ -14,7 +14,12 @@
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { composeArgs, ensureDaemonPathAlias, resolveDaemonRepoPath } from './dockerCompose.mjs'
+import {
+  composeArgs,
+  composeOverlaysForEnv,
+  ensureDaemonPathAlias,
+  resolveDaemonRepoPath,
+} from './dockerCompose.mjs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
 import { execText } from './proc.mjs'
 import {
@@ -193,7 +198,10 @@ export async function performEdgeModeSwitch(job, store, options) {
         OPENFLARE_CONFIG_ROOT: configRoot,
         COMPOSE_PROFILES: profiles.join(','),
       }
-      const base = ['compose', ...composeArgs(hostRepoDir, composeFile, envFile)]
+      const base = [
+        'compose',
+        ...composeArgs(hostRepoDir, composeFile, envFile, composeOverlaysForEnv(envNow)),
+      ]
       const compose = (args) =>
         execTextImpl('docker', [...base, ...args], {
           cwd: hostRepoDir,
