@@ -304,6 +304,17 @@ maybe('management API edges', () => {
     expect(entry.origin).toBe('postgres://***@h/db')
     expect(entry.origin).not.toContain('p@ss')
     expect((await call(app, 'GET', `${base}/hyperdrive/${'f'.repeat(26)}`)).status).toBe(404)
+    // Bound-worker listing: empty for an unbound config, 404 for unknown ids.
+    const bound = await call(
+      app,
+      'GET',
+      `${base}/hyperdrive/${ok.body.data.hyperdrive.hyperdrive_id}/workers`
+    )
+    expect(bound.status).toBe(200)
+    expect(bound.body.data.workers).toEqual([])
+    expect((await call(app, 'GET', `${base}/hyperdrive/${'f'.repeat(26)}/workers`)).status).toBe(
+      404
+    )
   })
 
   it('covers vars/secrets/hostname validation and conflicts', async () => {
