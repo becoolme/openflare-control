@@ -1,0 +1,908 @@
+// @vitest-environment node
+/**
+ * Browser e2e for the Workers surfaces: list (filter/sort/paging/row menu/
+ * create dialog), the worker detail shell (header actions, Deploy dialog,
+ * module manager, delete, 404, tabs) and its Overview, Deployments, Files,
+ * Cron and Bindings tabs. Real plane + real console server + real Chromium.
+ */
+import { existsSync } from 'node:fs'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { chromium, type Browser, type Page } from 'playwright'
+import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+
+const run = !!process.env.DATABASE_URL && existsSync('.output/public/index.html')
+
+describe.skipIf(!run)('workers browser e2e', () => {
+  let h: Harness
+  let browser: Browser
+  const suffix = Math.random().toString(16).slice(2, 7)
+  const cell = `wk-${suffix}`
+  const jsonCell = `wj-${suffix}`
+  const depCell = `wd-${suffix}`
+  const team = `wt-${suffix}`
+  const main = 'alpha-main'
+  const base = (c = cell) => `/api/v1/cells/${c}/teams/${team}`
+  const workerApi = (name: string, c = cell) => `${base(c)}/workers/${name}`
+  const src = (body: string) => [
+    {
+      name: 'main.js',
+      type: 'esModule',
+      text: `export default{fetch(){return new Response(${JSON.stringify(body)})}}`,
+    },
+  ]
+
+  async function ok<T = Record<string, unknown>>(method: string, path: string, body?: unknown) {
+    const r = await api(h.consolePort, method, path, body)
+    expect(r.status, `${method} ${path}: ${r.body?.error?.message}`).toBeLessThan(300)
+    return r.body?.data as unknown as T
+  }
+  async function createWorker(name: string, c = cell) {
+    await ok('POST', `/api/v1/cells/${c}/workers`, { teamId: team, name })
+  }
+  async function deploy(name: string, modules: unknown, c = cell, extra: object = {}) {
+    return ok<{ version: { versionId: string }; revision?: number }>(
+      'POST',
+      workerApi(name, c) + '/deploy-source',
+      { modules, ...extra }
+    )
+  }
+  async function detail(name: string, c = cell) {
+    return api(h.consolePort, 'GET', workerApi(name, c))
+  }
+  async function activeVersion(name: string, c = cell) {
+    const d = (await detail(name, c)).body.data as never as {
+      worker: { activeVersionId: string | null }
+      versions: { versionId: string }[]
+    }
+    return d
+  }
+
+  beforeAll(async () => {
+    h = await bootHarness()
+    browser = await chromium.launch()
+    for (const c of [cell, jsonCell, depCell]) await ok('POST', '/api/v1/cells', { cellId: c })
+    await ok('POST', '/api/v1/teams', { teamId: team, name: 'Workers E2E' })
+    await createWorker(main)
+    await deploy(main, src('alpha'))
+  }, 60_000)
+
+  afterAll(async () => {
+    await browser?.close()
+    await h?.close()
+  })
+
+  async function openPage(path: string, c = cell): Promise<Page> {
+    const origin = `http://127.0.0.1:${h.consolePort}`
+    const ctx = await browser.newContext({
+      httpCredentials: { username: 'admin', password: PASSWORD },
+      baseURL: origin,
+    })
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+    await ctx.addCookies([
+      { name: 'openflare-cell', value: c, url: origin },
+      { name: 'openflare-team', value: team, url: origin },
+    ])
+    const page = await ctx.newPage()
+    page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
+    await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
+    return page
+  }
+  const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
+  const path = (page: Page) => {
+    const u = new URL(page.url())
+    return u.pathname + u.search
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Workers list                                                       */
+  /* ------------------------------------------------------------------ */
+
+  it('list: status segments, sort, pagination', async () => {
+    // 23 never-deployed workers + the deployed main one = 24 → two pages of 20
+    for (let i = 0; i < 23; i++) await createWorker(`w-${String(i).padStart(2, '0')}`)
+    await h.pool.query(
+      `update plane_workers set status='FAILED' where cluster_id=$1 and name='w-00'`,
+      [cell]
+    )
+    await h.pool.query(
+      `update plane_workers set status='DISABLED' where cluster_id=$1 and name in ('w-01','w-02')`,
+      [cell]
+    )
+
+    const page = await openPage('/workers')
+    const footer = page.getByText(/worker(s)? · page \d+ of \d+/)
+    await expect
+      .poll(() => footer.textContent())
+      .toBe('24 workers · page 1 of 2 · sorted by recently deployed')
+    const rows = page.locator('tbody tr')
+    const firstName = () => rows.first().locator('.nm').textContent()
+    // recently-deployed sort puts the only deployed worker first
+    expect(await firstName()).toBe(main)
+    expect(await rows.count()).toBe(20)
+
+    const prev = page.getByRole('button', { name: 'Previous', exact: true })
+    const next = page.getByRole('button', { name: 'Next', exact: true })
+    expect(await prev.isDisabled()).toBe(true)
+    await next.click()
+    await expect.poll(() => footer.textContent()).toContain('page 2 of 2')
+    expect(await rows.count()).toBe(4)
+    expect(await next.isDisabled()).toBe(true)
+    await prev.click()
+    await expect.poll(() => footer.textContent()).toContain('page 1 of 2')
+
+    // sort cycles: name → requests → errors → p99 → deployed
+    await page.getByRole('button', { name: /Recently deployed ↓/ }).click()
+    await expect.poll(() => footer.textContent()).toContain('sorted by name')
+    expect(await firstName()).toBe(main) // "alpha-main" < "w-00"
+    expect(await rows.nth(1).locator('.nm').textContent()).toBe('w-00')
+    // changing sort while on page 2 resets to page 1
+    await next.click()
+    await expect.poll(() => footer.textContent()).toContain('page 2 of 2')
+    await page.getByRole('button', { name: /^Name ↓/ }).click()
+    await expect
+      .poll(() => footer.textContent())
+      .toBe('24 workers · page 1 of 2 · sorted by requests')
+    for (const label of ['Requests', 'Errors', 'p99 latency']) {
+      await page.getByRole('button', { name: new RegExp(`^${label} ↓`) }).click()
+    }
+    await expect.poll(() => footer.textContent()).toContain('sorted by recently deployed')
+
+    const status = page.getByRole('group', { name: 'Status' })
+    const seg = (n: string) => status.getByRole('button', { name: new RegExp(`^${n}`) })
+    expect(await seg('All').textContent()).toContain('24')
+    expect(await seg('Active').textContent()).toContain('21')
+    expect(await seg('Errors').textContent()).toContain('1')
+    expect(await seg('Other').textContent()).toContain('2')
+
+    await seg('Errors').click()
+    expect(await seg('Errors').getAttribute('aria-pressed')).toBe('true')
+    expect(await seg('All').getAttribute('aria-pressed')).toBe('false')
+    await expect.poll(() => footer.textContent()).toContain('1 worker · page 1 of 1')
+    expect(await rows.locator('.nm').allTextContents()).toEqual(['w-00'])
+    expect(await rows.first().textContent()).toContain('FAILED')
+
+    await seg('Other').click()
+    await expect.poll(() => rows.locator('.nm').allTextContents()).toEqual(['w-01', 'w-02'])
+    await seg('Active').click()
+    await expect.poll(() => footer.textContent()).toContain('21 workers · page 1 of 2')
+    expect(await rows.locator('.nm').allTextContents()).not.toContain('w-00')
+    await seg('All').click()
+    await expect.poll(() => footer.textContent()).toContain('24 workers')
+    await page.context().close()
+  }, 90_000)
+
+  it('list: More actions row menu opens details and copies the URL', async () => {
+    const page = await openPage('/workers')
+    const row = page
+      .getByRole('row')
+      .filter({ has: page.getByRole('link', { name: main, exact: true }) })
+    await row.getByRole('button', { name: 'More actions' }).click()
+    const menu = page.getByRole('menu')
+    expect(await menu.getByRole('menuitem').allTextContents()).toEqual([
+      'Open details',
+      'Copy URL',
+      'Delete worker',
+    ])
+    await menu.getByRole('menuitem', { name: 'Copy URL' }).click()
+    await expect.poll(() => clipboard(page)).toBe(`https://${main}.workers.example.com`)
+    await page.getByText(`copied https://${main}.workers.example.com`).waitFor()
+    expect(await menu.count()).toBe(0)
+
+    // the menu also opens on right-click; Open details navigates
+    await row.locator('.sm').first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Open details' }).click()
+    await page.waitForURL(`**/workers/${main}?team=${team}`)
+    await page.getByRole('heading', { name: main, level: 1 }).waitFor()
+    await page.context().close()
+  }, 60_000)
+
+  it('list: create dialog validates the name, cancels, and creates from a template card', async () => {
+    const page = await openPage('/workers')
+    await page.getByRole('button', { name: 'Create worker', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    await dialog.getByPlaceholder('my-worker').fill('Bad_Name')
+    await dialog.getByRole('button', { name: 'Create and deploy' }).click()
+    await dialog
+      .getByText('Lowercase letters, digits and dashes; must start with a letter or digit.')
+      .waitFor()
+    expect((await detail('Bad_Name')).status).toBe(404)
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+
+    // reopening resets the form
+    await page.getByRole('button', { name: 'Create worker', exact: true }).click()
+    expect(await dialog.getByPlaceholder('my-worker').inputValue()).toBe('')
+    expect(await dialog.getByText(/Lowercase letters/).count()).toBe(0)
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+
+    // every template card opens the dialog with its source preselected
+    const cards: [string, string][] = [
+      ['Hello World', 'hello'],
+      ['JSON API', 'json-api'],
+      ['Edge redirect', 'redirect'],
+      ['Cron job', 'cron'],
+      ['Durable Object', 'durable-object'],
+      ['KV + D1', 'kv-d1'],
+    ]
+    for (const [title, key] of cards) {
+      await page.getByRole('button', { name: new RegExp(`^${title.replace('+', '\\+')}`) }).click()
+      expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe(key)
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await dialog.waitFor({ state: 'detached' })
+    }
+
+    await page.getByRole('button', { name: /^Cron job/ }).click()
+    await dialog.getByPlaceholder('my-worker').fill('cron-from-card')
+    await dialog.getByRole('button', { name: 'Create and deploy' }).click()
+    await dialog.waitFor({ state: 'detached', timeout: 20_000 })
+    const created = await activeVersion('cron-from-card')
+    expect(created.worker.activeVersionId).toBeTruthy()
+    await page.getByRole('link', { name: 'cron-from-card', exact: true }).waitFor()
+    await page.context().close()
+  }, 60_000)
+
+  it('list: create dialog git source shows Retry on load failure and the Manage link', async () => {
+    const page = await openPage('/workers')
+    let failures = 0
+    await page.route('**/api/v1/git-deploy/installations', (route) => {
+      failures++
+      return route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { message: 'installations exploded' } }),
+      })
+    })
+    await page.getByRole('button', { name: 'Create worker', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    await dialog.getByLabel('Source', { exact: true }).selectOption('git')
+    const alert = dialog.getByRole('alert')
+    await alert.filter({ hasText: 'installations exploded' }).waitFor()
+    expect(await dialog.getByRole('button', { name: 'Create and queue build' }).isDisabled()).toBe(
+      true
+    )
+    expect(failures).toBeGreaterThanOrEqual(1)
+
+    // the plane works again → Retry clears the error; no installations
+    // exist, so the dialog offers the settings link instead of a picker
+    await page.unroute('**/api/v1/git-deploy/installations')
+    await alert.getByRole('button', { name: 'Retry' }).click()
+    await alert.waitFor({ state: 'detached' })
+    const manage = dialog.getByRole('link', { name: 'Manage GitHub installations' })
+    expect(await manage.getAttribute('href')).toBe('/settings#github')
+    await manage.click()
+    await page.waitForURL('**/settings#github')
+    await page.locator('#github').waitFor()
+    await page.context().close()
+  }, 60_000)
+
+  /* ------------------------------------------------------------------ */
+  /* Worker detail shell                                                */
+  /* ------------------------------------------------------------------ */
+
+  it('detail: Copy URL, Visit, tab navigation and unknown-worker 404', async () => {
+    const page = await openPage(`/workers/${main}?team=${team}`)
+    await page.getByRole('heading', { name: main, level: 1 }).waitFor()
+    const url = `https://${main}.workers.example.com`
+    await page.getByRole('button', { name: 'Copy URL', exact: true }).click()
+    await expect.poll(() => clipboard(page)).toBe(url)
+
+    await page.evaluate(() => {
+      const w = window as unknown as { __opened: unknown[] }
+      w.__opened = []
+      window.open = (...args: unknown[]) => {
+        w.__opened.push(args)
+        return null
+      }
+    })
+    await page.getByRole('button', { name: 'Visit', exact: true }).click()
+    expect(
+      await page.evaluate(() => (window as unknown as { __opened: unknown[] }).__opened)
+    ).toEqual([[url, '_blank', 'noopener']])
+
+    const tabs = [
+      ['Deployments', '/deployments'],
+      ['Logs', '/logs'],
+      ['Cron', '/cron'],
+      ['Variables', '/variables'],
+      ['Bindings', '/bindings'],
+      ['Files', '/files'],
+      ['Domains', '/domains'],
+      ['Settings', '/settings'],
+      ['Overview', ''],
+    ]
+    const tabBar = page.locator('.sub', {
+      has: page.getByRole('link', { name: 'Deployments', exact: true }),
+    })
+    for (const [label, suffixPath] of tabs) {
+      const tab = tabBar.getByRole('link', { name: label, exact: true })
+      await tab.click()
+      await page.waitForURL(`**/workers/${main}${suffixPath}?team=${team}`)
+      await expect.poll(() => tab.getAttribute('aria-current')).toBe('page')
+    }
+
+    await page.goto(`/workers/no-such-worker?team=${team}`, { waitUntil: 'networkidle' })
+    await page.getByRole('heading', { name: 'Worker not found' }).waitFor()
+    expect(await page.locator('main').textContent()).toContain(
+      'No worker named no-such-worker exists'
+    )
+    await page.getByRole('link', { name: '← Back to workers' }).click()
+    await page.waitForURL('**/workers')
+    await page.context().close()
+  }, 60_000)
+
+  it('detail: Deploy dialog edits source and manages modules (add/replace/upload/remove)', async () => {
+    const name = 'dlg-edit'
+    await createWorker(name)
+    await deploy(name, src('v1'))
+    const before = (await activeVersion(name)).worker.activeVersionId
+    const page = await openPage(`/workers/${name}?team=${team}`)
+    await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const editor = dialog.locator('textarea.mono:not(.inp)')
+    await expect.poll(() => editor.inputValue()).toContain('"v1"')
+    await editor.fill(
+      'import h from "./lib/util.js"\nexport default{fetch(){return new Response(h())}}'
+    )
+
+    const mods = dialog.locator('details', { hasText: 'Manage modules' })
+    await mods.locator('summary').click()
+    const moduleSelect = dialog.getByLabel('Module', { exact: true })
+    const pathInput = mods.getByLabel('Module path')
+    // add an empty JS module by path
+    await pathInput.fill('lib/util.js')
+    await mods.getByRole('button', { name: 'Add module' }).click()
+    await expect.poll(() => moduleSelect.inputValue()).toBe('lib/util.js')
+    expect(await editor.inputValue()).toBe('')
+    // adding the same path again is rejected client-side; the button flips to Replace
+    await pathInput.fill('lib/util.js')
+    expect(await mods.getByRole('button', { name: 'Replace module' }).count()).toBe(1)
+    // replace requires a file
+    await mods.getByRole('button', { name: 'Replace module' }).click()
+    await mods.getByRole('alert').filter({ hasText: 'Choose a replacement file' }).waitFor()
+    await mods.getByLabel('File').setInputFiles({
+      name: 'util.js',
+      mimeType: 'text/javascript',
+      buffer: Buffer.from('export default () => "from-file"'),
+    })
+    await mods.getByRole('button', { name: 'Replace module' }).click()
+    await expect.poll(() => editor.inputValue()).toBe('export default () => "from-file"')
+    // upload a file as a new text module; its name fills the path
+    await mods.getByLabel('File').setInputFiles({
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('plain notes'),
+    })
+    expect(await pathInput.inputValue()).toBe('notes.txt')
+    await mods.getByLabel('Type').selectOption('text')
+    await mods.getByRole('button', { name: 'Add module' }).click()
+    await expect.poll(() => moduleSelect.inputValue()).toBe('notes.txt')
+    expect(await moduleSelect.locator('option').allTextContents()).toEqual([
+      'main.js · esModule',
+      'lib/util.js · esModule',
+      'notes.txt · text',
+    ])
+    // the entrypoint cannot be removed; others can
+    await moduleSelect.selectOption('main.js')
+    expect(await mods.getByRole('button', { name: 'Remove main.js' }).isDisabled()).toBe(true)
+    await moduleSelect.selectOption('notes.txt')
+    await mods.getByRole('button', { name: 'Remove notes.txt' }).click()
+    await expect
+      .poll(() => moduleSelect.locator('option').allTextContents())
+      .toEqual(['main.js · esModule', 'lib/util.js · esModule'])
+    expect(await moduleSelect.inputValue()).toBe('main.js')
+
+    await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+    await dialog.waitFor({ state: 'detached', timeout: 15_000 })
+    const after = (await activeVersion(name)).worker.activeVersionId!
+    expect(after).not.toBe(before)
+    const source = await ok<{ mainModule: string; modules: { name: string; text?: string }[] }>(
+      'GET',
+      `${workerApi(name)}/versions/${after}/source`
+    )
+    expect(source.mainModule).toBe('main.js')
+    expect(Object.fromEntries(source.modules.map((m) => [m.name, m.text]))).toEqual({
+      'main.js': 'import h from "./lib/util.js"\nexport default{fetch(){return new Response(h())}}',
+      'lib/util.js': 'export default () => "from-file"',
+    })
+    await page.getByText(after, { exact: false }).first().waitFor()
+    await page.context().close()
+  }, 60_000)
+
+  it('detail: Deploy dialog shows deployError for invalid source/modules and Cancel discards', async () => {
+    const name = 'dlg-err'
+    await createWorker(name)
+    await deploy(name, src('v1'))
+    const versionsBefore = (await activeVersion(name)).versions.length
+    const page = await openPage(`/workers/${name}?team=${team}`)
+    await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const editor = dialog.locator('textarea.mono:not(.inp)')
+    await expect.poll(() => editor.inputValue()).toContain('"v1"')
+    const error = dialog.locator('p[style*="var(--err)"]')
+
+    // empty ES module source: the plane rejects it, the dialog stays open
+    await editor.fill('')
+    await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+    await expect
+      .poll(async () => ((await error.textContent().catch(() => '')) ?? '').length)
+      .toBeGreaterThan(0)
+    expect(await dialog.isVisible()).toBe(true)
+
+    // fix main.js, but add an invalid (empty) JS module → also rejected
+    await editor.fill('export default{fetch(){return new Response("v2")}}')
+    const mods = dialog.locator('details', { hasText: 'Manage modules' })
+    await mods.locator('summary').click()
+    await mods.getByLabel('Module path').fill('empty.js')
+    await mods.getByRole('button', { name: 'Add module' }).click()
+    await expect
+      .poll(() => dialog.getByLabel('Module', { exact: true }).inputValue())
+      .toBe('empty.js')
+    await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+    await expect
+      .poll(async () => ((await error.textContent().catch(() => '')) ?? '').length)
+      .toBeGreaterThan(0)
+    // client-side module path validation
+    await mods.getByLabel('Module path').fill('../escape.js')
+    await mods.getByRole('button', { name: 'Add module' }).click()
+    await mods.getByRole('alert').filter({ hasText: 'Enter a relative module path' }).waitFor()
+
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    expect((await activeVersion(name)).versions.length).toBe(versionsBefore)
+
+    // reopening reloads the live source, discarding the cancelled edits
+    await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+    await expect
+      .poll(() => dialog.locator('textarea.mono:not(.inp)').inputValue())
+      .toContain('"v1"')
+    expect(await dialog.getByLabel('Module', { exact: true }).locator('option').count()).toBe(1)
+    expect(await error.count()).toBe(0)
+    await page.context().close()
+  }, 60_000)
+
+  it('detail: Deploy dialog blocks activation of JSON vars on a cell without jsonBindings', async () => {
+    const name = 'json-w'
+    const setCaps = (caps: object) =>
+      h.pool.query(
+        "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+        [JSON.stringify(caps), jsonCell]
+      )
+    await createWorker(name, jsonCell)
+    await setCaps({ jsonBindings: true })
+    const base0 = (await deploy(name, src('json'), jsonCell)).version.versionId
+    await deploy(name, src('json'), jsonCell, { baseVersionId: base0, jsonVars: { CFG: { a: 1 } } })
+    await setCaps({ jsonBindings: false })
+    const page = await openPage(`/workers/${name}?team=${team}`, jsonCell)
+    await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    await dialog
+      .getByText('This cell supports saving JSON variables as a candidate only.')
+      .waitFor()
+    expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
+      true
+    )
+    await dialog.getByLabel('Activate on save').uncheck()
+    const save = dialog.getByRole('button', { name: 'Save version', exact: true })
+    expect(await save.isDisabled()).toBe(false)
+    await dialog.getByLabel('Activate on save').check()
+    expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
+      true
+    )
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.context().close()
+  }, 60_000)
+
+  it('detail: More → Delete worker redirects to the list and removes the worker', async () => {
+    const name = 'doomed'
+    await createWorker(name)
+    const page = await openPage(`/workers/${name}?team=${team}`)
+    await page.getByRole('button', { name: 'More', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Delete worker' }).click()
+    const confirm = page.getByRole('alertdialog', { name: 'Delete worker' })
+    await confirm.getByText(`Delete ${name}?`).waitFor()
+    // cancel first: nothing happens
+    await confirm.getByRole('button', { name: 'Cancel' }).click()
+    await confirm.waitFor({ state: 'detached' })
+    expect((await detail(name)).status).toBe(200)
+    await page.getByRole('button', { name: 'More', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Delete worker' }).click()
+    await confirm.getByRole('button', { name: 'Delete worker' }).click()
+    await page.waitForURL((u) => u.pathname === '/workers')
+    await expect.poll(async () => (await detail(name)).status).toBe(404)
+    await page.getByRole('heading', { name: 'Workers', level: 1 }).waitFor()
+    await expect.poll(() => page.getByRole('link', { name, exact: true }).count()).toBe(0)
+    await page.context().close()
+  }, 60_000)
+
+  /* ------------------------------------------------------------------ */
+  /* Overview                                                           */
+  /* ------------------------------------------------------------------ */
+
+  it('overview: hostname link + copy and both manage links', async () => {
+    const page = await openPage(`/workers/${main}?team=${team}`)
+    const host = `${main}.workers.example.com`
+    const card = page.locator('section.card', { hasText: 'Hostnames' })
+    const link = card.getByRole('link', { name: host, exact: true })
+    expect(await link.getAttribute('href')).toBe(`https://${host}`)
+    expect(await link.getAttribute('target')).toBe('_blank')
+    expect(await link.getAttribute('rel')).toBe('noopener')
+    await card.getByRole('button', { name: `Copy ${host} URL` }).click()
+    await expect.poll(() => clipboard(page)).toBe(`https://${host}`)
+
+    await card.getByRole('link', { name: 'manage →' }).click()
+    await page.waitForURL(`**/workers/${main}/domains?team=${team}`)
+    await page.getByRole('link', { name: 'Overview', exact: true }).click()
+    await page.waitForURL(`**/workers/${main}?team=${team}`)
+    const git = page.locator('section.card', { hasText: 'GitHub deployment' })
+    await git.getByText('Not configured').waitFor()
+    await git.getByRole('link', { name: 'manage →' }).click()
+    await page.waitForURL(`**/workers/${main}/settings?team=${team}`)
+    await page.context().close()
+  }, 60_000)
+
+  it('overview: cancels a queued GitHub deployment', async () => {
+    const name = 'git-w'
+    await createWorker(name)
+    const installationId = String(100_000_000 + Math.floor(Math.random() * 800_000_000))
+    await ok('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+      appId: '123456',
+      accountLogin: 'workers-e2e',
+      accountType: 'Organization',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'file:/run/secrets/github_webhook_secret',
+    })
+    const scoped = `${workerApi(name)}/git-deploy`
+    const { binding } = await ok<{ binding: { bindingId: string } }>('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/workers-e2e',
+      branch: 'main',
+      rootDirectory: '.',
+    })
+    const deploymentId = `gd${Math.random().toString(16).slice(2).padEnd(24, '0').slice(0, 24)}`
+    await h.pool.query(
+      `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id, team_id, cell_id,
+          worker_id, worker_name, repo_owner, repo_name, branch, ref, commit_sha,
+          root_directory, status, attempt_count, created_at, updated_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,'OpenFlare-Test','workers-e2e','main','refs/heads/main',$9,
+               '.','QUEUED',0,now(),now())`,
+      [
+        deploymentId,
+        binding.bindingId,
+        `delivery-${deploymentId}`,
+        installationId,
+        team,
+        cell,
+        `${team}:${name}`,
+        name,
+        'f'.repeat(40),
+      ]
+    )
+    const page = await openPage(`/workers/${name}?team=${team}`)
+    const git = page.locator('section.card', { hasText: 'GitHub deployment' })
+    await git.getByText('QUEUED', { exact: true }).waitFor()
+    await git.getByText('fffffff', { exact: false }).first().waitFor()
+    await git.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect
+      .poll(async () => {
+        const r = await api(h.consolePort, 'GET', `${scoped}/jobs?limit=5`)
+        const jobs = (r.body.data as never as { jobs: { deploymentId: string; status: string }[] })
+          .jobs
+        return jobs.find((j) => j.deploymentId === deploymentId)?.status
+      })
+      .toBe('CANCELED')
+    await git.getByText('CANCELED', { exact: true }).waitFor()
+    await page.getByText('Deployment canceled').waitFor()
+    expect(await git.getByRole('button', { name: 'Cancel', exact: true }).count()).toBe(0)
+    await page.context().close()
+  }, 60_000)
+
+  /* ------------------------------------------------------------------ */
+  /* Deployments tab                                                    */
+  /* ------------------------------------------------------------------ */
+
+  it('deployments: older publications, stuck-rollout banner polling, version diff selects', async () => {
+    const name = 'dep-w'
+    await createWorker(name, depCell)
+    const v1 = (await deploy(name, src('one'), depCell)).version.versionId
+    const v2 = (await deploy(name, src('two'), depCell)).version.versionId
+    const v3 = (await deploy(name, src('three'), depCell)).version.versionId
+    const workerId = `${team}:${name}`
+    for (let i = 0; i < 55; i++) {
+      await ok('POST', `/api/v1/cells/${depCell}/publish`, {
+        cause: 'SEED',
+        workerId,
+        versionId: v3,
+      })
+    }
+    const all = await h.pool.query(
+      'select count(*)::int n from plane_publications where cell_id=$1 and worker_id=$2',
+      [depCell, workerId]
+    )
+    const total = all.rows[0].n as number
+    expect(total).toBeGreaterThan(50)
+    // newest cell publication REJECTED with a tenant failure → stuck banner
+    await h.pool.query(`update plane_publications set ack_status='APPLIED' where cell_id=$1`, [
+      depCell,
+    ])
+    await h.pool.query(
+      `update plane_publications set ack_status='REJECTED', ack_reason='tenant boot failed',
+         ack_tenant_failures=$2::jsonb
+       where cell_id=$1 and revision=(select max(revision) from plane_publications where cell_id=$1)`,
+      [
+        depCell,
+        JSON.stringify([
+          { tenant: workerId, code: 'BOOT', detail: 'ReferenceError: x is not defined' },
+        ]),
+      ]
+    )
+
+    const page = await openPage(`/workers/${name}/deployments?team=${team}`, depCell)
+    const banner = page.getByText(/^Rollout rejected/)
+    await banner.waitFor()
+    const bannerBox = page.locator('div', { has: banner }).last()
+    expect(
+      await page
+        .getByText('tenant boot failed. The cell reported a rollout failure.', { exact: false })
+        .count()
+    ).toBe(1)
+    await page.getByText('ReferenceError: x is not defined').waitFor()
+    expect(await bannerBox.isVisible()).toBe(true)
+
+    // the banner polls: once the cell reports APPLIED it disappears by itself
+    const polled = page.waitForRequest((r) =>
+      r.url().includes(`/cells/${depCell}/publications?limit=1`)
+    )
+    await h.pool.query(`update plane_publications set ack_status='APPLIED' where cell_id=$1`, [
+      depCell,
+    ])
+    await polled
+    await banner.waitFor({ state: 'detached', timeout: 10_000 })
+
+    // publication history paginates by 50
+    const history = page.locator('details', { hasText: 'Publication history' })
+    await history.locator('summary').click()
+    const histRows = history.locator('tbody tr')
+    await expect.poll(() => histRows.count()).toBe(50)
+    await history.getByRole('button', { name: 'Older publications' }).click()
+    await expect.poll(() => histRows.count()).toBe(total)
+    expect(await history.getByRole('button', { name: 'Older publications' }).count()).toBe(0)
+
+    // version diff: defaults compare against the active version
+    const diff = page.locator('details.version-diff')
+    await diff.locator('summary').click()
+    const from = diff.getByLabel('From')
+    const to = diff.getByLabel('To')
+    expect(await to.inputValue()).toBe(v3)
+    expect([v1, v2]).toContain(await from.inputValue())
+    await from.selectOption(v2)
+    await to.selectOption(v3)
+    const fieldRows = () => diff.locator('tbody th').allTextContents()
+    await expect.poll(fieldRows).toContain('bundleSha256')
+    await from.selectOption(v1)
+    await to.selectOption(v1)
+    await diff.getByText('No configuration or bundle changes').waitFor()
+    await to.selectOption(v2)
+    await expect.poll(fieldRows).toContain('bundleSha256')
+    await page.context().close()
+  }, 120_000)
+
+  /* ------------------------------------------------------------------ */
+  /* Files / Cron / Bindings                                            */
+  /* ------------------------------------------------------------------ */
+
+  it('files: select a file, edit, Save & deploy creates a publication', async () => {
+    const name = 'files-w'
+    await createWorker(name)
+    await deploy(name, [
+      {
+        name: 'main.js',
+        type: 'esModule',
+        text: 'import m from "./msg.js"\nexport default{fetch(){return new Response(m)}}',
+      },
+      { name: 'msg.js', type: 'esModule', text: 'export default "hello"' },
+    ])
+    const before = (await activeVersion(name)).worker.activeVersionId
+    const page = await openPage(`/workers/${name}/files?team=${team}`)
+    const fileButton = (n: string) =>
+      page.getByRole('button', { name: new RegExp(`^${n.replace('.', '\\.')}`) })
+    await fileButton('msg.js').waitFor()
+    await expect.poll(() => page.locator('.cm-content').textContent()).toContain('import m from')
+    await fileButton('msg.js').click()
+    await expect
+      .poll(() => page.locator('.cm-content').textContent())
+      .toBe('export default "hello"')
+    await page.locator('.cm-content').click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.type('export default "edited"')
+    await page.getByText('unsaved changes').waitFor()
+    const pubsBefore = await h.pool.query(
+      'select max(revision) r from plane_publications where cell_id=$1',
+      [cell]
+    )
+    await page.getByRole('button', { name: 'Save & deploy' }).click()
+    await page.getByText('deployed — waiting for the edge').waitFor()
+    await expect
+      .poll(async () => (await activeVersion(name)).worker.activeVersionId)
+      .not.toBe(before)
+
+    const after = (await activeVersion(name)).worker.activeVersionId!
+    expect(after).not.toBe(before)
+    const source = await ok<{ modules: { name: string; text: string }[] }>(
+      'GET',
+      `${workerApi(name)}/versions/${after}/source`
+    )
+    expect(source.modules.find((m) => m.name === 'msg.js')?.text).toBe('export default "edited"')
+    const pubs = await ok<{
+      publications: { revision: number; versionId: string; workerId: string }[]
+    }>(
+      'GET',
+      `/api/v1/cells/${cell}/publications?limit=5&workerId=${encodeURIComponent(`${team}:${name}`)}`
+    )
+    const pub = pubs.publications[0]!
+    expect(pub.versionId).toBe(after)
+    expect(pub.revision).toBeGreaterThan(Number(pubsBefore.rows[0].r))
+    // the reloaded tab shows the saved text
+    await fileButton('msg.js').click()
+    await expect
+      .poll(() => page.locator('.cm-content').textContent())
+      .toBe('export default "edited"')
+    await page.context().close()
+  }, 60_000)
+
+  // Regression: [name].vue keys <NuxtPage> on detail.versions.length; the Files
+  // tab must be exempt, or the version created by "Save & deploy" remounts it
+  // and wipes the "rolling out to the edge…" / "live · rev N" status.
+  it('files: Save & deploy shows rollout progress until the cell applies it', async () => {
+    const name = 'files-w2'
+    await createWorker(name)
+    await deploy(name, [
+      {
+        name: 'main.js',
+        type: 'esModule',
+        text: 'export default{fetch(){return new Response("a")}}',
+      },
+    ])
+    const page = await openPage(`/workers/${name}/files?team=${team}`)
+    try {
+      await expect.poll(() => page.locator('.cm-content').textContent()).toContain('Response("a")')
+      await page.locator('.cm-content').click()
+      await page.keyboard.press('ControlOrMeta+a')
+      await page.keyboard.type('export default{fetch(){return new Response("b")}}')
+      await page.getByRole('button', { name: 'Save & deploy' }).click()
+      await page.getByText('deployed — waiting for the edge').waitFor()
+      await page.getByText('rolling out to the edge…').waitFor({ timeout: 5_000 })
+      await h.pool.query(`update plane_publications set ack_status='APPLIED' where cell_id=$1`, [
+        cell,
+      ])
+      await page.getByText(/^live · rev \d+$/).waitFor({ timeout: 10_000 })
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
+  it('cron: lists runs, expands a row, Refresh picks up new runs', async () => {
+    const name = 'cron-w'
+    await createWorker(name)
+    await deploy(name, src('cron'), cell, {
+      crons: [{ scheduleId: 'five', expression: '*/5 * * * *' }],
+    })
+    const workerId = `${team}:${name}`
+    let seq = 0
+    const t0 = Date.parse('2026-12-01T00:00:00.000Z')
+    async function seedRun(at: number, outcome: string, lines: string[]) {
+      for (const [i, line] of lines.entries()) {
+        await h.pool.query(
+          `insert into plane_logs(cell_id,worker_id,boot_id,seq,ts_ms,level,kind,message)
+           values ($1,$2,'b',$3,$4,'info','cron',$5)`,
+          [cell, workerId, ++seq, at + i, line]
+        )
+      }
+      await h.pool.query(
+        `insert into plane_logs(cell_id,worker_id,boot_id,seq,ts_ms,level,kind,message,outcome)
+         values ($1,$2,'b',$3,$4,$5,'cron',$6,$7)`,
+        [
+          cell,
+          workerId,
+          ++seq,
+          at + 500,
+          outcome === 'ok' ? 'info' : 'error',
+          `cron */5 * * * * scheduled ${new Date(at).toISOString()}`,
+          outcome,
+        ]
+      )
+    }
+    await seedRun(t0, 'ok', ['tick one', 'tock one'])
+    await seedRun(t0 + 300_000, 'exception', ['boom two'])
+
+    const page = await openPage(`/workers/${name}/cron?team=${team}`)
+    await page.getByText('2 runs').waitFor()
+    const rows = page.locator('tbody tr')
+    expect(await rows.count()).toBe(2)
+    expect(await rows.nth(0).textContent()).toContain('exception')
+    expect(await rows.nth(1).textContent()).toContain('2 lines')
+    expect(await rows.nth(1).textContent()).toContain('500 ms')
+    await rows.nth(1).click()
+    await page.getByText(/tick one/).waitFor()
+    await page.getByText(/tock one/).waitFor()
+    // collapse again
+    await rows.nth(1).click()
+    await expect.poll(() => page.getByText(/tick one/).count()).toBe(0)
+
+    await seedRun(t0 + 600_000, 'ok', [])
+    const reloaded = page.waitForResponse((r) => r.url().includes('kind=cron'))
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await reloaded
+    await page.getByText('3 runs').waitFor()
+    await rows.first().click()
+    await page.getByText('No console output.').waitFor()
+    await page.context().close()
+  }, 60_000)
+
+  it('bindings: resource links navigate to each resource', async () => {
+    const name = 'bind-w'
+    await createWorker(name)
+    const kv = await ok<{ namespace: { namespace_id: string } }>(
+      'POST',
+      `/api/v1/cells/${cell}/kv/namespaces`,
+      {
+        teamId: team,
+        title: 'bind-kv',
+      }
+    )
+    await ok('POST', `/api/v1/cells/${cell}/r2/buckets`, {
+      teamId: team,
+      bucketName: 'bind-bucket',
+    })
+    const d1 = await ok<Record<string, unknown>>('POST', `/api/v1/cells/${cell}/d1/databases`, {
+      teamId: team,
+      name: 'bind-db',
+    })
+    const q = await ok<Record<string, unknown>>('POST', `/api/v1/cells/${cell}/queues`, {
+      teamId: team,
+      name: 'bind-queue',
+    })
+    const pick = (o: Record<string, unknown>, keys: string[]): string => {
+      for (const v of Object.values(o)) {
+        if (v && typeof v === 'object') {
+          const found = pick(v as Record<string, unknown>, keys)
+          if (found) return found
+        }
+      }
+      for (const k of keys) if (typeof o[k] === 'string') return o[k] as string
+      return ''
+    }
+    const dbId = pick(d1, ['database_id', 'databaseId', 'uuid'])
+    const queueId = pick(q, ['queue_id', 'queueId'])
+    expect(dbId && queueId).toBeTruthy()
+    await deploy(name, src('bind'), cell, {
+      bindings: [
+        { name: 'KV', type: 'KV', resourceId: kv.namespace.namespace_id },
+        { name: 'BUCKET', type: 'R2', resourceId: 'bind-bucket' },
+        { name: 'DB', type: 'D1', resourceId: dbId },
+        { name: 'Q', type: 'QUEUE', resourceId: queueId },
+        { name: 'SVC', type: 'SERVICE', resourceId: `${team}:${main}` },
+      ],
+    })
+    const page = await openPage(`/workers/${name}/bindings?team=${team}`)
+    await page.getByText('5 on the active version').waitFor()
+    const targets: [string, string, RegExp][] = [
+      ['KV', kv.namespace.namespace_id, new RegExp(`/kv/${kv.namespace.namespace_id}$`)],
+      ['BUCKET', 'bind-bucket', /\/r2\/bind-bucket\/objects$/],
+      ['DB', 'bind-db', /\/d1\/bind-db$/],
+      ['Q', 'bind-queue', /\/queues\/bind-queue$/],
+      ['SVC', main, new RegExp(`/workers/${main}`)],
+    ]
+    for (const [binding, label, dest] of targets) {
+      const row = page.getByRole('row').filter({ has: page.getByText(binding, { exact: true }) })
+      await row.getByRole('link', { name: label, exact: true }).click()
+      await page.waitForURL((u) => dest.test(u.pathname))
+      await page.getByRole('main').first().waitFor()
+      await page.goBack({ waitUntil: 'networkidle' })
+      await page.getByText('5 on the active version').waitFor()
+    }
+    await page.context().close()
+  }, 90_000)
+})

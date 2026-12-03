@@ -5,6 +5,7 @@ import { workerPath } from "~/utils/workerPath"
  *  delta windows, so summing over the selected window yields totals without
  *  double counting; a worker with no traffic simply does not appear. */
 definePageMeta({
+  nav: 'Metrics',
   crumbs: () => [{ label: 'usage' }],
 })
 const { activeCell } = useCellSelection()
