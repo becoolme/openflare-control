@@ -2636,12 +2636,12 @@ test_public_ip_consensus_detection() {
   local out err rc
   out=$(
     OPENFLARE_PUBLIC_IPV4=''
-    fetch_public_ipv4_endpoint() { printf '203.0.113.10\n'; }
+    fetch_public_ipv4_endpoint() { printf '1.1.1.1\n'; }
     assert_not_unacknowledged_nat() { return 0; }
     detect_public_ipv4 2>/"$TEST_TMP/consensus.err"
     printf 'ip=%s source=%s' "$OPENFLARE_PUBLIC_IPV4" "$INSTALLER_PUBLIC_IPV4_SOURCE"
   )
-  [[ $out == *'ip=203.0.113.10'* && $out == *'source=detected'* ]] || {
+  [[ $out == *'ip=1.1.1.1'* && $out == *'source=detected'* ]] || {
     test_fail "consensus detection did not detect the agreed address: $out"
     return 1
   }
@@ -2658,7 +2658,7 @@ test_public_ip_consensus_detection() {
     OPENFLARE_PUBLIC_IPV4=''
     fetch_public_ipv4_endpoint() {
       case $1 in
-        *ipify*)     printf '%s\n' '203.0.113.10' ;;
+        *ipify*)     printf '%s\n' '1.1.1.1' ;;
         *icanhazip*) printf '%s\n' '8.8.8.8' ;;
         *)           printf '%s\n' '9.9.9.9' ;;
       esac
