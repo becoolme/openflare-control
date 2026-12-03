@@ -220,39 +220,39 @@ defineExpose({ prepare })
 <template>
   <details>
     <summary>Static assets</summary>
-    <fieldset :disabled="busy" class="asset-fields">
-      <label v-if="assetBindings.length"
+    <fieldset :disabled="busy" class="asset-fields control-row">
+      <label v-if="assetBindings.length" class="control-field"
         >Asset binding
         <select v-model="target" aria-label="Asset binding"
           ><option v-for="b in assetBindings" :key="b.name" :value="b.name">{{ b.name }}</option
           ><option value="">New binding</option></select
         >
       </label>
-      <p v-if="manifestError" role="alert"
+      <p v-if="manifestError" role="alert" class="asset-wide"
         >{{ manifestError }} <UiButton size="sm" @click="reload++">Retry</UiButton></p
       >
-      <label
+      <label class="control-field"
         >Public directory
         <input :key="inputKey" type="file" webkitdirectory multiple @change="selectDirectory"
       /></label>
-      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="error" role="alert" class="asset-wide">{{ error }}</p>
       <template v-if="entries.length">
-        <details
+        <details class="asset-wide"
           ><summary>{{ entries.length }} files</summary>
           <ul class="asset-files"
             ><li v-for="entry in entries" :key="entry.path">{{ entry.path }}</li></ul
           >
         </details>
-        <label>Binding name <input v-model="name" /></label>
+        <label class="control-field">Binding name <input v-model="name" /></label>
       </template>
       <template v-if="entries.length || manifest">
-        <details v-if="manifest && !entries.length"
+        <details v-if="manifest && !entries.length" class="asset-wide"
           ><summary>{{ manifest.files.length }} files</summary
           ><ul class="asset-files"
             ><li v-for="f in manifest.files" :key="f.path">{{ f.path }}</li></ul
           ></details
         >
-        <label
+        <label class="control-field"
           >HTML paths
           <select v-model="html"
             ><option
@@ -267,7 +267,7 @@ defineExpose({ prepare })
             ></select
           ></label
         >
-        <label
+        <label class="control-field"
           >Missing path
           <select v-model="fallback"
             ><option v-for="v in ['none', '404-page', 'single-page-application']" :key="v">{{
@@ -275,10 +275,12 @@ defineExpose({ prepare })
             }}</option></select
           ></label
         >
-        <p v-if="busy" role="status">{{ completed }} / {{ entries.length }} files uploaded</p>
+        <p v-if="busy" role="status" class="pnl-note asset-wide"
+          >{{ completed }} / {{ entries.length }} files uploaded</p
+        >
       </template>
       <template v-if="entries.length || assetBinding">
-        <label
+        <label class="control-field"
           >Routing
           <select v-model="routing">
             <option value="BINDING_ONLY">Binding only</option>
@@ -286,27 +288,33 @@ defineExpose({ prepare })
             <option value="WORKER_FIRST">Worker first</option>
           </select>
         </label>
-        <label v-if="routing !== 'BINDING_ONLY'"
+        <label v-if="routing !== 'BINDING_ONLY'" class="control-field"
           >Asset base path <input v-model="basePath" placeholder="/docs/" required
         /></label>
-        <label v-if="routing === 'ASSETS_FIRST'"
+        <label v-if="routing === 'ASSETS_FIRST'" class="control-field asset-wide"
           >Worker-first paths
           <textarea v-model="ruleText" rows="3" placeholder="/api/*&#10;!/api/static/*" />
         </label>
-        <details
-          ><summary>Preview path rules</summary>
-          <label
-            >Method
-            <select v-model="method"
-              ><option
-                v-for="v in ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']"
-                :key="v"
-                >{{ v }}</option
-              ></select
-            ></label
+        <details class="asset-wide asset-preview"
+          ><summary>Preview path rules</summary
+          ><div class="control-row">
+            <label class="control-field"
+              >Method
+              <select v-model="method"
+                ><option
+                  v-for="v in ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']"
+                  :key="v"
+                  >{{ v }}</option
+                ></select
+              ></label
+            >
+            <label class="control-field"
+              >Request path <input v-model="previewPath" maxlength="2048"
+            /></label>
+            <output class="asset-decision mono" aria-label="Routing decision">{{
+              preview
+            }}</output></div
           >
-          <label>Request path <input v-model="previewPath" maxlength="2048" /></label>
-          <output aria-label="Routing decision">{{ preview }}</output>
         </details>
       </template>
       <UiButton v-if="error || entries.length" size="sm" @click="clear">Clear selection</UiButton>
@@ -315,14 +323,38 @@ defineExpose({ prepare })
 </template>
 <style scoped>
 .asset-fields {
-  display: grid;
-  gap: 8px;
-  margin-top: 8px;
+  margin: 8px 0 0;
   border: 0;
   padding: 0;
+  min-width: 0;
+}
+.asset-wide {
+  flex: 1 0 100%;
+  margin: 0;
+}
+.asset-fields p[role='alert'] {
+  color: var(--err);
+  font-size: 13px;
+}
+.asset-fields summary {
+  cursor: pointer;
+  color: var(--t2);
+  font-size: 12.5px;
+}
+.asset-preview .control-row {
+  margin-top: 8px;
+}
+.asset-decision {
+  align-self: center;
+  color: var(--t1);
+  font-size: 12.5px;
 }
 .asset-files {
   max-height: 10rem;
   overflow: auto;
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--t2);
+  font-size: 12.5px;
 }
 </style>

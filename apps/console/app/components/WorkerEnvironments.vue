@@ -86,17 +86,19 @@ const diff = computed(() => {
 })
 </script>
 <template>
-  <section class="card environments" :style="data ? undefined : 'min-height: 96px'">
-    <header
-      ><h2 class="h2">Project environments</h2
-      ><UiButton size="sm" @click="edit">{{
-        data?.project ? 'Edit' : 'Assign environment'
-      }}</UiButton></header
+  <section class="card pnl environments" :class="{ 'env-wait': !data }">
+    <header class="pnl-h"
+      ><h3 class="pnl-t">Project environments</h3
+      ><div class="pnl-acts"
+        ><UiButton size="sm" @click="edit">{{
+          data?.project ? 'Edit' : 'Assign environment'
+        }}</UiButton></div
+      ></header
     >
     <p v-if="error || action.error.value" role="alert">{{
       error?.message || action.error.value
     }}</p>
-    <form v-if="editing" class="control-row" @submit.prevent="save()">
+    <form v-if="editing" class="pnl-form control-row" @submit.prevent="save()">
       <label class="control-field"
         >Project
         <input
@@ -113,15 +115,19 @@ const diff = computed(() => {
           pattern="[a-z0-9][a-z0-9\-]{0,62}"
           placeholder="staging"
       /></label>
-      <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
-        >Save</UiButton
+      <UiButton type="submit" variant="primary" :disabled="action.pending.value">Save</UiButton
       ><UiButton size="sm" @click="editing = false">Cancel</UiButton>
-      <UiButton v-if="data?.project" size="sm" :disabled="action.pending.value" @click="save(true)"
+      <UiButton
+        v-if="data?.project"
+        size="sm"
+        class="danger env-unlink"
+        :disabled="action.pending.value"
+        @click="save(true)"
         >Unlink Worker</UiButton
       >
     </form>
     <template v-if="data?.project">
-      <p>{{ data.project }} / {{ data.environment }}</p>
+      <p class="pnl-note">{{ data.project }} / {{ data.environment }}</p>
       <table class="tbl"
         ><thead
           ><tr><th>Environment</th><th>Worker</th><th>Cell</th><th>Active version</th></tr></thead
@@ -132,56 +138,65 @@ const diff = computed(() => {
             ><td
               ><UiButton size="sm" @click="openMember(m)">{{ m.name }}</UiButton></td
             ><td>{{ m.cellId }}</td
-            ><td>{{ m.activeVersionId ?? '—' }}</td></tr
+            ><td class="mono">{{ m.activeVersionId ?? '—' }}</td></tr
           ></tbody
         >
       </table>
-      <details v-if="comparison"
+      <details v-if="comparison" class="env-compare"
         ><summary>Compare environments</summary>
-        <label
-          >Compare with
-          <select
-            :value="comparison.environment"
-            @change="other = ($event.target as HTMLSelectElement).value"
-            ><option v-for="m in peers" :key="m.environment">{{ m.environment }}</option></select
-          ></label
-        >
-        <p v-if="!diff.length">Bindings, variables, secret names and domains match.</p>
-        <table v-else class="tbl"
-          ><thead
-            ><tr
-              ><th>Setting</th><th>{{ data.environment }}</th
-              ><th>{{ comparison.environment }}</th></tr
-            ></thead
-          ><tbody
-            ><tr v-for="row in diff" :key="row.key"
-              ><th scope="row">{{ row.key }}</th
-              ><td>{{ row.here }}</td
-              ><td>{{ row.there }}</td></tr
-            ></tbody
-          ></table
-        >
+        <div class="env-compare-body">
+          <div class="control-row"
+            ><label class="control-field"
+              >Compare with
+              <select
+                :value="comparison.environment"
+                @change="other = ($event.target as HTMLSelectElement).value"
+                ><option v-for="m in peers" :key="m.environment">{{
+                  m.environment
+                }}</option></select
+              ></label
+            ></div
+          >
+          <p v-if="!diff.length" class="pnl-note"
+            >Bindings, variables, secret names and domains match.</p
+          >
+          <table v-else class="tbl"
+            ><thead
+              ><tr
+                ><th>Setting</th><th>{{ data.environment }}</th
+                ><th>{{ comparison.environment }}</th></tr
+              ></thead
+            ><tbody
+              ><tr v-for="row in diff" :key="row.key"
+                ><th scope="row">{{ row.key }}</th
+                ><td>{{ row.here }}</td
+                ><td>{{ row.there }}</td></tr
+              ></tbody
+            ></table
+          >
+        </div>
       </details>
     </template>
   </section>
 </template>
 <style scoped>
 .environments {
-  padding: 16px;
   overflow: auto;
 }
-.environments header {
+.environments.env-wait {
+  min-height: 96px;
+}
+.env-unlink {
+  margin-left: auto;
+}
+.env-compare > summary {
+  margin-bottom: 12px;
+  font-size: 12.5px;
+}
+.env-compare-body {
   display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.environments header {
-  justify-content: space-between;
-}
-.environments form,
-.environments details {
-  margin-top: 10px;
+  flex-direction: column;
+  gap: 12px;
 }
 .environments td {
   overflow-wrap: anywhere;

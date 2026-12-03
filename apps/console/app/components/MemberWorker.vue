@@ -83,15 +83,18 @@ async function deploy() {
 </script>
 <template>
   <section class="member-worker">
-    <UiButton size="sm" :disabled="pending" @click="refresh()">Refresh activity</UiButton>
+    <div class="pnl-acts"
+      ><UiButton size="sm" :disabled="pending" @click="refresh()">Refresh activity</UiButton></div
+    >
     <p v-if="error" role="alert">{{ error.message }}</p>
     <template v-else-if="data"
-      ><p
+      ><p class="pnl-note"
         ><UiNum :value="data.metrics.requests" /> requests ·
         <UiNum :value="data.metrics.errors" /> errors · last
         {{ data.metrics.windowMs / 60000 }} min</p
       >
-      <h2>Recent logs</h2><p v-if="!data.logs.length">No log entries</p>
+      <h2 class="pnl-t">Recent logs</h2
+      ><p v-if="!data.logs.length" class="pnl-empty">No log entries</p>
       <table v-else class="tbl"
         ><thead
           ><tr><th>Time</th><th>Message</th></tr></thead
@@ -104,15 +107,22 @@ async function deploy() {
       ></template
     >
     <template v-if="role === 'deployer'"
-      ><UiButton :disabled="busy || uploading" @click="edit()">Open source editor</UiButton>
-      <fieldset v-if="modules.length" :disabled="busy || uploading"
-        ><label
+      ><div class="pnl-h">
+        <h2 class="pnl-t">Source</h2>
+        <div class="pnl-acts"
+          ><UiButton size="sm" :disabled="busy || uploading" @click="edit()"
+            >Open source editor</UiButton
+          ></div
+        >
+      </div>
+      <fieldset v-if="modules.length" class="pnl-form mw-editor" :disabled="busy || uploading"
+        ><label class="control-field"
           >Module
           <select v-model="file"
             ><option v-for="m in modules" :key="m.name">{{ m.name }}</option></select
           ></label
         >
-        <label v-if="active && 'text' in active"
+        <label v-if="active && 'text' in active" class="control-field"
           >Source <textarea v-model="active.text" rows="12" spellcheck="false" />
         </label>
         <WorkerModules
@@ -121,33 +131,44 @@ async function deploy() {
           v-model:selected="file"
           v-model:loading="uploading"
         />
-        <UiButton @click="deploy()">Publish source</UiButton></fieldset
+        <div class="pnl-acts mw-submit"
+          ><UiButton variant="primary" @click="deploy()">Publish source</UiButton></div
+        ></fieldset
       >
-      <p v-if="failure" role="alert">{{ failure }}</p><p v-if="result" role="status">{{
-        result
-      }}</p>
+      <p v-if="failure" role="alert">{{ failure }}</p><p
+        v-if="result"
+        class="pnl-note"
+        role="status"
+        >{{ result }}</p
+      >
     </template>
   </section>
 </template>
 <style scoped>
 .member-worker {
   width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mw-editor {
   display: grid;
   gap: 12px;
-  justify-items: start;
+  margin: 0;
+  min-width: 0;
 }
-fieldset {
+.mw-editor select,
+.mw-editor textarea {
   width: 100%;
-  border: 0;
-  display: grid;
-  gap: 10px;
-  padding: 0;
+}
+.mw-submit {
+  margin-left: 0;
+  justify-content: flex-end;
 }
 textarea {
-  width: 100%;
   display: block;
-  font: inherit;
-  font-family: monospace;
+  font-family: 'Geist Mono', monospace;
+  font-size: 12.5px;
 }
 td {
   overflow-wrap: anywhere;

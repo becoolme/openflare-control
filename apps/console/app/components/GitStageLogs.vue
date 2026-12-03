@@ -59,47 +59,76 @@ watch(base, () => {
 })
 </script>
 <template>
-  <details @toggle="toggle"
+  <details class="card gsl" @toggle="toggle"
     ><summary>Stage logs</summary>
-    <template v-if="opened"
-      ><label
-        >Attempt and stage
-        <select
-          aria-label="Attempt and stage"
-          :value="selected"
-          @change="load(($event.target as HTMLSelectElement).value)"
+    <div v-if="opened" class="gsl-body"
+      ><div class="pnl-form control-row"
+        ><label class="control-field"
+          >Attempt and stage
+          <select
+            aria-label="Attempt and stage"
+            :value="selected"
+            @change="load(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">Select stage</option
+            ><option
+              v-for="s in stages"
+              :key="s.attempt + '/' + s.stage"
+              :value="s.attempt + '/' + s.stage"
+              >Attempt {{ s.attempt }} · {{ s.stage }} · {{ formatBytes(s.bytes) }}</option
+            ></select
+          ></label
         >
-          <option value="">Select stage</option
-          ><option
-            v-for="s in stages"
-            :key="s.attempt + '/' + s.stage"
-            :value="s.attempt + '/' + s.stage"
-            >Attempt {{ s.attempt }} · {{ s.stage }} · {{ formatBytes(s.bytes) }}</option
-          ></select
-        ></label
+        <UiButton size="sm" :disabled="pending" @click="load()"
+          ><UiIcon name="redo" :size="12" />Refresh stages</UiButton
+        ></div
       >
-      <UiButton size="sm" :disabled="pending" @click="load()">Refresh stages</UiButton>
-      <p v-if="error" role="alert">{{ error }}</p><p v-else-if="pending">Loading…</p>
-      <p v-else-if="!stages.length">No retained stage logs</p>
-      <div v-else-if="output"
-        ><p v-if="output.truncated">Output exceeded the capture limit.</p>
+      <p v-if="error" role="alert">{{ error }}</p><p v-else-if="pending" class="pnl-note"
+        >Loading…</p
+      >
+      <p v-else-if="!stages.length" class="pnl-empty">No retained stage logs</p>
+      <div v-else-if="output" class="gsl-out"
+        ><p v-if="output.truncated" class="pnl-note">Output exceeded the capture limit.</p>
         <template v-if="output.stdout"
-          ><strong>{{ operation ? 'Result' : 'stdout' }}</strong
+          ><strong class="gsl-lbl">{{ operation ? 'Result' : 'stdout' }}</strong
           ><pre>{{ output.stdout }}</pre>
         </template>
         <template v-if="output.stderr"
-          ><strong>{{ operation ? 'Error' : 'stderr' }}</strong
+          ><strong class="gsl-lbl">{{ operation ? 'Error' : 'stderr' }}</strong
           ><pre>{{ output.stderr }}</pre>
         </template>
-        <p v-if="!output.truncated && !output.stdout && !output.stderr">No output</p>
+        <p v-if="!output.truncated && !output.stdout && !output.stderr" class="pnl-note"
+          >No output</p
+        >
       </div>
-    </template>
+    </div>
   </details>
 </template>
 <style scoped>
+.gsl {
+  padding: 10px 14px;
+}
+.gsl-body,
+.gsl-out {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gsl-lbl {
+  color: var(--t2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
 pre {
   max-height: 25rem;
+  margin: 0;
+  padding: 10px 12px;
   overflow: auto;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  font-family: 'Geist Mono', monospace;
+  font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

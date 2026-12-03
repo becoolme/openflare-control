@@ -58,24 +58,27 @@ const logs = (since: number, until: number) => ({
 })
 </script>
 <template>
-  <section class="card traffic-series">
-    <header
-      ><strong>Worker metrics</strong
-      ><select aria-label="Worker metric" v-model="metric"
-        ><option value="traffic">Traffic</option
-        ><option value="latency">Request latency</option></select
-      ><label
-        >Window
-        <select v-model.number="windowMs"
-          ><option :value="3600000">1 hour</option
-          ><option :value="86400000">24 hours</option
-          ><option :value="604800000">7 days</option></select
-        ></label
-      ><UiButton size="sm" :disabled="pending" @click="refresh()">Refresh</UiButton></header
+  <section class="card pnl traffic-series">
+    <header class="pnl-h"
+      ><h3 class="pnl-t">Worker metrics</h3
+      ><div class="pnl-acts"
+        ><select aria-label="Worker metric" v-model="metric"
+          ><option value="traffic">Traffic</option
+          ><option value="latency">Request latency</option></select
+        ><label class="ts-win"
+          >Window
+          <select v-model.number="windowMs"
+            ><option :value="3600000">1 hour</option
+            ><option :value="86400000">24 hours</option
+            ><option :value="604800000">7 days</option></select
+          ></label
+        ><UiButton size="sm" :disabled="pending" @click="refresh()">Refresh</UiButton></div
+      ></header
     >
-    <p v-if="error" role="alert">{{ error.message }}</p><p v-else-if="pending && !data">Loading…</p>
+    <p v-if="error" role="alert">{{ error.message }}</p>
+    <p v-else-if="pending && !data" class="pnl-note">Loading…</p>
     <template v-else-if="data?.source === 'runtime'">
-      <p v-if="!hasLatency">No latency samples in this window</p>
+      <p v-if="!hasLatency" class="pnl-empty">No latency samples in this window</p>
       <div v-else class="time-points"
         ><table class="tbl">
           <caption>Request wall time · {{ data.stepMs / 60000 }} minutes · UTC</caption>
@@ -111,7 +114,7 @@ const logs = (since: number, until: number) => ({
         ></div
       >
     </template>
-    <p v-else-if="!data?.points.length">No reported meter windows</p>
+    <p v-else-if="!data?.points.length" class="pnl-empty">No reported meter windows</p>
     <div v-else-if="data?.source === 'meter'" class="time-points"
       ><table class="tbl"
         ><caption>Reported intervals · {{ data.stepMs / 60000 }} minutes · UTC</caption>
@@ -140,16 +143,12 @@ const logs = (since: number, until: number) => ({
   </section>
 </template>
 <style scoped>
-.traffic-series {
-  padding: 16px;
-}
-.traffic-series header {
-  display: flex;
+.ts-win {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-}
-.traffic-series strong {
-  margin-right: auto;
+  gap: 6px;
+  color: var(--t2);
+  font-size: 12.5px;
 }
 .time-points {
   max-height: 22rem;
@@ -157,7 +156,13 @@ const logs = (since: number, until: number) => ({
 }
 .time-points caption {
   text-align: left;
-  padding: 8px 0;
+  padding: 0 0 8px;
   color: var(--t2);
+  font-size: 12.5px;
+}
+.tbl meter {
+  width: 80px;
+  margin-right: 8px;
+  vertical-align: middle;
 }
 </style>

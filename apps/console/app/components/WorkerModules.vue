@@ -81,44 +81,56 @@ function remove() {
   <details
     ><summary>Manage modules</summary
     ><fieldset :disabled="busy" class="module-fields">
-      <label
-        >Entrypoint
-        <select v-model="main"
-          ><option
-            v-for="m in modules.filter(
-              (m) => !m.type || m.type === 'esModule' || m.type === 'commonJs'
-            )"
-            :key="m.name"
-            >{{ m.name }}</option
-          ></select
-        ></label
-      >
-      <UiButton size="sm" :disabled="selected === main" @click="remove"
-        >Remove {{ selected }}</UiButton
-      >
-      <label>File <input :key="inputKey" type="file" @change="selectFile" /></label>
-      <label>Module path <input v-model="draft" placeholder="lib/helper.js" /></label>
-      <label
-        >Type
-        <select v-model="kind"
-          ><option v-for="k in kinds" :key="k">{{ k }}</option></select
-        ></label
-      >
-      <UiButton v-if="modules.some((m) => m.name === draft.trim())" size="sm" @click="edit(true)"
-        >Replace module</UiButton
-      >
-      <UiButton v-else size="sm" @click="edit(false)">Add module</UiButton>
+      <div class="control-row">
+        <label class="control-field"
+          >Entrypoint
+          <select v-model="main"
+            ><option
+              v-for="m in modules.filter(
+                (m) => !m.type || m.type === 'esModule' || m.type === 'commonJs'
+              )"
+              :key="m.name"
+              >{{ m.name }}</option
+            ></select
+          ></label
+        >
+        <UiButton size="sm" class="danger" :disabled="selected === main" @click="remove"
+          >Remove {{ selected }}</UiButton
+        >
+      </div>
+      <div class="control-row">
+        <label class="control-field"
+          >File <input :key="inputKey" type="file" @change="selectFile"
+        /></label>
+        <label class="control-field"
+          >Module path <input v-model="draft" placeholder="lib/helper.js"
+        /></label>
+        <label class="control-field"
+          >Type
+          <select v-model="kind"
+            ><option v-for="k in kinds" :key="k">{{ k }}</option></select
+          ></label
+        >
+        <UiButton v-if="modules.some((m) => m.name === draft.trim())" size="sm" @click="edit(true)"
+          >Replace module</UiButton
+        >
+        <UiButton v-else size="sm" @click="edit(false)">Add module</UiButton>
+      </div>
       <span v-if="error" role="alert">{{ error }}</span>
     </fieldset></details
   >
 </template>
 <style scoped>
 .module-fields {
-  padding: 8px 0;
+  display: grid;
+  gap: 12px;
+  margin: 8px 0 0;
+  padding: 0;
   border: 0;
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  align-items: center;
+  min-width: 0;
+}
+.module-fields [role='alert'] {
+  color: var(--err);
+  font-size: 13px;
 }
 </style>

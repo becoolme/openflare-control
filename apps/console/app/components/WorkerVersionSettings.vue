@@ -331,45 +331,46 @@ function addBinding() {
 <template>
   <details class="version-settings">
     <summary>Version settings</summary>
-    <label
-      >Compatibility date
-      <input
-        class="inp"
-        type="date"
-        :value="date"
-        :max="policy?.maxDate"
-        required
-        @input="edits = { ...edits, compatibilityDate: ($event.target as HTMLInputElement).value }"
-    /></label>
-    <span v-if="policy" class="muted"
+    <div class="control-row vs-meta">
+      <label class="control-field"
+        >Compatibility date
+        <input
+          type="date"
+          :value="date"
+          :max="policy?.maxDate"
+          required
+          @input="
+            edits = { ...edits, compatibilityDate: ($event.target as HTMLInputElement).value }
+          "
+      /></label>
+      <label class="control-field"
+        >Version tag
+        <input
+          maxlength="128"
+          :value="currentValue('tag')"
+          @input="edits = { ...edits, tag: ($event.target as HTMLInputElement).value }"
+      /></label>
+      <label class="control-field"
+        >Version metadata binding
+        <input
+          class="mono"
+          maxlength="64"
+          pattern="[A-Za-z_$][A-Za-z0-9_$]{0,63}"
+          placeholder="CF_VERSION_METADATA"
+          :value="currentValue('versionMetadata') ?? ''"
+          @input="
+            edits = { ...edits, versionMetadata: ($event.target as HTMLInputElement).value || null }
+          "
+        />
+      </label>
+    </div>
+    <span v-if="policy" class="pnl-note"
       >workerd {{ policy.workerdVersion }} · through {{ policy.maxDate }}</span
     >
     <p v-if="compatibilityError" role="alert">{{ compatibilityError }}</p>
-    <label
-      >Version tag
-      <input
-        class="inp"
-        maxlength="128"
-        :value="currentValue('tag')"
-        @input="edits = { ...edits, tag: ($event.target as HTMLInputElement).value }"
-    /></label>
-    <label
-      >Version metadata binding
-      <input
-        class="inp mono"
-        maxlength="64"
-        pattern="[A-Za-z_$][A-Za-z0-9_$]{0,63}"
-        placeholder="CF_VERSION_METADATA"
-        :value="currentValue('versionMetadata') ?? ''"
-        @input="
-          edits = { ...edits, versionMetadata: ($event.target as HTMLInputElement).value || null }
-        "
-      />
-    </label>
-    <label
+    <label class="control-field"
       >Change note
       <textarea
-        class="inp"
         maxlength="512"
         rows="2"
         :value="typeof edits.changeNote === 'string' ? edits.changeNote : ''"
@@ -384,33 +385,46 @@ function addBinding() {
       @change="setConsumers"
     />
     <CronTriggers :triggers="triggers" :disabled="invalid" @change="setTriggers" />
-    <strong>Resource bindings</strong>
-    <div v-for="binding in bindings" :key="binding.name" class="binding-row">
-      <code>{{ binding.name }}</code> {{ binding.type }} · {{ binding.resourceId }}
-      <UiButton
-        size="sm"
-        :disabled="invalid"
-        @click="setBindings(bindings.filter((b) => b.name !== binding.name))"
-        >Remove</UiButton
+    <div class="vs-sec">
+      <div class="pnl-h"
+        ><h4 class="pnl-t">Resource bindings</h4
+        ><div class="pnl-acts"
+          ><UiButton size="sm" @click="showResources = !showResources"
+            >Choose resource</UiButton
+          ></div
+        ></div
       >
+      <div v-for="binding in bindings" :key="binding.name" class="binding-row vs-row">
+        <code>{{ binding.name }}</code>
+        <span class="vs-meta-text">{{ binding.type }} · {{ binding.resourceId }}</span>
+        <UiButton
+          size="sm"
+          class="vs-end"
+          :disabled="invalid"
+          @click="setBindings(bindings.filter((b) => b.name !== binding.name))"
+          >Remove</UiButton
+        >
+      </div>
+      <p v-if="!bindings.length && !showResources" class="pnl-empty">No resource bindings</p>
+      <div v-if="showResources" class="binding-row pnl-form control-row vs-add">
+        <select v-model="type" aria-label="Binding type"
+          ><option v-for="kind in types" :key="kind">{{ kind }}</option></select
+        >
+        <select v-if="isCatalog(type)" v-model="resource" aria-label="Resource"
+          ><option disabled value="">Resource</option
+          ><option v-for="r in options" :key="r.binding.resourceId" :value="r.binding.resourceId">{{
+            r.label
+          }}</option></select
+        >
+        <RuntimeBindingFields :key="type" ref="runtimeFields" :kind="type" />
+        <input v-model="bindingName" placeholder="Binding name" aria-label="Binding name" />
+        <UiButton size="sm" variant="primary" :disabled="invalid" @click="addBinding"
+          >Add binding</UiButton
+        >
+        <span v-if="resourceError" role="alert" class="vs-wide">{{ resourceError }}</span>
+      </div>
     </div>
-    <UiButton size="sm" @click="showResources = !showResources">Choose resource</UiButton>
-    <div v-if="showResources" class="binding-row">
-      <select v-model="type" aria-label="Binding type"
-        ><option v-for="kind in types" :key="kind">{{ kind }}</option></select
-      >
-      <select v-if="isCatalog(type)" v-model="resource" aria-label="Resource"
-        ><option disabled value="">Resource</option
-        ><option v-for="r in options" :key="r.binding.resourceId" :value="r.binding.resourceId">{{
-          r.label
-        }}</option></select
-      >
-      <RuntimeBindingFields :key="type" ref="runtimeFields" :kind="type" />
-      <input v-model="bindingName" placeholder="Binding name" aria-label="Binding name" />
-      <UiButton size="sm" :disabled="invalid" @click="addBinding">Add binding</UiButton>
-      <span v-if="resourceError" role="alert">{{ resourceError }}</span>
-    </div>
-    <label
+    <label class="control-field"
       >Configuration
       <select v-model="field" aria-label="Configuration" :disabled="fieldInvalid"
         ><option v-for="[key, label] in fields" :key="key" :value="key">{{ label }}</option></select
@@ -421,23 +435,23 @@ function addBinding() {
       class="flag-editor"
       aria-label="Compatibility flags"
     >
-      <div v-for="(flag, index) in flags" :key="index" class="binding-row">
+      <div v-for="(flag, index) in flags" :key="index" class="binding-row vs-row">
         <code>{{ flag }}</code><UiButton
           size="sm"
           type="button"
+          class="vs-end"
           :aria-label="'Remove ' + flag"
           @click="removeFlag(index)"
           >Remove</UiButton
         >
       </div>
-      <div v-if="policyError" role="alert"
+      <div v-if="policyError" role="alert" class="vs-alert"
         >Could not load flags.
         <UiButton size="sm" type="button" @click="reloadPolicy()">Retry</UiButton></div
       >
       <template v-if="policy">
         <input
           v-model="filterFlags"
-          class="inp"
           type="search"
           aria-label="Filter compatibility flags"
           placeholder="Filter flags"
@@ -486,41 +500,118 @@ function addBinding() {
       v-else
       v-model="input"
       :aria-label="field"
-      class="mono inp"
+      class="mono inp vs-json"
       rows="5"
       @input="editJson"
     />
-    <div v-if="error" role="alert"
+    <div v-if="error" role="alert" class="vs-alert"
       >{{ error }} <UiButton size="sm" @click="readField">Discard invalid edit</UiButton></div
     >
   </details>
 </template>
 
 <style scoped>
+.version-settings > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--t1);
+  font-size: 13.5px;
+  font-weight: 600;
+  list-style: none;
+}
+.version-settings > summary::-webkit-details-marker {
+  display: none;
+}
+.version-settings > summary::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 4px 2px 2px;
+  border-right: 1.5px solid var(--t3);
+  border-bottom: 1.5px solid var(--t3);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+.version-settings[open] > summary::before {
+  transform: rotate(45deg);
+  margin-bottom: 4px;
+}
 .version-settings[open] {
+  display: grid;
+  gap: 14px;
+}
+.vs-meta {
+  align-items: flex-end;
+}
+.vs-meta input {
+  min-width: 150px;
+}
+.control-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.vs-sec {
   display: grid;
   gap: 8px;
 }
 .flag-editor {
-  border: 0;
-  padding: 0;
-  margin: 0;
   min-width: 0;
   display: grid;
   gap: 8px;
 }
-.flag-editor select {
+.flag-editor select,
+.control-field select {
   max-width: 100%;
 }
 .binding-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-.version-settings label {
-  display: flex;
   gap: 8px;
   align-items: center;
+}
+.vs-row {
+  padding: 6px 10px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  font-size: 13px;
+}
+.vs-row code {
+  color: var(--t1);
+  font-family: 'Geist Mono', monospace;
+  font-size: 12.5px;
+}
+.vs-meta-text {
+  color: var(--t3);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.vs-end {
+  margin-left: auto;
+}
+.vs-add {
+  align-items: flex-end;
+}
+.vs-wide {
+  flex-basis: 100%;
+}
+.vs-json {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 12.5px;
+}
+.vs-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.version-settings [role='alert'] {
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
 }
 </style>

@@ -81,70 +81,117 @@ async function revoke(id: string) {
 }
 </script>
 <template>
-  <details class="card tokens" @toggle="toggle"
+  <details class="card pnl tokens" @toggle="toggle"
     ><summary>Worker API tokens</summary>
-    <form @submit.prevent="issue"
-      ><fieldset :disabled="pending || !!secret">
-        <label>Token label <input v-model.trim="label" required maxlength="80" /></label>
-        <label
+    <form class="pnl-form" @submit.prevent="issue"
+      ><fieldset :disabled="pending || !!secret" class="control-row tok-fields">
+        <label class="control-field"
+          >Token label <input v-model.trim="label" required maxlength="80"
+        /></label>
+        <label class="control-field"
           >Expires in
           <select v-model.number="days"
             ><option v-for="n in [7, 30, 90]" :key="n" :value="n">{{ n }} days</option></select
           ></label
         >
-        <label v-for="[scope, title] in grants" :key="scope"
-          ><input v-model="selected" type="checkbox" :value="scope" /> {{ title }}</label
-        >
-        <UiButton size="sm" type="submit" :disabled="!label || !selected.length"
+        <div class="tok-scopes">
+          <label v-for="[scope, title] in grants" :key="scope" class="tok-check"
+            ><input v-model="selected" type="checkbox" :value="scope" /> {{ title }}</label
+          >
+        </div>
+        <UiButton variant="primary" type="submit" :disabled="!label || !selected.length"
           >Create token</UiButton
         >
       </fieldset></form
     >
-    <div v-if="secret" class="issued"
-      ><label>New token · shown once <input readonly :value="secret" autocomplete="off" /></label>
-      <UiButton size="sm" @click="copy(secret)">Copy token</UiButton
-      ><UiButton size="sm" @click="secret = ''">Done</UiButton></div
+    <div v-if="secret" class="pnl-secret"
+      ><label class="control-field"
+        >New token · shown once <input class="mono" readonly :value="secret" autocomplete="off"
+      /></label>
+      <div class="pnl-acts tok-secret-acts"
+        ><UiButton size="sm" @click="copy(secret)"
+          ><UiIcon name="copy" :size="12" />Copy token</UiButton
+        ><UiButton size="sm" variant="primary" @click="secret = ''">Done</UiButton></div
+      ></div
     >
     <p v-if="error" role="alert">{{ error }}</p>
     <table v-if="tokens.length" class="tbl"
       ><thead
-        ><tr><th>Label</th><th>Permissions</th><th>Expiry</th><th></th></tr
+        ><tr
+          ><th>Label</th><th>Permissions</th><th>Expiry</th
+          ><th class="tok-right" aria-label="Actions"></th></tr
       ></thead>
       <tbody
         ><tr v-for="r in tokens" :key="r.id"
           ><td
             >{{ r.label }}<div class="sm mono">{{ r.id }}</div></td
-          ><td>{{ r.scopes.join(', ') }}</td
+          ><td
+            ><span class="tok-scopes-list"
+              ><UiBadge v-for="s in r.scopes" :key="s" tone="neu">{{ s }}</UiBadge></span
+            ></td
           ><td>{{ new Date(r.expiresAt).toLocaleDateString() }}</td>
-          <td v-if="r.revokedAt">Revoked</td
-          ><td v-else-if="Date.parse(r.expiresAt) <= Date.now()">Expired</td>
-          <td v-else-if="confirm === r.id"
-            ><UiButton size="sm" :disabled="pending" @click="revoke(r.id)">Confirm revoke</UiButton
-            ><UiButton size="sm" @click="confirm = ''">Cancel</UiButton></td
+          <td v-if="r.revokedAt" class="tok-right"><UiBadge tone="err" dot>Revoked</UiBadge></td
+          ><td v-else-if="Date.parse(r.expiresAt) <= Date.now()" class="tok-right"
+            ><UiBadge tone="warn" dot>Expired</UiBadge></td
           >
-          <td v-else
-            ><UiButton size="sm" :disabled="pending" @click="confirm = r.id">Revoke</UiButton></td
+          <td v-else-if="confirm === r.id" class="tok-right"
+            ><span class="pnl-acts tok-row-acts"
+              ><UiButton size="sm" class="danger" :disabled="pending" @click="revoke(r.id)"
+                >Confirm revoke</UiButton
+              ><UiButton size="sm" @click="confirm = ''">Cancel</UiButton></span
+            ></td
+          >
+          <td v-else class="tok-right"
+            ><UiButton size="sm" class="danger" :disabled="pending" @click="confirm = r.id"
+              >Revoke</UiButton
+            ></td
           >
         </tr></tbody
       ></table
     >
+    <p v-else-if="!error" class="pnl-empty">No API tokens yet.</p>
   </details>
 </template>
 <style scoped>
 .tokens {
-  padding: 14px 16px;
   overflow-x: auto;
 }
-fieldset,
-.issued {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: 10px 0;
+.tok-fields {
   border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
 }
-.issued input {
-  width: 26ch;
+.tok-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+  min-height: 32px;
+}
+.tok-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t2);
+  font-size: 12.5px;
+}
+.tok-scopes-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tok-right {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+.tok-row-acts {
+  justify-content: flex-end;
+  margin-left: 0;
+  flex-wrap: nowrap;
+}
+.tok-secret-acts {
+  justify-content: flex-end;
 }
 </style>

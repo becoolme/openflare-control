@@ -226,7 +226,8 @@ const emit = defineEmits<{
           </td>
         </tr>
         <tr v-if="defaultHostname && !hostnames.some((h) => h.hostname === defaultHostname)">
-          <td class="mono">{{ defaultHostname }}</td><td>MANAGED</td><td>Not attached</td>
+          <td class="mono">{{ defaultHostname }}</td><td><UiBadge tone="neu">MANAGED</UiBadge></td
+          ><td><UiBadge tone="neu" dot>Not attached</UiBadge></td>
           <td style="text-align: right"
             ><UiButton size="sm" :disabled="pending" @click="emit('routing', defaultHostname, true)"
               >Enable</UiButton

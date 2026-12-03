@@ -10,6 +10,7 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
     <div v-for="(v, i) in entries" :key="i" class="build-var">
       <input
         :value="v.name"
+        class="mono"
         aria-label="Build variable name"
         placeholder="NAME"
         required
@@ -26,7 +27,7 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
         spellcheck="false"
         @input="set(i, { value: ($event.target as HTMLTextAreaElement).value })"
       ></textarea>
-      <label
+      <label class="bv-secret"
         ><input
           type="checkbox"
           :checked="v.secret"
@@ -36,15 +37,19 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
         />
         Secret</label
       >
-      <UiButton size="sm" @click="entries = entries.filter((_, index) => index !== i)"
+      <UiButton
+        size="sm"
+        class="danger"
+        @click="entries = entries.filter((_, index) => index !== i)"
         >Remove</UiButton
       >
     </div>
+    <p v-if="!entries.length" class="pnl-empty bv-empty">No build variables.</p>
     <UiButton
       size="sm"
       :disabled="entries.length >= 64"
       @click="entries = [...entries, { name: '', value: '', secret: false }]"
-      >Add build variable</UiButton
+      ><UiIcon name="plus" :size="12" />Add build variable</UiButton
     >
   </div>
 </template>
@@ -59,12 +64,26 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--b1);
+  border-radius: 10px;
+  background: var(--s2);
 }
-.build-var > input,
+.build-var > input:not([type='checkbox']),
 .build-var textarea {
   flex: 1;
   min-width: 9em;
+}
+.bv-secret {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t2);
+  font-size: 12.5px;
+}
+.bv-empty {
+  padding: 4px 0;
 }
 .masked {
   -webkit-text-security: disc;
