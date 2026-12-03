@@ -32,13 +32,6 @@ const { data, pending, error } = await useAsyncData(
 )
 const stats = computed(() => data.value?.stats ?? null)
 const instances = computed(() => data.value?.instances ?? null)
-const formatBytes = (n: number | null | undefined) => {
-  if (n === null || n === undefined) return '—'
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GiB`
-}
 const sampled = computed(() =>
   instances.value?.sampledAt ? new Date(instances.value.sampledAt).toLocaleString() : 'waiting'
 )
@@ -62,8 +55,8 @@ const sampled = computed(() =>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard label="Instances"><template #value>{{ stats?.instances ?? (instances?.waiting ? null : instances?.total) ?? '—' }}</template><UiMetricFoot>{{ instances?.truncated ? 'truncated list' : 'reported objects' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Storage"><template #value>{{ formatBytes(stats?.storageBytes ?? (instances?.waiting ? null : instances?.storageBytes)) }}</template><UiMetricFoot>main files + wal sidecars</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Instances"><template #value><UiNum :value="stats?.instances ?? (instances?.waiting ? null : instances?.total)" /></template><UiMetricFoot>{{ instances?.truncated ? 'truncated list' : 'reported objects' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Storage"><template #value><UiNum :value="stats?.storageBytes ?? (instances?.waiting ? null : instances?.storageBytes)" kind="bytes" /></template><UiMetricFoot>main files + wal sidecars</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Active now"><template #value>—</template><UiMetricFoot>no liveness index in the runtime</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Sampled"><template #value style="font-size: 15px">{{ sampled }}</template><UiMetricFoot>runtime collection interval</UiMetricFoot></UiMetricCard>
     </div>
@@ -89,7 +82,7 @@ const sampled = computed(() =>
           <tr v-for="i in instances?.instances ?? []" :key="i.workerId + i.id">
             <td><div class="mono" style="font-size: 12.5px">{{ i.id }}</div></td>
             <td><span class="wk">{{ i.workerId }}</span></td>
-            <td class="num" style="text-align: right">{{ formatBytes(i.bytes) }}</td>
+            <td class="num" style="text-align: right"><UiNum :value="i.bytes" kind="bytes" /></td>
           </tr>
         </tbody>
       </table>

@@ -44,7 +44,6 @@ const errorRate = computed(() => {
   const r = metrics.value?.requests ?? 0
   return r === 0 ? null : ((metrics.value?.errors ?? 0) / r) * 100
 })
-const fmtMs = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${v} ms`)
 const fmtDeployed = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : 'never deployed')
 const workerMetrics = computed<Record<string, WorkerMetricsInfo>>(() =>
   Object.fromEntries((metrics.value?.workers ?? []).map((w) => [w.workerId, w]))
@@ -399,10 +398,10 @@ onMounted(() => {
 
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard label="Workers"><template #value>{{ workers.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Requests" hint="24h"><template #value>{{ metricsUnavailable ? '—' : metrics?.requests ?? '—' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : metrics ? `from the ${metrics.source} source` : 'metrics unavailable' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Error rate" hint="24h"><template #value>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${metrics?.errors ?? '—'} errors` }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Latency p50 / p99" hint="24h"><template #value>{{ metricsUnavailable ? '—' : `${fmtMs(metrics?.latency.p50)} / ${fmtMs(metrics?.latency.p99)}` }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'worker wall time' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="CPU / wakes" hint="24h"><template #value>{{ metricsUnavailable || metrics?.cpuMs === null || metrics?.cpuMs === undefined ? '—' : metrics.cpuMs.toLocaleString() + ' ms' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${metrics?.launches?.ready ?? '—'} launches · ${metrics?.coldStarts ?? '—'} wakes` }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Requests" hint="24h"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.requests" /></template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : metrics ? `from the ${metrics.source} source` : 'metrics unavailable' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Error rate" hint="24h"><template #value>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${formatCount(metrics?.errors)} errors` }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Latency p50 / p99" hint="24h"><template #value><template v-if="metricsUnavailable">—</template><template v-else><UiNum :value="metrics?.latency.p50" kind="duration" /> / <UiNum :value="metrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : 'worker wall time' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="CPU / wakes" hint="24h"><template #value><template v-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.cpuMs" kind="duration" /></template><UiMetricFoot>{{ metricsUnavailable ? 'metrics unavailable' : `${formatCount(metrics?.launches?.ready)} launches · ${formatCount(metrics?.coldStarts)} wakes` }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <section class="card" style="padding: 0; position: relative">
@@ -443,9 +442,9 @@ onMounted(() => {
             <td><UiBadge :tone="tone(w.status)" dot>{{ w.status }}</UiBadge></td>
             <td><UiButton v-if="w.pendingTemplate" size="sm" :disabled="action.pending.value" @click.stop="resumeTemplate(w)">Resume template</UiButton><div v-if="resumeError?.workerId === w.workerId" role="alert">{{ resumeError.message }}</div><div v-if="!w.pendingTemplate" class="num">{{ w.activeVersionId || '—' }}</div><div class="sm">{{ fmtDeployed(w.deployedAt) }}</div></td>
             <td><span class="sm">entrypoint {{ w.entrypoint }}</span></td>
-            <td class="num">{{ workerMetrics[w.workerId]?.requests ?? '—' }}</td>
-            <td class="num" :style="workerMetrics[w.workerId]?.errors ? 'color: var(--err)' : ''">{{ workerMetrics[w.workerId]?.errors ?? '—' }}</td>
-            <td class="num dim">{{ fmtMs(workerMetrics[w.workerId]?.latency.p99) }}</td>
+            <td class="num"><UiNum :value="workerMetrics[w.workerId]?.requests" /></td>
+            <td class="num" :style="workerMetrics[w.workerId]?.errors ? 'color: var(--err)' : ''"><UiNum :value="workerMetrics[w.workerId]?.errors" /></td>
+            <td class="num dim"><UiNum :value="workerMetrics[w.workerId]?.latency.p99" kind="duration" /></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More actions" @click.stop="openRowMenu($event, w)" /></td>
           </UiLinkRow>
         </tbody>

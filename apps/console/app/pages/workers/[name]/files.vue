@@ -163,7 +163,7 @@ const saveButtonLabel = computed(() => {
   if (deployPhase.value === 'converging') return 'Converging…'
   return 'Save & deploy'
 })
-const fmtSize = (t: string) => `${new Blob([t]).size} B`
+const fmtSize = (t: string) => formatBytes(new Blob([t]).size)
 </script>
 
 <template>

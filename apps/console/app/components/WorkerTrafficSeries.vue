@@ -88,7 +88,7 @@ const logs = (since: number, until: number) => ({
           <tbody
             ><tr v-for="p in data.points" :key="p.startMs">
               <td>{{ utc(p.startMs) }}</td><td>{{
-                p.count === null ? 'No sample' : p.count.toLocaleString()
+                p.count === null ? 'No sample' : formatCount(p.count)
               }}</td>
               <td>{{ p.meanMs === null ? '—' : duration(p.meanMs) }}</td><td>{{
                 bound(p.p50Ms, p)
@@ -117,7 +117,7 @@ const logs = (since: number, until: number) => ({
         ><caption>Reported intervals · {{ data.stepMs / 60000 }} minutes · UTC</caption>
         <thead
           ><tr
-            ><th>Start</th><th>Requests</th><th>Errors</th><th>Egress bytes</th><th>Cron</th
+            ><th>Start</th><th>Requests</th><th>Errors</th><th>Egress</th><th>Cron</th
             ><th>Logs</th></tr
           ></thead
         >
@@ -126,10 +126,10 @@ const logs = (since: number, until: number) => ({
             ><td>{{ new Date(p.startMs).toISOString().slice(0, 16).replace('T', ' ') }}</td
             ><td
               ><meter :value="p.requests" :max="max" aria-label="Requests"></meter>
-              {{ p.requests }}</td
-            ><td>{{ p.errors }}</td
-            ><td>{{ p.responseBytes }}</td
-            ><td>{{ p.cronInvocations }}</td
+              <UiNum :value="p.requests" /></td
+            ><td><UiNum :value="p.errors" /></td
+            ><td><UiNum :value="p.responseBytes" kind="bytes" /></td
+            ><td><UiNum :value="p.cronInvocations" /></td
             ><td
               ><NuxtLink :to="logs(p.startMs, p.startMs + data.stepMs - 1)">View logs</NuxtLink></td
             ></tr

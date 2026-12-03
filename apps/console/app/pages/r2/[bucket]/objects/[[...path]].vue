@@ -150,8 +150,6 @@ async function submitDelete() {
   }
 }
 
-const fmtBytes = (n?: number) =>
-  n === undefined ? '—' : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(1)} MiB`
 const crumbsPath = computed(() => {
   const parts = prefixPath.value.split('/').filter(Boolean)
   return parts.map((p, i) => ({
@@ -195,7 +193,7 @@ const crumbsPath = computed(() => {
           </tr>
           <tr v-for="o in objects" :key="o.key">
             <td><a href="#" class="mono" style="color: var(--accent)" @click.prevent="viewObject(o.key)">{{ o.key.replace(prefixPath, '') }}</a></td>
-            <td class="num dim" style="text-align: right">{{ fmtBytes(o.size) }}</td>
+            <td class="num dim" style="text-align: right"><UiNum :value="o.size" kind="bytes" /></td>
             <td class="sm">{{ o.httpMetadata?.contentType ?? o.contentType ?? '—' }}</td>
             <td style="text-align: right"><UiButton variant="secondary" size="sm" @click="confirmDelete = o.key">Delete</UiButton></td>
           </tr>

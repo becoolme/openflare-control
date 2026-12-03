@@ -23,12 +23,6 @@ const { data, pending, error, refresh } = await useAsyncData(
 const databases = computed(() => data.value?.databases ?? [])
 const statsById = ref<Record<string, D1StatsInfo>>({})
 let statsSeq = 0
-const formatBytes = (n: number | null | undefined) => {
-  if (n === null || n === undefined) return '—'
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MiB`
-}
 const totalBytes = computed(() =>
   Object.values(statsById.value).reduce((n, s) => n + (s.sizeBytes ?? 0), 0)
 )
@@ -156,8 +150,8 @@ async function submitDelete() {
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard label="Databases"><template #value>{{ databases.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Storage"><template #value>{{ formatBytes(totalBytes) }}</template><UiMetricFoot>reported by the D1 data plane</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Tables"><template #value>{{ totalTables }}</template><UiMetricFoot>{{ pendingMigrations }} pending migration{{ pendingMigrations === 1 ? '' : 's' }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Storage"><template #value><UiNum :value="totalBytes" kind="bytes" /></template><UiMetricFoot>reported by the D1 data plane</UiMetricFoot></UiMetricCard>
+      <UiMetricCard label="Tables"><template #value><UiNum :value="totalTables" /></template><UiMetricFoot>{{ pendingMigrations }} pending migration{{ pendingMigrations === 1 ? '' : 's' }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard label="Migrations"><template #value>{{ pendingMigrations }}</template><UiMetricFoot>pending apply ops</UiMetricFoot></UiMetricCard>
     </div>
 
@@ -179,7 +173,7 @@ async function submitDelete() {
           <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
             <td><div class="nm"><NuxtLink :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`">{{ db.name }}</NuxtLink></div><div class="sm">{{ db.database_id }}</div></td>
             <td><span class="wk">{{ db.team_id }}</span></td>
-            <td class="num dim" style="text-align: right">{{ formatBytes(statsById[db.database_id]?.sizeBytes) }}</td>
+            <td class="num dim" style="text-align: right"><UiNum :value="statsById[db.database_id]?.sizeBytes" kind="bytes" /></td>
             <td class="num dim" style="text-align: right">{{ statsById[db.database_id]?.tableCount ?? '—' }}</td>
             <td><UiBadge :tone="(statsById[db.database_id]?.pendingMigrations ?? 0) > 0 ? 'warn' : 'neu'" dot>{{ statsById[db.database_id]?.pendingMigrations ?? 0 }} pending</UiBadge></td>
             <td class="num muted">{{ db.cluster_id }}</td>

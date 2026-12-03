@@ -74,7 +74,7 @@ watch(base, () => {
             v-for="s in stages"
             :key="s.attempt + '/' + s.stage"
             :value="s.attempt + '/' + s.stage"
-            >Attempt {{ s.attempt }} · {{ s.stage }} · {{ s.bytes }} B</option
+            >Attempt {{ s.attempt }} · {{ s.stage }} · {{ formatBytes(s.bytes) }}</option
           ></select
         ></label
       >
