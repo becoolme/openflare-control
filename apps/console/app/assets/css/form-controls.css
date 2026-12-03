@@ -140,3 +140,33 @@ summary::marker {
 .control-field :is(input, select, textarea) {
   font-weight: 400;
 }
+
+/* Busy buttons (UiButton / UiIconButton): the label keeps its width while a
+   spinner sits centred on top, so nothing shifts when a click starts working. */
+.btn-label {
+  display: contents;
+}
+.btn.is-loading {
+  position: relative;
+  cursor: progress;
+}
+.btn.is-loading:disabled {
+  opacity: 0.8;
+  cursor: progress;
+}
+.btn.is-loading > .btn-label {
+  visibility: hidden;
+}
+.btn > .btn-spin {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+.ib:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.ib.is-loading:disabled {
+  opacity: 0.8;
+  cursor: progress;
+}

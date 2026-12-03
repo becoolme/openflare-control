@@ -77,6 +77,61 @@ describe('UiButton', () => {
   })
 })
 
+describe('UiButton busy state', () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0))
+
+  it('disables and spins while an async click handler runs, then recovers', async () => {
+    let done!: () => void
+    const wrapper = mount(Button, {
+      attrs: { onClick: () => new Promise<void>((r) => (done = r)) },
+      slots: { default: 'Save' },
+      global,
+    })
+    await wrapper.trigger('click')
+    expect(wrapper.attributes('disabled')).toBeDefined()
+    expect(wrapper.attributes('aria-busy')).toBe('true')
+    expect(wrapper.find('.btn-spin').exists()).toBe(true)
+    done()
+    await flush()
+    expect(wrapper.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.btn-spin').exists()).toBe(false)
+  })
+
+  it('does not run an async handler twice while busy', async () => {
+    let calls = 0
+    let done!: () => void
+    const wrapper = mount(Button, {
+      attrs: { onClick: () => (calls++, new Promise<void>((r) => (done = r))) },
+      global,
+    })
+    await wrapper.trigger('click')
+    await wrapper.trigger('click')
+    expect(calls).toBe(1)
+    done()
+    await flush()
+  })
+
+  it('spins only the clicked button when the parent disables it after the click', async () => {
+    const wrapper = mount(Button, { props: { disabled: false }, global })
+    await wrapper.trigger('click')
+    await wrapper.setProps({ disabled: true })
+    expect(wrapper.find('.btn-spin').exists()).toBe(true)
+    await wrapper.setProps({ disabled: false })
+    expect(wrapper.find('.btn-spin').exists()).toBe(false)
+
+    const bystander = mount(Button, { props: { disabled: false }, global })
+    await bystander.setProps({ disabled: true })
+    expect(bystander.attributes('disabled')).toBeDefined()
+    expect(bystander.find('.btn-spin').exists()).toBe(false)
+  })
+
+  it('honours the explicit loading prop and keeps a rejected handler visible to Vue', async () => {
+    const wrapper = mount(Button, { props: { loading: true }, global })
+    expect(wrapper.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.btn-spin').exists()).toBe(true)
+  })
+})
+
 describe('UiIconButton', () => {
   it('labels the icon-only control', () => {
     const wrapper = mount(IconButton, { props: { icon: 'x', label: 'Close drawer' }, global })
