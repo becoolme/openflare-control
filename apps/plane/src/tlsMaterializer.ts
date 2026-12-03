@@ -17,10 +17,26 @@
  *   the plane loses its router on the next successful poll, which is what
  *   stops ACME renewal traffic for abandoned domains.
  */
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const MARKER = '# openflare-managed: custom-tls'
+
+export interface TlsMaterializerConfig {
+  planeUrl: string
+  token: string
+  cellId: string
+  dynamicDir: string
+}
 
 function env(name: string, fallback?: string): string {
   const value = process.env[name] ?? fallback
@@ -33,14 +49,6 @@ function secretEnv(name: string): string {
   if (file) return readFileSync(file, 'utf8').trim()
   return env(name)
 }
-
-const planeUrl = env('PLANE_URL', 'http://plane:8787').replace(/\/$/, '')
-const token = secretEnv('PLANE_ADMIN_TOKEN')
-const cellId = env('VRT_CELL_ID', 'local')
-const dynamicDir = env('TRAEFIK_DYNAMIC_DIR')
-const pollMs = Number(
-  process.env.TLA_MATERIALIZER_POLL_MS ?? process.env.POLL_INTERVAL_MS ?? 30_000
-)
 
 function routerDocument(hostname: string): string {
   // Hostnames are control-plane-normalized ASCII lowercase, so they are safe
@@ -63,9 +71,14 @@ function fileNameFor(hostname: string): string {
   return `custom-tls-${hostname}.yml`
 }
 
-async function fetchExternalHostnames(): Promise<string[]> {
+async function fetchExternalHostnames({
+  planeUrl,
+  token,
+  cellId,
+}: TlsMaterializerConfig): Promise<string[]> {
+  const baseUrl = planeUrl.replace(/\/+$/, '')
   const response = await fetch(
-    `${planeUrl}/api/v1/cells/${encodeURIComponent(cellId)}/hostnames/external`,
+    `${baseUrl}/api/v1/cells/${encodeURIComponent(cellId)}/hostnames/external`,
     { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }
   )
   if (!response.ok) throw new Error(`plane responded ${response.status}`)
@@ -76,7 +89,13 @@ async function fetchExternalHostnames(): Promise<string[]> {
   return hostnames as string[]
 }
 
-function converge(hostnames: string[]): { written: number; removed: number } {
+export function writeRouteFileAtomically(path: string, content: string): void {
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
+  writeFileSync(tmp, content, { mode: 0o644 })
+  renameSync(tmp, path)
+}
+
+function converge(hostnames: string[], dynamicDir: string): { written: number; removed: number } {
   const desired = new Map(hostnames.map((h) => [fileNameFor(h), routerDocument(h)]))
   let written = 0
   let removed = 0
@@ -99,37 +118,82 @@ function converge(hostnames: string[]): { written: number; removed: number } {
     let current: string | null = null
     try {
       current = readFileSync(path, 'utf8')
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       current = null
     }
     if (current === content) continue
-    const tmp = join(dynamicDir, `.${entry}.${process.pid}.tmp`)
-    writeFileSync(tmp, content, { mode: 0o644 })
-    renameSync(tmp, path)
+    // A pre-existing file without the ownership marker is operator-owned even
+    // when its name collides with a desired route. Never overwrite it.
+    if (current !== null && !current.startsWith(MARKER)) continue
+    writeRouteFileAtomically(path, content)
     written++
   }
   return { written, removed }
 }
 
-async function tick(): Promise<void> {
+/**
+ * One poll+convergence pass. Returns null when the pass fails. An inventory
+ * poll failure happens before any filesystem write, so the previous routes
+ * deliberately stay untouched. Exported for focused unit tests — production
+ * execution remains the direct-entrypoint poller below.
+ */
+export async function materializeOnce(
+  config: TlsMaterializerConfig
+): Promise<{ written: number; removed: number } | null> {
+  let hostnames: string[]
   try {
-    const hostnames = await fetchExternalHostnames()
-    const { written, removed } = converge(hostnames)
-    if (written || removed)
-      console.log(
-        `tls-materializer: converged ${hostnames.length} hostnames (+${written} -${removed})`
-      )
+    hostnames = await fetchExternalHostnames(config)
   } catch (error) {
     console.error(
       'tls-materializer: poll failed — keeping previous routes:',
       error instanceof Error ? error.message : error
     )
+    return null
+  }
+
+  try {
+    const { written, removed } = converge(hostnames, config.dynamicDir)
+    if (written || removed)
+      console.log(
+        `tls-materializer: converged ${hostnames.length} hostnames (+${written} -${removed})`
+      )
+    return { written, removed }
+  } catch (error) {
+    console.error(
+      'tls-materializer: convergence failed:',
+      error instanceof Error ? error.message : error
+    )
+    return null
   }
 }
 
-mkdirSync(dynamicDir, { recursive: true })
-console.log(
-  `tls-materializer: polling ${planeUrl} cell=${cellId} every ${pollMs}ms -> ${dynamicDir}`
-)
-void tick()
-setInterval(() => void tick(), pollMs)
+function isDirectRun(): boolean {
+  const entrypoint = process.argv[1]
+  if (!entrypoint) return false
+  try {
+    return realpathSync(entrypoint) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+function start(): void {
+  const planeUrl = env('PLANE_URL', 'http://plane:8787').replace(/\/$/, '')
+  const token = secretEnv('PLANE_ADMIN_TOKEN')
+  const cellId = env('VRT_CELL_ID', 'local')
+  const dynamicDir = env('TRAEFIK_DYNAMIC_DIR')
+  const pollMs = Number(
+    process.env.TLA_MATERIALIZER_POLL_MS ?? process.env.POLL_INTERVAL_MS ?? 30_000
+  )
+  const config = { planeUrl, token, cellId, dynamicDir }
+
+  mkdirSync(dynamicDir, { recursive: true })
+  console.log(
+    `tls-materializer: polling ${planeUrl} cell=${cellId} every ${pollMs}ms -> ${dynamicDir}`
+  )
+  void materializeOnce(config)
+  setInterval(() => void materializeOnce(config), pollMs)
+}
+
+if (isDirectRun()) start()

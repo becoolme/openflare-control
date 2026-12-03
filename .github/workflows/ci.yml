@@ -23,6 +23,8 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm --filter openflare-updater test
       - run: pnpm --filter openflare-git-runner test
+      - run: pnpm --filter openflare-cell-router test
+      - run: pnpm --filter openflare-backup-runner test
       # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
       # harness must run explicitly because node --test does not discover it.
       - run: bash scripts/install/test/run-tests.sh
