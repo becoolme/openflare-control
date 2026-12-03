@@ -119,22 +119,36 @@ async function remove() {
     <CachePurges v-if="activeTeam && activeCell" :key="activeCell + ':' + activeTeam" :team="activeTeam" :cell="activeCell" />
     <Teleport to="body">
       <div v-if="editing || removing" class="dlg-backdrop" @click.self="close">
-        <form v-if="editing" class="dlg resource-form" role="dialog" @submit.prevent="save">
-          <strong>{{ product }}</strong>
+        <div v-if="editing" class="dlg" role="dialog" :aria-label="product" style="width: 460px">
+          <div class="dlg-h">{{ editingExisting ? (product === 'Secrets Store' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</div>
+          <form class="dlg-body resource-form" @submit.prevent="save">
           <label v-if="product === 'Secrets Store'">Store <input v-model="store" class="inp" :readonly="editingExisting" required></label>
           <label>Name <input v-model="name" class="inp" :readonly="editingExisting" required></label>
           <template v-if="product === 'Vectorize'">
-            <label>Dimensions <input v-model.number="dimensions" type="number" min="1" max="1536" required></label>
-            <label>Metric <UiSelect v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></UiSelect></label>
+            <div class="dlg-row">
+              <label class="dlg-field">Dimensions <input v-model.number="dimensions" type="number" min="1" max="1536" required></label>
+              <label class="dlg-field">Metric <UiSelect v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></UiSelect></label>
+            </div>
           </template>
           <SecretReferences v-if="product === 'Secrets Store' && editingExisting" :path="base + '/' + encodeURIComponent(store) + '/' + encodeURIComponent(name)" :team="activeTeam" @loaded="loadedReferences" />
           <label v-if="product === 'Secrets Store'">Value <input v-model="secret" type="password" autocomplete="new-password" class="inp"></label>
           <label v-if="product === 'Flagship'">Configuration <textarea v-model="config" rows="8" class="inp mono" required /></label>
-          <div><UiButton @click="close">Cancel</UiButton><UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && editingExisting && !secretEtag)">Save</UiButton></div>
-        </form>
-        <div v-else-if="removing" class="dlg resource-form" role="alertdialog"><strong>Delete {{ removing.name }}?</strong>
-          <SecretReferences v-if="product === 'Secrets Store'" :path="base + '/' + removing.path" :team="activeTeam" @loaded="loadedReferences" />
-          <div><UiButton @click="close">Cancel</UiButton><UiButton :disabled="action.pending.value || (product === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">Delete</UiButton></div>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="close">Cancel</UiButton>
+              <UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && editingExisting && !secretEtag)">Save</UiButton>
+            </div>
+          </form>
+        </div>
+        <div v-else-if="removing" class="dlg" role="alertdialog" style="width: 420px">
+          <div class="dlg-h">Delete {{ removing.name }}?</div>
+          <div class="dlg-body">
+            <SecretReferences v-if="product === 'Secrets Store'" :path="base + '/' + removing.path" :team="activeTeam" @loaded="loadedReferences" />
+            <p v-else class="muted" style="font-size: 13px">This cannot be undone.</p>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" @click="close">Cancel</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || (product === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">Delete</UiButton>
+            </div>
+          </div>
         </div>
       </div>
     </Teleport>
@@ -142,10 +156,9 @@ async function remove() {
 </template>
 
 <style scoped>
-.resources,.resource-form { display:grid;gap:12px }
-.resources header,.resources nav,.resource-form div { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
-.resources section,.resource-form { padding:16px }
+.resources { display:grid;gap:12px }
+.resources header,.resources nav { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.resources section { padding:16px }
 .resources h1,.resources h2 { margin:0 }
 .resources h2 { margin-right:auto;font-size:16px }
-.resource-form label { display:grid;gap:4px }
 </style>

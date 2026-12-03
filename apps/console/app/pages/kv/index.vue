@@ -116,11 +116,11 @@ async function submitDelete() {
     <Teleport to="body">
       <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
         <div class="dlg" role="dialog" style="width: 420px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create KV namespace</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <input v-model="createName" placeholder="namespace title" autofocus />
+          <div class="dlg-h">Create KV namespace</div>
+          <form class="dlg-body" @submit.prevent="submitCreate">
+            <label>Title <input v-model="createName" class="inp" placeholder="namespace title" autofocus /></label>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Create</UiButton>
             </div>
@@ -131,10 +131,10 @@ async function submitDelete() {
     <Teleport to="body">
       <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
         <div class="dlg" role="alertdialog" style="width: 400px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete {{ rowMenu.item?.title }}?</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-h">Delete {{ rowMenu.item?.title }}?</div>
+          <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">All keys in the namespace are lost. This cannot be undone.</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete</UiButton>
             </div>

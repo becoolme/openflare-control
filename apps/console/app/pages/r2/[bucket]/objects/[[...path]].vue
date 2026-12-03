@@ -112,19 +112,25 @@ async function submitUpload() {
 }
 
 /* download/view */
-const viewing = shallowRef<{ key: string; body: string | null; blob: Blob; metadata: unknown } | null>(null)
+interface ObjectMeta { etag?: string; httpEtag?: string; uploaded?: string; customMetadata?: Record<string, string> }
+const viewing = shallowRef<{ key: string; body: string | null; blob: Blob; meta: ObjectMeta; imageUrl: string | null } | null>(null)
+watch(viewing, (_, prev) => { if (prev?.imageUrl) URL.revokeObjectURL(prev.imageUrl) })
 async function viewObject(key: string) {
   const op = await runOp('R2_GET', { key })
   if (op?.status !== 'DONE') {
     if (op) useToasts().err(op.error ?? `Read ${op.status}`)
     return
   }
-  const result = op.result as { found?: boolean; bodyBase64?: string; object?: R2ObjectRow }
+  const result = op.result as { found?: boolean; bodyBase64?: string; object?: R2ObjectRow & ObjectMeta }
   if (!result?.found || typeof result.bodyBase64 !== 'string') { useToasts().err('Object no longer exists'); return }
   const bytes = decodeObject(result.bodyBase64)
+  const type = result.object?.httpMetadata?.contentType ?? result.object?.contentType ?? 'application/octet-stream'
+  const blob = new Blob([bytes], { type })
+  const isImage = type.startsWith('image/')
   let body: string | null = null
-  try { body = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, 32768)) } catch { /* binary */ }
-  viewing.value = { key, body, blob: new Blob([bytes], { type: result.object?.httpMetadata?.contentType ?? 'application/octet-stream' }), metadata: result.object }
+  if (!isImage) try { body = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, 32768)) } catch { /* binary */ }
+  const meta: ObjectMeta = result.object ?? {}
+  viewing.value = { key, body, blob, meta: { ...meta, etag: meta.etag ?? meta.httpEtag }, imageUrl: isImage ? URL.createObjectURL(blob) : null }
 }
 function download() {
   if (!viewing.value) return
@@ -188,11 +194,11 @@ const crumbsPath = computed(() => {
           <tr v-else-if="objects.length === 0 && folders.length === 0"><td colspan="4" class="muted" style="padding: 16px">Empty here — upload the first object.</td></tr>
           <tr v-for="f in folders" :key="f">
             <td colspan="4">
-              <NuxtLink :to="`/r2/${encodeURIComponent(bucket)}/objects/${f.split('/').filter(Boolean).map(encodeURIComponent).join('/')}`" class="mono" style="color: var(--link)"><UiIcon name="layers" :size="12" /> {{ f.replace(prefixPath, '') }}</NuxtLink>
+              <NuxtLink :to="`/r2/${encodeURIComponent(bucket)}/objects/${f.split('/').filter(Boolean).map(encodeURIComponent).join('/')}`" class="row-link"><UiIcon name="folder" :size="14" />{{ f.replace(prefixPath, '') }}</NuxtLink>
             </td>
           </tr>
           <tr v-for="o in objects" :key="o.key">
-            <td><a href="#" class="mono" style="color: var(--link)" @click.prevent="viewObject(o.key)">{{ o.key.replace(prefixPath, '') }}</a></td>
+            <td><a href="#" class="row-link" @click.prevent="viewObject(o.key)"><UiIcon name="file" :size="14" />{{ o.key.replace(prefixPath, '') }}</a></td>
             <td class="num dim" style="text-align: right"><UiNum :value="o.size" kind="bytes" /></td>
             <td class="sm">{{ o.httpMetadata?.contentType ?? o.contentType ?? '—' }}</td>
             <td style="text-align: right"><UiButton variant="secondary" size="sm" @click="confirmDelete = o.key">Delete</UiButton></td>
@@ -206,22 +212,27 @@ const crumbsPath = computed(() => {
     <Teleport to="body">
       <div v-if="uploadOpen" class="dlg-backdrop" @click.self="uploadOpen = false">
         <div class="dlg" role="dialog" style="width: 480px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Upload object</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitUpload">
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-              <span class="muted">Key (prefixed with /{{ prefixPath }})</span>
-              <input v-model="uploadKey" placeholder="notes/hello.txt" autofocus class="mono" />
+          <div class="dlg-h">Upload object</div>
+          <form class="dlg-body" @submit.prevent="submitUpload">
+            <label>
+              Key
+              <input v-model="uploadKey" placeholder="notes/hello.txt" autofocus class="inp mono" />
+              <span v-if="prefixPath" class="dlg-hint">Stored under <span class="mono">/{{ prefixPath }}</span></span>
             </label>
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-              <span class="muted">File (up to 4 MiB)</span>
-              <input type="file" @change="chooseFile">
+            <label>
+              File
+              <input type="file" class="file-inp" @change="chooseFile">
+              <span class="dlg-hint">Up to 4 MiB. Leave empty to upload text instead.</span>
             </label>
-            <label>Custom metadata (JSON) <textarea v-model="customMetadata" class="inp" rows="2" /></label>
             <label v-if="!file">
-              <span class="muted">Text content</span>
-              <textarea v-model="uploadText" rows="6" class="mono" />
+              Text content
+              <textarea v-model="uploadText" rows="6" class="inp mono" />
             </label>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <label>
+              Custom metadata (JSON)
+              <textarea v-model="customMetadata" class="inp mono" rows="3" placeholder='{"owner": "team-a"}' />
+            </label>
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="uploadOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="uploadState === 'uploading'">{{ uploadState === 'uploading' ? 'Uploading…' : 'Upload' }}</UiButton>
             </div>
@@ -234,11 +245,23 @@ const crumbsPath = computed(() => {
     <Teleport to="body">
       <div v-if="viewing" class="dlg-backdrop" @click.self="viewing = null">
         <div class="dlg" role="dialog" style="width: 560px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600" class="mono">{{ viewing.key }}</div>
-          <div style="padding: 16px 18px">
-            <pre v-if="viewing.body !== null" aria-label="Text preview" class="mono" style="background: var(--s2); padding: 12px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; max-height: 340px; overflow-y: auto">{{ viewing.body }}</pre>
-            <pre class="mono" style="overflow:auto">{{ JSON.stringify(viewing.metadata, null, 2) }}</pre>
-            <div style="display: flex; justify-content: flex-end; margin-top: 12px"><UiButton @click="download">Download</UiButton><UiButton variant="secondary" @click="viewing = null">Close</UiButton></div>
+          <div class="dlg-h">{{ viewing.key.split('/').pop() }}</div>
+          <div class="dlg-body">
+            <img v-if="viewing.imageUrl" :src="viewing.imageUrl" :alt="viewing.key" class="obj-img" />
+            <pre v-else-if="viewing.body !== null" aria-label="Text preview" class="dlg-pre mono">{{ viewing.body }}</pre>
+            <p v-else class="dlg-hint">Binary object — no inline preview. Download it to inspect the contents.</p>
+            <dl class="dlg-meta">
+              <dt>Key</dt><dd class="mono">{{ viewing.key }}</dd>
+              <dt>Size</dt><dd><UiNum :value="viewing.blob.size" kind="bytes" /></dd>
+              <dt>Content type</dt><dd class="mono">{{ viewing.blob.type || '—' }}</dd>
+              <template v-if="viewing.meta.etag"><dt>ETag</dt><dd class="mono">{{ viewing.meta.etag }}</dd></template>
+              <template v-if="viewing.meta.uploaded"><dt>Uploaded</dt><dd>{{ new Date(viewing.meta.uploaded).toLocaleString() }}</dd></template>
+              <template v-for="(v, k) in viewing.meta.customMetadata ?? {}" :key="k"><dt>{{ k }}</dt><dd class="mono">{{ v }}</dd></template>
+            </dl>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" @click="viewing = null">Close</UiButton>
+              <UiButton variant="primary" @click="download"><UiIcon name="download" :size="13" />Download</UiButton>
+            </div>
           </div>
         </div>
       </div>
@@ -248,10 +271,10 @@ const crumbsPath = computed(() => {
     <Teleport to="body">
       <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = null">
         <div class="dlg" role="alertdialog" style="width: 400px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete object?</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-h">Delete object?</div>
+          <div class="dlg-body">
             <p class="mono" style="font-size: 12.5px; margin: 0; word-break: break-all">{{ confirmDelete }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = null">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" @click="submitDelete">Delete</UiButton>
             </div>
@@ -260,3 +283,20 @@ const crumbsPath = computed(() => {
       </div>
     </Teleport>
   </div></template>
+
+<style scoped>
+.obj-img {
+  display: block;
+  max-width: 100%;
+  max-height: 340px;
+  margin: 0 auto;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  object-fit: contain;
+}
+.file-inp {
+  font-size: 12.5px;
+  color: var(--t2);
+}
+</style>

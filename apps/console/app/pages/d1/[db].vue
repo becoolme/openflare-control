@@ -164,7 +164,7 @@ async function copyViewer() {
 const lastRawResult = ref<unknown>(null)
 function openRawResult() {
   if (lastRawResult.value == null) return
-  openViewer('raw query result', lastRawResult.value)
+  openViewer('Raw query result', lastRawResult.value)
 }
 
 /* ---------- create table ---------- */
@@ -290,15 +290,15 @@ async function submitCreate() {
     <Teleport to="body">
       <div v-if="viewerOpen" class="dlg-backdrop" @click.self="viewerOpen = false">
         <div class="dlg" role="dialog" aria-label="Value viewer" style="width: 560px">
-          <div style="padding: 14px 18px; border-bottom: 1px solid var(--b1); display: flex; align-items: center; justify-content: space-between">
-            <span class="mono" style="font-weight: 600; font-size: 13px">{{ viewerTitle }}</span>
-            <UiIconButton icon="copy" :size="13" label="Copy" style="width: 26px; height: 26px" @click="copyViewer" />
+          <div class="dlg-h">
+            <span>{{ viewerTitle }}</span>
+            <span class="dlg-h-acts"><UiIconButton icon="copy" :size="13" label="Copy" @click="copyViewer" /></span>
           </div>
-          <div style="padding: 14px 18px; max-height: 60vh; overflow: auto">
-            <pre class="mono" style="margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-all">{{ viewerText }}</pre>
-          </div>
-          <div style="padding: 12px 18px; border-top: 1px solid var(--b1); display: flex; justify-content: flex-end">
-            <UiButton variant="secondary" size="sm" @click="viewerOpen = false">Close</UiButton>
+          <div class="dlg-body">
+            <pre class="dlg-pre mono" style="max-height: 56vh">{{ viewerText }}</pre>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" @click="viewerOpen = false">Close</UiButton>
+            </div>
           </div>
         </div>
       </div>
@@ -311,16 +311,17 @@ async function submitCreate() {
     <Teleport to="body">
       <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
         <div class="dlg" role="dialog" aria-label="Create table" style="width: 560px">
-          <div style="padding: 14px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create table</div>
-          <div style="padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; max-height: 64vh; overflow: auto">
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-              <span class="muted">Table name</span>
-              <input v-model="createName" class="mono" placeholder="users" />
+          <div class="dlg-h">Create table</div>
+          <div class="dlg-body">
+            <label>
+              Table name
+              <input v-model="createName" class="inp mono" placeholder="users" />
             </label>
-            <div style="display: flex; flex-direction: column; gap: 6px">
-              <div class="mono dim" style="font-size: 11px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>column</span><span>type</span><span>pk</span><span>not null</span><span></span></div>
+            <div class="dlg-field">
+              Columns
+              <div style="color: var(--t3); font-size: 11.5px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>column</span><span>type</span><span>pk</span><span>not null</span><span></span></div>
               <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px; align-items: center">
-                <input v-model="col.name" class="mono" placeholder="name" />
+                <input v-model="col.name" class="inp mono" placeholder="name" />
                 <UiSelect v-model="col.type" class="mono">
                   <option>INTEGER</option><option>TEXT</option><option>REAL</option><option>BLOB</option>
                 </UiSelect>
@@ -330,9 +331,9 @@ async function submitCreate() {
               </div>
               <UiButton variant="secondary" size="sm" style="align-self: flex-start" @click="addCol"><UiIcon name="plus" :size="12" />Add column</UiButton>
             </div>
-            <pre v-if="createSql" class="mono dim" style="margin: 0; font-size: 11.5px; padding: 8px 10px; background: var(--s2); border-radius: 6px; white-space: pre-wrap">{{ createSql }}</pre>
+            <pre v-if="createSql" class="dlg-pre mono" style="color: var(--t2)">{{ createSql }}</pre>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="createOpen = false">Cancel</UiButton>
               <UiButton variant="primary" :disabled="!createSql" @click="submitCreate">Create table</UiButton>
             </div>
