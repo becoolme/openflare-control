@@ -1,0 +1,187 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  materializeOnce,
+  writeRouteFileAtomically,
+  type TlsMaterializerConfig,
+} from './tlsMaterializer.js'
+
+const dirs: string[] = []
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'tls-materializer-'))
+  dirs.push(dir)
+  return dir
+}
+
+function config(dynamicDir: string): TlsMaterializerConfig {
+  return {
+    planeUrl: 'http://plane.test/',
+    token: 'admin-token',
+    cellId: 'edge-1',
+    dynamicDir,
+  }
+}
+
+function hostnamesResponse(hostnames: string[]): Response {
+  return new Response(JSON.stringify({ data: { hostnames } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function stubFetch(...results: Array<Response | Error>) {
+  const fetchMock = vi.fn<typeof fetch>()
+  for (const result of results) {
+    if (result instanceof Error) fetchMock.mockRejectedValueOnce(result)
+    else fetchMock.mockResolvedValueOnce(result)
+  }
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function routePath(dir: string, hostname: string): string {
+  return join(dir, `custom-tls-${hostname}.yml`)
+}
+
+function snapshot(dir: string): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(dir)
+      .sort()
+      .map((name) => [name, readFileSync(join(dir, name), 'utf8')])
+  )
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('tlsMaterializer', () => {
+  it('writes the exact-host route file for a verified external hostname', async () => {
+    const dir = tempDir()
+    const fetchMock = stubFetch(hostnamesResponse(['www.example.com']))
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 1, removed: 0 })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://plane.test/api/v1/cells/edge-1/hostnames/external',
+      expect.objectContaining({ headers: { authorization: 'Bearer admin-token' } })
+    )
+    expect(readFileSync(routePath(dir, 'www.example.com'), 'utf8')).toBe(
+      `# openflare-managed: custom-tls
+http:
+  routers:
+    custom-tls-www-example-com:
+      rule: 'Host(\`www.example.com\`)'
+      entryPoints:
+        - websecure
+      service: tenant-ingress
+      tls:
+        certResolver: le-http
+`
+    )
+  })
+
+  it('removes a managed route when its hostname disappears from the inventory', async () => {
+    const dir = tempDir()
+    stubFetch(
+      hostnamesResponse(['keep.example.com', 'gone.example.com']),
+      hostnamesResponse(['keep.example.com'])
+    )
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 2, removed: 0 })
+    expect(existsSync(routePath(dir, 'gone.example.com'))).toBe(true)
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 0, removed: 1 })
+    expect(existsSync(routePath(dir, 'keep.example.com'))).toBe(true)
+    expect(existsSync(routePath(dir, 'gone.example.com'))).toBe(false)
+  })
+
+  it('preserves unmanaged files, including desired-name collisions', async () => {
+    const dir = tempDir()
+    const collision = routePath(dir, 'www.example.com')
+    const staleUnmanaged = routePath(dir, 'stale.example.com')
+    const installerRoutes = join(dir, 'edge-routes.yml')
+    writeFileSync(collision, 'operator: collision\n')
+    writeFileSync(staleUnmanaged, 'operator: stale\n')
+    writeFileSync(installerRoutes, 'installer: true\n')
+    stubFetch(hostnamesResponse(['www.example.com']))
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 0, removed: 0 })
+
+    expect(readFileSync(collision, 'utf8')).toBe('operator: collision\n')
+    expect(readFileSync(staleUnmanaged, 'utf8')).toBe('operator: stale\n')
+    expect(readFileSync(installerRoutes, 'utf8')).toBe('installer: true\n')
+  })
+
+  it('leaves every file byte-identical when the inventory poll fails', async () => {
+    const dir = tempDir()
+    stubFetch(hostnamesResponse(['www.example.com']), new Response('unavailable', { status: 503 }))
+    await materializeOnce(config(dir))
+    writeFileSync(routePath(dir, 'operator.example.com'), 'operator: true\n')
+    const before = snapshot(dir)
+
+    await expect(materializeOnce(config(dir))).resolves.toBeNull()
+
+    expect(snapshot(dir)).toEqual(before)
+  })
+
+  it('writes through a hidden same-directory temp file before rename', () => {
+    const dir = tempDir()
+    const target = routePath(dir, 'blocked.example.com')
+    mkdirSync(target)
+
+    // A directory at the target makes the rename fail after the temp write.
+    // The untouched target proves no direct write happened there; the complete
+    // hidden temp file proves the same-directory staging step came first.
+    expect(() => writeRouteFileAtomically(target, 'next-route')).toThrow()
+    expect(statSync(target).isDirectory()).toBe(true)
+    const tempFiles = readdirSync(dir).filter(
+      (name) => name.startsWith('.custom-tls-blocked.example.com.yml.') && name.endsWith('.tmp')
+    )
+    expect(tempFiles).toHaveLength(1)
+    expect(readFileSync(join(dir, tempFiles[0] ?? ''), 'utf8')).toBe('next-route')
+  })
+
+  it('replaces managed routes by rename rather than rewriting them in place', async () => {
+    const dir = tempDir()
+    stubFetch(hostnamesResponse(['www.example.com']), hostnamesResponse(['www.example.com']))
+    await materializeOnce(config(dir))
+    const route = routePath(dir, 'www.example.com')
+    const correct = readFileSync(route, 'utf8')
+    const corrupted = correct.replace('service: tenant-ingress', 'service: corrupted')
+    expect(corrupted).not.toBe(correct)
+    writeFileSync(route, corrupted)
+
+    // A hard link shares the corrupted file's inode. An in-place rewrite would
+    // be visible through it; temp-write+rename replaces the directory entry
+    // with a new inode, leaving the link's bytes untouched.
+    const inodeWitness = join(dir, 'inode-witness')
+    linkSync(route, inodeWitness)
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 1, removed: 0 })
+
+    expect(readFileSync(route, 'utf8')).toBe(correct)
+    expect(readFileSync(inodeWitness, 'utf8')).toBe(corrupted)
+    expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toEqual([])
+  })
+})

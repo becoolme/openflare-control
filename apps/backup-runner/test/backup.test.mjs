@@ -1,6 +1,7 @@
-// backup-runner unit tests: artifact naming, retention sweep semantics,
-// config validation strictness. The pg_dump/tar execution path itself is
-// covered end-to-end by the compose e2e (it needs a real postgres).
+// backup-runner unit tests cover the pure local pieces only: artifact naming,
+// retention sweep semantics, and env config validation. The pg_dump/tar
+// execution path, queue polling, and dynamic destination uploads are not
+// covered here.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, mkdir, readdir, rm } from 'node:fs/promises'
@@ -60,7 +61,7 @@ test('retention keeps the newest N artifacts and sweeps work debris', async () =
   }
 })
 
-test('config fails loudly on incomplete S3 and missing credentials', () => {
+test('config fails loudly on missing credentials and keeps upload destinations out of env', () => {
   const base = {
     BACKUP_TOKEN: 'x'.repeat(32),
     PGPASSWORD: 'pw',
@@ -68,18 +69,17 @@ test('config fails loudly on incomplete S3 and missing credentials', () => {
   assert.doesNotThrow(() => loadConfig({ ...base }))
   assert.throws(() => loadConfig({}), /BACKUP_TOKEN/)
   assert.throws(() => loadConfig({ BACKUP_TOKEN: 'x'.repeat(32) }), /PGPASSWORD/)
-  assert.throws(() => loadConfig({ ...base, S3_BUCKET: 'b' }), /incomplete S3/)
-  const withS3 = loadConfig({
+
+  // Upload destinations are plane database rows fetched at execution time;
+  // legacy static S3 env must neither be required nor become service config.
+  const withLegacyS3Env = loadConfig({
     ...base,
     S3_ENDPOINT: 'https://s3.example.com',
     S3_BUCKET: 'backups',
     S3_ACCESS_KEY: 'ak',
     S3_SECRET_KEY: 'sk',
   })
-  assert.equal(withS3.s3.prefix, 'openflare-backups')
-  assert.equal(withS3.s3.region, 'auto')
-  const noS3 = loadConfig({ ...base })
-  assert.equal(noS3.s3, null)
+  assert.equal('s3' in withLegacyS3Env, false)
 })
 
 test('config integer ranges reject garbage', () => {
