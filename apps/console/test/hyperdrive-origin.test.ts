@@ -7,6 +7,7 @@ describe('parseHyperdriveOrigin', () => {
       origin: 'postgresql://db.example.com:5432/app',
       user: 'alice',
       password: 's3cret',
+      strippedQuery: '',
     })
   })
 
@@ -33,6 +34,7 @@ describe('parseHyperdriveOrigin', () => {
       origin: 'postgres://host:5432/db',
       user: '',
       password: '',
+      strippedQuery: '',
     })
   })
 
@@ -41,6 +43,23 @@ describe('parseHyperdriveOrigin', () => {
     expect(parsed?.user).toBe('alice')
     expect(parsed?.password).toBe('')
     expect(parsed?.origin).toBe('postgres://host/db')
+  })
+
+  it('strips a provider sslmode query and reports it for the notice', () => {
+    const parsed = parseHyperdriveOrigin(
+      'postgresql://u:p@ep-x.tcp.pgcheap.app:15435/tenant_db?sslmode=verify-full'
+    )
+    expect(parsed?.origin).toBe('postgresql://ep-x.tcp.pgcheap.app:15435/tenant_db')
+    expect(parsed?.strippedQuery).toBe('sslmode=verify-full')
+    expect(parsed?.user).toBe('u')
+  })
+
+  it('strips query parameters even without credentials and drops fragments', () => {
+    const parsed = parseHyperdriveOrigin(
+      'postgres://host/db?sslmode=require&connect_timeout=10#frag'
+    )
+    expect(parsed?.origin).toBe('postgres://host/db')
+    expect(parsed?.strippedQuery).toBe('sslmode=require&connect_timeout=10')
   })
 
   it('rejects non-postgres input instead of guessing', () => {
