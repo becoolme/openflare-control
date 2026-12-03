@@ -179,6 +179,17 @@ function assertValidInput(input) {
     assert.ok(!/\s/.test(path), `CA certificate path must not contain whitespace: ${path}`)
   }
 
+  const dnsProvider = input.acmeDnsProvider ?? 'cloudflare'
+  assert.ok(
+    ['cloudflare', 'exec'].includes(dnsProvider),
+    `unsupported ACME DNS provider: ${dnsProvider}`
+  )
+  assert.equal(
+    typeof (input.acmeDnsPropagationDisableChecks ?? false),
+    'boolean',
+    'ACME DNS propagation disable marker must be boolean'
+  )
+
   assert.ok(Array.isArray(input.trustedIps), 'trusted IPs must be an array')
   for (const cidr of input.trustedIps) {
     assert.ok(isValidCidr(cidr), `invalid trusted proxy CIDR: ${cidr}`)
@@ -256,6 +267,9 @@ function templateValues(input) {
     OPENFLARE_ACME_CA_SERVER: input.acmeCaServer,
     OPENFLARE_ACME_CA_CERTIFICATES: input.acmeCaCertificates,
     OPENFLARE_ACME_CA_SERVER_NAME: input.acmeCaServerName,
+    OPENFLARE_ACME_DNS_PROVIDER: input.acmeDnsProvider ?? 'cloudflare',
+    OPENFLARE_ACME_DNS_PROPAGATION_DISABLE_CHECKS:
+      input.acmeDnsPropagationDisableChecks === true ? 'true' : '',
     OPENFLARE_TRAEFIK_TRUSTED_IPS: input.trustedIps,
     TRAEFIK_LOG_LEVEL: input.traefikLogLevel,
     OPENFLARE_CONSOLE_HOST: input.consoleHost,
@@ -316,25 +330,44 @@ function validateStaticConfig(config, input) {
   )
   assert.equal(config.log?.level, input.traefikLogLevel)
 
+  const assertCaTrust = (resolver, label) => {
+    assert.equal(resolver.email, input.acmeEmail, `${label} email`)
+    assert.equal(resolver.storage, '/acme/acme.json', `${label} storage`)
+    assert.equal(resolver.caServer, input.acmeCaServer, `${label} CA server`)
+    if (input.acmeCaCertificates.length > 0) {
+      assert.deepEqual(
+        resolver.caCertificates,
+        input.acmeCaCertificates,
+        `${label} must trust the private ACME CA`
+      )
+    } else {
+      assert.equal(resolver.caCertificates, undefined, `${label} unexpected CA certificates`)
+    }
+    if (input.acmeCaServerName) {
+      assert.equal(resolver.caServerName, input.acmeCaServerName, `${label} CA server name`)
+    } else {
+      assert.equal(resolver.caServerName, undefined, `${label} unexpected CA server name`)
+    }
+  }
+
   const acme = config.certificatesResolvers?.le?.acme
   assert.ok(acme, 'missing le ACME resolver')
-  assert.equal(acme.email, input.acmeEmail)
-  assert.equal(acme.storage, '/acme/acme.json')
-  assert.equal(acme.caServer, input.acmeCaServer)
-  assert.equal(acme.httpChallenge, undefined, 'HTTP-01 must not be configured')
+  assertCaTrust(acme, 'le')
+  assert.equal(acme.httpChallenge, undefined, 'HTTP-01 must not be configured on le')
   assert.equal(acme.tlsChallenge, undefined, 'TLS-ALPN-01 must not be configured')
-  assert.equal(acme.dnsChallenge?.provider, 'cloudflare')
+  assert.equal(acme.dnsChallenge?.provider, input.acmeDnsProvider ?? 'cloudflare')
+  if (input.acmeDnsPropagationDisableChecks === true) {
+    assert.equal(acme.dnsChallenge?.propagation?.disableChecks, true)
+  } else {
+    assert.equal(acme.dnsChallenge?.propagation, undefined)
+  }
 
-  if (input.acmeCaCertificates.length > 0) {
-    assert.deepEqual(acme.caCertificates, input.acmeCaCertificates)
-  } else {
-    assert.equal(acme.caCertificates, undefined)
-  }
-  if (input.acmeCaServerName) {
-    assert.equal(acme.caServerName, input.acmeCaServerName)
-  } else {
-    assert.equal(acme.caServerName, undefined)
-  }
+  const httpAcme = config.certificatesResolvers?.['le-http']?.acme
+  assert.ok(httpAcme, 'missing le-http ACME resolver')
+  assertCaTrust(httpAcme, 'le-http')
+  assert.equal(httpAcme.dnsChallenge, undefined, 'DNS-01 must not be configured on le-http')
+  assert.equal(httpAcme.tlsChallenge, undefined, 'TLS-ALPN-01 must not be configured on le-http')
+  assert.equal(httpAcme.httpChallenge?.entryPoint, 'web')
 }
 
 function validateService(service, expectedUrl) {
@@ -416,7 +449,7 @@ function validateDynamicConfig(config, input) {
     [{ main: wildcard }],
     'tenant certificate must be wildcard-only'
   )
-  validateService(services['tenant-ingress'], 'http://vrt-host:8080')
+  validateService(services['tenant-ingress'], 'http://cell-router:8791')
 
   const exclusions = tenantHostExclusions(input)
   if (input.githubWebhookHost) {
@@ -490,6 +523,20 @@ if (emitIndex !== -1) {
   test('renderer escapes YAML single quotes in scalar values', () => {
     const rendered = renderTemplate("value: '{{X}}'\n", { X: "o'clock" })
     assert.equal(parseYaml(rendered).value, "o'clock")
+  })
+
+  test('exec DNS provider render is explicit and scoped to hermetic ACME tests', () => {
+    const input = {
+      ...renderCases.pebbleTestCa,
+      acmeDnsProvider: 'exec',
+      acmeDnsPropagationDisableChecks: true,
+    }
+    const rendered = renderCase(input)
+    const config = parseYaml(rendered.staticConfig)
+    validateStaticConfig(config, input)
+    const dns = config.certificatesResolvers.le.acme.dnsChallenge
+    assert.equal(dns.provider, 'exec')
+    assert.equal(dns.propagation.disableChecks, true)
   })
 
   test('template sources remain YAML-parseable before rendering', () => {

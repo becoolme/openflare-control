@@ -42,6 +42,15 @@
 #   other host or container path may be rendered here.
 # - OPENFLARE_ACME_CA_SERVER_NAME: optional TLS server name override for a
 #   private/test CA. Normally empty for Let's Encrypt.
+# - OPENFLARE_ACME_DNS_PROVIDER: internal render input, normally 'cloudflare'.
+#   The value 'exec' is reserved for hermetic ACME integration tests; the test
+#   harness must mount and configure lego's EXEC_PATH itself. Installers render
+#   the Cloudflare provider and do not expose this as an operator input.
+# - OPENFLARE_ACME_DNS_PROPAGATION_DISABLE_CHECKS: internal test-only marker.
+#   When non-empty, lego's client-side propagation precheck is disabled. This
+#   is required with pebble-challtestsrv because it serves TXT records but does
+#   not implement the SOA/NS hierarchy lego uses to find authoritative DNS;
+#   the ACME CA still performs the real DNS-01 validation.
 # - OPENFLARE_TRAEFIK_TRUSTED_IPS: optional array of trusted proxy CIDRs. In
 #   Cloudflare proxied mode the installer renders the complete current IPv4
 #   and IPv6 Cloudflare edge ranges. In DNS-only/direct mode it must be empty;
@@ -112,7 +121,11 @@ certificatesResolvers:
       caServerName: '{{OPENFLARE_ACME_CA_SERVER_NAME}}'
       # @template:endif OPENFLARE_ACME_CA_SERVER_NAME
       dnsChallenge:
-        provider: 'cloudflare'
+        provider: '{{OPENFLARE_ACME_DNS_PROVIDER}}'
+        # @template:if OPENFLARE_ACME_DNS_PROPAGATION_DISABLE_CHECKS
+        propagation:
+          disableChecks: true
+        # @template:endif OPENFLARE_ACME_DNS_PROPAGATION_DISABLE_CHECKS
 
   # Exact-host HTTP-01 issuance for control-plane-verified custom domains only.
   # The web entrypoint redirect does not intercept the ACME challenge path:
@@ -122,6 +135,15 @@ certificatesResolvers:
       email: '{{OPENFLARE_ACME_EMAIL}}'
       storage: '/acme/acme.json'
       caServer: '{{OPENFLARE_ACME_CA_SERVER}}'
+      # @template:if OPENFLARE_ACME_CA_CERTIFICATES
+      caCertificates:
+        # @template:each OPENFLARE_ACME_CA_CERTIFICATES
+        - '{{.}}'
+        # @template:endeach OPENFLARE_ACME_CA_CERTIFICATES
+      # @template:endif OPENFLARE_ACME_CA_CERTIFICATES
+      # @template:if OPENFLARE_ACME_CA_SERVER_NAME
+      caServerName: '{{OPENFLARE_ACME_CA_SERVER_NAME}}'
+      # @template:endif OPENFLARE_ACME_CA_SERVER_NAME
       httpChallenge:
         entryPoint: web
 

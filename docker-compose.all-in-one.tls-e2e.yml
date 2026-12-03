@@ -1,0 +1,89 @@
+# Hermetic TLS-edge CI override. Layer after docker-compose.all-in-one.dev.yml:
+#
+#   docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:docker-compose.all-in-one.tls-e2e.yml
+#
+# This file is intentionally test-only. It replaces neither the installer nor
+# production Cloudflare DNS-01 configuration; it wires Traefik's lego exec
+# provider to pebble-challtestsrv so CI can prove real ACME issuance without
+# public DNS or a public IP. The fixed high addresses live inside the compose
+# file's already-pinned test subnet (172.31.42.0/24).
+
+services:
+  tls-materializer:
+    environment:
+      # CI convergence must observe route creation/removal promptly; production
+      # keeps the deliberately conservative default poll interval.
+      POLL_INTERVAL_MS: '1000'
+
+  traefik:
+    environment:
+      # The static fixture renders dnsChallenge.provider=exec for this lane.
+      # lego invokes the mounted helper as:
+      #   helper present|cleanup <challenge-fqdn> <txt-value>
+      EXEC_PATH: /acme-dns/pebble-challtestsrv-dns-helper.sh
+      EXEC_POLLING_INTERVAL: '1'
+      EXEC_PROPAGATION_TIMEOUT: '10'
+      EXEC_SEQUENCE_INTERVAL: '1'
+      CHALLTESTSRV_API: http://pebble-challtestsrv:8055
+    volumes:
+      - type: bind
+        source: ./scripts/test/tls-edge/pebble-challtestsrv-dns-helper.sh
+        target: /acme-dns/pebble-challtestsrv-dns-helper.sh
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      pebble:
+        condition: service_started
+      pebble-challtestsrv:
+        condition: service_started
+
+  pebble:
+    profiles: ['tls']
+    image: ${PEBBLE_IMAGE:-ghcr.io/letsencrypt/pebble:2.10.3}
+    restart: unless-stopped
+    command:
+      - '-config'
+      - '/test/pebble-config.json'
+      - '-strict'
+      - '-dnsserver'
+      - '172.31.42.251:8053'
+    environment:
+      # CI needs deterministic speed, not Pebble's randomized anti-client
+      # behaviors. Validation itself remains enabled and real.
+      PEBBLE_VA_NOSLEEP: '1'
+      PEBBLE_WFE_NONCEREJECT: '0'
+      PEBBLE_AUTHZREUSE: '0'
+    volumes:
+      - type: bind
+        source: ./scripts/test/tls-edge/pebble-config.json
+        target: /test/pebble-config.json
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      # Loopback-only test management endpoint. The driver downloads the
+      # ephemeral issuance root from /roots/0 to verify edge certificates.
+      - '127.0.0.1:15000:15000'
+    networks:
+      default:
+        ipv4_address: 172.31.42.252
+
+  pebble-challtestsrv:
+    profiles: ['tls']
+    image: ${PEBBLE_CHALLTESTSRV_IMAGE:-ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3}
+    restart: unless-stopped
+    command:
+      - '-defaultIPv6'
+      - ''
+      # HTTP-01 validation resolves customer hosts to the edge container.
+      # DNS-01 needs no A record, but this default also keeps any incidental
+      # validation lookup inside the hermetic network.
+      - '-defaultIPv4'
+      - '${VRT_TRAEFIK_IP:-172.31.42.250}'
+    ports:
+      # Loopback-only management API, useful for diagnostics and history.
+      - '127.0.0.1:8055:8055'
+    networks:
+      default:
+        ipv4_address: 172.31.42.251
