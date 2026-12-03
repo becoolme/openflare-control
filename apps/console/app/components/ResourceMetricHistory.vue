@@ -65,14 +65,14 @@ const label = (p: Point) =>
     <header class="pnl-h">
       <h3 class="pnl-t">Resource history</h3>
       <div class="pnl-acts">
-        <select v-model="selected" aria-label="History metric">
+        <UiSelect v-model="selected" aria-label="History metric">
           <option v-for="[key, title] in options" :key="key" :value="key">{{ title }}</option>
-        </select>
-        <select v-model="period" aria-label="History period">
+        </UiSelect>
+        <UiSelect v-model="period" aria-label="History period">
           <option value="1h">Last hour</option
           ><option value="24h">Last 24 hours</option
           ><option value="7d">Last 7 days</option>
-        </select>
+        </UiSelect>
         <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">Refresh</UiButton>
       </div>
     </header>

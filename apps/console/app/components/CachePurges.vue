@@ -77,10 +77,10 @@ onMounted(refresh)
       <template v-if="!worker">
         <label class="control-field"
           >Team {{ team }}
-          <select v-model="mode" :disabled="confirming"
+          <UiSelect v-model="mode" :disabled="confirming"
             ><option value="tags">Tags</option
             ><option value="pathPrefix">Path prefix</option
-            ><option value="all">All entries</option></select
+            ><option value="all">All entries</option></UiSelect
           ></label
         >
         <input

@@ -223,9 +223,9 @@ defineExpose({ prepare })
     <fieldset :disabled="busy" class="asset-fields control-row">
       <label v-if="assetBindings.length" class="control-field"
         >Asset binding
-        <select v-model="target" aria-label="Asset binding"
+        <UiSelect v-model="target" aria-label="Asset binding"
           ><option v-for="b in assetBindings" :key="b.name" :value="b.name">{{ b.name }}</option
-          ><option value="">New binding</option></select
+          ><option value="">New binding</option></UiSelect
         >
       </label>
       <p v-if="manifestError" role="alert" class="asset-wide"
@@ -254,7 +254,7 @@ defineExpose({ prepare })
         >
         <label class="control-field"
           >HTML paths
-          <select v-model="html"
+          <UiSelect v-model="html"
             ><option
               v-for="v in [
                 'auto-trailing-slash',
@@ -264,15 +264,15 @@ defineExpose({ prepare })
               ]"
               :key="v"
               >{{ v }}</option
-            ></select
+            ></UiSelect
           ></label
         >
         <label class="control-field"
           >Missing path
-          <select v-model="fallback"
+          <UiSelect v-model="fallback"
             ><option v-for="v in ['none', '404-page', 'single-page-application']" :key="v">{{
               v
-            }}</option></select
+            }}</option></UiSelect
           ></label
         >
         <p v-if="busy" role="status" class="pnl-note asset-wide"
@@ -282,11 +282,11 @@ defineExpose({ prepare })
       <template v-if="entries.length || assetBinding">
         <label class="control-field"
           >Routing
-          <select v-model="routing">
+          <UiSelect v-model="routing">
             <option value="BINDING_ONLY">Binding only</option>
             <option value="ASSETS_FIRST">Assets first</option>
             <option value="WORKER_FIRST">Worker first</option>
-          </select>
+          </UiSelect>
         </label>
         <label v-if="routing !== 'BINDING_ONLY'" class="control-field"
           >Asset base path <input v-model="basePath" placeholder="/docs/" required
@@ -300,12 +300,12 @@ defineExpose({ prepare })
           ><div class="control-row">
             <label class="control-field"
               >Method
-              <select v-model="method"
+              <UiSelect v-model="method"
                 ><option
                   v-for="v in ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']"
                   :key="v"
                   >{{ v }}</option
-                ></select
+                ></UiSelect
               ></label
             >
             <label class="control-field"

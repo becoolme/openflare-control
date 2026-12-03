@@ -91,26 +91,26 @@ function save() {
       <div class="pnl-form control-row qc-form">
         <label class="control-field"
           >Queue
-          <select
+          <UiSelect
             :value="form.queueId || ''"
             @change="choose(($event.target as HTMLSelectElement).value)"
             ><option disabled value="">Choose queue</option
             ><option v-for="q in options" :key="q.queue_id" :value="q.queue_id">{{
               q.name
-            }}</option></select
+            }}</option></UiSelect
           ></label
         >
         <template v-if="form.queueId">
           <label class="control-field"
             >Dead letter queue
-            <select v-model="form.deadLetterQueueId"
+            <UiSelect v-model="form.deadLetterQueueId"
               ><option :value="null">None</option
               ><option
                 v-for="q in options.filter((q) => q.queue_id !== form.queueId)"
                 :key="q.queue_id"
                 :value="q.queue_id"
                 >{{ q.name }}</option
-              ></select
+              ></UiSelect
             ></label
           >
           <label

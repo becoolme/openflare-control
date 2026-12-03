@@ -125,7 +125,7 @@ async function remove() {
           <label>Name <input v-model="name" class="inp" :readonly="editingExisting" required></label>
           <template v-if="product === 'Vectorize'">
             <label>Dimensions <input v-model.number="dimensions" type="number" min="1" max="1536" required></label>
-            <label>Metric <select v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></select></label>
+            <label>Metric <UiSelect v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></UiSelect></label>
           </template>
           <SecretReferences v-if="product === 'Secrets Store' && editingExisting" :path="base + '/' + encodeURIComponent(store) + '/' + encodeURIComponent(name)" :team="activeTeam" @loaded="loadedReferences" />
           <label v-if="product === 'Secrets Store'">Value <input v-model="secret" type="password" autocomplete="new-password" class="inp"></label>

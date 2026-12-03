@@ -407,14 +407,14 @@ function addBinding() {
       </div>
       <p v-if="!bindings.length && !showResources" class="pnl-empty">No resource bindings</p>
       <div v-if="showResources" class="binding-row pnl-form control-row vs-add">
-        <select v-model="type" aria-label="Binding type"
-          ><option v-for="kind in types" :key="kind">{{ kind }}</option></select
+        <UiSelect v-model="type" aria-label="Binding type"
+          ><option v-for="kind in types" :key="kind">{{ kind }}</option></UiSelect
         >
-        <select v-if="isCatalog(type)" v-model="resource" aria-label="Resource"
+        <UiSelect v-if="isCatalog(type)" v-model="resource" aria-label="Resource"
           ><option disabled value="">Resource</option
           ><option v-for="r in options" :key="r.binding.resourceId" :value="r.binding.resourceId">{{
             r.label
-          }}</option></select
+          }}</option></UiSelect
         >
         <RuntimeBindingFields :key="type" ref="runtimeFields" :kind="type" />
         <input v-model="bindingName" placeholder="Binding name" aria-label="Binding name" />
@@ -426,8 +426,8 @@ function addBinding() {
     </div>
     <label class="control-field"
       >Configuration
-      <select v-model="field" aria-label="Configuration" :disabled="fieldInvalid"
-        ><option v-for="[key, label] in fields" :key="key" :value="key">{{ label }}</option></select
+      <UiSelect v-model="field" aria-label="Configuration" :disabled="fieldInvalid"
+        ><option v-for="[key, label] in fields" :key="key" :value="key">{{ label }}</option></UiSelect
       >
     </label>
     <fieldset
@@ -457,7 +457,7 @@ function addBinding() {
           placeholder="Filter flags"
         />
         <div class="binding-row">
-          <select v-model="selectedFlag" aria-label="Available compatibility flags">
+          <UiSelect v-model="selectedFlag" aria-label="Available compatibility flags">
             <option value="" disabled>{{
               visibleFlags.length ? 'Choose flag' : 'No matching flags'
             }}</option>
@@ -469,7 +469,7 @@ function addBinding() {
               >{{ flag
               }}{{ conflicts.has(flag) ? ' · conflicts with ' + conflicts.get(flag) : '' }}</option
             >
-          </select>
+          </UiSelect>
           <UiButton
             size="sm"
             type="button"

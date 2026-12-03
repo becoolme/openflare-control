@@ -321,9 +321,9 @@ async function submitCreate() {
               <div class="mono dim" style="font-size: 11px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>column</span><span>type</span><span>pk</span><span>not null</span><span></span></div>
               <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px; align-items: center">
                 <input v-model="col.name" class="mono" placeholder="name" />
-                <select v-model="col.type" class="mono">
+                <UiSelect v-model="col.type" class="mono">
                   <option>INTEGER</option><option>TEXT</option><option>REAL</option><option>BLOB</option>
-                </select>
+                </UiSelect>
                 <input v-model="col.pk" type="checkbox" style="justify-self: center" />
                 <input v-model="col.notNull" type="checkbox" style="justify-self: center" />
                 <UiIconButton icon="trash" :size="12" label="Remove column" style="width: 24px; height: 24px" :disabled="createCols.length <= 1" @click="removeCol(i)" />

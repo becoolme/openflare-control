@@ -84,14 +84,14 @@ function remove() {
       <div class="control-row">
         <label class="control-field"
           >Entrypoint
-          <select v-model="main"
+          <UiSelect v-model="main"
             ><option
               v-for="m in modules.filter(
                 (m) => !m.type || m.type === 'esModule' || m.type === 'commonJs'
               )"
               :key="m.name"
               >{{ m.name }}</option
-            ></select
+            ></UiSelect
           ></label
         >
         <UiButton size="sm" class="danger" :disabled="selected === main" @click="remove"
@@ -107,8 +107,8 @@ function remove() {
         /></label>
         <label class="control-field"
           >Type
-          <select v-model="kind"
-            ><option v-for="k in kinds" :key="k">{{ k }}</option></select
+          <UiSelect v-model="kind"
+            ><option v-for="k in kinds" :key="k">{{ k }}</option></UiSelect
           ></label
         >
         <UiButton v-if="modules.some((m) => m.name === draft.trim())" size="sm" @click="edit(true)"

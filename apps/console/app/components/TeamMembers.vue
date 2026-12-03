@@ -109,15 +109,15 @@ watch([team, selected], () => {
             /></datalist>
             <label class="control-field"
               >Membership team
-              <select v-model="team" required
-                ><option v-for="t in teams" :key="t.teamId">{{ t.teamId }}</option></select
+              <UiSelect v-model="team" required
+                ><option v-for="t in teams" :key="t.teamId">{{ t.teamId }}</option></UiSelect
               ></label
             >
             <label class="control-field"
               >Team role
-              <select v-model="role"
+              <UiSelect v-model="role"
                 ><option value="viewer">Viewer</option
-                ><option value="deployer">Deployer</option></select
+                ><option value="deployer">Deployer</option></UiSelect
               ></label
             >
             <UiButton

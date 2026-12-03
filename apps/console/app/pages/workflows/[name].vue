@@ -159,7 +159,7 @@ async function sendAction(verb: string) {
     <ResourceMetricHistory v-if="wfBase" kind="workflow" :path="wfBase + '/stats'" />
     <section class="card" style="padding:12px 16px">
       <strong>Recently observed instances</strong>
-      <select v-model="observedStatus" aria-label="Last observed status"><option value="">All statuses</option><option v-for="status in ['queued','running','waiting','paused','errored','terminated','complete']" :key="status">{{ status }}</option></select>
+      <UiSelect v-model="observedStatus" aria-label="Last observed status"><option value="">All statuses</option><option v-for="status in ['queued','running','waiting','paused','errored','terminated','complete']" :key="status">{{ status }}</option></UiSelect>
       <UiButton size="sm" @click="refreshInstances()">Refresh</UiButton>
       <table class="tbl"><tbody><tr v-for="instance in recent?.instances" :key="instance.id">
         <td><UiButton size="sm" @click="inspectId = instance.id; submitInspect()">{{ instance.id }}</UiButton></td>
