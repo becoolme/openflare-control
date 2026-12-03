@@ -84,7 +84,12 @@ describe.skipIf(!run)('workers browser e2e', () => {
     ])
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
-    await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
+    // no `networkidle`: pages that poll never reach network silence. The SPA
+    // is client-rendered, so wait for `<main>` (present only once Vue has
+    // mounted) and let the tests' explicit waits do the fine-grained
+    // synchronization.
+    await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 20_000 })
+    await page.getByRole('main').first().waitFor()
     return page
   }
   const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
@@ -318,7 +323,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       await expect.poll(() => tab.getAttribute('aria-current')).toBe('page')
     }
 
-    await page.goto(`/workers/no-such-worker?team=${team}`, { waitUntil: 'networkidle' })
+    await page.goto(`/workers/no-such-worker?team=${team}`, { waitUntil: 'domcontentloaded' })
     await page.getByRole('heading', { name: 'Worker not found' }).waitFor()
     expect(await page.locator('main').textContent()).toContain(
       'No worker named no-such-worker exists'
@@ -892,7 +897,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       await row.getByRole('link', { name: label, exact: true }).click()
       await page.waitForURL((u) => dest.test(u.pathname))
       await page.getByRole('main').first().waitFor()
-      await page.goBack({ waitUntil: 'networkidle' })
+      await page.goBack({ waitUntil: 'domcontentloaded' })
       await page.getByText('5 on the active version').waitFor()
     }
     await page.context().close()

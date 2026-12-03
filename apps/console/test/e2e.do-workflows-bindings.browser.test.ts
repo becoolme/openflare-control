@@ -167,16 +167,21 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await h?.close()
   })
 
-  async function openPage(
-    path: string,
-    waitUntil: 'networkidle' | 'domcontentloaded' = 'networkidle'
-  ): Promise<Page> {
+  async function openPage(path: string): Promise<Page> {
     const ctx = await browser.newContext({
       httpCredentials: { username: 'admin', password: PASSWORD },
     })
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
-    await page.goto(`http://127.0.0.1:${h.consolePort}${path}`, { waitUntil, timeout: 20_000 })
+    // no `networkidle`: pages that poll never reach network silence. The SPA
+    // is client-rendered, so wait for `<main>` (present only once Vue has
+    // mounted) and let the tests' explicit waits do the fine-grained
+    // synchronization.
+    await page.goto(`http://127.0.0.1:${h.consolePort}${path}`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 20_000,
+    })
+    await page.getByRole('main').first().waitFor()
     return page
   }
   const T = { timeout: 15_000 }
@@ -845,7 +850,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     )
 
     // d1
-    let page = await openPage(`/d1/${d1Name}`, 'domcontentloaded')
+    let page = await openPage(`/d1/${d1Name}`)
     let history = page.getByRole('region', { name: 'Resource history' })
     await expect.poll(() => history.textContent(), T).toMatch(/Last sample · [^·]* UTC · 12,288/)
     const metric = history.getByRole('combobox', { name: 'History metric' })
@@ -888,7 +893,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   }, 60_000)
 
   it('ResourceMetricHistory: r2 history follows a bucket scan answered by the cell', async () => {
-    const page = await openPage(`/r2/${bucketName}/objects`, 'domcontentloaded')
+    const page = await openPage(`/r2/${bucketName}/objects`)
     const history = page.getByRole('region', { name: 'Resource history' })
     await expect.poll(() => history.textContent(), T).toContain('No samples in this period')
     const stats = page.getByRole('region', { name: 'Bucket statistics' })

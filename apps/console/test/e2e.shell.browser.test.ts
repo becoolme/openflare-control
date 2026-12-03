@@ -130,7 +130,12 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       )
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
-    await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
+    // no `networkidle`: pages that poll never reach network silence. The SPA
+    // is client-rendered, so wait for `<main>` (present only once Vue has
+    // mounted) and let the tests' explicit waits do the fine-grained
+    // synchronization.
+    await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 20_000 })
+    await page.getByRole('main').first().waitFor()
     return page
   }
   const pathOf = (page: Page) => {
@@ -278,7 +283,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       await page.waitForURL((u) => u.pathname === '/storage')
 
       await page.goto(`/workers/${memberWorker}/settings?team=${team}`, {
-        waitUntil: 'networkidle',
+        waitUntil: 'domcontentloaded',
       })
       await top.getByRole('link', { name: memberWorker, exact: true }).click()
       await page.waitForURL((u) => u.pathname === `/workers/${memberWorker}`)
@@ -467,7 +472,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     })
     try {
       const page = await ctx.newPage()
-      await page.goto('/', { waitUntil: 'networkidle' })
+      await page.goto('/', { waitUntil: 'domcontentloaded' })
       await page.waitForURL('**/workspace')
       await page.getByLabel('Worker', { exact: true }).selectOption(workerId)
       await page.getByText('first-activity-' + suffix, { exact: true }).waitFor()

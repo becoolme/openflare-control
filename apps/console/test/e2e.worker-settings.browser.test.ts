@@ -72,7 +72,15 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
-    await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
+    // `networkidle` is a flaky synchronization point here: pages that poll
+    // (log tailing, update checks) never reach network silence, and under CI
+    // load slow overlapping requests do the same. The console is a
+    // client-rendered SPA, so `domcontentloaded` plus waiting for `<main>`
+    // (which only exists once Vue has mounted) is the correct baseline; the
+    // tests then synchronize on real content through playwright's
+    // actionability retries and explicit locator waits.
+    await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 20_000 })
+    await page.getByRole('main').first().waitFor()
     return page
   }
   const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
@@ -160,7 +168,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
         `update plane_hostnames set verification_expires_at=now()-interval '1 minute' where hostname=$1`,
         [custom]
       )
-      await page.reload({ waitUntil: 'networkidle' })
+      await page.reload({ waitUntil: 'domcontentloaded' })
       await page.getByText('Challenge expired', { exact: true }).waitFor()
       await page.getByRole('button', { name: 'Refresh challenge' }).click()
       await page.getByText('Awaiting DNS', { exact: true }).waitFor()
@@ -174,7 +182,10 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
         `update plane_hostnames set verification_token=null, verification_expires_at=null where hostname=$1`,
         [custom]
       )
-      await page.reload({ waitUntil: 'networkidle' })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      // wait for the reloaded hostnames data to render before asserting the
+      // absence of the challenge box — otherwise the count is vacuous
+      await page.getByRole('button', { name: 'Verify ownership' }).waitFor()
       expect(await page.locator('.dns-box').count()).toBe(0)
       await page.getByRole('button', { name: 'Verify ownership' }).click()
       await page.getByText(`Connect ${custom}`).waitFor()
@@ -183,7 +194,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       // Remove the default (managed) hostname, then Enable it from the
       // "Not attached" row.
       await ok('DELETE', wpath(name) + '/hostnames/' + managed)
-      await page.reload({ waitUntil: 'networkidle' })
+      await page.reload({ waitUntil: 'domcontentloaded' })
       const notAttached = page.getByRole('row').filter({ hasText: 'Not attached' })
       await notAttached.waitFor()
       expect(await notAttached.textContent()).toContain(managed)
@@ -811,7 +822,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       ])
 
       // manifest fetch fails once → Retry loads it
-      await page.reload({ waitUntil: 'networkidle' })
+      await page.reload({ waitUntil: 'domcontentloaded' })
       let failManifest = true
       await page.route('**/assets/manifests/**', async (route) => {
         if (route.request().method() === 'GET' && failManifest) {
