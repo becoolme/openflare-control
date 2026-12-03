@@ -257,39 +257,44 @@ response = await api(
   true
 )
 assert.equal(response.status, 201, `bundle upload: ${JSON.stringify(response.body)}`)
-response = await api('POST', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/deploy`, {
-  versionId: `v1-${suffix}`,
-  bundleSha256: bundle.digest,
-  bundleBytes: bundle.bytes.byteLength,
-  mainModule: 'main.js',
-  modules: [],
-  compatibilityFlags: [],
-  compatibilityDate: '2024-09-25',
-  crons: [],
-  vars: {},
-  bindings: [],
-  queueConsumers: [],
-  exportedClassNames: [],
-  assetsRouting: null,
-  assetsRunWorkerFirst: [],
-  activate: true,
-  publish: true,
-})
-assert.ok(
-  response.status === 201 || response.status === 200,
-  `deploy: ${JSON.stringify(response.body)}`
-)
-const revision = response.body.data.revision
-await waitFor(
-  async () => {
-    const publication = await api('GET', `/api/v1/cells/${CELL}/publications/${revision}`)
-    const body = publication.body?.data?.publication
-    if (body?.ackStatus === 'REJECTED') throw new Error(`REJECTED: ${JSON.stringify(body)}`)
-    return body?.ackStatus === 'APPLIED' && body
-  },
-  `publication ${revision} APPLIED`,
-  180_000
-)
+async function deployWorkerAndWait(versionId) {
+  response = await api('POST', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/deploy`, {
+    versionId,
+    bundleSha256: bundle.digest,
+    bundleBytes: bundle.bytes.byteLength,
+    mainModule: 'main.js',
+    modules: [],
+    compatibilityFlags: [],
+    compatibilityDate: '2024-09-25',
+    crons: [],
+    vars: {},
+    bindings: [],
+    queueConsumers: [],
+    exportedClassNames: [],
+    assetsRouting: null,
+    assetsRunWorkerFirst: [],
+    activate: true,
+    publish: true,
+  })
+  assert.ok(
+    response.status === 201 || response.status === 200,
+    `deploy ${versionId}: ${JSON.stringify(response.body)}`
+  )
+  const revision = response.body.data.revision
+  await waitFor(
+    async () => {
+      const publication = await api('GET', `/api/v1/cells/${CELL}/publications/${revision}`)
+      const body = publication.body?.data?.publication
+      if (body?.ackStatus === 'REJECTED') throw new Error(`REJECTED: ${JSON.stringify(body)}`)
+      return body?.ackStatus === 'APPLIED' && body
+    },
+    `publication ${revision} APPLIED`,
+    180_000
+  )
+  return revision
+}
+
+await deployWorkerAndWait(`v1-${suffix}`)
 console.log('tls-edge e2e: worker deployed and applied')
 
 // (d) The wildcard certificate and route carry a real worker request through
@@ -308,8 +313,11 @@ console.log('tls-edge e2e: tenant wildcard HTTPS route reaches workerd')
 
 // (f) Add an external hostname through the plane API. Real DNS verification is
 // outside this hermetic lane, so mark the row verified in postgres exactly as
-// a successful TXT verification would; route convergence itself remains fully
-// API/database/materializer/Traefik driven.
+// a successful TXT verification would. The real verify endpoint also publishes
+// the cell; because the fixture cannot exercise its DNS lookup, perform the
+// same state convergence explicitly with a second publish of the already
+// uploaded bundle. Route materialization itself remains fully API/database/
+// materializer/Traefik driven.
 response = await api('POST', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/hostnames`, {
   hostname: customHost,
 })
@@ -333,6 +341,8 @@ assert.match(
   /UPDATE 1/,
   'custom hostname verification row must be marked verified'
 )
+await deployWorkerAndWait(`v2-${suffix}`)
+console.log('tls-edge e2e: post-verification publish applied')
 
 const customRoutePath = join(dynamicDir, `custom-tls-${customHost}.yml`)
 await waitFor(
