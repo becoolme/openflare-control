@@ -34,6 +34,10 @@ services:
     image: openflare-cell-router:local
     build: { context: ., dockerfile: apps/cell-router/Dockerfile }
     pull_policy: never
+    # Source-build/test-only loopback publication. The release topology keeps
+    # tenant traffic inside the compose network (Traefik -> router); exposing
+    # it here lets the all-in-one e2e prove that exact router data path.
+    ports: ['127.0.0.1:8791:8791']
 
   backup-runner:
     image: openflare-backup-runner:local
