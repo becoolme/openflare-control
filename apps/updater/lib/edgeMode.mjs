@@ -14,7 +14,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { composeArgs } from './dockerCompose.mjs'
+import { composeArgs, ensureDaemonPathAlias, resolveDaemonRepoPath } from './dockerCompose.mjs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
 import { execText } from './proc.mjs'
 import {
@@ -139,6 +139,18 @@ export async function performEdgeModeSwitch(job, store, options) {
     const converge = async () => {
       step = 'env'
       await store.transition(job, 'RUNNING', step)
+      // Docker-in-Docker path translation: compose resolves bind-mount
+      // sources on the daemon's filesystem, so the project directory must be
+      // the host-visible checkout path, not the container-internal one. The
+      // reconcile hook shells out to compose internally, so the translation
+      // must happen before it runs.
+      const hostRepoDir = await resolveDaemonRepoPath({
+        containerPath: repoDir,
+        hostname: process.env.HOSTNAME,
+        execTextImpl,
+        timeoutMs: 30_000,
+      })
+      await ensureDaemonPathAlias(hostRepoDir, repoDir)
       let trustedIps = ''
       if (proxied) {
         const cidrs = await fetchCloudflareEdgeCidrs(fetchImpl)
@@ -153,39 +165,70 @@ export async function performEdgeModeSwitch(job, store, options) {
 
       step = 'reconcile'
       await store.transition(job, 'RUNNING', step)
-      const scriptPath = join(repoDir, 'scripts', 'all-in-one-reconcile.mjs')
+      const scriptPath = join(hostRepoDir, 'scripts', 'all-in-one-reconcile.mjs')
       // No --target-version: the switch does not move the release pin, so the
       // reconcile converges against whatever the deployment is pinned to
       // (including source-build/dev pins the updater itself would refuse).
       await execTextImpl('node', [scriptPath, '--env-file', envFile, '--config-root', configRoot], {
-        cwd: repoDir,
-        env: { ...process.env, OPENFLARE_REPO_DIR: repoDir },
+        cwd: hostRepoDir,
+        env: { ...process.env, OPENFLARE_REPO_DIR: hostRepoDir },
         timeoutMs: RECONCILE_TIMEOUT_MS,
       })
       await log('reconcile: edge configuration re-rendered')
 
       step = 'restart'
       await store.transition(job, 'RUNNING', step)
-      const base = composeArgs(repoDir, composeFile, envFile)
+      const envNow = await readFile(envFile, 'utf8')
+      const profiles = (readEnvValue(envNow, 'COMPOSE_PROFILES') ?? '')
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean)
+      const composeEnv = {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        ...(typeof process.env.COMPOSE_PROJECT_NAME === 'string'
+          ? { COMPOSE_PROJECT_NAME: process.env.COMPOSE_PROJECT_NAME }
+          : {}),
+        OPENFLARE_ENV_FILE: envFile,
+        OPENFLARE_CONFIG_ROOT: configRoot,
+        COMPOSE_PROFILES: profiles.join(','),
+      }
+      const base = ['compose', ...composeArgs(hostRepoDir, composeFile, envFile)]
       const compose = (args) =>
         execTextImpl('docker', [...base, ...args], {
-          cwd: repoDir,
-          env: { ...process.env },
+          cwd: hostRepoDir,
+          env: composeEnv,
           timeoutMs: COMPOSE_TIMEOUT_MS,
         })
+      // --no-deps on every mutation: the job must never touch containers
+      // outside its explicit set. Without it, compose converges the dependency
+      // graph of the named services — harmless on a coherent release
+      // deployment, but any local compose divergence turns that into a
+      // cascade recreating half the stack with the wrong model.
       // Traefik's trustedIPs is static config — a file-content change the
       // compose model cannot see — so recreation is mandatory, not optional.
-      await compose(['up', '-d', '--force-recreate', 'traefik'])
+      await compose(['up', '-d', '--force-recreate', '--no-deps', 'traefik'])
       await log('restart: traefik recreated with re-rendered trusted-proxy configuration')
       // cell-init re-renders the vrt-host client-IP contract from the updated
       // env values; it is a one-shot service, so recreate forces a fresh run.
-      await compose(['up', '-d', '--force-recreate', 'cell-init'])
+      await compose(['up', '-d', '--force-recreate', '--no-deps', 'cell-init'])
       await log('restart: cell-init re-ran the client-IP config render')
-      // vrt-host reads the rendered config from its config volume; restarting
-      // the netns owner breaks the companions attached to it, so they restart
-      // together. Tenant traffic sees a brief interruption window here.
-      await compose(['restart', 'vrt-host', 'cell-controller', 'plane-loopback', 'vrt-provider'])
-      await log('restart: vrt-host chain restarted; client-IP trust now matches the edge mode')
+      // vrt-host reads the rendered config from its config volume. The
+      // companions share its network namespace, and a plain restart of the
+      // owner leaves them attached to a dead namespace — recreate the chain
+      // in one compose operation so dependency ordering applies. Tenant
+      // traffic sees a brief interruption window here.
+      await compose([
+        'up',
+        '-d',
+        '--force-recreate',
+        '--no-deps',
+        'vrt-host',
+        'cell-controller',
+        'plane-loopback',
+        'vrt-provider',
+      ])
+      await log('restart: vrt-host chain recreated; client-IP trust now matches the edge mode')
     }
 
     // Fail-closed ordering: the spoof-risky half of the transition never
