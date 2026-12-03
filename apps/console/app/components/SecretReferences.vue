@@ -27,16 +27,18 @@ async function openWorker(ref: WorkerReference) {
 }
 </script>
 <template>
-  <section aria-label="Worker references">
-    <header
-      ><strong>Worker references</strong
-      ><UiButton size="sm" :disabled="status === 'pending'" @click="refresh()"
-        >Refresh</UiButton
+  <section class="sr-box" aria-label="Worker references">
+    <header class="pnl-h"
+      ><h4 class="pnl-t">Worker references</h4>
+      <div class="pnl-acts"
+        ><UiButton size="sm" :disabled="status === 'pending'" @click="refresh()"
+          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+        ></div
       ></header
     >
     <p v-if="error" role="alert">{{ error.message }}</p>
-    <p v-else-if="status !== 'success'">Loading…</p>
-    <p v-else-if="!data?.workers.length">No version references</p>
+    <UiSkeleton v-else-if="status !== 'success'" :lines="2" />
+    <p v-else-if="!data?.workers.length" class="pnl-empty">No version references</p>
     <table v-else class="tbl">
       <thead
         ><tr><th>Worker</th><th>Cell</th><th>Reference</th><th>Versions</th></tr></thead
@@ -46,13 +48,15 @@ async function openWorker(ref: WorkerReference) {
           <td
             ><UiButton size="sm" @click="openWorker(w)">{{ w.name }}</UiButton></td
           >
-          <td>{{ w.cellId }}</td><td>{{
-            w.selected
-              ? w.status === 'ACTIVE'
-                ? 'Selected version'
-                : 'Selected · ' + w.status
-              : 'Saved versions only'
-          }}</td>
+          <td class="mono">{{ w.cellId }}</td><td
+            ><UiBadge :tone="w.selected ? (w.status === 'ACTIVE' ? 'ok' : 'warn') : 'neu'">{{
+              w.selected
+                ? w.status === 'ACTIVE'
+                  ? 'Selected version'
+                  : 'Selected · ' + w.status
+                : 'Saved versions only'
+            }}</UiBadge></td
+          >
           <td>{{ w.versionCount }}</td>
         </tr></tbody
       >
@@ -60,14 +64,16 @@ async function openWorker(ref: WorkerReference) {
   </section>
 </template>
 <style scoped>
-header {
+.sr-box {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-section {
+  flex-direction: column;
+  gap: 10px;
   max-height: 16rem;
   overflow: auto;
+}
+.sr-box [role='alert'] {
+  margin: 0;
+  color: var(--err);
+  font-size: 13px;
 }
 </style>

@@ -10,7 +10,7 @@ onMounted(() => {
   if (teams.value.length === 0) void refreshTeams()
 })
 
-const { data, pending, error, refresh } = await useAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `r2:${activeCell.value}`,
   () =>
     activeCell.value
@@ -308,7 +308,7 @@ async function removeDomain(hostname: string) {
       <table class="tbl">
         <thead><tr><th>Bucket</th><th>Backend</th><th>Team</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="pending && !data"><td colspan="4" class="muted" style="padding: 18px">Loading…</td></tr>
+          <UiSkeletonRows v-if="pending && !data" :cols="4" />
           <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="4" class="muted" style="padding: 18px">No R2 buckets — create one above.</td></tr>
           <UiLinkRow v-for="b in filtered" :key="b.bucket_name" :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`" @contextmenu="openRowMenu($event, b)">

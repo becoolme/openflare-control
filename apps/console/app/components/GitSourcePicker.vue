@@ -101,24 +101,26 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div class="git-source">
-    <label
-      >Authorized repository
-      <select v-model.number="repositoryId" aria-label="Authorized repository">
-        <option :value="0" disabled>Select repository</option>
-        <option v-for="repo in repositories" :key="repo.id" :value="repo.id">{{
-          repo.name
-        }}</option>
-      </select>
-    </label>
-    <UiButton
-      v-if="nextRepos"
-      size="sm"
-      :disabled="loading || !installationId"
-      @click="load('repositories', nextRepos)"
-      >Load repositories</UiButton
-    >
-    <template v-if="repositoryId">
-      <label
+    <div class="gsp-row">
+      <label class="control-field"
+        >Authorized repository
+        <select v-model.number="repositoryId" aria-label="Authorized repository">
+          <option :value="0" disabled>Select repository</option>
+          <option v-for="repo in repositories" :key="repo.id" :value="repo.id">{{
+            repo.name
+          }}</option>
+        </select>
+      </label>
+      <UiButton
+        v-if="nextRepos"
+        size="sm"
+        :disabled="loading || !installationId"
+        @click="load('repositories', nextRepos)"
+        >Load repositories</UiButton
+      >
+    </div>
+    <div v-if="repositoryId" class="gsp-row">
+      <label class="control-field"
         >Repository branch
         <select v-model="branchName" aria-label="Repository branch">
           <option value="" disabled>Select branch</option>
@@ -132,23 +134,36 @@ onBeforeUnmount(() => {
         @click="load('branches', nextBranches)"
         >Load branches</UiButton
       >
-    </template>
-    <span v-if="loading" role="status">Loading…</span>
-    <span v-else-if="error" role="alert">{{ error }}</span>
-    <span v-else-if="installationId && !repositories.length">No accessible repositories</span>
-    <span v-else-if="repositoryId && !branches.length">No branches</span>
+    </div>
+    <span v-if="loading" class="gsp-note" role="status">Loading…</span>
+    <span v-else-if="error" class="gsp-err" role="alert">{{ error }}</span>
+    <span v-else-if="installationId && !repositories.length" class="gsp-note"
+      >No accessible repositories</span
+    >
+    <span v-else-if="repositoryId && !branches.length" class="gsp-note">No branches</span>
   </div>
 </template>
 <style scoped>
 .git-source {
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
-.git-source label {
-  display: grid;
-  gap: 4px;
+.gsp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
 }
-.git-source button {
-  justify-self: start;
+.gsp-row select {
+  min-width: 200px;
+  max-width: 100%;
+}
+.gsp-note {
+  color: var(--t3);
+  font-size: 12.5px;
+}
+.gsp-err {
+  color: var(--err);
+  font-size: 13px;
 }
 </style>

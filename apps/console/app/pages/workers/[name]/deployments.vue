@@ -159,7 +159,7 @@ onBeforeUnmount(stopPolling)
     <table class="tbl">
       <thead><tr><th>Version</th><th>Bundle</th><th>Created</th><th>Status</th><th>Publication</th><th></th></tr></thead>
       <tbody>
-        <tr v-if="pending && !detail"><td colspan="6" class="muted" style="padding: 16px">Loading…</td></tr>
+        <UiSkeletonRows v-if="pending && !detail" :cols="6" />
         <tr v-else-if="versions.length === 0"><td colspan="6" class="muted" style="padding: 16px">No deployments yet — use the Deploy button above.</td></tr>
         <tr v-for="v in versions" :key="v.versionId">
           <td><div class="nm mono">{{ v.versionId }}</div><div v-if="v.changeNote" class="sm">{{ v.changeNote }}</div></td>

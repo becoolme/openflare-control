@@ -24,7 +24,7 @@ interface BackupJob {
 }
 
 const action = useAction()
-const { data, pending, error, refresh } = await useAsyncData('backups', () =>
+const { data, pending, error, refresh } = useLazyAsyncData('backups', () =>
   consoleApi<{ backups: BackupJob[] }>('/api/v1/backups')
 )
 const backups = computed(() => data.value?.backups ?? [])
@@ -61,7 +61,7 @@ interface Destination {
   enabled: boolean
 }
 
-const { data: destData, refresh: refreshDests } = await useAsyncData('backup-destinations', () =>
+const { data: destData, refresh: refreshDests } = useLazyAsyncData('backup-destinations', () =>
   consoleApi<{ destinations: Destination[] }>('/api/v1/backup-destinations')
 )
 const destinations = computed(() => destData.value?.destinations ?? [])
@@ -312,9 +312,7 @@ function downloadUrl(job: BackupJob) {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="pending && !data">
-            <td colspan="6" class="muted" style="padding: 18px">Loading…</td>
-          </tr>
+          <UiSkeletonRows v-if="pending && !data" :cols="6" />
           <tr v-else-if="error">
             <td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
           </tr>

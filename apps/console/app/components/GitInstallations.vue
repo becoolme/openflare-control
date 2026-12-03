@@ -84,7 +84,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
       </UiButton>
     </div>
 
-    <div v-if="loading" class="muted" style="padding: 14px 16px">Loading…</div>
+    <div v-if="loading" style="padding: 14px 16px"><UiSkeleton :lines="3" /></div>
     <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">Not configured</div>
     <table v-else class="tbl">
       <thead>

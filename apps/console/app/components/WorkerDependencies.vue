@@ -22,7 +22,7 @@ const path = computed(
     encodeURIComponent(props.name) +
     '/dependencies'
 )
-const { data, error, status, refresh } = await useAsyncData(
+const { data, error, status, refresh } = useLazyAsyncData(
   () => path.value,
   () => consoleApi<{ dependencies: Dependency[] }>(path.value),
   { server: false, watch: [() => props.version] }
@@ -30,17 +30,24 @@ const { data, error, status, refresh } = await useAsyncData(
 const kinds = { SERVICE: 'Service', DO: 'Durable Object', WORKFLOW: 'Workflow' }
 </script>
 <template>
-  <section class="card deps" aria-label="Worker dependencies">
-    <header
-      ><strong>Worker dependencies</strong
-      ><UiButton size="sm" :disabled="status === 'pending'" @click="refresh()"
-        >Refresh</UiButton
+  <section class="card pnl" aria-label="Worker dependencies">
+    <header class="pnl-h"
+      ><h3 class="pnl-t">Worker dependencies</h3
+      ><span class="pnl-sub">Cross-Worker bindings in both directions</span>
+      <div class="pnl-acts"
+        ><UiButton size="sm" :disabled="status === 'pending'" @click="refresh()"
+          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+        ></div
       ></header
     >
-    <p v-if="!data && (status === 'pending' || status === 'idle')">Loading dependencies…</p>
+    <UiSkeleton
+      v-if="!data && (status === 'pending' || status === 'idle')"
+      :lines="3"
+      label="Loading dependencies…"
+    />
     <p v-else-if="error" role="alert">{{ error.message }}</p>
-    <p v-else-if="!data?.dependencies.length" class="muted">No cross-Worker references</p>
-    <div v-else class="scroll"
+    <p v-else-if="!data?.dependencies.length" class="pnl-empty">No cross-Worker references</p>
+    <div v-else class="dep-scroll"
       ><table class="tbl"
         ><thead
           ><tr
@@ -56,8 +63,8 @@ const kinds = { SERVICE: 'Service', DO: 'Durable Object', WORKFLOW: 'Workflow' }
             <td>{{ d.direction === 'inbound' ? 'Referenced by' : 'References' }}</td>
             <td
               ><NuxtLink :to="workerPath(d)">{{ d.name }}</NuxtLink>
-              <span v-if="d.status !== 'ACTIVE'">{{ d.status }}</span></td
-            ><td>{{ kinds[d.kind] }}</td> <td>{{ d.binding }}</td><td>{{
+              <UiBadge v-if="d.status !== 'ACTIVE'" tone="warn" dot>{{ d.status }}</UiBadge></td
+            ><td>{{ kinds[d.kind] }}</td> <td class="mono">{{ d.binding }}</td><td>{{
               d.entrypoint || 'default'
             }}</td>
           </tr></tbody
@@ -67,18 +74,7 @@ const kinds = { SERVICE: 'Service', DO: 'Durable Object', WORKFLOW: 'Workflow' }
   </section>
 </template>
 <style scoped>
-.deps {
-  padding: 16px;
-}
-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.scroll {
+.dep-scroll {
   overflow-x: auto;
-}
-p {
-  font-size: 13px;
 }
 </style>

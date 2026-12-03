@@ -197,7 +197,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       </UiButton>
     </div>
 
-    <div v-if="initiallyLoading" class="muted" style="padding: 14px 16px">Loading…</div>
+    <div v-if="initiallyLoading" style="padding: 14px 16px"><UiSkeleton :lines="3" /></div>
     <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">Not configured</div>
 
     <template v-else>
@@ -326,9 +326,9 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           v-if="latestJob"
           role="search"
           aria-label="Build history"
-          class="history-filter"
+          class="history-filter control-row"
           @submit.prevent="readHistory()"
-          ><label
+          ><label class="control-field"
             >Commit
             <input
               v-model.trim="commitDraft"
@@ -344,7 +344,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           v-else-if="history && !history.length"
           >No matching builds</p
         >
-        <details v-for="job in visibleHistory" :key="job.deploymentId" style="margin-top: 8px">
+        <details v-for="job in visibleHistory" :key="job.deploymentId" class="history-job">
           <summary class="mono"
             >{{ job.commitSha.slice(0, 8) }} · {{ job.status }} ·
             {{ formatGitTimestamp(job.createdAt) }}</summary
@@ -381,10 +381,9 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
 
 <style scoped>
 .history-filter {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
   margin: 12px 0;
+}
+.history-job {
+  margin-top: 8px;
 }
 </style>

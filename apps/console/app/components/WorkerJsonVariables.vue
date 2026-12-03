@@ -70,8 +70,11 @@ async function save(activate: boolean) {
 }
 </script>
 <template>
-  <section class="card json-card" aria-label="JSON variables">
-    <strong>JSON variables</strong>
+  <section class="card pnl" aria-label="JSON variables">
+    <header class="pnl-h"
+      ><h3 class="pnl-t">JSON variables</h3
+      ><span class="pnl-sub">Structured values bound to this Worker</span></header
+    >
     <template v-if="version">
       <JsonVariableEditor
         :key="resetCount"
@@ -80,10 +83,10 @@ async function save(activate: boolean) {
         @change="updateDraft"
         @editing="editing = $event"
       />
-      <p v-if="cannotActivate" role="status"
+      <p v-if="cannotActivate" class="pnl-note" role="status"
         >This cell supports saving JSON variables as a candidate only.</p
       >
-      <div v-if="updated" class="actions">
+      <div v-if="updated" class="pnl-acts jv-actions">
         <UiButton size="sm" :disabled="busy" @click="reset">Discard changes</UiButton>
         <UiButton size="sm" :disabled="editing || busy || version !== base" @click="save(false)"
           >Save version</UiButton
@@ -96,26 +99,25 @@ async function save(activate: boolean) {
           >Deploy changes</UiButton
         >
       </div>
-      <p v-if="savedVersion" role="status"
+      <p v-if="savedVersion" class="pnl-note" role="status"
         >Saved version <code>{{ savedVersion }}</code></p
       >
-      <p v-if="error || version !== base" role="alert"
+      <p v-if="error || version !== base" role="alert" class="jv-alert"
         >{{ error || 'Active version changed.' }}
         <UiButton size="sm" @click="reload">Reload variables</UiButton></p
       >
     </template>
-    <p v-else class="muted">Add JSON variables in the first deployment.</p>
+    <p v-else class="pnl-empty">Add JSON variables in the first deployment.</p>
   </section>
 </template>
 <style scoped>
-.json-card {
-  padding: 16px;
-  display: grid;
-  gap: 12px;
-}
-.actions {
-  display: flex;
-  gap: 8px;
+.jv-actions {
   justify-content: flex-end;
+}
+.jv-alert {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 </style>

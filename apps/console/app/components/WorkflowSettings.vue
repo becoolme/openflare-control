@@ -107,10 +107,10 @@ async function save() {
   <Teleport to="body"
     ><div class="dlg-backdrop" @click.self="!busy && emit('close')">
       <section class="dlg workflow-form" role="dialog" aria-modal="true" :aria-label="title">
-        <h2>{{ title }}</h2>
-        <form @submit.prevent="save">
-          <fieldset :disabled="loading || busy">
-            <label
+        <h2 class="dlg-t">{{ title }}</h2>
+        <form class="wf-form" @submit.prevent="save">
+          <fieldset class="wf-fields" :disabled="loading || busy">
+            <label class="control-field wf-wide"
               >Worker
               <input v-if="existing" aria-label="Worker" :value="owner" readonly />
               <select v-else aria-label="Worker" v-model="owner" required
@@ -120,7 +120,7 @@ async function save() {
                 ></select
               ></label
             >
-            <label
+            <label class="control-field"
               >Workflow name
               <input
                 v-model.trim="name"
@@ -130,17 +130,20 @@ async function save() {
                 pattern="[A-Za-z0-9_\-]{1,64}"
                 placeholder="order-pipeline"
             /></label>
-            <label>Binding name <input v-model="binding" required maxlength="64" /></label>
-            <label
+            <label class="control-field"
+              >Binding name <input v-model="binding" class="mono" required maxlength="64"
+            /></label>
+            <label class="control-field"
               >Class name
               <input
                 v-model.trim="className"
+                class="mono"
                 required
                 maxlength="64"
                 pattern="[A-Za-z_$][A-Za-z0-9_$]{0,63}"
                 placeholder="OrderPipeline"
             /></label>
-            <label
+            <label class="control-field"
               >Class exported by
               <select aria-label="Class exported by" v-model="target"
                 ><option value="">This Worker</option
@@ -149,24 +152,28 @@ async function save() {
                 }}</option></select
               ></label
             >
-            <details
+            <details class="wf-more wf-wide"
               ><summary>Limits and retention</summary>
-              <label>Step limit <input v-model="steps" type="number" min="1" max="100000" /></label>
-              <label
-                >Concurrency limit <input v-model="concurrency" type="number" min="1" max="4500"
-              /></label>
-              <template v-if="!target">
-                <label
-                  >Successful run retention <input v-model.trim="success" placeholder="7 days"
+              <div class="wf-fields wf-more-body">
+                <label class="control-field"
+                  >Step limit <input v-model="steps" type="number" min="1" max="100000"
                 /></label>
-                <label
-                  >Failed run retention <input v-model.trim="failure" placeholder="30 days"
+                <label class="control-field"
+                  >Concurrency limit <input v-model="concurrency" type="number" min="1" max="4500"
                 /></label>
-              </template>
+                <template v-if="!target">
+                  <label class="control-field"
+                    >Successful run retention <input v-model.trim="success" placeholder="7 days"
+                  /></label>
+                  <label class="control-field"
+                    >Failed run retention <input v-model.trim="failure" placeholder="30 days"
+                  /></label>
+                </template>
+              </div>
             </details>
           </fieldset>
           <p v-if="error" role="alert">{{ error }}</p>
-          <footer
+          <footer class="wf-foot"
             ><UiButton type="button" :disabled="busy" @click="emit('close')">Cancel</UiButton>
             <UiButton type="submit" variant="primary" :disabled="loading || busy || !selected">{{
               existing ? 'Save' : 'Create'
@@ -179,30 +186,56 @@ async function save() {
 </template>
 <style scoped>
 .workflow-form {
-  padding: 18px;
-  width: min(440px, 95vw);
+  padding: 20px;
+  width: min(520px, 95vw);
   max-height: 85vh;
   overflow: auto;
 }
-.workflow-form h2 {
-  font-size: 16px;
-  margin: 0 0 10px;
+.workflow-form .dlg-t {
+  margin: 0 0 14px;
 }
-fieldset {
+.wf-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.wf-fields {
   display: grid;
-  gap: 8px;
-  border: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
   padding: 0;
+  border: 0;
 }
-label {
-  display: grid;
-  gap: 4px;
-  margin: 4px 0;
+.wf-fields input,
+.wf-fields select {
+  width: 100%;
+  box-sizing: border-box;
 }
-footer {
+.wf-wide {
+  grid-column: 1 / -1;
+}
+.wf-more > summary {
+  margin-bottom: 12px;
+  font-size: 12.5px;
+}
+.wf-more-body {
+  padding: 12px 14px;
+  border: 1px solid var(--b1);
+  border-radius: 10px;
+  background: var(--s2);
+}
+.wf-foot {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
-  margin-top: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--b1);
+}
+@media (max-width: 520px) {
+  .wf-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

@@ -64,42 +64,48 @@ watch(mode, () => {
 onMounted(refresh)
 </script>
 <template>
-  <section class="card cache-purge">
-    <header
-      ><h2 class="h2">Workers Cache</h2
-      ><UiButton size="sm" :disabled="busy" @click="refresh">Refresh</UiButton></header
+  <section class="card pnl cache-purge">
+    <header class="pnl-h"
+      ><h3 class="pnl-t">Workers Cache</h3><span class="pnl-sub">Purge cached responses</span>
+      <div class="pnl-acts"
+        ><UiButton size="sm" :disabled="busy" @click="refresh"
+          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+        ></div
+      ></header
     >
-    <div v-if="!worker" class="controls">
-      <label
-        >Team {{ team }} ·
-        <select v-model="mode" :disabled="confirming"
-          ><option value="tags">Tags</option
-          ><option value="pathPrefix">Path prefix</option
-          ><option value="all">All entries</option></select
-        ></label
-      >
-      <input
-        v-if="mode !== 'all'"
-        v-model="input"
-        :disabled="confirming"
-        :aria-label="mode"
-        :placeholder="mode === 'tags' ? 'static, images' : '/assets/'"
-      />
-    </div>
-    <div class="controls">
+    <div class="pnl-form control-row">
+      <template v-if="!worker">
+        <label class="control-field"
+          >Team {{ team }}
+          <select v-model="mode" :disabled="confirming"
+            ><option value="tags">Tags</option
+            ><option value="pathPrefix">Path prefix</option
+            ><option value="all">All entries</option></select
+          ></label
+        >
+        <input
+          v-if="mode !== 'all'"
+          v-model="input"
+          :disabled="confirming"
+          :aria-label="mode"
+          :placeholder="mode === 'tags' ? 'static, images' : '/assets/'"
+        />
+      </template>
       <template v-if="confirming"
-        ><span
+        ><span class="cp-confirm"
           >Purge
           {{
             worker ? team + '/' + worker : team + ' · ' + (mode === 'all' ? 'all entries' : input)
           }}?</span
         >
-        <UiButton :disabled="action.pending.value" size="sm" @click="purge">Confirm purge</UiButton>
+        <UiButton variant="primary" class="danger" :disabled="action.pending.value" @click="purge"
+          >Confirm purge</UiButton
+        >
         <UiButton size="sm" @click="confirming = false">Cancel</UiButton></template
       >
       <UiButton
         v-else
-        size="sm"
+        variant="primary"
         :disabled="action.pending.value || (!worker && mode !== 'all' && !input.trim())"
         @click="confirming = true"
         >Purge cache</UiButton
@@ -119,27 +125,24 @@ onMounted(refresh)
             op.target.pathPrefix ??
             'All team entries'
           }}</td
-          ><td>{{ op.status }} {{ op.error }}</td></tr
+          ><td
+            ><UiBadge
+              :tone="op.status === 'DONE' ? 'ok' : op.status === 'FAILED' ? 'err' : 'warn'"
+              dot
+              >{{ op.status }}</UiBadge
+            >
+            {{ op.error }}</td
+          ></tr
         ></tbody
       >
     </table>
+    <p v-else class="pnl-empty">No purges yet.</p>
   </section>
 </template>
 <style scoped>
-.cache-purge {
-  padding: 14px 16px;
-}
-.cache-purge header,
-.controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.cache-purge header {
-  justify-content: space-between;
-}
-.controls {
-  margin: 10px 0;
+.cp-confirm {
+  align-self: center;
+  color: var(--t1);
+  font-size: 13px;
 }
 </style>

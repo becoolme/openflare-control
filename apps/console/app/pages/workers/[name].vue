@@ -168,7 +168,7 @@ async function submitDelete() {
 </script>
 
 <template><div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
-    <div v-if="pending && !detail" class="muted" style="padding: 30px 0">Loading worker…</div>
+    <UiSkeletonPage v-if="pending && !detail" label="Loading worker…" />
     <div v-else-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Worker not found</h1>
       <p class="muted" style="font-size: 13.5px">No worker named <span class="mono">{{ name }}</span> exists on cell <span class="mono">{{ activeCell }}</span>. It may have been deleted.</p>

@@ -139,7 +139,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
       <p class="muted" style="font-size: 13.5px">No Hyperdrive config named <span class="mono">{{ hname }}</span> on this cell.</p>
       <NuxtLink to="/hyperdrive" style="color: var(--accent); font-size: 13.5px">← Back to Hyperdrive</NuxtLink>
     </div>
-    <p v-else-if="!hd && !loadError" class="muted" style="font-size: 13.5px">Loading…</p>
+    <UiSkeletonPage v-else-if="!hd && !loadError" :tiles="3" :cards="1" />
     <template v-else-if="hd">
       <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
         <div style="min-width: 0">
@@ -211,7 +211,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
           <thead><tr><th>Worker</th><th>Team</th><th>Binding</th><th>Version</th></tr></thead>
           <tbody>
             <tr v-if="workersError"><td colspan="4" style="padding: 18px; color: var(--err)">{{ workersError }}</td></tr>
-            <tr v-else-if="!workers"><td colspan="4" class="muted" style="padding: 18px">Loading…</td></tr>
+            <UiSkeletonRows v-else-if="!workers" :cols="4" />
             <tr v-else-if="workers.length === 0"><td colspan="4" class="muted" style="padding: 18px">No Worker version binds this config yet.</td></tr>
             <tr v-for="w in workers ?? []" :key="w.workerId">
               <td><div class="nm"><NuxtLink :to="workerPath(w)">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workerId }}</div></td>

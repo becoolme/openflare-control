@@ -85,7 +85,7 @@ watch([team, selected], () => {
 <template>
   <details class="card members" @toggle="toggle"
     ><summary
-      ><UiIcon name="chevr" :size="14" class="tm-caret" /><span class="tm-ttl"
+      ><span class="tm-ttl"
         ><span class="tm-title">Team members</span
         ><span class="muted tm-sub">Console logins and the role each one holds per team</span></span
       ><UiBadge v-if="loaded" tone="neu">{{ members.length }}</UiBadge></summary
@@ -206,21 +206,10 @@ watch([team, selected], () => {
   padding: 0;
 }
 summary {
-  list-style: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
   padding: 14px 16px;
 }
-summary::-webkit-details-marker {
-  display: none;
-}
-.tm-caret {
-  color: var(--t3);
-  transition: transform 0.15s ease;
-}
-.members[open] .tm-caret {
-  transform: rotate(90deg);
+.members[open] > summary {
+  margin-bottom: 0;
 }
 .tm-ttl {
   display: flex;

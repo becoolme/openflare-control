@@ -4,7 +4,7 @@ const base = computed(
   () =>
     `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.database)}/migrations`
 )
-const { data, error, refresh } = await useAsyncData(
+const { data, error, refresh } = useLazyAsyncData(
   () => base.value,
   () =>
     consoleApi<{
@@ -44,32 +44,52 @@ async function apply() {
 </script>
 
 <template>
-  <section class="card" style="padding: 16px; display: grid; gap: 10px">
-    <div><strong>Migrations</strong> <UiButton size="sm" @click="refresh()">Refresh</UiButton></div>
-    <form style="display: flex; gap: 8px" @submit.prevent="apply">
+  <section class="card pnl">
+    <header class="pnl-h"
+      ><h3 class="pnl-t">Migrations</h3
+      ><span class="pnl-sub">Apply a .sql file to this database (max 1 MiB)</span>
+      <div class="pnl-acts"
+        ><UiButton size="sm" @click="refresh()"
+          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+        ></div
+      ></header
+    >
+    <form class="pnl-form control-row" @submit.prevent="apply">
       <input
         ref="input"
         type="file"
         accept=".sql,text/plain"
         aria-label="Migration SQL file"
+        style="flex: 1"
         @change="file = ($event.target as HTMLInputElement).files?.[0] ?? null"
       />
-      <UiButton type="submit" :disabled="!file || action.pending.value">Apply migration</UiButton>
+      <UiButton variant="primary" type="submit" :disabled="!file || action.pending.value"
+        >Apply migration</UiButton
+      >
     </form>
-    <span v-if="note" role="status">{{ note }}</span>
-    <span v-if="error" role="alert">{{ error.message }}</span>
-    <table v-if="data" class="tbl"
+    <p v-if="note" class="pnl-note" role="status">{{ note }}</p>
+    <p v-if="error" role="alert">{{ error.message }}</p>
+    <table
+      v-if="data && (data.applied.length || data.pending.length || data.failed?.length)"
+      class="tbl"
+      ><thead
+        ><tr><th>Migration</th><th>Status</th><th>Detail</th></tr></thead
       ><tbody>
         <tr v-for="op in [...data.pending, ...(data.failed ?? [])]" :key="op.id"
           ><td class="mono">{{ op.id }}</td
-          ><td>{{ op.status }}</td
+          ><td
+            ><UiBadge :tone="op.status === 'FAILED' ? 'err' : 'warn'" dot>{{
+              op.status
+            }}</UiBadge></td
           ><td>{{ op.error }}</td></tr
         >
         <tr v-for="m in data.applied" :key="m.name"
           ><td class="mono">{{ m.name }}</td
-          ><td>Applied</td><td>{{ new Date(m.appliedAt).toLocaleString() }}</td></tr
+          ><td><UiBadge tone="ok" dot>Applied</UiBadge></td
+          ><td class="muted">{{ new Date(m.appliedAt).toLocaleString() }}</td></tr
         >
       </tbody></table
     >
+    <p v-else-if="data" class="pnl-empty">No migrations applied yet.</p>
   </section>
 </template>

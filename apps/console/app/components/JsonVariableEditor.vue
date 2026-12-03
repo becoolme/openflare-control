@@ -54,30 +54,35 @@ function remove(key: string) {
 <template>
   <fieldset class="json-editor" :disabled="disabled" aria-label="JSON variable editor">
     <div v-for="[key, value] in Object.entries(values)" :key="key" class="json-row">
-      <div
-        ><code>{{ key }}</code> <span class="dim">{{ kind(value) }}</span><pre>{{
-          JSON.stringify(value, null, 2)
-        }}</pre>
+      <div class="json-main">
+        <div class="json-head"
+          ><code>{{ key }}</code
+          ><UiBadge tone="neu">{{ kind(value) }}</UiBadge></div
+        >
+        <pre>{{ JSON.stringify(value, null, 2) }}</pre>
       </div>
-      <UiButton
-        type="button"
-        size="sm"
-        :aria-label="'Edit ' + key"
-        :disabled="editing"
-        @click="edit(key)"
-        >Edit</UiButton
-      >
-      <UiButton
-        type="button"
-        size="sm"
-        :aria-label="'Remove ' + key"
-        :disabled="editing"
-        @click="remove(key)"
-        >Remove</UiButton
-      >
+      <div class="pnl-acts">
+        <UiButton
+          type="button"
+          size="sm"
+          :aria-label="'Edit ' + key"
+          :disabled="editing"
+          @click="edit(key)"
+          >Edit</UiButton
+        >
+        <UiButton
+          type="button"
+          size="sm"
+          class="danger"
+          :aria-label="'Remove ' + key"
+          :disabled="editing"
+          @click="remove(key)"
+          >Remove</UiButton
+        >
+      </div>
     </div>
-    <div v-if="editing" class="json-fields">
-      <label
+    <div v-if="editing" class="json-fields pnl-form">
+      <label class="control-field"
         >Name
         <input
           v-model="name"
@@ -85,24 +90,34 @@ function remove(key: string) {
           aria-label="JSON variable name"
           :readonly="original !== null"
       /></label>
-      <label
+      <label class="control-field"
         >JSON value <textarea v-model="source" class="inp mono" rows="4" spellcheck="false" />
       </label>
       <p v-if="(name && keyError) || (source && parsed.error)" role="alert">{{
         (name && keyError) || parsed.error
       }}</p>
-      <output v-if="!parsed.error" aria-label="JSON preview"
-        ><span>{{ kind(parsed.value) }}</span
+      <output v-if="!parsed.error" class="json-preview" aria-label="JSON preview"
+        ><UiBadge tone="neu">{{ kind(parsed.value) }}</UiBadge
         ><pre>{{ JSON.stringify(parsed.value, null, 2) }}</pre>
       </output>
-      <div
+      <div class="pnl-acts json-acts"
         ><UiButton type="button" size="sm" @click="close">Cancel edit</UiButton>
-        <UiButton type="button" size="sm" :disabled="!!keyError || !!parsed.error" @click="apply"
+        <UiButton
+          type="button"
+          size="sm"
+          variant="primary"
+          :disabled="!!keyError || !!parsed.error"
+          @click="apply"
           >Apply variable</UiButton
         ></div
       >
     </div>
-    <UiButton v-else type="button" size="sm" @click="edit(null)">Add JSON variable</UiButton>
+    <p v-else-if="!Object.keys(values).length" class="pnl-empty json-empty"
+      >No JSON variables yet.</p
+    >
+    <UiButton v-if="!editing" type="button" size="sm" @click="edit(null)"
+      >Add JSON variable</UiButton
+    >
   </fieldset>
 </template>
 
@@ -110,7 +125,7 @@ function remove(key: string) {
 .json-editor,
 .json-fields {
   display: grid;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 .json-editor {
@@ -121,22 +136,48 @@ function remove(key: string) {
 }
 .json-row {
   display: flex;
-  align-items: start;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 10px;
   width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--b1);
+  border-radius: 10px;
+  background: var(--s1);
 }
-.json-row > div {
+.json-main {
   flex: 1;
   min-width: 0;
+}
+.json-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.json-row .pnl-acts {
+  margin-left: 0;
+  flex: none;
 }
 .json-fields {
   width: 100%;
 }
-.json-fields label {
+.json-fields textarea,
+.json-fields input {
+  width: 100%;
+}
+.json-acts {
+  justify-content: flex-end;
+}
+.json-empty {
+  width: 100%;
+  padding: 6px 0;
+}
+.json-preview {
   display: grid;
-  gap: 4px;
+  gap: 6px;
+  justify-items: start;
 }
 pre {
+  margin: 6px 0 0;
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

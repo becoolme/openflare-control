@@ -23,7 +23,7 @@ const bindings = computed<BindingInfo[]>(() => {
 
 /* resourceId → detail-link resolution. KV/R2/SERVICE key directly; D1 and
  * queue bindings carry generated ids, resolved through the resource lists. */
-const { data: d1List } = await useAsyncData(
+const { data: d1List } = useLazyAsyncData(
   () => `d1-for-bindings:${activeCell.value}`,
   () =>
     activeCell.value
@@ -33,7 +33,7 @@ const { data: d1List } = await useAsyncData(
       : Promise.resolve({ databases: [] }),
   { watch: [activeCell] }
 )
-const { data: queueList } = await useAsyncData(
+const { data: queueList } = useLazyAsyncData(
   () => `queues-for-bindings:${activeCell.value}`,
   () =>
     activeCell.value
@@ -89,7 +89,7 @@ const permissions = (b: BindingInfo) =>
 </script>
 
 <template>
-  <div v-if="pending && !detail" class="muted" style="padding: 20px 0">Loading…</div>
+  <UiSkeletonPage v-if="pending && !detail"/>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
     <section class="card" style="padding: 16px">
       <div class="ch-h"><span class="t">Bindings</span><span class="muted" style="font-size: 12.5px">{{ bindings.length }} on the active version</span></div>

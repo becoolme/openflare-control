@@ -112,7 +112,7 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
             </tr>
           </thead>
           <tbody>
-            <tr v-if="props.pending"><td colspan="6" class="muted">Loading…</td></tr>
+            <UiSkeletonRows v-if="props.pending" :cols="6" />
             <tr v-else-if="props.detail.promotions.length === 0">
               <td colspan="6" class="muted">No promotions yet.</td>
             </tr>

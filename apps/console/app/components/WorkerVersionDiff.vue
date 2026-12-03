@@ -64,50 +64,56 @@ const differences = computed(() => {
 })
 </script>
 <template>
-  <details class="version-diff">
+  <details class="card version-diff">
     <summary>Compare versions</summary>
-    <label
-      >From
-      <select v-model="from"
-        ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></select
-      ></label
-    >
-    <label
-      >To
-      <select v-model="to"
-        ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></select
-      ></label
-    >
-    <p v-if="!differences.length">No configuration or bundle changes</p>
-    <table v-else class="tbl">
-      <thead
-        ><tr><th>Field</th><th>From</th><th>To</th></tr></thead
-      >
-      <tbody
-        ><tr v-for="row in differences" :key="row.key"
-          ><th scope="row">{{ row.key }}</th
-          ><td>
-            <pre>{{ row.before }}</pre></td
-          ><td>
-            <pre>{{ row.after }}</pre>
-          </td></tr
-        ></tbody
-      >
-    </table>
+    <div class="vd-body">
+      <div class="control-row">
+        <label class="control-field"
+          >From
+          <select v-model="from"
+            ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></select
+          ></label
+        >
+        <label class="control-field"
+          >To
+          <select v-model="to"
+            ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></select
+          ></label
+        >
+      </div>
+      <p v-if="!differences.length" class="pnl-empty">No configuration or bundle changes</p>
+      <table v-else class="tbl">
+        <thead
+          ><tr><th>Field</th><th>From</th><th>To</th></tr></thead
+        >
+        <tbody
+          ><tr v-for="row in differences" :key="row.key"
+            ><th scope="row" class="mono">{{ row.key }}</th
+            ><td>
+              <pre>{{ row.before }}</pre></td
+            ><td>
+              <pre>{{ row.after }}</pre>
+            </td></tr
+          ></tbody
+        >
+      </table>
+    </div>
   </details>
 </template>
 <style scoped>
 .version-diff {
-  padding: 12px 16px;
+  padding: 14px 16px;
   overflow-x: auto;
 }
-.version-diff label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 8px 12px 8px 0;
+.vd-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 .version-diff pre {
+  margin: 0;
+  font-family: 'Geist Mono', monospace;
+  font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-width: 10rem;
