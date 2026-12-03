@@ -28,6 +28,8 @@ const { data, pending, error, refresh } = await useAsyncData(
 )
 const items = computed(() => data.value?.hyperdrives ?? [])
 
+const hyperdrivePath = (h: HyperdriveRow) => `/hyperdrive/${encodeURIComponent(h.name)}?id=${encodeURIComponent(h.hyperdrive_id)}`
+
 const query = ref('')
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -101,14 +103,14 @@ async function rotate() {
   ), { success: 'Credentials saved' })
   if (result !== undefined) { rotateOpen.value = false; await refresh() }
 }
-const rowActions = [{ key: 'rotate', label: 'Rotate credentials', icon: 'key' }, { key: 'delete', label: 'Delete', icon: 'trash', danger: true }]
+const rowActions = [{ key: 'open', label: 'Open', icon: 'chev' }, { key: 'rotate', label: 'Rotate credentials', icon: 'key' }, { key: 'delete', label: 'Delete', icon: 'trash', danger: true }]
 const router = useRouter()
 const confirmDelete = ref(false)
 function pickRowAction(key: string) {
   const it = rowMenu.item
   rowMenu.open = false
   if (!it) return
-  
+  if (key === 'open') void router.push(hyperdrivePath(it))
   if (key === 'rotate') rotateOpen.value = true
   if (key === 'delete') confirmDelete.value = true
 }
@@ -148,14 +150,14 @@ async function submitDelete() {
           <tr v-if="pending && !data"><td colspan="8" class="muted" style="padding: 18px">Loading…</td></tr>
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="8" class="muted" style="padding: 18px">No hyperdrive configs — create one above.</td></tr>
-          <tr v-for="h in filtered" :key="h.hyperdrive_id" @contextmenu="openRowMenu($event, h)">
-            <td><div class="nm">{{ h.name }}</div><div class="sm">{{ h.hyperdrive_id }}</div></td>
+          <UiLinkRow v-for="h in filtered" :key="h.hyperdrive_id" :to="hyperdrivePath(h)" @contextmenu="openRowMenu($event, h)">
+            <td><div class="nm"><NuxtLink :to="hyperdrivePath(h)">{{ h.name }}</NuxtLink></div><div class="sm">{{ h.hyperdrive_id }}</div></td>
             <td class="mono sm">{{ h.origin }}</td>
             <td><span class="wk">{{ h.team_id }}</span></td>
             <td><UiBadge :tone="h.credentialConfigured ? 'ok' : 'warn'">{{ h.credentialConfigured ? 'configured' : 'missing' }}</UiBadge></td>
             <td><UiBadge :tone="h.caching ? 'ok' : 'neu'">{{ h.caching ? 'requested' : 'off' }}</UiBadge></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, h)" /></td>
-          </tr>
+          </UiLinkRow>
         </tbody>
       </table>
     </section>
