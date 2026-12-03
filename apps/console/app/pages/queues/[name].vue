@@ -153,7 +153,7 @@ watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.v
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Queue not found</h1>
       <p class="muted" style="font-size: 13.5px">No queue named <span class="mono">{{ qname }}</span> on this cell.</p>
-      <NuxtLink to="/queues" style="color: var(--accent); font-size: 13.5px">← Back to queues</NuxtLink>
+      <NuxtLink to="/queues" style="color: var(--link); font-size: 13.5px">← Back to queues</NuxtLink>
     </div>
     <template v-else-if="queue">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">

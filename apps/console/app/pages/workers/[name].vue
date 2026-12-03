@@ -172,7 +172,7 @@ async function submitDelete() {
     <div v-else-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Worker not found</h1>
       <p class="muted" style="font-size: 13.5px">No worker named <span class="mono">{{ name }}</span> exists on cell <span class="mono">{{ activeCell }}</span>. It may have been deleted.</p>
-      <NuxtLink to="/workers" style="color: var(--accent); font-size: 13.5px">← Back to workers</NuxtLink>
+      <NuxtLink to="/workers" style="color: var(--link); font-size: 13.5px">← Back to workers</NuxtLink>
     </div>
     <div v-else-if="error" style="padding: 30px 0; color: var(--err)">{{ error }}</div>
 

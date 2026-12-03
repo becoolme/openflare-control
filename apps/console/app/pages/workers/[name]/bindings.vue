@@ -101,7 +101,7 @@ const permissions = (b: BindingInfo) =>
             <td><div class="nm mono">{{ b.name }}</div></td>
             <td><span class="muted" style="font-size: 12.5px">{{ b.type }}</span></td>
             <td>
-              <NuxtLink v-if="linkFor(b)" :to="linkFor(b)!" style="color: var(--accent); font-size: 13px">{{ resourceLabel(b) }}</NuxtLink>
+              <NuxtLink v-if="linkFor(b)" :to="linkFor(b)!" style="color: var(--link); font-size: 13px">{{ resourceLabel(b) }}</NuxtLink>
               <span v-else class="mono" style="font-size: 12.5px">{{ resourceLabel(b) }}</span>
             </td>
             <td><span class="muted mono" style="font-size: 12px">{{ permissions(b) }}</span></td>

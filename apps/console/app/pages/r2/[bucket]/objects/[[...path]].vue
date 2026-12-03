@@ -165,8 +165,8 @@ const crumbsPath = computed(() => {
         <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="r2" />R2 bucket</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ bucket }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13px; display: flex; gap: 6px; align-items: center">
-          <NuxtLink :to="`/r2/${encodeURIComponent(bucket)}/objects`" style="color: var(--accent)">root</NuxtLink>
-          <template v-for="c in crumbsPath" :key="c.to">/ <NuxtLink :to="c.to" style="color: var(--accent)">{{ c.label }}</NuxtLink></template>
+          <NuxtLink :to="`/r2/${encodeURIComponent(bucket)}/objects`" style="color: var(--link)">root</NuxtLink>
+          <template v-for="c in crumbsPath" :key="c.to">/ <NuxtLink :to="c.to" style="color: var(--link)">{{ c.label }}</NuxtLink></template>
         </p>
       </div>
       <UiButton variant="primary" @click="file = null; uploadKey = ''; uploadText = ''; customMetadata = ''; uploadOpen = true"><UiIcon name="upload" />Upload object</UiButton>
@@ -188,11 +188,11 @@ const crumbsPath = computed(() => {
           <tr v-else-if="objects.length === 0 && folders.length === 0"><td colspan="4" class="muted" style="padding: 16px">Empty here — upload the first object.</td></tr>
           <tr v-for="f in folders" :key="f">
             <td colspan="4">
-              <NuxtLink :to="`/r2/${encodeURIComponent(bucket)}/objects/${f.split('/').filter(Boolean).map(encodeURIComponent).join('/')}`" class="mono" style="color: var(--accent)"><UiIcon name="layers" :size="12" /> {{ f.replace(prefixPath, '') }}</NuxtLink>
+              <NuxtLink :to="`/r2/${encodeURIComponent(bucket)}/objects/${f.split('/').filter(Boolean).map(encodeURIComponent).join('/')}`" class="mono" style="color: var(--link)"><UiIcon name="layers" :size="12" /> {{ f.replace(prefixPath, '') }}</NuxtLink>
             </td>
           </tr>
           <tr v-for="o in objects" :key="o.key">
-            <td><a href="#" class="mono" style="color: var(--accent)" @click.prevent="viewObject(o.key)">{{ o.key.replace(prefixPath, '') }}</a></td>
+            <td><a href="#" class="mono" style="color: var(--link)" @click.prevent="viewObject(o.key)">{{ o.key.replace(prefixPath, '') }}</a></td>
             <td class="num dim" style="text-align: right"><UiNum :value="o.size" kind="bytes" /></td>
             <td class="sm">{{ o.httpMetadata?.contentType ?? o.contentType ?? '—' }}</td>
             <td style="text-align: right"><UiButton variant="secondary" size="sm" @click="confirmDelete = o.key">Delete</UiButton></td>

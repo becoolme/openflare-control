@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — fix: backup download in the all-in-one deployment
+
+The plane container now mounts `backup-data` read-only at `PLANE_BACKUP_DIR`
+(`/backups-ro`). Before this, the plane had the env var but not the volume, so
+every console "download" link returned 409 `VRT_BACKUP_FILE_MISSING`. Existing
+installs pick it up on the next `docker compose up -d`.
+
 ## Unreleased — `of login` through the console origin
 
 The plane's management API stays on loopback, so a remote `of` could not
