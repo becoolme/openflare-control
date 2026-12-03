@@ -192,12 +192,21 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     }
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
-    await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
-    // A fresh context has no localStorage, so settings re-offers the one-time
-    // "Update complete" celebration after the updater test; dismiss it so its
-    // backdrop doesn't swallow later clicks.
-    const celebration = page.getByRole('alertdialog', { name: 'Update complete' })
-    if (await celebration.isVisible()) {
+    // no `networkidle`: the settings page polls the updater job, so network
+    // silence never comes. The SPA is client-rendered, so wait for `<main>`
+    // (present only once Vue has mounted) and let the tests' explicit waits
+    // do the fine-grained synchronization.
+    await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 20_000 })
+    await page.getByRole('main').first().waitFor()
+    // A fresh context has no localStorage, so once an upgrade job has
+    // succeeded the settings page deterministically re-offers the one-time
+    // "Update complete" celebration as soon as its status fetch lands;
+    // dismiss it so its backdrop doesn't swallow later clicks. (A one-shot
+    // isVisible check would race the fetch — the dialog renders a beat after
+    // the page shell.)
+    if (path.startsWith('/settings') && updater.state.job?.status === 'SUCCEEDED') {
+      const celebration = page.getByRole('alertdialog', { name: 'Update complete' })
+      await celebration.waitFor({ state: 'visible' })
       await celebration.getByRole('button', { name: 'Later' }).click()
       await celebration.waitFor({ state: 'hidden' })
     }

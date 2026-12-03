@@ -107,7 +107,12 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     ])
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
-    await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
+    // no `networkidle`: pages that poll never reach network silence. The SPA
+    // is client-rendered, so wait for `<main>` (present only once Vue has
+    // mounted) and let the tests' explicit waits do the fine-grained
+    // synchronization.
+    await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 20_000 })
+    await page.getByRole('main').first().waitFor()
     return page
   }
 
@@ -226,7 +231,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await dialog.getByRole('button', { name: 'Create and deploy' }).click()
     await dialog.waitFor({ state: 'detached', timeout: 20_000 })
 
-    await page.goto('/containers', { waitUntil: 'networkidle' })
+    await page.goto('/containers', { waitUntil: 'domcontentloaded' })
     const row = page.locator(`[data-container="${team}:box:Sandbox"]`)
     await expect.poll(() => row.count(), T).toBe(1)
     expect(await row.innerText()).toContain('nginx')

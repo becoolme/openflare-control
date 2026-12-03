@@ -205,7 +205,12 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
-    await page.goto(origin + path, { waitUntil: 'networkidle', timeout: 20_000 })
+    // no `networkidle`: pages that poll never reach network silence. The SPA
+    // is client-rendered, so wait for `<main>` (present only once Vue has
+    // mounted) and let the tests' explicit waits do the fine-grained
+    // synchronization.
+    await page.goto(origin + path, { waitUntil: 'domcontentloaded', timeout: 20_000 })
+    await page.getByRole('main').first().waitFor()
     return page
   }
   const shown = (l: Locator, timeout = 15_000) => l.first().waitFor({ state: 'visible', timeout })
@@ -550,7 +555,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await expect
       .poll(async () => (await listD1()).map((d) => d.name), { timeout: 10_000 })
       .not.toContain(`gamma-db-${suffix}`)
-    await page.reload({ waitUntil: 'networkidle' })
+    await page.reload({ waitUntil: 'domcontentloaded' })
     await shown(rowOf(`alpha-db-${suffix}`))
     expect(await rowOf(`gamma-db-${suffix}`).count()).toBe(0)
   }, 60_000)
