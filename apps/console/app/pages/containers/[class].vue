@@ -44,7 +44,7 @@ const route = useRoute()
 const { activeCell } = useCellSelection()
 const className = computed(() => decodeURIComponent(String(route.params.class ?? '')))
 const owner = computed(() => (typeof route.query.workerId === 'string' ? route.query.workerId : ''))
-const { data, pending, error } = await useAsyncData(
+const { data, pending, error } = useLazyAsyncData(
   () => `container:${activeCell.value}:${className.value}:${owner.value}`,
   async () => {
     if (!activeCell.value) return { detail: null, problem: null as null | { status: number; message: string } }
@@ -97,7 +97,7 @@ const imageSummary = (d: Declaration | null) => {
       </div>
     </div>
 
-    <section v-if="pending && !data" class="card muted" style="padding: 16px 18px">Loading container…</section>
+    <UiSkeletonPage v-if="pending && !data" label="Loading container…" />
     <section v-else-if="error" class="card" style="padding: 16px 18px; color: var(--err)">{{ error.message }}</section>
     <section v-else-if="problem" class="card" style="padding: 16px 18px" role="status" data-problem>
       <div style="font-weight: 600">{{ problem.status === 409 ? 'Several workers declare this class' : 'Container not found' }}</div>

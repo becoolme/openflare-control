@@ -168,102 +168,153 @@ async function submit(apply: boolean) {
 
 <template>
   <details class="card migrations" @toggle="toggle">
-    <summary>Durable Object migrations</summary>
-    <fieldset class="control-row" :disabled="busy || loading">
-      <label class="control-field"
-        >Operation
-        <select v-model="mode"
-          ><option
-            v-for="v in ['Create SQLite class', 'Create KV class', 'Rename', 'Transfer', 'Delete']"
-            :key="v"
-            >{{ v }}</option
-          ></select
-        ></label
-      >
-      <label v-if="needSource" class="control-field"
-        >Source class
-        <select v-model="source"
-          ><option value="" disabled>Select a class</option
-          ><option
-            v-for="c in choices"
-            :key="c.workerId + ':' + c.className"
-            :value="c.workerId + ':' + c.className"
-            >{{ c.workerId }} / {{ c.className }}</option
-          ></select
-        ></label
-      >
-      <label v-if="mode !== 'Delete'" class="control-field"
-        >Target class <input v-model.trim="name" maxlength="128"
-      /></label>
-      <UiButton variant="primary" :disabled="!ready" @click="submit(false)"
-        >Preview migration</UiButton
-      >
-      <div v-if="preview" class="preview">
-        <strong>{{ describe(changes) }}</strong>
-        <div v-for="(list, label) in { Before: preview.before, After: preview.after }" :key="label">
-          {{ label }} · <span v-if="!list.length">No declarations</span>
-          <div v-for="c in list" :key="c.workerId + c.className"
-            ><code>{{ c.workerId }} / {{ c.className }}</code> ·
-            {{ c.enableSql ? 'SQLite' : 'KV' }} ·
-            {{ c.uniqueKey ? 'Existing storage key' : 'New storage key' }}</div
+    <summary
+      ><span>Durable Object migrations</span
+      ><span class="pnl-sub dm-hint">Create, rename, transfer or delete classes</span></summary
+    >
+    <div class="dm-body">
+      <fieldset class="pnl-form control-row dm-form" :disabled="busy || loading">
+        <label class="control-field"
+          >Operation
+          <select v-model="mode"
+            ><option
+              v-for="v in [
+                'Create SQLite class',
+                'Create KV class',
+                'Rename',
+                'Transfer',
+                'Delete',
+              ]"
+              :key="v"
+              >{{ v }}</option
+            ></select
+          ></label
+        >
+        <label v-if="needSource" class="control-field"
+          >Source class
+          <select v-model="source"
+            ><option value="" disabled>Select a class</option
+            ><option
+              v-for="c in choices"
+              :key="c.workerId + ':' + c.className"
+              :value="c.workerId + ':' + c.className"
+              >{{ c.workerId }} / {{ c.className }}</option
+            ></select
+          ></label
+        >
+        <label v-if="mode !== 'Delete'" class="control-field"
+          >Target class <input v-model.trim="name" maxlength="128"
+        /></label>
+        <UiButton variant="primary" :disabled="!ready" @click="submit(false)"
+          >Preview migration</UiButton
+        >
+        <div v-if="preview" class="preview">
+          <strong>{{ describe(changes) }}</strong>
+          <div
+            v-for="(list, label) in { Before: preview.before, After: preview.after }"
+            :key="label"
+            class="dm-state"
           >
+            {{ label }} · <span v-if="!list.length" class="pnl-sub">No declarations</span>
+            <div v-for="c in list" :key="c.workerId + c.className"
+              ><code>{{ c.workerId }} / {{ c.className }}</code> ·
+              {{ c.enableSql ? 'SQLite' : 'KV' }} ·
+              {{ c.uniqueKey ? 'Existing storage key' : 'New storage key' }}</div
+            >
+          </div>
+          <p v-if="mode === 'Delete'" class="pnl-note"
+            >Applying schedules deletion of the class and its stored objects.</p
+          >
+          <UiButton size="sm" :class="{ danger: mode === 'Delete' }" @click="submit(true)">{{
+            mode === 'Delete' ? 'Apply deletion' : 'Apply migration'
+          }}</UiButton>
         </div>
-        <p v-if="mode === 'Delete'"
-          >Applying schedules deletion of the class and its stored objects.</p
+      </fieldset>
+      <p v-if="error" role="alert">{{ error }}</p><p v-if="status" class="pnl-note" role="status">{{
+        status
+      }}</p>
+      <div class="pnl-h dm-history">
+        <h3 class="pnl-t">Migration history</h3>
+        <div class="pnl-acts"
+          ><UiButton size="sm" :disabled="busy || loading" @click="refresh()"
+            >Refresh history</UiButton
+          ></div
         >
-        <UiButton size="sm" @click="submit(true)">{{
-          mode === 'Delete' ? 'Apply deletion' : 'Apply migration'
-        }}</UiButton>
       </div>
-    </fieldset>
-    <p v-if="error" role="alert">{{ error }}</p><p v-if="status" role="status">{{ status }}</p>
-    <div class="ch-h history-heading">
-      <h3 class="h2">Migration history</h3>
-      <UiButton size="sm" :disabled="busy || loading" @click="refresh()">Refresh history</UiButton>
+      <p v-if="!history.length && !loading && !error" class="pnl-empty">No recorded migrations.</p>
+      <ul v-if="history.length" class="dm-list"
+        ><li v-for="entry in history" :key="entry.id">
+          {{ describe(entry.changes) }} · rev {{ entry.revision }} ·
+          <UiBadge tone="neu">{{ entry.ackStatus ?? 'No publication' }}</UiBadge> ·
+          {{ new Date(entry.createdAt).toLocaleString() }}
+          <NuxtLink
+            v-if="entry.workerId !== owner"
+            :to="workerPath({ teamId: team, name: entry.workerId.split(':')[1]! }, '/settings')"
+            >{{ entry.workerId }}</NuxtLink
+          >
+          <span v-if="entry.ackReason" class="pnl-sub">{{ entry.ackReason }}</span>
+        </li></ul
+      >
+      <div v-if="cursor" class="dm-more"
+        ><UiButton size="sm" :disabled="busy || loading" @click="refresh(true)"
+          >Older migrations</UiButton
+        ></div
+      >
     </div>
-    <p v-if="!history.length && !loading && !error" class="empty-history"
-      >No recorded migrations.</p
-    >
-    <ul v-if="history.length"
-      ><li v-for="entry in history" :key="entry.id">
-        {{ describe(entry.changes) }} · rev {{ entry.revision }} ·
-        {{ entry.ackStatus ?? 'No publication' }} · {{ new Date(entry.createdAt).toLocaleString() }}
-        <NuxtLink
-          v-if="entry.workerId !== owner"
-          :to="workerPath({ teamId: team, name: entry.workerId.split(':')[1]! }, '/settings')"
-          >{{ entry.workerId }}</NuxtLink
-        >
-        <span v-if="entry.ackReason">{{ entry.ackReason }}</span>
-      </li></ul
-    >
-    <UiButton v-if="cursor" size="sm" :disabled="busy || loading" @click="refresh(true)"
-      >Older migrations</UiButton
-    >
   </details>
 </template>
 <style scoped>
 .migrations {
   padding: 14px 16px;
 }
-.migrations fieldset {
-  border: 0;
-  margin: 0;
-  padding: 16px 0;
+.dm-hint {
+  margin-left: 2px;
+}
+.dm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dm-form {
   min-width: 0;
+  margin: 0;
 }
 .preview {
   display: grid;
   flex-basis: 100%;
   gap: 8px;
   justify-items: start;
-}
-.history-heading {
+  padding-top: 10px;
   border-top: 1px solid var(--b1);
-  padding-top: 12px;
 }
-.empty-history {
-  color: var(--t3);
+.dm-state {
+  color: var(--t2);
+  font-size: 12.5px;
+}
+.dm-history {
+  padding-top: 14px;
+  border-top: 1px solid var(--b1);
+}
+.dm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--t2);
   font-size: 13px;
-  margin: 8px 0 0;
+}
+.dm-list li {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--b1);
+}
+.dm-list li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.dm-more {
+  display: flex;
+  justify-content: center;
 }
 </style>

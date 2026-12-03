@@ -204,7 +204,7 @@ async function copyId() {
       <table class="tbl">
         <thead><tr><th>Key</th><th style="text-align: right">Size</th><th>Expiration</th><th style="width: 130px"></th></tr></thead>
         <tbody>
-          <tr v-if="listState === 'pending'"><td colspan="4" class="muted" style="padding: 16px">Listing keys…</td></tr>
+          <UiSkeletonRows v-if="listState === 'pending'" :cols="4" :rows="3" label="Listing keys…" />
           <tr v-else-if="listState === 'error'"><td colspan="4" style="padding: 16px; color: var(--err)">{{ listNote }}</td></tr>
           <tr v-else-if="keys.length === 0 && !nextCursor"><td colspan="4" class="muted" style="padding: 16px">No keys{{ appliedPrefix ? ` with prefix "${appliedPrefix}"` : '' }}.</td></tr>
           <tr v-for="k in keys" :key="k.name">

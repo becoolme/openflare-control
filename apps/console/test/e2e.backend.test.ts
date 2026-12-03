@@ -11,6 +11,7 @@
  * idempotently). Skipped otherwise so unit-test-only environments pass.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
@@ -77,8 +78,9 @@ maybe('console backend e2e (real plane + real console server)', () => {
       defaultWorkerDomain: 'workers.example.com',
     })
     planeServer = createServer((req, res) => {
-      app
-        .fetch(
+      // Hono returns a bare Response (not a Promise) for sync handlers like /healthz.
+      Promise.resolve(
+        app.fetch(
           new Request(`http://x${req.url}`, {
             method: req.method,
             headers: req.headers as never,
@@ -87,7 +89,8 @@ maybe('console backend e2e (real plane + real console server)', () => {
               : {}),
           })
         )
-        .then(async (r) => {
+      )
+        .then(async (r: Response) => {
           res.writeHead(r.status, Object.fromEntries(r.headers.entries()))
           if (r.body) {
             const buf = Buffer.from(await r.arrayBuffer())
@@ -166,6 +169,59 @@ maybe('console backend e2e (real plane + real console server)', () => {
   it('rejects unauthenticated requests (fail closed)', async () => {
     const res = await fetch(`http://127.0.0.1:${consolePort}/api/v1/cells`)
     expect(res.status).toBe(401)
+  })
+
+  it('serves `of login --browser --url <console>`: healthz, PKCE exchange, ofk_ bearer', async () => {
+    const base = `http://127.0.0.1:${consolePort}`
+    // CLI preflight: open, and never handed the admin credential.
+    const health = await fetch(`${base}/healthz`)
+    expect(health.status).toBe(200)
+    expect(await health.json()).toEqual({ ok: true })
+    // Only GET healthz and POST exchange are open; everything else stays gated.
+    expect((await fetch(`${base}/healthz`, { method: 'POST' })).status).toBe(401)
+    expect((await fetch(`${base}/api/v1/cli-auth/exchange`)).status).toBe(401)
+    expect(
+      (await fetch(`${base}/api/v1/cli-auth/approve`, { method: 'POST', body: '{}' })).status
+    ).toBe(401)
+
+    // Approve as the console admin would (the console injects the master token).
+    const verifier = 'w'.repeat(64)
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const approve = await fetch(`${base}/api/v1/cli-auth/approve`, {
+      method: 'POST',
+      headers: {
+        authorization: AUTH,
+        'x-openflare-console-request': '1',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ challenge, label: 'of on e2e' }),
+    })
+    expect(approve.status).toBe(200)
+    const { code } = (await approve.json()).data
+
+    // Exchange without any console credential; a forged one must not matter.
+    const exchange = (body: unknown) =>
+      fetch(`${base}/api/v1/cli-auth/exchange`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: AUTH },
+        body: JSON.stringify(body),
+      })
+    const ex = await exchange({ code, verifier })
+    expect(ex.status).toBe(200)
+    const token: string = (await ex.json()).data.token
+    expect(token).toMatch(/^ofk_[0-9a-f]{48}$/)
+    expect((await exchange({ code, verifier })).status).toBe(400) // one-time
+
+    // The issued key works through the console origin...
+    const cells = await fetch(`${base}/api/v1/cells`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    expect(cells.status).toBe(200)
+    // ...and an unknown ofk_ key is rejected by the plane, not upgraded to admin.
+    const forged = await fetch(`${base}/api/v1/cells`, {
+      headers: { authorization: `Bearer ofk_${'0'.repeat(48)}` },
+    })
+    expect(forged.status).toBe(401)
   })
 
   it('requires the console CSRF header for proxied management mutations only', async () => {

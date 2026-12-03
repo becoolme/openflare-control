@@ -7,7 +7,7 @@ definePageMeta({
 const action = useAction()
 const { refresh: refreshCellSelection } = useCellSelection()
 
-const { data, pending, error, refresh } = await useAsyncData('cells', () =>
+const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>
   consoleApi<{ cells: CellInfo[] }>('/api/v1/cells')
 )
 const cells = computed(() => data.value?.cells ?? [])
@@ -135,9 +135,7 @@ async function submitToggleDrain() {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="pending && !data">
-            <td colspan="6" class="muted" style="padding: 18px">Loading…</td>
-          </tr>
+          <UiSkeletonRows v-if="pending && !data" :cols="6" />
           <tr v-else-if="error">
             <td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
           </tr>

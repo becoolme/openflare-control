@@ -74,11 +74,13 @@ defineExpose({ binding })
 </script>
 <template>
   <template v-if="kind === 'RATELIMIT'">
-    <label
+    <label class="control-field"
       >Namespace ID <input v-model.trim="namespace" maxlength="32" inputmode="numeric"
     /></label>
-    <label>Limit <input v-model="limit" type="number" min="1" max="1000000" /></label>
-    <label
+    <label class="control-field"
+      >Limit <input v-model="limit" type="number" min="1" max="1000000"
+    /></label>
+    <label class="control-field"
       >Period
       <select v-model="period" aria-label="Period"
         ><option value="10">10 seconds</option
@@ -86,17 +88,19 @@ defineExpose({ binding })
       ></label
     >
   </template>
-  <label v-else-if="kind === 'ANALYTICS_ENGINE'"
+  <label v-else-if="kind === 'ANALYTICS_ENGINE'" class="control-field"
     >Dataset <input v-model.trim="dataset" maxlength="256"
   /></label>
   <template v-else-if="kind === 'SERVICE'">
-    <label
+    <label class="control-field"
       >Entrypoint <input v-model.trim="entrypoint" maxlength="64" placeholder="default"
     /></label>
-    <label>Service props <textarea v-model="serviceProps" rows="2" placeholder="{}" /></label>
+    <label class="control-field"
+      >Service props <textarea v-model="serviceProps" rows="2" placeholder="{}" />
+    </label>
   </template>
   <template v-else-if="kind === 'SEND_EMAIL'">
-    <label
+    <label class="control-field"
       >Destinations
       <select v-model="delivery"
         ><option value="any">Any permitted address</option
@@ -104,12 +108,12 @@ defineExpose({ binding })
         ><option value="list">Allowlist</option></select
       ></label
     >
-    <label v-if="delivery === 'fixed'"
+    <label v-if="delivery === 'fixed'" class="control-field"
       >Destination address <input v-model="recipient" type="email"
     /></label>
-    <label v-if="delivery === 'list'"
+    <label v-if="delivery === 'list'" class="control-field"
       >Allowed destinations <textarea v-model="recipients" rows="2" />
     </label>
-    <label>Allowed senders <textarea v-model="senders" rows="2" /></label>
+    <label class="control-field">Allowed senders <textarea v-model="senders" rows="2" /></label>
   </template>
 </template>

@@ -79,15 +79,20 @@ function remove(trigger: Trigger) {
 }
 </script>
 <template>
-  <details
+  <details class="card cron-card"
     ><summary>Cron triggers · {{ triggers.length }}</summary>
     <fieldset :disabled="disabled" class="cron-triggers">
       <div v-for="trigger in triggers" :key="trigger.scheduleId" class="cron-row">
-        <code>{{ trigger.scheduleId }}</code><code>{{ trigger.expression }}</code>
-        <UiButton size="sm" @click="select(trigger)">Edit</UiButton>
-        <UiButton size="sm" @click="remove(trigger)">Remove</UiButton>
+        <code class="cron-id">{{ trigger.scheduleId }}</code><code class="cron-expr">{{
+          trigger.expression
+        }}</code>
+        <div class="pnl-acts">
+          <UiButton size="sm" @click="select(trigger)">Edit</UiButton>
+          <UiButton size="sm" class="danger" @click="remove(trigger)">Remove</UiButton>
+        </div>
       </div>
-      <div class="cron-row">
+      <p v-if="!triggers.length" class="pnl-empty">No cron triggers yet.</p>
+      <div class="pnl-form control-row">
         <input v-model="id" placeholder="Schedule ID" aria-label="Schedule ID" />
         <input
           v-model="expression"
@@ -98,26 +103,48 @@ function remove(trigger: Trigger) {
         <UiButton size="sm" :disabled="busy || !expression.trim()" @click="preview"
           >Preview UTC</UiButton
         >
-        <UiButton size="sm" :disabled="busy || !id.trim() || !expression.trim()" @click="save">{{
-          editing ? 'Update trigger' : 'Add trigger'
-        }}</UiButton>
+        <UiButton
+          variant="primary"
+          :disabled="busy || !id.trim() || !expression.trim()"
+          @click="save"
+          >{{ editing ? 'Update trigger' : 'Add trigger' }}</UiButton
+        >
         <UiButton v-if="editing" size="sm" @click="select()">Cancel edit</UiButton>
       </div>
-      <p v-if="previewed">{{ times.length ? times.join(' · ') : 'No run in the next 8 years' }}</p>
+      <p v-if="previewed" class="pnl-note">{{
+        times.length ? times.join(' · ') : 'No run in the next 8 years'
+      }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
     </fieldset>
   </details>
 </template>
 <style scoped>
+.cron-card {
+  padding: 14px 16px;
+}
 .cron-triggers {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
   border: 0;
-  padding: 8px 0;
 }
 .cron-row {
   display: flex;
-  gap: 6px;
   flex-wrap: wrap;
   align-items: center;
-  margin-bottom: 6px;
+  gap: 6px 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--b1);
+  border-radius: 10px;
+}
+.cron-id {
+  color: var(--t1);
+  font-weight: 600;
+}
+.cron-expr {
+  color: var(--t2);
 }
 </style>

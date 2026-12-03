@@ -265,4 +265,5 @@ watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.v
       </div>
     </Teleport>
     </template>
+    <UiSkeletonPage v-else-if="!loadError" :tiles="3" />
   </div></template>

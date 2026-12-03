@@ -172,7 +172,7 @@ const gitInlineError = computed(
 </script>
 
 <template>
-  <div v-if="pending && !detail" class="muted" style="padding: 20px 0">Loading…</div>
+  <UiSkeletonPage v-if="pending && !detail"/>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
 
     <WorkerGitDeploy

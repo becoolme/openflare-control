@@ -26,7 +26,7 @@ interface ContainerRow {
 }
 
 const { activeCell } = useCellSelection()
-const { data, pending, error } = await useAsyncData(
+const { data, pending, error } = useLazyAsyncData(
   () => `containers:${activeCell.value}`,
   async () => {
     if (!activeCell.value) return { containers: [] as ContainerRow[], supported: true }
@@ -118,7 +118,7 @@ const splitImage = splitContainerImage
       <table class="tbl">
         <thead><tr><th>Class</th><th>Worker</th><th>Image</th><th>Instance type</th><th style="text-align: right">Instances</th><th style="text-align: right">Max</th></tr></thead>
         <tbody>
-          <tr v-if="pending && !data"><td colspan="6" class="muted" style="padding: 18px">Loading containers…</td></tr>
+          <UiSkeletonRows v-if="pending && !data" :cols="6" label="Loading containers…" />
           <tr v-else-if="error"><td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="containers.length === 0"><td colspan="6" class="muted" style="padding: 18px">No containers declared. Add a <code>[[containers]]</code> block to a worker and deploy it.</td></tr>
           <tr v-for="c in filtered" :key="c.workerId + ':' + c.className" :data-container="c.workerId + ':' + c.className">

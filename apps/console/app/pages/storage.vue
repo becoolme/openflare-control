@@ -5,7 +5,7 @@ definePageMeta({
   crumbs: () => [{ label: 'storage' }],
 })
 const { activeCell } = useCellSelection()
-const { data, pending } = await useAsyncData(
+const { data, pending } = useLazyAsyncData(
   () => `storage-hub:${activeCell.value}`,
   async () => {
     if (!activeCell.value) return { kv: 0, d1: 0, r2: 0, queues: 0, hyperdrive: 0 }
@@ -46,7 +46,7 @@ const types = computed((): { key: 'kv' | 'd1' | 'r2' | 'q' | 'hd'; label: string
       <NuxtLink v-for="t in types" :key="t.key" :to="t.to" style="text-decoration: none; color: inherit">
         <div class="card pc" style="cursor: pointer">
           <div class="hd"><span class="nmx">{{ t.label }}</span><ResourceBindingChip :kind="t.key" :label="String(t.count)" style="margin-left: auto"> {{ t.desc }}</ResourceBindingChip></div>
-          <div class="big" :style="{ color: t.color }">{{ pending ? '…' : t.count }}</div>
+          <div class="big" :style="{ color: t.color }"><UiSkeleton v-if="pending && !data" width="40px" height="22px" /><template v-else>{{ t.count }}</template></div>
           <div class="ft"><span>open {{ t.label }} →</span></div>
         </div>
       </NuxtLink>

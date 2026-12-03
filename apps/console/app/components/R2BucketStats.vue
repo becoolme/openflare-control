@@ -29,24 +29,26 @@ onMounted(() => load(false))
 </script>
 
 <template>
-  <section class="card bucket-stats" aria-label="Bucket statistics">
-    <div class="binding-row">
-      <strong>Bucket statistics</strong>
-      <UiButton size="sm" :disabled="busy" @click="load(true)">{{
-        busy ? 'Loading…' : 'Scan bucket'
-      }}</UiButton>
-    </div>
+  <section class="card pnl" aria-label="Bucket statistics">
+    <header class="pnl-h"
+      ><h3 class="pnl-t">Bucket statistics</h3
+      ><div class="pnl-acts"
+        ><UiButton size="sm" :disabled="busy" @click="load(true)">{{
+          busy ? 'Loading…' : 'Scan bucket'
+        }}</UiButton></div
+      ></header
+    >
     <p v-if="error || stats?.error" role="alert">{{ error || stats?.error }}</p>
     <template v-if="stats">
-      <p v-if="stats.sampledAt">
+      <p v-if="stats.sampledAt" class="r2s-line">
         {{ stats.truncated ? 'At least ' : '' }}<UiNum :value="stats.objects" /> objects ·
         {{ stats.truncated ? 'at least ' : '' }}<UiNum :value="stats.sizeBytes" kind="bytes" /> ·
         <time :datetime="stats.sampledAt">{{ new Date(stats.sampledAt).toLocaleString() }}</time>
-        <span v-if="stats.stale"> · Stale</span>
+        <UiBadge v-if="stats.stale" tone="warn">Stale</UiBadge>
       </p>
-      <p v-else>No sample yet</p>
-      <p v-if="stats.pending" role="status">Scan pending on cell</p>
-      <p class="muted"
+      <p v-else class="pnl-empty">No sample yet</p>
+      <p v-if="stats.pending" role="status" class="pnl-note">Scan pending on cell</p>
+      <p class="pnl-note"
         >Management operations · 24h · Class A <UiNum :value="stats.classAOps" /> · Class B
         <UiNum :value="stats.classBOps"
       /></p>
@@ -55,16 +57,9 @@ onMounted(() => load(false))
   <ResourceMetricHistory kind="r2" :path="path + '/stats'" :refresh-key="stats?.sampledAt" />
 </template>
 <style scoped>
-.bucket-stats {
-  padding: 12px 16px;
-}
-.bucket-stats p {
-  margin: 6px 0 0;
+.r2s-line {
+  margin: 0;
+  color: var(--t1);
   font-size: 13px;
-}
-.binding-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
 }
 </style>

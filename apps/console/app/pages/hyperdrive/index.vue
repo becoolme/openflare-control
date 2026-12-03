@@ -18,7 +18,7 @@ const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 onMounted(() => { if (teams.value.length === 0) void refreshTeams() })
 
-const { data, pending, error, refresh } = await useAsyncData(
+const { data, pending, error, refresh } = useLazyAsyncData(
   () => `hyperdrive:${activeCell.value}`,
   () =>
     activeCell.value
@@ -154,7 +154,7 @@ async function submitDelete() {
       <table class="tbl">
         <thead><tr><th>Config</th><th>Origin</th><th>Team</th><th>Credentials</th><th>Cache setting</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="pending && !data"><td colspan="8" class="muted" style="padding: 18px">Loading…</td></tr>
+          <UiSkeletonRows v-if="pending && !data" :cols="8" />
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="8" class="muted" style="padding: 18px">No hyperdrive configs — create one above.</td></tr>
           <UiLinkRow v-for="h in filtered" :key="h.hyperdrive_id" :to="hyperdrivePath(h)" @contextmenu="openRowMenu($event, h)">

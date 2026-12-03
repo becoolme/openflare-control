@@ -183,7 +183,7 @@ const crumbsPath = computed(() => {
       <table class="tbl">
         <thead><tr><th>Object</th><th style="text-align: right">Size</th><th>Type</th><th style="width: 110px"></th></tr></thead>
         <tbody>
-          <tr v-if="listState === 'pending'"><td colspan="4" class="muted" style="padding: 16px">Listing objects…</td></tr>
+          <UiSkeletonRows v-if="listState === 'pending'" :cols="4" :rows="3" label="Listing objects…" />
           <tr v-else-if="listState === 'error'"><td colspan="4" style="padding: 16px; color: var(--err)">{{ listNote }}</td></tr>
           <tr v-else-if="objects.length === 0 && folders.length === 0"><td colspan="4" class="muted" style="padding: 16px">Empty here — upload the first object.</td></tr>
           <tr v-for="f in folders" :key="f">

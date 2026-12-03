@@ -50,19 +50,65 @@ watch(
   }
 )
 </script>
+<script lang="ts">
+function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
+  const s = state.toUpperCase()
+  if (s.includes('FAIL') || s.includes('ERROR')) return 'err'
+  if (s.includes('CANCEL')) return 'warn'
+  if (s.includes('SUCCE') || s === 'DONE' || s === 'LIVE') return 'ok'
+  if (s.includes('RUN') || s.includes('QUEUE') || s.includes('BUILD')) return 'info'
+  return 'neu'
+}
+</script>
 <template>
-  <details @toggle="toggle"
+  <details class="card gde" @toggle="toggle"
     ><summary>Build events</summary>
-    <UiButton size="sm" :disabled="busy" @click="load">Refresh events</UiButton>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <p v-else-if="!busy && !events.length">No events recorded</p>
-    <ol
-      ><li v-for="event in events" :key="event.eventId"
-        ><time :datetime="event.createdAt">{{ formatGitTimestamp(event.createdAt) }}</time> ·
-        {{ event.state }} <span v-if="event.step">· {{ event.step }}</span> {{ event.message }}
-        <code v-if="event.logRef">{{ event.logRef }}</code></li
-      ></ol
-    >
+    <div class="gde-body">
+      <div class="pnl-h"
+        ><div class="pnl-acts"
+          ><UiButton size="sm" :disabled="busy" @click="load"
+            ><UiIcon name="redo" :size="12" />Refresh events</UiButton
+          ></div
+        ></div
+      >
+      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-else-if="!busy && !events.length" class="pnl-empty">No events recorded</p>
+      <ol class="gde-list"
+        ><li v-for="event in events" :key="event.eventId"
+          ><time class="gde-time" :datetime="event.createdAt">{{
+            formatGitTimestamp(event.createdAt)
+          }}</time>
+          <UiBadge :tone="eventTone(event.state)" dot>{{ event.state }}</UiBadge>
+          <span v-if="event.step" class="pnl-sub">· {{ event.step }}</span> {{ event.message }}
+          <code v-if="event.logRef">{{ event.logRef }}</code></li
+        ></ol
+      >
+    </div>
   </details>
   <GitStageLogs :job="job" />
 </template>
+<style scoped>
+.gde {
+  padding: 10px 14px;
+}
+.gde-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gde-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--t2);
+  font-size: 13px;
+}
+.gde-time {
+  margin-right: 6px;
+  color: var(--t3);
+  font-size: 12.5px;
+}
+</style>

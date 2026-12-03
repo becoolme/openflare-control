@@ -80,47 +80,55 @@ function save() {
   <details @toggle="load"
     ><summary>Queue consumers · {{ consumers.length }}</summary>
     <fieldset :disabled="disabled || loading" class="consumer-fields">
-      <div v-for="c in consumers" :key="c.queueId"
+      <div v-for="c in consumers" :key="c.queueId" class="qc-row"
         ><code>{{ c.queueName }}</code>
-        <UiButton size="sm" @click="choose(c.queueId)">Edit</UiButton>
-        <UiButton size="sm" @click="remove(c.queueId)">Remove</UiButton>
+        <span class="pnl-acts"
+          ><UiButton size="sm" @click="choose(c.queueId)">Edit</UiButton>
+          <UiButton size="sm" class="danger" @click="remove(c.queueId)">Remove</UiButton></span
+        >
       </div>
-      <label
-        >Queue
-        <select
-          :value="form.queueId || ''"
-          @change="choose(($event.target as HTMLSelectElement).value)"
-          ><option disabled value="">Choose queue</option
-          ><option v-for="q in options" :key="q.queue_id" :value="q.queue_id">{{
-            q.name
-          }}</option></select
-        ></label
-      >
-      <template v-if="form.queueId">
-        <label
-          >Dead letter queue
-          <select v-model="form.deadLetterQueueId"
-            ><option :value="null">None</option
-            ><option
-              v-for="q in options.filter((q) => q.queue_id !== form.queueId)"
-              :key="q.queue_id"
-              :value="q.queue_id"
-              >{{ q.name }}</option
-            ></select
+      <p v-if="!consumers.length" class="pnl-empty qc-empty">No queue consumers.</p>
+      <div class="pnl-form control-row qc-form">
+        <label class="control-field"
+          >Queue
+          <select
+            :value="form.queueId || ''"
+            @change="choose(($event.target as HTMLSelectElement).value)"
+            ><option disabled value="">Choose queue</option
+            ><option v-for="q in options" :key="q.queue_id" :value="q.queue_id">{{
+              q.name
+            }}</option></select
           ></label
         >
-        <label v-for="[key, label, min, max, step] in numericFields" :key="key"
-          >{{ label }}
-          <input
-            v-model.number="form[key]"
-            type="number"
-            :min="min"
-            :max="max"
-            :step="step"
-            placeholder="Default"
-        /></label>
-        <UiButton size="sm" @click="save">Apply consumer</UiButton>
-      </template>
+        <template v-if="form.queueId">
+          <label class="control-field"
+            >Dead letter queue
+            <select v-model="form.deadLetterQueueId"
+              ><option :value="null">None</option
+              ><option
+                v-for="q in options.filter((q) => q.queue_id !== form.queueId)"
+                :key="q.queue_id"
+                :value="q.queue_id"
+                >{{ q.name }}</option
+              ></select
+            ></label
+          >
+          <label
+            v-for="[key, label, min, max, step] in numericFields"
+            :key="key"
+            class="control-field"
+            >{{ label }}
+            <input
+              v-model.number="form[key]"
+              type="number"
+              :min="min"
+              :max="max"
+              :step="step"
+              placeholder="Default"
+          /></label>
+          <UiButton variant="primary" size="sm" @click="save">Apply consumer</UiButton>
+        </template>
+      </div>
       <span v-if="error" role="alert">{{ error }}</span>
     </fieldset>
   </details>
@@ -128,12 +136,29 @@ function save() {
 <style scoped>
 .consumer-fields {
   border: 0;
-  padding: 8px 0;
+  margin: 8px 0 0;
+  padding: 0;
   display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.qc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s1);
+}
+.qc-row .pnl-acts {
   gap: 6px;
 }
-.consumer-fields div {
-  display: flex;
-  gap: 6px;
+.qc-empty {
+  padding: 4px 0;
+}
+.consumer-fields [role='alert'] {
+  color: var(--err);
+  font-size: 13px;
 }
 </style>
