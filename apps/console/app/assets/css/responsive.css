@@ -43,7 +43,25 @@
     z-index: 30;
     background: var(--scrim);
   }
+  /* one tidy row: no wrapping, selects/crumbs shrink with an ellipsis */
+  .top {
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+  .top .crumb {
+    min-width: 0;
+    flex: 0 1 auto;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .top .crumb select {
+    min-width: 0;
+    max-width: 120px;
+    text-overflow: ellipsis;
+  }
   .top .search {
+    flex: none;
     width: 32px;
     padding: 0;
     justify-content: center;
@@ -96,6 +114,13 @@
 }
 
 @media (max-width: 560px) {
+  .top .logo,
+  .top > a[href='/'] {
+    display: none;
+  }
+  .top .crumb select {
+    max-width: 84px;
+  }
   .top .sep {
     display: none;
   }
