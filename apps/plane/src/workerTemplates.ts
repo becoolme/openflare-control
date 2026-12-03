@@ -32,6 +32,48 @@ const sources = {
     '}',
     '',
   ].join('\n'),
+  container: [
+    'import { DurableObject } from "cloudflare:workers"',
+    '',
+    '// Each Sandbox Durable Object owns one container (nginx on port 80).',
+    '// start() is asynchronous, so poll the port until the container answers.',
+    'async function startAndWaitForPort(container, port, timeoutMs = 15000) {',
+    '  if (!container.running) container.start()',
+    '  const deadline = Date.now() + timeoutMs',
+    '  let lastError',
+    '  while (Date.now() < deadline) {',
+    '    try {',
+    '      return await container.getTcpPort(port).fetch("http://container/")',
+    '    } catch (error) {',
+    '      lastError = error',
+    '      await new Promise((resolve) => setTimeout(resolve, 250))',
+    '    }',
+    '  }',
+    '  throw lastError ?? new Error("container port did not become ready")',
+    '}',
+    '',
+    'export class Sandbox extends DurableObject {',
+    '  async fetch(request) {',
+    '    const url = new URL(request.url)',
+    '    if (url.pathname === "/destroy") {',
+    '      await this.ctx.container.destroy()',
+    '      return Response.json({ destroyed: true })',
+    '    }',
+    '    const res = await startAndWaitForPort(this.ctx.container, 80)',
+    '    const body = await res.text()',
+    '    return Response.json({ status: res.status, nginx: body.includes("Welcome to nginx") })',
+    '  }',
+    '}',
+    '',
+    'export default {',
+    '  fetch(req, env) {',
+    '    // ?sandbox=<name> picks which container instance serves the request.',
+    '    const name = new URL(req.url).searchParams.get("sandbox") ?? "default"',
+    '    return env.SANDBOX.get(env.SANDBOX.idFromName(name)).fetch(req)',
+    '  },',
+    '}',
+    '',
+  ].join('\n'),
 } as const
 export type TemplateName = keyof typeof sources
 export const templateNames = Object.keys(sources) as [TemplateName, ...TemplateName[]]
@@ -57,14 +99,35 @@ export function planTemplate(
   return { name, attemptId: randomUUID(), source: sources[name], mainModule, compatibilityDate }
 }
 
-/** Durable Object classes a template declares (additive, SQLite off). */
+/** Durable Object classes a template declares (additive). A container needs SQLite. */
 export function templateDurableObjects(plan: WorkerTemplatePlan) {
-  return plan.name === 'durable-object' ? [{ className: 'Counter', enableSql: false }] : []
+  if (plan.name === 'durable-object') return [{ className: 'Counter', enableSql: false }]
+  if (plan.name === 'container') return [{ className: 'Sandbox', enableSql: true }]
+  return []
+}
+
+/** Public, digest-pinned nginx: containers only accept digest-pinned images. */
+export const TEMPLATE_CONTAINER_IMAGE =
+  'nginx@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae'
+
+/** Containers a template declares; only `default` scheduling, so only the `containers` capability is needed. */
+export function templateContainers(plan: WorkerTemplatePlan) {
+  return plan.name === 'container'
+    ? [
+        {
+          className: 'Sandbox',
+          schedulingPolicy: 'default' as const,
+          imageName: TEMPLATE_CONTAINER_IMAGE,
+        },
+      ]
+    : []
 }
 
 export function templateBindings(plan: WorkerTemplatePlan, workerId: string) {
   if (plan.name === 'durable-object')
     return [{ name: 'COUNTER', type: 'DO', resourceId: `${workerId}:Counter` }]
+  if (plan.name === 'container')
+    return [{ name: 'SANDBOX', type: 'DO', resourceId: `${workerId}:Sandbox` }]
   if (plan.name !== 'kv-d1') return []
   return [
     { name: 'KV', type: 'KV', resourceId: generatedId(plan.attemptId + ':kv') },
