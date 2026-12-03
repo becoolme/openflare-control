@@ -70,14 +70,14 @@ const differences = computed(() => {
       <div class="control-row">
         <label class="control-field"
           >From
-          <select v-model="from"
-            ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></select
+          <UiSelect v-model="from"
+            ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></UiSelect
           ></label
         >
         <label class="control-field"
           >To
-          <select v-model="to"
-            ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></select
+          <UiSelect v-model="to"
+            ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></UiSelect
           ></label
         >
       </div>

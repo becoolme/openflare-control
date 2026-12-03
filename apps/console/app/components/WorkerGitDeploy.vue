@@ -245,7 +245,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
           <label class="control-field">
             <span class="muted">Installation</span>
-            <select v-model="installationId">
+            <UiSelect v-model="installationId">
               <option v-if="!installationId" value="" disabled>Installation</option>
               <option
                 v-for="installation in activeInstallations"
@@ -254,7 +254,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
               >
                 {{ installation.accountLogin }} · {{ installation.installationId }}
               </option>
-            </select>
+            </UiSelect>
           </label>
           <label class="control-field">
             <span class="muted">Repository</span>

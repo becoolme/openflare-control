@@ -148,12 +148,12 @@ const diff = computed(() => {
           <div class="control-row"
             ><label class="control-field"
               >Compare with
-              <select
+              <UiSelect
                 :value="comparison.environment"
                 @change="other = ($event.target as HTMLSelectElement).value"
                 ><option v-for="m in peers" :key="m.environment">{{
                   m.environment
-                }}</option></select
+                }}</option></UiSelect
               ></label
             ></div
           >

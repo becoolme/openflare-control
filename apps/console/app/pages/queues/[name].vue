@@ -233,11 +233,11 @@ watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.v
             <div style="display: flex; gap: 12px">
               <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; flex: 1">
                 <span class="muted">Content type</span>
-                <select v-model="sendContentType">
+                <UiSelect v-model="sendContentType">
                   <option value="text">text</option>
                   <option value="json">json</option>
                   <option value="bytes">bytes</option>
-                </select>
+                </UiSelect>
               </label>
               <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; width: 130px">
                 <span class="muted">Delay (seconds)</span>

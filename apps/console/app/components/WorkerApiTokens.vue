@@ -90,8 +90,8 @@ async function revoke(id: string) {
         /></label>
         <label class="control-field"
           >Expires in
-          <select v-model.number="days"
-            ><option v-for="n in [7, 30, 90]" :key="n" :value="n">{{ n }} days</option></select
+          <UiSelect v-model.number="days"
+            ><option v-for="n in [7, 30, 90]" :key="n" :value="n">{{ n }} days</option></UiSelect
           ></label
         >
         <div class="tok-scopes">

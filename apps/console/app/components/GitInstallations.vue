@@ -223,18 +223,18 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               </label>
               <label class="control-field">
                 <span class="muted">Account type</span>
-                <select v-model="accountType">
+                <UiSelect v-model="accountType">
                   <option value="Organization">Organization</option>
                   <option value="User">User</option>
-                </select>
+                </UiSelect>
               </label>
               <label v-if="editing" class="control-field">
                 <span class="muted">Status</span>
-                <select v-model="status">
+                <UiSelect v-model="status">
                   <option value="ACTIVE">ACTIVE</option>
                   <option value="SUSPENDED">SUSPENDED</option>
                   <option value="REMOVED">REMOVED</option>
-                </select>
+                </UiSelect>
               </label>
             </div>
             <label class="control-field">

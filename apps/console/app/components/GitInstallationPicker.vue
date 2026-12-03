@@ -50,11 +50,11 @@ function pick() {
     }}</UiButton>
     <label v-if="available.length" class="control-field"
       >GitHub account
-      <select v-model="selected" aria-label="GitHub account" @change="pick"
+      <UiSelect v-model="selected" aria-label="GitHub account" @change="pick"
         ><option value="" disabled>Select account</option
         ><option v-for="i in available" :key="i.installationId" :value="i.installationId"
           >{{ i.accountLogin }} · {{ i.installationId }}</option
-        ></select
+        ></UiSelect
       >
     </label>
     <span v-else-if="loaded && !next" class="gip-note">No new installations</span>
