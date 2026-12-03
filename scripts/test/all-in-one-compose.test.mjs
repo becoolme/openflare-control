@@ -906,6 +906,37 @@ test('compose source never passes the redis password as a server argv flag', () 
   }
 })
 
+// Short-syntax volume entry → { source, target, readOnly }.
+function parseShortVolume(entry) {
+  if (typeof entry !== 'string') {
+    return { source: entry.source, target: entry.target, readOnly: entry.read_only === true }
+  }
+  const [source, target, mode = ''] = entry.split(':')
+  return { source, target, readOnly: mode.split(',').includes('ro') }
+}
+
+test('plane mounts the backup-runner artifact volume at PLANE_BACKUP_DIR (read-only)', () => {
+  // The console "download" link hits GET /api/v1/backups/:id/download on the
+  // plane, which stats `${PLANE_BACKUP_DIR}/<artifact>`. The runner writes
+  // artifacts to its own volume; unless the plane mounts that same volume at
+  // PLANE_BACKUP_DIR every download is a 409 VRT_BACKUP_FILE_MISSING.
+  const source = parseYaml(readFileSync(composeFile, 'utf8'))
+  const { plane, 'backup-runner': runner } = source.services
+  const planeDir = plane.environment.PLANE_BACKUP_DIR
+  const runnerDir = runner.environment.BACKUP_DIR
+  assert.ok(planeDir, 'plane must set PLANE_BACKUP_DIR')
+  assert.ok(runnerDir, 'backup-runner must set BACKUP_DIR')
+
+  const runnerMount = runner.volumes.map(parseShortVolume).find((v) => v.target === runnerDir)
+  assert.ok(runnerMount, `backup-runner has no volume mounted at ${runnerDir}`)
+  assert.ok(source.volumes[runnerMount.source] !== undefined, 'runner backup volume is named')
+
+  const planeMount = plane.volumes.map(parseShortVolume).find((v) => v.target === planeDir)
+  assert.ok(planeMount, `plane has no volume mounted at PLANE_BACKUP_DIR (${planeDir})`)
+  assert.equal(planeMount.source, runnerMount.source, 'plane must read the runner’s backup volume')
+  assert.equal(planeMount.readOnly, true, 'plane only serves artifacts; the mount stays read-only')
+})
+
 test('writeFileAtomic writes content with mode and ownership in one shot', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-atomic-write-'))
   const target = join(dir, 'cell-token')

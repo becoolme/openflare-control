@@ -124,6 +124,11 @@ services:
       # node-writable. Without it the default ./data/assets resolves under
       # root-owned /app and every asset upload fails with EACCES.
       - 'plane-assets:/data/assets'
+      # Backup artifacts are written by backup-runner; the plane only streams
+      # them for GET /api/v1/backups/:id/download, so it reads the same volume
+      # at PLANE_BACKUP_DIR, read-only. Without this mount every download is a
+      # 409 VRT_BACKUP_FILE_MISSING.
+      - 'backup-data:/backups-ro:ro'
     # C1: DB access on `backend`; Traefik/remote-cell access on `default`.
     # `gitdeploy` is the narrow runner<->plane control network.
     networks: ['default', 'backend', 'gitdeploy']
