@@ -65,7 +65,7 @@ function pickRowAction(key: string) {
   const it = rowMenu.item
   rowMenu.open = false
   if (!it) return
-  if (key === 'open') void router.push(`/queues/${encodeURIComponent(it.name)}`)
+  if (key === 'open') void router.push(`/queues/${encodeURIComponent(it.name)}?id=${encodeURIComponent(it.queue_id)}`)
   if (key === 'delete') confirmDelete.value = true
 }
 async function submitDelete() {
@@ -101,11 +101,11 @@ async function submitDelete() {
       <table class="tbl">
         <thead><tr><th>Queue</th><th>Team</th><th>Delivery delay</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="pending"><td colspan="8" class="muted" style="padding: 18px">Loading…</td></tr>
+          <tr v-if="pending && !data"><td colspan="8" class="muted" style="padding: 18px">Loading…</td></tr>
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="8" class="muted" style="padding: 18px">No queues — create one above.</td></tr>
-          <UiLinkRow v-for="q in filtered" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}`" @contextmenu="openRowMenu($event, q)">
-            <td><div class="nm"><NuxtLink :to="`/queues/${encodeURIComponent(q.name)}`">{{ q.name }}</NuxtLink></div><div class="sm">{{ q.queue_id }}</div></td>
+          <UiLinkRow v-for="q in filtered" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
+            <td><div class="nm"><NuxtLink :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`">{{ q.name }}</NuxtLink></div><div class="sm">{{ q.queue_id }}</div></td>
             <td><span class="wk">{{ q.team_id }}</span></td>
             <td class="num">{{ q.delivery_delay_seconds ?? 0 }}s</td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, q)" /></td>
@@ -119,7 +119,7 @@ async function submitDelete() {
         <div class="dlg" role="dialog" style="width: 420px">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create queue</div>
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <input v-model="createName" placeholder="my-queue" autofocus style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+            <input v-model="createName" placeholder="my-queue" autofocus />
 
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px">

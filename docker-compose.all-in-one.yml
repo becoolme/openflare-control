@@ -18,12 +18,18 @@
 # Required secrets: PLANE_ADMIN_TOKEN, PLANE_SIGNING_SECRET, PLANE_SECRETS_KEY,
 # CONSOLE_AUTH_PASSWORD, POSTGRES_PASSWORD, REDIS_PASSWORD (no defaults).
 #
-# TLS: `--profile tls` adds Traefik on :80/:443 — per-hostname LE certs
-# at first handshake (Dokploy-style; VRT_TLS_EMAIL optional, enables
-# expiry notices). Console on ${CONSOLE_HOST}, every
-# worker hostname + preview subdomain terminates on vrt-host via the
-# catch-all router. Without the profile: console/plane/ingress stay on
-# their loopback ${*_BIND} ports (trusted-network dev mode).
+# TLS: `--profile tls` adds Traefik on :80/:443 as a pure file-provider
+# edge — no Docker API access, no Docker provider labels, no socket
+# proxy. Every edge route is rendered beforehand from the templates in
+# deploy/docker/all-in-one/traefik/ (see docs/one-click-installation.zh-CN.md):
+# the installer writes a static config and a dynamic directory under
+# OPENFLARE_CONFIG_ROOT (normally /var/lib/openflare) and this file
+# bind-mounts them read-only; both mounts fail closed when absent.
+# Cloudflare DNS-01 credentials reach Traefik as file-backed compose
+# secrets (CF_ZONE_API_TOKEN_FILE / CF_DNS_API_TOKEN_FILE), never as
+# interpolated environment. Without the profile: console/plane/ingress
+# stay on their loopback ${*_BIND} ports (trusted-network dev mode) and
+# none of the TLS material has to exist.
 
 name: openflare-all-in-one
 
@@ -34,6 +40,7 @@ x-vrt-cell: &vrt-cell
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: vrt
       # C1: no committed default. The control-plane DB is only reachable on
@@ -49,29 +56,77 @@ services:
       retries: 30
 
   plane:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
+      # WORKERS_DOMAIN is the single compose-level source for the worker
+      # base domain (plane default worker domain, worker-dns zone). The
+      # one-click installer derives it from OPENFLARE_WORKER_BASE_DOMAIN
+      # and renders the tenant wildcard route from the same value — the
+      # three must never drift apart.
       PLANE_DEFAULT_WORKER_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
-      DATABASE_URL: postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane
+      # Keep the plane's reservation policy aligned with the rendered edge
+      # exclusions. The installer writes this exact comma-separated set;
+      # the default mirrors plane's secure built-in list for dev compose.
+      PLANE_RESERVED_WORKER_LABELS: ${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
       # M9: secrets arrive as files (compose secrets), never container env.
+      # DATABASE_URL embeds the postgres password, so it is never interpolated
+      # here: the installer writes the assembled URL mode 0600 under the
+      # config-root secrets directory and the plane reads the mounted file.
+      DATABASE_URL_FILE: /run/secrets/database_url
+      # Backward-compatible credential pass: images up to and including v0.7.4
+      # read DATABASE_URL directly and predate the file-secret mechanism, so
+      # the prebuilt quickstart cannot boot without this variable. Newer plane
+      # builds prefer the file and ignore the env value when both exist. The
+      # composite exposes nothing marginal — the same password already renders
+      # into the postgres service environment — and the installer-generated
+      # charset is RFC 3986 unreserved, so it embeds without percent-encoding.
+      DATABASE_URL: 'postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane'
+      PLANE_ASSET_DIR: /data/assets
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       PLANE_SIGNING_SECRET_FILE: /run/secrets/plane_signing_secret
       PLANE_SECRETS_KEY_FILE: /run/secrets/plane_secrets_key
+      PLANE_BACKUP_TOKEN_FILE: /run/secrets/plane_backup_token
+      PLANE_BACKUP_DIR: /backups-ro
+      # Optional GitHub webhook ingress preparation. Empty means disabled;
+      # the installer writes these exact container paths only when the
+      # operator explicitly opts into gitdeploy. Compose has no per-service
+      # conditional secrets, so the disabled mount source is a zero-byte
+      # regular file. If someone points these variables at that placeholder,
+      # envSecret fails closed on the empty file instead of enabling a known
+      # webhook secret.
+      GITHUB_WEBHOOK_SECRET_FILE: ${GITHUB_WEBHOOK_SECRET_FILE:-}
+      # Scoped runner credential. Empty means the pre-split admin fallback is
+      # still tolerated; the installer always writes the file path when the
+      # gitdeploy profile is enabled, after which plane accepts only this token.
+      PLANE_GIT_RUNNER_TOKEN_FILE: ${PLANE_GIT_RUNNER_TOKEN_FILE:-}
+      PLANE_GIT_CATALOG_URL: http://git-runner:8791/catalog
       PLANE_BUNDLE_DIR: /data/bundles
       PORT: '8787'
       # Cosmetic: hello.js prints the host-side curl with this port.
       VRT_PORT: ${VRT_PORT:-8080}
     secrets:
+      - database_url
       - plane_admin_token
       - plane_signing_secret
       - plane_secrets_key
+      - github_webhook_secret
+      - git_runner_token
+      - plane_backup_token
     ports: ['${PLANE_BIND:-127.0.0.1}:8787:8787']
-    volumes: ['plane-bundles:/data/bundles']
+    volumes:
+      - 'plane-bundles:/data/bundles'
+      # Static-deploy assets persist independently from bundles; the volume
+      # initializes from the image directory, which the Dockerfile pre-creates
+      # node-writable. Without it the default ./data/assets resolves under
+      # root-owned /app and every asset upload fails with EACCES.
+      - 'plane-assets:/data/assets'
     # C1: DB access on `backend`; Traefik/remote-cell access on `default`.
-    networks: ['default', 'backend']
+    # `gitdeploy` is the narrow runner<->plane control network.
+    networks: ['default', 'backend', 'gitdeploy']
     healthcheck:
       # node:slim has no curl — use the runtime itself.
       test:
@@ -82,50 +137,149 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
-    labels:
-      # Remote cells pull desired-state/bundles over HTTPS here. Opt-in:
-      # the default `api.invalid` TLD never resolves, so no route exists
-      # until PLANE_API_HOST is set. /api/v1 wants PLANE_ADMIN_TOKEN and
-      # /api/internal wants a per-cell token — bearer auth rides inside
-      # TLS either way.
-      traefik.enable: 'true'
-      # M11: the public router serves ONLY the remote-cell API. The
-      # management API (/api/v1) is never published: use the loopback
-      # PLANE_BIND, or an explicit allowlist/mTLS reverse proxy in front.
-      traefik.http.routers.plane-api.rule: Host(`${PLANE_API_HOST:-api.invalid}`) && PathPrefix(`/api/internal/`)
-      traefik.http.routers.plane-api.entrypoints: websecure
-      traefik.http.routers.plane-api.tls.certresolver: le
-      traefik.http.services.plane-api.loadbalancer.server.port: '8787'
+    # No Traefik labels: edge routing is file-provider only. Remote cells
+    # pull desired-state/bundles over HTTPS through the rendered plane-api
+    # route (OPENFLARE_API_HOST at render time), which publishes ONLY
+    # /api/internal/ (M11). The management API (/api/v1) is never published:
+    # use the loopback PLANE_BIND, or an explicit allowlist/mTLS reverse
+    # proxy in front.
 
   console:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    restart: unless-stopped
     depends_on: [plane]
     environment:
       PLANE_URL: http://plane:8787
       # M9: file-backed secrets.
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       CONSOLE_AUTH_PASSWORD_FILE: /run/secrets/console_auth_password
+      # Optional in-panel updater control plane. The browser never sees this
+      # token; the console server injects it after its own auth check.
+      # Deliberately a plain env interpolation, not the file-backed secret:
+      # compose refuses `up` entirely when an environment secret's variable
+      # is unset, which would break every pre-existing deployment that never
+      # opted into the updater. Empty means "update unavailable" here. The
+      # updater service itself keeps the file-backed secret — opting into the
+      # update profile without a token should fail closed.
+      OPENFLARE_UPDATER_URL: ${OPENFLARE_UPDATER_URL:-http://updater:8790}
+      OPENFLARE_UPDATER_TOKEN: ${OPENFLARE_UPDATER_TOKEN:-}
       PORT: '8788'
     secrets:
       - plane_admin_token
       - console_auth_password
     ports: ['${CONSOLE_BIND:-127.0.0.1}:8788:8788']
     # C1: reaches the plane on `backend`; published by Traefik on `default`.
-    networks: ['default', 'backend']
-    labels:
-      # Traefik (tls profile) publishes the management UI here.
-      traefik.enable: 'true'
-      traefik.http.routers.console.rule: Host(`${CONSOLE_HOST:-localhost}`)
-      traefik.http.routers.console.entrypoints: websecure
-      traefik.http.routers.console.tls.certresolver: le
-      traefik.http.services.console.loadbalancer.server.port: '8788'
+    # `updatectl` is the narrow console<->updater control network only.
+    networks: ['default', 'backend', 'updatectl']
+    # No Traefik labels: the tls profile publishes the management UI
+    # through the rendered exact-host console route instead. The console
+    # hostname is fixed at render time (OPENFLARE_CONSOLE_HOST); there is
+    # no compose-time localhost fallback.
+
+  # Optional GitHub deployment executor (profile `gitdeploy`, explicitly
+  # enabled in .env). It is private: no published port and no HTTP listener.
+  # Within gitdeploy this is the only service with Docker socket access; the
+  # updater is a separate high-privilege opt-in service, not part of gitdeploy.
+  # Ephemeral build containers are started by this runner with neither the
+  # socket nor plane/GitHub credentials.
+  git-runner:
+    profiles: ['gitdeploy']
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    restart: unless-stopped
+    depends_on:
+      plane:
+        condition: service_healthy
+    environment:
+      GIT_RUNNER_CATALOG_PORT: '8791'
+      GIT_RUNNER_PLANE_URL: http://plane:8787
+      GIT_RUNNER_ID: ${GIT_RUNNER_ID:-all-in-one}
+      GIT_RUNNER_TOKEN_FILE: ${GIT_RUNNER_TOKEN_FILE:-/run/secrets/git_runner_token}
+      GITHUB_APP_ID: ${OPENFLARE_GITHUB_APP_ID:-}
+      GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-/run/secrets/github_app_private_key}
+      GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+      GIT_RUNNER_WORKER_BASE_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
+      GIT_BUILDER_EGRESS: ${GIT_BUILDER_EGRESS:-internal}
+      GIT_BUILDER_CPUS: ${GIT_BUILDER_CPUS:-1}
+      GIT_BUILDER_MEMORY: ${GIT_BUILDER_MEMORY:-512m}
+      GIT_BUILDER_PIDS_LIMIT: ${GIT_BUILDER_PIDS_LIMIT:-128}
+      GIT_BUILDER_TIMEOUT_MS: ${GIT_BUILDER_TIMEOUT_MS:-600000}
+      GIT_RUNNER_VERIFY_PROBE: ${GIT_RUNNER_VERIFY_PROBE:-public}
+      GIT_RUNNER_COMMIT_STATUS: ${GIT_RUNNER_COMMIT_STATUS:-1}
+      GIT_RUNNER_WORKSPACE_ROOT: ${GIT_RUNNER_WORKSPACE_ROOT:-/var/lib/openflare-gitrunner/workspace}
+      CONSOLE_BASE_URL: https://${OPENFLARE_CONSOLE_HOST:-console.local}
+    secrets:
+      - git_runner_token
+      - github_app_private_key
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Docker-in-Docker source paths are interpreted by the host daemon, so
+      # the workspace must exist at the same absolute path inside and outside
+      # the runner. The installer creates it mode 0700 outside the config root.
+      - ${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}:${GIT_RUNNER_WORKSPACE_ROOT:-/var/lib/openflare-gitrunner/workspace}
+    networks: ['gitdeploy']
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+          pids: 256
+
+  # Optional in-panel update agent (profile `update`, explicitly enabled in
+  # .env). This service is independent of gitdeploy and is the other
+  # high-privilege service with write access to the Docker socket. It is never
+  # published on a host port and exposes only fixed release check/update/job
+  # operations behind OPENFLARE_UPDATER_TOKEN. The update workflow intentionally
+  # excludes this service itself so the actor is not recreated halfway through
+  # its own job.
+  updater:
+    profiles: ['update']
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    restart: unless-stopped
+    environment:
+      UPDATER_PORT: '8790'
+      OPENFLARE_REGISTRY: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}
+      OPENFLARE_REPO_DIR: /openflare
+      # Container-internal job state only; host configuration lives in the
+      # external config root below. Keep these names distinct.
+      OPENFLARE_STATE_DIR: /state
+      OPENFLARE_ENV_FILE: ${OPENFLARE_ENV_FILE:-/var/lib/openflare/.env}
+      OPENFLARE_CONFIG_ROOT: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+      OPENFLARE_UPDATER_TOKEN_FILE: /run/secrets/openflare_updater_token
+    secrets:
+      - openflare_updater_token
+    volumes:
+      # Docker-in-Docker compose control. The API is fixed-purpose; do not
+      # mount this socket into console/traefik or any internet-facing service.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # The deployment checkout is the release artifact in the git-based MVP.
+      # The updater inspects this bind mount to translate client paths into
+      # daemon-visible host paths before running compose.
+      - .:/openflare:rw
+      # Mount the external config root at the same absolute path inside the
+      # updater container. The updater writes the env pin atomically and runs
+      # reconcile hooks; mounting the directory (never just the env file)
+      # keeps atomic rename semantics visible to both updater and daemon.
+      - type: bind
+        source: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+        target: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
+      - updater-state:/state
+    networks: ['updatectl']
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8790/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   # One-shot bootstrap: cell row + pull token + signing key + secrets +
   # rendered configs. Idempotent — never rotates existing files.
   cell-init:
     # The init tooling ships inside the plane image; only the entrypoint
     # differs (overridden below).
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     user: '0:0'
     depends_on:
       plane:
@@ -139,6 +293,11 @@ services:
       # Trusted-XFF scope is the pinned Traefik address — nothing else on
       # the net is a legitimate proxy. Keep in sync with VRT_TRAEFIK_IP.
       VRT_TRUSTED_CIDR: ${VRT_TRUSTED_CIDR:-172.31.42.250/32}
+      # Installer-persisted edge contract. In proxied/mixed mode these are
+      # the Cloudflare edge CIDRs also rendered into Traefik trustedIPs;
+      # cell-init uses them for vrt-host's cloudflare client-IP policy.
+      OPENFLARE_CLOUDFLARE_EDGE_MODE: ${OPENFLARE_CLOUDFLARE_EDGE_MODE:-dns-only}
+      OPENFLARE_TRAEFIK_TRUSTED_IPS: ${OPENFLARE_TRAEFIK_TRUSTED_IPS:-}
       VRT_R2_BUCKET: ${VRT_R2_BUCKET:-vrt-r2}
     secrets:
       - plane_admin_token
@@ -147,6 +306,7 @@ services:
       - ./deploy/docker/all-in-one:/init:ro
       - cell-run:/run/vrt
       - cell-config:/etc/vrt
+      - edge-secrets:/run/edge
     # C1: bootstrap only talks to the plane (backend); no data-plane access.
     networks: ['backend']
     restart: 'no'
@@ -157,14 +317,19 @@ services:
   #      the FileEnvelopePodChannel contract requires loopback readyz) ----
   vrt-host:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.7.4}
-    entrypoint: ['/usr/local/bin/vrt-host', '--config', '/etc/vrt/vrt-host.toml']
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    # The provider opens this store on a read-only mount as soon as the first
+    # snapshot arrives, even if that deployment has no static assets.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - mkdir -p -m 0700 /data/assets && exec /usr/local/bin/vrt-host --config /etc/vrt/vrt-host.toml
     environment:
       # Workers Cache purge gate — same value in the cell-controller
       # service below (they share this netns; the host mounts
       # /internal/cache/purge on its loopback control listener only
       # when set). Dev-grade fixed value, override for anything real.
-      VRT_CACHE_PURGE_TOKEN: ${VRT_CACHE_PURGE_TOKEN:-dev-cache-purge-token}
+      VRT_CACHE_PURGE_TOKEN: ${VRT_CACHE_PURGE_TOKEN:?set VRT_CACHE_PURGE_TOKEN}
       # Optional shared cache upper tier (A4). Empty = local-only. To share
       # entries across host pods: set this to redis://redis:6379/0 AND
       # uncomment [cacheUpper] in the mounted vrt-host.toml.
@@ -198,17 +363,19 @@ services:
 
   cell-controller:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}}
     # Shares vrt-host's netns: [[pods]].readyz is loopback-only and the
     # delivery dir is on the shared cell-run volume.
     network_mode: 'service:vrt-host'
     environment:
       VRT_KVROCKS_URL: ${VRT_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
-      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:-openflare-r2-binding}
-      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:-openflare-r2-binding-secret}
+      VRT_R2_PROVIDER_READY_URLS: http://127.0.0.1:9493/readyz/r2-mounts
+      VRT_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${VRT_CELL_ID:-local}/vrt/r2-mounts
+      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
+      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
       # Must equal the vrt-host service value — the fan-out executor
       # signs purge requests with it and the host accepts nothing else.
-      VRT_CACHE_PURGE_TOKEN: ${VRT_CACHE_PURGE_TOKEN:-dev-cache-purge-token}
+      VRT_CACHE_PURGE_TOKEN: ${VRT_CACHE_PURGE_TOKEN:?set VRT_CACHE_PURGE_TOKEN}
     volumes:
       - cell-run:/run/vrt
       - cell-config:/etc/vrt:ro
@@ -247,7 +414,7 @@ services:
 
   vrt-provider:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}}
     entrypoint: ['/usr/local/bin/vrt-provider', '--config', '/etc/vrt/vrt-provider.toml']
     # Hyperdrive egress terminates on the pod loopback beside the workers.
     # Match the Kubernetes one-pod shape: without this, pgProxy listens on a
@@ -255,8 +422,9 @@ services:
     network_mode: 'service:vrt-host'
     environment:
       VRT_KVROCKS_URL: ${VRT_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
-      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:-openflare-r2-binding}
-      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:-openflare-r2-binding-secret}
+      VRT_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${VRT_CELL_ID:-local}/vrt/r2-mounts
+      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
+      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
     volumes:
       - cell-run:/run/vrt
       - cell-config:/etc/vrt:ro
@@ -280,7 +448,7 @@ services:
 
   vrt-sql:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     entrypoint: ['/usr/local/bin/vrt-sql', '--config', '/etc/vrt/vrt-sql.toml']
     volumes:
       - cell-run:/run/vrt:ro
@@ -307,7 +475,7 @@ services:
   vrt-sql-follower:
     <<: *vrt-cell
     profiles: ['failover']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.7.4}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
     entrypoint:
       ['/usr/local/bin/vrt-sql', 'follower', '--config', '/etc/vrt-follower/follower.toml']
     volumes:
@@ -343,13 +511,35 @@ services:
     restart: unless-stopped
     volumes: ['kv-data:/data']
     environment:
+      # /proc/pid/cmdline is world-readable on hosts without hidepid, so the
+      # password must never reach redis-server's argv. The environment is the
+      # accepted upstream-image tradeoff instead (same shape as
+      # POSTGRES_PASSWORD on the postgres service): /proc/pid/environ is
+      # owner-only. The shell below renders the password into a throwaway
+      # 0600 config and execs redis-server with the config path as its only
+      # argument, so the password is in neither the persistent process argv
+      # nor the rendered compose model.
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
       # redis-cli reads REDISCLI_AUTH, keeping the password out of argv.
       REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
     command:
       - sh
       - -c
-      - exec redis-server --appendonly yes --save '' --requirepass "$$REDIS_PASSWORD"
+      # Installer-managed secrets are constrained to [A-Za-z0-9._~-]
+      # (scripts/install/lib/validation.sh) and generated ones are hex, so
+      # the password never needs redis-config quoting. Anything outside that
+      # set (hand-edited .env) fails closed here instead of rendering a
+      # corrupt config — whitespace or a newline would split config lines,
+      # which is exactly how a requirepass injection would look.
+      - >-
+        case $$REDIS_PASSWORD in
+        *[!A-Za-z0-9._~-]*|'')
+        echo 'redis: REDIS_PASSWORD must be non-empty and within [A-Za-z0-9._~-]' >&2;
+        exit 1;;
+        esac;
+        umask 077;
+        printf 'requirepass %s\nappendonly yes\nsave ""\n' "$$REDIS_PASSWORD" > /tmp/redis.conf;
+        exec redis-server /tmp/redis.conf
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
@@ -366,8 +556,8 @@ services:
     restart: unless-stopped
     command: ['server', '/data']
     environment:
-      MINIO_ROOT_USER: ${VRT_R2_ACCESS_KEY:-openflare-r2-access}
-      MINIO_ROOT_PASSWORD: ${VRT_R2_SECRET_KEY:-openflare-r2-secret-012345}
+      MINIO_ROOT_USER: ${VRT_R2_ACCESS_KEY:?set VRT_R2_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${VRT_R2_SECRET_KEY:?set VRT_R2_SECRET_KEY}
     volumes: ['r2-data:/data']
     networks:
       default:
@@ -390,11 +580,11 @@ services:
       silo:
         condition: service_healthy
     environment:
-      MINIO_ROOT_USER: ${VRT_R2_ACCESS_KEY:-openflare-r2-access}
-      MINIO_ROOT_PASSWORD: ${VRT_R2_SECRET_KEY:-openflare-r2-secret-012345}
+      MINIO_ROOT_USER: ${VRT_R2_ACCESS_KEY:?set VRT_R2_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${VRT_R2_SECRET_KEY:?set VRT_R2_SECRET_KEY}
       VRT_R2_BUCKET: ${VRT_R2_BUCKET:-vrt-r2}
-      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:-openflare-r2-binding}
-      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:-openflare-r2-binding-secret}
+      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
+      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
     entrypoint: ['/bin/sh', '-c']
     command:
       - >-
@@ -406,34 +596,172 @@ services:
         (mc admin user add local "$$VRT_R2_BINDING_ACCESS_KEY" "$$VRT_R2_BINDING_SECRET_KEY" || true) &&
         mc admin policy attach local vrt-r2-binding --user "$$VRT_R2_BINDING_ACCESS_KEY"
 
-  # ---- public TLS entry (Dokploy-style) ----
+  # ---- public TLS entry (file-provider only) ----
+  # Edge data-plane router. Traefik's tenant wildcard terminates here
+  # instead of on vrt-host directly: the router resolves worker hostname ->
+  # cell -> endpoint through the plane's route index and reverse-proxies
+  # (HTTP streaming + WebSocket tunnels). This makes the single-node and
+  # multi-node topology identical — the local cell is just the fallback.
+  # Joins `default` only: plane is reachable there, vrt-host endpoints are
+  # there, and the C1 backend network must never see tenant-path traffic.
+  cell-router:
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    depends_on:
+      plane:
+        condition: service_healthy
+      cell-init:
+        condition: service_completed_successfully
+    environment:
+      PLANE_URL: 'http://plane:8787'
+      EDGE_TOKEN_FILE: '/run/edge/edge-token'
+      EDGE_FALLBACK_CELL: ${VRT_CELL_ID:-local}
+    volumes:
+      - edge-secrets:/run/edge:ro
+    networks: ['default']
+    restart: unless-stopped
+    healthcheck:
+      # Process-alive + listener-open check. There is deliberately no HTTP
+      # health endpoint: every request host is tenant routing input, and a
+      # magic intercepted path would be a tenant-visible special case.
+      test: ['CMD-SHELL', 'node /app/healthcheck.mjs']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  # Pull-model backup execution: claims jobs from the plane queue, dumps
+  # postgres over TCP, archives the content-addressed stores plus the
+  # installer state, prunes by retention. The runner is deliberately on the
+  # backend network ONLY — that is the database boundary, and pg_dump is
+  # legitimately a database client. It has no docker socket: unlike the
+  # updater there is nothing here that needs to drive the host.
+  backup-runner:
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-backup-runner:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    depends_on:
+      plane:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      PLANE_URL: 'http://plane:8787'
+      BACKUP_TOKEN_FILE: /run/secrets/plane_backup_token
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      PGHOST: postgres
+      BACKUP_DIR: /backups
+      OPENFLARE_STATE_DIR: /state
+      BACKUP_SCHEDULE_HOURS: ${OPENFLARE_BACKUP_SCHEDULE_HOURS:-24}
+      BACKUP_RETENTION_COUNT: ${OPENFLARE_BACKUP_RETENTION_COUNT:-14}
+      # Offsite upload destinations are database rows managed through the
+      # console/API — deliberately NOT env vars, so they are plural and
+      # dynamic without service recreation.
+    secrets:
+      - plane_backup_token
+    volumes:
+      - backup-data:/backups
+      - plane-bundles:/bundles-ro:ro
+      - plane-assets:/assets-ro:ro
+      # The installer state root: env file, secrets, rendered configs — the
+      # irreplaceable cryptographic identity of the install. Read-only.
+      - ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}:/state:ro
+    networks: ['backend']
+    restart: unless-stopped
+    healthcheck:
+      # Process-alive check only — the runner is batch infrastructure, not a
+      # serving component; a wedged poll loop still fails the drill that
+      # matters (backups stop appearing and the plane history shows it).
+      test: ['CMD-SHELL', 'test -d /proc/1']
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  # Traefik never touches the Docker API: every edge route is rendered
+  # beforehand into the host files mounted below. There is no Docker
+  # provider, no socket proxy and no socket mount — the ACME-facing proxy
+  # has no container-runtime attack surface at all.
+  #
+  # Before starting this profile, render the templates in
+  # deploy/docker/all-in-one/traefik/ (the one-click installer does this):
+  #   static config  -> $OPENFLARE_TRAEFIK_STATIC_CONFIG
+  tls-materializer:
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}
+    restart: unless-stopped
+    depends_on:
+      plane:
+        condition: service_started
+    entrypoint: ['node', '/app/dist/tlsMaterializer.js']
+    # root, deliberately: the convergent writer must create files inside the
+    # root-owned host dynamic directory that Traefik reads. Its blast radius
+    # is exactly that directory plus a read-only plane inventory endpoint.
+    user: '0:0'
+    environment:
+      # Polls the plane over the internal network; the admin token arrives as
+      # a file secret, never a container env value.
+      PLANE_URL: http://plane:8787
+      PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
+      VRT_CELL_ID: local
+      TRAEFIK_DYNAMIC_DIR: /dynamic-out
+    secrets:
+      - plane_admin_token
+    volumes:
+      # rw by design: this service is the convergent writer of exact-host
+      # custom-domain routes. Traefik mounts the same directory read-only.
+      - source: ${OPENFLARE_TRAEFIK_DYNAMIC_DIR:-/var/lib/openflare/config/traefik-dynamic}
+        target: /dynamic-out
+        type: bind
+
+  #   dynamic routes -> $OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml
+  # Both bind mounts use create_host_path: false, so a missing render
+  # fails `compose up` with "bind source path does not exist" instead of
+  # silently creating empty host directories. Honoring that flag needs
+  # Docker Engine v23+; the one-click installer installs a current engine.
   traefik:
     profiles: ['tls']
-    image: ${TRAEFIK_IMAGE:-traefik:v3.3}
+    # v3.7.0 is the first release whose Host() matcher supports the
+    # single-level wildcard the tenant router needs; the pin is a
+    # verified patch release, never a floating tag.
+    image: ${TRAEFIK_IMAGE:-traefik:v3.7.20}
     restart: unless-stopped
-    command:
-      - --entrypoints.web.address=:80
-      - --entrypoints.web.http.redirections.entrypoint.to=websecure
-      - --entrypoints.web.http.redirections.entrypoint.scheme=https
-      - --entrypoints.websecure.address=:443
-      # H3: never mount the raw Docker socket into the ACME-facing proxy.
-      # A filtered read-only socket-proxy is the only Docker API access.
-      - --providers.docker.endpoint=tcp://docker-socket-proxy:2375
-      - --providers.docker=true
-      - --providers.docker.exposedByDefault=false
-      - --providers.file.directory=/dynamic
-      - --providers.file.watch=true
-      - --certificatesresolvers.le.acme.tlschallenge=true
-      - --certificatesresolvers.le.acme.email=${VRT_TLS_EMAIL:-}
-      - --certificatesresolvers.le.acme.storage=/acme/acme.json
-      - --certificatesresolvers.le.acme.caserver=${VRT_TLS_CA:-https://acme-v02.api.letsencrypt.org/directory}
-      - --api=false
-      - --log.level=${TRAEFIK_LOG_LEVEL:-WARN}
+    # The rendered static config is the single source of truth — exactly
+    # one flag, no duplicated entrypoint/provider/resolver/log CLI flags.
+    command: ['--configFile=/etc/traefik/traefik.yml']
+    environment:
+      # lego (cloudflare DNS-01) reads these _FILE paths at challenge
+      # time. Token contents never pass through env interpolation or the
+      # compose model — the files live under OPENFLARE_CONFIG_ROOT and
+      # arrive as read-only compose secrets.
+      CF_ZONE_API_TOKEN_FILE: /run/secrets/cloudflare_zone_api_token
+      CF_DNS_API_TOKEN_FILE: /run/secrets/cloudflare_dns_api_token
+    secrets:
+      - cloudflare_zone_api_token
+      - cloudflare_dns_api_token
     ports:
       - '${VRT_TLS_BIND:-0.0.0.0}:80:80'
       - '${VRT_TLS_BIND:-0.0.0.0}:443:443'
     volumes:
-      - ./deploy/docker/all-in-one/traefik:/dynamic:ro
+      - type: bind
+        source: ${OPENFLARE_TRAEFIK_STATIC_CONFIG:-/var/lib/openflare/config/traefik.yml}
+        target: /etc/traefik/traefik.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPENFLARE_TRAEFIK_DYNAMIC_DIR:-/var/lib/openflare/config/traefik-dynamic}
+        target: /dynamic
+        read_only: true
+        bind:
+          create_host_path: false
+      # Custom/private ACME CA certificates (Pebble and similar test CAs).
+      # The installer copies operator PEMs into this config-root directory
+      # atomically and the rendered static config references only the stable
+      # container paths /acme-ca/ca-<index>.pem. The directory stays empty
+      # when the production Let's Encrypt trust chain is used.
+      - type: bind
+        source: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/acme-ca
+        target: /acme-ca
+        read_only: true
+        bind:
+          create_host_path: false
+      # ACME account key + issued certificates. Traefik creates acme.json
+      # (mode 0600) on first boot; never delete this volume on upgrade.
       - traefik-acme:/acme
     # Pinned inside VRT_NET_SUBNET so vrt-host can trust X-Forwarded-For
     # from exactly this /32 — not the whole compose net, where any
@@ -441,37 +769,26 @@ services:
     networks:
       default:
         ipv4_address: ${VRT_TRAEFIK_IP:-172.31.42.250}
-      socketproxy: {}
     depends_on:
       console:
         condition: service_started
       vrt-host:
         condition: service_started
-      docker-socket-proxy:
-        condition: service_started
-
-  # H3: read-only, filtered Docker API for Traefik. Only the endpoints the
-  # docker provider needs are enabled; POST is disabled. The raw socket is
-  # never mounted into an internet-facing container.
-  docker-socket-proxy:
-    profiles: ['tls']
-    image: ${DOCKER_SOCKET_PROXY_IMAGE:-tecnativa/docker-socket-proxy:0.2.0}
-    restart: unless-stopped
-    environment:
-      CONTAINERS: '1'
-      EVENTS: '1'
-      INFO: '1'
-      NETWORKS: '1'
-      PING: '1'
-      SERVICES: '1'
-      TASKS: '1'
-      VERSION: '1'
-      POST: '0'
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks: ['socketproxy']
 
 secrets:
+  # The plane's database credential is the full postgres URL assembled from
+  # the persisted POSTGRES_PASSWORD. Like the Cloudflare tokens below it is
+  # file-backed from the config-root secrets directory (installer-written,
+  # mode 0600), so the password never passes through environment interpolation
+  # or the rendered compose model and never lands in `docker inspect` env. A
+  # missing file fails `compose up` closed.
+  # Ownership contract: compose bind-mounts file secrets with host ownership
+  # intact (uid/gid/mode grants are ignored outside swarm) and the plane runs
+  # as uid 1000, so the installer writes this file mode 0600 owned by
+  # uid/gid 1000. Root-owned 0600 files are unreadable inside the plane
+  # container on Linux — macOS Docker Desktop masks that entirely.
+  database_url:
+    file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/database_url
   # M9: sourced from the operator's host env at `compose up` time, but exposed
   # to containers as files under /run/secrets (not `docker inspect` env).
   plane_admin_token:
@@ -482,10 +799,46 @@ secrets:
     environment: PLANE_SECRETS_KEY
   console_auth_password:
     environment: CONSOLE_AUTH_PASSWORD
+  openflare_updater_token:
+    environment: OPENFLARE_UPDATER_TOKEN
+  # Shared scoped plane<->backup-runner credential. Unlike the git-runner
+  # token this one is always live: backups are core infrastructure, not an
+  # optional integration.
+  plane_backup_token:
+    environment: PLANE_BACKUP_TOKEN
+  # Cloudflare DNS-01 tokens for Traefik/lego (tls profile only). Unlike the
+  # environment-backed secrets above these are file-backed: the installer
+  # writes them mode 0600 under OPENFLARE_CONFIG_ROOT/secrets and compose
+  # bind-mounts the files read-only, so the token values never pass through
+  # environment interpolation or appear in `docker compose config` output.
+  # A missing file fails `compose up` closed (bind source does not exist).
+  cloudflare_zone_api_token:
+    file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/cloudflare_zone_api_token
+  cloudflare_dns_api_token:
+    file: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}/secrets/cloudflare_dns_api_token
+  # Optional GitHub integration material. Docker Compose cannot attach a
+  # secret to an always-on service only when a profile is enabled, so the
+  # disabled default is the checked-in zero-byte regular file
+  # scripts/install/gitdeploy-disabled-empty-secret. The plane's
+  # GITHUB_*_FILE variables are empty in that state and never read it. The
+  # one-click installer rewrites these source variables to files under
+  # OPENFLARE_CONFIG_ROOT/secrets only for an explicit gitdeploy install;
+  # secret contents never pass through environment interpolation or the
+  # rendered compose model.
+  github_app_private_key:
+    file: ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE:-./scripts/install/gitdeploy-disabled-empty-secret}
+  github_webhook_secret:
+    file: ${OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE:-./scripts/install/gitdeploy-disabled-empty-secret}
+  # Shared scoped plane<->runner credential. Same placeholder strategy as the
+  # GitHub secrets: disabled installs need no real credential, while enabling
+  # gitdeploy rewrites the source to the installer-managed non-empty file.
+  git_runner_token:
+    file: ${OPENFLARE_GIT_RUNNER_TOKEN_SOURCE:-./scripts/install/gitdeploy-disabled-empty-secret}
 
 volumes:
   plane-db:
   plane-bundles:
+  plane-assets:
   cell-run:
   cell-config:
   cell-data:
@@ -494,17 +847,23 @@ volumes:
   kv-data:
   r2-data:
   traefik-acme:
+  updater-state:
+  backup-data:
+  edge-secrets:
 
 networks:
-  # H3: Traefik <-> docker-socket-proxy only. Internal: no egress, and no
-  # tenant/cell container joins it.
-  socketproxy:
-    internal: true
   # C1: control-plane persistence network. `internal` blocks egress; only
   # postgres/plane/console/cell-init join it, so a tenant escaping the
   # cell netns cannot reach the control-plane database.
   backend:
     internal: true
+  # Console<->updater control network. Not internal: the updater needs egress
+  # to query ghcr release tags. Tenant/cell containers do not join it.
+  updatectl:
+  # Narrow plane<->git-runner control network. Not internal because the runner
+  # must reach GitHub and the post-deploy HTTPS probe target; no host port is
+  # published and tenant/cell containers do not join it.
+  gitdeploy:
   default:
     ipam:
       config:

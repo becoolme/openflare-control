@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+# openflare-cell-router — edge data-plane reverse proxy. Holds exactly one
+# credential (the scoped edge token) and no tenant state; the worst case of
+# a restart is seconds of route-index staleness.
+
+ARG NODE_IMAGE=node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+
+FROM ${NODE_IMAGE}
+ARG OPENFLARE_VERSION=dev
+ARG OPENFLARE_REVISION=dev
+ARG OPENFLARE_CONTRACT_REV=dev
+LABEL org.opencontainers.image.title="openflare-cell-router" \
+      org.opencontainers.image.version="${OPENFLARE_VERSION}" \
+      org.opencontainers.image.revision="${OPENFLARE_REVISION}" \
+      org.opencontainers.image.source="https://github.com/becoolme/openflare-control" \
+      openflare.contract_rev="${OPENFLARE_CONTRACT_REV}"
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates; \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY apps/cell-router/package.json apps/cell-router/server.mjs apps/cell-router/healthcheck.mjs ./
+COPY apps/cell-router/lib ./lib
+# Runs as root: the edge token file is installer-written 0640 root-owned on
+# a shared volume. The process holds no other privilege — no Docker socket,
+# no host mounts, tenant traffic only.
+EXPOSE 8791
+ENTRYPOINT ["node", "server.mjs"]

@@ -16,7 +16,9 @@ management API
 ## What it does
 
 1. Starts a fresh plane + migrations and reads the signing public key.
-2. Creates a cell/team/worker/hostname over `/api/v1`.
+2. Creates a cell, team and Worker over `/api/v1`. It configures a private
+   test suffix on the plane and checks that Worker creation assigns a verified
+   managed hostname. Ingress requests use that hostname as their Host header.
 3. Builds a runtime bundle with `buildRuntimeBundle` (canonical stored
    document + manifest digest), uploads it with
    `PUT /cells/{cell}/bundles/{digest}`, and calls
@@ -28,6 +30,23 @@ management API
 6. Uploads a second bundle whose code returns `v2`, deploys it, waits for the
    new ACK, and polls the ingress until it serves `v2` (the old generation may
    answer during the switch).
+
+The [all-in-one Compose test](../scripts/e2e-all-in-one.mjs) also exchanges
+data between catalog operations and Worker bindings in both directions for
+KV and R2. It deploys a KV/D1 template, disables and re-enables its default
+hostname, and reads the saved counter through the restored route. It checks
+the native version metadata against the versions API and uses Node Buffer
+through `nodejs_compat`. A cell reporting `jsonBindings` must serve the
+candidate’s typed values and restore the previous values on rollback. The
+pinned runtime exercises the rejection path and keeps serving the old version.
+A separate Worker uses the maximum supported compatibility date. The test stages
+`no_global_navigator`, checks that the original still serves, activates the
+candidate and rolls it back. It reads `typeof globalThis.navigator` through
+the public Worker entrypoint after each step.
+
+The shared-secret check binds the same Secrets Store item to two Workers, reads both through ingress, rotates the item once and waits for both Workers to observe the new value at their original version IDs. Both Workers also declare a private secret and text variable with identical names. A local edit must reach only its owning Worker.
+
+The static assets check uploads two manifests and verifies their file bodies at ingress. It covers navigation to a deep link, GET/HEAD, explicit Worker-first paths, direct binding reads, a custom 404, activation, rollback and a mounted directory.
 
 ## Run locally
 

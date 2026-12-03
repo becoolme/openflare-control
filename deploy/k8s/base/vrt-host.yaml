@@ -187,6 +187,12 @@ spec:
                   name: vrt-secrets
                   key: cache-purge-token
                   optional: true
+            # Optional shared cache upper tier (A4). Empty = local-only.
+            # Set to redis://... AND uncomment [cacheUpper] in the mounted
+            # vrt-host.toml to share entries across pods (prefer a Secret
+            # valueFrom when the URL carries credentials).
+            - name: VRT_CACHE_UPPER_URL
+              value: ''
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

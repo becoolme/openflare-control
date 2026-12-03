@@ -1,0 +1,151 @@
+<script setup lang="ts">
+definePageMeta({ nav: 'Resources', crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'binding resources' }] })
+const { activeCell } = useCellSelection()
+const { activeTeam } = useTeamSelection()
+const action = useAction()
+const products = ['Vectorize', 'K2', 'Secrets Store', 'Flagship'] as const
+const product = ref<typeof products[number]>('Vectorize')
+const base = computed(() => {
+  const cell = '/api/v1/cells/' + encodeURIComponent(activeCell.value)
+  const team = cell + '/teams/' + encodeURIComponent(activeTeam.value)
+  return { Vectorize: cell + '/vectorize/indexes', K2: cell + '/k2/streams', 'Secrets Store': team + '/secrets-store', Flagship: team + '/flagship/apps' }[product.value]
+})
+interface Resource {
+  id: string
+  name: string
+  detail: string
+  path: string
+  store?: string
+  config?: unknown
+}
+const listKey = computed(() => [base.value, activeTeam.value].join(':'))
+const { data, refresh, pending, error } = await useAsyncData(listKey, async (): Promise<Resource[]> => {
+  if (!activeCell.value || !activeTeam.value) return []
+  const scoped = base.value + '?teamId=' + encodeURIComponent(activeTeam.value)
+  switch (product.value) {
+    case 'Vectorize': {
+      const { indexes } = await consoleApi<{ indexes: { index_id: string; name: string; dimensions: number; metric: string }[] }>(scoped)
+      return indexes.map(i => ({ id: i.index_id, name: i.name, path: encodeURIComponent(i.index_id), detail: `${i.dimensions} dimensions · ${i.metric}` }))
+    }
+    case 'K2': {
+      const { streams } = await consoleApi<{ streams: { stream_id: string; name: string }[] }>(scoped)
+      return streams.map(s => ({ id: s.stream_id, name: s.name, path: encodeURIComponent(s.stream_id), detail: s.stream_id }))
+    }
+    case 'Secrets Store': {
+      const { secrets } = await consoleApi<{ secrets: { store_id: string; secret_name: string; workers?: string[] }[] }>(base.value)
+      return secrets.map(s => ({ id: s.store_id + '/' + s.secret_name, store: s.store_id, name: s.secret_name, path: encodeURIComponent(s.store_id) + '/' + encodeURIComponent(s.secret_name), detail: s.workers?.join(', ') || 'No active references' }))
+    }
+    case 'Flagship': {
+      const { apps } = await consoleApi<{ apps: { appId: string; config: unknown; updatedAt: string }[] }>(base.value)
+      return apps.map(a => ({ id: a.appId, name: a.appId, path: encodeURIComponent(a.appId), config: a.config, detail: new Date(a.updatedAt).toLocaleString() }))
+    }
+  }
+})
+const editing = ref(false)
+const editingExisting = ref(false)
+const name = ref('')
+const store = ref('')
+const secret = ref('')
+const dimensions = ref(3)
+const metric = ref('cosine')
+const config = ref('')
+const removing = ref<Resource | null>(null)
+const notice = ref('')
+const secretEtag = ref('')
+const secretReferenced = ref(false)
+function loadedReferences(etag: string, referenced: boolean) {
+  secretEtag.value = etag
+  secretReferenced.value = referenced
+}
+function confirmDelete(row: Resource) {
+  loadedReferences('', false)
+  removing.value = row
+}
+function close() { editing.value = false; secret.value = ''; config.value = ''; removing.value = null }
+watch(listKey, () => { close(); notice.value = '' })
+function edit(row?: Resource) {
+  loadedReferences('', false)
+  editingExisting.value = Boolean(row)
+  name.value = row?.name ?? ''
+  store.value = row?.store ?? ''
+  secret.value = ''
+  config.value = JSON.stringify(row?.config ?? { flags: {} }, null, 2)
+  editing.value = true
+}
+async function save() {
+  const result = await action.run(async () => {
+    const teamId = activeTeam.value
+    switch (product.value) {
+      case 'Vectorize': return consoleApi(base.value, { method: 'POST', body: { name: name.value, teamId, metric: metric.value, dimensions: dimensions.value } })
+      case 'K2': return consoleApi(base.value, { method: 'POST', body: { name: name.value, teamId } })
+      case 'Secrets Store': return consoleApi(base.value + '/' + encodeURIComponent(store.value) + '/' + encodeURIComponent(name.value), {
+        method: 'PUT', headers: editingExisting.value ? { 'If-Match': '"' + secretEtag.value + '"' } : { 'If-None-Match': '*' }, body: { value: secret.value },
+      })
+      case 'Flagship': return consoleApi(base.value + '/' + encodeURIComponent(name.value), { method: 'PUT', body: { config: JSON.parse(config.value) } })
+    }
+  }, { success: 'Saved' })
+  if (result !== undefined) { close(); await refresh() }
+}
+async function remove() {
+  if (!removing.value) return
+  const path = base.value + '/' + removing.value.path
+  const cell = activeCell.value
+  const result = await action.run(async () => {
+    const response = await consoleApi<{ opId?: string }>(path, {
+      method: 'DELETE', headers: product.value === 'Secrets Store' ? { 'If-Match': '"' + secretEtag.value + '"' } : undefined,
+    })
+    if (!response.opId) return 'Deleted'
+    const op = await waitForOp(cell, response.opId, 12000)
+    return `${op.status} · ${response.opId}${op.error ? ' · ' + op.error : ''}`
+  })
+  if (result !== undefined) { notice.value = result; close(); await refresh() }
+}
+</script>
+
+<template>
+  <div class="wrap resources">
+    <h1>Binding resources</h1>
+    <nav aria-label="Resource type"><UiButton v-for="p in products" :key="p" :variant="product === p ? 'primary' : 'secondary'" @click="product = p">{{ p }}</UiButton></nav>
+    <section class="card">
+      <header><h2>{{ product }}</h2><UiButton :disabled="!activeTeam || !activeCell" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
+      <p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error.message }}</p>
+      <p v-else-if="pending && !data">Loading…</p><p v-else-if="!data?.length">No resources.</p>
+      <table v-else class="tbl"><tbody><tr v-for="r in data" :key="r.id">
+        <td>{{ r.store ? r.store + ' / ' : '' }}{{ r.name }}</td><td class="mono">{{ r.detail }}</td>
+        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' ? 'Rotate' : 'Edit' }}</UiButton>
+        <UiButton size="sm" @click="confirmDelete(r)">Delete</UiButton></td>
+      </tr></tbody></table>
+    </section>
+    <CachePurges v-if="activeTeam && activeCell" :key="activeCell + ':' + activeTeam" :team="activeTeam" :cell="activeCell" />
+    <Teleport to="body">
+      <div v-if="editing || removing" class="dlg-backdrop" @click.self="close">
+        <form v-if="editing" class="dlg resource-form" role="dialog" @submit.prevent="save">
+          <strong>{{ product }}</strong>
+          <label v-if="product === 'Secrets Store'">Store <input v-model="store" class="inp" :readonly="editingExisting" required></label>
+          <label>Name <input v-model="name" class="inp" :readonly="editingExisting" required></label>
+          <template v-if="product === 'Vectorize'">
+            <label>Dimensions <input v-model.number="dimensions" type="number" min="1" max="1536" required></label>
+            <label>Metric <select v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></select></label>
+          </template>
+          <SecretReferences v-if="product === 'Secrets Store' && editingExisting" :path="base + '/' + encodeURIComponent(store) + '/' + encodeURIComponent(name)" :team="activeTeam" @loaded="loadedReferences" />
+          <label v-if="product === 'Secrets Store'">Value <input v-model="secret" type="password" autocomplete="new-password" class="inp"></label>
+          <label v-if="product === 'Flagship'">Configuration <textarea v-model="config" rows="8" class="inp mono" required /></label>
+          <div><UiButton @click="close">Cancel</UiButton><UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && editingExisting && !secretEtag)">Save</UiButton></div>
+        </form>
+        <div v-else-if="removing" class="dlg resource-form" role="alertdialog"><strong>Delete {{ removing.name }}?</strong>
+          <SecretReferences v-if="product === 'Secrets Store'" :path="base + '/' + removing.path" :team="activeTeam" @loaded="loadedReferences" />
+          <div><UiButton @click="close">Cancel</UiButton><UiButton :disabled="action.pending.value || (product === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">Delete</UiButton></div>
+        </div>
+      </div>
+    </Teleport>
+  </div>
+</template>
+
+<style scoped>
+.resources,.resource-form { display:grid;gap:12px }
+.resources header,.resources nav,.resource-form div { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.resources section,.resource-form { padding:16px }
+.resources h1,.resources h2 { margin:0 }
+.resources h2 { margin-right:auto;font-size:16px }
+.resource-form label { display:grid;gap:4px }
+</style>

@@ -17,6 +17,14 @@ RUN pnpm --filter openflare-control build && pnpm --filter openflare-plane build
 RUN pnpm --filter openflare-plane deploy --prod /deploy
 
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+ARG OPENFLARE_VERSION=dev
+ARG OPENFLARE_REVISION=dev
+ARG OPENFLARE_CONTRACT_REV=dev
+LABEL org.opencontainers.image.title="openflare-plane" \
+      org.opencontainers.image.version="${OPENFLARE_VERSION}" \
+      org.opencontainers.image.revision="${OPENFLARE_REVISION}" \
+      org.opencontainers.image.source="https://github.com/becoolme/openflare-control" \
+      openflare.contract_rev="${OPENFLARE_CONTRACT_REV}"
 WORKDIR /app
 ENV NODE_ENV=production
 # `pnpm deploy` materializes prod deps plus the workspace `openflare-control`
@@ -28,7 +36,7 @@ COPY --from=build /deploy/node_modules ./node_modules
 COPY --from=build /src/apps/plane/dist ./dist
 # The default bundle volume is initialized from this directory; root-owned
 # `/data` would make every bundle PUT fail with EACCES for the `node` user.
-RUN mkdir -p /data/bundles && chown -R node:node /data
+RUN mkdir -p /data/bundles /data/assets && chown -R node:node /data
 USER node
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \

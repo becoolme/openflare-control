@@ -1,5 +1,5 @@
 import type { Hono } from 'hono'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
 import {
@@ -13,7 +13,42 @@ import {
   requireTeam,
   rows,
   teamId,
+  withAdvisoryLocks,
 } from '../context.js'
+import { enqueueVrtSqlDrop } from './vrtSqlDrop.js'
+
+// Submission order is significant: reordering the same migrations is a different op.
+function migrationSetDigest(
+  databaseId: string,
+  migrations: readonly { name: string; sql: string }[]
+): string {
+  const hash = createHash('sha256').update(databaseId)
+  for (const migration of migrations) {
+    hash
+      .update('\0')
+      .update(migration.name)
+      .update('\0')
+      .update(createHash('sha256').update(migration.sql).digest('hex'))
+  }
+  return hash.digest('hex')
+}
+
+function migrationsPayload(value: unknown): { name: string; sql: string }[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  const migrations = (value as { migrations?: unknown }).migrations
+  if (!Array.isArray(migrations)) return []
+  return migrations.flatMap((migration) => {
+    if (!migration || typeof migration !== 'object' || Array.isArray(migration)) return []
+    const name = (migration as { name?: unknown }).name
+    const sql = (migration as { sql?: unknown }).sql
+    return typeof name === 'string' && typeof sql === 'string' ? [{ name, sql }] : []
+  })
+}
+
+const isoString = (value: unknown): string | null => {
+  if (value == null) return null
+  return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString()
+}
 
 export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/d1/databases', async (c) => {
@@ -34,17 +69,35 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       z.object({ teamId, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) }).strict(),
       await readJson(c)
     )
-    const id = generatedId(`${cell}:${body.teamId}:d1:${body.name}`)
     await requireTeam(deps, body.teamId)
-    await deps.pool.query(
+    const [existing] = await rows(
+      deps,
+      `select * from plane_d1_databases
+        where team_id=$1 and cluster_id=$2 and name=$3`,
+      [body.teamId, cell, body.name]
+    )
+    if (existing) return c.json({ data: { database: existing } }, 200)
+    // Random per-incarnation ids: delete + re-create must not reopen a
+    // dropped physical database while its purge is still converging.
+    const id = generatedId(
+      `${cell}:${body.teamId}:d1:${body.name}:${randomBytes(8).toString('hex')}`
+    )
+    const inserted = await deps.pool.query(
       `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
-       values ($1,$2,$3,$4) on conflict (database_id) do nothing`,
+       values ($1,$2,$3,$4)
+       on conflict (team_id, cluster_id, name) do nothing
+       returning *`,
       [id, body.teamId, cell, body.name]
     )
-    const [database] = await rows(deps, 'select * from plane_d1_databases where database_id=$1', [
-      id,
-    ])
-    return c.json({ data: { database } }, 201)
+    if (inserted.rows.length > 0) return c.json({ data: { database: inserted.rows[0] } }, 201)
+    const [raced] = await rows(
+      deps,
+      `select * from plane_d1_databases
+        where team_id=$1 and cluster_id=$2 and name=$3`,
+      [body.teamId, cell, body.name]
+    )
+    if (!raced) throw new VrtControlError(409, 'D1 database id collision; retry create')
+    return c.json({ data: { database: raced } }, 200)
   })
 
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
@@ -60,25 +113,43 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.delete('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
     const cell = c.req.param('cellId')
     const id = parse(databaseId, c.req.param('databaseId'))
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      // Ops key on the database id — a deterministic id re-created later
-      // must not resurrect ops minted against the deleted database.
-      await client.query('delete from plane_d1_ops where cell_id=$1 and database_id=$2', [cell, id])
-      const deleted = await client.query(
-        'delete from plane_d1_databases where database_id=$1 and cluster_id=$2',
+    return withAdvisoryLocks(deps, [`d1:${id}`], async (lockClient) => {
+      const [database] = await rows(
+        lockClient,
+        'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
         [id, cell]
       )
-      await client.query('commit')
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'D1 database not found')
-      return c.json({ data: { deleted: true } })
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
+      if (!database) throw new VrtControlError(404, 'D1 database not found')
+      const [referenced] = await rows(
+        lockClient,
+        `select 1
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and binding->>'type'='D1'
+          and binding->>'resourceId'=$2
+        limit 1`,
+        [cell, id]
+      )
+      if (referenced) throw new VrtControlError(409, 'D1 database is referenced by a version')
+      const op = await enqueueVrtSqlDrop(
+        deps,
+        cell,
+        {
+          kind: 'd1',
+          id,
+          tenantId: String(database.team_id),
+        },
+        lockClient
+      )
+      return c.json(
+        { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },
+        202
+      )
+    })
   })
 
   app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/query', async (c) => {
@@ -116,13 +187,15 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/migrations', async (c) => {
     const id = c.req.param('databaseId')
     parse(databaseId, id)
-    await requireDatabase(deps, c.req.param('cellId'), id)
+    const cellId = c.req.param('cellId')
     const body = parse(
       z
         .object({
           migrations: z
             .array(
-              z.object({ name: z.string().min(1).max(200), sql: z.string().min(1).max(262_144) })
+              z
+                .object({ name: z.string().min(1).max(200), sql: z.string().min(1).max(262_144) })
+                .strict()
             )
             .min(1)
             .max(512),
@@ -131,13 +204,180 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    const opId = randomUUID()
-    await deps.pool.query(
-      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-       values ($1,$2,$3,'MIGRATIONS_APPLY',$4,to_timestamp($5::double precision))`,
-      [opId, c.req.param('cellId'), id, { migrations: body.migrations }, body.expiresAt ?? null]
+    const names = new Set<string>()
+    for (const migration of body.migrations) {
+      if (names.has(migration.name)) {
+        throw new VrtControlError(400, `duplicate migration name '${migration.name}'`)
+      }
+      names.add(migration.name)
+    }
+
+    let outcome:
+      | { type: 'noop'; alreadyApplied: string[] }
+      | {
+          type: 'op'
+          opId: string
+          seq: number
+          reused: boolean
+          alreadyApplied: string[]
+        }
+      | undefined
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      const database = await client.query(
+        `select database_id from plane_d1_databases
+          where database_id=$1 and cluster_id=$2 for update`,
+        [id, cellId]
+      )
+      if (database.rowCount === 0) throw new VrtControlError(404, 'D1 database not found')
+      const requestedNames = body.migrations.map((migration) => migration.name)
+      const appliedRows = await client.query(
+        `select name from plane_d1_migrations
+          where database_id=$1 and name = any($2::text[])`,
+        [id, requestedNames]
+      )
+      const applied = new Set(appliedRows.rows.map((row) => String(row.name)))
+      const alreadyApplied = body.migrations
+        .filter((migration) => applied.has(migration.name))
+        .map((migration) => migration.name)
+      const pending = body.migrations.filter((migration) => !applied.has(migration.name))
+      if (pending.length === 0) {
+        outcome = { type: 'noop', alreadyApplied }
+      } else {
+        const digest = migrationSetDigest(id, pending)
+        const inflight = await client.query(
+          `select id, seq, payload from plane_d1_ops
+            where cell_id=$1 and database_id=$2 and kind='MIGRATIONS_APPLY'
+              and status='PENDING'
+              and (expires_at is null or expires_at > now())
+            order by seq limit 1`,
+          [cellId, id]
+        )
+        const existing = inflight.rows[0]
+        if (existing) {
+          const same = migrationSetDigest(id, migrationsPayload(existing.payload)) === digest
+          if (!same) {
+            throw new VrtControlError(
+              409,
+              'another migration set is already being applied to this database'
+            )
+          }
+          outcome = {
+            type: 'op',
+            opId: String(existing.id),
+            seq: Number(existing.seq),
+            reused: true,
+            alreadyApplied,
+          }
+        } else {
+          const opId = randomUUID()
+          const inserted = await client.query(
+            `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
+             values ($1,$2,$3,'MIGRATIONS_APPLY',$4,to_timestamp($5::double precision))
+             returning seq`,
+            [opId, cellId, id, { migrations: pending }, body.expiresAt ?? null]
+          )
+          outcome = {
+            type: 'op',
+            opId,
+            seq: Number(inserted.rows[0]!.seq),
+            reused: false,
+            alreadyApplied,
+          }
+        }
+      }
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback')
+      throw error
+    } finally {
+      client.release()
+    }
+
+    if (outcome?.type === 'noop') {
+      return c.json(
+        { data: { status: 'NOOP', applied: [], alreadyApplied: outcome.alreadyApplied } },
+        200
+      )
+    }
+    if (!outcome) throw new VrtControlError(500, 'D1 migration dispatch missing')
+    return c.json(
+      {
+        data: {
+          opId: outcome.opId,
+          seq: outcome.seq,
+          channel: 'd1',
+          status: 'PENDING',
+          reused: outcome.reused,
+          alreadyApplied: outcome.alreadyApplied,
+        },
+      },
+      202
     )
-    return c.json({ data: { opId, channel: 'd1' } }, 202)
+  })
+
+  app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/migrations', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = parse(databaseId, c.req.param('databaseId'))
+    await requireDatabase(deps, cell, id)
+    const migrations = await rows(
+      deps,
+      `select name, op_id, applied_at from plane_d1_migrations
+        where database_id=$1 and cell_id=$2
+        order by applied_at asc, name asc limit 10000`,
+      [id, cell]
+    )
+    return c.json({
+      data: {
+        migrations: migrations.map((migration) => ({
+          name: String(migration.name),
+          opId: migration.op_id == null ? null : String(migration.op_id),
+          appliedAt: isoString(migration.applied_at),
+        })),
+      },
+    })
+  })
+
+  app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/migrations/status', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = parse(databaseId, c.req.param('databaseId'))
+    await requireDatabase(deps, cell, id)
+    const appliedRows = await rows(
+      deps,
+      `select name, op_id, applied_at from plane_d1_migrations
+        where database_id=$1 and cell_id=$2
+        order by applied_at asc, name asc limit 10000`,
+      [id, cell]
+    )
+    const pendingRows = await rows(
+      deps,
+      `select id, seq, database_id, kind, status, result, error, expires_at, created_at
+         from plane_d1_ops
+        where cell_id=$1 and database_id=$2 and kind='MIGRATIONS_APPLY'
+          and status='PENDING'
+          and (expires_at is null or expires_at > now())
+        order by seq limit 50`,
+      [cell, id]
+    )
+    const failedRows = await rows(
+      deps,
+      `select id,seq,database_id,kind,status,result,error,created_at
+      from plane_d1_ops where cell_id=$1 and database_id=$2 and kind='MIGRATIONS_APPLY'
+      and status in ('FAILED','EXPIRED') order by seq desc limit 50`,
+      [cell, id]
+    )
+    return c.json({
+      data: {
+        applied: appliedRows.map((migration) => ({
+          name: String(migration.name),
+          opId: migration.op_id == null ? null : String(migration.op_id),
+          appliedAt: isoString(migration.applied_at),
+        })),
+        pending: pendingRows.map(mapOp),
+        failed: failedRows.map(mapOp),
+      },
+    })
   })
 
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/promotions', async (c) => {
@@ -220,6 +460,46 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     await deps.pool.query(
       `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
        values ($1,$2,$3,'PROMOTE',$4,to_timestamp($5::double precision))`,
+      [opId, c.req.param('cellId'), id, payload, body.expiresAt ?? null]
+    )
+    return c.json({ data: { opId, channel: 'd1' } }, 202)
+  })
+
+  app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/time-travel', async (c) => {
+    const id = c.req.param('databaseId')
+    parse(databaseId, id)
+    await requireDatabase(deps, c.req.param('cellId'), id)
+    const body = parse(
+      z
+        .object({
+          atMs: z.number().int().min(1).optional(),
+          bookmark: z.string().min(1).max(512).optional(),
+          dryRun: z.boolean().optional(),
+          expiresAt: z.number().int().optional(),
+        })
+        .strict(),
+      await readJson(c)
+    )
+    if ((body.atMs === undefined) === (body.bookmark === undefined)) {
+      throw new VrtControlError(400, 'provide exactly one of atMs or bookmark')
+    }
+    // A restore discards every commit after the target: never let it race other pending
+    // work on the database (migrations in flight would be silently undone or half-applied).
+    const [pending] = await rows(
+      deps,
+      `select id from plane_d1_ops
+        where cell_id=$1 and database_id=$2 and status='PENDING' limit 1`,
+      [c.req.param('cellId'), id]
+    )
+    if (pending) throw new VrtControlError(409, 'VRT_D1_OPS_PENDING')
+    const opId = randomUUID()
+    const payload: Record<string, unknown> = {}
+    if (body.atMs !== undefined) payload.atMs = body.atMs
+    if (body.bookmark !== undefined) payload.bookmark = body.bookmark
+    if (body.dryRun !== undefined) payload.dryRun = body.dryRun
+    await deps.pool.query(
+      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
+       values ($1,$2,$3,'TIME_TRAVEL',$4,to_timestamp($5::double precision))`,
       [opId, c.req.param('cellId'), id, payload, body.expiresAt ?? null]
     )
     return c.json({ data: { opId, channel: 'd1' } }, 202)

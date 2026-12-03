@@ -1,0 +1,299 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  evaluateReleaseRequirements,
+  formatRequirementProblems,
+  parseReleaseRequirements,
+} from '../lib/releaseRequirements.mjs'
+
+test('the checked-in release requirements manifest is valid schema v1', async () => {
+  const text = await readFile(new URL('../release-requirements.json', import.meta.url), 'utf8')
+  const manifest = parseReleaseRequirements(text)
+  assert.equal(manifest.schemaVersion, 1)
+  assert.ok(manifest.requiredEnv.some((entry) => entry.key === 'OPENFLARE_ENV_FILE'))
+  assert.equal(manifest.reconcile.script, 'scripts/all-in-one-reconcile.mjs')
+  assert.equal(manifest.reconcile.required, true)
+
+  // The reconcile hook requires these keys unconditionally (itself mandating
+  // the tls profile), so no manifest entry for them may be profile-gated —
+  // gating would let a broken COMPOSE_PROFILES skip the preflight entirely.
+  const unconditionalKeys = manifest.requiredEnv
+    .filter((entry) => entry.profiles.length === 0 && !entry.when && !entry.secret)
+    .map((entry) => entry.key)
+  for (const key of [
+    'OPENFLARE_TRAEFIK_STATIC_CONFIG',
+    'OPENFLARE_TRAEFIK_DYNAMIC_DIR',
+    'OPENFLARE_CLOUDFLARE_EDGE_MODE',
+  ]) {
+    assert.ok(
+      unconditionalKeys.includes(key),
+      `${key} must be an unconditional requiredEnv primary key`
+    )
+  }
+  assert.deepEqual(
+    manifest.requiredEnv.find((entry) => entry.key === 'OPENFLARE_WORKER_BASE_DOMAIN')?.aliases,
+    ['WORKERS_DOMAIN']
+  )
+  assert.deepEqual(
+    manifest.requiredEnv.find((entry) => entry.key === 'OPENFLARE_TRAEFIK_TRUSTED_IPS')?.when,
+    { key: 'OPENFLARE_CLOUDFLARE_EDGE_MODE', in: ['proxied', 'mixed'] }
+  )
+
+  // The optional GitHub webhook host is required only for the optional
+  // gitdeploy profile — never unconditionally, because a disabled or legacy
+  // installation legitimately carries no webhook inputs at all.
+  const webhookEntry = manifest.requiredEnv.find(
+    (entry) => entry.key === 'OPENFLARE_GITHUB_WEBHOOK_HOST'
+  )
+  assert.ok(webhookEntry, 'manifest has an entry for OPENFLARE_GITHUB_WEBHOOK_HOST')
+  assert.deepEqual(webhookEntry.profiles, ['gitdeploy'])
+  assert.equal(webhookEntry.secret, false)
+  assert.equal(webhookEntry.when, null)
+})
+
+test('manifest parsing is strict and deterministic', () => {
+  assert.throws(
+    () => parseReleaseRequirements('{"schemaVersion":1,"future":true}'),
+    /unknown field/
+  )
+  assert.throws(
+    () =>
+      parseReleaseRequirements(
+        JSON.stringify({
+          schemaVersion: 1,
+          requiredEnv: [{ key: 'A' }, { key: 'A' }],
+        })
+      ),
+    /duplicate requiredEnv key/
+  )
+  assert.throws(
+    () =>
+      parseReleaseRequirements(
+        JSON.stringify({
+          schemaVersion: 1,
+          requiredFiles: [{ path: '../outside' }],
+        })
+      ),
+    /dot-dot/
+  )
+})
+
+test('required env evaluation is profile-aware and aggregates actionable problems', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openflare-requirements-'))
+  const envFile = join(root, '.env')
+  const manifest = parseReleaseRequirements(
+    JSON.stringify({
+      schemaVersion: 1,
+      requiredEnv: [
+        { key: 'ALWAYS_KEY' },
+        { key: 'TLS_KEY', profiles: ['tls'] },
+        { key: 'UPDATE_SECRET', secret: true, profiles: ['update'] },
+      ],
+    })
+  )
+
+  const problems = await evaluateReleaseRequirements(manifest, {
+    envText: 'ALWAYS_KEY=\n',
+    envFile,
+    configRoot: root,
+    activeProfiles: ['tls'],
+  })
+  assert.deepEqual(
+    problems.map((entry) => entry.key),
+    ['ALWAYS_KEY', 'TLS_KEY']
+  )
+  const formatted = formatRequirementProblems(problems)
+  assert.match(formatted, /ALWAYS_KEY/)
+  assert.match(formatted, /TLS_KEY/)
+  assert.match(formatted, /profile tls/)
+  assert.match(formatted, /refusing to modify the checkout/)
+})
+
+test('required files resolve relative paths and deterministic env placeholders', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openflare-requirements-'))
+  await mkdir(join(root, 'config'), { recursive: true })
+  await mkdir(join(root, 'secrets'), { recursive: true })
+  await writeFile(join(root, 'config', 'traefik.yml'), 'entryPoints: {}\n')
+  await writeFile(join(root, 'secrets', 'token'), 'secret\n')
+  const envFile = join(root, '.env')
+  const envText = [
+    `OPENFLARE_CONFIG_ROOT=${root}`,
+    `OPENFLARE_TRAEFIK_STATIC_CONFIG=${join(root, 'config', 'traefik.yml')}`,
+    '',
+  ].join('\n')
+  const manifest = parseReleaseRequirements(
+    JSON.stringify({
+      schemaVersion: 1,
+      requiredFiles: [
+        { path: '${OPENFLARE_TRAEFIK_STATIC_CONFIG}', profiles: ['tls'] },
+        { path: 'secrets/token', secret: true, profiles: ['tls'] },
+      ],
+    })
+  )
+
+  assert.deepEqual(
+    await evaluateReleaseRequirements(manifest, {
+      envText,
+      envFile,
+      configRoot: root,
+      activeProfiles: ['tls'],
+    }),
+    []
+  )
+
+  await rm(join(root, 'secrets', 'token'))
+  const missing = await evaluateReleaseRequirements(manifest, {
+    envText: '',
+    envFile,
+    configRoot: root,
+    activeProfiles: ['tls'],
+  })
+  assert.equal(missing.length, 2)
+  assert.match(missing[0].message, /OPENFLARE_TRAEFIK_STATIC_CONFIG/)
+  assert.match(
+    missing[1].message,
+    new RegExp(join(root, 'secrets', 'token').replace(/[/.]/g, '\\$&'))
+  )
+})
+
+test('schema v1 alias and when extensions are additive and strictly validated', () => {
+  // Entries written before the extensions existed parse with neutral defaults.
+  const legacy = parseReleaseRequirements(
+    JSON.stringify({ schemaVersion: 1, requiredEnv: [{ key: 'LEGACY_KEY' }] })
+  )
+  assert.deepEqual(legacy.requiredEnv[0].aliases, [])
+  assert.equal(legacy.requiredEnv[0].when, null)
+
+  const invalidManifests = [
+    [[{ key: 'A', when: { key: 'B', in: ['x'] } }], /must itself be a requiredEnv primary key/],
+    [
+      [{ key: 'A' }, { key: 'B', when: { key: 'B', in: ['x'] } }],
+      /must not be the required key itself/,
+    ],
+    [
+      [{ key: 'A' }, { key: 'B', when: { key: 'A', in: [] } }],
+      /when\.in must be a non-empty array/,
+    ],
+    [
+      [{ key: 'A' }, { key: 'B', when: { key: 'A', in: ['x'], unknown: true } }],
+      /when has unknown field/,
+    ],
+    [[{ key: 'A', aliases: ['not-upper'] }], /aliases must contain upper-case/],
+    [[{ key: 'A', aliases: ['A'] }], /must not repeat the primary key/],
+    [[{ key: 'A', aliases: ['B'] }, { key: 'B' }], /must not use B, the primary key/],
+    [
+      [
+        { key: 'A', aliases: ['C'] },
+        { key: 'B', aliases: ['C'] },
+      ],
+      /reuses C/,
+    ],
+    [[{ key: 'A', aliases: 'B' }], /aliases must be an array/],
+  ]
+  for (const [entries, pattern] of invalidManifests) {
+    assert.throws(
+      () => parseReleaseRequirements(JSON.stringify({ schemaVersion: 1, requiredEnv: entries })),
+      pattern,
+      `expected ${pattern} for ${JSON.stringify(entries)}`
+    )
+  }
+})
+
+test('aliased requirements accept one consistent value across primary or legacy alias', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openflare-requirements-'))
+  const envFile = join(root, '.env')
+  const manifest = parseReleaseRequirements(
+    JSON.stringify({
+      schemaVersion: 1,
+      requiredEnv: [{ key: 'OPENFLARE_WORKER_BASE_DOMAIN', aliases: ['WORKERS_DOMAIN'] }],
+    })
+  )
+  const evaluate = (envText) =>
+    evaluateReleaseRequirements(manifest, { envText, envFile, configRoot: root })
+
+  // A legacy installation carrying only the alias must not be blocked.
+  assert.deepEqual(await evaluate('WORKERS_DOMAIN=example.com\n'), [])
+  // The installer writes both keys with identical values; that stays clean.
+  assert.deepEqual(
+    await evaluate('OPENFLARE_WORKER_BASE_DOMAIN=example.com\nWORKERS_DOMAIN=example.com\n'),
+    []
+  )
+  // Neither key anywhere is the missing case the preflight must fail closed on.
+  const missing = await evaluate('')
+  assert.equal(missing.length, 1)
+  assert.equal(missing[0].key, 'OPENFLARE_WORKER_BASE_DOMAIN')
+  assert.match(missing[0].message, /or alias WORKERS_DOMAIN/)
+
+  // Disagreement mirrors the reconcile hook: distinct values, or an explicitly
+  // emptied key next to a set one, are operator errors — never printed back.
+  for (const envText of [
+    'OPENFLARE_WORKER_BASE_DOMAIN=a.example.com\nWORKERS_DOMAIN=b.example.com\n',
+    'OPENFLARE_WORKER_BASE_DOMAIN=\nWORKERS_DOMAIN=b.example.com\n',
+    'OPENFLARE_WORKER_BASE_DOMAIN=a.example.com\nWORKERS_DOMAIN=\n',
+  ]) {
+    const conflict = await evaluate(envText)
+    assert.equal(conflict.length, 1, `expected one conflict for ${JSON.stringify(envText)}`)
+    assert.match(conflict[0].message, /disagree/)
+    assert.equal(conflict[0].message.includes('a.example.com'), false)
+    assert.equal(conflict[0].message.includes('b.example.com'), false)
+  }
+
+  // Duplicate active lines of either key are ambiguous and fail closed.
+  const duplicated = await evaluate('WORKERS_DOMAIN=a.example.com\nWORKERS_DOMAIN=a.example.com\n')
+  assert.equal(duplicated.length, 1)
+  assert.match(duplicated[0].message, /duplicate active WORKERS_DOMAIN entries/)
+})
+
+test('conditional requirements apply only when the condition value matches', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openflare-requirements-'))
+  const envFile = join(root, '.env')
+  const manifest = parseReleaseRequirements(
+    JSON.stringify({
+      schemaVersion: 1,
+      requiredEnv: [
+        { key: 'OPENFLARE_CLOUDFLARE_EDGE_MODE' },
+        {
+          key: 'OPENFLARE_TRAEFIK_TRUSTED_IPS',
+          when: { key: 'OPENFLARE_CLOUDFLARE_EDGE_MODE', in: ['proxied', 'mixed'] },
+        },
+      ],
+    })
+  )
+  const evaluate = (envText) =>
+    evaluateReleaseRequirements(manifest, { envText, envFile, configRoot: root })
+
+  for (const mode of ['proxied', 'mixed']) {
+    const problems = await evaluate(`OPENFLARE_CLOUDFLARE_EDGE_MODE=${mode}\n`)
+    assert.equal(problems.length, 1)
+    assert.equal(problems[0].key, 'OPENFLARE_TRAEFIK_TRUSTED_IPS')
+    assert.match(
+      problems[0].message,
+      /required when OPENFLARE_CLOUDFLARE_EDGE_MODE is proxied or mixed/
+    )
+    assert.deepEqual(
+      await evaluate(
+        `OPENFLARE_CLOUDFLARE_EDGE_MODE=${mode}\nOPENFLARE_TRAEFIK_TRUSTED_IPS=104.16.0.0/13\n`
+      ),
+      []
+    )
+  }
+
+  // dns-only installations legitimately carry an empty trusted-IP list.
+  assert.deepEqual(await evaluate('OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only\n'), [])
+  assert.deepEqual(
+    await evaluate('OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only\nOPENFLARE_TRAEFIK_TRUSTED_IPS=\n'),
+    []
+  )
+
+  // An absent/invalid condition value never silently enables the requirement —
+  // but the missing condition key is itself a hard failure, so the absent
+  // conditional key cannot slip through with it.
+  const absentCondition = await evaluate('')
+  assert.deepEqual(
+    absentCondition.map((entry) => entry.key),
+    ['OPENFLARE_CLOUDFLARE_EDGE_MODE']
+  )
+})

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { createServer, request } from 'node:http'
+import { PassThrough, Readable } from 'node:stream'
 import { gzipSync } from 'node:zlib'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it } from 'vitest'
@@ -69,6 +70,40 @@ async function callProxy(
   return result
 }
 
+/** Drive `proxy` directly with a readable request whose declared length may
+ * disagree with the bytes actually produced — something node:http clients
+ * cannot reliably express. */
+async function callProxySynthetic(
+  proxy: (req: IncomingMessage, res: ServerResponse, target: string) => Promise<void>,
+  {
+    method,
+    headers,
+    body = null as Buffer | null,
+  }: { method: string; headers: Record<string, string>; body?: Buffer | null }
+) {
+  let bodySent = false
+  const req = new Readable({
+    read() {
+      if (body && !bodySent) {
+        bodySent = true
+        this.push(body)
+      }
+      this.push(null)
+    },
+  }) as Readable & Partial<IncomingMessage>
+  req.method = method
+  req.headers = headers
+  const res = new PassThrough() as PassThrough & Partial<ServerResponse> & { statusCode?: number }
+  res.headersSent = false
+  res.writeHead = ((status: number) => {
+    res.statusCode = status
+    res.headersSent = true
+    return res
+  }) as ServerResponse['writeHead']
+  await proxy(req as IncomingMessage, res as ServerResponse, '/api/v1/x')
+  return res
+}
+
 describe('createProxy', () => {
   it('streams a request body to upstream and the response back', async () => {
     const up = await fakeUpstream(201, 'ok-body')
@@ -132,6 +167,32 @@ describe('createProxy', () => {
     // The fake upstream sends connection: upstream-sentinel; the proxy must
     // strip it so only the client-facing hop's own connection semantics apply.
     expect(res.headers.connection).not.toBe('upstream-sentinel')
+    up.srv.close()
+  })
+
+  it('does not forward a stale content-length for a mismatched streamed body', async () => {
+    const up = await fakeUpstream()
+    const proxy = createProxy({ planeUrl: up.url, adminToken: 'adm' })
+    await callProxySynthetic(proxy, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'content-length': '999' },
+      body: Buffer.from('{}'),
+    })
+    expect(up.seen.body.toString()).toBe('{}')
+    expect(up.seen.headers['content-length']).toBeUndefined()
+    up.srv.close()
+  })
+
+  it('does not forward a client content-length on a GET request', async () => {
+    const up = await fakeUpstream()
+    const proxy = createProxy({ planeUrl: up.url, adminToken: 'adm' })
+    await callProxySynthetic(proxy, {
+      method: 'GET',
+      headers: { 'content-length': '7' },
+    })
+    expect(up.seen.method).toBe('GET')
+    expect(up.seen.body.length).toBe(0)
+    expect(up.seen.headers['content-length']).toBeUndefined()
     up.srv.close()
   })
 

@@ -21,6 +21,14 @@ jobs:
       - run: pnpm lint
       - run: pnpm format:check
       - run: pnpm run typecheck
+      - run: pnpm --filter openflare-updater test
+      - run: pnpm --filter openflare-git-runner test
+      # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
+      # harness must run explicitly because node --test does not discover it.
+      - run: bash scripts/install/test/run-tests.sh
+      # Repo script tests (compose statics, installer release packaging, k8s
+      # render gates): self-skipping when docker/OPENFLARE_DIR are absent.
+      - run: pnpm test:scripts
       - run: pnpm run check:package
       - run: pnpm run check:sanitized
       - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c docker compose config -q
@@ -112,6 +120,16 @@ jobs:
       - run: pnpm --filter openflare-console exec playwright install --with-deps chromium
       - run: pnpm --filter openflare-console test
       - run: pnpm --filter openflare-console typecheck
+
+  updater-drill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      # The drill drives the real updater image through happy-path, rollback
+      # and fail-closed required-config scenarios against real Docker.
+      - run: docker build -f apps/updater/Dockerfile -t openflare-updater:test .
+      - run: bash scripts/updater-drill.sh
 
   e2e-docker:
     runs-on: ubuntu-24.04
@@ -226,7 +244,14 @@ jobs:
       CONSOLE_AUTH_PASSWORD: aio-e2e-console-password
       POSTGRES_PASSWORD: aio-e2e-postgres-password
       REDIS_PASSWORD: aio-e2e-redis-password
+      VRT_CACHE_PURGE_TOKEN: aio-e2e-purge-token-0123456789abcdef
+      PLANE_BACKUP_TOKEN: aio-e2e-backup-token-0123456789abcdef00
+      VRT_R2_ACCESS_KEY: aio-e2e-r2-access-key
+      VRT_R2_SECRET_KEY: aio-e2e-r2-secret-key-01234567
+      VRT_R2_BINDING_ACCESS_KEY: aio-e2e-r2-binding-access
+      VRT_R2_BINDING_SECRET_KEY: aio-e2e-r2-binding-secret-01
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
+      OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-config
       VRT_CELL_ID: aio-e2e
       # CI exercises the source-build path: the dev override layers build
       # sections back onto the prebuilt base. Users ride the base alone.
@@ -255,6 +280,16 @@ jobs:
         run: |
           sed -i 's/^# \[cacheUpper\]$/[cacheUpper]/; s/^# urlEnv = /urlEnv = /; s/^# timeoutMs = /timeoutMs = /' deploy/docker/all-in-one/config/vrt-host.toml
           echo "VRT_CACHE_UPPER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0" >> "$GITHUB_ENV"
+        # The plane's database credential is a file-backed compose secret —
+        # assemble it from the same POSTGRES_PASSWORD the postgres service uses.
+      - name: Write the database_url secret file
+        run: |
+          mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
+          printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          # Same ownership contract the installer enforces: the plane container
+          # reads the bind-mounted file as uid 1000.
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
       - run: docker compose up -d --build
       - run: node scripts/e2e-all-in-one.mjs
       - name: D1 failover drill (Docker)
@@ -268,10 +303,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - id: contract
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: becoolme/openflare
           path: openflare
+          # Pin the same contract revision as every other lane — an unpinned
+          # floating checkout can drift from the contract this branch tests.
+          ref: ${{ steps.contract.outputs.sha }}
       - uses: pnpm/action-setup@v4
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v4

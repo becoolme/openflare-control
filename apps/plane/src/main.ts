@@ -5,10 +5,12 @@ import { createApp } from './routes.js'
 import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { renewCellPublicationIfDue } from 'openflare-control'
 import { DirAssetStore } from './assetStore.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
-import { requireEnvSecret } from './envSecret.js'
+import { envSecret, requireEnvSecret } from './envSecret.js'
+import { parseReservedWorkerLabels } from './hostnames.js'
 
 const env = (name: string, fallback?: string): string => {
   const value = process.env[name] ?? fallback
@@ -23,7 +25,11 @@ if (!Number.isSafeInteger(maxBundleBytes) || maxBundleBytes < 1) {
   throw new Error('PLANE_MAX_BUNDLE_BYTES must be a positive integer')
 }
 
-const pool = new Pool({ connectionString: env('DATABASE_URL') })
+// M9: DATABASE_URL carries the postgres password, so it resolves through the
+// file-first secret mechanism (DATABASE_URL_FILE as a compose secret mount)
+// instead of sitting plaintext in the container environment. The plain env
+// form stays accepted for non-compose runtimes.
+const pool = new Pool({ connectionString: requireEnvSecret('DATABASE_URL') })
 // Schema is fully idempotent (`create table if not exists`), so the plane
 // applies it at boot instead of dying with relation errors on first
 // request. Operators running a least-privilege DB role opt out with
@@ -42,17 +48,58 @@ const adminToken = requireEnvSecret('PLANE_ADMIN_TOKEN')
 if (adminToken.length < 32) {
   throw new Error('PLANE_ADMIN_TOKEN must be at least 32 characters')
 }
+// PLANE_GIT_RUNNER_TOKEN_FILE is preferred by envSecret(). The scoped token is
+// optional only for the pre-split runner transition; once present it must be
+// strong and distinct because the plane refuses admin-bearer fallback.
+const gitRunnerToken = envSecret('PLANE_GIT_RUNNER_TOKEN')
+if (gitRunnerToken) {
+  if (gitRunnerToken.length < 32) {
+    throw new Error('PLANE_GIT_RUNNER_TOKEN must be at least 32 characters')
+  }
+  if (gitRunnerToken === adminToken) {
+    throw new Error('PLANE_GIT_RUNNER_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
+  }
+}
+// Backup integration: the runner authenticates with a scoped shared secret
+// (same provisioning model as the git-runner token), and artifact downloads
+// stream from a directory the plane mounts read-only. Both are optional so
+// non-compose/test planes boot unchanged — backup APIs fail closed with 401
+// (no token) or 503 (no directory) instead of silently working half-way.
+const backupToken = envSecret('PLANE_BACKUP_TOKEN')
+if (backupToken) {
+  if (backupToken.length < 32) {
+    throw new Error('PLANE_BACKUP_TOKEN must be at least 32 characters')
+  }
+  if (backupToken === adminToken) {
+    throw new Error('PLANE_BACKUP_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
+  }
+}
+const backupDir = process.env.PLANE_BACKUP_DIR
+const gitRunnerLeaseMs = Number(process.env.PLANE_GIT_RUNNER_LEASE_MS ?? 15 * 60_000)
+if (
+  !Number.isSafeInteger(gitRunnerLeaseMs) ||
+  gitRunnerLeaseMs < 30_000 ||
+  gitRunnerLeaseMs > 6 * 60 * 60_000
+) {
+  throw new Error('PLANE_GIT_RUNNER_LEASE_MS must be an integer between 30000 and 21600000')
+}
 const assetStore = new DirAssetStore(env('PLANE_ASSET_DIR', './data/assets'))
 const secretsKey = requireEnvSecret('PLANE_SECRETS_KEY')
 if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
 const app = createApp({
-  defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN || undefined,
+  // Preserve an explicit empty string as invalid input instead of silently
+  // disabling managed ingress; composition-time validation rejects it.
+  defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN,
+  reservedWorkerLabels: parseReservedWorkerLabels(process.env.PLANE_RESERVED_WORKER_LABELS),
   store,
   pool,
   bundleStore: new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles')),
   adminToken,
+  gitRunnerToken,
+  gitCatalogUrl: process.env.PLANE_GIT_CATALOG_URL,
+  gitRunnerLeaseMs,
   signing,
   // Worker secrets get an independent at-rest key: rotating
   // PLANE_SIGNING_SECRET must never make stored secrets unreadable.
@@ -60,6 +107,12 @@ const app = createApp({
   assetStore,
   maxBundleBytes,
   retention,
+  // Optional integration: GITHUB_WEBHOOK_SECRET_FILE is preferred by
+  // envSecret(); when neither file nor env exists the fixed webhook path stays
+  // disabled instead of failing closed for non-gitdeploy installations.
+  githubWebhookSecret: envSecret('GITHUB_WEBHOOK_SECRET'),
+  backupToken: backupToken || undefined,
+  backupDir,
 })
 
 console.log(`openflare-plane listening on :${port}`)
@@ -77,6 +130,39 @@ if (retention.sweepMs > 0) {
     })
   }, retention.sweepMs)
   timer.unref()
+}
+
+// Snapshot publications embed their expiry in the signature and cells
+// reject expired desired state, so a control plane that only publishes on
+// mutations takes the edge down after one quiet TTL. T9 renewal: sweep the
+// cells and re-sign any publication inside its renewal window (the final
+// third of its TTL). Renewal allocates a fresh revision even when the
+// payload is unchanged — the cell-side revision fence forbids re-signing
+// at the same revision — and is marked SYSTEM_RENEWAL so user-facing
+// publication history can filter it out.
+const heartbeatMs = Number(process.env.PLANE_PUBLISH_HEARTBEAT_MS ?? 15 * 60_000)
+if (heartbeatMs > 0) {
+  const republish = async (): Promise<void> => {
+    const { rows } = await pool.query<{ cluster_id: string }>('select cluster_id from plane_cells')
+    for (const row of rows) {
+      await store
+        .runCellTransaction(row.cluster_id, (tx) =>
+          renewCellPublicationIfDue(tx, { now: new Date(), signing })
+        )
+        .catch((error) => {
+          console.error(`[openflare-plane] renewal failed for ${row.cluster_id}:`, error)
+        })
+    }
+  }
+  void republish().catch((error) => {
+    console.error('[openflare-plane] initial renewal sweep failed:', error)
+  })
+  const beat = setInterval(() => {
+    void republish().catch((error) => {
+      console.error('[openflare-plane] renewal sweep failed:', error)
+    })
+  }, heartbeatMs)
+  beat.unref()
 }
 
 let shuttingDown = false

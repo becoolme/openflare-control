@@ -1,0 +1,385 @@
+/**
+ * Canonical hostname validation and claiming.
+ *
+ * Hostnames are case-insensitive DNS names, but the database is not. Every
+ * writer must therefore store exactly one canonical form (lowercase punycode,
+ * no trailing root dot) and must use `claimHostname` so uniqueness races are
+ * resolved by PostgreSQL rather than by a check-then-insert sequence.
+ */
+import { randomUUID } from 'node:crypto'
+import { isIP } from 'node:net'
+import { domainToASCII } from 'node:url'
+import type { PoolClient } from 'pg'
+import { VrtControlError, type VrtStoreHostname } from 'openflare-control'
+import { formatHostnameMigrationIssues, inspectHostnameMigration } from './hostnameMigration.js'
+
+/** Infrastructure labels reserved by default under the worker base domain. */
+export const DEFAULT_RESERVED_WORKER_LABELS = [
+  'console',
+  'api',
+  'www',
+  'mail',
+  'smtp',
+  'imap',
+  'pop',
+  'auth',
+  'admin',
+  'status',
+  'traefik',
+  'dashboard',
+  'hooks',
+] as const
+
+function invalidHostname(message: string, errorCode = 'VRT_HOSTNAME_INVALID'): never {
+  throw new VrtControlError(400, message, errorCode)
+}
+
+function normalizeDnsName(value: string, subject: string): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    invalidHostname(`${subject} must not be empty`)
+  }
+  if (/\s/u.test(value)) invalidHostname(`${subject} must not contain whitespace`)
+
+  // Reject URL-shaped and otherwise non-DNS ASCII before domainToASCII: that
+  // helper intentionally parses some URL syntax (notably `?` and `#`) rather
+  // than treating the input as an opaque hostname.
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0
+    if (code >= 128 || /[A-Za-z0-9.-]/.test(ch)) continue
+    if (ch === ':' || ch === '/' || ch === '\\') {
+      invalidHostname(`${subject} must not include a scheme, port, or path`)
+    }
+    invalidHostname(`${subject} contains invalid character ${JSON.stringify(ch)}`)
+  }
+
+  // A single trailing dot is the DNS root marker on a fully-qualified name.
+  // Strip exactly one. IDNA also maps ideographic dots to ASCII dots; only
+  // strip that mapped root marker when the original spelling did not already
+  // consume the one permitted trailing ASCII dot. Anything further leaves an
+  // empty label and is rejected below.
+  const hadTrailingAsciiDot = value.endsWith('.')
+  const input = hadTrailingAsciiDot ? value.slice(0, -1) : value
+  if (!input) invalidHostname(`${subject} must not be empty`)
+  let normalized = domainToASCII(input)
+  if (!normalized) invalidHostname(`${subject} is not a valid IDNA hostname`)
+  if (!hadTrailingAsciiDot && normalized.endsWith('.')) normalized = normalized.slice(0, -1)
+  normalized = normalized.toLowerCase()
+
+  if (!normalized) invalidHostname(`${subject} must not be empty`)
+  if (normalized.length > 253) invalidHostname(`${subject} must be at most 253 characters`)
+  if (isIP(normalized) !== 0) invalidHostname(`${subject} must not be an IP address`)
+
+  for (const label of normalized.split('.')) {
+    if (label.length < 1 || label.length > 63) {
+      invalidHostname(`${subject} labels must be 1-63 characters`)
+    }
+    if (!/^[a-z0-9-]+$/.test(label)) {
+      invalidHostname(`${subject} labels may only contain letters, digits, and hyphens`)
+    }
+    if (label.startsWith('-') || label.endsWith('-')) {
+      invalidHostname(`${subject} labels must not start or end with a hyphen`)
+    }
+  }
+  return normalized
+}
+
+/** Canonical ASCII/punycode form of a managed or custom hostname. */
+export function normalizeHostname(value: string): string {
+  const normalized = normalizeDnsName(value, 'hostname')
+  // The management API has always required a dotted DNS name. Keep that
+  // boundary: worker base labels are validated separately and must not be
+  // accepted as routable custom hostnames merely because they are syntactic
+  // DNS labels.
+  if (!normalized.includes('.')) invalidHostname('hostname must contain at least two labels')
+  return normalized
+}
+
+/** Canonical form of the worker base domain. Empty input is a configuration error. */
+export function normalizeBaseDomain(value: string): string {
+  return normalizeDnsName(value, 'worker base domain')
+}
+
+/** Validate and canonicalize an operator-supplied reserved-label set. */
+export function normalizeReservedWorkerLabels(labels: Iterable<string>): readonly string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const value of labels) {
+    const label = normalizeDnsName(value, 'reserved worker label')
+    if (label.includes('.')) {
+      invalidHostname(
+        'reserved worker labels must be single DNS labels',
+        'VRT_RESERVED_WORKER_LABEL_INVALID'
+      )
+    }
+    if (!seen.has(label)) {
+      seen.add(label)
+      out.push(label)
+    }
+  }
+  return Object.freeze(out)
+}
+
+/**
+ * Parse `PLANE_RESERVED_WORKER_LABELS`. An unset variable uses the secure
+ * default set; a set-but-empty or malformed variable is a configuration error
+ * rather than silently exposing infrastructure labels.
+ */
+export function parseReservedWorkerLabels(value: string | undefined): readonly string[] {
+  if (value === undefined) return normalizeReservedWorkerLabels(DEFAULT_RESERVED_WORKER_LABELS)
+  const parts = value.split(',').map((part) => part.trim())
+  if (parts.length === 0 || parts.some((part) => part.length === 0)) {
+    invalidHostname(
+      'PLANE_RESERVED_WORKER_LABELS must be a comma-separated list of DNS labels',
+      'VRT_RESERVED_WORKER_LABEL_INVALID'
+    )
+  }
+  return normalizeReservedWorkerLabels(parts)
+}
+
+/** Reject a worker label that would collide with infrastructure subdomains. */
+export function assertNotReservedLabel(
+  label: string,
+  reservedLabels: Iterable<string> = DEFAULT_RESERVED_WORKER_LABELS
+): void {
+  const normalized = normalizeDnsName(label, 'worker label')
+  if (normalized.includes('.')) {
+    invalidHostname('worker label must be a single DNS label')
+  }
+  const reserved = new Set(normalizeReservedWorkerLabels(reservedLabels))
+  if (reserved.has(normalized)) {
+    throw new VrtControlError(
+      400,
+      `worker label "${normalized}" is reserved`,
+      'VRT_WORKER_LABEL_RESERVED'
+    )
+  }
+}
+
+export interface ValidatedManagedHostname {
+  readonly hostname: string
+  readonly label: string
+}
+
+/**
+ * Validate a platform-managed hostname. The name must be exactly one label
+ * beneath the worker base domain: `demo.example.com` is valid while
+ * `demo.apps.example.com` and `notexample.com` are not managed names.
+ */
+export function validateManagedHostname(
+  value: string,
+  workerBaseDomain: string,
+  reservedLabels?: Iterable<string>
+): ValidatedManagedHostname {
+  const base = normalizeBaseDomain(workerBaseDomain)
+  const hostname = normalizeHostname(value)
+  const suffix = `.${base}`
+  if (!hostname.endsWith(suffix)) {
+    invalidHostname(`managed hostname must end with ${suffix}`)
+  }
+  const label = hostname.slice(0, -suffix.length)
+  if (!label || label.includes('.')) {
+    invalidHostname('managed hostname must be exactly one label under the worker base domain')
+  }
+  assertNotReservedLabel(label, reservedLabels ?? DEFAULT_RESERVED_WORKER_LABELS)
+  return { hostname, label }
+}
+
+export interface CustomHostnameValidationOptions {
+  readonly workerBaseDomain?: string | undefined
+  readonly reservedWorkerLabels?: Iterable<string> | undefined
+}
+
+/**
+ * Validate a custom hostname with the same canonical DNS rules as a managed
+ * hostname. When it is a single-label name inside the worker base domain,
+ * infrastructure reservations apply there as well.
+ */
+export function validateCustomHostname(
+  value: string,
+  opts: CustomHostnameValidationOptions = {}
+): string {
+  const hostname = normalizeHostname(value)
+  if (opts.workerBaseDomain !== undefined) {
+    const base = normalizeBaseDomain(opts.workerBaseDomain)
+    const suffix = `.${base}`
+    if (hostname.endsWith(suffix)) {
+      const label = hostname.slice(0, -suffix.length)
+      if (label && !label.includes('.')) {
+        assertNotReservedLabel(label, opts.reservedWorkerLabels ?? DEFAULT_RESERVED_WORKER_LABELS)
+      }
+    }
+  }
+  return hostname
+}
+
+export const isUniqueViolation = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '23505'
+
+export interface ClaimHostnameInput {
+  readonly workerId: string
+  readonly hostname: string
+  readonly kind?: VrtStoreHostname['kind']
+  readonly status?: VrtStoreHostname['status']
+}
+
+export interface HostnameClaim extends VrtStoreHostname {
+  readonly created: boolean
+}
+
+const hostnameTaken = (): VrtControlError =>
+  new VrtControlError(409, 'Hostname already claimed', 'VRT_HOSTNAME_TAKEN')
+
+/**
+ * Fail-closed write gate for hostname uniqueness migration state.
+ *
+ * The exact-match claim SELECT and the claim advisory lock only see canonical
+ * spellings. While the global unique index is missing — or while legacy rows
+ * still differ from their canonical storage form, making them invisible to
+ * the claim path — accepting a write can give two workers DNS-equivalent
+ * hostnames. Writes therefore refuse to run until the operator migration
+ * state is fully clean: index present, no canonical duplicates, no invalid
+ * rows, and no pending representation updates. Read paths are unaffected.
+ *
+ * The verdict is re-audited through the real TypeScript canonicalizer on the
+ * writing transaction. A clean verdict is cached for the rest of the boot:
+ * every write path canonicalizes before storing, so normal writes can never
+ * regress a fully migrated table. A dirty verdict is deliberately NOT cached
+ * — every write re-audits and fails closed, so writes resume in the same
+ * process as soon as `migrateHostnames --apply` completes. Probe errors are
+ * never cached either; the next write re-evaluates.
+ */
+let hostnameWritesVerifiedClean = false
+
+/**
+ * Test hook for simulated migration states. The per-boot positive cache is
+ * sound in production because nothing legitimate drops the index or inserts
+ * non-canonical rows at runtime; tests do exactly that and must reset it.
+ */
+export function resetHostnameWriteGateForTests(): void {
+  hostnameWritesVerifiedClean = false
+}
+
+export async function assertHostnameWritesSafe(client: PoolClient): Promise<void> {
+  if (hostnameWritesVerifiedClean) return
+  const plan = await inspectHostnameMigration(client)
+  const clean =
+    plan.indexPresent &&
+    plan.duplicates.length === 0 &&
+    plan.invalidRows.length === 0 &&
+    plan.updates.length === 0
+  if (!clean) {
+    throw new VrtControlError(
+      503,
+      `hostname writes are disabled until the hostname uniqueness migration completes: ` +
+        `${formatHostnameMigrationIssues(plan)}; ` +
+        'run `node dist/migrateHostnames.js --apply` after resolving duplicates/invalid rows',
+      'VRT_HOSTNAME_MIGRATION_REQUIRED'
+    )
+  }
+  hostnameWritesVerifiedClean = true
+}
+
+/**
+ * Claim a canonical hostname for one worker.
+ *
+ * The caller must already have begun a transaction on `client`. The advisory
+ * transaction lock serializes cooperating writers even on a legacy database
+ * whose global unique index has not been installed yet; the database unique
+ * constraint remains the final defense and a racing 23505 is mapped to the
+ * public 409 contract. Re-claiming a name already owned by the same worker is
+ * idempotent. A MANAGED claim upgrades that worker's own row to
+ * MANAGED/VERIFIED but never takes a row away from another worker.
+ */
+export async function claimHostname(
+  client: PoolClient,
+  input: ClaimHostnameInput
+): Promise<HostnameClaim> {
+  const hostname = normalizeHostname(input.hostname)
+  const kind = input.kind ?? 'CUSTOM'
+  const status = input.status ?? 'VERIFIED'
+
+  // Fail closed before any write — including idempotent re-claims and managed
+  // upgrades — while the uniqueness migration is incomplete. The exact-match
+  // SELECT below cannot see legacy non-canonical rows, so this gate is the
+  // only thing standing between an unmigrated table and ambiguous ownership.
+  await assertHostnameWritesSafe(client)
+
+  await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+    `plane-hostname:${hostname}`,
+  ])
+  const claims = (
+    await client.query(
+      `select id, hostname, worker_id, status, kind,
+          (kind='CUSTOM' and status='PENDING' and verification_expires_at<=now()) as expired
+         from plane_hostnames
+        where hostname=$1
+        for update`,
+      [hostname]
+    )
+  ).rows as {
+    id: string
+    hostname: string
+    worker_id: string
+    expired?: boolean
+    status: VrtStoreHostname['status']
+    kind: VrtStoreHostname['kind']
+  }[]
+
+  const expired = claims.filter((row) => row.expired)
+  if (expired.length)
+    await client.query('delete from plane_hostnames where id=any($1::text[])', [
+      expired.map((row) => row.id),
+    ])
+  const existing = claims.filter((row) => !row.expired)
+  if (existing.some((row) => row.worker_id !== input.workerId)) throw hostnameTaken()
+  const own = existing.find((row) => row.worker_id === input.workerId)
+  if (own) {
+    if (kind === 'MANAGED' && (own.kind !== 'MANAGED' || own.status !== 'VERIFIED')) {
+      const updated = (
+        await client.query(
+          `update plane_hostnames
+              set kind='MANAGED', status='VERIFIED'
+            where id=$1
+            returning id, hostname, status, kind`,
+          [own.id]
+        )
+      ).rows[0] as
+        | {
+            id: string
+            hostname: string
+            status: VrtStoreHostname['status']
+            kind: VrtStoreHostname['kind']
+          }
+        | undefined
+      if (updated) return { ...updated, created: false }
+    }
+    return {
+      id: own.id,
+      hostname: own.hostname,
+      status: own.status,
+      kind: own.kind,
+      created: false,
+    }
+  }
+
+  const id = randomUUID()
+  try {
+    const inserted = (
+      await client.query(
+        `insert into plane_hostnames (id, hostname, worker_id, status, kind)
+         values ($1,$2,$3,$4,$5)
+         returning id, hostname, status, kind`,
+        [id, hostname, input.workerId, status, kind]
+      )
+    ).rows[0] as {
+      id: string
+      hostname: string
+      status: VrtStoreHostname['status']
+      kind: VrtStoreHostname['kind']
+    }
+    return { ...inserted, created: true }
+  } catch (error) {
+    if (isUniqueViolation(error)) throw hostnameTaken()
+    throw error
+  }
+}

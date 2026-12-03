@@ -127,7 +127,7 @@ async function pickRowAction(key: string) {
   const db = rowMenu.db
   rowMenu.open = false
   if (!db) return
-  if (key === 'open') void router.push(`/d1/${encodeURIComponent(db.name)}`)
+  if (key === 'open') void router.push(`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`)
   if (key === 'delete') confirmDelete.value = true
 }
 async function submitDelete() {
@@ -173,11 +173,11 @@ async function submitDelete() {
       <table class="tbl">
         <thead><tr><th>Database</th><th>Bound by</th><th style="text-align: right">Size</th><th style="text-align: right">Tables</th><th>Migrations</th><th>Node</th><th>Rows read 24h</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="pending"><td colspan="8" class="muted" style="padding: 18px">Loading databases…</td></tr>
+          <tr v-if="pending && !data"><td colspan="8" class="muted" style="padding: 18px">Loading databases…</td></tr>
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="databases.length === 0"><td colspan="8" class="muted" style="padding: 18px">No D1 databases.</td></tr>
-          <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}`" @contextmenu="openRowMenu($event, db)">
-            <td><div class="nm"><NuxtLink :to="`/d1/${encodeURIComponent(db.name)}`">{{ db.name }}</NuxtLink></div><div class="sm">{{ db.database_id }}</div></td>
+          <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
+            <td><div class="nm"><NuxtLink :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`">{{ db.name }}</NuxtLink></div><div class="sm">{{ db.database_id }}</div></td>
             <td><span class="wk">{{ db.team_id }}</span></td>
             <td class="num dim" style="text-align: right">{{ formatBytes(statsById[db.database_id]?.sizeBytes) }}</td>
             <td class="num dim" style="text-align: right">{{ statsById[db.database_id]?.tableCount ?? '—' }}</td>
@@ -201,7 +201,7 @@ async function submitDelete() {
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
             <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
               <span class="muted">Database name</span>
-              <input v-model="createName" placeholder="my-database" autofocus style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+              <input v-model="createName" placeholder="my-database" autofocus />
             </label>
             <p class="muted" style="font-size: 12px; margin: 0">Creates in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span>.</p>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>

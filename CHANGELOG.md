@@ -1,5 +1,101 @@
 # Changelog
 
+## 2026-12-02 — 0.8.0-rc.3: one-click installation + git-push deployment (prerelease)
+
+Prerelease for live verification. Stable-version update checks never offer
+this train; it exists to prove the release supply chain and the installer on
+real infrastructure before 0.8.0. rc.2 supersedes the never-published rc.1
+whose image build failed on the pinned Rust toolchain (upstream bundler
+dependencies now require rustc 1.97+). rc.3 additionally wires the workflow
+rust_image input into the git-builder and git-runner image builds — the
+Dockerfile ARG defaults were the effective pins and rc.2 still built with the
+old toolchain; it also carries two installer fixes
+exposed by the first live dry-run on Ubuntu 24.04 (locale-dependent input
+validation, public-IP consensus arithmetic).
+
+- `install.sh` one-click installer: exact-release checkout, Debian/Ubuntu
+  Docker installation, Cloudflare DNS-01 wildcard ACME with preflighted CAA
+  and propagation checks, atomic secret/config writes with an ownership
+  contract (uid 1000 for plane-read files, root-only for the GitHub App key),
+  an atomic hardlink install lock, an explicit compose wait state machine
+  (one-shot init tasks must exit 0, long-running services must become
+  healthy), disabled-feature container cleanup, and fail-closed edge
+  post-checks that prove HTTPS routing, tenant wildcard certificates, API
+  surface containment and unknown-host behavior before declaring success.
+- git-push deployment: a GitHub App webhook ingress (exact-host exact-path
+  POST-only at the edge), a trusted git-runner that verifies build artifacts
+  with the artifact-capable `of` CLI pinned to an exact upstream merge commit
+  (`scripts/release/openflare-cli-lock.env`; no latest/branch-head fallback),
+  and isolated builder containers with no Docker socket, no credentials,
+  read-only rootfs, internal-only egress by default, and bounded resources.
+- plane hardening: mutation+publication atomicity with epoch fencing,
+  asset pinning, D1 migration ledger with contiguous-prefix acknowledgment
+  semantics, advisory-lock critical sections that reuse the lock-holding
+  connection (no pool exhaustion deadlock), unified asset lock keys between
+  upload/claim and retention, PG tenant cleanup on team/cell deletion, and
+  order-sensitive migration dedup digests.
+- The console gains a **Settings** page that checks GHCR for the newest
+  complete stable release train and can start a confirmed one-click upgrade.
+  Upgrade jobs poll through console restarts and show step/log progress.
+- Adds the opt-in `openflare-updater` Compose sidecar. It is the only service
+  with the Docker socket, is not published on a host port, and exposes only
+  fixed status/check/start/job operations behind a server-side token; the
+  console itself never mounts `/var/run/docker.sock`.
+- Updates verify that the target tag exists on every release image, refuse
+  dirty/non-release/source-build deployments, dump Postgres into the
+  `updater-state` volume, check out the target release tag, pin
+  `OPENFLARE_IMAGE_TAG`, preserve active Compose profiles, converge the core
+  services, and only then refresh the updater sidecar itself.
+- `scripts/all-in-one-setup.mjs --upgrade-env` adds the updater key to an
+  existing `.env` without rotating the secrets that protect plane state.
+- The release workflow publishes `openflare-updater` with the rest of the
+  release train and writes OCI version/revision/contract metadata into the
+  plane, console, updater and cell images.
+## 2026-12-02 — unreleased: AE retention sweeper
+- Contract pin `OPENFLARE_CONTRACT_REV` advances to `a107ad8` (OpenFlare
+  #231 — hourly sweeper deletes `dt=YYYY-MM-DD` partitions strictly older
+  than `retentionDays` (default 92) from both the pod-local tree and the
+  object-store mirror; `dt=_invalid` and malformed partitions never
+  auto-deleted; listing fails closed; `vrt_host_ae_retention_*` metrics).
+
+## 2026-12-02 — unreleased: AE query hardening + concurrent execution
+
+- Contract pin `OPENFLARE_CONTRACT_REV` advances to `06c495e` (OpenFlare
+  #227 + #228 — per-query 128 MiB memory pool, unified plan/execute
+  deadline, `vrt_cell_ae_query_*` outcome metrics, and spawn-and-continue
+  execution so analytics queries never stall the serial cell-ops loop).
+
+## 2026-12-02 — unreleased: Analytics Engine SQL query proxy
+
+- `POST /api/v1/cells/:cell/analytics/query` enqueues `AE_QUERY` — validated
+  `{teamId, dataset, sql}` (dataset `[A-Za-z0-9_]{1,256}`, sql ≤ 16 KiB) —
+  plus `GET .../analytics/ops/:opId` and the filtered list for readback.
+  Results arrive inline in the op outcome; clients normally long-poll the
+  generic `/ops/:opId?waitMs=` endpoint.
+- Contract pin `OPENFLARE_CONTRACT_REV` advances to `6305e04` (OpenFlare
+  #222 + #223 — parquet object-store sync, cell-side DataFusion execution
+  with structural tenant isolation, `of analytics query`).
+
+## 2026-11-28 — unreleased: in-panel Docker all-in-one updates
+
+- The console gains a **Settings** page that checks GHCR for the newest
+  complete stable release train and can start a confirmed one-click upgrade.
+  Upgrade jobs poll through console restarts and show step/log progress.
+- Adds the opt-in `openflare-updater` Compose sidecar. It is the only service
+  with the Docker socket, is not published on a host port, and exposes only
+  fixed status/check/start/job operations behind a server-side token; the
+  console itself never mounts `/var/run/docker.sock`.
+- Updates verify that the target tag exists on every release image, refuse
+  dirty/non-release/source-build deployments, dump Postgres into the
+  `updater-state` volume, check out the target release tag, pin
+  `OPENFLARE_IMAGE_TAG`, preserve active Compose profiles, converge the core
+  services, and only then refresh the updater sidecar itself.
+- `scripts/all-in-one-setup.mjs --upgrade-env` adds the updater key to an
+  existing `.env` without rotating the secrets that protect plane state.
+- The release workflow publishes `openflare-updater` with the rest of the
+  release train and writes OCI version/revision/contract metadata into the
+  plane, console, updater and cell images.
+
 ## 2026-11-27 — 0.7.4: prebuilt release images + one-command all-in-one
 
 - The `Release images` workflow now triggers on `v*` tags (previously manual

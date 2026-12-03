@@ -63,7 +63,21 @@ docker compose -f docker-compose.all-in-one.yml up -d
 ```
 
 `cell-init` provisions the cell, issues its pull token, renders every config
-and seeds the shared secrets — all idempotent. Two or three minutes later:
+and seeds the shared secrets — all idempotent. To browse worker hostnames
+without per-host `/etc/hosts` entries, install the local per-domain resolver
+once after the stack is up:
+
+```sh
+node scripts/all-in-one-local-dns.mjs   # sudo on macOS; only *.workers.local
+```
+
+This is local-development-only routing: macOS sends just the `workers.local`
+suffix to the compose `worker-dns` container on loopback, and that container
+answers `127.0.0.1`. It is not a general resolver and does not affect other
+domains. See [the all-in-one guide](deploy/docker/all-in-one/README.md#local-worker-hostnames)
+for ports, verification, removal and custom-domain setup.
+
+Two or three minutes later:
 
 ```sh
 node scripts/hello-all-in-one.mjs
@@ -78,7 +92,15 @@ the worker through the tenant ingress. You should end with:
 worker response: hello from openflare: one click works
 ```
 
-Invoke it yourself — the ingress routes on the Host header:
+Invoke it yourself — the ingress routes on the Host header. With the local
+resolver installed, use the printed hostname directly. The default ingress
+port is `8080`; if `.env` sets `VRT_PORT`, use that port instead:
+
+```sh
+curl http://<hostname-printed-by-hello>:8080/
+```
+
+Without the resolver, the same check works through an explicit Host header:
 
 ```sh
 curl -H "Host: <hostname-printed-by-hello>" http://127.0.0.1:8080/
@@ -93,14 +115,24 @@ Details:
 
 - **Images** come from `ghcr.io/becoolme/openflare-*` pinned to the release
   tag (`OPENFLARE_REGISTRY` / `OPENFLARE_IMAGE_TAG` override in `.env`). The
-  `v*` tag trigger publishes all six — cell images build from the _pinned_
-  openflare contract revision, so the wire bytes always match the plane.
+  `v*` tag trigger publishes the whole release train — cell images build from
+  the _pinned_ openflare contract revision, so the wire bytes always match the
+  plane.
   Releases are **linux/amd64 only**; on arm64 hosts (Apple Silicon, ARM
   servers) either run them under emulation (`docker pull --platform
 linux/amd64 …` first, then compose uses the local images) or build for
   your arch with the dev override.
-- **Public exposure**: `--profile tls` adds Traefik on :80/:443 with
-  per-hostname Let's Encrypt certificates; see the compose file header.
+- **In-panel updates**: the console has a read/write updater integration,
+  but the privileged updater sidecar is opt-in and requires the external
+  config contract (`OPENFLARE_ENV_FILE` and `OPENFLARE_CONFIG_ROOT`, normally
+  under `/var/lib/openflare`). The console never mounts the Docker socket;
+  only the narrow internal updater service does. See
+  [docs/upgrades.md](docs/upgrades.md) for setup, upgrades, rollback and
+  recovery.
+- **Public exposure**: `--profile tls` adds Traefik on :80/:443 as a
+  file-provider edge. Routes and Cloudflare DNS-01 certificate configuration
+  must be rendered first; see
+  [the all-in-one TLS guide](deploy/docker/all-in-one/README.md#tls-file-provider).
   Without it everything stays on loopback (trusted-network dev mode).
 - **Building from source** instead of pulling: layer the dev override —
   `docker compose -f docker-compose.all-in-one.yml -f docker-compose.all-in-one.dev.yml up -d --build`
@@ -145,6 +177,25 @@ images, or an ingress exposing anything but `:8080`.
 See [docs/kubernetes.md](docs/kubernetes.md) for networking, image publishing
 and rollout/rollback.
 
+## Workers Cache (Docker and Kubernetes)
+
+The runtime cache is off until a version opts in; the **shared upper tier**
+(A4) is the same two-part switch in both install forms:
+
+|         | Docker Compose (all-in-one)                     | Kubernetes                                            |
+| ------- | ----------------------------------------------- | ----------------------------------------------------- |
+| config  | `deploy/docker/all-in-one/config/vrt-host.toml` | `deploy/k8s/base/config/vrt-host.toml` (and overlays) |
+| env     | `VRT_CACHE_UPPER_URL` on the `vrt-host` service | `VRT_CACHE_UPPER_URL` on the `vrt-host` container     |
+| backend | the compose `redis` service                     | any Redis/Kvrocks the pod can reach                   |
+
+Enable by uncommenting `[cacheUpper]` **and** setting `VRT_CACHE_UPPER_URL`
+(use a Secret `valueFrom` when the URL carries credentials). A missing,
+unreachable or slow backend degrades to local-only — never a fake hit. The
+purge channel (`[cache_purge]` + `VRT_CACHE_PURGE_TOKEN`) is separate and is
+already wired in both forms. `scripts/vrt-k8s-check.mjs`
+(`cacheUpperFailures`) fails the Kubernetes render when the pair is
+half-wired; the all-in-one e2e opts in for the source build.
+
 ## Deploy a worker
 
 ```sh
@@ -174,9 +225,12 @@ cell API is in [docs/api.md](docs/api.md).
 - The management API requires a separate, at-least-32-character
   `PLANE_ADMIN_TOKEN`; it never falls back to a cell token, so a leaked cell
   credential cannot become a management credential.
-- The console proxies the management API with that token, so it requires HTTP
-  Basic auth (`admin:<CONSOLE_AUTH_PASSWORD>`, at least 16 characters) on every
-  request except its health check.
+- The console accepts the installation administrator over HTTP Basic
+  (`admin:<CONSOLE_AUTH_PASSWORD>`, at least 16 characters). Administrators
+  can issue personal credentials in Settings → Team members. Members sign
+  in with their own login and see Workers in their assigned teams. The
+  console forwards scoped credentials to the plane, which applies the role
+  on each request. The health check is public.
 - Desired snapshots are Ed25519-signed over canonical JSON v2; the key is
   derived from `PLANE_SIGNING_SECRET` and its public key must be listed in each
   component's `trustedKeys`. Cells reject replayed, tampered, mis-scoped or

@@ -21,8 +21,14 @@ OPENFLARE_DIR=../openflare node scripts/vrt-k8s-check.mjs deploy/k8s/overlays/ex
 
 The gate renders the overlay and fails on: residual placeholders, tag-only
 images, an ingress other than `:8080`, a missing egress allowlist, a
-Kvrocks/S3 asymmetry between provider and cell-controller, or a
-`vrt-sql` persistence backend without its egress rule.
+Kvrocks/S3 asymmetry between provider and cell-controller, a half-wired
+cache purge or upper-tier pair, or a `vrt-sql` persistence backend without
+its egress rule.
+
+The optional shared cache upper tier is the same switch as in the Docker
+form: uncomment `[cacheUpper]` in the host config and set
+`VRT_CACHE_UPPER_URL` on the `vrt-host` container (default off, local-only
+degradation). See the README's Workers Cache section.
 
 ## Networking
 
@@ -38,16 +44,17 @@ Kvrocks/S3 asymmetry between provider and cell-controller, or a
 
 ## Images
 
-Pushing a `v*` tag runs the `Release images` workflow, which publishes six
-images under that tag: the four cell images (`openflare-host`,
+Pushing a `v*` tag runs the `Release images` workflow, which publishes the
+release train under that tag: the four cell images (`openflare-host`,
 `openflare-provider`, `openflare-sql`, `openflare-cell-controller` — built
 from the _pinned_ `OPENFLARE_CONTRACT_REV` openflare checkout, never main)
-plus `openflare-plane` and `openflare-console`, all pushed to
-`ghcr.io/<owner>/`. The build prints `IMAGE name@sha256:<digest>` lines that
-replace the `images:` block in the overlay. Tags alone are rejected by the
-render gate — pin digests. The compose deployment consumes the same images
-by tag (`OPENFLARE_IMAGE_TAG`, defaulting to the current release); the
-packages must be public on ghcr for anyone outside the org to pull them.
+plus `openflare-plane`, `openflare-console` and the optional Docker
+all-in-one `openflare-updater`, all pushed to `ghcr.io/<owner>/`. The build
+prints `IMAGE name@sha256:<digest>` lines that replace the `images:` block in
+the overlay. Tags alone are rejected by the render gate — pin digests. The
+compose deployment consumes the runtime images by tag (`OPENFLARE_IMAGE_TAG`,
+defaulting to the current release); the packages must be public on ghcr for
+anyone outside the org to pull them.
 
 ## Production cutover
 

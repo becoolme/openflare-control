@@ -48,18 +48,26 @@ async function submitCreate() {
     createError.value = 'Lowercase letters, digits and dashes.'
     return
   }
-  const origin = createOrigin.value.trim()
-  if (!/^[a-z][a-z0-9+.-]*:\/\//.test(origin) || /@/.test(origin.split('//')[1] ?? '')) {
-    createError.value = 'Origin must be a URL without embedded credentials, like postgres://host:5432/db.'
+  // A connection URI may embed credentials (postgres://user:pass@host/db) —
+  // they are split out here because the plane stores them write-only and never
+  // in the origin. Fields already filled win over the URI.
+  const parsed = parseHyperdriveOrigin(createOrigin.value.trim())
+  if (!parsed) {
+    createError.value = 'Origin must be a postgres URL, like postgres://user:pass@host:5432/dbname.'
     return
+  }
+  if (parsed.user || parsed.password) {
+    createOrigin.value = parsed.origin
+    if (!createUser.value.trim() && parsed.user) createUser.value = parsed.user
+    if (!createPassword.value && parsed.password) createPassword.value = parsed.password
   }
   const user = createUser.value.trim()
   const password = createPassword.value
   if (!user || !password) {
-    createError.value = 'Database username and password are required; they are write-only after creation.'
+    createError.value = 'Database credentials are required — embed user:password in the URI or fill the fields below.'
     return
   }
-  const done = await action.run(() => apiCreateHyperdrive(activeCell.value, activeTeam.value, name, createOrigin.value.trim(), { user, password }), { success: `config created` })
+  const done = await action.run(() => apiCreateHyperdrive(activeCell.value, activeTeam.value, name, parsed.origin, { user, password }), { success: `config created` })
   if (done !== undefined) {
     createOpen.value = false
     createName.value = ''
@@ -67,7 +75,7 @@ async function submitCreate() {
     createUser.value = ''
     createPassword.value = ''
     await refresh()
-  } else createError.value = 'Create failed — the name may already exist in this team.'
+  } else createError.value = action.error.value ?? 'Create failed'
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: HyperdriveRow | null }>({ open: false, x: 0, y: 0, item: null })
@@ -79,7 +87,21 @@ function openRowMenu(event: MouseEvent, it: HyperdriveRow) {
   rowMenu.item = it
   rowMenu.open = true
 }
-const rowActions = [{ key: 'delete', label: 'Delete', icon: 'trash', danger: true }]
+const rotateOpen = ref(false)
+const rotationUser = ref('')
+const rotationPassword = ref('')
+watch(rotateOpen, () => { rotationUser.value = ''; rotationPassword.value = '' })
+watch(activeCell, () => { rotateOpen.value = false; rowMenu.open = false })
+async function rotate() {
+  const it = rowMenu.item
+  if (!it || !rotationUser.value || !rotationPassword.value) return
+  const result = await action.run(() => consoleApi(
+    `/api/v1/cells/${encodeURIComponent(activeCell.value)}/hyperdrive/${encodeURIComponent(it.hyperdrive_id)}/credential`,
+    { method: 'PUT', body: { user: rotationUser.value, password: rotationPassword.value } }
+  ), { success: 'Credentials saved' })
+  if (result !== undefined) { rotateOpen.value = false; await refresh() }
+}
+const rowActions = [{ key: 'rotate', label: 'Rotate credentials', icon: 'key' }, { key: 'delete', label: 'Delete', icon: 'trash', danger: true }]
 const router = useRouter()
 const confirmDelete = ref(false)
 function pickRowAction(key: string) {
@@ -87,6 +109,7 @@ function pickRowAction(key: string) {
   rowMenu.open = false
   if (!it) return
   
+  if (key === 'rotate') rotateOpen.value = true
   if (key === 'delete') confirmDelete.value = true
 }
 async function submitDelete() {
@@ -105,7 +128,7 @@ async function submitDelete() {
       <div>
         <div class="gl" style="margin-bottom: 6px">Storage &amp; Databases</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Hyperdrive</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Connection pooling and caching for existing PostgreSQL databases.</p>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">PostgreSQL connection pools.</p>
       </div>
       <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />Create config</UiButton>
     </div>
@@ -120,9 +143,9 @@ async function submitDelete() {
         <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
-        <thead><tr><th>Config</th><th>Origin</th><th>Team</th><th>Credentials</th><th>Caching</th><th></th></tr></thead>
+        <thead><tr><th>Config</th><th>Origin</th><th>Team</th><th>Credentials</th><th>Cache setting</th><th></th></tr></thead>
         <tbody>
-          <tr v-if="pending"><td colspan="8" class="muted" style="padding: 18px">Loading…</td></tr>
+          <tr v-if="pending && !data"><td colspan="8" class="muted" style="padding: 18px">Loading…</td></tr>
           <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="8" class="muted" style="padding: 18px">No hyperdrive configs — create one above.</td></tr>
           <tr v-for="h in filtered" :key="h.hyperdrive_id" @contextmenu="openRowMenu($event, h)">
@@ -130,7 +153,7 @@ async function submitDelete() {
             <td class="mono sm">{{ h.origin }}</td>
             <td><span class="wk">{{ h.team_id }}</span></td>
             <td><UiBadge :tone="h.credentialConfigured ? 'ok' : 'warn'">{{ h.credentialConfigured ? 'configured' : 'missing' }}</UiBadge></td>
-            <td><UiBadge :tone="h.caching ? 'ok' : 'neu'">{{ h.caching ? 'on' : 'off' }}</UiBadge></td>
+            <td><UiBadge :tone="h.caching ? 'ok' : 'neu'">{{ h.caching ? 'requested' : 'off' }}</UiBadge></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, h)" /></td>
           </tr>
         </tbody>
@@ -142,10 +165,10 @@ async function submitDelete() {
         <div class="dlg" role="dialog" style="width: 420px">
           <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create config</div>
           <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <input v-model="createName" placeholder="config name" autofocus style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
-<input v-model="createOrigin" placeholder="postgres://host:5432/dbname" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
-            <input v-model="createUser" placeholder="database username" autocomplete="off" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
-            <input v-model="createPassword" placeholder="database password" type="password" autocomplete="new-password" style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none" />
+            <input v-model="createName" placeholder="config name" autofocus />
+<input v-model="createOrigin" placeholder="postgres://user:pass@host:5432/dbname" />
+            <input v-model="createUser" placeholder="database username (if not in URI)" autocomplete="off" />
+            <input v-model="createPassword" placeholder="database password (if not in URI)" type="password" autocomplete="new-password" />
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
@@ -167,6 +190,17 @@ async function submitDelete() {
             </div>
           </div>
         </div>
+      </div>
+    </Teleport>
+    <Teleport to="body">
+      <div v-if="rotateOpen" class="dlg-backdrop" @click.self="rotateOpen = false">
+        <form class="dlg" role="dialog" style="display:grid;gap:12px;padding:18px" @submit.prevent="rotate">
+          <strong>Rotate credentials · {{ rowMenu.item?.name }}</strong>
+          <label>Database username <input v-model="rotationUser" class="inp" autocomplete="off" required maxlength="128"></label>
+          <label>Database password <input v-model="rotationPassword" class="inp" type="password" autocomplete="new-password" required maxlength="1024"></label>
+          <div><UiButton @click="rotateOpen = false">Cancel</UiButton>
+            <UiButton type="submit" variant="primary" :disabled="action.pending.value">Save credentials</UiButton></div>
+        </form>
       </div>
     </Teleport>
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />

@@ -4,15 +4,17 @@
  * version metadata, typed vars, assets routing, and the content fingerprint.
  * Requires DATABASE_URL; skipped otherwise.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import { bundleKeyFor, type BundleStore } from 'openflare-control'
+import type { BundleStore } from 'openflare-control'
+import { workerEnvRef } from './workerEnvRefs.js'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { MemoryAssetStore } from './assetStore.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -22,16 +24,15 @@ const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest
 
 class MemoryBundles implements BundleStore {
   readonly objects = new Map<string, Uint8Array>()
-  async put(_key: string, body: Uint8Array) {
-    const digest = sha256(body)
-    this.objects.set(digest, body)
-    return { key: bundleKeyFor(digest), sha256: digest }
+  async put(key: string, body: Uint8Array) {
+    this.objects.set(key, body)
+    return { key, sha256: sha256(body) }
   }
   async has(key: string) {
-    return this.objects.has(key.slice(key.lastIndexOf('/') + 1))
+    return this.objects.has(key)
   }
   async get(key: string) {
-    const body = this.objects.get(key.slice(key.lastIndexOf('/') + 1))
+    const body = this.objects.get(key)
     if (!body) return null
     return {
       stream: new ReadableStream<Uint8Array>({
@@ -84,7 +85,23 @@ maybe('version-scoped fields', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('version-fields-signing-secret-0123456789abcdef'),
       secrets: SECRETS,
+      assetStore: (() => {
+        const assets = new MemoryAssetStore()
+        assets.manifests.set(`${team}:${'a'.repeat(64)}`, new Uint8Array())
+        assets.manifests.set(`${team}:${'b'.repeat(64)}`, new Uint8Array())
+        return assets
+      })(),
     })
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects)
+       values ($1,$2,0,'[]'::jsonb) on conflict do nothing`,
+      [team, 'a'.repeat(64)]
+    )
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects)
+       values ($1,$2,0,'[]'::jsonb) on conflict do nothing`,
+      [team, 'b'.repeat(64)]
+    )
     await provisionCellToken(cell)
   })
   afterAll(async () => {
@@ -117,6 +134,7 @@ maybe('version-scoped fields', () => {
       streamingTailConsumers: true,
       observability: true,
       versionMetadata: true,
+      jsonBindings: true,
       cache: true,
     })
     for (const name of [worker, tail]) {
@@ -158,6 +176,7 @@ maybe('version-scoped fields', () => {
         ],
         queueConsumers: [{ queueId, queueName: 'jobs' }],
         tailConsumers: [tailId],
+        tag: 'release-7',
         versionMetadata: 'CF_VERSION_METADATA',
         observability: {
           enabled: true,
@@ -172,6 +191,7 @@ maybe('version-scoped fields', () => {
         },
         assetsRouting: 'ASSETS_FIRST',
         assetsRunWorkerFirst: ['/api/*'],
+        assetsBasePath: '/blog/',
         ...extra,
       })
 
@@ -195,15 +215,40 @@ maybe('version-scoped fields', () => {
 
     const created = await create(`v-${suffix}`)
     expect(created.status).toBe(201)
+    const noted = await create(`note-${suffix}`, { changeNote: 'Review new checkout' })
+    expect(noted.status).toBe(201)
+    expect(noted.body.data.version).toMatchObject({
+      changeNote: 'Review new checkout',
+      createdById: 'plane-api',
+      runtimeConfigDigest: created.body.data.version.runtimeConfigDigest,
+    })
+    const retry = await create(`note-retry-${suffix}`, { changeNote: 'Review new checkout' })
+    expect(retry.status).toBe(200)
+    expect(retry.body.data.version.versionId).toBe(noted.body.data.version.versionId)
+    expect((await create(`long-note-${suffix}`, { changeNote: 'a'.repeat(513) })).status).toBe(400)
     expect(
-      (
-        await call(
-          'POST',
-          `${base}/teams/${team}/workers/${worker}/versions/v-${suffix}/activate`,
-          {}
-        )
-      ).status
-    ).toBe(200)
+      (await call('GET', `/api/v1/cells/elsewhere/teams/${team}/workers/${worker}/versions`)).status
+    ).toBe(404)
+    // Asset activation publication now pins the exact manifest closure it
+    // signs, so this fixture must register the digest instead of using an
+    // opaque never-uploaded value.
+    const assetDigest = 'a'.repeat(64)
+    await pool.query(
+      `insert into plane_asset_objects (team_id, digest, bytes) values ($1,$2,1)
+       on conflict (team_id, digest) do nothing`,
+      [team, assetDigest]
+    )
+    await pool.query(
+      `insert into plane_asset_manifests (team_id, digest, total_bytes, objects)
+       values ($1,$2,1,$3) on conflict (team_id, digest) do nothing`,
+      [team, assetDigest, JSON.stringify([{ digest: assetDigest, bytes: 1 }])]
+    )
+    const activation = await call(
+      'POST',
+      `${base}/teams/${team}/workers/${worker}/versions/v-${suffix}/activate`,
+      {}
+    )
+    expect(activation.status).toBe(200)
 
     const published = await call('POST', `${base}/publish`, { cause: 'FIELDS' })
     expect(published.status).toBe(201)
@@ -228,14 +273,23 @@ maybe('version-scoped fields', () => {
       key: { includeQuery: ['page', 'q'], excludeQuery: ['utm_source'] },
     })
     const assets = hello.bindings.find((b: any) => b.type === 'assets')
-    expect(assets).toMatchObject({ assetsFirst: true, runWorkerFirst: ['/api/*'] })
+    expect(assets).toMatchObject({
+      assetsFirst: true,
+      runWorkerFirst: ['/api/*'],
+      basePath: '/blog/',
+    })
     const jsonBindings = Object.fromEntries(
       hello.bindings.filter((b: any) => b.type === 'json').map((b: any) => [b.name, b.value])
     )
     expect(jsonBindings.COUNT).toBe('3')
     expect(jsonBindings.ENABLED).toBe('true')
     expect(jsonBindings.CONFIG).toBe('{"mode":"x"}')
-    expect(JSON.parse(jsonBindings.CF_VERSION_METADATA)).toMatchObject({ id: `v-${suffix}` })
+    expect(hello.bindings).toContainEqual({ type: 'versionMetadata', name: 'CF_VERSION_METADATA' })
+    expect(hello.activeVersion).toMatchObject({
+      versionId: `v-${suffix}`,
+      tag: 'release-7',
+      createdAt: expect.stringMatching(/Z$/),
+    })
 
     const detail = await call('GET', `${base}/teams/${team}/workers/${worker}`)
     expect(detail.status).toBe(200)
@@ -257,6 +311,17 @@ maybe('version-scoped fields', () => {
     const same = await create(`v3-${suffix}`, { queueConsumers: [] })
     expect(same.status).toBe(200)
     expect(same.body.data.created).toBe(false)
+    const rootless = await create(`rootless-${suffix}`, {
+      queueConsumers: [],
+      assetsBasePath: null,
+    })
+    expect(rootless.status).toBe(201)
+    const explicitRoot = await create(`explicit-root-${suffix}`, {
+      queueConsumers: [],
+      assetsBasePath: '/',
+    })
+    expect(explicitRoot.status).toBe(200)
+    expect(explicitRoot.body.data.created).toBe(false)
 
     // Staging a version must not mutate the serving version's render-inputs.
     const staged = await create(`staged-${suffix}`, { vars: { GREETING: 'staged' } })
@@ -264,7 +329,78 @@ maybe('version-scoped fields', () => {
     const stillServing = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
       headers: auth,
     })
-    expect((await stillServing.json()).tenants[team].vars.GREETING).toBe('hi')
+    expect((await stillServing.json()).tenants[team].vars[workerEnvRef(workerId, 'GREETING')]).toBe(
+      'hi'
+    )
+
+    const multiAssetBindings = [
+      {
+        name: 'ASSETS',
+        type: 'ASSETS',
+        resourceId: 'a'.repeat(64),
+        permissionRead: true,
+        permissionWrite: false,
+      },
+      {
+        name: 'PRECOMPUTED',
+        type: 'ASSETS',
+        resourceId: 'b'.repeat(64),
+        permissionRead: true,
+        permissionWrite: false,
+      },
+    ]
+    expect(
+      (
+        await create(`multi-assets-${suffix}`, {
+          queueConsumers: [],
+          bindings: multiAssetBindings,
+          assetsRouting: null,
+          assetsRunWorkerFirst: [],
+          assetsBasePath: null,
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await create(`multi-assets-routing-${suffix}`, {
+          queueConsumers: [],
+          bindings: multiAssetBindings,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`routing-without-assets-${suffix}`, {
+          queueConsumers: [],
+          bindings: [],
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`rules-without-routing-${suffix}`, {
+          queueConsumers: [],
+          assetsRouting: null,
+          assetsBasePath: null,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`worker-first-rules-${suffix}`, {
+          queueConsumers: [],
+          assetsRouting: 'WORKER_FIRST',
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (
+        await create(`duplicate-rules-${suffix}`, {
+          queueConsumers: [],
+          assetsRunWorkerFirst: ['/api/*', '/api/*'],
+        })
+      ).status
+    ).toBe(400)
 
     // Fail-fast edges.
     expect(
@@ -275,6 +411,11 @@ maybe('version-scoped fields', () => {
       ).status
     ).toBe(400)
     expect((await create(`collision-${suffix}`, { versionMetadata: 'GREETING' })).status).toBe(400)
+    expect((await create(`long-tag-${suffix}`, { tag: 'x'.repeat(129) })).status).toBe(400)
+    expect((await create(`bad-base-${suffix}`, { assetsBasePath: '/blog' })).status).toBe(400)
+    expect((await create(`escaped-base-${suffix}`, { assetsBasePath: '/%62log/' })).status).toBe(
+      400
+    )
     expect(
       (await create(`bad-tail-${suffix}`, { tailConsumers: [`other-team:${tail}`] })).status
     ).toBe(400)
@@ -344,7 +485,9 @@ maybe('version-scoped fields', () => {
     let rolled = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
       headers: auth,
     })
-    expect((await rolled.json()).tenants[team].vars.GREETING).toBe('staged')
+    expect((await rolled.json()).tenants[team].vars[workerEnvRef(workerId, 'GREETING')]).toBe(
+      'staged'
+    )
     expect(
       (
         await call(
@@ -357,7 +500,7 @@ maybe('version-scoped fields', () => {
     rolled = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
       headers: auth,
     })
-    expect((await rolled.json()).tenants[team].vars.GREETING).toBe('hi')
+    expect((await rolled.json()).tenants[team].vars[workerEnvRef(workerId, 'GREETING')]).toBe('hi')
 
     // Activation is scoped to the URL cell.
     expect(
@@ -418,5 +561,497 @@ maybe('version-scoped fields', () => {
         })
       ).status
     ).toBe(409)
+  })
+
+  it('gates declared limits on upload and reactivation and reports the selected version only', async () => {
+    const target = 'limits-' + suffix
+    const owner = 'limits-team-' + suffix
+    const root = '/api/v1/cells/' + target
+    const path = root + '/teams/' + owner + '/workers/limits'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: owner, name: 'Limits' })
+    await call('POST', root + '/workers', { teamId: owner, name: 'limits' })
+    const peek = () => call('GET', path + '/limits')
+    expect((await peek()).body.data).toMatchObject({ activeVersionId: null, publication: null })
+    const src = new TextEncoder().encode('export default {fetch(){return new Response("limits")}}')
+    const digest = sha256(src)
+    expect(
+      (await app.request(root + '/bundles/' + digest, { method: 'PUT', headers: auth, body: src }))
+        .status
+    ).toBe(201)
+    const defaults = { cpuMs: 50, memoryMb: 128, subrequests: 50, outboundConnections: 16 }
+    const create = (name: string, overrides: Partial<typeof defaults>) =>
+      call('POST', path + '/versions', {
+        versionId: name + suffix,
+        bundleSha256: digest,
+        bundleBytes: src.length,
+        quotas: { ...defaults, ...overrides },
+      })
+    const activate = (name: string) =>
+      call('POST', path + '/versions/' + name + suffix + '/activate', {})
+    const baseline = { cron: true, assets: true }
+    await store.recordCellCapabilities(target, baseline)
+    expect((await create('default', {})).status).toBe(201)
+    expect((await activate('default')).status).toBe(200)
+    expect((await create('cpu', { cpuMs: 25 })).status).toBe(409)
+    expect((await create('zero', { subrequests: 0 })).status).toBe(201)
+    await store.recordCellCapabilities(target, { ...baseline, quotas: true })
+    expect((await create('outbound', { outboundConnections: 8 })).status).toBe(409)
+    expect((await create('outbound-zero', { outboundConnections: 0 })).status).toBe(409)
+    await store.recordCellCapabilities(target, {
+      ...baseline,
+      quotas: true,
+      quotasOutboundConnections: true,
+    })
+    expect((await create('outbound', { outboundConnections: 8 })).status).toBe(201)
+    await store.recordCellCapabilities(target, baseline)
+    expect((await activate('outbound')).status).toBe(409)
+    expect((await peek()).body.data.activeVersionId).toBe('default' + suffix)
+    await store.recordCellCapabilities(target, {
+      ...baseline,
+      quotas: true,
+      quotasOutboundConnections: true,
+    })
+    expect((await activate('outbound')).status).toBe(200)
+    const current = (await peek()).body.data
+    const published = await pool.query(
+      'select revision::text, ack_status from plane_publications where cell_id=$1 and version_id=$2 order by revision desc limit 1',
+      [target, 'outbound' + suffix]
+    )
+    expect(current.publication).toEqual({
+      revision: published.rows[0].revision,
+      ackStatus: published.rows[0].ack_status,
+    })
+    expect(current.limits).toContainEqual(
+      expect.objectContaining({
+        key: 'outboundConnections',
+        value: 8,
+        source: 'override',
+        support: 'supported',
+      })
+    )
+    expect(current.limits).toContainEqual(
+      expect.objectContaining({
+        key: 'cpuMs',
+        value: 50,
+        source: 'default',
+        support: 'not_required',
+      })
+    )
+    expect((await activate('zero')).status).toBe(200)
+    expect((await peek()).body.data.limits).toContainEqual(
+      expect.objectContaining({ key: 'subrequests', value: 0, source: 'no_budget' })
+    )
+    expect(
+      (await call('GET', path.replace('/teams/' + owner, '/teams/no-such-team') + '/limits')).status
+    ).toBe(404)
+  })
+  it('checks compatibility before storing source or selecting a legacy candidate', async () => {
+    const target = 'compat-' + suffix
+    const root = '/api/v1/cells/' + target
+    const path = root + '/teams/' + target + '/workers/app'
+    const policy = (await call('GET', '/api/v1/worker-compatibility')).body.data
+    expect(policy.flags).toContain('nodejs_compat')
+    expect(policy.maxFlags).toBe(32)
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: target, name: target })
+    expect(
+      (
+        await call('POST', root + '/workers', {
+          teamId: target,
+          name: 'app',
+          compatibilityDate: '2025-02-30',
+        })
+      ).status
+    ).toBe(422)
+    await call('POST', root + '/workers', { teamId: target, name: 'app' })
+    expect((await call('PATCH', path, { compatibilityDate: '2100-01-01' })).status).toBe(422)
+    const source = { modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }] }
+    const initial = await call('POST', path + '/deploy-source', {
+      ...source,
+      compatibilityDate: policy.maxDate,
+      compatibilityFlags: ['nodejs_compat'],
+    })
+    expect(initial.status).toBe(201)
+    const active = initial.body.data.version
+    const count = async () =>
+      Number((await pool.query('select count(*) as n from plane_bundle_objects')).rows[0].n)
+    const originalCount = await count()
+    for (const [patch, code] of [
+      [{ compatibilityDate: '2100-01-01' }, 'VRT_COMPATIBILITY_DATE_INVALID'],
+      [{ compatibilityFlags: ['nodejs_compat', 'no_nodejs_compat'] }, 'COMPAT_FLAG_CONFLICT'],
+      [
+        { compatibilityFlags: ['r2_list_honor_include', 'r2_list_honor_include'] },
+        'COMPAT_FLAG_CONFLICT',
+      ],
+      [{ compatibilityFlags: ['speling'] }, 'VRT_COMPATIBILITY_FLAG_UNSUPPORTED'],
+    ] as const) {
+      const invalid = await call('POST', path + '/deploy-source', {
+        ...source,
+        ...patch,
+        baseVersionId: active.versionId,
+        activate: false,
+        publish: false,
+      })
+      expect(invalid.status).toBe(422)
+      expect(invalid.body.error.code).toBe(code)
+    }
+    expect(await count()).toBe(originalCount)
+    const raw = {
+      versionId: 'bad',
+      bundleSha256: active.bundleSha256,
+      compatibilityDate: '2023-02-29',
+    }
+    for (const endpoint of ['/versions', '/deploy'])
+      expect((await call('POST', path + endpoint, raw)).status).toBe(422)
+    const saved = await call('POST', path + '/deploy-source', {
+      ...source,
+      baseVersionId: active.versionId,
+      compatibilityFlags: [],
+      activate: false,
+      publish: false,
+    })
+    expect(saved.status).toBe(201)
+    const candidate = saved.body.data.version.versionId
+    await pool.query(
+      `update plane_versions set row=jsonb_set(row,'{compatibilityFlags}','["nodejs_compat","no_nodejs_compat"]') where worker_id=$1 and version_id=$2`,
+      [target + ':app', candidate]
+    )
+    const rollback = await call('POST', path + '/versions/' + candidate + '/activate', {})
+    expect(rollback.status).toBe(422)
+    expect(rollback.body.error.code).toBe('COMPAT_FLAG_CONFLICT')
+    const detail = (await call('GET', path)).body.data
+    expect(detail.worker.activeVersionId).toBe(active.versionId)
+    expect(detail.activeCompatibility).toEqual({ date: policy.maxDate, flags: ['nodejs_compat'] })
+  })
+  it('edits typed variables on the existing bundle with an active-version fence', async () => {
+    const target = 'json-' + suffix
+    const root = '/api/v1/cells/' + target
+    const path = root + '/teams/' + target + '/workers/app'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: target, name: target })
+    await call('POST', root + '/workers', { teamId: target, name: 'app' })
+    const kv = (await call('POST', root + '/kv/namespaces', { teamId: target, title: 'scoped' }))
+      .body.data.namespace
+    const caps = { cron: true, assets: false, kv: true, jsonBindings: true }
+    await store.recordCellCapabilities(target, caps)
+    const deploy = await call('POST', path + '/deploy-source', {
+      compatibilityDate: '2025-04-01',
+      compatibilityFlags: ['nodejs_compat'],
+      crons: [{ scheduleId: 'hour', expression: '0 * * * *' }],
+      vars: { COLOR: 'red', OLD: false },
+      bindings: [{ name: 'DB', type: 'KV', resourceId: kv.namespace_id }],
+      modules: [
+        {
+          name: 'main.js',
+          type: 'esModule',
+          text: 'export default {fetch(){return Response.json(true)}}',
+        },
+      ],
+    })
+    expect(deploy.status).toBe(201)
+    const initial = deploy.body.data.version
+    expect((await call('PUT', path + '/vars/COLOR', { value: 'blue' })).status).toBe(200)
+    expect((await call('PUT', path + '/secrets/TOKEN', { value: 'secret-value' })).status).toBe(200)
+    const change = (jsonVars: unknown, activate = true, baseVersionId = initial.versionId) =>
+      call('POST', path + '/json-vars', { baseVersionId, jsonVars, activate })
+    const vars = {
+      OPTIONS: { levels: [1, true, null], title: '字' },
+      ZERO: 0,
+      OFF: false,
+      EMPTY: null,
+    }
+    const staged = await change(vars, false)
+    expect(staged.status, JSON.stringify(staged.body)).toBe(201)
+    const candidate = staged.body.data.versionId
+    expect(staged.body.data.revision).toBeNull()
+    const detail = async () => (await call('GET', path)).body.data
+    expect((await detail()).jsonVars).toEqual({ OLD: false })
+    expect((await change(vars, false)).body.data.versionId).toBe(candidate)
+    for (const invalid of [
+      { COLOR: 2 },
+      { TOKEN: 2 },
+      { DB: [] },
+      { X: 'text' },
+      [],
+      null,
+      { TOO_LARGE: ['字'.repeat(5500)] },
+    ])
+      expect([400, 409]).toContain((await change(invalid)).status)
+    await store.recordCellCapabilities(target, { ...caps, jsonBindings: false })
+    const rewrite = await call('PUT', path + '/vars/COLOR', { value: 'unpublished' })
+    expect(rewrite.status).toBe(409)
+    expect(rewrite.body.error.code).toBe('VRT_CELL_CAPABILITY_MISSING')
+    expect((await detail()).vars).toEqual([{ key: 'COLOR', value: 'blue' }])
+    const unsupported = await change(vars)
+    expect(unsupported.status).toBe(409)
+    expect(unsupported.body.error.code).toBe('VRT_CELL_CAPABILITY_MISSING')
+    expect((await call('POST', path + '/versions/' + candidate + '/activate', {})).status).toBe(409)
+    expect((await detail()).worker.activeVersionId).toBe(initial.versionId)
+    await store.recordCellCapabilities(target, caps)
+    const pair = await Promise.all([change(vars), change(vars)])
+    expect(pair.map((r) => r.status).sort()).toEqual([200, 409])
+    const now = await detail()
+    expect(now.worker.activeVersionId).toBe(candidate)
+    expect(now.jsonVars).toEqual(vars)
+    expect(now.vars).toEqual([{ key: 'COLOR', value: 'blue' }])
+    expect(now.secretKeys).toEqual(['TOKEN'])
+    expect(now.versions.find((v: any) => v.versionId === candidate)).toMatchObject({
+      bundleSha256: initial.bundleSha256,
+      mainModule: initial.mainModule,
+      modules: initial.modules,
+      bindings: initial.bindings,
+      compatibilityDate: initial.compatibilityDate,
+      compatibilityFlags: initial.compatibilityFlags,
+      crons: initial.crons,
+    })
+    const applied = pair.find((r) => r.status === 200)!
+    const snap = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 and revision=$2',
+      [target, applied.body.data.revision]
+    )
+    const emitted = snap.rows[0].envelope.payload.tenants[0].workers[0].bindings
+    expect(emitted).toContainEqual(
+      expect.objectContaining({ type: 'kv', namespaceId: kv.physical_id })
+    )
+    for (const [name, value] of Object.entries(vars)) {
+      const entry = emitted.find((b: any) => b.type === 'json' && b.name === name)
+      expect(JSON.parse(entry.value)).toEqual(value)
+    }
+    const remove = await change({}, true, candidate)
+    expect(remove.status).toBe(201)
+    expect((await detail()).jsonVars).toBeNull()
+    expect((await call('POST', path + '/versions/' + candidate + '/activate', {})).status).toBe(200)
+    expect((await detail()).jsonVars).toEqual(vars)
+  })
+  it('pins name-based R2 routes across retries, removal, and same-name recreation', async () => {
+    const target = 'r2-' + suffix
+    const root = '/api/v1/cells/' + target
+    const workerPath = root + '/teams/' + target + '/workers/app'
+    const bucketPath = root + '/r2/buckets'
+    const bucket = () => call('POST', bucketPath, { teamId: target, bucketName: target })
+    const deploy = (id?: string) =>
+      call('POST', workerPath + '/deploy-source', {
+        bindings: id ? [{ name: 'BUCKET', type: 'R2', resourceId: id }] : [],
+        modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+      })
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: target, name: target })
+    await call('POST', root + '/workers', { teamId: target, name: 'app' })
+    const original = (await bucket()).body.data.bucket
+    expect(original.shared_storage).toBe(true)
+    expect((await bucket()).body.data.bucket.bucket_id).toBe(original.bucket_id)
+    const publish = await deploy(target)
+    expect(publish.status, JSON.stringify(publish.body.error)).toBe(201)
+    const version = publish.body.data.version.versionId
+    expect(publish.body.data.version.bindings[0].resourceId).toBe(target)
+    expect((await deploy(target)).body.data.version.versionId).toBe(version)
+    const signedBucket = async (revision: number) => {
+      const result = await pool.query(
+        'select envelope from plane_publications where cell_id=$1 and revision=$2',
+        [target, revision]
+      )
+      return result.rows[0].envelope.payload.tenants[0].workers[0].bindings.find(
+        (b: any) => b.type === 'r2'
+      ).bucket
+    }
+    expect(await signedBucket(publish.body.data.revision)).toBe(original.bucket_id)
+    expect((await call('DELETE', bucketPath + '/' + target)).status).toBe(409)
+    expect((await deploy()).status).toBe(201)
+    expect((await call('DELETE', bucketPath + '/' + target)).status).toBe(200)
+    expect((await deploy(target)).status).toBe(409)
+    const replacement = (await bucket()).body.data.bucket
+    expect(replacement.bucket_id).not.toBe(original.bucket_id)
+    expect((await call('POST', workerPath + '/versions/' + version + '/activate', {})).status).toBe(
+      409
+    )
+    expect((await deploy(original.bucket_id)).status).toBe(409)
+    const latest = await deploy(target)
+    expect(latest.body.data.version.versionId).not.toBe(version)
+    expect(await signedBucket(latest.body.data.revision)).toBe(replacement.bucket_id)
+    const legacyName = 'old-' + target
+    await pool.query(
+      'insert into plane_r2_buckets(bucket_name,bucket_id,team_id,cluster_id) values($1,$2,$3,$3)',
+      [legacyName, 'vrt-' + sha256(legacyName).slice(0, 26), target]
+    )
+    const legacy = await deploy(legacyName)
+    expect(await signedBucket(legacy.body.data.revision)).toBe(legacyName)
+  })
+  it('resumes exactly one template publication and rolls back resource collisions', async () => {
+    const target = 'tpl-' + suffix
+    const owner = target
+    const root = '/api/v1/cells/' + target
+    const path = root + '/teams/' + owner + '/workers/'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: owner, name: 'Templates' })
+    const creation = { teamId: owner, name: 'shop', creationKey: randomUUID(), template: 'kv-d1' }
+    const create = (overrides: Record<string, unknown> = {}) =>
+      call('POST', root + '/workers', { ...creation, ...overrides })
+    const first = await create()
+    expect(first.status).toBe(201)
+    const { attemptId } = first.body.data.worker.pendingTemplate
+    expect((await create()).body.data.worker.pendingTemplate.attemptId).toBe(attemptId)
+    expect((await create({ template: 'hello' })).status).toBe(409)
+    const finish = (attempt = attemptId) =>
+      call('POST', path + 'shop/template-deployment', { attemptId: attempt })
+    expect((await finish(randomUUID())).status).toBe(409)
+    const legacyKey = randomUUID()
+    expect(
+      (await create({ template: undefined, name: 'legacy', creationKey: legacyKey })).status
+    ).toBe(201)
+    expect(
+      (await create({ name: 'legacy', creationKey: randomUUID(), template: 'hello' })).status
+    ).toBe(409)
+    expect(
+      (await create({ name: 'legacy', creationKey: legacyKey, template: 'hello' })).body.data.worker
+        .pendingTemplate.name
+    ).toBe('hello')
+    // Fences remain effective when the logical name is reused after deletion.
+    const old = await create({ name: 'recreated', creationKey: randomUUID(), template: 'hello' })
+    await call('DELETE', path + 'recreated')
+    const replacement = await create({
+      name: 'recreated',
+      creationKey: randomUUID(),
+      template: 'redirect',
+      entrypoint: 'src/redirect.js',
+      compatibilityDate: '2025-02-01',
+    })
+    expect(replacement.status).toBe(201)
+    expect(
+      (
+        await call('POST', path + 'recreated/template-deployment', {
+          attemptId: old.body.data.worker.pendingTemplate.attemptId,
+        })
+      ).status
+    ).toBe(409)
+    expect(
+      (
+        await call('POST', path + 'recreated/template-deployment', {
+          attemptId: replacement.body.data.worker.pendingTemplate.attemptId,
+        })
+      ).status
+    ).toBe(201)
+    expect((await call('GET', path + 'recreated')).body.data.versions[0]).toMatchObject({
+      mainModule: 'src/redirect.js',
+      compatibilityDate: '2025-02-01',
+    })
+    const collision = await call('POST', root + '/d1/databases', { teamId: owner, name: 'shop-db' })
+    expect(collision.status).toBe(201)
+    const blocked = await finish()
+    expect(blocked.body.error.code).toBe('VRT_TEMPLATE_RESOURCE_CONFLICT')
+    const namespaces = () =>
+      pool.query('select namespace_id from plane_kv_namespaces where team_id=$1 and title=$2', [
+        owner,
+        'shop-kv',
+      ])
+    expect((await namespaces()).rowCount).toBe(0)
+    const originalId = collision.body.data.database.database_id
+    // Model the operator resolving the naming conflict without removing their database.
+    await pool.query("update plane_d1_databases set name='existing-shop' where database_id=$1", [
+      originalId,
+    ])
+    const results = await Promise.all([finish(), finish()])
+    expect(results.map((r) => r.status).sort(), JSON.stringify(results)).toEqual([200, 201])
+    const receipt = results[0]!.body.data
+    expect(receipt).toEqual(results[1]!.body.data)
+    expect((await finish()).body.data).toEqual(receipt)
+    const kv = await call('POST', root + '/kv/namespaces', { teamId: owner, title: 'shop-kv' })
+    expect(kv.status).toBe(201)
+    expect(kv.body.data.namespace.namespace_id).toBe((await namespaces()).rows[0].namespace_id)
+    const details = (await call('GET', path + 'shop')).body.data
+    expect(details.worker.pendingTemplate).toBeUndefined()
+    expect(details.worker.activeVersionId).toBe(receipt.versionId)
+    expect(details.versions[0].bindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'KV',
+          resourceId: (await namespaces()).rows[0].namespace_id,
+        }),
+        expect.objectContaining({ name: 'DB', resourceId: expect.not.stringMatching(originalId) }),
+      ])
+    )
+    expect(
+      (
+        await pool.query(
+          'select revision from plane_publications where cell_id=$1 and worker_id=$2',
+          [target, owner + ':shop']
+        )
+      ).rows
+    ).toEqual([{ revision: String(receipt.revision) }])
+    const logical = kv.body.data.namespace.namespace_id
+    const physical = kv.body.data.namespace.physical_id
+    const snapshot = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 and revision=$2',
+      [target, receipt.revision]
+    )
+    const workers = snapshot.rows[0].envelope.payload.tenants.flatMap((t: any) => t.workers)
+    expect(workers.find((w: any) => w.workerId === owner + ':shop').bindings).toContainEqual(
+      expect.objectContaining({ type: 'kv', namespaceId: physical })
+    )
+    const resource = root + '/kv/namespaces/' + logical
+    expect((await call('DELETE', resource)).status).toBe(409)
+    const unbound = await call('POST', path + 'shop/deploy-source', {
+      baseVersionId: receipt.versionId,
+      bindings: [],
+      modules: [
+        {
+          name: 'main.js',
+          type: 'esModule',
+          text: 'export default {fetch(){return new Response("detached")}}',
+        },
+      ],
+    })
+    expect(unbound.status).toBe(201)
+    expect((await call('DELETE', resource)).status).toBe(200)
+    expect(
+      (await call('POST', path + 'shop/versions/' + receipt.versionId + '/activate', {})).status
+    ).toBe(409)
+    const stale = await call('POST', path + 'shop/deploy-source', {
+      bindings: [{ name: 'KV', type: 'KV', resourceId: logical }],
+      modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+    })
+    expect(stale.status).toBe(409)
+    const newKv = await call('POST', root + '/kv/namespaces', { teamId: owner, title: 'shop-kv' })
+    expect(newKv.body.data.namespace.namespace_id).not.toBe(logical)
+    const legacyId = sha256('legacy-' + suffix).slice(0, 26)
+    await pool.query(
+      'insert into plane_kv_namespaces(namespace_id,physical_id,team_id,cluster_id,title) values($1,$2,$3,$4,$5)',
+      [legacyId, 'vrtkv_' + legacyId, owner, target, 'legacy-storage']
+    )
+    const legacy = await call('POST', path + 'shop/deploy-source', {
+      bindings: [{ name: 'KV', type: 'KV', resourceId: legacyId }],
+      modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }],
+    })
+    expect(legacy.status).toBe(201)
+    const oldSnapshot = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 and revision=$2',
+      [target, legacy.body.data.revision]
+    )
+    const oldWorkers = oldSnapshot.rows[0].envelope.payload.tenants.flatMap((t: any) => t.workers)
+    expect(oldWorkers.find((w: any) => w.workerId === owner + ':shop').bindings).toContainEqual(
+      expect.objectContaining({ type: 'kv', namespaceId: legacyId })
+    )
+    // A separate deployment wins before the pending template gets its first activation.
+    const other = await create({ name: 'api', creationKey: randomUUID(), template: 'json-api' })
+    const manual = await call('POST', path + 'api/deploy-source', {
+      modules: [
+        {
+          type: 'esModule',
+          name: 'index.js',
+          text: 'export default {fetch(){return new Response("manual")}}',
+        },
+      ],
+    })
+    expect(manual.status).toBe(201)
+    expect(
+      (
+        await call('POST', path + 'api/template-deployment', {
+          attemptId: other.body.data.worker.pendingTemplate.attemptId,
+        })
+      ).status
+    ).toBe(409)
+    expect((await call('GET', path + 'api')).body.data.worker.activeVersionId).toBe(
+      manual.body.data.version.versionId
+    )
   })
 })

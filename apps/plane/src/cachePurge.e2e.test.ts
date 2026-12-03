@@ -137,6 +137,15 @@ maybe('cache purge', () => {
       })
       expect(ack.body.data.acked).toBe(1)
     }
+    const history = await call('GET', `${base}/teams/${team}/cache/purges`)
+    expect(history.body.data.purges).toHaveLength(4)
+    const scoped = await call('GET', `${base}/teams/${team}/cache/purges?workerName=web`)
+    expect(scoped.body.data.purges).toMatchObject([
+      { status: 'DONE', target: { workerId: `${team}:web` } },
+    ])
+    expect((await call('GET', `${base}/teams/another-team/cache/purges`)).body.data.purges).toEqual(
+      []
+    )
     expect(
       ((await call('GET', `${base}/cell-ops?status=PENDING`)).body.data.ops as any[]).length
     ).toBe(0)

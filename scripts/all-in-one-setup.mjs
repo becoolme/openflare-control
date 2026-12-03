@@ -6,26 +6,117 @@
 // PLANE_SIGNING_SECRET/PLANE_SECRETS_KEY underneath a live plane breaks
 // snapshot verification and at-rest secret decryption.
 //
-//   node scripts/all-in-one-setup.mjs [--force]
+//   node scripts/all-in-one-setup.mjs [--force|--upgrade-env]
 
 import { randomBytes } from 'node:crypto'
-import { existsSync, writeFileSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+  statSync,
+  chownSync,
+} from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const target = join(root, '.env')
 const force = process.argv.includes('--force')
+const upgradeEnv = process.argv.includes('--upgrade-env')
+
+// The plane's database credential is a file-backed compose secret: assemble
+// database_url from the same POSTGRES_PASSWORD the postgres service uses.
+// The config root lives inside the checkout for this dev path (the installer
+// uses /var/lib/openflare instead) and must be pinned in .env so compose
+// secret sources resolve.
+const configRoot = join(root, '.aio-config')
+const writeDatabaseUrlSecret = (postgresPassword) => {
+  mkdirSync(join(configRoot, 'secrets'), { recursive: true, mode: 0o700 })
+  writeFileSync(
+    join(configRoot, 'secrets', 'database_url'),
+    `postgresql://vrt:${postgresPassword}@postgres:5432/vrt_plane`,
+    { mode: 0o600 }
+  )
+  // The plane container reads this bind-mounted file as uid 1000. Dev setups
+  // are either on macOS (ownership transparently mapped) or on Linux where
+  // the first user is uid 1000 already; enforce the contract when root.
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    chownSync(join(configRoot, 'secrets', 'database_url'), 1000, 1000)
+  }
+}
 
 if (existsSync(target) && !force) {
-  const age = Math.round((Date.now() - statSync(target).mtimeMs) / 1000)
-  console.error(`.env already exists (${age}s old) — refusing to overwrite.`)
-  console.error('Rotating secrets under a live deployment breaks verification;')
-  console.error('pass --force only when you know why you are doing it.')
-  process.exit(1)
+  if (!upgradeEnv) {
+    const age = Math.round((Date.now() - statSync(target).mtimeMs) / 1000)
+    console.error(`.env already exists (${age}s old) — refusing to overwrite.`)
+    console.error('Rotating secrets under a live deployment breaks verification;')
+    console.error('pass --force only when you know why you are doing it.')
+    console.error('to add only newly introduced non-rotating keys, pass --upgrade-env.')
+    process.exit(1)
+  }
+
+  const before = readFileSync(target, 'utf8')
+  const additions = []
+  const hasActive = (key) => new RegExp(`^[\\t ]*${key}=`, 'm').test(before)
+  if (!hasActive('OPENFLARE_UPDATER_TOKEN')) {
+    additions.push('', '# Added by --upgrade-env for the optional in-panel updater.')
+    additions.push(`OPENFLARE_UPDATER_TOKEN=${randomBytes(32).toString('hex')}`)
+  }
+  if (!hasActive('PLANE_BACKUP_TOKEN')) {
+    additions.push('', '# Added by --upgrade-env for the backup-runner service credential.')
+    additions.push(`PLANE_BACKUP_TOKEN=${randomBytes(32).toString('hex')}`)
+  }
+  if (!hasActive('COMPOSE_PROFILES')) {
+    if (!additions.length)
+      additions.push('', '# Added by --upgrade-env for the optional in-panel updater.')
+    additions.push('# Uncomment to opt into the privileged updater sidecar:')
+    additions.push('# COMPOSE_PROFILES=update')
+  }
+  // Compose used to fall back to publicly-known default credentials when
+  // these keys were unset; it now fails closed, so existing env files must
+  // be backfilled with fresh random values (never rotating anything already
+  // present).
+  for (const key of [
+    'VRT_CACHE_PURGE_TOKEN',
+    'VRT_R2_ACCESS_KEY',
+    'VRT_R2_SECRET_KEY',
+    'VRT_R2_BINDING_ACCESS_KEY',
+    'VRT_R2_BINDING_SECRET_KEY',
+  ]) {
+    if (!hasActive(key)) {
+      additions.push(`${key}=${randomBytes(key.endsWith('ACCESS_KEY') ? 16 : 32).toString('hex')}`)
+    }
+  }
+  if (!hasActive('OPENFLARE_CONFIG_ROOT')) {
+    additions.push('', '# Added by --upgrade-env for the file-backed database_url secret.')
+    additions.push(`OPENFLARE_CONFIG_ROOT=${configRoot}`)
+  }
+  // The database_url secret file is required regardless of whether any env
+  // keys were missing: derive it from the existing persisted password —
+  // never rotate, just materialize what the compose secret mount needs.
+  const passwordMatch = /^[\t ]*POSTGRES_PASSWORD=([^\n]+)$/m.exec(before)
+  if (!passwordMatch) {
+    console.error('POSTGRES_PASSWORD missing from existing .env — cannot derive database_url.')
+    process.exit(1)
+  }
+  writeDatabaseUrlSecret(passwordMatch[1].trim())
+  console.log(`wrote ${join(configRoot, 'secrets', 'database_url')} (mode 0600)`)
+  if (!additions.length) {
+    console.log('.env already has the updater keys; no changes made.')
+    process.exit(0)
+  }
+  const mode = statSync(target).mode & 0o777
+  const tmp = `${target}.setup-${process.pid}.tmp`
+  writeFileSync(tmp, `${before.replace(/\n?$/, '\n')}${additions.join('\n')}\n`, { mode })
+  renameSync(tmp, target)
+  console.log(`updated ${target} without rotating existing secrets`)
+  process.exit(0)
 }
 
 const hex = (n) => randomBytes(n).toString('hex')
+const postgresPassword = hex(16)
 const lines = [
   '# Generated by scripts/all-in-one-setup.mjs — never commit this file.',
   `# ${new Date().toISOString()}`,
@@ -35,8 +126,21 @@ const lines = [
   `PLANE_SIGNING_SECRET=${hex(32)}`,
   `PLANE_SECRETS_KEY=${hex(32)}`,
   `CONSOLE_AUTH_PASSWORD=${hex(16)}`,
-  `POSTGRES_PASSWORD=${hex(16)}`,
+  `POSTGRES_PASSWORD=${postgresPassword}`,
   `REDIS_PASSWORD=${hex(16)}`,
+  `OPENFLARE_UPDATER_TOKEN=${hex(32)}`,
+  `PLANE_BACKUP_TOKEN=${hex(32)}`,
+  `VRT_CACHE_PURGE_TOKEN=${hex(32)}`,
+  `VRT_R2_ACCESS_KEY=${hex(16)}`,
+  `VRT_R2_SECRET_KEY=${hex(32)}`,
+  `VRT_R2_BINDING_ACCESS_KEY=${hex(16)}`,
+  `VRT_R2_BINDING_SECRET_KEY=${hex(32)}`,
+  '',
+  '# --- file-backed secret location (dev path keeps it inside the checkout) ---',
+  `OPENFLARE_CONFIG_ROOT=${join(root, '.aio-config')}`,
+  '',
+  '# --- in-panel updater (uncomment to opt into the privileged sidecar) ---',
+  '# COMPOSE_PROFILES=update',
   '',
   '# --- image set (pin a release tag; see release-images workflow) ---',
   '# OPENFLARE_REGISTRY=ghcr.io/becoolme',
@@ -49,7 +153,9 @@ const lines = [
   '',
 ]
 writeFileSync(target, lines.join('\n'), { mode: 0o600 })
+writeDatabaseUrlSecret(postgresPassword)
 console.log(`wrote ${target} (mode 0600)`)
+console.log(`wrote ${join(configRoot, 'secrets', 'database_url')} (mode 0600)`)
 console.log('')
 console.log('next:')
 console.log('  docker compose -f docker-compose.all-in-one.yml up -d')

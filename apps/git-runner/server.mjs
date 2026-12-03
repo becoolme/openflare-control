@@ -1,0 +1,128 @@
+import { GitArtifactPipeline } from './lib/artifactPipeline.mjs'
+import { createCatalogServer } from './lib/catalogServer.mjs'
+import { loadConfig } from './lib/config.mjs'
+import { DockerBuildExecutor } from './lib/dockerBuild.mjs'
+import { conciseText } from './lib/errors.mjs'
+import { GitCloner } from './lib/gitClone.mjs'
+import { GitHubAppClient } from './lib/githubApp.mjs'
+import { createConsoleLogger } from './lib/logger.mjs'
+import { PlaneClient } from './lib/planeClient.mjs'
+import { SpawnProcessRunner } from './lib/process.mjs'
+import { Redactor } from './lib/redaction.mjs'
+import { GitRunnerService } from './lib/runner.mjs'
+import { WorkspaceManager } from './lib/workspace.mjs'
+
+const redactor = new Redactor()
+const fallbackLogger = createConsoleLogger(redactor)
+
+try {
+  const config = loadConfig()
+  redactor.add(config.bearerToken)
+  redactor.add(config.githubPrivateKey)
+  const logger = createConsoleLogger(redactor)
+
+  const processRunner = new SpawnProcessRunner()
+  const planeClient = new PlaneClient({
+    baseUrl: config.planeUrl,
+    token: config.bearerToken,
+    timeoutMs: config.planeTimeoutMs,
+  })
+  const githubClient = new GitHubAppClient({
+    appId: config.githubAppId,
+    privateKey: config.githubPrivateKey,
+    apiBaseUrl: config.githubApiUrl,
+    timeoutMs: config.githubTimeoutMs,
+  })
+  const cloner = new GitCloner({
+    processRunner,
+    gitBinary: config.gitBinary,
+    timeoutMs: config.cloneTimeoutMs,
+    redactor,
+  })
+  const buildExecutor = new DockerBuildExecutor({
+    processRunner,
+    dockerBinary: config.dockerBinary,
+    image: config.builderImage,
+    resources: config.build,
+    redactor,
+  })
+  const workspaceManager = new WorkspaceManager({ rootDir: config.workspaceRoot })
+  await workspaceManager.cleanupStale()
+  // Sweep docker resources leaked by a previous crashed runner: labels mark
+  // every build container/network, and at startup none can legitimately be
+  // in flight. Best-effort — a sweep failure is logged, not fatal, because
+  // pre-attempt cleanup still reconciles per-job leftovers before building.
+  try {
+    const containers = await processRunner.run(config.dockerBinary, [
+      'ps',
+      '-aq',
+      '--filter',
+      'label=openflare.component=git-build',
+    ])
+    for (const id of containers.stdout
+      .split('\n')
+      .map((v) => v.trim())
+      .filter(Boolean)) {
+      await processRunner.run(config.dockerBinary, ['rm', '--force', id]).catch(() => {})
+    }
+    const networks = await processRunner.run(config.dockerBinary, [
+      'network',
+      'ls',
+      '-q',
+      '--filter',
+      'label=openflare.component=git-build',
+    ])
+    for (const id of networks.stdout
+      .split('\n')
+      .map((v) => v.trim())
+      .filter(Boolean)) {
+      await processRunner.run(config.dockerBinary, ['network', 'rm', id]).catch(() => {})
+    }
+  } catch (error) {
+    console.error('[openflare-git-runner] stale docker resource sweep failed (non-fatal):', error)
+  }
+  const service = new GitRunnerService({
+    config,
+    planeClient,
+    githubClient,
+    cloner,
+    buildExecutor,
+    artifactPipeline: new GitArtifactPipeline({
+      planeClient,
+      runnerId: config.runnerId,
+      ofBinary: config.ofBinary,
+      processRunner,
+      verifyTimeoutMs: config.artifactVerifyTimeoutMs,
+      workerBaseDomain: config.workerBaseDomain,
+      probeMode: config.verifyProbeMode,
+      probeTimeoutMs: config.verifyProbeTimeoutMs,
+      probeWindowMs: config.verifyProbeWindowMs,
+      redactor,
+      logger,
+      hostEnv: { PATH: process.env.PATH },
+    }),
+    workspaceManager,
+    redactor,
+    logger,
+  })
+
+  process.on('SIGTERM', () => service.stop())
+  process.on('SIGINT', () => service.stop())
+  logger.info(
+    `git-runner ${config.runnerId} polling ${config.planeUrl}; build network=${config.build.networkEgress}`
+  )
+  const catalog =
+    process.env.GIT_RUNNER_CATALOG_PORT && config.bearerTokenName === 'GIT_RUNNER_TOKEN'
+      ? createCatalogServer(githubClient, config.bearerToken)
+      : null
+  catalog?.listen(Number(process.env.GIT_RUNNER_CATALOG_PORT), '0.0.0.0')
+  try {
+    await service.run()
+  } finally {
+    catalog?.close()
+  }
+} catch (error) {
+  const message = error instanceof Error ? error.message : 'unexpected startup error'
+  fallbackLogger.error(`startup failed: ${conciseText(message, 500)}`)
+  process.exitCode = 1
+}

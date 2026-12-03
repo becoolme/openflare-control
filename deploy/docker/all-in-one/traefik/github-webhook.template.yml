@@ -1,0 +1,27 @@
+# Optional GitHub webhook ingress for the one-click file-provider edge.
+#
+# The installer renders this file as github-webhook.yml inside
+# OPENFLARE_TRAEFIK_DYNAMIC_DIR only when OPENFLARE_ENABLE_GIT_DEPLOY=1.
+# When gitdeploy is disabled the generated file must be absent. The router is
+# deliberately narrower than the plane-api router: exactly one host, exactly
+# one path, exactly one method. The plane management API is never published.
+#
+# This is ingress preparation only. End-to-end push deployment remains
+# fail-closed until git-runner and the isolated build service exist.
+
+http:
+  routers:
+    github-webhook:
+      rule: 'Host(`{{OPENFLARE_GITHUB_WEBHOOK_HOST}}`) && Path(`/api/integrations/github/webhook`) && Method(`POST`)'
+      entryPoints:
+        - websecure
+      service: plane-github-webhook
+      tls:
+        certResolver: le
+
+  services:
+    plane-github-webhook:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: 'http://plane:8787'

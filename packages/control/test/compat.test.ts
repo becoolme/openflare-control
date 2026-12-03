@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   assertNoCompatFlagConflict,
+  assertWorkerCompatibility,
+  workerCompatibilityPolicy,
   CompatFlagConflictError,
   findCompatFlagConflict,
   isTenantAllowedCompatFlag,
@@ -22,6 +25,32 @@ describe('compat flags', () => {
     expect(WORKERD_MAX_COMPAT_DATE).toBe(`${m[1]}-${m[2]}-${m[3]}`)
   })
 
+  it('lists every stable flag in the pinned upstream snapshot, including unpaired flags', () => {
+    const generated = readFileSync(new URL('../src/compatFlags.ts', import.meta.url), 'utf8')
+    const names = [...generated.matchAll(/'([^'\n]+)'/g)]
+      .map((match) => match[1]!)
+      .filter(isTenantAllowedCompatFlag)
+    expect(workerCompatibilityPolicy.flags).toEqual([...new Set(names)].sort())
+    expect(workerCompatibilityPolicy.flags).toContain('r2_list_honor_include')
+    expect(workerCompatibilityPolicy.conflicts).toContainEqual([
+      'nodejs_compat',
+      'no_nodejs_compat',
+    ])
+  })
+
+  it('enforces the calendar, workerd ceiling, and per-version flag limit', () => {
+    expect(() => assertWorkerCompatibility('2024-02-29', ['nodejs_compat'])).not.toThrow()
+    expect(() => assertWorkerCompatibility(WORKERD_MAX_COMPAT_DATE, [])).not.toThrow()
+    for (const date of ['2025-02-29', '2100-01-01'])
+      expect(() => assertWorkerCompatibility(date, [])).toThrow(/calendar date/)
+    expect(() =>
+      assertWorkerCompatibility('2024-02-29', workerCompatibilityPolicy.flags.slice(0, 33))
+    ).toThrow(/Maximum 32/)
+    expect(() => assertWorkerCompatibility('2024-02-29', ['spelling_error'])).toThrow(/Unknown/)
+    expect(() =>
+      assertWorkerCompatibility('2024-02-29', ['nodejs_compat', 'no_nodejs_compat'])
+    ).toThrow(/contradict/)
+  })
   it('detects duplicate and contradictory flags, and throws a typed 422', () => {
     expect(findCompatFlagConflict(['nodejs_compat', 'nodejs_compat'])?.kind).toBe('duplicate')
     expect(findCompatFlagConflict(['nodejs_compat', 'no_nodejs_compat'])?.kind).toBe('pair')

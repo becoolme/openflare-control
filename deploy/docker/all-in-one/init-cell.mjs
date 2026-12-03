@@ -4,9 +4,11 @@
 // seeds the shared secrets and directories on the cell-run volume.
 // Idempotent: existing files are never overwritten (no silent rotation).
 
-import { readFile, writeFile, mkdir, chown, access } from 'node:fs/promises'
+import { readFile, mkdir, chown } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
+import { renderClientIpTemplate } from './client-ip-config.mjs'
+import { fileUsable, writeFileAtomic, writeOnce } from './atomic-write.mjs'
 
 const PLANE_URL = process.env.PLANE_URL ?? 'http://plane:8787'
 // M9: compose secrets arrive as `<NAME>_FILE`; fall back to the env name.
@@ -23,6 +25,8 @@ const ADMIN = secret('PLANE_ADMIN_TOKEN')
 const CELL = process.env.VRT_CELL_ID ?? 'local'
 const R2_BUCKET = process.env.VRT_R2_BUCKET ?? 'vrt-r2'
 const CIDR = process.env.VRT_TRUSTED_CIDR ?? '172.31.42.250/32'
+const EDGE_MODE = process.env.OPENFLARE_CLOUDFLARE_EDGE_MODE ?? 'dns-only'
+const CLOUDFLARE_EDGE_CIDRS = process.env.OPENFLARE_TRAEFIK_TRUSTED_IPS ?? ''
 const VRT_UID = 10001
 const VRT_GID = 10001
 const RUN = '/run/vrt'
@@ -60,27 +64,38 @@ if (r.status !== 201 && r.status !== 200) {
 const { resolvePlaneSigningKey } = await import('/app/dist/signing.js')
 const key = resolvePlaneSigningKey(secret('PLANE_SIGNING_SECRET'))
 
-const writeOnce = async (path, content, mode, uid = VRT_UID) => {
-  try {
-    await access(path)
-    return // never rotate silently
-  } catch {
-    // absent — write it
-  }
-  await writeFile(path, content, { mode })
-  await chown(path, uid, VRT_GID)
-}
+// Secrets are materialized write-once through atomic-write.mjs:
+// tmp + 0600 + fsync + rename + directory fsync, so a crash can never leave
+// a truncated file at the final path. Files a pre-atomic bootstrap did
+// leave truncated are treated as absent and rewritten (repair, not
+// rotation — a truncated credential was never valid).
 
-// Render the four configs: cell id + signing key + trusted proxy CIDR.
+// Render the four configs: cell id + signing key + trusted proxy CIDR. The
+// ingress client-IP mode is derived from the installer-persisted edge mode
+// before the generic substitutions; corrupt combinations fail cell-init
+// before an unbootable or silently wrong vrt-host config is written.
 for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
   let t = await readFile(`${CONF_IN}/${name}.toml`, 'utf8')
+  if (name === 'vrt-host') {
+    t = renderClientIpTemplate(t, {
+      edgeMode: EDGE_MODE,
+      trustedProxyCidr: CIDR,
+      cloudflareCidrs: CLOUDFLARE_EDGE_CIDRS,
+    })
+  }
   t = t
+    .replaceAll('__CONTROL_PLANE_URL__', 'http://127.0.0.1:8787')
+    .replaceAll('__ALLOW_INSECURE_HTTP__', 'true')
     .replaceAll('__CELL_ID__', CELL)
     .replaceAll('__KEY_ID__', key.keyId)
     .replaceAll('__PUBKEY__', key.publicKey)
     .replaceAll('__TRUSTED_CIDR__', CIDR)
     .replaceAll('__R2_BUCKET__', R2_BUCKET)
-  await writeFile(`${CONF_OUT}/${name}.toml`, t, { mode: 0o644 })
+  // Atomic like the secrets below: an interrupted re-run (upgrade path,
+  // services already up) must never expose a half-rendered config.
+  // Root-owned 0644 matches the previous plain write — the vrt-* services
+  // read these as uid 10001.
+  await writeFileAtomic(`${CONF_OUT}/${name}.toml`, t, { mode: 0o644 })
 }
 
 // Shared dirs + 0600 secrets + empty render-inputs seeds (honest
@@ -89,22 +104,75 @@ for (const d of ['secrets', 'pod-delivery', 'render-inputs', 'listeners']) {
   await mkdir(`${RUN}/${d}`, { recursive: true, mode: 0o700 })
   await chown(`${RUN}/${d}`, VRT_UID, VRT_GID)
 }
-if (
-  !(await access(`${RUN}/secrets/cell-token`).then(
-    () => true,
-    () => false
-  ))
-) {
+// Plane cell tokens are randomBytes(32) hex (64 chars) plus this file's
+// trailing newline — 65 bytes on disk. Anything shorter is a truncated
+// write left by a pre-atomic bootstrap, never a valid credential, so the
+// floor treats it as absent and the re-issue below self-heals. Re-issuing
+// rotates the credential server-side, which is exactly right here: a cell
+// without its plaintext token has no working credential to preserve.
+const CELL_TOKEN_MIN_BYTES = 65
+const cellTokenPath = `${RUN}/secrets/cell-token`
+if (!(await fileUsable(cellTokenPath, CELL_TOKEN_MIN_BYTES))) {
   r = await api('POST', `/api/v1/cells/${CELL}/token`)
   if (r.status !== 201 || !r.body?.data?.token) {
     throw new Error(`issue cell token: HTTP ${r.status}`)
   }
-  await writeOnce(`${RUN}/secrets/cell-token`, `${r.body.data.token}\n`, 0o600)
+  await writeFileAtomic(cellTokenPath, `${r.body.data.token}\n`, {
+    mode: 0o600,
+    uid: VRT_UID,
+    gid: VRT_GID,
+  })
 }
 for (const s of ['vrt-sql-auth-secret', 'vrt-sql-bookmark-secret', 'cursor-secret']) {
-  await writeOnce(`${RUN}/secrets/${s}`, `${randomBytes(32).toString('hex')}\n`, 0o600)
+  // 64 hex chars + newline = 65 bytes; the writeOnce default floor is the
+  // content's exact length, so truncated files are rewritten and complete
+  // ones are never rotated.
+  await writeOnce(`${RUN}/secrets/${s}`, `${randomBytes(32).toString('hex')}\n`, {
+    mode: 0o600,
+    uid: VRT_UID,
+    gid: VRT_GID,
+  })
 }
 for (const f of ['render-inputs.json', 'pg-credentials.json']) {
-  await writeOnce(`${RUN}/render-inputs/${f}`, '{"vars":{},"secrets":{}}', 0o600)
+  // minBytes 1, not the seed length: after the controller's first pull
+  // these files are controller-owned and their shape/size is the
+  // controller's contract — only a zero-byte file is unambiguously a
+  // crash artifact that no valid controller content could ever produce.
+  await writeOnce(`${RUN}/render-inputs/${f}`, '{"vars":{},"secrets":{}}', {
+    mode: 0o600,
+    uid: VRT_UID,
+    gid: VRT_GID,
+    minBytes: 1,
+  })
+}
+
+// ---- multi-server edge wiring -------------------------------------------
+// The tenant wildcard no longer terminates on vrt-host directly: Traefik
+// forwards to the cell-router, which resolves worker hostname -> cell ->
+// endpoint through the plane's route index. That makes single-node and
+// multi-node the same topology, so this bootstrap must (a) publish the
+// local cell's ingress endpoint into the registry and (b) mint the edge
+// token the router authenticates with. Both are idempotent: the endpoint
+// PUT is an upsert of static truth, and the token file is write-once with
+// the same truncated-write repair semantics as the cell token above.
+r = await api('PUT', `/api/v1/cells/${CELL}/endpoint`, {
+  endpoints: [`vrt-host:${process.env.VRT_HOST_INGRESS_PORT ?? '8080'}`],
+})
+if (r.status !== 200) {
+  throw new Error(`register cell endpoint: HTTP ${r.status}`)
+}
+const EDGE_DIR = process.env.EDGE_SECRET_DIR ?? '/run/edge'
+await mkdir(EDGE_DIR, { recursive: true, mode: 0o700 })
+const edgeTokenPath = `${EDGE_DIR}/edge-token`
+if (!(await fileUsable(edgeTokenPath, CELL_TOKEN_MIN_BYTES))) {
+  r = await api('POST', '/api/v1/edge/tokens')
+  if (r.status !== 201 || !r.body?.data?.token) {
+    throw new Error(`issue edge token: HTTP ${r.status}`)
+  }
+  // The router runs as its own uid in a container that mounts this
+  // directory read-only; world-readable is wrong (defense in depth on a
+  // shared volume), so keep 0640 root-owned — the router image runs as
+  // root for exactly this read.
+  await writeFileAtomic(edgeTokenPath, `${r.body.data.token}\n`, { mode: 0o640 })
 }
 console.log(`all-in-one init: cell ${CELL} ready (key ${key.keyId})`)

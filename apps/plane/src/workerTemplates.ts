@@ -1,0 +1,89 @@
+import type { PoolClient } from 'pg'
+import { randomUUID } from 'node:crypto'
+import { VrtControlError } from 'openflare-control'
+import { generatedId } from './admin/context.js'
+
+const sources = {
+  hello:
+    'export default {\n  fetch(req) {\n    return new Response(`hello from ${req.headers.get("host")}\\n`)\n  },\n}\n',
+  'json-api':
+    'export default {\n  async fetch(req) {\n    const url = new URL(req.url)\n    if (url.pathname === "/health") {\n      return Response.json({ ok: true })\n    }\n    if (url.pathname === "/echo" && req.method === "POST") {\n      return Response.json({ echo: await req.text() })\n    }\n    return Response.json({ error: "not found", routes: ["/health", "POST /echo"] }, { status: 404 })\n  },\n}\n',
+  redirect:
+    'const MAP = {\n  "/docs": "https://example.com/docs",\n  "/home": "/",\n}\nexport default {\n  fetch(req) {\n    const url = new URL(req.url)\n    const target = MAP[url.pathname]\n    if (target) return Response.redirect(new URL(target, url).href, 302)\n    return new Response(`no redirect for ${url.pathname}\\n`, { status: 404 })\n  },\n}\n',
+  'kv-d1':
+    'export default {\n  async fetch(req, env) {\n    const url = new URL(req.url)\n    if (url.pathname === "/visits") {\n      const n = Number((await env.KV.get("visits")) ?? 0) + 1\n      await env.KV.put("visits", String(n))\n      return Response.json({ visits: n })\n    }\n    if (url.pathname === "/notes") {\n      await env.DB.prepare(\n        "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)"\n      ).run()\n      if (req.method === "POST") {\n        await env.DB.prepare("INSERT INTO notes (body) VALUES (?)").bind(await req.text()).run()\n      }\n      const { results } = await env.DB.prepare("SELECT * FROM notes ORDER BY id DESC LIMIT 20").all()\n      return Response.json({ notes: results })\n    }\n    return new Response("GET /visits \u00b7 GET|POST /notes\\n")\n  },\n}\n',
+  cron:
+    'export default {\n  async scheduled(event, env, ctx) {\n    console.log(`cron ${event.cron} fired at ${new Date(event.scheduledTime).toISOString()}`)\n  },\n  fetch() {\n    return new Response("scheduled worker: a cron trigger runs every 5 minutes, see Logs\\n")\n  },\n}\n',
+} as const
+export type TemplateName = keyof typeof sources
+export const templateNames = Object.keys(sources) as [TemplateName, ...TemplateName[]]
+
+export interface TemplateReceipt {
+  versionId: string
+  revision: number
+}
+export interface WorkerTemplatePlan {
+  name: TemplateName
+  attemptId: string
+  source: string
+  mainModule: string
+  compatibilityDate: string
+  receipt?: TemplateReceipt
+}
+
+export function planTemplate(
+  name: TemplateName,
+  mainModule: string,
+  compatibilityDate: string
+): WorkerTemplatePlan {
+  return { name, attemptId: randomUUID(), source: sources[name], mainModule, compatibilityDate }
+}
+
+export function templateBindings(plan: WorkerTemplatePlan) {
+  if (plan.name !== 'kv-d1') return []
+  return [
+    { name: 'KV', type: 'KV', resourceId: generatedId(plan.attemptId + ':kv') },
+    { name: 'DB', type: 'D1', resourceId: generatedId(plan.attemptId + ':d1') },
+  ]
+}
+
+/** Cron triggers a template ships with; the `cron` template fires every 5 minutes. */
+export function templateCrons(plan: WorkerTemplatePlan) {
+  return plan.name === 'cron' ? [{ scheduleId: 'every-5-min', expression: '*/5 * * * *' }] : []
+}
+
+export async function provisionTemplateResources(
+  client: PoolClient,
+  plan: WorkerTemplatePlan,
+  team: string,
+  cell: string,
+  name: string
+) {
+  for (const b of templateBindings(plan)) {
+    const kv = b.type === 'KV'
+    const title = name + (kv ? '-kv' : '-db')
+    const inserted = kv
+      ? await client.query(
+          `insert into plane_kv_namespaces(namespace_id,physical_id,team_id,cluster_id,title,shared_storage)
+          values($1,'vrtkv_'||$1,$2,$3,$4,true) on conflict do nothing`,
+          [b.resourceId, team, cell, title]
+        )
+      : await client.query(
+          `insert into plane_d1_databases(database_id,team_id,cluster_id,name)
+          values($1,$2,$3,$4) on conflict do nothing`,
+          [b.resourceId, team, cell, title]
+        )
+    if (!inserted.rowCount)
+      throw new VrtControlError(
+        409,
+        `${b.type} resource already exists: ${title}`,
+        'VRT_TEMPLATE_RESOURCE_CONFLICT'
+      )
+  }
+}
+
+export class TemplateReplay extends Error {
+  constructor(readonly receipt: TemplateReceipt) {
+    super('Template was already published')
+  }
+}

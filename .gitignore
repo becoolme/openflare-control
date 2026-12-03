@@ -8,3 +8,4 @@ dist/
 
 # worktree-local symlinks (directories and links)
 node_modules
+.aio-config/
