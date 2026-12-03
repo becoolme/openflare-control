@@ -2,7 +2,7 @@
  * openflare-control — portable cell control-plane boundary.
  *
  * Only modules with no platform dependencies live here: pure protocol,
- * validation and state-machine helpers that the OSS plane and vibeploy
+ * validation and state-machine helpers that the OSS plane and product control planes
  * must share byte-for-byte. Imports are limited to `node:*`, `zod` and
  * same-directory modules; `boundary.test.ts` enforces that.
  *

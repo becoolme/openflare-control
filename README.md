@@ -16,13 +16,13 @@ OpenFlare runs Workers; this repository is everything around them:
   example overlay for a cell (`host` + `provider` + `cell-controller` +
   `sql`).
 
-It is the second composition of the plane that powers Vibeploy's Workers
-runtime, so the wire bytes and the ACK semantics are the same in both.
+It is the portable composition of the plane: any product control plane can
+implement the same store port, so the wire bytes and the ACK semantics are the
+same everywhere.
 
 ```
 openflare          workerd runtime + cell-controller (Rust, MIT)
 openflare-control  this repo: portable plane + reference service + deploy/k8s
-vibeploy           product control plane (teams, billing, console, CLI)
 ```
 
 The control plane is never on the tenant request path. Cells pull a signed
@@ -249,8 +249,7 @@ Rotating the signing key, retention, backups and failure modes:
 ## Store contract and conformance
 
 `openflare-control` exports `storeConformanceCases`, a framework-free suite
-every `VrtControlStore` implementation must pass. Vibeploy runs it against its
-Prisma store; `apps/plane` runs the same cases against Postgres:
+every `VrtControlStore` implementation must pass. Other stores (for example a Prisma-backed one) run it too; `apps/plane` runs the same cases against Postgres:
 
 ```sh
 DATABASE_URL=postgresql://.../openflare_plane_test pnpm --filter openflare-plane test
@@ -317,5 +316,5 @@ License: MIT.
 ## Roadmap
 
 - D1 / cell-op / log resource manager in the reference plane.
-- A remote-base example overlay for Vibeploy-style private deployments.
+- A remote-base example overlay for private deployments.
 - Published `openflare-control` package and digest-pinned images on every tag.

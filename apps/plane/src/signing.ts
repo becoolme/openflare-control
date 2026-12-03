@@ -1,7 +1,7 @@
 /**
  * Ed25519 signing context for the reference plane. The seed is derived from
- * PLANE_SIGNING_SECRET with HKDF (different salt than vibeploy's control
- * plane, so the two trust roots never collide). The public key is printed at
+ * PLANE_SIGNING_SECRET with HKDF (a distinct salt, so trust roots of
+ * other control planes never collide). The public key is printed at
  * startup and must be pasted into each component's `trustedKeys`.
  */
 import { createHash, createPrivateKey, createPublicKey, hkdfSync } from 'node:crypto'

@@ -35,7 +35,7 @@ set -euo pipefail
 # must pass VRT_REGISTRY explicitly; a silent default would push to
 # (or reference) a registry we do not control.
 if [ -z "${VRT_REGISTRY:-}" ]; then
-  echo "ERROR: VRT_REGISTRY is required (e.g. VRT_REGISTRY=registry.example.com/vibeploy)." >&2
+  echo "ERROR: VRT_REGISTRY is required (e.g. VRT_REGISTRY=registry.example.com/openflare)." >&2
   exit 2
 fi
 REGISTRY="$VRT_REGISTRY"

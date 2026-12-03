@@ -3,7 +3,7 @@
  * bundles and asset objects.
  *
  * Portable: implementations live on the consumer side (S3 on the
- * vibeploy side, filesystem/S3 on the OSS plane side). The key is derived
+ * product side, filesystem/S3 on the OSS plane side). The key is derived
  * from the content digest, so `put` is naturally idempotent; the host
  * re-verifies content before use and fails closed at the edge.
  */

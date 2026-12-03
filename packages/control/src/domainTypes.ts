@@ -1,6 +1,6 @@
 /**
  * Pure domain types shared by the control-store port, the desired-state
- * builder and both store implementations (Prisma on the vibeploy side,
+ * builder and both store implementations (Prisma on the product side,
  * SQL on the OSS plane side).
  *
  * These are wire/row shapes only — no Prisma types, no platform policy.

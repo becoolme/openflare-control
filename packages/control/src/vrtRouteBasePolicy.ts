@@ -4,7 +4,7 @@
  * A route base is either a plain FQDN string (legacy form, any single label
  * is claimable) or `{ domain, labelPrefix }` where only single labels that
  * start with `labelPrefix` (e.g. `w-`) are claimable.  The prefixed form lets
- * the platform share an apex with application hostnames (`*.vibeploy.app`)
+ * the platform share an apex with application hostnames (`*.example.app`)
  * without ever colliding: application hostname creation rejects the prefix
  * space (see `isVrtPrefixedHostname`), and VRT claims accept only it.
  *
