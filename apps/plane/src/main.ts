@@ -12,6 +12,59 @@ import { applySchema } from './applySchema.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 
+function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
+  const enabled = process.env.PLANE_MCP_ENABLED !== '0'
+  const accessTokenTtlS = Number(process.env.PLANE_MCP_ACCESS_TOKEN_TTL_S ?? 3600)
+  const refreshTokenTtlS = Number(process.env.PLANE_MCP_REFRESH_TOKEN_TTL_S ?? 30 * 24 * 3600)
+  if (
+    !Number.isSafeInteger(accessTokenTtlS) ||
+    accessTokenTtlS < 60 ||
+    accessTokenTtlS > 24 * 3600
+  ) {
+    throw new Error('PLANE_MCP_ACCESS_TOKEN_TTL_S must be an integer between 60 and 86400')
+  }
+  if (
+    !Number.isSafeInteger(refreshTokenTtlS) ||
+    refreshTokenTtlS < accessTokenTtlS ||
+    refreshTokenTtlS > 180 * 24 * 3600
+  ) {
+    throw new Error(
+      'PLANE_MCP_REFRESH_TOKEN_TTL_S must be an integer between the access TTL and 180 days'
+    )
+  }
+  let publicUrl = process.env.PLANE_MCP_PUBLIC_URL
+  if (publicUrl) {
+    const parsed = new URL(publicUrl)
+    if (
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      parsed.search ||
+      parsed.hash ||
+      parsed.username ||
+      parsed.password
+    ) {
+      throw new Error(
+        'PLANE_MCP_PUBLIC_URL must be an absolute http(s) URL without credentials, query or fragment'
+      )
+    }
+    if (
+      parsed.protocol === 'http:' &&
+      !['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname)
+    ) {
+      throw new Error('PLANE_MCP_PUBLIC_URL must use https except on loopback')
+    }
+    if (parsed.pathname === '/') parsed.pathname = '/mcp'
+    if (parsed.pathname !== '/mcp')
+      throw new Error('PLANE_MCP_PUBLIC_URL must be the externally visible /mcp endpoint')
+    publicUrl = parsed.toString()
+  }
+  const allowedOrigins = (process.env.PLANE_MCP_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+    .map((origin) => new URL(origin).origin)
+  return { enabled, publicUrl, allowedOrigins, accessTokenTtlS, refreshTokenTtlS }
+}
+
 const env = (name: string, fallback?: string): string => {
   const value = process.env[name] ?? fallback
   if (!value) throw new Error(`${name} is required`)
@@ -113,6 +166,7 @@ const app = createApp({
   githubWebhookSecret: envSecret('GITHUB_WEBHOOK_SECRET'),
   backupToken: backupToken || undefined,
   backupDir,
+  mcp: parseMcpConfig(),
 })
 
 console.log(`openflare-plane listening on :${port}`)

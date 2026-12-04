@@ -24,6 +24,9 @@ state can be produced and inspected over HTTP.
 - JSON bodies are capped at 1 MiB; bundles at `PLANE_MAX_BUNDLE_BYTES`
   (default 128 MiB).
 
+For MCP clients, the plane also exposes an OAuth-protected two-tool
+(`search`/`execute`) endpoint at `/mcp`; see [mcp.md](mcp.md).
+
 ## Resources
 
 ### Resume a template deployment

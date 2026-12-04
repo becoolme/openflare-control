@@ -20,6 +20,9 @@ import { cellReportSchema } from './cellReport.js'
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
+import { buildManagementCatalog } from './mcp/catalog.js'
+import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
+import { createMcpApp } from './mcp/server.js'
 import { readBody, withAdvisoryLocks } from './admin/context.js'
 import { registerGitHubWebhook, resolveGitHubWebhookSecret } from './githubWebhook.js'
 import { resolveGitRunnerToken } from './gitRunnerAuth.js'
@@ -84,6 +87,8 @@ export interface AppDeps {
   backupToken?: string
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** MCP/OAuth endpoint settings. Enabled by default in main.ts. */
+  mcp?: Partial<McpOauthConfig>
 }
 
 const backupJobCreateSchema = z
@@ -202,6 +207,13 @@ async function readJson(c: Context, maxBytes: number): Promise<unknown> {
 
 export function createApp(deps: AppDeps): Hono {
   const gitRunnerToken = resolveGitRunnerToken(deps.gitRunnerToken)
+  const adminApp = createAdminApp({ ...deps, gitRunnerToken })
+  // The public application has the typed-error boundary. MCP execute gets its
+  // own tiny boundary because it calls the management app in-process instead
+  // of passing through the public router first.
+  const managementExecutor = new Hono()
+  managementExecutor.onError((error, c) => errorResponse(c, error))
+  managementExecutor.route('/', adminApp)
   const app = new Hono()
   // Every typed rejection (auth, schema, store) keeps its status instead of
   // turning into a 500 in Hono's default handler.
@@ -1255,7 +1267,21 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   // Management API (cells/workers/versions/vars/secrets/hostnames/bundles/publish/ops/logs).
-  app.route('/', createAdminApp({ ...deps, gitRunnerToken }))
+  app.route('/', adminApp)
+
+  if (deps.mcp?.enabled !== false) {
+    const mcpConfig: McpOauthConfig = {
+      enabled: true,
+      allowedOrigins: [],
+      accessTokenTtlS: 3600,
+      refreshTokenTtlS: 30 * 24 * 3600,
+      ...deps.mcp,
+    }
+    const catalog = buildManagementCatalog(adminApp)
+    const principalDeps = { pool: deps.pool, adminToken: deps.adminToken, secrets: deps.secrets }
+    app.route('/', createOAuthApp(principalDeps, mcpConfig))
+    app.route('/', createMcpApp(managementExecutor, catalog, principalDeps, mcpConfig))
+  }
 
   return app
 }

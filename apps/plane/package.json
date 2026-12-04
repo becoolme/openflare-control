@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json && cp src/schema.sql dist/schema.sql",
+    "build": "tsc -p tsconfig.json && cp src/schema.sql dist/schema.sql && cp ../../docs/management-api.md dist/mcp/management-api.md",
     "typecheck": "tsc --noEmit",
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
@@ -19,9 +19,10 @@
   },
   "dependencies": {
     "@hono/node-server": "^1.19.19",
-    "openflare-control": "workspace:*",
     "hono": "^4.6.0",
+    "openflare-control": "workspace:*",
     "pg": "^8.13.0",
+    "quickjs-emscripten": "0.32.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {

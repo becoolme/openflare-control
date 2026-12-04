@@ -152,6 +152,19 @@ maybe('retention e2e', () => {
       [cell, [ops[0]!.seq, ops[1]!.seq]]
     )
 
+    await pool.query(
+      `insert into plane_oauth_authorization_codes
+       (code_hash,client_id,redirect_uri,scope,resource,code_challenge,principal_type,principal_id,principal_credential,credential_fingerprint,expires_at,used_at)
+       values ($1,'client','http://127.0.0.1/cb','mcp','http://localhost/mcp','challenge','api-key','key','sealed-secret','fingerprint',now()+interval '1 hour',now())`,
+      [`code-${suffix}`]
+    )
+    await pool.query(
+      `insert into plane_oauth_tokens
+       (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,access_token_expires_at,refresh_token_expires_at,revoked_at)
+       values ($1,$2,'client','http://localhost/mcp','mcp','api-key','key','sealed-secret','fingerprint',now()+interval '1 hour',now()+interval '1 hour',now())`,
+      [`access-${suffix}`, `refresh-${suffix}`]
+    )
+
     const pruned = await call('POST', '/api/v1/maintenance/prune', {
       logRetentionDays: 7,
       opsRetentionDays: 30,
@@ -163,6 +176,20 @@ maybe('retention e2e', () => {
     expect(pruned.body.data.expiredD1OpsDeleted).toBe(1)
     expect(pruned.body.data.expiredCellOpsDeleted).toBe(1)
     expect(pruned.body.data.metricsDeleted).toBe(1)
+    const {
+      rows: [oauthCode],
+    } = await pool.query(
+      'select principal_credential from plane_oauth_authorization_codes where code_hash=$1',
+      [`code-${suffix}`]
+    )
+    const {
+      rows: [oauthToken],
+    } = await pool.query(
+      'select principal_credential from plane_oauth_tokens where access_token_hash=$1',
+      [`access-${suffix}`]
+    )
+    expect(oauthCode.principal_credential).toBeNull()
+    expect(oauthToken.principal_credential).toBeNull()
 
     expect(pruned.body.data.resourceHistoryDeleted).toBe(1)
     expect(

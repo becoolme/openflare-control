@@ -1,0 +1,655 @@
+import { Hono } from 'hono'
+import type { Context } from 'hono'
+import type { ManagementCatalog } from './catalog.js'
+import {
+  bearerChallenge,
+  delegatedCredential,
+  lookupAccessToken,
+  oauthUrls,
+  type McpOauthConfig,
+  type OAuthTokenRecord,
+} from './oauth.js'
+import { readBody } from '../admin/context.js'
+import type { McpPrincipalDeps } from './principal.js'
+import { runInQuickJsSandbox, SandboxError, type ManagementApiRequest } from './sandbox.js'
+import { truncateResponse } from './truncate.js'
+
+const JSON_RPC = '2.0'
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2025-06-18', '2025-11-25']
+const DEFAULT_PROTOCOL_VERSION = '2025-06-18'
+const MAX_EXECUTE_REQUESTS = 32
+const MAX_RESPONSE_BYTES = 512 * 1024
+const EXECUTE_TIMEOUT_MS = 15_000
+const SEARCH_TIMEOUT_MS = 5_000
+
+interface JsonRpcMessage {
+  jsonrpc?: unknown
+  id?: unknown
+  method?: unknown
+  params?: unknown
+  result?: unknown
+  error?: unknown
+}
+
+interface ToolInput {
+  name?: unknown
+  arguments?: unknown
+}
+
+const jsonRpcError = (id: unknown, code: number, message: string, data?: unknown) => ({
+  jsonrpc: JSON_RPC,
+  id: id === undefined ? null : id,
+  error: { code, message, ...(data === undefined ? {} : { data }) },
+})
+
+const jsonRpcResult = (id: unknown, result: unknown) => ({
+  jsonrpc: JSON_RPC,
+  id,
+  result,
+})
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value)
+
+function serializeToolValue(value: unknown, truncate: boolean): string {
+  // Even an explicit truncate=false call remains bounded: this text crosses a
+  // network/API boundary and an unbounded guest result would otherwise become
+  // a memory amplification primitive. Oversized JSON is shrunk structurally,
+  // not cut mid-token, so clients can still parse it.
+  return truncateResponse(value, truncate ? 24_000 : 128_000)
+}
+
+function toolResult(value: unknown, truncate: boolean) {
+  return {
+    content: [{ type: 'text', text: serializeToolValue(value, truncate) }],
+  }
+}
+
+function toolError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  return {
+    content: [{ type: 'text', text: `Error: ${message}` }],
+    isError: true,
+  }
+}
+
+function toolDefinitions() {
+  return [
+    {
+      name: 'search',
+      description:
+        'Search the OpenFlare management API catalog. Provide JavaScript evaluating to an async arrow function. Inside it, `spec` is a catalog with operations, paths, conventions and documentation. The sandbox has no network or filesystem access. Return only the endpoint fields you need.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          code: {
+            type: 'string',
+            description:
+              'Async arrow function such as async () => spec.operations.filter(op => op.tags.includes("workers")).slice(0, 10)',
+          },
+          truncate: { type: 'boolean', description: 'Truncate large results. Defaults to true.' },
+        },
+        required: ['code'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'execute',
+      description:
+        'Execute JavaScript against the OpenFlare management API. Provide JavaScript evaluating to an async arrow function. Inside it, call await openflare.request({ method, path, query, body }). path must begin /api/v1/. Authorization is injected by the server and never exposed to your code. Optional cell_id and team_id are available as variables when supplied.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          code: {
+            type: 'string',
+            description:
+              'Async arrow function such as async () => await openflare.request({ method: "GET", path: "/api/v1/cells" })',
+          },
+          cell_id: { type: 'string', description: 'Optional cell id exposed to code as cell_id.' },
+          team_id: { type: 'string', description: 'Optional team id exposed to code as team_id.' },
+          truncate: { type: 'boolean', description: 'Truncate large results. Defaults to true.' },
+        },
+        required: ['code'],
+        additionalProperties: false,
+      },
+    },
+  ]
+}
+
+function acceptsMcpJson(c: Context): boolean {
+  const accept = c.req.header('accept')
+  if (!accept) return false
+  const mediaTypes = accept
+    .split(',')
+    .map((part) => part.split(';', 1)[0]?.trim().toLowerCase())
+    .filter(Boolean)
+  const allows = (wanted: string) =>
+    mediaTypes.some(
+      (mediaType) =>
+        mediaType === wanted ||
+        mediaType === '*/*' ||
+        (wanted.startsWith('application/') && mediaType === 'application/*')
+    )
+  // Streamable HTTP clients are required to offer both forms. This server
+  // always chooses the JSON form, but requiring both keeps client behavior
+  // compatible with deployments that do stream progress/notifications.
+  return allows('application/json') && allows('text/event-stream')
+}
+
+function isLoopbackOrigin(origin: string): boolean {
+  try {
+    const url = new URL(origin)
+    if (!['http:', 'https:'].includes(url.protocol)) return false
+    return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+function validOrigin(c: Context, config: McpOauthConfig): boolean {
+  const origin = c.req.header('origin')
+  if (!origin) return true
+  if (config.allowedOrigins.includes(origin)) return true
+  // A Host-derived same-origin check is not enough: DNS rebinding deliberately
+  // makes Host and Origin agree. Without an externally configured public URL,
+  // browser-originated requests are limited to loopback origins; production
+  // deployments set PLANE_MCP_PUBLIC_URL and/or PLANE_MCP_ALLOWED_ORIGINS.
+  if (config.publicUrl) {
+    try {
+      return new URL(origin).origin === new URL(config.publicUrl).origin
+    } catch {
+      return false
+    }
+  }
+  return isLoopbackOrigin(origin)
+}
+
+function applyCors(c: Context, config: McpOauthConfig): void {
+  const origin = c.req.header('origin')
+  if (!origin || !validOrigin(c, config)) return
+  c.header('access-control-allow-origin', origin)
+  c.header('vary', 'Origin')
+  c.header('access-control-allow-methods', 'POST, GET, DELETE, OPTIONS')
+  c.header(
+    'access-control-allow-headers',
+    'authorization, content-type, mcp-protocol-version, mcp-session-id'
+  )
+  c.header('access-control-expose-headers', 'www-authenticate, mcp-protocol-version')
+  c.header('access-control-max-age', '600')
+}
+
+function unauthorized(
+  c: Context,
+  config: McpOauthConfig,
+  error?: string,
+  description?: string
+): Response {
+  const fields = error ? { error, ...(description ? { error_description: description } : {}) } : {}
+  c.header('WWW-Authenticate', bearerChallenge(c.req.url, config, fields))
+  c.header('cache-control', 'no-store')
+  return c.json(
+    {
+      error: error ?? 'invalid_token',
+      error_description: description ?? 'a valid MCP OAuth bearer token is required',
+    },
+    401
+  )
+}
+
+async function authenticateMcp(
+  c: Context,
+  deps: McpPrincipalDeps,
+  config: McpOauthConfig
+): Promise<OAuthTokenRecord | Response> {
+  const authorization = c.req.header('authorization')
+  if (!authorization) return unauthorized(c, config)
+  const match = /^Bearer\s+([^\s]+)$/i.exec(authorization)
+  if (!match) return unauthorized(c, config, 'invalid_token', 'use a Bearer access token')
+  const token = await lookupAccessToken(deps, match[1]!)
+  if (!token)
+    return unauthorized(c, config, 'invalid_token', 'access token is invalid, expired or revoked')
+  const expectedResource = oauthUrls(c.req.url, config).resource
+  if (token.resource !== expectedResource) {
+    return unauthorized(
+      c,
+      config,
+      'invalid_token',
+      'access token was issued for a different protected resource'
+    )
+  }
+  if (!token.scope.split(/\s+/).includes('mcp')) {
+    c.header(
+      'WWW-Authenticate',
+      bearerChallenge(c.req.url, config, {
+        error: 'insufficient_scope',
+        error_description: 'the mcp scope is required',
+      })
+    )
+    c.header('cache-control', 'no-store')
+    return c.json(
+      { error: 'insufficient_scope', error_description: 'the mcp scope is required' },
+      403
+    )
+  }
+  return token
+}
+
+function validatePath(path: unknown): string {
+  if (typeof path !== 'string' || path.length === 0 || path.length > 2048)
+    throw new Error('request.path must be a string')
+  if (!path.startsWith('/api/v1/') && path !== '/api/v1')
+    throw new Error('request.path must begin with /api/v1/')
+  if (
+    path.includes('\\') ||
+    path.includes('\0') ||
+    path.includes('..') ||
+    path.includes('?') ||
+    path.includes('#')
+  )
+    throw new Error('request.path is not allowed')
+  try {
+    const parsed = new URL(path, 'http://openflare.internal')
+    if (parsed.pathname !== path) throw new Error('path is not canonical')
+  } catch {
+    throw new Error('request.path is not a valid URL path')
+  }
+  return path
+}
+
+function queryString(query: unknown): string {
+  if (query === undefined || query === null) return ''
+  if (!isPlainObject(query)) throw new Error('request.query must be an object')
+  const entries = Object.entries(query)
+  if (entries.length > 64) throw new Error('request.query is limited to 64 keys')
+  const params = new URLSearchParams()
+  let valueCount = 0
+  for (const [key, value] of entries) {
+    if (key.length > 256) throw new Error('query keys are limited to 256 characters')
+    const values = Array.isArray(value) ? value : [value]
+    if (values.length > 32) throw new Error('query arrays are limited to 32 values')
+    for (const entry of values) {
+      if (entry === undefined || entry === null) continue
+      valueCount += 1
+      if (valueCount > 128) throw new Error('request.query is limited to 128 values')
+      if (!['string', 'number', 'boolean'].includes(typeof entry))
+        throw new Error('query values must be strings, numbers or booleans')
+      if (typeof entry === 'string' && entry.length > 4096)
+        throw new Error('query values are limited to 4096 characters')
+      params.append(key, String(entry))
+    }
+  }
+  const serialized = params.toString()
+  if (serialized.length > 16 * 1024) throw new Error('request.query is too large')
+  return serialized ? `?${serialized}` : ''
+}
+
+function validateHeaders(headers: unknown): Record<string, string> {
+  if (headers === undefined || headers === null) return { accept: 'application/json' }
+  if (!isPlainObject(headers)) throw new Error('request.headers must be an object')
+  const result: Record<string, string> = { accept: 'application/json' }
+  const entries = Object.entries(headers)
+  if (entries.length > 32) throw new Error('request.headers is limited to 32 entries')
+  for (const [name, value] of entries) {
+    const lower = name.toLowerCase()
+    if (!/^[a-z0-9-]+$/.test(lower)) throw new Error(`invalid request header ${name}`)
+    if (
+      [
+        'authorization',
+        'cookie',
+        'host',
+        'content-length',
+        'connection',
+        'proxy-authorization',
+      ].includes(lower)
+    ) {
+      throw new Error(`request header ${name} is controlled by the MCP server`)
+    }
+    if (typeof value !== 'string' || value.length > 4096 || /[\r\n]/.test(value))
+      throw new Error(`invalid value for header ${name}`)
+    result[lower] = value
+  }
+  return result
+}
+
+async function readLimitedBody(response: Response, limit: number): Promise<Buffer> {
+  if (!response.body) return Buffer.alloc(0)
+  const reader = response.body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    const chunk = Buffer.from(value)
+    total += chunk.length
+    if (total > limit) {
+      await reader.cancel().catch(() => undefined)
+      throw new Error(`management API response exceeded ${limit} bytes`)
+    }
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
+}
+
+function decodeResponseBody(bytes: Buffer, contentType: string): unknown {
+  if (bytes.length === 0) return null
+  if (contentType.includes('application/json') || contentType.includes('+json')) {
+    try {
+      return JSON.parse(bytes.toString('utf8'))
+    } catch {
+      return bytes.toString('utf8')
+    }
+  }
+  if (
+    contentType.startsWith('text/') ||
+    ['application/javascript', 'application/xml', 'application/x-www-form-urlencoded'].some(
+      (type) => contentType.includes(type)
+    )
+  ) {
+    return bytes.toString('utf8')
+  }
+  return {
+    encoding: 'base64',
+    byteLength: bytes.length,
+    data: bytes.toString('base64'),
+  }
+}
+
+function makeManagementRequester(adminApp: Hono, credential: string) {
+  let requestCount = 0
+  return async (request: ManagementApiRequest): Promise<unknown> => {
+    requestCount += 1
+    if (requestCount > MAX_EXECUTE_REQUESTS)
+      throw new Error(`execute is limited to ${MAX_EXECUTE_REQUESTS} management API requests`)
+    if (!isPlainObject(request)) throw new Error('openflare.request() expects an object')
+    const method = String(request.method ?? 'GET').toUpperCase()
+    if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method))
+      throw new Error('unsupported management API method')
+    const path = validatePath(request.path)
+    const headers = validateHeaders(request.headers)
+    headers.authorization = `Bearer ${credential}`
+
+    let body: string | undefined
+    if (request.body !== undefined) {
+      body = JSON.stringify(request.body)
+      if (!body) throw new Error('request.body is not JSON serializable')
+      if (body.length > 1024 * 1024)
+        throw new Error('request.body exceeds the 1 MiB management API limit')
+      headers['content-type'] = 'application/json'
+    } else if (request.formData !== undefined) {
+      if (!isPlainObject(request.formData)) throw new Error('request.formData must be an object')
+      const form = new URLSearchParams()
+      const entries = Object.entries(request.formData)
+      if (entries.length > 64) throw new Error('request.formData is limited to 64 entries')
+      for (const [key, value] of entries) {
+        if (key.length > 1024) throw new Error('request.formData keys are too long')
+        if (typeof value !== 'string' || value.length > 64 * 1024)
+          throw new Error('request.formData values must be strings no larger than 64 KiB')
+        form.set(key, value)
+      }
+      body = form.toString()
+      if (body.length > 1024 * 1024) throw new Error('request.formData exceeds the 1 MiB limit')
+      headers['content-type'] = 'application/x-www-form-urlencoded'
+    }
+
+    const url = `http://openflare.internal${path}${queryString(request.query)}`
+    const response = await adminApp.request(
+      new Request(url, {
+        method,
+        headers,
+        body,
+        signal: AbortSignal.timeout(EXECUTE_TIMEOUT_MS),
+      })
+    )
+    const bytes = await readLimitedBody(response, MAX_RESPONSE_BYTES)
+    const responseHeaders: Record<string, string> = {}
+    let headerCount = 0
+    response.headers.forEach((value, name) => {
+      if (name.toLowerCase() === 'set-cookie' || headerCount >= 64) return
+      headerCount += 1
+      responseHeaders[name] = value.slice(0, 2048)
+    })
+    const contentType = response.headers.get('content-type') ?? ''
+    return {
+      status: response.status,
+      ok: response.ok,
+      headers: responseHeaders,
+      body: decodeResponseBody(bytes, contentType),
+    }
+  }
+}
+
+function parseToolCall(
+  params: unknown
+): { name: string; input: Record<string, unknown> } | { error: string } {
+  if (!isPlainObject(params)) return { error: 'tools/call params must be an object' }
+  const input = params as ToolInput
+  if (typeof input.name !== 'string') return { error: 'tools/call params.name must be a string' }
+  if (input.arguments !== undefined && !isPlainObject(input.arguments))
+    return { error: 'tools/call params.arguments must be an object' }
+  return { name: input.name, input: (input.arguments ?? {}) as Record<string, unknown> }
+}
+
+function validateCodeInput(
+  input: Record<string, unknown>
+): { code: string; truncate: boolean } | { error: string } {
+  if (typeof input.code !== 'string' || !input.code.trim())
+    return { error: 'arguments.code must be a non-empty string' }
+  if (input.truncate !== undefined && typeof input.truncate !== 'boolean')
+    return { error: 'arguments.truncate must be a boolean' }
+  return { code: input.code, truncate: input.truncate ?? true }
+}
+
+async function callTool(
+  name: string,
+  input: Record<string, unknown>,
+  adminApp: Hono,
+  catalog: ManagementCatalog,
+  catalogJson: string,
+  token: OAuthTokenRecord,
+  deps: McpPrincipalDeps
+): Promise<unknown> {
+  if (name === 'search') {
+    const parsed = validateCodeInput(input)
+    if ('error' in parsed) throw new SandboxError(parsed.error)
+    const value = await runInQuickJsSandbox({
+      code: parsed.code,
+      catalogJson,
+      timeoutMs: SEARCH_TIMEOUT_MS,
+    })
+    return toolResult(value, parsed.truncate)
+  }
+
+  if (name === 'execute') {
+    const parsed = validateCodeInput(input)
+    if ('error' in parsed) throw new SandboxError(parsed.error)
+    for (const key of ['cell_id', 'team_id']) {
+      if (input[key] !== undefined && (typeof input[key] !== 'string' || input[key].length > 200)) {
+        throw new SandboxError(`arguments.${key} must be a string`)
+      }
+    }
+    const credential = delegatedCredential(deps, token)
+    const value = await runInQuickJsSandbox({
+      code: parsed.code,
+      openflareRequest: makeManagementRequester(adminApp, credential),
+      globals: {
+        ...(typeof input.cell_id === 'string' ? { cell_id: input.cell_id } : {}),
+        ...(typeof input.team_id === 'string' ? { team_id: input.team_id } : {}),
+      },
+      timeoutMs: EXECUTE_TIMEOUT_MS,
+    })
+    return toolResult(value, parsed.truncate)
+  }
+
+  throw Object.assign(new Error(`unknown tool: ${name}`), { unknownTool: true })
+}
+
+function validJsonRpcId(id: unknown): boolean {
+  return (
+    id === null || typeof id === 'string' || (typeof id === 'number' && Number.isSafeInteger(id))
+  )
+}
+
+function messageKind(message: JsonRpcMessage): 'notification' | 'response' | 'request' | 'invalid' {
+  const hasId = Object.prototype.hasOwnProperty.call(message, 'id')
+  const hasMethod = Object.prototype.hasOwnProperty.call(message, 'method')
+  const hasResult = Object.prototype.hasOwnProperty.call(message, 'result')
+  const hasError = Object.prototype.hasOwnProperty.call(message, 'error')
+  if (hasMethod) {
+    if (typeof message.method !== 'string') return 'invalid'
+    return hasId ? 'request' : 'notification'
+  }
+  if (hasResult !== hasError) {
+    return hasId && validJsonRpcId(message.id) ? 'response' : 'invalid'
+  }
+  return 'invalid'
+}
+
+function initializeResult(message: JsonRpcMessage) {
+  const params = isPlainObject(message.params) ? message.params : {}
+  const requested =
+    typeof params.protocolVersion === 'string' ? params.protocolVersion : DEFAULT_PROTOCOL_VERSION
+  const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.includes(requested)
+    ? requested
+    : SUPPORTED_PROTOCOL_VERSIONS.at(-1)
+  return {
+    protocolVersion,
+    capabilities: {
+      tools: { listChanged: false },
+    },
+    serverInfo: {
+      name: 'openflare-control-plane',
+      version: '0.1.0',
+    },
+    instructions:
+      'Use search to inspect spec.operations and docs for the OpenFlare management API, then use execute with openflare.request() to perform management operations. Paths always begin /api/v1/.',
+  }
+}
+
+export function createMcpApp(
+  adminApp: Hono,
+  catalog: ManagementCatalog,
+  deps: McpPrincipalDeps,
+  config: McpOauthConfig
+): Hono {
+  const app = new Hono()
+  const catalogJson = JSON.stringify(catalog)
+
+  app.options('/mcp', (c) => {
+    applyCors(c, config)
+    return c.body(null, 204)
+  })
+
+  const guarded = async (
+    c: Context,
+    handler: (token: OAuthTokenRecord) => Promise<Response> | Response
+  ): Promise<Response> => {
+    applyCors(c, config)
+    c.header('cache-control', 'no-store')
+    if (!validOrigin(c, config)) return c.text('forbidden origin', 403)
+    const token = await authenticateMcp(c, deps, config)
+    if (token instanceof Response) return token
+    return handler(token)
+  }
+
+  app.get('/mcp', (c) => guarded(c, () => c.text('method not allowed', 405, { allow: 'POST' })))
+  app.delete('/mcp', (c) => guarded(c, () => c.text('method not allowed', 405, { allow: 'POST' })))
+
+  app.post('/mcp', (c) =>
+    guarded(c, async (token) => {
+      if (!acceptsMcpJson(c))
+        return c.text('Accept must include application/json and text/event-stream', 406)
+      const protocolVersion = c.req.header('mcp-protocol-version')
+      if (protocolVersion && !SUPPORTED_PROTOCOL_VERSIONS.includes(protocolVersion)) {
+        return c.text('unsupported MCP-Protocol-Version', 400)
+      }
+      const contentType = c.req.header('content-type') ?? ''
+      if (!contentType.toLowerCase().startsWith('application/json'))
+        return c.text('Content-Type must be application/json', 415)
+      let message: JsonRpcMessage
+      try {
+        const bytes = await readBody(c, 1024 * 1024)
+        message = JSON.parse(bytes.toString('utf8'))
+      } catch (error) {
+        if ((error as { status?: unknown }).status === 413)
+          return c.text('JSON-RPC payload is too large', 413)
+        return c.json(jsonRpcError(null, -32700, 'parse error'), 400)
+      }
+      if (Array.isArray(message)) {
+        return c.json(
+          jsonRpcError(
+            null,
+            -32600,
+            'batch requests are not supported by this stateless MCP server'
+          ),
+          400
+        )
+      }
+      if (!isPlainObject(message) || message.jsonrpc !== JSON_RPC) {
+        return c.json(jsonRpcError(message?.id, -32600, 'invalid JSON-RPC 2.0 request'), 400)
+      }
+
+      const kind = messageKind(message)
+      if (kind === 'notification' || kind === 'response') {
+        return c.body(null, 202)
+      }
+      if (kind === 'invalid') {
+        return c.json(jsonRpcError(null, -32600, 'invalid JSON-RPC message'), 400)
+      }
+      if (!validJsonRpcId(message.id)) {
+        return c.json(jsonRpcError(null, -32600, 'invalid JSON-RPC request id'), 400)
+      }
+
+      const method = message.method as string
+
+      if (method === 'initialize') {
+        return c.json(jsonRpcResult(message.id, initializeResult(message)))
+      }
+      if (method === 'ping') {
+        return c.json(jsonRpcResult(message.id, {}))
+      }
+      if (method === 'tools/list') {
+        return c.json(jsonRpcResult(message.id, { tools: toolDefinitions() }))
+      }
+      if (method === 'resources/list') {
+        return c.json(jsonRpcResult(message.id, { resources: [] }))
+      }
+      if (method === 'resources/templates/list') {
+        return c.json(jsonRpcResult(message.id, { resourceTemplates: [] }))
+      }
+      if (method === 'prompts/list') {
+        return c.json(jsonRpcResult(message.id, { prompts: [] }))
+      }
+      if (method === 'logging/setLevel') {
+        return c.json(jsonRpcResult(message.id, {}))
+      }
+      if (method !== 'tools/call') {
+        return c.json(jsonRpcError(message.id, -32601, `method not found: ${method}`), 200)
+      }
+
+      const parsed = parseToolCall(message.params)
+      if ('error' in parsed) return c.json(jsonRpcError(message.id, -32602, parsed.error), 200)
+      try {
+        return c.json(
+          jsonRpcResult(
+            message.id,
+            await callTool(parsed.name, parsed.input, adminApp, catalog, catalogJson, token, deps)
+          )
+        )
+      } catch (error) {
+        if ((error as { unknownTool?: boolean }).unknownTool) {
+          return c.json(
+            jsonRpcError(
+              message.id,
+              -32602,
+              error instanceof Error ? error.message : String(error)
+            ),
+            200
+          )
+        }
+        return c.json(jsonRpcResult(message.id, toolError(error)))
+      }
+    })
+  )
+
+  return app
+}
