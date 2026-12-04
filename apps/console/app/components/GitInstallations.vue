@@ -190,13 +190,10 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
           :aria-label="editing ? 'Edit installation' : 'Add installation'"
           style="width: 620px"
         >
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">
+          <div class="dlg-h">
             {{ editing ? 'Edit installation' : 'Add installation' }}
           </div>
-          <form
-            style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px"
-            @submit.prevent="emit('save')"
-          >
+          <form class="dlg-body" @submit.prevent="emit('save')">
             <GitInstallationPicker
               v-if="!editing"
               :registered="installations"
@@ -263,7 +260,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
                 {{ formErrorCode }}
               </span>
             </div>
-            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px">
+            <div class="dlg-acts">
               <UiButton
                 variant="secondary"
                 type="button"
@@ -272,7 +269,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               >
                 Cancel
               </UiButton>
-              <UiButton variant="primary" size="sm" type="submit" :disabled="pending">
+              <UiButton variant="primary" type="submit" :disabled="pending">
                 {{ editing ? 'Save' : 'Register' }}
               </UiButton>
             </div>

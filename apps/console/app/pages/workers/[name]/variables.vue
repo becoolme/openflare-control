@@ -201,8 +201,8 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
     <Teleport to="body">
       <div v-if="pasteOpen" class="dlg-backdrop" @click.self="pasteOpen = false">
         <div class="dlg" role="dialog" aria-label="Paste .env" style="width: 520px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Paste .env into {{ pasteTarget }}</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-h">Paste .env into {{ pasteTarget }}</div>
+          <div class="dlg-body">
             <textarea
               v-model="pasteText"
               rows="10"
@@ -210,10 +210,10 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
               class="mono"
               placeholder="KEY=value&#10;OTHER=some value&#10;# comments and blank lines are ignored"
             />
-            <div class="muted" style="font-size: 12px">{{ parsedFile.entries.length }} valid entries detected</div>
-            <p v-if="parsedFile.errors.length" role="alert">{{ parsedFile.errors.join('; ') }}</p>
+            <p class="dlg-hint">{{ parsedFile.entries.length }} valid entries detected</p>
+            <p v-if="parsedFile.errors.length" role="alert" style="color: var(--err); font-size: 12.5px">{{ parsedFile.errors.join('; ') }}</p>
             <p v-if="pasteError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ pasteError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="pasteOpen = false">Cancel</UiButton>
               <UiButton variant="primary" :disabled="action.pending.value || !parsedFile.entries.length || parsedFile.errors.length > 0" @click="applyPaste">{{ action.pending.value ? 'Saving…' : 'Save entries' }}</UiButton>
             </div>

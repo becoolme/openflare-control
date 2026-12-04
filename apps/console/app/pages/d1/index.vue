@@ -191,15 +191,15 @@ async function submitDelete() {
     <Teleport to="body">
       <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
         <div class="dlg" role="dialog" aria-label="Create database" style="width: 420px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create D1 database</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+          <div class="dlg-h">Create D1 database</div>
+          <form class="dlg-body" @submit.prevent="submitCreate">
+            <label>
               <span class="muted">Database name</span>
               <input v-model="createName" placeholder="my-database" autofocus />
             </label>
-            <p class="muted" style="font-size: 12px; margin: 0">Creates in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span>.</p>
+            <p class="dlg-hint">Creates in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span>.</p>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Creating…' : 'Create database' }}</UiButton>
             </div>
@@ -211,10 +211,10 @@ async function submitDelete() {
     <Teleport to="body">
       <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
         <div class="dlg" role="alertdialog" aria-label="Delete database" style="width: 400px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete {{ rowMenu.db?.name }}?</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-h">Delete {{ rowMenu.db?.name }}?</div>
+          <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">The database and all its tables are removed. Workers bound to it will fail their queries. This cannot be undone.</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : 'Delete database' }}</UiButton>
             </div>

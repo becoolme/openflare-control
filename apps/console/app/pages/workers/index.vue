@@ -125,8 +125,14 @@ interface WorkerTemplate {
   title: string
   blurb: string
   provision?: 'kv-d1'
+  /** Cell capabilities the template's first version needs. Mirrors
+   * templateRequiredCapabilities in the plane, which refuses the create. */
+  requires?: string[]
+  /** Opt-in cell feature: the template is hidden, not just disabled, unless
+   * the active cell reports it enabled. */
+  feature?: string
 }
-const templates: WorkerTemplate[] = [
+const allTemplates: WorkerTemplate[] = [
   {
     key: 'hello',
     title: 'Hello World',
@@ -146,6 +152,7 @@ const templates: WorkerTemplate[] = [
     key: 'cron',
     title: 'Cron job',
     blurb: 'scheduled() every 5 min · logs',
+    requires: ['cron'],
   },
   {
     key: 'durable-object',
@@ -156,18 +163,44 @@ const templates: WorkerTemplate[] = [
     key: 'container',
     title: 'Container',
     blurb: 'Sandbox DO · nginx container',
+    requires: ['containers'],
+    feature: 'containers',
   },
   {
     key: 'kv-d1',
     title: 'KV + D1',
     blurb: 'KV counter · D1 notes api',
     provision: 'kv-d1',
+    requires: ['kv', 'd1'],
   },
 ]
+
+const { has: cellHas } = useCellCapabilities()
+const templates = computed(() => allTemplates.filter((t) => !t.feature || cellHas(t.feature)))
+
+/** Capabilities the active cell lacks for a template. A cell that has not
+ * reported capabilities yet is not gated, the same as the plane. */
+const cellCapabilities = computed(
+  () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
+)
+function templateMissing(t: WorkerTemplate): string[] {
+  const caps = cellCapabilities.value
+  if (!caps) return []
+  return (t.requires ?? []).filter((k) => caps[k] !== true)
+}
+function templateUnavailable(t: WorkerTemplate): string | null {
+  const missing = templateMissing(t)
+  return missing.length ? `Cell ${activeCell.value} lacks ${missing.join(', ')}` : null
+}
 
 /* ---------- create worker (real) ---------- */
 const createName = ref('')
 const createTemplate = ref<string>('hello')
+/** Switching to a cell without an opt-in feature drops its template. */
+watch(templates, (list) => {
+  if (createTemplate.value !== 'git' && !list.some((t) => t.key === createTemplate.value))
+    createTemplate.value = 'hello'
+})
 const createError = ref<string | null>(null)
 const gitInstallations = ref<GitInstallationInfo[]>([])
 const installId = ref('')
@@ -230,7 +263,9 @@ async function submitCreate() {
     createError.value = 'No cell or team selected.'
     return
   }
-  const tpl = templates.find((t) => t.key === createTemplate.value) ?? templates[0]!
+  const tpl = templates.value.find((t) => t.key === createTemplate.value) ?? templates.value[0]!
+  const unavailable = createTemplate.value === 'git' ? null : templateUnavailable(tpl)
+  if (unavailable) { createError.value = unavailable; return }
   const cell = activeCell.value
   const team = activeTeam.value
   if (tpl.provision && name.length > 60) { createError.value = 'Use up to 60 characters for the KV + D1 template'; return }
@@ -466,10 +501,12 @@ onMounted(() => {
           :key="t.key"
           class="card tpl"
           style="padding: 12px; background: var(--s2); text-align: left; cursor: pointer; border: 1px solid var(--b1); color: inherit"
+          :disabled="!!templateUnavailable(t)"
+          :title="templateUnavailable(t) ?? undefined"
           @click="openCreate(t.key)"
         >
           <div class="nm" style="font-size: 13px">{{ t.title }}</div>
-          <div class="muted" style="font-size: 12px; margin-top: 3px">{{ t.blurb }}</div>
+          <div class="muted" style="font-size: 12px; margin-top: 3px">{{ templateUnavailable(t) ?? t.blurb }}</div>
         </button>
       </div>
     </section>
@@ -478,22 +515,21 @@ onMounted(() => {
     <Teleport to="body">
       <div v-if="overlays.isOpen('create')" class="dlg-backdrop" @click.self="overlays.close('create')">
         <div class="dlg" role="dialog" aria-label="Create worker" style="width: 440px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create worker</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+          <div class="dlg-h">Create worker</div>
+          <form class="dlg-body" @submit.prevent="submitCreate">
+            <label>
               <span class="muted">Worker name</span>
               <input
                 v-model="createName"
-                class="inp"
-                style="padding: 8px 10px; color: inherit; font: inherit; height: auto"
+                class="mono"
                 placeholder="my-worker"
                 autofocus
               />
             </label>
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+            <label>
               <span class="muted">Source</span>
-              <UiSelect v-model="createTemplate" aria-label="Source" style="height: 36px">
-                <option v-for="t in templates" :key="t.key" :value="t.key">{{ t.title }} — {{ t.blurb }}</option>
+              <UiSelect v-model="createTemplate" aria-label="Source">
+                <option v-for="t in templates" :key="t.key" :value="t.key" :disabled="!!templateUnavailable(t)">{{ t.title }} — {{ templateUnavailable(t) ?? t.blurb }}</option>
                 <option value="git">GitHub repository</option>
               </UiSelect>
             </label>
@@ -504,16 +540,16 @@ onMounted(() => {
               <div v-if="gitLoadError" role="alert">{{ gitLoadError }} <UiButton size="sm" @click="loadInstallations">Retry</UiButton></div>
               <NuxtLink v-else-if="!installId" to="/settings#github">Manage GitHub installations</NuxtLink>
               <GitSourcePicker v-if="installId" :installation-id="installId" @select="gitSource = $event" />
-              <span v-if="gitSource" class="mono dim">Commit {{ gitSource.commitSha.slice(0, 12) }}</span>
+              <span v-if="gitSource" class="dlg-hint mono">Commit {{ gitSource.commitSha.slice(0, 12) }}</span>
               <label>Root directory <input v-model="gitDirectory"></label>
               <label>Install command <input v-model="gitInstallCommand"></label>
               <label>Build command <input v-model="gitBuildCommand"></label>
               <GitBuildVariables v-model="gitBuildEnvironment" />
             </template>
-            <p v-else class="muted" style="font-size: 12px; margin: 0">Creates the worker in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span> and deploys the template code immediately.</p>
+            <p v-else class="dlg-hint">Creates the worker in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span> and deploys the template code immediately.</p>
             <p v-if="activeCellDraining" style="color: var(--err); font-size: 12.5px; margin: 0">Cell <span class="mono">{{ activeCell }}</span> is draining — the plane will refuse new worker placement until it is activated again.</p>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="overlays.close('create')">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || (createTemplate === 'git' && !gitSource)">{{ createTemplate === 'git' ? 'Create and queue build' : action.pending.value ? 'Deploying…' : 'Create and deploy' }}</UiButton>
             </div>
@@ -526,10 +562,10 @@ onMounted(() => {
     <Teleport to="body">
       <div v-if="overlays.isOpen('confirmDelete')" class="dlg-backdrop" @click.self="overlays.close('confirmDelete')">
         <div class="dlg" role="alertdialog" aria-label="Delete worker" style="width: 400px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete {{ deleteTarget?.name }}?</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-h">Delete {{ deleteTarget?.name }}?</div>
+          <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="overlays.close('confirmDelete')">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : 'Delete worker' }}</UiButton>
             </div>
