@@ -9,6 +9,13 @@ import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { renderClientIpTemplate } from './client-ip-config.mjs'
 import { fileUsable, writeFileAtomic, writeOnce } from './atomic-write.mjs'
+import {
+  CONTAINER_AGENT_DIRS,
+  cellIngressEndpoint,
+  containersSettings,
+  renderContainersCellController,
+  renderContainersVrtHost,
+} from './containers-config.mjs'
 
 const PLANE_URL = process.env.PLANE_URL ?? 'http://plane:8787'
 // M9: compose secrets arrive as `<NAME>_FILE`; fall back to the env name.
@@ -33,6 +40,10 @@ const RUN = '/run/vrt'
 const CONF_IN = '/init/config'
 const CONF_OUT = '/etc/vrt'
 if (!ADMIN) throw new Error('PLANE_ADMIN_TOKEN is required')
+// Opt-in Containers (docker-compose.all-in-one.containers.yml). Validated
+// before any plane call so a bad interceptor reference fails cell-init
+// without side effects. Disabled = byte-identical configs to the default.
+const CONTAINERS = containersSettings()
 
 const api = async (method, path, body) => {
   const res = await fetch(`${PLANE_URL}${path}`, {
@@ -82,7 +93,9 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
       trustedProxyCidr: CIDR,
       cloudflareCidrs: CLOUDFLARE_EDGE_CIDRS,
     })
+    t = renderContainersVrtHost(t, CONTAINERS)
   }
+  if (name === 'cell-controller') t = renderContainersCellController(t, CONTAINERS)
   t = t
     .replaceAll('__CONTROL_PLANE_URL__', 'http://127.0.0.1:8787')
     .replaceAll('__ALLOW_INSECURE_HTTP__', 'true')
@@ -103,6 +116,15 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
 for (const d of ['secrets', 'pod-delivery', 'render-inputs', 'listeners']) {
   await mkdir(`${RUN}/${d}`, { recursive: true, mode: 0o700 })
   await chown(`${RUN}/${d}`, VRT_UID, VRT_GID)
+}
+// Container-agent handoff dirs, shared by vrt-host and the supervisor (both
+// uid 10001) on the cell-container-agent volume. The supervisor requires
+// them to exist and be private; it never creates them itself.
+if (CONTAINERS.enabled) {
+  for (const d of Object.values(CONTAINER_AGENT_DIRS)) {
+    await mkdir(d, { recursive: true, mode: 0o700 })
+    await chown(d, VRT_UID, VRT_GID)
+  }
 }
 // Plane cell tokens are randomBytes(32) hex (64 chars) plus this file's
 // trailing newline — 65 bytes on disk. Anything shorter is a truncated
@@ -156,7 +178,7 @@ for (const f of ['render-inputs.json', 'pg-credentials.json']) {
 // PUT is an upsert of static truth, and the token file is write-once with
 // the same truncated-write repair semantics as the cell token above.
 r = await api('PUT', `/api/v1/cells/${CELL}/endpoint`, {
-  endpoints: [`vrt-host:${process.env.VRT_HOST_INGRESS_PORT ?? '8080'}`],
+  endpoints: [cellIngressEndpoint(CONTAINERS)],
 })
 if (r.status !== 200) {
   throw new Error(`register cell endpoint: HTTP ${r.status}`)

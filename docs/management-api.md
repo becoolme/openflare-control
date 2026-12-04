@@ -551,9 +551,19 @@ from future retries.
 Hyperdrive rows are cell/team-scoped. Creation is not idempotent: a duplicate
 name returns 409 because the write-only credential cannot prove whether a
 resubmitted password was applied; use the credential endpoint intentionally
-for rotation. Credential-bearing TCP origins must be plain
-`postgres://host[:port]/database` URLs: query strings and fragments are
-rejected rather than silently ignored. Credential rotation also refuses a
+for rotation. Credential-bearing TCP origins are
+`postgres://host[:port]/database` URLs and may carry the libpq connection
+parameters the runtime implements: `?sslmode=` (exactly one of
+`disable`/`allow`/`prefer`/`require`/`verify-ca`/`verify-full`, case-sensitive)
+and `?sslrootcert=` (percent-encoded PEM certificate content — the runtime has
+no client filesystem, so a file path is rejected). Both are stored in the
+origin and threaded verbatim into the tcp credential in cell render-inputs;
+an origin without them renders no `sslmode`/`sslrootcert` keys at all, which
+the runtime reads as its default `prefer` posture. Any other query parameter
+(`connect_timeout`, `application_name`, …), a duplicated parameter, an unknown
+sslmode value and fragments are rejected at creation rather than silently
+ignored — a TLS posture must never be dropped or reinterpreted between the
+stored origin and the rendered credential. Credential rotation also refuses a
 legacy row whose stored origin is not a valid postgres TCP URL, because such
 a credential could never be rendered to the cell. A version binding must reference `vrtdb:<server-minted-id>`
 owned by the same team and cell, and the resource must already have a

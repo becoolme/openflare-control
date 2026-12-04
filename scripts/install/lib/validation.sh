@@ -522,6 +522,34 @@ validate_modes_or_die() {
   validate_stage_or_die
 }
 
+# Mirrors vrt_config::valid_digest_image_reference (and init-cell's
+# containers-config.mjs): one '@', sha256 + 64 lowercase hex, no scheme, no
+# whitespace/control/quote/backslash, at most 512 bytes.
+validate_digest_image_reference() {
+  local value=$1
+  local digest_re='^[^@]+@sha256:[0-9a-f]{64}$'
+  ((${#value} > 0 && ${#value} <= 512)) || return 1
+  [[ $value != *://* ]] || return 1
+  [[ $value != *[[:space:][:cntrl:]\\\"]* ]] || return 1
+  [[ $value =~ $digest_re ]]
+}
+
+validate_containers_inputs_or_die() {
+  validate_bool_or_die OPENFLARE_ENABLE_CONTAINERS "$OPENFLARE_ENABLE_CONTAINERS"
+  [[ $OPENFLARE_ENABLE_CONTAINERS == 1 ]] || return 0
+  validate_bool_or_die OPENFLARE_CONTAINER_ALLOW_RUNC_DEV "$OPENFLARE_CONTAINER_ALLOW_RUNC_DEV"
+  validate_digest_image_reference "$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE" || \
+    die_input 'E_CONTAINERS_INPUT' 'OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE must be digest-pinned (repo@sha256:<64 lowercase hex>)'
+  case $OPENFLARE_CONTAINER_RUNTIME in
+    runsc) ;;
+    runc)
+      [[ $OPENFLARE_CONTAINER_ALLOW_RUNC_DEV == 1 ]] || \
+        die_input 'E_CONTAINERS_INPUT' 'OPENFLARE_CONTAINER_RUNTIME=runc has no sandbox; it needs --container-allow-runc-dev and is for dev hosts only'
+      ;;
+    *) die_input 'E_CONTAINERS_INPUT' 'OPENFLARE_CONTAINER_RUNTIME must be runsc or runc' ;;
+  esac
+}
+
 # Normalizes OPENFLARE_BACKUP_AGE_RECIPIENTS to a comma-joined list of bare
 # public keys (ssh key comments dropped) or dies. Mirrors the runner's
 # parseAgeRecipients so a value the installer accepts is one the runner boots
@@ -556,6 +584,7 @@ normalize_backup_age_recipients_or_die() {
 
 validate_input_configuration() {
   validate_modes_or_die
+  validate_containers_inputs_or_die
   validate_loopback_port_inputs_or_die
   validate_compose_wait_timeout_or_die
 

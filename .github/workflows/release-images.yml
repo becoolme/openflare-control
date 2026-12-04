@@ -4,7 +4,7 @@ on:
   push:
     # Cutting a v* tag publishes the matching image set with no further
     # operator action: ghcr.io/<owner>/openflare-{host,provider,sql,
-    # cell-controller,plane,console,updater,git-runner,git-builder,cell-router,backup-runner}:<tag>.
+    # cell-controller,container-agent,plane,console,updater,git-runner,git-builder,cell-router,backup-runner}:<tag>.
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -141,7 +141,7 @@ jobs:
           ARCH=linux-x64
           if [ "$VRT_PLATFORM" = "linux/arm64" ]; then ARCH=linux-arm64; fi
           node scripts/vrt-fetch-workerd.mjs --arch "$ARCH" | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
-      - name: Build and push the four cell images
+      - name: Build and push the cell images (four cell + container-agent)
         if: matrix.leg == 'cells'
         env:
           OPENFLARE_DIR: openflare
@@ -154,8 +154,8 @@ jobs:
           mkdir -p release-digests
           ./scripts/vrt-build-images.sh --push --tag "$VRT_IMAGE_TAG" 2>&1 | tee /tmp/cell-images.log
           grep '^IMAGE ' /tmp/cell-images.log > release-digests/cells.txt
-          if [ "$(wc -l < release-digests/cells.txt | tr -d ' ')" != 4 ]; then
-            echo "FATAL: expected 4 cell image digests in the build output, found $(wc -l < release-digests/cells.txt | tr -d ' ')" >&2
+          if [ "$(wc -l < release-digests/cells.txt | tr -d ' ')" != 5 ]; then
+            echo "FATAL: expected 5 cell image digests in the build output, found $(wc -l < release-digests/cells.txt | tr -d ' ')" >&2
             exit 1
           fi
       - name: Build and push the application image
@@ -215,14 +215,13 @@ jobs:
           PLATFORM: ${{ needs.prepare.outputs.platform }}
           REGISTRY: ${{ needs.prepare.outputs.registry }}
         run: |
-          # Eleven images make up the release train: four cell images plus
-          # plane, console, updater, git-builder, git-runner, cell-router
-          # and backup-runner. Canonical order matches the pre-matrix
-          # workflow byte for byte so downstream verification is unchanged.
+          # Twelve images make up the release train: four cell images, the
+          # opt-in container-agent, plus plane, console, updater,
+          # git-builder, git-runner, cell-router and backup-runner.
           cat digest-parts/cells.txt               digest-parts/plane.txt               digest-parts/console.txt               digest-parts/updater.txt               digest-parts/git-builder.txt               digest-parts/git-runner.txt               digest-parts/cell-router.txt               digest-parts/backup-runner.txt > /tmp/all-images.txt
           count=$(grep -c '^IMAGE ' /tmp/all-images.txt || true)
-          if [ "$count" != 11 ]; then
-            echo "FATAL: expected 11 recorded image digests, found $count" >&2
+          if [ "$count" != 12 ]; then
+            echo "FATAL: expected 12 recorded image digests, found $count" >&2
             exit 1
           fi
           {

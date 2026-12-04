@@ -51,7 +51,15 @@ compose_controlled_docker() {
 
 compose_command() {
   local compose_file="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml"
-  local -a cmd=(compose --env-file "$OPENFLARE_ENV_FILE" -f "$compose_file" --profile tls)
+  local -a cmd=(compose --env-file "$OPENFLARE_ENV_FILE" -f "$compose_file")
+
+  if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
+    local overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
+    [[ -f $overlay ]] || \
+      die_input 'E_COMPOSE_CONFIG' "release $OPENFLARE_VERSION has no Containers overlay ($overlay); choose a newer release or drop --enable-containers"
+    cmd+=(-f "$overlay" --profile containers)
+  fi
+  cmd+=(--profile tls)
 
   if [[ $OPENFLARE_ENABLE_UPDATER == 1 ]]; then
     cmd+=(--profile update)
@@ -153,6 +161,14 @@ compose_pull_images_or_die() {
     compose_print_failure_diagnostics
     die_unavailable 'E_COMPOSE_PULL' 'image pull failed'
   fi
+  if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
+    # Pre-pull the digest-pinned interceptor so the first Container start
+    # does not race a registry pull inside the supervisor.
+    if ! installer_controlled_docker pull "$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE" >"$INSTALLER_TMPDIR/compose-interceptor-pull.out" 2>"$err"; then
+      print_file_tail_sanitized "$err" 80 >&2
+      die_unavailable 'E_COMPOSE_PULL' "container egress interceptor pull failed: $OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE"
+    fi
+  fi
   local builder_image
   if builder_image=$(compose_git_builder_image_or_die); then
     if ! installer_controlled_docker pull "$builder_image" >"$INSTALLER_TMPDIR/compose-builder-pull.out" 2>"$err"; then
@@ -222,6 +238,15 @@ compose_remove_disabled_feature_services_or_die() {
   local -a disabled=()
   [[ $OPENFLARE_ENABLE_UPDATER == 1 ]] || disabled+=(updater)
   [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]] || disabled+=(git-runner)
+  if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
+    # Enabling on an existing install: plane-loopback shares the old bridge
+    # vrt-host's netns and the overlay retires it (its listener would collide
+    # with the plane's 127.0.0.1:8787 in the host netns). Its profile is
+    # inactive, so compose up would leave the stale container behind.
+    disabled+=(plane-loopback)
+  else
+    disabled+=(vrt-container-agent vrt-ingress-loopback)
+  fi
   ((${#disabled[@]} > 0)) || return 0
 
   for service in "${disabled[@]}"; do
@@ -231,10 +256,25 @@ compose_remove_disabled_feature_services_or_die() {
       log_info "dry-run: would stop and remove disabled $service container $container"
       continue
     fi
-    log_info "removing disabled $service container $container (feature toggled off)"
+    log_info "removing disabled $service container $container (not part of the enabled feature set)"
     installer_controlled_docker rm -f -- "$container" >/dev/null 2>&1 || \
       die_unavailable 'E_COMPOSE_UP' "unable to remove disabled $service container $container"
+    if [[ $service == vrt-container-agent ]]; then
+      compose_warn_leftover_tenant_containers
+    fi
   done
+}
+
+# Turning Containers off never deletes tenant workloads: the cell stops
+# reporting the capability (new Container deploys are refused) and already
+# deployed Container Workers keep their versions but can no longer start a
+# container. Tenant containers the supervisor started are left for the
+# operator to inspect and remove.
+compose_warn_leftover_tenant_containers() {
+  local leftovers
+  leftovers=$(installer_controlled_docker ps -a --filter 'name=^workerd-' --format '{{.Names}}' 2>/dev/null || true)
+  [[ -n $leftovers ]] || return 0
+  log_warn "Containers disabled; $(printf '%s\n' "$leftovers" | grep -c .) tenant container(s) started by the supervisor are still present (names workerd-*). Remove them with: docker ps -aq --filter name=^workerd- | xargs -r docker rm -f"
 }
 
 # The static config is a single-file bind mount whose in-container inode can

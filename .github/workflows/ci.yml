@@ -311,6 +311,87 @@ jobs:
       - if: always()
         run: docker compose down -v
 
+  # Opt-in Containers lane: the containers overlay + profile on a host with
+  # gVisor (runsc) registered — the production runtime, never runc. Deploys
+  # the Container template and requires nginx's answer through the cell
+  # ingress. The default lanes above prove the feature-off install unchanged.
+  e2e-all-in-one-containers:
+    needs: quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PLANE_ADMIN_TOKEN: ctr-e2e-admin-token-0123456789abcdef
+      PLANE_SIGNING_SECRET: ctr-e2e-signing-secret-0123456789ab
+      PLANE_SECRETS_KEY: ctr-e2e-secrets-key-0123456789abcdef
+      CONSOLE_AUTH_PASSWORD: ctr-e2e-console-password
+      POSTGRES_PASSWORD: ctr-e2e-postgres-password
+      REDIS_PASSWORD: ctr-e2e-redis-password
+      VRT_CACHE_PURGE_TOKEN: ctr-e2e-purge-token-0123456789abcdef
+      PLANE_BACKUP_TOKEN: ctr-e2e-backup-token-0123456789abcdef00
+      VRT_R2_ACCESS_KEY: ctr-e2e-r2-access-key
+      VRT_R2_SECRET_KEY: ctr-e2e-r2-secret-key-01234567
+      VRT_R2_BINDING_ACCESS_KEY: ctr-e2e-r2-binding-access
+      VRT_R2_BINDING_SECRET_KEY: ctr-e2e-r2-binding-secret-01
+      OPENFLARE_DIR: ${{ github.workspace }}/openflare
+      OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-ctr-config
+      VRT_CELL_ID: aio-ctr-e2e
+      # Same order the installer/updater use: base, containers overlay, then
+      # the source-build override (it only adds build sections).
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.dev.yml
+      COMPOSE_PROFILES: containers
+      OPENFLARE_ENABLE_CONTAINERS: '1'
+      VRT_CONTAINER_RUNTIME: runsc
+      VRT_CONTAINER_INTERCEPTOR_IMAGE: cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
+      # gVisor release channel; integrity is checked against its .sha512.
+      GVISOR_RELEASE: latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: contract
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: becoolme/openflare
+          path: openflare
+          ref: ${{ steps.contract.outputs.sha }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter openflare-control build
+      - name: Install gVisor (runsc) and register it with dockerd
+        run: |
+          set -euo pipefail
+          base="https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/$(uname -m)"
+          work=$(mktemp -d)
+          for f in gvisor.tar.bz2 gvisor.tar.bz2.sha512; do
+            curl -fsSL --retry 3 -o "$work/$f" "$base/$f"
+          done
+          (cd "$work" && sha512sum -c gvisor.tar.bz2.sha512)
+          sudo tar -xjf "$work/gvisor.tar.bz2" -C /usr/local/bin
+          sudo /usr/local/bin/runsc install -- --network=host
+          sudo systemctl restart docker
+          docker info --format '{{json .Runtimes}}' | tee /dev/stderr | grep -q '"runsc"'
+          docker info --format '{{json .Runtimes}}' | grep -q -- '--network=host'
+      - name: Resolve the Docker socket group for the supervisor
+        run: echo "VRT_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
+      - name: Fetch the pinned workerd binary
+        run: node scripts/vrt-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+      - name: Write the database_url secret file
+        run: |
+          mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
+          printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+      - run: docker pull "$VRT_CONTAINER_INTERCEPTOR_IMAGE"
+      - run: docker compose up -d --build
+      - run: node scripts/e2e-all-in-one-containers.mjs
+      - if: always()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker ps -a
+      - if: always()
+        run: docker compose down -v
+
   # Hermetic TLS-edge compose e2e: the tls profile runs for the first time in
   # CI. Pebble is the ACME CA; pebble-challtestsrv provides the DNS validation
   # surface. The lane uses the source-build override because it tests current

@@ -308,12 +308,23 @@ maybe('management API edges', () => {
     const connection = `${base}/hyperdrive/${ok.body.data.hyperdrive.hyperdrive_id}/connection`
     for (const origin of [
       'postgres://u:p@db2.internal/app2',
-      'postgres://db2.internal/app2?sslmode=require',
+      'postgres://db2.internal/app2?connect_timeout=10',
+      'postgres://db2.internal/app2?sslmode=required',
     ]) {
       expect(
         (await call(app, 'PUT', connection, { origin, user: 'u', password: 'p' })).status
       ).toBe(400)
     }
+    // A libpq sslmode the runtime understands is accepted and stored verbatim.
+    const withSslmode = await call(app, 'PUT', connection, {
+      origin: 'postgres://db2.internal/app2?sslmode=require',
+      user: 'u',
+      password: 'p',
+    })
+    expect(withSslmode.status).toBe(200)
+    expect(withSslmode.body.data.hyperdrive.origin).toBe(
+      'postgres://db2.internal/app2?sslmode=require'
+    )
     const moved = await call(app, 'PUT', connection, {
       origin: 'postgres://db2.internal:6543/app2',
       user: 'u2',
@@ -619,7 +630,7 @@ maybe('management API edges', () => {
           headers: cellAuth,
         })
       ).status
-    ).toBe(404)
+    ).toBe(200)
     // A cell token is scoped to its own cell id.
     expect(
       (
@@ -647,7 +658,7 @@ maybe('management API edges', () => {
           headers: { authorization: `Bearer ${nextToken}` },
         })
       ).status
-    ).toBe(404)
+    ).toBe(200)
   })
 
   it('deletes the cell and its cluster-scoped resources', async () => {

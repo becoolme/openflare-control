@@ -4,6 +4,7 @@ import { workerEnvRef } from './workerEnvRefs.js'
 import type { Pool } from 'pg'
 import { hyperdriveCredentialRef } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
+import { parseTcpOrigin, type HyperdriveTcpOrigin } from './hyperdriveOrigin.js'
 
 export interface CellRenderInputs {
   fingerprint: string
@@ -17,19 +18,14 @@ export interface CellRenderInputs {
   >
 }
 
-function hyperdriveTcpOrigin(
-  origin: string
-): { host: string; port: number; database: string } | null {
-  try {
-    const url = new URL(origin)
-    if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return null
-    if (!url.hostname || !url.pathname || url.pathname === '/') return null
-    const database = decodeURIComponent(url.pathname.slice(1))
-    if (!database) return null
-    return { host: url.hostname, port: url.port ? Number(url.port) : 5432, database }
-  } catch {
-    return null
-  }
+// Rows reach render only after passing the creation-time validation that
+// shares this parser, so a parse failure here is defense in depth for rows
+// written before the boundary existed — not a degradation path. Omitting
+// the credential fails the binding closed rather than silently rendering a
+// weaker TLS posture than the origin asks for.
+function hyperdriveTcpOrigin(origin: string): HyperdriveTcpOrigin | null {
+  const parsed = parseTcpOrigin(origin)
+  return parsed.ok ? parsed.parts : null
 }
 
 export async function collectRenderInputs(
@@ -217,6 +213,11 @@ export async function collectRenderInputs(
             user: row.credential_user,
             password: secrets.decrypt(row.credential_password),
             database: tcpOrigin.database,
+            // libpq connection parameters thread verbatim — never silently
+            // reinterpreted. Absent when the origin carries none, which the
+            // runtime reads as its default posture (prefer).
+            ...(tcpOrigin.sslmode !== undefined ? { sslmode: tcpOrigin.sslmode } : {}),
+            ...(tcpOrigin.sslrootcert !== undefined ? { sslrootcert: tcpOrigin.sslrootcert } : {}),
           },
         }
       }
