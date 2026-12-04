@@ -243,7 +243,10 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     const rows = page.locator('[data-container$=":Sandbox"]')
     await expect.poll(() => rows.count(), T).toBe(2)
     // opening the original declarer from the list lands on a working detail
-    await page.locator(`[data-container="${team}:sandbox-api:Sandbox"]`).getByRole('link', { name: 'Sandbox', exact: true }).click()
+    await page
+      .locator(`[data-container="${team}:sandbox-api:Sandbox"]`)
+      .getByRole('link', { name: 'Sandbox', exact: true })
+      .click()
     await page.waitForURL(/\/containers\/Sandbox\?workerId=/, T)
     await expect.poll(() => page.getByText('Several workers declare this class').count(), T).toBe(0)
     await expect.poll(() => page.locator('h1').first().textContent(), T).toBe('Sandbox')
@@ -292,7 +295,12 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     const cron = page.getByRole('button', { name: /^Cron job/ })
     // capability data arrives after the template rows render — poll rather
     // than sampling a still-loading state
-    await expect.poll(async () => ((await cron.isDisabled()) && (await cron.innerText()).includes('lacks cron')), T).toBe(true)
+    await expect
+      .poll(
+        async () => (await cron.isDisabled()) && (await cron.innerText()).includes('lacks cron'),
+        T
+      )
+      .toBe(true)
     await page.getByRole('button', { name: /^Hello World/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
     expect(

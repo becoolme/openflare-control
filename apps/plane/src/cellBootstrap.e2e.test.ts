@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
 /**
  * CELL_BOOTSTRAP publication: a fresh cell's first desired pull signs an
  * initial publication inside the cell row lock, so the controller has a

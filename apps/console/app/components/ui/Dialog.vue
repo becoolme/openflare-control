@@ -37,7 +37,9 @@ const emit = defineEmits<{ close: [] }>()
         :aria-label="label ?? title"
         :style="width ? `width: ${width}` : undefined"
       >
-        <div v-if="title || $slots.title" class="dlg-h"><slot name="title">{{ title }}</slot></div>
+        <div v-if="title || $slots.title" class="dlg-h"
+          ><slot name="title">{{ title }}</slot></div
+        >
         <slot />
       </div>
     </div>

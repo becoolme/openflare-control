@@ -519,7 +519,9 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
   }, 40_000)
 
   it('/kit/api probes render live/partial/missing coverage rows', async () => {
-    const page = await openPage('/kit/api', { cookies: { 'openflare-cell': cellA, 'openflare-team': team } })
+    const page = await openPage('/kit/api', {
+      cookies: { 'openflare-cell': cellA, 'openflare-team': team },
+    })
     try {
       // the probe rows land once the sweep finishes (real plane behind the console)
       await expect
@@ -527,17 +529,29 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
         .toBeGreaterThan(10)
       const row = (feature: string) => page.locator('tbody tr', { hasText: feature }).first()
       // core management endpoints are live against the real plane
-      for (const feature of ['Cells', 'Teams + quotas', 'Workers', 'D1 databases', 'R2 buckets', 'Queues']) {
+      for (const feature of [
+        'Cells',
+        'Teams + quotas',
+        'Workers',
+        'D1 databases',
+        'R2 buckets',
+        'Queues',
+      ]) {
         await expect
-          .poll(async () => (await row(feature).locator('.badge').textContent()) ?? '', { timeout: 15_000 })
+          .poll(async () => (await row(feature).locator('.badge').textContent()) ?? '', {
+            timeout: 15_000,
+          })
           .toBe('LIVE')
       }
       // honest partials are pinned by design, and the user-profile gap is still missing
-      await expect.poll(() => row('Per-worker CPU / cold starts').locator('.badge').textContent()).toBe('PARTIAL')
-      await expect.poll(() => row('Team/user profile').locator('.badge').textContent()).toBe('MISSING')
+      await expect
+        .poll(() => row('Per-worker CPU / cold starts').locator('.badge').textContent())
+        .toBe('PARTIAL')
+      await expect
+        .poll(() => row('Team/user profile').locator('.badge').textContent())
+        .toBe('MISSING')
     } finally {
       await page.context().close()
     }
   })
 })
-

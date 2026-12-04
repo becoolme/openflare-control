@@ -44,37 +44,37 @@ async function submit() {
     <UiDialog :open="true" width="460px" @close="emit('close')">
       <template #title>Edit connection · {{ hyperdrive.name }}</template>
       <form class="dlg-body" @submit.prevent="submit">
-          <label
-            >Connection URL
-            <input
-              v-model="url"
-              class="inp mono"
-              placeholder="postgres://user:pass@host:5432/dbname"
-              autocomplete="off"
-              spellcheck="false"
-              required
-              maxlength="16384"
-              autofocus
-          /></label>
-          <p
-            v-for="issue in paramIssues"
-            :key="issue"
-            style="color: var(--warn); font-size: 12.5px; margin: 0"
+        <label
+          >Connection URL
+          <input
+            v-model="url"
+            class="inp mono"
+            placeholder="postgres://user:pass@host:5432/dbname"
+            autocomplete="off"
+            spellcheck="false"
+            required
+            maxlength="16384"
+            autofocus
+        /></label>
+        <p
+          v-for="issue in paramIssues"
+          :key="issue"
+          style="color: var(--warn); font-size: 12.5px; margin: 0"
+        >
+          Connection parameter problem: {{ issue }}.
+        </p>
+        <p class="dlg-hint"
+          >Replaces the host, port, database and credentials. The password is stored encrypted and
+          never shown again; bound Workers switch over on the next render.</p
+        >
+        <p v-if="error" style="color: var(--err); font-size: 12.5px; margin: 0">{{ error }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" @click="emit('close')">Cancel</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="action.pending.value"
+            >Save connection</UiButton
           >
-            Connection parameter problem: {{ issue }}.
-          </p>
-          <p class="dlg-hint"
-            >Replaces the host, port, database and credentials. The password is stored encrypted and
-            never shown again; bound Workers switch over on the next render.</p
-          >
-          <p v-if="error" style="color: var(--err); font-size: 12.5px; margin: 0">{{ error }}</p>
-          <div class="dlg-acts">
-            <UiButton variant="secondary" type="button" @click="emit('close')">Cancel</UiButton>
-            <UiButton variant="primary" type="submit" :disabled="action.pending.value"
-              >Save connection</UiButton
-            >
-          </div>
-        </form>
+        </div>
+      </form>
     </UiDialog>
   </Teleport>
 </template>

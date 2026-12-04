@@ -606,9 +606,9 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // the listing has its own Refresh next to Upload, distinct from the stats-card one
     const list = page.locator('section', { has: page.locator('tbody') })
     await list.getByRole('button', { name: 'Refresh' }).click()
-    await expect.poll(() => page.locator('tbody').textContent(), { timeout: 15_000 }).toContain(
-      'late.txt'
-    )
+    await expect
+      .poll(() => page.locator('tbody').textContent(), { timeout: 15_000 })
+      .toContain('late.txt')
     await page.context().close()
   }, 60_000)
 
@@ -824,9 +824,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .toBe(true)
     await expect.poll(() => consumer.textContent()).toContain('disabled')
     expect(
-      (
-        await h.pool.query('select http_pull from plane_queues where queue_id=$1', [q.queue_id])
-      ).rows[0].http_pull
+      (await h.pool.query('select http_pull from plane_queues where queue_id=$1', [q.queue_id]))
+        .rows[0].http_pull
     ).toBe(false)
 
     // grant the capabilities (pull + dead-letter), then Enable goes through
@@ -864,13 +863,14 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect(dlqRow, 'the plane auto-creates the dead-letter queue').toBeDefined()
     expect(saveOp.payload.deadLetterQueueId).toBe(dlqRow.queue_id)
     await expect
-      .poll(async () =>
-        (
-          await h.pool.query(
-            'select http_max_retries, http_dead_letter_queue from plane_queues where queue_id=$1',
-            [q.queue_id]
-          )
-        ).rows[0].http_max_retries
+      .poll(
+        async () =>
+          (
+            await h.pool.query(
+              'select http_max_retries, http_dead_letter_queue from plane_queues where queue_id=$1',
+              [q.queue_id]
+            )
+          ).rows[0].http_max_retries
       )
       .toBe(5)
 
@@ -904,7 +904,9 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       (o) => o.kind === 'QUEUE_ACK' && (o.payload.acks as unknown[]).length > 0
     )
     expect(ackOp.payload).toMatchObject({ acks: [{ lease_id: 'lease-1' }], queueId: q.queue_id })
-    await expect.poll(() => consumer.locator('div.card', { hasText: 'hello queue' }).count()).toBe(0)
+    await expect
+      .poll(() => consumer.locator('div.card', { hasText: 'hello queue' }).count())
+      .toBe(0)
     expect(await consumer.locator('div.card', { hasText: '{"order":42}' }).count()).toBe(1)
 
     // ---- retry the second with an explicit delay
@@ -923,9 +925,9 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // ---- empty pull reports honestly instead of rendering nothing
     pullMessages = []
     await consumer.getByRole('button', { name: 'Pull messages' }).click()
-    await expect.poll(() => consumer.getByRole('status').textContent()).toBe(
-      'No messages available'
-    )
+    await expect
+      .poll(() => consumer.getByRole('status').textContent())
+      .toBe('No messages available')
 
     // ---- disable: the pull form disappears and the row flips back
     await consumer.getByRole('button', { name: 'Disable', exact: true }).click()
@@ -934,13 +936,10 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     )
     expect(disableOp.payload.queueId).toBe(q.queue_id)
     await expect.poll(() => consumer.textContent()).toContain('disabled')
-    await expect
-      .poll(() => consumer.getByRole('button', { name: 'Pull messages' }).count())
-      .toBe(0)
+    await expect.poll(() => consumer.getByRole('button', { name: 'Pull messages' }).count()).toBe(0)
     expect(
-      (
-        await h.pool.query('select http_pull from plane_queues where queue_id=$1', [q.queue_id])
-      ).rows[0].http_pull
+      (await h.pool.query('select http_pull from plane_queues where queue_id=$1', [q.queue_id]))
+        .rows[0].http_pull
     ).toBe(false)
     await page.context().close()
   }, 60_000)
@@ -1109,20 +1108,24 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
     // the save is applied through the cell op pipeline — poll the row
     let conn2: Record<string, unknown> = {}
-    await expect.poll(async () => {
-      const {
-        rows: [row],
-      } = await h.pool.query(
-        'select origin, credential_user, credential_version from plane_hyperdrives where hyperdrive_id=$1',
-        [nc.hyperdrive_id]
-      )
-      conn2 = row
-      return row?.origin
-    }, T).toBe('postgres://db2.internal:6543/shop2')
+    await expect
+      .poll(async () => {
+        const {
+          rows: [row],
+        } = await h.pool.query(
+          'select origin, credential_user, credential_version from plane_hyperdrives where hyperdrive_id=$1',
+          [nc.hyperdrive_id]
+        )
+        conn2 = row
+        return row?.origin
+      }, T)
+      .toBe('postgres://db2.internal:6543/shop2')
     expect(conn2).toMatchObject({ credential_user: 'app2' })
     expect(Number(conn2.credential_version)).toBe(3)
     // the origin card re-renders the parsed target
-    await expect.poll(() => page.locator('.card', { hasText: 'Origin database' }).textContent()).toContain('db2.internal')
+    await expect
+      .poll(() => page.locator('.card', { hasText: 'Origin database' }).textContent())
+      .toContain('db2.internal')
 
     // ---- bound workers table: a worker deployed with the binding shows up linked + active
     const bw = `hdwd-${sfx}`
@@ -1135,7 +1138,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       baseVersionId: null,
       compatibilityDate: '2025-01-01',
       mainModule: 'index.js',
-      modules: [{ name: 'index.js', type: 'esModule', text: 'export default {fetch(){return new Response("ok")}}' }],
+      modules: [
+        {
+          name: 'index.js',
+          type: 'esModule',
+          text: 'export default {fetch(){return new Response("ok")}}',
+        },
+      ],
       bindings: [{ name: bindingName, type: 'HYPERDRIVE', resourceId: binding.resourceId }],
       activate: true,
       publish: true,

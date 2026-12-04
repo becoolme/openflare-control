@@ -76,48 +76,46 @@ async function removeDomain(hostname: string) {
 
 <template>
   <UiDialog :open="true" label="Public access" width="min(480px, 100%)" @close="emit('close')">
-      <template #title>Public access · {{ current.bucket_name }}</template>
-        <div class="dlg-body">
-          <label>
-            <input
-              type="checkbox"
-              :checked="current.public_access"
-              :disabled="busy || action.pending.value"
-              @change="togglePublic(($event.target as HTMLInputElement).checked)"
-            />
-            Public access
-          </label>
-          <div class="domain-panel">
-            <div class="domain-title">Domains</div>
-            <div v-if="!current.domains?.length" class="muted domain-empty"
-              >No domains attached.</div
-            >
-            <div v-for="d in current.domains ?? []" :key="d" class="domain-row">
-              <span class="mono domain-name">{{ d }}</span>
-              <UiIconButton
-                icon="trash"
-                :size="14"
-                label="Remove"
-                :disabled="busy || action.pending.value"
-                @click="removeDomain(d)"
-              />
-            </div>
-            <form class="domain-add" @submit.prevent="addDomain">
-              <input
-                v-model="newDomain"
-                class="inp"
-                placeholder="Automatic hostname"
-                :disabled="busy || action.pending.value"
-              />
-              <UiButton type="submit" variant="secondary" :disabled="busy || action.pending.value"
-                >Add</UiButton
-              >
-            </form>
-          </div>
-          <div class="dlg-acts">
-            <UiButton variant="secondary" @click="emit('close')">Close</UiButton>
-          </div>
+    <template #title>Public access · {{ current.bucket_name }}</template>
+    <div class="dlg-body">
+      <label>
+        <input
+          type="checkbox"
+          :checked="current.public_access"
+          :disabled="busy || action.pending.value"
+          @change="togglePublic(($event.target as HTMLInputElement).checked)"
+        />
+        Public access
+      </label>
+      <div class="domain-panel">
+        <div class="domain-title">Domains</div>
+        <div v-if="!current.domains?.length" class="muted domain-empty">No domains attached.</div>
+        <div v-for="d in current.domains ?? []" :key="d" class="domain-row">
+          <span class="mono domain-name">{{ d }}</span>
+          <UiIconButton
+            icon="trash"
+            :size="14"
+            label="Remove"
+            :disabled="busy || action.pending.value"
+            @click="removeDomain(d)"
+          />
         </div>
+        <form class="domain-add" @submit.prevent="addDomain">
+          <input
+            v-model="newDomain"
+            class="inp"
+            placeholder="Automatic hostname"
+            :disabled="busy || action.pending.value"
+          />
+          <UiButton type="submit" variant="secondary" :disabled="busy || action.pending.value"
+            >Add</UiButton
+          >
+        </form>
+      </div>
+      <div class="dlg-acts">
+        <UiButton variant="secondary" @click="emit('close')">Close</UiButton>
+      </div>
+    </div>
   </UiDialog>
 </template>
 

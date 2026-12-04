@@ -798,7 +798,6 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect.poll(() => dlg.count()).toBe(0)
 
     // ---- the edge-mode job renders inside the edge card, not the platform card
-    const jobId = updater.state.job!.id
     await expect
       .poll(() => edge.textContent(), { timeout: 15_000 })
       .toContain('switching to dns-only')
