@@ -290,8 +290,9 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     expect(await page.getByRole('button', { name: /^Container/ }).count()).toBe(0)
     // Other templates the cell cannot run stay visible but disabled.
     const cron = page.getByRole('button', { name: /^Cron job/ })
-    expect(await cron.isDisabled()).toBe(true)
-    expect(await cron.innerText()).toContain('lacks cron')
+    // capability data arrives after the template rows render — poll rather
+    // than sampling a still-loading state
+    await expect.poll(async () => ((await cron.isDisabled()) && (await cron.innerText()).includes('lacks cron')), T).toBe(true)
     await page.getByRole('button', { name: /^Hello World/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
     expect(

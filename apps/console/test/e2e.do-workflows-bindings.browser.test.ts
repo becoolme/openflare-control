@@ -729,7 +729,15 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
 
   it('binding resources: Flagship Refresh, Edit and Delete', async () => {
     const { page, card, rows } = await bindingPage()
+    // useLazyAsyncData keeps the previous product's (empty) data while the
+    // flagship fetch is in flight, so 'No resources.' is visible before the
+    // real load lands — wait for the response itself, or an out-of-band row
+    // can arrive inside that first fetch
+    const flagshipLoaded = page.waitForResponse(
+      (r) => r.url().includes('/flagship/apps') && r.request().method() === 'GET' && r.ok()
+    )
     await tab(page, 'Flagship').click()
+    await flagshipLoaded
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     // created out-of-band; only Refresh brings it in
     await rawFetch('PUT', `${teamBase}/flagship/apps/checkout`, { config: { flags: {} } }, {})
