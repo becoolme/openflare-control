@@ -71,7 +71,12 @@ export class SandboxConcurrencyLimiter {
   }
 
   async acquire(key: string): Promise<() => void> {
-    if (this.queue.length === 0 && this.tryAcquire(key)) return this.releaseFor(key)
+    // Eligible queued waiters get first claim on free capacity. A caller may
+    // still acquire immediately when the remaining queue is blocked only by
+    // per-principal limits; otherwise one saturated principal could waste the
+    // rest of the process-wide capacity merely by having waiters present.
+    this.pump()
+    if (this.tryAcquire(key)) return this.releaseFor(key)
     if (this.queue.length >= SANDBOX_QUEUE_LIMIT) {
       throw new SandboxError('sandbox execution queue is full')
     }

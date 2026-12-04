@@ -189,6 +189,18 @@ describe('sandbox concurrency limiter', () => {
     const releaseThird = await third
     releaseThird()
   })
+
+  it('does not waste free capacity behind waiters blocked by their own principal limit', async () => {
+    const limiter = new SandboxConcurrencyLimiter(2, 1)
+    const releaseA = await limiter.acquire('principal-a')
+    const queuedA = limiter.acquire('principal-a')
+    const releaseB = await limiter.acquire('principal-b')
+
+    releaseB()
+    releaseA()
+    const releaseQueuedA = await queuedA
+    releaseQueuedA()
+  })
 })
 
 describe('OAuth client ID metadata documents', () => {
