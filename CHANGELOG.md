@@ -1,27 +1,31 @@
 # Changelog
 
-## Unreleased — Hyperdrive honors libpq `sslmode`/`sslrootcert` connection parameters
+## 2026-12-04 — 0.8.5: R2/Hyperdrive operations, opt-in Containers, installer hardening
 
-Provider-issued Postgres connection strings almost always end in
-`?sslmode=require`/`verify-full`. The plane used to reject any query string
-at creation (and the console stripped it with a warning), so the runtime
-never saw the TLS posture the user asked for. Hyperdrive origins now accept
-the two libpq parameters the runtime implements: `sslmode` (exactly
-`disable`/`allow`/`prefer`/`require`/`verify-ca`/`verify-full`) and
-`sslrootcert` (percent-encoded PEM certificate content — the runtime has no
-client filesystem for paths). Both thread verbatim from the stored origin
-into the `tcp` credential in cell render-inputs; an origin without them
-renders exactly as before (no new keys — older runtimes never see a field
-they would reject). Any other query parameter, a duplicated parameter, an
-unknown sslmode value or a fragment is rejected loudly at creation instead
-of being silently dropped. The console keeps connection parameters on the
-origin and flags unsupported ones while typing instead of stripping them.
-Using `sslmode` end-to-end requires a cell runtime that includes the libpq
-sslmode implementation (becoolme/openflare#259); on older runtimes a
-credential carrying `sslmode` fails closed, so only configs that opt into
-the parameters are affected.
+- R2 bucket detail pages now expose **Public access** and **Delete/Detach** actions. When a bucket has public hostnames attached, the object viewer shows the complete object URL for each hostname, copyable or openable in a new window, with object-key segments escaped correctly.
+- Hyperdrive configs can now be edited as one complete connection URL; origin and credentials rotate together without exposing the stored password. The detail page can also deploy a starter Worker with the Hyperdrive binding already attached. libpq `sslmode`/`sslrootcert` connection parameters are preserved and rendered instead of silently dropped.
+- The all-in-one installation gains opt-in Containers support (`--enable-containers`): an isolated container-agent supervisor, digest-pinned egress interceptor, fail-closed host preflights, updater/reconcile integration, and a downgrade guard when the feature is enabled.
+- Installer and updater hardening closes secret-exposure and dry-run mutation holes, repeat-install/concurrency preflight gaps, compose healthcheck gaps, and Containers downgrade/reconcile edge cases.
+- Updates remain stable-only by default; operators can explicitly opt into the rc update channel from Console Settings. Channel switching is durable, confirmed, blocked during active rollout/edge jobs, and never silently mixes stable and rc tracks.
+- Worker cron triggers gain an explicit **Run now** path that honestly reports queued, executed, failed, or expired manual runs without consuming automatic-schedule idempotency slots.
+- Console polish and correctness: unified dialog layout, no underlined teleported menus, tidier deploy dialogs, collapsible job errors, compact number formatting, skeleton loading states, and consistent component layout primitives.
+- Plane/deployment correctness: D1 migration listing now follows application order, and template deploys are refused up front when the target cell does not advertise the required capability.
+- CI/e2e coverage expands across backups, queues, cron, websocket roundtrips, TLS-edge issuance, prebuilt-image installs, Containers, and browser-driven console workflows.
+- Backup download, browser CLI login, and the runtime contract pin advance documented in the subsections below also ship in this train.
 
-## Unreleased — Worker cron "Run now" (manual trigger)
+### Hyperdrive honors libpq `sslmode`/`sslrootcert` connection parameters
+
+Provider-issued Postgres connection strings often end in `?sslmode=require`
+or `verify-full`. Hyperdrive origins now accept the two libpq parameters the
+runtime implements: exact `sslmode` values and percent-encoded PEM content in
+`sslrootcert`. Both thread verbatim into cell render-inputs; origins without
+them render exactly as before. Unsupported, duplicated, or malformed query
+parameters are rejected at creation instead of being silently dropped. Using
+`sslmode` end-to-end requires a cell runtime with the libpq implementation;
+older runtimes fail closed only for configs that opt into those parameters.
+
+### Worker cron "Run now" (manual trigger)
+
 
 The Cron tab of a Worker gains a per-trigger **Run now** action plus a form
 that test-fires `scheduled()` once with an arbitrary expression — Cloudflare's
@@ -36,14 +40,14 @@ the op requires a cell-side executor in the openflare runtime (documented in
 docs/management-api.md); until a runtime image ships it, manual runs report
 their queued/failed state honestly and never fire.
 
-## Unreleased — fix: backup download in the all-in-one deployment
+### fix: backup download in the all-in-one deployment
 
 The plane container now mounts `backup-data` read-only at `PLANE_BACKUP_DIR`
 (`/backups-ro`). Before this, the plane had the env var but not the volume, so
 every console "download" link returned 409 `VRT_BACKUP_FILE_MISSING`. Existing
 installs pick it up on the next `docker compose up -d`.
 
-## Unreleased — `of login` through the console origin
+### `of login` through the console origin
 
 The plane's management API stays on loopback, so a remote `of` could not
 complete browser login. The console now passes three CLI paths through
@@ -55,7 +59,7 @@ also lets keys from the API Keys page be used against the console origin.
 `of login --browser --console-url https://<console> --url https://<console>`
 now works end to end.
 
-## Unreleased — browser login for the `of` CLI
+### browser login for the `of` CLI
 
 `of login --browser` signs in through the console (loopback + PKCE, like
 `wrangler login`). New plane routes `POST /api/v1/cli-auth/approve` (master
@@ -63,7 +67,7 @@ token only) and `POST /api/v1/cli-auth/exchange` (unauthenticated, PKCE
 verifier required); new console page `/cli-auth`. Issues a revocable `ofk_` key
 (`*` scope, 90 days). New table `plane_cli_auth_codes`.
 
-## Unreleased — contract pin advances to openflare 6eae2b4
+### contract pin advances to openflare 6eae2b4
 
 `OPENFLARE_CONTRACT_REV` moves to `6eae2b4`, so runtime images built from it tag
 scheduled() runs with `kind:"cron"` log records (the Cron events tab needs
