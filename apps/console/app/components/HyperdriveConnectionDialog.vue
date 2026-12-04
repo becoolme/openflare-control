@@ -8,13 +8,17 @@ const action = useAction()
 const url = ref('')
 const error = ref<string | null>(null)
 const parsed = computed(() => parseHyperdriveOrigin(url.value.trim()))
-const strippedQuery = computed(() => parsed.value?.strippedQuery ?? '')
+const paramIssues = computed(() => parsed.value?.paramIssues ?? [])
 
 async function submit() {
   error.value = null
   const p = parsed.value
   if (!p) {
     error.value = 'Enter a postgres URL, like postgres://user:pass@host:5432/dbname.'
+    return
+  }
+  if (p.paramIssues.length > 0) {
+    error.value = `Connection parameters: ${p.paramIssues.join('; ')}.`
     return
   }
   if (!p.user || !p.password) {
@@ -50,12 +54,15 @@ async function submit() {
               autocomplete="off"
               spellcheck="false"
               required
-              maxlength="2048"
+              maxlength="16384"
               autofocus
           /></label>
-          <p v-if="strippedQuery" style="color: var(--warn); font-size: 12.5px; margin: 0">
-            Connection parameters (?{{ strippedQuery }}) will be removed — the runtime does not
-            apply them yet, so TLS verification follows the platform default rather than sslmode.
+          <p
+            v-for="issue in paramIssues"
+            :key="issue"
+            style="color: var(--warn); font-size: 12.5px; margin: 0"
+          >
+            Connection parameter problem: {{ issue }}.
           </p>
           <p class="dlg-hint"
             >Replaces the host, port, database and credentials. The password is stored encrypted and

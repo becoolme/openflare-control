@@ -7,7 +7,7 @@ describe('parseHyperdriveOrigin', () => {
       origin: 'postgresql://db.example.com:5432/app',
       user: 'alice',
       password: 's3cret',
-      strippedQuery: '',
+      paramIssues: [],
     })
   })
 
@@ -34,7 +34,7 @@ describe('parseHyperdriveOrigin', () => {
       origin: 'postgres://host:5432/db',
       user: '',
       password: '',
-      strippedQuery: '',
+      paramIssues: [],
     })
   })
 
@@ -45,21 +45,46 @@ describe('parseHyperdriveOrigin', () => {
     expect(parsed?.origin).toBe('postgres://host/db')
   })
 
-  it('strips a provider sslmode query and reports it for the notice', () => {
+  it('keeps a provider sslmode query on the origin — the runtime applies it', () => {
     const parsed = parseHyperdriveOrigin(
       'postgresql://u:p@ep-x.tcp.pgcheap.app:15435/tenant_db?sslmode=verify-full'
     )
-    expect(parsed?.origin).toBe('postgresql://ep-x.tcp.pgcheap.app:15435/tenant_db')
-    expect(parsed?.strippedQuery).toBe('sslmode=verify-full')
+    expect(parsed?.origin).toBe(
+      'postgresql://ep-x.tcp.pgcheap.app:15435/tenant_db?sslmode=verify-full'
+    )
+    expect(parsed?.paramIssues).toEqual([])
     expect(parsed?.user).toBe('u')
   })
 
-  it('strips query parameters even without credentials and drops fragments', () => {
+  it('flags query parameters the runtime does not understand', () => {
     const parsed = parseHyperdriveOrigin(
       'postgres://host/db?sslmode=require&connect_timeout=10#frag'
     )
-    expect(parsed?.origin).toBe('postgres://host/db')
-    expect(parsed?.strippedQuery).toBe('sslmode=require&connect_timeout=10')
+    expect(parsed?.paramIssues).toHaveLength(1)
+    expect(parsed?.paramIssues[0]).toContain('connect_timeout')
+  })
+
+  it('flags an invalid sslmode value rather than letting it reach the runtime', () => {
+    const parsed = parseHyperdriveOrigin('postgres://host/db?sslmode=VERIFY-FULL')
+    expect(parsed?.paramIssues).toHaveLength(1)
+    expect(parsed?.paramIssues[0]).toContain('sslmode')
+  })
+
+  it('flags duplicated parameters as ambiguous', () => {
+    const parsed = parseHyperdriveOrigin('postgres://host/db?sslmode=disable&sslmode=require')
+    expect(parsed?.paramIssues).toHaveLength(1)
+    expect(parsed?.paramIssues[0]).toContain('twice')
+  })
+
+  it('flags an sslrootcert that is a file path rather than PEM content', () => {
+    expect(
+      parseHyperdriveOrigin('postgres://host/db?sslrootcert=/etc/ssl/ca.crt')?.paramIssues
+    ).toHaveLength(1)
+    const pem = '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n'
+    expect(
+      parseHyperdriveOrigin(`postgres://host/db?sslrootcert=${encodeURIComponent(pem)}`)
+        ?.paramIssues
+    ).toEqual([])
   })
 
   it('rejects non-postgres input instead of guessing', () => {
