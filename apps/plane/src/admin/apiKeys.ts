@@ -2,11 +2,11 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
-import { type AdminDeps, parse, readJson, rows } from './context.js'
+import { type AdminDeps, parse, readJson, rows, type Row } from './context.js'
 
 declare module 'hono' {
   interface ContextVariableMap {
-    apiKey?: { id: string }
+    apiKey?: { id: string; scopes: string[] }
   }
 }
 
@@ -14,11 +14,21 @@ declare module 'hono' {
  * Operator API keys — plural, scoped credentials for the management API.
  *
  * Scope model: `<resource>:read` / `<resource>:write` where the resource is
- * derived from the request path's first resource segment. `*` is the full
- * wildcard for operators who want a secondary full-access credential that is
- * still revocable and expirable. The one hard exclusion is key management
- * itself: these endpoints require the master token, so a leaked key — even
- * a `*` key — can never mint new credentials or extend its own life.
+ * derived from the request path's resource segment. `*` is the full wildcard
+ * for operators who want a secondary full-access credential that is still
+ * revocable and expirable. The one hard exclusion is key management itself:
+ * these endpoints require the master token, so a leaked key — even a `*` key —
+ * can never mint new credentials or extend its own life.
+ *
+ * Asynchronous resource operations are the exception to method-based
+ * classification: their HTTP submission is always POST, while the operation
+ * kind is the real read/write boundary. Submission routes therefore validate
+ * the kind first and then call `requireApiKeyOp`. Unified polling has no
+ * resource segment of its own, so authorization reads the stored op row and
+ * applies the scope implied by that row's channel/kind (plus server-minted
+ * lifecycle payload metadata for the few generic kinds). There is no implicit
+ * `cells:read` fallback for resource data: `cells` remains a deliberate
+ * control-plane scope, not a shortcut into KV/R2/D1/queue/workflow results.
  */
 
 export const API_KEY_RESOURCES = [
@@ -46,12 +56,174 @@ const scopeShape = z
 
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
 
+type OpChannel = 'cell' | 'd1'
+
+interface OpAuthorizationInput {
+  channel: OpChannel
+  kind: string
+  payload?: unknown
+}
+
+/**
+ * The authorization meaning of a stored op. Read/write is deliberately not
+ * inferred from the HTTP method that submitted or retrieved it.
+ *
+ * Conservative choices:
+ * - D1 EXECUTE is write-scoped because SQL is not statically trusted as
+ *   read-only (CTEs, volatile functions and DML/DDL make this unsafe), and all
+ *   other current D1 op kinds mutate database lifecycle/state.
+ * - QUEUE_PULL is write-scoped because it leases messages even though it also
+ *   returns them; ACK/config/send are plainly mutations.
+ * - R2 proxy probe/detach are lifecycle writes. R2_STATS is the read-kind
+ *   sampling op minted by the GET stats endpoint.
+ * - DROP/STORAGE_PURGE need their server-minted payload discriminator. Those
+ *   kinds are not accepted by the client-facing generic op endpoint, so that
+ *   discriminator is control-plane attestation rather than a client claim.
+ * - K2/vectorize do not yet have first-class API-key resources. Their purge
+ *   operations remain under the deliberately broad `cells:write` scope, the
+ *   same effective scope their management paths had when this matrix was
+ *   introduced. CACHE_PURGE is a team-level lifecycle mutation because its
+ *   endpoint is team-scoped; AE_QUERY remains the cell-level read surface it
+ *   had before resource scopes existed.
+ */
+export function opScope(input: OpAuthorizationInput): string | null {
+  if (input.channel === 'd1') return 'd1:write'
+  switch (input.kind) {
+    case 'KV_GET':
+    case 'KV_LIST':
+      return 'kv:read'
+    case 'KV_PUT':
+    case 'KV_DELETE':
+    case 'KV_BULK_PUT':
+    case 'KV_BULK_DELETE':
+      return 'kv:write'
+    case 'R2_LIST':
+    case 'R2_HEAD':
+    case 'R2_GET':
+    case 'R2_STATS':
+      return 'r2:read'
+    case 'R2_PUT':
+    case 'R2_DELETE':
+    case 'R2_PROXY_PROBE':
+    case 'R2_PROXY_DETACH':
+      return 'r2:write'
+    case 'QUEUE_SEND':
+    case 'QUEUE_PULL':
+    case 'QUEUE_ACK':
+    case 'QUEUE_HTTP_CONFIG':
+      return 'queues:write'
+    case 'WF_GET':
+      return 'workflows:read'
+    case 'WF_CREATE':
+    case 'WF_ACTION':
+    case 'WF_EVENT':
+    case 'WF_DELETE':
+      return 'workflows:write'
+    case 'CRON_RUN':
+      return 'workers:write'
+    case 'CACHE_PURGE':
+      return 'teams:write'
+    case 'AE_QUERY':
+      return 'cells:read'
+    case 'DROP': {
+      const kind =
+        input.payload && typeof input.payload === 'object'
+          ? (input.payload as Record<string, unknown>).kind
+          : undefined
+      if (kind === 'd1') return 'd1:write'
+      if (kind === 'queue') return 'queues:write'
+      if (kind === 'k2') return 'cells:write'
+      return null
+    }
+    case 'STORAGE_PURGE': {
+      const storage =
+        input.payload && typeof input.payload === 'object'
+          ? (input.payload as Record<string, unknown>).storage
+          : undefined
+      if (storage === 'vectorize') return 'cells:write'
+      return null
+    }
+    default:
+      return null
+  }
+}
+
+// Every scope that can make at least one cell-op row visible. This is an
+// admission check for the cross-resource op ledger; rows are then filtered
+// individually to the exact originating-op scope.
+const CELL_OP_LEDGER_SCOPES = [
+  'kv:read',
+  'kv:write',
+  'r2:read',
+  'r2:write',
+  'd1:read',
+  'd1:write',
+  'queues:read',
+  'queues:write',
+  'workflows:read',
+  'workflows:write',
+  'workers:read',
+  'workers:write',
+  'teams:write',
+  'cells:read',
+  'cells:write',
+] as const
+
+// Kinds a client may mint through POST /cell-ops are limited to workflow and
+// manual-cron operations. Lifecycle/purge rows can appear in the ledger but
+// are minted only by dedicated resource endpoints.
+const GENERIC_CELL_OP_SUBMISSION_SCOPES = [
+  'workflows:read',
+  'workflows:write',
+  'workers:write',
+] as const
+
+function keyScopes(c: Context): string[] | null {
+  return c.get('apiKey')?.scopes ?? null
+}
+
+function hasScope(scopes: readonly string[], scope: string): boolean {
+  return scopes.includes('*') || scopes.includes(scope)
+}
+
+function scopeError(scope: string | null): VrtControlError {
+  return new VrtControlError(
+    403,
+    scope ? `API key lacks the required scope '${scope}'` : 'API keys may not use this operation',
+    'VRT_API_KEY_SCOPE'
+  )
+}
+
+/** Authorize one asynchronous operation by its originating channel/kind.
+ * Master-token and non-API-key callers do not carry `apiKey` and are outside
+ * this matrix; their existing authentication path is unchanged. */
+export function requireApiKeyOp(c: Context, input: OpAuthorizationInput): void {
+  const scopes = keyScopes(c)
+  if (!scopes) return
+  if (scopes.includes('*')) return
+  const scope = opScope(input)
+  if (!scope || !scopes.includes(scope)) throw scopeError(scope)
+}
+
+/** Filter raw op rows for list/history endpoints. Wildcard keys retain the
+ * operator-wide ledger view; unknown future kinds are visible only to that
+ * wildcard (and master-token callers), never guessed into a narrower scope. */
+export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel, list: T[]): T[] {
+  const scopes = keyScopes(c)
+  if (!scopes || scopes.includes('*')) return list
+  return list.filter((op) => {
+    if (typeof op.kind !== 'string') return false
+    const scope = opScope({ channel, kind: op.kind, payload: op.payload })
+    return scope !== null && scopes.includes(scope)
+  })
+}
+
 /** Path segment → resource. Nested resources hang under cells/teams
  * scaffolding (/cells/:c/teams/:t/kv/...), so the LAST matching segment is
  * the operative resource — the earlier ones are containment, not the object
  * of the operation. Unmatched paths are master-token-only surface (key
  * management, members, config ops) that no API key may touch. */
-function requiredScope(method: string, pathname: string): string | null {
+function pathScope(method: string, pathname: string): string | null {
   const segments = pathname.split('/').filter(Boolean)
   const match = [...segments]
     .reverse()
@@ -60,6 +232,124 @@ function requiredScope(method: string, pathname: string): string | null {
   if (!resource) return null
   const action = method === 'GET' || method === 'HEAD' ? 'read' : 'write'
   return `${resource}:${action}`
+}
+
+type ScopeRequirement =
+  | { type: 'anyOf'; scopes: readonly string[] }
+  | { type: 'deferred'; admission: readonly string[] }
+  | { type: 'op-unknown' }
+  | { type: 'none' }
+
+const anyOf = (scopes: readonly string[]): ScopeRequirement => ({ type: 'anyOf', scopes })
+const none: ScopeRequirement = { type: 'none' }
+
+function resourceOpEndpoint(segments: string[]): { resource: 'kv' | 'r2' | 'd1' } | null {
+  if (segments.length !== 8 || segments[0] !== 'api' || segments[1] !== 'v1') return null
+  if (segments[2] !== 'cells' || segments[7] !== 'ops') return null
+  if (segments[4] === 'kv' && segments[5] === 'namespaces') return { resource: 'kv' }
+  if (segments[4] === 'r2' && segments[5] === 'buckets') return { resource: 'r2' }
+  if (segments[4] === 'd1' && segments[5] === 'databases') return { resource: 'd1' }
+  return null
+}
+
+function workflowOpEndpoint(segments: string[]): boolean {
+  return (
+    segments.length === 11 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'cells' &&
+    segments[4] === 'teams' &&
+    segments[6] === 'workers' &&
+    segments[8] === 'workflows' &&
+    segments[10] === 'ops'
+  )
+}
+
+async function unifiedOpScope(deps: AdminDeps, cell: string, id: string): Promise<string | null> {
+  // Keep the lookup order identical to the unified route: the D1 channel wins
+  // if an id collision ever occurs, because that is the row the caller will receive.
+  const [d1] = await rows(deps, 'select kind from plane_d1_ops where cell_id=$1 and id=$2', [
+    cell,
+    id,
+  ])
+  if (d1) return opScope({ channel: 'd1', kind: String(d1.kind) })
+  const [cellOp] = await rows(
+    deps,
+    'select kind,payload from plane_cell_ops where cell_id=$1 and id=$2',
+    [cell, id]
+  )
+  if (!cellOp) return null
+  return opScope({ channel: 'cell', kind: String(cellOp.kind), payload: cellOp.payload })
+}
+
+async function scopeRequirement(
+  method: string,
+  pathname: string,
+  deps: AdminDeps
+): Promise<ScopeRequirement> {
+  const segments = pathname.split('/').filter(Boolean)
+  const cellPath =
+    segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
+
+  if (
+    cellPath &&
+    segments.length === 6 &&
+    segments[4] === 'ops' &&
+    (method === 'GET' || method === 'HEAD')
+  ) {
+    const scope = await unifiedOpScope(deps, segments[3]!, segments[5]!)
+    return scope ? anyOf([scope]) : { type: 'op-unknown' }
+  }
+
+  const resourceOp = resourceOpEndpoint(segments)
+  if (resourceOp) {
+    const read = `${resourceOp.resource}:read`
+    const write = `${resourceOp.resource}:write`
+    if (method === 'POST' && resourceOp.resource !== 'd1') {
+      return { type: 'deferred', admission: [read, write] }
+    }
+    if (method === 'GET' || method === 'HEAD') return anyOf([read, write])
+  }
+
+  if (workflowOpEndpoint(segments)) {
+    if (method === 'POST') {
+      return { type: 'deferred', admission: ['workflows:read', 'workflows:write'] }
+    }
+    if (method === 'GET' || method === 'HEAD') {
+      return anyOf(['workflows:read', 'workflows:write'])
+    }
+  }
+
+  // Analytics SQL is a read-only operation even though submission is POST.
+  // Classify the submission with the same cell-read scope as its stored
+  // AE_QUERY op so submit/poll cannot diverge.
+  if (
+    cellPath &&
+    segments.length === 6 &&
+    segments[4] === 'analytics' &&
+    segments[5] === 'query' &&
+    method === 'POST'
+  ) {
+    return anyOf(['cells:read'])
+  }
+
+  if (cellPath && segments.length === 5 && segments[4] === 'cell-ops') {
+    if (method === 'POST') {
+      return { type: 'deferred', admission: GENERIC_CELL_OP_SUBMISSION_SCOPES }
+    }
+    if (method === 'GET' || method === 'HEAD') return anyOf(CELL_OP_LEDGER_SCOPES)
+  }
+
+  // The low-level D1 channel accepts only mutating kinds. Unlike `/d1-ops`'s
+  // accidental path classification as `cells`, the object of the operation is
+  // unambiguously the database identified in the validated request body.
+  if (cellPath && segments.length === 5 && segments[4] === 'd1-ops') {
+    if (method === 'POST') return anyOf(['d1:write'])
+    if (method === 'GET' || method === 'HEAD') return anyOf(['d1:read', 'd1:write'])
+  }
+
+  const scope = pathScope(method, pathname)
+  return scope ? anyOf([scope]) : none
 }
 
 export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string): Promise<void> {
@@ -73,13 +363,22 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   if (!key) throw new VrtControlError(401, 'Invalid management token')
   const scopes = Array.isArray(key.scopes) ? (key.scopes as string[]) : []
   const url = new URL(c.req.url)
-  const need = requiredScope(c.req.method, url.pathname)
-  if (!need || (!scopes.includes('*') && !scopes.includes(need))) {
+  const requirement = await scopeRequirement(c.req.method, url.pathname, deps)
+  const admitted =
+    requirement.type === 'deferred'
+      ? requirement.admission.some((scope) => hasScope(scopes, scope))
+      : requirement.type === 'anyOf'
+        ? requirement.scopes.some((scope) => hasScope(scopes, scope))
+        : requirement.type === 'op-unknown' && scopes.includes('*')
+  if (!admitted) {
+    const needed = requirement.type === 'anyOf' ? requirement.scopes[0]! : null
     throw new VrtControlError(
       403,
-      need
-        ? `API key lacks the required scope '${need}'`
-        : 'API keys may not use this part of the management surface',
+      needed
+        ? `API key lacks the required scope '${needed}'`
+        : requirement.type === 'deferred'
+          ? 'API key lacks a resource scope required by this operation endpoint'
+          : 'API keys may not use this part of the management surface',
       'VRT_API_KEY_SCOPE'
     )
   }
@@ -88,7 +387,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   deps.pool
     .query('update plane_api_keys set last_used_at=now() where id=$1', [key.id])
     .catch(() => {})
-  c.set('apiKey', { id: key.id })
+  c.set('apiKey', { id: key.id, scopes })
 }
 
 const createInput = z

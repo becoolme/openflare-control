@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
 import { type AdminDeps, databaseId, mapOp, opExpiresAt, parse, readJson, rows } from './context.js'
+import { filterOpsForApiKey, requireApiKeyOp } from './apiKeys.js'
 
 const expires = opExpiresAt
 
@@ -110,7 +111,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
         order by seq limit 200`,
       [c.req.param('cellId'), status ?? null]
     )
-    return c.json({ data: { ops: list.map(mapOp) } })
+    return c.json({ data: { ops: filterOpsForApiKey(c, 'd1', list).map(mapOp) } })
   })
 
   app.post('/api/v1/cells/:cellId/cell-ops', async (c) => {
@@ -127,6 +128,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
+    requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     for (const key of SCOPE_PAYLOAD_KEYS) {
       if (key in body.payload) {
         throw new VrtControlError(400, `payload.${key} is server-managed — use the scoped endpoint`)
@@ -162,12 +164,12 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     const status = c.req.query('status')
     const list = await rows(
       deps,
-      `select id, seq, worker_id, resource_key, kind, status, result, error, expires_at, created_at
+      `select id, seq, worker_id, resource_key, kind, payload, status, result, error, expires_at, created_at
          from plane_cell_ops where cell_id=$1 and ($2::text is null or status=$2)
         order by seq limit 200`,
       [c.req.param('cellId'), status ?? null]
     )
-    return c.json({ data: { ops: list.map(mapOp) } })
+    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', list).map(mapOp) } })
   })
 
   // Unified op lookup, optionally waiting for a terminal state. Data-plane

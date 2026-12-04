@@ -14,6 +14,7 @@ import {
   rows,
   teamId,
 } from '../context.js'
+import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 
 const KV_KINDS = [
   'KV_GET',
@@ -193,6 +194,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
+    requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     if ('tenantId' in body.payload || 'namespaceId' in body.payload) {
       throw new VrtControlError(400, 'Scope fields are server-injected')
     }
@@ -222,6 +224,6 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
         order by seq desc limit 100`,
       [c.req.param('cellId'), ns.physical_id]
     )
-    return c.json({ data: { ops: list.map(mapOp) } })
+    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', list).map(mapOp) } })
   })
 }

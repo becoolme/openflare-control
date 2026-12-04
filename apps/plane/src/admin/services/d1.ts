@@ -15,6 +15,7 @@ import {
   teamId,
   withAdvisoryLocks,
 } from '../context.js'
+import { filterOpsForApiKey } from '../apiKeys.js'
 import { enqueueVrtSqlDrop } from './vrtSqlDrop.js'
 import { orderD1MigrationRows } from './d1MigrationOrder.js'
 
@@ -517,7 +518,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
          from plane_d1_ops where cell_id=$1 and database_id=$2 order by seq desc limit 100`,
       [c.req.param('cellId'), parse(databaseId, c.req.param('databaseId'))]
     )
-    return c.json({ data: { ops: list.map(mapOp) } })
+    return c.json({ data: { ops: filterOpsForApiKey(c, 'd1', list).map(mapOp) } })
   })
 }
 
