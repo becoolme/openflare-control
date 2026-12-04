@@ -3,7 +3,7 @@
 ## 2026-12-04 — 0.8.5: R2/Hyperdrive operations, opt-in Containers, installer hardening
 
 - R2 bucket detail pages now expose **Public access** and **Delete/Detach** actions. When a bucket has public hostnames attached, the object viewer shows the complete object URL for each hostname, copyable or openable in a new window, with object-key segments escaped correctly.
-- Hyperdrive configs can now be edited as one complete connection URL; origin and credentials rotate together without exposing the stored password. The detail page can also deploy a starter Worker with the Hyperdrive binding already attached.
+- Hyperdrive configs can now be edited as one complete connection URL; origin and credentials rotate together without exposing the stored password. The detail page can also deploy a starter Worker with the Hyperdrive binding already attached. libpq `sslmode`/`sslrootcert` connection parameters are preserved and rendered instead of silently dropped.
 - The all-in-one installation gains opt-in Containers support (`--enable-containers`): an isolated container-agent supervisor, digest-pinned egress interceptor, fail-closed host preflights, updater/reconcile integration, and a downgrade guard when the feature is enabled.
 - Installer and updater hardening closes secret-exposure and dry-run mutation holes, repeat-install/concurrency preflight gaps, compose healthcheck gaps, and Containers downgrade/reconcile edge cases.
 - Updates remain stable-only by default; operators can explicitly opt into the rc update channel from Console Settings. Channel switching is durable, confirmed, blocked during active rollout/edge jobs, and never silently mixes stable and rc tracks.
@@ -13,7 +13,19 @@
 - CI/e2e coverage expands across backups, queues, cron, websocket roundtrips, TLS-edge issuance, prebuilt-image installs, Containers, and browser-driven console workflows.
 - Backup download, browser CLI login, and the runtime contract pin advance documented in the subsections below also ship in this train.
 
+### Hyperdrive honors libpq `sslmode`/`sslrootcert` connection parameters
+
+Provider-issued Postgres connection strings often end in `?sslmode=require`
+or `verify-full`. Hyperdrive origins now accept the two libpq parameters the
+runtime implements: exact `sslmode` values and percent-encoded PEM content in
+`sslrootcert`. Both thread verbatim into cell render-inputs; origins without
+them render exactly as before. Unsupported, duplicated, or malformed query
+parameters are rejected at creation instead of being silently dropped. Using
+`sslmode` end-to-end requires a cell runtime with the libpq implementation;
+older runtimes fail closed only for configs that opt into those parameters.
+
 ### Worker cron "Run now" (manual trigger)
+
 
 The Cron tab of a Worker gains a per-trigger **Run now** action plus a form
 that test-fires `scheduled()` once with an arbitrary expression — Cloudflare's
