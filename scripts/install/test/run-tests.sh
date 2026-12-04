@@ -131,6 +131,7 @@ set_valid_inputs() {
   OPENFLARE_REGISTRY=ghcr.io/becoolme
   OPENFLARE_UPDATER_URL=http://updater:8790
   OPENFLARE_ENABLE_CONTAINERS=0
+  INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
   OPENFLARE_CONTAINER_RUNTIME=runsc
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=0
@@ -600,6 +601,76 @@ test_containers_enable_on_existing_install() {
     [[ $INSTALLER_DOCKER_SOCKET_GID == 998 ]]
   ) || { test_fail 'preflight rejected a ready host'; return 1; }
   set_valid_inputs
+}
+
+
+test_containers_disable_guard() {
+  test_begin 'disabling containers refuses active declarations and unknown rollback state'
+  set_valid_inputs
+  use_isolated_install_paths ctrs-disable-guard
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  printf '%s
+' 'OPENFLARE_ENABLE_CONTAINERS=1' >"$OPENFLARE_ENV_FILE"
+  OPENFLARE_ENABLE_CONTAINERS=0
+  INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
+
+  if (
+    edge_plane_api_request() {
+      EDGE_PLANE_RC=0 EDGE_PLANE_STATUS=200
+      EDGE_PLANE_BODY='{"data":{"containers":[{"workerId":"team-1:nginx-worker"}]}}'
+      return 0
+    }
+    containers_disable_guard_or_die
+  ) >/dev/null 2>"$TEST_TMP/ctrs-guard-active.err"; then
+    test_fail 'disable guard accepted an active container declaration'
+    return 1
+  fi
+  grep -Fq 'E_CONTAINERS_ROLLBACK_WORKERS' "$TEST_TMP/ctrs-guard-active.err" || {
+    test_fail "unexpected active-declaration error: $(cat "$TEST_TMP/ctrs-guard-active.err")"
+    return 1
+  }
+
+  if ! (
+    edge_plane_api_request() {
+      EDGE_PLANE_RC=0 EDGE_PLANE_STATUS=200
+      EDGE_PLANE_BODY='{"data":{"containers":[]}}'
+      return 0
+    }
+    containers_disable_guard_or_die
+  ) >/dev/null 2>"$TEST_TMP/ctrs-guard-empty.err"; then
+    test_fail "disable guard rejected an empty container projection: $(cat "$TEST_TMP/ctrs-guard-empty.err")"
+    return 1
+  fi
+
+  if (
+    edge_plane_api_request() {
+      EDGE_PLANE_RC=7 EDGE_PLANE_STATUS=000 EDGE_PLANE_ERROR='connection refused' EDGE_PLANE_BODY=''
+      return 7
+    }
+    containers_disable_guard_or_die
+  ) >/dev/null 2>"$TEST_TMP/ctrs-guard-unknown.err"; then
+    test_fail 'disable guard accepted an unknown container projection'
+    return 1
+  fi
+  grep -Fq 'E_CONTAINERS_ROLLBACK_UNKNOWN' "$TEST_TMP/ctrs-guard-unknown.err" || {
+    test_fail "unexpected unknown-state error: $(cat "$TEST_TMP/ctrs-guard-unknown.err")"
+    return 1
+  }
+
+  if ! (
+    INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=1
+    edge_plane_api_request() { return 99; }
+    containers_disable_guard_or_die
+  ) >/dev/null 2>"$TEST_TMP/ctrs-guard-override.err"; then
+    test_fail "explicit disaster-recovery override did not bypass the plane query: $(cat "$TEST_TMP/ctrs-guard-override.err")"
+    return 1
+  fi
+  grep -Fq 'CONTAINERS_DISABLE_WITH_ACTIVE_WORKERS' "$TEST_TMP/ctrs-guard-override.err" || {
+    test_fail 'explicit disaster-recovery override did not emit a warning'
+    return 1
+  }
+  set_valid_inputs
+  INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
 }
 
 test_containers_preflight_fails_closed() {
@@ -4134,6 +4205,7 @@ main() {
   test_containers_inputs_env_and_compose
   test_containers_preflight_fails_closed
   test_containers_enable_on_existing_install
+  test_containers_disable_guard
   test_reconfigure_fallback_and_precedence
   test_release_upgrade_bypass_guard
   test_legacy_checkout_env_migration_imports_values_and_preserves_secrets

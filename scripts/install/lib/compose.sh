@@ -274,6 +274,58 @@ compose_remove_disabled_feature_services_or_die() {
 # deployed Container Workers keep their versions but can no longer start a
 # container. Tenant containers the supervisor started are left for the
 # operator to inspect and remove.
+
+# Disabling containers removes the runtime wiring for every team. The plane
+# projection already knows exactly which ACTIVE worker versions still declare
+# containers; when even one exists, the fail-closed renderer can stop the
+# whole team rather than only that worker. Query that projection before the
+# env rewrite. If the plane cannot answer, the safe default is still refusal;
+# the explicit disaster-recovery flag is the only bypass.
+containers_disable_guard_or_die() {
+  local rc body
+
+  [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 0 ]] || return 0
+  [[ -f $OPENFLARE_ENV_FILE ]] || return 0
+  if dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_ENABLE_CONTAINERS; then
+    [[ $DOTENV_VALUE == 1 ]] || return 0
+  else
+    rc=$?
+    [[ $rc == 1 ]] || die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate active OPENFLARE_ENABLE_CONTAINERS entries"
+    return 0
+  fi
+
+  if [[ ${INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS:-0} == 1 ]]; then
+    log_warn 'CONTAINERS_DISABLE_WITH_ACTIVE_WORKERS: operator explicitly accepted team-wide worker outage risk'
+    return 0
+  fi
+
+  if [[ -z ${SECRET_PLANE_ADMIN_TOKEN:-} ]]; then
+    if dotenv_get "$OPENFLARE_ENV_FILE" PLANE_ADMIN_TOKEN; then
+      SECRET_PLANE_ADMIN_TOKEN=$DOTENV_VALUE
+      register_secret_value "$SECRET_PLANE_ADMIN_TOKEN"
+    else
+      rc=$?
+      [[ $rc == 1 ]] || die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate active PLANE_ADMIN_TOKEN entries"
+    fi
+  fi
+
+  edge_plane_api_request GET '/api/v1/cells/local/containers' || true
+  if [[ $EDGE_PLANE_RC != 0 || $EDGE_PLANE_STATUS != 200 ]]; then
+    die_unavailable 'E_CONTAINERS_ROLLBACK_UNKNOWN'       "cannot verify whether active workers still declare containers before disabling them ($(edge_plane_failure_detail)); refusing rollback. Restore the plane API and retry, delete/redeploy the Container workers, or use --disable-containers-with-active-workers only as a deliberate disaster-recovery override"
+  fi
+
+  body=$EDGE_PLANE_BODY
+  case $body in
+    *'"containers":[]'*)
+      return 0
+      ;;
+    *'"containers":[{'*)
+      die_input 'E_CONTAINERS_ROLLBACK_WORKERS'         'active worker versions still declare containers; disabling containers can stop every worker in their team. Delete those workers or activate versions without containers first, or use --disable-containers-with-active-workers only if you deliberately accept the outage'
+      ;;
+  esac
+  die_unavailable 'E_CONTAINERS_ROLLBACK_UNKNOWN'     'plane container projection returned a malformed response; refusing rollback because active container workers cannot be ruled out'
+}
+
 compose_warn_leftover_tenant_containers() {
   local leftovers
   leftovers=$(installer_controlled_docker ps -a --filter 'name=^workerd-' --format '{{.Names}}' 2>/dev/null || true)

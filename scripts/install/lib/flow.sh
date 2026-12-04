@@ -323,6 +323,7 @@ installer_main() {
   installer_prompt_missing_inputs
   validate_input_configuration
   assert_release_version_matches_existing_or_die
+  containers_disable_guard_or_die
   preflight_platform_gate
 
   if [[ $INSTALLER_SKIP_DNS_CHECK == 1 ]]; then
