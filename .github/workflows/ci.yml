@@ -20,6 +20,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm format:check
+      - run: pnpm check:version
       - run: pnpm run typecheck
       - run: pnpm --filter openflare-updater test
       - run: pnpm --filter openflare-git-runner test
