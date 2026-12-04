@@ -82,19 +82,35 @@ the grant family as compromised and revokes descendant tokens as well.
 Clients registered with `client_secret_basic` must use the HTTP Basic
 authorization header at the token/revocation endpoints; a body `client_secret`
 is deliberately not accepted as a second authentication method. Client ID
-metadata documents must be small HTTPS JSON documents whose `client_id` exactly
-matches the fetch URL. The plane rejects direct loopback/private/link-local
-metadata targets and does not follow redirects.
+metadata documents must be small (16 KiB or less) HTTPS JSON documents whose
+`client_id` exactly matches the fetch URL. The plane does not follow redirects.
+Its production fetch path resolves DNS inside the connect-time lookup used for
+the actual TLS connection and requires every answer to be globally routable,
+which closes the validate-then-fetch DNS-rebinding race. Direct non-public IP literals,
+loopback/private/link-local/ULA/multicast/transition/documented non-global
+ranges, common internal suffixes, oversized responses and slow responses are
+rejected. This is defense in depth, not a replacement for egress policy: a
+hostile public server is still an arbitrary remote endpoint chosen by the
+client identifier.
 
 ## Configuration
 
-| Variable                        | Default   | Meaning                                                                                                                      |
-| ------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `PLANE_MCP_ENABLED`             | `1`       | Set to `0` to disable `/mcp` and the OAuth endpoints.                                                                        |
-| `PLANE_MCP_PUBLIC_URL`          | unset     | Externally visible MCP endpoint URL. When set it must end in `/mcp`; access-token audience validation uses this exact value. |
-| `PLANE_MCP_ALLOWED_ORIGINS`     | empty     | Comma-separated additional browser origins allowed to call `/mcp`.                                                           |
-| `PLANE_MCP_ACCESS_TOKEN_TTL_S`  | `3600`    | OAuth access-token lifetime (60–86400 seconds).                                                                              |
-| `PLANE_MCP_REFRESH_TOKEN_TTL_S` | `2592000` | Absolute refresh-grant lifetime. Rotation does not extend it.                                                                |
+| Variable                                         | Default   | Meaning                                                                                                                      |
+| ------------------------------------------------ | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `PLANE_MCP_ENABLED`                              | `1`       | Set to `0` to disable `/mcp` and the OAuth endpoints.                                                                        |
+| `PLANE_MCP_PUBLIC_URL`                           | unset     | Externally visible MCP endpoint URL. When set it must end in `/mcp`; access-token audience validation uses this exact value. |
+| `PLANE_MCP_ALLOWED_ORIGINS`                      | empty     | Comma-separated additional browser origins allowed to call `/mcp`.                                                           |
+| `PLANE_MCP_ACCESS_TOKEN_TTL_S`                   | `3600`    | OAuth access-token lifetime (60–86400 seconds).                                                                              |
+| `PLANE_MCP_REFRESH_TOKEN_TTL_S`                  | `2592000` | Absolute refresh-grant lifetime. Rotation does not extend it.                                                                |
+| `PLANE_MCP_RATE_LIMIT_WINDOW_MS`                 | `60000`   | Fixed-window size for MCP/OAuth IP rate limits.                                                                              |
+| `PLANE_MCP_REGISTER_RATE_LIMIT`                  | `20`      | Dynamic-registration requests per client IP per window.                                                                      |
+| `PLANE_MCP_AUTHORIZE_RATE_LIMIT`                 | `60`      | Authorization endpoint requests per client IP per window.                                                                    |
+| `PLANE_MCP_TOKEN_RATE_LIMIT`                     | `120`     | Token endpoint requests per client IP per window.                                                                            |
+| `PLANE_MCP_REVOKE_RATE_LIMIT`                    | `60`      | Revocation endpoint requests per client IP per window.                                                                       |
+| `PLANE_MCP_RATE_LIMIT`                           | `240`     | `/mcp` requests per client IP per window, including invalid-token attempts.                                                  |
+| `PLANE_MCP_TRUST_PROXY`                          | unset     | Set to `1` only when the plane is exclusively behind a trusted proxy that overwrites `X-Forwarded-For`.                      |
+| `PLANE_MCP_SANDBOX_MAX_CONCURRENT`               | `4`       | Global concurrent QuickJS tool executions (1–128).                                                                           |
+| `PLANE_MCP_SANDBOX_MAX_CONCURRENT_PER_PRINCIPAL` | `2`       | Concurrent QuickJS tool executions per delegated management principal; cannot exceed the global limit.                       |
 
 Without `PLANE_MCP_PUBLIC_URL`, browser-originated MCP requests are limited to
 loopback origins. This avoids trusting a DNS-rebinding attacker merely because
@@ -109,6 +125,18 @@ form accepts management credentials. Example behind HTTPS ingress:
 ```sh
 PLANE_MCP_PUBLIC_URL=https://plane.example.com/mcp
 ```
+
+Rate limits use the direct socket peer by default. If the plane sits behind a
+reverse proxy, either enforce additional limits at that proxy or set
+`PLANE_MCP_TRUST_PROXY=1` only when every request passes through a proxy that
+overwrites (rather than merely forwards) `X-Forwarded-For`. Enabling it on an
+open listener lets clients choose their own rate-limit bucket. When it is
+disabled, spoofed forwarding headers are ignored.
+
+The fixed in-process windows are protection against accidental abuse and small
+single-source attacks. They are not a substitute for ingress/WAF limits: a
+distributed attack can still create many client registrations or requests from
+many IPs, and OAuth client rows currently have no expiry.
 
 ## MCP transport notes
 
@@ -125,14 +153,25 @@ Notifications and responses receive `202 Accepted`. Batch JSON-RPC is rejected
 because this server has no protocol-level session or response-correlation
 state. `GET /mcp` and `DELETE /mcp` return 405; this endpoint does not keep a
 standalone SSE stream open. Supported protocol versions are `2025-03-26`,
-`2025-06-18` and `2025-11-25` for basic request/response usage.
+`2025-06-18` and `2025-11-25` for basic request/response usage. Unsupported
+versions receive HTTP 400 with JSON-RPC error code `-32022` and the supported
+version list. The newer `2026-07-28` transport is intentionally not advertised
+yet; accepting it without its per-request `_meta`/header semantics would be a
+false compatibility claim.
 
 ## Operational limits
 
 - Tool code: 64 KiB.
 - Search timeout: 5 seconds.
-- Execute timeout: 15 seconds.
+- Execute timeout: 15 seconds. QuickJS currently runs on the Node.js event-loop
+  thread, so a guest CPU loop can still block the process until the interrupt
+  deadline. The concurrency and rate limits bound repetition but do not make
+  this a hard isolation boundary; workers/threaded execution remains future
+  hardening for hostile multi-tenant use.
 - Execute calls at most 32 management API requests per tool invocation.
+- At most 4 concurrent QuickJS executions process-wide and 2 per delegated
+  principal by default; additional calls queue (up to 64 waiters) rather than
+  each allocating another VM.
 - At most 128 unresolved sandbox host bridge operations (requests/sleeps) per
   tool invocation.
 - Management request bodies: at most 1 MiB (the management API's own limit).

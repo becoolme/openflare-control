@@ -1,6 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import type { LookupAddress } from 'node:dns'
 import { lookup } from 'node:dns/promises'
-import { isIP } from 'node:net'
+import { request as httpsRequest } from 'node:https'
+import { isIP, type LookupFunction } from 'node:net'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { z } from 'zod'
@@ -14,13 +16,34 @@ import {
   type McpPrincipalDeps,
 } from './principal.js'
 
+export type McpDnsLookup = (
+  hostname: string,
+  options: { all: true; verbatim?: boolean }
+) => Promise<LookupAddress[]>
+
+export interface McpRateLimitConfig {
+  windowMs: number
+  registerPerWindow: number
+  authorizePerWindow: number
+  tokenPerWindow: number
+  revokePerWindow: number
+  mcpPerWindow: number
+}
+
 export interface McpOauthConfig {
   enabled: boolean
   publicUrl?: string
   allowedOrigins: string[]
   accessTokenTtlS: number
   refreshTokenTtlS: number
+  /** Test transport override. Production uses the pinned HTTPS implementation. */
   fetch?: typeof fetch
+  /** Test DNS override used to exercise egress validation without network access. */
+  dnsLookup?: McpDnsLookup
+  trustProxy?: boolean
+  rateLimit?: Partial<McpRateLimitConfig>
+  sandboxMaxConcurrent?: number
+  sandboxMaxConcurrentPerPrincipal?: number
 }
 
 export interface OAuthTokenRecord {
@@ -44,6 +67,49 @@ const MCP_SCOPE = 'mcp'
 const CLIENT_ID_LENGTH = /^mcp_client_[0-9a-f]{24}$/
 const PUBLIC_GRANT_TYPES = ['authorization_code', 'refresh_token']
 const PUBLIC_RESPONSE_TYPES = ['code']
+const DEFAULT_RATE_LIMIT: McpRateLimitConfig = {
+  windowMs: 60_000,
+  registerPerWindow: 20,
+  authorizePerWindow: 60,
+  tokenPerWindow: 120,
+  revokePerWindow: 60,
+  mcpPerWindow: 240,
+}
+
+export class FixedWindowRateLimiter {
+  private readonly buckets = new Map<string, { count: number; resetAt: number }>()
+
+  hit(key: string, limit: number, windowMs: number): boolean {
+    const now = Date.now()
+    const current = this.buckets.get(key)
+    if (!current || current.resetAt <= now) {
+      this.buckets.set(key, { count: 1, resetAt: now + windowMs })
+    } else {
+      current.count += 1
+      if (current.count > limit) return false
+    }
+    if (this.buckets.size > 4096) {
+      for (const [bucket, entry] of this.buckets) {
+        if (entry.resetAt <= now) this.buckets.delete(bucket)
+      }
+      while (this.buckets.size > 4096) {
+        const oldest = this.buckets.keys().next().value
+        if (!oldest) break
+        this.buckets.delete(oldest)
+      }
+    }
+    return true
+  }
+}
+
+export function clientIp(c: Context, config: McpOauthConfig): string {
+  if (config.trustProxy) {
+    const forwarded = c.req.header('x-forwarded-for')?.split(',', 1)[0]?.trim()
+    if (forwarded && isIP(unbracketIpLiteral(forwarded))) return unbracketIpLiteral(forwarded)
+  }
+  const environment = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
+  return environment?.incoming?.socket?.remoteAddress ?? 'local'
+}
 
 const escapeHtml = (value: string): string =>
   value
@@ -223,6 +289,7 @@ async function dynamicClient(
 }
 
 function validClientMetadataDocumentUrl(clientId: string): boolean {
+  if (clientId.length > 2048) return false
   try {
     const url = new URL(clientId)
     if (
@@ -246,10 +313,51 @@ function validClientMetadataDocumentUrl(clientId: string): boolean {
   }
 }
 
+function unbracketIpLiteral(hostname: string): string {
+  return hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname
+}
+
+function ipv4Hextets(address: string): [number, number] | null {
+  const parts = address.split('.').map((part) => Number(part))
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255))
+    return null
+  const [a = 0, b = 0, c = 0, d = 0] = parts
+  return [(a << 8) | b, (c << 8) | d]
+}
+
+function ipv6Hextets(input: string): number[] | null {
+  if (input.includes('%')) return null
+  let address = input.toLowerCase()
+  const lastColon = address.lastIndexOf(':')
+  const lastPart = address.slice(lastColon + 1)
+  if (lastPart.includes('.')) {
+    const ipv4 = ipv4Hextets(lastPart)
+    if (!ipv4) return null
+    address = `${address.slice(0, lastColon + 1)}${ipv4[0].toString(16)}:${ipv4[1].toString(16)}`
+  }
+  const sides = address.split('::')
+  if (sides.length > 2) return null
+  const parseSide = (side: string): number[] =>
+    side.length === 0
+      ? []
+      : side.split(':').map((part) => {
+          if (!/^[0-9a-f]{1,4}$/.test(part)) return -1
+          return Number.parseInt(part, 16)
+        })
+  const left = parseSide(sides[0] ?? '')
+  const right = parseSide(sides[1] ?? '')
+  if (left.includes(-1) || right.includes(-1)) return null
+  if (sides.length === 1) return left.length === 8 ? left : null
+  const missing = 8 - left.length - right.length
+  if (missing < 1) return null
+  return [...left, ...Array.from({ length: missing }, () => 0), ...right]
+}
+
 function globallyRoutableIp(address: string): boolean {
-  const version = isIP(address)
+  const normalizedAddress = unbracketIpLiteral(address)
+  const version = isIP(normalizedAddress)
   if (version === 4) {
-    const parts = address.split('.').map((part) => Number(part))
+    const parts = normalizedAddress.split('.').map((part) => Number(part))
     const [a = 0, b = 0] = parts
     return !(
       a === 0 ||
@@ -261,47 +369,113 @@ function globallyRoutableIp(address: string): boolean {
       (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) ||
       (a === 192 && b === 0 && [0, 2].includes(parts[2] ?? -1)) ||
+      (a === 192 && b === 31 && parts[2] === 196) ||
+      (a === 192 && b === 52 && parts[2] === 193) ||
       (a === 192 && b === 88 && parts[2] === 99) ||
+      (a === 192 && b === 175 && parts[2] === 48) ||
       (a === 198 && (b === 18 || b === 19)) ||
       (a === 198 && b === 51 && parts[2] === 100) ||
       (a === 203 && b === 0 && parts[2] === 113)
     )
   }
   if (version === 6) {
-    const normalized = address.toLowerCase()
-    const firstHextet = Number.parseInt(normalized.split(':', 1)[0] || '0', 16)
-    const linkLocal = firstHextet >= 0xfe80 && firstHextet <= 0xfebf
+    const hextets = ipv6Hextets(normalizedAddress)
+    if (!hextets) return false
+    const [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0] = hextets
+    const ipv4Mapped = a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0xffff
+    // IANA global unicast is 2000::/3. Requiring it is deliberately stricter
+    // than merely rejecting a few local ranges and fail-closes transition,
+    // benchmarking, documentation, NAT64 and future non-unicast encodings.
+    if ((a & 0xe000) !== 0x2000) return false
     return !(
-      normalized === '::' ||
-      normalized === '::1' ||
-      normalized.startsWith('fc') ||
-      normalized.startsWith('fd') ||
-      linkLocal ||
-      normalized.startsWith('ff') ||
-      normalized.startsWith('::ffff:') ||
-      normalized.startsWith('2001:db8:')
+      hextets.every((part) => part === 0) ||
+      (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0 && g === 0 && h === 1) ||
+      ipv4Mapped ||
+      (a & 0xfe00) === 0xfc00 ||
+      (a & 0xffc0) === 0xfe80 ||
+      (a & 0xff00) === 0xff00 ||
+      (a === 0x0064 && b === 0xff9b) ||
+      a === 0x2002 ||
+      (a === 0x2001 && b === 0) ||
+      (a === 0x2001 && b === 0x0002) ||
+      (a === 0x2001 && (b & 0xfff0) === 0x0020) ||
+      (a === 0x2001 && b === 0x0db8)
     )
   }
   return false
 }
 
-async function resolvesGloballyRoutable(hostname: string): Promise<boolean> {
-  const literal = isIP(hostname)
-  if (literal) return globallyRoutableIp(hostname)
+function internalHostname(hostname: string): boolean {
   const lower = hostname.toLowerCase()
-  if (
+  return (
     lower === 'localhost' ||
     lower.endsWith('.localhost') ||
     lower.endsWith('.internal') ||
+    lower.endsWith('.local') ||
     lower.endsWith('.lan') ||
     lower.endsWith('.home.arpa')
   )
-    return false
+}
+
+async function resolvesGloballyRoutable(hostname: string, resolve: McpDnsLookup): Promise<boolean> {
+  const literal = unbracketIpLiteral(hostname)
+  if (isIP(literal)) return globallyRoutableIp(literal)
+  if (internalHostname(literal)) return false
   try {
-    const addresses = await lookup(hostname, { all: true, verbatim: true })
+    const addresses = await resolve(literal, { all: true, verbatim: true })
     return addresses.length > 0 && addresses.every((entry) => globallyRoutableIp(entry.address))
   } catch {
     return false
+  }
+}
+
+/**
+ * DNS lookup used by the production CIMD transport. Validating inside the
+ * connect-time lookup callback is the important property: unlike a validate-
+ * then-fetch sequence, attacker-controlled DNS cannot answer with a public IP
+ * for validation and a private IP for the actual connection.
+ */
+export function createCimdPinnedLookup(resolve: McpDnsLookup): LookupFunction {
+  return (hostname, _options, callback) => {
+    const literal = unbracketIpLiteral(hostname)
+    const literalVersion = isIP(literal)
+    if (literalVersion) {
+      if (globallyRoutableIp(literal)) callback(null, literal, literalVersion)
+      else callback(new Error('CIMD IP literal is not globally routable'), '', 0)
+      return
+    }
+    if (internalHostname(literal)) {
+      callback(new Error('CIMD hostname is internal'), '', 0)
+      return
+    }
+    void resolve(literal, { all: true, verbatim: true }).then(
+      (addresses) => {
+        if (
+          addresses.length === 0 ||
+          !addresses.every((entry) => globallyRoutableIp(entry.address))
+        ) {
+          callback(new Error('CIMD hostname resolves to a non-public address'), '', 0)
+          return
+        }
+        const selected = addresses.find((entry) => entry.family === 4) ?? addresses[0]
+        if (!selected) {
+          callback(new Error('CIMD hostname has no usable address'), '', 0)
+          return
+        }
+        if (_options.all) {
+          const allCallback = callback as unknown as (
+            error: null,
+            addresses: LookupAddress[]
+          ) => void
+          allCallback(null, [selected])
+        } else {
+          callback(null, selected.address, selected.family)
+        }
+      },
+      (error) => {
+        callback(error instanceof Error ? error : new Error(String(error)), '', 0)
+      }
+    )
   }
 }
 
@@ -326,27 +500,105 @@ async function limitedResponseText(response: Response, maxBytes: number): Promis
   return new TextDecoder().decode(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))))
 }
 
+function pinnedCimdFetch(
+  clientId: string,
+  resolve: McpDnsLookup,
+  maxBytes: number,
+  timeoutMs: number
+): Promise<{ status: number; text: string } | null> {
+  return new Promise((resolvePromise) => {
+    let finished = false
+    let outerTimeout: NodeJS.Timeout | undefined
+    const finish = (value: { status: number; text: string } | null) => {
+      if (finished) return
+      finished = true
+      if (outerTimeout) clearTimeout(outerTimeout)
+      resolvePromise(value)
+    }
+    let request: ReturnType<typeof httpsRequest>
+    try {
+      request = httpsRequest(
+        clientId,
+        {
+          method: 'GET',
+          agent: false,
+          lookup: createCimdPinnedLookup(resolve),
+          headers: { accept: 'application/json', 'accept-encoding': 'identity' },
+        },
+        (response) => {
+          const status = response.statusCode ?? 0
+          if (status < 200 || status >= 300) {
+            response.resume()
+            finish(null)
+            return
+          }
+          const declared = Number(response.headers['content-length'] ?? '0')
+          if (Number.isFinite(declared) && declared > maxBytes) {
+            response.destroy()
+            finish(null)
+            return
+          }
+          const chunks: Buffer[] = []
+          let total = 0
+          response.on('data', (chunk: Buffer) => {
+            if (finished) return
+            total += chunk.byteLength
+            if (total > maxBytes) {
+              response.destroy()
+              finish(null)
+              return
+            }
+            chunks.push(chunk)
+          })
+          response.on('end', () => {
+            finish({ status, text: Buffer.concat(chunks).toString('utf8') })
+          })
+          response.on('error', () => finish(null))
+        }
+      )
+    } catch {
+      finish(null)
+      return
+    }
+    outerTimeout = setTimeout(() => {
+      request.destroy(new Error('CIMD fetch timed out'))
+      finish(null)
+    }, timeoutMs)
+    outerTimeout.unref?.()
+    request.setTimeout(timeoutMs, () => {
+      request.destroy(new Error('CIMD fetch timed out'))
+    })
+    request.on('error', () => finish(null))
+    request.end()
+  })
+}
+
 async function cimdClient(
   config: McpOauthConfig,
   clientId: string
 ): Promise<RegisteredClient | null> {
   if (!validClientMetadataDocumentUrl(clientId)) return null
-  const fetcher = config.fetch ?? fetch
-  // CIMD intentionally causes the authorization server to fetch a client-
-  // controlled URL. Restrict the egress target before doing so; the DNS check
-  // is not a complete rebinding proof, but it prevents direct loopback,
-  // RFC1918, link-local and obvious internal-name use.
-  if (!config.fetch && !(await resolvesGloballyRoutable(new URL(clientId).hostname))) return null
+  const resolver = config.dnsLookup ?? lookup
+  let text: string
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 5000)
   try {
-    const response = await fetcher(clientId, {
-      signal: controller.signal,
-      redirect: 'error',
-      headers: { accept: 'application/json' },
-    })
-    if (!response.ok) return null
-    const text = await limitedResponseText(response, 16 * 1024)
+    if (config.fetch) {
+      // The fetch override exists for deterministic tests. It is still behind
+      // the same public-IP preflight; production does not use this path.
+      if (!(await resolvesGloballyRoutable(new URL(clientId).hostname, resolver))) return null
+      const response = await config.fetch(clientId, {
+        signal: controller.signal,
+        redirect: 'error',
+        headers: { accept: 'application/json' },
+      })
+      if (!response.ok) return null
+      text = await limitedResponseText(response, 16 * 1024)
+    } else {
+      const fetched = await pinnedCimdFetch(clientId, resolver, 16 * 1024, 5000)
+      if (!fetched) return null
+      text = fetched.text
+    }
     const metadata = clientMetadataSchema.safeParse(JSON.parse(text))
     if (!metadata.success || validateClientMetadata(metadata.data)) return null
     if (metadata.data.client_id !== clientId || !metadata.data.client_name) return null
@@ -386,7 +638,7 @@ async function resolveClient(
 
 function oauthJsonError(
   c: Context,
-  status: 400 | 401,
+  status: 400 | 401 | 429,
   error: string,
   description: string,
   authenticate?: string
@@ -529,6 +781,9 @@ function constantTimeSecretEqual(got: string, expectedHash: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
+const dateValue = (value: unknown): Date =>
+  value instanceof Date ? value : new Date(String(value))
+
 function mapTokenRow(row: Record<string, unknown>): OAuthTokenRecord {
   return {
     accessTokenHash: String(row.access_token_hash),
@@ -541,9 +796,9 @@ function mapTokenRow(row: Record<string, unknown>): OAuthTokenRecord {
     principalCredential: row.principal_credential ? String(row.principal_credential) : null,
     credentialFingerprint: String(row.credential_fingerprint),
     authorizationCodeHash: row.authorization_code_hash ? String(row.authorization_code_hash) : null,
-    accessTokenExpiresAt: new Date(String(row.access_token_expires_at)),
-    refreshTokenExpiresAt: new Date(String(row.refresh_token_expires_at)),
-    revokedAt: row.revoked_at ? new Date(String(row.revoked_at)) : null,
+    accessTokenExpiresAt: dateValue(row.access_token_expires_at),
+    refreshTokenExpiresAt: dateValue(row.refresh_token_expires_at),
+    revokedAt: row.revoked_at ? dateValue(row.revoked_at) : null,
     replacedByHash: row.replaced_by_hash ? String(row.replaced_by_hash) : null,
   }
 }
@@ -744,6 +999,15 @@ async function revokeTokenChain(deps: McpPrincipalDeps, accessTokenHash: string)
 
 export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): Hono {
   const app = new Hono()
+  const rateLimits = { ...DEFAULT_RATE_LIMIT, ...config.rateLimit }
+  const rateLimiter = new FixedWindowRateLimiter()
+  const rateLimitExceeded = (c: Context, bucket: string, limit: number): Response | null => {
+    if (rateLimiter.hit(`${bucket}:${clientIp(c, config)}`, limit, rateLimits.windowMs)) {
+      return null
+    }
+    c.header('retry-after', String(Math.ceil(rateLimits.windowMs / 1000)))
+    return oauthJsonError(c, 429, 'temporarily_unavailable', 'too many OAuth requests')
+  }
 
   app.use('*', async (c, next) => {
     c.header('cache-control', 'no-store')
@@ -805,6 +1069,8 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
   app.get('/.well-known/openid-configuration', authorizationServerMetadata)
 
   app.post('/oauth/register', async (c) => {
+    const limited = rateLimitExceeded(c, 'register', rateLimits.registerPerWindow)
+    if (limited) return limited
     let body: unknown
     try {
       body = await readJson(c, 16 * 1024)
@@ -878,6 +1144,8 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
   })
 
   const authorize = async (c: Context) => {
+    const limited = rateLimitExceeded(c, 'authorize', rateLimits.authorizePerWindow)
+    if (limited) return limited
     const urls = oauthUrls(c.req.url, config)
     let input: URLSearchParams
     if (c.req.method === 'GET') input = new URL(c.req.url).searchParams
@@ -1002,6 +1270,8 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
   app.post('/oauth/authorize', authorize)
 
   app.post('/oauth/token', async (c) => {
+    const limited = rateLimitExceeded(c, 'token', rateLimits.tokenPerWindow)
+    if (limited) return limited
     let form: URLSearchParams
     try {
       form = await readForm(c)
@@ -1254,6 +1524,8 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
   })
 
   app.post('/oauth/revoke', async (c) => {
+    const limited = rateLimitExceeded(c, 'revoke', rateLimits.revokePerWindow)
+    if (limited) return limited
     let form: URLSearchParams
     try {
       form = await readForm(c)

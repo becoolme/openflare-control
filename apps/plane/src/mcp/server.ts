@@ -3,7 +3,9 @@ import type { Context } from 'hono'
 import type { ManagementCatalog } from './catalog.js'
 import {
   bearerChallenge,
+  clientIp,
   delegatedCredential,
+  FixedWindowRateLimiter,
   lookupAccessToken,
   oauthUrls,
   type McpOauthConfig,
@@ -21,6 +23,80 @@ const MAX_EXECUTE_REQUESTS = 32
 const MAX_RESPONSE_BYTES = 512 * 1024
 const EXECUTE_TIMEOUT_MS = 15_000
 const SEARCH_TIMEOUT_MS = 5_000
+const SANDBOX_QUEUE_LIMIT = 64
+
+class SandboxConcurrencyLimiter {
+  private active = 0
+  private readonly perPrincipal = new Map<string, number>()
+  private readonly queue: { key: string; resolve: () => void }[] = []
+
+  constructor(
+    private readonly maxConcurrent: number,
+    private readonly maxPerPrincipal: number
+  ) {
+    if (!Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 128) {
+      throw new Error('sandboxMaxConcurrent must be an integer between 1 and 128')
+    }
+    if (
+      !Number.isSafeInteger(maxPerPrincipal) ||
+      maxPerPrincipal < 1 ||
+      maxPerPrincipal > maxConcurrent
+    ) {
+      throw new Error(
+        'sandboxMaxConcurrentPerPrincipal must be an integer between 1 and sandboxMaxConcurrent'
+      )
+    }
+  }
+
+  private tryAcquire(key: string): boolean {
+    const count = this.perPrincipal.get(key) ?? 0
+    if (this.active >= this.maxConcurrent || count >= this.maxPerPrincipal) return false
+    this.active += 1
+    this.perPrincipal.set(key, count + 1)
+    return true
+  }
+
+  private pump(): void {
+    for (let index = 0; index < this.queue.length; index += 1) {
+      const waiter = this.queue[index]!
+      if (!this.tryAcquire(waiter.key)) continue
+      this.queue.splice(index, 1)
+      waiter.resolve()
+      index -= 1
+    }
+  }
+
+  async acquire(key: string): Promise<() => void> {
+    if (this.queue.length === 0 && this.tryAcquire(key)) return this.releaseFor(key)
+    if (this.queue.length >= SANDBOX_QUEUE_LIMIT) {
+      throw new SandboxError('sandbox execution queue is full')
+    }
+    await new Promise<void>((resolve) => this.queue.push({ key, resolve }))
+    return this.releaseFor(key)
+  }
+
+  private releaseFor(key: string): () => void {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.active -= 1
+      const count = (this.perPrincipal.get(key) ?? 1) - 1
+      if (count <= 0) this.perPrincipal.delete(key)
+      else this.perPrincipal.set(key, count)
+      this.pump()
+    }
+  }
+
+  async run<T>(key: string, operation: () => Promise<T>): Promise<T> {
+    const release = await this.acquire(key)
+    try {
+      return await operation()
+    } finally {
+      release()
+    }
+  }
+}
 
 interface JsonRpcMessage {
   jsonrpc?: unknown
@@ -446,16 +522,19 @@ async function callTool(
   catalog: ManagementCatalog,
   catalogJson: string,
   token: OAuthTokenRecord,
-  deps: McpPrincipalDeps
+  deps: McpPrincipalDeps,
+  runSandbox: <T>(operation: () => Promise<T>) => Promise<T>
 ): Promise<unknown> {
   if (name === 'search') {
     const parsed = validateCodeInput(input)
     if ('error' in parsed) throw new SandboxError(parsed.error)
-    const value = await runInQuickJsSandbox({
-      code: parsed.code,
-      catalogJson,
-      timeoutMs: SEARCH_TIMEOUT_MS,
-    })
+    const value = await runSandbox(() =>
+      runInQuickJsSandbox({
+        code: parsed.code,
+        catalogJson,
+        timeoutMs: SEARCH_TIMEOUT_MS,
+      })
+    )
     return toolResult(value, parsed.truncate)
   }
 
@@ -468,15 +547,17 @@ async function callTool(
       }
     }
     const credential = delegatedCredential(deps, token)
-    const value = await runInQuickJsSandbox({
-      code: parsed.code,
-      openflareRequest: makeManagementRequester(adminApp, credential),
-      globals: {
-        ...(typeof input.cell_id === 'string' ? { cell_id: input.cell_id } : {}),
-        ...(typeof input.team_id === 'string' ? { team_id: input.team_id } : {}),
-      },
-      timeoutMs: EXECUTE_TIMEOUT_MS,
-    })
+    const value = await runSandbox(() =>
+      runInQuickJsSandbox({
+        code: parsed.code,
+        openflareRequest: makeManagementRequester(adminApp, credential),
+        globals: {
+          ...(typeof input.cell_id === 'string' ? { cell_id: input.cell_id } : {}),
+          ...(typeof input.team_id === 'string' ? { team_id: input.team_id } : {}),
+        },
+        timeoutMs: EXECUTE_TIMEOUT_MS,
+      })
+    )
     return toolResult(value, parsed.truncate)
   }
 
@@ -533,6 +614,15 @@ export function createMcpApp(
 ): Hono {
   const app = new Hono()
   const catalogJson = JSON.stringify(catalog)
+  const sandboxLimiter = new SandboxConcurrencyLimiter(
+    config.sandboxMaxConcurrent ?? 4,
+    config.sandboxMaxConcurrentPerPrincipal ?? 2
+  )
+  const mcpRateLimiter = new FixedWindowRateLimiter()
+  const mcpRateWindowMs = config.rateLimit?.windowMs ?? 60_000
+  const mcpPerWindow = config.rateLimit?.mcpPerWindow ?? 240
+  const runSandbox = <T>(token: OAuthTokenRecord, operation: () => Promise<T>): Promise<T> =>
+    sandboxLimiter.run(`${token.principalType}:${token.principalId}`, operation)
 
   app.options('/mcp', (c) => {
     applyCors(c, config)
@@ -546,6 +636,10 @@ export function createMcpApp(
     applyCors(c, config)
     c.header('cache-control', 'no-store')
     if (!validOrigin(c, config)) return c.text('forbidden origin', 403)
+    if (!mcpRateLimiter.hit(`mcp:${clientIp(c, config)}`, mcpPerWindow, mcpRateWindowMs)) {
+      c.header('retry-after', String(Math.ceil(mcpRateWindowMs / 1000)))
+      return c.json({ error: 'rate_limited', error_description: 'too many MCP requests' }, 429)
+    }
     const token = await authenticateMcp(c, deps, config)
     if (token instanceof Response) return token
     return handler(token)
@@ -560,7 +654,13 @@ export function createMcpApp(
         return c.text('Accept must include application/json and text/event-stream', 406)
       const protocolVersion = c.req.header('mcp-protocol-version')
       if (protocolVersion && !SUPPORTED_PROTOCOL_VERSIONS.includes(protocolVersion)) {
-        return c.text('unsupported MCP-Protocol-Version', 400)
+        return c.json(
+          jsonRpcError(null, -32022, 'Unsupported protocol version', {
+            supported: SUPPORTED_PROTOCOL_VERSIONS,
+            requested: protocolVersion,
+          }),
+          400
+        )
       }
       const contentType = c.req.header('content-type') ?? ''
       if (!contentType.toLowerCase().startsWith('application/json'))
@@ -632,7 +732,16 @@ export function createMcpApp(
         return c.json(
           jsonRpcResult(
             message.id,
-            await callTool(parsed.name, parsed.input, adminApp, catalog, catalogJson, token, deps)
+            await callTool(
+              parsed.name,
+              parsed.input,
+              adminApp,
+              catalog,
+              catalogJson,
+              token,
+              deps,
+              (operation) => runSandbox(token, operation)
+            )
           )
         )
       } catch (error) {

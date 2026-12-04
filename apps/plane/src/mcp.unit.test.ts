@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createAdminApp } from './admin/index.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
-import { createOAuthApp } from './mcp/oauth.js'
+import { createCimdPinnedLookup, createOAuthApp } from './mcp/oauth.js'
 import { truncateResponse } from './mcp/truncate.js'
 import { runInQuickJsSandbox } from './mcp/sandbox.js'
 
@@ -189,6 +189,7 @@ describe('OAuth client ID metadata documents', () => {
     allowedOrigins: [],
     accessTokenTtlS: 3600,
     refreshTokenTtlS: 86400,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
   }
   const clientId = 'https://client.example.com/oauth/client.json'
   const redirectUri = 'http://127.0.0.1:39200/callback'
@@ -202,11 +203,16 @@ describe('OAuth client ID metadata documents', () => {
       resource: 'http://localhost/mcp',
     })
 
-  const appWithMetadata = (metadata: unknown, fetchImpl?: typeof fetch) =>
+  const appWithMetadata = (
+    metadata: unknown,
+    fetchImpl?: typeof fetch,
+    dnsLookup?: typeof config.dnsLookup
+  ) =>
     createOAuthApp(
       { pool: pool as never, adminToken: 'x'.repeat(32), secrets },
       {
         ...config,
+        ...(dnsLookup ? { dnsLookup } : {}),
         fetch:
           fetchImpl ??
           ((async () =>
@@ -257,6 +263,10 @@ describe('OAuth client ID metadata documents', () => {
       'https://client.example.com/oauth/../client.json',
       'https://client.example.com/oauth/client.json?version=1',
       'http://client.example.com/oauth/client.json',
+      'https://127.0.0.1/oauth/client.json',
+      'https://[::1]/oauth/client.json',
+      'https://localhost/oauth/client.json',
+      'https://metadata.internal/oauth/client.json',
     ]) {
       const response = await app.request(`/oauth/authorize?${authorizationQuery(id)}`)
       expect(response.status).toBe(400)
@@ -270,6 +280,70 @@ describe('OAuth client ID metadata documents', () => {
     }) as typeof fetch)
     const response = await oversized.request(`/oauth/authorize?${authorizationQuery()}`)
     expect(response.status).toBe(400)
+  })
+
+  it('rejects private DNS answers before fetching client metadata', async () => {
+    let fetches = 0
+    const countingFetch = (async () => {
+      fetches += 1
+      return new Response('{}', { status: 200 })
+    }) as typeof fetch
+    const app = appWithMetadata(
+      {
+        client_id: clientId,
+        client_name: 'private DNS test client',
+        redirect_uris: [redirectUri],
+      },
+      countingFetch,
+      async () => [
+        { address: '93.184.216.34', family: 4 },
+        { address: '10.0.0.8', family: 4 },
+      ]
+    )
+    const response = await app.request(`/oauth/authorize?${authorizationQuery()}`)
+    expect(response.status).toBe(400)
+    expect(fetches).toBe(0)
+  })
+
+  it('does not accept redirect responses as client metadata', async () => {
+    const redirectingFetch = (async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: 'https://client.example.com/elsewhere.json' },
+      })) as typeof fetch
+    const app = appWithMetadata({}, redirectingFetch)
+    const response = await app.request(`/oauth/authorize?${authorizationQuery()}`)
+    expect(response.status).toBe(400)
+  })
+
+  it('revalidates DNS answers inside the pinned connect-time lookup', async () => {
+    const callLookup = (lookupFn: ReturnType<typeof createCimdPinnedLookup>) =>
+      new Promise<{
+        error: NodeJS.ErrnoException | null
+        address: string | import('node:dns').LookupAddress[]
+        family?: number
+      }>((done) => {
+        lookupFn('client.example.com', {}, (error, address, family) => {
+          done({ error, address, family })
+        })
+      })
+
+    const privateAnswer = await callLookup(
+      createCimdPinnedLookup(async () => [{ address: '10.0.0.8', family: 4 }])
+    )
+    expect(privateAnswer.error?.message).toContain('non-public')
+
+    const publicAnswer = await callLookup(
+      createCimdPinnedLookup(async () => [{ address: '93.184.216.34', family: 4 }])
+    )
+    expect(publicAnswer.error).toBeNull()
+    expect(publicAnswer.address).toBe('93.184.216.34')
+    expect(publicAnswer.family).toBe(4)
+
+    const mappedLoopback = await callLookup(
+      createCimdPinnedLookup(async () => [{ address: '::ffff:127.0.0.1', family: 6 }])
+    )
+    expect(mappedLoopback.error?.message).toContain('non-public')
   })
 })
 
