@@ -224,14 +224,14 @@ watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.v
     <Teleport to="body">
       <div v-if="showSend" class="dlg-backdrop" @click.self="showSend = false">
         <div class="dlg" role="dialog" style="width: 480px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Send message to {{ queue.name }}</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px">
+          <div class="dlg-h">Send message to {{ queue.name }}</div>
+          <div class="dlg-body">
+            <label>
               <span class="muted">Body</span>
-              <textarea v-model="sendBody" rows="5" placeholder="message payload" style="width: 100%; font-family: 'Geist Mono', monospace"></textarea>
+              <textarea v-model="sendBody" rows="5" placeholder="message payload" class="mono"></textarea>
             </label>
-            <div style="display: flex; gap: 12px">
-              <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; flex: 1">
+            <div class="dlg-row">
+              <label class="dlg-field">
                 <span class="muted">Content type</span>
                 <UiSelect v-model="sendContentType">
                   <option value="text">text</option>
@@ -239,12 +239,12 @@ watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.v
                   <option value="bytes">bytes</option>
                 </UiSelect>
               </label>
-              <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; width: 130px">
+              <label class="dlg-field">
                 <span class="muted">Delay (seconds)</span>
                 <input v-model.number="sendDelay" type="number" min="0" max="86400" />
               </label>
             </div>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="showSend = false">Cancel</UiButton>
               <UiButton variant="primary" :disabled="action.pending.value || !sendBody.trim()" @click="submitSend">Publish</UiButton>
             </div>
@@ -253,10 +253,10 @@ watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.v
       </div>
       <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
         <div class="dlg" role="alertdialog" style="width: 400px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete {{ queue.name }}?</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-h">Delete {{ queue.name }}?</div>
+          <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">Undelivered messages are lost. Producer and consumer bindings break. This cannot be undone.</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete queue</UiButton>
             </div>

@@ -208,7 +208,7 @@ async function copyId() {
           <tr v-else-if="listState === 'error'"><td colspan="4" style="padding: 16px; color: var(--err)">{{ listNote }}</td></tr>
           <tr v-else-if="keys.length === 0 && !nextCursor"><td colspan="4" class="muted" style="padding: 16px">No keys{{ appliedPrefix ? ` with prefix "${appliedPrefix}"` : '' }}.</td></tr>
           <tr v-for="k in keys" :key="k.name">
-            <td><a href="#" class="mono" style="color: var(--link)" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
+            <td><a href="#" class="row-link" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
             <td class="num dim" style="text-align: right"><UiNum :value="k.bytes" kind="bytes" /></td>
             <td class="sm">{{ k.expiration ? new Date(k.expiration * 1000).toLocaleString() : '—' }}</td>
             <td style="text-align: right">
@@ -224,12 +224,14 @@ async function copyId() {
     <Teleport to="body">
       <div v-if="viewing" class="dlg-backdrop" @click.self="viewing = null">
         <div class="dlg" role="dialog" style="width: 520px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600" class="mono">{{ viewing.key }}</div>
-          <div style="padding: 16px 18px">
-            <p v-if="viewing.expiresAtMs">Expires {{ new Date(viewing.expiresAtMs).toLocaleString() }}</p>
-            <pre v-if="viewing.metadata !== undefined">Metadata {{ JSON.stringify(viewing.metadata, null, 2) }}</pre>
-            <pre class="mono" style="background: var(--s2); padding: 12px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; max-height: 320px; overflow-y: auto">{{ viewing.value }}</pre>
-            <div style="display: flex; justify-content: flex-end; margin-top: 12px">
+          <div class="dlg-h"><span class="mono">{{ viewing.key }}</span></div>
+          <div class="dlg-body">
+            <pre class="dlg-pre mono">{{ viewing.value }}</pre>
+            <dl v-if="viewing.expiresAtMs || viewing.metadata !== undefined" class="dlg-meta">
+              <template v-if="viewing.expiresAtMs"><dt>Expires</dt><dd>{{ new Date(viewing.expiresAtMs).toLocaleString() }}</dd></template>
+              <template v-if="viewing.metadata !== undefined"><dt>Metadata</dt><dd><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ JSON.stringify(viewing.metadata, null, 2) }}</pre></dd></template>
+            </dl>
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="viewing = null">Close</UiButton>
             </div>
           </div>
@@ -239,27 +241,31 @@ async function copyId() {
 
     <Teleport to="body">
       <div v-if="bulkMode" class="dlg-backdrop" @click.self="bulkMode = null">
-        <form class="dlg" role="dialog" style="display:grid;gap:12px;padding:18px" @submit.prevent="submitBulk">
-          <strong>{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</strong>
-          <label>{{ bulkMode === 'write' ? 'Entries (JSON)' : 'Keys to delete (JSON)' }}
-            <textarea v-model="bulkText" class="inp mono" rows="6" required :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" />
-          </label>
-          <div><UiButton type="button" @click="bulkMode = null">Cancel</UiButton>
-            <UiButton type="submit" variant="primary" :disabled="action.pending.value">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</UiButton></div>
-        </form>
+        <div class="dlg" role="dialog" style="width: 520px">
+          <div class="dlg-h">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</div>
+          <form class="dlg-body" @submit.prevent="submitBulk">
+            <label>{{ bulkMode === 'write' ? 'Entries (JSON)' : 'Keys to delete (JSON)' }}
+              <textarea v-model="bulkText" class="inp mono" rows="8" required :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" />
+            </label>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="bulkMode = null">Cancel</UiButton>
+              <UiButton type="submit" variant="primary" :disabled="action.pending.value">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</UiButton>
+            </div>
+          </form>
+        </div>
       </div>
     </Teleport>
     <!-- add key dialog -->
     <Teleport to="body">
       <div v-if="addOpen" class="dlg-backdrop" @click.self="addOpen = false">
         <div class="dlg" role="dialog" style="width: 480px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Add key</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitAdd">
-            <input v-model="addKey" required placeholder="key name" autofocus class="mono" />
-            <label>TTL (seconds) <input v-model="ttl" type="number" min="60" step="1" class="inp"></label>
-            <label>Metadata (JSON) <textarea v-model="metadata" class="inp" /></label>
-            <textarea v-model="addValue" placeholder="value" rows="6" class="mono" />
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+          <div class="dlg-h">Add key</div>
+          <form class="dlg-body" @submit.prevent="submitAdd">
+            <label>Key <input v-model="addKey" required placeholder="key name" autofocus class="inp mono" /></label>
+            <label>Value <textarea v-model="addValue" placeholder="value" rows="6" class="inp mono" /></label>
+            <label>TTL (seconds) <input v-model="ttl" type="number" min="60" step="1" class="inp" placeholder="No expiry"></label>
+            <label>Metadata (JSON) <textarea v-model="metadata" class="inp mono" rows="2" placeholder='{"owner": "team-a"}' /></label>
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="addOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Write key</UiButton>
             </div>

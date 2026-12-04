@@ -226,12 +226,12 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
       <Teleport to="body">
         <div v-if="rotateOpen" class="dlg-backdrop" @click.self="rotateOpen = false">
           <div class="dlg" role="dialog" style="width: 420px">
-            <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">{{ hd.credentialConfigured ? 'Rotate' : 'Set' }} credentials · {{ hd.name }}</div>
-            <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="rotate">
-              <input v-model="rotationUser" placeholder="database username" autocomplete="off" required maxlength="128" autofocus />
-              <input v-model="rotationPassword" placeholder="database password" type="password" autocomplete="new-password" required maxlength="1024" />
-              <p class="muted" style="font-size: 12.5px; margin: 0">Replaces the stored credentials. Bound Workers pick them up on the next render.</p>
-              <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-h">{{ hd.credentialConfigured ? 'Rotate' : 'Set' }} credentials · {{ hd.name }}</div>
+            <form class="dlg-body" @submit.prevent="rotate">
+              <label>Database username <input v-model="rotationUser" class="inp" placeholder="database username" autocomplete="off" required maxlength="128" autofocus /></label>
+              <label>Database password <input v-model="rotationPassword" class="inp" placeholder="database password" type="password" autocomplete="new-password" required maxlength="1024" /></label>
+              <p class="dlg-hint">Replaces the stored credentials. Bound Workers pick them up on the next render.</p>
+              <div class="dlg-acts">
                 <UiButton variant="secondary" type="button" @click="rotateOpen = false">Cancel</UiButton>
                 <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save credentials</UiButton>
               </div>
@@ -240,13 +240,13 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         </div>
         <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
           <div class="dlg" role="alertdialog" style="width: 400px">
-            <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete {{ hd.name }}?</div>
-            <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+            <div class="dlg-h">Delete {{ hd.name }}?</div>
+            <div class="dlg-body">
               <p class="muted" style="font-size: 13px; margin: 0">
                 <template v-if="workers && workers.length">{{ workers.length }} Worker(s) still bind this config — deletion will be refused until those versions are gone.</template>
                 <template v-else>Workers bound to this config lose database connectivity. This cannot be undone.</template>
               </p>
-              <div style="display: flex; justify-content: flex-end; gap: 8px">
+              <div class="dlg-acts">
                 <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
                 <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete</UiButton>
               </div>

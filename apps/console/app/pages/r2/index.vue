@@ -324,27 +324,31 @@ async function removeDomain(hostname: string) {
     <Teleport to="body">
       <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
         <div class="dlg" role="dialog" aria-label="Create bucket" style="width: min(420px, 100%)">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create bucket</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <label class="control-field">Bucket name <input v-model="createName" placeholder="my-bucket" autofocus required /></label>
+          <div class="dlg-h">Create bucket</div>
+          <form class="dlg-body" @submit.prevent="submitCreate">
+            <label>Bucket name <input v-model="createName" class="inp mono" placeholder="my-bucket" autofocus required /></label>
 
-            <label class="control-field">Backend <UiSelect v-model="backendType" aria-label="Backend"><option value="default">Cell default</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></UiSelect></label>
+            <label>Backend <UiSelect v-model="backendType" aria-label="Backend"><option value="default">Cell default</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></UiSelect></label>
             <template v-if="backendType!=='default'">
-              <label class="control-field">Remote bucket <input v-model.trim="remote.bucket" required></label>
-              <label class="control-field">Prefix <input v-model.trim="remote.prefix" placeholder="Automatic"></label>
-              <label v-if="backendType==='s3'">AWS region <input v-model.trim="remote.region" required></label>
+              <div class="dlg-row">
+                <label class="dlg-field">Remote bucket <input v-model.trim="remote.bucket" class="inp" required></label>
+                <label class="dlg-field">Prefix <input v-model.trim="remote.prefix" class="inp" placeholder="Automatic"></label>
+              </div>
+              <label v-if="backendType==='s3'">AWS region <input v-model.trim="remote.region" class="inp" required></label>
               <template v-else>
-                <label class="control-field">Account ID <input v-model.trim="remote.accountId" pattern="[0-9a-f]{32}" required></label>
-                <label class="control-field">Jurisdiction <UiSelect v-model="remote.jurisdiction"><option v-for="j in ['default','eu','us','fedramp']" :key="j">{{ j }}</option></UiSelect></label>
+                <label>Account ID <input v-model.trim="remote.accountId" class="inp mono" pattern="[0-9a-f]{32}" required></label>
+                <label>Jurisdiction <UiSelect v-model="remote.jurisdiction"><option v-for="j in ['default','eu','us','fedramp']" :key="j">{{ j }}</option></UiSelect></label>
               </template>
-              <label class="control-field">Access Key ID <input v-model="remote.accessKeyId" autocomplete="off" required></label>
-              <label class="control-field">Secret Access Key <input v-model="remote.secretAccessKey" type="password" autocomplete="new-password" required></label>
-              <label class="chk"><input v-model="writeTest" type="checkbox">Test write and cleanup</label>
-              <UiButton type="button" :disabled="testing || !remote.bucket || !remote.accessKeyId || !remote.secretAccessKey" @click="testDraft">Test connection</UiButton>
-              <output v-if="probeMessage" role="status">{{ probeMessage }}</output>
+              <label>Access Key ID <input v-model="remote.accessKeyId" class="inp mono" autocomplete="off" required></label>
+              <label>Secret Access Key <input v-model="remote.secretAccessKey" class="inp" type="password" autocomplete="new-password" required></label>
+              <div class="probe">
+                <label class="chk"><input v-model="writeTest" type="checkbox">Test write and cleanup</label>
+                <UiButton type="button" variant="secondary" size="sm" :disabled="testing || !remote.bucket || !remote.accessKeyId || !remote.secretAccessKey" @click="testDraft">Test connection</UiButton>
+              </div>
+              <output v-if="probeMessage" role="status" class="probe-out">{{ probeMessage }}</output>
             </template>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || testing">Create</UiButton>
             </div>
@@ -355,10 +359,10 @@ async function removeDomain(hostname: string) {
     <Teleport to="body">
       <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
         <div class="dlg" role="alertdialog" style="width: 400px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">{{ rowMenu.item?.backend ? 'Detach' : 'Delete' }} {{ rowMenu.item?.bucket_name }}?</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-h">{{ rowMenu.item?.backend ? 'Detach' : 'Delete' }} {{ rowMenu.item?.bucket_name }}?</div>
+          <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">{{ rowMenu.item?.backend ? 'Detach this bucket and keep the remote objects.' : 'Delete this bucket?' }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ rowMenu.item?.backend ? 'Detach' : 'Delete' }}</UiButton>
             </div>
@@ -366,21 +370,31 @@ async function removeDomain(hostname: string) {
         </div>
       </div>
     </Teleport>
-    <Teleport to="body"><div v-if="rotate" class="dlg-backdrop"><form class="dlg proxy-rotate" role="dialog" @submit.prevent="probe(rotate,true)">
-      <strong>Rotate credentials · {{ rotate.bucket_name }}</strong>
-      <label class="control-field">Access Key ID <input v-model="remote.accessKeyId" required autocomplete="off"></label>
-      <label class="control-field">Secret Access Key <input v-model="remote.secretAccessKey" required type="password" autocomplete="new-password"></label>
-      <p v-if="action.error.value">{{ action.error.value }}</p>
-      <UiButton type="button" @click="rotate=null">Cancel</UiButton><UiButton type="submit" :disabled="action.pending.value">Test and rotate</UiButton>
-    </form></div></Teleport>
+    <Teleport to="body">
+      <div v-if="rotate" class="dlg-backdrop" @click.self="rotate = null">
+        <div class="dlg" role="dialog" aria-label="Rotate credentials" style="width: min(440px, 100%)">
+          <div class="dlg-h">Rotate credentials · {{ rotate.bucket_name }}</div>
+          <form class="dlg-body proxy-rotate" @submit.prevent="probe(rotate, true)">
+            <label>Access Key ID <input v-model="remote.accessKeyId" class="inp mono" required autocomplete="off"></label>
+            <label>Secret Access Key <input v-model="remote.secretAccessKey" class="inp" required type="password" autocomplete="new-password"></label>
+            <p class="dlg-hint">The new keys are probed with a write test before they replace the stored ones.</p>
+            <p v-if="action.error.value" style="color: var(--err); font-size: 12.5px">{{ action.error.value }}</p>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="rotate = null">Cancel</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value">Test and rotate</UiButton>
+            </div>
+          </form>
+        </div>
+      </div>
+    </Teleport>
     <Teleport to="body">
       <div v-if="publicAccess" class="dlg-backdrop" @click.self="publicAccess = null">
         <div class="dlg" role="dialog" aria-label="Public access" style="width: min(480px, 100%)">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Public access · {{ publicAccess.bucket_name }}</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
-            <label class="chk" style="display: flex; align-items: center; gap: 8px"><input type="checkbox" :checked="publicAccess.public_access" :disabled="publicBusy" @change="togglePublic(($event.target as HTMLInputElement).checked)">Public access</label>
+          <div class="dlg-h">Public access · {{ publicAccess.bucket_name }}</div>
+          <div class="dlg-body">
+            <label class="chk"><input type="checkbox" :checked="publicAccess.public_access" :disabled="publicBusy" @change="togglePublic(($event.target as HTMLInputElement).checked)">Public access</label>
             <div>
-              <div class="muted" style="font-size: 12.5px; margin-bottom: 8px">Domains</div>
+              <div style="color: var(--t2); font-size: 12.5px; font-weight: 500; margin-bottom: 6px">Domains</div>
               <div v-if="!publicAccess.domains?.length" class="muted" style="font-size: 13px; padding: 6px 0">No domains attached.</div>
               <div v-for="d in publicAccess.domains ?? []" :key="d" style="display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--b1)">
                 <span class="mono" style="flex: 1; font-size: 13px">{{ d }}</span>
@@ -391,7 +405,7 @@ async function removeDomain(hostname: string) {
                 <UiButton type="submit" variant="secondary" :disabled="publicBusy">Add</UiButton>
               </form>
             </div>
-            <div style="display: flex; justify-content: flex-end"><UiButton variant="secondary" @click="publicAccess = null">Close</UiButton></div>
+            <div class="dlg-acts"><UiButton variant="secondary" @click="publicAccess = null">Close</UiButton></div>
           </div>
         </div>
       </div>
@@ -401,5 +415,27 @@ async function removeDomain(hostname: string) {
 
 <style scoped>
 .dlg { max-height: calc(100dvh - 32px); overflow-y: auto; }
-.proxy-rotate {display:grid;gap:12px;padding:18px}
+.probe {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.probe .chk {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--t1);
+  font-size: 13px;
+  font-weight: 400;
+}
+.probe-out {
+  padding: 8px 10px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
 </style>

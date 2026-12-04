@@ -515,21 +515,20 @@ onMounted(() => {
     <Teleport to="body">
       <div v-if="overlays.isOpen('create')" class="dlg-backdrop" @click.self="overlays.close('create')">
         <div class="dlg" role="dialog" aria-label="Create worker" style="width: 440px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create worker</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+          <div class="dlg-h">Create worker</div>
+          <form class="dlg-body" @submit.prevent="submitCreate">
+            <label>
               <span class="muted">Worker name</span>
               <input
                 v-model="createName"
-                class="inp"
-                style="padding: 8px 10px; color: inherit; font: inherit; height: auto"
+                class="mono"
                 placeholder="my-worker"
                 autofocus
               />
             </label>
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+            <label>
               <span class="muted">Source</span>
-              <UiSelect v-model="createTemplate" aria-label="Source" style="height: 36px">
+              <UiSelect v-model="createTemplate" aria-label="Source">
                 <option v-for="t in templates" :key="t.key" :value="t.key" :disabled="!!templateUnavailable(t)">{{ t.title }} — {{ templateUnavailable(t) ?? t.blurb }}</option>
                 <option value="git">GitHub repository</option>
               </UiSelect>
@@ -541,16 +540,16 @@ onMounted(() => {
               <div v-if="gitLoadError" role="alert">{{ gitLoadError }} <UiButton size="sm" @click="loadInstallations">Retry</UiButton></div>
               <NuxtLink v-else-if="!installId" to="/settings#github">Manage GitHub installations</NuxtLink>
               <GitSourcePicker v-if="installId" :installation-id="installId" @select="gitSource = $event" />
-              <span v-if="gitSource" class="mono dim">Commit {{ gitSource.commitSha.slice(0, 12) }}</span>
+              <span v-if="gitSource" class="dlg-hint mono">Commit {{ gitSource.commitSha.slice(0, 12) }}</span>
               <label>Root directory <input v-model="gitDirectory"></label>
               <label>Install command <input v-model="gitInstallCommand"></label>
               <label>Build command <input v-model="gitBuildCommand"></label>
               <GitBuildVariables v-model="gitBuildEnvironment" />
             </template>
-            <p v-else class="muted" style="font-size: 12px; margin: 0">Creates the worker in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span> and deploys the template code immediately.</p>
+            <p v-else class="dlg-hint">Creates the worker in team <span class="mono">{{ activeTeam }}</span> on cell <span class="mono">{{ activeCell }}</span> and deploys the template code immediately.</p>
             <p v-if="activeCellDraining" style="color: var(--err); font-size: 12.5px; margin: 0">Cell <span class="mono">{{ activeCell }}</span> is draining — the plane will refuse new worker placement until it is activated again.</p>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="overlays.close('create')">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || (createTemplate === 'git' && !gitSource)">{{ createTemplate === 'git' ? 'Create and queue build' : action.pending.value ? 'Deploying…' : 'Create and deploy' }}</UiButton>
             </div>
@@ -563,10 +562,10 @@ onMounted(() => {
     <Teleport to="body">
       <div v-if="overlays.isOpen('confirmDelete')" class="dlg-backdrop" @click.self="overlays.close('confirmDelete')">
         <div class="dlg" role="alertdialog" aria-label="Delete worker" style="width: 400px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete {{ deleteTarget?.name }}?</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-h">Delete {{ deleteTarget?.name }}?</div>
+          <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="overlays.close('confirmDelete')">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : 'Delete worker' }}</UiButton>
             </div>
