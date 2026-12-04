@@ -359,14 +359,23 @@ async function pollJob(jobId: string) {
       pollError.value = null
       job.value = found.job
       if (found.job.status === 'SUCCEEDED') {
-        toasts.ok(`platform updated to ${found.job.targetVersion}`)
+        // edge-mode jobs are not platform upgrades: nothing was updated, so
+        // the toast and the celebration must name the switch instead.
+        if (found.job.kind === 'edge-mode') {
+          toasts.ok(`edge mode switched to ${found.job.edgeModeTarget}`)
+        } else {
+          toasts.ok(`platform updated to ${found.job.targetVersion}`)
+        }
         maybeCelebrateUpdate(found.job)
         stopPolling()
         await refreshStatus()
         return
       }
       if (found.job.status === 'FAILED' || found.job.status === 'INTERRUPTED') {
-        toasts.err(found.job.error ?? `update ${found.job.status.toLowerCase()}`)
+        toasts.err(
+          found.job.error ??
+            `${found.job.kind === 'edge-mode' ? 'edge mode switch' : 'update'} ${found.job.status.toLowerCase()}`
+        )
         stopPolling()
         await refreshStatus()
         return
@@ -390,8 +399,11 @@ function celebratedKey(jobId: string) {
   return `openflare-update-celebrated-${jobId}`
 }
 
-function maybeCelebrateUpdate(found: { id: string; status: string }) {
+function maybeCelebrateUpdate(found: { id: string; status: string; kind?: string }) {
   if (found.status !== 'SUCCEEDED') return
+  // the celebration is platform-upgrade only — an edge-mode switch neither
+  // recreates the console nor needs the reload prompt
+  if (found.kind === 'edge-mode') return
   try {
     if (window.localStorage.getItem(celebratedKey(found.id))) return
   } catch {
