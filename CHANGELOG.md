@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-12-04 — 0.9.0: OAuth-protected MCP meta-tools, age-encrypted backups
+
+- The control plane gains an **OAuth-protected MCP endpoint** exposing exactly two meta-tools, `search` and `execute`. `search` queries a catalog generated from the live management API routes plus `docs/management-api.md`; `execute` runs model-written JavaScript in a QuickJS sandbox with no network, filesystem, process, or ambient host access, invoking the management API in-process through a tightly constrained bridge. OAuth grants delegate to existing management credentials — admin token, API keys, member credentials, worker tokens — whose scopes stay the authorization authority and whose liveness is re-checked on every MCP token use. See the MCP subsection below and `docs/mcp.md`.
+- Backup artifacts can now be **encrypted at rest with age** (`--backup-age-recipients` / `BACKUP_AGE_RECIPIENTS`): the tar stream is piped through age so plaintext never touches disk, recipients hold only public keys (an identity pasted by mistake is rejected loudly), plaintext staging is mode-0700 and swept at startup, `restore.sh` decrypts through host age or a pinned alpine container, and the console shows a red alert when the newest backup of an encrypted deployment is unencrypted.
+- Console dialogs are consolidated into a single `UiDialog` implementation — 37 handwritten modal shells across 23 files replaced by one accessible primitive (teleport, backdrop, click-outside, role, aria-modal, width). Browser e2e coverage closes the audited gaps: queues HTTP pull consumers, edge-mode switching, hyperdrive detail operations, container multi-owner conflicts, settings channel switching. The new coverage caught a real bug: an edge-mode switch used to toast "platform updated" and arm the upgrade celebration although nothing was upgraded — fixed.
+- The runtime contract pin advances to a cell runtime with the cron manual-run executor and libpq `sslmode`/`sslrootcert` render support announced in 0.8.5.
+
+### MCP meta-tools (`search` + `execute`)
+
+AI agents that operate an OpenFlare deployment authenticate to
+`POST /mcp` with an OAuth access token. The authorization server implements
+authorization-code flow with mandatory PKCE S256, dynamic client registration,
+client ID metadata documents, resource/audience binding, refresh-token
+rotation with reuse-family revocation, token revocation, and RFC 6750/9728
+challenges. Replay and race edges are closed: authorization-code replay
+revokes every grant minted from that code including rotated descendants,
+concurrent refresh rotation has exactly one winner and treats the loser as
+reuse evidence, and revocation is bound to the issuing client.
+
+`execute` never exposes credentials to model-written code: the bridge injects
+the delegated bearer server-side, constrains paths to `/api/v1/`, caps
+request count, body and response sizes, and strips `set-cookie` headers. The
+sandbox enforces a 64 KiB code limit, a 32 MiB memory ceiling and a hard
+wall-clock deadline; host-side bridge operations are capped independently.
+The transport is intentionally stateless JSON-response Streamable HTTP.
+
+### age-encrypted backups
+
+Operators who off-site their backup artifacts can encrypt them to one or more
+age recipients at install time or later. The data key never exists on the
+host: `BACKUP_AGE_RECIPIENTS` accepts only `age1…` public keys, and an
+identity file pasted by mistake fails validation instead of silently
+encrypting to a key the host could decrypt. Encryption streams — `tar` pipes
+into `age` inside the backup-runner — so plaintext artifacts never hit disk,
+and the `.work-<job>` staging directory (mode 0700) is swept at startup
+rather than trusting last run's cleanup. `restore.sh` decrypts through the
+host `age` binary when present or a digest-pinned alpine container otherwise.
+The console backup card shows a red alert when the newest artifact of an
+encrypted deployment is plaintext, which is the detectable signature of a
+partially failed encryption rollout.
+
 ## 2026-12-04 — 0.8.5: R2/Hyperdrive operations, opt-in Containers, installer hardening
 
 - R2 bucket detail pages now expose **Public access** and **Delete/Detach** actions. When a bucket has public hostnames attached, the object viewer shows the complete object URL for each hostname, copyable or openable in a new window, with object-key segments escaped correctly.
