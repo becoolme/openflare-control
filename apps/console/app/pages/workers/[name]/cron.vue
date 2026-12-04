@@ -121,10 +121,16 @@ async function runNow(target: string, body: Record<string, unknown>) {
       // the run-closing cron log lands asynchronously; refresh the column.
       setTimeout(() => void loadLast(), 2_000)
     } else if (op.status === 'FAILED') {
+      // 'unknown op kind' is what a cell whose runtime predates manual-trigger
+      // support acks — say so plainly instead of echoing the wire error.
+      const detail = op.error ?? 'unknown error'
       setRun(target, {
         phase: 'failed',
         tone: 'err',
-        message: `execution failed — ${op.error ?? 'unknown error'}`,
+        message:
+          detail === 'unknown op kind'
+            ? 'execution failed — this cell’s runtime does not support manual cron triggers yet'
+            : `execution failed — ${detail}`,
       })
     } else if (op.status === 'EXPIRED') {
       setRun(target, {

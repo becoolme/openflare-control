@@ -1007,6 +1007,17 @@ describe.skipIf(!run)('workers browser e2e', () => {
       await page.getByText('1 schedule').waitFor()
       await page.getByRole('button', { name: 'Run five now' }).click()
       await page.getByText('execution failed — worker.undeployed').waitFor()
+
+      // a cell whose runtime predates manual triggers acks 'unknown op kind' —
+      // the page translates that wire error into plain language
+      fakeCell.on('CRON_RUN', () => ({ status: 'FAILED', error: 'unknown op kind' }))
+      await page.getByLabel('Test cron expression').fill('*/5 * * * *')
+      await page.getByRole('button', { name: 'Run expression' }).click()
+      await page
+        .getByText(
+          'execution failed — this cell’s runtime does not support manual cron triggers yet'
+        )
+        .waitFor()
     } finally {
       await page.context().close()
     }
