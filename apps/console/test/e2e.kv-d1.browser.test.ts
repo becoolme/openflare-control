@@ -336,7 +336,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     const viewer = page.getByRole('dialog')
     await shown(viewer.getByText('hello kv ✓'))
     expect(await viewer.textContent()).toContain('"owner": "qa"')
-    await shown(viewer.getByText(/^Expires /))
+    await shown(viewer.getByText('Expires', { exact: true }))
     const get = opsOf('KV_GET', (op) => op.payload.namespaceId === physical)
     expect(get.at(-1)!.payload).toEqual({ key: 'greeting', tenantId: team, namespaceId: physical })
     await viewer.getByRole('button', { name: 'Close' }).click()
@@ -597,7 +597,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     // raw json viewer of the last result
     await page.getByRole('link', { name: 'raw json' }).click()
     const viewer = page.getByRole('dialog', { name: 'Value viewer' })
-    await shown(viewer.getByText('raw query result'))
+    await shown(viewer.getByText('Raw query result'))
     const raw = JSON.parse((await viewer.locator('pre').textContent())!)
     expect(raw).toEqual(envelope([{ nine: 9 }]))
     await viewer.getByRole('button', { name: 'Close' }).click()
