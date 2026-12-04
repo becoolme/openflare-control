@@ -93,6 +93,17 @@ export async function pruneRetention(
   assets?: AssetStore
 ): Promise<RetentionReport> {
   await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
+  // OAuth rows are useful audit state after expiry/revocation, but the sealed
+  // delegated management credential is not. Clear it independently of the
+  // configured retention windows; grant rows themselves remain inspectable.
+  await pool.query(
+    `update plane_oauth_authorization_codes set principal_credential=null
+     where principal_credential is not null and (used_at is not null or expires_at<=now())`
+  )
+  await pool.query(
+    `update plane_oauth_tokens set principal_credential=null
+     where principal_credential is not null and (revoked_at is not null or refresh_token_expires_at<=now())`
+  )
   let gitStageLogsDeleted = 0
   let logsDeleted = 0
   if (cfg.logRetentionDays > 0) {

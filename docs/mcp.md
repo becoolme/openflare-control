@@ -41,8 +41,9 @@ a `resource_metadata` URL. Discovery endpoints are:
 - `GET /.well-known/openid-configuration` (compatibility alias)
 
 The plane implements OAuth authorization-code flow with mandatory PKCE S256,
-refresh-token rotation, revocation, dynamic client registration and the client
-ID metadata document form of public client identification:
+refresh-token rotation and reuse detection, revocation, dynamic client
+registration and the client ID metadata document form of public client
+identification:
 
 - `POST /oauth/register`
 - `GET|POST /oauth/authorize`
@@ -58,10 +59,25 @@ management middleware as the delegated credential. API-key scope denials,
 member team restrictions, worker-token restrictions, expiry and revocation are
 preserved.
 
-Management credentials are encrypted with `PLANE_SECRETS_KEY` before being
-stored in OAuth grant rows. Access/refresh tokens and authorization codes are
-stored only as SHA-256 hashes. Token use re-checks that the underlying
-management credential is still active. The master token itself is not stored.
+Non-master management credentials are encrypted with `PLANE_SECRETS_KEY`
+before being stored in OAuth grant rows. Access/refresh tokens and
+authorization codes themselves are stored only as SHA-256 hashes. Consumed
+authorization codes have their delegated credential material cleared
+immediately; revoked/expired token rows have it cleared by the maintenance
+sweep. Token use re-checks that the underlying management credential is still
+active. The master token itself is not stored.
+
+Refresh rotation preserves the original absolute refresh-grant expiry. Rotation
+updates are conditional so concurrent use of one refresh token has exactly one
+winner. If an already rotated refresh token is reused later, the plane treats
+the grant family as compromised and revokes descendant tokens as well.
+
+Clients registered with `client_secret_basic` must use the HTTP Basic
+authorization header at the token/revocation endpoints; a body `client_secret`
+is deliberately not accepted as a second authentication method. Client ID
+metadata documents must be small HTTPS JSON documents whose `client_id` exactly
+matches the fetch URL. The plane rejects direct loopback/private/link-local
+metadata targets and does not follow redirects.
 
 ## Configuration
 
@@ -80,7 +96,8 @@ omit `Origin` and are unaffected. Production/browser deployments should set the
 public URL or an explicit origin allowlist.
 
 `PLANE_MCP_PUBLIC_URL` should be the URL clients actually use, including the
-public scheme. Example behind HTTPS ingress:
+public scheme. Non-loopback HTTP URLs are rejected because the authorization
+form accepts management credentials. Example behind HTTPS ingress:
 
 ```sh
 PLANE_MCP_PUBLIC_URL=https://plane.example.com/mcp
@@ -111,8 +128,10 @@ standalone SSE stream open. Supported protocol versions are `2025-03-26`,
 - Execute calls at most 32 management API requests per tool invocation.
 - Management request bodies: at most 1 MiB (the management API's own limit).
 - Management response bodies read by the sandbox bridge: at most 512 KiB.
-- Text tool output is truncated by default at 24,000 characters; callers can
+- Text tool output is capped by default at about 24,000 characters; callers can
   set `truncate:false` for a larger but still bounded 128,000-character result.
+  Oversized JSON is shrunk structurally, so the emitted text remains valid
+  JSON with explicit `--- TRUNCATED ---` markers instead of being cut mid-token.
 
 These limits are defense in depth. They do not replace the management API's
 authorization, validation and payload translation, all of which still run for

@@ -9,8 +9,10 @@ import {
   type McpOauthConfig,
   type OAuthTokenRecord,
 } from './oauth.js'
+import { readBody } from '../admin/context.js'
 import type { McpPrincipalDeps } from './principal.js'
 import { runInQuickJsSandbox, SandboxError, type ManagementApiRequest } from './sandbox.js'
+import { truncateResponse } from './truncate.js'
 
 const JSON_RPC = '2.0'
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2025-06-18', '2025-11-25']
@@ -50,13 +52,11 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
 function serializeToolValue(value: unknown, truncate: boolean): string {
-  let text = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
-  if (text === undefined) text = 'undefined'
-  const maxCharacters = truncate ? 24_000 : 128_000
-  if (text.length > maxCharacters) {
-    return `${text.slice(0, maxCharacters)}\n… output truncated at ${maxCharacters} characters; rerun with a smaller result or selective fields`
-  }
-  return text
+  // Even an explicit truncate=false call remains bounded: this text crosses a
+  // network/API boundary and an unbounded guest result would otherwise become
+  // a memory amplification primitive. Oversized JSON is shrunk structurally,
+  // not cut mid-token, so clients can still parse it.
+  return truncateResponse(value, truncate ? 24_000 : 128_000)
 }
 
 function toolResult(value: unknown, truncate: boolean) {
@@ -119,10 +119,21 @@ function toolDefinitions() {
 function acceptsMcpJson(c: Context): boolean {
   const accept = c.req.header('accept')
   if (!accept) return false
-  return accept.split(',').some((part) => {
-    const mediaType = part.split(';', 1)[0]?.trim().toLowerCase()
-    return mediaType === 'application/json' || mediaType === '*/*' || mediaType === 'application/*'
-  })
+  const mediaTypes = accept
+    .split(',')
+    .map((part) => part.split(';', 1)[0]?.trim().toLowerCase())
+    .filter(Boolean)
+  const allows = (wanted: string) =>
+    mediaTypes.some(
+      (mediaType) =>
+        mediaType === wanted ||
+        mediaType === '*/*' ||
+        (wanted.startsWith('application/') && mediaType === 'application/*')
+    )
+  // Streamable HTTP clients are required to offer both forms. This server
+  // always chooses the JSON form, but requiring both keeps client behavior
+  // compatible with deployments that do stream progress/notifications.
+  return allows('application/json') && allows('text/event-stream')
 }
 
 function isLoopbackOrigin(origin: string): boolean {
@@ -163,6 +174,7 @@ function applyCors(c: Context, config: McpOauthConfig): void {
     'access-control-allow-headers',
     'authorization, content-type, mcp-protocol-version, mcp-session-id'
   )
+  c.header('access-control-expose-headers', 'www-authenticate, mcp-protocol-version')
   c.header('access-control-max-age', '600')
 }
 
@@ -227,25 +239,47 @@ function validatePath(path: unknown): string {
     throw new Error('request.path must be a string')
   if (!path.startsWith('/api/v1/') && path !== '/api/v1')
     throw new Error('request.path must begin with /api/v1/')
-  if (path.includes('\\') || path.includes('\0') || path.includes('..'))
+  if (
+    path.includes('\\') ||
+    path.includes('\0') ||
+    path.includes('..') ||
+    path.includes('?') ||
+    path.includes('#')
+  )
     throw new Error('request.path is not allowed')
+  try {
+    const parsed = new URL(path, 'http://openflare.internal')
+    if (parsed.pathname !== path) throw new Error('path is not canonical')
+  } catch {
+    throw new Error('request.path is not a valid URL path')
+  }
   return path
 }
 
 function queryString(query: unknown): string {
   if (query === undefined || query === null) return ''
   if (!isPlainObject(query)) throw new Error('request.query must be an object')
+  const entries = Object.entries(query)
+  if (entries.length > 64) throw new Error('request.query is limited to 64 keys')
   const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(query)) {
+  let valueCount = 0
+  for (const [key, value] of entries) {
+    if (key.length > 256) throw new Error('query keys are limited to 256 characters')
     const values = Array.isArray(value) ? value : [value]
+    if (values.length > 32) throw new Error('query arrays are limited to 32 values')
     for (const entry of values) {
       if (entry === undefined || entry === null) continue
+      valueCount += 1
+      if (valueCount > 128) throw new Error('request.query is limited to 128 values')
       if (!['string', 'number', 'boolean'].includes(typeof entry))
         throw new Error('query values must be strings, numbers or booleans')
+      if (typeof entry === 'string' && entry.length > 4096)
+        throw new Error('query values are limited to 4096 characters')
       params.append(key, String(entry))
     }
   }
   const serialized = params.toString()
+  if (serialized.length > 16 * 1024) throw new Error('request.query is too large')
   return serialized ? `?${serialized}` : ''
 }
 
@@ -253,7 +287,9 @@ function validateHeaders(headers: unknown): Record<string, string> {
   if (headers === undefined || headers === null) return { accept: 'application/json' }
   if (!isPlainObject(headers)) throw new Error('request.headers must be an object')
   const result: Record<string, string> = { accept: 'application/json' }
-  for (const [name, value] of Object.entries(headers)) {
+  const entries = Object.entries(headers)
+  if (entries.length > 32) throw new Error('request.headers is limited to 32 entries')
+  for (const [name, value] of entries) {
     const lower = name.toLowerCase()
     if (!/^[a-z0-9-]+$/.test(lower)) throw new Error(`invalid request header ${name}`)
     if (
@@ -342,11 +378,16 @@ function makeManagementRequester(adminApp: Hono, credential: string) {
     } else if (request.formData !== undefined) {
       if (!isPlainObject(request.formData)) throw new Error('request.formData must be an object')
       const form = new URLSearchParams()
-      for (const [key, value] of Object.entries(request.formData)) {
-        if (typeof value !== 'string') throw new Error('request.formData values must be strings')
+      const entries = Object.entries(request.formData)
+      if (entries.length > 64) throw new Error('request.formData is limited to 64 entries')
+      for (const [key, value] of entries) {
+        if (key.length > 1024) throw new Error('request.formData keys are too long')
+        if (typeof value !== 'string' || value.length > 64 * 1024)
+          throw new Error('request.formData values must be strings no larger than 64 KiB')
         form.set(key, value)
       }
       body = form.toString()
+      if (body.length > 1024 * 1024) throw new Error('request.formData exceeds the 1 MiB limit')
       headers['content-type'] = 'application/x-www-form-urlencoded'
     }
 
@@ -442,8 +483,25 @@ async function callTool(
   throw Object.assign(new Error(`unknown tool: ${name}`), { unknownTool: true })
 }
 
-function isNotificationOrResponse(message: JsonRpcMessage): boolean {
-  return !Object.prototype.hasOwnProperty.call(message, 'id')
+function validJsonRpcId(id: unknown): boolean {
+  return (
+    id === null || typeof id === 'string' || (typeof id === 'number' && Number.isSafeInteger(id))
+  )
+}
+
+function messageKind(message: JsonRpcMessage): 'notification' | 'response' | 'request' | 'invalid' {
+  const hasId = Object.prototype.hasOwnProperty.call(message, 'id')
+  const hasMethod = Object.prototype.hasOwnProperty.call(message, 'method')
+  const hasResult = Object.prototype.hasOwnProperty.call(message, 'result')
+  const hasError = Object.prototype.hasOwnProperty.call(message, 'error')
+  if (hasMethod) {
+    if (typeof message.method !== 'string') return 'invalid'
+    return hasId ? 'request' : 'notification'
+  }
+  if (hasResult !== hasError) {
+    return hasId && validJsonRpcId(message.id) ? 'response' : 'invalid'
+  }
+  return 'invalid'
 }
 
 function initializeResult(message: JsonRpcMessage) {
@@ -486,6 +544,7 @@ export function createMcpApp(
     handler: (token: OAuthTokenRecord) => Promise<Response> | Response
   ): Promise<Response> => {
     applyCors(c, config)
+    c.header('cache-control', 'no-store')
     if (!validOrigin(c, config)) return c.text('forbidden origin', 403)
     const token = await authenticateMcp(c, deps, config)
     if (token instanceof Response) return token
@@ -497,16 +556,22 @@ export function createMcpApp(
 
   app.post('/mcp', (c) =>
     guarded(c, async (token) => {
-      if (!acceptsMcpJson(c)) return c.text('Accept must include application/json', 406)
+      if (!acceptsMcpJson(c))
+        return c.text('Accept must include application/json and text/event-stream', 406)
+      const protocolVersion = c.req.header('mcp-protocol-version')
+      if (protocolVersion && !SUPPORTED_PROTOCOL_VERSIONS.includes(protocolVersion)) {
+        return c.text('unsupported MCP-Protocol-Version', 400)
+      }
       const contentType = c.req.header('content-type') ?? ''
       if (!contentType.toLowerCase().startsWith('application/json'))
         return c.text('Content-Type must be application/json', 415)
       let message: JsonRpcMessage
       try {
-        const text = await c.req.text()
-        if (text.length > 1024 * 1024) return c.text('JSON-RPC payload is too large', 413)
-        message = JSON.parse(text)
-      } catch {
+        const bytes = await readBody(c, 1024 * 1024)
+        message = JSON.parse(bytes.toString('utf8'))
+      } catch (error) {
+        if ((error as { status?: unknown }).status === 413)
+          return c.text('JSON-RPC payload is too large', 413)
         return c.json(jsonRpcError(null, -32700, 'parse error'), 400)
       }
       if (Array.isArray(message)) {
@@ -523,14 +588,18 @@ export function createMcpApp(
         return c.json(jsonRpcError(message?.id, -32600, 'invalid JSON-RPC 2.0 request'), 400)
       }
 
-      if (isNotificationOrResponse(message)) {
+      const kind = messageKind(message)
+      if (kind === 'notification' || kind === 'response') {
         return c.body(null, 202)
       }
-
-      const method = message.method
-      if (typeof method !== 'string') {
-        return c.json(jsonRpcError(message.id, -32600, 'method must be a string'), 400)
+      if (kind === 'invalid') {
+        return c.json(jsonRpcError(null, -32600, 'invalid JSON-RPC message'), 400)
       }
+      if (!validJsonRpcId(message.id)) {
+        return c.json(jsonRpcError(null, -32600, 'invalid JSON-RPC request id'), 400)
+      }
+
+      const method = message.method as string
 
       if (method === 'initialize') {
         return c.json(jsonRpcResult(message.id, initializeResult(message)))
