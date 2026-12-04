@@ -411,7 +411,45 @@ export function createApp(deps: AppDeps): Hono {
   app.get('/api/internal/clusters/:clusterId/vrt/desired', async (c) => {
     try {
       const cellId = await auth(c, deps)
-      const envelope = await latestDesiredEnvelope(deps.store, cellId)
+      // CELL_BOOTSTRAP: capabilities reach the control plane only inside a
+      // desired ack, and an ack must bind to an existing publication — so a
+      // fresh cell with zero publications could never report what it
+      // supports, and capability-gated deploys (e.g. containers) deadlocked
+      // on it. Sign the initial publication on the first pull. Every publish
+      // path serializes on the same cell row lock, and the existence check
+      // runs inside that lock, so concurrent pulls/deploys produce exactly
+      // one bootstrap. Any failure falls back to the legacy 404 — the pull
+      // path is never worse than before.
+      const signing = deps.signing
+      const envelope = await latestDesiredEnvelope(deps.store, cellId, {
+        bootstrap: signing
+          ? async () => {
+              try {
+                return await deps.store.runCellTransaction(cellId, async (tx) => {
+                  if (!(await tx.lockCell())) return 'disabled'
+                  if (await tx.latestPublication()) return 'exists'
+                  const revision = await tx.allocateRevision()
+                  await signAndRecordCellPublication(tx, {
+                    revision,
+                    cause: 'CELL_BOOTSTRAP',
+                    workerId: null,
+                    publishedById: null,
+                    publishedBySource: 'SYSTEM_RENEWAL',
+                    now: new Date(),
+                    signing,
+                  })
+                  return 'published'
+                })
+              } catch (error) {
+                console.warn('[openflare-plane] cell bootstrap publication failed', {
+                  cellId,
+                  error: error instanceof Error ? error.message : String(error),
+                })
+                return 'disabled'
+              }
+            }
+          : undefined,
+      })
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       // Issue #63: deliver the compact fence attestation out-of-band (a
       // response header, so the signed envelope and its digest are unchanged).
