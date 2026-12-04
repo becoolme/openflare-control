@@ -166,6 +166,44 @@ describe('aggregateMetrics', () => {
   })
 })
 
+describe('DO takeover status wire field', () => {
+  const withTakeover = (takeover: unknown) => ({
+    ...report(),
+    resources: {
+      ...report().resources!,
+      durableObjects: {
+        'team:w': {
+          Counter: {
+            declared: true,
+            instances: [],
+            instanceCount: 0,
+            storageBytes: 0,
+            truncated: false,
+            sampledAtMs: 1_000,
+            takeover,
+          },
+        },
+      },
+    },
+  })
+
+  it.each(['waiting-for-lease', 'restoring', 'serving', 'failed'] as const)(
+    'accepts the runtime failover state %s as an additive optional key',
+    (takeover) => {
+      const parsed = cellReportSchema.safeParse(withTakeover(takeover))
+      if (!parsed.success) console.error(parsed.error.issues)
+      expect(parsed.success).toBe(true)
+      if (parsed.success) {
+        expect(parsed.data.resources?.durableObjects['team:w']?.Counter?.takeover).toBe(takeover)
+      }
+    }
+  )
+
+  it('rejects a takeover value outside the runtime enum', () => {
+    expect(cellReportSchema.safeParse(withTakeover('unknown')).success).toBe(false)
+  })
+})
+
 describe('vendored cell-report wire fixture', () => {
   it('parses under the strict schema the ingest route uses', () => {
     // `packages/control/test/fixtures/cell-report.json` is a copy of the
