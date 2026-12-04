@@ -13,3 +13,11 @@ export async function encodeObject(file: Blob): Promise<string> {
 export function decodeObject(base64: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
 }
+
+/** Public object URL served by the bucket's system Worker. Encode each key
+ * segment so spaces, Unicode and delimiters survive while `/` keeps its key
+ * hierarchy meaning. */
+export function publicR2ObjectUrl(hostname: string, key: string): string {
+  const path = key.split('/').map(encodeURIComponent).join('/')
+  return `https://${hostname}/${path}`
+}

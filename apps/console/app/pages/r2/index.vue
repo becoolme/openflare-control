@@ -213,10 +213,7 @@ function pickRowAction(key: string) {
     rotate.value = it
   }
   if (key === 'delete') confirmDelete.value = true
-  if (key === 'public') {
-    newDomain.value = ''
-    publicAccess.value = { ...it }
-  }
+  if (key === 'public') publicAccess.value = { ...it }
 }
 async function submitDelete() {
   const it = rowMenu.item
@@ -231,58 +228,12 @@ async function submitDelete() {
 }
 
 const publicAccess = ref<R2BucketInfo | null>(null)
-const publicBusy = ref(false)
-const newDomain = ref('')
-function bucketApi<T = unknown>(path: string, init?: Record<string, unknown>) {
-  return consoleApi<T>(
-    `/api/v1/cells/${encodeURIComponent(activeCell.value)}/r2/buckets/${encodeURIComponent(publicAccess.value!.bucket_name)}${path}`,
-    init
-  )
-}
-async function togglePublic(enabled: boolean) {
-  publicBusy.value = true
-  try {
-    await action.run(() => bucketApi('/public-access', { method: 'PUT', body: { enabled } }), {
-      success: enabled ? 'Public access enabled' : 'Public access disabled',
-    })
-    await refresh()
-    const updated = items.value.find((b) => b.bucket_name === publicAccess.value?.bucket_name)
-    if (updated) publicAccess.value = { ...updated }
-  } finally {
-    publicBusy.value = false
+function syncPublicAccess(updated: R2BucketInfo) {
+  if (data.value) {
+    const index = data.value.buckets.findIndex((b) => b.bucket_name === updated.bucket_name)
+    if (index >= 0) data.value.buckets[index] = { ...updated }
   }
-}
-async function addDomain() {
-  publicBusy.value = true
-  try {
-    const body = newDomain.value.trim() ? { hostname: newDomain.value.trim() } : {}
-    const result = await action.run(
-      () => bucketApi<{ hostname: string }>('/domains', { method: 'POST', body }),
-      { success: 'Domain attached' }
-    )
-    if (result !== undefined) {
-      newDomain.value = ''
-      await refresh()
-      const updated = items.value.find((b) => b.bucket_name === publicAccess.value?.bucket_name)
-      if (updated) publicAccess.value = { ...updated }
-    }
-  } finally {
-    publicBusy.value = false
-  }
-}
-async function removeDomain(hostname: string) {
-  publicBusy.value = true
-  try {
-    await action.run(
-      () => bucketApi(`/domains/${encodeURIComponent(hostname)}`, { method: 'DELETE' }),
-      { success: 'Domain removed' }
-    )
-    await refresh()
-    const updated = items.value.find((b) => b.bucket_name === publicAccess.value?.bucket_name)
-    if (updated) publicAccess.value = { ...updated }
-  } finally {
-    publicBusy.value = false
-  }
+  if (publicAccess.value?.bucket_name === updated.bucket_name) publicAccess.value = { ...updated }
 }
 </script>
 
@@ -387,29 +338,13 @@ async function removeDomain(hostname: string) {
         </div>
       </div>
     </Teleport>
-    <Teleport to="body">
-      <div v-if="publicAccess" class="dlg-backdrop" @click.self="publicAccess = null">
-        <div class="dlg" role="dialog" aria-label="Public access" style="width: min(480px, 100%)">
-          <div class="dlg-h">Public access · {{ publicAccess.bucket_name }}</div>
-          <div class="dlg-body">
-            <label class="chk"><input type="checkbox" :checked="publicAccess.public_access" :disabled="publicBusy" @change="togglePublic(($event.target as HTMLInputElement).checked)">Public access</label>
-            <div>
-              <div style="color: var(--t2); font-size: 12.5px; font-weight: 500; margin-bottom: 6px">Domains</div>
-              <div v-if="!publicAccess.domains?.length" class="muted" style="font-size: 13px; padding: 6px 0">No domains attached.</div>
-              <div v-for="d in publicAccess.domains ?? []" :key="d" style="display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--b1)">
-                <span class="mono" style="flex: 1; font-size: 13px">{{ d }}</span>
-                <UiIconButton icon="trash" :size="14" label="Remove" :disabled="publicBusy" @click="removeDomain(d)" />
-              </div>
-              <form style="display: flex; gap: 8px; margin-top: 10px" @submit.prevent="addDomain">
-                <input v-model="newDomain" class="inp" style="flex: 1" placeholder="Automatic hostname" :disabled="publicBusy" />
-                <UiButton type="submit" variant="secondary" :disabled="publicBusy">Add</UiButton>
-              </form>
-            </div>
-            <div class="dlg-acts"><UiButton variant="secondary" @click="publicAccess = null">Close</UiButton></div>
-          </div>
-        </div>
-      </div>
-    </Teleport>
+    <R2PublicAccessDialog
+      v-if="publicAccess"
+      :cell="activeCell"
+      :bucket="publicAccess"
+      @close="publicAccess = null"
+      @updated="syncPublicAccess"
+    />
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
   </div></template>
 

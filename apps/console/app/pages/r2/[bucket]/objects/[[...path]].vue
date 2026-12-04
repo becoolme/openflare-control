@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { encodeObject, decodeObject } from '~/utils/r2Object'
+import { encodeObject, decodeObject, publicR2ObjectUrl } from '~/utils/r2Object'
+import type { R2BucketInfo } from '~/composables/useConsoleApi'
 /** Real R2 object browser: lists with prefix+delimiter folder semantics,
  *  uploads/downloads as base64 through cell ops (4 MiB channel cap),
  *  deletes with confirmation. Ops execute on the cell — when none is
@@ -17,6 +18,28 @@ const prefixPath = computed(() => {
 })
 const { activeCell } = useCellSelection()
 const action = useAction()
+const router = useRouter()
+const { copy } = useCopy()
+
+const bucketInfo = ref<R2BucketInfo | null>(null)
+let bucketInfoSeq = 0
+async function loadBucketInfo() {
+  const seq = ++bucketInfoSeq
+  if (!activeCell.value) {
+    bucketInfo.value = null
+    return
+  }
+  try {
+    const result = await consoleApi<{ buckets: R2BucketInfo[] }>(
+      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/r2/buckets`
+    )
+    if (seq !== bucketInfoSeq) return
+    bucketInfo.value = result.buckets.find((b) => b.bucket_name === bucket.value) ?? null
+  } catch {
+    if (seq === bucketInfoSeq) bucketInfo.value = null
+  }
+}
+watch([activeCell, bucket], () => void loadBucketInfo(), { immediate: true })
 
 async function submitOp(kind: string, payload: Record<string, unknown>) {
       const cell = activeCell.value
@@ -156,6 +179,33 @@ async function submitDelete() {
   }
 }
 
+/* bucket-level public access + lifecycle */
+const publicAccessOpen = ref(false)
+const confirmBucketDelete = ref(false)
+const bucketIsRemote = computed(() => !!bucketInfo.value?.backend)
+const bucketDeleteLabel = computed(() => (bucketIsRemote.value ? 'Detach bucket' : 'Delete bucket'))
+function syncBucketInfo(updated: R2BucketInfo) {
+  bucketInfo.value = { ...updated }
+}
+async function submitBucketDelete() {
+  const done = await action.run(() => apiDeleteR2(activeCell.value, bucket.value), {
+    success: bucketIsRemote.value ? 'Detach requested' : 'Bucket deleted',
+  })
+  if (done !== undefined) {
+    confirmBucketDelete.value = false
+    await router.push('/r2')
+  }
+}
+
+const publicObjectLinks = computed(() => {
+  const key = viewing.value?.key
+  if (!key) return []
+  return (bucketInfo.value?.domains ?? []).map((hostname) => ({
+    hostname,
+    url: publicR2ObjectUrl(hostname, key),
+  }))
+})
+
 const crumbsPath = computed(() => {
   const parts = prefixPath.value.split('/').filter(Boolean)
   return parts.map((p, i) => ({
@@ -175,7 +225,11 @@ const crumbsPath = computed(() => {
           <template v-for="c in crumbsPath" :key="c.to">/ <NuxtLink :to="c.to" style="color: var(--link)">{{ c.label }}</NuxtLink></template>
         </p>
       </div>
-      <UiButton variant="primary" @click="file = null; uploadKey = ''; uploadText = ''; customMetadata = ''; uploadOpen = true"><UiIcon name="upload" />Upload object</UiButton>
+      <div style="display: flex; gap: 8px; align-items: center">
+        <UiButton variant="secondary" :disabled="!bucketInfo" @click="publicAccessOpen = true"><UiIcon name="globe" />Public access</UiButton>
+        <UiButton variant="secondary" @click="confirmBucketDelete = true"><UiIcon name="trash" />{{ bucketDeleteLabel }}</UiButton>
+        <UiButton variant="primary" @click="file = null; uploadKey = ''; uploadText = ''; customMetadata = ''; uploadOpen = true"><UiIcon name="upload" />Upload object</UiButton>
+      </div>
     </div>
 
     <R2BucketStats v-if="activeCell" :key="activeCell + ':' + bucket" :cell="activeCell" :bucket="bucket" />
@@ -250,6 +304,16 @@ const crumbsPath = computed(() => {
             <img v-if="viewing.imageUrl" :src="viewing.imageUrl" :alt="viewing.key" class="obj-img" />
             <pre v-else-if="viewing.body !== null" aria-label="Text preview" class="dlg-pre mono">{{ viewing.body }}</pre>
             <p v-else class="dlg-hint">Binary object — no inline preview. Download it to inspect the contents.</p>
+            <div v-if="publicObjectLinks.length" class="public-links">
+              <div class="public-links-head">
+                <span>Public links</span>
+                <UiBadge v-if="bucketInfo?.public_access === false" tone="warn">public access disabled</UiBadge>
+              </div>
+              <div v-for="link in publicObjectLinks" :key="link.url" class="public-link-row">
+                <a :href="link.url" target="_blank" rel="noopener" class="mono">{{ link.url }}</a>
+                <UiIconButton icon="copy" :size="13" :label="`Copy public URL for ${link.hostname}`" style="width: 24px; height: 24px; flex: none" @click="copy(link.url)" />
+              </div>
+            </div>
             <dl class="dlg-meta">
               <dt>Key</dt><dd class="mono">{{ viewing.key }}</dd>
               <dt>Size</dt><dd><UiNum :value="viewing.blob.size" kind="bytes" /></dd>
@@ -282,9 +346,61 @@ const crumbsPath = computed(() => {
         </div>
       </div>
     </Teleport>
+
+    <R2PublicAccessDialog
+      v-if="publicAccessOpen && bucketInfo"
+      :cell="activeCell"
+      :bucket="bucketInfo"
+      @close="publicAccessOpen = false"
+      @updated="syncBucketInfo"
+    />
+
+    <!-- bucket delete confirm -->
+    <Teleport to="body">
+      <div v-if="confirmBucketDelete" class="dlg-backdrop" @click.self="confirmBucketDelete = false">
+        <div class="dlg" role="alertdialog" style="width: 400px">
+          <div class="dlg-h">{{ bucketIsRemote ? 'Detach' : 'Delete' }} {{ bucket }}?</div>
+          <div class="dlg-body">
+            <p class="muted" style="font-size: 13px; margin: 0">{{ bucketIsRemote ? 'Detach this bucket and keep the remote objects.' : 'Delete this bucket and its objects?' }}</p>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" @click="confirmBucketDelete = false">Cancel</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitBucketDelete">{{ bucketIsRemote ? 'Detach bucket' : 'Delete bucket' }}</UiButton>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div></template>
 
 <style scoped>
+.public-links {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+}
+.public-links-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--t2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.public-link-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.public-link-row a {
+  flex: 1;
+  min-width: 0;
+  color: var(--link);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .obj-img {
   display: block;
   max-width: 100%;
