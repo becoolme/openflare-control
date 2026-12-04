@@ -1,0 +1,287 @@
+// Opt-in Containers for the all-in-one install: rendering contract of
+// deploy/docker/all-in-one/containers-config.mjs and the shape of
+// docker-compose.all-in-one.containers.yml. The compose checks render the
+// model with `docker compose config` and skip when Compose is unavailable.
+//
+//   node --test scripts/test/all-in-one-containers.test.mjs
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse as parseToml } from 'smol-toml'
+import {
+  CONTAINER_AGENT_DIRS,
+  cellIngressEndpoint,
+  containersSettings,
+  renderContainersCellController,
+  renderContainersVrtHost,
+  validDigestImageReference,
+} from '../../deploy/docker/all-in-one/containers-config.mjs'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const configDir = join(root, 'deploy', 'docker', 'all-in-one', 'config')
+const vrtHostTemplate = readFileSync(join(configDir, 'vrt-host.toml'), 'utf8')
+const cellControllerTemplate = readFileSync(join(configDir, 'cell-controller.toml'), 'utf8')
+
+const INTERCEPTOR =
+  'cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608'
+const enabledEnv = {
+  OPENFLARE_ENABLE_CONTAINERS: '1',
+  VRT_CONTAINER_INTERCEPTOR_IMAGE: INTERCEPTOR,
+}
+
+// Placeholder substitution as init-cell does it, so smol-toml can parse.
+function fillPlaceholders(text) {
+  // Whole-line placeholders expand to TOML blocks; others are string values.
+  return text
+    .replace(/^\s*__[A-Z0-9_]+__\s*$/gm, '')
+    .replaceAll('__ALLOW_INSECURE_HTTP__', 'true')
+    .replace(/__[A-Z0-9_]+__/g, 'placeholder')
+}
+
+test('disabled Containers renders byte-identical configs and endpoint', () => {
+  for (const env of [
+    {},
+    { OPENFLARE_ENABLE_CONTAINERS: '0' },
+    { OPENFLARE_ENABLE_CONTAINERS: 'false' },
+  ]) {
+    // Other keys are ignored while the feature is off, even invalid ones.
+    const settings = containersSettings({ ...env, VRT_CONTAINER_INTERCEPTOR_IMAGE: 'nope:latest' })
+    assert.deepEqual(settings, { enabled: false })
+    assert.equal(renderContainersVrtHost(vrtHostTemplate, settings), vrtHostTemplate)
+    assert.equal(
+      renderContainersCellController(cellControllerTemplate, settings),
+      cellControllerTemplate
+    )
+    assert.equal(cellIngressEndpoint(settings, {}), 'vrt-host:8080')
+  }
+})
+
+test('enabled Containers renders the vrt-host agent keys and gateway ingress', () => {
+  const settings = containersSettings(enabledEnv)
+  assert.deepEqual(settings, {
+    enabled: true,
+    image: INTERCEPTOR,
+    hostAddr: '172.31.42.1',
+    ingressPort: 18080,
+  })
+  const rendered = parseToml(fillPlaceholders(renderContainersVrtHost(vrtHostTemplate, settings)))
+  assert.equal(rendered.listenAddr, '172.31.42.1:18080')
+  assert.equal(rendered.render.containerAgentDir, CONTAINER_AGENT_DIRS.sockets)
+  assert.equal(rendered.render.containerAgentDescriptorDir, CONTAINER_AGENT_DIRS.descriptors)
+  assert.equal(rendered.render.containerAgentSecretDir, CONTAINER_AGENT_DIRS.secrets)
+  assert.equal(rendered.render.containerEgressInterceptorImage, INTERCEPTOR)
+  const dirs = [
+    rendered.render.containerAgentDir,
+    rendered.render.containerAgentDescriptorDir,
+    rendered.render.containerAgentSecretDir,
+  ]
+  assert.equal(new Set(dirs).size, 3, 'agent dirs must be distinct')
+  for (const dir of dirs) assert.ok(dir.startsWith('/'), `${dir} must be absolute`)
+
+  const controller = parseToml(
+    fillPlaceholders(renderContainersCellController(cellControllerTemplate, settings))
+  )
+  assert.equal(controller.containers, true, 'containers must be a top-level key')
+  assert.equal(cellIngressEndpoint(settings), '172.31.42.1:18080')
+})
+
+test('enabled Containers honours a custom gateway and ingress port', () => {
+  const settings = containersSettings({
+    ...enabledEnv,
+    VRT_CONTAINERS_HOST_ADDR: '10.77.0.1',
+    VRT_CONTAINERS_HOST_PORT: '28080',
+  })
+  assert.equal(cellIngressEndpoint(settings), '10.77.0.1:28080')
+  assert.match(
+    renderContainersVrtHost(vrtHostTemplate, settings),
+    /^listenAddr = "10\.77\.0\.1:28080"$/m
+  )
+})
+
+test('enabled Containers fails closed on bad input', () => {
+  const bad = [
+    [{ OPENFLARE_ENABLE_CONTAINERS: 'yes' }, /0\/1\/true\/false/],
+    [{ ...enabledEnv, VRT_CONTAINER_INTERCEPTOR_IMAGE: '' }, /digest-pinned/],
+    [
+      { ...enabledEnv, VRT_CONTAINER_INTERCEPTOR_IMAGE: 'cloudflare/proxy-everything:latest' },
+      /digest-pinned/,
+    ],
+    [{ ...enabledEnv, VRT_CONTAINERS_HOST_ADDR: '127.0.0.1' }, /bridge gateway/],
+    [{ ...enabledEnv, VRT_CONTAINERS_HOST_ADDR: '0.0.0.0' }, /bridge gateway/],
+    [{ ...enabledEnv, VRT_CONTAINERS_HOST_ADDR: 'vrt-host' }, /IPv4/],
+    [{ ...enabledEnv, VRT_CONTAINERS_HOST_PORT: '0' }, /TCP port/],
+    [{ ...enabledEnv, VRT_CONTAINERS_HOST_PORT: '70000' }, /TCP port/],
+  ]
+  for (const [env, message] of bad) {
+    assert.throws(() => containersSettings(env), message, JSON.stringify(env))
+  }
+})
+
+test('digest validation mirrors the runtime contract', () => {
+  const hex = 'a'.repeat(64)
+  for (const ok of [
+    `repo@sha256:${hex}`,
+    `ghcr.io/org/img@sha256:${hex}`,
+    `r.example:5000/img@sha256:${hex}`,
+  ]) {
+    assert.equal(validDigestImageReference(ok), true, ok)
+  }
+  for (const no of [
+    '',
+    'repo:latest',
+    `@sha256:${hex}`,
+    `repo@sha256:${'A'.repeat(64)}`,
+    `repo@sha256:${hex.slice(1)}`,
+    `repo@sha512:${hex}`,
+    `repo@x@sha256:${hex}`,
+    `https://r.example/img@sha256:${hex}`,
+    `repo @sha256:${hex}`,
+    `re"po@sha256:${hex}`,
+    `${'r'.repeat(512)}@sha256:${hex}`,
+    undefined,
+  ]) {
+    assert.equal(validDigestImageReference(no), false, String(no))
+  }
+})
+
+test('rendering refuses templates it cannot place keys into', () => {
+  const settings = containersSettings(enabledEnv)
+  assert.throws(() => renderContainersVrtHost('[render]\n', settings), /listenAddr/)
+  assert.throws(
+    () => renderContainersVrtHost('listenAddr = "0.0.0.0:8080"\n', settings),
+    /\[render\]/
+  )
+  assert.throws(() => renderContainersCellController('[x]\n', settings), /cell_id/)
+})
+
+// ---- compose overlay --------------------------------------------------------
+
+const hasCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0
+const skipCompose = !hasCompose && 'docker compose unavailable'
+
+function writeEnv(extra = []) {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-containers-test-'))
+  const configRoot = join(dir, 'config-root')
+  mkdirSync(join(configRoot, 'secrets'), { recursive: true })
+  for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token', 'database_url']) {
+    writeFileSync(join(configRoot, 'secrets', name), 'fixture')
+  }
+  const staticConfig = join(configRoot, 'config', 'traefik.yml')
+  const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
+  mkdirSync(dynamicDir, { recursive: true })
+  writeFileSync(staticConfig, '# fixture\n')
+  const envFile = join(dir, 'env')
+  writeFileSync(
+    envFile,
+    `${[
+      'PLANE_ADMIN_TOKEN=fixture-admin-token-0123456789abcdef',
+      'PLANE_SIGNING_SECRET=fixture-signing-secret-0123456789ab',
+      'PLANE_SECRETS_KEY=fixture-secrets-key-0123456789abcdef',
+      'CONSOLE_AUTH_PASSWORD=fixture-console-password',
+      'POSTGRES_PASSWORD=fixture-postgres-password',
+      'REDIS_PASSWORD=fixture-redis-password',
+      'VRT_CACHE_PURGE_TOKEN=fixture-purge-token',
+      'VRT_R2_ACCESS_KEY=fixture-r2-access',
+      'VRT_R2_SECRET_KEY=fixture-r2-secret',
+      'VRT_R2_BINDING_ACCESS_KEY=fixture-r2-binding-access',
+      'VRT_R2_BINDING_SECRET_KEY=fixture-r2-binding-secret',
+      'OPENFLARE_UPDATER_TOKEN=fixture-updater-token-0123456789ab',
+      `OPENFLARE_CONFIG_ROOT=${configRoot}`,
+      `OPENFLARE_ENV_FILE=${envFile}`,
+      `OPENFLARE_TRAEFIK_STATIC_CONFIG=${staticConfig}`,
+      `OPENFLARE_TRAEFIK_DYNAMIC_DIR=${dynamicDir}`,
+      'WORKERS_DOMAIN=example.com',
+      'CONSOLE_HOST=console.example.com',
+      'VRT_TLS_EMAIL=admin@example.com',
+      `CF_ZONE_API_TOKEN_SOURCE=${join(configRoot, 'secrets', 'cloudflare_zone_api_token')}`,
+      `CF_DNS_API_TOKEN_SOURCE=${join(configRoot, 'secrets', 'cloudflare_dns_api_token')}`,
+      `DATABASE_URL_SOURCE=${join(configRoot, 'secrets', 'database_url')}`,
+      ...extra,
+    ].join('\n')}\n`
+  )
+  return envFile
+}
+
+function composeConfig(envFile, files, profiles) {
+  const args = ['compose', '--env-file', envFile]
+  for (const file of files) args.push('-f', join(root, file))
+  for (const profile of profiles) args.push('--profile', profile)
+  args.push('config', '--format', 'json')
+  return spawnSync('docker', args, { encoding: 'utf8' })
+}
+
+const BASE = 'docker-compose.all-in-one.yml'
+const OVERLAY = 'docker-compose.all-in-one.containers.yml'
+
+test('default compose model has no Containers services', { skip: skipCompose }, () => {
+  const result = composeConfig(writeEnv(), [BASE], ['tls', 'containers'])
+  assert.equal(result.status, 0, result.stderr)
+  const model = JSON.parse(result.stdout)
+  assert.equal(model.services['vrt-container-agent'], undefined)
+  assert.equal(model.services['vrt-ingress-loopback'], undefined)
+  assert.notEqual(model.services['vrt-host'].network_mode, 'host')
+  for (const service of Object.values(model.services)) {
+    for (const volume of service.volumes ?? []) {
+      assert.notEqual(volume.source, '/var/run/docker.sock', 'no docker.sock by default')
+    }
+  }
+})
+
+test(
+  'Containers overlay requires a digest-pinned interceptor and socket gid',
+  { skip: skipCompose },
+  () => {
+    const result = composeConfig(writeEnv(), [BASE, OVERLAY], ['tls', 'containers'])
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /VRT_CONTAINER_INTERCEPTOR_IMAGE|VRT_DOCKER_SOCKET_GID/)
+  }
+)
+
+test(
+  'Containers overlay isolates the docker socket and NET_ADMIN to the supervisor',
+  { skip: skipCompose },
+  () => {
+    const envFile = writeEnv([
+      'OPENFLARE_ENABLE_CONTAINERS=1',
+      `VRT_CONTAINER_INTERCEPTOR_IMAGE=${INTERCEPTOR}`,
+      'VRT_DOCKER_SOCKET_GID=998',
+    ])
+    const result = composeConfig(envFile, [BASE, OVERLAY], ['tls', 'containers'])
+    assert.equal(result.status, 0, result.stderr)
+    const model = JSON.parse(result.stdout)
+    const agent = model.services['vrt-container-agent']
+    assert.ok(agent, 'supervisor service present')
+    assert.equal(agent.network_mode, 'host')
+    assert.deepEqual(agent.cap_add, ['NET_ADMIN'])
+    assert.deepEqual(agent.group_add, ['998'])
+    assert.equal(agent.read_only, true)
+    assert.equal(agent.environment.VRT_CONTAINER_RUNTIME, 'runsc')
+    assert.equal(agent.environment.VRT_CONTAINER_INTERCEPTOR_IMAGE, INTERCEPTOR)
+    const script = agent.command.join('\n')
+    assert.match(script, /--policy-runtime "\$\$VRT_CONTAINER_RUNTIME"/)
+    assert.match(script, /--platform-allowed-digest "\$\$\{VRT_CONTAINER_INTERCEPTOR_IMAGE##\*@\}"/)
+
+    for (const [name, service] of Object.entries(model.services)) {
+      const hasSocket = (service.volumes ?? []).some((v) => v.source === '/var/run/docker.sock')
+      const hasNetAdmin = (service.cap_add ?? []).includes('NET_ADMIN')
+      if (name === 'vrt-container-agent') continue
+      // updater/git-runner own their own documented socket mounts behind their
+      // profiles; neither is enabled here.
+      assert.equal(hasSocket, false, `${name} must not mount the docker socket`)
+      assert.equal(hasNetAdmin, false, `${name} must not hold NET_ADMIN`)
+    }
+
+    for (const name of ['vrt-host', 'cell-controller', 'vrt-provider']) {
+      assert.equal(model.services[name].network_mode, 'host', `${name} joins the host netns`)
+    }
+    assert.deepEqual(model.services['vrt-host'].ports ?? [], [])
+    assert.equal(model.services['plane-loopback'], undefined, 'plane-loopback is retired')
+    assert.equal(model.services['cell-init'].environment.OPENFLARE_ENABLE_CONTAINERS, '1')
+    assert.equal(model.services['vrt-ingress-loopback'].network_mode, 'host')
+  }
+)

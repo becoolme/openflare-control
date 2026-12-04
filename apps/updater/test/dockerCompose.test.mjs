@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   composeArgs,
+  composeOverlaysForEnv,
+  CONTAINERS_OVERLAY,
   convergenceState,
   gitBuilderImageFromComposeModel,
   imagesForComposeServices,
@@ -28,6 +30,18 @@ test('compose args carry project dir, exact external env file and compose file e
   assert.throws(() => composeArgs('/repo'), /explicit authoritative env file/)
 })
 
+test('the containers overlay follows OPENFLARE_ENABLE_CONTAINERS in the env file', () => {
+  assert.deepEqual(composeOverlaysForEnv(''), [])
+  assert.deepEqual(composeOverlaysForEnv('OPENFLARE_ENABLE_CONTAINERS=0\n'), [])
+  assert.deepEqual(composeOverlaysForEnv('OPENFLARE_ENABLE_CONTAINERS=1\n'), [CONTAINERS_OVERLAY])
+  assert.deepEqual(
+    composeArgs('/repo', 'docker-compose.all-in-one.yml', '/e/.env', [CONTAINERS_OVERLAY]).slice(
+      -4
+    ),
+    ['-f', '/repo/docker-compose.all-in-one.yml', '-f', `/repo/${CONTAINERS_OVERLAY}`]
+  )
+})
+
 test('active optional profiles are preserved', () => {
   assert.deepEqual(profilesForExistingServices(['updater', 'traefik', 'plane']), ['update', 'tls'])
   assert.deepEqual(profilesForExistingServices(['updater', 'vrt-sql-follower']), [
@@ -35,6 +49,7 @@ test('active optional profiles are preserved', () => {
     'failover',
   ])
   assert.deepEqual(profilesForExistingServices(['git-runner']), ['gitdeploy'])
+  assert.deepEqual(profilesForExistingServices(['vrt-container-agent']), ['containers'])
 })
 
 test('update services include base and existing optional services, never updater', () => {
