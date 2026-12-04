@@ -611,6 +611,41 @@ export async function performUpdate(job, store, config) {
     return digestEvidence[phase]
   }
 
+  /** Pull-only release-train members are not compose services, so nothing in
+   *  an ordinary deployment guarantees they are local — openflare-git-builder
+   *  is pulled by git-runner only when a build job needs it. Rollback evidence
+   *  cannot wait for that first build: if local inspection cannot produce
+   *  digest evidence, pull the immutable release-coordinate image now and let
+   *  the normal evidence capture below perform the authoritative inspection.
+   *  Images already carrying usable digest evidence are left untouched. */
+  const ensurePullOnlyDigestEvidenceImages = async (images) => {
+    for (const image of [...new Set(images)]) {
+      let inspectError = null
+      try {
+        await inspectImageDigestEvidence([image], execTextImpl, {
+          timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+        })
+        continue
+      } catch (error) {
+        inspectError = error
+      }
+      await log(`preflight: local digest evidence for ${image} is unavailable; pulling it`)
+      try {
+        await execTextImpl('docker', ['pull', image], {
+          env: composeEnv,
+          timeoutMs: COMPOSE_PULL_TIMEOUT_MS,
+        })
+      } catch (error) {
+        const pullMessage = error instanceof Error ? error.message : String(error)
+        const inspectMessage =
+          inspectError instanceof Error ? inspectError.message : String(inspectError)
+        throw new Error(
+          `unable to pull digest-evidence image ${image}: ${pullMessage} (local inspection failed with: ${inspectMessage})`
+        )
+      }
+    }
+  }
+
   try {
     if (!isStableVersion(target)) {
       throw new UpdateFailed(step, `target must be a stable release tag, got ${target}`)
@@ -860,6 +895,7 @@ export async function performUpdate(job, store, config) {
       profiles.includes('gitdeploy') && currentDigestServices.includes('git-runner')
         ? [gitBuilderImageFromComposeModel(currentComposeModel)]
         : []
+    await ensurePullOnlyDigestEvidenceImages(currentPullOnlyImages)
     const previousDigestEvidence = await captureImageDigests({
       phase: 'previous',
       version: previousVersion,
