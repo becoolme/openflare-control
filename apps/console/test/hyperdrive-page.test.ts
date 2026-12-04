@@ -169,4 +169,21 @@ describe('hyperdrive create form', () => {
     expect(createHyperdrive).not.toHaveBeenCalled()
     expect(panel.text()).toContain('Origin must be a postgres URL')
   })
+
+  it('sends sslmode query parameters through instead of stripping them', async () => {
+    createHyperdrive.mockResolvedValue({ hyperdrive: {} })
+    const panel = mountPage()
+    const { form, name, origin } = await openCreateForm(panel)
+    await name.setValue('pg-main')
+    await origin.setValue('postgresql://alice:s3cret@db.example.com:5432/app?sslmode=verify-full')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createHyperdrive).toHaveBeenCalledWith(
+      'cell-1',
+      'team-1',
+      'pg-main',
+      'postgresql://db.example.com:5432/app?sslmode=verify-full',
+      { user: 'alice', password: 's3cret' }
+    )
+  })
 })

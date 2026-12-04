@@ -306,14 +306,30 @@ maybe('management API edges', () => {
     expect((await call(app, 'GET', `${base}/hyperdrive/${'f'.repeat(26)}`)).status).toBe(404)
     // The whole connection (origin + credentials) is replaced in one write.
     const connection = `${base}/hyperdrive/${ok.body.data.hyperdrive.hyperdrive_id}/connection`
-    for (const origin of [
-      'postgres://u:p@db2.internal/app2',
-      'postgres://db2.internal/app2?sslmode=require',
-    ]) {
-      expect(
-        (await call(app, 'PUT', connection, { origin, user: 'u', password: 'p' })).status
-      ).toBe(400)
-    }
+    expect(
+      (
+        await call(app, 'PUT', connection, {
+          origin: 'postgres://u:p@db2.internal/app2',
+          user: 'u',
+          password: 'p',
+        })
+      ).status
+    ).toBe(400)
+    const tlsOrigin = 'postgres://db2.internal/app2?sslmode=require'
+    const tlsMoved = await call(app, 'PUT', connection, {
+      origin: tlsOrigin,
+      user: 'u',
+      password: 'p',
+    })
+    expect(tlsMoved.status).toBe(200)
+    expect(tlsMoved.body.data.hyperdrive.origin).toBe(tlsOrigin)
+    const invalidTls = await call(app, 'PUT', connection, {
+      origin: 'postgres://db2.internal/app2?sslmode=REQUIRE',
+      user: 'u',
+      password: 'p',
+    })
+    expect(invalidTls.status).toBe(400)
+    expect(invalidTls.body.error.message).toContain('sslmode must be one of')
     const moved = await call(app, 'PUT', connection, {
       origin: 'postgres://db2.internal:6543/app2',
       user: 'u2',

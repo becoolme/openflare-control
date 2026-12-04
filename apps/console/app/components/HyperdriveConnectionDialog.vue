@@ -8,7 +8,6 @@ const action = useAction()
 const url = ref('')
 const error = ref<string | null>(null)
 const parsed = computed(() => parseHyperdriveOrigin(url.value.trim()))
-const strippedQuery = computed(() => parsed.value?.strippedQuery ?? '')
 
 async function submit() {
   error.value = null
@@ -50,13 +49,9 @@ async function submit() {
               autocomplete="off"
               spellcheck="false"
               required
-              maxlength="2048"
+              maxlength="65536"
               autofocus
           /></label>
-          <p v-if="strippedQuery" style="color: var(--warn); font-size: 12.5px; margin: 0">
-            Connection parameters (?{{ strippedQuery }}) will be removed — the runtime does not
-            apply them yet, so TLS verification follows the platform default rather than sslmode.
-          </p>
           <p class="dlg-hint"
             >Replaces the host, port, database and credentials. The password is stored encrypted and
             never shown again; bound Workers switch over on the next render.</p

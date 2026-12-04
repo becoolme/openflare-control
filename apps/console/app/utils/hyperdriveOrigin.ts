@@ -1,17 +1,11 @@
 export interface ParsedHyperdriveOrigin {
-  /** Postgres URL with any embedded userinfo and query removed — the shape the plane stores. */
+  /** Postgres URL with embedded userinfo removed. Query parameters are preserved:
+   *  the plane validates and applies the runtime-supported TLS parameters rather
+   *  than silently dropping them. */
   origin: string
   /** Percent-decoded credentials embedded in the input; empty strings when absent. */
   user: string
   password: string
-  /**
-   * The raw query string that was stripped, without the leading `?` — empty
-   * when the input carried none. Provider connection strings almost always
-   * end in `?sslmode=...`; the plane stores the strict CF-shape origin, so the
-   * parameters are dropped here — but the caller must say so, because sslmode
-   * carries TLS semantics the user may be relying on.
-   */
-  strippedQuery: string
 }
 
 /** Percent-decoding that tolerates literal `%` characters: a password pasted
@@ -29,7 +23,10 @@ function decodeUserinfo(value: string): string {
  *  handed out by database providers almost always carry them, and re-typing
  *  them into separate inputs is redundant. Returns null when the input is not
  *  a postgres URL at all. Without userinfo the origin passes through untouched
- *  so the user's input is never rewritten for no reason. */
+ *  so the user's input is never rewritten for no reason. Query parameters and
+ *  fragments are deliberately preserved: the plane, not this parser, decides
+ *  whether they are valid; dropping them here would silently change the TLS
+ *  posture the user asked for. */
 export function parseHyperdriveOrigin(raw: string): ParsedHyperdriveOrigin | null {
   let url: URL
   try {
@@ -40,12 +37,8 @@ export function parseHyperdriveOrigin(raw: string): ParsedHyperdriveOrigin | nul
   if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return null
   const user = decodeUserinfo(url.username)
   const password = decodeUserinfo(url.password)
-  const strippedQuery = url.search.replace(/^\?/, '')
-  url.search = ''
-  url.hash = ''
-  if (!url.username && !url.password && !strippedQuery)
-    return { origin: raw, user: '', password: '', strippedQuery: '' }
+  if (!url.username && !url.password) return { origin: raw, user: '', password: '' }
   url.username = ''
   url.password = ''
-  return { origin: url.toString(), user, password, strippedQuery }
+  return { origin: url.toString(), user, password }
 }

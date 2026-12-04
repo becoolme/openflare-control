@@ -7,7 +7,6 @@ describe('parseHyperdriveOrigin', () => {
       origin: 'postgresql://db.example.com:5432/app',
       user: 'alice',
       password: 's3cret',
-      strippedQuery: '',
     })
   })
 
@@ -34,7 +33,6 @@ describe('parseHyperdriveOrigin', () => {
       origin: 'postgres://host:5432/db',
       user: '',
       password: '',
-      strippedQuery: '',
     })
   })
 
@@ -45,21 +43,22 @@ describe('parseHyperdriveOrigin', () => {
     expect(parsed?.origin).toBe('postgres://host/db')
   })
 
-  it('strips a provider sslmode query and reports it for the notice', () => {
+  it('preserves a provider sslmode query while removing credentials', () => {
     const parsed = parseHyperdriveOrigin(
       'postgresql://u:p@ep-x.tcp.pgcheap.app:15435/tenant_db?sslmode=verify-full'
     )
-    expect(parsed?.origin).toBe('postgresql://ep-x.tcp.pgcheap.app:15435/tenant_db')
-    expect(parsed?.strippedQuery).toBe('sslmode=verify-full')
+    expect(parsed?.origin).toBe(
+      'postgresql://ep-x.tcp.pgcheap.app:15435/tenant_db?sslmode=verify-full'
+    )
     expect(parsed?.user).toBe('u')
+    expect(parsed?.password).toBe('p')
   })
 
-  it('strips query parameters even without credentials and drops fragments', () => {
-    const parsed = parseHyperdriveOrigin(
-      'postgres://host/db?sslmode=require&connect_timeout=10#frag'
-    )
-    expect(parsed?.origin).toBe('postgres://host/db')
-    expect(parsed?.strippedQuery).toBe('sslmode=require&connect_timeout=10')
+  it('preserves unsupported queries and fragments for the plane to reject loudly', () => {
+    const raw = 'postgres://host/db?sslmode=require&connect_timeout=10#frag'
+    expect(parseHyperdriveOrigin(raw)).toEqual({ origin: raw, user: '', password: '' })
+    const withCredentials = parseHyperdriveOrigin(`postgres://u:p@host/db?connect_timeout=10#frag`)
+    expect(withCredentials?.origin).toBe('postgres://host/db?connect_timeout=10#frag')
   })
 
   it('rejects non-postgres input instead of guessing', () => {

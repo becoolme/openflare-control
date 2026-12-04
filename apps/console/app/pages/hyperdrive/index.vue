@@ -43,13 +43,6 @@ const createOrigin = ref('')
 const createUser = ref('')
 const createPassword = ref('')
 const createError = ref<string | null>(null)
-// Live notice while typing: provider connection strings carry ?sslmode=... —
-// those parameters are stripped because the runtime does not apply them, and
-// the user must know rather than assume verify-full is in effect.
-const strippedQueryNotice = computed(() => {
-  const parsed = parseHyperdriveOrigin(createOrigin.value.trim())
-  return parsed?.strippedQuery ?? ''
-})
 async function submitCreate() {
   createError.value = null
   const name = createName.value.trim()
@@ -168,9 +161,6 @@ async function submitDelete() {
           <form class="dlg-body" @submit.prevent="submitCreate">
             <label>Name <input v-model="createName" class="inp" placeholder="config name" autofocus /></label>
             <label>Connection string <input v-model="createOrigin" class="inp mono" placeholder="postgres://user:pass@host:5432/dbname" /></label>
-            <p v-if="strippedQueryNotice" style="color: var(--warn); font-size: 12.5px; margin: 0">
-              Connection parameters (?{{ strippedQueryNotice }}) will be removed — the runtime does not apply them yet, so TLS verification follows the platform default rather than sslmode.
-            </p>
             <div class="dlg-row">
               <label class="dlg-field">Username <input v-model="createUser" class="inp" placeholder="if not in URI" autocomplete="off" /></label>
               <label class="dlg-field">Password <input v-model="createPassword" class="inp" placeholder="if not in URI" type="password" autocomplete="new-password" /></label>

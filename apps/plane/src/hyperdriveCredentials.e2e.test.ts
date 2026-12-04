@@ -13,6 +13,11 @@ const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'hyperdrive-credentials-e2e-token'
 const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0001')
+const SSLROOTCERT = '-----BEGIN CERTIFICATE-----\nMIIB+/=\n-----END CERTIFICATE-----\n'
+// Keep the PEM plus unescaped: PostgreSQL URI decoding is RFC 3986 percent
+// decoding, so plus is a literal base64 character rather than a form space.
+const SSLROOTCERT_QUERY = encodeURIComponent(SSLROOTCERT).replace('%2B', '+')
+const TLS_ORIGIN = `postgres://db.internal:5432/app?sslmode=verify-full&sslrootcert=${SSLROOTCERT_QUERY}`
 
 class NoBundles implements BundleStore {
   async put() {
@@ -82,11 +87,12 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     const created = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'pg',
-      origin: 'postgres://db.internal:5432/app',
+      origin: TLS_ORIGIN,
       credentials: { user: 'hduser', password: 'hd-pass-1' },
     })
     expect(created.status).toBe(201)
     const hyperdriveId = created.body.data.hyperdrive.hyperdrive_id as string
+    expect(created.body.data.hyperdrive.origin).toBe(TLS_ORIGIN)
     expect(created.body.data.hyperdrive.credentialConfigured).toBe(true)
     expect(created.body.data.hyperdrive.credential_user).toBeUndefined()
     expect(created.body.data.hyperdrive.credential_password).toBeUndefined()
@@ -99,10 +105,20 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     })
     expect(duplicate.status).toBe(409)
 
+    const plain = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'plain',
+      origin: 'postgres://plain.internal:5432/app',
+      credentials: { user: 'plainuser', password: 'plain-pass' },
+    })
+    expect(plain.status).toBe(201)
+    const plainHyperdriveId = plain.body.data.hyperdrive.hyperdrive_id as string
+
     const stored = await pool.query(
-      'select credential_user, credential_password, credential_version from plane_hyperdrives where hyperdrive_id=$1',
+      'select origin, credential_user, credential_password, credential_version from plane_hyperdrives where hyperdrive_id=$1',
       [hyperdriveId]
     )
+    expect(stored.rows[0].origin).toBe(TLS_ORIGIN)
     expect(stored.rows[0].credential_user).toBe('hduser')
     expect(stored.rows[0].credential_password).toMatch(/^enc:v1:/)
     expect(stored.rows[0].credential_password).not.toContain('hd-pass-1')
@@ -113,6 +129,13 @@ maybe('hyperdrive credential render-inputs e2e', () => {
           type: 'HYPERDRIVE',
           name: 'HD',
           resourceId: `vrtdb:${hyperdriveId}`,
+          permissionRead: true,
+          permissionWrite: true,
+        },
+        {
+          type: 'HYPERDRIVE',
+          name: 'HD_PLAIN',
+          resourceId: `vrtdb:${plainHyperdriveId}`,
           permissionRead: true,
           permissionWrite: true,
         },
@@ -150,8 +173,14 @@ maybe('hyperdrive credential render-inputs e2e', () => {
         user: 'hduser',
         password: 'hd-pass-1',
         database: 'app',
+        sslmode: 'verify-full',
+        sslrootcert: SSLROOTCERT,
       },
     })
+    const plainCredential = inputs.tenants[team].pg[`vrtdbcred:${plainHyperdriveId}`]
+    expect(plainCredential.tcp.host).toBe('plain.internal')
+    expect(plainCredential.tcp.sslmode).toBeUndefined()
+    expect(plainCredential.tcp.sslrootcert).toBeUndefined()
 
     const rotated = await call(
       'PUT',
@@ -166,6 +195,8 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].credentialVersion).toBe(2)
     expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.user).toBe('hduser2')
     expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.password).toBe('hd-pass-2')
+    expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.sslmode).toBe('verify-full')
+    expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.sslrootcert).toBe(SSLROOTCERT)
 
     const source = {
       modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
@@ -216,20 +247,33 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       credentials: { user: 'u', password: 'p' },
     })
     expect(bad.status).toBe(400)
-    const query = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+    const invalidSslmode = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
-      name: 'query-origin',
-      origin: 'postgres://db.internal:5432/app?sslmode=require',
+      name: 'invalid-sslmode',
+      origin: 'postgres://db.internal:5432/app?sslmode=REQUIRE',
       credentials: { user: 'u', password: 'p' },
     })
-    expect(query.status).toBe(400)
+    expect(invalidSslmode.status).toBe(400)
+    expect(invalidSslmode.body.error.message).toContain('sslmode must be one of')
+    const unsupportedParameter = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'unsupported-parameter',
+      origin: 'postgres://db.internal:5432/app?sslmode=require&channel_binding=require',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(unsupportedParameter.status).toBe(400)
+    expect(unsupportedParameter.body.error.message).toContain('channel_binding')
+    expect(unsupportedParameter.body.error.message).toContain('not supported')
     const invalidWithoutCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'invalid-no-credentials',
       origin: 'db.internal:5432/app',
     })
     expect(invalidWithoutCredentials.status).toBe(400)
-    const legacyId = 'e'.repeat(26)
+    const legacyId = createHash('sha256')
+      .update(`${suffix}:legacy-invalid-hyperdrive`)
+      .digest('hex')
+      .slice(0, 26)
     await pool.query(
       `insert into plane_hyperdrives (hyperdrive_id, team_id, cluster_id, name, origin)
        values ($1,$2,$3,$4,$5)`,

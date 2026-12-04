@@ -4,6 +4,7 @@ import { workerEnvRef } from './workerEnvRefs.js'
 import type { Pool } from 'pg'
 import { hyperdriveCredentialRef } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
+import { parseHyperdriveTcpOrigin } from './hyperdriveTcpOrigin.js'
 
 export interface CellRenderInputs {
   fingerprint: string
@@ -15,21 +16,6 @@ export interface CellRenderInputs {
       pg?: Record<string, unknown>
     }
   >
-}
-
-function hyperdriveTcpOrigin(
-  origin: string
-): { host: string; port: number; database: string } | null {
-  try {
-    const url = new URL(origin)
-    if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return null
-    if (!url.hostname || !url.pathname || url.pathname === '/') return null
-    const database = decodeURIComponent(url.pathname.slice(1))
-    if (!database) return null
-    return { host: url.hostname, port: url.port ? Number(url.port) : 5432, database }
-  } catch {
-    return null
-  }
 }
 
 export async function collectRenderInputs(
@@ -202,8 +188,28 @@ export async function collectRenderInputs(
         const row = byId.get(targetId)
         if (!row || row.team_id !== team || !row.credential_user || !row.credential_password)
           continue
-        const tcpOrigin = hyperdriveTcpOrigin(row.origin)
-        if (!tcpOrigin) continue
+        const parsedOrigin = parseHyperdriveTcpOrigin(row.origin)
+        if (!parsedOrigin.ok) continue
+        const tcpOrigin = parsedOrigin.tcp
+        const tcp: {
+          host: string
+          port: number
+          user: string
+          password: string
+          database: string
+          sslmode?: string
+          sslrootcert?: string
+        } = {
+          host: tcpOrigin.host,
+          port: tcpOrigin.port,
+          user: row.credential_user,
+          password: secrets.decrypt(row.credential_password),
+          database: tcpOrigin.database,
+        }
+        // Optional TLS posture stays absent for ordinary rows: older cells can
+        // keep consuming them, while an explicit user choice is never dropped.
+        if (tcpOrigin.sslmode !== undefined) tcp.sslmode = tcpOrigin.sslmode
+        if (tcpOrigin.sslrootcert !== undefined) tcp.sslrootcert = tcpOrigin.sslrootcert
         tenant.pg ??= {}
         tenant.pg[hyperdriveCredentialRef('database', targetId)] = {
           token: '',
@@ -211,13 +217,7 @@ export async function collectRenderInputs(
           tenantSlug: team,
           credentialVersion: Number(row.credential_version),
           readOnly: false,
-          tcp: {
-            host: tcpOrigin.host,
-            port: tcpOrigin.port,
-            user: row.credential_user,
-            password: secrets.decrypt(row.credential_password),
-            database: tcpOrigin.database,
-          },
+          tcp,
         }
       }
     }

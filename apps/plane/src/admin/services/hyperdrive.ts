@@ -14,6 +14,10 @@ import {
   teamId,
   withAdvisoryLocks,
 } from '../context.js'
+import {
+  HYPERDRIVE_ORIGIN_MAX_LENGTH,
+  parseHyperdriveTcpOrigin,
+} from '../../hyperdriveTcpOrigin.js'
 
 function publicHyperdrive(row: Record<string, unknown>): Record<string, unknown> {
   const {
@@ -28,19 +32,9 @@ function publicHyperdrive(row: Record<string, unknown>): Record<string, unknown>
   }
 }
 
-function validTcpOrigin(origin: string): boolean {
-  try {
-    const url = new URL(origin)
-    return (
-      (url.protocol === 'postgres:' || url.protocol === 'postgresql:') &&
-      url.hostname.length > 0 &&
-      url.pathname.length > 1 &&
-      url.search.length === 0 &&
-      url.hash.length === 0
-    )
-  } catch {
-    return false
-  }
+function assertValidTcpOrigin(origin: string): void {
+  const parsed = parseHyperdriveTcpOrigin(origin)
+  if (!parsed.ok) throw new VrtControlError(400, parsed.error)
 }
 
 export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
@@ -65,7 +59,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         .object({
           teamId,
           name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
-          origin: z.string().min(1).max(512),
+          origin: z.string().min(1).max(HYPERDRIVE_ORIGIN_MAX_LENGTH),
           caching: z.boolean().optional(),
           credentials: z
             .object({
@@ -79,12 +73,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     assertOriginNoCredentials(body.origin)
-    if (!validTcpOrigin(body.origin)) {
-      throw new VrtControlError(
-        400,
-        'Hyperdrive origin must be postgres://host[:port]/database — connection-string query parameters like ?sslmode= are not accepted; strip them before submitting'
-      )
-    }
+    assertValidTcpOrigin(body.origin)
     const id = generatedId(`${cell}:${body.teamId}:hyperdrive:${body.name}`)
     await requireTeam(deps, body.teamId)
     const inserted = await deps.pool.query(
@@ -174,7 +163,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       [hyperdriveId, c.req.param('cellId')]
     )
     if (!existing) throw new VrtControlError(404, 'Hyperdrive not found')
-    if (!validTcpOrigin(String(existing.origin))) {
+    if (!parseHyperdriveTcpOrigin(String(existing.origin)).ok) {
       throw new VrtControlError(
         409,
         'Hyperdrive origin is not a valid postgres TCP URL; recreate the resource before configuring credentials'
@@ -196,7 +185,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     const body = parse(
       z
         .object({
-          origin: z.string().min(1).max(512),
+          origin: z.string().min(1).max(HYPERDRIVE_ORIGIN_MAX_LENGTH),
           user: z.string().min(1).max(128),
           password: z.string().min(1).max(1024),
         })
@@ -204,12 +193,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     assertOriginNoCredentials(body.origin)
-    if (!validTcpOrigin(body.origin)) {
-      throw new VrtControlError(
-        400,
-        'Hyperdrive origin must be postgres://host[:port]/database — connection-string query parameters like ?sslmode= are not accepted; strip them before submitting'
-      )
-    }
+    assertValidTcpOrigin(body.origin)
     const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
     const updated = await deps.pool.query(
       `update plane_hyperdrives
