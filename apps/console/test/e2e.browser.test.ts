@@ -2063,6 +2063,19 @@ maybe('console browser e2e (real chromium clicks)', () => {
     // Redeploy stays disabled until the installation list has loaded; wait
     // for it to be clickable before pulling the binding out from under it
     await expect.poll(() => staleRedeploy.isEnabled(), { timeout: 15_000 }).toBe(true)
+    // the active-job poll (1.5s) would otherwise read the DISABLED binding and
+    // drop the button before a slow runner lands the click; hold the page's
+    // binding reads until the stale click has been sent
+    let releaseBindingReads!: () => void
+    const bindingReadsReleased = new Promise<void>((r) => (releaseBindingReads = r))
+    const bindingRead = /\/git(-deploy)?\/binding(\?|$)/
+    await page.route(
+      (url) => bindingRead.test(url.pathname),
+      async (route) => {
+        if (route.request().method() === 'GET') await bindingReadsReleased
+        await route.continue()
+      }
+    )
     await api(harness.consolePort, 'PUT', `${scoped}/binding`, {
       installationId,
       repository: `OpenFlare-Test/${repo}`,
@@ -2071,6 +2084,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       status: 'DISABLED',
     })
     await staleRedeploy.click()
+    releaseBindingReads()
     await waitText(page, '[role="alert"]', /Git repository binding is disabled/i)
     await waitText(page, 'section.card', /DISABLED/)
     expect(await gitSection.getByRole('button', { name: /^redeploy$/i }).count()).toBe(0)
