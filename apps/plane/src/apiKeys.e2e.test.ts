@@ -44,6 +44,15 @@ maybe('api keys e2e', () => {
     return { status: res.status, body: await res.json().catch(() => null) }
   }
 
+  async function mintKey(label: string, scopes: string[]): Promise<Record<string, string>> {
+    const created = await call('POST', '/api/v1/api-keys', { label, scopes })
+    expect(created.status).toBe(201)
+    return {
+      authorization: `Bearer ${created.body.data.key.token}`,
+      'content-type': 'application/json',
+    }
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -110,6 +119,351 @@ maybe('api keys e2e', () => {
         })
       ).status
     ).toBe(401)
+  })
+
+  describe('resource operation authorization', () => {
+    let fixture: any
+
+    beforeAll(async () => {
+      const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+      const cell = `akc-${suffix}`
+      const team = `akt-${suffix}`
+      const workerName = 'w'
+      const workflowName = 'wfop'
+      await pool.query(
+        'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
+        [cell]
+      )
+      await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'keys'])
+      await pool.query(
+        'insert into plane_workers (id,team_id,cluster_id,name) values ($1,$2,$3,$4)',
+        [`${team}:${workerName}`, team, cell, workerName]
+      )
+      await pool.query(
+        `insert into plane_workflows (workflow_id, worker_id, team_id, cluster_id, name, class_name)
+         values ($1,$2,$3,$4,$5,$6)`,
+        [`wf-${suffix}`, `${team}:${workerName}`, team, cell, workflowName, 'WfOp']
+      )
+      const base = `/api/v1/cells/${cell}`
+      const kv = await call('POST', `${base}/kv/namespaces`, {
+        teamId: team,
+        title: `kv-${suffix}`,
+      })
+      expect(kv.status).toBe(201)
+      const r2 = await call('POST', `${base}/r2/buckets`, {
+        teamId: team,
+        bucketName: `b${suffix}`,
+      })
+      expect(r2.status).toBe(201)
+      const d1 = await call('POST', `${base}/d1/databases`, {
+        teamId: team,
+        name: `d${suffix}`,
+      })
+      expect(d1.status).toBe(201)
+      const queue = await call('POST', `${base}/queues`, {
+        teamId: team,
+        name: `q${suffix}`,
+      })
+      expect(queue.status).toBe(201)
+      fixture = {
+        cell,
+        team,
+        base,
+        namespaceId: kv.body.data.namespace.namespace_id,
+        bucket: r2.body.data.bucket.bucket_name,
+        databaseId: d1.body.data.database.database_id,
+        queueId: queue.body.data.queue.queue_id,
+        workerName,
+        workflowName,
+      }
+    })
+
+    it('requires kv read for read-kind ops, kv write for write-kind ops, and exact polling scope', async () => {
+      const kvRead = await mintKey('kv read', ['kv:read'])
+      const kvReadOther = await mintKey('kv read other', ['kv:read'])
+      const kvWrite = await mintKey('kv write', ['kv:write'])
+      const unrelated = await mintKey('unrelated', ['backups:read'])
+      const cellsRead = await mintKey('cells reader', ['cells:read'])
+      const path = `${fixture.base}/kv/namespaces/${fixture.namespaceId}/ops`
+
+      // Both non-mutating kinds are submittable with read scope even though
+      // submission itself is a POST.
+      const get = await call('POST', path, { kind: 'KV_GET', payload: { key: 'a' } }, kvRead)
+      expect(get.status).toBe(202)
+      const list = await call('POST', path, { kind: 'KV_LIST', payload: {} }, kvRead)
+      expect(list.status).toBe(202)
+
+      // A write-only or unrelated key cannot perform a read; a read-only key
+      // cannot mutate. The middleware admits resource holders, then the route
+      // re-checks the validated server-side kind before any op is minted.
+      expect(
+        (await call('POST', path, { kind: 'KV_GET', payload: { key: 'a' } }, kvWrite)).status
+      ).toBe(403)
+      expect(
+        (await call('POST', path, { kind: 'KV_GET', payload: { key: 'a' } }, unrelated)).status
+      ).toBe(403)
+      expect(
+        (await call('POST', path, { kind: 'KV_PUT', payload: { key: 'a', value: 'b' } }, kvRead))
+          .status
+      ).toBe(403)
+      const put = await call(
+        'POST',
+        path,
+        { kind: 'KV_PUT', payload: { key: 'a', value: 'b' } },
+        kvWrite
+      )
+      expect(put.status).toBe(202)
+
+      // Unified polling follows the stored op kind, never the `cells` path
+      // segment. Another key with the same resource scope can poll: scopes are
+      // type-wide operator grants, not per-creator object capabilities.
+      const getPoll = `${fixture.base}/ops/${get.body.data.opId}`
+      expect((await call('GET', getPoll, undefined, kvRead)).status).toBe(200)
+      expect((await call('GET', getPoll, undefined, kvReadOther)).status).toBe(200)
+      expect((await call('GET', getPoll, undefined, kvWrite)).status).toBe(403)
+      expect((await call('GET', getPoll, undefined, cellsRead)).status).toBe(403)
+      const putPoll = `${fixture.base}/ops/${put.body.data.opId}`
+      expect((await call('GET', putPoll, undefined, kvWrite)).status).toBe(200)
+      expect((await call('GET', putPoll, undefined, kvRead)).status).toBe(403)
+
+      // Op history endpoints admit either side of the resource but filter each
+      // row to the caller's exact kind scope, so they cannot become a readback
+      // bypass for the unified endpoint.
+      const readHistory = await call('GET', path, undefined, kvRead)
+      expect(readHistory.status).toBe(200)
+      const readIds = readHistory.body.data.ops.map((op: any) => op.id)
+      expect(readIds).toContain(get.body.data.opId)
+      expect(readIds).toContain(list.body.data.opId)
+      expect(readIds).not.toContain(put.body.data.opId)
+      const writeHistory = await call('GET', path, undefined, kvWrite)
+      const writeIds = writeHistory.body.data.ops.map((op: any) => op.id)
+      expect(writeIds).toContain(put.body.data.opId)
+      expect(writeIds).not.toContain(get.body.data.opId)
+
+      // The generic cross-resource ledger is filtered the same way; a cell
+      // reader no longer has an indirect all-resource result channel.
+      const kvLedger = await call('GET', `${fixture.base}/cell-ops`, undefined, kvRead)
+      expect(kvLedger.status).toBe(200)
+      const kvLedgerIds = kvLedger.body.data.ops.map((op: any) => op.id)
+      expect(kvLedgerIds).toContain(get.body.data.opId)
+      expect(kvLedgerIds).not.toContain(put.body.data.opId)
+      const cellLedger = await call('GET', `${fixture.base}/cell-ops`, undefined, cellsRead)
+      expect(cellLedger.status).toBe(200)
+      expect(cellLedger.body.data.ops).toHaveLength(0)
+
+      // The cell in the URL remains authoritative. For a scoped key an op id
+      // that does not resolve in that cell has no classifiable origin, so it
+      // fails closed; broad/master credentials retain the ordinary 404.
+      const otherCell = `ako-${fixture.cell}`
+      await pool.query(
+        'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
+        [otherCell]
+      )
+      expect(
+        (
+          await call(
+            'GET',
+            `/api/v1/cells/${otherCell}/ops/${get.body.data.opId}`,
+            undefined,
+            kvRead
+          )
+        ).status
+      ).toBe(403)
+      expect(
+        (await call('GET', `/api/v1/cells/${otherCell}/ops/${get.body.data.opId}`)).status
+      ).toBe(404)
+    })
+
+    it('applies the same kind/resource matrix to r2 and denies cross-resource polling', async () => {
+      const kvRead = await mintKey('kv read', ['kv:read'])
+      const r2Read = await mintKey('r2 read', ['r2:read'])
+      const r2Write = await mintKey('r2 write', ['r2:write'])
+      const path = `${fixture.base}/r2/buckets/${fixture.bucket}/ops`
+
+      const list = await call('POST', path, { kind: 'R2_LIST', payload: {} }, r2Read)
+      expect(list.status).toBe(202)
+      expect(
+        (await call('POST', path, { kind: 'R2_GET', payload: { key: 'a' } }, r2Write)).status
+      ).toBe(403)
+      expect(
+        (await call('POST', path, { kind: 'R2_PUT', payload: { key: 'a', body: 'b' } }, r2Read))
+          .status
+      ).toBe(403)
+      const put = await call(
+        'POST',
+        path,
+        { kind: 'R2_PUT', payload: { key: 'a', body: 'b' } },
+        r2Write
+      )
+      expect(put.status).toBe(202)
+      const kvGet = await call(
+        'POST',
+        `${fixture.base}/kv/namespaces/${fixture.namespaceId}/ops`,
+        { kind: 'KV_GET', payload: { key: 'cross' } },
+        kvRead
+      )
+      expect(kvGet.status).toBe(202)
+
+      // Correct-resource exact kind passes; cross-resource ids are opaque.
+      expect(
+        (await call('GET', `${fixture.base}/ops/${list.body.data.opId}`, undefined, r2Read)).status
+      ).toBe(200)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${put.body.data.opId}`, undefined, r2Write)).status
+      ).toBe(200)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${list.body.data.opId}`, undefined, kvRead)).status
+      ).toBe(403)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${kvGet.body.data.opId}`, undefined, r2Read)).status
+      ).toBe(403)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${put.body.data.opId}`, undefined, r2Read)).status
+      ).toBe(403)
+    })
+
+    it('fails closed for ambiguous d1 sql and mutating queue operations', async () => {
+      const d1Read = await mintKey('d1 read', ['d1:read'])
+      const d1Write = await mintKey('d1 write', ['d1:write'])
+      const queuesRead = await mintKey('queues read', ['queues:read'])
+      const queuesWrite = await mintKey('queues write', ['queues:write'])
+
+      // Even a SELECT is write-scoped: the EXECUTE kind does not encode a
+      // trustworthy read/write split, and the plane does not attempt SQL
+      // analysis as an authorization boundary.
+      const queryBody = { sql: 'select 1 as n' }
+      const queryPath = `${fixture.base}/d1/databases/${fixture.databaseId}/query`
+      expect((await call('POST', queryPath, queryBody, d1Read)).status).toBe(403)
+      const query = await call('POST', queryPath, queryBody, d1Write)
+      expect(query.status).toBe(202)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${query.body.data.opId}`, undefined, d1Write))
+          .status
+      ).toBe(200)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${query.body.data.opId}`, undefined, d1Read)).status
+      ).toBe(403)
+
+      const messagePath = `${fixture.base}/queues/${fixture.queueId}/messages`
+      const messageBody = { messages: [{ body: 'hello' }] }
+      expect((await call('POST', messagePath, messageBody, queuesRead)).status).toBe(403)
+      const send = await call('POST', messagePath, messageBody, queuesWrite)
+      expect(send.status).toBe(202)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${send.body.data.opId}`, undefined, queuesWrite))
+          .status
+      ).toBe(200)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${send.body.data.opId}`, undefined, queuesRead))
+          .status
+      ).toBe(403)
+    })
+
+    it('classifies workflow kinds, validates generic submission kinds, and preserves broad credentials', async () => {
+      const workflowsRead = await mintKey('workflows read', ['workflows:read'])
+      const workflowsWrite = await mintKey('workflows write', ['workflows:write'])
+      const wildcard = await mintKey('wildcard', ['*'])
+      const wfPath = `${fixture.base}/teams/${fixture.team}/workers/${fixture.workerName}/workflows/${fixture.workflowName}/ops`
+
+      const wfGet = await call('POST', wfPath, { kind: 'WF_GET' }, workflowsRead)
+      expect(wfGet.status).toBe(202)
+      expect((await call('POST', wfPath, { kind: 'WF_GET' }, workflowsWrite)).status).toBe(403)
+      expect((await call('POST', wfPath, { kind: 'WF_EVENT' }, workflowsRead)).status).toBe(403)
+      const wfEvent = await call('POST', wfPath, { kind: 'WF_EVENT' }, workflowsWrite)
+      expect(wfEvent.status).toBe(202)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${wfGet.body.data.opId}`, undefined, workflowsRead))
+          .status
+      ).toBe(200)
+      expect(
+        (
+          await call(
+            'GET',
+            `${fixture.base}/ops/${wfEvent.body.data.opId}`,
+            undefined,
+            workflowsWrite
+          )
+        ).status
+      ).toBe(200)
+      expect(
+        (
+          await call(
+            'GET',
+            `${fixture.base}/ops/${wfEvent.body.data.opId}`,
+            undefined,
+            workflowsRead
+          )
+        ).status
+      ).toBe(403)
+
+      // Analytics query is also read-kind despite POST submission: cell-read
+      // can submit and poll it, while write-only cell access cannot read data.
+      const cellsRead = await mintKey('cells read', ['cells:read'])
+      const cellsWrite = await mintKey('cells write', ['cells:write'])
+      const analyticsBody = { teamId: fixture.team, dataset: 'usage', sql: 'select 1' }
+      expect(
+        (await call('POST', `${fixture.base}/analytics/query`, analyticsBody, cellsWrite)).status
+      ).toBe(403)
+      const analytics = await call(
+        'POST',
+        `${fixture.base}/analytics/query`,
+        analyticsBody,
+        cellsRead
+      )
+      expect(analytics.status).toBe(202)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${analytics.body.data.opId}`, undefined, cellsRead))
+          .status
+      ).toBe(200)
+
+      // The low-level generic cell-op endpoint uses the same server-side kind
+      // matrix. It still refuses resource-scoped kinds outright; a client
+      // cannot shape resourceKey/payload into a forged KV authorization carrier.
+      const genericWf = await call(
+        'POST',
+        `${fixture.base}/cell-ops`,
+        { kind: 'WF_GET', payload: {} },
+        workflowsRead
+      )
+      expect(genericWf.status).toBe(201)
+      expect(
+        (
+          await call(
+            'GET',
+            `${fixture.base}/ops/${genericWf.body.data.id}`,
+            undefined,
+            workflowsRead
+          )
+        ).status
+      ).toBe(200)
+      expect(
+        (
+          await call(
+            'POST',
+            `${fixture.base}/cell-ops`,
+            { kind: 'KV_GET', resourceKey: 'forged', payload: {} },
+            workflowsRead
+          )
+        ).status
+      ).toBe(400)
+
+      // Wildcard and master credentials retain the broad operator view. For
+      // an unknown op id narrow keys fail closed at classification time,
+      // while full-access credentials reach the ordinary 404 semantics.
+      expect(
+        (await call('GET', `${fixture.base}/ops/${wfEvent.body.data.opId}`, undefined, wildcard))
+          .status
+      ).toBe(200)
+      expect((await call('GET', `${fixture.base}/ops/${wfEvent.body.data.opId}`)).status).toBe(200)
+      const missing = '00000000-0000-4000-8000-000000000000'
+      expect(
+        (await call('GET', `${fixture.base}/ops/${missing}`, undefined, workflowsRead)).status
+      ).toBe(403)
+      expect(
+        (await call('GET', `${fixture.base}/ops/${missing}`, undefined, wildcard)).status
+      ).toBe(404)
+      expect((await call('GET', `${fixture.base}/ops/${missing}`)).status).toBe(404)
+    })
   })
 
   it('wildcard scope covers resources but never key management', async () => {

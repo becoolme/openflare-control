@@ -94,6 +94,71 @@ Versions and publications attribute member deployments to `member:<login>`.
 A role change applies to subsequent requests. Publication also checks the
 credential and role inside its transaction.
 
+### Operator API keys and scopes
+
+`GET/POST /api/v1/api-keys` and `PATCH/DELETE /api/v1/api-keys/{id}` manage
+plural operator credentials. Key management always requires the master admin
+token, including for a key with `*` scope. Plaintext is returned only by the
+create call; the plane stores only its SHA-256. Keys can carry any combination
+of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
+`r2`, `queues`, `hyperdrive`, `workflows`, `durable-objects`, `domains`,
+`cells`, `teams`, `backups`, `edge`, `git-deploy` and `assets`, or `*` for
+full resource access. Write does not imply read.
+
+Ordinary management endpoints are classified by resource path and HTTP method.
+Asynchronous data operations are different because submission is always POST
+and completion is always read through a GET. For those endpoints the stored
+operation kind is the authorization boundary:
+
+| Operation kind                                                         | Required scope              |
+| ---------------------------------------------------------------------- | --------------------------- |
+| `KV_GET`, `KV_LIST`                                                    | `kv:read`                   |
+| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`                 | `kv:write`                  |
+| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                             | `r2:read`                   |
+| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`             | `r2:write`                  |
+| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`                | `d1:write`                  |
+| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`           | `queues:write`              |
+| `WF_GET`                                                               | `workflows:read`            |
+| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`                      | `workflows:write`           |
+| `CRON_RUN`                                                             | `workers:write`             |
+| `CACHE_PURGE`                                                          | `teams:write`               |
+| `AE_QUERY`                                                             | `cells:read`                |
+| `DROP` with server-minted payload kind `d1` / `queue`                  | `d1:write` / `queues:write` |
+| `DROP` with server-minted payload kind `k2`; vectorize `STORAGE_PURGE` | `cells:write`               |
+
+The conservative classifications are deliberate. D1 `EXECUTE` is write-scoped
+even for a SELECT because SQL parsing is not an authorization boundary.
+`QUEUE_PULL` leases messages and is therefore a mutation even though it returns
+them. K2 and Vectorize do not yet have first-class API-key resources, so their
+purge lifecycle remains under the existing broad cell-control scope.
+
+`GET /api/v1/cells/{cell}/ops/{opId}` has no resource path of its own. For an
+API-key caller the plane reads the stored op row first and requires the exact
+scope implied by the originating channel, kind and (for the server-only
+`DROP`/`STORAGE_PURGE` families) server-minted payload discriminator.
+`cells:read` is not a fallback into KV/R2/D1/queue/workflow results. A scoped
+key that cannot classify the id in the addressed cell receives 403. A `*` key
+retains the operator view and reaches the ordinary 404 for a missing id; the
+master token is outside the API-key matrix and is unchanged.
+
+Scopes are installation-wide resource-type grants, not per-object or
+per-creator capabilities. Consequently any key with the required resource and
+read/write scope may poll an op in the addressed cell, whether or not that key
+submitted it; a key cannot use the id through another cell path. Raw op history
+endpoints (`GET .../kv/.../ops`, `GET .../r2/.../ops`, workflow op history and
+the low-level `/cell-ops`/`/d1-ops` ledgers) admit callers with a relevant
+resource scope and then filter rows by this same per-op rule, so they cannot be
+used as a cross-resource or cross-kind readback bypass. Unknown future op kinds
+are visible only to `*` keys and master-token callers until the plane's
+authorization table is updated.
+
+The generic `POST /cell-ops` endpoint accepts only workflow/cron kinds and is
+classified by the same operation table. Resource-scoped kinds remain rejected
+there: callers cannot forge a KV/R2/queue authorization carrier by supplying a
+kind, `resourceKey`, or scope payload fields themselves. Dedicated resource
+endpoints validate the target row and inject tenant/physical identity
+server-side.
+
 ### CLI browser login
 
 `POST /api/v1/cli-auth/approve {challenge, label}` (master token only) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds. `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.

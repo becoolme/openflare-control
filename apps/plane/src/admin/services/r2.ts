@@ -14,6 +14,7 @@ import {
   serviceName,
   teamId,
 } from '../context.js'
+import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 
 import {
   mountTarget,
@@ -366,6 +367,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c, 6 * 1024 * 1024)
     )
+    requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     if ('tenantId' in body.payload || 'bucketId' in body.payload) {
       throw new VrtControlError(400, 'Scope fields are server-injected')
     }
@@ -402,6 +404,6 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         order by seq desc limit 100`,
       [c.req.param('cellId'), bucket.bucket_id]
     )
-    return c.json({ data: { ops: list.map(mapOp) } })
+    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', list).map(mapOp) } })
   })
 }

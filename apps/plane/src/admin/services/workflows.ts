@@ -22,6 +22,7 @@ import {
   sha256,
   workerId,
 } from '../context.js'
+import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 
 const WF_KINDS = ['WF_CREATE', 'WF_GET', 'WF_ACTION', 'WF_EVENT', 'WF_DELETE'] as const
 const workflowNameSchema = z.string().regex(WORKFLOW_NAME_RE)
@@ -352,12 +353,6 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const id = workerId(c.req.param('teamId'), c.req.param('name'))
     const workflowName = parse(workflowNameSchema, c.req.param('workflowName'))
-    const [workflow] = await rows(
-      deps,
-      'select 1 from plane_workflows where worker_id=$1 and name=$2 and cluster_id=$3',
-      [id, workflowName, cell]
-    )
-    if (!workflow) throw new VrtControlError(404, 'Workflow not found')
     const body = parse(
       z
         .object({
@@ -372,6 +367,13 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
+    requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
+    const [workflow] = await rows(
+      deps,
+      'select 1 from plane_workflows where worker_id=$1 and name=$2 and cluster_id=$3',
+      [id, workflowName, cell]
+    )
+    if (!workflow) throw new VrtControlError(404, 'Workflow not found')
     const payload: Record<string, unknown> = { workflow: workflowName }
     if (body.instanceId !== undefined) payload.instanceId = body.instanceId
     if (body.params !== undefined) payload.params = body.params
@@ -430,6 +432,6 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
         parse(workflowNameSchema, c.req.param('workflowName')),
       ]
     )
-    return c.json({ data: { ops: list.map(mapOp) } })
+    return c.json({ data: { ops: filterOpsForApiKey(c, 'cell', list).map(mapOp) } })
   })
 }
