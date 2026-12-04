@@ -522,6 +522,13 @@ export interface UpdateStatus {
   checkedAt: string | null
   support: { supported: boolean; reason: string | null }
   edgeMode?: { mode: string | null; baseDomain: string | null; available: boolean } | null
+  updateChannel?: {
+    channel: 'stable' | 'rc'
+    configured: 'stable' | 'rc' | null
+    source: string
+    available: boolean
+    error: string | null
+  } | null
   job: Omit<UpdateJob, 'log'> | null
 }
 
@@ -557,6 +564,16 @@ export function apiSwitchEdgeMode(mode: 'proxied' | 'dns-only') {
     method: 'POST',
     body: { mode, confirmMode: mode },
   })
+}
+
+export function apiSwitchUpdateChannel(channel: 'stable' | 'rc') {
+  return consoleApi<{ updateChannel: NonNullable<UpdateStatus['updateChannel']>; notice: string }>(
+    '/api/update/channel',
+    {
+      method: 'POST',
+      body: { channel, confirmChannel: channel },
+    }
+  )
 }
 
 /* ---------- typed mutation helpers ----------

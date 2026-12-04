@@ -7,6 +7,7 @@ import {
   templateContainers,
   templateCrons,
   templateDurableObjects,
+  templateCompatibilityFlags,
 } from './workerTemplates.js'
 
 /* Every template ships source that tenants run verbatim — a syntax error
@@ -61,6 +62,9 @@ describe('worker templates', () => {
   it('the container template declares a SQLite DO class with a digest-pinned container', () => {
     for (const name of templateNames) {
       const plan = planTemplate(name, 'main.js', '2025-01-01')
+      expect(templateCompatibilityFlags(plan)).toEqual(
+        name === 'container' ? ['containers_pid_namespace'] : []
+      )
       if (name !== 'container') {
         expect(templateContainers(plan)).toEqual([])
         continue

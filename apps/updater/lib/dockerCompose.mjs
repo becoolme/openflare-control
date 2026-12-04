@@ -162,7 +162,13 @@ export function imageTagFromReference(reference) {
  *    (fresh disaster-recovery reinstall before the first compose up).
  *
  *  `images` maps service name to { container, image, tag } for auditability. */
-export async function observeRunningVersions({ compose, execTextImpl, trainServices, timeoutMs }) {
+export async function observeRunningVersions({
+  compose,
+  execTextImpl,
+  trainServices,
+  timeoutMs,
+  isReadableVersion = isStableVersion,
+}) {
   const ps = await compose(['ps', '--all', '--format', 'json'], { timeoutMs })
   const wanted = new Set(trainServices)
   const rows = parseComposePs(ps.stdout).filter((row) => wanted.has(row.Service))
@@ -193,7 +199,7 @@ export async function observeRunningVersions({ compose, execTextImpl, trainServi
     const image = imageRefs[index].trim()
     const tag = imageTagFromReference(image)
     images[row.Service] = { container: handles[index], image, tag }
-    if (tag === null || !isStableVersion(tag)) {
+    if (tag === null || !isReadableVersion(tag)) {
       unreadable.push(`${row.Service} (${image || 'no image reference'})`)
     } else {
       tags.add(tag)

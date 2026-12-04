@@ -393,13 +393,21 @@ services:
     healthcheck:
       # M7: vrt-host binds the metrics listener BEFORE the initial-snapshot
       # wait (openflare #166), so a port probe is valid during the startup
-      # race. Require PID 1 + the metrics socket + a live workerd child:
-      # the socket distinguishes "waiting for the controller" from a crash,
-      # and workerd appears only after desired arrives (real readiness).
+      # race. Require PID 1 + the metrics socket — nothing more, by design:
+      # workerd only appears after the first desired envelope arrives, and
+      # that envelope is delivered by cell-controller, which itself can only
+      # start after THIS check passes. A healthcheck that includes workerd
+      # is a startup circular dependency (host healthy <- workerd <- first
+      # envelope <- controller <- host healthy) — it can never pass
+      # honestly. "Healthy" here means exactly what dependents need: the
+      # process is up, the netns exists (for the controller/provider/
+      # plane-loopback containers that share it) and the loopback listeners
+      # are bound. Serving readiness is a platform-level signal (the cell's
+      # desired ack), not a compose ordering primitive.
       test:
         [
           'CMD-SHELL',
-          "test -d /proc/1 && grep -Eq '^ *[0-9]+: 0100007F:2516 [0-9A-F:]+ 0A ' /proc/net/tcp && grep -q workerd /proc/[0-9]*/cmdline 2>/dev/null",
+          "test -d /proc/1 && grep -Eq '^ *[0-9]+: 0100007F:2516 [0-9A-F:]+ 0A ' /proc/net/tcp",
         ]
       interval: 5s
       timeout: 3s

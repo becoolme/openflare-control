@@ -287,3 +287,42 @@ test('a release train check discovers the newest version beyond the first page',
   assert.equal(result.latestVersion, 'v1.2.3')
   assert.equal(result.updateAvailable, true)
 })
+
+test('the default stable channel ignores rc tags even when they are newer', async () => {
+  const fetchImpl = mockRegistry(reposFor({ default: ['v0.7.4', 'v0.7.5-rc.1', 'v0.7.5-rc.10'] }))
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.7.4',
+    fetchImpl,
+  })
+  assert.equal(result.channel, 'stable')
+  assert.equal(result.latestVersion, 'v0.7.4')
+  assert.equal(result.updateAvailable, false)
+})
+
+test('the rc channel orders rc trains numerically for an rc current version', async () => {
+  const fetchImpl = mockRegistry(
+    reposFor({ default: ['v0.8.0', 'v0.8.1-rc.1', 'v0.8.1-rc.9', 'v0.8.1-rc.10'] })
+  )
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.8.1-rc.9',
+    channel: 'rc',
+    fetchImpl,
+  })
+  assert.equal(result.channel, 'rc')
+  assert.equal(result.latestVersion, 'v0.8.1-rc.10')
+  assert.equal(result.updateAvailable, true)
+})
+
+test('the rc channel never auto-suggests an rc train to a stable current version', async () => {
+  const fetchImpl = mockRegistry(reposFor({ default: ['v0.8.0', 'v0.8.1-rc.1', 'v0.8.1-rc.10'] }))
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.8.0',
+    channel: 'rc',
+    fetchImpl,
+  })
+  assert.equal(result.latestVersion, 'v0.8.0')
+  assert.equal(result.updateAvailable, false)
+})

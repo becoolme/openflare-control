@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer as createNetServer } from 'node:net'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +25,7 @@ async function freePort() {
 /** Boot the real updater HTTP server as a child process against a temporary
  *  state directory. The update execution path is never reached in these
  *  tests (there is no real deployment), so no docker socket is needed. */
-async function startServer(t, { stateDir } = {}) {
+async function startServer(t, { stateDir, envFile } = {}) {
   const state = stateDir ?? (await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-')))
   const port = await freePort()
   const child = spawn(process.execPath, [serverPath], {
@@ -34,6 +34,7 @@ async function startServer(t, { stateDir } = {}) {
       UPDATER_PORT: String(port),
       OPENFLARE_UPDATER_TOKEN: TOKEN,
       OPENFLARE_STATE_DIR: state,
+      ...(envFile ? { OPENFLARE_ENV_FILE: envFile } : {}),
       OPENFLARE_REPO_DIR: await mkdtemp(join(tmpdir(), 'openflare-updater-server-repo-')),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -292,4 +293,38 @@ test('status is null for self-refresh when no job ever recorded it', async (t) =
   const status = await api(base, 'GET', '/v1/status', {})
   assert.equal(status.status, 200)
   assert.equal(status.body.data.updaterSelfRefresh, null)
+})
+
+test('update channel defaults to stable and switches through a confirmed durable env write', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const { base } = await startServer(t, { stateDir: state, envFile })
+
+  const initial = await api(base, 'GET', '/v1/status', {})
+  assert.equal(initial.body.data.updateChannel.channel, 'stable')
+  assert.equal(initial.body.data.updateChannel.source, 'default')
+
+  const badConfirm = await api(base, 'POST', '/v1/update-channel', {
+    body: { channel: 'rc', confirmChannel: 'stable' },
+  })
+  assert.equal(badConfirm.status, 400)
+  assert.equal(badConfirm.body.error.code, 'CONFIRMATION_REQUIRED')
+
+  const invalid = await api(base, 'POST', '/v1/update-channel', {
+    body: { channel: 'beta', confirmChannel: 'beta' },
+  })
+  assert.equal(invalid.status, 400)
+  assert.equal(invalid.body.error.code, 'CHANNEL_INVALID')
+
+  const switched = await api(base, 'POST', '/v1/update-channel', {
+    body: { channel: 'rc', confirmChannel: 'rc' },
+  })
+  assert.equal(switched.status, 200)
+  assert.equal(switched.body.data.updateChannel.channel, 'rc')
+  assert.match(await readFile(envFile, 'utf8'), /^OPENFLARE_UPDATE_CHANNEL=rc$/m)
+
+  const status = await api(base, 'GET', '/v1/status', {})
+  assert.equal(status.body.data.updateChannel.channel, 'rc')
+  assert.equal(status.body.data.updateChannel.source, 'env')
 })

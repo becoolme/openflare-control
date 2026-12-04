@@ -18,7 +18,9 @@ import { edgeModeState, normalizeEdgeMode, performEdgeModeSwitch } from './lib/e
 import { JobStore, jobSummary, serializeJob } from './lib/jobs.mjs'
 import { queryReleaseUpdate, UpdateCheckError } from './lib/registry.mjs'
 import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
-import { compareStableVersions, isStableVersion } from './lib/semver.mjs'
+import { compareReleaseVersions, isVersionInChannel, versionTrack } from './lib/semver.mjs'
+import { normalizeUpdateChannel, updateChannelFromEnvText } from './lib/updateChannel.mjs'
+import { upsertEnvValue, writeEnvAtomic } from './lib/envFile.mjs'
 import { performUpdate } from './lib/update.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
 
@@ -133,9 +135,27 @@ async function writeLastCheck(check) {
   return stored
 }
 
-async function currentVersionInfo() {
+async function updateChannelState() {
   try {
-    return await detectConfiguredVersion(repoDir, composeFile, envFile)
+    const state = updateChannelFromEnvText(await readFile(envFile, 'utf8'))
+    return { ...state, available: true, error: null }
+  } catch (error) {
+    // Missing/unreadable/invalid configuration fails closed for mutation. The
+    // effective stable fallback is retained only so status/check rendering can
+    // never accidentally leak rc discovery into a stable deployment.
+    return {
+      channel: 'stable',
+      configured: null,
+      source: 'unavailable',
+      available: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+async function currentVersionInfo(channel = 'stable') {
+  try {
+    return await detectConfiguredVersion(repoDir, composeFile, envFile, channel)
   } catch (error) {
     return {
       version: null,
@@ -146,12 +166,20 @@ async function currentVersionInfo() {
   }
 }
 
-function supportFor(versionInfo) {
+function supportFor(versionInfo, channelState) {
+  if (!channelState.available) {
+    return {
+      supported: false,
+      reason: `the update channel configuration is unreadable or invalid: ${channelState.error}`,
+    }
+  }
   if (!versionInfo.valid) {
     return {
       supported: false,
       reason:
-        'the deployment is not pinned to a stable release tag (source builds/dev tags must be updated manually)',
+        channelState.channel === 'rc'
+          ? 'the deployment is not pinned to a readable stable or rc release tag (source builds/dev tags must be updated manually)'
+          : 'the deployment is not pinned to a stable release tag (source builds/dev tags must be updated manually)',
     }
   }
   if (!String(registry).replace(/\/+$/, '').startsWith('ghcr.io/')) {
@@ -174,14 +202,23 @@ async function edgeModePayload() {
 }
 
 async function statusPayload() {
-  const versionInfo = await currentVersionInfo()
-  const lastCheck = await readLastCheck()
+  const channelState = await updateChannelState()
+  const versionInfo = await currentVersionInfo(channelState.channel)
+  const storedCheck = await readLastCheck()
+  // A check performed under another channel is stale discovery truth, not an
+  // offer. In particular a pre-switch stable check must never become an rc
+  // suggestion merely because the operator enabled the rc channel.
+  const lastCheck = (storedCheck?.channel ?? 'stable') === channelState.channel ? storedCheck : null
   const active = await store.active()
   const job = active ?? (await store.latest())
   let updateAvailable = false
-  if (lastCheck?.latestVersion && versionInfo.valid) {
+  if (
+    lastCheck?.latestVersion &&
+    versionInfo.valid &&
+    versionTrack(lastCheck.latestVersion) === versionTrack(versionInfo.version)
+  ) {
     try {
-      updateAvailable = compareStableVersions(lastCheck.latestVersion, versionInfo.version) > 0
+      updateAvailable = compareReleaseVersions(lastCheck.latestVersion, versionInfo.version) > 0
     } catch {
       updateAvailable = false
     }
@@ -190,6 +227,7 @@ async function statusPayload() {
     enabled: true,
     mode: 'git-checkout-compose',
     edgeMode: await edgeModePayload(),
+    updateChannel: channelState,
     registry,
     currentVersion: versionInfo.version,
     currentVersionSource: versionInfo.source,
@@ -198,17 +236,19 @@ async function statusPayload() {
     updateAvailable,
     incompleteVersion: lastCheck?.incompleteVersion ?? null,
     checkedAt: lastCheck?.checkedAt ?? null,
-    support: supportFor(versionInfo),
+    support: supportFor(versionInfo, channelState),
     job: jobSummary(job),
     updaterSelfRefresh: await selfRefreshStatus(),
   }
 }
 
 async function checkPayload() {
-  const versionInfo = await currentVersionInfo()
+  const channelState = await updateChannelState()
+  const versionInfo = await currentVersionInfo(channelState.channel)
   const result = await queryReleaseUpdate({
     registry,
     currentVersion: versionInfo.valid ? versionInfo.version : null,
+    channel: channelState.channel,
   })
   return writeLastCheck(result)
 }
@@ -290,6 +330,51 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    if (req.method === 'POST' && url.pathname === '/v1/update-channel') {
+      const body = await readJsonBody(req)
+      const targetChannel = normalizeUpdateChannel(body.channel)
+      if (!targetChannel) {
+        fail(res, 400, 'CHANNEL_INVALID', 'channel must be stable or rc')
+        return
+      }
+      if (body.confirmChannel !== targetChannel) {
+        fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmChannel must exactly match channel')
+        return
+      }
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'UPDATE_INTERRUPTED_UNRESOLVED',
+          `update job ${interrupted.id} (target ${interrupted.targetVersion}) was interrupted mid-update; inspect, repair, and acknowledge it before changing update policy`
+        )
+        return
+      }
+      if (starting || (await store.active())) {
+        fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or edge-mode job is already active')
+        return
+      }
+      // Hold the same start mutex while doing the read-modify-write: the env
+      // file is atomic per replacement, but a concurrent update pin write
+      // could otherwise be lost between this read and rename.
+      starting = true
+      try {
+        const envText = await readFile(envFile, 'utf8')
+        await writeEnvAtomic(
+          envFile,
+          upsertEnvValue(envText, 'OPENFLARE_UPDATE_CHANNEL', targetChannel)
+        )
+        ok(res, {
+          updateChannel: await updateChannelState(),
+          notice: `update channel set to ${targetChannel}; subsequent release checks use it immediately`,
+        })
+      } finally {
+        starting = false
+      }
+      return
+    }
+
     if (req.method === 'POST' && url.pathname === '/v1/edge-mode') {
       const body = await readJsonBody(req)
       // The same unresolved-interruption gate as release updates: a job that
@@ -359,8 +444,9 @@ const server = createServer(async (req, res) => {
         )
         return
       }
-      const versionInfo = await currentVersionInfo()
-      const support = supportFor(versionInfo)
+      const channelState = await updateChannelState()
+      const versionInfo = await currentVersionInfo(channelState.channel)
+      const support = supportFor(versionInfo, channelState)
       if (!support.supported) {
         fail(res, 409, 'UPDATE_UNSUPPORTED', support.reason)
         return
@@ -380,8 +466,15 @@ const server = createServer(async (req, res) => {
           const check = await readLastCheck()
           target = check?.latestVersion ?? null
         }
-        if (!target || !isStableVersion(target)) {
-          fail(res, 400, 'TARGET_INVALID', 'targetVersion must be a stable vX.Y.Z release tag')
+        if (!target || !isVersionInChannel(target, channelState.channel)) {
+          fail(
+            res,
+            400,
+            'TARGET_INVALID',
+            channelState.channel === 'rc'
+              ? 'targetVersion must be a stable vX.Y.Z or rc vX.Y.Z-rc.N release tag'
+              : 'targetVersion must be a stable vX.Y.Z release tag'
+          )
           return
         }
         if (body.confirmTarget !== target) {
@@ -396,7 +489,11 @@ const server = createServer(async (req, res) => {
         // present on every published OpenFlare image.
         let queried
         try {
-          queried = await queryReleaseUpdate({ registry, currentVersion: versionInfo.version })
+          queried = await queryReleaseUpdate({
+            registry,
+            currentVersion: versionInfo.version,
+            channel: channelState.channel,
+          })
           await writeLastCheck(queried)
         } catch (error) {
           const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
@@ -421,6 +518,7 @@ const server = createServer(async (req, res) => {
             repoDir,
             composeFile,
             envFile,
+            updateChannel: channelState.channel,
             ...(configRoot === null ? {} : { configRoot }),
           })
         })

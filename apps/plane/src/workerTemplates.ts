@@ -128,6 +128,10 @@ export function templateContainers(plan: WorkerTemplatePlan) {
     : []
 }
 
+export function templateCompatibilityFlags(plan: WorkerTemplatePlan) {
+  return plan.name === 'container' ? ['containers_pid_namespace'] : []
+}
+
 export function templateBindings(plan: WorkerTemplatePlan, workerId: string) {
   if (plan.name === 'durable-object')
     return [{ name: 'COUNTER', type: 'DO', resourceId: `${workerId}:Counter` }]

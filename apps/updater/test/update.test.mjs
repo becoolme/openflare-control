@@ -192,6 +192,8 @@ function fixtureImage(service, tag) {
     'cell-controller': 'cell-controller',
     'vrt-provider': 'provider',
     'vrt-sql': 'sql',
+    'git-runner': 'git-runner',
+    'git-builder': 'git-builder',
   }
   return `localhost:5555/openflare-${roles[service] ?? 'plane'}:${tag}`
 }
@@ -208,6 +210,9 @@ function fixtureComposeModel(services, tag) {
         {
           image: fixtureImage(service, tag),
           restart: noRestart.has(service) ? 'no' : 'unless-stopped',
+          ...(service === 'git-runner'
+            ? { environment: { GIT_BUILDER_IMAGE: fixtureImage('git-builder', tag) } }
+            : {}),
           ...(completionDependent.has(service)
             ? {
                 depends_on: {
@@ -246,9 +251,11 @@ function makeExecMock(
     // tests can model the stranded-pin divergence honestly. Either a single
     // tag for every service or a per-service map for mixed-version states.
     runningVersion = 'v0.7.4',
+    initiallyMissingImages = [],
   } = {}
 ) {
   const calls = []
+  const missingImages = new Set(initiallyMissingImages)
   const currentExisting = [...existingServices, ...extraExisting]
   const stateMount = stateDir
     ? [
@@ -278,11 +285,18 @@ function makeExecMock(
     }
     if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') {
       const image = args[2]
+      if (missingImages.has(image)) {
+        throw new Error(`Error response from daemon: No such image: ${image}`)
+      }
       const digest = createHash('sha256').update(image).digest('hex')
       return {
         stdout: `${JSON.stringify([`${imageRepositoryForTest(image)}@sha256:${digest}`])}\n`,
         stderr: '',
       }
+    }
+    if (cmd === 'docker' && args[0] === 'pull') {
+      missingImages.delete(args[1])
+      return { stdout: `${args[1]}: pulled\n`, stderr: '' }
     }
     if (cmd === 'docker' && args[0] === 'inspect' && args.includes('{{.Config.Image}}')) {
       // Container image observation: one line per inspected container id, in
@@ -364,6 +378,7 @@ function makeExecMock(
 }
 
 async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
+  const { updateChannel = 'stable', ...execMockOptions } = mockOptions
   const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
   const store = new JobStore(state)
   await store.init()
@@ -372,7 +387,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
     requirements: deployment.requirements,
     target,
     stateDir: state,
-    ...mockOptions,
+    ...execMockOptions,
   })
 
   await performUpdate(job, store, {
@@ -382,6 +397,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
     execTextImpl: mock.execTextImpl,
     execToFileImpl: mock.execToFileImpl,
     hostname: 'updater-test',
+    updateChannel,
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
   })
@@ -671,6 +687,69 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   for (const call of gitCalls) {
     assert.deepEqual(call.args.slice(0, 2), ['-c', `safe.directory=${repo}`])
   }
+})
+
+test('preflight pulls a missing pull-only git-builder image before digest evidence capture', async () => {
+  const deployment = await makeDeployment()
+  const previousBuilder = fixtureImage('git-builder', 'v0.7.4')
+  const targetBuilder = fixtureImage('git-builder', 'v0.8.0')
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    extraExisting: ['git-runner'],
+    serviceSetExtras: ['git-runner'],
+    psRows: healthyRows({ extraRows: [containerRow('git-runner')] }),
+    initiallyMissingImages: [previousBuilder],
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.ok(finished.imageDigests.previous.images.includes(previousBuilder))
+  assert.ok(finished.imageDigests.previous.entries.some((entry) => entry.image === previousBuilder))
+  assert.ok(finished.imageDigests.target.images.includes(targetBuilder))
+
+  const directPulls = mock.calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'pull')
+  assert.deepEqual(
+    directPulls.map((call) => call.args[1]),
+    [previousBuilder, targetBuilder],
+    'preflight repairs the missing current builder evidence image; the pull step then pulls the target builder'
+  )
+  const previousPull = directPulls[0]
+  assert.equal(previousPull.timeoutMs, 600_000, 'evidence-image pull is registry-pull bounded')
+  const backupIndex = mock.calls.findIndex((call) => call.args.includes?.('pg_dump'))
+  assert.ok(
+    mock.calls.indexOf(previousPull) < backupIndex,
+    'current evidence must exist before the first mutating stage'
+  )
+  const previousInspections = mock.calls.filter(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'image' &&
+      call.args[1] === 'inspect' &&
+      call.args[2] === previousBuilder
+  )
+  assert.equal(
+    previousInspections.length,
+    2,
+    'the failed preflight inspection is followed by the authoritative evidence inspection'
+  )
+})
+
+test('preflight does not repull pull-only evidence images whose digests are already local', async () => {
+  const deployment = await makeDeployment()
+  const previousBuilder = fixtureImage('git-builder', 'v0.7.4')
+  const targetBuilder = fixtureImage('git-builder', 'v0.8.0')
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    extraExisting: ['git-runner'],
+    serviceSetExtras: ['git-runner'],
+    psRows: healthyRows({ extraRows: [containerRow('git-runner')] }),
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const directPulls = mock.calls.filter((call) => call.cmd === 'docker' && call.args[0] === 'pull')
+  assert.deepEqual(
+    directPulls.map((call) => call.args[1]),
+    [targetBuilder],
+    'only the target pull step pulls a builder when current evidence is already inspectable'
+  )
+  assert.ok(!directPulls.some((call) => call.args[1] === previousBuilder))
 })
 
 test('a runtime health failure rolls back env, checkout, reconcile state and verifies services', async () => {
@@ -1671,5 +1750,32 @@ test('an update to a release without the Containers overlay is refused in prefli
   assert.ok(
     !mock.calls.some((call) => call.cmd === 'docker' && call.args.includes('up')),
     'no compose mutation'
+  )
+})
+
+test('rc channel updates accept rc current and target versions', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0-rc.1' })
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0-rc.2', {
+    runningVersion: 'v0.8.0-rc.1',
+    updateChannel: 'rc',
+  })
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.equal(finished.imageDigests.previous.version, 'v0.8.0-rc.1')
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0-rc\.2$/m)
+})
+
+test('preflight refuses to mix stable and rc release tracks before mutation', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.7.4' })
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0-rc.1', {
+    runningVersion: 'v0.7.4',
+    updateChannel: 'rc',
+  })
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /refusing to mix release tracks/)
+  assert.equal(
+    mock.calls.some((call) => call.args.includes?.('pg_dump')),
+    false,
+    'no mutating backup starts after the track-mismatch refusal'
   )
 })
