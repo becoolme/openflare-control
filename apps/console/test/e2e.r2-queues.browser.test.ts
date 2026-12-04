@@ -1107,16 +1107,19 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await conn.getByLabel('Connection URL').fill('postgres://app2:n3w@db2.internal:6543/shop2')
     await conn.getByRole('button', { name: 'Save connection' }).click()
     await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
-    const {
-      rows: [conn2],
-    } = await h.pool.query(
-      'select origin, credential_user, credential_version from plane_hyperdrives where hyperdrive_id=$1',
-      [nc.hyperdrive_id]
-    )
-    expect(conn2).toMatchObject({
-      origin: 'postgres://db2.internal:6543/shop2',
-      credential_user: 'app2',
-    })
+    // the save is applied through the cell op pipeline — poll the row
+    let conn2: Record<string, unknown> = {}
+    await expect.poll(async () => {
+      const {
+        rows: [row],
+      } = await h.pool.query(
+        'select origin, credential_user, credential_version from plane_hyperdrives where hyperdrive_id=$1',
+        [nc.hyperdrive_id]
+      )
+      conn2 = row
+      return row?.origin
+    }, T).toBe('postgres://db2.internal:6543/shop2')
+    expect(conn2).toMatchObject({ credential_user: 'app2' })
     expect(Number(conn2.credential_version)).toBe(3)
     // the origin card re-renders the parsed target
     await expect.poll(() => page.locator('.card', { hasText: 'Origin database' }).textContent()).toContain('db2.internal')
