@@ -743,7 +743,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
   }, 60_000)
 
   // -------------------------------------------------------------------------
-  it('/hyperdrive: create, filter, rotate credentials, delete', async () => {
+  it('/hyperdrive: create, filter, edit connection, delete', async () => {
     const page = await openPage('/hyperdrive')
     const hd1 = `shopdb-${sfx}`
     const hd2 = `analytics-${sfx}`
@@ -789,20 +789,20 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await page.getByLabel('Filter').fill('')
     await expect.poll(() => page.locator('tbody tr').count()).toBe(2)
 
-    // rotate credentials
-    await rowMenu(page, hd1, 'Rotate credentials')
-    const rot = page.getByRole('dialog').filter({ hasText: `Rotate credentials · ${hd1}` })
-    await rot.getByLabel('Database username').fill('app2')
-    await rot.getByLabel('Database password').fill('n3w-pass')
-    await rot.getByRole('button', { name: 'Save credentials' }).click()
-    await expect.poll(() => toast(page, 'Credentials saved').isVisible()).toBe(true)
+    // edit connection: the whole URL replaces origin + credentials
+    await rowMenu(page, hd1, 'Edit connection')
+    const rot = page.getByRole('dialog').filter({ hasText: `Edit connection · ${hd1}` })
+    await rot.getByLabel('Connection URL').fill('postgres://app2:n3w-pass@db2.internal:6543/app2')
+    await rot.getByRole('button', { name: 'Save connection' }).click()
+    await expect.poll(() => toast(page, 'Connection updated').isVisible()).toBe(true)
     await expect.poll(() => rot.isVisible()).toBe(false)
     const {
       rows: [db1b],
     } = await h.pool.query(
-      'select credential_user, credential_version from plane_hyperdrives where name=$1',
+      'select origin, credential_user, credential_version from plane_hyperdrives where name=$1',
       [hd1]
     )
+    expect(db1b.origin).toBe('postgres://db2.internal:6543/app2')
     expect(db1b.credential_user).toBe('app2')
     expect(Number(db1b.credential_version)).toBe(Number(db1.credential_version) + 1)
 
@@ -815,6 +815,30 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => row1.count()).toBe(0)
     const left = (await call('GET', `${base}/hyperdrive`)).hyperdrives as Record<string, unknown>[]
     expect(left.map((x) => x.name)).toEqual([hd2])
+
+    // detail page: Deploy to Worker creates a bound starter and opens it
+    const detail = await openPage(`/hyperdrive/${hd2}`)
+    await detail.getByRole('button', { name: 'Deploy to Worker' }).click()
+    const dep = detail.getByRole('dialog').filter({ hasText: `Deploy to Worker · ${hd2}` })
+    const workerName = `hdw-${sfx}`
+    await dep.getByLabel('Worker name').fill(workerName)
+    await dep.getByRole('button', { name: 'Deploy', exact: true }).click()
+    await expect
+      .poll(() => new URL(detail.url()).pathname, { timeout: 15_000 })
+      .toContain(workerName)
+    const {
+      rows: [bound],
+    } = await h.pool.query(
+      `select v.row->'bindings' as bindings
+         from plane_workers w join plane_versions v on v.version_id=w.active_version_id
+        where w.name=$1`,
+      [workerName]
+    )
+    const hdId = left[0]!.hyperdrive_id as string
+    expect(bound.bindings).toContainEqual(
+      expect.objectContaining({ type: 'HYPERDRIVE', resourceId: `vrtdb:${hdId}` })
+    )
+    await detail.context().close()
     await page.context().close()
   }, 60_000)
 })

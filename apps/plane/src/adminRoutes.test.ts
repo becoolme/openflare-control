@@ -304,6 +304,34 @@ maybe('management API edges', () => {
     expect(entry.origin).toBe('postgres://***@h/db')
     expect(entry.origin).not.toContain('p@ss')
     expect((await call(app, 'GET', `${base}/hyperdrive/${'f'.repeat(26)}`)).status).toBe(404)
+    // The whole connection (origin + credentials) is replaced in one write.
+    const connection = `${base}/hyperdrive/${ok.body.data.hyperdrive.hyperdrive_id}/connection`
+    for (const origin of [
+      'postgres://u:p@db2.internal/app2',
+      'postgres://db2.internal/app2?sslmode=require',
+    ]) {
+      expect(
+        (await call(app, 'PUT', connection, { origin, user: 'u', password: 'p' })).status
+      ).toBe(400)
+    }
+    const moved = await call(app, 'PUT', connection, {
+      origin: 'postgres://db2.internal:6543/app2',
+      user: 'u2',
+      password: 'hunter2-secret',
+    })
+    expect(moved.status).toBe(200)
+    expect(moved.body.data.hyperdrive.origin).toBe('postgres://db2.internal:6543/app2')
+    expect(moved.body.data.hyperdrive.credentialConfigured).toBe(true)
+    expect(JSON.stringify(moved.body)).not.toContain('hunter2-secret')
+    expect(
+      (
+        await call(app, 'PUT', `${base}/hyperdrive/${'f'.repeat(26)}/connection`, {
+          origin: 'postgres://db2.internal/app2',
+          user: 'u',
+          password: 'p',
+        })
+      ).status
+    ).toBe(404)
     // Bound-worker listing: empty for an unbound config, 404 for unknown ids.
     const bound = await call(
       app,

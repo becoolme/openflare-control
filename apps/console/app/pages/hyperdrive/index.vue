@@ -96,21 +96,13 @@ function openRowMenu(event: MouseEvent, it: HyperdriveRow) {
   rowMenu.item = it
   rowMenu.open = true
 }
-const rotateOpen = ref(false)
-const rotationUser = ref('')
-const rotationPassword = ref('')
-watch(rotateOpen, () => { rotationUser.value = ''; rotationPassword.value = '' })
-watch(activeCell, () => { rotateOpen.value = false; rowMenu.open = false })
-async function rotate() {
-  const it = rowMenu.item
-  if (!it || !rotationUser.value || !rotationPassword.value) return
-  const result = await action.run(() => consoleApi(
-    `/api/v1/cells/${encodeURIComponent(activeCell.value)}/hyperdrive/${encodeURIComponent(it.hyperdrive_id)}/credential`,
-    { method: 'PUT', body: { user: rotationUser.value, password: rotationPassword.value } }
-  ), { success: 'Credentials saved' })
-  if (result !== undefined) { rotateOpen.value = false; await refresh() }
+const connectionOpen = ref(false)
+watch(activeCell, () => { connectionOpen.value = false; rowMenu.open = false })
+async function onConnectionSaved() {
+  connectionOpen.value = false
+  await refresh()
 }
-const rowActions = [{ key: 'open', label: 'Open', icon: 'chev' }, { key: 'rotate', label: 'Rotate credentials', icon: 'key' }, { key: 'delete', label: 'Delete', icon: 'trash', danger: true }]
+const rowActions = [{ key: 'open', label: 'Open', icon: 'chev' }, { key: 'connection', label: 'Edit connection', icon: 'key' }, { key: 'delete', label: 'Delete', icon: 'trash', danger: true }]
 const router = useRouter()
 const confirmDelete = ref(false)
 function pickRowAction(key: string) {
@@ -118,7 +110,7 @@ function pickRowAction(key: string) {
   rowMenu.open = false
   if (!it) return
   if (key === 'open') void router.push(hyperdrivePath(it))
-  if (key === 'rotate') rotateOpen.value = true
+  if (key === 'connection') connectionOpen.value = true
   if (key === 'delete') confirmDelete.value = true
 }
 async function submitDelete() {
@@ -206,21 +198,6 @@ async function submitDelete() {
         </div>
       </div>
     </Teleport>
-    <Teleport to="body">
-      <div v-if="rotateOpen" class="dlg-backdrop" @click.self="rotateOpen = false">
-        <div class="dlg" role="dialog" style="width: 420px">
-          <div class="dlg-h">Rotate credentials · {{ rowMenu.item?.name }}</div>
-          <form class="dlg-body" @submit.prevent="rotate">
-            <label>Database username <input v-model="rotationUser" class="inp" autocomplete="off" required maxlength="128"></label>
-            <label>Database password <input v-model="rotationPassword" class="inp" type="password" autocomplete="new-password" required maxlength="1024"></label>
-            <p class="dlg-hint">Replaces the stored credentials. Bound Workers pick them up on the next render.</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="rotateOpen = false">Cancel</UiButton>
-              <UiButton type="submit" variant="primary" :disabled="action.pending.value">Save credentials</UiButton>
-            </div>
-          </form>
-        </div>
-      </div>
-    </Teleport>
+    <HyperdriveConnectionDialog v-if="connectionOpen && rowMenu.item" :cell="activeCell" :hyperdrive="rowMenu.item" @close="connectionOpen = false" @saved="onConnectionSaved" />
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
   </div></template>

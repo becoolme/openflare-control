@@ -189,6 +189,50 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { credentialConfigured: true } })
   })
 
+  // Replace the whole connection target in one write: origin plus the
+  // credentials that came embedded in the connection URL. Bumping the
+  // credential version makes the provider drop sessions on the old target.
+  app.put('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/connection', async (c) => {
+    const body = parse(
+      z
+        .object({
+          origin: z.string().min(1).max(512),
+          user: z.string().min(1).max(128),
+          password: z.string().min(1).max(1024),
+        })
+        .strict(),
+      await readJson(c)
+    )
+    assertOriginNoCredentials(body.origin)
+    if (!validTcpOrigin(body.origin)) {
+      throw new VrtControlError(
+        400,
+        'Hyperdrive origin must be postgres://host[:port]/database — connection-string query parameters like ?sslmode= are not accepted; strip them before submitting'
+      )
+    }
+    const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
+    const updated = await deps.pool.query(
+      `update plane_hyperdrives
+          set origin=$3, credential_user=$4, credential_password=$5,
+              credential_version=credential_version+1
+        where hyperdrive_id=$1 and cluster_id=$2`,
+      [
+        hyperdriveId,
+        c.req.param('cellId'),
+        body.origin,
+        body.user,
+        deps.secrets.encrypt(body.password),
+      ]
+    )
+    if (updated.rowCount === 0) throw new VrtControlError(404, 'Hyperdrive not found')
+    const [hyperdrive] = await rows(
+      deps,
+      'select * from plane_hyperdrives where hyperdrive_id=$1',
+      [hyperdriveId]
+    )
+    return c.json({ data: { hyperdrive: publicHyperdrive(hyperdrive as Record<string, unknown>) } })
+  })
+
   // Workers whose versions bind this config — the same reference set that
   // blocks deletion, with whether the active version is among them.
   app.get('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId/workers', async (c) => {
