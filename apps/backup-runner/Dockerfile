@@ -19,8 +19,10 @@ LABEL org.opencontainers.image.title="openflare-backup-runner" \
 # pg_dump must match the server major (16). Alpine's official repo carries
 # versioned clients with proper dependency resolution — no fragile binary
 # copying, no third-party apt repository trust expansion. tar/gzip/cp/mv
-# are busybox built-ins, sufficient for the flat archive layout here.
-RUN apk add --no-cache postgresql16-client ca-certificates
+# are busybox built-ins, sufficient for the flat archive layout here. age
+# (community repo) seals the artifact when recipients are configured; the
+# image only ever holds public recipients, never an identity.
+RUN apk add --no-cache postgresql16-client ca-certificates age
 
 WORKDIR /app
 COPY apps/backup-runner/package.json apps/backup-runner/server.mjs ./

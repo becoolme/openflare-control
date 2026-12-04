@@ -13,6 +13,7 @@ interface BackupJob {
   artifactFile: string | null
   artifactBytes: number | null
   artifactSha256: string | null
+  encrypted?: boolean | null
   uploads: Array<{
     destinationId: string
     name: string
@@ -126,6 +127,19 @@ async function removeDestination(dest: Destination) {
   await refreshDests()
 }
 
+// The newest finished artifact tells whether encryption is configured right
+// now; plaintext artifacts retained from before the switch get a softer note
+// because they still hold every secret until retention prunes them.
+const latestUnencrypted = computed(() => {
+  const latest = backups.value.find((job) => job.status === 'done' && job.artifactFile)
+  return latest ? latest.encrypted === false : false
+})
+const retainedUnencrypted = computed(
+  () =>
+    backups.value.filter((job) => job.status === 'done' && job.artifactFile && !job.encrypted)
+      .length
+)
+
 const uploadBadge = (job: BackupJob) => {
   const ups = job.uploads ?? []
   if (ups.length === 0) return null
@@ -172,6 +186,39 @@ function downloadUrl(job: BackupJob) {
         triggerError
       }}</span>
     </div>
+
+    <section
+      v-if="latestUnencrypted"
+      class="card backup-plaintext-warning"
+      role="alert"
+      style="padding: 14px 18px; border-color: var(--err)"
+    >
+      <div style="font-weight: 600; color: var(--err); font-size: 13.5px">
+        Backups are not encrypted
+      </div>
+      <p class="muted" style="margin: 4px 0 0; font-size: 12.5px; max-width: 760px">
+        Each archive contains <span class="mono">PLANE_SECRETS_KEY</span>, the signing secret and
+        every stored credential, so anyone who reads a backup file or its offsite bucket can
+        decrypt all secrets. Generate a key pair offline with
+        <span class="mono">age-keygen</span>, set the public key as
+        <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span> and keep the private key off
+        this host — <span class="mono">scripts/restore.sh --identity</span> needs it to restore.
+      </p>
+    </section>
+    <section
+      v-else-if="retainedUnencrypted > 0"
+      class="card"
+      role="status"
+      style="padding: 12px 18px; border-color: var(--warn)"
+    >
+      <p class="muted" style="margin: 0; font-size: 12.5px; max-width: 760px">
+        New backups are encrypted, but {{ retainedUnencrypted }} older
+        {{ retainedUnencrypted === 1 ? 'artifact is' : 'artifacts are' }} still plaintext and
+        {{ retainedUnencrypted === 1 ? 'holds' : 'hold' }} every secret. Delete
+        {{ retainedUnencrypted === 1 ? 'it' : 'them' }} here (and any offsite copies) unless you
+        need {{ retainedUnencrypted === 1 ? 'it' : 'them' }} for a restore.
+      </p>
+    </section>
 
     <section class="card" style="padding: 16px 18px">
       <div
@@ -335,7 +382,17 @@ function downloadUrl(job: BackupJob) {
                 ><i></i>{{ job.status }}</span
               >
             </td>
-            <td class="sm mono">{{ fmtBytes(job.artifactBytes) }}</td>
+            <td class="sm mono">
+              {{ fmtBytes(job.artifactBytes) }}
+              <div
+                v-if="job.artifactFile"
+                class="sm"
+                :style="{ color: job.encrypted ? 'var(--ok)' : 'var(--err)' }"
+                :title="job.encrypted ? 'age-encrypted archive' : 'plaintext archive'"
+              >
+                {{ job.encrypted ? 'encrypted' : 'not encrypted' }}
+              </div>
+            </td>
             <td class="sm" style="max-width: 260px; word-break: break-all">
               <span v-if="job.error" style="color: var(--err)">{{ job.error }}</span>
               <template v-if="uploadBadge(job)">

@@ -1,5 +1,11 @@
 import { loadConfig } from './lib/config.mjs'
-import { executeBackup, sweepRetention } from './lib/backup.mjs'
+import {
+  ARTIFACT_JOB_ID,
+  checkAgeRecipients,
+  executeBackup,
+  sweepRetention,
+  sweepStale,
+} from './lib/backup.mjs'
 import { uploadToS3 } from './lib/s3.mjs'
 import { mkdir } from 'node:fs/promises'
 
@@ -13,6 +19,29 @@ import { mkdir } from 'node:fs/promises'
  */
 const config = loadConfig()
 await mkdir(config.backupDir, { recursive: true })
+// A previous run killed mid-job (OOM, SIGKILL) leaves its plaintext staging
+// dir behind; drop it before anything else.
+await sweepStale({ backupDir: config.backupDir })
+
+// Encryption is all-or-nothing per configuration: with recipients set, a
+// recipient age cannot use is a startup failure (crash loop, visible), never
+// a silent fallback to plaintext artifacts.
+if (config.ageRecipients.length > 0) {
+  try {
+    await checkAgeRecipients({ recipients: config.ageRecipients, ageBin: config.ageBin })
+  } catch (error) {
+    console.error(`[backup-runner] backup encryption misconfigured: ${error.message}`)
+    process.exit(1)
+  }
+  console.log(
+    `[backup-runner] artifacts are age-encrypted to ${config.ageRecipients.length} recipient(s)`
+  )
+} else {
+  console.warn(
+    '[backup-runner] WARNING: backup artifacts are NOT encrypted. They contain PLANE_SECRETS_KEY, ' +
+      'the signing secret and every stored credential. Set OPENFLARE_BACKUP_AGE_RECIPIENTS.'
+  )
+}
 
 const api = async (method, path, body) => {
   const res = await fetch(`${config.planeUrl}${path}`, {
@@ -109,7 +138,7 @@ async function executeOne(job) {
       retentionCount: config.retentionCount,
     })
     for (const name of pruned) {
-      const m = /-(?:manual|scheduled|pre-upgrade)-([0-9a-f]{26})\.tar\.gz$/.exec(name)
+      const m = ARTIFACT_JOB_ID.exec(name)
       if (m) {
         await api('DELETE', `/api/internal/backup/jobs/${m[1]}`).catch(() => {})
       }
@@ -165,5 +194,6 @@ if (config.scheduleHours > 0) {
 
 console.log(
   `openflare-backup-runner up; plane=${config.planeUrl} dir=${config.backupDir} ` +
-    `retention=${config.retentionCount} destinations=dynamic(plane)`
+    `retention=${config.retentionCount} destinations=dynamic(plane) ` +
+    `encryption=${config.ageRecipients.length > 0 ? 'age' : 'none'}`
 )

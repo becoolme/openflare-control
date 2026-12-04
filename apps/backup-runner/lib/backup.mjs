@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, readdir, stat, writeFile, rm, unlink } from 'node:fs/promises'
@@ -16,6 +16,12 @@ const run = promisify(execFile)
  *   state/         — installer state: env file, secrets, rendered configs;
  *                    the irreplaceable cryptographic identity of the install
  *   manifest.json  — what/when/how, so a restore knows what it is holding
+ * With age recipients configured the whole tar.gz is sealed with age
+ * (`…tar.gz.age`): the archive carries PLANE_SECRETS_KEY beside the
+ * ciphertexts it opens, so only whole-artifact encryption protects it.
+ * The inputs are staged in a 0700 `.work-<job>` dir on the backup volume
+ * while the job runs (pg_dump and cp need a filesystem); it is removed when
+ * the job ends and swept at startup if the runner died mid-job.
  * External binaries do the heavy lifting (pg_dump, tar): they are pinned in
  * the image, and orchestrating them beats reimplementing their formats.
  */
@@ -30,9 +36,99 @@ const sha256File = (path) =>
   })
 
 /** Artifact filename: sortable timestamp + kind + job id, flat in the dir. */
-export function artifactName(kind, jobId, now = new Date()) {
+export function artifactName(kind, jobId, now = new Date(), { encrypted = false } = {}) {
   const ts = now.toISOString().replace(/[:.]/g, '-')
-  return `openflare-backup-${ts}-${kind}-${jobId}.tar.gz`
+  return `openflare-backup-${ts}-${kind}-${jobId}.tar.gz${encrypted ? '.age' : ''}`
+}
+
+/** Every artifact the runner may have written, encrypted or not. */
+export const ARTIFACT_FILE = /^openflare-backup-.*\.tar\.gz(?:\.age)?$/
+/** Job id carried in an artifact filename (retention → row deletion). */
+export const ARTIFACT_JOB_ID =
+  /-(?:manual|scheduled|pre-upgrade)-([0-9a-f]{26})\.tar\.gz(?:\.age)?$/
+
+const ageArgs = (recipients, output) => [
+  '--encrypt',
+  ...recipients.flatMap((r) => ['--recipient', r]),
+  '--output',
+  output,
+]
+
+/**
+ * Run `tar -czf - -C dir .` into `age -r … -o out` without a shell: the
+ * plaintext archive exists only as a pipe, never as a file on the backup
+ * volume. Both exit codes must be zero — a tar failure that still let age
+ * seal a truncated stream would otherwise pass as a good backup.
+ */
+export function packEncrypted({ dir, output, recipients, ageBin = 'age' }) {
+  return new Promise((resolve, reject) => {
+    const tar = spawn('tar', ['-czf', '-', '-C', dir, '.'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const age = spawn(ageBin, ageArgs(recipients, output), { stdio: ['pipe', 'ignore', 'pipe'] })
+    const stderr = { tar: '', age: '' }
+    tar.stderr.on('data', (c) => (stderr.tar += c))
+    age.stderr.on('data', (c) => (stderr.age += c))
+    tar.stdout.pipe(age.stdin)
+    // age dying first makes the pipe write fail; the exit code reports why.
+    age.stdin.on('error', () => {})
+    let pending = 2
+    let failure = null
+    const settle = (name, error) => {
+      if (error && !failure) failure = error
+      if (error && name === 'age') tar.kill()
+      // tar failing to spawn never emits 'end' on its stdout, so age would
+      // wait on stdin forever; close the pipe so age exits and we settle.
+      if (error && name === 'tar') age.stdin.end()
+      if (--pending === 0) failure ? reject(failure) : resolve()
+    }
+    for (const [name, child] of [
+      ['tar', tar],
+      ['age', age],
+    ]) {
+      let done = false
+      const finish = (error) => {
+        if (done) return
+        done = true
+        settle(name, error)
+      }
+      child.on('error', (error) =>
+        finish(new Error(`${name === 'age' ? ageBin : 'tar'}: ${error.message}`))
+      )
+      child.on('close', (code, signal) =>
+        finish(
+          code === 0
+            ? null
+            : new Error(
+                `${name} exited ${code ?? signal}: ${stderr[name].trim().slice(0, 500) || 'no output'}`
+              )
+        )
+      )
+    }
+  })
+}
+
+/**
+ * Prove at startup that age exists and accepts every configured recipient,
+ * so a typo surfaces in the service log immediately instead of as a failed
+ * backup a day later. Encrypts an empty input to /dev/null.
+ */
+export function checkAgeRecipients({ recipients, ageBin = 'age' }) {
+  return new Promise((resolve, reject) => {
+    const age = spawn(ageBin, ageArgs(recipients, '/dev/null'), {
+      stdio: ['pipe', 'ignore', 'pipe'],
+    })
+    let err = ''
+    age.stderr.on('data', (c) => (err += c))
+    // ending the pipe of an age that never started (or died at once) errors;
+    // the 'error'/'close' handlers below carry the real reason.
+    age.stdin.on('error', () => {})
+    age.on('error', (error) => reject(new Error(`${ageBin}: ${error.message}`)))
+    age.on('close', (code) =>
+      code === 0
+        ? resolve()
+        : reject(new Error(`age rejected the recipients: ${err.trim().slice(0, 500)}`))
+    )
+    age.stdin.end()
+  })
 }
 
 /**
@@ -42,8 +138,9 @@ export function artifactName(kind, jobId, now = new Date()) {
 export async function executeBackup({ config, kind, jobId, logger = console }) {
   const work = join(config.backupDir, `.work-${jobId}`)
   await rm(work, { recursive: true, force: true })
-  await mkdir(work, { recursive: true })
+  await mkdir(work, { recursive: true, mode: 0o700 })
   const started = new Date()
+  let tmpPath = null
   try {
     // 1. database dump — custom format, the restore-flexible one. pg_dump
     //    connects over TCP with the same credentials the plane uses; the
@@ -102,18 +199,31 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     // 4. pack. tar+gzip through the system binaries; the output lands at a
     //    tmp name first and renames into place so a crash never leaves a
     //    half-written artifact at the final path.
-    const file = artifactName(kind, jobId, started)
+    //    Encrypted, tar streams straight into age — the plaintext archive
+    //    never touches the backup volume.
+    const recipients = config.ageRecipients ?? []
+    const encrypted = recipients.length > 0
+    const file = artifactName(kind, jobId, started, { encrypted })
     const finalPath = join(config.backupDir, file)
-    const tmpPath = `${finalPath}.tmp`
-    await run('tar', ['-czf', tmpPath, '-C', work, '.'], { maxBuffer: 1024 * 1024 })
+    tmpPath = `${finalPath}.tmp`
+    if (encrypted) {
+      await packEncrypted({ dir: work, output: tmpPath, recipients, ageBin: config.ageBin })
+    } else {
+      await run('tar', ['-czf', tmpPath, '-C', work, '.'], { maxBuffer: 1024 * 1024 })
+    }
     const bytes = (await stat(tmpPath)).size
     const sha256 = await sha256File(tmpPath)
     await run('mv', [tmpPath, finalPath])
     await rm(work, { recursive: true, force: true })
-    logger.log(`[backup-runner] job ${jobId}: artifact ${file} (${bytes} bytes)`)
+    logger.log(
+      `[backup-runner] job ${jobId}: artifact ${file} (${bytes} bytes${encrypted ? ', age-encrypted' : ', NOT encrypted'})`
+    )
     return { file, bytes, sha256 }
   } catch (error) {
     await rm(work, { recursive: true, force: true }).catch(() => {})
+    // A half-written <artifact>.tmp is invisible to retention (ARTIFACT_FILE
+    // never matches it) and, unencrypted, holds every secret: drop it.
+    if (tmpPath) await rm(tmpPath, { force: true }).catch(() => {})
     throw error
   }
 }
@@ -128,7 +238,7 @@ export async function sweepRetention({ backupDir, retentionCount, logger = conso
   const entries = await readdir(backupDir)
   const artifacts = []
   for (const name of entries) {
-    if (!/^openflare-backup-.*\.tar\.gz$/.test(name)) continue
+    if (!ARTIFACT_FILE.test(name)) continue
     const s = await stat(join(backupDir, name)).catch(() => null)
     if (s?.isFile()) artifacts.push({ name, mtimeMs: s.mtimeMs })
   }
@@ -141,12 +251,21 @@ export async function sweepRetention({ backupDir, retentionCount, logger = conso
     pruned.push(victim.name)
     logger.log(`[backup-runner] retention pruned ${victim.name}`)
   }
-  // Stale tmp/work dirs from interrupted runs clean up here too — they can
-  // never be valid artifacts.
-  for (const name of entries) {
+  await sweepStale({ backupDir, entries })
+  return pruned
+}
+
+/**
+ * Remove `.tmp` artifacts and `.work-*` staging dirs left by an interrupted
+ * run. They are never valid artifacts and the staging dir holds plaintext
+ * state (secrets), so this runs at startup as well as after every job —
+ * a runner that keeps failing must not keep a plaintext copy around.
+ * Only safe while no job runs (the runner executes one job at a time).
+ */
+export async function sweepStale({ backupDir, entries }) {
+  for (const name of entries ?? (await readdir(backupDir))) {
     if (name.endsWith('.tmp') || name.startsWith('.work-')) {
       await rm(join(backupDir, name), { recursive: true, force: true }).catch(() => {})
     }
   }
-  return pruned
 }

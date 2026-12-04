@@ -64,6 +64,9 @@ Advanced options:
   --acme-ca-server-name HOST    TLS server name override for a private/test CA
   --traefik-log-level LEVEL     DEBUG, INFO, WARN, or ERROR (default WARN)
   --reserved-worker-labels LIST
+  --backup-age-recipients LIST  comma-separated age public keys (age1... or
+                                ssh-ed25519/ssh-rsa); backups are encrypted to
+                                them. Keep the identity offline. Empty disables.
   --github-webhook-host HOST
   --github-app-id ID
   --github-app-private-key-path PATH
@@ -105,7 +108,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_ENABLE_UPDATER OPENFLARE_UPDATE_CHANNEL OPENFLARE_ENABLE_GIT_DEPLOY
     OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE
     OPENFLARE_CONTAINER_RUNTIME OPENFLARE_CONTAINER_ALLOW_RUNC_DEV
-    PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE
     VRT_PORT WORKERS_DNS_PORT
@@ -159,6 +162,7 @@ installer_init_defaults() {
   OPENFLARE_ACME_CA_CERTIFICATES=${OPENFLARE_ACME_CA_CERTIFICATES:-}
   OPENFLARE_ACME_CA_SERVER_NAME=${OPENFLARE_ACME_CA_SERVER_NAME:-}
   TRAEFIK_LOG_LEVEL=${TRAEFIK_LOG_LEVEL:-WARN}
+  OPENFLARE_BACKUP_AGE_RECIPIENTS=${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
   PLANE_RESERVED_WORKER_LABELS=${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
 
   INSTALLER_ENV_FILE_EXPLICIT=0
@@ -234,6 +238,8 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1 ;;
       --reserved-worker-labels|--reserved-worker-labels=*)
         INPUT_EXPLICIT_PLANE_RESERVED_WORKER_LABELS=1 ;;
+      --backup-age-recipients|--backup-age-recipients=*)
+        INPUT_EXPLICIT_OPENFLARE_BACKUP_AGE_RECIPIENTS=1 ;;
       --github-webhook-host|--github-webhook-host=*)
         INPUT_EXPLICIT_OPENFLARE_GITHUB_WEBHOOK_HOST=1 ;;
       --github-app-id|--github-app-id=*)
@@ -554,6 +560,14 @@ installer_parse_args() {
         ;;
       --reserved-worker-labels=*)
         PLANE_RESERVED_WORKER_LABELS=${arg#*=}
+        ;;
+      --backup-age-recipients)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_BACKUP_AGE_RECIPIENTS=$1
+        ;;
+      --backup-age-recipients=*)
+        OPENFLARE_BACKUP_AGE_RECIPIENTS=${arg#*=}
         ;;
       --repo-url)
         shift

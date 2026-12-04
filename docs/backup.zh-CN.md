@@ -13,12 +13,12 @@ console/API 手动触发 ─┐
 定时 cadence(默认24h) ─┼→ plane_backup_jobs 队列 → backup-runner 领取
 console 升级前快照   ─┘                            ├─ pg_dump -Fc（单事务一致快照）
                                                    ├─ bundles/ assets/ state/ 归档
-                                                   ├─ tar.gz → 本地 backup-data 卷
+                                                   ├─ tar.gz（配置收件人时流式 age 加密）→ 本地 backup-data 卷
                                                    ├─ 可选 S3 sigv4 上传（异地副本）
                                                    └─ 保留策略裁剪（默认14份）
 ```
 
-产物：`openflare-backup-<时间>-<kind>-<id>.tar.gz`，内含 `plane.pgdump` + `bundles/` + `assets/` + `state/` + `manifest.json`。
+产物：`openflare-backup-<时间>-<kind>-<id>.tar.gz`（加密时为 `.tar.gz.age`），内含 `plane.pgdump` + `bundles/` + `assets/` + `state/` + `manifest.json`。
 
 ## 触发方式
 
@@ -38,11 +38,37 @@ console 升级前快照   ─┘                            ├─ pg_dump -Fc�
 - **诚实语义**：本地产物决定 job 成败；目的地上传失败在该 job 的 uploads 里标红可见，但不会让一个备份「假装不存在」
 - path-style 寻址的手写 SigV4，AWS/R2/MinIO/Backblaze 兼容
 
+## 加密（强烈建议开启）
+
+归档里的 `state/.env` 含 `PLANE_SECRETS_KEY`、签名密钥和 admin token，数据库里的密文配上这把密钥即可全部解开。**未加密的备份一旦泄露（本地卷、S3 桶、运维笔记本），等于整套实例沦陷。**runner 和 console Backups 页都会对未加密备份给出告警。
+
+开启方式是 [age](https://age-encryption.org) 公钥加密：主机上只放**公钥**，私钥（identity）离线保存。
+
+```bash
+# 1. 在主机之外（运维笔记本 / 密码管理器 / 硬件密钥）生成 identity
+age-keygen -o openflare-backup.agekey      # 输出里的 "Public key: age1..." 是收件人
+# 2. 把公钥交给安装器（可逗号分隔多个，或用 ssh-ed25519 / ssh-rsa 公钥）
+sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
+#    或直接在 .env 设置 OPENFLARE_BACKUP_AGE_RECIPIENTS='age1...'（单引号：ssh 公钥含空格）后重启 backup-runner
+```
+
+- 加密在 runner 内流式完成（`tar | age`），磁盘上从不出现明文归档文件；S3 副本上传的就是密文。打包前的输入（pg_dump、state 副本）在 backup-data 卷上的 0700 暂存目录 `.work-<id>` 里，任务结束即删除，runner 被强杀遗留的暂存目录在下次启动时清理
+- 配置了收件人但 age 不可用 / 收件人无效时 runner **启动即失败**，绝不静默回退到明文
+- 安装器拒绝把 identity（`AGE-SECRET-KEY-...`）写进配置；也不要把 identity 放进 `state/`——它本身就在备份里
+- 建议至少两个收件人（例如一把日常 key + 一把锁在保险柜里的 break-glass key），丢失全部 identity 意味着加密备份无法恢复
+- 开启前产生的旧备份仍是明文（console 会提示数量），按保留策略自然淘汰，或在 Backups 页手动删除；已上传到 S3 的旧明文对象需在桶里自行删除
+- **不覆盖** updater 升级前的数据库快照：升级流程会在 updater 卷写一份明文 `pg_dump`（`<job>-postgres.sql`，按数量轮转），它不含 `state/.env` 但含全部密文数据，请按数据库同等级别保护该卷
+
 ## 恢复
 
 ```bash
+# 加密备份：提供离线 identity（或设置 OPENFLARE_BACKUP_AGE_IDENTITY）
+sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity ./openflare-backup.agekey
+# 旧的明文备份：照常恢复，脚本会给出 WARNING
 sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz
 ```
+
+restore.sh 按文件头（`age-encryption.org/v1`）而不是文件名判断是否加密；解密优先用主机上的 `age`，没有则用一次性的 `alpine` 容器（identity 只读挂载）。口令保护的 identity 需要交互输入，请在主机上安装 `age`；容器回退需要能拉取镜像并 `apk add age`，离线 / 隔离环境的灾备机请预先装好 `age`。解密产物只写进 0700 的临时目录（遵循 `TMPDIR`，大实例请指向有足够空间的磁盘目录）。
 
 restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状态 → 单起 postgres → pg_restore → 重建 bundle/asset 卷 → 起全栈。脚本拒绝覆盖非空安装目录。恢复后需验证：console 登录、cell 重连（签名密钥随备份恢复，cell 无需重新登记）、手动触发一次新备份。
 
@@ -51,5 +77,5 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 - **保留裁剪同时删除文件和行**——备份历史 exactly 等于现存恢复点集合
 - admin 删除备份行不删文件（plane 只读挂载是设计），孤儿文件由保留策略最终清理
 - 失败行不自动裁剪（元数据体积小且是重要审计信息）
-- 备份含全部密钥明文——**备份文件本身即是最高机密**，其存储保护等级应等同于生产数据库
+- 归档内部含全部密钥（`state/.env`）——未开启 age 加密时**备份文件本身即是最高机密**，保护等级应等同于生产数据库；开启后机密性转移到离线 identity，丢失 identity 即丢失全部加密备份
 - 直接调用 updater API 绕过升级前快照（该保证覆盖官方 console 路径）

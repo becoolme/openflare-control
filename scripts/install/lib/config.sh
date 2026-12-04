@@ -43,7 +43,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_RUNNER_VERIFY_PROBE OPENFLARE_GIT_VERIFY_PROBE
   OPENFLARE_CLOUDFLARE_EDGE_MODE OPENFLARE_TRAEFIK_TRUSTED_IPS
-  VRT_PORT WORKERS_DNS_PORT
+  VRT_PORT WORKERS_DNS_PORT OPENFLARE_BACKUP_AGE_RECIPIENTS
 )
 
 # Keys the installer can translate into the external one-click env without
@@ -258,6 +258,7 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_CONTAINER_RUNTIME VRT_CONTAINER_RUNTIME
   reconfigure_load_env_key OPENFLARE_CONTAINER_ALLOW_RUNC_DEV VRT_CONTAINER_ALLOW_RUNC_DEV
   reconfigure_load_env_key PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
+  reconfigure_load_env_key OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_AGE_RECIPIENTS
   reconfigure_load_env_key OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_WEBHOOK_HOST
   reconfigure_load_env_key OPENFLARE_GITHUB_APP_ID OPENFLARE_GITHUB_APP_ID
   reconfigure_load_env_key OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE
@@ -831,6 +832,11 @@ render_env_content() {
   content+="VRT_PORT=$VRT_PORT"$'\n'
   content+="WORKERS_DNS_PORT=$WORKERS_DNS_PORT"$'\n'
   content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
+  # Public age recipients only; empty means backups are written unencrypted
+  # (the runner and console both warn). The identity never lives on this host.
+  # Single-quoted: ssh recipients contain a space, and restore.sh sources
+  # this file with bash (compose and dotenv_get both strip the quotes).
+  content+="OPENFLARE_BACKUP_AGE_RECIPIENTS='${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}'"$'\n'
   content+="COMPOSE_PROFILES=$profiles"$'\n'
   content+='CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token'$'\n'
   content+='CF_DNS_API_TOKEN_FILE=/run/secrets/cloudflare_dns_api_token'$'\n'

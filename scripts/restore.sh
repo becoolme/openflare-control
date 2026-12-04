@@ -9,6 +9,14 @@
 #
 # Usage:
 #   sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz
+#   sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity /path/to/key.txt
+#
+# Encrypted archives (`.tar.gz.age`, sealed by backup-runner when
+# OPENFLARE_BACKUP_AGE_RECIPIENTS is set) need the matching age identity:
+# --identity FILE or OPENFLARE_BACKUP_AGE_IDENTITY. Decryption uses the host
+# `age` binary when present (required for a passphrase-protected identity,
+# which prompts on the terminal); otherwise a throwaway alpine container
+# installs age and decrypts, which needs network access to the alpine mirror.
 #
 # The procedure is deliberately linear and noisy: a restore is a disaster
 # event, so every step announces itself and the script stops at the first
@@ -18,8 +26,19 @@ set -euo pipefail
 die() { echo "restore: error: $*" >&2; exit 1; }
 info() { echo "restore: $*" >&2; }
 
-ARCHIVE="${1:-}"
-[ -n "$ARCHIVE" ] || die "usage: $0 <backup-archive.tar.gz>"
+ARCHIVE=''
+IDENTITY="${OPENFLARE_BACKUP_AGE_IDENTITY:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --identity) shift; [ $# -gt 0 ] || die '--identity requires a file'; IDENTITY="$1" ;;
+    --identity=*) IDENTITY="${1#*=}" ;;
+    -h|--help) echo "usage: $0 <backup-archive.tar.gz[.age]> [--identity AGE_IDENTITY_FILE]"; exit 0 ;;
+    -*) die "unknown option: $1" ;;
+    *) [ -z "$ARCHIVE" ] || die 'only one archive may be given'; ARCHIVE="$1" ;;
+  esac
+  shift
+done
+[ -n "$ARCHIVE" ] || die "usage: $0 <backup-archive.tar.gz[.age]> [--identity AGE_IDENTITY_FILE]"
 [ -f "$ARCHIVE" ] || die "archive not found: $ARCHIVE"
 [ "$(id -u)" -eq 0 ] || die 'must run as root (writes the config root and drives docker)'
 command -v docker >/dev/null || die 'docker is required'
@@ -30,10 +49,47 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # ---------- stage ----------
-WORK="$(mktemp -d /tmp/openflare-restore.XXXXXX)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/openflare-restore.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-info "extracting ${ARCHIVE}"
-tar -xzf "$ARCHIVE" -C "$WORK" || die 'archive extraction failed — not a valid backup archive'
+chmod 700 "$WORK"
+
+# An age file starts with the literal header line; trust the bytes, not the
+# file name — a renamed download must still be recognised.
+AGE_HEADER='age-encryption.org/v1'
+AGE_FALLBACK_IMAGE='alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f'
+if [ "$(head -c ${#AGE_HEADER} "$ARCHIVE" 2>/dev/null)" = "$AGE_HEADER" ]; then
+  [ -n "$IDENTITY" ] || die "archive is age-encrypted — pass the identity that matches the backup recipient:
+  $0 $ARCHIVE --identity /path/to/key.txt   (or set OPENFLARE_BACKUP_AGE_IDENTITY)"
+  [ -f "$IDENTITY" ] && [ -r "$IDENTITY" ] || die "identity file not readable: $IDENTITY"
+  IDENTITY_ABS="$(cd "$(dirname "$IDENTITY")" && pwd)/$(basename "$IDENTITY")"
+  PLAIN="$WORK/.archive.tar.gz"
+  # The decrypted archive holds every secret of the install: keep it inside
+  # the 0700 work dir, owner-only, and gone with the EXIT trap.
+  ( umask 077; : >"$PLAIN" )
+  if command -v age >/dev/null 2>&1; then
+    info "decrypting with host age ($(age --version 2>/dev/null || echo unknown version))"
+    age --decrypt --identity "$IDENTITY" --output "$PLAIN" "$ARCHIVE" \
+      || die 'decryption failed — wrong identity for this backup, or the archive is damaged'
+  else
+    # A ':' would split the -v spec and mount the wrong path.
+    case "$IDENTITY_ABS" in *:*) die "identity path must not contain ':' for the container fallback (install age on the host or move the file): $IDENTITY_ABS" ;; esac
+    info 'host has no age binary — decrypting in a throwaway alpine container (needs the alpine mirror)'
+    # Pinned by digest: this container sees the private identity.
+    docker run --rm -i --network bridge \
+      -v "$IDENTITY_ABS":/identity:ro \
+      "$AGE_FALLBACK_IMAGE" sh -c 'apk add --quiet --no-cache age >/dev/null && age --decrypt --identity /identity' \
+      <"$ARCHIVE" >"$PLAIN" \
+      || die 'decryption failed — wrong identity, a passphrase-protected identity (install age on the host), or no network for apk'
+  fi
+  info "extracting decrypted ${ARCHIVE}"
+  tar -xzf "$PLAIN" -C "$WORK" || die 'archive extraction failed after decryption — not a valid backup archive'
+  rm -f "$PLAIN"
+else
+  info "WARNING: ${ARCHIVE} is NOT encrypted. It carries PLANE_SECRETS_KEY and every credential of the install;"
+  info '         configure OPENFLARE_BACKUP_AGE_RECIPIENTS after the restore and destroy unencrypted copies.'
+  info "extracting ${ARCHIVE}"
+  tar -xzf "$ARCHIVE" -C "$WORK" || die 'archive extraction failed — not a valid backup archive'
+fi
 [ -f "$WORK/manifest.json" ] || die 'manifest.json missing — not an openflare backup archive'
 [ -f "$WORK/plane.pgdump" ] || die 'plane.pgdump missing — archive is incomplete'
 info "archive manifest: $(tr -d '\n ' <"$WORK/manifest.json" | head -c 200)"

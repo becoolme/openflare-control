@@ -114,6 +114,7 @@ maybe('backup module e2e', () => {
     expect(row.status).toBe('done')
     expect(row.artifactFile).toBe(file)
     expect(row.artifactBytes).toBe(16)
+    expect(row.encrypted).toBe(false)
 
     // download streams the artifact bytes with an attachment disposition
     const res = await app.request(`/api/v1/backups/${jobId}/download`, { headers: auth })
@@ -126,6 +127,30 @@ maybe('backup module e2e', () => {
     expect(pruned.body.data.deleted).toBe(true)
     const gone = await call('GET', '/api/v1/backups')
     expect(gone.body.data.backups.some((b: any) => b.id === jobId)).toBe(false)
+  })
+
+  it('accepts age-sealed artifacts, flags them encrypted and serves them opaque', async () => {
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const jobId = created.body.data.id as string
+    await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    const file = `openflare-backup-2026-01-03T00-00-00-000Z-manual-${jobId}.tar.gz.age`
+    await writeFile(join(backupDir, file), 'age-encryption.org/v1\nfixture')
+    const done = await call(
+      'POST',
+      `/api/internal/backup/jobs/${jobId}/complete`,
+      { outcome: 'done', artifact: { file, bytes: 29, sha256: 'b'.repeat(64) } },
+      runner
+    )
+    expect(done.status).toBe(200)
+    const list = await call('GET', '/api/v1/backups')
+    const row = list.body.data.backups.find((b: any) => b.id === jobId)
+    expect(row.artifactFile).toBe(file)
+    expect(row.encrypted).toBe(true)
+    const res = await app.request(`/api/v1/backups/${jobId}/download`, { headers: auth })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('application/octet-stream')
+    expect(res.headers.get('content-disposition')).toContain(file)
+    await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
   })
 
   it('rejects malformed completion reports honestly', async () => {

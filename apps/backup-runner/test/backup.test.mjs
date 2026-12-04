@@ -1,14 +1,28 @@
-// backup-runner unit tests cover the pure local pieces only: artifact naming,
-// retention sweep semantics, and env config validation. The pg_dump/tar
-// execution path, queue polling, and dynamic destination uploads are not
-// covered here.
+// backup-runner unit tests cover the local pieces: artifact naming, retention
+// sweep semantics, env config validation, and the tar|age encryption pipe
+// (driven through a fake age binary so the suite runs without age installed).
+// The pg_dump execution path, queue polling, and dynamic destination uploads
+// are not covered here.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, mkdir, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { artifactName, sweepRetention } from '../lib/backup.mjs'
-import { loadConfig } from '../lib/config.mjs'
+import {
+  ARTIFACT_FILE,
+  ARTIFACT_JOB_ID,
+  artifactName,
+  checkAgeRecipients,
+  packEncrypted,
+  sweepRetention,
+  sweepStale,
+} from '../lib/backup.mjs'
+import { loadConfig, parseAgeRecipients } from '../lib/config.mjs'
+
+const AGE_A = 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p'
+const AGE_B = 'age1lggyhqrw2nlhcxprm67z43rta597azn8gknawjehu9d9dl0jq3yqqvfafg'
+const SSH_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
 
 test('artifact names are sortable, flat, and carry kind+job id', () => {
   const name = artifactName(
@@ -88,4 +102,170 @@ test('config integer ranges reject garbage', () => {
   assert.throws(() => loadConfig({ ...base, BACKUP_RETENTION_COUNT: '0' }), /between/)
   assert.equal(loadConfig({ ...base }).retentionCount, 14)
   assert.equal(loadConfig({ ...base }).scheduleHours, 24)
+})
+
+test('encrypted artifact names end in .age and still link back to their job row', () => {
+  const id = 'ab12cd34ef56ab78cd90ef1234'
+  const name = artifactName('scheduled', id, new Date('2026-01-02T03:04:05.006Z'), {
+    encrypted: true,
+  })
+  assert.ok(name.endsWith('.tar.gz.age'))
+  assert.match(name, ARTIFACT_FILE)
+  assert.equal(ARTIFACT_JOB_ID.exec(name)?.[1], id)
+  assert.equal(ARTIFACT_JOB_ID.exec(artifactName('manual', id))?.[1], id)
+  assert.doesNotMatch(`${name}.tmp`, ARTIFACT_FILE)
+})
+
+test('retention counts plaintext and age artifacts as one series', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'retention-age-'))
+  try {
+    const { utimes } = await import('node:fs/promises')
+    const names = [0, 1, 2, 3].map(
+      (i) =>
+        `openflare-backup-2026-01-0${i + 1}T00-00-00-000Z-manual-${String(i).repeat(26)}.tar.gz${i >= 2 ? '.age' : ''}`
+    )
+    for (const [i, name] of names.entries()) {
+      await writeFile(join(dir, name), 'x')
+      const when = new Date(Date.UTC(2026, 0, i + 1))
+      await utimes(join(dir, name), when, when)
+    }
+    const pruned = await sweepRetention({ backupDir: dir, retentionCount: 2 })
+    assert.deepEqual([...pruned].sort(), names.slice(0, 2).sort())
+    assert.deepEqual((await readdir(dir)).sort(), names.slice(2).sort())
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('age recipients parse, normalize, dedupe and reject identities or garbage', () => {
+  assert.deepEqual(parseAgeRecipients(undefined), [])
+  assert.deepEqual(parseAgeRecipients('  '), [])
+  assert.deepEqual(
+    parseAgeRecipients(`# offline laptop\n${AGE_A}\n\n${SSH_KEY} ops@laptop, ${AGE_B},${AGE_A}`),
+    [AGE_A, SSH_KEY, AGE_B]
+  )
+  assert.throws(
+    () => parseAgeRecipients('AGE-SECRET-KEY-1QQQQSECRETBODY'),
+    (e) => /identity/.test(e.message) && !e.message.includes('QQQQ')
+  )
+  assert.throws(() => parseAgeRecipients('age1short'), /not an age recipient/)
+  assert.throws(() => parseAgeRecipients('ssh-dss AAAA'), /not an age recipient/)
+
+  const base = { BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'pw' }
+  assert.deepEqual(loadConfig(base).ageRecipients, [])
+  assert.equal(loadConfig(base).ageBin, 'age')
+  assert.deepEqual(loadConfig({ ...base, BACKUP_AGE_RECIPIENTS: AGE_A }).ageRecipients, [AGE_A])
+  assert.throws(
+    () => loadConfig({ ...base, BACKUP_AGE_RECIPIENTS: 'nope' }),
+    /BACKUP_AGE_RECIPIENTS/
+  )
+})
+
+// A stand-in for age: records its argv, writes a header plus stdin to
+// --output, and exits with FAKE_AGE_EXIT. Enough to prove the pipe wiring,
+// argument shape, and failure propagation without the real binary.
+async function fakeAge(dir) {
+  const bin = join(dir, 'fake-age')
+  await writeFile(
+    bin,
+    `#!/bin/sh
+out=''
+prev=''
+for a in "$@"; do
+  [ "$prev" = --output ] && out=$a
+  prev=$a
+done
+printf '%s\\n' "$@" > "$(dirname "$0")/argv"
+if [ -n "$FAKE_AGE_EXIT" ] && [ "$FAKE_AGE_EXIT" != 0 ]; then
+  cat >/dev/null
+  echo 'fake age: boom' >&2
+  exit "$FAKE_AGE_EXIT"
+fi
+{ printf 'age-encryption.org/v1\\n'; cat; } > "$out"
+`
+  )
+  await chmod(bin, 0o755)
+  return bin
+}
+
+test('packEncrypted pipes tar straight into age with every recipient', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-age-'))
+  try {
+    const ageBin = await fakeAge(dir)
+    const src = join(dir, 'work')
+    await mkdir(join(src, 'state'), { recursive: true })
+    await writeFile(join(src, 'state', '.env'), 'PLANE_SECRETS_KEY=topsecret\n')
+    const output = join(dir, 'out.tar.gz.age')
+    await packEncrypted({ dir: src, output, recipients: [AGE_A, SSH_KEY], ageBin })
+
+    const argv = (await readFile(join(dir, 'argv'), 'utf8')).trim().split('\n')
+    assert.deepEqual(argv, [
+      '--encrypt',
+      '--recipient',
+      AGE_A,
+      '--recipient',
+      SSH_KEY,
+      '--output',
+      output,
+    ])
+    const sealed = await readFile(output)
+    const header = Buffer.from('age-encryption.org/v1\n')
+    assert.ok(sealed.subarray(0, header.length).equals(header))
+    // what age received on stdin is the gzip'd tar of the work dir
+    const inner = join(dir, 'inner.tar.gz')
+    await writeFile(inner, sealed.subarray(header.length))
+    const listing = execFileSync('tar', ['-tzf', inner], { encoding: 'utf8' })
+    assert.match(listing, /state\/\.env/)
+    assert.deepEqual(
+      (await readdir(dir)).filter((n) => n.endsWith('.tar.gz')),
+      ['inner.tar.gz']
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('age failures reject instead of leaving a plaintext fallback', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pack-age-fail-'))
+  const prev = process.env.FAKE_AGE_EXIT
+  try {
+    const ageBin = await fakeAge(dir)
+    await mkdir(join(dir, 'work'))
+    await writeFile(join(dir, 'work', 'f'), 'x')
+    process.env.FAKE_AGE_EXIT = '3'
+    await assert.rejects(
+      packEncrypted({
+        dir: join(dir, 'work'),
+        output: join(dir, 'o.age'),
+        recipients: [AGE_A],
+        ageBin,
+      }),
+      /age/
+    )
+    await assert.rejects(checkAgeRecipients({ recipients: [AGE_A], ageBin }), /age/)
+    await assert.rejects(
+      checkAgeRecipients({ recipients: [AGE_A], ageBin: join(dir, 'missing-age') }),
+      /ENOENT|age/
+    )
+    process.env.FAKE_AGE_EXIT = '0'
+    await checkAgeRecipients({ recipients: [AGE_A], ageBin })
+  } finally {
+    if (prev === undefined) delete process.env.FAKE_AGE_EXIT
+    else process.env.FAKE_AGE_EXIT = prev
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('startup sweep drops plaintext staging dirs and tmp artifacts only', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-stale-'))
+  try {
+    await mkdir(join(dir, '.work-01jabc'), { recursive: true })
+    await writeFile(join(dir, '.work-01jabc', 'state.env'), 'PLANE_SECRETS_KEY=x')
+    await writeFile(join(dir, 'openflare-backup-x-manual-a.tar.gz.tmp'), 'partial')
+    await writeFile(join(dir, 'openflare-backup-x-manual-a.tar.gz.age'), 'keep')
+    await sweepStale({ backupDir: dir })
+    assert.deepEqual(await readdir(dir), ['openflare-backup-x-manual-a.tar.gz.age'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

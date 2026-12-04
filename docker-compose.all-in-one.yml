@@ -739,6 +739,11 @@ services:
       OPENFLARE_STATE_DIR: /state
       BACKUP_SCHEDULE_HOURS: ${OPENFLARE_BACKUP_SCHEDULE_HOURS:-24}
       BACKUP_RETENTION_COUNT: ${OPENFLARE_BACKUP_RETENTION_COUNT:-14}
+      # Public age recipients (age1… or ssh-ed25519 …, comma-separated). Set,
+      # every artifact is sealed as .tar.gz.age; the matching identity stays
+      # OFF this host and is only needed by scripts/restore.sh. Empty means
+      # plaintext artifacts that carry PLANE_SECRETS_KEY — the runner warns.
+      BACKUP_AGE_RECIPIENTS: ${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
       # Offsite upload destinations are database rows managed through the
       # console/API — deliberately NOT env vars, so they are plural and
       # dynamic without service recreation.
