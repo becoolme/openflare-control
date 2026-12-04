@@ -76,6 +76,89 @@ watch(() => [worker.value?.workerId, activeCell.value], () => void loadLast(), {
 onMounted(() => void refresh())
 
 const fmt = (v: string | number | null | undefined) => (v ? new Date(v).toLocaleString() : '—')
+
+/* ------------------------------------------------------------------ */
+/* Run now — manual trigger (test-scheduled).                          */
+/*                                                                     */
+/* The plane enqueues a CRON_RUN cell op; a cell whose runtime has no  */
+/* executor for it never acks, so the poll result is reported exactly  */
+/* as it is: queued → executed/failed/expired/still queued. A manual   */
+/* run never consumes the automatic schedule's idempotency slot.       */
+/* ------------------------------------------------------------------ */
+
+interface RunState {
+  phase: 'queued' | 'done' | 'failed' | 'expired' | 'pending'
+  tone: 'ok' | 'warn' | 'err' | 'info'
+  message: string
+}
+const runs = ref<Record<string, RunState>>({})
+const adhocExpression = ref('')
+const adhocBusy = ref(false)
+
+function setRun(target: string, state: RunState) {
+  runs.value = { ...runs.value, [target]: state }
+}
+
+async function runNow(target: string, body: Record<string, unknown>) {
+  const w = worker.value
+  const cell = activeCell.value
+  if (!w || !cell) return
+  setRun(target, { phase: 'queued', tone: 'info', message: 'trigger queued — waiting for the cell…' })
+  try {
+    const { opId } = await consoleApi<{ opId: string }>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/cron/run`,
+      { method: 'POST', body }
+    )
+    const op = await waitForOp(cell, opId, 15_000)
+    if (op.status === 'DONE') {
+      const outcome = (op.result as { outcome?: unknown } | null)?.outcome
+      const text = typeof outcome === 'string' ? outcome : 'ok'
+      setRun(target, {
+        phase: 'done',
+        tone: text === 'ok' ? 'ok' : 'err',
+        message: `executed — outcome: ${text}`,
+      })
+      // the run-closing cron log lands asynchronously; refresh the column.
+      setTimeout(() => void loadLast(), 2_000)
+    } else if (op.status === 'FAILED') {
+      setRun(target, {
+        phase: 'failed',
+        tone: 'err',
+        message: `execution failed — ${op.error ?? 'unknown error'}`,
+      })
+    } else if (op.status === 'EXPIRED') {
+      setRun(target, {
+        phase: 'expired',
+        tone: 'warn',
+        message: 'expired before the cell could execute it',
+      })
+    } else {
+      setRun(target, {
+        phase: 'pending',
+        tone: 'warn',
+        message:
+          'still queued — the cell did not pick it up. Manual triggers need a cell runtime with CRON_RUN support; unexecuted runs expire 10 minutes after enqueue.',
+      })
+    }
+  } catch (e) {
+    setRun(target, {
+      phase: 'failed',
+      tone: 'err',
+      message: e instanceof Error ? e.message : String(e),
+    })
+  }
+}
+
+async function runAdhoc() {
+  const expression = adhocExpression.value.trim()
+  if (!expression || adhocBusy.value) return
+  adhocBusy.value = true
+  try {
+    await runNow('adhoc', { expression })
+  } finally {
+    adhocBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -97,25 +180,62 @@ const fmt = (v: string | number | null | undefined) => (v ? new Date(v).toLocale
           <th style="width: 160px">Expression</th>
           <th>Next run (UTC schedule)</th>
           <th>Last run</th>
-          <th style="width: 120px"></th>
+          <th style="width: 200px"></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="t in triggers" :key="t.scheduleId">
-          <td class="mono sm">{{ t.scheduleId }}</td>
-          <td class="mono sm">{{ t.expression }}</td>
-          <td class="sm">{{ fmt(nextRun[t.expression]) }}</td>
-          <td class="sm">
-            <template v-if="lastRun[t.expression]">
-              <UiBadge :tone="lastRun[t.expression]!.outcome === 'ok' ? 'ok' : 'err'" dot>{{ lastRun[t.expression]!.outcome }}</UiBadge>
-              <span class="dim" style="margin-left: 8px">{{ fmt(lastRun[t.expression]!.at) }}</span>
-            </template>
-            <span v-else class="dim">never</span>
-          </td>
-          <td style="text-align: right"><NuxtLink :to="logsLink(t.expression)" class="sm" style="color: var(--link)">View runs →</NuxtLink></td>
-        </tr>
+        <template v-for="t in triggers" :key="t.scheduleId">
+          <tr>
+            <td class="mono sm">{{ t.scheduleId }}</td>
+            <td class="mono sm">{{ t.expression }}</td>
+            <td class="sm">{{ fmt(nextRun[t.expression]) }}</td>
+            <td class="sm">
+              <template v-if="lastRun[t.expression]">
+                <UiBadge :tone="lastRun[t.expression]!.outcome === 'ok' ? 'ok' : 'err'" dot>{{ lastRun[t.expression]!.outcome }}</UiBadge>
+                <span class="dim" style="margin-left: 8px">{{ fmt(lastRun[t.expression]!.at) }}</span>
+              </template>
+              <span v-else class="dim">never</span>
+            </td>
+            <td style="text-align: right; white-space: nowrap">
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :aria-label="`Run ${t.scheduleId} now`"
+                @click="runNow(t.scheduleId, { scheduleId: t.scheduleId })"
+              >Run now</UiButton>
+              <NuxtLink :to="logsLink(t.expression)" class="sm" style="color: var(--link); margin-left: 10px">View runs →</NuxtLink>
+            </td>
+          </tr>
+          <tr v-if="runs[t.scheduleId]">
+            <td colspan="5" class="sm" style="padding-top: 0; border-top: none">
+              <UiBadge :tone="runs[t.scheduleId]!.tone" dot>{{ runs[t.scheduleId]!.phase }}</UiBadge>
+              <span style="margin-left: 8px">{{ runs[t.scheduleId]!.message }}</span>
+              <NuxtLink v-if="runs[t.scheduleId]!.phase === 'done'" :to="logsLink(t.expression)" class="sm" style="color: var(--link); margin-left: 8px">view in logs →</NuxtLink>
+            </td>
+          </tr>
+        </template>
       </tbody>
     </table>
+    <div v-if="activeVersion" style="padding: 12px 16px; border-top: 1px solid var(--b1)">
+      <div class="sm dim" style="margin-bottom: 8px">
+        Test <span class="mono">scheduled()</span> once with any expression — a manual run never consumes or blocks the automatic schedule.
+      </div>
+      <form style="display: flex; align-items: center; gap: 8px" @submit.prevent="runAdhoc">
+        <input
+          v-model="adhocExpression"
+          aria-label="Test cron expression"
+          placeholder="cron expression, e.g. */5 * * * *"
+          class="mono sm"
+          style="flex: 0 1 320px; padding: 5px 8px"
+        />
+        <UiButton variant="secondary" size="sm" type="submit" :disabled="!adhocExpression.trim() || adhocBusy" :loading="adhocBusy">Run expression</UiButton>
+      </form>
+      <div v-if="runs['adhoc']" class="sm" style="margin-top: 8px">
+        <UiBadge :tone="runs['adhoc']!.tone" dot>{{ runs['adhoc']!.phase }}</UiBadge>
+        <span style="margin-left: 8px">{{ runs['adhoc']!.message }}</span>
+        <NuxtLink v-if="runs['adhoc']!.phase === 'done'" :to="logsLink()" class="sm" style="color: var(--link); margin-left: 8px">view in logs →</NuxtLink>
+      </div>
+    </div>
     <div v-if="loadError" role="status" class="sm" style="padding: 8px 16px; color: var(--err)">Last-run lookup failed: {{ loadError }}</div>
   </section>
 </template>

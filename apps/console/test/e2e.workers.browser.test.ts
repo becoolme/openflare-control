@@ -9,17 +9,20 @@ import { existsSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
 import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { startFakeCell, type FakeCell } from './fakeCell.js'
 
 const run = !!process.env.DATABASE_URL && existsSync('.output/public/index.html')
 
 describe.skipIf(!run)('workers browser e2e', () => {
   let h: Harness
   let browser: Browser
+  let fakeCell: FakeCell
   const suffix = Math.random().toString(16).slice(2, 7)
   const cell = `wk-${suffix}`
   const jsonCell = `wj-${suffix}`
   const depCell = `wd-${suffix}`
   const capCell = `wc-${suffix}`
+  const cronCell = `wcr-${suffix}`
   const team = `wt-${suffix}`
   const main = 'alpha-main'
   const base = (c = cell) => `/api/v1/cells/${c}/teams/${team}`
@@ -61,14 +64,16 @@ describe.skipIf(!run)('workers browser e2e', () => {
   beforeAll(async () => {
     h = await bootHarness()
     browser = await chromium.launch()
-    for (const c of [cell, jsonCell, depCell, capCell])
+    for (const c of [cell, jsonCell, depCell, capCell, cronCell])
       await ok('POST', '/api/v1/cells', { cellId: c })
+    fakeCell = await startFakeCell(h, cronCell)
     await ok('POST', '/api/v1/teams', { teamId: team, name: 'Workers E2E' })
     await createWorker(main)
     await deploy(main, src('alpha'))
   }, 60_000)
 
   afterAll(async () => {
+    await fakeCell?.stop()
     await browser?.close()
     await h?.close()
   })
@@ -880,6 +885,131 @@ describe.skipIf(!run)('workers browser e2e', () => {
       .first()
       .waitFor()
     await page.context().close()
+  }, 60_000)
+
+  it('cron Run now: enqueues a CRON_RUN op and reports the executed outcome honestly', async () => {
+    const name = 'cronrun-w'
+    await createWorker(name, cronCell)
+    await deploy(name, src('cron'), cronCell, {
+      crons: [
+        { scheduleId: 'five', expression: '*/5 * * * *' },
+        { scheduleId: 'hourly', expression: '0 * * * *' },
+      ],
+    })
+    // the cell executes CRON_RUN ops: five succeeds, hourly's handler throws,
+    // and the adhoc expression run succeeds — all through the real op channel.
+    fakeCell.on('CRON_RUN', (op) => {
+      if (op.payload.scheduleId === 'hourly')
+        return {
+          status: 'DONE',
+          result: {
+            delivered: true,
+            outcome: 'exception',
+            cron: '0 * * * *',
+            scheduledTime: '2026-12-05T10:23:41.000Z',
+          },
+        }
+      return {
+        status: 'DONE',
+        result: {
+          delivered: true,
+          outcome: 'ok',
+          cron: op.payload.expression ?? '*/5 * * * *',
+          scheduledTime: '2026-12-05T10:23:41.000Z',
+        },
+      }
+    })
+
+    const page = await openPage(`/workers/${name}/cron?team=${team}`, cronCell)
+    try {
+      await page.getByText('2 schedules').waitFor()
+
+      // configured trigger, happy path — feedback lands in the row expansion
+      await page.getByRole('button', { name: 'Run five now' }).click()
+      await page.getByText('executed — outcome: ok').waitFor()
+      const op = await fakeCell.waitFor(
+        (o) => o.kind === 'CRON_RUN' && o.payload.scheduleId === 'five'
+      )
+      expect(op.workerId).toBe(`${team}:${name}`)
+      expect(op.resourceKey).toBe('five')
+      expect(op.payload).toEqual({ scheduleId: 'five' })
+      await expect
+        .poll(() => page.getByRole('link', { name: 'view in logs →' }).count())
+        .toBeGreaterThan(0)
+
+      // a throwing scheduled() handler is still a delivered trigger — the
+      // outcome is reported, not hidden behind a generic success
+      await page.getByRole('button', { name: 'Run hourly now' }).click()
+      await page.getByText('executed — outcome: exception').waitFor()
+
+      // adhoc expression run (test-scheduled): payload is the expression only
+      await page.getByLabel('Test cron expression').fill('15 3 * * MON-FRI')
+      await page.getByRole('button', { name: 'Run expression' }).click()
+      const adhocOp = await fakeCell.waitFor(
+        (o) => o.kind === 'CRON_RUN' && o.payload.expression !== undefined
+      )
+      expect(adhocOp.payload).toEqual({ expression: '15 3 * * MON-FRI' })
+      expect(adhocOp.resourceKey).toBe('')
+      await expect
+        .poll(async () => await page.locator('text=executed — outcome: ok').count())
+        .toBe(2)
+
+      // an invalid expression never reaches the queue — the plane rejects it
+      // and the honest server error surfaces inline
+      const before = fakeCell.seen.filter((o) => o.kind === 'CRON_RUN').length
+      await page.getByLabel('Test cron expression').fill('not a cron')
+      await page.getByRole('button', { name: 'Run expression' }).click()
+      await page
+        .getByText(/execution failed|Invalid cron expression/)
+        .first()
+        .waitFor()
+      expect(fakeCell.seen.filter((o) => o.kind === 'CRON_RUN').length).toBe(before)
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
+  it('cron Run now: a cell without executor support leaves the run honestly queued', async () => {
+    const name = 'cronrun-pending-w'
+    await createWorker(name, cronCell)
+    await deploy(name, src('cron'), cronCell, {
+      crons: [{ scheduleId: 'five', expression: '*/5 * * * *' }],
+    })
+    // no CRON_RUN handler — the op stays PENDING exactly as it would on a
+    // cell whose runtime predates manual-trigger support
+    fakeCell.on('CRON_RUN', () => undefined)
+
+    const page = await openPage(`/workers/${name}/cron?team=${team}`, cronCell)
+    try {
+      await page.getByText('1 schedule').waitFor()
+      await page.getByRole('button', { name: 'Run five now' }).click()
+      // immediate honest feedback: queued, not a fake success
+      await page.getByText('trigger queued — waiting for the cell…').waitFor()
+      // after the poll budget the still-queued truth replaces it
+      await page
+        .getByText(/still queued — the cell did not pick it up/)
+        .waitFor({ timeout: 25_000 })
+    } finally {
+      await page.context().close()
+    }
+  }, 45_000)
+
+  it('cron Run now: a FAILED op surfaces the cell-reported error', async () => {
+    const name = 'cronrun-fail-w'
+    await createWorker(name, cronCell)
+    await deploy(name, src('cron'), cronCell, {
+      crons: [{ scheduleId: 'five', expression: '*/5 * * * *' }],
+    })
+    fakeCell.on('CRON_RUN', () => ({ status: 'FAILED', error: 'worker.undeployed' }))
+
+    const page = await openPage(`/workers/${name}/cron?team=${team}`, cronCell)
+    try {
+      await page.getByText('1 schedule').waitFor()
+      await page.getByRole('button', { name: 'Run five now' }).click()
+      await page.getByText('execution failed — worker.undeployed').waitFor()
+    } finally {
+      await page.context().close()
+    }
   }, 60_000)
 
   it('bindings: resource links navigate to each resource', async () => {

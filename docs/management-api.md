@@ -228,6 +228,54 @@ call `POST /publish` for it to reach the cell. Only `status='ACTIVE'` workers
 are included in `compute.desired`; `SUSPENDED`/`DELETED` workers stop serving
 after the next publish.
 
+### Cron triggers: manual "Run now" (test-scheduled)
+
+| Method | Path                               | Purpose                                                                           |
+| ------ | ---------------------------------- | --------------------------------------------------------------------------------- |
+| POST   | `.../workers/{name}/cron/run`      | manually fire one `scheduled()` invocation → `202 {opId, channel:"cell"}`         |
+| GET    | `/api/v1/cron/preview?expression=` | next fire times of a cron expression (validation/preview helper, no worker state) |
+
+The run body carries exactly one selector, never identity material:
+
+- `{"scheduleId": "<id>"}` — fire a trigger configured on the worker's ACTIVE
+  version (`404` when the schedule is not configured there);
+- `{"expression": "<cron>"}` — the arbitrary test-scheduled escape hatch: any
+  well-formed cron expression, valid even for a worker with no configured
+  triggers. The event's `cron` field is this expression.
+
+Both modes require an active version (`409` otherwise). A manual run is an
+independent, intentional execution: it never consumes, and is never shadowed
+by, the automatic schedule's `(workerId, versionId, scheduleId,
+scheduledTime)` idempotency slot — the cell keys it per-op instead. "Run now"
+is time-sensitive, so the op is enqueued with a 10-minute expiry by default
+(`expiresAt`, epoch seconds, overrides it): a trigger the cell cannot serve
+inside the window never fires retroactively.
+
+The execution itself is a cell-side op executor (kind `CRON_RUN`, payload the
+selector verbatim, `worker_id`/`resource_key` on the op row). Like every op
+executor it resolves worker, active version and schedule authority from the
+installed signed `compute.desired` — never from the op — and fails closed on
+a mismatch. The terminal ack surfaces through the unified op lookup: `DONE`
+with `{delivered, outcome, cron, scheduledTime}` (the run is a delivered
+trigger even when the handler throws — `outcome: "exception"` is a truthful
+result, not a transport failure), `FAILED` with a bounded error
+(`worker.undeployed`, `schedule.not-configured`, a delivery failure), or
+`EXPIRED` past the deadline. The invocation lands in the worker's
+`kind=cron` logs exactly like an automatic firing, so the Cron events page
+and the log filter need no special case.
+
+Two delivery boundaries are inherent to the runtime architecture and are part
+of this contract, not accidents: the executor mints the trigger's idempotency
+identity per op (never the canonical automatic minute of the same schedule —
+a manual run must neither consume the automatic slot nor be deduped against a
+sibling manual run), and the pod-side cron facade socket
+(`sock-cron-<workerId>`) is assembled only for workers whose signed desired
+carries cron triggers. A `scheduleId` run is therefore deliverable by
+construction — its schedule being present in the desired is exactly the
+fail-closed condition — while an adhoc `expression` run on a worker with zero
+configured triggers has no delivery path and must fail closed until the
+runtime assembles cron endpoints unconditionally.
+
 ### Git build history and logs
 
 Under `/api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy`, the following
@@ -663,13 +711,13 @@ returns `501`.
 
 ### Operations
 
-| Method   | Path                                         | Purpose                                                                                                                |
-| -------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| POST/GET | `/api/v1/cells/{cell}/d1-ops[?status=]`      | enqueue/list D1 ops (`EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`; destructive DROP is only the resource DELETE lifecycle) |
-| POST/GET | `/api/v1/cells/{cell}/cell-ops[?status=]`    | enqueue/list workflow ops (`WF_*`); R2/KV/D1 ops go through the per-resource `.../ops` endpoints                       |
-| GET      | `/api/v1/cells/{cell}/ops/{opId}?waitMs=`    | unified op lookup/long-poll (D1 or cell channel)                                                                       |
-| GET      | `/api/v1/cells/{cell}/logs?workerId=&limit=` | query ingested worker logs                                                                                             |
-| POST     | `/api/v1/maintenance/prune`                  | `{keepPerCell}` retention prune                                                                                        |
+| Method   | Path                                         | Purpose                                                                                                                            |
+| -------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| POST/GET | `/api/v1/cells/{cell}/d1-ops[?status=]`      | enqueue/list D1 ops (`EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`; destructive DROP is only the resource DELETE lifecycle)             |
+| POST/GET | `/api/v1/cells/{cell}/cell-ops[?status=]`    | enqueue/list workflow ops (`WF_*`) and manual cron runs (`CRON_RUN`); R2/KV/D1 ops go through the per-resource `.../ops` endpoints |
+| GET      | `/api/v1/cells/{cell}/ops/{opId}?waitMs=`    | unified op lookup/long-poll (D1 or cell channel)                                                                                   |
+| GET      | `/api/v1/cells/{cell}/logs?workerId=&limit=` | query ingested worker logs                                                                                                         |
+| POST     | `/api/v1/maintenance/prune`                  | `{keepPerCell}` retention prune                                                                                                    |
 
 `POST .../d1/databases/{id}/promote` queues a manual writer promotion
 (`{expectedEpoch?, expectedLsn?, generation?, writerAddr?, reason?, expiresAt?}`;

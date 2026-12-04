@@ -25,6 +25,7 @@ import { registerPublications } from './publications.js'
 import { registerServices } from './services/index.js'
 import { registerDoAlarmService } from './doAlarms.js'
 import { registerContainers } from './containers.js'
+import { registerCronRun } from './cronRun.js'
 import { registerStats } from './stats.js'
 import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
@@ -84,6 +85,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerTeams(app, normalizedDeps)
   registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)
+  registerCronRun(app, normalizedDeps)
   registerWorkerTokens(app, normalizedDeps)
   registerEnvironments(app, normalizedDeps)
   registerConfig(app, normalizedDeps)
