@@ -1,13 +1,24 @@
 # Changelog
 
-## Unreleased — fix: backup download in the all-in-one deployment
+## 2026-12-04 — 0.8.5: R2/Hyperdrive operations, opt-in Containers, installer hardening
+
+- R2 bucket detail pages now expose **Public access** and **Delete/Detach** actions. When a bucket has public hostnames attached, the object viewer shows the complete object URL for each hostname, copyable or openable in a new window, with object-key segments escaped correctly.
+- Hyperdrive configs can now be edited as one complete connection URL; origin and credentials rotate together without exposing the stored password. The detail page can also deploy a starter Worker with the Hyperdrive binding already attached.
+- The all-in-one installation gains opt-in Containers support (`--enable-containers`): an isolated container-agent supervisor, digest-pinned egress interceptor, fail-closed host preflights, updater/reconcile integration, and a downgrade guard when the feature is enabled.
+- Installer and updater hardening closes secret-exposure and dry-run mutation holes, repeat-install/concurrency preflight gaps, compose healthcheck gaps, and Containers downgrade/reconcile edge cases.
+- Console polish and correctness: unified dialog layout, no underlined teleported menus, tidier deploy dialogs, collapsible job errors, compact number formatting, skeleton loading states, and consistent component layout primitives.
+- Plane/deployment correctness: D1 migration listing now follows application order, and template deploys are refused up front when the target cell does not advertise the required capability.
+- CI/e2e coverage expands across backups, queues, cron, websocket roundtrips, TLS-edge issuance, prebuilt-image installs, Containers, and browser-driven console workflows.
+- Backup download, browser CLI login, and the runtime contract pin advance documented in the subsections below also ship in this train.
+
+### fix: backup download in the all-in-one deployment
 
 The plane container now mounts `backup-data` read-only at `PLANE_BACKUP_DIR`
 (`/backups-ro`). Before this, the plane had the env var but not the volume, so
 every console "download" link returned 409 `VRT_BACKUP_FILE_MISSING`. Existing
 installs pick it up on the next `docker compose up -d`.
 
-## Unreleased — `of login` through the console origin
+### `of login` through the console origin
 
 The plane's management API stays on loopback, so a remote `of` could not
 complete browser login. The console now passes three CLI paths through
@@ -19,7 +30,7 @@ also lets keys from the API Keys page be used against the console origin.
 `of login --browser --console-url https://<console> --url https://<console>`
 now works end to end.
 
-## Unreleased — browser login for the `of` CLI
+### browser login for the `of` CLI
 
 `of login --browser` signs in through the console (loopback + PKCE, like
 `wrangler login`). New plane routes `POST /api/v1/cli-auth/approve` (master
@@ -27,7 +38,7 @@ token only) and `POST /api/v1/cli-auth/exchange` (unauthenticated, PKCE
 verifier required); new console page `/cli-auth`. Issues a revocable `ofk_` key
 (`*` scope, 90 days). New table `plane_cli_auth_codes`.
 
-## Unreleased — contract pin advances to openflare 6eae2b4
+### contract pin advances to openflare 6eae2b4
 
 `OPENFLARE_CONTRACT_REV` moves to `6eae2b4`, so runtime images built from it tag
 scheduled() runs with `kind:"cron"` log records (the Cron events tab needs
