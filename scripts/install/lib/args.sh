@@ -6,6 +6,11 @@ if [[ -n ${OPENFLARE_INSTALL_ARGS_SH:-} ]]; then
 fi
 OPENFLARE_INSTALL_ARGS_SH=1
 
+# Egress interceptor every tenant container is fronted by when Containers is
+# enabled. Digest-pinned: vrt-host and the supervisor's platform allowlist
+# both refuse a mutable tag.
+INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE='cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608'
+
 installer_usage() {
   cat <<'USAGE'
 Usage: install.sh --release-tag vX.Y.Z --base-domain example.com --acme-email admin@example.com [options]
@@ -33,6 +38,9 @@ Common options:
   --yes                         confirm DNS mutation in non-interactive mode
   --enable-updater | --disable-updater
   --enable-git-deploy | --disable-git-deploy
+  --enable-containers | --disable-containers
+                                opt-in Container template support (needs gVisor
+                                runsc registered with dockerd; see docs)
   --reconfigure                 update non-secret configuration only; the
                                 requested release must equal the stored release
   --skip-dns-check              mark result DNS_CHECK_SKIPPED
@@ -66,6 +74,10 @@ Advanced options:
   --git-builder-pids-limit N      default 128
   --git-builder-timeout-ms MS     default 600000
   --git-verify-probe MODE       public (default) or off
+  --container-interceptor-image REF
+                                digest-pinned egress interceptor (repo@sha256:...)
+  --container-runtime RUNTIME   runsc (default) or runc
+  --container-allow-runc-dev    DEV ONLY: permit runc (no sandbox)
 
 Environment-only advanced knobs:
   VRT_PORT                      vrt-host loopback port (default 8080)
@@ -90,7 +102,9 @@ installer_mark_environment_inputs() {
     OPENFLARE_CONSOLE_HOST OPENFLARE_API_HOST OPENFLARE_ACME_EMAIL
     OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS
-    OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY
+    OPENFLARE_ENABLE_UPDATER OPENFLARE_UPDATE_CHANNEL OPENFLARE_ENABLE_GIT_DEPLOY
+    OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE
+    OPENFLARE_CONTAINER_RUNTIME OPENFLARE_CONTAINER_ALLOW_RUNC_DEV
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE
@@ -128,6 +142,10 @@ installer_init_defaults() {
   OPENFLARE_CREATE_DNS_RECORDS=${OPENFLARE_CREATE_DNS_RECORDS:-0}
   OPENFLARE_ENABLE_UPDATER=${OPENFLARE_ENABLE_UPDATER:-0}
   OPENFLARE_ENABLE_GIT_DEPLOY=${OPENFLARE_ENABLE_GIT_DEPLOY:-0}
+  OPENFLARE_ENABLE_CONTAINERS=${OPENFLARE_ENABLE_CONTAINERS:-0}
+  OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=${OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE:-$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE}
+  OPENFLARE_CONTAINER_RUNTIME=${OPENFLARE_CONTAINER_RUNTIME:-runsc}
+  OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=${OPENFLARE_CONTAINER_ALLOW_RUNC_DEV:-0}
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}
   OPENFLARE_GIT_BUILDER_EGRESS=${OPENFLARE_GIT_BUILDER_EGRESS:-internal}
   OPENFLARE_GIT_BUILDER_CPUS=${OPENFLARE_GIT_BUILDER_CPUS:-1}
@@ -206,6 +224,14 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_ENABLE_UPDATER=1 ;;
       --enable-git-deploy|--disable-git-deploy)
         INPUT_EXPLICIT_OPENFLARE_ENABLE_GIT_DEPLOY=1 ;;
+      --enable-containers|--disable-containers)
+        INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=1 ;;
+      --container-interceptor-image|--container-interceptor-image=*)
+        INPUT_EXPLICIT_OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=1 ;;
+      --container-runtime|--container-runtime=*)
+        INPUT_EXPLICIT_OPENFLARE_CONTAINER_RUNTIME=1 ;;
+      --container-allow-runc-dev)
+        INPUT_EXPLICIT_OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1 ;;
       --reserved-worker-labels|--reserved-worker-labels=*)
         INPUT_EXPLICIT_PLANE_RESERVED_WORKER_LABELS=1 ;;
       --github-webhook-host|--github-webhook-host=*)
@@ -415,6 +441,31 @@ installer_parse_args() {
         ;;
       --disable-git-deploy)
         OPENFLARE_ENABLE_GIT_DEPLOY=0
+        ;;
+      --enable-containers)
+        OPENFLARE_ENABLE_CONTAINERS=1
+        ;;
+      --disable-containers)
+        OPENFLARE_ENABLE_CONTAINERS=0
+        ;;
+      --container-interceptor-image)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$1
+        ;;
+      --container-interceptor-image=*)
+        OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=${arg#*=}
+        ;;
+      --container-runtime)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_CONTAINER_RUNTIME=$1
+        ;;
+      --container-runtime=*)
+        OPENFLARE_CONTAINER_RUNTIME=${arg#*=}
+        ;;
+      --container-allow-runc-dev)
+        OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1
         ;;
       --github-webhook-host)
         shift

@@ -152,6 +152,10 @@ maybe('hyperdrive credential render-inputs e2e', () => {
         database: 'app',
       },
     })
+    // An origin without a query string must render byte-identical to before
+    // sslmode support — older runtimes fail closed on unknown tcp fields.
+    expect(credential.tcp).not.toHaveProperty('sslmode')
+    expect(credential.tcp).not.toHaveProperty('sslrootcert')
 
     const rotated = await call(
       'PUT',
@@ -208,6 +212,84 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     expect(JSON.stringify(list.body)).not.toContain('credential_password')
   })
 
+  it('threads sslmode and sslrootcert from the origin into the rendered tcp credential', async () => {
+    // The provider connection-string shape that motivated this support:
+    // sslmode arrives in the query and must reach the runtime verbatim —
+    // never stripped, never silently downgraded to the platform default.
+    const verifyFull = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'verify-full-origin',
+      origin: 'postgres://ep-x.tcp.pgcheap.app:15435/tenant_db?sslmode=verify-full',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(verifyFull.status).toBe(201)
+    expect(verifyFull.body.data.hyperdrive.origin).toBe(
+      'postgres://ep-x.tcp.pgcheap.app:15435/tenant_db?sslmode=verify-full'
+    )
+    const pem =
+      '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUEND2+8B8aEU+0OiLHlPK7b3ZQEwwCgYIKoZIzj0EAwIw\n-----END CERTIFICATE-----\n'
+    const pinned = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'pinned-origin',
+      origin: `postgres://db2.internal/app2?sslmode=verify-ca&sslrootcert=${encodeURIComponent(pem)}`,
+      credentials: { user: 'u2', password: 'p2' },
+    })
+    expect(pinned.status).toBe(201)
+
+    const versionRow = {
+      bindings: [
+        {
+          type: 'HYPERDRIVE',
+          name: 'HDVF',
+          resourceId: `vrtdb:${verifyFull.body.data.hyperdrive.hyperdrive_id}`,
+          permissionRead: true,
+          permissionWrite: true,
+        },
+        {
+          type: 'HYPERDRIVE',
+          name: 'HDPIN',
+          resourceId: `vrtdb:${pinned.body.data.hyperdrive.hyperdrive_id}`,
+          permissionRead: true,
+          permissionWrite: true,
+        },
+      ],
+    }
+    await pool.query(
+      `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, row)
+       values ($1,$2,$3,$4,$5)`,
+      [
+        `v-hd-ssl-${suffix}`,
+        `${team}:${worker}`,
+        'e'.repeat(64),
+        'e'.repeat(64),
+        JSON.stringify(versionRow),
+      ]
+    )
+    await pool.query('update plane_workers set active_version_id=$2 where id=$1', [
+      `${team}:${worker}`,
+      `v-hd-ssl-${suffix}`,
+    ])
+
+    const render = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(render.status).toBe(200)
+    const inputs = (await render.json()) as any
+    const verifyFullCred =
+      inputs.tenants[team].pg[`vrtdbcred:${verifyFull.body.data.hyperdrive.hyperdrive_id}`]
+    expect(verifyFullCred.tcp).toMatchObject({
+      host: 'ep-x.tcp.pgcheap.app',
+      port: 15435,
+      database: 'tenant_db',
+      sslmode: 'verify-full',
+    })
+    expect(verifyFullCred.tcp).not.toHaveProperty('sslrootcert')
+    const pinnedCred =
+      inputs.tenants[team].pg[`vrtdbcred:${pinned.body.data.hyperdrive.hyperdrive_id}`]
+    expect(pinnedCred.tcp.sslmode).toBe('verify-ca')
+    expect(pinnedCred.tcp.sslrootcert).toBe(pem)
+  })
+
   it('rejects credential-bearing invalid origins and omits undeliverable credentials', async () => {
     const bad = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
@@ -216,13 +298,44 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       credentials: { user: 'u', password: 'p' },
     })
     expect(bad.status).toBe(400)
+    // Query parameters the runtime does not understand are rejected loudly at
+    // creation — accepting and dropping them would pretend they apply.
     const query = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'query-origin',
-      origin: 'postgres://db.internal:5432/app?sslmode=require',
+      origin: 'postgres://db.internal:5432/app?connect_timeout=10',
       credentials: { user: 'u', password: 'p' },
     })
     expect(query.status).toBe(400)
+    expect(JSON.stringify(query.body)).toContain('connect_timeout')
+    // An invalid sslmode fails validation rather than reaching the runtime,
+    // where the posture would fail closed far from its cause.
+    const badSslmode = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'bad-sslmode',
+      origin: 'postgres://db.internal:5432/app?sslmode=VERIFY-FULL',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(badSslmode.status).toBe(400)
+    expect(JSON.stringify(badSslmode.body)).toContain('sslmode')
+    // Contradictory duplicates are ambiguous about the TLS posture — loud too.
+    const duplicate = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'dup-sslmode',
+      origin: 'postgres://db.internal:5432/app?sslmode=disable&sslmode=verify-full',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(duplicate.status).toBe(400)
+    // sslrootcert is PEM content in the credential, not a client filesystem
+    // path — a path value would fail closed at connect time instead.
+    const pathRootcert = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
+      teamId: team,
+      name: 'path-rootcert',
+      origin: 'postgres://db.internal:5432/app?sslrootcert=/etc/ssl/ca.crt',
+      credentials: { user: 'u', password: 'p' },
+    })
+    expect(pathRootcert.status).toBe(400)
+    expect(JSON.stringify(pathRootcert.body)).toContain('PEM')
     const invalidWithoutCredentials = await call('POST', `/api/v1/cells/${cell}/hyperdrive`, {
       teamId: team,
       name: 'invalid-no-credentials',

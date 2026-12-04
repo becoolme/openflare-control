@@ -39,6 +39,9 @@ const STATIC_TEMPLATE = 'deploy/docker/all-in-one/traefik/traefik.template.yml'
 const DYNAMIC_TEMPLATE = 'deploy/docker/all-in-one/traefik/edge-routes.template.yml'
 const GITHUB_WEBHOOK_TEMPLATE = 'deploy/docker/all-in-one/traefik/github-webhook.template.yml'
 const COMPOSE_FILE = 'docker-compose.all-in-one.yml'
+// Opt-in overlay; must accompany every compose call while the env file sets
+// OPENFLARE_ENABLE_CONTAINERS=1 (it moves the cell services to the host netns).
+const CONTAINERS_OVERLAY = 'docker-compose.all-in-one.containers.yml'
 const GENERATED_CONFIG_BACKUP_LIMIT = 2 * 1024 * 1024
 
 const SECRET_KEY_PATTERN = /(?:TOKEN|SECRET|PASSWORD|PRIVATE_KEY)/
@@ -594,6 +597,9 @@ export function extractReconcileConfig({ values, envFile, configRoot, targetVers
     trustedIps,
     edgeMode: envValue(values, 'OPENFLARE_CLOUDFLARE_EDGE_MODE'),
     profiles,
+    overlays: ['1', 'true'].includes(envValue(values, 'OPENFLARE_ENABLE_CONTAINERS') ?? '')
+      ? [CONTAINERS_OVERLAY]
+      : [],
   }
   validateTemplateInputs(input)
   input.tenantExclusions = tenantHostExclusions(input)
@@ -907,6 +913,11 @@ export function validateComposeConfiguration({ repo, input, secrets, spawnImpl =
   const composePath = join(repo, COMPOSE_FILE)
   assertReadableRegularFile(composePath, 'all-in-one compose file')
   const args = ['compose', '--env-file', input.envFile, '-f', composePath]
+  for (const overlay of input.overlays ?? []) {
+    const overlayPath = join(repo, overlay)
+    assertReadableRegularFile(overlayPath, 'all-in-one compose overlay')
+    args.push('-f', overlayPath)
+  }
   for (const profile of input.profiles) args.push('--profile', profile)
   args.push('config')
 
@@ -959,6 +970,11 @@ export function recreateTraefikService({ repo, input, secrets, spawnImpl = spawn
   const composePath = join(repo, COMPOSE_FILE)
   assertReadableRegularFile(composePath, 'all-in-one compose file')
   const args = ['compose', '--env-file', input.envFile, '-f', composePath]
+  for (const overlay of input.overlays ?? []) {
+    const overlayPath = join(repo, overlay)
+    assertReadableRegularFile(overlayPath, 'all-in-one compose overlay')
+    args.push('-f', overlayPath)
+  }
   for (const profile of input.profiles) args.push('--profile', profile)
   args.push('up', '-d', '--force-recreate', '--no-deps', 'traefik')
 

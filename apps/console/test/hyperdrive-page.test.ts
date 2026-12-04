@@ -169,4 +169,34 @@ describe('hyperdrive create form', () => {
     expect(createHyperdrive).not.toHaveBeenCalled()
     expect(panel.text()).toContain('Origin must be a postgres URL')
   })
+
+  it('keeps a provider sslmode query on the origin sent to the plane', async () => {
+    createHyperdrive.mockResolvedValue({ hyperdrive: {} })
+    const panel = mountPage()
+    const { form, name, origin } = await openCreateForm(panel)
+    await name.setValue('pg-main')
+    await origin.setValue(
+      'postgresql://alice:s3cret@ep-x.tcp.pgcheap.app:15435/tenant_db?sslmode=verify-full'
+    )
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createHyperdrive).toHaveBeenCalledWith(
+      'cell-1',
+      'team-1',
+      'pg-main',
+      'postgresql://ep-x.tcp.pgcheap.app:15435/tenant_db?sslmode=verify-full',
+      { user: 'alice', password: 's3cret' }
+    )
+  })
+
+  it('blocks connection parameters the runtime does not understand before calling the API', async () => {
+    const panel = mountPage()
+    const { form, name, origin } = await openCreateForm(panel)
+    await name.setValue('pg-main')
+    await origin.setValue('postgres://alice:s3cret@db.example.com/app?connect_timeout=10')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createHyperdrive).not.toHaveBeenCalled()
+    expect(panel.text()).toContain('connect_timeout')
+  })
 })

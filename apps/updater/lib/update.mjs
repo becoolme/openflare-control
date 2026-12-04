@@ -2,6 +2,7 @@ import { lstat, readFile, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   composeArgs,
+  composeOverlaysForEnv,
   convergenceState,
   ensureDaemonPathAlias,
   gitBuilderImageFromComposeModel,
@@ -30,7 +31,7 @@ import {
   readTargetReleaseRequirements,
 } from './releaseRequirements.mjs'
 import { selfRefreshMarkerName } from './selfRefresh.mjs'
-import { isStableVersion } from './semver.mjs'
+import { isVersionInChannel, versionTrack } from './semver.mjs'
 import { detectConfiguredVersion } from './version.mjs'
 
 /** Subprocess deadlines in milliseconds. Every external command the updater
@@ -493,6 +494,7 @@ export async function performUpdate(job, store, config) {
     hostname = process.env.HOSTNAME,
     verifyTimeoutMs = 180_000,
     pollIntervalMs = 2_000,
+    updateChannel = 'stable',
   } = config
   const envFile = configuredEnvFile ?? process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
   const explicitConfigRoot = configuredConfigRoot ?? process.env.OPENFLARE_CONFIG_ROOT ?? null
@@ -541,6 +543,7 @@ export async function performUpdate(job, store, config) {
   let compose = null
   let composeEnv = process.env
   let profiles = []
+  let overlays = []
   let composeEnvHostRepo = repoDir
   let previousVersion = null
   let checkoutDone = false
@@ -611,9 +614,47 @@ export async function performUpdate(job, store, config) {
     return digestEvidence[phase]
   }
 
+  /** Pull-only release-train members are not compose services, so nothing in
+   *  an ordinary deployment guarantees they are local — openflare-git-builder
+   *  is pulled by git-runner only when a build job needs it. Rollback evidence
+   *  cannot wait for that first build: if local inspection cannot produce
+   *  digest evidence, pull the immutable release-coordinate image now and let
+   *  the normal evidence capture below perform the authoritative inspection.
+   *  Images already carrying usable digest evidence are left untouched. */
+  const ensurePullOnlyDigestEvidenceImages = async (images) => {
+    for (const image of [...new Set(images)]) {
+      let inspectError = null
+      try {
+        await inspectImageDigestEvidence([image], execTextImpl, {
+          timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+        })
+        continue
+      } catch (error) {
+        inspectError = error
+      }
+      await log(`preflight: local digest evidence for ${image} is unavailable; pulling it`)
+      try {
+        await execTextImpl('docker', ['pull', image], {
+          env: composeEnv,
+          timeoutMs: COMPOSE_PULL_TIMEOUT_MS,
+        })
+      } catch (error) {
+        const pullMessage = error instanceof Error ? error.message : String(error)
+        const inspectMessage =
+          inspectError instanceof Error ? inspectError.message : String(inspectError)
+        throw new Error(
+          `unable to pull digest-evidence image ${image}: ${pullMessage} (local inspection failed with: ${inspectMessage})`
+        )
+      }
+    }
+  }
+
   try {
-    if (!isStableVersion(target)) {
-      throw new UpdateFailed(step, `target must be a stable release tag, got ${target}`)
+    if (!isVersionInChannel(target, updateChannel)) {
+      throw new UpdateFailed(
+        step,
+        `target must be a release tag readable in the ${updateChannel} channel, got ${target}`
+      )
     }
     await store.transition(job, 'RUNNING', step, { startedAt: new Date().toISOString() })
     await log(`preflight: target ${target}`)
@@ -671,12 +712,22 @@ export async function performUpdate(job, store, config) {
     await log(`preflight: authoritative env file ${envFile}; config root ${configRoot}`)
 
     composeEnv = controlledComposeEnvironment({ profiles: [], envFile, configRoot })
+    overlays = composeOverlaysForEnv(envText)
+    if (overlays.length) await log(`preflight: compose overlays ${overlays.join(', ')}`)
     compose = (args, options = {}) =>
-      execTextImpl('docker', ['compose', ...composeArgs(repo, composeFile, envFile), ...args], {
-        env: composeEnv,
-        ...options,
-      })
-    const composeArgv = (args) => ['compose', ...composeArgs(repo, composeFile, envFile), ...args]
+      execTextImpl(
+        'docker',
+        ['compose', ...composeArgs(repo, composeFile, envFile, overlays), ...args],
+        {
+          env: composeEnv,
+          ...options,
+        }
+      )
+    const composeArgv = (args) => [
+      'compose',
+      ...composeArgs(repo, composeFile, envFile, overlays),
+      ...args,
+    ]
 
     await log('preflight: checking git deployment checkout')
     // The updater runs as root inside its container while the bind-mounted
@@ -703,6 +754,19 @@ export async function performUpdate(job, store, config) {
     await git(['fetch', '--tags', 'origin'])
     const tagRef = `refs/tags/${target}^{commit}`
     await git(['rev-parse', '--verify', tagRef])
+    // Containers is opt-in through a compose overlay. A target release
+    // without it would drop the cell back onto the bridge network while the
+    // env still says containers are on; refuse before touching the checkout.
+    for (const overlay of overlays) {
+      try {
+        await git(['cat-file', '-e', `refs/tags/${target}:${overlay}`])
+      } catch {
+        throw new UpdateFailed(
+          step,
+          `release ${target} has no ${overlay} but Containers is enabled on this install (OPENFLARE_ENABLE_CONTAINERS=1); choose a newer release, or disable containers with the installer first`
+        )
+      }
+    }
 
     await log('preflight: discovering the running compose services')
     const existingServices = lines(
@@ -760,8 +824,9 @@ export async function performUpdate(job, store, config) {
       execTextImpl,
       trainServices,
       timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      isReadableVersion: (tag) => isVersionInChannel(tag, updateChannel),
     })
-    const configured = await detectConfiguredVersion(repo, composeFile, envFile)
+    const configured = await detectConfiguredVersion(repo, composeFile, envFile, updateChannel)
     const desired = configured.version
 
     if (observation.state === 'mixed') {
@@ -827,7 +892,13 @@ export async function performUpdate(job, store, config) {
     if (!previousVersion) {
       throw new UpdateFailed(
         step,
-        'cannot determine the current stable version; refusing to update without a rollback point'
+        'cannot determine the current release version; refusing to update without a rollback point'
+      )
+    }
+    if (versionTrack(previousVersion) !== versionTrack(target)) {
+      throw new UpdateFailed(
+        step,
+        `refusing to mix release tracks: rollback point ${previousVersion} is ${versionTrack(previousVersion)}, target ${target} is ${versionTrack(target)}`
       )
     }
 
@@ -860,6 +931,7 @@ export async function performUpdate(job, store, config) {
       profiles.includes('gitdeploy') && currentDigestServices.includes('git-runner')
         ? [gitBuilderImageFromComposeModel(currentComposeModel)]
         : []
+    await ensurePullOnlyDigestEvidenceImages(currentPullOnlyImages)
     const previousDigestEvidence = await captureImageDigests({
       phase: 'previous',
       version: previousVersion,
@@ -1037,7 +1109,7 @@ export async function performUpdate(job, store, config) {
 
     step = 'verify'
     await store.transition(job, 'RUNNING', step)
-    const detected = await detectConfiguredVersion(repo, composeFile, envFile)
+    const detected = await detectConfiguredVersion(repo, composeFile, envFile, updateChannel)
     await log(`verify: healthy; configured version is now ${detected.version}`)
 
     // The canonical config-root record is the last piece of upgrade state to
@@ -1333,7 +1405,7 @@ export async function performUpdate(job, store, config) {
 
       const recreateArgs = [
         'compose',
-        ...composeArgs(hostRepo, composeFile, envFile),
+        ...composeArgs(hostRepo, composeFile, envFile, overlays),
         'up',
         '-d',
         'updater',

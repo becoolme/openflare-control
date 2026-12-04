@@ -14,8 +14,8 @@ The design deliberately does **not** follow the common pattern of mounting
 `/var/run/docker.sock` into the management UI:
 
 - the **console** never touches Docker. It serves the Settings page and
-  proxies exactly four endpoints (`status` / `check` / `start` / job polling)
-  to the updater, injecting a server-side token the browser never sees.
+  proxies a fixed small API (`status` / `check` / `start` / job polling /
+  operator mode or channel switches) to the updater, injecting a server-side token the browser never sees.
   Mutations additionally require a custom header, so a cross-site form cannot
   fire them with ambient Basic-auth credentials;
 - the **updater** is the only container with the Docker socket. It is never
@@ -51,8 +51,11 @@ Every Compose invocation — including rollback and the detached updater
 self-refresh helper — passes that exact file with `--env-file`. There is no
 implicit checkout `.env` fallback.
 
-During an upgrade the updater edits exactly one logical env key:
-`OPENFLARE_IMAGE_TAG`. The replacement is a same-directory temporary file,
+During an upgrade the updater edits exactly one version pin:
+`OPENFLARE_IMAGE_TAG`. Separately, the explicit operator-only channel switch
+writes `OPENFLARE_UPDATE_CHANNEL` (`stable` or `rc`) through the same atomic
+file protocol; it is not a rollout job and never changes the image pin. Every
+replacement is a same-directory temporary file,
 fsync, atomic rename, and best-effort directory fsync. Unrelated keys,
 comments and secrets are preserved byte-for-byte; mode and ownership are
 preserved as far as the filesystem permits. Duplicate active assignments fail
@@ -177,30 +180,53 @@ release publish — is reported as incomplete and never installed.
 
 The update check queries GHCR anonymously, paginating the full tag list of
 every release image (`?n=100` pages, following `rel="next"` Link headers or
-the `last` cursor), filters strict stable semver (`vX.Y.Z`, no prereleases),
-sorts numerically, and intersects across all image repositories. Pagination
+the `last` cursor), filters the selected channel's strict release vocabulary,
+sorts numerically, and intersects across all image repositories. The default
+stable channel accepts only `vX.Y.Z`. The explicit opt-in rc channel also
+accepts immutable `vX.Y.Z-rc.N` tags with numeric prerelease ordering
+(`rc.9` before `rc.10`), but discovery follows the current deployment's
+track: stable current versions are offered stable trains only, and rc current
+versions are offered rc trains only. Stable/rc crossing is never an in-panel
+update path. Pagination
 fails closed: a looping/duplicate page, an off-host continuation link, or
 more than 50 pages errors the check rather than silently truncating it — a
 truncated list would make newer releases permanently invisible. Before a
 mutation starts, the target is re-verified against the registry — a stale UI
 can never start a half-release.
 
+## Update channel policy
+
+`OPENFLARE_UPDATE_CHANNEL` defaults to `stable`, including for existing
+installations where the key is absent. The rc channel is therefore always an
+explicit operator choice. Console Settings shows the effective channel and can
+switch it only after the operator types the exact target channel. The switch is
+a durable atomic env-file write, is refused while any update/edge-mode job is
+active, and takes effect without recreating the updater because status and
+checks reread the authoritative env file.
+
+Invalid channel values fail closed: in-panel mutation is reported unsupported
+rather than silently treating the deployment as either channel. A check cached
+under one channel is not reused as an offer after switching channels. Even in
+rc mode, a stable-pin deployment is never auto-suggested an rc target; rc mode
+exists for dogfooding rc-to-rc release trains. Mixed stable/rc transitions,
+downgrades, partial trains and floating tags remain refused.
+
 ## The upgrade state machine
 
-| step        | what happens                                                                                                                                       | service impact                                                              |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `preflight` | docker-in-docker path translation, external env/config validation, git cleanliness, tag fetch, active profile detection, target manifest preflight | none                                                                        |
-| `backup`    | `pg_dump` of the plane database into the `updater-state` volume                                                                                    | none                                                                        |
-| `checkout`  | git checkout of the target release tag — compose file, templates and manifest move together                                                        | none                                                                        |
-| `env`       | only `OPENFLARE_IMAGE_TAG` pinned in the external env file atomically                                                                              | none                                                                        |
-| `reconcile` | release reconcile hook runs when present; env tag and required config are revalidated                                                              | none                                                                        |
-| `plan`      | compute the reconciliation set: base + already-active optional services, never the updater itself                                                  | none                                                                        |
-| `pull`      | pull only the OpenFlare release-train images (third-party images are never blindly upgraded)                                                       | none                                                                        |
-| `control`   | recreate **plane alone**, gate on healthy                                                                                                          | management API only — **tenants unaffected**                                |
-| `runtime`   | recreate the vrt-* chain, gate on healthy                                                                                                          | **tenant traffic interruption window** (seconds — images are already local) |
-| `console`   | recreate console, gate on healthy                                                                                                                  | management UI only                                                          |
-| `verify`    | confirm configured version                                                                                                                         | none                                                                        |
-| —           | updater self-refresh via a detached helper container                                                                                               | updater only                                                                |
+| step        | what happens                                                                                                                                                                                                                                                | service impact                                                              |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `preflight` | docker-in-docker path translation, external env/config validation, git cleanliness, tag fetch, active profile detection, target manifest preflight, rollback digest evidence (pulling a missing pull-only evidence image such as git-builder when required) | none                                                                        |
+| `backup`    | `pg_dump` of the plane database into the `updater-state` volume                                                                                                                                                                                             | none                                                                        |
+| `checkout`  | git checkout of the target release tag — compose file, templates and manifest move together                                                                                                                                                                 | none                                                                        |
+| `env`       | only `OPENFLARE_IMAGE_TAG` pinned in the external env file atomically                                                                                                                                                                                       | none                                                                        |
+| `reconcile` | release reconcile hook runs when present; env tag and required config are revalidated                                                                                                                                                                       | none                                                                        |
+| `plan`      | compute the reconciliation set: base + already-active optional services, never the updater itself                                                                                                                                                           | none                                                                        |
+| `pull`      | pull only the OpenFlare release-train images (third-party images are never blindly upgraded)                                                                                                                                                                | none                                                                        |
+| `control`   | recreate **plane alone**, gate on healthy                                                                                                                                                                                                                   | management API only — **tenants unaffected**                                |
+| `runtime`   | recreate the vrt-* chain, gate on healthy                                                                                                                                                                                                                   | **tenant traffic interruption window** (seconds — images are already local) |
+| `console`   | recreate console, gate on healthy                                                                                                                                                                                                                           | management UI only                                                          |
+| `verify`    | confirm configured version                                                                                                                                                                                                                                  | none                                                                        |
+| —           | updater self-refresh via a detached helper container                                                                                                                                                                                                        | updater only                                                                |
 
 The Settings page labels the live stage with these exact impact levels rather
 than hiding behind a single opaque progress bar.

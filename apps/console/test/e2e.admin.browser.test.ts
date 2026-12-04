@@ -46,6 +46,8 @@ function startFakeUpdater() {
     latestVersion: null as string | null,
     checkedAt: null as string | null,
     checks: 0,
+    channel: 'stable' as 'stable' | 'rc',
+    channelBodies: [] as unknown[],
     updateBodies: [] as unknown[],
     edgeBodies: [] as unknown[],
     edgeMode: 'proxied' as 'proxied' | 'dns-only',
@@ -90,6 +92,13 @@ function startFakeUpdater() {
           checkedAt: state.checkedAt,
           support: { supported: true, reason: null },
           edgeMode: { mode: state.edgeMode, baseDomain: 'edge.example.com', available: true },
+          updateChannel: {
+            channel: state.channel,
+            configured: state.channel,
+            source: 'env',
+            available: true,
+            error: null,
+          },
           job: summary(state.job),
         },
       })
@@ -105,6 +114,25 @@ function startFakeUpdater() {
           updateAvailable: state.latestVersion !== state.currentVersion,
           incompleteVersion: null,
           checkedAt: state.checkedAt,
+        },
+      })
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/update-channel') {
+      const body = JSON.parse((await readBody(req)) || '{}')
+      state.channelBodies.push(body)
+      if (body.confirmChannel !== body.channel || !['stable', 'rc'].includes(body.channel)) {
+        return send(400, { error: { code: 'CHANNEL_INVALID', message: 'invalid channel' } })
+      }
+      state.channel = body.channel
+      return send(200, {
+        data: {
+          updateChannel: {
+            channel: state.channel,
+            configured: state.channel,
+            source: 'env',
+            available: true,
+            error: null,
+          },
         },
       })
     }
@@ -132,10 +160,14 @@ function startFakeUpdater() {
       const body = JSON.parse((await readBody(req)) || '{}')
       state.edgeBodies.push(body)
       if (body.mode !== 'proxied' && body.mode !== 'dns-only') {
-        return send(400, { error: { code: 'MODE_INVALID', message: 'mode must be proxied or dns-only' } })
+        return send(400, {
+          error: { code: 'MODE_INVALID', message: 'mode must be proxied or dns-only' },
+        })
       }
       if (body.confirmMode !== body.mode) {
-        return send(400, { error: { code: 'CONFIRMATION_REQUIRED', message: 'confirmMode must exactly match mode' } })
+        return send(400, {
+          error: { code: 'CONFIRMATION_REQUIRED', message: 'confirmMode must exactly match mode' },
+        })
       }
       state.job = {
         id: 'job-' + randomBytes(4).toString('hex'),
@@ -640,6 +672,27 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect.poll(() => metric('Latest stable').textContent()).toContain('v1.1.0')
       await expect.poll(() => page.getByText('v1.0.0 → v1.1.0').isVisible()).toBe(true)
 
+      // ---- update channel: exact-confirm switch, then return to stable so
+      // the rest of the platform-update scenario remains on the stable train
+      await expect.poll(() => page.getByText('Update channel').isVisible()).toBe(true)
+      await page.getByRole('button', { name: 'Switch to rc' }).click()
+      const channelDlg = page.getByRole('alertdialog', { name: 'Switch update channel' })
+      await expect.poll(() => channelDlg.textContent()).toContain('Switch update channel to rc?')
+      expect(await channelDlg.getByRole('button', { name: 'Switch channel' }).isDisabled()).toBe(
+        true
+      )
+      await channelDlg.locator('input').fill('rc')
+      await channelDlg.getByRole('button', { name: 'Switch channel' }).click()
+      await expect.poll(() => updater.state.channel).toBe('rc')
+      expect(updater.state.channelBodies.at(-1)).toEqual({ channel: 'rc', confirmChannel: 'rc' })
+      await expect
+        .poll(() => page.getByText('update channel switched to rc').isVisible())
+        .toBe(true)
+      await page.getByRole('button', { name: 'Switch to stable' }).click()
+      await channelDlg.locator('input').fill('stable')
+      await channelDlg.getByRole('button', { name: 'Switch channel' }).click()
+      await expect.poll(() => updater.state.channel).toBe('stable')
+
       // ---- upgrade confirmation: cancel, then exact-match gate
       await page.getByRole('button', { name: 'Upgrade to v1.1.0' }).click()
       const dlg = page.getByRole('alertdialog', { name: 'Upgrade platform' })
@@ -736,19 +789,19 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     dlg = page.getByRole('alertdialog', { name: 'Switch edge mode' })
     await dlg.locator('input').fill('dns-only')
     await dlg.getByRole('button', { name: 'Switch edge mode' }).click()
-    await expect.poll(() => updater.state.edgeBodies).toEqual([
-      { mode: 'dns-only', confirmMode: 'dns-only' },
-    ])
-    await expect.poll(() => page.getByText('edge mode switch to dns-only started').isVisible()).toBe(
-      true
-    )
+    await expect
+      .poll(() => updater.state.edgeBodies)
+      .toEqual([{ mode: 'dns-only', confirmMode: 'dns-only' }])
+    await expect
+      .poll(() => page.getByText('edge mode switch to dns-only started').isVisible())
+      .toBe(true)
     await expect.poll(() => dlg.count()).toBe(0)
 
     // ---- the edge-mode job renders inside the edge card, not the platform card
     const jobId = updater.state.job!.id
-    await expect.poll(() => edge.textContent(), { timeout: 15_000 }).toContain(
-      'switching to dns-only'
-    )
+    await expect
+      .poll(() => edge.textContent(), { timeout: 15_000 })
+      .toContain('switching to dns-only')
     await expect.poll(() => edge.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
     expect(await edge.textContent()).toContain('edge mode is now dns-only')
     // the completion toast names the edge switch — a platform-upgrade toast
@@ -761,7 +814,9 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(await page.getByRole('alertdialog', { name: 'Update complete' }).count()).toBe(0)
 
     // ---- after the flip the badge and the button direction follow the new mode
-    const modeBadge = edge.locator('.badge', { hasText: /^(proxied|dns-only|unknown|unavailable)$/ })
+    const modeBadge = edge.locator('.badge', {
+      hasText: /^(proxied|dns-only|unknown|unavailable)$/,
+    })
     await expect.poll(() => modeBadge.textContent()).toBe('dns-only')
     await edge.getByRole('button', { name: 'Switch to proxied' }).waitFor()
     // the proxied direction warns about the SSL/TLS preflight
