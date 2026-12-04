@@ -2020,7 +2020,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
 
     // an executing job is only marked: the status stays honest and the
     // cancel-requested state is visible instead of the button
-    await insertJob('CLONING', 'f'.repeat(40), true)
+    const executingId = await insertJob('CLONING', 'f'.repeat(40), true)
     await page.goto(`http://127.0.0.1:${harness.consolePort}/workers/${worker}/settings`, {
       waitUntil: 'domcontentloaded',
     })
@@ -2051,40 +2051,81 @@ maybe('console browser e2e (real chromium clicks)', () => {
     })
     await waitText(page, 'body', /cancel requested/i)
 
-    // a typed rejection surfaces inline: load the settings page while the
-    // binding is ACTIVE (Redeploy visible), then disable the binding behind
-    // the page's back — the stale click draws the plane's 409 into the card
-    // footer and the post-action refresh drops the rejected action
+    // a typed rejection surfaces inline: the settings card renders the
+    // binding as ACTIVE (Redeploy visible) while the plane already knows it
+    // as DISABLED — the stale click draws the plane's 409 into the card
+    // footer and the post-action refresh drops the rejected action.
+    //
+    // The staleness ordering must not be left to wall-clock racing. While
+    // the newest job is non-terminal the card polls every 1.5s, and even
+    // with a terminal job the page reads the binding several times while it
+    // loads (the shell and the settings page each commit the worker detail,
+    // and every commit re-triggers the git read). Any read landing after an
+    // out-of-band disable re-renders the card without the Redeploy button
+    // and detaches it mid-click (observed on main in run 47209329461 and
+    // twice more on PR lanes, always as a 30s locator.click timeout with
+    // "element was detached from the DOM").
+    //
+    // So the ordering itself is controlled instead. The cancellation is
+    // completed the way the runner would finish it, so no poll is ever
+    // scheduled. The binding is disabled before the page ever loads, and
+    // the binding reads are answered with the status rewritten to ACTIVE
+    // until the redeploy POST passes -- the exact bytes the plane would
+    // have returned had every read happened before the disable, the same
+    // technique the installations-failure test uses for its 500s. The click
+    // can no longer race anything, and once the POST is on the wire the
+    // post-action refresh sees the true DISABLED state.
+    await harness.pool.query(
+      "update plane_git_deployments set status='CANCELED', finished_at=now(), updated_at=now() where deployment_id=$1",
+      [executingId]
+    )
+    expect(
+      (
+        await api(harness.consolePort, 'PUT', `${scoped}/binding`, {
+          installationId,
+          repository: `OpenFlare-Test/${repo}`,
+          branch: 'main',
+          rootDirectory: '.',
+          status: 'DISABLED',
+        })
+      ).status
+    ).toBeLessThan(300)
+    let redeployPosted = false
+    await page.route('**/git-deploy/**', async (route) => {
+      const request = route.request()
+      if (request.method() === 'POST' && request.url().endsWith('/git-deploy/redeploy')) {
+        // the post-action refresh only starts once the POST settles, so any
+        // binding read after this point must see the true state
+        redeployPosted = true
+        return route.continue()
+      }
+      if (
+        !redeployPosted &&
+        request.method() === 'GET' &&
+        request.url().includes('/git-deploy/binding')
+      ) {
+        const response = await route.fetch()
+        try {
+          const json = (await response.json()) as {
+            data?: { binding?: Record<string, unknown> }
+          }
+          if (json.data?.binding) {
+            json.data.binding = { ...json.data.binding, status: 'ACTIVE' }
+            return route.fulfill({ response, json })
+          }
+        } catch {
+          /* a non-JSON or error response passes through unmodified */
+        }
+        return route.fulfill({ response })
+      }
+      return route.continue()
+    })
     await page.goto(`http://127.0.0.1:${harness.consolePort}/workers/${worker}/settings`, {
       waitUntil: 'domcontentloaded',
     })
     const staleRedeploy = gitSection.getByRole('button', { name: /^redeploy$/i })
     await staleRedeploy.waitFor({ state: 'visible', timeout: 10_000 })
-    // Redeploy stays disabled until the installation list has loaded; wait
-    // for it to be clickable before pulling the binding out from under it
-    await expect.poll(() => staleRedeploy.isEnabled(), { timeout: 15_000 }).toBe(true)
-    // the active-job poll (1.5s) would otherwise read the DISABLED binding and
-    // drop the button before a slow runner lands the click; hold the page's
-    // binding reads until the stale click has been sent
-    let releaseBindingReads!: () => void
-    const bindingReadsReleased = new Promise<void>((r) => (releaseBindingReads = r))
-    const bindingRead = /\/git(-deploy)?\/binding(\?|$)/
-    await page.route(
-      (url) => bindingRead.test(url.pathname),
-      async (route) => {
-        if (route.request().method() === 'GET') await bindingReadsReleased
-        await route.continue()
-      }
-    )
-    await api(harness.consolePort, 'PUT', `${scoped}/binding`, {
-      installationId,
-      repository: `OpenFlare-Test/${repo}`,
-      branch: 'main',
-      rootDirectory: '.',
-      status: 'DISABLED',
-    })
     await staleRedeploy.click()
-    releaseBindingReads()
     await waitText(page, '[role="alert"]', /Git repository binding is disabled/i)
     await waitText(page, 'section.card', /DISABLED/)
     expect(await gitSection.getByRole('button', { name: /^redeploy$/i }).count()).toBe(0)
