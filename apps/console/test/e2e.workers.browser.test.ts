@@ -186,6 +186,12 @@ describe.skipIf(!run)('workers browser e2e', () => {
       'Copy URL',
       'Delete worker',
     ])
+    // The menu is teleported outside `.app`; its items must not be underlined.
+    expect(
+      await menu
+        .getByRole('menuitem')
+        .evaluateAll((els) => els.map((el) => getComputedStyle(el).textDecorationLine))
+    ).toEqual(['none', 'none', 'none'])
     await menu.getByRole('menuitem', { name: 'Copy URL' }).click()
     await expect.poll(() => clipboard(page)).toBe(`https://${main}.workers.example.com`)
     await page.getByText(`copied https://${main}.workers.example.com`).waitFor()
