@@ -5,6 +5,7 @@ import {
   apiPutGitInstallation,
   apiStartUpdate,
   apiSwitchEdgeMode,
+  apiSwitchUpdateChannel,
   apiUpdateCheck,
   apiUpdateJob,
   apiUpdateStatus,
@@ -225,6 +226,42 @@ const STEP_INFO: Record<string, { label: string; impact: 'none' | 'management' |
   rollback: { label: 'rolling back to previous release', impact: 'tenant' },
   done: { label: 'done', impact: 'none' },
 }
+/* ---------- update channel ----------
+ * Channel switching is intentionally not a rollout job: it only changes which
+ * immutable release coordinates future checks may discover. The updater reads
+ * the authoritative env file on every check, so the write takes effect without
+ * recreating the sidecar. */
+const updateChannel = computed(() => status.value?.updateChannel ?? null)
+const updateChannelCurrent = computed(() => updateChannel.value?.channel ?? 'stable')
+const updateChannelTarget = computed<'stable' | 'rc'>(() =>
+  updateChannelCurrent.value === 'rc' ? 'stable' : 'rc'
+)
+const channelSwitchOpen = ref(false)
+const channelSwitchText = ref('')
+const channelSwitching = ref(false)
+
+function openChannelSwitch() {
+  channelSwitchText.value = ''
+  channelSwitchOpen.value = true
+}
+
+async function submitChannelSwitch() {
+  const target = updateChannelTarget.value
+  if (channelSwitchText.value !== target || channelSwitching.value) return
+  channelSwitching.value = true
+  try {
+    await apiSwitchUpdateChannel(target)
+    channelSwitchOpen.value = false
+    toasts.ok(`update channel switched to ${target}`)
+    await refreshStatus()
+    await checkUpdates(true)
+  } catch (error) {
+    toasts.err(error instanceof Error ? error.message : String(error))
+  } finally {
+    channelSwitching.value = false
+  }
+}
+
 /* ---------- Cloudflare edge proxy mode ----------
  * The switch job shares the updater's job store, so the generic polling
  * infrastructure covers it — the two cards partition jobs by kind. */
@@ -503,6 +540,30 @@ onBeforeUnmount(stopPolling)
         </UiButton>
       </div>
 
+      <div style="border-top: 1px solid var(--b1); padding-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px">
+            Update channel <UiBadge :tone="updateChannelCurrent === 'rc' ? 'warn' : 'ok'" dot>{{ updateChannelCurrent }}</UiBadge>
+          </div>
+          <div class="muted" style="font-size: 12.5px; max-width: 680px">
+            <template v-if="updateChannelCurrent === 'rc'">
+              rc discovery is enabled for deployments already pinned to an rc release. Stable and rc trains are never mixed automatically.
+            </template>
+            <template v-else>
+              Only strict stable releases are discovered. Opt into rc discovery only when dogfooding prerelease update trains.
+            </template>
+          </div>
+        </div>
+        <UiButton
+          v-if="updateChannel?.available"
+          variant="secondary"
+          :disabled="jobActive || channelSwitching"
+          @click="openChannelSwitch"
+        >
+          <UiIcon name="redo" />Switch to {{ updateChannelTarget }}
+        </UiButton>
+      </div>
+
       <div v-if="platformJob" class="update-job" style="border-top: 1px solid var(--b1); padding-top: 14px">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
           <div style="display: flex; align-items: center; gap: 8px">
@@ -642,6 +703,38 @@ onBeforeUnmount(stopPolling)
               <UiButton variant="secondary" type="button" @click="confirmOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
                 {{ starting ? 'Starting…' : 'Start upgrade' }}
+              </UiButton>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div v-if="channelSwitchOpen" class="dlg-backdrop" @click.self="channelSwitchOpen = false">
+        <div class="dlg" role="alertdialog" aria-label="Switch update channel" style="width: 500px">
+          <div class="dlg-h">
+            Switch update channel to {{ updateChannelTarget }}?
+          </div>
+          <form class="dlg-body" @submit.prevent="submitChannelSwitch">
+            <p class="muted" style="font-size: 13px; margin: 0">
+              <template v-if="updateChannelTarget === 'rc'">
+                rc discovery accepts immutable <span class="mono">vX.Y.Z-rc.N</span> release trains for deployments already running rc builds. It never upgrades a stable deployment to rc, or an rc deployment to stable, automatically.
+              </template>
+              <template v-else>
+                Stable discovery returns to strict <span class="mono">vX.Y.Z</span> releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.
+              </template>
+            </p>
+            <label>
+              <span class="muted">Type <span class="mono">{{ updateChannelTarget }}</span> to confirm</span>
+              <input
+                v-model="channelSwitchText"
+                :placeholder="updateChannelTarget"
+                autofocus
+              />
+            </label>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">Cancel</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
+                {{ channelSwitching ? 'Switching…' : 'Switch channel' }}
               </UiButton>
             </div>
           </form>

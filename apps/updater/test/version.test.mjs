@@ -32,6 +32,9 @@ test('env image tag wins over the compose default and validity is explicit', asy
       source: 'env',
       valid: false,
     })
+    await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v0.8.0-rc.1\n')
+    assert.equal((await detectConfiguredVersion(dir, undefined, envFile)).valid, false)
+    assert.equal((await detectConfiguredVersion(dir, undefined, envFile, 'rc')).valid, true)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

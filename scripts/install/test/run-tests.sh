@@ -345,6 +345,7 @@ test_env_rendering() {
   assert_content_line "$content" 'VRT_PORT=8080' || return 1
   assert_content_line "$content" 'WORKERS_DNS_PORT=15353' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls' || return 1
+  assert_content_line "$content" 'OPENFLARE_UPDATE_CHANNEL=stable' || return 1
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=' || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1

@@ -1,4 +1,9 @@
-import { compareStableVersions, latestStableVersion, sortStableVersions } from './semver.mjs'
+import {
+  compareReleaseVersions,
+  latestReleaseVersion,
+  sortReleaseVersions,
+  versionTrack,
+} from './semver.mjs'
 
 // The release train is updated as one unit. `openflare-updater` is part of
 // the published set so a new install can start the in-panel updater. The
@@ -177,10 +182,19 @@ function intersect(values) {
 
 /** Query the published image set and compute the newest tag present on every
  *  image. A tag present on only some images is never offered: installing it
- *  would split the plane/cell release train. */
+ *  would split the plane/cell release train.
+ *
+ *  Channel filtering happens before the intersection. The rc channel can read
+ *  both stable and rc coordinates, but discovery still never nominates a
+ *  cross-track transition: a stable current version is offered the newest
+ *  complete stable train, while an rc current version is offered the newest
+ *  complete rc train. Stable is the fallback when there is no readable
+ *  current track, so merely enabling rc never auto-suggests a prerelease to a
+ *  stable-pin deployment. */
 export async function queryReleaseUpdate({
   registry,
   currentVersion,
+  channel = 'stable',
   imageNames = RELEASE_IMAGE_NAMES,
   fetchImpl = fetch,
 }) {
@@ -188,30 +202,37 @@ export async function queryReleaseUpdate({
     imageNames.map(async (image) => {
       const repository = ghcrRepository(registry, image)
       const tags = await listGhcrTags(repository, { fetchImpl })
-      return [image, sortStableVersions(tags, 'desc')]
+      return [image, sortReleaseVersions(tags, 'desc', channel)]
     })
   )
   const tagsByImage = Object.fromEntries(entries)
-  const common = intersect(entries.map(([, tags]) => tags))
-  const latestVersion = latestStableVersion(common)
-  const everyTag = entries.flatMap(([, tags]) => tags)
-  const newestPartial = latestStableVersion(everyTag)
+  const selectedTrack = channel === 'rc' && versionTrack(currentVersion) === 'rc' ? 'rc' : 'stable'
+  const inSelectedTrack = (tags) => tags.filter((tag) => versionTrack(tag) === selectedTrack)
+  const common = inSelectedTrack(intersect(entries.map(([, tags]) => tags)))
+  const latestVersion = latestReleaseVersion(common, channel)
+  const everyTag = inSelectedTrack(entries.flatMap(([, tags]) => tags))
+  const newestPartial = latestReleaseVersion(everyTag, channel)
   const incompleteVersion = newestPartial && latestVersion !== newestPartial ? newestPartial : null
   let updateAvailable = false
-  if (latestVersion && currentVersion) {
+  if (
+    latestVersion &&
+    currentVersion &&
+    versionTrack(latestVersion) === versionTrack(currentVersion)
+  ) {
     try {
-      updateAvailable = compareStableVersions(latestVersion, currentVersion) > 0
+      updateAvailable = compareReleaseVersions(latestVersion, currentVersion) > 0
     } catch {
       updateAvailable = false
     }
   }
   return {
     currentVersion: currentVersion ?? null,
+    channel,
     latestVersion,
     updateAvailable,
     incompleteVersion,
     images: Object.fromEntries(
-      entries.map(([image, tags]) => [image, { stableTags: tags.slice(0, 20) }])
+      entries.map(([image, tags]) => [image, { releaseTags: tags.slice(0, 20) }])
     ),
     tagsByImage,
   }
