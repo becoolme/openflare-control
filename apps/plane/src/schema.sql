@@ -1050,3 +1050,58 @@ create table if not exists plane_r2_bucket_domains (
   primary key (bucket_name, hostname)
 );
 create unique index if not exists plane_r2_bucket_domains_hostname on plane_r2_bucket_domains(hostname);
+
+create table if not exists plane_oauth_clients (
+  client_id text primary key,
+  client_secret_hash text,
+  client_name text not null,
+  redirect_uris jsonb not null,
+  token_endpoint_auth_method text not null default 'none',
+  scope text not null default 'mcp',
+  grant_types jsonb not null,
+  response_types jsonb not null,
+  client_uri text,
+  logo_uri text,
+  tos_uri text,
+  policy_uri text,
+  contacts jsonb,
+  software_id text,
+  software_version text,
+  application_type text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists plane_oauth_authorization_codes (
+  code_hash text primary key,
+  client_id text not null,
+  redirect_uri text not null,
+  scope text not null,
+  resource text not null,
+  code_challenge text not null,
+  principal_type text not null,
+  principal_id text not null,
+  principal_credential text,
+  credential_fingerprint text not null,
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_plane_oauth_codes_client on plane_oauth_authorization_codes(client_id);
+
+create table if not exists plane_oauth_tokens (
+  access_token_hash text primary key,
+  refresh_token_hash text unique,
+  client_id text not null,
+  resource text not null,
+  scope text not null,
+  principal_type text not null,
+  principal_id text not null,
+  principal_credential text,
+  credential_fingerprint text not null,
+  access_token_expires_at timestamptz not null,
+  refresh_token_expires_at timestamptz not null,
+  revoked_at timestamptz,
+  replaced_by_hash text,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_plane_oauth_tokens_client on plane_oauth_tokens(client_id);

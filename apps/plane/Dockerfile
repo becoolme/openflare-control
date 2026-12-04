@@ -10,6 +10,7 @@ COPY packages/control/src packages/control/src
 COPY apps/plane/package.json apps/plane/
 RUN pnpm install --frozen-lockfile --prod=false
 COPY packages/control packages/control
+COPY docs/management-api.md docs/management-api.md
 COPY apps/plane apps/plane
 RUN pnpm --filter openflare-control build && pnpm --filter openflare-plane build
 # Prod-only deploy tree: shipping the workspace install would drag every

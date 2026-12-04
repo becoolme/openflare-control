@@ -1,0 +1,955 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { Hono } from 'hono'
+import type { Context } from 'hono'
+import { z } from 'zod'
+import { readJson, sha256 } from '../admin/context.js'
+import {
+  classifyManagementCredential,
+  credentialFingerprint,
+  credentialForPrincipal,
+  principalIsLive,
+  type McpPrincipal,
+  type McpPrincipalDeps,
+} from './principal.js'
+
+export interface McpOauthConfig {
+  enabled: boolean
+  publicUrl?: string
+  allowedOrigins: string[]
+  accessTokenTtlS: number
+  refreshTokenTtlS: number
+  fetch?: typeof fetch
+}
+
+export interface OAuthTokenRecord {
+  accessTokenHash: string
+  refreshTokenHash: string | null
+  clientId: string
+  resource: string
+  scope: string
+  principalType: McpPrincipal['type']
+  principalId: string
+  principalCredential: string | null
+  credentialFingerprint: string
+  accessTokenExpiresAt: Date
+  refreshTokenExpiresAt: Date
+  revokedAt: Date | null
+}
+
+const MCP_SCOPE = 'mcp'
+const CLIENT_ID_LENGTH = /^mcp_client_[0-9a-f]{24}$/
+const PUBLIC_GRANT_TYPES = ['authorization_code', 'refresh_token']
+const PUBLIC_RESPONSE_TYPES = ['code']
+
+const escapeHtml = (value: string): string =>
+  value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+
+const quoteHeader = (value: string): string => value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+
+const base64url = (input: Buffer): string =>
+  input.toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/g, '')
+
+const pkceVerifierRegex = /^[A-Za-z0-9._~-]{43,128}$/
+
+function baseEndpoint(config: McpOauthConfig): URL {
+  if (!config.publicUrl) return new URL('http://localhost/mcp')
+  return new URL(config.publicUrl)
+}
+
+export function oauthUrls(
+  requestUrl: string,
+  config: McpOauthConfig
+): {
+  issuer: string
+  resource: string
+  protectedResourceMetadata: string
+  authorizationServerMetadata: string
+} {
+  const request = new URL(requestUrl)
+  const endpoint = config.publicUrl ? baseEndpoint(config) : new URL('/mcp', request)
+  const issuer = endpoint.origin
+  return {
+    issuer,
+    resource: endpoint.toString(),
+    protectedResourceMetadata: `${issuer}/.well-known/oauth-protected-resource/mcp`,
+    authorizationServerMetadata: `${issuer}/.well-known/oauth-authorization-server`,
+  }
+}
+
+export function bearerChallenge(
+  requestUrl: string,
+  config: McpOauthConfig,
+  fields: Record<string, string> = {}
+): string {
+  const urls = oauthUrls(requestUrl, config)
+  const parts = [
+    `resource_metadata="${quoteHeader(urls.protectedResourceMetadata)}"`,
+    `scope="${MCP_SCOPE}"`,
+  ]
+  for (const [key, value] of Object.entries(fields)) {
+    parts.push(`${key}="${quoteHeader(value)}"`)
+  }
+  return `Bearer ${parts.join(', ')}`
+}
+
+function validRedirectUri(value: string): boolean {
+  try {
+    const url = new URL(value)
+    if (url.hash || url.username || url.password) return false
+    if (url.protocol === 'https:') return true
+    if (url.protocol === 'http:') {
+      return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname)
+    }
+    return /^[A-Za-z][A-Za-z0-9+.-]*:$/.test(url.protocol)
+  } catch {
+    return false
+  }
+}
+
+function normalizeScope(value: string | null | undefined): string | null {
+  if (value === null || value === undefined || value === '') return MCP_SCOPE
+  const scopes = new Set(value.split(/\s+/).filter(Boolean))
+  if (scopes.size !== 1 || !scopes.has(MCP_SCOPE)) return null
+  return MCP_SCOPE
+}
+
+function validResource(value: string | null, expected: string): boolean {
+  if (value === null) return true
+  return value === expected
+}
+
+interface RegisteredClient {
+  clientId: string
+  clientSecretHash: string | null
+  clientName: string
+  redirectUris: string[]
+  tokenEndpointAuthMethod: 'none' | 'client_secret_basic'
+  scope: string
+  grantTypes: string[]
+  responseTypes: string[]
+  clientUri?: string | null
+  logoUri?: string | null
+  tosUri?: string | null
+  policyUri?: string | null
+  contacts?: string[] | null
+  softwareId?: string | null
+  softwareVersion?: string | null
+  applicationType?: string | null
+}
+
+const clientMetadataSchema = z
+  .object({
+    client_name: z.string().min(1).max(160).optional(),
+    redirect_uris: z.array(z.string().max(2048)).min(1).max(32),
+    token_endpoint_auth_method: z.enum(['none', 'client_secret_basic']).optional(),
+    scope: z.string().max(200).optional(),
+    grant_types: z.array(z.string()).optional(),
+    response_types: z.array(z.string()).optional(),
+    client_uri: z.string().url().optional(),
+    logo_uri: z.string().url().optional(),
+    tos_uri: z.string().url().optional(),
+    policy_uri: z.string().url().optional(),
+    contacts: z.array(z.string().email()).max(16).optional(),
+    software_id: z.string().max(200).optional(),
+    software_version: z.string().max(200).optional(),
+    application_type: z.enum(['web', 'native']).optional(),
+  })
+  .strict()
+
+function validateClientMetadata(input: z.infer<typeof clientMetadataSchema>): string | null {
+  if (input.redirect_uris.some((uri) => !validRedirectUri(uri))) return 'invalid redirect_uri'
+  if (normalizeScope(input.scope) === null) return 'invalid scope'
+  if (
+    (input.grant_types ?? PUBLIC_GRANT_TYPES).some((grant) => !PUBLIC_GRANT_TYPES.includes(grant))
+  )
+    return 'invalid grant_types'
+  if (
+    (input.response_types ?? PUBLIC_RESPONSE_TYPES).some(
+      (response) => !PUBLIC_RESPONSE_TYPES.includes(response)
+    )
+  )
+    return 'invalid response_types'
+  return null
+}
+
+async function dynamicClient(
+  deps: McpPrincipalDeps,
+  clientId: string
+): Promise<RegisteredClient | null> {
+  if (!CLIENT_ID_LENGTH.test(clientId)) return null
+  const {
+    rows: [row],
+  } = await deps.pool.query('select * from plane_oauth_clients where client_id=$1', [clientId])
+  if (!row) return null
+  return {
+    clientId: row.client_id,
+    clientSecretHash: row.client_secret_hash,
+    clientName: row.client_name,
+    redirectUris: row.redirect_uris,
+    tokenEndpointAuthMethod: row.token_endpoint_auth_method,
+    scope: row.scope,
+    grantTypes: row.grant_types,
+    responseTypes: row.response_types,
+    clientUri: row.client_uri,
+    logoUri: row.logo_uri,
+    tosUri: row.tos_uri,
+    policyUri: row.policy_uri,
+    contacts: row.contacts,
+    softwareId: row.software_id,
+    softwareVersion: row.software_version,
+    applicationType: row.application_type,
+  }
+}
+
+function validClientMetadataDocumentUrl(clientId: string): boolean {
+  try {
+    const url = new URL(clientId)
+    return (
+      url.protocol === 'https:' &&
+      !url.hash &&
+      !url.username &&
+      !url.password &&
+      url.pathname !== '/'
+    )
+  } catch {
+    return false
+  }
+}
+
+async function cimdClient(
+  config: McpOauthConfig,
+  clientId: string
+): Promise<RegisteredClient | null> {
+  if (!validClientMetadataDocumentUrl(clientId)) return null
+  const fetcher = config.fetch ?? fetch
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 5000)
+  try {
+    const response = await fetcher(clientId, {
+      signal: controller.signal,
+      redirect: 'error',
+      headers: { accept: 'application/json' },
+    })
+    if (!response.ok) return null
+    const metadata = clientMetadataSchema.safeParse(await response.json())
+    if (!metadata.success || validateClientMetadata(metadata.data)) return null
+    if ((metadata.data.token_endpoint_auth_method ?? 'none') !== 'none') return null
+    return {
+      clientId,
+      clientSecretHash: null,
+      clientName: metadata.data.client_name ?? new URL(clientId).hostname,
+      redirectUris: metadata.data.redirect_uris,
+      tokenEndpointAuthMethod: 'none',
+      scope: MCP_SCOPE,
+      grantTypes: metadata.data.grant_types ?? PUBLIC_GRANT_TYPES,
+      responseTypes: metadata.data.response_types ?? PUBLIC_RESPONSE_TYPES,
+      clientUri: metadata.data.client_uri ?? null,
+      logoUri: metadata.data.logo_uri ?? null,
+      tosUri: metadata.data.tos_uri ?? null,
+      policyUri: metadata.data.policy_uri ?? null,
+      contacts: metadata.data.contacts ?? null,
+      softwareId: metadata.data.software_id ?? null,
+      softwareVersion: metadata.data.software_version ?? null,
+      applicationType: metadata.data.application_type ?? null,
+    }
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+async function resolveClient(
+  deps: McpPrincipalDeps,
+  config: McpOauthConfig,
+  clientId: string
+): Promise<RegisteredClient | null> {
+  return (await dynamicClient(deps, clientId)) ?? (await cimdClient(config, clientId))
+}
+
+function oauthJsonError(
+  c: Context,
+  status: 400 | 401,
+  error: string,
+  description: string,
+  authenticate?: string
+): Response {
+  if (authenticate) c.header('WWW-Authenticate', authenticate)
+  return c.json({ error, error_description: description }, status)
+}
+
+function redirectWithError(
+  redirectUri: string,
+  error: string,
+  description: string,
+  state: string | null,
+  issuer: string
+): Response {
+  const target = new URL(redirectUri)
+  target.searchParams.set('error', error)
+  target.searchParams.set('error_description', description)
+  target.searchParams.set('iss', issuer)
+  if (state !== null) target.searchParams.set('state', state)
+  return Response.redirect(target.toString(), 302)
+}
+
+function authorizationPage(
+  params: URLSearchParams,
+  clientName: string,
+  resource: string,
+  error?: string
+): string {
+  const hidden = [...params.entries()]
+    .filter(([key]) => key !== 'credential')
+    .map(
+      ([key, value]) =>
+        `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`
+    )
+    .join('\n')
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Authorize OpenFlare MCP</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;background:#f6f7f9;color:#17202a;display:grid;place-items:center;min-height:100vh;margin:0}.card{background:white;border:1px solid #d8dee6;border-radius:12px;box-shadow:0 8px 30px #0001;max-width:520px;width:calc(100% - 32px);padding:28px}h1{font-size:22px;margin:0 0 10px}p{line-height:1.5}.target{font-weight:600}label{display:block;font-weight:600;margin:18px 0 6px}input[type=password]{box-sizing:border-box;width:100%;padding:10px;border:1px solid #aeb8c4;border-radius:8px;font:inherit}button{margin-top:18px;padding:10px 16px;border:0;border-radius:8px;background:#111827;color:white;font-weight:700;cursor:pointer}.error{background:#fff1f2;border:1px solid #fecdd3;color:#9f1239;padding:10px;border-radius:8px}.muted{color:#596578;font-size:13px}</style>
+</head><body><main class="card">
+<h1>Authorize OpenFlare MCP</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
+<p><span class="target">${escapeHtml(clientName)}</span> is requesting access to the OpenFlare management API at <code>${escapeHtml(resource)}</code>.</p>
+<p>Paste an existing management credential. The MCP server receives exactly that credential's existing permissions; the token is never shown to model-generated code.</p>
+<form method="post">
+${hidden}
+<label for="credential">Management credential</label>
+<input id="credential" name="credential" type="password" autocomplete="off" required>
+<button type="submit">Authorize</button>
+</form>
+<p class="muted">Accepted credentials: a master admin token, operator API key (<code>ofk_…</code>), member credential (<code>ofm_…</code>), or worker token (<code>ofw_…</code>).</p>
+</main></body></html>`
+}
+
+function formParams(input: URLSearchParams): URLSearchParams {
+  const params = new URLSearchParams()
+  for (const key of [
+    'response_type',
+    'client_id',
+    'redirect_uri',
+    'scope',
+    'state',
+    'resource',
+    'code_challenge',
+    'code_challenge_method',
+  ]) {
+    const value = input.get(key)
+    if (value !== null) params.set(key, value)
+  }
+  return params
+}
+
+async function readForm(c: Context): Promise<URLSearchParams> {
+  const contentType = c.req.header('content-type') ?? ''
+  if (!contentType.toLowerCase().startsWith('application/x-www-form-urlencoded')) {
+    throw new Error('expected application/x-www-form-urlencoded')
+  }
+  const text = await c.req.text()
+  if (text.length > 32 * 1024) throw new Error('form is too large')
+  return new URLSearchParams(text)
+}
+
+function parseClientAuthentication(
+  c: Context,
+  form: URLSearchParams
+): { clientId: string | null; clientSecret: string | null; duplicateSecret: boolean } {
+  let clientId: string | null = null
+  let clientSecret: string | null = null
+  let usedAuthorization = false
+  const authorization = c.req.header('authorization')
+  if (authorization?.toLowerCase().startsWith('basic ')) {
+    try {
+      const decoded = Buffer.from(authorization.slice(6), 'base64').toString('utf8')
+      const separator = decoded.indexOf(':')
+      if (separator >= 0) {
+        clientId = decodeURIComponent(decoded.slice(0, separator))
+        clientSecret = decodeURIComponent(decoded.slice(separator + 1))
+        usedAuthorization = true
+      }
+    } catch {
+      // Authentication is malformed and will be rejected below.
+    }
+  }
+  const bodyClientId = form.get('client_id')
+  const bodyClientSecret = form.get('client_secret')
+  if (!usedAuthorization && bodyClientId) clientId = bodyClientId
+  if (!usedAuthorization && bodyClientSecret) clientSecret = bodyClientSecret
+  return { clientId, clientSecret, duplicateSecret: usedAuthorization && bodyClientSecret !== null }
+}
+
+function constantTimeSecretEqual(got: string, expectedHash: string): boolean {
+  const gotHash = sha256(got)
+  const left = Buffer.from(gotHash, 'utf8')
+  const right = Buffer.from(expectedHash, 'utf8')
+  return left.length === right.length && timingSafeEqual(left, right)
+}
+
+function mapTokenRow(row: Record<string, unknown>): OAuthTokenRecord {
+  return {
+    accessTokenHash: String(row.access_token_hash),
+    refreshTokenHash: row.refresh_token_hash ? String(row.refresh_token_hash) : null,
+    clientId: String(row.client_id),
+    resource: String(row.resource),
+    scope: String(row.scope),
+    principalType: row.principal_type as OAuthTokenRecord['principalType'],
+    principalId: String(row.principal_id),
+    principalCredential: row.principal_credential ? String(row.principal_credential) : null,
+    credentialFingerprint: String(row.credential_fingerprint),
+    accessTokenExpiresAt: new Date(String(row.access_token_expires_at)),
+    refreshTokenExpiresAt: new Date(String(row.refresh_token_expires_at)),
+    revokedAt: row.revoked_at ? new Date(String(row.revoked_at)) : null,
+  }
+}
+
+async function issueToken(
+  deps: McpPrincipalDeps,
+  config: McpOauthConfig,
+  input: {
+    clientId: string
+    resource: string
+    scope: string
+    principalType: McpPrincipal['type']
+    principalId: string
+    principalCredential: string | null
+    credentialFingerprint: string
+    refreshTokenExpiresAt?: Date
+  }
+): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
+  const accessToken = `mcp_at_${base64url(randomBytes(32))}`
+  const refreshToken = `mcp_rt_${base64url(randomBytes(32))}`
+  const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlS * 1000)
+  const refreshExpiresAt =
+    input.refreshTokenExpiresAt ?? new Date(Date.now() + config.refreshTokenTtlS * 1000)
+  await deps.pool.query(
+    `insert into plane_oauth_tokens
+     (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,access_token_expires_at,refresh_token_expires_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [
+      sha256(accessToken),
+      sha256(refreshToken),
+      input.clientId,
+      input.resource,
+      input.scope,
+      input.principalType,
+      input.principalId,
+      input.principalCredential,
+      input.credentialFingerprint,
+      accessExpiresAt,
+      refreshExpiresAt,
+    ]
+  )
+  return {
+    accessToken,
+    refreshToken,
+    expiresIn: Math.max(1, Math.floor((accessExpiresAt.getTime() - Date.now()) / 1000)),
+  }
+}
+
+export async function lookupAccessToken(
+  deps: McpPrincipalDeps,
+  accessToken: string
+): Promise<OAuthTokenRecord | null> {
+  if (!/^mcp_at_[A-Za-z0-9_-]{20,128}$/.test(accessToken)) return null
+  const {
+    rows: [row],
+  } = await deps.pool.query('select * from plane_oauth_tokens where access_token_hash=$1', [
+    sha256(accessToken),
+  ])
+  if (!row) return null
+  const record = mapTokenRow(row)
+  if (record.revokedAt || record.accessTokenExpiresAt.getTime() <= Date.now()) return null
+  if (
+    !(await principalIsLive(deps, {
+      type: record.principalType,
+      credentialFingerprint: record.credentialFingerprint,
+    }))
+  )
+    return null
+  return record
+}
+
+export function delegatedCredential(deps: McpPrincipalDeps, token: OAuthTokenRecord): string {
+  return credentialForPrincipal(deps, {
+    type: token.principalType,
+    encryptedCredential: token.principalCredential ?? undefined,
+  })
+}
+
+export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): Hono {
+  const app = new Hono()
+
+  app.get('/.well-known/oauth-protected-resource/mcp', (c) => {
+    const urls = oauthUrls(c.req.url, config)
+    c.header('cache-control', 'no-store')
+    return c.json({
+      resource: urls.resource,
+      authorization_servers: [urls.issuer],
+      bearer_methods_supported: ['header'],
+      scopes_supported: [MCP_SCOPE],
+      resource_name: 'OpenFlare management API',
+    })
+  })
+
+  // Also serve the origin-level metadata location for clients that do not yet
+  // implement RFC 9728 path insertion.
+  app.get('/.well-known/oauth-protected-resource', (c) => {
+    const urls = oauthUrls(c.req.url, config)
+    c.header('cache-control', 'no-store')
+    return c.json({
+      resource: urls.resource,
+      authorization_servers: [urls.issuer],
+      bearer_methods_supported: ['header'],
+      scopes_supported: [MCP_SCOPE],
+      resource_name: 'OpenFlare management API',
+    })
+  })
+
+  const authorizationServerMetadata = (c: Context) => {
+    const urls = oauthUrls(c.req.url, config)
+    c.header('cache-control', 'no-store')
+    return c.json({
+      issuer: urls.issuer,
+      authorization_endpoint: `${urls.issuer}/oauth/authorize`,
+      token_endpoint: `${urls.issuer}/oauth/token`,
+      registration_endpoint: `${urls.issuer}/oauth/register`,
+      revocation_endpoint: `${urls.issuer}/oauth/revoke`,
+      response_types_supported: ['code'],
+      grant_types_supported: PUBLIC_GRANT_TYPES,
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['none', 'client_secret_basic'],
+      scopes_supported: [MCP_SCOPE],
+      resource_parameter_supported: true,
+      authorization_response_iss_parameter_supported: true,
+      client_id_metadata_document_supported: true,
+    })
+  }
+  app.get('/.well-known/oauth-authorization-server', authorizationServerMetadata)
+  app.get('/.well-known/openid-configuration', authorizationServerMetadata)
+
+  app.post('/oauth/register', async (c) => {
+    let body: unknown
+    try {
+      body = await readJson(c, 16 * 1024)
+    } catch {
+      return oauthJsonError(
+        c,
+        400,
+        'invalid_client_metadata',
+        'request body must be a JSON object no larger than 16 KiB'
+      )
+    }
+    const parsed = clientMetadataSchema.safeParse(body)
+    if (!parsed.success)
+      return oauthJsonError(c, 400, 'invalid_client_metadata', 'client metadata is invalid')
+    const validationError = validateClientMetadata(parsed.data)
+    if (validationError) return oauthJsonError(c, 400, 'invalid_client_metadata', validationError)
+
+    const authMethod = parsed.data.token_endpoint_auth_method ?? 'none'
+    const clientId = `mcp_client_${randomBytes(12).toString('hex')}`
+    const clientSecret =
+      authMethod === 'client_secret_basic' ? `mcp_secret_${base64url(randomBytes(32))}` : null
+    await deps.pool.query(
+      `insert into plane_oauth_clients
+       (client_id,client_secret_hash,client_name,redirect_uris,token_endpoint_auth_method,scope,grant_types,response_types,client_uri,logo_uri,tos_uri,policy_uri,contacts,software_id,software_version,application_type)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [
+        clientId,
+        clientSecret ? sha256(clientSecret) : null,
+        parsed.data.client_name ?? 'MCP client',
+        JSON.stringify(parsed.data.redirect_uris),
+        authMethod,
+        MCP_SCOPE,
+        JSON.stringify(parsed.data.grant_types ?? PUBLIC_GRANT_TYPES),
+        JSON.stringify(parsed.data.response_types ?? PUBLIC_RESPONSE_TYPES),
+        parsed.data.client_uri ?? null,
+        parsed.data.logo_uri ?? null,
+        parsed.data.tos_uri ?? null,
+        parsed.data.policy_uri ?? null,
+        parsed.data.contacts ? JSON.stringify(parsed.data.contacts) : null,
+        parsed.data.software_id ?? null,
+        parsed.data.software_version ?? null,
+        parsed.data.application_type ?? null,
+      ]
+    )
+    c.header('cache-control', 'no-store')
+    return c.json(
+      {
+        client_id: clientId,
+        ...(clientSecret ? { client_secret: clientSecret, client_secret_expires_at: 0 } : {}),
+        client_id_issued_at: Math.floor(Date.now() / 1000),
+        client_name: parsed.data.client_name ?? 'MCP client',
+        redirect_uris: parsed.data.redirect_uris,
+        token_endpoint_auth_method: authMethod,
+        scope: MCP_SCOPE,
+        grant_types: parsed.data.grant_types ?? PUBLIC_GRANT_TYPES,
+        response_types: parsed.data.response_types ?? PUBLIC_RESPONSE_TYPES,
+        ...(parsed.data.client_uri ? { client_uri: parsed.data.client_uri } : {}),
+        ...(parsed.data.logo_uri ? { logo_uri: parsed.data.logo_uri } : {}),
+        ...(parsed.data.tos_uri ? { tos_uri: parsed.data.tos_uri } : {}),
+        ...(parsed.data.policy_uri ? { policy_uri: parsed.data.policy_uri } : {}),
+        ...(parsed.data.contacts ? { contacts: parsed.data.contacts } : {}),
+        ...(parsed.data.software_id ? { software_id: parsed.data.software_id } : {}),
+        ...(parsed.data.software_version ? { software_version: parsed.data.software_version } : {}),
+        ...(parsed.data.application_type ? { application_type: parsed.data.application_type } : {}),
+      },
+      201
+    )
+  })
+
+  const authorize = async (c: Context) => {
+    const urls = oauthUrls(c.req.url, config)
+    let input: URLSearchParams
+    if (c.req.method === 'GET') input = new URL(c.req.url).searchParams
+    else {
+      try {
+        input = await readForm(c)
+      } catch {
+        return c.text('invalid authorization form', 400)
+      }
+    }
+    const authParams = formParams(input)
+    const invalidRequest = (description: string) => {
+      if (c.req.method === 'POST')
+        return c.html(authorizationPage(authParams, 'MCP client', urls.resource, description), 400)
+      return c.text(description, 400)
+    }
+
+    if (input.get('response_type') !== 'code') return invalidRequest('response_type must be code')
+    const clientId = input.get('client_id')
+    const redirectUri = input.get('redirect_uri')
+    const state = input.get('state')
+    if (state !== null && state.length > 1024) return invalidRequest('state is too long')
+    const resource = input.get('resource')
+    if (!validResource(resource, urls.resource))
+      return invalidRequest('resource does not match this MCP server')
+    if (!clientId || !redirectUri) return invalidRequest('client_id and redirect_uri are required')
+    const client = await resolveClient(deps, config, clientId)
+    if (!client || !client.redirectUris.includes(redirectUri))
+      return invalidRequest('unknown client or redirect_uri')
+    const scope = normalizeScope(input.get('scope'))
+    if (scope === null) {
+      return redirectWithError(
+        redirectUri,
+        'invalid_scope',
+        'only the mcp scope is supported',
+        state,
+        urls.issuer
+      )
+    }
+    const codeChallenge = input.get('code_challenge')
+    if (
+      !codeChallenge ||
+      !pkceVerifierRegex.test(codeChallenge) ||
+      input.get('code_challenge_method') !== 'S256'
+    ) {
+      return redirectWithError(
+        redirectUri,
+        'invalid_request',
+        'PKCE S256 is required',
+        state,
+        urls.issuer
+      )
+    }
+
+    if (c.req.method === 'GET') {
+      c.header('cache-control', 'no-store')
+      return c.html(authorizationPage(authParams, client.clientName, urls.resource))
+    }
+
+    const credential = input.get('credential') ?? ''
+    const principal = await classifyManagementCredential(deps, credential)
+    if (!principal) {
+      c.header('cache-control', 'no-store')
+      return c.html(
+        authorizationPage(
+          authParams,
+          client.clientName,
+          urls.resource,
+          'Credential was not recognized or is no longer active.'
+        ),
+        401
+      )
+    }
+
+    const code = `mcp_code_${base64url(randomBytes(32))}`
+    await deps.pool.query(
+      `insert into plane_oauth_authorization_codes
+       (code_hash,client_id,redirect_uri,scope,resource,code_challenge,principal_type,principal_id,principal_credential,credential_fingerprint,expires_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+interval '5 minutes')`,
+      [
+        sha256(code),
+        client.clientId,
+        redirectUri,
+        scope,
+        urls.resource,
+        codeChallenge,
+        principal.type,
+        principal.id,
+        principal.encryptedCredential ?? null,
+        principal.credentialFingerprint,
+      ]
+    )
+    const target = new URL(redirectUri)
+    target.searchParams.set('code', code)
+    target.searchParams.set('iss', urls.issuer)
+    if (state !== null) target.searchParams.set('state', state)
+    return c.redirect(target.toString(), 302)
+  }
+  app.get('/oauth/authorize', authorize)
+  app.post('/oauth/authorize', authorize)
+
+  app.post('/oauth/token', async (c) => {
+    let form: URLSearchParams
+    try {
+      form = await readForm(c)
+    } catch {
+      return oauthJsonError(
+        c,
+        400,
+        'invalid_request',
+        'token request must be a small urlencoded form'
+      )
+    }
+    const urls = oauthUrls(c.req.url, config)
+    const clientCredentials = parseClientAuthentication(c, form)
+    if (!clientCredentials.clientId || clientCredentials.duplicateSecret) {
+      return oauthJsonError(
+        c,
+        400,
+        'invalid_request',
+        'exactly one client authentication method is required'
+      )
+    }
+    const client = await resolveClient(deps, config, clientCredentials.clientId)
+    if (!client) return oauthJsonError(c, 401, 'invalid_client', 'unknown client')
+    if (client.tokenEndpointAuthMethod === 'client_secret_basic') {
+      if (
+        !clientCredentials.clientSecret ||
+        !client.clientSecretHash ||
+        !constantTimeSecretEqual(clientCredentials.clientSecret, client.clientSecretHash)
+      ) {
+        return oauthJsonError(
+          c,
+          401,
+          'invalid_client',
+          'client authentication failed',
+          'Basic realm="OpenFlare MCP OAuth", error="invalid_client"'
+        )
+      }
+    } else if (clientCredentials.clientSecret) {
+      return oauthJsonError(
+        c,
+        400,
+        'invalid_request',
+        'public clients must not send a client secret'
+      )
+    }
+
+    const grantType = form.get('grant_type')
+    if (grantType === 'authorization_code') {
+      const code = form.get('code')
+      const verifier = form.get('code_verifier')
+      const redirectUri = form.get('redirect_uri')
+      if (!code || !verifier || !redirectUri || !pkceVerifierRegex.test(verifier)) {
+        return oauthJsonError(
+          c,
+          400,
+          'invalid_request',
+          'code, redirect_uri and a valid code_verifier are required'
+        )
+      }
+      const resourceParameter = form.get('resource')
+      if (!validResource(resourceParameter, urls.resource))
+        return oauthJsonError(c, 400, 'invalid_target', 'resource does not match this MCP server')
+      const {
+        rows: [row],
+      } = await deps.pool.query(
+        `update plane_oauth_authorization_codes set used_at=now()
+         where code_hash=$1 and used_at is null returning *`,
+        [sha256(code)]
+      )
+      if (!row || new Date(row.expires_at).getTime() <= Date.now()) {
+        return oauthJsonError(c, 400, 'invalid_grant', 'authorization code is invalid or expired')
+      }
+      if (row.client_id !== client.clientId || row.redirect_uri !== redirectUri) {
+        return oauthJsonError(
+          c,
+          400,
+          'invalid_grant',
+          'authorization code was not issued to this client and redirect_uri'
+        )
+      }
+      if (row.resource !== urls.resource)
+        return oauthJsonError(
+          c,
+          400,
+          'invalid_target',
+          'authorization code was issued for another resource'
+        )
+      const challenge = base64url(createHash('sha256').update(verifier).digest())
+      if (challenge !== row.code_challenge)
+        return oauthJsonError(c, 400, 'invalid_grant', 'PKCE verification failed')
+      const recordPrincipal = {
+        type: row.principal_type as McpPrincipal['type'],
+        credentialFingerprint: String(row.credential_fingerprint),
+      }
+      if (!(await principalIsLive(deps, recordPrincipal))) {
+        return oauthJsonError(
+          c,
+          400,
+          'invalid_grant',
+          'the delegated management credential is no longer active'
+        )
+      }
+      const token = await issueToken(deps, config, {
+        clientId: client.clientId,
+        resource: urls.resource,
+        scope: row.scope,
+        principalType: row.principal_type,
+        principalId: row.principal_id,
+        principalCredential: row.principal_credential,
+        credentialFingerprint: row.credential_fingerprint,
+      })
+      c.header('cache-control', 'no-store')
+      c.header('pragma', 'no-cache')
+      return c.json({
+        access_token: token.accessToken,
+        refresh_token: token.refreshToken,
+        token_type: 'Bearer',
+        expires_in: token.expiresIn,
+        scope: row.scope,
+      })
+    }
+
+    if (grantType === 'refresh_token') {
+      const refreshToken = form.get('refresh_token')
+      if (!refreshToken)
+        return oauthJsonError(c, 400, 'invalid_request', 'refresh_token is required')
+      const resourceParameter = form.get('resource')
+      if (!validResource(resourceParameter, urls.resource))
+        return oauthJsonError(c, 400, 'invalid_target', 'resource does not match this MCP server')
+      const {
+        rows: [row],
+      } = await deps.pool.query('select * from plane_oauth_tokens where refresh_token_hash=$1', [
+        sha256(refreshToken),
+      ])
+      if (!row) return oauthJsonError(c, 400, 'invalid_grant', 'refresh token is invalid')
+      const oldToken = mapTokenRow(row)
+      if (
+        oldToken.clientId !== client.clientId ||
+        oldToken.revokedAt ||
+        oldToken.refreshTokenExpiresAt.getTime() <= Date.now() ||
+        !(await principalIsLive(deps, {
+          type: oldToken.principalType,
+          credentialFingerprint: oldToken.credentialFingerprint,
+        }))
+      ) {
+        return oauthJsonError(
+          c,
+          400,
+          'invalid_grant',
+          'refresh token is invalid, expired or revoked'
+        )
+      }
+      if (oldToken.resource !== urls.resource)
+        return oauthJsonError(
+          c,
+          400,
+          'invalid_target',
+          'refresh token was issued for another resource'
+        )
+
+      // Rotation is made race-safe by the conditional UPDATE: concurrent uses
+      // of the same refresh token can both read the row, but only one can win
+      // the revoked_at transition. The loser is rejected as a reused grant.
+      const rotation = await deps.pool.query(
+        'update plane_oauth_tokens set revoked_at=now() where access_token_hash=$1 and revoked_at is null',
+        [oldToken.accessTokenHash]
+      )
+      if ((rotation.rowCount ?? 0) === 0) {
+        return oauthJsonError(
+          c,
+          400,
+          'invalid_grant',
+          'refresh token is invalid, expired or revoked'
+        )
+      }
+      const token = await issueToken(deps, config, {
+        clientId: oldToken.clientId,
+        resource: oldToken.resource,
+        scope: oldToken.scope,
+        principalType: oldToken.principalType,
+        principalId: oldToken.principalId,
+        principalCredential: oldToken.principalCredential,
+        credentialFingerprint: oldToken.credentialFingerprint,
+        refreshTokenExpiresAt: oldToken.refreshTokenExpiresAt,
+      })
+      c.header('cache-control', 'no-store')
+      c.header('pragma', 'no-cache')
+      return c.json({
+        access_token: token.accessToken,
+        refresh_token: token.refreshToken,
+        token_type: 'Bearer',
+        expires_in: token.expiresIn,
+        scope: oldToken.scope,
+      })
+    }
+
+    return oauthJsonError(
+      c,
+      400,
+      'unsupported_grant_type',
+      'only authorization_code and refresh_token are supported'
+    )
+  })
+
+  app.post('/oauth/revoke', async (c) => {
+    let form: URLSearchParams
+    try {
+      form = await readForm(c)
+    } catch {
+      return oauthJsonError(
+        c,
+        400,
+        'invalid_request',
+        'revocation request must be a small urlencoded form'
+      )
+    }
+    const clientCredentials = parseClientAuthentication(c, form)
+    if (!clientCredentials.clientId)
+      return oauthJsonError(c, 400, 'invalid_request', 'client authentication is required')
+    const client = await resolveClient(deps, config, clientCredentials.clientId)
+    if (!client) return oauthJsonError(c, 401, 'invalid_client', 'unknown client')
+    if (client.tokenEndpointAuthMethod === 'client_secret_basic') {
+      if (
+        !clientCredentials.clientSecret ||
+        !client.clientSecretHash ||
+        !constantTimeSecretEqual(clientCredentials.clientSecret, client.clientSecretHash)
+      ) {
+        return oauthJsonError(c, 401, 'invalid_client', 'client authentication failed')
+      }
+    }
+    const token = form.get('token')
+    if (token) {
+      await deps.pool.query(
+        'update plane_oauth_tokens set revoked_at=now() where client_id=$1 and (access_token_hash=$2 or refresh_token_hash=$2)',
+        [client.clientId, sha256(token)]
+      )
+    }
+    c.header('cache-control', 'no-store')
+    return c.body(null, 200)
+  })
+
+  return app
+}
+
+export { credentialFingerprint }
