@@ -34,6 +34,10 @@ services:
     image: openflare-cell-router:local
     build: { context: ., dockerfile: apps/cell-router/Dockerfile }
     pull_policy: never
+    # Source-build/test-only loopback publication. The release topology keeps
+    # tenant traffic inside the compose network (Traefik -> router); exposing
+    # it here lets the all-in-one e2e prove that exact router data path.
+    ports: ['127.0.0.1:8791:8791']
 
   backup-runner:
     image: openflare-backup-runner:local
@@ -44,6 +48,15 @@ services:
     # Same Dockerfile as the plane — the layer cache makes this a no-op
     # rebuild; the entrypoint override lives in the base file.
     image: openflare-cell-init:local
+    build: { context: ., dockerfile: apps/plane/Dockerfile }
+    pull_policy: never
+
+  tls-materializer:
+    # Same plane image content as the base compose reference. Without an
+    # override the source lane silently pulls the released plane image, which
+    # can predate the materializer entrypoint and restart-loop on a missing
+    # /app/dist/tlsMaterializer.js.
+    image: openflare-tls-materializer:local
     build: { context: ., dockerfile: apps/plane/Dockerfile }
     pull_policy: never
 

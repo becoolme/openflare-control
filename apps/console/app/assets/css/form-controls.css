@@ -64,6 +64,16 @@ textarea.inp {
   height: auto;
   padding: 6px 10px;
 }
+/* `.inp` is the search-box wrapper; on a bare field it must still read as
+   typed text and match the default field border. */
+:is(input, textarea).inp {
+  border-color: var(--b-input, var(--b2));
+  color: var(--t1);
+}
+input.inp {
+  display: block;
+  padding: 5px 10px;
+}
 :where(input, textarea)::placeholder {
   color: var(--t3);
 }
@@ -358,4 +368,236 @@ details.card[open] > summary {
   .sk {
     animation: none;
   }
+}
+
+/* Form section: a bordered, optionally collapsible block used in long forms
+   (the deploy dialog). <details class="fsec"><summary>Title</summary>
+   <div class="fsec-b">…</div></details>, or <section class="fsec"> with a
+   .fsec-h header. .fsec-sub nests one section inside another. */
+.fsec {
+  min-width: 0;
+  border: 1px solid var(--b1);
+  border-radius: 10px;
+  background: var(--s1);
+}
+details.fsec > summary,
+.fsec-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  padding: 11px 14px;
+  color: var(--t1);
+  font-size: 13px;
+  font-weight: 600;
+  list-style: none;
+}
+details.fsec > summary {
+  gap: 0;
+}
+details.fsec > summary::-webkit-details-marker {
+  display: none;
+}
+details.fsec > summary::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 11px 2px 1px;
+  border-right: 1.5px solid var(--t3);
+  border-bottom: 1.5px solid var(--t3);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+details.fsec[open] > summary::before {
+  transform: rotate(45deg);
+  margin-bottom: 4px;
+}
+details.fsec[open] > summary,
+.fsec-h {
+  border-bottom: 1px solid var(--b1);
+}
+.fsec-n {
+  white-space: pre;
+  color: var(--t3);
+  font-weight: 500;
+}
+.fsec-h > :last-child:not(:first-child) {
+  margin-left: auto;
+}
+.fsec-b {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+  border: 0;
+}
+.fsec-sub {
+  background: var(--s2);
+}
+.fsec-sub > summary,
+.fsec-sub > .fsec-h {
+  padding: 9px 12px;
+  font-size: 12.5px;
+}
+.fsec-sub > .fsec-b {
+  gap: 10px;
+  padding: 12px;
+}
+.fsec-sub .pnl-form {
+  background: var(--s1);
+}
+.fsec .pnl-empty {
+  padding: 0;
+  font-size: 12.5px;
+  text-align: left;
+}
+.fsec [role='alert'] {
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
+}
+
+/* Standard dialog anatomy, shared by every hand-built dialog:
+   .dlg > .dlg-h (title bar) + .dlg-body (form or div: a grid of fields)
+   whose last child is .dlg-acts (full-bleed footer, actions on the right).
+   A bare <label> inside .dlg-body is a stacked field: caption above a
+   full-width control; a label wrapping a checkbox stays inline. */
+.dlg-h {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--b1);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.dlg-body {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px 0;
+  min-width: 0;
+}
+.dlg-body > p {
+  margin: 0;
+}
+.dlg-body > label,
+.dlg-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--t2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.dlg-body > label > :is(input:not([type='checkbox']):not([type='radio']), select, textarea, .inp, .ui-select),
+.dlg-field > :is(input:not([type='checkbox']):not([type='radio']), select, textarea, .inp, .ui-select) {
+  width: 100%;
+  font-weight: 400;
+}
+.dlg-body > label:has(> input:is([type='checkbox'], [type='radio'])) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--t1);
+  font-size: 13px;
+  font-weight: 400;
+}
+.dlg-body textarea {
+  resize: vertical;
+}
+.dlg-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.dlg-hint {
+  margin: 0;
+  color: var(--t3);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.dlg-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--b1);
+  background: var(--s2);
+  border-radius: 0 0 14px 14px;
+}
+.dlg-body > .dlg-acts {
+  margin: 4px -20px 0;
+}
+.dlg-acts > .dlg-acts-l {
+  margin-right: auto;
+}
+.dlg-body > label > .muted:first-child,
+.dlg-field > .muted:first-child,
+.dlg .control-field > .muted:first-child {
+  color: inherit;
+}
+.dlg-pre {
+  margin: 0;
+  padding: 12px;
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.dlg-meta {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 12.5px;
+}
+.dlg-meta dt {
+  color: var(--t3);
+}
+.dlg-meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Item names in resource tables (objects, keys): body text, not accent. */
+.row-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  color: var(--t1);
+  font-family: 'Geist Mono', monospace;
+  font-size: 12.5px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.row-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.row-link > svg {
+  flex: none;
+  color: var(--t3);
+}
+/* Inline widths on individual dialogs must never push past a phone viewport. */
+.dlg {
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+.dlg-h:has(> .dlg-h-acts) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }

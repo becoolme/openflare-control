@@ -22,11 +22,12 @@ async function submit() {
     return
   }
   const done = await action.run(
-    () => apiUpdateHyperdriveConnection(props.cell, props.hyperdrive.hyperdrive_id, {
-      origin: p.origin,
-      user: p.user,
-      password: p.password,
-    }),
+    () =>
+      apiUpdateHyperdriveConnection(props.cell, props.hyperdrive.hyperdrive_id, {
+        origin: p.origin,
+        user: p.user,
+        password: p.password,
+      }),
     { success: 'Connection updated' }
   )
   if (done !== undefined) emit('saved')
@@ -38,26 +39,34 @@ async function submit() {
   <Teleport to="body">
     <div class="dlg-backdrop" @click.self="emit('close')">
       <div class="dlg" role="dialog" style="width: 460px">
-        <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Edit connection · {{ hyperdrive.name }}</div>
-        <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submit">
-          <input
-            v-model="url"
-            placeholder="postgres://user:pass@host:5432/dbname"
-            autocomplete="off"
-            spellcheck="false"
-            required
-            maxlength="2048"
-            autofocus
-            aria-label="Connection URL"
-          />
+        <div class="dlg-h">Edit connection · {{ hyperdrive.name }}</div>
+        <form class="dlg-body" @submit.prevent="submit">
+          <label
+            >Connection URL
+            <input
+              v-model="url"
+              class="inp mono"
+              placeholder="postgres://user:pass@host:5432/dbname"
+              autocomplete="off"
+              spellcheck="false"
+              required
+              maxlength="2048"
+              autofocus
+          /></label>
           <p v-if="strippedQuery" style="color: var(--warn); font-size: 12.5px; margin: 0">
-            Connection parameters (?{{ strippedQuery }}) will be removed — the runtime does not apply them yet, so TLS verification follows the platform default rather than sslmode.
+            Connection parameters (?{{ strippedQuery }}) will be removed — the runtime does not
+            apply them yet, so TLS verification follows the platform default rather than sslmode.
           </p>
-          <p class="muted" style="font-size: 12.5px; margin: 0">Replaces the host, port, database and credentials. The password is stored encrypted and never shown again; bound Workers switch over on the next render.</p>
+          <p class="dlg-hint"
+            >Replaces the host, port, database and credentials. The password is stored encrypted and
+            never shown again; bound Workers switch over on the next render.</p
+          >
           <p v-if="error" style="color: var(--err); font-size: 12.5px; margin: 0">{{ error }}</p>
-          <div style="display: flex; justify-content: flex-end; gap: 8px">
+          <div class="dlg-acts">
             <UiButton variant="secondary" type="button" @click="emit('close')">Cancel</UiButton>
-            <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save connection</UiButton>
+            <UiButton variant="primary" type="submit" :disabled="action.pending.value"
+              >Save connection</UiButton
+            >
           </div>
         </form>
       </div>

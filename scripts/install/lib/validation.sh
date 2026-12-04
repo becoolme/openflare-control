@@ -116,6 +116,39 @@ validate_bool_or_die() {
   [[ $value == 0 || $value == 1 ]] || die_input 'E_BOOL' "$name must be 0 or 1"
 }
 
+validate_host_port_or_die() {
+  local name=$1
+  local value=$2
+  [[ $value =~ ^[0-9]{1,5}$ ]] || die_input 'E_PORT_INPUT' "$name must be an integer TCP/UDP port"
+  ((10#$value >= 1 && 10#$value <= 65535)) || \
+    die_input 'E_PORT_INPUT' "$name must be between 1 and 65535"
+}
+
+validate_loopback_port_inputs_or_die() {
+  validate_host_port_or_die VRT_PORT "$VRT_PORT"
+  validate_host_port_or_die WORKERS_DNS_PORT "$WORKERS_DNS_PORT"
+  VRT_PORT=$((10#$VRT_PORT))
+  WORKERS_DNS_PORT=$((10#$WORKERS_DNS_PORT))
+
+  if ((VRT_PORT == WORKERS_DNS_PORT)); then
+    die_input 'E_PORT_INPUT' 'VRT_PORT and WORKERS_DNS_PORT must be different host ports'
+  fi
+  if ((VRT_PORT == 80 || VRT_PORT == 443 || VRT_PORT == 8787 || VRT_PORT == 8788)); then
+    die_input 'E_PORT_INPUT' 'VRT_PORT collides with a fixed OpenFlare host port (80, 443, 8787, or 8788)'
+  fi
+  if ((WORKERS_DNS_PORT == 80 || WORKERS_DNS_PORT == 443 || WORKERS_DNS_PORT == 8787 || WORKERS_DNS_PORT == 8788)); then
+    die_input 'E_PORT_INPUT' 'WORKERS_DNS_PORT collides with a fixed OpenFlare host port (80, 443, 8787, or 8788)'
+  fi
+}
+
+validate_compose_wait_timeout_or_die() {
+  local value=${COMPOSE_WAIT_TIMEOUT_SECONDS:-300}
+  [[ $value =~ ^[0-9]{1,4}$ ]] || \
+    die_input 'E_COMPOSE_WAIT_TIMEOUT' 'COMPOSE_WAIT_TIMEOUT_SECONDS must be a positive integer number of seconds'
+  ((10#$value >= 30 && 10#$value <= 3600)) || \
+    die_input 'E_COMPOSE_WAIT_TIMEOUT' 'COMPOSE_WAIT_TIMEOUT_SECONDS must be between 30 and 3600 seconds'
+}
+
 validate_release_tag_or_die() {
   local tag=$1
   [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || \
@@ -491,6 +524,8 @@ validate_modes_or_die() {
 
 validate_input_configuration() {
   validate_modes_or_die
+  validate_loopback_port_inputs_or_die
+  validate_compose_wait_timeout_or_die
 
   [[ -n ${OPENFLARE_VERSION:-} ]] || die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_VERSION' "$INSTALLER_EXIT_NOINPUT"
   validate_release_tag_or_die "$OPENFLARE_VERSION"
@@ -546,8 +581,8 @@ validate_input_configuration() {
     validate_absolute_env_path_or_die OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
     [[ $OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE != *,* && $OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE != *$'\n'* ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE must not contain commas or control characters'
-    if path_is_within "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE" /opt/openflare || \
-       path_is_within "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE" /var/lib/openflare; then
+    if path_is_within "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE" "$OPENFLARE_INSTALL_DIR" || \
+       path_is_within "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE" "$OPENFLARE_CONFIG_ROOT"; then
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE must stay outside the release checkout and control-plane config root'
     fi
     [[ -n ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} ]] || \

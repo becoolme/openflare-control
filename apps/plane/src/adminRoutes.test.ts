@@ -306,7 +306,10 @@ maybe('management API edges', () => {
     expect((await call(app, 'GET', `${base}/hyperdrive/${'f'.repeat(26)}`)).status).toBe(404)
     // The whole connection (origin + credentials) is replaced in one write.
     const connection = `${base}/hyperdrive/${ok.body.data.hyperdrive.hyperdrive_id}/connection`
-    for (const origin of ['postgres://u:p@db2.internal/app2', 'postgres://db2.internal/app2?sslmode=require']) {
+    for (const origin of [
+      'postgres://u:p@db2.internal/app2',
+      'postgres://db2.internal/app2?sslmode=require',
+    ]) {
       expect(
         (await call(app, 'PUT', connection, { origin, user: 'u', password: 'p' })).status
       ).toBe(400)

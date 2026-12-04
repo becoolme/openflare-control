@@ -163,7 +163,12 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     ])
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
-    await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
+    // no `networkidle`: pages that poll never reach network silence. The SPA
+    // is client-rendered, so wait for `<main>` (present only once Vue has
+    // mounted) and let the tests' explicit waits do the fine-grained
+    // synchronization.
+    await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 20_000 })
+    await page.getByRole('main').first().waitFor()
     return page
   }
   const call = async (method: string, path: string, body?: unknown) => {
@@ -220,7 +225,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       ['Durable Objects', '/durable-objects', /Durable Objects/i],
     ]
     for (const [label, path, heading] of routes) {
-      await page.goto('/storage', { waitUntil: 'networkidle' })
+      await page.goto('/storage', { waitUntil: 'domcontentloaded' })
       await page
         .locator('a', { has: page.locator('.nmx', { hasText: new RegExp(`^${label}$`) }) })
         .click()
@@ -330,7 +335,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect
       .poll(async () => (await bucketRow(remoteName))?.last_probe, { timeout: 15_000 })
       .toBe('failed')
-    await page.reload({ waitUntil: 'networkidle' })
+    await page.reload({ waitUntil: 'domcontentloaded' })
     await expect.poll(() => row.textContent()).toContain('· ready · failed')
 
     // Rotate credentials: test-and-rotate probe with write test, then swap
@@ -345,8 +350,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       [remoteName]
     )
     await rowMenu(page, remoteName, 'Rotate credentials')
-    const dlg = page.locator('form.proxy-rotate')
-    await expect.poll(() => dlg.locator('strong').textContent()).toContain(remoteName)
+    const dlg = page.getByRole('dialog', { name: 'Rotate credentials' })
+    await expect.poll(() => dlg.textContent()).toContain(remoteName)
     await dlg.getByLabel('Access Key ID').fill('AKIDROTATED')
     await dlg.getByLabel('Secret Access Key').fill('secret-rotated')
     await dlg.getByRole('button', { name: 'Test and rotate' }).click()
@@ -372,7 +377,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // credentials swapped: the mount version moved to the rotation probe id
     expect(after.version).not.toBe(oldVersion)
     expect(after.next_credentials).toBeNull()
-    await page.reload({ waitUntil: 'networkidle' })
+    await page.reload({ waitUntil: 'domcontentloaded' })
     await expect.poll(() => row.textContent()).not.toContain('failed')
     await page.context().close()
   }, 60_000)
@@ -612,13 +617,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await page.waitForURL((u) => u.pathname === `/queues/${q1}`)
     expect(new URL(page.url()).searchParams.get('id')).toBe(q1Row.queue_id)
     await expect.poll(() => page.locator('h1').first().textContent()).toBe(q1)
-    await page.goBack({ waitUntil: 'networkidle' })
+    await page.goBack({ waitUntil: 'domcontentloaded' })
 
     // open via the row menu
     await rowMenu(page, q2, 'Open')
     await page.waitForURL((u) => u.pathname === `/queues/${q2}`)
     await expect.poll(() => page.locator('h1').first().textContent()).toBe(q2)
-    await page.goto('/queues', { waitUntil: 'networkidle' })
+    await page.goto('/queues', { waitUntil: 'domcontentloaded' })
 
     // delete q2 from the list → DROP op acked by the cell → row removed
     await rowMenu(page, q2, 'Delete')
@@ -634,7 +639,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
         )
       )
       .toBe(false)
-    await page.reload({ waitUntil: 'networkidle' })
+    await page.reload({ waitUntil: 'domcontentloaded' })
     await expect.poll(() => page.locator('tbody tr', { hasText: q1 }).count()).toBe(1)
     expect(await page.locator('tbody tr', { hasText: q2 }).count()).toBe(0)
     await page.context().close()
@@ -716,8 +721,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await dlg
       .getByPlaceholder('postgres://user:pass@host:5432/dbname')
       .fill('postgres://warehouse.internal:5432/events')
-    await dlg.getByPlaceholder('database username (if not in URI)').fill('reader')
-    await dlg.getByPlaceholder('database password (if not in URI)').fill('pw')
+    await dlg.getByLabel('Username').fill('reader')
+    await dlg.getByLabel('Password').fill('pw')
     await dlg.getByRole('button', { name: 'Create', exact: true }).click()
     await expect.poll(() => page.locator('tbody tr', { hasText: hd2 }).count()).toBe(1)
 
@@ -775,7 +780,9 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const workerName = `hdw-${sfx}`
     await dep.getByLabel('Worker name').fill(workerName)
     await dep.getByRole('button', { name: 'Deploy', exact: true }).click()
-    await expect.poll(() => new URL(detail.url()).pathname, { timeout: 15_000 }).toContain(workerName)
+    await expect
+      .poll(() => new URL(detail.url()).pathname, { timeout: 15_000 })
+      .toContain(workerName)
     const {
       rows: [bound],
     } = await h.pool.query(

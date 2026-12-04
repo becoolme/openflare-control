@@ -112,6 +112,12 @@ body {
 .mono {
   font-family: 'Geist Mono', ui-monospace, SFMono-Regular, monospace;
 }
+/* No underlines anywhere, including menus, popovers and dialogs that are
+ * teleported to <body> and so sit outside `.app`. Element-only specificity:
+ * any class that wants an underline still wins. */
+a {
+  text-decoration: none;
+}
 .app a {
   color: inherit;
   text-decoration: none;

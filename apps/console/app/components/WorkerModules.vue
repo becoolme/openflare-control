@@ -78,11 +78,12 @@ function remove() {
 }
 </script>
 <template>
-  <details
-    ><summary>Manage modules</summary
-    ><fieldset :disabled="busy" class="module-fields">
-      <div class="control-row">
-        <label class="control-field"
+  <details class="fsec"
+    ><summary
+      >Manage modules<span class="fsec-n"> · {{ modules.length }}</span></summary
+    ><fieldset :disabled="busy" class="fsec-b">
+      <div class="mm-top">
+        <label class="control-field mm-entry"
           >Entrypoint
           <UiSelect v-model="main"
             ><option
@@ -95,13 +96,10 @@ function remove() {
           ></label
         >
         <UiButton size="sm" class="danger" :disabled="selected === main" @click="remove"
-          >Remove {{ selected }}</UiButton
+          ><UiIcon name="trash" :size="12" />Remove {{ selected }}</UiButton
         >
       </div>
-      <div class="control-row">
-        <label class="control-field"
-          >File <input :key="inputKey" type="file" @change="selectFile"
-        /></label>
+      <div class="pnl-form mm-add">
         <label class="control-field"
           >Module path <input v-model="draft" placeholder="lib/helper.js"
         /></label>
@@ -111,26 +109,54 @@ function remove() {
             ><option v-for="k in kinds" :key="k">{{ k }}</option></UiSelect
           ></label
         >
-        <UiButton v-if="modules.some((m) => m.name === draft.trim())" size="sm" @click="edit(true)"
+        <label class="control-field mm-file"
+          >File <input :key="inputKey" type="file" @change="selectFile"
+        /></label>
+        <UiButton
+          v-if="modules.some((m) => m.name === draft.trim())"
+          size="sm"
+          class="mm-go"
+          @click="edit(true)"
           >Replace module</UiButton
         >
-        <UiButton v-else size="sm" @click="edit(false)">Add module</UiButton>
+        <UiButton v-else size="sm" class="mm-go" @click="edit(false)"
+          ><UiIcon name="plus" :size="12" />Add module</UiButton
+        >
       </div>
       <span v-if="error" role="alert">{{ error }}</span>
     </fieldset></details
   >
 </template>
 <style scoped>
-.module-fields {
-  display: grid;
-  gap: 12px;
-  margin: 8px 0 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
+.mm-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
 }
-.module-fields [role='alert'] {
-  color: var(--err);
-  font-size: 13px;
+.mm-entry {
+  flex: 0 1 260px;
+}
+.mm-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px;
+  align-items: end;
+  gap: 12px;
+}
+.mm-add input:not([type='file']) {
+  width: 100%;
+  box-sizing: border-box;
+}
+.mm-file input {
+  max-width: 100%;
+  font-size: 12.5px;
+}
+.mm-go {
+  justify-self: end;
+}
+@media (max-width: 560px) {
+  .mm-add {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

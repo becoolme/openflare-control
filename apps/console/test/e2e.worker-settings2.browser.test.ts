@@ -81,7 +81,12 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
     page.setDefaultTimeout(10_000)
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     if (before) await before(page)
-    await page.goto(path, { waitUntil: 'networkidle', timeout: 20_000 })
+    // no `networkidle`: pages that poll never reach network silence. The SPA
+    // is client-rendered, so wait for `<main>` (present only once Vue has
+    // mounted) and let the tests' explicit waits do the fine-grained
+    // synchronization.
+    await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 20_000 })
+    await page.getByRole('main').first().waitFor()
     return page
   }
 

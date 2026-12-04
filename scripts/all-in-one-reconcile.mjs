@@ -718,6 +718,11 @@ function templateValues(input) {
     OPENFLARE_ACME_CA_SERVER: input.acmeCaServer,
     OPENFLARE_ACME_CA_CERTIFICATES: input.acmeCaCertificates,
     OPENFLARE_ACME_CA_SERVER_NAME: input.acmeCaServerName,
+    // Reconcile is a production/installer path: it always renders the
+    // Cloudflare DNS-01 provider. The template's exec branch is reserved for
+    // hermetic ACME integration tests with their own challenge helper.
+    OPENFLARE_ACME_DNS_PROVIDER: 'cloudflare',
+    OPENFLARE_ACME_DNS_PROPAGATION_DISABLE_CHECKS: '',
     OPENFLARE_TRAEFIK_TRUSTED_IPS: input.trustedIps,
     TRAEFIK_LOG_LEVEL: input.traefikLogLevel,
     OPENFLARE_CONSOLE_HOST: input.consoleHost,

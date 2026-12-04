@@ -623,14 +623,14 @@ onBeforeUnmount(stopPolling)
 
       <div v-if="confirmOpen" class="dlg-backdrop" @click.self="confirmOpen = false">
         <div class="dlg" role="alertdialog" aria-label="Upgrade platform" style="width: 470px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">
+          <div class="dlg-h">
             Upgrade platform to {{ latestVersion }}?
           </div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitUpdate">
+          <form class="dlg-body" @submit.prevent="submitUpdate">
             <p class="muted" style="font-size: 13px; margin: 0">
               This updates the whole OpenFlare release train on this Docker host. The updater first creates a Postgres backup in its state volume, then pulls the new images and recreates the deployment. The console may disconnect briefly while it is recreated.
             </p>
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+            <label>
               <span class="muted">Type <span class="mono">{{ latestVersion }}</span> to confirm</span>
               <input
                 v-model="confirmText"
@@ -638,7 +638,7 @@ onBeforeUnmount(stopPolling)
                 autofocus
               />
             </label>
-            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="confirmOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="starting || confirmText !== latestVersion">
                 {{ starting ? 'Starting…' : 'Start upgrade' }}
@@ -650,10 +650,10 @@ onBeforeUnmount(stopPolling)
 
       <div v-if="edgeSwitchOpen" class="dlg-backdrop" @click.self="edgeSwitchOpen = false">
         <div class="dlg" role="alertdialog" aria-label="Switch edge mode" style="width: 500px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">
+          <div class="dlg-h">
             Switch edge mode to {{ edgeTargetMode }}?
           </div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitEdgeSwitch">
+          <form class="dlg-body" @submit.prevent="submitEdgeSwitch">
             <p class="muted" style="font-size: 13px; margin: 0">
               The wildcard DNS record for <span class="mono">*.{{ edgeMode?.baseDomain }}</span> is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.
             </p>
@@ -669,7 +669,7 @@ onBeforeUnmount(stopPolling)
             >
               Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be <strong>Full</strong> or <strong>Full (strict)</strong>. On Flexible, Cloudflare connects to this server over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.
             </p>
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+            <label>
               <span class="muted">Type <span class="mono">{{ edgeTargetMode }}</span> to confirm</span>
               <input
                 v-model="edgeSwitchText"
@@ -677,7 +677,7 @@ onBeforeUnmount(stopPolling)
                 autofocus
               />
             </label>
-            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="edgeSwitchOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="edgeSwitching || edgeSwitchText !== edgeTargetMode">
                 {{ edgeSwitching ? 'Starting…' : 'Switch edge mode' }}

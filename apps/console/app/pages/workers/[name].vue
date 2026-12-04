@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { workerPath } from '~/utils/workerPath'
-import type { DeploySourceInput } from '~/composables/useConsoleApi'
+import { apiDeployTemplate, type DeploySourceInput } from '~/composables/useConsoleApi'
 /**
  * Worker detail shell. Resolves the real worker by name (no fixture
  * validation — a worker that exists on the cell renders, anything else
@@ -49,6 +49,25 @@ async function copyUrl() {
 function visit() {
   if (!primaryHostname.value) return
   window.open(workerUrl(primaryHostname.value), '_blank', 'noopener')
+}
+
+/* A Worker created from a template whose first deploy failed has no version
+ * yet: say so and offer the retry instead of looking like an empty Worker. */
+const pendingTemplate = computed(() =>
+  worker.value && !worker.value.activeVersionId ? (worker.value.pendingTemplate ?? null) : null
+)
+const resumeError = ref<string | null>(null)
+async function resumeTemplate() {
+  const w = worker.value
+  const attempt = pendingTemplate.value
+  if (!w || !attempt) return
+  resumeError.value = null
+  const deployed = await action.run(
+    () => apiDeployTemplate(activeCell.value, w.teamId, w.name, attempt.attemptId),
+    { success: `Deployed ${w.name}` }
+  )
+  if (!deployed) resumeError.value = action.error.value ?? 'Template deployment failed.'
+  await refresh()
 }
 
 /* deploy dialog: paste or edit worker source, deploys through deploy-source */
@@ -212,6 +231,13 @@ async function submitDelete() {
         </div>
       </template>
     </Teleport>
+    <div v-if="pendingTemplate" class="card" role="status" style="padding: 12px 14px; display: flex; align-items: center; gap: 12px; justify-content: space-between">
+      <div style="font-size: 13px; min-width: 0">
+        <div>The <span class="mono">{{ pendingTemplate.name }}</span> template has not been deployed, so this Worker has no version yet.</div>
+        <div v-if="resumeError" role="alert" style="color: var(--err); font-size: 12.5px; margin-top: 4px">{{ resumeError }}</div>
+      </div>
+      <UiButton size="sm" :disabled="action.pending.value" @click="resumeTemplate">Resume template</UiButton>
+    </div>
     <UiTabs><UiTab v-for="tab in tabs" :key="tab.label" :to="tab.to" :active="tab.name === route.name" :aria-current="tab.name === route.name ? 'page' : undefined">{{ tab.label }}</UiTab></UiTabs>
     </div>
 
@@ -220,10 +246,14 @@ async function submitDelete() {
     <!-- deploy dialog -->
     <Teleport to="body">
       <div v-if="deployOpen" class="dlg-backdrop" @click.self="deployOpen = false">
-        <div class="dlg" role="dialog" aria-label="Deploy worker" style="width:min(640px,95vw);max-height:90vh;overflow:auto">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Deploy {{ worker.name }}</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitDeploy">
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+        <div class="dlg dd" role="dialog" aria-label="Deploy worker">
+          <div class="dd-h">Deploy {{ worker.name }}</div>
+          <form class="dd-f" @submit.prevent="submitDeploy">
+            <div class="dd-body">
+            <p v-if="pendingTemplate" role="status" class="muted" style="font-size: 12.5px; margin: 0">
+              The <span class="mono">{{ pendingTemplate.name }}</span> template was never deployed. This is starter code, not the template; deploying it replaces the template.
+            </p>
+            <label class="dd-src">
               <span v-if="loadingSource">Loading source…</span>
               <UiSelect v-if="modules.length" v-model="selectedFile" aria-label="Module" class="mono">
                 <option v-for="file in modules" :key="file.name" :value="file.name">{{ file.name }} · {{ file.type }}</option>
@@ -233,17 +263,18 @@ async function submitDelete() {
                 v-model="selectedModule.text"
                 rows="12"
                 spellcheck="false"
-                class="mono"
+                class="mono dd-code"
               />
             </label>
-            <span v-if="selectedModule && 'dataBase64' in selectedModule">Binary module · {{ selectedModule.name }}</span>
+            <span v-if="selectedModule && 'dataBase64' in selectedModule" class="pnl-note">Binary module · {{ selectedModule.name }}</span>
             <WorkerModules v-if="modules.length" v-model="modules" v-model:main="mainModule" v-model:selected="selectedFile" v-model:loading="loadingModule" />
             <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" />
             <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" />
-            <p v-if="unsupportedJson" role="status">This cell supports saving JSON variables as a candidate only.</p>
-            <label><input v-model="activate" type="checkbox"> Activate on save</label>
+            <p v-if="unsupportedJson" role="status" class="pnl-note">This cell supports saving JSON variables as a candidate only.</p>
             <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            </div>
+            <div class="dd-foot">
+              <label class="dd-act"><input v-model="activate" type="checkbox"> Activate on save</label>
               <UiButton variant="secondary" type="button" @click="deployOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? 'Saving…' : activate ? 'Deploy' : 'Save version' }}</UiButton>
             </div>
@@ -256,10 +287,10 @@ async function submitDelete() {
     <Teleport to="body">
       <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
         <div class="dlg" role="alertdialog" aria-label="Delete worker" style="width: 400px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete {{ worker.name }}?</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-h">Delete {{ worker.name }}?</div>
+          <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : 'Delete worker' }}</UiButton>
             </div>
@@ -281,6 +312,63 @@ async function submitDelete() {
   margin: -12px -32px 0;
   padding: 12px 32px 0;
   background: var(--bg);
+}
+.dd {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 95vw);
+  max-height: 90vh;
+  overflow: hidden;
+}
+.dd-h {
+  flex: none;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--b1);
+  font-weight: 600;
+}
+.dd-f {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.dd-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow: auto;
+}
+.dd-src {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.dd-code {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 220px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.dd-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--b1);
+  background: var(--s2);
+}
+.dd-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  color: var(--t1);
+  font-size: 13px;
 }
 @media (max-width: 900px) {
   .wk-head {

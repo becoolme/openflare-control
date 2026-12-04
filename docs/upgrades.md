@@ -449,6 +449,32 @@ rendering and service health have been verified.
 New installations should let the installer perform this migration/reconfigure
 path rather than copying commands blindly.
 
+## Installer/update mutual exclusion
+
+The installer refuses to mutate a deployment while the updater is mutating it.
+Because updater job records intentionally live in the container-internal
+`/state` volume rather than the host config root, the installer cannot inspect
+those files directly. When the fixed `openflare-all-in-one` updater container
+is running, the installer instead executes a narrow localhost `/v1/status`
+probe inside that container; the probe reads the bearer token from the
+container secret and never places the token in host command-line arguments.
+
+An active (`QUEUED`/`RUNNING` or future non-terminal) job fails the installer
+with `E_UPDATER_ACTIVE`. An unacknowledged `INTERRUPTED` newest job fails with
+`E_UPDATER_INTERRUPTED` until the operator performs the documented inspection
+and acknowledgment. If the container is running but the probe cannot be
+classified — restarting container, unreachable API, malformed response — the
+installer fails closed with `E_UPDATER_STATE_UNKNOWN`; there is no interactive
+override for unknown updater state.
+
+This is deliberately a point-in-time exclusion, not a true distributed mutex:
+the updater does not yet participate in the installer's `.install.lock`, so a
+job can still be started immediately after a successful probe. Operators must
+therefore start updates through the console/updater and must not launch an
+installer rerun concurrently. The probe narrows the dangerous window and
+prevents the common case of an installer starting while a job is already
+active, but it does not claim perfect mutual exclusion.
+
 ## Requirements and fail-closed cases
 
 The updater refuses to start (with the reason shown in the UI) when:

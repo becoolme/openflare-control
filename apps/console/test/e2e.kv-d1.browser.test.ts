@@ -205,7 +205,12 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
-    await page.goto(origin + path, { waitUntil: 'networkidle', timeout: 20_000 })
+    // no `networkidle`: pages that poll never reach network silence. The SPA
+    // is client-rendered, so wait for `<main>` (present only once Vue has
+    // mounted) and let the tests' explicit waits do the fine-grained
+    // synchronization.
+    await page.goto(origin + path, { waitUntil: 'domcontentloaded', timeout: 20_000 })
+    await page.getByRole('main').first().waitFor()
     return page
   }
   const shown = (l: Locator, timeout = 15_000) => l.first().waitFor({ state: 'visible', timeout })
@@ -331,7 +336,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     const viewer = page.getByRole('dialog')
     await shown(viewer.getByText('hello kv ✓'))
     expect(await viewer.textContent()).toContain('"owner": "qa"')
-    await shown(viewer.getByText(/^Expires /))
+    await shown(viewer.getByText('Expires', { exact: true }))
     const get = opsOf('KV_GET', (op) => op.payload.namespaceId === physical)
     expect(get.at(-1)!.payload).toEqual({ key: 'greeting', tenantId: team, namespaceId: physical })
     await viewer.getByRole('button', { name: 'Close' }).click()
@@ -550,7 +555,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await expect
       .poll(async () => (await listD1()).map((d) => d.name), { timeout: 10_000 })
       .not.toContain(`gamma-db-${suffix}`)
-    await page.reload({ waitUntil: 'networkidle' })
+    await page.reload({ waitUntil: 'domcontentloaded' })
     await shown(rowOf(`alpha-db-${suffix}`))
     expect(await rowOf(`gamma-db-${suffix}`).count()).toBe(0)
   }, 60_000)
@@ -592,7 +597,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     // raw json viewer of the last result
     await page.getByRole('link', { name: 'raw json' }).click()
     const viewer = page.getByRole('dialog', { name: 'Value viewer' })
-    await shown(viewer.getByText('raw query result'))
+    await shown(viewer.getByText('Raw query result'))
     const raw = JSON.parse((await viewer.locator('pre').textContent())!)
     expect(raw).toEqual(envelope([{ nine: 9 }]))
     await viewer.getByRole('button', { name: 'Close' }).click()

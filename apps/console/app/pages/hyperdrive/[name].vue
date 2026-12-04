@@ -266,12 +266,12 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
       <Teleport to="body">
         <div v-if="deployOpen" class="dlg-backdrop" @click.self="deployOpen = false">
           <div class="dlg" role="dialog" style="width: 420px">
-            <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Deploy to Worker · {{ hd.name }}</div>
-            <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitDeployWorker">
-              <input v-model="deployName" placeholder="worker name" autocomplete="off" spellcheck="false" required maxlength="63" autofocus aria-label="Worker name" />
-              <p class="muted" style="font-size: 12.5px; margin: 0">Creates a new Worker in team <span class="mono">{{ hd.team_id }}</span> bound as <span class="mono">env.{{ bindingName }}</span>, with a starter that runs <span class="mono">select now()</span>.</p>
+            <div class="dlg-h">Deploy to Worker · {{ hd.name }}</div>
+            <form class="dlg-body" @submit.prevent="submitDeployWorker">
+              <label>Worker name <input v-model="deployName" class="inp mono" autocomplete="off" spellcheck="false" required maxlength="63" autofocus /></label>
+              <p class="dlg-hint">Creates a new Worker in team <span class="mono">{{ hd.team_id }}</span> bound as <span class="mono">env.{{ bindingName }}</span>, with a starter that runs <span class="mono">select now()</span>.</p>
               <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
-              <div style="display: flex; justify-content: flex-end; gap: 8px">
+              <div class="dlg-acts">
                 <UiButton variant="secondary" type="button" @click="deployOpen = false">Cancel</UiButton>
                 <UiButton variant="primary" type="submit" :disabled="action.pending.value">Deploy</UiButton>
               </div>
@@ -280,13 +280,13 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         </div>
         <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
           <div class="dlg" role="alertdialog" style="width: 400px">
-            <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete {{ hd.name }}?</div>
-            <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+            <div class="dlg-h">Delete {{ hd.name }}?</div>
+            <div class="dlg-body">
               <p class="muted" style="font-size: 13px; margin: 0">
                 <template v-if="workers && workers.length">{{ workers.length }} Worker(s) still bind this config — deletion will be refused until those versions are gone.</template>
                 <template v-else>Workers bound to this config lose database connectivity. This cannot be undone.</template>
               </p>
-              <div style="display: flex; justify-content: flex-end; gap: 8px">
+              <div class="dlg-acts">
                 <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
                 <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete</UiButton>
               </div>

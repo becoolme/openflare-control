@@ -107,8 +107,8 @@ async function save() {
   <Teleport to="body"
     ><div class="dlg-backdrop" @click.self="!busy && emit('close')">
       <section class="dlg workflow-form" role="dialog" aria-modal="true" :aria-label="title">
-        <h2 class="dlg-t">{{ title }}</h2>
-        <form class="wf-form" @submit.prevent="save">
+        <div class="dlg-h">{{ title }}</div>
+        <form class="dlg-body" @submit.prevent="save">
           <fieldset class="wf-fields" :disabled="loading || busy">
             <label class="control-field wf-wide"
               >Worker
@@ -124,6 +124,7 @@ async function save() {
               >Workflow name
               <input
                 v-model.trim="name"
+                class="mono"
                 required
                 :disabled="!!existing"
                 maxlength="64"
@@ -172,12 +173,14 @@ async function save() {
               </div>
             </details>
           </fieldset>
-          <p v-if="error" role="alert">{{ error }}</p>
-          <footer class="wf-foot"
-            ><UiButton type="button" :disabled="busy" @click="emit('close')">Cancel</UiButton>
+          <p v-if="error" role="alert" class="wf-err">{{ error }}</p>
+          <div class="dlg-acts"
+            ><UiButton type="button" variant="secondary" :disabled="busy" @click="emit('close')"
+              >Cancel</UiButton
+            >
             <UiButton type="submit" variant="primary" :disabled="loading || busy || !selected">{{
               existing ? 'Save' : 'Create'
-            }}</UiButton></footer
+            }}</UiButton></div
           >
         </form>
       </section>
@@ -186,18 +189,12 @@ async function save() {
 </template>
 <style scoped>
 .workflow-form {
-  padding: 20px;
   width: min(520px, 95vw);
-  max-height: 85vh;
-  overflow: auto;
 }
-.workflow-form .dlg-t {
-  margin: 0 0 14px;
-}
-.wf-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.wf-err {
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
 }
 .wf-fields {
   display: grid;
@@ -225,13 +222,6 @@ async function save() {
   border: 1px solid var(--b1);
   border-radius: 10px;
   background: var(--s2);
-}
-.wf-foot {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  padding-top: 14px;
-  border-top: 1px solid var(--b1);
 }
 @media (max-width: 520px) {
   .wf-fields {

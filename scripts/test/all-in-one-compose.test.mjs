@@ -358,9 +358,32 @@ test('traefik service shape matches the file-provider contract', { skip: skipCom
   const dependsOn = Object.keys(traefik.depends_on ?? {})
   assert.deepEqual(dependsOn.sort(), ['console', 'vrt-host'], 'no socket-proxy dependency')
 
+  assert.ok(traefik.healthcheck, 'traefik listener healthcheck missing')
+  assert.equal(traefik.healthcheck.test?.[0], 'CMD-SHELL')
+  assert.match(String(traefik.healthcheck.test?.[1]), /:0050/)
+  assert.match(String(traefik.healthcheck.test?.[1]), /:01BB/)
+
   const networks = Object.keys(traefik.networks ?? {})
   assert.deepEqual(networks, ['default'], 'no socketproxy network attachment')
 })
+
+test(
+  'tls-materializer stays inside the tls profile and follows the cell id',
+  { skip: skipCompose },
+  () => {
+    const fixture = writeFixture()
+    writeFileSync(
+      fixture.envFile,
+      `${readFileSync(fixture.envFile, 'utf8')}VRT_CELL_ID=fixture-cell\n`
+    )
+    const { model } = renderCompose(fixture.envFile, ['tls'])
+    const materializer = model.services['tls-materializer']
+    assert.ok(materializer, 'tls-materializer missing from tls render')
+    assert.deepEqual(materializer.profiles, ['tls'])
+    assert.equal(materializer.environment?.VRT_CELL_ID, 'fixture-cell')
+    assert.equal(materializer.environment?.TRAEFIK_DYNAMIC_DIR, '/dynamic-out')
+  }
+)
 
 test(
   'file-backed Cloudflare secrets resolve under OPENFLARE_CONFIG_ROOT',
@@ -632,6 +655,53 @@ test(
     )
   }
 )
+
+test('every long-running service carries a healthcheck or a documented skip', () => {
+  // The updater convergence gate and the e2e strict health gate read Docker
+  // health off every long-running service; a missing healthcheck silently
+  // degrades the gate to the weak "running" signal. Pin the inventory so a
+  // new service without a probe fails here and forces a conscious decision.
+  const source = parseYaml(readFileSync(composeFile, 'utf8'))
+  const missing = Object.entries(source.services)
+    .filter(([, service]) => service.healthcheck === undefined)
+    .map(([name]) => name)
+    .sort()
+  // Documented skips:
+  //   cell-init, silo-init — one-shot init tasks; their contract is
+  //     service_completed_successfully / exit-0, health is meaningless.
+  //   worker-dns — the coredns image is distroless: the server binary is the
+  //     only executable inside, so no probe command could exec at all.
+  assert.deepEqual(missing, ['cell-init', 'silo-init', 'worker-dns'])
+})
+
+test('console and git-runner probes match their serving contracts', () => {
+  const source = parseYaml(readFileSync(composeFile, 'utf8'))
+
+  // console serves the unauthenticated /console-healthz liveness endpoint on
+  // PORT 8788 (apps/console/server/main.mjs); the probe must expect a 2xx.
+  const consoleProbe = (source.services.console.healthcheck?.test ?? [])
+    .map((part) => String(part))
+    .join(' ')
+  assert.match(consoleProbe, /127\.0\.0\.1:8788\/console-healthz/)
+  assert.match(consoleProbe, /r\.ok/, 'console probe must require a 2xx liveness response')
+  assert.equal(source.services.console.environment.PORT, '8788', 'probe port tracks PORT')
+
+  // git-runner's only listener is the HMAC-authenticated catalog API on
+  // 0.0.0.0:8791 — no unauthenticated 200 exists by design, so the probe
+  // must accept ANY HTTP response (the 401 included) as proof the node
+  // event loop still answers. Pin that it never requires r.ok, which the
+  // authenticated endpoint could never satisfy.
+  const runnerProbe = (source.services['git-runner'].healthcheck?.test ?? [])
+    .map((part) => String(part))
+    .join(' ')
+  assert.match(runnerProbe, /127\.0\.0\.1:8791\/catalog/)
+  assert.equal(runnerProbe.includes('r.ok'), false, 'the catalog 401 must still count as alive')
+  assert.equal(
+    source.services['git-runner'].environment.GIT_RUNNER_CATALOG_PORT,
+    '8791',
+    'probe port tracks GIT_RUNNER_CATALOG_PORT'
+  )
+})
 
 test('compose source never interpolates render-time host variables', () => {
   const source = readFileSync(composeFile, 'utf8')

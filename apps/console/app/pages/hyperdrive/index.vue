@@ -164,17 +164,19 @@ async function submitDelete() {
     <Teleport to="body">
       <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
         <div class="dlg" role="dialog" style="width: 420px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Create config</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <input v-model="createName" placeholder="config name" autofocus />
-<input v-model="createOrigin" placeholder="postgres://user:pass@host:5432/dbname" />
+          <div class="dlg-h">Create config</div>
+          <form class="dlg-body" @submit.prevent="submitCreate">
+            <label>Name <input v-model="createName" class="inp" placeholder="config name" autofocus /></label>
+            <label>Connection string <input v-model="createOrigin" class="inp mono" placeholder="postgres://user:pass@host:5432/dbname" /></label>
             <p v-if="strippedQueryNotice" style="color: var(--warn); font-size: 12.5px; margin: 0">
               Connection parameters (?{{ strippedQueryNotice }}) will be removed — the runtime does not apply them yet, so TLS verification follows the platform default rather than sslmode.
             </p>
-            <input v-model="createUser" placeholder="database username (if not in URI)" autocomplete="off" />
-            <input v-model="createPassword" placeholder="database password (if not in URI)" type="password" autocomplete="new-password" />
+            <div class="dlg-row">
+              <label class="dlg-field">Username <input v-model="createUser" class="inp" placeholder="if not in URI" autocomplete="off" /></label>
+              <label class="dlg-field">Password <input v-model="createPassword" class="inp" placeholder="if not in URI" type="password" autocomplete="new-password" /></label>
+            </div>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Create</UiButton>
             </div>
@@ -185,10 +187,10 @@ async function submitDelete() {
     <Teleport to="body">
       <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
         <div class="dlg" role="alertdialog" style="width: 400px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">Delete {{ rowMenu.item?.name }}?</div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-h">Delete {{ rowMenu.item?.name }}?</div>
+          <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">Workers bound to this config lose database connectivity. This cannot be undone.</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete</UiButton>
             </div>

@@ -225,11 +225,29 @@ install_docker_debian_like() {
 }
 
 verify_docker_installation() {
-  local err version major minor
+  local err info version major minor engine_version engine_major
   err="$INSTALLER_TMPDIR/docker-info.err"
-  if ! installer_controlled_docker info >/dev/null 2>"$err"; then
+  if ! info=$(installer_controlled_docker info 2>"$err"); then
     print_file_tail_sanitized "$err" 20 >&2
     die_unavailable 'E_DOCKER' 'Docker daemon is not running or is not accessible'
+  fi
+
+  # compose uses bind create_host_path:false for installer-rendered Traefik
+  # configuration. Docker honored that semantics reliably only from Engine
+  # v23 onward; older engines can silently create missing host paths instead
+  # of failing closed. Parse the server version explicitly rather than
+  # inferring engine capability from the CLI or Compose plugin versions.
+  engine_version=$(installer_controlled_docker version --format '{{.Server.Version}}' 2>/dev/null | head -n 1 || printf '')
+  if [[ -z $engine_version ]]; then
+    engine_version=$(printf '%s\n' "$info" | sed -n 's/^Server Version:[[:space:]]*//p' | head -n 1)
+  fi
+  if [[ $engine_version =~ ^v?([0-9]+)\.([0-9]+)(\.[0-9]+)? ]]; then
+    engine_major=${BASH_REMATCH[1]}
+    if ((engine_major < 23)); then
+      die_unavailable 'E_DOCKER_ENGINE' "Docker Engine v23+ is required for compose bind create_host_path:false semantics; found: $engine_version"
+    fi
+  else
+    die_unavailable 'E_DOCKER_ENGINE' "unable to parse Docker Engine server version: ${engine_version:-unknown}"
   fi
 
   if ! version=$(installer_controlled_docker compose version 2>/dev/null | head -n 1); then
@@ -244,6 +262,7 @@ verify_docker_installation() {
   else
     die_unavailable 'E_DOCKER_COMPOSE' "unable to parse Docker Compose version: $version"
   fi
+  log_verbose "Docker Engine: $engine_version"
   log_verbose "Docker Compose: $version"
 }
 
@@ -294,51 +313,102 @@ preflight_firewall() {
 
 port_in_use() {
   local port=$1
-  local hex
+  local proto=${2:-tcp}
+  local hex files
   printf -v hex '%04X' "$port"
-  {
-    cat /proc/net/tcp /proc/net/tcp6 2>/dev/null || true
-  } | awk -v hex="$hex" '
-    $4 == "0A" {
-      split($2, local_address, ":")
-      if (local_address[2] == hex) found=1
-    }
-    END { exit(found ? 0 : 1) }
-  '
+
+  case $proto in
+    tcp)
+      {
+        cat /proc/net/tcp /proc/net/tcp6 2>/dev/null || true
+      } | awk -v hex="$hex" '
+        $4 == "0A" {
+          split($2, local_address, ":")
+          if (local_address[2] == hex) found=1
+        }
+        END { exit(found ? 0 : 1) }
+      '
+      ;;
+    udp)
+      # UDP has no LISTEN state in procfs: a local-entry port means the
+      # datagram socket is bound, regardless of whether it is connected.
+      {
+        cat /proc/net/udp /proc/net/udp6 2>/dev/null || true
+      } | awk -v hex="$hex" '
+        NR > 1 {
+          split($2, local_address, ":")
+          if (local_address[2] == hex) found=1
+        }
+        END { exit(found ? 0 : 1) }
+      '
+      ;;
+    *)
+      return 2
+      ;;
+  esac
 }
 
 openflare_project_owns_port() {
-  local port=$1
+  local host_port=$1
+  local container_port=${2:-$1}
+  local proto=${3:-tcp}
   command_exists docker || return 1
   installer_controlled_docker ps --filter label=com.docker.compose.project=openflare-all-in-one --format '{{.Ports}}' 2>/dev/null | \
-    grep -q ":${port}->${port}/tcp"
+    grep -q ":${host_port}->${container_port}/${proto}"
 }
 
 print_port_diagnostics() {
   local port=$1
+  local proto=${2:-tcp}
+  local ss_flag=-ltnp
+  [[ $proto == udp ]] && ss_flag=-lunp
   if command_exists ss; then
-    ss -ltnp 2>/dev/null | grep -E "[:.]${port}[[:space:]]" | head -n 5 >&2 || true
+    ss "$ss_flag" 2>/dev/null | grep -E "[:.]${port}[[:space:]]" | head -n 5 >&2 || true
   elif command_exists netstat; then
     netstat -ltnp 2>/dev/null | grep -E "[:.]${port}[[:space:]]" | head -n 5 >&2 || true
   fi
 }
 
-preflight_ports() {
-  local port
-  for port in 80 443; do
-    if port_in_use "$port"; then
-      # A port already owned by the openflare-all-in-one compose project is
-      # proof of an existing same-project installation, not a conflict: the
-      # compose project name is fixed, so re-running the installer reconciles
-      # that same stack. Only foreign port owners are fatal.
-      if openflare_project_owns_port "$port"; then
-        log_verbose "tcp/$port is owned by the existing OpenFlare compose project"
-        continue
-      fi
-      print_port_diagnostics "$port"
-      die_unavailable 'E_PORT_BUSY' "tcp/$port is already in use"
+preflight_one_published_port() {
+  local host_port=$1
+  local container_port=$2
+  local proto=$3
+  local service=$4
+
+  if port_in_use "$host_port" "$proto"; then
+    # A port already owned by the openflare-all-in-one compose project is
+    # proof of an existing same-project installation, not a conflict: the
+    # compose project name is fixed, so re-running the installer reconciles
+    # that same stack. Only foreign port owners are fatal. Host/container
+    # ports differ for worker-dns and can differ for vrt-host through VRT_PORT.
+    if openflare_project_owns_port "$host_port" "$container_port" "$proto"; then
+      log_verbose "$proto/$host_port ($service) is owned by the existing OpenFlare compose project"
+      return 0
     fi
-  done
+    print_port_diagnostics "$host_port" "$proto"
+    die_unavailable 'E_PORT_BUSY' "$proto/$host_port required by $service is already in use"
+  fi
+}
+
+preflight_ports() {
+  local vrt_host_port=${VRT_PORT:-8080}
+  local worker_dns_port=${WORKERS_DNS_PORT:-15353}
+
+  # The installer contract keeps plane/console on fixed host ports. Compose's
+  # PLANE_BIND/CONSOLE_BIND (and VRT_BIND) select the bind address only; they
+  # do not select another port. VRT_PORT and WORKERS_DNS_PORT are the only
+  # compose-supported port overrides, and validation renders them into the
+  # installer-owned env file so this preflight checks the actual model.
+  validate_host_port_or_die VRT_PORT "$vrt_host_port"
+  validate_host_port_or_die WORKERS_DNS_PORT "$worker_dns_port"
+
+  preflight_one_published_port 80 80 tcp traefik
+  preflight_one_published_port 443 443 tcp traefik
+  preflight_one_published_port 8787 8787 tcp plane
+  preflight_one_published_port 8788 8788 tcp console
+  preflight_one_published_port "$vrt_host_port" 8080 tcp vrt-host
+  preflight_one_published_port "$worker_dns_port" 5353 tcp worker-dns
+  preflight_one_published_port "$worker_dns_port" 5353 udp worker-dns
 }
 
 preflight_platform_gate() {

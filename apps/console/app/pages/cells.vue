@@ -182,14 +182,13 @@ async function submitToggleDrain() {
     <Teleport to="body">
       <div v-if="endpointDialog" class="dlg-backdrop" @click.self="endpointDialog = false">
         <div class="dlg" role="dialog" style="width: 460px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">
+          <div class="dlg-h">
             Edge endpoints — {{ endpointCell?.cellId }}
           </div>
-          <form
-            style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px"
+          <form class="dlg-body"
             @submit.prevent="submitEndpoints"
           >
-            <p class="muted" style="font-size: 12.5px; margin: 0">
+            <p class="dlg-hint">
               One <span class="mono">host:port</span> per line — the addresses the edge router dials
               for tenant traffic (this node's vrt-host ingress). Bracketed IPv6 is allowed.
               Clear all lines to take the cell out of the edge.
@@ -199,10 +198,11 @@ async function submitToggleDrain() {
               rows="4"
               placeholder="10.8.0.12:8080"
               autofocus
-              style="padding: 8px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; font-family: ui-monospace, monospace; font-size: 12.5px; outline: none; resize: vertical"
+              class="inp mono"
+              aria-label="Edge endpoints"
             />
             <p v-if="endpointError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="endpointDialog = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save</UiButton>
             </div>
@@ -214,10 +214,10 @@ async function submitToggleDrain() {
     <Teleport to="body">
       <div v-if="drainDialog" class="dlg-backdrop" @click.self="drainDialog = false">
         <div class="dlg" role="alertdialog" style="width: 420px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">
+          <div class="dlg-h">
             {{ drainTarget?.status === 'DRAINING' ? 'Activate' : 'Drain' }} {{ drainTarget?.cellId }}?
           </div>
-          <div style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">
               <template v-if="drainTarget?.status === 'DRAINING'">
                 The cell accepts new worker placement again.
@@ -228,7 +228,7 @@ async function submitToggleDrain() {
                 cell-local state (KV/D1/R2/queues) does not move automatically.
               </template>
             </p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" @click="drainDialog = false">Cancel</UiButton>
               <UiButton variant="primary" :disabled="action.pending.value" @click="submitToggleDrain">
                 {{ drainTarget?.status === 'DRAINING' ? 'Activate' : 'Drain' }}

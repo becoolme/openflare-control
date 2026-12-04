@@ -14,13 +14,17 @@ const { toasts, dismiss } = useToasts()
 <style scoped>
 .toasts {
   position: fixed;
+  /* bottom-centre: bottom-right would cover dialog footers' primary actions */
   bottom: 18px;
-  right: 18px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 300;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
-  max-width: 420px;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 32px));
 }
 .toast {
   display: flex;

@@ -64,7 +64,7 @@ expect_failure_with() {
   local err="$TEST_TMP/expect.err"
   local rc=0
 
-  if ( "$@" ) >"$out" 2>"$err"; then
+  if ( trap - EXIT; "$@" ) >"$out" 2>"$err"; then
     test_fail "expected failure containing [$expected], but command succeeded"
     return 1
   else
@@ -98,7 +98,8 @@ reset_tracked_input_marks() {
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
-    OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE; do
+    OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
+    VRT_PORT WORKERS_DNS_PORT; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -136,6 +137,9 @@ set_valid_inputs() {
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=128
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=600000
   OPENFLARE_GIT_VERIFY_PROBE=public
+  VRT_PORT=8080
+  WORKERS_DNS_PORT=15353
+  unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
   OPENFLARE_VERSION=v1.2.3
   OPENFLARE_BASE_DOMAIN=example.com
   OPENFLARE_WORKER_BASE_DOMAIN=example.com
@@ -238,6 +242,40 @@ test_validation_and_normalization() {
   OPENFLARE_TRAEFIK_STATIC_CONFIG="$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
   OPENFLARE_TRAEFIK_DYNAMIC_DIR="$OPENFLARE_CONFIG_ROOT/config/traefik-dynamic"
   expect_failure_with 'E_CONFIG_PATH' validate_input_configuration || return 1
+
+  set_valid_inputs
+  VRT_PORT=0
+  expect_failure_with 'E_PORT_INPUT' validate_input_configuration || return 1
+
+  set_valid_inputs
+  VRT_PORT=8787
+  expect_failure_with 'collides with a fixed OpenFlare host port' validate_input_configuration || return 1
+
+  set_valid_inputs
+  WORKERS_DNS_PORT=bad
+  expect_failure_with 'E_PORT_INPUT' validate_input_configuration || return 1
+
+  set_valid_inputs
+  WORKERS_DNS_PORT=$VRT_PORT
+  expect_failure_with 'must be different host ports' validate_input_configuration || return 1
+
+  set_valid_inputs
+  VRT_PORT=18080
+  WORKERS_DNS_PORT=15354
+  validate_input_configuration
+  assert_eq 18080 "$VRT_PORT" 'custom vrt port accepted' || return 1
+  assert_eq 15354 "$WORKERS_DNS_PORT" 'custom worker-dns port accepted' || return 1
+
+  for invalid_timeout in 0 29 3601 nope; do
+    set_valid_inputs
+    COMPOSE_WAIT_TIMEOUT_SECONDS=$invalid_timeout
+    expect_failure_with 'E_COMPOSE_WAIT_TIMEOUT' validate_input_configuration || return 1
+  done
+  set_valid_inputs
+  COMPOSE_WAIT_TIMEOUT_SECONDS=30
+  validate_input_configuration
+  COMPOSE_WAIT_TIMEOUT_SECONDS=3600
+  validate_input_configuration
 }
 
 test_gitdeploy_input_validation() {
@@ -279,6 +317,13 @@ test_gitdeploy_input_validation() {
   OPENFLARE_GIT_VERIFY_PROBE=off
   validate_input_configuration
   assert_eq off "$OPENFLARE_GIT_VERIFY_PROBE" 'probe off accepted' || return 1
+
+  # Workspace exclusion follows the configured install/config paths, not the
+  # upstream default literals.
+  OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$OPENFLARE_INSTALL_DIR/workspace"
+  expect_failure_with 'must stay outside the release checkout' validate_input_configuration || return 1
+  OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$OPENFLARE_CONFIG_ROOT/workspace"
+  expect_failure_with 'must stay outside the release checkout' validate_input_configuration || return 1
   set_valid_inputs
 }
 
@@ -297,6 +342,8 @@ test_env_rendering() {
   assert_content_line "$content" 'CONSOLE_HOST=console.example.com' || return 1
   assert_content_line "$content" 'PLANE_API_HOST=api.example.com' || return 1
   assert_content_line "$content" 'VRT_TLS_EMAIL=admin@example.com' || return 1
+  assert_content_line "$content" 'VRT_PORT=8080' || return 1
+  assert_content_line "$content" 'WORKERS_DNS_PORT=15353' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls' || return 1
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=' || return 1
@@ -322,6 +369,17 @@ test_env_rendering() {
     test_fail 'PLANE_API_HOST rendered although unset'
     return 1
   fi
+
+  # Compose-supported port overrides are persisted into the env file: the
+  # controlled Docker environment intentionally strips caller interpolation,
+  # so rendering is the only way preflight and compose can agree on them.
+  VRT_PORT=18080
+  WORKERS_DNS_PORT=15354
+  validate_input_configuration
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  assert_content_line "$content" 'VRT_PORT=18080' || return 1
+  assert_content_line "$content" 'WORKERS_DNS_PORT=15354' || return 1
 
   # The cell runtime derives its client-IP policy from these exact persisted
   # values. Keep the proxied edge contract byte-shape stable: comma-separated
@@ -399,6 +457,8 @@ OPENFLARE_ACME_EMAIL=admin@stored.example
 OPENFLARE_PUBLIC_IPV4=8.8.4.4
 OPENFLARE_ENABLE_UPDATER=1
 PLANE_RESERVED_WORKER_LABELS=console,api,hooks
+VRT_PORT=18080
+WORKERS_DNS_PORT=15354
 EOF
   unset OPENFLARE_VERSION OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_CONSOLE_HOST OPENFLARE_ACME_EMAIL OPENFLARE_PUBLIC_IPV4
   OPENFLARE_ENABLE_UPDATER=0
@@ -409,11 +469,100 @@ EOF
   assert_eq workers.stored.example "$OPENFLARE_WORKER_BASE_DOMAIN" 'stored worker base' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'stored updater flag' || return 1
   assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
+  assert_eq 18080 "$VRT_PORT" 'stored vrt port override' || return 1
+  assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
 
   OPENFLARE_BASE_DOMAIN=explicit.example
   INPUT_EXPLICIT_OPENFLARE_BASE_DOMAIN=1
   reconfigure_load_existing_nonsecrets
   assert_eq explicit.example "$OPENFLARE_BASE_DOMAIN" 'explicit input wins over stored state' || return 1
+}
+
+run_mocked_release_guard_configure_flow() {
+  preflight_platform_gate() {
+    [[ -z ${RELEASE_GUARD_PREFLIGHT_MARKER:-} ]] || : >"$RELEASE_GUARD_PREFLIGHT_MARKER"
+  }
+  preflight_all() { :; }
+  installer_updater_exclusion_check() { :; }
+  detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
+  cloudflare_validate_and_verify() { :; }
+  cloudflare_zone_records_ssl_hook() { :; }
+  ensure_exact_release_checkout() { :; }
+  installer_main --non-interactive --dry-run --stage configure
+}
+
+test_release_upgrade_bypass_guard() {
+  test_begin 'stored release pin blocks installer-driven upgrades in every mode'
+  set_valid_inputs
+  use_isolated_install_paths release-guard
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  printf 'OPENFLARE_IMAGE_TAG=v1.2.3\n' >"$OPENFLARE_ENV_FILE"
+
+  load_existing_release_version
+  assert_eq v1.2.3 "$INSTALLER_STORED_OPENFLARE_VERSION" 'stored image tag loaded outside reconfigure' || return 1
+
+  printf 'OPENFLARE_VERSION=v1.2.3\n' >"$OPENFLARE_ENV_FILE"
+  load_existing_release_version
+  assert_eq v1.2.3 "$INSTALLER_STORED_OPENFLARE_VERSION" 'legacy OPENFLARE_VERSION spelling is loaded' || return 1
+
+  printf 'OPENFLARE_VERSION=v1.2.3\nOPENFLARE_IMAGE_TAG=v1.2.4\n' >"$OPENFLARE_ENV_FILE"
+  expect_failure_with 'conflicting OPENFLARE_VERSION' load_existing_release_version || return 1
+
+  printf 'OPENFLARE_IMAGE_TAG=v1.2.3\n' >"$OPENFLARE_ENV_FILE"
+  load_existing_release_version
+  OPENFLARE_VERSION=v1.2.3
+  assert_release_version_matches_existing_or_die
+
+  OPENFLARE_VERSION=v1.2.4
+  expect_failure_with 'E_RELEASE_UPGRADE_BYPASS' assert_release_version_matches_existing_or_die || return 1
+  expect_failure_with 'Use the updater release train' assert_release_version_matches_existing_or_die || return 1
+
+  INSTALLER_RECONFIGURE=1
+  expect_failure_with 'E_RELEASE_UPGRADE_BYPASS' assert_release_version_matches_existing_or_die || return 1
+  INSTALLER_RECONFIGURE=0
+
+  printf 'OPENFLARE_BASE_DOMAIN=example.com\n' >"$OPENFLARE_ENV_FILE"
+  load_existing_release_version
+  assert_eq '' "$INSTALLER_STORED_OPENFLARE_VERSION" 'env without a release pin has no guard' || return 1
+  assert_release_version_matches_existing_or_die
+
+  # End-to-end ordering negative control: a non-reconfigure run with a newer
+  # explicit tag must die before platform preflight or any other mutation.
+  printf 'OPENFLARE_IMAGE_TAG=v1.2.3\n' >"$OPENFLARE_ENV_FILE"
+  OPENFLARE_VERSION=v1.2.4
+  RELEASE_GUARD_PREFLIGHT_MARKER="$TEST_TMP/release-guard-preflight-called"
+  rm -f -- "$RELEASE_GUARD_PREFLIGHT_MARKER"
+  if ( run_mocked_release_guard_configure_flow ) >"$TEST_TMP/release-guard.out" \
+      2>"$TEST_TMP/release-guard.err"; then
+    test_fail 'non-reconfigure installer upgrade unexpectedly passed the mocked flow'
+    return 1
+  fi
+  grep -Fq 'E_RELEASE_UPGRADE_BYPASS' "$TEST_TMP/release-guard.err" || {
+    test_fail "mocked flow did not fail with the upgrade-bypass error: $(cat "$TEST_TMP/release-guard.err")"
+    return 1
+  }
+  [[ ! -e $RELEASE_GUARD_PREFLIGHT_MARKER ]] || {
+    test_fail 'upgrade-bypass guard ran after preflight instead of before host mutation gates'
+    return 1
+  }
+
+  # Same-version repair/reconfigure remains allowed.
+  OPENFLARE_VERSION=v1.2.3
+  if ! ( run_mocked_release_guard_configure_flow ) >"$TEST_TMP/release-guard-same.out" \
+      2>"$TEST_TMP/release-guard-same.err"; then
+    test_fail "same-version installer rerun was blocked: $(cat "$TEST_TMP/release-guard-same.err")"
+    return 1
+  fi
+  unset RELEASE_GUARD_PREFLIGHT_MARKER
+
+  installer_usage | grep -Fq 'use the updater' || {
+    test_fail 'usage text does not direct release changes to the updater'
+    return 1
+  }
+  if installer_usage | grep -Fq -- '--force-reinstall'; then
+    test_fail 'usage text advertises an unsupported force-reinstall escape hatch'
+    return 1
+  fi
 }
 
 test_legacy_checkout_env_migration_imports_values_and_preserves_secrets() {
@@ -544,6 +693,7 @@ run_mocked_legacy_configure_migration() {
     fi
   }
   preflight_all() { :; }
+  installer_updater_exclusion_check() { :; }
   detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
   cloudflare_validate_and_verify() { :; }
   cloudflare_zone_records_ssl_hook() { :; }
@@ -1065,18 +1215,27 @@ test_acme_ca_renderer_rejects_non_managed_paths() {
 }
 
 test_preflight_ports_repeat_install_idempotency() {
-  test_begin 'port preflight tolerates same-project ownership without reconfigure and fails foreign owners'
+  test_begin 'port preflight covers edge and fixed loopback ports, tcp/udp, overrides, and ownership'
   local out="$TEST_TMP/ports-repeat.out"
   local err="$TEST_TMP/ports-repeat.err"
+  local port_log="$TEST_TMP/ports-checked.log"
+  local all_project_ports='0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp, 127.0.0.1:8787->8787/tcp, 127.0.0.1:8788->8788/tcp, 127.0.0.1:8080->8080/tcp, 127.0.0.1:15353->5353/tcp, 127.0.0.1:15353->5353/udp, 127.0.0.1:18080->8080/tcp, 127.0.0.1:15354->5353/tcp, 127.0.0.1:15354->5353/udp'
 
-  # Same-project ownership: ports 80/443 bound by the openflare-all-in-one
-  # compose project must not fail a plain repeat install (no --reconfigure).
+  # Same-project ownership tolerates a plain repeat install across the full
+  # published set. The worker-dns container port is 5353 even though its host
+  # port is 15353, and custom VRT/WORKERS_DNS ports are honored.
+  : >"$port_log"
   if ! (
     INSTALLER_RECONFIGURE=0
-    port_in_use() { return 0; }
+    VRT_PORT=18080
+    WORKERS_DNS_PORT=15354
+    port_in_use() {
+      printf '%s/%s\n' "$2" "$1" >>"$port_log"
+      return 0
+    }
     installer_controlled_docker() {
       if [[ ${1:-} == ps ]]; then
-        printf '0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp\n'
+        printf '%s\n' "$all_project_ports"
       fi
     }
     preflight_ports
@@ -1084,24 +1243,51 @@ test_preflight_ports_repeat_install_idempotency() {
     test_fail "same-project port ownership failed preflight: $(cat "$err")"
     return 1
   fi
+  for expected in tcp/80 tcp/443 tcp/8787 tcp/8788 tcp/18080 tcp/15354 udp/15354; do
+    grep -Fqx "$expected" "$port_log" || {
+      test_fail "preflight did not check $expected: $(cat "$port_log")"
+      return 1
+    }
+  done
 
-  # Foreign owner: no compose project binding — still fatal.
+  # Foreign owner of the fixed plane loopback port fails with the service and
+  # protocol in the error rather than waiting for compose up.
   if (
     INSTALLER_RECONFIGURE=0
-    port_in_use() { return 0; }
+    port_in_use() { [[ $1 == 8787 && $2 == tcp ]]; }
     installer_controlled_docker() { printf '\n'; }
     preflight_ports
   ) >"$out" 2>"$err"; then
-    test_fail 'foreign port owner unexpectedly passed preflight'
+    test_fail 'foreign plane port owner unexpectedly passed preflight'
     return 1
   fi
-  if ! grep -Fq 'E_PORT_BUSY' "$err"; then
-    test_fail "foreign port owner did not fail with E_PORT_BUSY: $(cat "$err")"
+  grep -Fq 'tcp/8787 required by plane is already in use' "$err" || {
+    test_fail "plane port conflict error is imprecise: $(cat "$err")"
     return 1
-  fi
+  }
 
-  # The project exists but does not publish the busy port — a foreign owner
-  # holds it, so preflight must still fail closed.
+  # UDP must be checked independently: tcp ownership/free state must not mask
+  # a foreign datagram socket on worker-dns.
+  if (
+    INSTALLER_RECONFIGURE=0
+    port_in_use() { [[ $1 == 15353 && $2 == udp ]]; }
+    installer_controlled_docker() {
+      if [[ ${1:-} == ps ]]; then
+        printf '127.0.0.1:15353->5353/tcp\n'
+      fi
+    }
+    preflight_ports
+  ) >"$out" 2>"$err"; then
+    test_fail 'foreign worker-dns udp owner unexpectedly passed preflight'
+    return 1
+  fi
+  grep -Fq 'udp/15353 required by worker-dns is already in use' "$err" || {
+    test_fail "worker-dns udp conflict error is imprecise: $(cat "$err")"
+    return 1
+  }
+
+  # The project existing but not publishing the busy port means the owner is
+  # foreign and remains fatal.
   if (
     INSTALLER_RECONFIGURE=0
     port_in_use() { return 0; }
@@ -1115,19 +1301,93 @@ test_preflight_ports_repeat_install_idempotency() {
     test_fail 'port owned outside the compose project unexpectedly passed preflight'
     return 1
   fi
-  if ! grep -Fq 'E_PORT_BUSY' "$err"; then
+  grep -Fq 'E_PORT_BUSY' "$err" || {
     test_fail "unpublished project port did not fail with E_PORT_BUSY: $(cat "$err")"
     return 1
-  fi
+  }
 
   # Free ports pass regardless of Docker state.
   if ! (
+    VRT_PORT=8080
+    WORKERS_DNS_PORT=15353
     port_in_use() { return 1; }
     preflight_ports
   ) >"$out" 2>"$err"; then
     test_fail "free ports failed preflight: $(cat "$err")"
     return 1
   fi
+}
+
+
+test_docker_engine_minimum_version() {
+  test_begin 'Docker preflight enforces Engine v23+ before compose version checks'
+  INSTALLER_TMPDIR="$TEST_TMP/docker-version-test"
+  mkdir -p "$INSTALLER_TMPDIR"
+
+  mock_docker_versioned() {
+    installer_controlled_docker() {
+      case ${1:-} in
+        info)
+          printf 'Server Version: %s\n' "$MOCK_ENGINE_FALLBACK"
+          ;;
+        version)
+          printf '%s\n' "$MOCK_ENGINE_VERSION"
+          ;;
+        compose)
+          printf 'Docker Compose version v2.24.0\n'
+          ;;
+      esac
+    }
+  }
+
+  if ! (
+    MOCK_ENGINE_VERSION=24.0.7
+    MOCK_ENGINE_FALLBACK=24.0.7
+    mock_docker_versioned
+    verify_docker_installation
+  ) 2>"$TEST_TMP/docker-version.err"; then
+    test_fail "Engine v24 was rejected: $(cat "$TEST_TMP/docker-version.err")"
+    return 1
+  fi
+
+  # If the formatted version query is empty, the daemon info output is a
+  # deterministic fallback rather than a capability guess.
+  if ! (
+    MOCK_ENGINE_VERSION=''
+    MOCK_ENGINE_FALLBACK=23.0.1
+    mock_docker_versioned
+    installer_controlled_docker() {
+      case ${1:-} in
+        info) printf 'Server Version: 23.0.1\n' ;;
+        version) printf '\n' ;;
+        compose) printf 'Docker Compose version v2.24.0\n' ;;
+      esac
+    }
+    verify_docker_installation
+  ) 2>"$TEST_TMP/docker-version-fallback.err"; then
+    test_fail "Engine v23 fallback was rejected: $(cat "$TEST_TMP/docker-version-fallback.err")"
+    return 1
+  fi
+
+  for bad_version in 20.10.24 garbage; do
+    if (
+      installer_controlled_docker() {
+        case ${1:-} in
+          info) printf 'Server Version: %s\n' "$bad_version" ;;
+          version) printf '%s\n' "$bad_version" ;;
+          compose) printf 'Docker Compose version v2.24.0\n' ;;
+        esac
+      }
+      verify_docker_installation
+    ) 2>"$TEST_TMP/docker-version-bad.err"; then
+      test_fail "Docker Engine version unexpectedly accepted: $bad_version"
+      return 1
+    fi
+    grep -Fq 'E_DOCKER_ENGINE' "$TEST_TMP/docker-version-bad.err" || {
+      test_fail "bad Engine version $bad_version did not fail with E_DOCKER_ENGINE: $(cat "$TEST_TMP/docker-version-bad.err")"
+      return 1
+    }
+  done
 }
 
 test_compose_controlled_environment() {
@@ -1259,6 +1519,7 @@ test_integration_gap_fails_closed() {
 run_mocked_full_dry_run() {
   preflight_platform_gate() { :; }
   preflight_all() { :; }
+  installer_updater_exclusion_check() { :; }
   detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
   cloudflare_validate_and_verify() { :; }
   cloudflare_zone_records_ssl_hook() { :; }
@@ -1270,6 +1531,7 @@ run_mocked_full_dry_run() {
 test_full_dry_run_enumerates_integration_gaps() {
   test_begin 'full dry-run enumerates integration gaps instead of pretending success'
   set_valid_inputs
+  use_isolated_install_paths full-dry-run
   INSTALLER_STAGE=install
   INSTALLER_DRY_RUN=1
   OPENFLARE_INSTALLER_RELEASE_TAG=dev
@@ -1303,6 +1565,13 @@ test_full_dry_run_enumerates_integration_gaps() {
       return 1
     fi
   done
+
+  # The dry-run promise is no host changes: the full rehearsal must not
+  # leave even an empty config root (or a lock inside it) behind.
+  [[ ! -e $OPENFLARE_CONFIG_ROOT ]] || {
+    test_fail "full dry-run mutated the host: $OPENFLARE_CONFIG_ROOT exists"
+    return 1
+  }
 }
 
 
@@ -2337,73 +2606,166 @@ test_cloudflare_dns_probe_propagation_polling() {
   fi
 }
 
-test_install_lock_concurrency_and_stale_reclaim() {
-  test_begin 'install lock blocks live holders and reclaims stale locks'
-  use_isolated_install_paths locktest
-  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+run_mocked_updater_active_configure_flow() {
+  command_exists() { [[ $1 == docker ]]; }
+  preflight_platform_gate() { :; }
+  preflight_all() { :; }
+  compose_container_for_service() {
+    [[ $1 == updater ]] && printf 'updater-ctr\n' || printf '\n'
+  }
+  installer_controlled_docker() {
+    case ${1:-} in
+      inspect) printf 'running\n' ;;
+      exec) printf 'ACTIVE|RUNNING|job123|v1.2.4\n' ;;
+    esac
+  }
+  detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
+  cloudflare_validate_and_verify() { :; }
+  cloudflare_zone_records_ssl_hook() { :; }
+  ensure_exact_release_checkout() { :; }
+  installer_main --non-interactive --dry-run --stage configure
+}
 
-  # A lock held by a live process must fail the acquisition. The lock is a
-  # single file whose content is the holder pid, published atomically by the
-  # hard link claim.
-  printf '%s\n' "$$" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
-  expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
+test_updater_exclusion_active_interrupted_and_unknown() {
+  test_begin 'installer excludes active updater jobs and fails closed when updater state is unknown'
 
-  # A lock whose pid is gone must be reclaimed and acquired.
-  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock"
-  if ! ( installer_acquire_install_lock ) 2>"$TEST_TMP/lock.err"; then
-    test_fail "stale lock was not reclaimed: $(cat "$TEST_TMP/lock.err")"
+  # No updater container in the fixed project means there is no actor that can
+  # be mutating this checkout/env/compose state.
+  if ! (
+    command_exists() { [[ $1 == docker ]]; }
+    compose_container_for_service() { printf '\n'; }
+    installer_updater_exclusion_check
+  ) 2>"$TEST_TMP/updater-none.err"; then
+    test_fail "missing updater container blocked the installer: $(cat "$TEST_TMP/updater-none.err")"
     return 1
   fi
-  [[ -f $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
-    test_fail 'lock file missing after acquire'
-    return 1
-  }
 
-  # The cleanup path releases the lock file. INSTALLER_TMPDIR is saved
-  # and blanked because the shared harness temp root must survive the test.
-  INSTALLER_LOCK_DIR="$OPENFLARE_CONFIG_ROOT/.install.lock"
-  local saved_tmpdir=$INSTALLER_TMPDIR
-  INSTALLER_TMPDIR=''
-  installer_cleanup
-  INSTALLER_TMPDIR=$saved_tmpdir
-  INSTALLER_LOCK_DIR=''
-  [[ ! -e $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
-    test_fail 'installer_cleanup did not release the install lock'
-    return 1
-  }
-
-  # Concurrent acquisition: exactly one claimant may win even when several
-  # enter at once. The atomic hard-link publish leaves no window in which a
-  # peer observes a lock without its owner pid.
-  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
-  local racer winner_count=0 i
-  for i in 1 2 3 4; do
-    (
-      if installer_acquire_install_lock 2>/dev/null; then
-        printf 'won' >"$TEST_TMP/race.$i"
-      fi
-    ) &
-  done
-  wait
-  for i in 1 2 3 4; do
-    [[ -f $TEST_TMP/race.$i ]] && winner_count=$((winner_count + 1))
-    rm -f -- "$TEST_TMP/race.$i"
-  done
-  [[ $winner_count == 1 ]] || {
-    test_fail "expected exactly one lock winner among concurrent claimants, got $winner_count"
-    return 1
-  }
-  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
-
-  # The pre-hardening directory layout is reclaimed rather than fatal.
-  mkdir -p "$OPENFLARE_CONFIG_ROOT/.install.lock"
-  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
-  if ! ( installer_acquire_install_lock ) 2>"$TEST_TMP/locklegacy.err"; then
-    test_fail "legacy directory lock was not reclaimed: $(cat "$TEST_TMP/locklegacy.err")"
+  # A running container whose status API reports no active job is safe to
+  # proceed. The state query is a function seam; the docker-exec shape is
+  # tested separately below.
+  if ! (
+    command_exists() { [[ $1 == docker ]]; }
+    compose_container_for_service() { printf 'updater-ctr\n'; }
+    installer_controlled_docker() {
+      [[ ${1:-} == inspect ]] && printf 'running\n'
+    }
+    updater_query_job_state() { printf 'INACTIVE\n'; }
+    installer_updater_exclusion_check
+  ) 2>"$TEST_TMP/updater-inactive.err"; then
+    test_fail "inactive updater blocked the installer: $(cat "$TEST_TMP/updater-inactive.err")"
     return 1
   fi
-  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
 
+  for state_line in \
+    'ACTIVE|RUNNING|job123|v1.2.4' \
+    'ACTIVE|QUEUED|job124|v1.2.4'; do
+    if (
+      command_exists() { [[ $1 == docker ]]; }
+      compose_container_for_service() { printf 'updater-ctr\n'; }
+      installer_controlled_docker() {
+        [[ ${1:-} == inspect ]] && printf 'running\n'
+      }
+      updater_query_job_state() { printf '%s\n' "$state_line"; }
+      installer_updater_exclusion_check
+    ) 2>"$TEST_TMP/updater-active.err"; then
+      test_fail "active updater state unexpectedly passed: $state_line"
+      return 1
+    fi
+    grep -Fq 'E_UPDATER_ACTIVE' "$TEST_TMP/updater-active.err" || {
+      test_fail "active updater state did not fail with E_UPDATER_ACTIVE: $(cat "$TEST_TMP/updater-active.err")"
+      return 1
+    }
+  done
+
+  if (
+    command_exists() { [[ $1 == docker ]]; }
+    compose_container_for_service() { printf 'updater-ctr\n'; }
+    installer_controlled_docker() {
+      [[ ${1:-} == inspect ]] && printf 'running\n'
+    }
+    updater_query_job_state() { printf 'INTERRUPTED|job125|v1.2.4\n'; }
+    installer_updater_exclusion_check
+  ) 2>"$TEST_TMP/updater-interrupted.err"; then
+    test_fail 'unacknowledged interrupted updater job unexpectedly passed'
+    return 1
+  fi
+  grep -Fq 'E_UPDATER_INTERRUPTED' "$TEST_TMP/updater-interrupted.err" || {
+    test_fail "interrupted updater job did not fail with E_UPDATER_INTERRUPTED: $(cat "$TEST_TMP/updater-interrupted.err")"
+    return 1
+  }
+
+  # Unknown state is fail-closed in both probe-failure and malformed-output
+  # shapes; there is no interactive override for a state the installer cannot
+  # truthfully classify.
+  for failure_shape in probe-fails probe-empty probe-garbage restarting; do
+    if (
+      command_exists() { [[ $1 == docker ]]; }
+      compose_container_for_service() { printf 'updater-ctr\n'; }
+      installer_controlled_docker() {
+        if [[ $failure_shape == restarting ]]; then
+          printf 'restarting\n'
+        else
+          printf 'running\n'
+        fi
+      }
+      case $failure_shape in
+        probe-fails) updater_query_job_state() { return 2; } ;;
+        probe-empty) updater_query_job_state() { printf '\n'; } ;;
+        probe-garbage) updater_query_job_state() { printf 'not-a-state\n'; } ;;
+        *) updater_query_job_state() { printf 'INACTIVE\n'; } ;;
+      esac
+      installer_updater_exclusion_check
+    ) 2>"$TEST_TMP/updater-unknown.err"; then
+      test_fail "unknown updater state unexpectedly passed: $failure_shape"
+      return 1
+    fi
+    grep -Fq 'E_UPDATER_STATE_UNKNOWN' "$TEST_TMP/updater-unknown.err" || {
+      test_fail "unknown updater state $failure_shape did not fail closed: $(cat "$TEST_TMP/updater-unknown.err")"
+      return 1
+    }
+  done
+
+  # The real query enters the updater container and uses the container-local
+  # secret file. It must never serialize a host-side token into docker argv.
+  local docker_args="$TEST_TMP/updater-docker-exec.args"
+  if ! (
+    installer_controlled_docker() {
+      printf '%s\n' "$*" >"$docker_args"
+      printf 'INACTIVE\n'
+    }
+    updater_query_job_state updater-ctr >/dev/null
+  ); then
+    test_fail 'updater query wrapper failed with mocked docker exec'
+    return 1
+  fi
+  assert_eq exec "$(sed -n '1p' "$docker_args")" 'updater query uses docker exec' || return 1
+  assert_eq updater-ctr "$(sed -n '2p' "$docker_args")" 'updater query targets the updater container' || return 1
+  assert_eq node "$(sed -n '3p' "$docker_args")" 'updater query uses node' || return 1
+  assert_eq -e "$(sed -n '4p' "$docker_args")" 'updater query passes an eval script' || return 1
+  grep -Fq '/run/secrets/openflare_updater_token' "$docker_args" || {
+    test_fail 'updater probe does not read the container-local token secret'
+    return 1
+  }
+  if grep -Fq 'updater-secret-value-0123456789' "$docker_args"; then
+    test_fail 'updater token value leaked into docker exec argv'
+    return 1
+  fi
+
+  # Flow integration negative control: without the post-preflight hook this
+  # same mocked configure rehearsal would continue, so E_UPDATER_ACTIVE proves
+  # installer_main actually performs the exclusion check before mutations.
+  set_valid_inputs
+  use_isolated_install_paths updater-flow
+  if ( run_mocked_updater_active_configure_flow ) >"$TEST_TMP/updater-flow.out" \
+      2>"$TEST_TMP/updater-flow.err"; then
+    test_fail 'installer flow unexpectedly proceeded during an active updater job'
+    return 1
+  fi
+  grep -Fq 'E_UPDATER_ACTIVE' "$TEST_TMP/updater-flow.err" || {
+    test_fail "installer flow did not surface the active-updater error: $(cat "$TEST_TMP/updater-flow.err")"
+    return 1
+  }
+  set_valid_inputs
 }
 
 test_compose_wait_state_machine() {
@@ -2489,6 +2851,8 @@ test_compose_wait_state_machine() {
 
 test_compose_feature_removal_and_traefik_recreate() {
   test_begin 'disabled feature containers are removed and static change force-recreates traefik'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
   use_isolated_install_paths featremove
 
   # P1-6: disabling a feature must stop its running container even though the
@@ -2702,34 +3066,81 @@ test_installer_forces_deterministic_locale() {
 }
 
 test_release_checkout_normalizes_permissions() {
-  test_begin 'exact release checkout normalizes umask-077 permissions for containers'
+  test_begin 'checkout permission normalization covers git-tracked content only and never untracked secrets'
   # The installer runs with umask 077, so a fresh git clone leaves files
   # mode 600 and directories 700. Non-root container users (worker-dns et
-  # al.) bind-mount checkout content and fail with permission denied — only
-  # visible on a real host because every test harness runs with umask 022.
-  local fn
-  fn=$(sed -n '/release_checkout_exact_tag_or_die()/,/^}/p' "$INSTALLER_ROOT/install/lib/release.sh")
-  # Behavioral: a file cloned under umask 077 must end up group/other
-  # readable after the normalization the checkout path applies.
-  local probe=$TEST_TMP/perm-probe
-  mkdir -p "$probe"
-  (umask 077; printf 'x\n' >"$probe/file"; mkdir "$probe/dir")
-  chmod -R a+rX "$probe"
-  local mode_file mode_dir
-  mode_file=$(file_mode "$probe/file")
-  mode_dir=$(file_mode "$probe/dir")
-  [[ $mode_file == 644 && $mode_dir == 755 ]] || {
-    test_fail "a+rX normalization yields file=$mode_file dir=$mode_dir, want 644/755"
+  # al.) bind-mount checkout content and fail with permission denied. But
+  # the checkout is not exclusively public content: legacy migrations leave
+  # an untracked mode-0600 .env with master secrets and untracked
+  # .aio-config/secrets material inside it. Normalization must reach every
+  # tracked file and its parent directories while leaving untracked content
+  # byte-for-byte untouched.
+  use_isolated_install_paths permnorm
+  INSTALLER_TMPDIR="$TEST_TMP/permnorm-work"
+  mkdir -p "$INSTALLER_TMPDIR"
+  git init -q "$OPENFLARE_INSTALL_DIR"
+
+  (
+    umask 077
+    mkdir -p "$OPENFLARE_INSTALL_DIR/nested/deep"
+    printf 'public\n' >"$OPENFLARE_INSTALL_DIR/tracked.txt"
+    printf 'public\n' >"$OPENFLARE_INSTALL_DIR/nested/name with space.txt"
+    printf 'public\n' >"$OPENFLARE_INSTALL_DIR/nested/deep/tracked.sh"
+    chmod 700 "$OPENFLARE_INSTALL_DIR/nested/deep/tracked.sh"
+    printf 'master-secret\n' >"$OPENFLARE_INSTALL_DIR/.env"
+    chmod 600 "$OPENFLARE_INSTALL_DIR/.env"
+    mkdir -p "$OPENFLARE_INSTALL_DIR/.aio-config/secrets"
+    printf 'postgresql://secret\n' >"$OPENFLARE_INSTALL_DIR/.aio-config/secrets/database_url"
+    chmod 600 "$OPENFLARE_INSTALL_DIR/.aio-config/secrets/database_url"
+  )
+  # A tracked symlink into untracked secret material must not become a chmod
+  # vector: symlinks carry no permission bits of their own.
+  ln -s .env "$OPENFLARE_INSTALL_DIR/tracked-link"
+  git -C "$OPENFLARE_INSTALL_DIR" add tracked.txt 'nested/name with space.txt' nested/deep/tracked.sh tracked-link
+  git -C "$OPENFLARE_INSTALL_DIR" -c user.name=Test -c user.email=test@example.com commit -qm fixture
+
+  release_normalize_checkout_permissions_or_die
+
+  assert_eq 644 "$(file_mode "$OPENFLARE_INSTALL_DIR/tracked.txt")" 'tracked file is world-readable' || return 1
+  assert_eq 644 "$(file_mode "$OPENFLARE_INSTALL_DIR/nested/name with space.txt")" 'tracked file with whitespace in its name is world-readable' || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_INSTALL_DIR/nested/deep/tracked.sh")" 'tracked executable keeps its execute bit' || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_INSTALL_DIR/nested")" 'tracked parent directory is traversable' || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_INSTALL_DIR/nested/deep")" 'nested tracked parent directory is traversable' || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_INSTALL_DIR")" 'checkout top-level directory is traversable' || return 1
+  assert_eq 600 "$(file_mode "$OPENFLARE_INSTALL_DIR/.env")" 'untracked secret env keeps mode 0600' || return 1
+  assert_eq 700 "$(file_mode "$OPENFLARE_INSTALL_DIR/.aio-config")" 'untracked secret directory is not opened' || return 1
+  assert_eq 700 "$(file_mode "$OPENFLARE_INSTALL_DIR/.aio-config/secrets")" 'untracked nested secret directory is not opened' || return 1
+  assert_eq 600 "$(file_mode "$OPENFLARE_INSTALL_DIR/.aio-config/secrets/database_url")" 'untracked database_url secret keeps mode 0600' || return 1
+  [[ -L $OPENFLARE_INSTALL_DIR/tracked-link ]] || {
+    test_fail 'tracked symlink was replaced during normalization'
     return 1
   }
+
+  # Enumeration failure is fail-closed: a non-checkout must die rather than
+  # fall back to any recursive normalization.
+  local not_a_repo="$TEST_TMP/permnorm-not-a-repo"
+  mkdir -p "$not_a_repo"
+  printf 'secret\n' >"$not_a_repo/untracked-secret"
+  chmod 600 "$not_a_repo/untracked-secret"
+  local saved_install_dir=$OPENFLARE_INSTALL_DIR
+  OPENFLARE_INSTALL_DIR=$not_a_repo
+  expect_failure_with 'E_CHECKOUT' release_normalize_checkout_permissions_or_die || return 1
+  OPENFLARE_INSTALL_DIR=$saved_install_dir
+  assert_eq 600 "$(file_mode "$not_a_repo/untracked-secret")" 'failed enumeration changed no permissions' || return 1
+
   # Static contract: the normalization must run inside the checkout flow
-  # after the exact tag checkout completes.
+  # after the exact tag checkout completes, and no recursive chmod fallback
+  # may survive anywhere in the release module.
   local flow
   flow=$(sed -n '/release_fetch_tag_or_die/,/exact release checkout ready/p' "$INSTALLER_ROOT/install/lib/release.sh")
-  [[ $flow == *'chmod -R a+rX'* ]] || {
-    test_fail 'checkout flow does not normalize permissions with chmod -R a+rX'
+  [[ $flow == *'release_normalize_checkout_permissions_or_die'* ]] || {
+    test_fail 'checkout flow does not invoke the tracked-only permission normalization'
     return 1
   }
+  if grep -q 'chmod -R' "$INSTALLER_ROOT/install/lib/release.sh"; then
+    test_fail 'release module still contains a recursive chmod'
+    return 1
+  fi
 }
 
 test_exact_release_checkout() {
@@ -2758,7 +3169,13 @@ test_exact_release_checkout() {
   assert_eq one "$(cat "$checkout/file.txt")" 'tag content checked out' || return 1
 
   printf 'untracked\n' >"$checkout/untrusted-artifact"
+  chmod 600 "$checkout/untrusted-artifact"
   ensure_exact_release_checkout
+  # The repeat-install normalization pass must open up tracked content for
+  # non-root container users while leaving the untracked artifact exactly as
+  # restrictive as the operator left it.
+  assert_eq 644 "$(file_mode "$checkout/file.txt")" 'tracked checkout file is world-readable after repeat install' || return 1
+  assert_eq 600 "$(file_mode "$checkout/untrusted-artifact")" 'untracked artifact keeps mode 0600 after repeat install' || return 1
 
   printf 'dirty\n' >"$checkout/file.txt"
   expect_failure_with 'E_CHECKOUT_DIRTY' ensure_exact_release_checkout || return 1
@@ -2777,6 +3194,25 @@ test_exact_release_checkout() {
   release_verify_remote_or_die
   git -C "$http_checkout" remote set-url origin ssh://git@git.example.com/becool/openflare-control.git
   release_verify_remote_or_die
+
+  # A source-shaped non-git directory is treated as interrupted-clone evidence
+  # and gets precise manual remediation; the installer never auto-deletes it.
+  local partial="$TEST_TMP/partial-clone"
+  mkdir -p "$partial/scripts" "$partial/apps"
+  printf 'compose\n' >"$partial/docker-compose.all-in-one.yml"
+  printf 'operator-data\n' >"$partial/keep-me"
+  OPENFLARE_INSTALL_DIR=$partial
+  expect_failure_with 'E_CHECKOUT_INCOMPLETE' ensure_exact_release_checkout || return 1
+  expect_failure_with 'move/remove the directory yourself' ensure_exact_release_checkout || return 1
+  assert_eq operator-data "$(cat "$partial/keep-me")" 'partial clone contents were not mutated' || return 1
+
+  # A corrupt .git is the other interrupted-clone shape and must fail before
+  # any checkout mutation attempt.
+  local corrupt="$TEST_TMP/corrupt-clone"
+  mkdir -p "$corrupt/.git"
+  printf 'corrupt\n' >"$corrupt/.git/HEAD"
+  OPENFLARE_INSTALL_DIR=$corrupt
+  expect_failure_with 'E_CHECKOUT_INCOMPLETE' ensure_exact_release_checkout || return 1
 }
 
 
@@ -3040,6 +3476,210 @@ test_edge_postcheck_hairpin_fallback_is_explicit() {
     test_fail 'origin-local probe worker HTTPS request missing'; return 1; }
 }
 
+test_plane_api_base_is_loopback_only() {
+  test_begin 'plane API base override is loopback-only and never carries the admin token elsewhere'
+  # Every plane probe request attaches SECRET_PLANE_ADMIN_TOKEN as a bearer
+  # credential, and the installer advises sudo -E — so a base URL surviving
+  # in the operator environment is a token exfiltration vector unless it is
+  # pinned to loopback. The mock-server contract used throughout the edge
+  # post-check tests (127.0.0.1) must keep working.
+  setup_edge_postcheck_mocks
+  : >"$TEST_TMP/plane-base-urls.log"
+
+  plane_probe_with_base() (
+    INSTALLER_PLANE_API_BASE=$1
+    edge_plane_api_request GET /api/v1/teams
+  )
+
+  local base
+  for base in \
+    'http://evil.example.com' \
+    'http://127.0.0.1@evil.example.com' \
+    'http://169.254.169.254/latest/meta-data' \
+    'http://127.0.0.1.evil.example.com' \
+    '127.0.0.1:8787'; do
+    expect_failure_with 'E_PLANE_API_BASE' plane_probe_with_base "$base" || return 1
+  done
+  # The rejection happens before curl is even invoked: the mock edge_curl
+  # logs every request it sees, and it must have seen none.
+  [[ ! -s $EDGE_MOCK_LOG ]] || {
+    test_fail "a rejected base still reached curl: $(cat "$EDGE_MOCK_LOG")"
+    return 1
+  }
+
+  (
+    edge_curl() {
+      local arg last=''
+      for arg in "$@"; do last=$arg; done
+      printf '%s\n' "$last" >>"$TEST_TMP/plane-base-urls.log"
+      printf '200'
+    }
+    INSTALLER_PLANE_API_BASE='http://127.0.0.1:8787' edge_plane_api_request GET /api/v1/teams >/dev/null
+    INSTALLER_PLANE_API_BASE='http://localhost:9999' edge_plane_api_request GET /api/v1/teams >/dev/null
+    INSTALLER_PLANE_API_BASE='http://[::1]:8787' edge_plane_api_request GET /api/v1/teams >/dev/null
+    INSTALLER_PLANE_API_BASE='http://LOCALHOST:8787' edge_plane_api_request GET /api/v1/teams >/dev/null
+  ) 2>"$TEST_TMP/plane-base-accept.err" || {
+    test_fail "loopback base rejected: $(cat "$TEST_TMP/plane-base-accept.err")"
+    return 1
+  }
+  assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://127.0.0.1:8787/api/v1/teams' || return 1
+  assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://localhost:9999/api/v1/teams' || return 1
+  assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://[::1]:8787/api/v1/teams' || return 1
+  assert_file_line "$TEST_TMP/plane-base-urls.log" 'http://LOCALHOST:8787/api/v1/teams' || return 1
+  unset -f plane_probe_with_base
+}
+
+start_installer_named_lock_holder() {
+  # Positive install.sh identity can only be tested where /proc exposes the
+  # holder cmdline. On macOS and other /proc-less development hosts there is
+  # no portable way to distinguish a live installer from any other process;
+  # production deliberately treats that as ambiguous and fails closed, so
+  # the harness shell itself is sufficient: it is a live owned process, and the
+  # missing cmdline evidence must fail closed as ambiguous.
+  if [[ ! -r /proc/1/cmdline ]]; then
+    INSTALLER_HOLDER_PID=$$
+    return 0
+  fi
+  local dir="$TEST_TMP/installer-lock-holder"
+  mkdir -p "$dir"
+  cat >"$dir/install.sh" <<'EOF'
+#!/usr/bin/env bash
+while :; do
+  sleep 1
+done
+EOF
+  chmod 755 "$dir/install.sh"
+  "$dir/install.sh" >/dev/null 2>&1 &
+  INSTALLER_HOLDER_PID=$!
+}
+
+stop_installer_named_lock_holder() {
+  local pid=$1
+  # The shell may already have reaped a fast-exiting child by the time cleanup
+  # runs; waiting here is therefore not portable. SIGTERM is sufficient for
+  # the bounded helper process. The harness shell is the no-/proc sentinel.
+  [[ $pid == $$ ]] && return 0
+  kill "$pid" 2>/dev/null || true
+}
+
+test_dry_run_install_lock_is_read_only() {
+  test_begin 'dry-run install lock check creates nothing and still reports live contention'
+  use_isolated_install_paths drylock
+
+  if ! (
+    INSTALLER_DRY_RUN=1
+    installer_acquire_install_lock
+  ) 2>"$TEST_TMP/drylock-fresh.err"; then
+    test_fail "dry-run lock check failed on a fresh host: $(cat "$TEST_TMP/drylock-fresh.err")"
+    return 1
+  fi
+  [[ ! -e $OPENFLARE_CONFIG_ROOT ]] || {
+    test_fail 'dry-run lock acquisition created the config root on a fresh host'
+    return 1
+  }
+
+  # A live holder whose cmdline is install.sh is contention under both the
+  # current file layout and the legacy directory layout. On hosts without
+  # /proc the same live pid is ambiguous and must still fail closed.
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  local holder_pid
+  start_installer_named_lock_holder
+  holder_pid=$INSTALLER_HOLDER_PID
+  printf '%s\n' "$holder_pid" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+  INSTALLER_DRY_RUN=1
+  expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || {
+    stop_installer_named_lock_holder "$holder_pid"
+    return 1
+  }
+
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  printf '%s\n' "$holder_pid" >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || {
+    stop_installer_named_lock_holder "$holder_pid"
+    return 1
+  }
+  stop_installer_named_lock_holder "$holder_pid"
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  rmdir -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+
+  # A stale lock neither blocks the rehearsal nor gets reclaimed: read-only
+  # means the dead lock is exactly where the failed run left it.
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+  if ! (
+    INSTALLER_DRY_RUN=1
+    installer_acquire_install_lock
+  ) 2>"$TEST_TMP/drylock-stale.err"; then
+    test_fail "dry-run was blocked by a stale lock: $(cat "$TEST_TMP/drylock-stale.err")"
+    return 1
+  fi
+  [[ -f $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
+    test_fail 'dry-run reclaimed the stale lock instead of treating it as read-only'
+    return 1
+  }
+  assert_eq 999999 "$(cat "$OPENFLARE_CONFIG_ROOT/.install.lock")" 'stale lock content unchanged by dry-run' || return 1
+  INSTALLER_DRY_RUN=0
+}
+
+test_install_lock_concurrency_and_stale_reclaim() {
+  test_begin 'install lock validates holder identity, blocks live installers, and reclaims stale locks'
+  use_isolated_install_paths locktest
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+
+  # Classification is deterministic: malformed/dead pids are stale, missing
+  # cmdline evidence is ambiguous fail-closed, and a non-installer live Linux
+  # process is foreign pid reuse rather than contention.
+  assert_eq stale "$(installer_lock_pid_state garbage)" 'malformed pid is stale' || return 1
+  assert_eq stale "$(installer_lock_pid_state 999999)" 'dead pid is stale' || return 1
+  if [[ -r /proc/1/cmdline ]]; then
+    sleep 20 & local foreign_pid=$!
+    assert_eq foreign "$(installer_lock_pid_state "$foreign_pid")" 'sleep process is foreign' || return 1
+    kill "$foreign_pid" 2>/dev/null || true
+  else
+    assert_eq ambiguous "$(installer_lock_pid_state "$$")" 'live pid without /proc evidence is ambiguous' || return 1
+  fi
+
+  # Live fail-closed contention is preserved under either cmdline ambiguity
+  # (portable assertion here) or positive installer identity on Linux.
+  printf '%s\n' "$$" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+  if [[ -r /proc/1/cmdline ]]; then
+    # The harness is not install.sh on Linux, so it is reclaimed there; use a
+    # bounded shell whose argv positively contains install.sh.
+    local dir="$TEST_TMP/installer-lock-holder"
+    mkdir -p "$dir"
+    printf '#!/usr/bin/env bash\nwhile :; do sleep 1; done\n' >"$dir/install.sh"
+    chmod 755 "$dir/install.sh"
+    "$dir/install.sh" & local holder_pid=$!
+    printf '%s\n' "$holder_pid" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+    expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
+    kill "$holder_pid" 2>/dev/null || true
+  else
+    expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
+  fi
+
+  # Dead and foreign pid-reuse artifacts are reclaimed; cleanup releases the
+  # resulting lock.
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock"
+  installer_acquire_install_lock
+  INSTALLER_LOCK_DIR="$OPENFLARE_CONFIG_ROOT/.install.lock"
+  local saved_tmpdir=$INSTALLER_TMPDIR
+  INSTALLER_TMPDIR=''
+  installer_cleanup
+  INSTALLER_TMPDIR=$saved_tmpdir
+  INSTALLER_LOCK_DIR=''
+  [[ ! -e $OPENFLARE_CONFIG_ROOT/.install.lock ]] || {
+    test_fail 'installer_cleanup did not release the install lock'
+    return 1
+  }
+
+  # Legacy directory layout is reclaimed rather than fatal.
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  printf '%s\n' '999999' >"$OPENFLARE_CONFIG_ROOT/.install.lock/pid"
+  installer_acquire_install_lock
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
+  INSTALLER_LOCK_DIR=''
+}
+
 main() {
   test_cli_precedence
   test_validation_and_normalization
@@ -3048,6 +3688,7 @@ main() {
   test_atomic_writes
   test_dotenv_secret_preservation
   test_reconfigure_fallback_and_precedence
+  test_release_upgrade_bypass_guard
   test_legacy_checkout_env_migration_imports_values_and_preserves_secrets
   test_legacy_checkout_env_migration_precedence
   test_legacy_checkout_env_migration_feeds_missing_inputs_before_prompt
@@ -3063,6 +3704,7 @@ main() {
   test_edge_certificate_structural_san_matching
   test_acme_ca_renderer_rejects_non_managed_paths
   test_preflight_ports_repeat_install_idempotency
+  test_docker_engine_minimum_version
   test_compose_controlled_environment
   test_compose_up_bounded_wait
   test_integration_gap_fails_closed
@@ -3087,7 +3729,10 @@ main() {
   test_edge_postcheck_unknown_exact_certificate_fails_closed
   test_edge_postcheck_residual_cleanup_warning_is_explicit
   test_edge_postcheck_hairpin_fallback_is_explicit
+  test_plane_api_base_is_loopback_only
+  test_dry_run_install_lock_is_read_only
   test_install_lock_concurrency_and_stale_reclaim
+  test_updater_exclusion_active_interrupted_and_unknown
   test_compose_wait_state_machine
   test_compose_feature_removal_and_traefik_recreate
   test_dry_run_never_chowns_secret_files

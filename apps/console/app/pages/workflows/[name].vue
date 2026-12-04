@@ -191,13 +191,13 @@ async function sendAction(verb: string) {
     <Teleport to="body">
       <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
         <div class="dlg" role="dialog" style="width: 460px">
-          <div style="padding: 16px 18px; border-bottom: 1px solid var(--b1); font-weight: 600">New instance of {{ wf.name }}</div>
-          <form style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitCreate">
-            <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+          <div class="dlg-h">New instance of {{ wf.name }}</div>
+          <form class="dlg-body" @submit.prevent="submitCreate">
+            <label>
               <span class="muted">Params (JSON)</span>
               <textarea v-model="instanceParams" rows="6" class="mono" spellcheck="false" />
             </label>
-            <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">Cancel</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Start instance</UiButton>
             </div>
