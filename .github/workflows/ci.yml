@@ -363,11 +363,11 @@ jobs:
           set -euo pipefail
           base="https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/$(uname -m)"
           work=$(mktemp -d)
-          for f in runsc runsc.sha512 containerd-shim-runsc-v1 containerd-shim-runsc-v1.sha512; do
+          for f in gvisor.tar.bz2 gvisor.tar.bz2.sha512; do
             curl -fsSL --retry 3 -o "$work/$f" "$base/$f"
           done
-          (cd "$work" && sha512sum -c runsc.sha512 -c containerd-shim-runsc-v1.sha512)
-          sudo install -m 0755 "$work/runsc" "$work/containerd-shim-runsc-v1" /usr/local/bin/
+          (cd "$work" && sha512sum -c gvisor.tar.bz2.sha512)
+          sudo tar -xjf "$work/gvisor.tar.bz2" -C /usr/local/bin
           sudo /usr/local/bin/runsc install
           sudo systemctl restart docker
           docker info --format '{{json .Runtimes}}' | tee /dev/stderr | grep -q '"runsc"'
