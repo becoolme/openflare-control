@@ -96,14 +96,14 @@ function toolDefinitions() {
     {
       name: 'execute',
       description:
-        'Execute JavaScript against the OpenFlare management API. Provide JavaScript evaluating to an async arrow function. Inside it, call openflare.request({ method, path, query, body }). path must begin /api/v1/. Authorization is injected by the server and never exposed to your code. Optional cell_id and team_id are available as variables when supplied.',
+        'Execute JavaScript against the OpenFlare management API. Provide JavaScript evaluating to an async arrow function. Inside it, call await openflare.request({ method, path, query, body }). path must begin /api/v1/. Authorization is injected by the server and never exposed to your code. Optional cell_id and team_id are available as variables when supplied.',
       inputSchema: {
         type: 'object',
         properties: {
           code: {
             type: 'string',
             description:
-              'Async arrow function such as async () => openflare.request({ method: "GET", path: "/api/v1/cells" })',
+              'Async arrow function such as async () => await openflare.request({ method: "GET", path: "/api/v1/cells" })',
           },
           cell_id: { type: 'string', description: 'Optional cell id exposed to code as cell_id.' },
           team_id: { type: 'string', description: 'Optional team id exposed to code as team_id.' },

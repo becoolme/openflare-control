@@ -55,6 +55,92 @@ describe('QuickJS MCP sandbox', () => {
     expect(result).toBe(42)
   })
 
+  it('supports sequential and concurrent management request promises', async () => {
+    const paths: string[] = []
+    const result = await runInQuickJsSandbox({
+      code: `async () => {
+        const first = await openflare.request({ method: 'GET', path: '/first' })
+        const second = await openflare.request({ method: 'GET', path: '/second' })
+        const concurrent = await Promise.all([
+          openflare.request({ method: 'GET', path: '/third' }),
+          openflare.request({ method: 'GET', path: '/fourth' }),
+        ])
+        return [first.body, second.body, ...concurrent.map((entry) => entry.body)]
+      }`,
+      timeoutMs: 1000,
+      openflareRequest: async (request) => {
+        paths.push(request.path)
+        await new Promise((resolve) => setTimeout(resolve, 2))
+        return { status: 200, ok: true, headers: {}, body: request.path }
+      },
+    })
+    expect(result).toEqual(['/first', '/second', '/third', '/fourth'])
+    expect(paths.sort()).toEqual(['/first', '/fourth', '/second', '/third'])
+  })
+
+  it('cleans up fire-and-forget management requests before disposal', async () => {
+    let calls = 0
+    const result = await runInQuickJsSandbox({
+      code: 'async () => { for (let i = 0; i < 8; i++) void openflare.request({ method: "GET", path: "/fire" }); return "done" }',
+      timeoutMs: 1000,
+      openflareRequest: async () => {
+        calls += 1
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return { status: 200, ok: true, headers: {}, body: 'ok' }
+      },
+    })
+    expect(result).toBe('done')
+    expect(calls).toBe(8)
+  })
+
+  it('supports repeated and concurrent independent sandbox executions', async () => {
+    const run = (index: number) =>
+      runInQuickJsSandbox({
+        code: `async () => {
+          const first = await openflare.request({ method: 'GET', path: '/one' })
+          const second = await openflare.request({ method: 'GET', path: '/two' })
+          return [${index}, first.body, second.body]
+        }`,
+        timeoutMs: 1000,
+        openflareRequest: async (request) => ({
+          status: 200,
+          ok: true,
+          headers: {},
+          body: `${request.path}:${index}`,
+        }),
+      })
+
+    for (let index = 0; index < 8; index += 1) {
+      await expect(run(index)).resolves.toEqual([index, `/one:${index}`, `/two:${index}`])
+    }
+    const concurrent = await Promise.all(Array.from({ length: 4 }, (_, index) => run(20 + index)))
+    expect(concurrent).toEqual([
+      [20, '/one:20', '/two:20'],
+      [21, '/one:21', '/two:21'],
+      [22, '/one:22', '/two:22'],
+      [23, '/one:23', '/two:23'],
+    ])
+  })
+
+  it('bounds concurrent host bridge operations outside the VM memory limit', async () => {
+    await expect(
+      runInQuickJsSandbox({
+        code: 'async () => { for (let i = 0; i < 200; i++) void sleep(100); return "done" }',
+        timeoutMs: 1000,
+      })
+    ).rejects.toThrow(/too many concurrent sandbox host operations/i)
+  })
+
+  it('times out a never-settling management request without corrupting disposal', async () => {
+    await expect(
+      runInQuickJsSandbox({
+        code: 'async () => await openflare.request({ method: "GET", path: "/never" })',
+        timeoutMs: 120,
+        openflareRequest: () => new Promise(() => {}),
+      })
+    ).rejects.toThrow(/timed out|interrupted/i)
+  })
+
   it('interrupts unbounded guest loops', async () => {
     await expect(
       runInQuickJsSandbox({ code: 'async () => { while (true) {} }', timeoutMs: 150 })
@@ -136,6 +222,7 @@ describe('OAuth client ID metadata documents', () => {
       client_id: clientId,
       client_name: 'CIMD test client',
       redirect_uris: [redirectUri],
+      jwks: { keys: [] },
     })
     const response = await valid.request(`/oauth/authorize?${authorizationQuery()}`)
     expect(response.status).toBe(200)
@@ -148,6 +235,15 @@ describe('OAuth client ID metadata documents', () => {
     })
     const rejected = await mismatched.request(`/oauth/authorize?${authorizationQuery()}`)
     expect(rejected.status).toBe(400)
+
+    const missingName = appWithMetadata({
+      client_id: clientId,
+      redirect_uris: [redirectUri],
+    })
+    const missingNameResponse = await missingName.request(
+      `/oauth/authorize?${authorizationQuery()}`
+    )
+    expect(missingNameResponse.status).toBe(400)
   })
 
   it('does not fetch invalid or oversized client metadata documents', async () => {

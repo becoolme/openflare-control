@@ -33,6 +33,7 @@ export interface OAuthTokenRecord {
   principalId: string
   principalCredential: string | null
   credentialFingerprint: string
+  authorizationCodeHash: string | null
   accessTokenExpiresAt: Date
   refreshTokenExpiresAt: Date
   revokedAt: Date | null
@@ -108,11 +109,7 @@ function validRedirectUri(value: string): boolean {
     if (url.protocol === 'http:') {
       return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname)
     }
-    // Native applications may use a private-use scheme, but schemes whose
-    // navigation can execute script or expand into attacker-controlled browser
-    // surface are never legitimate OAuth redirect targets.
-    if (['javascript:', 'data:', 'blob:', 'file:', 'vbscript:'].includes(url.protocol)) return false
-    return /^[A-Za-z][A-Za-z0-9+.-]*:$/.test(url.protocol)
+    return false
   } catch {
     return false
   }
@@ -162,25 +159,23 @@ interface RegisteredClient {
   applicationType?: string | null
 }
 
-const clientMetadataSchema = z
-  .object({
-    client_id: z.string().max(2048).optional(),
-    client_name: z.string().min(1).max(160).optional(),
-    redirect_uris: z.array(z.string().max(2048)).min(1).max(32),
-    token_endpoint_auth_method: z.enum(['none', 'client_secret_basic']).optional(),
-    scope: z.string().max(200).optional(),
-    grant_types: z.array(z.string()).optional(),
-    response_types: z.array(z.string()).optional(),
-    client_uri: z.string().url().optional(),
-    logo_uri: z.string().url().optional(),
-    tos_uri: z.string().url().optional(),
-    policy_uri: z.string().url().optional(),
-    contacts: z.array(z.string().email()).max(16).optional(),
-    software_id: z.string().max(200).optional(),
-    software_version: z.string().max(200).optional(),
-    application_type: z.enum(['web', 'native']).optional(),
-  })
-  .strict()
+const clientMetadataSchema = z.object({
+  client_id: z.string().max(2048).optional(),
+  client_name: z.string().min(1).max(160).optional(),
+  redirect_uris: z.array(z.string().max(2048)).min(1).max(32),
+  token_endpoint_auth_method: z.enum(['none', 'client_secret_basic']).optional(),
+  scope: z.string().max(200).optional(),
+  grant_types: z.array(z.string()).optional(),
+  response_types: z.array(z.string()).optional(),
+  client_uri: z.string().url().optional(),
+  logo_uri: z.string().url().optional(),
+  tos_uri: z.string().url().optional(),
+  policy_uri: z.string().url().optional(),
+  contacts: z.array(z.string().email()).max(16).optional(),
+  software_id: z.string().max(200).optional(),
+  software_version: z.string().max(200).optional(),
+  application_type: z.enum(['web', 'native']).optional(),
+})
 
 function validateClientMetadata(input: z.infer<typeof clientMetadataSchema>): string | null {
   if (input.redirect_uris.some((uri) => !validRedirectUri(uri))) return 'invalid redirect_uri'
@@ -274,12 +269,14 @@ function globallyRoutableIp(address: string): boolean {
   }
   if (version === 6) {
     const normalized = address.toLowerCase()
+    const firstHextet = Number.parseInt(normalized.split(':', 1)[0] || '0', 16)
+    const linkLocal = firstHextet >= 0xfe80 && firstHextet <= 0xfebf
     return !(
       normalized === '::' ||
       normalized === '::1' ||
       normalized.startsWith('fc') ||
       normalized.startsWith('fd') ||
-      normalized.startsWith('fe80:') ||
+      linkLocal ||
       normalized.startsWith('ff') ||
       normalized.startsWith('::ffff:') ||
       normalized.startsWith('2001:db8:')
@@ -352,7 +349,7 @@ async function cimdClient(
     const text = await limitedResponseText(response, 16 * 1024)
     const metadata = clientMetadataSchema.safeParse(JSON.parse(text))
     if (!metadata.success || validateClientMetadata(metadata.data)) return null
-    if (metadata.data.client_id !== clientId) return null
+    if (metadata.data.client_id !== clientId || !metadata.data.client_name) return null
     if ((metadata.data.token_endpoint_auth_method ?? 'none') !== 'none') return null
     return {
       clientId,
@@ -410,13 +407,14 @@ function redirectWithError(
   target.searchParams.set('error_description', description)
   target.searchParams.set('iss', issuer)
   if (state !== null) target.searchParams.set('state', state)
-  return Response.redirect(target.toString(), 302)
+  return Response.redirect(target.toString(), 303)
 }
 
 function authorizationPage(
   params: URLSearchParams,
   clientName: string,
   resource: string,
+  redirectUri: string | null,
   error?: string
 ): string {
   const hidden = [...params.entries()]
@@ -426,6 +424,15 @@ function authorizationPage(
         `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`
     )
     .join('\n')
+  let redirectHost = 'unknown'
+  try {
+    if (redirectUri) redirectHost = new URL(redirectUri).hostname
+  } catch {
+    redirectHost = 'unknown'
+  }
+  const loopbackWarning = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(redirectHost)
+    ? '<p class="muted">This client uses a loopback redirect. Only continue if you started this authorization flow on this machine.</p>'
+    : ''
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Authorize OpenFlare MCP</title>
@@ -434,6 +441,8 @@ function authorizationPage(
 <h1>Authorize OpenFlare MCP</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
 <p><span class="target">${escapeHtml(clientName)}</span> is requesting access to the OpenFlare management API at <code>${escapeHtml(resource)}</code>.</p>
+<p>After authorization, the browser will be redirected to <code>${escapeHtml(redirectHost)}</code>.</p>
+${loopbackWarning}
 <p>Paste an existing management credential. The MCP server receives exactly that credential's existing permissions; the token is never shown to model-generated code.</p>
 <form method="post">
 ${hidden}
@@ -486,13 +495,16 @@ function parseClientAuthentication(
   let usedAuthorization = false
   const authorization = c.req.header('authorization')
   if (authorization?.toLowerCase().startsWith('basic ')) {
+    // Even a malformed Basic header is an authentication attempt. Counting it
+    // here prevents a request with both a broken/mixed header and body client
+    // credentials from being interpreted as a clean body-authenticated request.
+    usedAuthorization = true
     try {
       const decoded = Buffer.from(authorization.slice(6), 'base64').toString('utf8')
       const separator = decoded.indexOf(':')
       if (separator >= 0) {
         clientId = decodeURIComponent(decoded.slice(0, separator))
         clientSecret = decodeURIComponent(decoded.slice(separator + 1))
-        usedAuthorization = true
       }
     } catch {
       // Authentication is malformed and will be rejected below.
@@ -528,6 +540,7 @@ function mapTokenRow(row: Record<string, unknown>): OAuthTokenRecord {
     principalId: String(row.principal_id),
     principalCredential: row.principal_credential ? String(row.principal_credential) : null,
     credentialFingerprint: String(row.credential_fingerprint),
+    authorizationCodeHash: row.authorization_code_hash ? String(row.authorization_code_hash) : null,
     accessTokenExpiresAt: new Date(String(row.access_token_expires_at)),
     refreshTokenExpiresAt: new Date(String(row.refresh_token_expires_at)),
     revokedAt: row.revoked_at ? new Date(String(row.revoked_at)) : null,
@@ -535,68 +548,144 @@ function mapTokenRow(row: Record<string, unknown>): OAuthTokenRecord {
   }
 }
 
-async function issueToken(
+async function rotateToken(
   deps: McpPrincipalDeps,
   config: McpOauthConfig,
-  input: {
-    clientId: string
-    resource: string
-    scope: string
-    principalType: McpPrincipal['type']
-    principalId: string
-    principalCredential: string | null
-    credentialFingerprint: string
-    refreshTokenExpiresAt?: Date
-    replacesAccessTokenHash?: string
-  }
-): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
+  oldToken: OAuthTokenRecord
+): Promise<{ accessToken: string; refreshToken: string; expiresIn: number } | null> {
   const accessToken = `mcp_at_${base64url(randomBytes(32))}`
   const refreshToken = `mcp_rt_${base64url(randomBytes(32))}`
   const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlS * 1000)
-  const refreshExpiresAt =
-    input.refreshTokenExpiresAt ?? new Date(Date.now() + config.refreshTokenTtlS * 1000)
-  const values = [
-    sha256(accessToken),
-    sha256(refreshToken),
-    input.clientId,
-    input.resource,
-    input.scope,
-    input.principalType,
-    input.principalId,
-    input.principalCredential,
-    input.credentialFingerprint,
-    accessExpiresAt,
-    refreshExpiresAt,
-  ]
-  if (input.replacesAccessTokenHash) {
-    // Link the rotated family atomically with the insert. Without this link a
-    // later reuse of the superseded refresh token cannot identify and revoke
-    // the descendant grant.
-    await deps.pool.query(
-      `with new_token as (
-         insert into plane_oauth_tokens
-         (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,access_token_expires_at,refresh_token_expires_at)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-         returning access_token_hash
-       )
-       update plane_oauth_tokens old
-       set replaced_by_hash=(select access_token_hash from new_token)
-       where old.access_token_hash=$12`,
-      [...values, input.replacesAccessTokenHash]
+  const connection = await deps.pool.connect()
+  try {
+    await connection.query('begin')
+    const rotation = await connection.query(
+      'update plane_oauth_tokens set revoked_at=now(),principal_credential=null where access_token_hash=$1 and revoked_at is null',
+      [oldToken.accessTokenHash]
     )
-  } else {
-    await deps.pool.query(
+    if ((rotation.rowCount ?? 0) === 0) {
+      await connection.query('rollback')
+      return null
+    }
+    await connection.query(
       `insert into plane_oauth_tokens
-       (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,access_token_expires_at,refresh_token_expires_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      values
+       (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,authorization_code_hash,access_token_expires_at,refresh_token_expires_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [
+        sha256(accessToken),
+        sha256(refreshToken),
+        oldToken.clientId,
+        oldToken.resource,
+        oldToken.scope,
+        oldToken.principalType,
+        oldToken.principalId,
+        oldToken.principalCredential,
+        oldToken.credentialFingerprint,
+        oldToken.authorizationCodeHash,
+        accessExpiresAt,
+        oldToken.refreshTokenExpiresAt,
+      ]
     )
+    await connection.query(
+      'update plane_oauth_tokens set replaced_by_hash=$2 where access_token_hash=$1',
+      [oldToken.accessTokenHash, sha256(accessToken)]
+    )
+    await connection.query('commit')
+    return {
+      accessToken,
+      refreshToken,
+      expiresIn: Math.max(1, Math.floor((accessExpiresAt.getTime() - Date.now()) / 1000)),
+    }
+  } catch (error) {
+    await connection.query('rollback').catch(() => {})
+    throw error
+  } finally {
+    connection.release()
   }
-  return {
-    accessToken,
-    refreshToken,
-    expiresIn: Math.max(1, Math.floor((accessExpiresAt.getTime() - Date.now()) / 1000)),
+}
+
+/**
+ * Consume an already validated authorization code and mint its first token in
+ * one transaction. Returning null means another concurrently valid exchange
+ * won the single-use transition; the caller must treat this request as a
+ * replay and revoke the grant that the winner minted.
+ */
+async function consumeAuthorizationCode(
+  deps: McpPrincipalDeps,
+  config: McpOauthConfig,
+  input: {
+    codeHash: string
+    clientId: string
+    resource: string
+    row: Record<string, unknown>
   }
+): Promise<{ accessToken: string; refreshToken: string; expiresIn: number } | null> {
+  const accessToken = `mcp_at_${base64url(randomBytes(32))}`
+  const refreshToken = `mcp_rt_${base64url(randomBytes(32))}`
+  const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlS * 1000)
+  const refreshExpiresAt = new Date(Date.now() + config.refreshTokenTtlS * 1000)
+  const connection = await deps.pool.connect()
+  try {
+    await connection.query('begin')
+    const consumed = await connection.query(
+      `update plane_oauth_authorization_codes
+       set used_at=now(),principal_credential=null
+       where code_hash=$1 and used_at is null`,
+      [input.codeHash]
+    )
+    if ((consumed.rowCount ?? 0) === 0) {
+      await connection.query('rollback')
+      return null
+    }
+    await connection.query(
+      `insert into plane_oauth_tokens
+       (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,authorization_code_hash,access_token_expires_at,refresh_token_expires_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [
+        sha256(accessToken),
+        sha256(refreshToken),
+        input.clientId,
+        input.resource,
+        input.row.scope,
+        input.row.principal_type,
+        input.row.principal_id,
+        input.row.principal_credential,
+        input.row.credential_fingerprint,
+        input.codeHash,
+        accessExpiresAt,
+        refreshExpiresAt,
+      ]
+    )
+    await connection.query('commit')
+    return {
+      accessToken,
+      refreshToken,
+      expiresIn: Math.max(1, Math.floor((accessExpiresAt.getTime() - Date.now()) / 1000)),
+    }
+  } catch (error) {
+    await connection.query('rollback').catch(() => {})
+    throw error
+  } finally {
+    connection.release()
+  }
+}
+
+/**
+ * OAuth 2.1 authorization-code replay defense: a second otherwise-valid token
+ * request for a consumed code proves the code was used by two parties (or the
+ * client cannot distinguish a lost response). Revoke every token in the grant
+ * and clear its delegated management credential material.
+ */
+async function revokeAuthorizationCodeGrant(
+  deps: McpPrincipalDeps,
+  codeHash: string
+): Promise<void> {
+  await deps.pool.query(
+    `update plane_oauth_tokens
+     set revoked_at=coalesce(revoked_at,now()),principal_credential=null
+     where authorization_code_hash=$1`,
+    [codeHash]
+  )
 }
 
 export async function lookupAccessToken(
@@ -631,18 +720,26 @@ export function delegatedCredential(deps: McpPrincipalDeps, token: OAuthTokenRec
 
 async function revokeTokenChain(deps: McpPrincipalDeps, accessTokenHash: string): Promise<void> {
   // Refresh-token reuse is a strong signal that one token in a rotated family
-  // was copied. Walk the replacement chain and revoke every descendant. The
-  // depth cap is only a defense against a corrupt/self-referential row.
-  let current: string | null = accessTokenHash
-  for (let depth = 0; current && depth < 64; depth++) {
-    const result = await deps.pool.query(
-      `update plane_oauth_tokens set revoked_at=coalesce(revoked_at,now())
-       where access_token_hash=$1 returning replaced_by_hash`,
-      [current]
-    )
-    const row = result.rows[0] as { replaced_by_hash?: unknown } | undefined
-    current = row?.replaced_by_hash ? String(row.replaced_by_hash) : null
-  }
+  // was copied. Revoke the complete replacement chain in one recursive query:
+  // long-lived grants can legitimately rotate hundreds of times, so a small
+  // iterative depth cap would leave the current descendant token usable. The
+  // CYCLE guard prevents a manually corrupted database row from looping the
+  // traversal; the application itself only ever appends fresh hashes.
+  await deps.pool.query(
+    `with recursive chain(access_token_hash) as (
+       select $1::text
+       union all
+       select old.replaced_by_hash
+       from plane_oauth_tokens old
+       join chain on old.access_token_hash=chain.access_token_hash
+       where old.replaced_by_hash is not null
+     ) cycle access_token_hash set is_cycle using path
+     update plane_oauth_tokens target
+     set revoked_at=coalesce(revoked_at,now()),principal_credential=null
+     from chain
+     where target.access_token_hash=chain.access_token_hash`,
+    [accessTokenHash]
+  )
 }
 
 export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): Hono {
@@ -794,7 +891,16 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     const authParams = formParams(input)
     const invalidRequest = (description: string) => {
       if (c.req.method === 'POST')
-        return c.html(authorizationPage(authParams, 'MCP client', urls.resource, description), 400)
+        return c.html(
+          authorizationPage(
+            authParams,
+            'MCP client',
+            urls.resource,
+            input.get('redirect_uri'),
+            description
+          ),
+          400
+        )
       return c.text(description, 400)
     }
 
@@ -849,7 +955,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
 
     if (c.req.method === 'GET') {
       c.header('cache-control', 'no-store')
-      return c.html(authorizationPage(authParams, client.clientName, urls.resource))
+      return c.html(authorizationPage(authParams, client.clientName, urls.resource, redirectUri))
     }
 
     const credential = input.get('credential') ?? ''
@@ -861,6 +967,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           authParams,
           client.clientName,
           urls.resource,
+          redirectUri,
           'Credential was not recognized or is no longer active.'
         ),
         401
@@ -889,7 +996,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     target.searchParams.set('code', code)
     target.searchParams.set('iss', urls.issuer)
     if (state !== null) target.searchParams.set('state', state)
-    return c.redirect(target.toString(), 302)
+    return c.redirect(target.toString(), 303)
   }
   app.get('/oauth/authorize', authorize)
   app.post('/oauth/authorize', authorize)
@@ -915,6 +1022,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       'code_verifier',
       'refresh_token',
       'resource',
+      'scope',
       'client_id',
       'client_secret',
     ])
@@ -975,23 +1083,19 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       const resourceParameter = form.get('resource')
       if (!validResource(resourceParameter, urls.resource))
         return oauthJsonError(c, 400, 'invalid_target', 'resource does not match this MCP server')
+      const codeHash = sha256(code)
       const {
         rows: [row],
       } = await deps.pool.query(
-        `update plane_oauth_authorization_codes set used_at=now()
-         where code_hash=$1 and used_at is null returning *`,
-        [sha256(code)]
+        'select * from plane_oauth_authorization_codes where code_hash=$1',
+        [codeHash]
       )
       if (!row) {
         return oauthJsonError(c, 400, 'invalid_grant', 'authorization code is invalid or expired')
       }
-      // The row result above is the only copy needed to mint this grant. Once
-      // the code has been consumed, remove the delegated secret material from
-      // the authorization-code record even if expiry or a later validation fails.
-      await deps.pool.query(
-        'update plane_oauth_authorization_codes set principal_credential=null where code_hash=$1',
-        [sha256(code)]
-      )
+      // Validate before consuming. PKCE exists precisely so that someone who
+      // only knows the code cannot mint tokens or cause a denial of service;
+      // consuming or revoking on an invalid verifier would defeat that design.
       if (new Date(row.expires_at).getTime() <= Date.now()) {
         return oauthJsonError(c, 400, 'invalid_grant', 'authorization code is invalid or expired')
       }
@@ -1025,15 +1129,32 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           'the delegated management credential is no longer active'
         )
       }
-      const token = await issueToken(deps, config, {
+      if (row.used_at) {
+        await revokeAuthorizationCodeGrant(deps, codeHash)
+        return oauthJsonError(
+          c,
+          400,
+          'invalid_grant',
+          'authorization code was already used; the issued grant was revoked'
+        )
+      }
+      const token = await consumeAuthorizationCode(deps, config, {
+        codeHash,
         clientId: client.clientId,
         resource: urls.resource,
-        scope: row.scope,
-        principalType: row.principal_type,
-        principalId: row.principal_id,
-        principalCredential: row.principal_credential,
-        credentialFingerprint: row.credential_fingerprint,
+        row,
       })
+      if (!token) {
+        // Both requests were otherwise valid, so the loser of a concurrent
+        // exchange race is itself the replay signal required by OAuth 2.1.
+        await revokeAuthorizationCodeGrant(deps, codeHash)
+        return oauthJsonError(
+          c,
+          400,
+          'invalid_grant',
+          'authorization code was already used; the issued grant was revoked'
+        )
+      }
       c.header('cache-control', 'no-store')
       c.header('pragma', 'no-cache')
       return c.json({
@@ -1052,6 +1173,8 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       const resourceParameter = form.get('resource')
       if (!validResource(resourceParameter, urls.resource))
         return oauthJsonError(c, 400, 'invalid_target', 'resource does not match this MCP server')
+      if (normalizeScope(form.get('scope')) === null)
+        return oauthJsonError(c, 400, 'invalid_scope', 'only the mcp scope is supported')
       const {
         rows: [row],
       } = await deps.pool.query('select * from plane_oauth_tokens where refresh_token_hash=$1', [
@@ -1091,14 +1214,19 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           'refresh token was issued for another resource'
         )
 
-      // Rotation is made race-safe by the conditional UPDATE: concurrent uses
-      // of the same refresh token can both read the row, but only one can win
-      // the revoked_at transition. The loser is rejected as a reused grant.
-      const rotation = await deps.pool.query(
-        'update plane_oauth_tokens set revoked_at=now(),principal_credential=null where access_token_hash=$1 and revoked_at is null',
-        [oldToken.accessTokenHash]
-      )
-      if ((rotation.rowCount ?? 0) === 0) {
+      const token = await rotateToken(deps, config, oldToken)
+      if (!token) {
+        // The pre-transition read was still valid, so losing the conditional
+        // update means another request consumed this same refresh token. That
+        // is itself the replay signal: revoke the winning descendant family,
+        // because the server cannot tell attacker and legitimate client apart.
+        const {
+          rows: [current],
+        } = await deps.pool.query(
+          'select replaced_by_hash from plane_oauth_tokens where access_token_hash=$1',
+          [oldToken.accessTokenHash]
+        )
+        if (current?.replaced_by_hash) await revokeTokenChain(deps, oldToken.accessTokenHash)
         return oauthJsonError(
           c,
           400,
@@ -1106,17 +1234,6 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           'refresh token is invalid, expired or revoked'
         )
       }
-      const token = await issueToken(deps, config, {
-        clientId: oldToken.clientId,
-        resource: oldToken.resource,
-        scope: oldToken.scope,
-        principalType: oldToken.principalType,
-        principalId: oldToken.principalId,
-        principalCredential: oldToken.principalCredential,
-        credentialFingerprint: oldToken.credentialFingerprint,
-        refreshTokenExpiresAt: oldToken.refreshTokenExpiresAt,
-        replacesAccessTokenHash: oldToken.accessTokenHash,
-      })
       c.header('cache-control', 'no-store')
       c.header('pragma', 'no-cache')
       return c.json({
@@ -1176,13 +1293,35 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       ) {
         return oauthJsonError(c, 401, 'invalid_client', 'client authentication failed')
       }
+    } else if (clientCredentials.clientSecret) {
+      return oauthJsonError(
+        c,
+        400,
+        'invalid_request',
+        'public clients must not send a client secret'
+      )
     }
     const token = form.get('token')
     if (token) {
-      await deps.pool.query(
-        'update plane_oauth_tokens set revoked_at=now(),principal_credential=null where client_id=$1 and (access_token_hash=$2 or refresh_token_hash=$2)',
-        [client.clientId, sha256(token)]
+      const tokenHash = sha256(token)
+      const {
+        rows: [tokenRow],
+      } = await deps.pool.query(
+        'select client_id from plane_oauth_tokens where access_token_hash=$1 or refresh_token_hash=$1',
+        [tokenHash]
       )
+      // RFC 7009 requires revocation requests to be bound to the client that
+      // received the token. Unknown tokens still return 200 below, as the RFC
+      // requires, but an existing token owned by another client is not revoked.
+      if (tokenRow && tokenRow.client_id !== client.clientId) {
+        return oauthJsonError(c, 400, 'invalid_grant', 'token was not issued to this client')
+      }
+      if (tokenRow) {
+        await deps.pool.query(
+          'update plane_oauth_tokens set revoked_at=now(),principal_credential=null where access_token_hash=$1 or refresh_token_hash=$1',
+          [tokenHash]
+        )
+      }
     }
     c.header('cache-control', 'no-store')
     return c.body(null, 200)

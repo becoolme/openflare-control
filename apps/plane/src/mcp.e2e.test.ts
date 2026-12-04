@@ -121,10 +121,13 @@ maybe('MCP OAuth and meta-tools', () => {
       `/oauth/authorize?${new URLSearchParams(authorizationParams)}`
     )
     expect(consent.status).toBe(200)
-    expect(await consent.text()).toContain('Authorize OpenFlare MCP')
+    const consentHtml = await consent.text()
+    expect(consentHtml).toContain('Authorize OpenFlare MCP')
+    expect(consentHtml).toContain('redirected to <code>127.0.0.1</code>')
+    expect(consentHtml).toContain('loopback redirect')
 
     const approved = await postForm('/oauth/authorize', { ...authorizationParams, credential })
-    expect(approved.status).toBe(302)
+    expect(approved.status).toBe(303)
     const redirect = new URL(approved.headers.get('location')!)
     expect(redirect.origin + redirect.pathname).toBe(redirectUri)
     expect(redirect.searchParams.get('state')).toBe('state-123')
@@ -225,7 +228,7 @@ maybe('MCP OAuth and meta-tools', () => {
       arguments: {
         code: `async () => {
           const before = typeof openflare.request
-          const result = openflare.request({ method: 'GET', path: '/api/v1/cells' })
+          const result = await openflare.request({ method: 'GET', path: '/api/v1/cells' })
           return { before, status: result.status, cellsIsArray: Array.isArray(result.body.data.cells), authLeak: JSON.stringify(result.body).includes('${ADMIN_TOKEN}') }
         }`,
       },
@@ -251,7 +254,7 @@ maybe('MCP OAuth and meta-tools', () => {
     const allowed = await mcp(token.access_token, 'tools/call', {
       name: 'execute',
       arguments: {
-        code: 'async () => openflare.request({ method: "GET", path: "/api/v1/cells" }).status',
+        code: 'async () => (await openflare.request({ method: "GET", path: "/api/v1/cells" })).status',
       },
     })
     expect(JSON.parse(allowed.body.result.content[0].text)).toBe(200)
@@ -259,7 +262,7 @@ maybe('MCP OAuth and meta-tools', () => {
     const denied = await mcp(token.access_token, 'tools/call', {
       name: 'execute',
       arguments: {
-        code: 'async () => openflare.request({ method: "GET", path: "/api/v1/cells/example/teams/example/workers" }).status',
+        code: 'async () => (await openflare.request({ method: "GET", path: "/api/v1/cells/example/teams/example/workers" })).status',
       },
     })
     expect(JSON.parse(denied.body.result.content[0].text)).toBe(403)
@@ -274,14 +277,40 @@ maybe('MCP OAuth and meta-tools', () => {
     ]) {
       const response = await mcp(token.access_token, 'tools/call', {
         name: 'execute',
-        arguments: { code: `async () => openflare.request(${JSON.stringify(request)})` },
+        arguments: { code: `async () => await openflare.request(${JSON.stringify(request)})` },
       })
       expect(response.body.result.isError).toBe(true)
     }
   })
 
+  it('revokes the winning grant after concurrent valid authorization-code exchanges', async () => {
+    const grant = await authorizeOAuthFlow(ADMIN_TOKEN)
+    const exchange = () =>
+      postForm('/oauth/token', {
+        grant_type: 'authorization_code',
+        client_id: grant.client.client_id,
+        code: grant.code,
+        redirect_uri: grant.redirectUri,
+        code_verifier: grant.verifier,
+      })
+    const attempts = await Promise.all([exchange(), exchange()])
+    expect(attempts.map((response) => response.status).sort()).toEqual([200, 400])
+    const winner = attempts.find((response) => response.status === 200)!
+    const winnerBody = (await winner.json()) as any
+    expect((await mcp(winnerBody.access_token, 'ping')).status).toBe(401)
+  })
+
   it('rotates refresh tokens once and revokes delegated access', async () => {
     const { client, token } = await completeOAuthFlow(ADMIN_TOKEN)
+    const invalidScope = await postForm('/oauth/token', {
+      grant_type: 'refresh_token',
+      client_id: client.client_id,
+      refresh_token: token.refresh_token,
+      scope: 'admin',
+    })
+    expect(invalidScope.status).toBe(400)
+    expect(((await invalidScope.json()) as any).error).toBe('invalid_scope')
+
     const refreshed = await postForm('/oauth/token', {
       grant_type: 'refresh_token',
       client_id: client.client_id,
@@ -322,6 +351,145 @@ maybe('MCP OAuth and meta-tools', () => {
     expect(revoke.status).toBe(200)
     const afterRevoke = await mcp(second.token.access_token, 'ping')
     expect(afterRevoke.status).toBe(401)
+  })
+
+  it('binds token revocation to the client that received the token', async () => {
+    const victim = await completeOAuthFlow(ADMIN_TOKEN)
+    const attacker = await completeOAuthFlow(ADMIN_TOKEN)
+
+    const crossClient = await postForm('/oauth/revoke', {
+      client_id: attacker.client.client_id,
+      token: victim.token.access_token,
+    })
+    expect(crossClient.status).toBe(400)
+    expect((await mcp(victim.token.access_token, 'ping')).status).toBe(200)
+
+    const wrongSecret = await postForm('/oauth/revoke', {
+      client_id: victim.client.client_id,
+      client_secret: 'not-a-real-secret',
+      token: victim.token.access_token,
+    })
+    expect(wrongSecret.status).toBe(400)
+    expect((await mcp(victim.token.access_token, 'ping')).status).toBe(200)
+
+    const own = await postForm('/oauth/revoke', {
+      client_id: victim.client.client_id,
+      token: victim.token.access_token,
+    })
+    expect(own.status).toBe(200)
+    expect((await mcp(victim.token.access_token, 'ping')).status).toBe(401)
+  })
+
+  it('revokes the complete descendant grant family after long-chain refresh reuse', async () => {
+    const { client, token } = await completeOAuthFlow(ADMIN_TOKEN)
+    const accessTokens = [token.access_token]
+    let refreshToken = token.refresh_token
+    for (let i = 0; i < 70; i++) {
+      const response = await postForm('/oauth/token', {
+        grant_type: 'refresh_token',
+        client_id: client.client_id,
+        refresh_token: refreshToken,
+      })
+      expect(response.status).toBe(200)
+      const rotated = (await response.json()) as any
+      accessTokens.push(rotated.access_token)
+      refreshToken = rotated.refresh_token
+    }
+
+    const currentAccessToken = accessTokens.at(-1)!
+    expect((await mcp(currentAccessToken, 'ping')).status).toBe(200)
+    const reuse = await postForm('/oauth/token', {
+      grant_type: 'refresh_token',
+      client_id: client.client_id,
+      refresh_token: token.refresh_token,
+    })
+    expect(reuse.status).toBe(400)
+    expect((await mcp(currentAccessToken, 'ping')).status).toBe(401)
+
+    const hashes = accessTokens.map((accessToken) =>
+      createHash('sha256').update(accessToken).digest('hex')
+    )
+    const {
+      rows: [state],
+    } = await pool.query(
+      `select count(*)::int as total,
+              count(*) filter (where revoked_at is not null)::int as revoked,
+              count(*) filter (where principal_credential is null)::int as without_credential
+       from plane_oauth_tokens where access_token_hash=any($1::text[])`,
+      [hashes]
+    )
+    expect(state).toEqual({ total: 71, revoked: 71, without_credential: 71 })
+  })
+
+  it('authorization-code replay revokes rotated descendant grants', async () => {
+    const grant = await completeOAuthFlow(ADMIN_TOKEN)
+    const refreshed = await postForm('/oauth/token', {
+      grant_type: 'refresh_token',
+      client_id: grant.client.client_id,
+      refresh_token: grant.token.refresh_token,
+    })
+    expect(refreshed.status).toBe(200)
+    const rotated = (await refreshed.json()) as any
+    expect((await mcp(rotated.access_token, 'ping')).status).toBe(200)
+
+    const replay = await postForm('/oauth/token', {
+      grant_type: 'authorization_code',
+      client_id: grant.client.client_id,
+      code: grant.code,
+      redirect_uri: grant.redirectUri,
+      code_verifier: grant.verifier,
+    })
+    expect(replay.status).toBe(400)
+    expect((await mcp(rotated.access_token, 'ping')).status).toBe(401)
+
+    const codeHash = createHash('sha256').update(grant.code).digest('hex')
+    const {
+      rows: [state],
+    } = await pool.query(
+      `select count(*)::int as total,
+              count(*) filter (where revoked_at is not null)::int as revoked,
+              count(*) filter (where principal_credential is null)::int as without_credential
+       from plane_oauth_tokens where authorization_code_hash=$1`,
+      [codeHash]
+    )
+    expect(state).toEqual({ total: 2, revoked: 2, without_credential: 2 })
+  })
+
+  it('escapes the authorization consent page and never reflects submitted credentials', async () => {
+    const redirectUri = 'http://127.0.0.1:39124/callback'
+    const clientName = '<img src=x onerror=alert(1)> "quoted" client'
+    const registration = await app.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: clientName, redirect_uris: [redirectUri] }),
+    })
+    expect(registration.status).toBe(201)
+    const client = (await registration.json()) as any
+    const verifier = `v${randomBytes(48).toString('hex')}`
+    const params = {
+      response_type: 'code',
+      client_id: client.client_id,
+      redirect_uri: redirectUri,
+      scope: 'mcp',
+      state: 'state-escape',
+      resource: 'http://localhost/mcp',
+      code_challenge: sha256Base64Url(verifier),
+      code_challenge_method: 'S256',
+    }
+
+    const page = await app.request(`/oauth/authorize?${new URLSearchParams(params)}`)
+    expect(page.status).toBe(200)
+    expect(page.headers.get('content-security-policy')).toContain("default-src 'none'")
+    expect(page.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(page.headers.get('cache-control')).toBe('no-store')
+    const html = await page.text()
+    expect(html).not.toContain(clientName)
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+
+    const secret = 'submitted-management-credential-must-not-be-reflected'
+    const rejected = await postForm('/oauth/authorize', { ...params, credential: secret })
+    expect(rejected.status).toBe(401)
+    expect(await rejected.text()).not.toContain(secret)
   })
 
   it('rejects malformed JSON-RPC, bad origin, disallowed methods and wrong PKCE verifiers', async () => {
@@ -375,6 +543,24 @@ maybe('MCP OAuth and meta-tools', () => {
     })
     expect(wrongVerifier.status).toBe(400)
     expect(((await wrongVerifier.json()) as any).error).toBe('invalid_grant')
+    const codeHash = createHash('sha256').update(code).digest('hex')
+    const {
+      rows: [codeRow],
+    } = await pool.query('select used_at from plane_oauth_authorization_codes where code_hash=$1', [
+      codeHash,
+    ])
+    expect(codeRow.used_at).toBeNull()
+
+    // A wrong verifier neither consumes the code nor revokes a future grant:
+    // otherwise someone who only knows the code could deny service despite PKCE.
+    const correctVerifier = await postForm('/oauth/token', {
+      grant_type: 'authorization_code',
+      client_id: client.client_id,
+      code,
+      redirect_uri: params.redirect_uri,
+      code_verifier: verifier,
+    })
+    expect(correctVerifier.status).toBe(200)
   })
 
   it('enforces authorization-code single use, expiry and resource binding', async () => {
@@ -388,6 +574,22 @@ maybe('MCP OAuth and meta-tools', () => {
     })
     expect(replay.status).toBe(400)
     expect(((await replay.json()) as any).error).toBe('invalid_grant')
+    expect((await mcp(replayGrant.token.access_token, 'ping')).status).toBe(401)
+    const replayedRefresh = await postForm('/oauth/token', {
+      grant_type: 'refresh_token',
+      client_id: replayGrant.client.client_id,
+      refresh_token: replayGrant.token.refresh_token,
+    })
+    expect(replayedRefresh.status).toBe(400)
+    const accessHash = createHash('sha256').update(replayGrant.token.access_token).digest('hex')
+    const {
+      rows: [grantRow],
+    } = await pool.query(
+      'select revoked_at,principal_credential from plane_oauth_tokens where access_token_hash=$1',
+      [accessHash]
+    )
+    expect(grantRow.revoked_at).not.toBeNull()
+    expect(grantRow.principal_credential).toBeNull()
 
     const expiredGrant = await authorizeOAuthFlow(ADMIN_TOKEN)
     const codeHash = createHash('sha256').update(expiredGrant.code).digest('hex')
@@ -423,6 +625,7 @@ maybe('MCP OAuth and meta-tools', () => {
       'javascript:alert(1)',
       'data:text/html,<script>alert(1)</script>',
       'file:///etc/passwd',
+      'com.example.app:/callback',
     ]) {
       const registration = await app.request('/oauth/register', {
         method: 'POST',
@@ -465,6 +668,17 @@ maybe('MCP OAuth and meta-tools', () => {
     })
     expect(duplicatedToken.status).toBe(400)
     expect(((await duplicatedToken.json()) as any).error_description).toContain('duplicate')
+
+    const malformedBasic = await postForm(
+      '/oauth/token',
+      {
+        grant_type: 'refresh_token',
+        client_id: client.client_id,
+        refresh_token: 'mcp_rt_invalid',
+      },
+      { authorization: `Basic ${Buffer.from('not-a-client-authentication').toString('base64')}` }
+    )
+    expect(malformedBasic.status).toBe(400)
   })
 
   it('requires confidential clients to use client_secret_basic at the token endpoint', async () => {
@@ -492,7 +706,7 @@ maybe('MCP OAuth and meta-tools', () => {
       resource: 'http://localhost/mcp',
     }
     const approved = await postForm('/oauth/authorize', { ...params, credential: ADMIN_TOKEN })
-    expect(approved.status).toBe(302)
+    expect(approved.status).toBe(303)
     const code = new URL(approved.headers.get('location')!).searchParams.get('code')!
 
     const bodySecret = await postForm('/oauth/token', {
@@ -567,6 +781,20 @@ maybe('MCP OAuth and meta-tools', () => {
       )
     )
     expect(attempts.map((response) => response.status).sort()).toEqual([200, 400])
+    const winner = attempts.find((response) => response.status === 200)!
+    const winnerBody = (await winner.json()) as any
+    const {
+      rows: [oldRow],
+    } = await pool.query(
+      'select replaced_by_hash from plane_oauth_tokens where access_token_hash=$1',
+      [createHash('sha256').update(token.access_token).digest('hex')]
+    )
+    expect(oldRow.replaced_by_hash).toBe(
+      createHash('sha256').update(winnerBody.access_token).digest('hex')
+    )
+    // A concurrent second use of the same refresh token is replay evidence even
+    // when one request legitimately won the rotation race.
+    expect((await mcp(winnerBody.access_token, 'ping')).status).toBe(401)
   })
 
   it('enforces MCP transport headers, notification shape and body-size limits', async () => {
@@ -617,7 +845,7 @@ maybe('MCP OAuth and meta-tools', () => {
     const tooManyQueryKeys = await mcp(token.access_token, 'tools/call', {
       name: 'execute',
       arguments: {
-        code: 'async () => { const q = {}; for (let i = 0; i < 65; i++) q["k" + i] = "v"; return openflare.request({ method: "GET", path: "/api/v1/cells", query: q }) }',
+        code: 'async () => { const q = {}; for (let i = 0; i < 65; i++) q["k" + i] = "v"; return await openflare.request({ method: "GET", path: "/api/v1/cells", query: q }) }',
       },
     })
     expect(tooManyQueryKeys.body.result.isError).toBe(true)
@@ -626,7 +854,7 @@ maybe('MCP OAuth and meta-tools', () => {
     const tooManyHeaders = await mcp(token.access_token, 'tools/call', {
       name: 'execute',
       arguments: {
-        code: 'async () => { const h = {}; for (let i = 0; i < 33; i++) h["x-h" + i] = "v"; return openflare.request({ method: "GET", path: "/api/v1/cells", headers: h }) }',
+        code: 'async () => { const h = {}; for (let i = 0; i < 33; i++) h["x-h" + i] = "v"; return await openflare.request({ method: "GET", path: "/api/v1/cells", headers: h }) }',
       },
     })
     expect(tooManyHeaders.body.result.isError).toBe(true)

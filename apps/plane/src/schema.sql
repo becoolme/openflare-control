@@ -1108,6 +1108,7 @@ create table if not exists plane_oauth_tokens (
   principal_id text not null,
   principal_credential text,
   credential_fingerprint text not null,
+  authorization_code_hash text,
   access_token_expires_at timestamptz not null,
   refresh_token_expires_at timestamptz not null,
   revoked_at timestamptz,
@@ -1115,3 +1116,5 @@ create table if not exists plane_oauth_tokens (
   created_at timestamptz not null default now()
 );
 create index if not exists idx_plane_oauth_tokens_client on plane_oauth_tokens(client_id);
+alter table plane_oauth_tokens add column if not exists authorization_code_hash text;
+create index if not exists idx_plane_oauth_tokens_code on plane_oauth_tokens(authorization_code_hash);

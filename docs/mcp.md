@@ -10,10 +10,11 @@ route.
   generated from the plane's registered Hono management routes plus the prose
   in `docs/management-api.md`.
 - `execute` runs model-written JavaScript in a separate QuickJS sandbox. Its
-  only privileged capability is `openflare.request({ method, path, query,
-body })`. The host validates that `path` stays under `/api/v1/`, injects the
-  delegated management credential, calls the management router in-process, and
-  bounds request count, body size, response size and execution time.
+  only privileged capability is `openflare.request()`, normally used as
+  `await openflare.request({ method, path, query, body })`. The host validates
+  that `path` stays under `/api/v1/`, injects the delegated management
+  credential, calls the management router in-process, and bounds request count,
+  body size, response size and execution time.
 
 Tool code must evaluate to an async function, for example:
 
@@ -22,7 +23,7 @@ Tool code must evaluate to an async function, for example:
 ```
 
 ```js
-;async () => openflare.request({ method: 'GET', path: '/api/v1/cells' })
+;async () => await openflare.request({ method: 'GET', path: '/api/v1/cells' })
 ```
 
 Do not put management credentials in tool code. `execute` never exposes the
@@ -67,9 +68,15 @@ immediately; revoked/expired token rows have it cleared by the maintenance
 sweep. Token use re-checks that the underlying management credential is still
 active. The master token itself is not stored.
 
+Authorization codes are single-use. Replaying an otherwise valid consumed code —
+including the loser of a concurrent valid exchange — revokes every token grant
+minted from that code, including rotated descendants.
+
 Refresh rotation preserves the original absolute refresh-grant expiry. Rotation
 updates are conditional so concurrent use of one refresh token has exactly one
-winner. If an already rotated refresh token is reused later, the plane treats
+winner. Because the loser of that race is also proof of reuse, the winning grant
+family is revoked rather than leaving concurrent use as a confusion/availability
+edge case. If an already rotated refresh token is reused later, the plane treats
 the grant family as compromised and revokes descendant tokens as well.
 
 Clients registered with `client_secret_basic` must use the HTTP Basic
@@ -126,6 +133,8 @@ standalone SSE stream open. Supported protocol versions are `2025-03-26`,
 - Search timeout: 5 seconds.
 - Execute timeout: 15 seconds.
 - Execute calls at most 32 management API requests per tool invocation.
+- At most 128 unresolved sandbox host bridge operations (requests/sleeps) per
+  tool invocation.
 - Management request bodies: at most 1 MiB (the management API's own limit).
 - Management response bodies read by the sandbox bridge: at most 512 KiB.
 - Text tool output is capped by default at about 24,000 characters; callers can
