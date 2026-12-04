@@ -833,17 +833,17 @@ onBeforeUnmount(stopPolling)
   background: var(--accent);
   transition: width 0.35s ease;
 }
-.update-notes {
+.dlg .update-notes {
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
-.update-notes-label {
+.dlg .update-notes-label {
   font-size: 12px;
   font-weight: 650;
   color: var(--t2);
 }
-.update-notes-scroll {
+.dlg .update-notes-scroll {
   height: 220px;
   min-height: 0;
   overflow-y: auto;
@@ -852,28 +852,28 @@ onBeforeUnmount(stopPolling)
   background: var(--s2);
   padding: 11px 12px;
 }
-.update-notes-scroll section + section {
+.dlg .update-notes-scroll section + section {
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--b1);
 }
-.update-notes-version {
+.dlg .update-notes-version {
   font-size: 12.5px;
   font-weight: 650;
   color: var(--t1);
   margin-bottom: 7px;
 }
-.update-notes-scroll ul {
+.dlg .update-notes-scroll ul {
   margin: 0;
   padding-left: 18px;
   color: var(--t2);
   font-size: 12.5px;
   line-height: 1.48;
 }
-.update-notes-scroll li + li {
+.dlg .update-notes-scroll li + li {
   margin-top: 6px;
 }
-.update-notes-empty {
+.dlg .update-notes-empty {
   margin: 0;
   color: var(--t3);
   font-size: 12px;

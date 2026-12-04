@@ -196,7 +196,8 @@ can never start a half-release.
 
 When a newer complete train is found, the updater also fetches the target
 tag's `CHANGELOG.md` from the canonical GitHub repository and extracts every
-versioned section newer than the current deployment through the target. The
+versioned section on the target release train newer than the current deployment
+through the target. The
 result is cached with the check and exposed through `/v1/status` so the
 console can render the confirmation dialog without the browser contacting
 GitHub — important for airgapped or egress-restricted deployments. Release
