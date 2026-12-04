@@ -96,8 +96,10 @@ reset_tracked_input_marks() {
     OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME \
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
+    OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
-    OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
+    OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
+    OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
     VRT_PORT WORKERS_DNS_PORT; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
@@ -126,6 +128,8 @@ set_valid_inputs() {
   OPENFLARE_CREATE_DNS_RECORDS=0
   OPENFLARE_ENABLE_UPDATER=0
   OPENFLARE_ENABLE_GIT_DEPLOY=0
+  OPENFLARE_REGISTRY=ghcr.io/becoolme
+  OPENFLARE_UPDATER_URL=http://updater:8790
   OPENFLARE_ENABLE_CONTAINERS=0
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
   OPENFLARE_CONTAINER_RUNTIME=runsc
@@ -136,6 +140,8 @@ set_valid_inputs() {
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$TEST_TMP/gitrunner-workspace"
+  OPENFLARE_GIT_RUNNER_ID=all-in-one
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=1
   OPENFLARE_GIT_BUILDER_EGRESS=internal
   OPENFLARE_GIT_BUILDER_CPUS=1
   OPENFLARE_GIT_BUILDER_MEMORY=512m
@@ -272,6 +278,26 @@ test_validation_and_normalization() {
   assert_eq 18080 "$VRT_PORT" 'custom vrt port accepted' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'custom worker-dns port accepted' || return 1
 
+  set_valid_inputs
+  OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror
+  validate_input_configuration
+  assert_eq registry.example.com:5000/openflare-mirror "$OPENFLARE_REGISTRY" 'custom registry mirror accepted' || return 1
+  for invalid_registry in 'https://registry.example.com/openflare' 'Ghcr.io/becoolme' 'ghcr.io//becoolme' 'ghcr.io/becoolme/' 'ghcr.io/becoolme@sha256:abc' 'ghcr.io:99999/becoolme'; do
+    set_valid_inputs
+    OPENFLARE_REGISTRY=$invalid_registry
+    expect_failure_with 'E_REGISTRY_INPUT' validate_input_configuration || return 1
+  done
+
+  set_valid_inputs
+  OPENFLARE_UPDATER_URL=https://updater.internal:8790/
+  validate_input_configuration
+  assert_eq https://updater.internal:8790 "$OPENFLARE_UPDATER_URL" 'updater URL trailing slash normalized' || return 1
+  for invalid_updater_url in 'updater:8790' 'http://user@updater:8790' 'http://updater:8790/path' 'http://updater:8790?x=1' 'http://updater:99999' 'ftp://updater:8790'; do
+    set_valid_inputs
+    OPENFLARE_UPDATER_URL=$invalid_updater_url
+    expect_failure_with 'E_UPDATER_INPUT' validate_input_configuration || return 1
+  done
+
   for invalid_timeout in 0 29 3601 nope; do
     set_valid_inputs
     COMPOSE_WAIT_TIMEOUT_SECONDS=$invalid_timeout
@@ -323,6 +349,19 @@ test_gitdeploy_input_validation() {
   OPENFLARE_GIT_VERIFY_PROBE=off
   validate_input_configuration
   assert_eq off "$OPENFLARE_GIT_VERIFY_PROBE" 'probe off accepted' || return 1
+
+  OPENFLARE_GIT_RUNNER_ID='runner:colo-1_a'
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=TRUE
+  validate_input_configuration
+  assert_eq 'runner:colo-1_a' "$OPENFLARE_GIT_RUNNER_ID" 'custom runner id accepted' || return 1
+  assert_eq true "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'commit status normalized lowercase' || return 1
+  OPENFLARE_GIT_RUNNER_ID='-bad-runner'
+  expect_failure_with 'OPENFLARE_GIT_RUNNER_ID' validate_input_configuration || return 1
+  OPENFLARE_GIT_RUNNER_ID=all-in-one
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=maybe
+  expect_failure_with 'OPENFLARE_GIT_RUNNER_COMMIT_STATUS' validate_input_configuration || return 1
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=1
+  validate_input_configuration
 
   # Workspace exclusion follows the configured install/config paths, not the
   # upstream default literals.
@@ -608,6 +647,8 @@ test_env_rendering() {
   validate_rendered_env_or_die "$content"
 
   assert_content_line "$content" 'OPENFLARE_IMAGE_TAG=v1.2.3' || return 1
+  assert_content_line "$content" 'OPENFLARE_REGISTRY=ghcr.io/becoolme' || return 1
+  assert_content_line "$content" 'OPENFLARE_UPDATER_URL=http://updater:8790' || return 1
   assert_content_line "$content" 'WORKERS_DOMAIN=example.com' || return 1
   assert_content_line "$content" 'CONSOLE_HOST=console.example.com' || return 1
   assert_content_line "$content" 'PLANE_API_HOST=api.example.com' || return 1
@@ -767,6 +808,10 @@ OPENFLARE_CONSOLE_HOST=console.stored.example
 OPENFLARE_ACME_EMAIL=admin@stored.example
 OPENFLARE_PUBLIC_IPV4=8.8.4.4
 OPENFLARE_ENABLE_UPDATER=1
+OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror
+OPENFLARE_UPDATER_URL=https://updater.internal:8790
+GIT_RUNNER_ID=stored-runner
+GIT_RUNNER_COMMIT_STATUS=false
 PLANE_RESERVED_WORKER_LABELS=console,api,hooks
 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
 VRT_PORT=18080
@@ -780,6 +825,10 @@ EOF
   assert_eq stored.example "$OPENFLARE_BASE_DOMAIN" 'stored base domain' || return 1
   assert_eq workers.stored.example "$OPENFLARE_WORKER_BASE_DOMAIN" 'stored worker base' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'stored updater flag' || return 1
+  assert_eq registry.example.com:5000/openflare-mirror "$OPENFLARE_REGISTRY" 'stored registry mirror' || return 1
+  assert_eq https://updater.internal:8790 "$OPENFLARE_UPDATER_URL" 'stored updater URL' || return 1
+  assert_eq stored-runner "$OPENFLARE_GIT_RUNNER_ID" 'stored runner id' || return 1
+  assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'stored commit status' || return 1
   assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
   assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
   assert_eq 18080 "$VRT_PORT" 'stored vrt port override' || return 1
@@ -904,6 +953,26 @@ WORKERS_DOMAIN=workers.legacy.example
 CONSOLE_HOST=console.legacy.example
 PLANE_API_HOST="api.legacy.example" # quoted compose value
 VRT_TLS_EMAIL=admin@legacy.example # unquoted inline comment
+OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror
+OPENFLARE_UPDATER_URL=https://updater.internal:8790
+GIT_RUNNER_ID=legacy-runner
+GIT_RUNNER_COMMIT_STATUS=false
+GIT_RUNNER_WORKSPACE_ROOT=/var/lib/openflare-gitrunner/workspace
+GIT_RUNNER_VERIFY_PROBE=off
+GIT_BUILDER_EGRESS=bridge
+GIT_BUILDER_CPUS=2
+GIT_BUILDER_MEMORY=1g
+GIT_BUILDER_PIDS_LIMIT=256
+GIT_BUILDER_TIMEOUT_MS=900000
+OPENFLARE_CONFIG_ROOT=/var/lib/openflare
+OPENFLARE_ENV_FILE=/var/lib/openflare/.env
+OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=/var/lib/openflare/secrets/github_app_private_key
+OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=/var/lib/openflare/secrets/github_webhook_secret
+OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=/var/lib/openflare/secrets/git_runner_token
+GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key
+GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret
+PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token
+GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token
 COMPOSE_PROFILES=update
 EOF
   cp "$legacy_env" "$legacy_before"
@@ -918,6 +987,17 @@ EOF
   assert_eq console.legacy.example "$OPENFLARE_CONSOLE_HOST" 'legacy CONSOLE_HOST imported' || return 1
   assert_eq api.legacy.example "$OPENFLARE_API_HOST" 'legacy PLANE_API_HOST imported' || return 1
   assert_eq admin@legacy.example "$OPENFLARE_ACME_EMAIL" 'legacy VRT_TLS_EMAIL imported' || return 1
+  assert_eq registry.example.com:5000/openflare-mirror "$OPENFLARE_REGISTRY" 'legacy registry mirror imported' || return 1
+  assert_eq https://updater.internal:8790 "$OPENFLARE_UPDATER_URL" 'legacy updater URL imported' || return 1
+  assert_eq legacy-runner "$OPENFLARE_GIT_RUNNER_ID" 'legacy runner id imported' || return 1
+  assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'legacy commit status imported' || return 1
+  assert_eq /var/lib/openflare-gitrunner/workspace "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE" 'legacy runner workspace imported' || return 1
+  assert_eq off "$OPENFLARE_GIT_VERIFY_PROBE" 'legacy git verify probe imported' || return 1
+  assert_eq bridge "$OPENFLARE_GIT_BUILDER_EGRESS" 'legacy builder egress imported' || return 1
+  assert_eq 2 "$OPENFLARE_GIT_BUILDER_CPUS" 'legacy builder cpus imported' || return 1
+  assert_eq 1g "$OPENFLARE_GIT_BUILDER_MEMORY" 'legacy builder memory imported' || return 1
+  assert_eq 256 "$OPENFLARE_GIT_BUILDER_PIDS_LIMIT" 'legacy builder pids limit imported' || return 1
+  assert_eq 900000 "$OPENFLARE_GIT_BUILDER_TIMEOUT_MS" 'legacy builder timeout imported' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'legacy update compose profile imported' || return 1
   assert_eq 1 "$INSTALLER_LEGACY_MIGRATION_ACTIVE" 'legacy migration marked active' || return 1
   if ! cmp -s "$legacy_before" "$legacy_env"; then
@@ -939,6 +1019,8 @@ EOF
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_API_HOST=api.legacy.example' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_API_HOST=api.legacy.example' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'VRT_TLS_EMAIL=admin@legacy.example' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_UPDATER_URL=https://updater.internal:8790' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'COMPOSE_PROFILES=tls,update' || return 1
   legacy_migration_reset_state
   legacy_checkout_env_migration_hook 2>/dev/null
@@ -1242,6 +1324,8 @@ test_gitdeploy_env_and_secret_files() {
   INSTALLER_DRY_RUN=0
   OPENFLARE_ENABLE_GIT_DEPLOY=1
   OPENFLARE_GITHUB_APP_ID=123456
+  OPENFLARE_GIT_RUNNER_ID=runner:colo-1
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=false
   mkdir -p "$TEST_TMP/gitdeploy-secrets"
   printf '%s\n' 'fixture-github-app-private-key' >"$TEST_TMP/gitdeploy-secrets/app.pem"
   printf '%s\n' 'fixture-github-webhook-secret-0123456789' >"$TEST_TMP/gitdeploy-secrets/webhook-secret"
@@ -1262,6 +1346,8 @@ test_gitdeploy_env_and_secret_files() {
   assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token" || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_ID=runner:colo-1' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_COMMIT_STATUS=false' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_BUILDER_EGRESS=internal' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_BUILDER_MEMORY=512m' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_VERIFY_PROBE=public' || return 1
@@ -1302,6 +1388,8 @@ test_gitdeploy_env_and_secret_files() {
   reconfigure_load_existing_nonsecrets
   assert_eq "$key_copy" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'reconfigure GitHub App key input' || return 1
   assert_eq "$webhook_copy" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'reconfigure GitHub webhook secret input' || return 1
+  assert_eq runner:colo-1 "$OPENFLARE_GIT_RUNNER_ID" 'reconfigure preserves runner id' || return 1
+  assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'reconfigure preserves commit status' || return 1
   validate_input_configuration
   write_github_secret_files
   cmp -s "$key_copy" "$TEST_TMP/gitdeploy-secrets/app.pem" || {
@@ -2285,6 +2373,24 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
     return 1
   fi
   assert_content_line "$(cat "$out")" 'dns-probe-ok' || return 1
+
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mock-proxied-skip-ssl"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-proxied-skip-ssl.out"
+  err="$TEST_TMP/cf-proxied-skip-ssl.err"
+  if ! ( INSTALLER_SKIP_CLOUDFLARE_SSL_CHECK=1 run_cloudflare_mock_proxied ) >"$out" 2>"$err"; then
+    test_fail "proxied Cloudflare mock with explicit SSL-check skip failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mode=proxied trusted=4 wildcard=true console=true' || return 1
+  if grep -Eq '/ssl/universal/settings|/ssl/certificate_packs|/settings/ssl' "$INSTALLER_TMPDIR/cf-mock-urls.log"; then
+    test_fail 'explicit SSL-check skip still queried Cloudflare SSL endpoints'
+    return 1
+  fi
+  grep -Fq 'CLOUDFLARE_SSL_CHECK_SKIPPED' "$err" || {
+    test_fail "explicit SSL-check skip did not emit a durable warning: $(cat "$err")"
+    return 1
+  }
 }
 
 test_cloudflare_caa_fail_closed() {

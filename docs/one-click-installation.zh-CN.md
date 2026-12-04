@@ -575,7 +575,7 @@ OPENFLARE_TRAEFIK_DYNAMIC_DIR=/var/lib/openflare/config/traefik-dynamic
 
 兼容已有 `/opt/openflare/.env` 的安装时，migrate/reconcile 必须先复制到外部路径，验证 compose 可用后才更新引用；不得在验证前删除旧文件。
 
-迁移先只读解析并合并到内存；输入、secret 和渲染结果验证通过后，外部 env 才原子写入。迁移优先级为：显式 CLI/环境变量输入 > 已存在的外部 env > legacy checkout env。secret 不适用该覆盖顺序：两侧同 key 值不同必须 fail closed，不能自动选择或轮换。installer 只迁移能映射到一键安装契约的 key、兼容 alias（如 `WORKERS_DOMAIN`、`CONSOLE_HOST`、`VRT_TLS_EMAIL`）和受管 secret；`COMPOSE_PROFILES` 只识别 `tls`、`update`、`gitdeploy`；直接 `OPENFLARE_ENABLE_UPDATER`/`OPENFLARE_ENABLE_GIT_DEPLOY` 值优先于 profile 推导。任何其他 active key（包括自定义 compose override，例如 `OPENFLARE_REGISTRY`、`VRT_BIND`）都必须以 coded error 拒绝，不能静默丢弃。legacy 文件只读，迁移后保留作人工核对材料。legacy 文件缺失的一键安装必需 secret 按新安装规则生成；已存在值不得因此被覆盖。
+迁移先只读解析并合并到内存；输入、secret 和渲染结果验证通过后，外部 env 才原子写入。迁移优先级为：显式 CLI/环境变量输入 > 已存在的外部 env > legacy checkout env。secret 不适用该覆盖顺序：两侧同 key 值不同必须 fail closed，不能自动选择或轮换。installer 只迁移能映射到一键安装契约的 key、兼容 alias（如 `WORKERS_DOMAIN`、`CONSOLE_HOST`、`VRT_TLS_EMAIL`）和受管 secret；`COMPOSE_PROFILES` 只识别 `tls`、`update`、`gitdeploy`；直接 `OPENFLARE_ENABLE_UPDATER`/`OPENFLARE_ENABLE_GIT_DEPLOY` 值优先于 profile 推导。installer 已支持的 compose 级 key（如 `OPENFLARE_REGISTRY`、`OPENFLARE_UPDATER_URL`、gitdeploy runner/builder 配置和 installer 生成的 secret/file 路径）可按合同迁移；任何其他 active key（尤其是自定义 compose override，例如 `VRT_BIND`）都必须以 coded error 拒绝，不能静默丢弃。legacy 文件只读，迁移后保留作人工核对材料。legacy 文件缺失的一键安装必需 secret 按新安装规则生成；已存在值不得因此被覆盖。
 
 ### 9.4 静态配置模板
 
@@ -752,6 +752,8 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 | `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN`    | `CF_DNS_API_TOKEN` secret 文件                                                                                          |
 | `OPENFLARE_VERSION`                     | `OPENFLARE_IMAGE_TAG`                                                                                                   |
 | `OPENFLARE_ENABLE_UPDATER=1`            | `COMPOSE_PROFILES` 加入 `update`，并确保 `OPENFLARE_UPDATER_TOKEN` 存在                                                 |
+| `OPENFLARE_REGISTRY`                    | 同名持久化 key；所有 control-plane 镜像的 registry/namespace 前缀，默认 `ghcr.io/becoolme`。这是高信任输入，必须是小写 registry/namespace 前缀，可含 registry 端口 |
+| `OPENFLARE_UPDATER_URL`                 | 同名持久化 key；console 访问 updater 的 http(s) `host[:port]` origin，默认 `http://updater:8790`，不允许凭据、路径、query 或 fragment |
 | `OPENFLARE_ENABLE_GIT_DEPLOY=1`         | `COMPOSE_PROFILES` 加入 `gitdeploy`；写入 GitHub/受控 runner secret 文件路径、workspace 路径和 builder 资源/egress 配置 |
 | `OPENFLARE_GITHUB_WEBHOOK_HOST`         | 渲染 `github-webhook.yml` 中的 hooks exact route；未启用 gitdeploy 时该文件不存在                                       |
 | `OPENFLARE_GITHUB_APP_ID`               | plane GitHub App 配置                                                                                                   |
@@ -769,6 +771,8 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 | installer 输入                          | 持久化 `.env`/compose key                                                      | 默认值/取值                                                                                                                                                                     |
 | --------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OPENFLARE_GIT_VERIFY_PROBE`            | `GIT_RUNNER_VERIFY_PROBE`                                                      | `public`（默认）/`off`；`off` 是 NAT/hairpin 受限主机的显式逃生门，verification 记录如实标记 probe disabled，绝不伪造可达性                                                     |
+| `OPENFLARE_GIT_RUNNER_ID`               | `GIT_RUNNER_ID`                                                                | `all-in-one`；必须匹配 git-runner 的 id shape                                                                                                                                    |
+| `OPENFLARE_GIT_RUNNER_COMMIT_STATUS`    | `GIT_RUNNER_COMMIT_STATUS`                                                     | `1`（默认）/`0`/`true`/`false`；installer 归一化为小写                                                                                                                           |
 | `OPENFLARE_GIT_BUILDER_EGRESS`          | `GIT_BUILDER_EGRESS`                                                           | `internal`（默认，零外部出口）/`bridge`                                                                                                                                         |
 | `OPENFLARE_GIT_BUILDER_CPUS`            | `GIT_BUILDER_CPUS`                                                             | `1`                                                                                                                                                                             |
 | `OPENFLARE_GIT_BUILDER_MEMORY`          | `GIT_BUILDER_MEMORY`                                                           | `512m`                                                                                                                                                                          |
