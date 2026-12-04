@@ -1705,6 +1705,54 @@ test('a clean upgrade observes agreement between the pin and running containers'
   )
 })
 
+test('an update to a release without the Containers overlay is refused in preflight', async () => {
+  const deployment = await makeDeployment()
+  const env = await readFile(deployment.envFile, 'utf8')
+  await writeFile(deployment.envFile, `${env}OPENFLARE_ENABLE_CONTAINERS=1\n`, { mode: 0o600 })
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(deployment.repo, {
+    requirements: deployment.requirements,
+    target: 'v0.8.0',
+    stateDir: state,
+  })
+  const execTextImpl = async (cmd, args, options) => {
+    if (
+      cmd === 'git' &&
+      args.includes('cat-file') &&
+      args.at(-1).endsWith(':docker-compose.all-in-one.containers.yml')
+    ) {
+      mock.calls.push({ cmd, args, env: options?.env ?? {} })
+      throw new Error('fatal: path does not exist')
+    }
+    return mock.execTextImpl(cmd, args, options)
+  }
+  await performUpdate(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+  const finished = await store.get(job.id)
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /has no docker-compose\.all-in-one\.containers\.yml/)
+  assert.ok(
+    !mock.calls.some((call) => call.cmd === 'git' && call.args.includes('checkout')),
+    'the checkout is never touched'
+  )
+  assert.ok(
+    !mock.calls.some((call) => call.cmd === 'docker' && call.args.includes('up')),
+    'no compose mutation'
+  )
+})
+
 test('rc channel updates accept rc current and target versions', async () => {
   const deployment = await makeDeployment({ pinTag: 'v0.8.0-rc.1' })
   const { job: finished } = await runUpdate(deployment, 'v0.8.0-rc.2', {

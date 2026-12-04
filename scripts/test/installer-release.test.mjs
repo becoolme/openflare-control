@@ -584,8 +584,8 @@ test('release-images.yml publishes the installer asset contract after the images
   const digestSteps = doc.jobs.digests.steps.map((step) => step.run ?? '').join('\n')
   assert.match(
     digestSteps,
-    /expected 11 recorded image digests/,
-    'digest count must cover the eleven-image train'
+    /expected 12 recorded image digests/,
+    'digest count must cover the twelve-image train'
   )
   assert.equal(
     doc.jobs.digests.needs.includes('images'),

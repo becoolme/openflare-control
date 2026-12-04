@@ -1,5 +1,6 @@
 import { lstat, mkdir, readlink, symlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { readEnvValue } from './envFile.mjs'
 import { isStableVersion } from './semver.mjs'
 
 export const UPDATER_SERVICE = 'updater'
@@ -19,11 +20,37 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
   // Present only when the optional gitdeploy profile exists in the target
   // compose file; filtering below makes this a no-op on releases without it.
   'git-runner',
+  // Present only with the opt-in Containers overlay (OPENFLARE_ENABLE_CONTAINERS).
+  'vrt-container-agent',
 ])
 
-export function composeArgs(repoDir, composeFile = 'docker-compose.all-in-one.yml', envFile) {
+// Opt-in overlays layered over the base compose file. The env file is the
+// authoritative record: an install made with `--enable-containers` carries
+// OPENFLARE_ENABLE_CONTAINERS=1 and every compose call must include the
+// containers overlay, or compose would move vrt-host back onto the bridge.
+export const CONTAINERS_OVERLAY = 'docker-compose.all-in-one.containers.yml'
+
+export function composeOverlaysForEnv(envText) {
+  const flag = (readEnvValue(envText ?? '', 'OPENFLARE_ENABLE_CONTAINERS') ?? '').trim()
+  return flag === '1' || flag === 'true' ? [CONTAINERS_OVERLAY] : []
+}
+
+export function composeArgs(
+  repoDir,
+  composeFile = 'docker-compose.all-in-one.yml',
+  envFile,
+  overlays = []
+) {
   if (!envFile) throw new Error('composeArgs requires the explicit authoritative env file')
-  return ['--project-directory', repoDir, '--env-file', envFile, '-f', `${repoDir}/${composeFile}`]
+  return [
+    '--project-directory',
+    repoDir,
+    '--env-file',
+    envFile,
+    '-f',
+    `${repoDir}/${composeFile}`,
+    ...overlays.flatMap((overlay) => ['-f', `${repoDir}/${overlay}`]),
+  ]
 }
 
 /** Docker Compose resolves bind sources on the client filesystem, while the
@@ -77,6 +104,7 @@ export function profilesForExistingServices(existingServices) {
   if (existing.has('traefik') || existing.has('docker-socket-proxy')) profiles.push('tls')
   if (existing.has('vrt-sql-follower')) profiles.push('failover')
   if (existing.has('git-runner')) profiles.push('gitdeploy')
+  if (existing.has('vrt-container-agent')) profiles.push('containers')
   return [...new Set(profiles)]
 }
 

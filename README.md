@@ -158,7 +158,7 @@ export PLANE_SECRETS_KEY="$(openssl rand -hex 32)"
 export PLANE_BUNDLE_DIR=/var/lib/openflare/bundles
 pnpm --filter openflare-plane start        # prints keyId + publicKey
 
-# 2. build and push the four cell images from the pinned workerd fork
+# 2. build and push the cell images (plus the opt-in container-agent) from the pinned workerd fork
 VRT_REGISTRY=ghcr.io/your-org \
 WORKERD_SHA256=$(node scripts/vrt-fetch-workerd.mjs --arch linux-x64 | sed -n 's/^WORKERD_SHA256=//p') \
   ./scripts/vrt-build-images.sh --push --tag openflare-$(date +%Y%m%d)

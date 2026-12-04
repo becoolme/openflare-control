@@ -49,7 +49,8 @@ release train under that tag: the four cell images (`openflare-host`,
 `openflare-provider`, `openflare-sql`, `openflare-cell-controller` — built
 from the _pinned_ `OPENFLARE_CONTRACT_REV` openflare checkout, never main)
 plus `openflare-plane`, `openflare-console` and the optional Docker
-all-in-one `openflare-updater`, all pushed to `ghcr.io/<owner>/`. The build
+all-in-one `openflare-updater` and `openflare-container-agent` (the
+Containers supervisor, only used with `--enable-containers`), all pushed to `ghcr.io/<owner>/`. The build
 prints `IMAGE name@sha256:<digest>` lines that replace the `images:` block in
 the overlay. Tags alone are rejected by the render gate — pin digests. The
 compose deployment consumes the runtime images by tag (`OPENFLARE_IMAGE_TAG`,

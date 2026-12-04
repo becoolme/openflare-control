@@ -458,6 +458,10 @@ maybe('containers API e2e', () => {
     expect(created.status).toBe(201)
     const deployed = await deploy('box', created.body.data.worker.pendingTemplate.attemptId)
     expect(deployed.status).toBeLessThan(300)
+    const version = await pool.query('select row from plane_versions where worker_id=$1', [
+      `${team}:box`,
+    ])
+    expect(version.rows[0]?.row?.compatibilityFlags).toEqual(['containers_pid_namespace'])
 
     const listed = (await call('GET', `${root}/containers?teamId=${team}`)).body.data.containers
     expect(listed).toEqual([

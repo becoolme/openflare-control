@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds (and optionally pushes) the four VRT images. Repo prefix is
+# Builds (and optionally pushes) the five VRT images (four cell images +
+# the opt-in container-agent supervisor). Repo prefix is
 # parameterized; push emits name@sha256:digest lines for overlay use.
 #
 # Usage:
@@ -201,12 +202,30 @@ for (const [name, stage] of [
   if (cacheTo && name === 'openflare-cell-controller') t['cache-to'] = [cacheTo];
   targets[name] = t;
 }
+// Opt-in Containers (docker-compose.all-in-one.containers.yml): the
+// per-tenant container supervisor. Only the runtime's vrt-local image ships
+// it together with iptables + the cap_net_admin file capability it needs for
+// host-firewall reconciliation; WORKERD_SOURCE=none keeps workerd out of an
+// image that never runs it.
+{
+  const t = {
+    context: ctx,
+    dockerfile: 'deploy/docker/Dockerfile.vrt-local',
+    target: 'runtime',
+    platforms: [platform],
+    tags: [`${registry}/openflare-container-agent:${tag}`],
+    labels,
+    args: { ...args, WORKERD_SOURCE: 'none' },
+  };
+  if (cacheFrom) t['cache-from'] = [cacheFrom];
+  targets['openflare-container-agent'] = t;
+}
 process.stdout.write(JSON.stringify({ target: targets }, null, 2));
 BAKEEOF
 # Explicit target list: buildx bake (at least through v0.33) does not honor
 # a JSON-declared default group, and omitting targets errors with
 # "failed to find target default".
-BAKE_TARGETS="openflare-cell-controller openflare-provider openflare-sql openflare-host"
+BAKE_TARGETS="openflare-cell-controller openflare-provider openflare-sql openflare-host openflare-container-agent"
 if [ "$PUSH" -eq 1 ]; then
   # shellcheck disable=SC2086
   docker buildx bake -f "${META_DIR}/bake.json" --push --metadata-file "${META_DIR}/bake-meta.json" $BAKE_TARGETS
@@ -215,7 +234,7 @@ else
   docker buildx bake -f "${META_DIR}/bake.json" --load $BAKE_TARGETS
 fi
 if [ "$PUSH" -eq 1 ]; then
-  for name in openflare-cell-controller openflare-provider openflare-sql openflare-host; do
+  for name in $BAKE_TARGETS; do
     digest="$(node -e '
       const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
       const t = m[process.argv[2]] ?? {};

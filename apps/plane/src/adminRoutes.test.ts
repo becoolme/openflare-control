@@ -619,7 +619,7 @@ maybe('management API edges', () => {
           headers: cellAuth,
         })
       ).status
-    ).toBe(404)
+    ).toBe(200)
     // A cell token is scoped to its own cell id.
     expect(
       (
@@ -647,7 +647,7 @@ maybe('management API edges', () => {
           headers: { authorization: `Bearer ${nextToken}` },
         })
       ).status
-    ).toBe(404)
+    ).toBe(200)
   })
 
   it('deletes the cell and its cluster-scoped resources', async () => {

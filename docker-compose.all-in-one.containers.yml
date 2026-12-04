@@ -1,0 +1,193 @@
+# All-in-one Containers overlay — OPT-IN. Enables the Container template
+# (per-tenant OCI containers behind a Durable Object) on the local cell.
+#
+#   docker compose -f docker-compose.all-in-one.yml \
+#     -f docker-compose.all-in-one.containers.yml --profile containers up -d
+#
+# The installer does this for you with `--enable-containers`: it writes
+# OPENFLARE_ENABLE_CONTAINERS=1 + the keys below to .env, adds `containers`
+# to COMPOSE_PROFILES and passes this file to every compose call (the
+# updater does the same while the flag is set). Without this file the
+# default install is unchanged.
+#
+# Required (.env):
+#   OPENFLARE_ENABLE_CONTAINERS=1
+#   VRT_CONTAINER_INTERCEPTOR_IMAGE=<repo>@sha256:<64 hex>   egress interceptor
+#   VRT_DOCKER_SOCKET_GID=<gid of /var/run/docker.sock>
+# Optional:
+#   VRT_CONTAINER_RUNTIME=runsc            (default; gVisor must be registered
+#                                           with dockerd as runsc --network=host
+#                                           — the installer checks)
+#   VRT_CONTAINER_ALLOW_RUNC_DEV=1         DEV ONLY: permits VRT_CONTAINER_RUNTIME=runc
+#                                           (no sandbox; never on a shared host)
+#   VRT_CONTAINERS_HOST_ADDR=172.31.42.1   gateway of VRT_NET_SUBNET
+#   VRT_CONTAINERS_HOST_PORT=18080         vrt-host ingress on that gateway
+#   VRT_CONTAINERS_{REDIS,SQL,SILO,SQL_FOLLOWER}_IP   pinned data-plane IPs
+#
+# ---- Why host networking (the trade-off) --------------------------------
+# The container-agent publishes each container's sidecar on the Docker host
+# as 127.0.0.1:<port>, and workerd dials exactly that address. That is only
+# true when vrt-host/workerd live in the Docker HOST network namespace — the
+# runtime's own standalone overlay makes the same choice. So, with this
+# overlay:
+#   * vrt-host, cell-controller and vrt-provider (which already share one
+#     netns by contract) move from a private bridge netns to the host netns.
+#     Their loopback listeners (9090/9091/9493/9494/9495/19543) become host
+#     loopback listeners and must be free on the host.
+#   * The plane is reached on its published ${PLANE_BIND:-127.0.0.1}:8787
+#     (PLANE_BIND must be 127.0.0.1 or 0.0.0.0), so plane-loopback is retired.
+#   * vrt-host's ingress binds the compose bridge gateway
+#     (VRT_CONTAINERS_HOST_ADDR:VRT_CONTAINERS_HOST_PORT); cell-init
+#     registers that as the cell endpoint, so cell-router (Traefik's upstream)
+#     still reaches it from the bridge. A host firewall that drops INPUT from
+#     the docker bridge (ufw default) must allow that port from VRT_NET_SUBNET.
+#   * redis / vrt-sql / silo get pinned bridge IPs and the host-netns services
+#     resolve their names through extra_hosts (Docker DNS is bridge-only).
+# Rejected alternative: keep vrt-host on the bridge and DNAT 127.0.0.1:<port>
+# back to the host — it needs route_localnet + NET_ADMIN in the tenant-facing
+# netns and silently breaks when Docker's port allocator changes.
+
+x-vrt-cell-containers: &vrt-cell-containers
+  user: '${VRT_UID:-10001}:${VRT_GID:-10001}'
+  restart: unless-stopped
+
+x-containers-hosts: &containers-hosts
+  extra_hosts:
+    - 'redis:${VRT_CONTAINERS_REDIS_IP:-172.31.42.241}'
+    - 'vrt-sql:${VRT_CONTAINERS_SQL_IP:-172.31.42.242}'
+    - 'vrt-sql.openflare.svc:${VRT_CONTAINERS_SQL_IP:-172.31.42.242}'
+    - 'silo.openflare.svc:${VRT_CONTAINERS_SILO_IP:-172.31.42.243}'
+    - 'vrt-sql-follower.openflare.svc:${VRT_CONTAINERS_SQL_FOLLOWER_IP:-172.31.42.244}'
+
+services:
+  cell-init:
+    environment:
+      OPENFLARE_ENABLE_CONTAINERS: '1'
+      VRT_CONTAINER_INTERCEPTOR_IMAGE: ${VRT_CONTAINER_INTERCEPTOR_IMAGE:?set a digest-pinned VRT_CONTAINER_INTERCEPTOR_IMAGE}
+      VRT_CONTAINERS_HOST_ADDR: ${VRT_CONTAINERS_HOST_ADDR:-172.31.42.1}
+      VRT_CONTAINERS_HOST_PORT: ${VRT_CONTAINERS_HOST_PORT:-18080}
+    volumes:
+      - cell-container-agent:/run/vrt-container-agent
+
+  vrt-host:
+    <<: *containers-hosts
+    network_mode: host
+    ports: !reset []
+    volumes:
+      - cell-container-agent:/run/vrt-container-agent
+    depends_on:
+      # The supervisor owns the per-tenant sockets vrt-host renders into
+      # workerd; start it first so the first container start has a peer.
+      vrt-container-agent:
+        condition: service_started
+
+  cell-controller:
+    <<: *containers-hosts
+    network_mode: host
+    depends_on: !override
+      vrt-host:
+        condition: service_healthy
+
+  vrt-provider:
+    <<: *containers-hosts
+    network_mode: host
+
+  # The plane's published loopback port already answers 127.0.0.1:8787 in
+  # the host netns; a socat listener there would collide with it.
+  plane-loopback:
+    profiles: ['containers-retired']
+
+  redis:
+    networks:
+      default:
+        ipv4_address: ${VRT_CONTAINERS_REDIS_IP:-172.31.42.241}
+
+  vrt-sql:
+    networks:
+      default:
+        ipv4_address: ${VRT_CONTAINERS_SQL_IP:-172.31.42.242}
+        aliases: ['vrt-sql.openflare.svc']
+
+  silo:
+    networks:
+      default:
+        ipv4_address: ${VRT_CONTAINERS_SILO_IP:-172.31.42.243}
+        aliases: ['silo.openflare.svc']
+
+  vrt-sql-follower:
+    networks:
+      default:
+        ipv4_address: ${VRT_CONTAINERS_SQL_FOLLOWER_IP:-172.31.42.244}
+        aliases: ['vrt-sql-follower.openflare.svc']
+
+  # Keeps the documented ${VRT_BIND}:${VRT_PORT} ingress (the default
+  # install's published port) working now that vrt-host has no compose port
+  # mapping: a host-netns forwarder to the gateway-bound ingress.
+  vrt-ingress-loopback:
+    <<: *vrt-cell-containers
+    profiles: ['containers']
+    image: alpine/socat:1.8.0.3
+    network_mode: host
+    depends_on:
+      vrt-host:
+        condition: service_healthy
+    command:
+      - 'tcp-listen:${VRT_PORT:-8080},bind=${VRT_BIND:-127.0.0.1},fork,reuseaddr'
+      - 'tcp:${VRT_CONTAINERS_HOST_ADDR:-172.31.42.1}:${VRT_CONTAINERS_HOST_PORT:-18080}'
+
+  # The per-tenant container supervisor. The ONLY service that sees the real
+  # Docker socket or holds NET_ADMIN; vrt-host/workerd get derived
+  # per-tenant sockets through the cell-container-agent volume. It
+  # reconciles the host DOCKER-USER firewall for tenant bridges, so it runs
+  # in the host netns. Production runtime is runsc (gVisor); runc is refused
+  # unless VRT_CONTAINER_ALLOW_RUNC_DEV=1 explicitly opts into a dev host.
+  vrt-container-agent:
+    <<: *vrt-cell-containers
+    profiles: ['containers']
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.8.0-rc.3}}
+    network_mode: host
+    cap_add: ['NET_ADMIN']
+    group_add:
+      ['${VRT_DOCKER_SOCKET_GID:?set VRT_DOCKER_SOCKET_GID to the gid owning /var/run/docker.sock}']
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    volumes:
+      - cell-container-agent:/run/vrt-container-agent
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
+    environment:
+      VRT_CONTAINER_INTERCEPTOR_IMAGE: ${VRT_CONTAINER_INTERCEPTOR_IMAGE:?set a digest-pinned VRT_CONTAINER_INTERCEPTOR_IMAGE}
+      VRT_CONTAINER_RUNTIME: ${VRT_CONTAINER_RUNTIME:-runsc}
+      VRT_CONTAINER_ALLOW_RUNC_DEV: ${VRT_CONTAINER_ALLOW_RUNC_DEV:-0}
+      VRT_REAPER_INACTIVITY_TIMEOUT_MS: ${VRT_REAPER_INACTIVITY_TIMEOUT_MS:-300000}
+      VRT_REAPER_SWEEP_INTERVAL_MS: ${VRT_REAPER_SWEEP_INTERVAL_MS:-5000}
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        case "$$VRT_CONTAINER_RUNTIME" in
+          runsc) set -- ;;
+          runc)
+            if [ "$$VRT_CONTAINER_ALLOW_RUNC_DEV" != 1 ]; then
+              echo 'vrt-container-agent: runc has no sandbox; set VRT_CONTAINER_ALLOW_RUNC_DEV=1 only on a dev host' >&2
+              exit 1
+            fi
+            set -- --allow-runc-dev ;;
+          *) echo "vrt-container-agent: unsupported VRT_CONTAINER_RUNTIME=$$VRT_CONTAINER_RUNTIME" >&2; exit 1 ;;
+        esac
+        exec /usr/local/bin/vrt-container-agent-supervisor \
+          --tenant-config-dir /run/vrt-container-agent/descriptors \
+          --socket-dir /run/vrt-container-agent/sockets \
+          --control-socket-dir /run/vrt-container-agent/control \
+          --secret-dir /run/vrt-container-agent/secrets \
+          --upstream /var/run/docker.sock \
+          --policy-runtime "$$VRT_CONTAINER_RUNTIME" \
+          --platform-allowed-digest "$${VRT_CONTAINER_INTERCEPTOR_IMAGE##*@}" \
+          --reaper-inactivity-timeout-ms "$$VRT_REAPER_INACTIVITY_TIMEOUT_MS" \
+          --reaper-sweep-interval-ms "$$VRT_REAPER_SWEEP_INTERVAL_MS" \
+          "$$@"
+
+volumes:
+  cell-container-agent:
