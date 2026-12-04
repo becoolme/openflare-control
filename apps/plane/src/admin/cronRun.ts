@@ -1,7 +1,12 @@
 import type { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { validVrtCronExpression, VrtControlError, VRT_MAX_IDENTIFIER_LEN } from 'openflare-control'
+import {
+  validVrtCronExpression,
+  VrtControlError,
+  VRT_MAX_CRON_EXPR_LEN,
+  VRT_MAX_IDENTIFIER_LEN,
+} from 'openflare-control'
 import { type AdminDeps, opExpiresAt, parse, readJson, rows, workerId } from './context.js'
 
 /**
@@ -38,7 +43,7 @@ const runBody = z
       .max(VRT_MAX_IDENTIFIER_LEN)
       .regex(/^[A-Za-z0-9_.:-]+$/)
       .optional(),
-    expression: z.string().min(1).max(256).optional(),
+    expression: z.string().min(1).max(VRT_MAX_CRON_EXPR_LEN).optional(),
     expiresAt: opExpiresAt,
   })
   .strict()
