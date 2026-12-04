@@ -52,11 +52,12 @@ sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
 #    或直接在 .env 设置 OPENFLARE_BACKUP_AGE_RECIPIENTS='age1...'（单引号：ssh 公钥含空格）后重启 backup-runner
 ```
 
-- 加密在 runner 内流式完成（`tar | age`），磁盘上从不出现明文归档；S3 副本上传的就是密文
+- 加密在 runner 内流式完成（`tar | age`），磁盘上从不出现明文归档文件；S3 副本上传的就是密文。打包前的输入（pg_dump、state 副本）在 backup-data 卷上的 0700 暂存目录 `.work-<id>` 里，任务结束即删除，runner 被强杀遗留的暂存目录在下次启动时清理
 - 配置了收件人但 age 不可用 / 收件人无效时 runner **启动即失败**，绝不静默回退到明文
 - 安装器拒绝把 identity（`AGE-SECRET-KEY-...`）写进配置；也不要把 identity 放进 `state/`——它本身就在备份里
 - 建议至少两个收件人（例如一把日常 key + 一把锁在保险柜里的 break-glass key），丢失全部 identity 意味着加密备份无法恢复
-- 开启前产生的旧备份仍是明文，按保留策略自然淘汰，或手动删除
+- 开启前产生的旧备份仍是明文（console 会提示数量），按保留策略自然淘汰，或在 Backups 页手动删除；已上传到 S3 的旧明文对象需在桶里自行删除
+- **不覆盖** updater 升级前的数据库快照：升级流程会在 updater 卷写一份明文 `pg_dump`（`<job>-postgres.sql`，按数量轮转），它不含 `state/.env` 但含全部密文数据，请按数据库同等级别保护该卷
 
 ## 恢复
 
@@ -67,7 +68,7 @@ sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity ./
 sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz
 ```
 
-restore.sh 按文件头（`age-encryption.org/v1`）而不是文件名判断是否加密；解密优先用主机上的 `age`，没有则用一次性的 `alpine` 容器（identity 只读挂载）。口令保护的 identity 需要交互输入，请在主机上安装 `age`。解密产物只写进 0700 的临时目录。
+restore.sh 按文件头（`age-encryption.org/v1`）而不是文件名判断是否加密；解密优先用主机上的 `age`，没有则用一次性的 `alpine` 容器（identity 只读挂载）。口令保护的 identity 需要交互输入，请在主机上安装 `age`；容器回退需要能拉取镜像并 `apk add age`，离线 / 隔离环境的灾备机请预先装好 `age`。解密产物只写进 0700 的临时目录（遵循 `TMPDIR`，大实例请指向有足够空间的磁盘目录）。
 
 restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状态 → 单起 postgres → pg_restore → 重建 bundle/asset 卷 → 起全栈。脚本拒绝覆盖非空安装目录。恢复后需验证：console 登录、cell 重连（签名密钥随备份恢复，cell 无需重新登记）、手动触发一次新备份。
 

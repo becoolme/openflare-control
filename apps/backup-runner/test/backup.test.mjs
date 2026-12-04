@@ -16,6 +16,7 @@ import {
   checkAgeRecipients,
   packEncrypted,
   sweepRetention,
+  sweepStale,
 } from '../lib/backup.mjs'
 import { loadConfig, parseAgeRecipients } from '../lib/config.mjs'
 
@@ -251,6 +252,20 @@ test('age failures reject instead of leaving a plaintext fallback', async () => 
   } finally {
     if (prev === undefined) delete process.env.FAKE_AGE_EXIT
     else process.env.FAKE_AGE_EXIT = prev
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('startup sweep drops plaintext staging dirs and tmp artifacts only', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-stale-'))
+  try {
+    await mkdir(join(dir, '.work-01jabc'), { recursive: true })
+    await writeFile(join(dir, '.work-01jabc', 'state.env'), 'PLANE_SECRETS_KEY=x')
+    await writeFile(join(dir, 'openflare-backup-x-manual-a.tar.gz.tmp'), 'partial')
+    await writeFile(join(dir, 'openflare-backup-x-manual-a.tar.gz.age'), 'keep')
+    await sweepStale({ backupDir: dir })
+    assert.deepEqual(await readdir(dir), ['openflare-backup-x-manual-a.tar.gz.age'])
+  } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })

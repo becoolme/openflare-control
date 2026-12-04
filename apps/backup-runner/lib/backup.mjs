@@ -19,6 +19,9 @@ const run = promisify(execFile)
  * With age recipients configured the whole tar.gz is sealed with age
  * (`…tar.gz.age`): the archive carries PLANE_SECRETS_KEY beside the
  * ciphertexts it opens, so only whole-artifact encryption protects it.
+ * The inputs are staged in a 0700 `.work-<job>` dir on the backup volume
+ * while the job runs (pg_dump and cp need a filesystem); it is removed when
+ * the job ends and swept at startup if the runner died mid-job.
  * External binaries do the heavy lifting (pg_dump, tar): they are pinned in
  * the image, and orchestrating them beats reimplementing their formats.
  */
@@ -135,7 +138,7 @@ export function checkAgeRecipients({ recipients, ageBin = 'age' }) {
 export async function executeBackup({ config, kind, jobId, logger = console }) {
   const work = join(config.backupDir, `.work-${jobId}`)
   await rm(work, { recursive: true, force: true })
-  await mkdir(work, { recursive: true })
+  await mkdir(work, { recursive: true, mode: 0o700 })
   const started = new Date()
   let tmpPath = null
   try {
@@ -248,12 +251,21 @@ export async function sweepRetention({ backupDir, retentionCount, logger = conso
     pruned.push(victim.name)
     logger.log(`[backup-runner] retention pruned ${victim.name}`)
   }
-  // Stale tmp/work dirs from interrupted runs clean up here too — they can
-  // never be valid artifacts.
-  for (const name of entries) {
+  await sweepStale({ backupDir, entries })
+  return pruned
+}
+
+/**
+ * Remove `.tmp` artifacts and `.work-*` staging dirs left by an interrupted
+ * run. They are never valid artifacts and the staging dir holds plaintext
+ * state (secrets), so this runs at startup as well as after every job —
+ * a runner that keeps failing must not keep a plaintext copy around.
+ * Only safe while no job runs (the runner executes one job at a time).
+ */
+export async function sweepStale({ backupDir, entries }) {
+  for (const name of entries ?? (await readdir(backupDir))) {
     if (name.endsWith('.tmp') || name.startsWith('.work-')) {
       await rm(join(backupDir, name), { recursive: true, force: true }).catch(() => {})
     }
   }
-  return pruned
 }

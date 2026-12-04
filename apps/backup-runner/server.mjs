@@ -4,6 +4,7 @@ import {
   checkAgeRecipients,
   executeBackup,
   sweepRetention,
+  sweepStale,
 } from './lib/backup.mjs'
 import { uploadToS3 } from './lib/s3.mjs'
 import { mkdir } from 'node:fs/promises'
@@ -18,6 +19,9 @@ import { mkdir } from 'node:fs/promises'
  */
 const config = loadConfig()
 await mkdir(config.backupDir, { recursive: true })
+// A previous run killed mid-job (OOM, SIGKILL) leaves its plaintext staging
+// dir behind; drop it before anything else.
+await sweepStale({ backupDir: config.backupDir })
 
 // Encryption is all-or-nothing per configuration: with recipients set, a
 // recipient age cannot use is a startup failure (crash loop, visible), never

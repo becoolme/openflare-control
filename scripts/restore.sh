@@ -49,7 +49,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # ---------- stage ----------
-WORK="$(mktemp -d /tmp/openflare-restore.XXXXXX)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/openflare-restore.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 chmod 700 "$WORK"
 

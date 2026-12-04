@@ -128,11 +128,17 @@ async function removeDestination(dest: Destination) {
 }
 
 // The newest finished artifact tells whether encryption is configured right
-// now; older plaintext rows from before the switch do not trigger the banner.
+// now; plaintext artifacts retained from before the switch get a softer note
+// because they still hold every secret until retention prunes them.
 const latestUnencrypted = computed(() => {
   const latest = backups.value.find((job) => job.status === 'done' && job.artifactFile)
   return latest ? latest.encrypted === false : false
 })
+const retainedUnencrypted = computed(
+  () =>
+    backups.value.filter((job) => job.status === 'done' && job.artifactFile && !job.encrypted)
+      .length
+)
 
 const uploadBadge = (job: BackupJob) => {
   const ups = job.uploads ?? []
@@ -197,6 +203,20 @@ function downloadUrl(job: BackupJob) {
         <span class="mono">age-keygen</span>, set the public key as
         <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span> and keep the private key off
         this host — <span class="mono">scripts/restore.sh --identity</span> needs it to restore.
+      </p>
+    </section>
+    <section
+      v-else-if="retainedUnencrypted > 0"
+      class="card"
+      role="status"
+      style="padding: 12px 18px; border-color: var(--warn)"
+    >
+      <p class="muted" style="margin: 0; font-size: 12.5px; max-width: 760px">
+        New backups are encrypted, but {{ retainedUnencrypted }} older
+        {{ retainedUnencrypted === 1 ? 'artifact is' : 'artifacts are' }} still plaintext and
+        {{ retainedUnencrypted === 1 ? 'holds' : 'hold' }} every secret. Delete
+        {{ retainedUnencrypted === 1 ? 'it' : 'them' }} here (and any offsite copies) unless you
+        need {{ retainedUnencrypted === 1 ? 'it' : 'them' }} for a restore.
       </p>
     </section>
 
