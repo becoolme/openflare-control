@@ -6,6 +6,7 @@
 - Hyperdrive configs can now be edited as one complete connection URL; origin and credentials rotate together without exposing the stored password. The detail page can also deploy a starter Worker with the Hyperdrive binding already attached.
 - The all-in-one installation gains opt-in Containers support (`--enable-containers`): an isolated container-agent supervisor, digest-pinned egress interceptor, fail-closed host preflights, updater/reconcile integration, and a downgrade guard when the feature is enabled.
 - Installer and updater hardening closes secret-exposure and dry-run mutation holes, repeat-install/concurrency preflight gaps, compose healthcheck gaps, and Containers downgrade/reconcile edge cases.
+- Updates remain stable-only by default; operators can explicitly opt into the rc update channel from Console Settings. Channel switching is durable, confirmed, blocked during active rollout/edge jobs, and never silently mixes stable and rc tracks.
 - Console polish and correctness: unified dialog layout, no underlined teleported menus, tidier deploy dialogs, collapsible job errors, compact number formatting, skeleton loading states, and consistent component layout primitives.
 - Plane/deployment correctness: D1 migration listing now follows application order, and template deploys are refused up front when the target cell does not advertise the required capability.
 - CI/e2e coverage expands across backups, queues, cron, websocket roundtrips, TLS-edge issuance, prebuilt-image installs, Containers, and browser-driven console workflows.
