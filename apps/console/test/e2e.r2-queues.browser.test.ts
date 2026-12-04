@@ -579,6 +579,49 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await page.context().close()
   }, 120_000)
 
+  it('/r2/:bucket/objects: bucket public access, object public links, and delete bucket', async () => {
+    const page = await openPage(`/r2/${objBucket}/objects`)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+
+    // Bucket-level actions live beside Upload on the detail page.
+    const publicButton = page.getByRole('button', { name: 'Public access', exact: true })
+    await expect.poll(() => publicButton.isEnabled()).toBe(true)
+    await expect
+      .poll(() => page.getByRole('button', { name: 'Delete bucket', exact: true }).isVisible())
+      .toBe(true)
+
+    await publicButton.click()
+    const publicDlg = page.getByRole('dialog', { name: 'Public access' })
+    await publicDlg.getByLabel('Public access').check()
+    await expect.poll(() => toast(page, 'Public access enabled').isVisible()).toBe(true)
+    const managed = `${objBucket}.workers.example.com`
+    await expect.poll(() => publicDlg.textContent()).toContain(managed)
+    await publicDlg.getByRole('button', { name: 'Close' }).click()
+    await expect.poll(() => publicDlg.isVisible()).toBe(false)
+
+    // The object viewer exposes the complete public URL for every attached domain.
+    await page.locator('tbody').getByRole('link', { name: 'a1.txt' }).click()
+    const viewer = page.getByRole('dialog').filter({ hasText: 'a1.txt' })
+    const url = `https://${managed}/a1.txt`
+    const publicLink = viewer.getByRole('link', { name: url })
+    await expect.poll(() => publicLink.count()).toBe(1)
+    expect(await publicLink.getAttribute('href')).toBe(url)
+    expect(await publicLink.getAttribute('target')).toBe('_blank')
+    await viewer.getByRole('button', { name: `Copy public URL for ${managed}` }).click()
+    await expect.poll(() => toast(page, `copied ${url}`).isVisible()).toBe(true)
+    await viewer.getByRole('button', { name: 'Close' }).click()
+
+    // Delete is available in place and returns the operator to the bucket list.
+    await page.getByRole('button', { name: 'Delete bucket', exact: true }).click()
+    const confirm = page.getByRole('alertdialog')
+    await expect.poll(() => confirm.textContent()).toContain(`Delete ${objBucket}?`)
+    await confirm.getByRole('button', { name: 'Delete bucket', exact: true }).click()
+    await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe('/r2')
+    await expect.poll(() => toast(page, 'Bucket deleted').isVisible()).toBe(true)
+    expect(await bucketRow(objBucket)).toBeUndefined()
+    await page.context().close()
+  }, 60_000)
+
   // -------------------------------------------------------------------------
   const q1 = `orders-${sfx}`
   const q2 = `emails-${sfx}`
