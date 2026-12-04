@@ -17,7 +17,20 @@ const expires = opExpiresAt
 // caller-supplied resourceKey would let ops target another team's
 // resources. Anything else would sit PENDING forever — fail at the
 // boundary instead of enqueueing an op nothing can ack.
-const CELL_OP_KINDS = ['WF_CREATE', 'WF_GET', 'WF_ACTION', 'WF_EVENT', 'WF_DELETE'] as const
+// CRON_RUN is the manual cron trigger; the worker-scoped
+// `.../workers/:name/cron/run` endpoint is the validated path (it checks the
+// schedule against the active version and applies the run-now expiry
+// default). Accepted here too for parity with WF_* — the cell resolves all
+// identity from the signed desired and fails closed on anything it cannot
+// serve, so an unvalidated enqueue is never a confused-deputy risk.
+const CELL_OP_KINDS = [
+  'WF_CREATE',
+  'WF_GET',
+  'WF_ACTION',
+  'WF_EVENT',
+  'WF_DELETE',
+  'CRON_RUN',
+] as const
 
 // The cell trusts op payloads as control-plane-attested scope. The dedicated
 // per-resource endpoints inject `tenantId`/`namespaceId`/`bucketId`/…
