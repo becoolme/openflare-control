@@ -125,8 +125,14 @@ interface WorkerTemplate {
   title: string
   blurb: string
   provision?: 'kv-d1'
+  /** Cell capabilities the template's first version needs. Mirrors
+   * templateRequiredCapabilities in the plane, which refuses the create. */
+  requires?: string[]
+  /** Opt-in cell feature: the template is hidden, not just disabled, unless
+   * the active cell reports it enabled. */
+  feature?: string
 }
-const templates: WorkerTemplate[] = [
+const allTemplates: WorkerTemplate[] = [
   {
     key: 'hello',
     title: 'Hello World',
@@ -146,6 +152,7 @@ const templates: WorkerTemplate[] = [
     key: 'cron',
     title: 'Cron job',
     blurb: 'scheduled() every 5 min · logs',
+    requires: ['cron'],
   },
   {
     key: 'durable-object',
@@ -156,18 +163,44 @@ const templates: WorkerTemplate[] = [
     key: 'container',
     title: 'Container',
     blurb: 'Sandbox DO · nginx container',
+    requires: ['containers'],
+    feature: 'containers',
   },
   {
     key: 'kv-d1',
     title: 'KV + D1',
     blurb: 'KV counter · D1 notes api',
     provision: 'kv-d1',
+    requires: ['kv', 'd1'],
   },
 ]
+
+const { has: cellHas } = useCellCapabilities()
+const templates = computed(() => allTemplates.filter((t) => !t.feature || cellHas(t.feature)))
+
+/** Capabilities the active cell lacks for a template. A cell that has not
+ * reported capabilities yet is not gated, the same as the plane. */
+const cellCapabilities = computed(
+  () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
+)
+function templateMissing(t: WorkerTemplate): string[] {
+  const caps = cellCapabilities.value
+  if (!caps) return []
+  return (t.requires ?? []).filter((k) => caps[k] !== true)
+}
+function templateUnavailable(t: WorkerTemplate): string | null {
+  const missing = templateMissing(t)
+  return missing.length ? `Cell ${activeCell.value} lacks ${missing.join(', ')}` : null
+}
 
 /* ---------- create worker (real) ---------- */
 const createName = ref('')
 const createTemplate = ref<string>('hello')
+/** Switching to a cell without an opt-in feature drops its template. */
+watch(templates, (list) => {
+  if (createTemplate.value !== 'git' && !list.some((t) => t.key === createTemplate.value))
+    createTemplate.value = 'hello'
+})
 const createError = ref<string | null>(null)
 const gitInstallations = ref<GitInstallationInfo[]>([])
 const installId = ref('')
@@ -230,7 +263,9 @@ async function submitCreate() {
     createError.value = 'No cell or team selected.'
     return
   }
-  const tpl = templates.find((t) => t.key === createTemplate.value) ?? templates[0]!
+  const tpl = templates.value.find((t) => t.key === createTemplate.value) ?? templates.value[0]!
+  const unavailable = createTemplate.value === 'git' ? null : templateUnavailable(tpl)
+  if (unavailable) { createError.value = unavailable; return }
   const cell = activeCell.value
   const team = activeTeam.value
   if (tpl.provision && name.length > 60) { createError.value = 'Use up to 60 characters for the KV + D1 template'; return }
@@ -466,10 +501,12 @@ onMounted(() => {
           :key="t.key"
           class="card tpl"
           style="padding: 12px; background: var(--s2); text-align: left; cursor: pointer; border: 1px solid var(--b1); color: inherit"
+          :disabled="!!templateUnavailable(t)"
+          :title="templateUnavailable(t) ?? undefined"
           @click="openCreate(t.key)"
         >
           <div class="nm" style="font-size: 13px">{{ t.title }}</div>
-          <div class="muted" style="font-size: 12px; margin-top: 3px">{{ t.blurb }}</div>
+          <div class="muted" style="font-size: 12px; margin-top: 3px">{{ templateUnavailable(t) ?? t.blurb }}</div>
         </button>
       </div>
     </section>
@@ -492,7 +529,7 @@ onMounted(() => {
             <label>
               <span class="muted">Source</span>
               <UiSelect v-model="createTemplate" aria-label="Source">
-                <option v-for="t in templates" :key="t.key" :value="t.key">{{ t.title }} — {{ t.blurb }}</option>
+                <option v-for="t in templates" :key="t.key" :value="t.key" :disabled="!!templateUnavailable(t)">{{ t.title }} — {{ templateUnavailable(t) ?? t.blurb }}</option>
                 <option value="git">GitHub repository</option>
               </UiSelect>
             </label>

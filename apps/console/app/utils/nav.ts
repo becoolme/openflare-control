@@ -9,6 +9,9 @@ export interface NavItem {
   count?: number
   /** Undefined when the design has no page for this section yet. */
   to?: RouteLocationRaw
+  /** Shown only when the active cell reports this capability as enabled
+   *  (an opt-in runtime feature such as containers). */
+  requires?: string
 }
 
 export interface NavGroup {
@@ -30,7 +33,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { key: 'Workers', label: 'Workers', to: '/workers' },
       { key: 'Workflows', label: 'Workflows', to: '/workflows' },
-      { key: 'Containers', label: 'Containers', to: '/containers' },
+      { key: 'Containers', label: 'Containers', to: '/containers', requires: 'containers' },
     ],
   },
   {

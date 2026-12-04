@@ -23,6 +23,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   const cellId = `ctr-${suffix}`
   const emptyCell = `ctr-empty-${suffix}`
   const tplCell = `ctr-tpl-${suffix}`
+  const noCapCell = `ctr-nocap-${suffix}`
   const team = `acme-${suffix}`
   const T = { timeout: 15_000 }
 
@@ -50,7 +51,8 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   beforeAll(async () => {
     h = await bootHarness()
     browser = await chromium.launch()
-    for (const c of [cellId, emptyCell, tplCell]) await ok('POST', '/api/v1/cells', { cellId: c })
+    for (const c of [cellId, emptyCell, tplCell, noCapCell])
+      await ok('POST', '/api/v1/cells', { cellId: c })
     await ok('POST', '/api/v1/teams', { teamId: team, name: 'Acme' })
     await h.pool.query(
       "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
@@ -238,6 +240,79 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await row.getByRole('link', { name: 'Sandbox', exact: true }).click()
     await page.waitForURL(/\/containers\/Sandbox\?workerId=/, T)
     await page.getByText('SQLite storage').waitFor(T)
+    await page.context().close()
+  }, 60_000)
+  async function setCaps(c: string, caps: Record<string, boolean>) {
+    await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id=$2', [
+      JSON.stringify(caps),
+      c,
+    ])
+  }
+
+  it('a cell without containers hides the Containers nav and template', async () => {
+    // A cell with containers shows both.
+    const withCaps = await openPage('/workers', tplCell)
+    await withCaps.locator('.side [data-k="Containers"]').waitFor(T)
+    await withCaps.getByRole('button', { name: /^Container/ }).waitFor(T)
+    await withCaps.context().close()
+
+    await setCaps(noCapCell, { kv: true, d1: true })
+    const page = await openPage('/workers', noCapCell)
+    await page.getByRole('button', { name: /^Hello World/ }).waitFor(T)
+    expect(await page.locator('.side [data-k="Containers"]').count()).toBe(0)
+    expect(await page.locator('.side [data-k="Workflows"]').count()).toBe(1)
+    expect(await page.getByRole('button', { name: /^Container/ }).count()).toBe(0)
+    // Other templates the cell cannot run stay visible but disabled.
+    const cron = page.getByRole('button', { name: /^Cron job/ })
+    expect(await cron.isDisabled()).toBe(true)
+    expect(await cron.innerText()).toContain('lacks cron')
+    await page.getByRole('button', { name: /^Hello World/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    expect(
+      await dialog.locator('select[aria-label="Source"] option[value="container"]').count()
+    ).toBe(0)
+    await dialog.getByLabel('Source', { exact: true }).click()
+    const listed = page.locator('.ui-select__list').getByRole('option', { name: /^Cron job/ })
+    expect(await listed.getAttribute('aria-disabled')).toBe('true')
+    expect(
+      await page
+        .locator('.ui-select__list')
+        .getByRole('option', { name: /^Container/ })
+        .count()
+    ).toBe(0)
+    // Creating through the API is refused before any Worker exists.
+    const refused = await api(h.consolePort, 'POST', `/api/v1/cells/${noCapCell}/workers`, {
+      teamId: team,
+      name: 'box-nocap',
+      creationKey: crypto.randomUUID(),
+      template: 'container',
+    })
+    expect(refused.status).toBe(409)
+    const workers = await api(h.consolePort, 'GET', `/api/v1/cells/${noCapCell}/workers`)
+    expect(JSON.stringify(workers.body)).not.toContain('box-nocap')
+    await page.context().close()
+  }, 60_000)
+
+  it('a Worker whose template never deployed says so instead of showing starter code', async () => {
+    await setCaps(noCapCell, { cron: true, containers: true })
+    await ok('POST', `/api/v1/cells/${noCapCell}/workers`, {
+      teamId: team,
+      name: 'box-pending',
+      creationKey: crypto.randomUUID(),
+      template: 'container',
+    })
+    await setCaps(noCapCell, { cron: true })
+    const page = await openPage(`/workers/box-pending?team=${team}`, noCapCell)
+    const banner = page.getByRole('status').filter({ hasText: 'template has not been deployed' })
+    await banner.waitFor(T)
+    expect(await banner.innerText()).toContain('container')
+    await banner.getByRole('button', { name: 'Resume template' }).click()
+    await expect
+      .poll(() => page.getByRole('alert').filter({ hasText: 'containers' }).count(), T)
+      .toBeGreaterThan(0)
+    await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    await dialog.getByText('was never deployed').waitFor(T)
     await page.context().close()
   }, 60_000)
 })

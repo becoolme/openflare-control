@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { workerPath } from '~/utils/workerPath'
-import type { DeploySourceInput } from '~/composables/useConsoleApi'
+import { apiDeployTemplate, type DeploySourceInput } from '~/composables/useConsoleApi'
 /**
  * Worker detail shell. Resolves the real worker by name (no fixture
  * validation — a worker that exists on the cell renders, anything else
@@ -49,6 +49,25 @@ async function copyUrl() {
 function visit() {
   if (!primaryHostname.value) return
   window.open(workerUrl(primaryHostname.value), '_blank', 'noopener')
+}
+
+/* A Worker created from a template whose first deploy failed has no version
+ * yet: say so and offer the retry instead of looking like an empty Worker. */
+const pendingTemplate = computed(() =>
+  worker.value && !worker.value.activeVersionId ? (worker.value.pendingTemplate ?? null) : null
+)
+const resumeError = ref<string | null>(null)
+async function resumeTemplate() {
+  const w = worker.value
+  const attempt = pendingTemplate.value
+  if (!w || !attempt) return
+  resumeError.value = null
+  const deployed = await action.run(
+    () => apiDeployTemplate(activeCell.value, w.teamId, w.name, attempt.attemptId),
+    { success: `Deployed ${w.name}` }
+  )
+  if (!deployed) resumeError.value = action.error.value ?? 'Template deployment failed.'
+  await refresh()
 }
 
 /* deploy dialog: paste or edit worker source, deploys through deploy-source */
@@ -212,6 +231,13 @@ async function submitDelete() {
         </div>
       </template>
     </Teleport>
+    <div v-if="pendingTemplate" class="card" role="status" style="padding: 12px 14px; display: flex; align-items: center; gap: 12px; justify-content: space-between">
+      <div style="font-size: 13px; min-width: 0">
+        <div>The <span class="mono">{{ pendingTemplate.name }}</span> template has not been deployed, so this Worker has no version yet.</div>
+        <div v-if="resumeError" role="alert" style="color: var(--err); font-size: 12.5px; margin-top: 4px">{{ resumeError }}</div>
+      </div>
+      <UiButton size="sm" :disabled="action.pending.value" @click="resumeTemplate">Resume template</UiButton>
+    </div>
     <UiTabs><UiTab v-for="tab in tabs" :key="tab.label" :to="tab.to" :active="tab.name === route.name" :aria-current="tab.name === route.name ? 'page' : undefined">{{ tab.label }}</UiTab></UiTabs>
     </div>
 
@@ -224,6 +250,9 @@ async function submitDelete() {
           <div class="dd-h">Deploy {{ worker.name }}</div>
           <form class="dd-f" @submit.prevent="submitDeploy">
             <div class="dd-body">
+            <p v-if="pendingTemplate" role="status" class="muted" style="font-size: 12.5px; margin: 0">
+              The <span class="mono">{{ pendingTemplate.name }}</span> template was never deployed. This is starter code, not the template; deploying it replaces the template.
+            </p>
             <label class="dd-src">
               <span v-if="loadingSource">Loading source…</span>
               <UiSelect v-if="modules.length" v-model="selectedFile" aria-label="Module" class="mono">

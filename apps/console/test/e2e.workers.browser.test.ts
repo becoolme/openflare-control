@@ -19,6 +19,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
   const cell = `wk-${suffix}`
   const jsonCell = `wj-${suffix}`
   const depCell = `wd-${suffix}`
+  const capCell = `wc-${suffix}`
   const team = `wt-${suffix}`
   const main = 'alpha-main'
   const base = (c = cell) => `/api/v1/cells/${c}/teams/${team}`
@@ -60,7 +61,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
   beforeAll(async () => {
     h = await bootHarness()
     browser = await chromium.launch()
-    for (const c of [cell, jsonCell, depCell]) await ok('POST', '/api/v1/cells', { cellId: c })
+    for (const c of [cell, jsonCell, depCell, capCell])
+      await ok('POST', '/api/v1/cells', { cellId: c })
     await ok('POST', '/api/v1/teams', { teamId: team, name: 'Workers E2E' })
     await createWorker(main)
     await deploy(main, src('alpha'))
@@ -217,14 +219,17 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
 
-    // every template card opens the dialog with its source preselected
+    // every template card opens the dialog with its source preselected --
+    // except Container: it is an opt-in feature card that renders only when
+    // the cell reports the containers capability, which this harness cell
+    // never does (the capability gating itself is covered below).
+    expect(await page.getByRole('button', { name: /^Container/ }).count()).toBe(0)
     const cards: [string, string][] = [
       ['Hello World', 'hello'],
       ['JSON API', 'json-api'],
       ['Edge redirect', 'redirect'],
       ['Cron job', 'cron'],
       ['Durable Object', 'durable-object'],
-      ['Container', 'container'],
       ['KV + D1', 'kv-d1'],
     ]
     for (const [title, key] of cards) {
@@ -241,6 +246,39 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const created = await activeVersion('cron-from-card')
     expect(created.worker.activeVersionId).toBeTruthy()
     await page.getByRole('link', { name: 'cron-from-card', exact: true }).waitFor()
+    await page.context().close()
+  }, 60_000)
+
+  it('list: the Container template card follows the cell containers capability', async () => {
+    // capCell never reported capabilities: the opt-in Container card stays
+    // hidden, and the requires-gated cards are not disabled either -- the
+    // console treats an unreported cell as ungated, the same as the plane.
+    const bare = await openPage('/workers', capCell)
+    await bare.getByRole('button', { name: /^Hello World/ }).waitFor()
+    expect(await bare.getByRole('button', { name: /^Container/ }).count()).toBe(0)
+    expect(await bare.getByRole('button', { name: /^Cron job/ }).isDisabled()).toBe(false)
+    expect(await bare.getByRole('button', { name: /^KV \+ D1/ }).isDisabled()).toBe(false)
+    await bare.context().close()
+
+    // Once the cell reports containers the card shows and preselects the
+    // container source -- and the cards whose requirements the reported
+    // capabilities do not cover flip to disabled.
+    await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id=$2', [
+      JSON.stringify({ containers: true }),
+      capCell,
+    ])
+    const page = await openPage('/workers', capCell)
+    const card = page.getByRole('button', { name: /^Container/ })
+    await card.waitFor()
+    expect(await card.isDisabled()).toBe(false)
+    const cron = page.getByRole('button', { name: /^Cron job/ })
+    expect(await cron.isDisabled()).toBe(true)
+    expect(await cron.innerText()).toContain('lacks cron')
+    await card.click()
+    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
     await page.context().close()
   }, 60_000)
 
