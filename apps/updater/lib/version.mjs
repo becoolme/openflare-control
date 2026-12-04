@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isStableVersion } from './semver.mjs'
+import { isVersionInChannel } from './semver.mjs'
 import { readEnvValue } from './envFile.mjs'
 
 export function composeDefaultImageTag(composeText) {
@@ -15,7 +15,8 @@ export function composeDefaultImageTag(composeText) {
 export async function detectConfiguredVersion(
   repoDir,
   composeFile = 'docker-compose.all-in-one.yml',
-  envFile
+  envFile,
+  channel = 'stable'
 ) {
   if (!envFile) throw new Error('detectConfiguredVersion requires the explicit env file')
   const composePath = join(repoDir, composeFile)
@@ -32,6 +33,6 @@ export async function detectConfiguredVersion(
   return {
     version,
     source: envTag ? 'env' : composeTag ? 'compose-default' : 'none',
-    valid: version ? isStableVersion(version) : false,
+    valid: version ? isVersionInChannel(version, channel) : false,
   }
 }
