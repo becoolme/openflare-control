@@ -261,6 +261,16 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_AGE_RECIPIENTS
   reconfigure_load_env_key OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_WEBHOOK_HOST
   reconfigure_load_env_key OPENFLARE_GITHUB_APP_ID OPENFLARE_GITHUB_APP_ID
+  # The env file deliberately stores the installer-managed secret copies, not
+  # the operator's original input paths. Reuse those copies on reconfigure so
+  # same-version repair does not require the original PEM/webhook files to
+  # still exist; byte-for-byte differences are still rejected as rotation.
+  if [[ -z ${OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH:-} ]]; then
+    reconfigure_load_env_key OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE
+  fi
+  if [[ -z ${OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH:-} ]]; then
+    reconfigure_load_env_key OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE
+  fi
   reconfigure_load_env_key OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE
   reconfigure_load_env_key OPENFLARE_GIT_BUILDER_EGRESS GIT_BUILDER_EGRESS
   reconfigure_load_env_key OPENFLARE_GIT_BUILDER_CPUS GIT_BUILDER_CPUS

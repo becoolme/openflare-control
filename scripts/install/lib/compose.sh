@@ -86,7 +86,11 @@ compose_validate_static_or_die() {
     die_unavailable 'E_COMPOSE_CONFIG' 'docker compose static validation failed'
   fi
 
-  if grep -Eq '\$\{|<cloudflare-ip-range>|REPLACE_ME' "$out"; then
+  # `$$` is Compose's escape for a literal dollar passed through to the
+  # container command line (for example shell parameter expansion in the
+  # containers overlay). Strip those escapes before looking for genuinely
+  # unresolved interpolation placeholders.
+  if sed 's/\$\$//g' "$out" | grep -Eq '\$\{|<cloudflare-ip-range>|REPLACE_ME'; then
     die_input 'E_COMPOSE_CONFIG' 'compose rendering contains an unresolved placeholder'
   fi
   if grep -q 'api.invalid' "$out"; then

@@ -406,6 +406,34 @@ test_containers_inputs_env_and_compose() {
     return 1
   }
 
+  if ! (
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION"
+      else
+        printf '%s\n' 'command: "$${VRT_CONTAINER_INTERCEPTOR_IMAGE##*@}"'
+      fi
+    }
+    INSTALLER_DRY_RUN=0
+    compose_validate_static_or_die
+  ); then
+    test_fail 'compose validation rejected an escaped literal dollar in a container command'
+    return 1
+  fi
+  compose_validate_with_unresolved_placeholder_for_test() {
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION"
+      else
+        printf '%s\n' 'command: "${UNRESOLVED_PLACEHOLDER}"'
+      fi
+    }
+    INSTALLER_DRY_RUN=0
+    compose_validate_static_or_die
+  }
+  expect_failure_with 'unresolved placeholder' \
+    compose_validate_with_unresolved_placeholder_for_test || return 1
+
   # Disabling removes the supervisor and the ingress forwarder.
   : >"$log"
   if ! (
@@ -1261,6 +1289,28 @@ test_gitdeploy_env_and_secret_files() {
   write_env_configuration
   cmp -s "$TEST_TMP/gitdeploy-env-before-repeat" "$OPENFLARE_ENV_FILE" || {
     test_fail 'repeated gitdeploy env write was not idempotent'; return 1; }
+
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-secrets/app.pem"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-secrets/webhook-secret"
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq "$TEST_TMP/gitdeploy-secrets/app.pem" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'explicit GitHub App key input preserved' || return 1
+  assert_eq "$TEST_TMP/gitdeploy-secrets/webhook-secret" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'explicit GitHub webhook secret input preserved' || return 1
+
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
+  reconfigure_load_existing_nonsecrets
+  assert_eq "$key_copy" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'reconfigure GitHub App key input' || return 1
+  assert_eq "$webhook_copy" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'reconfigure GitHub webhook secret input' || return 1
+  validate_input_configuration
+  write_github_secret_files
+  cmp -s "$key_copy" "$TEST_TMP/gitdeploy-secrets/app.pem" || {
+    test_fail 'reconfigure rewrote the managed GitHub App key bytes'; return 1; }
+  cmp -s "$webhook_copy" "$TEST_TMP/gitdeploy-secrets/webhook-secret" || {
+    test_fail 'reconfigure rewrote the managed GitHub webhook secret bytes'; return 1; }
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-secrets/app.pem"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-secrets/webhook-secret"
 
   printf '%s\n' 'rotated-webhook-secret' >"$TEST_TMP/gitdeploy-secrets/webhook-secret"
   expect_failure_with 'E_SECRET_ROTATION' write_github_secret_files || return 1
