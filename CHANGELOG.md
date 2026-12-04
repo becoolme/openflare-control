@@ -26,7 +26,6 @@ older runtimes fail closed only for configs that opt into those parameters.
 
 ### Worker cron "Run now" (manual trigger)
 
-
 The Cron tab of a Worker gains a per-trigger **Run now** action plus a form
 that test-fires `scheduled()` once with an arbitrary expression — Cloudflare's
 test-scheduled analogue for production triggers. The plane endpoint
