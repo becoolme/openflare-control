@@ -56,10 +56,12 @@ chmod 700 "$WORK"
 # An age file starts with the literal header line; trust the bytes, not the
 # file name — a renamed download must still be recognised.
 AGE_HEADER='age-encryption.org/v1'
+AGE_FALLBACK_IMAGE='alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f'
 if [ "$(head -c ${#AGE_HEADER} "$ARCHIVE" 2>/dev/null)" = "$AGE_HEADER" ]; then
   [ -n "$IDENTITY" ] || die "archive is age-encrypted — pass the identity that matches the backup recipient:
   $0 $ARCHIVE --identity /path/to/key.txt   (or set OPENFLARE_BACKUP_AGE_IDENTITY)"
   [ -f "$IDENTITY" ] && [ -r "$IDENTITY" ] || die "identity file not readable: $IDENTITY"
+  IDENTITY_ABS="$(cd "$(dirname "$IDENTITY")" && pwd)/$(basename "$IDENTITY")"
   PLAIN="$WORK/.archive.tar.gz"
   # The decrypted archive holds every secret of the install: keep it inside
   # the 0700 work dir, owner-only, and gone with the EXIT trap.
@@ -69,10 +71,13 @@ if [ "$(head -c ${#AGE_HEADER} "$ARCHIVE" 2>/dev/null)" = "$AGE_HEADER" ]; then
     age --decrypt --identity "$IDENTITY" --output "$PLAIN" "$ARCHIVE" \
       || die 'decryption failed — wrong identity for this backup, or the archive is damaged'
   else
+    # A ':' would split the -v spec and mount the wrong path.
+    case "$IDENTITY_ABS" in *:*) die "identity path must not contain ':' for the container fallback (install age on the host or move the file): $IDENTITY_ABS" ;; esac
     info 'host has no age binary — decrypting in a throwaway alpine container (needs the alpine mirror)'
+    # Pinned by digest: this container sees the private identity.
     docker run --rm -i --network bridge \
-      -v "$(cd "$(dirname "$IDENTITY")" && pwd)/$(basename "$IDENTITY")":/identity:ro \
-      alpine:3 sh -c 'apk add --quiet --no-cache age >/dev/null && age --decrypt --identity /identity' \
+      -v "$IDENTITY_ABS":/identity:ro \
+      "$AGE_FALLBACK_IMAGE" sh -c 'apk add --quiet --no-cache age >/dev/null && age --decrypt --identity /identity' \
       <"$ARCHIVE" >"$PLAIN" \
       || die 'decryption failed — wrong identity, a passphrase-protected identity (install age on the host), or no network for apk'
   fi

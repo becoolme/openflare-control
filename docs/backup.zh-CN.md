@@ -49,7 +49,7 @@ console 升级前快照   ─┘                            ├─ pg_dump -Fc�
 age-keygen -o openflare-backup.agekey      # 输出里的 "Public key: age1..." 是收件人
 # 2. 把公钥交给安装器（可逗号分隔多个，或用 ssh-ed25519 / ssh-rsa 公钥）
 sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
-#    或直接在 .env 设置 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1... 后重启 backup-runner
+#    或直接在 .env 设置 OPENFLARE_BACKUP_AGE_RECIPIENTS='age1...'（单引号：ssh 公钥含空格）后重启 backup-runner
 ```
 
 - 加密在 runner 内流式完成（`tar | age`），磁盘上从不出现明文归档；S3 副本上传的就是密文

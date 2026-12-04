@@ -39,6 +39,12 @@ export function parseAgeRecipients(raw) {
     const line = piece.trim()
     if (!line || line.startsWith('#')) continue
     const recipient = line.startsWith('ssh-') ? line.split(/\s+/).slice(0, 2).join(' ') : line
+    if (/^AGE-SECRET-KEY-/i.test(recipient)) {
+      // Never echo any part of an identity into logs.
+      throw new Error(
+        'BACKUP_AGE_RECIPIENTS: holds an age identity (AGE-SECRET-KEY-…); configure the public recipient only and keep the identity offline'
+      )
+    }
     if (!AGE_RECIPIENT.test(recipient)) {
       throw new Error(
         `BACKUP_AGE_RECIPIENTS: not an age recipient: ${recipient.slice(0, 24)}… (expected age1… or ssh-ed25519/ssh-rsa public key)`

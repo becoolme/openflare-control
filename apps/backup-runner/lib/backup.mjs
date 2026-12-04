@@ -72,6 +72,9 @@ export function packEncrypted({ dir, output, recipients, ageBin = 'age' }) {
     const settle = (name, error) => {
       if (error && !failure) failure = error
       if (error && name === 'age') tar.kill()
+      // tar failing to spawn never emits 'end' on its stdout, so age would
+      // wait on stdin forever; close the pipe so age exits and we settle.
+      if (error && name === 'tar') age.stdin.end()
       if (--pending === 0) failure ? reject(failure) : resolve()
     }
     for (const [name, child] of [
@@ -112,6 +115,9 @@ export function checkAgeRecipients({ recipients, ageBin = 'age' }) {
     })
     let err = ''
     age.stderr.on('data', (c) => (err += c))
+    // ending the pipe of an age that never started (or died at once) errors;
+    // the 'error'/'close' handlers below carry the real reason.
+    age.stdin.on('error', () => {})
     age.on('error', (error) => reject(new Error(`${ageBin}: ${error.message}`)))
     age.on('close', (code) =>
       code === 0
@@ -131,6 +137,7 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
   await rm(work, { recursive: true, force: true })
   await mkdir(work, { recursive: true })
   const started = new Date()
+  let tmpPath = null
   try {
     // 1. database dump — custom format, the restore-flexible one. pg_dump
     //    connects over TCP with the same credentials the plane uses; the
@@ -195,7 +202,7 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     const encrypted = recipients.length > 0
     const file = artifactName(kind, jobId, started, { encrypted })
     const finalPath = join(config.backupDir, file)
-    const tmpPath = `${finalPath}.tmp`
+    tmpPath = `${finalPath}.tmp`
     if (encrypted) {
       await packEncrypted({ dir: work, output: tmpPath, recipients, ageBin: config.ageBin })
     } else {
@@ -211,6 +218,9 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     return { file, bytes, sha256 }
   } catch (error) {
     await rm(work, { recursive: true, force: true }).catch(() => {})
+    // A half-written <artifact>.tmp is invisible to retention (ARTIFACT_FILE
+    // never matches it) and, unencrypted, holds every secret: drop it.
+    if (tmpPath) await rm(tmpPath, { force: true }).catch(() => {})
     throw error
   }
 }

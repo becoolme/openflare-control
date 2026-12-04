@@ -143,7 +143,10 @@ test('age recipients parse, normalize, dedupe and reject identities or garbage',
     parseAgeRecipients(`# offline laptop\n${AGE_A}\n\n${SSH_KEY} ops@laptop, ${AGE_B},${AGE_A}`),
     [AGE_A, SSH_KEY, AGE_B]
   )
-  assert.throws(() => parseAgeRecipients('AGE-SECRET-KEY-1QQQQ'), /not an age recipient/)
+  assert.throws(
+    () => parseAgeRecipients('AGE-SECRET-KEY-1QQQQSECRETBODY'),
+    (e) => /identity/.test(e.message) && !e.message.includes('QQQQ')
+  )
   assert.throws(() => parseAgeRecipients('age1short'), /not an age recipient/)
   assert.throws(() => parseAgeRecipients('ssh-dss AAAA'), /not an age recipient/)
 

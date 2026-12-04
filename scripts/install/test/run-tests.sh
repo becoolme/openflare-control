@@ -349,7 +349,7 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_UPDATE_CHANNEL=stable' || return 1
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=' || return 1
-  assert_content_line "$content" 'OPENFLARE_BACKUP_AGE_RECIPIENTS=' || return 1
+  assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
     test_fail 'raw zone token present in rendered env'
@@ -413,7 +413,12 @@ test_backup_age_recipients() {
   local content
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
-  assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=$OPENFLARE_BACKUP_AGE_RECIPIENTS" || return 1
+  assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS='$OPENFLARE_BACKUP_AGE_RECIPIENTS'" || return 1
+  # restore.sh sources the env file with bash: the ssh recipient's space must
+  # survive that, not run its key body as a command.
+  local sourced
+  sourced=$(printf '%s\n' "$content" | grep '^OPENFLARE_BACKUP_AGE_RECIPIENTS=' | { set -a; . /dev/stdin; printf '%s' "$OPENFLARE_BACKUP_AGE_RECIPIENTS"; })
+  assert_eq "$OPENFLARE_BACKUP_AGE_RECIPIENTS" "$sourced" 'env line survives bash sourcing' || return 1
 
   set_valid_inputs
   OPENFLARE_BACKUP_AGE_RECIPIENTS=AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ

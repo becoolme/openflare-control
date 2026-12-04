@@ -815,7 +815,9 @@ render_env_content() {
   content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
   # Public age recipients only; empty means backups are written unencrypted
   # (the runner and console both warn). The identity never lives on this host.
-  content+="OPENFLARE_BACKUP_AGE_RECIPIENTS=${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}"$'\n'
+  # Single-quoted: ssh recipients contain a space, and restore.sh sources
+  # this file with bash (compose and dotenv_get both strip the quotes).
+  content+="OPENFLARE_BACKUP_AGE_RECIPIENTS='${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}'"$'\n'
   content+="COMPOSE_PROFILES=$profiles"$'\n'
   content+='CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token'$'\n'
   content+='CF_DNS_API_TOKEN_FILE=/run/secrets/cloudflare_dns_api_token'$'\n'

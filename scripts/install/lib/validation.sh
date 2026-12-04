@@ -528,9 +528,12 @@ validate_modes_or_die() {
 # with; an identity (AGE-SECRET-KEY-...) is rejected loudly, never stored.
 normalize_backup_age_recipients_or_die() {
   local input=${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
-  local entry out='' type key rest
-  local IFS=,
-  for entry in $input; do
+  local entry out=''
+  local -a entries=()
+  # read -a splits without pathname expansion: a key comment containing
+  # '*' must never glob against the working directory.
+  IFS=, read -r -a entries <<<"$input"
+  for entry in ${entries[@]+"${entries[@]}"}; do
     entry=$(printf '%s' "$entry" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
     [[ -n $entry ]] || continue
     if [[ $entry == AGE-SECRET-KEY-* ]]; then

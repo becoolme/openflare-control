@@ -77,7 +77,7 @@ export async function uploadToS3(s3, filePath, name) {
       'x-amz-date': amzDate,
       'x-amz-content-sha256': payloadHash,
       'content-length': String(size),
-      'content-type': 'application/gzip',
+      'content-type': filePath.endsWith('.age') ? 'application/octet-stream' : 'application/gzip',
     },
     body: createReadStream(filePath),
     duplex: 'half',
