@@ -25,9 +25,10 @@ const EXECUTE_TIMEOUT_MS = 15_000
 const SEARCH_TIMEOUT_MS = 5_000
 const SANDBOX_QUEUE_LIMIT = 64
 
-class SandboxConcurrencyLimiter {
+export class SandboxConcurrencyLimiter {
   private active = 0
   private readonly perPrincipal = new Map<string, number>()
+  private readonly queuedPerPrincipal = new Map<string, number>()
   private readonly queue: { key: string; resolve: () => void }[] = []
 
   constructor(
@@ -61,6 +62,9 @@ class SandboxConcurrencyLimiter {
       const waiter = this.queue[index]!
       if (!this.tryAcquire(waiter.key)) continue
       this.queue.splice(index, 1)
+      const queued = (this.queuedPerPrincipal.get(waiter.key) ?? 1) - 1
+      if (queued <= 0) this.queuedPerPrincipal.delete(waiter.key)
+      else this.queuedPerPrincipal.set(waiter.key, queued)
       waiter.resolve()
       index -= 1
     }
@@ -71,6 +75,15 @@ class SandboxConcurrencyLimiter {
     if (this.queue.length >= SANDBOX_QUEUE_LIMIT) {
       throw new SandboxError('sandbox execution queue is full')
     }
+    // Active execution is limited per principal, but without a queued-waiter
+    // bound one principal could still occupy all global queue slots and starve
+    // everyone else. Keep enough queue depth for smooth bursty use without
+    // letting one delegated identity monopolize the process-wide queue.
+    const queued = this.queuedPerPrincipal.get(key) ?? 0
+    if (queued >= this.maxPerPrincipal * 2) {
+      throw new SandboxError('sandbox execution queue is full for this principal')
+    }
+    this.queuedPerPrincipal.set(key, queued + 1)
     await new Promise<void>((resolve) => this.queue.push({ key, resolve }))
     return this.releaseFor(key)
   }

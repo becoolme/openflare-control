@@ -4,6 +4,7 @@ import { buildManagementCatalog } from './mcp/catalog.js'
 import { createCimdPinnedLookup, createOAuthApp } from './mcp/oauth.js'
 import { truncateResponse } from './mcp/truncate.js'
 import { runInQuickJsSandbox } from './mcp/sandbox.js'
+import { SandboxConcurrencyLimiter } from './mcp/server.js'
 
 const adminDeps = {
   pool: {} as never,
@@ -171,6 +172,22 @@ describe('QuickJS MCP sandbox', () => {
       bytes: { __type: 'Uint8Array', byteLength: 2, base64: 'QUI=' },
       nested: { ok: true },
     })
+  })
+})
+
+describe('sandbox concurrency limiter', () => {
+  it('bounds queued waiters per principal independently of the global queue', async () => {
+    const limiter = new SandboxConcurrencyLimiter(1, 1)
+    const releaseFirst = await limiter.acquire('same-principal')
+    const second = limiter.acquire('same-principal')
+    const third = limiter.acquire('same-principal')
+    await expect(limiter.acquire('same-principal')).rejects.toThrow(/full for this principal/i)
+
+    releaseFirst()
+    const releaseSecond = await second
+    releaseSecond()
+    const releaseThird = await third
+    releaseThird()
   })
 })
 

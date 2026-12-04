@@ -175,8 +175,9 @@ false compatibility claim.
   hardening for hostile multi-tenant use.
 - Execute calls at most 32 management API requests per tool invocation.
 - At most 4 concurrent QuickJS executions process-wide and 2 per delegated
-  principal by default; additional calls queue (up to 64 waiters) rather than
-  each allocating another VM.
+  principal by default; additional calls queue rather than each allocating another VM. The queue is
+  bounded at 64 process-wide waiters, with at most twice the per-principal
+  concurrency in queued waiters for any one principal.
 - At most 128 unresolved sandbox host bridge operations (requests/sleeps) per
   tool invocation.
 - Management request bodies: at most 1 MiB (the management API's own limit).
