@@ -30,7 +30,7 @@ import {
   readTargetReleaseRequirements,
 } from './releaseRequirements.mjs'
 import { selfRefreshMarkerName } from './selfRefresh.mjs'
-import { isStableVersion } from './semver.mjs'
+import { isVersionInChannel, versionTrack } from './semver.mjs'
 import { detectConfiguredVersion } from './version.mjs'
 
 /** Subprocess deadlines in milliseconds. Every external command the updater
@@ -493,6 +493,7 @@ export async function performUpdate(job, store, config) {
     hostname = process.env.HOSTNAME,
     verifyTimeoutMs = 180_000,
     pollIntervalMs = 2_000,
+    updateChannel = 'stable',
   } = config
   const envFile = configuredEnvFile ?? process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
   const explicitConfigRoot = configuredConfigRoot ?? process.env.OPENFLARE_CONFIG_ROOT ?? null
@@ -647,8 +648,11 @@ export async function performUpdate(job, store, config) {
   }
 
   try {
-    if (!isStableVersion(target)) {
-      throw new UpdateFailed(step, `target must be a stable release tag, got ${target}`)
+    if (!isVersionInChannel(target, updateChannel)) {
+      throw new UpdateFailed(
+        step,
+        `target must be a release tag readable in the ${updateChannel} channel, got ${target}`
+      )
     }
     await store.transition(job, 'RUNNING', step, { startedAt: new Date().toISOString() })
     await log(`preflight: target ${target}`)
@@ -795,8 +799,9 @@ export async function performUpdate(job, store, config) {
       execTextImpl,
       trainServices,
       timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      isReadableVersion: (tag) => isVersionInChannel(tag, updateChannel),
     })
-    const configured = await detectConfiguredVersion(repo, composeFile, envFile)
+    const configured = await detectConfiguredVersion(repo, composeFile, envFile, updateChannel)
     const desired = configured.version
 
     if (observation.state === 'mixed') {
@@ -862,7 +867,13 @@ export async function performUpdate(job, store, config) {
     if (!previousVersion) {
       throw new UpdateFailed(
         step,
-        'cannot determine the current stable version; refusing to update without a rollback point'
+        'cannot determine the current release version; refusing to update without a rollback point'
+      )
+    }
+    if (versionTrack(previousVersion) !== versionTrack(target)) {
+      throw new UpdateFailed(
+        step,
+        `refusing to mix release tracks: rollback point ${previousVersion} is ${versionTrack(previousVersion)}, target ${target} is ${versionTrack(target)}`
       )
     }
 
@@ -1073,7 +1084,7 @@ export async function performUpdate(job, store, config) {
 
     step = 'verify'
     await store.transition(job, 'RUNNING', step)
-    const detected = await detectConfiguredVersion(repo, composeFile, envFile)
+    const detected = await detectConfiguredVersion(repo, composeFile, envFile, updateChannel)
     await log(`verify: healthy; configured version is now ${detected.version}`)
 
     // The canonical config-root record is the last piece of upgrade state to

@@ -1,4 +1,4 @@
-import { compareStableVersions } from './semver.mjs'
+import { compareReleaseVersions, versionTrack } from './semver.mjs'
 
 /** Decide whether a requested target version may start an update, given the
  *  configured (env pin) version, the newest job, and freshly queried registry
@@ -55,7 +55,25 @@ export function evaluateTargetAdmission({
   latestVersion,
   tagsByImage,
 }) {
-  const comparison = compareStableVersions(target, currentVersion)
+  const targetTrack = versionTrack(target)
+  const currentTrack = versionTrack(currentVersion)
+  if (!targetTrack || !currentTrack) {
+    return {
+      allowed: false,
+      recovery: false,
+      code: 'TARGET_INVALID',
+      message: 'both current and target versions must be readable stable or rc release tags',
+    }
+  }
+  if (targetTrack !== currentTrack) {
+    return {
+      allowed: false,
+      recovery: false,
+      code: 'TARGET_CHANNEL_MISMATCH',
+      message: `refusing to update from ${currentVersion} (${currentTrack}) to ${target} (${targetTrack}): stable and rc release trains are never mixed by the in-panel updater`,
+    }
+  }
+  const comparison = compareReleaseVersions(target, currentVersion)
   const strandedEvidence = Boolean(
     latestJob &&
     (latestJob.status === 'INTERRUPTED' || latestJob.status === 'FAILED') &&

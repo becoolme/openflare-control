@@ -147,3 +147,32 @@ test('downgrades are never admitted, not even as recovery', () => {
   assert.equal(admission.allowed, false)
   assert.equal(admission.code, 'TARGET_NOT_NEWER')
 })
+
+test('rc upgrades are admitted within the rc track with numeric rc ordering', () => {
+  const result = evaluateTargetAdmission({
+    target: 'v0.9.0-rc.10',
+    currentVersion: 'v0.9.0-rc.9',
+    latestJob: null,
+    latestVersion: 'v0.9.0-rc.10',
+    tagsByImage: tagsByImage(['v0.9.0-rc.9', 'v0.9.0-rc.10']),
+  })
+  assert.deepEqual(result, { allowed: true, recovery: false })
+})
+
+test('stable/rc mixed transitions are refused in both directions', () => {
+  for (const [currentVersion, target] of [
+    ['v0.8.0', 'v0.9.0-rc.1'],
+    ['v0.9.0-rc.1', 'v0.9.0'],
+  ]) {
+    const result = evaluateTargetAdmission({
+      target,
+      currentVersion,
+      latestJob: null,
+      latestVersion: target,
+      tagsByImage: tagsByImage([target]),
+    })
+    assert.equal(result.allowed, false)
+    assert.equal(result.code, 'TARGET_CHANNEL_MISMATCH')
+    assert.match(result.message, /never mixed/)
+  }
+})

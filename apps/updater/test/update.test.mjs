@@ -378,6 +378,7 @@ function makeExecMock(
 }
 
 async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
+  const { updateChannel = 'stable', ...execMockOptions } = mockOptions
   const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
   const store = new JobStore(state)
   await store.init()
@@ -386,7 +387,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
     requirements: deployment.requirements,
     target,
     stateDir: state,
-    ...mockOptions,
+    ...execMockOptions,
   })
 
   await performUpdate(job, store, {
@@ -396,6 +397,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
     execTextImpl: mock.execTextImpl,
     execToFileImpl: mock.execToFileImpl,
     hostname: 'updater-test',
+    updateChannel,
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
   })
@@ -1700,5 +1702,32 @@ test('a clean upgrade observes agreement between the pin and running containers'
         line.includes('desired pin and running containers agree')
     ),
     'the observed rollback point is honestly logged on the normal path'
+  )
+})
+
+test('rc channel updates accept rc current and target versions', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0-rc.1' })
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0-rc.2', {
+    runningVersion: 'v0.8.0-rc.1',
+    updateChannel: 'rc',
+  })
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.equal(finished.imageDigests.previous.version, 'v0.8.0-rc.1')
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0-rc\.2$/m)
+})
+
+test('preflight refuses to mix stable and rc release tracks before mutation', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.7.4' })
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0-rc.1', {
+    runningVersion: 'v0.7.4',
+    updateChannel: 'rc',
+  })
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /refusing to mix release tracks/)
+  assert.equal(
+    mock.calls.some((call) => call.args.includes?.('pg_dump')),
+    false,
+    'no mutating backup starts after the track-mismatch refusal'
   )
 })

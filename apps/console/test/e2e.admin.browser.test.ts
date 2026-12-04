@@ -44,6 +44,8 @@ function startFakeUpdater() {
     latestVersion: null as string | null,
     checkedAt: null as string | null,
     checks: 0,
+    channel: 'stable' as 'stable' | 'rc',
+    channelBodies: [] as unknown[],
     updateBodies: [] as unknown[],
     unauthorized: 0,
     job: null as FakeJob | null,
@@ -85,6 +87,13 @@ function startFakeUpdater() {
           incompleteVersion: null,
           checkedAt: state.checkedAt,
           support: { supported: true, reason: null },
+          updateChannel: {
+            channel: state.channel,
+            configured: state.channel,
+            source: 'env',
+            available: true,
+            error: null,
+          },
           job: summary(state.job),
         },
       })
@@ -100,6 +109,25 @@ function startFakeUpdater() {
           updateAvailable: true,
           incompleteVersion: null,
           checkedAt: state.checkedAt,
+        },
+      })
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/update-channel') {
+      const body = JSON.parse((await readBody(req)) || '{}')
+      state.channelBodies.push(body)
+      if (body.confirmChannel !== body.channel || !['stable', 'rc'].includes(body.channel)) {
+        return send(400, { error: { code: 'CHANNEL_INVALID', message: 'invalid channel' } })
+      }
+      state.channel = body.channel
+      return send(200, {
+        data: {
+          updateChannel: {
+            channel: state.channel,
+            configured: state.channel,
+            source: 'env',
+            available: true,
+            error: null,
+          },
         },
       })
     }
@@ -585,6 +613,27 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect.poll(() => page.getByText('release check complete').isVisible()).toBe(true)
       await expect.poll(() => metric('Latest stable').textContent()).toContain('v1.1.0')
       await expect.poll(() => page.getByText('v1.0.0 → v1.1.0').isVisible()).toBe(true)
+
+      // ---- update channel: exact-confirm switch, then return to stable so
+      // the rest of the platform-update scenario remains on the stable train
+      await expect.poll(() => page.getByText('Update channel').isVisible()).toBe(true)
+      await page.getByRole('button', { name: 'Switch to rc' }).click()
+      const channelDlg = page.getByRole('alertdialog', { name: 'Switch update channel' })
+      await expect.poll(() => channelDlg.textContent()).toContain('Switch update channel to rc?')
+      expect(await channelDlg.getByRole('button', { name: 'Switch channel' }).isDisabled()).toBe(
+        true
+      )
+      await channelDlg.locator('input').fill('rc')
+      await channelDlg.getByRole('button', { name: 'Switch channel' }).click()
+      await expect.poll(() => updater.state.channel).toBe('rc')
+      expect(updater.state.channelBodies.at(-1)).toEqual({ channel: 'rc', confirmChannel: 'rc' })
+      await expect
+        .poll(() => page.getByText('update channel switched to rc').isVisible())
+        .toBe(true)
+      await page.getByRole('button', { name: 'Switch to stable' }).click()
+      await channelDlg.locator('input').fill('stable')
+      await channelDlg.getByRole('button', { name: 'Switch channel' }).click()
+      await expect.poll(() => updater.state.channel).toBe('stable')
 
       // ---- upgrade confirmation: cancel, then exact-match gate
       await page.getByRole('button', { name: 'Upgrade to v1.1.0' }).click()
