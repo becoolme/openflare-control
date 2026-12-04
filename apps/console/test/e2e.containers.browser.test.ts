@@ -224,6 +224,35 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.context().close()
   })
 
+  it('detail with several declaring workers asks to pick one; the list disambiguates', async () => {
+    // a second worker activates a version declaring the same class name —
+    // /containers/<class> without ?workerId cannot guess between them
+    await deployWithContainers('sandbox-dup', 'Sandbox', [
+      {
+        className: 'Sandbox',
+        schedulingPolicy: 'default',
+        imageName: IMAGE,
+        instance: { vcpuMicros: 500_000, memoryMib: 1024, diskMb: 2000 },
+      },
+    ])
+    const page = await openPage('/containers/Sandbox')
+    await expect.poll(() => page.getByText('Several workers declare this class').count(), T).toBe(1)
+    // the way out is the list, whose rows carry the declaring workerId
+    await page.getByRole('link', { name: 'containers list' }).click()
+    await page.waitForURL((u) => u.pathname === '/containers', T)
+    const rows = page.locator('[data-container$=":Sandbox"]')
+    await expect.poll(() => rows.count(), T).toBe(2)
+    // opening the original declarer from the list lands on a working detail
+    await page
+      .locator(`[data-container="${team}:sandbox-api:Sandbox"]`)
+      .getByRole('link', { name: 'Sandbox', exact: true })
+      .click()
+    await page.waitForURL(/\/containers\/Sandbox\?workerId=/, T)
+    await expect.poll(() => page.getByText('Several workers declare this class').count(), T).toBe(0)
+    await expect.poll(() => page.locator('h1').first().textContent(), T).toBe('Sandbox')
+    await page.context().close()
+  })
+
   it('the Container template deploys a worker whose container shows up on /containers', async () => {
     const page = await openPage('/workers', tplCell)
     await page.getByRole('button', { name: /^Container/ }).click()
@@ -264,8 +293,14 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     expect(await page.getByRole('button', { name: /^Container/ }).count()).toBe(0)
     // Other templates the cell cannot run stay visible but disabled.
     const cron = page.getByRole('button', { name: /^Cron job/ })
-    expect(await cron.isDisabled()).toBe(true)
-    expect(await cron.innerText()).toContain('lacks cron')
+    // capability data arrives after the template rows render — poll rather
+    // than sampling a still-loading state
+    await expect
+      .poll(
+        async () => (await cron.isDisabled()) && (await cron.innerText()).includes('lacks cron'),
+        T
+      )
+      .toBe(true)
     await page.getByRole('button', { name: /^Hello World/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
     expect(

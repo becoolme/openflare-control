@@ -198,11 +198,9 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
     </section>
 
     <!-- .env bulk paste dialog -->
-    <Teleport to="body">
-      <div v-if="pasteOpen" class="dlg-backdrop" @click.self="pasteOpen = false">
-        <div class="dlg" role="dialog" aria-label="Paste .env" style="width: 520px">
-          <div class="dlg-h">Paste .env into {{ pasteTarget }}</div>
-          <div class="dlg-body">
+    <UiDialog :open="pasteOpen" label="Paste .env" width="520px" @close="pasteOpen = false">
+      <template #title>Paste .env into {{ pasteTarget }}</template>
+      <div class="dlg-body">
             <textarea
               v-model="pasteText"
               rows="10"
@@ -218,9 +216,7 @@ const inpStyle = 'padding: 7px 10px; background: var(--s2); border: 1px solid va
               <UiButton variant="primary" :disabled="action.pending.value || !parsedFile.entries.length || parsedFile.errors.length > 0" @click="applyPaste">{{ action.pending.value ? 'Saving…' : 'Save entries' }}</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
 
 

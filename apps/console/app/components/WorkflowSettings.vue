@@ -104,88 +104,84 @@ async function save() {
 }
 </script>
 <template>
-  <Teleport to="body"
-    ><div class="dlg-backdrop" @click.self="!busy && emit('close')">
-      <section class="dlg workflow-form" role="dialog" aria-modal="true" :aria-label="title">
-        <div class="dlg-h">{{ title }}</div>
-        <form class="dlg-body" @submit.prevent="save">
-          <fieldset class="wf-fields" :disabled="loading || busy">
-            <label class="control-field wf-wide"
-              >Worker
-              <input v-if="existing" aria-label="Worker" :value="owner" readonly />
-              <UiSelect v-else aria-label="Worker" v-model="owner" required
-                ><option disabled value="">Select a worker</option
-                ><option v-for="w in workers" :key="w.workerId" :value="w.workerId"
-                  >{{ w.teamId }} / {{ w.name }}</option
-                ></UiSelect
-              ></label
-            >
+  <UiDialog :open="true" :label="title" dlg-class="workflow-form" @close="!busy && emit('close')">
+    <template #title>{{ title }}</template>
+    <form class="dlg-body" @submit.prevent="save">
+      <fieldset class="wf-fields" :disabled="loading || busy">
+        <label class="control-field wf-wide"
+          >Worker
+          <input v-if="existing" aria-label="Worker" :value="owner" readonly />
+          <UiSelect v-else aria-label="Worker" v-model="owner" required
+            ><option disabled value="">Select a worker</option
+            ><option v-for="w in workers" :key="w.workerId" :value="w.workerId"
+              >{{ w.teamId }} / {{ w.name }}</option
+            ></UiSelect
+          ></label
+        >
+        <label class="control-field"
+          >Workflow name
+          <input
+            v-model.trim="name"
+            class="mono"
+            required
+            :disabled="!!existing"
+            maxlength="64"
+            pattern="[A-Za-z0-9_\-]{1,64}"
+            placeholder="order-pipeline"
+        /></label>
+        <label class="control-field"
+          >Binding name <input v-model="binding" class="mono" required maxlength="64"
+        /></label>
+        <label class="control-field"
+          >Class name
+          <input
+            v-model.trim="className"
+            class="mono"
+            required
+            maxlength="64"
+            pattern="[A-Za-z_$][A-Za-z0-9_$]{0,63}"
+            placeholder="OrderPipeline"
+        /></label>
+        <label class="control-field"
+          >Class exported by
+          <UiSelect aria-label="Class exported by" v-model="target"
+            ><option value="">This Worker</option
+            ><option v-for="w in targets" :key="w.workerId" :value="w.workerId">{{
+              w.name
+            }}</option></UiSelect
+          ></label
+        >
+        <details class="wf-more wf-wide"
+          ><summary>Limits and retention</summary>
+          <div class="wf-fields wf-more-body">
             <label class="control-field"
-              >Workflow name
-              <input
-                v-model.trim="name"
-                class="mono"
-                required
-                :disabled="!!existing"
-                maxlength="64"
-                pattern="[A-Za-z0-9_\-]{1,64}"
-                placeholder="order-pipeline"
+              >Step limit <input v-model="steps" type="number" min="1" max="100000"
             /></label>
             <label class="control-field"
-              >Binding name <input v-model="binding" class="mono" required maxlength="64"
+              >Concurrency limit <input v-model="concurrency" type="number" min="1" max="4500"
             /></label>
-            <label class="control-field"
-              >Class name
-              <input
-                v-model.trim="className"
-                class="mono"
-                required
-                maxlength="64"
-                pattern="[A-Za-z_$][A-Za-z0-9_$]{0,63}"
-                placeholder="OrderPipeline"
-            /></label>
-            <label class="control-field"
-              >Class exported by
-              <UiSelect aria-label="Class exported by" v-model="target"
-                ><option value="">This Worker</option
-                ><option v-for="w in targets" :key="w.workerId" :value="w.workerId">{{
-                  w.name
-                }}</option></UiSelect
-              ></label
-            >
-            <details class="wf-more wf-wide"
-              ><summary>Limits and retention</summary>
-              <div class="wf-fields wf-more-body">
-                <label class="control-field"
-                  >Step limit <input v-model="steps" type="number" min="1" max="100000"
-                /></label>
-                <label class="control-field"
-                  >Concurrency limit <input v-model="concurrency" type="number" min="1" max="4500"
-                /></label>
-                <template v-if="!target">
-                  <label class="control-field"
-                    >Successful run retention <input v-model.trim="success" placeholder="7 days"
-                  /></label>
-                  <label class="control-field"
-                    >Failed run retention <input v-model.trim="failure" placeholder="30 days"
-                  /></label>
-                </template>
-              </div>
-            </details>
-          </fieldset>
-          <p v-if="error" role="alert" class="wf-err">{{ error }}</p>
-          <div class="dlg-acts"
-            ><UiButton type="button" variant="secondary" :disabled="busy" @click="emit('close')"
-              >Cancel</UiButton
-            >
-            <UiButton type="submit" variant="primary" :disabled="loading || busy || !selected">{{
-              existing ? 'Save' : 'Create'
-            }}</UiButton></div
-          >
-        </form>
-      </section>
-    </div></Teleport
-  >
+            <template v-if="!target">
+              <label class="control-field"
+                >Successful run retention <input v-model.trim="success" placeholder="7 days"
+              /></label>
+              <label class="control-field"
+                >Failed run retention <input v-model.trim="failure" placeholder="30 days"
+              /></label>
+            </template>
+          </div>
+        </details>
+      </fieldset>
+      <p v-if="error" role="alert" class="wf-err">{{ error }}</p>
+      <div class="dlg-acts"
+        ><UiButton type="button" variant="secondary" :disabled="busy" @click="emit('close')"
+          >Cancel</UiButton
+        >
+        <UiButton type="submit" variant="primary" :disabled="loading || busy || !selected">{{
+          existing ? 'Save' : 'Create'
+        }}</UiButton></div
+      >
+    </form>
+  </UiDialog>
 </template>
 <style scoped>
 .workflow-form {

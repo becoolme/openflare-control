@@ -1,6 +1,7 @@
 import { config } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import UiSelect from '../app/components/ui/Select.vue'
+import UiDialog from '../app/components/ui/Dialog.vue'
 
 /**
  * Nuxt auto-registers NuxtLink and every app component, but these unit tests
@@ -45,4 +46,9 @@ for (const path of Object.keys(modules)) {
 // UiSelect wraps a native <select>: tests read and drive the real control, so
 // it is registered for real rather than stubbed like the other components.
 stubs.UiSelect = UiSelect
+// UiDialog carries the dialog body tests fill in and submit — like UiSelect it
+// must render for real. Tests that exercised the old hand-written teleports
+// already stub teleport per-file, so the slot content renders inline there
+// exactly as before.
+stubs.UiDialog = UiDialog
 config.global.components = { ...config.global.components, ...stubs }

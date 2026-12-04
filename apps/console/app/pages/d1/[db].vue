@@ -287,10 +287,8 @@ async function submitCreate() {
     </div>
 
     <!-- cell / raw json viewer -->
-    <Teleport to="body">
-      <div v-if="viewerOpen" class="dlg-backdrop" @click.self="viewerOpen = false">
-        <div class="dlg" role="dialog" aria-label="Value viewer" style="width: 560px">
-          <div class="dlg-h">
+    <UiDialog :open="viewerOpen" label="Value viewer" width="560px" @close="viewerOpen = false">
+      <div class="dlg-h">
             <span>{{ viewerTitle }}</span>
             <span class="dlg-h-acts"><UiIconButton icon="copy" :size="13" label="Copy" @click="copyViewer" /></span>
           </div>
@@ -300,19 +298,15 @@ async function submitCreate() {
               <UiButton variant="secondary" @click="viewerOpen = false">Close</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
     <ResourceMetricHistory v-if="db && activeCell" kind="d1" :path="`/api/v1/cells/${encodeURIComponent(activeCell)}/d1/databases/${encodeURIComponent(db.database_id)}/stats`" />
     <D1Migrations v-if="db" :key="db.database_id" :cell="activeCell" :database="db.database_id" />
 
     <!-- create table dialog -->
-    <Teleport to="body">
-      <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
-        <div class="dlg" role="dialog" aria-label="Create table" style="width: 560px">
-          <div class="dlg-h">Create table</div>
-          <div class="dlg-body">
+    <UiDialog :open="createOpen" label="Create table" width="560px" @close="createOpen = false">
+      <template #title>Create table</template>
+      <div class="dlg-body">
             <label>
               Table name
               <input v-model="createName" class="inp mono" placeholder="users" />
@@ -338,8 +332,6 @@ async function submitCreate() {
               <UiButton variant="primary" :disabled="!createSql" @click="submitCreate">Create table</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
     </template>
   </div></template>

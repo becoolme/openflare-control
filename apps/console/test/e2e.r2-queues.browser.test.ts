@@ -149,12 +149,17 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await h?.close()
   })
 
-  async function openPage(path: string): Promise<Page> {
+  async function openPage(path: string, opts: { clipboard?: boolean } = {}): Promise<Page> {
     const ctx = await browser.newContext({
       httpCredentials: { username: 'admin', password: PASSWORD },
       baseURL: `http://127.0.0.1:${h.consolePort}`,
       acceptDownloads: true,
     })
+    if (opts.clipboard) {
+      await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], {
+        origin: `http://127.0.0.1:${h.consolePort}`,
+      })
+    }
     contexts.push(ctx)
     // pin the cell + team selection cookies so every page targets our cell
     await ctx.addCookies([
@@ -181,6 +186,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
   const bucketRow = async (name: string) => (await buckets()).find((b) => b.bucket_name === name)
   const toast = (page: Page, text: string | RegExp) =>
     page.locator('.toasts .toast', { hasText: text }).first()
+  const T = { timeout: 15_000 }
   async function rowMenu(page: Page, rowText: string, item: string) {
     const row = page.locator('tbody tr', { hasText: rowText }).first()
     await row.getByRole('button', { name: 'More' }).click()
@@ -291,7 +297,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
 
     // submit: the backend fields reach the plane and the mount is probed
     await dlg.getByRole('button', { name: 'Create', exact: true }).click()
-    await expect.poll(() => toast(page, 'bucket created').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'bucket created').isVisible(), T).toBe(true)
     await expect.poll(() => dlg.isVisible()).toBe(false)
     const {
       rows: [mount],
@@ -328,7 +334,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     probeReply = () => ({ status: 'FAILED', error: 'remote unreachable' })
     const before = cell.seen.filter((o) => o.kind === 'R2_PROXY_PROBE').length
     await rowMenu(page, remoteName, 'Test connection')
-    await expect.poll(() => toast(page, 'Connection test queued').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'Connection test queued').isVisible(), T).toBe(true)
     await expect
       .poll(() => cell.seen.filter((o) => o.kind === 'R2_PROXY_PROBE').length)
       .toBeGreaterThan(before)
@@ -393,7 +399,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect(await toggle.isChecked()).toBe(false)
 
     await toggle.check()
-    await expect.poll(() => toast(page, 'Public access enabled').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'Public access enabled').isVisible(), T).toBe(true)
     const managed = `${pubName}.workers.example.com`
     await expect.poll(() => dlg.textContent()).toContain(managed)
     expect(await toggle.isChecked()).toBe(true)
@@ -402,7 +408,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const custom = `files-${sfx}.example.org`
     await dlg.getByPlaceholder('Automatic hostname').fill(custom)
     await dlg.getByRole('button', { name: 'Add', exact: true }).click()
-    await expect.poll(() => toast(page, 'Domain attached').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'Domain attached').isVisible(), T).toBe(true)
     await expect.poll(() => dlg.textContent()).toContain(custom)
     expect((await bucketRow(pubName))?.domains).toEqual([managed, custom].sort())
     // the domain is claimed as a real hostname for the system worker
@@ -417,12 +423,12 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .locator('div', { has: page.locator('span.mono', { hasText: custom }) })
       .last()
     await customRow.getByRole('button', { name: 'Remove' }).click()
-    await expect.poll(() => toast(page, 'Domain removed').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'Domain removed').isVisible(), T).toBe(true)
     await expect.poll(() => dlg.textContent()).not.toContain(custom)
     expect((await bucketRow(pubName))?.domains).toEqual([managed])
 
     await toggle.uncheck()
-    await expect.poll(() => toast(page, 'Public access disabled').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'Public access disabled').isVisible(), T).toBe(true)
     await expect.poll(async () => (await bucketRow(pubName))?.public_access).toBe(false)
     expect(await toggle.isChecked()).toBe(false)
     await dlg.getByRole('button', { name: 'Close' }).click()
@@ -437,7 +443,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const confirm = page.getByRole('alertdialog')
     await expect.poll(() => confirm.textContent()).toContain(`Delete ${pubName}?`)
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
-    await expect.poll(() => toast(page, 'Bucket deleted').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'Bucket deleted').isVisible(), T).toBe(true)
     await expect.poll(() => page.locator('tbody tr', { hasText: pubName }).count()).toBe(0)
     expect(await bucketRow(pubName)).toBeUndefined()
 
@@ -447,7 +453,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => confirm.textContent()).toContain(`Detach ${remoteName}?`)
     await expect.poll(() => confirm.textContent()).toContain('keep the remote objects')
     await confirm.getByRole('button', { name: 'Detach', exact: true }).click()
-    await expect.poll(() => toast(page, 'Detach requested').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'Detach requested').isVisible(), T).toBe(true)
     const row = page.locator('tbody tr', { hasText: remoteName })
     await expect.poll(() => row.textContent()).toContain('· detaching')
     // The plane holds R2_PROXY_DETACH back from the cell for 35s (in-flight
@@ -487,7 +493,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await dlg.getByLabel('Custom metadata (JSON)').fill('{"owner":"e2e"}')
     await dlg.getByLabel('Text content').fill('read me please')
     await dlg.getByRole('button', { name: 'Upload', exact: true }).click()
-    await expect.poll(() => toast(page, 'object docs/readme.txt written').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'object docs/readme.txt written').isVisible(), T).toBe(true)
     const put = await cell.waitFor(
       (o) => o.kind === 'R2_PUT' && o.payload.key === 'docs/readme.txt'
     )
@@ -505,7 +511,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     })
     await expect.poll(() => dlg.getByPlaceholder('notes/hello.txt').inputValue()).toBe('hello.txt')
     await dlg.getByRole('button', { name: 'Upload', exact: true }).click()
-    await expect.poll(() => toast(page, 'object hello.txt written').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'object hello.txt written').isVisible(), T).toBe(true)
 
     // list: a folder row and an object row
     const tbody = page.locator('tbody')
@@ -545,7 +551,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const confirm = page.getByRole('alertdialog')
     await expect.poll(() => confirm.textContent()).toContain('hello.txt')
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
-    await expect.poll(() => toast(page, 'object hello.txt deleted').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'object hello.txt deleted').isVisible(), T).toBe(true)
     await expect.poll(() => helloRow.count()).toBe(0)
     const bucketId = String((await bucketRow(objBucket))?.bucket_id)
     expect(store.get(bucketId)?.has('hello.txt')).toBe(false)
@@ -579,6 +585,33 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await page.context().close()
   }, 120_000)
 
+  it('/r2/:bucket/objects: Refresh reloads the listing after an out-of-band change', async () => {
+    const bucket = `refresh-${sfx}`
+    await call('POST', `${base}/r2/buckets`, { teamId: team, bucketName: bucket })
+    const page = await openPage(`/r2/${bucket}/objects`)
+    await expect
+      .poll(() => page.locator('tbody').textContent(), { timeout: 15_000 })
+      .toContain('Empty here')
+    // an object appears out of band (another client, a Worker write): the
+    // listing is stale until the operator refreshes it
+    const putRes = await api(h.consolePort, 'POST', `${base}/r2/buckets/${bucket}/ops`, {
+      kind: 'R2_PUT',
+      payload: { key: 'late.txt', body: 'written elsewhere', contentType: 'text/plain' },
+    })
+    expect(putRes.status).toBeLessThan(300)
+    await cell.waitFor((o) => o.kind === 'R2_PUT' && o.payload.key === 'late.txt')
+    await expect
+      .poll(async () => (await page.locator('tbody').textContent()) ?? '', { timeout: 5_000 })
+      .not.toContain('late.txt')
+    // the listing has its own Refresh next to Upload, distinct from the stats-card one
+    const list = page.locator('section', { has: page.locator('tbody') })
+    await list.getByRole('button', { name: 'Refresh' }).click()
+    await expect
+      .poll(() => page.locator('tbody').textContent(), { timeout: 15_000 })
+      .toContain('late.txt')
+    await page.context().close()
+  }, 60_000)
+
   it('/r2/:bucket/objects: bucket public access, object public links, and delete bucket', async () => {
     const page = await openPage(`/r2/${objBucket}/objects`)
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -593,7 +626,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await publicButton.click()
     const publicDlg = page.getByRole('dialog', { name: 'Public access' })
     await publicDlg.getByLabel('Public access').check()
-    await expect.poll(() => toast(page, 'Public access enabled').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'Public access enabled').isVisible(), T).toBe(true)
     const managed = `${objBucket}.workers.example.com`
     await expect.poll(() => publicDlg.textContent()).toContain(managed)
     await publicDlg.getByRole('button', { name: 'Close' }).click()
@@ -608,7 +641,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect(await publicLink.getAttribute('href')).toBe(url)
     expect(await publicLink.getAttribute('target')).toBe('_blank')
     await viewer.getByRole('button', { name: `Copy public URL for ${managed}` }).click()
-    await expect.poll(() => toast(page, `copied ${url}`).isVisible()).toBe(true)
+    await expect.poll(() => toast(page, `copied ${url}`).isVisible(), T).toBe(true)
     await viewer.getByRole('button', { name: 'Close' }).click()
 
     // Delete is available in place and returns the operator to the bucket list.
@@ -617,7 +650,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => confirm.textContent()).toContain(`Delete ${objBucket}?`)
     await confirm.getByRole('button', { name: 'Delete bucket', exact: true }).click()
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe('/r2')
-    await expect.poll(() => toast(page, 'Bucket deleted').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'Bucket deleted').isVisible(), T).toBe(true)
     expect(await bucketRow(objBucket)).toBeUndefined()
     await page.context().close()
   }, 60_000)
@@ -673,7 +706,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const confirm = page.getByRole('alertdialog')
     await expect.poll(() => confirm.textContent()).toContain(`Delete ${q2}?`)
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
-    await expect.poll(() => toast(page, 'queue deleted').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'queue deleted').isVisible(), T).toBe(true)
     await cell.waitFor((o) => o.kind === 'DROP' && o.payload.kind === 'queue')
     await expect
       .poll(async () =>
@@ -715,7 +748,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await settings.getByRole('button', { name: 'Edit' }).click()
     await settings.locator('input[type=number]').fill('15')
     await settings.getByRole('button', { name: 'Save' }).click()
-    await expect.poll(() => toast(page, 'delivery delay set to 15s').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'delivery delay set to 15s').isVisible(), T).toBe(true)
     await expect.poll(() => settings.textContent()).toContain('15s')
     expect(
       ((await call('GET', `${base}/queues`)).queues as Record<string, unknown>[]).find(
@@ -728,7 +761,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const confirm = page.getByRole('alertdialog')
     await confirm.getByRole('button', { name: 'Delete queue' }).click()
     await expect.poll(() => new URL(page.url()).pathname).toBe('/queues')
-    await expect.poll(() => toast(page, `queue ${q1} deleted`).isVisible()).toBe(true)
+    await expect.poll(() => toast(page, `queue ${q1} deleted`).isVisible(), T).toBe(true)
     await cell.waitFor(
       (o) => o.kind === 'DROP' && o.payload.kind === 'queue' && o.resourceKey === q.queue_id
     )
@@ -739,6 +772,175 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
         )
       )
       .toBe(false)
+    await page.context().close()
+  }, 60_000)
+
+  // -------------------------------------------------------------------------
+  it('/queues/:name: HTTP pull consumer — gate, enable/save/disable, pull, ack/retry', async () => {
+    // pull ops are answered by the fake cell; the pull result is switchable per phase
+    const messages = [
+      {
+        id: 'msg-1',
+        body: 'hello queue',
+        lease_id: 'lease-1',
+        attempts: 1,
+        metadata: { 'CF-Content-Type': 'text' },
+      },
+      {
+        id: 'msg-2',
+        body: '{"order":42}',
+        lease_id: 'lease-2',
+        attempts: 3,
+        metadata: { 'CF-Content-Type': 'json' },
+      },
+    ]
+    let pullMessages: typeof messages | [] = messages
+    cell.on('QUEUE_HTTP_CONFIG', () => ({ status: 'DONE', result: {} }))
+    cell.on('QUEUE_PULL', () => ({ status: 'DONE', result: { messages: pullMessages } }))
+    cell.on('QUEUE_ACK', () => ({ status: 'DONE', result: {} }))
+
+    const mainQ = `pull-${sfx}`
+    const dlqName = `pull-dlq-${sfx}`
+    await call('POST', `${base}/queues`, { teamId: team, name: mainQ })
+    const queues = (await call('GET', `${base}/queues`)).queues as Record<string, unknown>[]
+    const q = queues.find((x) => x.name === mainQ)!
+    expect(q.http_pull).toBe(false)
+
+    const page = await openPage(`/queues/${mainQ}?id=${q.queue_id}`)
+    await expect.poll(() => page.locator('h1').first().textContent()).toBe(mainQ)
+    const consumer = page.locator('section', { hasText: 'HTTP pull consumer' })
+
+    // initial state: disabled, no pull form
+    await expect.poll(() => consumer.textContent()).toContain('disabled')
+    expect(await consumer.getByRole('button', { name: 'Enable', exact: true }).isVisible()).toBe(
+      true
+    )
+    expect(await consumer.getByRole('button', { name: 'Pull messages' }).count()).toBe(0)
+
+    // ---- capability gate: the cell has not reported queueHttpPull → honest 409
+    await consumer.getByRole('button', { name: 'Enable', exact: true }).click()
+    await expect
+      .poll(() => toast(page, 'Cell does not support HTTP pull consumers').isVisible())
+      .toBe(true)
+    await expect.poll(() => consumer.textContent()).toContain('disabled')
+    expect(
+      (await h.pool.query('select http_pull from plane_queues where queue_id=$1', [q.queue_id]))
+        .rows[0].http_pull
+    ).toBe(false)
+
+    // grant the capabilities (pull + dead-letter), then Enable goes through
+    await h.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+      [JSON.stringify({ queueHttpPull: true, queueHttpDlq: true }), cellId]
+    )
+    await consumer.getByRole('button', { name: 'Enable', exact: true }).click()
+    const enableOp = await cell.waitFor((o) => o.kind === 'QUEUE_HTTP_CONFIG')
+    expect(enableOp.payload).toMatchObject({
+      enabled: true,
+      max_retries: 3,
+      deadLetterQueueId: null,
+      tenantId: team,
+      queueId: q.queue_id,
+    })
+    await expect.poll(() => consumer.textContent()).toContain('enabled')
+    await consumer.getByRole('button', { name: 'Pull messages' }).waitFor()
+
+    // ---- save consumer with retries + dead-letter queue; the plane auto-creates the DLQ
+    await consumer.getByLabel('Maximum retries').fill('5')
+    await consumer.getByLabel('Dead-letter queue').fill(dlqName)
+    await consumer.getByRole('button', { name: 'Save consumer' }).click()
+    const saveOp = await cell.waitFor(
+      (o) => o.kind === 'QUEUE_HTTP_CONFIG' && o.payload.max_retries === 5
+    )
+    expect(saveOp.payload.enabled).toBe(true)
+    expect(saveOp.payload.dead_letter_queue).toBe(dlqName)
+    const {
+      rows: [dlqRow],
+    } = await h.pool.query(
+      'select queue_id from plane_queues where team_id=$1 and cluster_id=$2 and name=$3',
+      [team, cellId, dlqName]
+    )
+    expect(dlqRow, 'the plane auto-creates the dead-letter queue').toBeDefined()
+    expect(saveOp.payload.deadLetterQueueId).toBe(dlqRow.queue_id)
+    await expect
+      .poll(
+        async () =>
+          (
+            await h.pool.query(
+              'select http_max_retries, http_dead_letter_queue from plane_queues where queue_id=$1',
+              [q.queue_id]
+            )
+          ).rows[0].http_max_retries
+      )
+      .toBe(5)
+
+    // ---- pull two messages with explicit batch/visibility parameters
+    await consumer.getByLabel('Batch size').fill('2')
+    await consumer.getByLabel('Visibility timeout (ms)').fill('45000')
+    await consumer.getByRole('button', { name: 'Pull messages' }).click()
+    const pullOp = await cell.waitFor((o) => o.kind === 'QUEUE_PULL')
+    expect(pullOp.payload).toMatchObject({
+      batch_size: 2,
+      visibility_timeout_ms: 45000,
+      tenantId: team,
+      queueId: q.queue_id,
+    })
+    // message cards are div.card nested inside the section.card container
+    const card = (body: string) => consumer.locator('div.card', { hasText: body })
+    await expect
+      .poll(() => consumer.locator('div.card', { hasText: 'hello queue' }).count())
+      .toBe(1)
+    await expect
+      .poll(() => consumer.locator('div.card', { hasText: '{"order":42}' }).count())
+      .toBe(1)
+    expect(await consumer.textContent()).toContain('1 attempts')
+    expect(await consumer.textContent()).toContain('3 attempts')
+    // a non-empty pull disables further pulls until the batch is settled
+    expect(await consumer.getByRole('button', { name: 'Pull messages' }).isDisabled()).toBe(true)
+
+    // ---- acknowledge the first message
+    await card('hello queue').getByRole('button', { name: 'Acknowledge' }).click()
+    const ackOp = await cell.waitFor(
+      (o) => o.kind === 'QUEUE_ACK' && (o.payload.acks as unknown[]).length > 0
+    )
+    expect(ackOp.payload).toMatchObject({ acks: [{ lease_id: 'lease-1' }], queueId: q.queue_id })
+    await expect
+      .poll(() => consumer.locator('div.card', { hasText: 'hello queue' }).count())
+      .toBe(0)
+    expect(await consumer.locator('div.card', { hasText: '{"order":42}' }).count()).toBe(1)
+
+    // ---- retry the second with an explicit delay
+    await consumer.getByLabel('Retry delay (seconds)').fill('30')
+    await card('{"order":42}').getByRole('button', { name: 'Retry' }).click()
+    const retryOp = await cell.waitFor(
+      (o) => o.kind === 'QUEUE_ACK' && (o.payload.retries as unknown[]).length > 0
+    )
+    expect(retryOp.payload).toMatchObject({
+      retries: [{ lease_id: 'lease-2', delay_seconds: 30 }],
+    })
+    await expect
+      .poll(() => consumer.locator('div.card', { hasText: '{"order":42}' }).count())
+      .toBe(0)
+
+    // ---- empty pull reports honestly instead of rendering nothing
+    pullMessages = []
+    await consumer.getByRole('button', { name: 'Pull messages' }).click()
+    await expect
+      .poll(() => consumer.getByRole('status').textContent())
+      .toBe('No messages available')
+
+    // ---- disable: the pull form disappears and the row flips back
+    await consumer.getByRole('button', { name: 'Disable', exact: true }).click()
+    const disableOp = await cell.waitFor(
+      (o) => o.kind === 'QUEUE_HTTP_CONFIG' && o.payload.enabled === false
+    )
+    expect(disableOp.payload.queueId).toBe(q.queue_id)
+    await expect.poll(() => consumer.textContent()).toContain('disabled')
+    await expect.poll(() => consumer.getByRole('button', { name: 'Pull messages' }).count()).toBe(0)
+    expect(
+      (await h.pool.query('select http_pull from plane_queues where queue_id=$1', [q.queue_id]))
+        .rows[0].http_pull
+    ).toBe(false)
     await page.context().close()
   }, 60_000)
 
@@ -755,7 +957,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .getByPlaceholder('postgres://user:pass@host:5432/dbname')
       .fill('postgres://app:s3cret@db.internal:5432/shop')
     await dlg.getByRole('button', { name: 'Create', exact: true }).click()
-    await expect.poll(() => toast(page, 'config created').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'config created').isVisible(), T).toBe(true)
     await expect.poll(() => dlg.isVisible()).toBe(false)
     // hd2: credentials in the separate fields
     await page.getByRole('button', { name: 'Create config' }).click()
@@ -794,7 +996,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const rot = page.getByRole('dialog').filter({ hasText: `Edit connection · ${hd1}` })
     await rot.getByLabel('Connection URL').fill('postgres://app2:n3w-pass@db2.internal:6543/app2')
     await rot.getByRole('button', { name: 'Save connection' }).click()
-    await expect.poll(() => toast(page, 'Connection updated').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
     await expect.poll(() => rot.isVisible()).toBe(false)
     const {
       rows: [db1b],
@@ -811,7 +1013,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const confirm = page.getByRole('alertdialog')
     await expect.poll(() => confirm.textContent()).toContain(`Delete ${hd1}?`)
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
-    await expect.poll(() => toast(page, 'config deleted').isVisible()).toBe(true)
+    await expect.poll(() => toast(page, 'config deleted').isVisible(), T).toBe(true)
     await expect.poll(() => row1.count()).toBe(0)
     const left = (await call('GET', `${base}/hyperdrive`)).hyperdrives as Record<string, unknown>[]
     expect(left.map((x) => x.name)).toEqual([hd2])
@@ -841,4 +1043,179 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await detail.context().close()
     await page.context().close()
   }, 60_000)
+
+  // -------------------------------------------------------------------------
+  it('/hyperdrive/:name detail: snippets, credential banner, bound workers, edit/delete from detail', async () => {
+    // the plane allows creating a config without credentials — the console
+    // create form demands them, but rotated-out or api-seeded configs exist,
+    // and the detail page must surface that state honestly
+    const nocred = `nocred-${sfx}`
+    await call('POST', `${base}/hyperdrive`, {
+      teamId: team,
+      name: nocred,
+      origin: 'postgres://db.internal:5432/shop',
+    })
+    const list = (await call('GET', `${base}/hyperdrive`)).hyperdrives as Record<string, unknown>[]
+    const nc = list.find((x) => x.name === nocred)!
+    expect(nc.credentialConfigured).toBe(false)
+
+    const page = await openPage(`/hyperdrive/${nocred}?id=${nc.hyperdrive_id}`, { clipboard: true })
+    await expect.poll(() => page.locator('h1').first().textContent()).toBe(nocred)
+
+    // ---- credential-missing banner → Set connection → configured
+    const banner = page.locator('.bn', { hasText: 'No database credentials are stored' })
+    await banner.waitFor()
+    await banner.getByRole('button', { name: 'Set connection' }).click()
+    let conn = page.getByRole('dialog').filter({ hasText: `Edit connection · ${nocred}` })
+    await conn.getByLabel('Connection URL').fill('postgres://app:s3cret@db.internal:5432/shop')
+    await conn.getByRole('button', { name: 'Save connection' }).click()
+    await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
+    await expect.poll(() => banner.count()).toBe(0)
+    const {
+      rows: [cred],
+    } = await h.pool.query(
+      'select credential_user, credential_version from plane_hyperdrives where hyperdrive_id=$1',
+      [nc.hyperdrive_id]
+    )
+    // credential_version starts at the schema default 1 even for credential-less configs;
+    // postgres returns bigint as a string
+    expect(cred.credential_user).toBe('app')
+    expect(Number(cred.credential_version)).toBe(2)
+
+    // ---- copy snippets put the binding TOML and starter code on the clipboard
+    const bindingName = nocred.toUpperCase().replace(/[^A-Z0-9]/g, '_')
+    const snippet = (title: string) => page.locator('.hd-snip', { hasText: title })
+    await snippet('wrangler.toml').getByRole('button', { name: 'Copy' }).click()
+    await expect
+      .poll(() => snippet('wrangler.toml').getByRole('button', { name: 'Copied' }).isVisible())
+      .toBe(true)
+    const clipToml = await page.evaluate(() => navigator.clipboard.readText())
+    expect(clipToml).toContain('[[hyperdrive]]')
+    expect(clipToml).toContain(`binding = "${bindingName}"`)
+    expect(clipToml).toContain(nc.hyperdrive_id)
+    await snippet('src/index.js').getByRole('button', { name: 'Copy' }).click()
+    await expect
+      .poll(() => snippet('src/index.js').getByRole('button', { name: 'Copied' }).isVisible())
+      .toBe(true)
+    const clipCode = await page.evaluate(() => navigator.clipboard.readText())
+    expect(clipCode).toContain(`env.${bindingName}.connectionString`)
+
+    // ---- edit connection from the detail page (the list row-menu is not the only entry)
+    await page.getByRole('button', { name: 'Edit connection' }).first().click()
+    conn = page.getByRole('dialog').filter({ hasText: `Edit connection · ${nocred}` })
+    await conn.getByLabel('Connection URL').fill('postgres://app2:n3w@db2.internal:6543/shop2')
+    await conn.getByRole('button', { name: 'Save connection' }).click()
+    await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
+    // the save is applied through the cell op pipeline — poll the row
+    let conn2: Record<string, unknown> = {}
+    await expect
+      .poll(async () => {
+        const {
+          rows: [row],
+        } = await h.pool.query(
+          'select origin, credential_user, credential_version from plane_hyperdrives where hyperdrive_id=$1',
+          [nc.hyperdrive_id]
+        )
+        conn2 = row
+        return row?.origin
+      }, T)
+      .toBe('postgres://db2.internal:6543/shop2')
+    expect(conn2).toMatchObject({ credential_user: 'app2' })
+    expect(Number(conn2.credential_version)).toBe(3)
+    // the origin card re-renders the parsed target
+    await expect
+      .poll(() => page.locator('.card', { hasText: 'Origin database' }).textContent())
+      .toContain('db2.internal')
+
+    // ---- bound workers table: a worker deployed with the binding shows up linked + active
+    const bw = `hdwd-${sfx}`
+    const { binding } = (await call(
+      'GET',
+      `${base}/hyperdrive/${encodeURIComponent(nc.hyperdrive_id)}/binding`
+    )) as never as { binding: { resourceId: string } }
+    await call('POST', `${base}/workers`, { teamId: team, name: bw })
+    await call('POST', `${base}/teams/${team}/workers/${bw}/deploy-source`, {
+      baseVersionId: null,
+      compatibilityDate: '2025-01-01',
+      mainModule: 'index.js',
+      modules: [
+        {
+          name: 'index.js',
+          type: 'esModule',
+          text: 'export default {fetch(){return new Response("ok")}}',
+        },
+      ],
+      bindings: [{ name: bindingName, type: 'HYPERDRIVE', resourceId: binding.resourceId }],
+      activate: true,
+      publish: true,
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.getByRole('main').first().waitFor()
+    const bwTable = page.locator('table', { hasText: 'Binding' })
+    const bwRow = bwTable.locator('tbody tr', { hasText: bw })
+    await bwRow.waitFor()
+    expect(await bwRow.textContent()).toContain(bindingName)
+    expect(await bwRow.textContent()).toContain('active')
+    // the delete confirm warns while versions still bind the config
+    await page.getByRole('button', { name: 'Delete', exact: true }).first().click()
+    const delDlg = page.getByRole('alertdialog')
+    await expect.poll(() => delDlg.textContent()).toContain('still bind this config')
+    await delDlg.getByRole('button', { name: 'Cancel' }).click()
+    await page.context().close()
+
+    // ---- delete from the detail page: unbound config redirects to the list, row gone
+    const delme = `delme-${sfx}`
+    await call('POST', `${base}/hyperdrive`, {
+      teamId: team,
+      name: delme,
+      origin: 'postgres://db.internal:5432/shop',
+      credentials: { user: 'u', password: 'p' },
+    })
+    const list2 = (await call('GET', `${base}/hyperdrive`)).hyperdrives as Record<string, unknown>[]
+    const dm = list2.find((x) => x.name === delme)!
+    const del = await openPage(`/hyperdrive/${delme}?id=${dm.hyperdrive_id}`)
+    await expect.poll(() => del.locator('h1').first().textContent()).toBe(delme)
+    await del.getByRole('button', { name: 'Delete', exact: true }).first().click()
+    const confirm = del.getByRole('alertdialog')
+    await expect.poll(() => confirm.textContent()).toContain('lose database connectivity')
+    await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect.poll(() => new URL(del.url()).pathname).toBe('/hyperdrive')
+    await expect.poll(() => toast(del, `config ${delme} deleted`).isVisible(), T).toBe(true)
+    await expect
+      .poll(async () =>
+        ((await call('GET', `${base}/hyperdrive`)).hyperdrives as Record<string, unknown>[]).some(
+          (x) => x.name === delme
+        )
+      )
+      .toBe(false)
+    await del.context().close()
+
+    // ---- not-found state navigates back
+    const nf = await openPage(`/hyperdrive/nope-${sfx}`)
+    await expect.poll(() => nf.locator('h1').first().textContent()).toBe('Config not found')
+    await nf.getByRole('link', { name: '← Back to Hyperdrive' }).click()
+    await expect.poll(() => new URL(nf.url()).pathname).toBe('/hyperdrive')
+    await nf.context().close()
+
+    // ---- same name in two teams without ?id: the page refuses to guess
+    const shared = `shared-${sfx}`
+    await call('POST', `${base}/hyperdrive`, {
+      teamId: team,
+      name: shared,
+      origin: 'postgres://a.internal:5432/x',
+      credentials: { user: 'u', password: 'p' },
+    })
+    await call('POST', '/api/v1/teams', { teamId: `${team}-b`, name: 'SQ B' })
+    await call('POST', `${base}/hyperdrive`, {
+      teamId: `${team}-b`,
+      name: shared,
+      origin: 'postgres://b.internal:5432/y',
+      credentials: { user: 'u', password: 'p' },
+    })
+    const amb = await openPage(`/hyperdrive/${shared}`)
+    await expect
+      .poll(() => amb.getByRole('alert').textContent())
+      .toContain('Several teams have a config with this name')
+    await amb.context().close()
+  }, 90_000)
 })

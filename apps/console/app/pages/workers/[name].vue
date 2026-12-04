@@ -244,9 +244,7 @@ async function submitDelete() {
     <NuxtPage :key="`${activeCell}:${worker.workerId}:${selfRefreshingTabs.has(String(route.name)) ? '' : detail?.versions.length ?? 0}`" />
 
     <!-- deploy dialog -->
-    <Teleport to="body">
-      <div v-if="deployOpen" class="dlg-backdrop" @click.self="deployOpen = false">
-        <div class="dlg dd" role="dialog" aria-label="Deploy worker">
+    <UiDialog :open="deployOpen" label="Deploy worker" dlg-class="dd" @close="deployOpen = false">
           <div class="dd-h">Deploy {{ worker.name }}</div>
           <form class="dd-f" @submit.prevent="submitDeploy">
             <div class="dd-body">
@@ -279,25 +277,19 @@ async function submitDelete() {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? 'Saving…' : activate ? 'Deploy' : 'Save version' }}</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
     <!-- delete confirmation -->
-    <Teleport to="body">
-      <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
-        <div class="dlg" role="alertdialog" aria-label="Delete worker" style="width: 400px">
-          <div class="dlg-h">Delete {{ worker.name }}?</div>
-          <div class="dlg-body">
+    <UiDialog :open="confirmDelete" label="Delete worker" width="400px" alert @close="confirmDelete = false">
+      <template #title>Delete {{ worker.name }}?</template>
+      <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : 'Delete worker' }}</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
     </template>
   </div></template>
 

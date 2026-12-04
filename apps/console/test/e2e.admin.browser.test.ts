@@ -35,6 +35,8 @@ interface FakeJob {
   error: string | null
   log: string[]
   polls: number
+  kind?: 'update' | 'edge-mode'
+  edgeModeTarget?: 'proxied' | 'dns-only' | null
 }
 
 /** Minimal stand-in for apps/updater/server.mjs speaking the same {data} envelope. */
@@ -47,6 +49,8 @@ function startFakeUpdater() {
     channel: 'stable' as 'stable' | 'rc',
     channelBodies: [] as unknown[],
     updateBodies: [] as unknown[],
+    edgeBodies: [] as unknown[],
+    edgeMode: 'proxied' as 'proxied' | 'dns-only',
     unauthorized: 0,
     job: null as FakeJob | null,
   }
@@ -87,6 +91,7 @@ function startFakeUpdater() {
           incompleteVersion: null,
           checkedAt: state.checkedAt,
           support: { supported: true, reason: null },
+          edgeMode: { mode: state.edgeMode, baseDomain: 'edge.example.com', available: true },
           updateChannel: {
             channel: state.channel,
             configured: state.channel,
@@ -106,7 +111,7 @@ function startFakeUpdater() {
         data: {
           currentVersion: state.currentVersion,
           latestVersion: state.latestVersion,
-          updateAvailable: true,
+          updateAvailable: state.latestVersion !== state.currentVersion,
           incompleteVersion: null,
           checkedAt: state.checkedAt,
         },
@@ -151,23 +156,57 @@ function startFakeUpdater() {
       }
       return send(202, { data: { job: serialize(state.job) } })
     }
+    if (req.method === 'POST' && url.pathname === '/v1/edge-mode') {
+      const body = JSON.parse((await readBody(req)) || '{}')
+      state.edgeBodies.push(body)
+      if (body.mode !== 'proxied' && body.mode !== 'dns-only') {
+        return send(400, {
+          error: { code: 'MODE_INVALID', message: 'mode must be proxied or dns-only' },
+        })
+      }
+      if (body.confirmMode !== body.mode) {
+        return send(400, {
+          error: { code: 'CONFIRMATION_REQUIRED', message: 'confirmMode must exactly match mode' },
+        })
+      }
+      state.job = {
+        id: 'job-' + randomBytes(4).toString('hex'),
+        targetVersion: state.currentVersion,
+        status: 'QUEUED',
+        step: 'queued',
+        createdAt: new Date().toISOString(),
+        startedAt: null,
+        finishedAt: null,
+        error: null,
+        log: ['queued'],
+        polls: 0,
+        kind: 'edge-mode',
+        edgeModeTarget: body.mode,
+      }
+      return send(202, { data: { job: serialize(state.job) } })
+    }
     const m = /^\/v1\/jobs\/([a-z0-9-]+)$/.exec(url.pathname)
     if (req.method === 'GET' && m) {
       const j = state.job
       if (!j || j.id !== m[1]) return send(404, { error: { code: 'JOB_NOT_FOUND', message: 'nf' } })
       j.polls++
-      // queued -> running(runtime) -> succeeded, one transition per poll
+      // queued -> running -> succeeded, one transition per poll
       if (j.polls === 1) {
         j.status = 'RUNNING'
-        j.step = 'runtime'
+        j.step = j.kind === 'edge-mode' ? 'dns-flip' : 'runtime'
         j.startedAt = new Date().toISOString()
-        j.log.push('updating worker runtime')
+        j.log.push(j.kind === 'edge-mode' ? 'flipping dns proxy state' : 'updating worker runtime')
       } else if (j.polls >= 3) {
         j.status = 'SUCCEEDED'
         j.step = 'done'
         j.finishedAt = new Date().toISOString()
-        j.log.push('verified release ' + j.targetVersion)
-        state.currentVersion = j.targetVersion
+        if (j.kind === 'edge-mode') {
+          j.log.push('edge mode is now ' + j.edgeModeTarget)
+          state.edgeMode = j.edgeModeTarget ?? state.edgeMode
+        } else {
+          j.log.push('verified release ' + j.targetVersion)
+          state.currentVersion = j.targetVersion
+        }
       }
       return send(200, { data: { job: serialize(j) } })
     }
@@ -232,7 +271,13 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     // dismiss it so its backdrop doesn't swallow later clicks. (A one-shot
     // isVisible check would race the fetch — the dialog renders a beat after
     // the page shell.)
-    if (path.startsWith('/settings') && updater.state.job?.status === 'SUCCEEDED') {
+    // (edge-mode jobs never raise the celebration — it is platform-upgrade only —
+    // so a succeeded edge-mode job must not leave this helper waiting forever.)
+    if (
+      path.startsWith('/settings') &&
+      updater.state.job?.status === 'SUCCEEDED' &&
+      updater.state.job?.kind !== 'edge-mode'
+    ) {
       const celebration = page.getByRole('alertdialog', { name: 'Update complete' })
       await celebration.waitFor({ state: 'visible' })
       await celebration.getByRole('button', { name: 'Later' }).click()
@@ -589,6 +634,19 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
   }, 60_000)
 
   // ---------------------------------------------------------------- settings
+  it('side nav flags Settings with the available update version', async () => {
+    // the shell polls the updater on mount: registry says v1.1.0 while the
+    // deployment runs v1.0.0, so the Settings nav item carries the hint dot
+    const page = await openPage('/workers')
+    const dot = page.locator('.upd-dot')
+    await dot.waitFor()
+    expect(await dot.getAttribute('aria-label')).toBe('Update available: v1.1.0')
+    // the dot sits inside the Settings nav link and navigates there
+    await page.locator('nav.side a[data-k="Settings"]').click()
+    await expect.poll(() => new URL(page.url()).pathname).toBe('/settings')
+    await page.context().close()
+  }, 30_000)
+
   it('settings: check for updates, upgrade confirm, job polling, reload console', async () => {
     // play the backup-runner for the console's pre-upgrade snapshot
     let runnerOn = true
@@ -702,6 +760,71 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await runner
     }
   }, 90_000)
+
+  // ---------------------------------------------------------------- edge mode
+  it('settings: switch edge mode with confirm gate, job polling and mode flip', async () => {
+    const page = await openPage('/settings')
+    const edge = page.locator('section', { hasText: 'Cloudflare edge proxy' })
+
+    // current mode renders with its badge and wildcard domain
+    await expect.poll(() => edge.textContent()).toContain('proxied')
+    expect(await edge.textContent()).toContain('*.edge.example.com')
+
+    // ---- confirm gate: exact-match input required, cancel is clean
+    await edge.getByRole('button', { name: 'Switch to dns-only' }).click()
+    let dlg = page.getByRole('alertdialog', { name: 'Switch edge mode' })
+    await expect.poll(() => dlg.textContent()).toContain('Switch edge mode to dns-only?')
+    // the dns-only warning copy is the one shown for this direction
+    expect(await dlg.textContent()).toContain("this server's public IP")
+    const submit = dlg.getByRole('button', { name: 'Switch edge mode' })
+    expect(await submit.isDisabled()).toBe(true)
+    await dlg.locator('input').fill('dns')
+    expect(await submit.isDisabled()).toBe(true)
+    await dlg.getByRole('button', { name: 'Cancel' }).click()
+    await expect.poll(() => dlg.count()).toBe(0)
+    expect(updater.state.edgeBodies).toHaveLength(0)
+
+    // ---- confirm for real
+    await edge.getByRole('button', { name: 'Switch to dns-only' }).click()
+    dlg = page.getByRole('alertdialog', { name: 'Switch edge mode' })
+    await dlg.locator('input').fill('dns-only')
+    await dlg.getByRole('button', { name: 'Switch edge mode' }).click()
+    await expect
+      .poll(() => updater.state.edgeBodies)
+      .toEqual([{ mode: 'dns-only', confirmMode: 'dns-only' }])
+    await expect
+      .poll(() => page.getByText('edge mode switch to dns-only started').isVisible())
+      .toBe(true)
+    await expect.poll(() => dlg.count()).toBe(0)
+
+    // ---- the edge-mode job renders inside the edge card, not the platform card
+    await expect
+      .poll(() => edge.textContent(), { timeout: 15_000 })
+      .toContain('switching to dns-only')
+    await expect.poll(() => edge.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
+    expect(await edge.textContent()).toContain('edge mode is now dns-only')
+    // the completion toast names the edge switch — a platform-upgrade toast
+    // here would be a lie, nothing was upgraded
+    await expect
+      .poll(() => page.getByText('edge mode switched to dns-only').isVisible(), { timeout: 15_000 })
+      .toBe(true)
+    expect(await page.locator('.toasts', { hasText: 'platform updated to' }).count()).toBe(0)
+    // the update celebration is platform-upgrade only: an edge switch must not raise it
+    expect(await page.getByRole('alertdialog', { name: 'Update complete' }).count()).toBe(0)
+
+    // ---- after the flip the badge and the button direction follow the new mode
+    const modeBadge = edge.locator('.badge', {
+      hasText: /^(proxied|dns-only|unknown|unavailable)$/,
+    })
+    await expect.poll(() => modeBadge.textContent()).toBe('dns-only')
+    await edge.getByRole('button', { name: 'Switch to proxied' }).waitFor()
+    // the proxied direction warns about the SSL/TLS preflight
+    await edge.getByRole('button', { name: 'Switch to proxied' }).click()
+    dlg = page.getByRole('alertdialog', { name: 'Switch edge mode' })
+    expect(await dlg.textContent()).toContain('Full (strict)')
+    await dlg.getByRole('button', { name: 'Cancel' }).click()
+    await page.context().close()
+  }, 60_000)
 
   // ---------------------------------------------------------------- team members
   it('team members: create, done, row select, change role, rotate, remove, revoke', async () => {

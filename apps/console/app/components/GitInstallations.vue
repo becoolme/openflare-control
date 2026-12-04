@@ -182,100 +182,92 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
     </div>
 
     <Teleport to="body">
-      <div v-if="dialogOpen" class="dlg-backdrop" @click.self="emit('cancel')">
-        <div
-          class="dlg"
-          role="dialog"
-          aria-modal="true"
-          :aria-label="editing ? 'Edit installation' : 'Add installation'"
-          style="width: 620px"
-        >
-          <div class="dlg-h">
-            {{ editing ? 'Edit installation' : 'Add installation' }}
-          </div>
-          <form class="dlg-body" @submit.prevent="emit('save')">
-            <GitInstallationPicker
-              v-if="!editing"
-              :registered="installations"
-              @select="pickInstallation"
-            />
-            <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
-              <label class="control-field">
-                <span class="muted">Installation ID</span>
-                <input
-                  v-model="installationId"
-                  inputmode="numeric"
-                  autocomplete="off"
-                  :disabled="editing"
-                  class="mono"
-                />
-              </label>
-              <label class="control-field">
-                <span class="muted">App ID</span>
-                <input v-model="appId" inputmode="numeric" autocomplete="off" class="mono" />
-              </label>
-              <label class="control-field">
-                <span class="muted">Account login</span>
-                <input v-model="accountLogin" autocomplete="off" class="mono" />
-              </label>
-              <label class="control-field">
-                <span class="muted">Account type</span>
-                <UiSelect v-model="accountType">
-                  <option value="Organization">Organization</option>
-                  <option value="User">User</option>
-                </UiSelect>
-              </label>
-              <label v-if="editing" class="control-field">
-                <span class="muted">Status</span>
-                <UiSelect v-model="status">
-                  <option value="ACTIVE">ACTIVE</option>
-                  <option value="SUSPENDED">SUSPENDED</option>
-                  <option value="REMOVED">REMOVED</option>
-                </UiSelect>
-              </label>
-            </div>
-            <label class="control-field">
-              <span class="muted">Private key secret reference</span>
-              <input
-                v-model="privateKeySecretRef"
-                placeholder="file:/run/secrets/github_app_private_key"
-                autocomplete="off"
-                spellcheck="false"
-                class="mono"
-              />
-            </label>
-            <label class="control-field">
-              <span class="muted">Webhook secret reference</span>
-              <input
-                v-model="webhookSecretRef"
-                placeholder="env-file:GITHUB_WEBHOOK_SECRET_FILE"
-                autocomplete="off"
-                spellcheck="false"
-                class="mono"
-              />
-            </label>
-            <div v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
-              {{ formError }}
-              <span v-if="formErrorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
-                {{ formErrorCode }}
-              </span>
-            </div>
-            <div class="dlg-acts">
-              <UiButton
-                variant="secondary"
-                type="button"
-                :disabled="pending"
-                @click="emit('cancel')"
-              >
-                Cancel
-              </UiButton>
-              <UiButton variant="primary" type="submit" :disabled="pending">
-                {{ editing ? 'Save' : 'Register' }}
-              </UiButton>
-            </div>
-          </form>
+      <UiDialog
+        :open="dialogOpen"
+        :label="editing ? 'Edit installation' : 'Add installation'"
+        width="620px"
+        @close="emit('cancel')"
+      >
+        <div class="dlg-h">
+          {{ editing ? 'Edit installation' : 'Add installation' }}
         </div>
-      </div>
+        <form class="dlg-body" @submit.prevent="emit('save')">
+          <GitInstallationPicker
+            v-if="!editing"
+            :registered="installations"
+            @select="pickInstallation"
+          />
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+            <label class="control-field">
+              <span class="muted">Installation ID</span>
+              <input
+                v-model="installationId"
+                inputmode="numeric"
+                autocomplete="off"
+                :disabled="editing"
+                class="mono"
+              />
+            </label>
+            <label class="control-field">
+              <span class="muted">App ID</span>
+              <input v-model="appId" inputmode="numeric" autocomplete="off" class="mono" />
+            </label>
+            <label class="control-field">
+              <span class="muted">Account login</span>
+              <input v-model="accountLogin" autocomplete="off" class="mono" />
+            </label>
+            <label class="control-field">
+              <span class="muted">Account type</span>
+              <UiSelect v-model="accountType">
+                <option value="Organization">Organization</option>
+                <option value="User">User</option>
+              </UiSelect>
+            </label>
+            <label v-if="editing" class="control-field">
+              <span class="muted">Status</span>
+              <UiSelect v-model="status">
+                <option value="ACTIVE">ACTIVE</option>
+                <option value="SUSPENDED">SUSPENDED</option>
+                <option value="REMOVED">REMOVED</option>
+              </UiSelect>
+            </label>
+          </div>
+          <label class="control-field">
+            <span class="muted">Private key secret reference</span>
+            <input
+              v-model="privateKeySecretRef"
+              placeholder="file:/run/secrets/github_app_private_key"
+              autocomplete="off"
+              spellcheck="false"
+              class="mono"
+            />
+          </label>
+          <label class="control-field">
+            <span class="muted">Webhook secret reference</span>
+            <input
+              v-model="webhookSecretRef"
+              placeholder="env-file:GITHUB_WEBHOOK_SECRET_FILE"
+              autocomplete="off"
+              spellcheck="false"
+              class="mono"
+            />
+          </label>
+          <div v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
+            {{ formError }}
+            <span v-if="formErrorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
+              {{ formErrorCode }}
+            </span>
+          </div>
+          <div class="dlg-acts">
+            <UiButton variant="secondary" type="button" :disabled="pending" @click="emit('cancel')">
+              Cancel
+            </UiButton>
+            <UiButton variant="primary" type="submit" :disabled="pending">
+              {{ editing ? 'Save' : 'Register' }}
+            </UiButton>
+          </div>
+        </form>
+      </UiDialog>
     </Teleport>
   </section>
 </template>

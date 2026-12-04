@@ -396,14 +396,23 @@ async function pollJob(jobId: string) {
       pollError.value = null
       job.value = found.job
       if (found.job.status === 'SUCCEEDED') {
-        toasts.ok(`platform updated to ${found.job.targetVersion}`)
+        // edge-mode jobs are not platform upgrades: nothing was updated, so
+        // the toast and the celebration must name the switch instead.
+        if (found.job.kind === 'edge-mode') {
+          toasts.ok(`edge mode switched to ${found.job.edgeModeTarget}`)
+        } else {
+          toasts.ok(`platform updated to ${found.job.targetVersion}`)
+        }
         maybeCelebrateUpdate(found.job)
         stopPolling()
         await refreshStatus()
         return
       }
       if (found.job.status === 'FAILED' || found.job.status === 'INTERRUPTED') {
-        toasts.err(found.job.error ?? `update ${found.job.status.toLowerCase()}`)
+        toasts.err(
+          found.job.error ??
+            `${found.job.kind === 'edge-mode' ? 'edge mode switch' : 'update'} ${found.job.status.toLowerCase()}`
+        )
         stopPolling()
         await refreshStatus()
         return
@@ -427,8 +436,11 @@ function celebratedKey(jobId: string) {
   return `openflare-update-celebrated-${jobId}`
 }
 
-function maybeCelebrateUpdate(found: { id: string; status: string }) {
+function maybeCelebrateUpdate(found: { id: string; status: string; kind?: string }) {
   if (found.status !== 'SUCCEEDED') return
+  // the celebration is platform-upgrade only — an edge-mode switch neither
+  // recreates the console nor needs the reload prompt
+  if (found.kind === 'edge-mode') return
   try {
     if (window.localStorage.getItem(celebratedKey(found.id))) return
   } catch {
@@ -569,7 +581,7 @@ onBeforeUnmount(stopPolling)
           <div style="display: flex; align-items: center; gap: 8px">
             <UiBadge :tone="statusTone" dot>{{ platformJob.status }}</UiBadge>
             <span class="mono" style="font-size: 12.5px">{{ platformJob.id }}</span>
-            <span class="muted" style="font-size: 12.5px">target {{ platformJob.targetVersion }}</span>
+            <span class="muted" style="font-size: 12.5px">target {{ platformJob!.targetVersion }}</span>
           </div>
           <UiButton v-if="platformJob.status === 'SUCCEEDED'" variant="secondary" size="sm" @click="reloadConsole">
             Reload console
@@ -661,13 +673,12 @@ onBeforeUnmount(stopPolling)
     />
 
     <Teleport to="body">
-      <div v-if="successOpen && platformJob" class="dlg-backdrop" @click.self="dismissSuccess">
-        <div class="dlg" role="alertdialog" aria-label="Update complete" style="width: 440px">
-          <div style="padding: 20px 18px 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
+      <UiDialog :open="successOpen && platformJob" label="Update complete" width="440px" alert @close="dismissSuccess">
+      <div style="padding: 20px 18px 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
             <span class="success-badge"><UiIcon name="check" :size="26" /></span>
             <div style="font-weight: 700; font-size: 17px">Update complete</div>
             <div class="muted" style="font-size: 13.5px">
-              The platform is now running <span class="mono" style="font-weight: 600">{{ platformJob.targetVersion }}</span>.
+              The platform is now running <span class="mono" style="font-weight: 600">{{ platformJob!.targetVersion }}</span>.
             </div>
           </div>
           <div style="padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px">
@@ -679,12 +690,10 @@ onBeforeUnmount(stopPolling)
               <UiButton variant="primary" type="button" @click="reloadConsole">Reload console</UiButton>
             </div>
           </div>
-        </div>
-      </div>
+    </UiDialog>
 
-      <div v-if="confirmOpen" class="dlg-backdrop" @click.self="confirmOpen = false">
-        <div class="dlg" role="alertdialog" aria-label="Upgrade platform" style="width: 470px">
-          <div class="dlg-h">
+      <UiDialog :open="confirmOpen" label="Upgrade platform" width="470px" alert @close="confirmOpen = false">
+      <div class="dlg-h">
             Upgrade platform to {{ latestVersion }}?
           </div>
           <form class="dlg-body" @submit.prevent="submitUpdate">
@@ -706,44 +715,40 @@ onBeforeUnmount(stopPolling)
               </UiButton>
             </div>
           </form>
-        </div>
-      </div>
+    </UiDialog>
 
-      <div v-if="channelSwitchOpen" class="dlg-backdrop" @click.self="channelSwitchOpen = false">
-        <div class="dlg" role="alertdialog" aria-label="Switch update channel" style="width: 500px">
-          <div class="dlg-h">
-            Switch update channel to {{ updateChannelTarget }}?
-          </div>
-          <form class="dlg-body" @submit.prevent="submitChannelSwitch">
-            <p class="muted" style="font-size: 13px; margin: 0">
-              <template v-if="updateChannelTarget === 'rc'">
-                rc discovery accepts immutable <span class="mono">vX.Y.Z-rc.N</span> release trains for deployments already running rc builds. It never upgrades a stable deployment to rc, or an rc deployment to stable, automatically.
-              </template>
-              <template v-else>
-                Stable discovery returns to strict <span class="mono">vX.Y.Z</span> releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.
-              </template>
-            </p>
-            <label>
-              <span class="muted">Type <span class="mono">{{ updateChannelTarget }}</span> to confirm</span>
-              <input
-                v-model="channelSwitchText"
-                :placeholder="updateChannelTarget"
-                autofocus
-              />
-            </label>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
-                {{ channelSwitching ? 'Switching…' : 'Switch channel' }}
-              </UiButton>
-            </div>
-          </form>
-        </div>
+      <UiDialog :open="channelSwitchOpen" label="Switch update channel" width="500px" alert @close="channelSwitchOpen = false">
+      <div class="dlg-h">
+        Switch update channel to {{ updateChannelTarget }}?
       </div>
+      <form class="dlg-body" @submit.prevent="submitChannelSwitch">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          <template v-if="updateChannelTarget === 'rc'">
+            rc discovery accepts immutable <span class="mono">vX.Y.Z-rc.N</span> release trains for deployments already running rc builds. It never upgrades a stable deployment to rc, or an rc deployment to stable, automatically.
+          </template>
+          <template v-else>
+            Stable discovery returns to strict <span class="mono">vX.Y.Z</span> releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.
+          </template>
+        </p>
+        <label>
+          <span class="muted">Type <span class="mono">{{ updateChannelTarget }}</span> to confirm</span>
+          <input
+            v-model="channelSwitchText"
+            :placeholder="updateChannelTarget"
+            autofocus
+          />
+        </label>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" @click="channelSwitchOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="channelSwitching || channelSwitchText !== updateChannelTarget">
+            {{ channelSwitching ? 'Switching…' : 'Switch channel' }}
+          </UiButton>
+        </div>
+      </form>
+    </UiDialog>
 
-      <div v-if="edgeSwitchOpen" class="dlg-backdrop" @click.self="edgeSwitchOpen = false">
-        <div class="dlg" role="alertdialog" aria-label="Switch edge mode" style="width: 500px">
-          <div class="dlg-h">
+      <UiDialog :open="edgeSwitchOpen" label="Switch edge mode" width="500px" alert @close="edgeSwitchOpen = false">
+      <div class="dlg-h">
             Switch edge mode to {{ edgeTargetMode }}?
           </div>
           <form class="dlg-body" @submit.prevent="submitEdgeSwitch">
@@ -777,8 +782,7 @@ onBeforeUnmount(stopPolling)
               </UiButton>
             </div>
           </form>
-        </div>
-      </div>
+    </UiDialog>
     </Teleport>
   </div>
 </template>

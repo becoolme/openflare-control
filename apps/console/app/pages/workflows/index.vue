@@ -194,20 +194,16 @@ async function submitDelete() {
 
 
     <WorkflowSettings v-if="dialogOpen" :cell="activeCell" :workflow="editing" @close="dialogOpen=false" @saved="saved" />
-    <Teleport to="body">
-      <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
-        <div class="dlg" role="alertdialog" style="width: 400px">
-          <div class="dlg-h">Delete {{ rowMenu.item?.name }}?</div>
-          <div class="dlg-body">
+    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
+      <template #title>Delete {{ rowMenu.item?.name }}?</template>
+      <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">This removes the workflow declaration and its management operations.</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
 
   </div></template>

@@ -122,7 +122,15 @@ it.skipIf(!hasApp)(
         await page
           .locator('details')
           .evaluateAll((nodes) => nodes.forEach((el) => ((el as HTMLDetailsElement).open = true)))
-        await checkControls(page)
+        // controls must be styled by the design system in BOTH themes — the
+        // browser-default white background is a legit input well in light but
+        // an unstyled signal in dark, so the same page is checked both ways
+        for (const theme of ['dark', 'light']) {
+          await page.evaluate((t) => {
+            document.documentElement.dataset.theme = t
+          }, theme)
+          await checkControls(page)
+        }
       }
       await page.goto(origin + '/r2')
       await page.getByRole('button', { name: 'Create bucket', exact: true }).click()

@@ -222,10 +222,9 @@ watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.v
     </section>
 
     <Teleport to="body">
-      <div v-if="showSend" class="dlg-backdrop" @click.self="showSend = false">
-        <div class="dlg" role="dialog" style="width: 480px">
-          <div class="dlg-h">Send message to {{ queue.name }}</div>
-          <div class="dlg-body">
+      <UiDialog :open="showSend" width="480px" @close="showSend = false">
+      <template #title>Send message to {{ queue.name }}</template>
+      <div class="dlg-body">
             <label>
               <span class="muted">Body</span>
               <textarea v-model="sendBody" rows="5" placeholder="message payload" class="mono"></textarea>
@@ -249,20 +248,17 @@ watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.v
               <UiButton variant="primary" :disabled="action.pending.value || !sendBody.trim()" @click="submitSend">Publish</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-      <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
-        <div class="dlg" role="alertdialog" style="width: 400px">
-          <div class="dlg-h">Delete {{ queue.name }}?</div>
-          <div class="dlg-body">
+    </UiDialog>
+      <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
+      <template #title>Delete {{ queue.name }}?</template>
+      <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">Undelivered messages are lost. Producer and consumer bindings break. This cannot be undone.</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete queue</UiButton>
             </div>
           </div>
-        </div>
-      </div>
+    </UiDialog>
     </Teleport>
     </template>
     <UiSkeletonPage v-else-if="!loadError" :tiles="3" />

@@ -188,11 +188,9 @@ async function submitDelete() {
     </section>
 
 
-    <Teleport to="body">
-      <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
-        <div class="dlg" role="dialog" aria-label="Create database" style="width: 420px">
-          <div class="dlg-h">Create D1 database</div>
-          <form class="dlg-body" @submit.prevent="submitCreate">
+    <UiDialog :open="createOpen" label="Create database" width="420px" @close="createOpen = false">
+      <template #title>Create D1 database</template>
+      <form class="dlg-body" @submit.prevent="submitCreate">
             <label>
               <span class="muted">Database name</span>
               <input v-model="createName" placeholder="my-database" autofocus />
@@ -204,24 +202,18 @@ async function submitDelete() {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Creating…' : 'Create database' }}</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
-    <Teleport to="body">
-      <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
-        <div class="dlg" role="alertdialog" aria-label="Delete database" style="width: 400px">
-          <div class="dlg-h">Delete {{ rowMenu.db?.name }}?</div>
-          <div class="dlg-body">
+    <UiDialog :open="confirmDelete" label="Delete database" width="400px" alert @close="confirmDelete = false">
+      <template #title>Delete {{ rowMenu.db?.name }}?</template>
+      <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">The database and all its tables are removed. Workers bound to it will fail their queries. This cannot be undone.</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : 'Delete database' }}</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
     <RowMenu
       v-if="rowMenu.open"

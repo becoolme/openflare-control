@@ -179,10 +179,8 @@ async function submitToggleDrain() {
       </table>
     </section>
 
-    <Teleport to="body">
-      <div v-if="endpointDialog" class="dlg-backdrop" @click.self="endpointDialog = false">
-        <div class="dlg" role="dialog" style="width: 460px">
-          <div class="dlg-h">
+    <UiDialog :open="endpointDialog" width="460px" @close="endpointDialog = false">
+      <div class="dlg-h">
             Edge endpoints — {{ endpointCell?.cellId }}
           </div>
           <form class="dlg-body"
@@ -207,14 +205,10 @@ async function submitToggleDrain() {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
-    <Teleport to="body">
-      <div v-if="drainDialog" class="dlg-backdrop" @click.self="drainDialog = false">
-        <div class="dlg" role="alertdialog" style="width: 420px">
-          <div class="dlg-h">
+    <UiDialog :open="drainDialog" width="420px" alert @close="drainDialog = false">
+      <div class="dlg-h">
             {{ drainTarget?.status === 'DRAINING' ? 'Activate' : 'Drain' }} {{ drainTarget?.cellId }}?
           </div>
           <div class="dlg-body">
@@ -235,8 +229,6 @@ async function submitToggleDrain() {
               </UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
   </div>
 </template>

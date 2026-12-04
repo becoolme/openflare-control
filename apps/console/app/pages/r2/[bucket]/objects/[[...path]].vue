@@ -263,11 +263,9 @@ const crumbsPath = computed(() => {
     </section>
 
     <!-- upload dialog -->
-    <Teleport to="body">
-      <div v-if="uploadOpen" class="dlg-backdrop" @click.self="uploadOpen = false">
-        <div class="dlg" role="dialog" style="width: 480px">
-          <div class="dlg-h">Upload object</div>
-          <form class="dlg-body" @submit.prevent="submitUpload">
+    <UiDialog :open="uploadOpen" width="480px" @close="uploadOpen = false">
+      <template #title>Upload object</template>
+      <form class="dlg-body" @submit.prevent="submitUpload">
             <label>
               Key
               <input v-model="uploadKey" placeholder="notes/hello.txt" autofocus class="inp mono" />
@@ -291,16 +289,12 @@ const crumbsPath = computed(() => {
               <UiButton variant="primary" type="submit" :disabled="uploadState === 'uploading'">{{ uploadState === 'uploading' ? 'Uploading…' : 'Upload' }}</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
     <!-- viewer -->
-    <Teleport to="body">
-      <div v-if="viewing" class="dlg-backdrop" @click.self="viewing = null">
-        <div class="dlg" role="dialog" style="width: 560px">
-          <div class="dlg-h">{{ viewing.key.split('/').pop() }}</div>
-          <div class="dlg-body">
+    <UiDialog :open="viewing" width="560px" @close="viewing = null">
+      <template #title>{{ viewing!.key.split('/').pop() }}</template>
+      <div v-if="viewing" class="dlg-body">
             <img v-if="viewing.imageUrl" :src="viewing.imageUrl" :alt="viewing.key" class="obj-img" />
             <pre v-else-if="viewing.body !== null" aria-label="Text preview" class="dlg-pre mono">{{ viewing.body }}</pre>
             <p v-else class="dlg-hint">Binary object — no inline preview. Download it to inspect the contents.</p>
@@ -327,25 +321,19 @@ const crumbsPath = computed(() => {
               <UiButton variant="primary" @click="download"><UiIcon name="download" :size="13" />Download</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
     <!-- delete confirm -->
-    <Teleport to="body">
-      <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = null">
-        <div class="dlg" role="alertdialog" style="width: 400px">
-          <div class="dlg-h">Delete object?</div>
-          <div class="dlg-body">
+    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = null">
+      <template #title>Delete object?</template>
+      <div class="dlg-body">
             <p class="mono" style="font-size: 12.5px; margin: 0; word-break: break-all">{{ confirmDelete }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = null">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" @click="submitDelete">Delete</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
     <R2PublicAccessDialog
       v-if="publicAccessOpen && bucketInfo"
@@ -356,20 +344,16 @@ const crumbsPath = computed(() => {
     />
 
     <!-- bucket delete confirm -->
-    <Teleport to="body">
-      <div v-if="confirmBucketDelete" class="dlg-backdrop" @click.self="confirmBucketDelete = false">
-        <div class="dlg" role="alertdialog" style="width: 400px">
-          <div class="dlg-h">{{ bucketIsRemote ? 'Detach' : 'Delete' }} {{ bucket }}?</div>
-          <div class="dlg-body">
+    <UiDialog :open="confirmBucketDelete" width="400px" alert @close="confirmBucketDelete = false">
+      <template #title>{{ bucketIsRemote ? 'Detach' : 'Delete' }} {{ bucket }}?</template>
+      <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">{{ bucketIsRemote ? 'Detach this bucket and keep the remote objects.' : 'Delete this bucket and its objects?' }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmBucketDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitBucketDelete">{{ bucketIsRemote ? 'Detach bucket' : 'Delete bucket' }}</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
   </div></template>
 
 <style scoped>
