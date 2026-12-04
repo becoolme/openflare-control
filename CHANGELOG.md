@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — Worker cron "Run now" (manual trigger)
+
+The Cron tab of a Worker gains a per-trigger **Run now** action plus a form
+that test-fires `scheduled()` once with an arbitrary expression — Cloudflare's
+test-scheduled analogue for production triggers. The plane endpoint
+`POST .../workers/{name}/cron/run` validates the selector against the active
+version and enqueues a `CRON_RUN` cell op with a 10-minute expiry (a "run now"
+must never fire retroactively). A manual run never consumes or is shadowed by
+the automatic schedule's idempotency slot. The console polls the op and
+reports exactly what happened — executed with its outcome, the cell-reported
+failure, expiry, or still queued — instead of pretending success. Executing
+the op requires a cell-side executor in the openflare runtime (documented in
+docs/management-api.md); until a runtime image ships it, manual runs report
+their queued/failed state honestly and never fire.
+
 ## Unreleased — fix: backup download in the all-in-one deployment
 
 The plane container now mounts `backup-data` read-only at `PLANE_BACKUP_DIR`
