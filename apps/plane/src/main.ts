@@ -62,7 +62,38 @@ function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
     .map((origin) => origin.trim())
     .filter(Boolean)
     .map((origin) => new URL(origin).origin)
-  return { enabled, publicUrl, allowedOrigins, accessTokenTtlS, refreshTokenTtlS }
+  const positiveInteger = (name: string, fallback: number, minimum: number, maximum: number) => {
+    const value = Number(process.env[name] ?? fallback)
+    if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+      throw new Error(`${name} must be an integer between ${minimum} and ${maximum}`)
+    }
+    return value
+  }
+  const sandboxMaxConcurrent = positiveInteger('PLANE_MCP_SANDBOX_MAX_CONCURRENT', 4, 1, 128)
+  const sandboxMaxConcurrentPerPrincipal = positiveInteger(
+    'PLANE_MCP_SANDBOX_MAX_CONCURRENT_PER_PRINCIPAL',
+    2,
+    1,
+    sandboxMaxConcurrent
+  )
+  return {
+    enabled,
+    publicUrl,
+    allowedOrigins,
+    accessTokenTtlS,
+    refreshTokenTtlS,
+    trustProxy: process.env.PLANE_MCP_TRUST_PROXY === '1',
+    rateLimit: {
+      windowMs: positiveInteger('PLANE_MCP_RATE_LIMIT_WINDOW_MS', 60_000, 1_000, 3_600_000),
+      registerPerWindow: positiveInteger('PLANE_MCP_REGISTER_RATE_LIMIT', 20, 1, 10_000),
+      authorizePerWindow: positiveInteger('PLANE_MCP_AUTHORIZE_RATE_LIMIT', 60, 1, 10_000),
+      tokenPerWindow: positiveInteger('PLANE_MCP_TOKEN_RATE_LIMIT', 120, 1, 10_000),
+      revokePerWindow: positiveInteger('PLANE_MCP_REVOKE_RATE_LIMIT', 60, 1, 10_000),
+      mcpPerWindow: positiveInteger('PLANE_MCP_RATE_LIMIT', 240, 1, 100_000),
+    },
+    sandboxMaxConcurrent,
+    sandboxMaxConcurrentPerPrincipal,
+  }
 }
 
 const env = (name: string, fallback?: string): string => {
