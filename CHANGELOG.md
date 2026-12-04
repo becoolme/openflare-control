@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — Hyperdrive honors libpq `sslmode`/`sslrootcert` connection parameters
+
+Provider-issued Postgres connection strings almost always end in
+`?sslmode=require`/`verify-full`. The plane used to reject any query string
+at creation (and the console stripped it with a warning), so the runtime
+never saw the TLS posture the user asked for. Hyperdrive origins now accept
+the two libpq parameters the runtime implements: `sslmode` (exactly
+`disable`/`allow`/`prefer`/`require`/`verify-ca`/`verify-full`) and
+`sslrootcert` (percent-encoded PEM certificate content — the runtime has no
+client filesystem for paths). Both thread verbatim from the stored origin
+into the `tcp` credential in cell render-inputs; an origin without them
+renders exactly as before (no new keys — older runtimes never see a field
+they would reject). Any other query parameter, a duplicated parameter, an
+unknown sslmode value or a fragment is rejected loudly at creation instead
+of being silently dropped. The console keeps connection parameters on the
+origin and flags unsupported ones while typing instead of stripping them.
+Using `sslmode` end-to-end requires a cell runtime that includes the libpq
+sslmode implementation (becoolme/openflare#259); on older runtimes a
+credential carrying `sslmode` fails closed, so only configs that opt into
+the parameters are affected.
+
 ## Unreleased — Worker cron "Run now" (manual trigger)
 
 The Cron tab of a Worker gains a per-trigger **Run now** action plus a form
