@@ -53,6 +53,33 @@ function startFakeUpdater() {
     edgeMode: 'proxied' as 'proxied' | 'dns-only',
     unauthorized: 0,
     job: null as FakeJob | null,
+    releaseNotes: {
+      state: 'ok',
+      currentVersion: 'v1.0.0',
+      targetVersion: 'v1.1.0',
+      versions: [
+        {
+          version: 'v1.1.0',
+          title: 'target release',
+          entries: [
+            'Target release headline feature',
+            'Target release reliability fix',
+            'Target release security hardening',
+            'Target release runtime improvement',
+            'Target release console polish',
+            'Target release installer fix',
+            'Target release migration note',
+            'Target release operations note',
+          ],
+        },
+        {
+          version: 'v1.0.1',
+          title: 'intermediate release',
+          entries: ['Intermediate release fix'],
+        },
+      ],
+      error: null,
+    },
   }
   const summary = (j: FakeJob | null) => {
     if (!j) return null
@@ -88,6 +115,10 @@ function startFakeUpdater() {
           currentVersionValid: true,
           latestVersion: state.latestVersion,
           updateAvailable: !!state.latestVersion && state.latestVersion !== state.currentVersion,
+          releaseNotes:
+            state.latestVersion && state.latestVersion !== state.currentVersion
+              ? state.releaseNotes
+              : null,
           incompleteVersion: null,
           checkedAt: state.checkedAt,
           support: { supported: true, reason: null },
@@ -112,6 +143,7 @@ function startFakeUpdater() {
           currentVersion: state.currentVersion,
           latestVersion: state.latestVersion,
           updateAvailable: state.latestVersion !== state.currentVersion,
+          releaseNotes: state.releaseNotes,
           incompleteVersion: null,
           checkedAt: state.checkedAt,
         },
@@ -196,7 +228,7 @@ function startFakeUpdater() {
         j.step = j.kind === 'edge-mode' ? 'dns-flip' : 'runtime'
         j.startedAt = new Date().toISOString()
         j.log.push(j.kind === 'edge-mode' ? 'flipping dns proxy state' : 'updating worker runtime')
-      } else if (j.polls >= 3) {
+      } else if (j.polls >= 5) {
         j.status = 'SUCCEEDED'
         j.step = 'done'
         j.finishedAt = new Date().toISOString()
@@ -697,6 +729,18 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await page.getByRole('button', { name: 'Upgrade to v1.1.0' }).click()
       const dlg = page.getByRole('alertdialog', { name: 'Upgrade platform' })
       await expect.poll(() => dlg.textContent()).toContain('Upgrade platform to v1.1.0?')
+      expect(await dlg.textContent()).toContain('Included in this upgrade')
+      expect(await dlg.textContent()).toContain('Target release headline feature')
+      expect(await dlg.textContent()).toContain('v1.0.1')
+      expect(await dlg.textContent()).toContain('Intermediate release fix')
+      await expect
+        .poll(() =>
+          dlg.locator('.update-notes-scroll').evaluate((el) => ({
+            height: getComputedStyle(el).height,
+            scrolls: el.scrollHeight > el.clientHeight,
+          }))
+        )
+        .toEqual({ height: '220px', scrolls: true })
       await dlg.getByRole('button', { name: 'Cancel' }).click()
       await expect.poll(() => dlg.count()).toBe(0)
       expect(updater.state.updateBodies).toHaveLength(0)
@@ -726,11 +770,14 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       // ---- job polling: running(runtime) with tenant-impact badge, then succeeded
       const jobCard = page.locator('.update-job')
       await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain(jobId)
+      await expect.poll(() => jobCard.textContent(), { timeout: 10_000 }).toContain('RUNNING')
+      await jobCard.locator('.job-spin').first().waitFor({ state: 'visible', timeout: 10_000 })
       await expect
         .poll(() => jobCard.textContent(), { timeout: 15_000 })
         .toMatch(/SUCCEEDED|tenant traffic interruption window/)
       await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
-      expect(updater.state.job!.polls).toBeGreaterThanOrEqual(3)
+      expect(await jobCard.locator('.job-spin').count()).toBe(0)
+      expect(updater.state.job!.polls).toBeGreaterThanOrEqual(5)
       expect(await jobCard.textContent()).toContain('100%')
       expect(await jobCard.locator('pre.update-log').textContent()).toContain(
         'verified release v1.1.0'
@@ -801,7 +848,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect
       .poll(() => edge.textContent(), { timeout: 15_000 })
       .toContain('switching to dns-only')
+    await expect.poll(() => edge.textContent(), { timeout: 10_000 }).toContain('RUNNING')
+    await edge.locator('.job-spin').first().waitFor({ state: 'visible', timeout: 10_000 })
     await expect.poll(() => edge.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
+    expect(await edge.locator('.job-spin').count()).toBe(0)
     expect(await edge.textContent()).toContain('edge mode is now dns-only')
     // the completion toast names the edge switch — a platform-upgrade toast
     // here would be a lie, nothing was upgraded

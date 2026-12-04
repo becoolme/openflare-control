@@ -169,8 +169,14 @@ const gitInstallationFormDisplayError = computed(
 const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
 const latestVersion = computed(() => status.value?.latestVersion ?? null)
 const updateAvailable = computed(() => Boolean(status.value?.updateAvailable))
+const upgradeReleaseNotes = computed(() => {
+  const notes = status.value?.releaseNotes
+  if (!notes || notes.state !== 'ok' || notes.targetVersion !== latestVersion.value) return []
+  return Array.isArray(notes.versions) ? notes.versions : []
+})
 const supported = computed(() => Boolean(status.value?.support.supported))
-const jobActive = computed(() => job.value?.status === 'QUEUED' || job.value?.status === 'RUNNING')
+const isActiveJobStatus = (status: UpdateJob['status']) => status === 'QUEUED' || status === 'RUNNING'
+const jobActive = computed(() => (job.value ? isActiveJobStatus(job.value.status) : false))
 const canUpgrade = computed(
   () =>
     supported.value &&
@@ -521,7 +527,12 @@ onBeforeUnmount(stopPolling)
         <UiMetricFoot>{{ status?.checkedAt ? new Date(status.checkedAt).toLocaleString() : 'not checked yet' }}</UiMetricFoot>
       </UiMetricCard>
       <UiMetricCard label="Update state">
-        <template #value><UiBadge :tone="statusTone" dot>{{ statusText }}</UiBadge></template>
+        <template #value>
+          <span style="display: inline-flex; align-items: center; gap: 7px">
+            <UiBadge :tone="statusTone" dot>{{ statusText }}</UiBadge>
+            <UiIcon v-if="jobActive" name="spin" :size="12" class="job-spin" />
+          </span>
+        </template>
         <UiMetricFoot>single release train · no latest tag</UiMetricFoot>
       </UiMetricCard>
       <UiMetricCard label="Registry">
@@ -580,6 +591,7 @@ onBeforeUnmount(stopPolling)
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
           <div style="display: flex; align-items: center; gap: 8px">
             <UiBadge :tone="statusTone" dot>{{ platformJob.status }}</UiBadge>
+            <UiIcon v-if="isActiveJobStatus(platformJob.status)" name="spin" :size="13" class="job-spin" />
             <span class="mono" style="font-size: 12.5px">{{ platformJob.id }}</span>
             <span class="muted" style="font-size: 12.5px">target {{ platformJob!.targetVersion }}</span>
           </div>
@@ -640,6 +652,7 @@ onBeforeUnmount(stopPolling)
       <div v-if="edgeModeJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
         <div style="display: flex; align-items: center; gap: 8px">
           <UiBadge :tone="edgeModeJob.status === 'SUCCEEDED' ? 'ok' : edgeModeJob.status === 'FAILED' || edgeModeJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ edgeModeJob.status }}</UiBadge>
+          <UiIcon v-if="isActiveJobStatus(edgeModeJob.status)" name="spin" :size="13" class="job-spin" />
           <span class="muted" style="font-size: 12.5px">switching to {{ edgeModeJob.edgeModeTarget }} · step {{ edgeModeJob.step }}</span>
         </div>
         <UiErrorDetail v-if="edgeModeJob.error" :error="edgeModeJob.error" style="margin-top: 10px" />
@@ -700,6 +713,21 @@ onBeforeUnmount(stopPolling)
             <p class="muted" style="font-size: 13px; margin: 0">
               This updates the whole OpenFlare release train on this Docker host. The updater first creates a Postgres backup in its state volume, then pulls the new images and recreates the deployment. The console may disconnect briefly while it is recreated.
             </p>
+            <div v-if="upgradeReleaseNotes.length" class="update-notes">
+              <div class="update-notes-label">Included in this upgrade</div>
+              <div class="update-notes-scroll" tabindex="0" aria-label="Included update entries">
+                <section v-for="notesVersion in upgradeReleaseNotes" :key="notesVersion.version">
+                  <div class="update-notes-version">
+                    <span class="mono">{{ notesVersion.version }}</span>
+                    <span v-if="notesVersion.title"> — {{ notesVersion.title }}</span>
+                  </div>
+                  <ul v-if="notesVersion.entries.length">
+                    <li v-for="(entry, index) in notesVersion.entries" :key="index">{{ entry }}</li>
+                  </ul>
+                  <p v-else class="update-notes-empty">The changelog entry for this version has no summary bullets.</p>
+                </section>
+              </div>
+            </div>
             <label>
               <span class="muted">Type <span class="mono">{{ latestVersion }}</span> to confirm</span>
               <input
@@ -788,6 +816,10 @@ onBeforeUnmount(stopPolling)
 </template>
 
 <style>
+.pg-settings .job-spin {
+  color: var(--t3);
+  flex: 0 0 auto;
+}
 .pg-settings .progress {
   height: 6px;
   border-radius: 999px;
@@ -800,6 +832,51 @@ onBeforeUnmount(stopPolling)
   border-radius: inherit;
   background: var(--accent);
   transition: width 0.35s ease;
+}
+.update-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.update-notes-label {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--t2);
+}
+.update-notes-scroll {
+  height: 220px;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+  padding: 11px 12px;
+}
+.update-notes-scroll section + section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--b1);
+}
+.update-notes-version {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--t1);
+  margin-bottom: 7px;
+}
+.update-notes-scroll ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--t2);
+  font-size: 12.5px;
+  line-height: 1.48;
+}
+.update-notes-scroll li + li {
+  margin-top: 6px;
+}
+.update-notes-empty {
+  margin: 0;
+  color: var(--t3);
+  font-size: 12px;
 }
 .pg-settings .update-log {
   margin: 12px 0 0;
