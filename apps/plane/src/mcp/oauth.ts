@@ -1,8 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { z } from 'zod'
-import { readJson, sha256 } from '../admin/context.js'
+import { readBody, readJson, sha256 } from '../admin/context.js'
 import {
   classifyManagementCredential,
   credentialFingerprint,
@@ -34,6 +36,7 @@ export interface OAuthTokenRecord {
   accessTokenExpiresAt: Date
   refreshTokenExpiresAt: Date
   revokedAt: Date | null
+  replacedByHash: string | null
 }
 
 const MCP_SCOPE = 'mcp'
@@ -105,6 +108,10 @@ function validRedirectUri(value: string): boolean {
     if (url.protocol === 'http:') {
       return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname)
     }
+    // Native applications may use a private-use scheme, but schemes whose
+    // navigation can execute script or expand into attacker-controlled browser
+    // surface are never legitimate OAuth redirect targets.
+    if (['javascript:', 'data:', 'blob:', 'file:', 'vbscript:'].includes(url.protocol)) return false
     return /^[A-Za-z][A-Za-z0-9+.-]*:$/.test(url.protocol)
   } catch {
     return false
@@ -120,7 +127,20 @@ function normalizeScope(value: string | null | undefined): string | null {
 
 function validResource(value: string | null, expected: string): boolean {
   if (value === null) return true
-  return value === expected
+  try {
+    // WHATWG canonicalizes scheme/host case and default ports. Compare after
+    // that normalization while still requiring the exact MCP endpoint path.
+    return new URL(value).toString() === expected
+  } catch {
+    return false
+  }
+}
+
+function duplicateParameter(input: URLSearchParams, keys: string[]): string | null {
+  for (const key of keys) {
+    if (input.getAll(key).length > 1) return key
+  }
+  return null
 }
 
 interface RegisteredClient {
@@ -144,6 +164,7 @@ interface RegisteredClient {
 
 const clientMetadataSchema = z
   .object({
+    client_id: z.string().max(2048).optional(),
     client_name: z.string().min(1).max(160).optional(),
     redirect_uris: z.array(z.string().max(2048)).min(1).max(32),
     token_endpoint_auth_method: z.enum(['none', 'client_secret_basic']).optional(),
@@ -209,16 +230,103 @@ async function dynamicClient(
 function validClientMetadataDocumentUrl(clientId: string): boolean {
   try {
     const url = new URL(clientId)
-    return (
-      url.protocol === 'https:' &&
-      !url.hash &&
-      !url.username &&
-      !url.password &&
-      url.pathname !== '/'
+    if (
+      url.protocol !== 'https:' ||
+      url.hash ||
+      url.search ||
+      url.username ||
+      url.password ||
+      url.pathname === '/'
     )
+      return false
+    // Dot segments are forbidden in the unparsed Client Identifier URL. The
+    // WHATWG parser normalizes them away, so inspect the raw path as well.
+    const rawPath = /^https:\/\/[^/?#]+(\/[^?#]*)$/i.exec(clientId)?.[1] ?? '/'
+    return !rawPath.split('/').some((segment) => {
+      const lower = segment.toLowerCase()
+      return segment === '.' || segment === '..' || lower.includes('%2e')
+    })
   } catch {
     return false
   }
+}
+
+function globallyRoutableIp(address: string): boolean {
+  const version = isIP(address)
+  if (version === 4) {
+    const parts = address.split('.').map((part) => Number(part))
+    const [a = 0, b = 0] = parts
+    return !(
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 192 && b === 0 && [0, 2].includes(parts[2] ?? -1)) ||
+      (a === 192 && b === 88 && parts[2] === 99) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && parts[2] === 100) ||
+      (a === 203 && b === 0 && parts[2] === 113)
+    )
+  }
+  if (version === 6) {
+    const normalized = address.toLowerCase()
+    return !(
+      normalized === '::' ||
+      normalized === '::1' ||
+      normalized.startsWith('fc') ||
+      normalized.startsWith('fd') ||
+      normalized.startsWith('fe80:') ||
+      normalized.startsWith('ff') ||
+      normalized.startsWith('::ffff:') ||
+      normalized.startsWith('2001:db8:')
+    )
+  }
+  return false
+}
+
+async function resolvesGloballyRoutable(hostname: string): Promise<boolean> {
+  const literal = isIP(hostname)
+  if (literal) return globallyRoutableIp(hostname)
+  const lower = hostname.toLowerCase()
+  if (
+    lower === 'localhost' ||
+    lower.endsWith('.localhost') ||
+    lower.endsWith('.internal') ||
+    lower.endsWith('.lan') ||
+    lower.endsWith('.home.arpa')
+  )
+    return false
+  try {
+    const addresses = await lookup(hostname, { all: true, verbatim: true })
+    return addresses.length > 0 && addresses.every((entry) => globallyRoutableIp(entry.address))
+  } catch {
+    return false
+  }
+}
+
+async function limitedResponseText(response: Response, maxBytes: number): Promise<string> {
+  const declared = Number(response.headers.get('content-length') ?? '0')
+  if (Number.isFinite(declared) && declared > maxBytes) throw new Error('response is too large')
+  if (!response.body) return ''
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) throw new Error('response is too large')
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))))
 }
 
 async function cimdClient(
@@ -227,6 +335,11 @@ async function cimdClient(
 ): Promise<RegisteredClient | null> {
   if (!validClientMetadataDocumentUrl(clientId)) return null
   const fetcher = config.fetch ?? fetch
+  // CIMD intentionally causes the authorization server to fetch a client-
+  // controlled URL. Restrict the egress target before doing so; the DNS check
+  // is not a complete rebinding proof, but it prevents direct loopback,
+  // RFC1918, link-local and obvious internal-name use.
+  if (!config.fetch && !(await resolvesGloballyRoutable(new URL(clientId).hostname))) return null
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 5000)
   try {
@@ -236,8 +349,10 @@ async function cimdClient(
       headers: { accept: 'application/json' },
     })
     if (!response.ok) return null
-    const metadata = clientMetadataSchema.safeParse(await response.json())
+    const text = await limitedResponseText(response, 16 * 1024)
+    const metadata = clientMetadataSchema.safeParse(JSON.parse(text))
     if (!metadata.success || validateClientMetadata(metadata.data)) return null
+    if (metadata.data.client_id !== clientId) return null
     if ((metadata.data.token_endpoint_auth_method ?? 'none') !== 'none') return null
     return {
       clientId,
@@ -353,15 +468,19 @@ async function readForm(c: Context): Promise<URLSearchParams> {
   if (!contentType.toLowerCase().startsWith('application/x-www-form-urlencoded')) {
     throw new Error('expected application/x-www-form-urlencoded')
   }
-  const text = await c.req.text()
-  if (text.length > 32 * 1024) throw new Error('form is too large')
-  return new URLSearchParams(text)
+  const bytes = await readBody(c, 32 * 1024)
+  return new URLSearchParams(bytes.toString('utf8'))
 }
 
 function parseClientAuthentication(
   c: Context,
   form: URLSearchParams
-): { clientId: string | null; clientSecret: string | null; duplicateSecret: boolean } {
+): {
+  clientId: string | null
+  clientSecret: string | null
+  duplicateSecret: boolean
+  usedAuthorization: boolean
+} {
   let clientId: string | null = null
   let clientSecret: string | null = null
   let usedAuthorization = false
@@ -383,7 +502,12 @@ function parseClientAuthentication(
   const bodyClientSecret = form.get('client_secret')
   if (!usedAuthorization && bodyClientId) clientId = bodyClientId
   if (!usedAuthorization && bodyClientSecret) clientSecret = bodyClientSecret
-  return { clientId, clientSecret, duplicateSecret: usedAuthorization && bodyClientSecret !== null }
+  return {
+    clientId,
+    clientSecret,
+    duplicateSecret: usedAuthorization && bodyClientSecret !== null,
+    usedAuthorization,
+  }
 }
 
 function constantTimeSecretEqual(got: string, expectedHash: string): boolean {
@@ -407,6 +531,7 @@ function mapTokenRow(row: Record<string, unknown>): OAuthTokenRecord {
     accessTokenExpiresAt: new Date(String(row.access_token_expires_at)),
     refreshTokenExpiresAt: new Date(String(row.refresh_token_expires_at)),
     revokedAt: row.revoked_at ? new Date(String(row.revoked_at)) : null,
+    replacedByHash: row.replaced_by_hash ? String(row.replaced_by_hash) : null,
   }
 }
 
@@ -422,6 +547,7 @@ async function issueToken(
     principalCredential: string | null
     credentialFingerprint: string
     refreshTokenExpiresAt?: Date
+    replacesAccessTokenHash?: string
   }
 ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
   const accessToken = `mcp_at_${base64url(randomBytes(32))}`
@@ -429,24 +555,43 @@ async function issueToken(
   const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlS * 1000)
   const refreshExpiresAt =
     input.refreshTokenExpiresAt ?? new Date(Date.now() + config.refreshTokenTtlS * 1000)
-  await deps.pool.query(
-    `insert into plane_oauth_tokens
-     (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,access_token_expires_at,refresh_token_expires_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [
-      sha256(accessToken),
-      sha256(refreshToken),
-      input.clientId,
-      input.resource,
-      input.scope,
-      input.principalType,
-      input.principalId,
-      input.principalCredential,
-      input.credentialFingerprint,
-      accessExpiresAt,
-      refreshExpiresAt,
-    ]
-  )
+  const values = [
+    sha256(accessToken),
+    sha256(refreshToken),
+    input.clientId,
+    input.resource,
+    input.scope,
+    input.principalType,
+    input.principalId,
+    input.principalCredential,
+    input.credentialFingerprint,
+    accessExpiresAt,
+    refreshExpiresAt,
+  ]
+  if (input.replacesAccessTokenHash) {
+    // Link the rotated family atomically with the insert. Without this link a
+    // later reuse of the superseded refresh token cannot identify and revoke
+    // the descendant grant.
+    await deps.pool.query(
+      `with new_token as (
+         insert into plane_oauth_tokens
+         (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,access_token_expires_at,refresh_token_expires_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         returning access_token_hash
+       )
+       update plane_oauth_tokens old
+       set replaced_by_hash=(select access_token_hash from new_token)
+       where old.access_token_hash=$12`,
+      [...values, input.replacesAccessTokenHash]
+    )
+  } else {
+    await deps.pool.query(
+      `insert into plane_oauth_tokens
+       (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,access_token_expires_at,refresh_token_expires_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      values
+    )
+  }
   return {
     accessToken,
     refreshToken,
@@ -484,8 +629,35 @@ export function delegatedCredential(deps: McpPrincipalDeps, token: OAuthTokenRec
   })
 }
 
+async function revokeTokenChain(deps: McpPrincipalDeps, accessTokenHash: string): Promise<void> {
+  // Refresh-token reuse is a strong signal that one token in a rotated family
+  // was copied. Walk the replacement chain and revoke every descendant. The
+  // depth cap is only a defense against a corrupt/self-referential row.
+  let current: string | null = accessTokenHash
+  for (let depth = 0; current && depth < 64; depth++) {
+    const result = await deps.pool.query(
+      `update plane_oauth_tokens set revoked_at=coalesce(revoked_at,now())
+       where access_token_hash=$1 returning replaced_by_hash`,
+      [current]
+    )
+    const row = result.rows[0] as { replaced_by_hash?: unknown } | undefined
+    current = row?.replaced_by_hash ? String(row.replaced_by_hash) : null
+  }
+}
+
 export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): Hono {
   const app = new Hono()
+
+  app.use('*', async (c, next) => {
+    c.header('cache-control', 'no-store')
+    c.header('x-content-type-options', 'nosniff')
+    c.header('referrer-policy', 'no-referrer')
+    c.header(
+      'content-security-policy',
+      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
+    await next()
+  })
 
   app.get('/.well-known/oauth-protected-resource/mcp', (c) => {
     const urls = oauthUrls(c.req.url, config)
@@ -550,7 +722,10 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     const parsed = clientMetadataSchema.safeParse(body)
     if (!parsed.success)
       return oauthJsonError(c, 400, 'invalid_client_metadata', 'client metadata is invalid')
-    const validationError = validateClientMetadata(parsed.data)
+    const validationError =
+      parsed.data.client_id === undefined
+        ? validateClientMetadata(parsed.data)
+        : 'client_id is server-assigned'
     if (validationError) return oauthJsonError(c, 400, 'invalid_client_metadata', validationError)
 
     const authMethod = parsed.data.token_endpoint_auth_method ?? 'none'
@@ -623,6 +798,18 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       return c.text(description, 400)
     }
 
+    const duplicated = duplicateParameter(input, [
+      'response_type',
+      'client_id',
+      'redirect_uri',
+      'scope',
+      'state',
+      'resource',
+      'code_challenge',
+      'code_challenge_method',
+      'credential',
+    ])
+    if (duplicated) return invalidRequest(`duplicate ${duplicated} parameter`)
     if (input.get('response_type') !== 'code') return invalidRequest('response_type must be code')
     const clientId = input.get('client_id')
     const redirectUri = input.get('redirect_uri')
@@ -721,18 +908,36 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     }
     const urls = oauthUrls(c.req.url, config)
     const clientCredentials = parseClientAuthentication(c, form)
-    if (!clientCredentials.clientId || clientCredentials.duplicateSecret) {
+    const duplicated = duplicateParameter(form, [
+      'grant_type',
+      'code',
+      'redirect_uri',
+      'code_verifier',
+      'refresh_token',
+      'resource',
+      'client_id',
+      'client_secret',
+    ])
+    if (
+      duplicated ||
+      !clientCredentials.clientId ||
+      clientCredentials.duplicateSecret ||
+      (clientCredentials.usedAuthorization && form.get('client_id') !== null)
+    ) {
       return oauthJsonError(
         c,
         400,
         'invalid_request',
-        'exactly one client authentication method is required'
+        duplicated
+          ? `duplicate ${duplicated} parameter`
+          : 'exactly one client authentication method is required'
       )
     }
     const client = await resolveClient(deps, config, clientCredentials.clientId)
     if (!client) return oauthJsonError(c, 401, 'invalid_client', 'unknown client')
     if (client.tokenEndpointAuthMethod === 'client_secret_basic') {
       if (
+        !clientCredentials.usedAuthorization ||
         !clientCredentials.clientSecret ||
         !client.clientSecretHash ||
         !constantTimeSecretEqual(clientCredentials.clientSecret, client.clientSecretHash)
@@ -777,7 +982,17 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
          where code_hash=$1 and used_at is null returning *`,
         [sha256(code)]
       )
-      if (!row || new Date(row.expires_at).getTime() <= Date.now()) {
+      if (!row) {
+        return oauthJsonError(c, 400, 'invalid_grant', 'authorization code is invalid or expired')
+      }
+      // The row result above is the only copy needed to mint this grant. Once
+      // the code has been consumed, remove the delegated secret material from
+      // the authorization-code record even if expiry or a later validation fails.
+      await deps.pool.query(
+        'update plane_oauth_authorization_codes set principal_credential=null where code_hash=$1',
+        [sha256(code)]
+      )
+      if (new Date(row.expires_at).getTime() <= Date.now()) {
         return oauthJsonError(c, 400, 'invalid_grant', 'authorization code is invalid or expired')
       }
       if (row.client_id !== client.clientId || row.redirect_uri !== redirectUri) {
@@ -844,9 +1059,17 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       ])
       if (!row) return oauthJsonError(c, 400, 'invalid_grant', 'refresh token is invalid')
       const oldToken = mapTokenRow(row)
+      if (oldToken.revokedAt) {
+        if (oldToken.replacedByHash) await revokeTokenChain(deps, oldToken.accessTokenHash)
+        return oauthJsonError(
+          c,
+          400,
+          'invalid_grant',
+          'refresh token is invalid, expired or revoked'
+        )
+      }
       if (
         oldToken.clientId !== client.clientId ||
-        oldToken.revokedAt ||
         oldToken.refreshTokenExpiresAt.getTime() <= Date.now() ||
         !(await principalIsLive(deps, {
           type: oldToken.principalType,
@@ -872,7 +1095,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       // of the same refresh token can both read the row, but only one can win
       // the revoked_at transition. The loser is rejected as a reused grant.
       const rotation = await deps.pool.query(
-        'update plane_oauth_tokens set revoked_at=now() where access_token_hash=$1 and revoked_at is null',
+        'update plane_oauth_tokens set revoked_at=now(),principal_credential=null where access_token_hash=$1 and revoked_at is null',
         [oldToken.accessTokenHash]
       )
       if ((rotation.rowCount ?? 0) === 0) {
@@ -892,6 +1115,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
         principalCredential: oldToken.principalCredential,
         credentialFingerprint: oldToken.credentialFingerprint,
         refreshTokenExpiresAt: oldToken.refreshTokenExpiresAt,
+        replacesAccessTokenHash: oldToken.accessTokenHash,
       })
       c.header('cache-control', 'no-store')
       c.header('pragma', 'no-cache')
@@ -925,12 +1149,27 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
       )
     }
     const clientCredentials = parseClientAuthentication(c, form)
-    if (!clientCredentials.clientId)
-      return oauthJsonError(c, 400, 'invalid_request', 'client authentication is required')
+    const duplicated = duplicateParameter(form, ['token', 'client_id', 'client_secret'])
+    if (
+      duplicated ||
+      !clientCredentials.clientId ||
+      clientCredentials.duplicateSecret ||
+      (clientCredentials.usedAuthorization && form.get('client_id') !== null)
+    ) {
+      return oauthJsonError(
+        c,
+        400,
+        'invalid_request',
+        duplicated
+          ? `duplicate ${duplicated} parameter`
+          : 'exactly one client authentication method is required'
+      )
+    }
     const client = await resolveClient(deps, config, clientCredentials.clientId)
     if (!client) return oauthJsonError(c, 401, 'invalid_client', 'unknown client')
     if (client.tokenEndpointAuthMethod === 'client_secret_basic') {
       if (
+        !clientCredentials.usedAuthorization ||
         !clientCredentials.clientSecret ||
         !client.clientSecretHash ||
         !constantTimeSecretEqual(clientCredentials.clientSecret, client.clientSecretHash)
@@ -941,7 +1180,7 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     const token = form.get('token')
     if (token) {
       await deps.pool.query(
-        'update plane_oauth_tokens set revoked_at=now() where client_id=$1 and (access_token_hash=$2 or refresh_token_hash=$2)',
+        'update plane_oauth_tokens set revoked_at=now(),principal_credential=null where client_id=$1 and (access_token_hash=$2 or refresh_token_hash=$2)',
         [client.clientId, sha256(token)]
       )
     }

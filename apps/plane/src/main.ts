@@ -46,6 +46,12 @@ function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
         'PLANE_MCP_PUBLIC_URL must be an absolute http(s) URL without credentials, query or fragment'
       )
     }
+    if (
+      parsed.protocol === 'http:' &&
+      !['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname)
+    ) {
+      throw new Error('PLANE_MCP_PUBLIC_URL must use https except on loopback')
+    }
     if (parsed.pathname === '/') parsed.pathname = '/mcp'
     if (parsed.pathname !== '/mcp')
       throw new Error('PLANE_MCP_PUBLIC_URL must be the externally visible /mcp endpoint')

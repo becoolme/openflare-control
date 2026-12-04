@@ -193,12 +193,13 @@ export async function runInQuickJsSandbox(options: SandboxRunOptions): Promise<u
 
     if (options.openflareRequest) {
       const hostRequest = options.openflareRequest
-      const remaining = () => Math.max(100, deadline - Date.now())
       const requestHost = async (requestHandle: QuickJSHandle) => {
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) throw new SandboxError('sandbox execution timed out')
         const request = context.dump(requestHandle) as ManagementApiRequest
         const result = await withTimeout(
           hostRequest(request),
-          remaining(),
+          remaining,
           'management API request timed out'
         )
         return marshalValue(context, result)
@@ -231,7 +232,7 @@ ${RESULT_PRELUDE}
 `
     const evaluation = await withTimeout(
       context.evalCodeAsync(wrappedCode, 'mcp-user-code.js'),
-      options.timeoutMs,
+      Math.max(1, deadline - Date.now()),
       'sandbox evaluation timed out'
     )
     if (evaluation.error) throw new SandboxError(formatSandboxError(context, evaluation.error))
@@ -240,7 +241,7 @@ ${RESULT_PRELUDE}
       runtime.executePendingJobs()
       const settled = await withTimeout(
         settledPromise,
-        options.timeoutMs,
+        Math.max(1, deadline - Date.now()),
         'sandbox execution timed out'
       )
       if (settled.error) throw new SandboxError(formatSandboxError(context, settled.error))
