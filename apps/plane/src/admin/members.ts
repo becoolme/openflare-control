@@ -66,7 +66,7 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
   } else if (route) {
     const action = route[4]!
     deployer =
-      (c.req.method === 'POST' && action === 'deploy-source') ||
+      (c.req.method === 'POST' && (action === 'deploy-source' || action === 'cron/run')) ||
       (read && /^versions\/[^/]+\/source$/.test(action))
     if (
       deployer ||

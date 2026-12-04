@@ -501,7 +501,7 @@ test_containers_enable_on_existing_install() {
       INSTALLER_DOCKER_SOCKET_PATH=$sock
       installer_controlled_docker() {
         case "$1" in
-          info) printf '{"runc":{},"runsc":{}}\n' ;;
+          info) printf '{"runc":{},"runsc":{"runtimeArgs":["--network=host"]}}\n' ;;
           ps) [[ "$*" == *service=vrt-host* ]] && printf 'abc\n' ;;
         esac
         return 0
@@ -524,7 +524,7 @@ test_containers_enable_on_existing_install() {
   # records the socket gid for the env file.
   (
     INSTALLER_DOCKER_SOCKET_PATH=$sock
-    installer_controlled_docker() { [[ $1 == info ]] && printf '{"runsc":{}}\n'; return 0; }
+    installer_controlled_docker() { [[ $1 == info ]] && printf '{"runsc":{"runtimeArgs":["--network=host"]}}\n'; return 0; }
     command_exists() { [[ $1 == docker ]]; }
     port_in_use() { return 1; }
     stat() { printf '998\n'; }
@@ -547,6 +547,17 @@ test_containers_preflight_fails_closed() {
   }
   grep -Fq 'E_CONTAINERS_RUNTIME' "$TEST_TMP/containers-preflight.err" || {
     test_fail "unexpected preflight failure: $(cat "$TEST_TMP/containers-preflight.err")"
+    return 1
+  }
+  (
+    installer_controlled_docker() { printf '{"runsc":{}}\n'; }
+    preflight_containers
+  ) >/dev/null 2>"$TEST_TMP/containers-preflight-net.err" && {
+    test_fail 'preflight accepted runsc without host-network passthrough'
+    return 1
+  }
+  grep -Fq -- '--network=host' "$TEST_TMP/containers-preflight-net.err" || {
+    test_fail "unexpected runsc network failure: $(cat "$TEST_TMP/containers-preflight-net.err")"
     return 1
   }
   OPENFLARE_ENABLE_CONTAINERS=0

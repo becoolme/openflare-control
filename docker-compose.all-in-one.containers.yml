@@ -16,7 +16,8 @@
 #   VRT_DOCKER_SOCKET_GID=<gid of /var/run/docker.sock>
 # Optional:
 #   VRT_CONTAINER_RUNTIME=runsc            (default; gVisor must be registered
-#                                           with dockerd — the installer checks)
+#                                           with dockerd as runsc --network=host
+#                                           — the installer checks)
 #   VRT_CONTAINER_ALLOW_RUNC_DEV=1         DEV ONLY: permits VRT_CONTAINER_RUNTIME=runc
 #                                           (no sandbox; never on a shared host)
 #   VRT_CONTAINERS_HOST_ADDR=172.31.42.1   gateway of VRT_NET_SUBNET

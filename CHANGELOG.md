@@ -7,10 +7,26 @@
 - The all-in-one installation gains opt-in Containers support (`--enable-containers`): an isolated container-agent supervisor, digest-pinned egress interceptor, fail-closed host preflights, updater/reconcile integration, and a downgrade guard when the feature is enabled.
 - Installer and updater hardening closes secret-exposure and dry-run mutation holes, repeat-install/concurrency preflight gaps, compose healthcheck gaps, and Containers downgrade/reconcile edge cases.
 - Updates remain stable-only by default; operators can explicitly opt into the rc update channel from Console Settings. Channel switching is durable, confirmed, blocked during active rollout/edge jobs, and never silently mixes stable and rc tracks.
+- Worker cron triggers gain an explicit **Run now** path that honestly reports queued, executed, failed, or expired manual runs without consuming automatic-schedule idempotency slots.
 - Console polish and correctness: unified dialog layout, no underlined teleported menus, tidier deploy dialogs, collapsible job errors, compact number formatting, skeleton loading states, and consistent component layout primitives.
 - Plane/deployment correctness: D1 migration listing now follows application order, and template deploys are refused up front when the target cell does not advertise the required capability.
 - CI/e2e coverage expands across backups, queues, cron, websocket roundtrips, TLS-edge issuance, prebuilt-image installs, Containers, and browser-driven console workflows.
 - Backup download, browser CLI login, and the runtime contract pin advance documented in the subsections below also ship in this train.
+
+### Worker cron "Run now" (manual trigger)
+
+The Cron tab of a Worker gains a per-trigger **Run now** action plus a form
+that test-fires `scheduled()` once with an arbitrary expression — Cloudflare's
+test-scheduled analogue for production triggers. The plane endpoint
+`POST .../workers/{name}/cron/run` validates the selector against the active
+version and enqueues a `CRON_RUN` cell op with a 10-minute expiry (a "run now"
+must never fire retroactively). A manual run never consumes or is shadowed by
+the automatic schedule's idempotency slot. The console polls the op and
+reports exactly what happened — executed with its outcome, the cell-reported
+failure, expiry, or still queued — instead of pretending success. Executing
+the op requires a cell-side executor in the openflare runtime (documented in
+docs/management-api.md); until a runtime image ships it, manual runs report
+their queued/failed state honestly and never fire.
 
 ### fix: backup download in the all-in-one deployment
 

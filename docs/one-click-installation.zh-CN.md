@@ -790,7 +790,7 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 | `OPENFLARE_CONTAINER_ALLOW_RUNC_DEV` / `--container-allow-runc-dev`       | `VRT_CONTAINER_ALLOW_RUNC_DEV`    | `0`；`1` 只在开发主机使用（runc 无沙箱）                                                                                                        |
 | （preflight 自动探测）                                                    | `VRT_DOCKER_SOCKET_GID`           | `/var/run/docker.sock` 的 gid，只授予 `vrt-container-agent`                                                                                     |
 
-preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `runsc`）、宿主机 9090/9091/9493/9494/9495/19543/18080 端口被占用，或 ufw 启用但未放行 `ufw allow from 172.31.42.0/24 to any port 18080 proto tcp` 时拒绝继续。网络取舍（vrt-host/cell-controller/vrt-provider 进入宿主机网络命名空间）见 overlay 文件头注释。
+preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `runsc`，且必须带 `--network=host` runtimeArgs）、宿主机 9090/9091/9493/9494/9495/19543/18080 端口被占用，或 ufw 启用但未放行 `ufw allow from 172.31.42.0/24 to any port 18080 proto tcp` 时拒绝继续。网络取舍（vrt-host/cell-controller/vrt-provider 进入宿主机网络命名空间）见 overlay 文件头注释。
 
 兼容性要求：
 

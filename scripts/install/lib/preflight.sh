@@ -433,7 +433,10 @@ preflight_containers() {
   local runtimes
   runtimes=$(installer_controlled_docker info --format '{{json .Runtimes}}' 2>/dev/null || true)
   if [[ $runtimes != *"\"$OPENFLARE_CONTAINER_RUNTIME\""* ]]; then
-    die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$OPENFLARE_CONTAINER_RUNTIME' runtime registered; install gVisor, run 'runsc install', then 'systemctl reload docker' (see the Containers guide)"
+    die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$OPENFLARE_CONTAINER_RUNTIME' runtime registered; install gVisor, run 'runsc install -- --network=host', then 'systemctl reload docker' (see the Containers guide)"
+  fi
+  if [[ $OPENFLARE_CONTAINER_RUNTIME == runsc && $runtimes != *'--network=host'* ]]; then
+    die_unavailable 'E_CONTAINERS_RUNTIME' "Docker's runsc runtime must be registered with '--network=host' so tenant containers share the interceptor sidecar network namespace; reinstall it with 'runsc install -- --network=host', then reload docker"
   fi
   local socket=${INSTALLER_DOCKER_SOCKET_PATH:-/var/run/docker.sock}
   [[ -S $socket ]] || \

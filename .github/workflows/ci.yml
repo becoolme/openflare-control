@@ -368,9 +368,10 @@ jobs:
           done
           (cd "$work" && sha512sum -c gvisor.tar.bz2.sha512)
           sudo tar -xjf "$work/gvisor.tar.bz2" -C /usr/local/bin
-          sudo /usr/local/bin/runsc install
+          sudo /usr/local/bin/runsc install -- --network=host
           sudo systemctl restart docker
           docker info --format '{{json .Runtimes}}' | tee /dev/stderr | grep -q '"runsc"'
+          docker info --format '{{json .Runtimes}}' | grep -q -- '--network=host'
       - name: Resolve the Docker socket group for the supervisor
         run: echo "VRT_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
       - name: Fetch the pinned workerd binary
