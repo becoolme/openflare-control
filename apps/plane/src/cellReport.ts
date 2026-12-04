@@ -84,6 +84,11 @@ const instanceSetSchema = z
     storageBytes: count,
     truncated: z.boolean(),
     sampledAtMs: count,
+    // DO failover runtimes may report the owning tenant's takeover state on
+    // durable-object class entries. Optional (and shared harmlessly with the
+    // workflow instance shape, where the runtime never emits it) so older
+    // reports remain valid; absent means unknown, never "serving".
+    takeover: z.enum(['waiting-for-lease', 'restoring', 'serving', 'failed']).optional(),
   })
   .strict()
 
