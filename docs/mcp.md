@@ -60,6 +60,11 @@ management middleware as the delegated credential. API-key scope denials,
 member team restrictions, worker-token restrictions, expiry and revocation are
 preserved.
 
+Model-written code can do anything the delegated management credential is
+allowed to do through `openflare.request()`. Use a least-privilege scoped API
+key for production MCP access; treat the master admin token as a local/testing
+escape hatch rather than the normal delegated credential.
+
 Non-master management credentials are encrypted with `PLANE_SECRETS_KEY`
 before being stored in OAuth grant rows. Access/refresh tokens and
 authorization codes themselves are stored only as SHA-256 hashes. Consumed
