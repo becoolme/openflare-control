@@ -63,8 +63,17 @@ maybe('console backend e2e (real plane + real console server)', () => {
   const cell = `ce2e-${suffix}`
   const team = `ce2e-team-${suffix}`
 
+  // hermetic scratch database per run (matches harness.ts): the shared
+  // DATABASE_URL database is never touched, so repeat runs cannot collide
+  let scratchDb = ''
+  let maint: Pool
   beforeAll(async () => {
-    pool = new Pool({ connectionString: url })
+    const base = new URL(url!)
+    scratchDb = `e2e_be_${Math.random().toString(16).slice(2, 12)}`
+    maint = new Pool({ connectionString: url })
+    await maint.query(`CREATE DATABASE "${scratchDb}"`)
+    base.pathname = `/${scratchDb}`
+    pool = new Pool({ connectionString: base.toString() })
     await pool.query(await readFile(join(process.cwd(), '../plane/src/schema.sql'), 'utf8'))
     const app = createApp({
       store: createPlaneStore(pool),
@@ -143,6 +152,13 @@ maybe('console backend e2e (real plane + real console server)', () => {
     consoleProc?.kill()
     planeServer?.close()
     await pool?.end()
+    if (scratchDb) {
+      try {
+        await maint.query(`DROP DATABASE IF EXISTS "${scratchDb}"`)
+      } finally {
+        await maint.end()
+      }
+    }
   })
 
   async function api(method: string, path: string, body?: unknown) {

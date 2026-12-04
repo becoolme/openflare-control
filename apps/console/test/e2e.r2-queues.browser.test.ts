@@ -1121,7 +1121,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => page.locator('.card', { hasText: 'Origin database' }).textContent()).toContain('db2.internal')
 
     // ---- bound workers table: a worker deployed with the binding shows up linked + active
-    const bw = `hdw-${sfx}`
+    const bw = `hdwd-${sfx}`
     const { binding } = (await call(
       'GET',
       `${base}/hyperdrive/${encodeURIComponent(nc.hyperdrive_id)}/binding`
