@@ -512,11 +512,9 @@ onMounted(() => {
     </section>
 
     <!-- create dialog -->
-    <Teleport to="body">
-      <div v-if="overlays.isOpen('create')" class="dlg-backdrop" @click.self="overlays.close('create')">
-        <div class="dlg" role="dialog" aria-label="Create worker" style="width: 440px">
-          <div class="dlg-h">Create worker</div>
-          <form class="dlg-body" @submit.prevent="submitCreate">
+    <UiDialog :open="overlays.isOpen('create')" label="Create worker" width="440px" @close="overlays.close('create')">
+      <template #title>Create worker</template>
+      <form class="dlg-body" @submit.prevent="submitCreate">
             <label>
               <span class="muted">Worker name</span>
               <input
@@ -554,25 +552,19 @@ onMounted(() => {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || (createTemplate === 'git' && !gitSource)">{{ createTemplate === 'git' ? 'Create and queue build' : action.pending.value ? 'Deploying…' : 'Create and deploy' }}</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
     <!-- delete confirmation -->
-    <Teleport to="body">
-      <div v-if="overlays.isOpen('confirmDelete')" class="dlg-backdrop" @click.self="overlays.close('confirmDelete')">
-        <div class="dlg" role="alertdialog" aria-label="Delete worker" style="width: 400px">
-          <div class="dlg-h">Delete {{ deleteTarget?.name }}?</div>
-          <div class="dlg-body">
+    <UiDialog :open="overlays.isOpen('confirmDelete')" label="Delete worker" width="400px" alert @close="overlays.close('confirmDelete')">
+      <template #title>Delete {{ deleteTarget?.name }}?</template>
+      <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="overlays.close('confirmDelete')">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : 'Delete worker' }}</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
     <RowMenu
       v-if="rowMenu.open"

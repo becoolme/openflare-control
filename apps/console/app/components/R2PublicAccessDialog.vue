@@ -75,10 +75,8 @@ async function removeDomain(hostname: string) {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="dlg-backdrop" @click.self="emit('close')">
-      <div class="dlg" role="dialog" aria-label="Public access" style="width: min(480px, 100%)">
-        <div class="dlg-h">Public access · {{ current.bucket_name }}</div>
+  <UiDialog :open="true" label="Public access" width="min(480px, 100%)" @close="emit('close')">
+      <template #title>Public access · {{ current.bucket_name }}</template>
         <div class="dlg-body">
           <label>
             <input
@@ -120,9 +118,7 @@ async function removeDomain(hostname: string) {
             <UiButton variant="secondary" @click="emit('close')">Close</UiButton>
           </div>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </UiDialog>
 </template>
 
 <style scoped>

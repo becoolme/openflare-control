@@ -114,11 +114,9 @@ async function submitDelete() {
       </table>
     </section>
 
-    <Teleport to="body">
-      <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
-        <div class="dlg" role="dialog" style="width: 420px">
-          <div class="dlg-h">Create queue</div>
-          <form class="dlg-body" @submit.prevent="submitCreate">
+    <UiDialog :open="createOpen" width="420px" @close="createOpen = false">
+      <template #title>Create queue</template>
+      <form class="dlg-body" @submit.prevent="submitCreate">
             <label>Queue name <input v-model="createName" class="inp mono" placeholder="my-queue" autofocus /></label>
             <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
             <div class="dlg-acts">
@@ -126,22 +124,16 @@ async function submitDelete() {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Create</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
-    <Teleport to="body">
-      <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
-        <div class="dlg" role="alertdialog" style="width: 400px">
-          <div class="dlg-h">Delete {{ rowMenu.item?.name }}?</div>
-          <div class="dlg-body">
+    </UiDialog>
+    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
+      <template #title>Delete {{ rowMenu.item?.name }}?</template>
+      <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">Undelivered messages are lost. This cannot be undone.</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
   </div></template>

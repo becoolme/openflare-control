@@ -182,15 +182,8 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
     </div>
 
     <Teleport to="body">
-      <div v-if="dialogOpen" class="dlg-backdrop" @click.self="emit('cancel')">
-        <div
-          class="dlg"
-          role="dialog"
-          aria-modal="true"
-          :aria-label="editing ? 'Edit installation' : 'Add installation'"
-          style="width: 620px"
-        >
-          <div class="dlg-h">
+      <UiDialog :open="dialogOpen" :label="editing ? 'Edit installation' : 'Add installation'" width="620px" @close="emit('cancel')">
+      <div class="dlg-h">
             {{ editing ? 'Edit installation' : 'Add installation' }}
           </div>
           <form class="dlg-body" @submit.prevent="emit('save')">
@@ -274,8 +267,7 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               </UiButton>
             </div>
           </form>
-        </div>
-      </div>
+    </UiDialog>
     </Teleport>
   </section>
 </template>

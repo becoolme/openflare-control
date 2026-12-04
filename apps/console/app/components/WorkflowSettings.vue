@@ -104,10 +104,8 @@ async function save() {
 }
 </script>
 <template>
-  <Teleport to="body"
-    ><div class="dlg-backdrop" @click.self="!busy && emit('close')">
-      <section class="dlg workflow-form" role="dialog" aria-modal="true" :aria-label="title">
-        <div class="dlg-h">{{ title }}</div>
+  <UiDialog :open="true" :label="title" dlg-class="workflow-form" @close="!busy && emit('close')">
+      <template #title>{{ title }}</template>
         <form class="dlg-body" @submit.prevent="save">
           <fieldset class="wf-fields" :disabled="loading || busy">
             <label class="control-field wf-wide"
@@ -183,9 +181,7 @@ async function save() {
             }}</UiButton></div
           >
         </form>
-      </section>
-    </div></Teleport
-  >
+  </UiDialog>
 </template>
 <style scoped>
 .workflow-form {

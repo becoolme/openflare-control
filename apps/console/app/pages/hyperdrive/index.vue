@@ -161,11 +161,9 @@ async function submitDelete() {
       </table>
     </section>
 
-    <Teleport to="body">
-      <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
-        <div class="dlg" role="dialog" style="width: 420px">
-          <div class="dlg-h">Create config</div>
-          <form class="dlg-body" @submit.prevent="submitCreate">
+    <UiDialog :open="createOpen" width="420px" @close="createOpen = false">
+      <template #title>Create config</template>
+      <form class="dlg-body" @submit.prevent="submitCreate">
             <label>Name <input v-model="createName" class="inp" placeholder="config name" autofocus /></label>
             <label>Connection string <input v-model="createOrigin" class="inp mono" placeholder="postgres://user:pass@host:5432/dbname" /></label>
             <p v-if="strippedQueryNotice" style="color: var(--warn); font-size: 12.5px; margin: 0">
@@ -181,23 +179,17 @@ async function submitDelete() {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Create</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
-    <Teleport to="body">
-      <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
-        <div class="dlg" role="alertdialog" style="width: 400px">
-          <div class="dlg-h">Delete {{ rowMenu.item?.name }}?</div>
-          <div class="dlg-body">
+    </UiDialog>
+    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
+      <template #title>Delete {{ rowMenu.item?.name }}?</template>
+      <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">Workers bound to this config lose database connectivity. This cannot be undone.</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
     <HyperdriveConnectionDialog v-if="connectionOpen && rowMenu.item" :cell="activeCell" :hyperdrive="rowMenu.item" @close="connectionOpen = false" @saved="onConnectionSaved" />
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
   </div></template>

@@ -37,10 +37,9 @@ async function submit() {
 
 <template>
   <Teleport to="body">
-    <div class="dlg-backdrop" @click.self="emit('close')">
-      <div class="dlg" role="dialog" style="width: 460px">
-        <div class="dlg-h">Edit connection · {{ hyperdrive.name }}</div>
-        <form class="dlg-body" @submit.prevent="submit">
+    <UiDialog :open="true" width="460px" @close="emit('close')">
+      <template #title>Edit connection · {{ hyperdrive.name }}</template>
+      <form class="dlg-body" @submit.prevent="submit">
           <label
             >Connection URL
             <input
@@ -69,7 +68,6 @@ async function submit() {
             >
           </div>
         </form>
-      </div>
-    </div>
+    </UiDialog>
   </Teleport>
 </template>

@@ -117,11 +117,9 @@ async function remove() {
       </tr></tbody></table>
     </section>
     <CachePurges v-if="activeTeam && activeCell" :key="activeCell + ':' + activeTeam" :team="activeTeam" :cell="activeCell" />
-    <Teleport to="body">
-      <div v-if="editing || removing" class="dlg-backdrop" @click.self="close">
-        <div v-if="editing" class="dlg" role="dialog" :aria-label="product" style="width: 460px">
-          <div class="dlg-h">{{ editingExisting ? (product === 'Secrets Store' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</div>
-          <form class="dlg-body resource-form" @submit.prevent="save">
+    <UiDialog :open="!!editing" :label="product" width="460px" @close="close">
+      <template #title>{{ editingExisting ? (product === 'Secrets Store' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</template>
+      <form v-if="editing" class="dlg-body resource-form" @submit.prevent="save">
           <label v-if="product === 'Secrets Store'">Store <input v-model="store" class="inp" :readonly="editingExisting" required></label>
           <label>Name <input v-model="name" class="inp" :readonly="editingExisting" required></label>
           <template v-if="product === 'Vectorize'">
@@ -138,10 +136,10 @@ async function remove() {
               <UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && editingExisting && !secretEtag)">Save</UiButton>
             </div>
           </form>
-        </div>
-        <div v-else-if="removing" class="dlg" role="alertdialog" style="width: 420px">
-          <div class="dlg-h">Delete {{ removing.name }}?</div>
-          <div class="dlg-body">
+    </UiDialog>
+    <UiDialog :open="!!removing" alert width="420px" @close="close">
+      <template #title>Delete {{ removing?.name }}?</template>
+      <div v-if="removing" class="dlg-body">
             <SecretReferences v-if="product === 'Secrets Store'" :path="base + '/' + removing.path" :team="activeTeam" @loaded="loadedReferences" />
             <p v-else class="muted" style="font-size: 13px">This cannot be undone.</p>
             <div class="dlg-acts">
@@ -149,9 +147,7 @@ async function remove() {
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || (product === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">Delete</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
   </div>
 </template>
 

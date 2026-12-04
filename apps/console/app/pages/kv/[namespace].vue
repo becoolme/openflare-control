@@ -221,29 +221,23 @@ async function copyId() {
     </section>
 
     <!-- key viewer drawer -->
-    <Teleport to="body">
-      <div v-if="viewing" class="dlg-backdrop" @click.self="viewing = null">
-        <div class="dlg" role="dialog" style="width: 520px">
-          <div class="dlg-h"><span class="mono">{{ viewing.key }}</span></div>
+    <UiDialog :open="viewing" width="520px" @close="viewing = null">
+      <div v-if="viewing" class="dlg-h"><span class="mono">{{ viewing.key }}</span></div>
           <div class="dlg-body">
-            <pre class="dlg-pre mono">{{ viewing.value }}</pre>
-            <dl v-if="viewing.expiresAtMs || viewing.metadata !== undefined" class="dlg-meta">
-              <template v-if="viewing.expiresAtMs"><dt>Expires</dt><dd>{{ new Date(viewing.expiresAtMs).toLocaleString() }}</dd></template>
-              <template v-if="viewing.metadata !== undefined"><dt>Metadata</dt><dd><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ JSON.stringify(viewing.metadata, null, 2) }}</pre></dd></template>
+            <pre class="dlg-pre mono">{{ viewing!.value }}</pre>
+            <dl v-if="viewing!.expiresAtMs || viewing!.metadata !== undefined" class="dlg-meta">
+              <template v-if="viewing!.expiresAtMs"><dt>Expires</dt><dd>{{ new Date(viewing!.expiresAtMs).toLocaleString() }}</dd></template>
+              <template v-if="viewing!.metadata !== undefined"><dt>Metadata</dt><dd><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ JSON.stringify(viewing!.metadata, null, 2) }}</pre></dd></template>
             </dl>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="viewing = null">Close</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
 
-    <Teleport to="body">
-      <div v-if="bulkMode" class="dlg-backdrop" @click.self="bulkMode = null">
-        <div class="dlg" role="dialog" style="width: 520px">
-          <div class="dlg-h">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</div>
-          <form class="dlg-body" @submit.prevent="submitBulk">
+    <UiDialog :open="bulkMode" width="520px" @close="bulkMode = null">
+      <template #title>{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</template>
+      <form class="dlg-body" @submit.prevent="submitBulk">
             <label>{{ bulkMode === 'write' ? 'Entries (JSON)' : 'Keys to delete (JSON)' }}
               <textarea v-model="bulkText" class="inp mono" rows="8" required :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" />
             </label>
@@ -252,15 +246,11 @@ async function copyId() {
               <UiButton type="submit" variant="primary" :disabled="action.pending.value">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
     <!-- add key dialog -->
-    <Teleport to="body">
-      <div v-if="addOpen" class="dlg-backdrop" @click.self="addOpen = false">
-        <div class="dlg" role="dialog" style="width: 480px">
-          <div class="dlg-h">Add key</div>
-          <form class="dlg-body" @submit.prevent="submitAdd">
+    <UiDialog :open="addOpen" width="480px" @close="addOpen = false">
+      <template #title>Add key</template>
+      <form class="dlg-body" @submit.prevent="submitAdd">
             <label>Key <input v-model="addKey" required placeholder="key name" autofocus class="inp mono" /></label>
             <label>Value <textarea v-model="addValue" placeholder="value" rows="6" class="inp mono" /></label>
             <label>TTL (seconds) <input v-model="ttl" type="number" min="60" step="1" class="inp" placeholder="No expiry"></label>
@@ -270,8 +260,6 @@ async function copyId() {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Write key</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
     </template>
   </div></template>

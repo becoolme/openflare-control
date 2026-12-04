@@ -272,11 +272,9 @@ function syncPublicAccess(updated: R2BucketInfo) {
       </table>
     </section>
 
-    <Teleport to="body">
-      <div v-if="createOpen" class="dlg-backdrop" @click.self="createOpen = false">
-        <div class="dlg" role="dialog" aria-label="Create bucket" style="width: min(420px, 100%)">
-          <div class="dlg-h">Create bucket</div>
-          <form class="dlg-body" @submit.prevent="submitCreate">
+    <UiDialog :open="createOpen" label="Create bucket" width="min(420px, 100%)" @close="createOpen = false">
+      <template #title>Create bucket</template>
+      <form class="dlg-body" @submit.prevent="submitCreate">
             <label>Bucket name <input v-model="createName" class="inp mono" placeholder="my-bucket" autofocus required /></label>
 
             <label>Backend <UiSelect v-model="backendType" aria-label="Backend"><option value="default">Cell default</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></UiSelect></label>
@@ -304,28 +302,20 @@ function syncPublicAccess(updated: R2BucketInfo) {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || testing">Create</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
-    <Teleport to="body">
-      <div v-if="confirmDelete" class="dlg-backdrop" @click.self="confirmDelete = false">
-        <div class="dlg" role="alertdialog" style="width: 400px">
-          <div class="dlg-h">{{ rowMenu.item?.backend ? 'Detach' : 'Delete' }} {{ rowMenu.item?.bucket_name }}?</div>
-          <div class="dlg-body">
+    </UiDialog>
+    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
+      <template #title>{{ rowMenu.item?.backend ? 'Detach' : 'Delete' }} {{ rowMenu.item?.bucket_name }}?</template>
+      <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">{{ rowMenu.item?.backend ? 'Detach this bucket and keep the remote objects.' : 'Delete this bucket?' }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
               <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ rowMenu.item?.backend ? 'Detach' : 'Delete' }}</UiButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Teleport>
-    <Teleport to="body">
-      <div v-if="rotate" class="dlg-backdrop" @click.self="rotate = null">
-        <div class="dlg" role="dialog" aria-label="Rotate credentials" style="width: min(440px, 100%)">
-          <div class="dlg-h">Rotate credentials · {{ rotate.bucket_name }}</div>
-          <form class="dlg-body proxy-rotate" @submit.prevent="probe(rotate, true)">
+    </UiDialog>
+    <UiDialog :open="rotate" label="Rotate credentials" width="min(440px, 100%)" @close="rotate = null">
+      <template #title>Rotate credentials · {{ rotate!.bucket_name }}</template>
+      <form v-if="rotate" class="dlg-body proxy-rotate" @submit.prevent="probe(rotate, true)">
             <label>Access Key ID <input v-model="remote.accessKeyId" class="inp mono" required autocomplete="off"></label>
             <label>Secret Access Key <input v-model="remote.secretAccessKey" class="inp" required type="password" autocomplete="new-password"></label>
             <p class="dlg-hint">The new keys are probed with a write test before they replace the stored ones.</p>
@@ -335,9 +325,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">Test and rotate</UiButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Teleport>
+    </UiDialog>
     <R2PublicAccessDialog
       v-if="publicAccess"
       :cell="activeCell"
