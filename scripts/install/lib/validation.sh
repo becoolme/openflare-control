@@ -522,6 +522,35 @@ validate_modes_or_die() {
   validate_stage_or_die
 }
 
+# Normalizes OPENFLARE_BACKUP_AGE_RECIPIENTS to a comma-joined list of bare
+# public keys (ssh key comments dropped) or dies. Mirrors the runner's
+# parseAgeRecipients so a value the installer accepts is one the runner boots
+# with; an identity (AGE-SECRET-KEY-...) is rejected loudly, never stored.
+normalize_backup_age_recipients_or_die() {
+  local input=${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
+  local entry out='' type key rest
+  local IFS=,
+  for entry in $input; do
+    entry=$(printf '%s' "$entry" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
+    [[ -n $entry ]] || continue
+    if [[ $entry == AGE-SECRET-KEY-* ]]; then
+      die_input 'E_BACKUP_AGE' 'OPENFLARE_BACKUP_AGE_RECIPIENTS must hold public recipients only; an age identity (AGE-SECRET-KEY-...) belongs offline, never on the host'
+    fi
+    if [[ $entry =~ ^age1[0-9a-z]{58,}$ ]]; then
+      :
+    elif [[ $entry =~ ^(ssh-ed25519|ssh-rsa)[[:space:]]+([A-Za-z0-9+/]+={0,2})([[:space:]].*)?$ ]]; then
+      entry="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+    else
+      die_input 'E_BACKUP_AGE' "OPENFLARE_BACKUP_AGE_RECIPIENTS: not an age recipient: ${entry:0:24}"
+    fi
+    case ,$out, in
+      *",$entry,"*) ;;
+      *) out=${out:+$out,}$entry ;;
+    esac
+  done
+  OPENFLARE_BACKUP_AGE_RECIPIENTS=$out
+}
+
 validate_input_configuration() {
   validate_modes_or_die
   validate_loopback_port_inputs_or_die
@@ -649,6 +678,7 @@ validate_input_configuration() {
 
   normalize_reserved_labels_or_die "$PLANE_RESERVED_WORKER_LABELS"
   PLANE_RESERVED_WORKER_LABELS=$NORMALIZED_LABELS
+  normalize_backup_age_recipients_or_die
 
   [[ -n ${OPENFLARE_ACME_EMAIL:-} ]] || die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_ACME_EMAIL' "$INSTALLER_EXIT_NOINPUT"
   validate_email_or_die "$OPENFLARE_ACME_EMAIL"

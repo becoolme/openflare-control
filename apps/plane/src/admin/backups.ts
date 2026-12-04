@@ -13,7 +13,8 @@ const jobId = z.string().regex(/^[0-9a-z]+$/)
 // Artifact filenames are plane/runner-generated inside the shared backup
 // directory — the shape check makes path traversal structurally impossible
 // instead of relying on the writer's honesty.
-const ARTIFACT_SHAPE = /^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz$/
+// `.age` is the age-sealed form backup-runner writes when recipients are set.
+const ARTIFACT_SHAPE = /^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz(?:\.age)?$/
 
 export function mapBackupJob(r: Record<string, unknown>) {
   return {
@@ -27,6 +28,9 @@ export function mapBackupJob(r: Record<string, unknown>) {
     artifactBytes:
       r.artifact_bytes === null || r.artifact_bytes === undefined ? null : Number(r.artifact_bytes),
     artifactSha256: r.artifact_sha256 ? s(r.artifact_sha256) : null,
+    // Derived, not stored: the runner names sealed artifacts `.tar.gz.age`,
+    // so the filename is the single source of truth for this flag.
+    encrypted: r.artifact_file ? s(r.artifact_file).endsWith('.age') : null,
     uploads: Array.isArray(r.uploads) ? r.uploads : [],
     error: r.error ? s(r.error) : null,
   }
@@ -107,7 +111,10 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
         'VRT_BACKUP_FILE_MISSING'
       )
     }
-    c.header('content-type', 'application/gzip')
+    c.header(
+      'content-type',
+      file.endsWith('.age') ? 'application/octet-stream' : 'application/gzip'
+    )
     c.header('content-disposition', `attachment; filename="${file}"`)
     c.header('content-length', String(size))
     c.header('cache-control', 'no-store')

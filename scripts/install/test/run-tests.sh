@@ -96,7 +96,7 @@ reset_tracked_input_marks() {
     OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME \
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
-    PLANE_RESERVED_WORKER_LABELS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
+    PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
     VRT_PORT WORKERS_DNS_PORT; do
@@ -163,6 +163,7 @@ set_valid_inputs() {
   OPENFLARE_TRAEFIK_STATIC_CONFIG="$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
   OPENFLARE_TRAEFIK_DYNAMIC_DIR="$OPENFLARE_CONFIG_ROOT/config/traefik-dynamic"
   PLANE_RESERVED_WORKER_LABELS=console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks
+  OPENFLARE_BACKUP_AGE_RECIPIENTS=''
   INSTALLER_TMPDIR="$TEST_TMP/installer-work"
   mkdir -p "$INSTALLER_TMPDIR"
 }
@@ -348,6 +349,7 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_UPDATE_CHANNEL=stable' || return 1
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=' || return 1
+  assert_content_line "$content" 'OPENFLARE_BACKUP_AGE_RECIPIENTS=' || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
     test_fail 'raw zone token present in rendered env'
@@ -390,6 +392,40 @@ test_env_rendering() {
   content=$(render_env_content)
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=104.16.0.0/13,2400:cb00::/32' || return 1
+}
+
+test_backup_age_recipients() {
+  test_begin 'backup age recipients are parsed, normalized, rendered, and identities refused'
+  local age_a=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+  local age_b=age1lggyhqrw2nlhcxprm67z43rta597azn8gknawjehu9d9dl0jq3yqqvfafg
+  installer_init_defaults
+  installer_parse_args --backup-age-recipients "$age_a" --
+  assert_eq "$age_a" "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'flag parsing' || return 1
+  assert_eq 1 "$INPUT_EXPLICIT_OPENFLARE_BACKUP_AGE_RECIPIENTS" 'flag marks explicit input' || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_AGE_RECIPIENTS=" $age_a , ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ops@laptop ,$age_a,$age_b"
+  validate_input_configuration
+  assert_eq "$age_a,ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl,$age_b" \
+    "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'trim, drop ssh comment, dedupe' || return 1
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  local content
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=$OPENFLARE_BACKUP_AGE_RECIPIENTS" || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_AGE_RECIPIENTS=AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ
+  expect_failure_with 'public recipients only' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_BACKUP_AGE_RECIPIENTS=not-a-key
+  expect_failure_with 'E_BACKUP_AGE' validate_input_configuration || return 1
+
+  set_valid_inputs
+  validate_input_configuration
+  assert_eq '' "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'empty stays empty' || return 1
 }
 
 test_atomic_writes() {
@@ -458,6 +494,7 @@ OPENFLARE_ACME_EMAIL=admin@stored.example
 OPENFLARE_PUBLIC_IPV4=8.8.4.4
 OPENFLARE_ENABLE_UPDATER=1
 PLANE_RESERVED_WORKER_LABELS=console,api,hooks
+OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
 VRT_PORT=18080
 WORKERS_DNS_PORT=15354
 EOF
@@ -470,6 +507,7 @@ EOF
   assert_eq workers.stored.example "$OPENFLARE_WORKER_BASE_DOMAIN" 'stored worker base' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'stored updater flag' || return 1
   assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
+  assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
   assert_eq 18080 "$VRT_PORT" 'stored vrt port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
 
@@ -3686,6 +3724,7 @@ main() {
   test_validation_and_normalization
   test_gitdeploy_input_validation
   test_env_rendering
+  test_backup_age_recipients
   test_atomic_writes
   test_dotenv_secret_preservation
   test_reconfigure_fallback_and_precedence

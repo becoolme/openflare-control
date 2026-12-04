@@ -21,6 +21,34 @@ const integerInRange = (value, name, fallback, min, max) => {
   return parsed
 }
 
+// age recipients: native X25519 (`age1…`, bech32 lowercase) or an SSH public
+// key age accepts directly. Plugin recipients (`age1yubikey1…`) match the
+// first shape; the startup self-check in server.mjs is what proves age can
+// actually use them.
+const AGE_RECIPIENT = /^(?:age1[0-9a-z]{58,}|ssh-(?:ed25519|rsa) [A-Za-z0-9+/]+={0,2})$/
+
+/**
+ * Parse an age recipient list. Accepts newlines or commas as separators,
+ * ignores blank lines and `#` comments (the recipients-file format age
+ * itself uses), and strips an SSH key's trailing comment — age does not need
+ * it and a comment may contain anything. Exported for the tests.
+ */
+export function parseAgeRecipients(raw) {
+  const out = []
+  for (const piece of String(raw ?? '').split(/[\n,]/)) {
+    const line = piece.trim()
+    if (!line || line.startsWith('#')) continue
+    const recipient = line.startsWith('ssh-') ? line.split(/\s+/).slice(0, 2).join(' ') : line
+    if (!AGE_RECIPIENT.test(recipient)) {
+      throw new Error(
+        `BACKUP_AGE_RECIPIENTS: not an age recipient: ${recipient.slice(0, 24)}… (expected age1… or ssh-ed25519/ssh-rsa public key)`
+      )
+    }
+    if (!out.includes(recipient)) out.push(recipient)
+  }
+  return out
+}
+
 /**
  * backup-runner configuration. The runner holds exactly the credentials its
  * job requires and no more: the scoped plane backup token (queue access),
@@ -42,11 +70,22 @@ export function loadConfig(env = process.env) {
   const backupDir = env.BACKUP_DIR ?? '/backups'
   const stateDir = env.OPENFLARE_STATE_DIR ?? '/state'
 
+  // Archive encryption. The artifact holds the installer state — including
+  // PLANE_SECRETS_KEY next to the ciphertexts it decrypts, and the snapshot
+  // signing key — so an unencrypted artifact is a full compromise for anyone
+  // who reads it. Only PUBLIC recipients live here: the runner can seal a
+  // backup but never open one, so neither this host nor an offsite bucket
+  // holds anything that decrypts the archive. The identity stays offline
+  // with the operator and is only needed by scripts/restore.sh.
+  const ageRecipients = parseAgeRecipients(envSecret('BACKUP_AGE_RECIPIENTS', env))
+
   return {
     planeUrl,
     backupToken,
     backupDir,
     stateDir,
+    ageRecipients,
+    ageBin: env.BACKUP_AGE_BIN || 'age',
     pg: {
       host: env.PGHOST ?? 'postgres',
       port: integerInRange(env.PGPORT, 'PGPORT', 5432, 1, 65535),

@@ -89,7 +89,7 @@ export interface AppDeps {
 const backupJobCreateSchema = z
   .object({ kind: z.enum(['manual', 'scheduled', 'pre-upgrade']).optional() })
   .strict()
-const backupArtifactFile = z.string().regex(/^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz$/)
+const backupArtifactFile = z.string().regex(/^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz(?:\.age)?$/)
 const backupUploadReport = z
   .object({
     destinationId: z.string().min(1).max(40),
