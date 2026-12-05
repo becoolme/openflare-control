@@ -228,6 +228,23 @@ test('successful execution claims once, transitions in order, completes with dep
   assert.equal(pendingInput.targetUrl, 'https://console.example.test/workers/demo-worker')
 })
 
+test('artifact validation receives the build environment so its failure text can mask build secrets', async () => {
+  const buildEnvironment = [{ name: 'API_KEY', secret: true, value: 'sk_SENTINEL_runner_value' }]
+  const fixture = serviceFixture({
+    plane: planeMock({ claim: { ...testJob(), buildEnvironment } }),
+  })
+  const pipeline = fixture.service.artifactPipeline
+  const validate = pipeline.validateArtifact.bind(pipeline)
+  /** @type {Record<string, unknown>[]} */
+  const inputs = []
+  pipeline.validateArtifact = async (/** @type {Record<string, unknown>} */ input) => {
+    inputs.push(input)
+    return validate(input)
+  }
+  await fixture.service.runOnce()
+  assert.deepEqual(inputs[0]?.buildEnvironment, buildEnvironment)
+})
+
 test('unimplemented artifact boundary fails clearly after UPLOADING and does not fake deploy/verify', async () => {
   const plane = planeMock({ claim: testJob() })
   const fixture = serviceFixture({ plane, artifactPipeline: new UnimplementedArtifactPipeline() })
