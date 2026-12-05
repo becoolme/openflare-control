@@ -1,0 +1,354 @@
+/**
+ * Built-in metric alerts, evaluated on the raw tier of the sqlite store after
+ * each maintenance round. Firing/resolved state lives in Postgres
+ * (`plane_metric_alerts`) so a restart neither re-notifies nor forgets.
+ */
+import type { Pool } from 'pg'
+import type { MetricsStore } from './store.js'
+import type { Series } from './types.js'
+
+export type RuleId = 'disk_full' | 'mem_low' | 'cell_silent' | 'container_mem'
+
+export interface AlertEvent {
+  rule: RuleId
+  subject: string
+  teamId: string | null
+  state: 'firing' | 'resolved'
+  startedAt: number
+  detail: Record<string, unknown>
+}
+
+export interface AlertStateStore {
+  load(): Promise<Map<string, AlertEvent>>
+  save(e: AlertEvent): Promise<void>
+}
+
+export interface AlertConfig {
+  diskRatio: number
+  diskForMs: number
+  memRatio: number
+  memForMs: number
+  cellSilentPeriods: number
+  containerMemRatio: number
+  containerMemForMs: number
+}
+
+const MIN = 60_000
+/** Reads must stay within the raw tier (span <= 48h). */
+const MAX_FOR_MS = 24 * 60 * MIN
+/** Raw reads come back in one-minute slots. */
+const SLOT_MS = MIN
+const DEFAULT_REPORT_PERIOD_MS = MIN
+
+export const DEFAULT_ALERT_CONFIG: AlertConfig = {
+  diskRatio: 0.9,
+  diskForMs: 10 * MIN,
+  memRatio: 0.1,
+  memForMs: 10 * MIN,
+  cellSilentPeriods: 3,
+  containerMemRatio: 0.95,
+  containerMemForMs: 5 * MIN,
+}
+
+const stateKey = (rule: string, subject: string) => `${rule}\u0000${subject}`
+
+function numberFrom(raw: string | undefined, min: number, max: number, fallback: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback
+  const value = Number(raw)
+  return Number.isFinite(value) && value >= min && value <= max ? value : fallback
+}
+
+export function alertConfigFromEnv(env: NodeJS.ProcessEnv): AlertConfig {
+  const d = DEFAULT_ALERT_CONFIG
+  const ratio = (name: string, fallback: number) => numberFrom(env[name], 0.001, 1, fallback)
+  const forMs = (name: string, fallback: number) => numberFrom(env[name], MIN, MAX_FOR_MS, fallback)
+  return {
+    diskRatio: ratio('PLANE_ALERT_DISK_RATIO', d.diskRatio),
+    diskForMs: forMs('PLANE_ALERT_DISK_FOR_MS', d.diskForMs),
+    memRatio: ratio('PLANE_ALERT_MEM_RATIO', d.memRatio),
+    memForMs: forMs('PLANE_ALERT_MEM_FOR_MS', d.memForMs),
+    cellSilentPeriods: numberFrom(
+      env.PLANE_ALERT_CELL_SILENT_PERIODS,
+      1,
+      1000,
+      d.cellSilentPeriods
+    ),
+    containerMemRatio: ratio('PLANE_ALERT_CONTAINER_MEM_RATIO', d.containerMemRatio),
+    containerMemForMs: forMs('PLANE_ALERT_CONTAINER_MEM_FOR_MS', d.containerMemForMs),
+  }
+}
+
+/** One structured line per state change. */
+export function logNotify(e: AlertEvent): void {
+  console.log(
+    `[openflare-plane] metric alert ${JSON.stringify({
+      rule: e.rule,
+      subject: e.subject,
+      teamId: e.teamId,
+      state: e.state,
+      startedAt: new Date(e.startedAt).toISOString(),
+      detail: e.detail,
+    })}`
+  )
+}
+
+export function pgAlertStateStore(pool: Pool): AlertStateStore {
+  return {
+    async load() {
+      const { rows } = await pool.query(
+        `select rule, subject, team_id, state, started_at, detail from plane_metric_alerts`
+      )
+      const out = new Map<string, AlertEvent>()
+      for (const r of rows) {
+        out.set(stateKey(r.rule, r.subject), {
+          rule: r.rule as RuleId,
+          subject: r.subject as string,
+          teamId: (r.team_id as string | null) ?? null,
+          state: r.state as AlertEvent['state'],
+          startedAt: new Date(r.started_at as Date).getTime(),
+          detail: (r.detail ?? {}) as Record<string, unknown>,
+        })
+      }
+      return out
+    },
+    async save(e) {
+      const resolved = e.state === 'resolved'
+      await pool.query(
+        `insert into plane_metric_alerts
+           (rule, subject, team_id, state, started_at, resolved_at, last_notified_at, detail)
+         values ($1,$2,$3,$4,$5, case when $6 then now() end, now(), $7::jsonb)
+         on conflict (rule, subject) do update set
+           team_id=excluded.team_id, state=excluded.state, started_at=excluded.started_at,
+           resolved_at=excluded.resolved_at, last_notified_at=excluded.last_notified_at,
+           detail=excluded.detail`,
+        [
+          e.rule,
+          e.subject,
+          e.teamId,
+          e.state,
+          new Date(e.startedAt),
+          resolved,
+          JSON.stringify(e.detail),
+        ]
+      )
+    },
+  }
+}
+
+interface Candidate {
+  rule: RuleId
+  subject: string
+  teamId: string | null
+  firing: boolean
+  detail: Record<string, unknown>
+}
+
+/** Per-slot samples where both series have a value, as `[firstTs, ...pairs]`. */
+function paired(
+  a: Series,
+  b: Series | undefined
+): { firstTs: number; pairs: Array<[number, number]> } {
+  const bAt = new Map(b?.points.map((p) => [p.t, p.v]))
+  const pairs: Array<[number, number]> = []
+  let firstTs = Infinity
+  for (const p of a.points) {
+    const other = bAt.get(p.t)
+    if (p.v === null || other === null || other === undefined) continue
+    pairs.push([p.v, other])
+    firstTs = Math.min(firstTs, p.lastTs ?? p.t)
+  }
+  return { firstTs, pairs }
+}
+
+/**
+ * "For X": every sample in `[now-X, now]` meets the condition, at least two
+ * samples exist, and the first one lies within a slot of the window start
+ * (so a breach that began 9 minutes ago is not a 10-minute breach).
+ */
+function holds(
+  from: number,
+  samples: { firstTs: number; pairs: Array<[number, number]> },
+  test: (x: number, y: number) => boolean
+): boolean {
+  if (samples.pairs.length < 2 || samples.firstTs - from >= SLOT_MS) return false
+  return samples.pairs.every(([x, y]) => test(x, y))
+}
+
+const key = (labels: Record<string, string>, ...names: string[]) =>
+  names.map((n) => labels[n] ?? '').join('\u0000')
+
+function byLabels(list: Series[], metric: string, names: string[]): Map<string, Series> {
+  return new Map(list.filter((s) => s.metric === metric).map((s) => [key(s.labels, ...names), s]))
+}
+
+function hostRule(
+  store: MetricsStore,
+  now: number,
+  rule: 'disk_full' | 'mem_low',
+  cfg: AlertConfig
+): Candidate[] {
+  const disk = rule === 'disk_full'
+  const forMs = disk ? cfg.diskForMs : cfg.memForMs
+  const from = now - forMs
+  const names = disk ? ['node', 'mount'] : ['node']
+  const [totalMetric, otherMetric] = disk
+    ? ['disk_total_bytes', 'disk_free_bytes']
+    : ['mem_total_bytes', 'mem_available_bytes']
+  const stored = store.query('host', {
+    metric: [totalMetric, otherMetric],
+    from,
+    to: now + 1,
+    agg: 'last',
+    groupBy: names,
+  })
+  const others = byLabels(stored, otherMetric, names)
+  const out: Candidate[] = []
+  for (const total of stored.filter((s) => s.metric === totalMetric)) {
+    const samples = paired(total, others.get(key(total.labels, ...names)))
+    const ratioOf = (t: number, o: number) => (disk ? 1 - o / t : o / t)
+    const test = (t: number, o: number) =>
+      t > 0 && (disk ? ratioOf(t, o) > cfg.diskRatio : ratioOf(t, o) < cfg.memRatio)
+    const last = samples.pairs.at(-1)
+    const { node = '', mount = '' } = total.labels
+    out.push({
+      rule,
+      subject: disk ? `host:${node}:${mount}` : `host:${node}:mem`,
+      teamId: null,
+      firing: holds(from, samples, test),
+      detail: {
+        node,
+        ...(disk ? { mount } : {}),
+        threshold: disk ? cfg.diskRatio : cfg.memRatio,
+        forMs,
+        ...(last && last[0] > 0 ? { ratio: ratioOf(last[0], last[1]) } : {}),
+      },
+    })
+  }
+  return out
+}
+
+async function cellRule(
+  store: MetricsStore,
+  cells: () => Promise<string[]>,
+  now: number,
+  cfg: AlertConfig
+): Promise<Candidate[]> {
+  const out: Candidate[] = []
+  for (const cell of await cells()) {
+    const latest = store.latestTs('cell', { cell })
+    if (latest === null) continue // registered, never reported: nothing to be silent about
+    const recent = store
+      .query('cell', {
+        metric: 'launches_ready',
+        match: { cell },
+        from: latest - 60 * MIN,
+        to: latest + 1,
+        agg: 'last',
+      })
+      .flatMap((s) => s.points.flatMap((p) => (p.v === null ? [] : [p.lastTs ?? p.t])))
+      .sort((a, b) => a - b)
+    const [prev, last] = recent.slice(-2)
+    const period =
+      prev !== undefined && last !== undefined && last > prev
+        ? last - prev
+        : DEFAULT_REPORT_PERIOD_MS
+    const silentMs = now - latest
+    out.push({
+      rule: 'cell_silent',
+      subject: `cell:${cell}`,
+      teamId: null,
+      firing: silentMs > cfg.cellSilentPeriods * period,
+      detail: { cell, lastReportAt: latest, silentMs, periodMs: period },
+    })
+  }
+  return out
+}
+
+function containerRule(store: MetricsStore, now: number, cfg: AlertConfig): Candidate[] {
+  const from = now - cfg.containerMemForMs
+  const names = ['container_id', 'team_id', 'instance']
+  const stored = store.query('container', {
+    metric: ['memory_bytes', 'memory_max_bytes'],
+    from,
+    to: now + 1,
+    agg: 'last',
+    groupBy: names,
+  })
+  const maxes = byLabels(stored, 'memory_max_bytes', names)
+  const out: Candidate[] = []
+  for (const used of stored.filter((s) => s.metric === 'memory_bytes')) {
+    const max = maxes.get(key(used.labels, ...names))
+    if (!max) continue
+    const samples = paired(used, max)
+    const test = (m: number, limit: number) => limit > 0 && m >= cfg.containerMemRatio * limit
+    const last = samples.pairs.at(-1)
+    const { container_id = '', team_id = '', instance = '' } = used.labels
+    out.push({
+      rule: 'container_mem',
+      subject: `container:${team_id}:${container_id}:${instance}`,
+      teamId: team_id || null,
+      firing: holds(from, samples, test),
+      detail: {
+        containerId: container_id,
+        instance,
+        threshold: cfg.containerMemRatio,
+        forMs: cfg.containerMemForMs,
+        ...(last ? { memoryBytes: last[0], memoryMaxBytes: last[1] } : {}),
+      },
+    })
+  }
+  return out
+}
+
+/**
+ * Evaluate every rule, diff against the persisted state and call `notify` +
+ * `save` only on a change: a new firing alert, or firing <-> resolved. A
+ * firing alert whose subject no longer yields a candidate (series gone, cell
+ * deregistered) resolves. Returns the changed events.
+ */
+export async function evaluateAlerts(
+  store: MetricsStore,
+  state: AlertStateStore,
+  cells: () => Promise<string[]>,
+  now: number,
+  notify: (e: AlertEvent) => void,
+  cfg: AlertConfig = DEFAULT_ALERT_CONFIG
+): Promise<AlertEvent[]> {
+  const candidates = [
+    ...hostRule(store, now, 'disk_full', cfg),
+    ...hostRule(store, now, 'mem_low', cfg),
+    ...(await cellRule(store, cells, now, cfg)),
+    ...containerRule(store, now, cfg),
+  ]
+  const previous = await state.load()
+  const changed: AlertEvent[] = []
+  const emit = async (event: AlertEvent) => {
+    await state.save(event)
+    notify(event)
+    changed.push(event)
+  }
+
+  const seen = new Set<string>()
+  for (const c of candidates) {
+    const k = stateKey(c.rule, c.subject)
+    seen.add(k)
+    const prev = previous.get(k)
+    const wasFiring = prev?.state === 'firing'
+    if (c.firing && !wasFiring) {
+      await emit({
+        rule: c.rule,
+        subject: c.subject,
+        teamId: c.teamId,
+        state: 'firing',
+        startedAt: now,
+        detail: c.detail,
+      })
+    } else if (!c.firing && prev && wasFiring) {
+      await emit({ ...prev, state: 'resolved', detail: { ...prev.detail, ...c.detail } })
+    }
+  }
+  for (const [k, prev] of previous) {
+    if (prev.state === 'firing' && !seen.has(k)) await emit({ ...prev, state: 'resolved' })
+  }
+  return changed
+}

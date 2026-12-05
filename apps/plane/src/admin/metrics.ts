@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
 import type { Series, SeriesPoint } from '../metrics/types.js'
 import { type AdminDeps, isAdminToken, parse } from './context.js'
+import { teamRole } from './members.js'
+import { pgAlertStateStore } from '../metrics/alerts.js'
 
 const DAY_MS = 86_400_000
 const MAX_SPAN_MS = 365 * DAY_MS
@@ -13,6 +15,8 @@ const hostQuery = z.object({
   to: z.coerce.number().int().nonnegative().safe().optional(),
   step: z.coerce.number().int().min(1000).safe().optional(),
 })
+
+const alertsQuery = z.object({ state: z.enum(['firing', 'all']).default('firing') })
 
 const byKey = (s: Series) => `${s.labels.node ?? ''}\u0000${s.labels.mount ?? ''}`
 
@@ -88,5 +92,25 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
     ]
     const nodes = [...new Set(stored.map((s) => s.labels.node).filter((n): n is string => !!n))]
     return c.json({ data: { nodes: nodes.sort(), series } })
+  })
+
+  // Admin token: everything. Member credential: only alerts of a team it is a
+  // member of; host and cell alerts (no team) are admin-only. API keys never
+  // reach this route (no `metrics` resource scope, so the key gate refuses).
+  app.get('/api/v1/metrics/alerts', async (c) => {
+    const q = parse(alertsQuery, c.req.query())
+    const member = c.get('member') as { login?: string } | undefined
+    let alerts = [...(await pgAlertStateStore(deps.pool).load()).values()]
+    if (q.state === 'firing') alerts = alerts.filter((a) => a.state === 'firing')
+    if (member?.login) {
+      const login = member.login
+      const allowed = new Map<string, boolean>()
+      for (const team of new Set(alerts.flatMap((a) => (a.teamId ? [a.teamId] : [])))) {
+        allowed.set(team, (await teamRole(deps, login, team)) !== null)
+      }
+      alerts = alerts.filter((a) => a.teamId !== null && allowed.get(a.teamId) === true)
+    }
+    alerts.sort((a, b) => b.startedAt - a.startedAt)
+    return c.json({ data: { alerts } })
   })
 }

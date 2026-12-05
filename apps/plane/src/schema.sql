@@ -907,6 +907,20 @@ create table if not exists plane_team_cpu_usage (
   primary key(team_id,sampled_at,cell_id)
 );
 create index if not exists plane_cell_metrics_usage_time on plane_cell_metrics(sampled_at);
+
+-- Built-in metric alert state (firing/resolved), so a restart neither forgets
+-- nor re-notifies. Metric samples themselves live in the sqlite store.
+create table if not exists plane_metric_alerts (
+  rule text not null,
+  subject text not null,
+  team_id text,
+  state text not null check (state in ('firing','resolved')),
+  started_at timestamptz not null,
+  resolved_at timestamptz,
+  last_notified_at timestamptz,
+  detail jsonb not null default '{}',
+  primary key (rule, subject)
+);
 create or replace function plane_usage_report_cpu(report jsonb)
 returns table(team_id text, cpu_ms numeric)
 language sql immutable parallel safe as $$

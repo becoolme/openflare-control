@@ -14,6 +14,12 @@ import { parseReservedWorkerLabels } from './hostnames.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
+import {
+  alertConfigFromEnv,
+  evaluateAlerts,
+  logNotify,
+  pgAlertStateStore,
+} from './metrics/alerts.js'
 
 function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
   const enabled = process.env.PLANE_MCP_ENABLED !== '0'
@@ -223,6 +229,17 @@ const metricsRunner = startMetricsRunner({
   store: metrics,
   pool,
   intervalMs: metricsMaintainMs,
+  onRound: async () => {
+    await evaluateAlerts(
+      metrics,
+      pgAlertStateStore(pool),
+      async () =>
+        (await pool.query('select cell_id from plane_cells')).rows.map((r) => r.cell_id as string),
+      Date.now(),
+      logNotify,
+      alertConfigFromEnv(process.env)
+    )
+  },
   log: (msg, extra) => console.log(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : ''),
 })
 
@@ -298,9 +315,10 @@ const shutdown = async (signal: string): Promise<void> => {
       server.closeIdleConnections()
     }
   })
+  // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
-  await pool.end()
   metricsRunner.stop()
+  await pool.end()
   metrics.close()
   process.exit(0)
 }

@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  alertConfigFromEnv,
+  evaluateAlerts,
+  type AlertEvent,
+  type AlertStateStore,
+} from './alerts.js'
+import { bucketDefaults } from './config.js'
+import { MetricsStore } from './store.js'
+import type { BucketName, Point } from './types.js'
+
+const MIN = 60_000
+const NOW = Date.UTC(2026, 5, 1, 12, 0, 0)
+
+let dir: string
+let store: MetricsStore
+let notify: ReturnType<typeof vi.fn<(e: AlertEvent) => void>>
+let state: MemoryState
+
+class MemoryState implements AlertStateStore {
+  readonly rows = new Map<string, AlertEvent>()
+  async load() {
+    return new Map(this.rows)
+  }
+  async save(e: AlertEvent) {
+    this.rows.set(`${e.rule}\u0000${e.subject}`, structuredClone(e))
+  }
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'metrics-alerts-'))
+  store = new MetricsStore(dir, { now: () => NOW, log: () => {} })
+  for (const [name, opts] of Object.entries(bucketDefaults({}))) {
+    store.registerBucket(name as BucketName, opts)
+  }
+  notify = vi.fn()
+  state = new MemoryState()
+})
+
+afterEach(() => {
+  store.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+const gauge = (
+  metric: string,
+  labels: Record<string, string>,
+  ts: number,
+  value: number
+): Point => ({
+  metric,
+  kind: 'gauge',
+  labels,
+  ts,
+  value,
+})
+
+/** One sample per minute for the `minutes` minutes ending at NOW. */
+function writeDisk(minutes: number, usedRatio: number, from = NOW - minutes * MIN) {
+  const labels = { node: 'n1', mount: '/' }
+  const points: Point[] = []
+  for (let ts = from; ts <= NOW; ts += MIN) {
+    points.push(gauge('disk_total_bytes', labels, ts, 1000))
+    points.push(gauge('disk_free_bytes', labels, ts, 1000 * (1 - usedRatio)))
+  }
+  store.write('host', points)
+}
+
+const evaluate = (now = NOW, cells: string[] = []) =>
+  evaluateAlerts(store, state, async () => cells, now, notify)
+
+describe('disk_full', () => {
+  it('fires once after 11 minutes at 95% and does not re-notify', async () => {
+    writeDisk(11, 0.95)
+    const events = await evaluate()
+    expect(events).toHaveLength(1)
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify.mock.calls[0]![0]).toMatchObject({
+      rule: 'disk_full',
+      subject: 'host:n1:/',
+      teamId: null,
+      state: 'firing',
+      startedAt: NOW,
+    })
+    expect(await evaluate()).toEqual([])
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not fire when only the last 9 minutes are over the threshold', async () => {
+    writeDisk(9, 0.95)
+    expect(await evaluate()).toEqual([])
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('does not fire when one sample inside the window is below the threshold', async () => {
+    writeDisk(12, 0.95)
+    store.write('host', [gauge('disk_free_bytes', { node: 'n1', mount: '/' }, NOW - 5 * MIN, 900)])
+    expect(await evaluate()).toEqual([])
+  })
+
+  it('resolves once usage drops back to 50% and notifies once', async () => {
+    writeDisk(11, 0.95)
+    await evaluate()
+    notify.mockClear()
+    const later = NOW + 20 * MIN
+    const labels = { node: 'n1', mount: '/' }
+    const points: Point[] = []
+    for (let ts = NOW + MIN; ts <= later; ts += MIN) {
+      points.push(gauge('disk_total_bytes', labels, ts, 1000))
+      points.push(gauge('disk_free_bytes', labels, ts, 500))
+    }
+    store.write('host', points)
+    const events = await evaluate(later)
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ state: 'resolved', startedAt: NOW })
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(await evaluate(later)).toEqual([])
+  })
+
+  it('a fresh evaluator restores state from the store and stays quiet', async () => {
+    writeDisk(11, 0.95)
+    await evaluate()
+    notify.mockClear()
+    // "Restart": a new evaluation over the same persisted state.
+    expect(await evaluateAlerts(store, state, async () => [], NOW, notify)).toEqual([])
+    expect(notify).not.toHaveBeenCalled()
+  })
+})
+
+describe('mem_low', () => {
+  it('fires when available memory stays under 10%', async () => {
+    const labels = { node: 'n1' }
+    const points: Point[] = []
+    for (let ts = NOW - 11 * MIN; ts <= NOW; ts += MIN) {
+      points.push(gauge('mem_total_bytes', labels, ts, 1000))
+      points.push(gauge('mem_available_bytes', labels, ts, 50))
+    }
+    store.write('host', points)
+    const events = await evaluate()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ rule: 'mem_low', subject: 'host:n1:mem' })
+  })
+})
+
+describe('cell_silent', () => {
+  const report = (cell: string, ts: number): Point => ({
+    metric: 'launches_ready',
+    kind: 'counter',
+    labels: { cell },
+    ts,
+    value: 1,
+  })
+
+  it('fires after 4 report periods of silence, only for registered cells', async () => {
+    store.write('cell', [report('c1', NOW - 14 * MIN), report('c1', NOW - 12 * MIN)])
+    store.write('cell', [report('ghost', NOW - 60 * MIN), report('ghost', NOW - 58 * MIN)])
+    // period 2m, silent 12m (> 3 x 2m)
+    const events = await evaluate(NOW, ['c1'])
+    expect(events.map((e) => e.subject)).toEqual(['cell:c1'])
+    expect(events[0]).toMatchObject({ rule: 'cell_silent', state: 'firing', teamId: null })
+  })
+
+  it('stays quiet within 3 periods and for a cell that never reported', async () => {
+    store.write('cell', [report('c1', NOW - 5 * MIN), report('c1', NOW - 3 * MIN)])
+    expect(await evaluate(NOW, ['c1', 'new-cell'])).toEqual([])
+  })
+
+  it('uses 60s as the period when there is only one sample', async () => {
+    store.write('cell', [report('c1', NOW - 4 * MIN)])
+    expect(await evaluate(NOW, ['c1'])).toHaveLength(1)
+  })
+})
+
+describe('container_mem', () => {
+  const labels = (instance: string) => ({ container_id: 'ctr1', team_id: 'acme', instance })
+
+  it('fires per instance at 96% for 6 minutes; instances without max are skipped', async () => {
+    const points: Point[] = []
+    for (let ts = NOW - 6 * MIN; ts <= NOW; ts += MIN) {
+      points.push(gauge('memory_bytes', labels('i-hot'), ts, 960))
+      points.push(gauge('memory_max_bytes', labels('i-hot'), ts, 1000))
+      points.push(gauge('memory_bytes', labels('i-cool'), ts, 500))
+      points.push(gauge('memory_max_bytes', labels('i-cool'), ts, 1000))
+      points.push(gauge('memory_bytes', labels('i-nomax'), ts, 999))
+    }
+    store.write('container', points)
+    const events = await evaluate()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      rule: 'container_mem',
+      subject: 'container:acme:ctr1:i-hot',
+      teamId: 'acme',
+      state: 'firing',
+    })
+    expect(events[0]!.detail.instance).toBe('i-hot')
+  })
+})
+
+describe('alertConfigFromEnv', () => {
+  it('reads overrides and ignores invalid values', () => {
+    const cfg = alertConfigFromEnv({
+      PLANE_ALERT_DISK_RATIO: '0.8',
+      PLANE_ALERT_DISK_FOR_MS: '120000',
+      PLANE_ALERT_MEM_RATIO: 'abc',
+      PLANE_ALERT_CELL_SILENT_PERIODS: '5',
+    })
+    expect(cfg.diskRatio).toBe(0.8)
+    expect(cfg.diskForMs).toBe(120_000)
+    expect(cfg.memRatio).toBe(0.1)
+    expect(cfg.cellSilentPeriods).toBe(5)
+    expect(cfg.containerMemForMs).toBe(5 * MIN)
+  })
+})
