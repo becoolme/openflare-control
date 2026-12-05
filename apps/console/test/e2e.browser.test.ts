@@ -2232,7 +2232,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await new Promise((r) => setTimeout(r, 250))
     }
     expect(submittedPut).toBe(true)
-    await waitText(page, '.toast.err', /write PENDING: op did not complete \(no cell\?\)/i, 20_000)
+    await waitText(page, '.toast', /write submitted — still running on the cell/i, 20_000)
     await page.close()
   }, 60_000)
 

@@ -1,33 +1,55 @@
 <script setup lang="ts">
 /** Real KV namespace detail: keys are listed/read/written/deleted through
- *  cell ops (KV_LIST/KV_GET/KV_PUT/KV_DELETE). Ops execute on the cell —
- *  when no cell is connected they stay PENDING and the page says so. */
+ *  cell ops (KV_LIST/KV_GET/KV_PUT/KV_DELETE/KV_BULK_*). Ops execute on the
+ *  cell — an op that is still PENDING after the wait was submitted and will
+ *  run when a cell picks it up, so the page says "still running", not
+ *  "failed". */
 definePageMeta({
   nav: 'KV',
   crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: decodeURIComponent(String(r.params.namespace ?? '')) }],
 })
 const route = useRoute()
+const router = useRouter()
 const nsId = computed(() => String((route.params as { namespace?: string }).namespace))
 const { activeCell } = useCellSelection()
-const action = useAction()
+const toasts = useToasts()
+/* one runner per operation kind: useAction drops a run while its own
+ * previous run is pending, so a shared runner silently swallowed e.g. a
+ * second delete while a write was in flight */
+const writeAction = useAction()
+const deleteAction = useAction()
+const bulkAction = useAction()
+const nsDeleteAction = useAction()
 
 /* resolve the namespace row from the cell list */
 const ns = ref<KvNamespaceInfo | null>(null)
-const notFound = ref(false)
+const nsState = ref<'pending' | 'ready' | 'notfound' | 'error'>('pending')
+const nsError = ref('')
 let namespaceSeq = 0
 async function resolveNs() {
   const request = ++namespaceSeq
   ns.value = null
-  notFound.value = false
+  nsState.value = 'pending'
+  nsError.value = ''
   if (!activeCell.value) return
-  const data = await consoleApi<{ namespaces: KvNamespaceInfo[] }>(
-    `/api/v1/cells/${encodeURIComponent(activeCell.value)}/kv/namespaces`
-  )
-  if (request !== namespaceSeq) return
-  ns.value = data.namespaces.find((n) => n.namespace_id === nsId.value) ?? null
-  notFound.value = !ns.value
+  try {
+    const data = await consoleApi<{ namespaces: KvNamespaceInfo[] }>(
+      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/kv/namespaces`
+    )
+    if (request !== namespaceSeq) return
+    ns.value = data.namespaces.find((n) => n.namespace_id === nsId.value) ?? null
+    nsState.value = ns.value ? 'ready' : 'notfound'
+  } catch (error) {
+    if (request !== namespaceSeq) return
+    nsState.value = 'error'
+    nsError.value = error instanceof Error ? error.message : String(error)
+  }
 }
-watch([activeCell, nsId], () => void resolveNs().catch((error) => useToasts().err(error.message)), { immediate: true })
+watch([activeCell, nsId], () => void resolveNs(), { immediate: true })
+const createdAt = computed(() => {
+  const at = ns.value?.created_at ? new Date(ns.value.created_at) : null
+  return at && !Number.isNaN(at.getTime()) ? at.toLocaleString() : null
+})
 
 /* op runner: submit + poll, surface the real terminal state */
 interface OpResult {
@@ -35,231 +57,686 @@ interface OpResult {
   result?: unknown
   error?: string | null
 }
+function opsPath() {
+  return `/api/v1/cells/${encodeURIComponent(activeCell.value)}/kv/namespaces/${encodeURIComponent(nsId.value)}/ops`
+}
 async function submitOp(kind: string, payload: Record<string, unknown>): Promise<OpResult> {
   const cell = activeCell.value
-  const submitted = await consoleApi<{ opId: string }>(
-    `/api/v1/cells/${encodeURIComponent(activeCell.value)}/kv/namespaces/${encodeURIComponent(nsId.value)}/ops`,
-    { method: 'POST', body: { kind, payload } }
-  )
+  const submitted = await consoleApi<{ opId: string }>(opsPath(), { method: 'POST', body: { kind, payload } })
   return waitForOp(cell, submitted.opId, 12_000)
 }
-async function runOp(kind: string, payload: Record<string, unknown>): Promise<OpResult | undefined> {
-  return action.run(() => submitOp(kind, payload), { silent: true })
+const STILL_RUNNING = 'submitted — still running on the cell; check back shortly'
+/** Toast the non-DONE outcomes. `undefined` means the op was never
+ *  submitted (or the submit threw and useAction already toasted it), so
+ *  there is nothing more to say. */
+function reportOp(op: OpResult | undefined, label: string) {
+  if (!op) return op
+  if (op.status === 'PENDING') toasts.ok(`${label} ${STILL_RUNNING}`)
+  else if (op.status !== 'DONE') toasts.err(`${label} ${op.status.toLowerCase()}: ${op.error ?? 'the cell reported no detail'}`)
+  if (opsOpen.value) void loadOps()
+  return op
+}
+async function runOp(action: ReturnType<typeof useAction>, label: string, kind: string, payload: Record<string, unknown>) {
+  return reportOp(await action.run(() => submitOp(kind, payload), { silent: true }), label)
 }
 
 /* key listing with prefix filter */
+interface KvKey {
+  name: string
+  metadata?: unknown
+  expiration?: number | null
+}
 const prefix = ref('')
-const keys = ref<{ name: string; bytes?: number; expiration?: number | null }[]>([])
-const listState = ref<'idle' | 'pending' | 'error'>('idle')
+const keys = ref<KvKey[]>([])
+const listState = ref<'idle' | 'pending' | 'stalled' | 'error'>('pending')
 const listNote = ref('')
+const loadingMore = ref(false)
 const nextCursor = ref<string | null>(null)
 const appliedPrefix = ref('')
 let listSeq = 0
 async function loadKeys(more = false) {
+  if (!ns.value) return
   const cursor = more ? nextCursor.value : null
   if (!more) {
     keys.value = []
+    selected.value = []
     nextCursor.value = null
     appliedPrefix.value = prefix.value
   }
   const seq = ++listSeq
   listState.value = 'pending'
-  const op = await submitOp('KV_LIST', { prefix: appliedPrefix.value || undefined, cursor: cursor ?? undefined, limit: 200 }).catch(
-    () => undefined
-  )
-  if (seq !== listSeq) return
-  if (!op) {
+  loadingMore.value = more
+  let op: OpResult
+  try {
+    op = await submitOp('KV_LIST', { prefix: appliedPrefix.value || undefined, cursor: cursor ?? undefined, limit: 200 })
+  } catch (error) {
+    if (seq !== listSeq) return
     listState.value = 'error'
-    listNote.value = 'op submit failed'
+    listNote.value = error instanceof Error ? error.message : 'Listing keys failed'
+    return
+  }
+  if (seq !== listSeq) return
+  if (op.status === 'PENDING') {
+    listState.value = 'stalled'
+    listNote.value = 'Listing was submitted but is still running on the cell. Retry to check again.'
     return
   }
   if (op.status !== 'DONE') {
     listState.value = 'error'
-    listNote.value =
-      op.status === 'PENDING'
-        ? 'op is still PENDING — no cell is connected to execute it'
-        : op.error ?? `op ${op.status}`
+    listNote.value = op.error ?? `Listing keys ${op.status.toLowerCase()}`
     return
   }
-  const result = op.result as { keys?: { name: string; bytes?: number; expiration?: number | null }[]; complete?: boolean; cursor?: string | null }
+  const result = op.result as { keys?: KvKey[]; complete?: boolean; cursor?: string | null }
   keys.value = [...new Map([...keys.value, ...(result?.keys ?? [])].map((key) => [key.name, key])).values()]
   nextCursor.value = !result?.complete && result?.cursor !== cursor ? result?.cursor ?? null : null
   listState.value = 'idle'
   listNote.value = ''
 }
+function retryList() {
+  void loadKeys(loadingMore.value && keys.value.length > 0)
+}
 watch([activeCell, ns], () => {
   listSeq++
   keys.value = []
+  selected.value = []
   nextCursor.value = null
+  listState.value = 'pending'
   if (ns.value) void loadKeys()
 })
-
-/* key viewer */
-const viewing = ref<{ key: string; value: string; metadata?: unknown; expiresAtMs?: number } | null>(null)
-async function viewKey(key: string) {
-  const op = await runOp('KV_GET', { key })
-  if (op?.status === 'DONE') {
-    const result = op.result as { found?: boolean; value?: string; metadata?: unknown; expiresAtMs?: number }
-    if (result?.found === false) { useToasts().err('Key no longer exists'); return }
-    viewing.value = { ...result, key, value: result?.value ?? '' }
-  } else {
-    useToasts().err(`read ${op?.status ?? 'failed'}: ${op?.error ?? 'op did not complete'}`)
-  }
+function removeLocally(names: Iterable<string>) {
+  const gone = new Set(names)
+  keys.value = keys.value.filter((k) => !gone.has(k.name))
+  selected.value = selected.value.filter((k) => !gone.has(k))
+}
+function formatMetadata(value: unknown) {
+  return value === undefined || value === null ? null : JSON.stringify(value)
+}
+function formatExpiration(seconds?: number | null) {
+  return seconds ? new Date(seconds * 1000).toLocaleString() : '—'
 }
 
-/* add key */
-const addOpen = ref(false)
+/* selection + delete selected */
+const selected = ref<string[]>([])
+const allSelected = computed(() => keys.value.length > 0 && keys.value.every((k) => selected.value.includes(k.name)))
+function toggleKey(name: string, on: boolean) {
+  selected.value = on ? [...new Set([...selected.value, name])] : selected.value.filter((k) => k !== name)
+}
+function toggleAll(on: boolean) {
+  selected.value = on ? keys.value.map((k) => k.name) : []
+}
+const confirmSelected = ref(false)
+function keyCount(n: number, verb: string) {
+  return `${n} ${n === 1 ? 'key' : 'keys'} ${verb}`
+}
+const BULK_LIMIT = 1000
+async function submitDeleteSelected() {
+  const names = [...selected.value]
+  if (!names.length) return
+  const op = reportOp(
+    await bulkAction.run(
+      async (): Promise<OpResult> => {
+        let deleted = 0
+        for (let i = 0; i < names.length; i += BULK_LIMIT) {
+          const chunk = await submitOp('KV_BULK_DELETE', { keys: names.slice(i, i + BULK_LIMIT) })
+          if (chunk.status !== 'DONE') return chunk
+          deleted += (chunk.result as { deleted?: number })?.deleted ?? 0
+        }
+        return { status: 'DONE', result: { deleted } }
+      },
+      { silent: true }
+    ),
+    'Delete'
+  )
+  if (!op) return
+  confirmSelected.value = false
+  if (op.status === 'DONE') {
+    toasts.ok(keyCount((op.result as { deleted?: number }).deleted ?? names.length, 'deleted'))
+    removeLocally(names)
+  } else if (op.status !== 'PENDING') await loadKeys()
+}
+
+/* key viewer: opens at once with a loading state, then fills in */
+interface Viewing {
+  key: string
+  state: 'loading' | 'ready' | 'stalled' | 'error'
+  error?: string
+  /** UTF-8 text, or null when the value is not valid UTF-8 */
+  text?: string | null
+  bytes?: Uint8Array
+  base64?: string
+  metadata?: unknown
+  hasMetadata?: boolean
+  expiresAtMs?: number
+}
+const viewing = ref<Viewing | null>(null)
+let viewSeq = 0
+function base64ToBytes(value: string) {
+  const raw = atob(value)
+  const out = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i)
+  return out
+}
+function bytesToBase64(bytes: Uint8Array) {
+  let raw = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) raw += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(raw)
+}
+async function viewKey(key: string) {
+  const seq = ++viewSeq
+  viewing.value = { key, state: 'loading' }
+  let op: OpResult
+  try {
+    op = await submitOp('KV_GET', { key })
+  } catch (error) {
+    if (seq !== viewSeq) return
+    viewing.value = { key, state: 'error', error: error instanceof Error ? error.message : String(error) }
+    return
+  }
+  if (seq !== viewSeq) return
+  if (opsOpen.value) void loadOps()
+  if (op.status === 'PENDING') {
+    viewing.value = { key, state: 'stalled' }
+    return
+  }
+  if (op.status !== 'DONE') {
+    viewing.value = { key, state: 'error', error: op.error ?? `read ${op.status.toLowerCase()}` }
+    return
+  }
+  const result = op.result as { found?: boolean; value?: string; valueBase64?: string; metadata?: unknown; expiresAtMs?: number }
+  if (result?.found === false) {
+    viewing.value = null
+    toasts.err(`Key ${key} no longer exists`)
+    removeLocally([key])
+    return
+  }
+  let bytes: Uint8Array
+  let text: string | null
+  if (typeof result?.valueBase64 === 'string') {
+    bytes = base64ToBytes(result.valueBase64)
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    } catch {
+      text = null
+    }
+  } else {
+    text = result?.value ?? ''
+    bytes = new TextEncoder().encode(text)
+  }
+  viewing.value = {
+    key,
+    state: 'ready',
+    text,
+    bytes,
+    base64: result?.valueBase64 ?? bytesToBase64(bytes),
+    metadata: result?.metadata,
+    hasMetadata: result?.metadata !== undefined,
+    expiresAtMs: result?.expiresAtMs,
+  }
+}
+function closeViewer() {
+  viewSeq++
+  viewing.value = null
+}
+/** valid JSON objects/arrays render pretty-printed; copy keeps the raw text */
+const prettyJson = computed(() => {
+  const text = viewing.value?.text
+  if (!text || !/^\s*[[{]/.test(text)) return null
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2)
+  } catch {
+    return null
+  }
+})
+async function copyText(text: string, what: string) {
+  await navigator.clipboard.writeText(text)
+  toasts.ok(`${what} copied`)
+}
+function downloadValue() {
+  const v = viewing.value
+  if (!v?.bytes) return
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([new Uint8Array(v.bytes)], { type: 'application/octet-stream' }))
+  link.download = v.key.split('/').pop() || 'value'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+/* add / edit key */
+const editorOpen = ref(false)
+const editMode = ref<'add' | 'edit'>('add')
 const addKey = ref('')
 const addValue = ref('')
 const ttl = ref('')
+const expiresAt = ref('')
 const metadata = ref('')
+const editorError = ref('')
+function toLocalInput(ms: number) {
+  const d = new Date(ms)
+  return new Date(ms - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+function openAdd() {
+  editMode.value = 'add'
+  addKey.value = ''
+  addValue.value = ''
+  ttl.value = ''
+  expiresAt.value = ''
+  metadata.value = ''
+  editorError.value = ''
+  editorOpen.value = true
+}
+function openEdit() {
+  const v = viewing.value
+  if (!v || v.state !== 'ready' || v.text === null) return
+  editMode.value = 'edit'
+  addKey.value = v.key
+  addValue.value = v.text ?? ''
+  ttl.value = ''
+  expiresAt.value = v.expiresAtMs ? toLocalInput(v.expiresAtMs) : ''
+  metadata.value = v.hasMetadata ? JSON.stringify(v.metadata, null, 2) : ''
+  editorError.value = ''
+  closeViewer()
+  editorOpen.value = true
+}
+const keyExists = computed(() => editMode.value === 'add' && keys.value.some((k) => k.name === addKey.value))
+async function submitEditor() {
+  editorError.value = ''
+  const key = addKey.value
+  if (!key.length) return
+  let meta: unknown
+  try {
+    if (metadata.value.trim()) meta = JSON.parse(metadata.value)
+  } catch {
+    editorError.value = 'Metadata must be valid JSON.'
+    return
+  }
+  const payload: Record<string, unknown> = { key, value: addValue.value, metadata: meta }
+  if (ttl.value && expiresAt.value) {
+    editorError.value = 'Choose a TTL or an absolute expiration, not both.'
+    return
+  }
+  if (ttl.value) {
+    const seconds = Number(ttl.value)
+    if (!Number.isInteger(seconds) || seconds < 60) {
+      editorError.value = 'TTL must be a whole number of seconds, at least 60.'
+      return
+    }
+    payload.expirationTtl = seconds
+  }
+  if (expiresAt.value) {
+    const at = Math.floor(new Date(expiresAt.value).getTime() / 1000)
+    if (!Number.isFinite(at) || at < Date.now() / 1000 + 60) {
+      editorError.value = 'Expiration must be at least 60 seconds in the future.'
+      return
+    }
+    payload.expiration = at
+  }
+  const op = await runOp(writeAction, 'Write', 'KV_PUT', payload)
+  if (!op) return
+  if (op.status === 'DONE') {
+    toasts.ok(`key ${key} written`)
+    editorOpen.value = false
+    await loadKeys()
+  } else if (op.status === 'PENDING') editorOpen.value = false
+  else editorError.value = op.error ?? `Write ${op.status.toLowerCase()}`
+}
+
+/* bulk write / delete from JSON */
 const bulkMode = ref<'write' | 'delete' | null>(null)
 const bulkText = ref('')
+const bulkError = ref('')
+const bulkFile = ref<HTMLInputElement | null>(null)
+function openBulk(mode: 'write' | 'delete') {
+  bulkText.value = ''
+  bulkError.value = ''
+  bulkMode.value = mode
+}
+async function chooseBulkFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  bulkText.value = await file.text()
+  bulkError.value = ''
+}
 async function submitBulk() {
+  bulkError.value = ''
   let items: unknown
-  try { items = JSON.parse(bulkText.value) } catch { useToasts().err('Enter a valid JSON array'); return }
-  if (!Array.isArray(items) || !items.length) { useToasts().err('Enter a nonempty array'); return }
+  try {
+    items = JSON.parse(bulkText.value)
+  } catch {
+    bulkError.value = 'Enter a valid JSON array.'
+    return
+  }
+  if (!Array.isArray(items) || !items.length) {
+    bulkError.value = 'Enter a nonempty JSON array.'
+    return
+  }
+  if (items.length > BULK_LIMIT) {
+    bulkError.value = `At most ${BULK_LIMIT} entries per batch.`
+    return
+  }
   const write = bulkMode.value === 'write'
-  const op = await runOp(write ? 'KV_BULK_PUT' : 'KV_BULK_DELETE', write ? { entries: items } : { keys: items })
-  if (op?.status === 'DONE') {
+  if (write && items.some((item) => (item as { base64?: unknown })?.base64 === true)) {
+    bulkError.value = 'Base64-encoded entries are not supported here; use UTF-8 text values.'
+    return
+  }
+  const op = await runOp(bulkAction, write ? 'Write' : 'Delete', write ? 'KV_BULK_PUT' : 'KV_BULK_DELETE', write ? { entries: items } : { keys: items })
+  if (!op) return
+  if (op.status === 'DONE') {
     const result = op.result as { stored?: number; deleted?: number }
-    useToasts().ok(write ? `${result.stored} keys written` : `${result.deleted} keys deleted`)
+    toasts.ok(write ? keyCount(result.stored ?? items.length, 'written') : keyCount(result.deleted ?? 0, 'deleted'))
     bulkMode.value = null
     bulkText.value = ''
-    await loadKeys()
-  } else if (op) useToasts().err(op.error ?? `Batch ${op.status}`)
+    if (write) await loadKeys()
+    else removeLocally(items.filter((k): k is string => typeof k === 'string'))
+  } else if (op.status === 'PENDING') bulkMode.value = null
+  else bulkError.value = op.error ?? `Batch ${op.status.toLowerCase()}`
 }
-async function submitAdd() {
-  if (!addKey.value.length) return
-  let meta: unknown
-  try { if (metadata.value.trim()) meta = JSON.parse(metadata.value) } catch { useToasts().err('Invalid metadata JSON'); return }
-  const op = await runOp('KV_PUT', { key: addKey.value, value: addValue.value, expirationTtl: ttl.value ? Number(ttl.value) : undefined, metadata: meta })
-  if (op?.status === 'DONE') {
-    useToasts().ok(`key ${addKey.value} written`)
-    addOpen.value = false
-    addKey.value = ''
-    addValue.value = ''
-    ttl.value = ''
-    metadata.value = ''
-    await loadKeys()
-  } else {
-    useToasts().err(`write ${op?.status ?? 'failed'}: ${op?.error ?? 'op did not complete (no cell?)'}`)
+
+/* delete one key (confirmed) — removed locally so loaded pages stay put */
+const confirmKey = ref<string | null>(null)
+async function submitDeleteKey() {
+  const key = confirmKey.value
+  if (!key) return
+  const op = await runOp(deleteAction, 'Delete', 'KV_DELETE', { key })
+  if (!op) return
+  confirmKey.value = null
+  if (op.status === 'DONE') {
+    toasts.ok(`key ${key} deleted`)
+    removeLocally([key])
   }
 }
 
-/* delete key */
-const deleting = ref<string | null>(null)
-async function deleteKey(key: string) {
-  deleting.value = key
-  const op = await runOp('KV_DELETE', { key })
-  deleting.value = null
-  if (op?.status === 'DONE') {
-    useToasts().ok(`key ${key} deleted`)
-    await loadKeys()
-  } else {
-    useToasts().err(`delete ${op?.status ?? 'failed'}: ${op?.error ?? 'op did not complete'}`)
-  }
-}
-
+/* namespace */
 async function copyId() {
   if (!ns.value) return
   await navigator.clipboard.writeText(ns.value.namespace_id)
-  useToasts().ok('namespace id copied')
+  toasts.ok('namespace id copied')
+}
+const confirmNsDelete = ref(false)
+async function submitNsDelete() {
+  const done = await nsDeleteAction.run(() => apiDeleteKv(activeCell.value, nsId.value), { success: 'namespace deleted' })
+  if (done !== undefined) {
+    confirmNsDelete.value = false
+    await router.push('/kv')
+  }
+}
+
+/* recent operations */
+interface RecentOp {
+  id: string
+  kind: string
+  status: string
+  error: string | null
+  createdAt: string
+}
+const opsOpen = ref(false)
+const recentOps = ref<RecentOp[]>([])
+const opsState = ref<'idle' | 'pending' | 'error'>('idle')
+const opsError = ref('')
+let opsSeq = 0
+async function loadOps() {
+  if (!activeCell.value) return
+  const seq = ++opsSeq
+  opsState.value = 'pending'
+  try {
+    const data = await consoleApi<{ ops: RecentOp[] }>(opsPath())
+    if (seq !== opsSeq) return
+    recentOps.value = data.ops ?? []
+    opsState.value = 'idle'
+  } catch (error) {
+    if (seq !== opsSeq) return
+    opsState.value = 'error'
+    opsError.value = error instanceof Error ? error.message : String(error)
+  }
+}
+function toggleOps(event: Event) {
+  opsOpen.value = (event.target as HTMLDetailsElement).open
+  if (opsOpen.value) void loadOps()
 }
 </script>
 
 <template><div class="wrap pg-kv" style="display: flex; flex-direction: column; gap: 18px">
-    <div v-if="notFound" style="padding: 30px 0">
+    <div v-if="nsState === 'notfound'" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Namespace not found</h1>
       <p class="muted" style="font-size: 13.5px">No KV namespace <span class="mono">{{ nsId }}</span> on this cell.</p>
       <NuxtLink to="/kv" style="color: var(--link); font-size: 13.5px">← Back to KV</NuxtLink>
     </div>
     <template v-else>
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+      <div style="min-width: 0">
         <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="kv" />KV namespace</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ ns?.title ?? nsId }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center">
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace; overflow-wrap: anywhere">{{ ns?.title ?? nsId }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
           <span class="mono">{{ nsId }}</span>
           <UiIconButton icon="copy" :size="12" label="Copy ID" style="width: 22px; height: 22px" @click="copyId" />
           <span v-if="ns">team <span class="mono" style="color: var(--t2)">{{ ns.team_id }}</span></span>
+          <span v-if="createdAt">created {{ createdAt }}</span>
         </p>
       </div>
-      <div style="display:flex;gap:8px">
-      <UiButton @click="bulkText = ''; bulkMode = 'write'">Bulk write</UiButton>
-      <UiButton @click="bulkText = ''; bulkMode = 'delete'">Bulk delete</UiButton>
-      <UiButton variant="primary" @click="addOpen = true"><UiIcon name="plus" />Add key</UiButton></div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap">
+        <UiButton :disabled="!ns" @click="confirmNsDelete = true"><UiIcon name="trash" :size="13" />Delete namespace</UiButton>
+        <UiButton :disabled="!ns" @click="openBulk('write')">Bulk write</UiButton>
+        <UiButton :disabled="!ns" @click="openBulk('delete')">Bulk delete</UiButton>
+        <UiButton variant="primary" :disabled="!ns" @click="openAdd"><UiIcon name="plus" />Add key</UiButton>
+      </div>
     </div>
 
     <p v-if="ns?.shared_storage === false" role="status">Legacy namespace. Worker bindings using the logical ID and this key browser use separate storage.</p>
     <section class="card" style="padding: 0">
-      <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
+      <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1); flex-wrap: wrap">
         <div class="inp" style="flex: 1; max-width: 360px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
           <UiIcon name="search" />
           <input v-model="prefix" type="search" placeholder="prefix filter…" aria-label="Filter keys by prefix" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" @keydown.enter="loadKeys()" />
         </div>
         <div style="flex: 1"></div>
-        <UiButton variant="secondary" size="sm" @click="loadKeys()"><UiIcon name="redo" :size="12" />Refresh</UiButton>
+        <UiButton v-if="selected.length" size="sm" :disabled="bulkAction.pending.value" @click="confirmSelected = true"><UiIcon name="trash" :size="12" />Delete selected ({{ selected.length }})</UiButton>
+        <UiButton variant="secondary" size="sm" :disabled="!ns" @click="loadKeys()"><UiIcon name="redo" :size="12" />Refresh</UiButton>
       </div>
       <table class="tbl">
-        <thead><tr><th>Key</th><th style="text-align: right">Size</th><th>Expiration</th><th style="width: 130px"></th></tr></thead>
+        <thead>
+          <tr>
+            <th style="width: 32px"><input type="checkbox" aria-label="Select all loaded keys" :checked="allSelected" :disabled="!keys.length" @change="toggleAll(($event.target as HTMLInputElement).checked)" /></th>
+            <th>Key</th><th>Metadata</th><th>Expiration</th><th style="width: 110px"></th>
+          </tr>
+        </thead>
         <tbody>
-          <UiSkeletonRows v-if="listState === 'pending'" :cols="4" :rows="3" label="Listing keys…" />
-          <tr v-else-if="listState === 'error'"><td colspan="4" style="padding: 16px; color: var(--err)">{{ listNote }}</td></tr>
-          <tr v-else-if="keys.length === 0 && !nextCursor"><td colspan="4" class="muted" style="padding: 16px">No keys{{ appliedPrefix ? ` with prefix "${appliedPrefix}"` : '' }}.</td></tr>
+          <tr v-if="nsState === 'error'">
+            <td colspan="5" style="padding: 16px; color: var(--err)">
+              Could not load the namespace: {{ nsError }}
+              <UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="resolveNs()">Retry</UiButton>
+            </td>
+          </tr>
+          <template v-else-if="!keys.length">
+            <UiSkeletonRows v-if="listState === 'pending'" :cols="5" :rows="3" label="Listing keys…" />
+            <tr v-else-if="listState === 'error' || listState === 'stalled'">
+              <td colspan="5" style="padding: 16px" :style="{ color: listState === 'error' ? 'var(--err)' : 'var(--t2)' }">
+                {{ listNote }}
+                <UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="retryList">Retry</UiButton>
+              </td>
+            </tr>
+            <tr v-else-if="!nextCursor"><td colspan="5" class="muted" style="padding: 16px">No keys{{ appliedPrefix ? ` with prefix "${appliedPrefix}"` : '' }}.</td></tr>
+          </template>
           <tr v-for="k in keys" :key="k.name">
-            <td><a href="#" class="row-link" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
-            <td class="num dim" style="text-align: right"><UiNum :value="k.bytes" kind="bytes" /></td>
-            <td class="sm">{{ k.expiration ? new Date(k.expiration * 1000).toLocaleString() : '—' }}</td>
+            <td><input type="checkbox" :aria-label="`Select ${k.name}`" :checked="selected.includes(k.name)" @change="toggleKey(k.name, ($event.target as HTMLInputElement).checked)" /></td>
+            <td class="kv-key-cell"><a href="#" class="row-link" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
+            <td><span v-if="formatMetadata(k.metadata)" class="mt" :title="formatMetadata(k.metadata)!">{{ formatMetadata(k.metadata) }}</span><span v-else class="dim">—</span></td>
+            <td class="sm">{{ formatExpiration(k.expiration) }}</td>
             <td style="text-align: right">
-              <UiButton variant="secondary" size="sm" :disabled="deleting === k.name" @click="deleteKey(k.name)">{{ deleting === k.name ? 'Deleting…' : 'Delete' }}</UiButton>
+              <UiButton variant="secondary" size="sm" :disabled="deleteAction.pending.value" @click="confirmKey = k.name">Delete</UiButton>
             </td>
           </tr>
         </tbody>
       </table>
-      <UiButton v-if="nextCursor" :disabled="listState === 'pending'" @click="loadKeys(true)">Load more keys</UiButton>
+      <div v-if="keys.length && (nextCursor || listState !== 'idle')" class="kv-list-foot">
+        <span v-if="listState === 'error' || listState === 'stalled'" :style="{ color: listState === 'error' ? 'var(--err)' : 'var(--t2)' }">{{ listNote }}</span>
+        <UiButton v-if="listState === 'error' || listState === 'stalled'" variant="secondary" size="sm" @click="retryList">Retry</UiButton>
+        <UiButton v-else-if="nextCursor" :disabled="listState === 'pending'" :aria-busy="listState === 'pending'" @click="loadKeys(true)">Load more keys</UiButton>
+        <span v-if="listState === 'pending'" class="muted">Loading…</span>
+      </div>
     </section>
 
-    <!-- key viewer drawer -->
-    <UiDialog :open="viewing" width="520px" @close="viewing = null">
-      <div v-if="viewing" class="dlg-h"><span class="mono">{{ viewing.key }}</span></div>
-          <div class="dlg-body">
-            <pre class="dlg-pre mono">{{ viewing!.value }}</pre>
-            <dl v-if="viewing!.expiresAtMs || viewing!.metadata !== undefined" class="dlg-meta">
-              <template v-if="viewing!.expiresAtMs"><dt>Expires</dt><dd>{{ new Date(viewing!.expiresAtMs).toLocaleString() }}</dd></template>
-              <template v-if="viewing!.metadata !== undefined"><dt>Metadata</dt><dd><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ JSON.stringify(viewing!.metadata, null, 2) }}</pre></dd></template>
-            </dl>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="viewing = null">Close</UiButton>
-            </div>
-          </div>
+    <details class="card kv-ops" @toggle="toggleOps">
+      <summary>Recent operations</summary>
+      <div class="kv-ops-body">
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 8px">
+          <UiButton variant="secondary" size="sm" :disabled="opsState === 'pending'" @click="loadOps()"><UiIcon name="redo" :size="12" />Refresh</UiButton>
+        </div>
+        <p v-if="opsState === 'error'" style="color: var(--err); margin: 0">{{ opsError }}</p>
+        <p v-else-if="opsState === 'pending' && !recentOps.length" class="muted" style="margin: 0">Loading…</p>
+        <p v-else-if="!recentOps.length" class="muted" style="margin: 0">No operations yet.</p>
+        <table v-else class="tbl">
+          <thead><tr><th>Operation</th><th>Status</th><th>Submitted</th><th>Error</th></tr></thead>
+          <tbody>
+            <tr v-for="o in recentOps" :key="o.id">
+              <td class="mono sm">{{ o.kind }}</td>
+              <td class="sm" :style="{ color: o.status === 'DONE' ? 'var(--ok)' : o.status === 'PENDING' ? 'var(--t2)' : 'var(--err)' }">{{ o.status }}</td>
+              <td class="sm">{{ new Date(o.createdAt).toLocaleString() }}</td>
+              <td class="sm" style="overflow-wrap: anywhere">{{ o.error ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+
+    <!-- key viewer -->
+    <UiDialog :open="viewing" :label="viewing ? `Key ${viewing.key}` : undefined" width="560px" @close="closeViewer">
+      <template #title><span class="mono kv-key-title">{{ viewing?.key }}</span></template>
+      <div v-if="viewing" class="dlg-body">
+        <p v-if="viewing.state === 'loading'" class="muted" role="status" style="margin: 0">Reading value…</p>
+        <p v-else-if="viewing.state === 'stalled'" role="status" style="margin: 0; color: var(--t2)">The read was submitted but is still running on the cell. Try again shortly.</p>
+        <p v-else-if="viewing.state === 'error'" style="margin: 0; color: var(--err)">{{ viewing.error }}</p>
+        <template v-else>
+          <p v-if="viewing.text === null" class="dlg-hint" style="margin: 0">Binary, <UiNum :value="viewing.bytes?.length" kind="bytes" /> — not valid UTF-8 text.</p>
+          <template v-else>
+            <p v-if="prettyJson" class="dlg-hint" style="margin: 0">JSON, formatted for display</p>
+            <pre class="dlg-pre mono" aria-label="Value">{{ prettyJson ?? viewing.text }}</pre>
+          </template>
+          <dl class="dlg-meta">
+            <dt>Size</dt><dd><UiNum :value="viewing.bytes?.length" kind="bytes" /></dd>
+            <dt>Expires</dt><dd>{{ viewing.expiresAtMs ? new Date(viewing.expiresAtMs).toLocaleString() : 'Never' }}</dd>
+            <template v-if="viewing.hasMetadata"><dt>Metadata</dt><dd><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ JSON.stringify(viewing.metadata, null, 2) }}</pre></dd></template>
+          </dl>
+        </template>
+        <div class="dlg-acts" style="flex-wrap: wrap">
+          <UiButton v-if="viewing.state === 'stalled' || viewing.state === 'error'" variant="secondary" @click="viewKey(viewing.key)">Retry</UiButton>
+          <template v-if="viewing.state === 'ready'">
+            <UiButton v-if="viewing.text !== null" variant="secondary" @click="copyText(viewing.text!, 'value')"><UiIcon name="copy" :size="13" />Copy value</UiButton>
+            <template v-else>
+              <UiButton variant="secondary" @click="copyText(viewing.base64!, 'base64 value')"><UiIcon name="copy" :size="13" />Copy base64</UiButton>
+              <UiButton variant="secondary" @click="downloadValue"><UiIcon name="download" :size="13" />Download</UiButton>
+            </template>
+            <UiButton v-if="viewing.text !== null" variant="secondary" @click="openEdit">Edit</UiButton>
+          </template>
+          <UiButton variant="secondary" @click="closeViewer">Close</UiButton>
+        </div>
+      </div>
     </UiDialog>
 
-    <UiDialog :open="bulkMode" width="520px" @close="bulkMode = null">
+    <UiDialog :open="bulkMode" :label="bulkMode === 'write' ? 'Write keys' : 'Delete keys'" width="520px" @close="bulkMode = null">
       <template #title>{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</template>
       <form class="dlg-body" @submit.prevent="submitBulk">
-            <label>{{ bulkMode === 'write' ? 'Entries (JSON)' : 'Keys to delete (JSON)' }}
-              <textarea v-model="bulkText" class="inp mono" rows="8" required :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" />
-            </label>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="bulkMode = null">Cancel</UiButton>
-              <UiButton type="submit" variant="primary" :disabled="action.pending.value">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</UiButton>
-            </div>
-          </form>
+        <label>{{ bulkMode === 'write' ? 'Entries (JSON)' : 'Keys to delete (JSON)' }}
+          <textarea v-model="bulkText" class="inp mono" rows="8" required :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" />
+        </label>
+        <div style="display: flex; gap: 8px; align-items: center">
+          <input ref="bulkFile" type="file" accept=".json,application/json" hidden @change="chooseBulkFile" />
+          <UiButton variant="secondary" type="button" size="sm" @click="bulkFile?.click()">Load from .json file</UiButton>
+          <span class="dlg-hint">Up to {{ BULK_LIMIT }} entries.</span>
+        </div>
+        <p v-if="bulkError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ bulkError }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" @click="bulkMode = null">Cancel</UiButton>
+          <UiButton type="submit" variant="primary" :disabled="bulkAction.pending.value">{{ bulkMode === 'write' ? 'Write keys' : 'Delete keys' }}</UiButton>
+        </div>
+      </form>
     </UiDialog>
-    <!-- add key dialog -->
-    <UiDialog :open="addOpen" width="480px" @close="addOpen = false">
-      <template #title>Add key</template>
-      <form class="dlg-body" @submit.prevent="submitAdd">
-            <label>Key <input v-model="addKey" required placeholder="key name" autofocus class="inp mono" /></label>
-            <label>Value <textarea v-model="addValue" placeholder="value" rows="6" class="inp mono" /></label>
-            <label>TTL (seconds) <input v-model="ttl" type="number" min="60" step="1" class="inp" placeholder="No expiry"></label>
-            <label>Metadata (JSON) <textarea v-model="metadata" class="inp mono" rows="2" placeholder='{"owner": "team-a"}' /></label>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" @click="addOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value">Write key</UiButton>
-            </div>
-          </form>
+
+    <!-- add / edit key dialog -->
+    <UiDialog :open="editorOpen" :label="editMode === 'edit' ? 'Edit key' : 'Add key'" width="480px" @close="editorOpen = false">
+      <template #title>{{ editMode === 'edit' ? 'Edit key' : 'Add key' }}</template>
+      <form class="dlg-body" @submit.prevent="submitEditor">
+        <label>Key <input v-model="addKey" required placeholder="key name" autofocus class="inp mono" :readonly="editMode === 'edit'" /></label>
+        <p v-if="keyExists" class="dlg-hint" role="status" style="margin: 0; color: var(--warn, var(--t2))">A key with this name already exists — writing replaces its value, metadata and expiration.</p>
+        <p v-else-if="editMode === 'edit'" class="dlg-hint" style="margin: 0">Writing replaces the value, metadata and expiration.</p>
+        <label>Value <textarea v-model="addValue" placeholder="value" rows="6" class="inp mono" /></label>
+        <label>TTL (seconds) <input v-model="ttl" type="number" min="60" step="1" class="inp" placeholder="No expiry"></label>
+        <label>Expires at <input v-model="expiresAt" type="datetime-local" class="inp" aria-label="Expires at"></label>
+        <label>Metadata (JSON) <textarea v-model="metadata" class="inp mono" rows="2" placeholder='{"owner": "team-a"}' /></label>
+        <p v-if="editorError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ editorError }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" @click="editorOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="writeAction.pending.value">Write key</UiButton>
+        </div>
+      </form>
+    </UiDialog>
+
+    <!-- delete key confirm -->
+    <UiDialog :open="confirmKey" label="Delete key?" width="400px" alert @close="confirmKey = null">
+      <template #title>Delete key?</template>
+      <div class="dlg-body">
+        <p class="mono" style="font-size: 12.5px; margin: 0; word-break: break-all">{{ confirmKey }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="confirmKey = null">Cancel</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="deleteAction.pending.value" @click="submitDeleteKey">Delete</UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
+    <!-- delete selected confirm -->
+    <UiDialog :open="confirmSelected" width="400px" alert @close="confirmSelected = false">
+      <template #title>Delete {{ selected.length }} keys?</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">The selected keys are removed from this namespace. This cannot be undone.</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="confirmSelected = false">Cancel</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value" @click="submitDeleteSelected">Delete keys</UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
+    <!-- delete namespace confirm -->
+    <UiDialog :open="confirmNsDelete" width="400px" alert @close="confirmNsDelete = false">
+      <template #title>Delete {{ ns?.title ?? nsId }}?</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">All keys in the namespace are lost. This cannot be undone.</p>
+        <p v-if="nsDeleteAction.error.value" style="color: var(--err); font-size: 12.5px; margin: 0">{{ nsDeleteAction.error.value }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="confirmNsDelete = false">Cancel</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="nsDeleteAction.pending.value" @click="submitNsDelete">Delete namespace</UiButton>
+        </div>
+      </div>
     </UiDialog>
     </template>
   </div></template>
+
+<style scoped>
+.kv-key-cell {
+  max-width: 420px;
+  overflow-wrap: anywhere;
+}
+.kv-key-title {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.kv-list-foot {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 14px;
+  border-top: 1px solid var(--b1);
+  font-size: 13px;
+}
+.kv-ops {
+  padding: 0;
+}
+.kv-ops > summary {
+  cursor: pointer;
+  padding: 12px 14px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.kv-ops-body {
+  padding: 0 14px 14px;
+}
+</style>
