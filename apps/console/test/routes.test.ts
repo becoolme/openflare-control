@@ -26,6 +26,7 @@ const PAGE_FOR: Record<string, string> = {
   '/api-keys': 'api-keys.vue',
   '/settings': 'settings.vue',
   '/binding-resources': 'binding-resources.vue',
+  '/browser-run': 'browser-run.vue',
   '/storage': 'storage.vue',
   '/kit/api': 'kit/api.vue',
   '/workers/x/logs': 'workers/[name]/logs.vue',

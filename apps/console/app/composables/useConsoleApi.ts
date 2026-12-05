@@ -264,6 +264,64 @@ export interface ServiceCatalog {
   }[]
 }
 
+export interface BrowserRunBindingInfo {
+  name: string
+  resourceId: string
+}
+
+export interface BrowserRunWorkerInfo {
+  workerId: string
+  teamId: string
+  name: string
+  compatibilityDate: string
+  activeVersionId: string
+  hostnames: string[]
+  bindings: BrowserRunBindingInfo[]
+}
+
+export interface BrowserRunSupportInfo {
+  status: 'supported' | 'unavailable' | 'unsupported'
+  note: string
+}
+
+export interface BrowserRunOverview {
+  cellId: string
+  capability: boolean
+  capabilitiesKnown: boolean
+  engine: string
+  bindingResourceId: string
+  runnerName: string
+  totals: { workers: number; bindings: number }
+  workers: BrowserRunWorkerInfo[]
+  support: {
+    browserSessions: BrowserRunSupportInfo
+    quickActions: BrowserRunSupportInfo
+    runs: BrowserRunSupportInfo
+    liveSessions: BrowserRunSupportInfo
+  }
+}
+
+export interface BrowserRunListItem {
+  id: string
+  status: string
+  action: string | null
+  runner: string
+  host: string | null
+  input: { type: 'url'; url: string } | { type: 'html'; bytes: number } | null
+  result: { contentType: string | null; encoding: string | null; bytes: number } | null
+  error: string | null
+  createdAt: string
+  expiresAt: string | null
+}
+
+export interface BrowserRunQuickActionResult {
+  ok?: boolean
+  action?: string
+  contentType?: string
+  encoding?: string
+  body?: string
+}
+
 export interface WorkerMetricsInfo {
   workerId: string
   requests: number
@@ -768,6 +826,54 @@ export interface GitImportInput {
   installCommand?: string
   buildCommand?: string
 }
+
+export function apiGetBrowserRun(cell: string) {
+  return consoleApi<BrowserRunOverview>(`/api/v1/cells/${enc(cell)}/browser-run`)
+}
+
+export function apiSetBrowserBinding(
+  cell: string,
+  teamId: string,
+  name: string,
+  input: { action: 'upsert' | 'remove'; name?: string; activate?: boolean; publish?: boolean }
+) {
+  return consoleApi<{
+    created: boolean
+    activated: boolean
+    revision: number | null
+    changed: boolean
+    browserBinding: { name: string; type: 'BROWSER'; resourceId: string } | null
+  }>(`/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/workers/${enc(name)}/browser-binding`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function apiProvisionBrowserRunRunner(cell: string, teamId: string) {
+  return consoleApi<{ workerId: string; host: string; versionId: string; revision: number | null }>(
+    `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/browser-run/runner`,
+    { method: 'POST', body: {} }
+  )
+}
+
+export function apiListBrowserRuns(cell: string, teamId: string) {
+  return consoleApi<{ scope: string; runs: BrowserRunListItem[] }>(
+    `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/browser-run/runs`
+  )
+}
+
+export function apiRunBrowserQuickAction(
+  cell: string,
+  teamId: string,
+  action: 'content' | 'screenshot' | 'pdf',
+  input: Record<string, unknown>
+) {
+  return consoleApi<{ opId: string; channel: 'cell'; action: string; runner: string }>(
+    `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/browser-run/quick-actions/${enc(action)}`,
+    { method: 'POST', body: { input } }
+  )
+}
+
 export function apiCreateWorker(
   cell: string,
   teamId: string,
@@ -958,6 +1064,7 @@ export interface WorkerDetail {
   cache: { enabled: boolean } | null
   secretKeys: string[]
   hostnames: WorkerHostname[]
+  bindings: BindingInfo[]
   queueConsumers: unknown[]
   tailConsumers: string[]
 }
