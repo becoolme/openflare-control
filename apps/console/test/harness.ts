@@ -17,6 +17,8 @@ import { createPlaneStore } from '../../plane/src/store.js'
 import { resolvePlaneSigningKey } from '../../plane/src/signing.js'
 // @ts-expect-error -- same
 import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
+// @ts-expect-error -- same
+import { testMetricsStore } from '../../plane/src/metrics/testing.js'
 
 export const TOKEN = 'console-e2e-admin-token-000000000001'
 export const PASSWORD = 'console-e2e-password'
@@ -77,6 +79,7 @@ export async function bootHarness(git?: {
     adminToken: TOKEN,
     secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
     signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
+    metrics: testMetricsStore(),
     // Mirror the one-click deployment: worker creation auto-attaches
     // `<name>.<domain>` as the MANAGED hostname the console renders.
     defaultWorkerDomain: 'workers.example.com',
