@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import type { R2StatsInfo } from '~/composables/useConsoleApi'
-const props = defineProps<{ cell: string; bucket: string }>()
+const props = defineProps<{
+  cell: string
+  bucket: string
+  /** Epoch ms of the last object write/delete made from the page. A sample
+   *  taken before it no longer reflects the bucket. */
+  changedAt?: number
+}>()
 const path = computed(
   () =>
     '/api/v1/cells/' +
@@ -26,6 +32,20 @@ async function load(scan: boolean) {
   }
 }
 onMounted(() => load(false))
+/* A write/delete from the page makes the current sample stale until a newer
+ * one arrives. Remember which sample was showing at the change and compare
+ * server timestamps only with each other, so client clock skew can't hide
+ * or fake the note. */
+const sampleAtChange = ref<string | null>(null)
+watch(
+  () => props.changedAt,
+  (at) => {
+    if (at) sampleAtChange.value = stats.value?.sampledAt ?? null
+  }
+)
+const outdated = computed(
+  () => !!sampleAtChange.value && stats.value?.sampledAt === sampleAtChange.value
+)
 </script>
 
 <template>
@@ -47,6 +67,9 @@ onMounted(() => load(false))
         <UiBadge v-if="stats.stale" tone="warn">Stale</UiBadge>
       </p>
       <p v-else class="pnl-empty">No sample yet</p>
+      <p v-if="outdated && !busy" role="status" class="pnl-note"
+        >Objects changed since this sample — scan the bucket to update it.</p
+      >
       <p v-if="stats.pending" role="status" class="pnl-note">Scan pending on cell</p>
       <p class="pnl-note"
         >Management operations · 24h · Class A <UiNum :value="stats.classAOps" /> · Class B
