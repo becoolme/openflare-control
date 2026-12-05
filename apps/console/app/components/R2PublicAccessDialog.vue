@@ -89,6 +89,9 @@ async function removeDomain(hostname: string) {
       </label>
       <div class="domain-panel">
         <div class="domain-title">Domains</div>
+        <div v-if="!current.public_access && current.domains?.length" class="muted domain-hint">
+          Domains serve objects only while public access is on.
+        </div>
         <div v-if="!current.domains?.length" class="muted domain-empty">No domains attached.</div>
         <div v-for="d in current.domains ?? []" :key="d" class="domain-row">
           <span class="mono domain-name">{{ d }}</span>
@@ -125,6 +128,10 @@ async function removeDomain(hostname: string) {
   color: var(--t2);
   font-size: 12.5px;
   font-weight: 500;
+}
+.domain-hint {
+  margin-bottom: 6px;
+  font-size: 12.5px;
 }
 .domain-empty {
   padding: 6px 0;

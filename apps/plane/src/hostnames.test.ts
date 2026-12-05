@@ -75,6 +75,16 @@ describe('managed hostname invariant and reserved labels', () => {
     }
   )
 
+  it('accepts digits-only labels that a WHATWG host parser would read as IPv4', () => {
+    expect(validateManagedHostname('001.example.com', 'example.com')).toEqual({
+      hostname: '001.example.com',
+      label: '001',
+    })
+    expect(() => assertNotReservedLabel('123')).not.toThrow()
+    expect(parseReservedWorkerLabels('007')).toEqual(['007'])
+    expect(() => assertNotReservedLabel('1.2.3.4')).toThrowError(/single DNS label/)
+  })
+
   it('rejects default reserved labels at the worker boundary', () => {
     let error: unknown
     try {

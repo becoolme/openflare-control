@@ -199,7 +199,9 @@ async function submitBucketDelete() {
 
 const publicObjectLinks = computed(() => {
   const key = viewing.value?.key
-  if (!key) return []
+  // Domains only serve objects while the bucket's public-access Worker runs,
+  // so a link shown before that would 404.
+  if (!key || !bucketInfo.value?.public_access) return []
   return (bucketInfo.value?.domains ?? []).map((hostname) => ({
     hostname,
     url: publicR2ObjectUrl(hostname, key),
@@ -300,9 +302,7 @@ const crumbsPath = computed(() => {
             <p v-else class="dlg-hint">Binary object — no inline preview. Download it to inspect the contents.</p>
             <div v-if="publicObjectLinks.length" class="public-links">
               <div class="public-links-head">
-                <span>Public links</span>
-                <UiBadge v-if="bucketInfo?.public_access === false" tone="warn">public access disabled</UiBadge>
-              </div>
+                <span>Public links</span>              </div>
               <div v-for="link in publicObjectLinks" :key="link.url" class="public-link-row">
                 <a :href="link.url" target="_blank" rel="noopener" class="mono">{{ link.url }}</a>
                 <UiIconButton icon="copy" :size="13" :label="`Copy public URL for ${link.hostname}`" style="width: 24px; height: 24px; flex: none" @click="copy(link.url)" />
