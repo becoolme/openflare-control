@@ -325,6 +325,8 @@ async function main() {
     PLANE_SECRETS_KEY: SECRETS_KEY,
     PLANE_BUNDLE_DIR: bundleDir,
     PLANE_ASSET_DIR: assetDir,
+    // The default (/var/lib/openflare/plane-metrics) only exists in the image.
+    PLANE_METRICS_DIR: join(root, 'plane-metrics'),
     PLANE_DEFAULT_WORKER_DOMAIN: workerDomain,
   }
   const migrate = spawnSync('node', ['apps/plane/dist/migrate.js'], {
