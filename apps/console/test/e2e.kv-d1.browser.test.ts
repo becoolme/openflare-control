@@ -88,10 +88,13 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       return {
         status: 'DONE',
         result: {
+          // the real cell lists name + metadata + expiration (no sizes)
           keys: slice.map((name) => ({
             name,
-            bytes: Buffer.byteLength(store.get(name)!.value),
-            expiration: store.get(name)!.expirationTtl ? 1_900_000_000 : null,
+            ...(store.get(name)!.metadata !== undefined
+              ? { metadata: store.get(name)!.metadata }
+              : {}),
+            ...(store.get(name)!.expirationTtl ? { expiration: 1_900_000_000 } : {}),
           })),
           complete,
           cursor: complete ? null : String(start + size),
@@ -323,13 +326,20 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       namespaceId: physical,
     })
 
-    // list re-ran and renders the key with its size + expiration
+    // list re-ran and renders the key with its metadata + expiration
     const row = page
       .locator('tbody tr')
       .filter({ has: page.getByRole('link', { name: 'greeting' }) })
     await shown(row)
-    expect(await row.textContent()).toContain(`${Buffer.byteLength('hello kv ✓')} B`)
-    expect(await row.locator('td').nth(2).textContent()).not.toBe('—')
+    expect(await row.locator('td').nth(2).textContent()).toContain('"owner":"qa"')
+    expect(await row.locator('td').nth(3).textContent()).not.toBe('—')
+
+    // adding the same name again warns before overwriting
+    await page.getByRole('button', { name: 'Add key' }).click()
+    await dlg.getByPlaceholder('key name').fill('greeting')
+    await shown(dlg.getByText('A key with this name already exists', { exact: false }))
+    await dlg.getByRole('button', { name: 'Cancel' }).click()
+    await gone(dlg)
 
     // view the key: KV_GET round-trip shows value + metadata + expiry
     await page.getByRole('link', { name: 'greeting' }).click()
@@ -339,11 +349,40 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await shown(viewer.getByText('Expires', { exact: true }))
     const get = opsOf('KV_GET', (op) => op.payload.namespaceId === physical)
     expect(get.at(-1)!.payload).toEqual({ key: 'greeting', tenantId: team, namespaceId: physical })
+
+    // edit from the viewer: prefilled with value + metadata, writes a KV_PUT
+    await viewer.getByRole('button', { name: 'Edit' }).click()
+    const editor = page.getByRole('dialog', { name: 'Edit key' })
+    await shown(editor)
+    expect(await editor.getByPlaceholder('value').inputValue()).toBe('hello kv ✓')
+    expect(JSON.parse(await editor.getByLabel('Metadata (JSON)').inputValue())).toEqual({
+      owner: 'qa',
+      v: 2,
+    })
+    await editor.getByLabel('Expires at').fill('')
+    await editor.getByPlaceholder('value').fill('{"edited":true}')
+    await editor.getByRole('button', { name: 'Write key' }).click()
+    await shown(toast(page, 'key greeting written').last())
+    await gone(editor)
+    const edited = opsOf('KV_PUT', (op) => op.payload.namespaceId === physical)
+    expect(edited).toHaveLength(2)
+    expect(edited[1]!.payload).toMatchObject({
+      key: 'greeting',
+      valueBase64: Buffer.from('{"edited":true}').toString('base64'),
+      metadata: { owner: 'qa', v: 2 },
+    })
+
+    // JSON values are pretty-printed in the viewer
+    await page.getByRole('link', { name: 'greeting' }).click()
+    await shown(viewer.getByText('"edited": true'))
     await viewer.getByRole('button', { name: 'Close' }).click()
     await gone(viewer)
 
-    // delete the key from its row
-    await row.getByRole('button', { name: 'Delete' }).click()
+    // delete the key from its row, after confirming
+    await row.getByRole('button', { name: 'Delete greeting', exact: true }).click()
+    const confirm = page.getByRole('alertdialog')
+    await shown(confirm.getByText('Delete key?'))
+    await confirm.getByRole('button', { name: 'Delete' }).click()
     await shown(toast(page, 'key greeting deleted'))
     await gone(page.getByRole('link', { name: 'greeting' }))
     await shown(page.getByText('No keys.'))
@@ -416,6 +455,17 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     expect(
       opsOf('KV_BULK_DELETE', (op) => op.payload.namespaceId === physical)[0]!.payload
     ).toEqual({ keys: ['user:1', 'cfg:theme'], tenantId: team, namespaceId: physical })
+
+    // select rows + "Delete selected" goes through one KV_BULK_DELETE
+    await page.getByRole('checkbox', { name: 'Select user:2' }).check()
+    await page.getByRole('button', { name: 'Delete selected (1)' }).click()
+    const confirm = page.getByRole('alertdialog')
+    await confirm.getByRole('button', { name: 'Delete keys' }).click()
+    await shown(toast(page, '1 key deleted'))
+    await gone(page.getByRole('link', { name: 'user:2' }))
+    expect(
+      opsOf('KV_BULK_DELETE', (op) => op.payload.namespaceId === physical).at(-1)!.payload
+    ).toEqual({ keys: ['user:2'], tenantId: team, namespaceId: physical })
   }, 60_000)
 
   it('KV detail: load more pages with complete:false + cursor, Copy ID', async () => {

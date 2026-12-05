@@ -98,15 +98,14 @@ async function submitDelete() {
         <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
-        <thead><tr><th>Namespace</th><th>Team</th><th>Binding</th><th></th></tr></thead>
+        <thead><tr><th>Namespace</th><th>Team</th><th></th></tr></thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="4" />
-          <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
-          <tr v-else-if="filtered.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ items.length === 0 ? 'No KV namespaces — create one above.' : 'No matches.' }}</td></tr>
+          <UiSkeletonRows v-if="pending && !data" :cols="3" />
+          <tr v-else-if="error"><td colspan="3" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+          <tr v-else-if="filtered.length === 0"><td colspan="3" class="muted" style="padding: 18px">{{ items.length === 0 ? 'No KV namespaces — create one above.' : 'No matches.' }}</td></tr>
           <UiLinkRow v-for="n in filtered" :key="n.namespace_id" :to="`/kv/${encodeURIComponent(n.namespace_id)}`" @contextmenu="openRowMenu($event, n)">
             <td><div class="nm"><NuxtLink :to="`/kv/${encodeURIComponent(n.namespace_id)}`">{{ n.title }}</NuxtLink></div><div class="sm">{{ n.namespace_id }}</div></td>
             <td><span class="wk">{{ n.team_id }}</span></td>
-            <td class="sm mono">{{ (n as unknown as { binding?: object }).binding ? 1 : 0 ? 'bound' : '—' }}</td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" label="More" @click.stop="openRowMenu($event, n)" /></td>
           </UiLinkRow>
         </tbody>
