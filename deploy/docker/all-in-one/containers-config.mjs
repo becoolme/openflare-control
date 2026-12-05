@@ -122,9 +122,17 @@ export function cellIngressEndpoint(settings, env = process.env) {
 // `[standalone]` table whose `dir` is the runner delivery dir; it writes
 // assignment.json there and the runner writes status.json beside it. The
 // runner's per-port sockets live under STANDALONE_RUNTIME_DIR, which is also
-// vrt-host's default runtime_dir, so vrt-host.toml needs no new key.
+// vrt-host's default runtime_dir.
+//
+// Project gateway (container -> Worker, `<name>.internal` DNS): the runner
+// writes map.json into STANDALONE_GATEWAY_MAP_DIR, vrt-container-gateway
+// reads it; vrt-host binds one socket per tenant network under
+// STANDALONE_NETWORK_INGRESS_DIR (render.networkIngressDir) and the gateway
+// relays to it.
 export const STANDALONE_DELIVERY_DIR = '/run/openflare/standalone'
 export const STANDALONE_RUNTIME_DIR = '/run/openflare/containers'
+export const STANDALONE_GATEWAY_MAP_DIR = '/run/openflare/gateway'
+export const STANDALONE_NETWORK_INGRESS_DIR = '/run/openflare/network-ingress'
 
 // Resolve from cell-init's environment. Requires Containers: the overlay is
 // only ever layered on the containers overlay, and the runner shares its
@@ -140,7 +148,29 @@ export function standaloneSettings(env = process.env, containers = containersSet
   if (!containers.enabled) {
     fail('OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 requires OPENFLARE_ENABLE_CONTAINERS=1')
   }
-  return { enabled: true, deliveryDir: STANDALONE_DELIVERY_DIR, runtimeDir: STANDALONE_RUNTIME_DIR }
+  return {
+    enabled: true,
+    deliveryDir: STANDALONE_DELIVERY_DIR,
+    runtimeDir: STANDALONE_RUNTIME_DIR,
+    gatewayMapDir: STANDALONE_GATEWAY_MAP_DIR,
+    networkIngressDir: STANDALONE_NETWORK_INGRESS_DIR,
+  }
+}
+
+// vrt-host: per-network internal ingress for container -> Worker calls.
+// Runs after renderContainersVrtHost, so exactly one [render] table exists.
+export function renderStandaloneVrtHost(template, settings) {
+  if (!settings.enabled) return template
+  if (template.split('\n[render]\n').length !== 2) {
+    fail('vrt-host.toml template must contain exactly one [render] table')
+  }
+  if (/^networkIngressDir\s*=/m.test(template)) {
+    fail('vrt-host.toml template already sets networkIngressDir')
+  }
+  return template.replace(
+    '\n[render]\n',
+    `\n[render]\n# Standalone containers (opt-in, rendered by cell-init).\nnetworkIngressDir = "${settings.networkIngressDir}"\n`
+  )
 }
 
 export function renderStandaloneCellController(template, settings) {

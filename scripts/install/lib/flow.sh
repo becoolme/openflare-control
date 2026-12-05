@@ -56,9 +56,108 @@ INSTALLER_LOCK_DIR=''
 # signal. A clearly unrelated process means the lock is stale; an unreadable
 # or absent cmdline is ambiguous and must still fail closed rather than being
 # reclaimed from under a possibly-live installer.
+installer_lock_process_args_are_installer() {
+  (($# > 0)) || return 1
+  local argv0=$1 script_index=0 shell arg base
+
+  base=${argv0##*/}
+  case $base in
+    install.sh|openflare-installer)
+      return 0
+      ;;
+  esac
+
+  # A shebang execution normally appears as `bash /path/install.sh` in
+  # /proc/pid/cmdline; an explicit `bash scripts/install.sh` has the same
+  # shape. `/usr/bin/env bash /path/install.sh` is the equivalent env form.
+  # The script path must be the shell's immediate script operand. Accepting
+  # the string anywhere in argv would misclassify editors and inspection
+  # commands such as `vim install.sh` as lock holders.
+  case $base in
+    bash|sh)
+      script_index=2
+      ;;
+    env)
+      (($# >= 3)) || return 1
+      shell=$2
+      case ${shell##*/} in
+        bash|sh) ;;
+        *) return 1 ;;
+      esac
+      script_index=3
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+  (($# >= script_index)) || return 1
+
+  # Do not try to interpret the full shell option grammar. The supported
+  # installer entrypoints do not use shell options; anything else is not
+  # positive proof and remains foreign/ambiguous rather than being trusted.
+  arg=${!script_index}
+  [[ -n $arg ]] || return 1
+  case $arg in
+    -*)
+      return 1
+      ;;
+  esac
+  case ${arg##*/} in
+    install.sh|openflare-installer)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+# Conservative inverse of positive identification: shells (or env launching a
+# shell) may still be an installer even when their option grammar is outside
+# the small positive shape above. They must remain ambiguous rather than being
+# reclaimed as foreign. Only clearly non-shell processes are foreign evidence.
+installer_lock_process_args_could_be_installer() {
+  (($# > 0)) || return 1
+  case ${1##*/} in
+    install.sh|openflare-installer|bash|sh|env) return 0 ;;
+  esac
+  return 1
+}
+
+path_mtime_epoch() {
+  stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1" 2>/dev/null
+}
+
+installer_lock_mtime_epoch() {
+  local lockpath=$1
+  if [[ -f $lockpath/pid ]]; then
+    path_mtime_epoch "$lockpath/pid"
+  else
+    path_mtime_epoch "$lockpath"
+  fi
+}
+
+# Positive installer identity is still not enough when the lock predates the
+# process: a new installer can inherit the dead holder's pid. Compare coarse
+# ages with a one-second tolerance. Missing platform data never "proves"
+# reuse; it merely skips this extra signal and keeps the cmdline verdict.
+installer_lock_pid_started_after_lock() {
+  local pid=$1 lockpath=$2
+  local lock_mtime now lock_age elapsed
+  lock_mtime=$(installer_lock_mtime_epoch "$lockpath" 2>/dev/null) || return 1
+  [[ $lock_mtime =~ ^[0-9]+$ ]] || return 1
+  now=$(date +%s 2>/dev/null) || return 1
+  [[ $now =~ ^[0-9]+$ ]] || return 1
+  lock_age=$((now - lock_mtime))
+  ((lock_age >= 0)) || return 1
+  elapsed=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d '[:space:]') || return 1
+  [[ $elapsed =~ ^[0-9]+$ ]] || return 1
+  ((elapsed + 1 < lock_age))
+}
+
 installer_lock_pid_state() {
   local pid=$1
-  local cmdline
+  local lockpath=${2:-}
+  local arg
+  local -a argv=()
 
   [[ $pid =~ ^[0-9]+$ ]] || {
     printf 'stale'
@@ -72,22 +171,26 @@ installer_lock_pid_state() {
     printf 'ambiguous'
     return 0
   fi
-  if ! cmdline=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null); then
+  while IFS= read -r -d '' arg; do
+    argv+=("$arg")
+  done <"/proc/$pid/cmdline" 2>/dev/null
+  if ((${#argv[@]} == 0)); then
     printf 'ambiguous'
     return 0
   fi
-  if [[ -z $cmdline ]]; then
-    printf 'ambiguous'
-    return 0
-  fi
-  case $cmdline in
-    *install.sh*|*openflare-installer*)
-      printf 'installer'
-      ;;
-    *)
+  if ! installer_lock_process_args_are_installer "${argv[@]}"; then
+    if installer_lock_process_args_could_be_installer "${argv[@]}"; then
+      printf 'ambiguous'
+    else
       printf 'foreign'
-      ;;
-  esac
+    fi
+    return 0
+  fi
+  if [[ -n $lockpath ]] && installer_lock_pid_started_after_lock "$pid" "$lockpath"; then
+    printf 'reused'
+    return 0
+  fi
+  printf 'installer'
 }
 
 installer_lock_contention_or_die() {
@@ -103,6 +206,13 @@ installer_lock_contention_or_die() {
     ambiguous)
       die_input 'E_INSTALL_LOCK' "lock $lockpath names live pid $holder_pid, but /proc cannot verify whether that pid is an installer; failing closed. Inspect the pid and remove the lock only after verifying no installer is running$context"
       ;;
+    reused)
+      # The process is installer-shaped but started after the lock timestamp.
+      # That is strong evidence of pid reuse, not proof safe enough for
+      # deletion: wall-clock correction or an operator-copied lock can produce
+      # the same shape. Fail closed and make the human verify the holder.
+      die_input 'E_INSTALL_LOCK' "lock $lockpath predates installer-shaped pid $holder_pid, consistent with pid reuse; inspect the pid and remove the lock only after verifying no installer is running$context"
+      ;;
   esac
 }
 
@@ -112,6 +222,11 @@ installer_acquire_install_lock() {
   local holder_pid='' holder_state='' attempt
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    # Validate an existing root read-only before trusting it as the lock
+    # location. Creation remains forbidden in dry-run.
+    if [[ -e $OPENFLARE_CONFIG_ROOT || -L $OPENFLARE_CONFIG_ROOT ]]; then
+      validate_existing_exclusive_dir_or_die "$OPENFLARE_CONFIG_ROOT" 0700 'config root'
+    fi
     # Dry-run promises no host changes, and a mutation-free run has nothing
     # to protect: creating the config root or a lock file would itself break
     # that promise on a fresh host. The check stays read-only — a lock held
@@ -124,19 +239,17 @@ installer_acquire_install_lock() {
       holder_pid=$(cat "$lockpath" 2>/dev/null || printf '')
     fi
     if [[ -n $holder_pid ]]; then
-      holder_state=$(installer_lock_pid_state "$holder_pid")
+      holder_state=$(installer_lock_pid_state "$holder_pid" "$lockpath")
       installer_lock_contention_or_die "$lockpath" "$holder_pid" "$holder_state" '; the plan would otherwise observe state being rewritten concurrently'
     fi
     log_verbose 'dry-run: read-only install lock check complete'
     return 0
   fi
 
-  if ! mkdir -p -- "$OPENFLARE_CONFIG_ROOT" 2>/dev/null; then
-    # Permission problems surface with proper errors in prepare_config_layout;
-    # a lock we cannot create must not mask the real failure here.
-    log_verbose "install lock unavailable: cannot create $OPENFLARE_CONFIG_ROOT"
-    return 0
-  fi
+  # The lock lives inside the config root, so the same exclusivity contract
+  # applies before the lock file is written. A shared directory must fail here,
+  # not after the installer has already dropped a lock into it.
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0700 'config root'
 
   for attempt in 1 2; do
     # Atomic publish: the hard link creation is the single operation that both
@@ -161,7 +274,7 @@ installer_acquire_install_lock() {
       holder_pid=$(cat "$lockpath" 2>/dev/null || printf '')
     fi
     if [[ -n $holder_pid ]]; then
-      holder_state=$(installer_lock_pid_state "$holder_pid")
+      holder_state=$(installer_lock_pid_state "$holder_pid" "$lockpath")
       installer_lock_contention_or_die "$lockpath" "$holder_pid" "$holder_state" ''
       if [[ $holder_state == foreign ]]; then
         log_verbose "install lock at $lockpath names live non-installer pid $holder_pid; treating it as a stale pid-reuse artifact"
@@ -340,6 +453,7 @@ installer_main() {
     assert_full_install_integrations
   fi
   preflight_all
+  postgres_volume_recovery_guard_or_die
   installer_updater_exclusion_check
   detect_public_ipv4
   validate_public_ipv4_or_die "$OPENFLARE_PUBLIC_IPV4"
@@ -347,11 +461,11 @@ installer_main() {
   if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == configure || $INSTALLER_STAGE == install ]]; then
     cloudflare_zone_records_ssl_hook
   fi
-  if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == install ]]; then
-    dns_validation_hook
-  fi
-
   if [[ $INSTALLER_STAGE == preflight ]]; then
+    # Preflight never applies the traffic-bearing wildcard mutation. When
+    # --create-dns would create or update the wildcard later, propagation
+    # cannot be proven yet; exact host records that already exist are probed.
+    dns_validation_hook
     finish_stage preflight
   fi
 
@@ -370,6 +484,12 @@ installer_main() {
   fi
 
   render_traefik_configuration
-  compose_run_install_or_die
+  # Verify everything verifiable before the traffic-bearing mutation: exact
+  # release checkout happened above, and compose now proves the rendered model
+  # plus every required image can be pulled on this host.
+  compose_verify_runnability_or_die
+  cloudflare_apply_wildcard_plan_or_die
+  dns_validation_hook
+  compose_start_install_or_die
   print_install_summary
 }

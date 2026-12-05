@@ -173,6 +173,32 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     }
     await page.route(`${base}/web`, (route) => route.fulfill(json({ container })))
     await page.route(`${base}/web/vars`, (route) => route.fulfill(json({ vars: [] })))
+    await page.route(`${base}/web/logs?**`, (route) =>
+      route.fulfill(
+        json({
+          logs: [
+            {
+              id: '2',
+              bootId: 'ofc-web-1',
+              tsMs: 2000,
+              level: 'error',
+              kind: 'stderr',
+              message: 'boom',
+            },
+            {
+              id: '1',
+              bootId: 'ofc-web-1',
+              tsMs: 1000,
+              level: 'info',
+              kind: 'stdout',
+              message: 'listening on :8080',
+            },
+          ],
+          hasMore: false,
+          nextCursor: null,
+        })
+      )
+    )
     await page.route(`${base}/web/secrets`, (route) =>
       route.fulfill(json({ secrets: [{ key: 'TOKEN', asFile: true }] }))
     )
@@ -238,7 +264,8 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.getByRole('link', { name: 'Deployments', exact: true }).click()
     await expect.poll(() => page.locator('[data-deployment]').count(), T).toBe(2)
     await page.getByRole('link', { name: 'Logs', exact: true }).click()
-    await expect.poll(() => page.locator('[data-logs-placeholder]').count(), T).toBe(1)
+    await expect.poll(() => page.locator('[data-log-row]').count(), T).toBe(2)
+    expect(await page.locator('[data-log-row]').first().innerText()).toContain('boom')
     await page.context().close()
   })
 

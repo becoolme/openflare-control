@@ -378,10 +378,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       .toBe(true)
     const fullToken = (await page.locator('section code.mono').first().textContent())!.trim()
     expect(fullToken.length).toBeGreaterThan(20)
-    await page.getByRole('button', { name: 'copy', exact: true }).click()
+    await page.getByRole('button', { name: 'Copy', exact: true }).click()
     await expect.poll(() => page.getByRole('button', { name: 'copied' }).isVisible()).toBe(true)
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(fullToken)
-    await page.getByRole('button', { name: 'done', exact: true }).click()
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
     await expect
       .poll(() => page.getByText('Copy this key now — it will never be shown again').count())
       .toBe(0)
@@ -409,7 +409,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect
       .poll(() => page.getByText('Copy this key now — it will never be shown again').isVisible())
       .toBe(true)
-    await page.getByRole('button', { name: 'done', exact: true }).click()
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
 
     keys = await listKeys()
     const scoped = keys.find((k) => k.label === `scoped-${suffix}`)!

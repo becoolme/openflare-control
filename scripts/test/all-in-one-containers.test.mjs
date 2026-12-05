@@ -20,7 +20,10 @@ import {
   renderContainersCellController,
   renderContainersVrtHost,
   renderStandaloneCellController,
+  renderStandaloneVrtHost,
   STANDALONE_DELIVERY_DIR,
+  STANDALONE_GATEWAY_MAP_DIR,
+  STANDALONE_NETWORK_INGRESS_DIR,
   STANDALONE_RUNTIME_DIR,
   standaloneSettings,
   validDigestImageReference,
@@ -303,6 +306,7 @@ test('disabled Standalone leaves cell-controller.toml byte-identical', () => {
       renderStandaloneCellController(cellControllerTemplate, settings),
       cellControllerTemplate
     )
+    assert.equal(renderStandaloneVrtHost(vrtHostTemplate, settings), vrtHostTemplate)
   }
 })
 
@@ -315,6 +319,8 @@ test('enabled Standalone renders the [standalone] delivery dir', () => {
     enabled: true,
     deliveryDir: STANDALONE_DELIVERY_DIR,
     runtimeDir: STANDALONE_RUNTIME_DIR,
+    gatewayMapDir: STANDALONE_GATEWAY_MAP_DIR,
+    networkIngressDir: STANDALONE_NETWORK_INGRESS_DIR,
   })
   const containers = containersSettings(enabledEnv)
   const text = renderStandaloneCellController(
@@ -331,6 +337,26 @@ test('enabled Standalone renders the [standalone] delivery dir', () => {
     () => renderStandaloneCellController(text, settings),
     /already contains a \[standalone\] table/
   )
+})
+
+test('enabled Standalone renders vrt-host networkIngressDir', () => {
+  const settings = standaloneSettings({
+    ...enabledEnv,
+    OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1',
+  })
+  const containers = renderContainersVrtHost(vrtHostTemplate, containersSettings(enabledEnv))
+  const text = renderStandaloneVrtHost(containers, settings)
+  const rendered = parseToml(fillPlaceholders(text))
+  assert.equal(rendered.render.networkIngressDir, '/run/openflare/network-ingress')
+  const before = parseToml(fillPlaceholders(containers))
+  assert.deepEqual(
+    { ...rendered.render, networkIngressDir: undefined },
+    { ...before.render, networkIngressDir: undefined }
+  )
+  for (const key of Object.keys(before)) {
+    if (key !== 'render') assert.deepEqual(rendered[key], before[key], key)
+  }
+  assert.throws(() => renderStandaloneVrtHost(text, settings), /already sets networkIngressDir/)
 })
 
 test('Standalone requires Containers and a boolean flag', () => {
@@ -419,6 +445,46 @@ test(
       model.services['cell-init'].environment.OPENFLARE_ENABLE_STANDALONE_CONTAINERS,
       '1'
     )
+    assert.match(script, /--gateway-map-dir \/run\/openflare\/gateway/)
+    assert.deepEqual(runnerMounts['/run/openflare/gateway'], {
+      source: 'cell-standalone-gateway',
+      ro: false,
+    })
+    assert.deepEqual(mounts('vrt-host')['/run/openflare/network-ingress'], {
+      source: 'cell-standalone-network-ingress',
+      ro: false,
+    })
+
+    // Project gateway: host netns, only NET_BIND_SERVICE, read-only views of
+    // the map and the ingress sockets, no Docker socket.
+    const gateway = model.services['vrt-container-gateway']
+    assert.ok(gateway, 'gateway service present')
+    assert.equal(gateway.image, runner.image, 'ships in the agent image')
+    assert.equal(gateway.network_mode, 'host')
+    assert.deepEqual(gateway.cap_drop, ['ALL'])
+    assert.deepEqual(gateway.cap_add, ['NET_BIND_SERVICE'])
+    assert.equal(gateway.read_only, true)
+    assert.equal(gateway.user, '10001:10001')
+    assert.deepEqual(gateway.ports ?? [], [])
+    assert.equal(
+      (gateway.security_opt ?? []).some((o) => o.startsWith('no-new-privileges')),
+      false,
+      'no-new-privileges would disable the binary file capability'
+    )
+    assert.deepEqual(gateway.entrypoint, [
+      '/usr/local/bin/vrt-container-gateway',
+      '--map-dir',
+      '/run/openflare/gateway',
+      '--ingress-dir',
+      '/run/openflare/network-ingress',
+    ])
+    assert.deepEqual(mounts('vrt-container-gateway'), {
+      '/run/openflare/gateway': { source: 'cell-standalone-gateway', ro: true },
+      '/run/openflare/network-ingress': {
+        source: 'cell-standalone-network-ingress',
+        ro: true,
+      },
+    })
 
     for (const [name, service] of Object.entries(model.services)) {
       if (name === 'vrt-container-agent' || name === 'vrt-container-runner') continue
@@ -454,5 +520,6 @@ test('Containers overlay alone has no standalone runner', { skip: skipCompose },
   assert.equal(result.status, 0, result.stderr)
   const model = JSON.parse(result.stdout)
   assert.equal(model.services['vrt-container-runner'], undefined)
+  assert.equal(model.services['vrt-container-gateway'], undefined)
   assert.equal(model.volumes?.['cell-standalone'], undefined)
 })

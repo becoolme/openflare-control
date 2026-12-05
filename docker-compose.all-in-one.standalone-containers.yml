@@ -48,6 +48,19 @@
 #                               connecting to a unix socket needs no write
 #                               access to the mount, only to the socket inode.
 #   /run/vrt/render-inputs      read-only in the runner (cell-run volume).
+#   /run/openflare/gateway      runner writes map.json (0640); read-only in
+#                               vrt-container-gateway.
+#   /run/openflare/network-ingress
+#                               vrt-host [render] networkIngressDir: one
+#                               net-<hash>.sock (0660) per tenant network with
+#                               Workers; read-only in vrt-container-gateway.
+#
+# ---- Project gateway (design §5.3 / §8.9) --------------------------------
+#   vrt-container-gateway answers `<name>.internal` DNS on each environment
+#   bridge's gateway address (:53) and relays `http://<worker>.internal`
+#   (:80) to vrt-host's per-network socket. Host netns, uid 10001, only
+#   CAP_NET_BIND_SERVICE (file capability in the image, so no
+#   no-new-privileges here); no Docker socket, no firewall access.
 
 x-vrt-cell-standalone: &vrt-cell-standalone
   user: '${VRT_UID:-10001}:${VRT_GID:-10001}'
@@ -60,6 +73,8 @@ services:
     volumes:
       - cell-standalone:/run/openflare/standalone
       - cell-standalone-sockets:/run/openflare/containers
+      - cell-standalone-gateway:/run/openflare/gateway
+      - cell-standalone-network-ingress:/run/openflare/network-ingress
 
   # Rendered with a `[standalone]` section by cell-init (only with this
   # overlay), which is what makes it report capabilities.standaloneContainers.
@@ -72,6 +87,8 @@ services:
   vrt-host:
     volumes:
       - cell-standalone-sockets:/run/openflare/containers:ro
+      # Container -> Worker: vrt-host binds the per-network sockets here.
+      - cell-standalone-network-ingress:/run/openflare/network-ingress
 
   # The standalone container runtime. Same image as vrt-container-agent.
   # Host netns: it reconciles the DOCKER-USER firewall for the
@@ -91,6 +108,7 @@ services:
     volumes:
       - cell-standalone:/run/openflare/standalone
       - cell-standalone-sockets:/run/openflare/containers
+      - cell-standalone-gateway:/run/openflare/gateway
       - cell-run:/run/vrt:ro
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
@@ -112,8 +130,35 @@ services:
           --runtime-dir /run/openflare/containers \
           --docker-socket /var/run/docker.sock \
           --runtime "$$VRT_STANDALONE_RUNTIME" \
+          --gateway-map-dir /run/openflare/gateway \
           "$$@"
+
+  # Project gateway: per-environment `.internal` DNS and container -> Worker
+  # HTTP. Same image as the runner; reads only the runner's map and connects
+  # only to vrt-host's per-network sockets.
+  vrt-container-gateway:
+    <<: *vrt-cell-standalone
+    profiles: ['containers']
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.9.0}}
+    network_mode: host
+    cap_drop: ['ALL']
+    cap_add: ['NET_BIND_SERVICE']
+    read_only: true
+    volumes:
+      - cell-standalone-gateway:/run/openflare/gateway:ro
+      - cell-standalone-network-ingress:/run/openflare/network-ingress:ro
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
+    entrypoint:
+      - /usr/local/bin/vrt-container-gateway
+      - --map-dir
+      - /run/openflare/gateway
+      - --ingress-dir
+      - /run/openflare/network-ingress
 
 volumes:
   cell-standalone:
   cell-standalone-sockets:
+  cell-standalone-gateway:
+  cell-standalone-network-ingress:
