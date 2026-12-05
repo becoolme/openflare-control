@@ -226,13 +226,13 @@ async function runAdhoc() {
       <div class="sm dim" style="margin-bottom: 8px">
         Test <span class="mono">scheduled()</span> once with any expression — a manual run never consumes or blocks the automatic schedule.
       </div>
-      <form style="display: flex; align-items: center; gap: 8px" @submit.prevent="runAdhoc">
+      <form style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px" @submit.prevent="runAdhoc">
         <input
           v-model="adhocExpression"
           aria-label="Test cron expression"
           placeholder="cron expression, e.g. */5 * * * *"
-          class="mono sm"
-          style="flex: 0 1 320px; padding: 5px 8px"
+          class="mono"
+          style="flex: 0 1 320px"
         />
         <UiButton variant="secondary" size="sm" type="submit" :disabled="!adhocExpression.trim() || adhocBusy" :loading="adhocBusy">Run expression</UiButton>
       </form>

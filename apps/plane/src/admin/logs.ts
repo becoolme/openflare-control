@@ -16,7 +16,7 @@ const historyCursor = z
     const [time, id] = value.split(':')
     return logTime.safeParse(time).success && logId.safeParse(id).success
   })
-const logQuery = z
+export const logQuery = z
   .object({
     workerId: z.string().min(1).max(128).optional(),
     limit: z.coerce
@@ -37,44 +37,55 @@ const logQuery = z
   .refine((q) => q.since === undefined || q.until === undefined || q.since <= q.until)
   .refine((q) => q.before === undefined || q.afterId === undefined)
 
+export type LogQuery = z.infer<typeof logQuery>
+
+/** One page of plane_logs rows for a cell, optionally scoped to one worker id
+ * (workers use their own id; standalone containers use `ctr:<containerId>`). */
+export async function listLogs(
+  deps: AdminDeps,
+  cell: string,
+  owner: string | undefined,
+  q: LogQuery
+) {
+  const values: (string | number)[] = [cell]
+  const param = (value: string | number) => '$' + values.push(value)
+  const where = ['cell_id=$1']
+  if (owner) where.push(`worker_id=${param(owner)}`)
+  if (q.level) where.push(`level=${param(q.level)}`)
+  if (q.outcome) where.push(`outcome=${param(q.outcome)}`)
+  if (q.kind) where.push(`kind=${param(q.kind)}`)
+  if (q.q) where.push(`strpos(lower(message),lower(${param(q.q)}))>0`)
+  if (q.since !== undefined) where.push(`ts_ms>=${param(q.since)}`)
+  if (q.until !== undefined) where.push(`ts_ms<=${param(q.until)}`)
+  if (q.before) {
+    const [time, id] = q.before.split(':')
+    where.push(`(ts_ms,id)<(${param(time!)},${param(id!)})`)
+  }
+  if (q.afterId !== undefined) where.push(`id>${param(q.afterId)}`)
+  const sort = q.afterId !== undefined ? 'id asc' : 'ts_ms desc, id desc'
+  const list = await rows(
+    deps,
+    `select id, worker_id, boot_id, seq, ts_ms, level, kind, message, outcome, status, code, truncated
+       from plane_logs where ${where.join(' and ')} order by ${sort} limit ${param(q.limit + 1)}`,
+    values
+  )
+  const page = list.slice(0, q.limit)
+  const last = page.at(-1)
+  return {
+    logs: page.map((r) => ({ ...mapLog(r), id: String(r.id) })),
+    hasMore: list.length > page.length,
+    nextCursor:
+      q.afterId === undefined && list.length > page.length && last
+        ? `${last.ts_ms}:${last.id}`
+        : null,
+  }
+}
+
 export function registerLogs(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/logs', async (c) => {
     const q = parse(logQuery, c.req.query())
-    const values: (string | number)[] = [c.req.param('cellId')]
-    const param = (value: string | number) => '$' + values.push(value)
-    const where = ['cell_id=$1']
     const owner = c.get('workerToken')?.workerId ?? c.get('member')?.workerId ?? q.workerId
-    if (owner) where.push(`worker_id=${param(owner)}`)
-    if (q.level) where.push(`level=${param(q.level)}`)
-    if (q.outcome) where.push(`outcome=${param(q.outcome)}`)
-    if (q.kind) where.push(`kind=${param(q.kind)}`)
-    if (q.q) where.push(`strpos(lower(message),lower(${param(q.q)}))>0`)
-    if (q.since !== undefined) where.push(`ts_ms>=${param(q.since)}`)
-    if (q.until !== undefined) where.push(`ts_ms<=${param(q.until)}`)
-    if (q.before) {
-      const [time, id] = q.before.split(':')
-      where.push(`(ts_ms,id)<(${param(time!)},${param(id!)})`)
-    }
-    if (q.afterId !== undefined) where.push(`id>${param(q.afterId)}`)
-    const sort = q.afterId !== undefined ? 'id asc' : 'ts_ms desc, id desc'
-    const list = await rows(
-      deps,
-      `select id, worker_id, boot_id, seq, ts_ms, level, kind, message, outcome, status, code, truncated
-         from plane_logs where ${where.join(' and ')} order by ${sort} limit ${param(q.limit + 1)}`,
-      values
-    )
-    const page = list.slice(0, q.limit)
-    const last = page.at(-1)
-    return c.json({
-      data: {
-        logs: page.map((r) => ({ ...mapLog(r), id: String(r.id) })),
-        hasMore: list.length > page.length,
-        nextCursor:
-          q.afterId === undefined && list.length > page.length && last
-            ? `${last.ts_ms}:${last.id}`
-            : null,
-      },
-    })
+    return c.json({ data: await listLogs(deps, c.req.param('cellId'), owner, q) })
   })
 
   app.post('/api/v1/maintenance/prune', async (c) => {

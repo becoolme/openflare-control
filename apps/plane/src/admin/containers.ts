@@ -2,6 +2,7 @@ import type { Hono } from 'hono'
 import type { VrtContainerView } from 'openflare-control'
 import { VrtControlError } from 'openflare-control'
 import { type AdminDeps, rows } from './context.js'
+import { containerRuntimeOf } from '../containerStatus.js'
 
 /** Public projection of a container declaration. Registry credential refs are
  * names of plane-held secrets: only their presence is exposed. */
@@ -87,6 +88,10 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
               order by c.team_id, c.name`,
             [cell, team]
           )
+    const runtime = await containerRuntimeOf(
+      deps,
+      standalone.map((r) => String(r.container_id))
+    )
     const containers = [
       ...workerBacked,
       ...standalone.map((r) => {
@@ -101,6 +106,7 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
           hostnames: r.hostnames as Array<{ hostname: string; portName: string; status: string }>,
           projectName: String(r.project_name),
           environmentName: String(r.environment_name),
+          runtime: runtime.get(String(r.container_id)) ?? null,
           updatedAt: iso(r.updated_at),
         }
       }),

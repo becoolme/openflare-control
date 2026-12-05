@@ -46,7 +46,7 @@ function deny() {
   <div class="wrap" style="display: flex; flex-direction: column; gap: 20px; max-width: 560px">
     <div>
       <div class="gl" style="margin-bottom: 6px">Access</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Authorize the of CLI</h1>
+      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Authorize the <code class="mono">of</code> CLI</h1>
     </div>
     <section v-if="!valid" class="card" style="padding: 16px 18px; border-color: var(--err)">
       This link is not a valid CLI login request. Run <code class="mono">of login --browser</code> again.

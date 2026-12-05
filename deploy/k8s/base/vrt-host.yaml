@@ -465,6 +465,11 @@ spec:
               mountPath: /run/vrt
             - name: tmp
               mountPath: /tmp
+            # vrt-host's state PVC, read-only: [objstore] fs root
+            # /host-data/objstore is the host's /data/objstore (AE parquet).
+            - name: state
+              mountPath: /host-data
+              readOnly: true
       volumes:
         - name: state
           persistentVolumeClaim:
