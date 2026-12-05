@@ -4635,6 +4635,13 @@ test_install_lock_concurrency_and_stale_reclaim() {
     test_fail 'bash -c argv was misclassified as installer'; return 1; fi
   if [[ -r /proc/1/cmdline ]]; then
     sleep 20 & local foreign_pid=$!
+    # Until the forked child execs, its cmdline is still this bash test
+    # runner (which reads as possibly-installer); wait for the exec.
+    local exec_wait
+    for exec_wait in $(seq 1 50); do
+      [[ $(tr '\0' ' ' <"/proc/$foreign_pid/cmdline" 2>/dev/null) == sleep* ]] && break
+      sleep 0.1
+    done
     assert_eq foreign "$(installer_lock_pid_state "$foreign_pid")" 'sleep process is foreign' || return 1
     kill "$foreign_pid" 2>/dev/null || true
   else
