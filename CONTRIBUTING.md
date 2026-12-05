@@ -19,6 +19,8 @@ Requirements for a change:
   the Prisma and the Postgres implementations are held to the same contract.
   The reference plane's HTTP surface gets a route test in `apps/plane/src`.
 - **Formatting and lint.** `pnpm lint` and `pnpm format:check` must pass.
+  `pnpm install` sets up a husky pre-commit hook that runs eslint `--fix` and
+  Prettier on staged files (lint-staged), so most of this is fixed before CI.
 - **Portable boundary.** `packages/control/src` may import only `node:*`,
   `zod` and same-directory modules. `boundary.test.ts` enforces it; Prisma and
   platform path aliases belong outside.
