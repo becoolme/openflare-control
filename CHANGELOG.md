@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-05 — unreleased: metrics move to a SQLite store
+
+- Control-plane metrics (worker, tenant, cell, resource, host and container samples) are now kept in a SQLite store (`node:sqlite`, no new dependency) under `PLANE_METRICS_DIR` instead of Postgres. Reads are served from three tiers chosen by query span: raw up to 48h, 5-minute rollups up to 30d, 1-hour rollups beyond. Missing points come back as `null`, never as 0, and series beyond a bucket's cap fold into the entity label value `_overflow`. Existing API response shapes and console pages are unchanged. Postgres keeps only billing CPU (`plane_team_cpu_usage`) and alert state (`plane_metric_alerts`).
+- The all-in-one compose gains a `plane-metrics` volume mounted at `/var/lib/openflare/plane-metrics`. It is **not part of the backup set**: the data is derived, high-churn telemetry that refills from fresh cell reports after a restore, so backup-runner does not mount it.
+- `PLANE_METRICS_RETENTION_DAYS` is deprecated and has no effect; the plane logs a warning at startup when it is set. Retention is now per bucket (see below). History previously in `plane_cell_metrics` and `plane_resource_history` is not migrated and not read any more; those tables are kept in the schema for this release but are no longer written or read. Billing CPU history is backfilled into `plane_team_cpu_usage` once on upgrade.
+- New: the plane can sample its own host (`node=plane`, every 60s), cell reports may carry optional `host` and `containers` sections, and built-in metric alerts (disk, memory, silent cell, container memory) surface in the console. New console Hosts page and per-container metrics page; new `GET /api/v1/metrics/host` (master admin token only) and `GET /api/v1/metrics/alerts`. The report schema additions are all optional, so `OPENFLARE_CONTRACT_REV` is unchanged and older cells keep reporting.
+- New plane environment variables:
+  - `PLANE_METRICS_DIR` — store directory (all-in-one: `/var/lib/openflare/plane-metrics`).
+  - `PLANE_METRICS_MAINTAIN_MS` — rollup/retention/vacuum interval, default `300000` (minimum 1000).
+  - `PLANE_METRICS_<BUCKET>_RAW_HOURS`, `_5M_DAYS`, `_1H_DAYS`, `_MAX_SERIES`, `_MAX_BYTES` — per-bucket retention and caps; `<BUCKET>` is one of `WORKER`, `TENANT`, `CELL`, `RESOURCE`, `HOST`, `CONTAINER`. Defaults: raw 48h, 5m 30d, 1h 365d; max series 200000 for `WORKER`, 50000 for the others.
+  - `PLANE_HOST_METRICS` — `on` or `off`; all-in-one compose defaults to `off`.
+  - `PLANE_ALERT_DISK_RATIO` (default `0.9`), `PLANE_ALERT_DISK_FOR_MS` (`600000`), `PLANE_ALERT_MEM_RATIO` (free-memory ratio, `0.1`), `PLANE_ALERT_MEM_FOR_MS` (`600000`), `PLANE_ALERT_CELL_SILENT_PERIODS` (`3`), `PLANE_ALERT_CONTAINER_MEM_RATIO` (`0.95`), `PLANE_ALERT_CONTAINER_MEM_FOR_MS` (`300000`).
+
 ## 2026-12-05 — unreleased: contract pin carries standalone containers
 
 - Contract pin `OPENFLARE_CONTRACT_REV` advances to `f1f3855` (OpenFlare #272, #271, #273, #276). Cell images built from the pin now carry the standalone-containers protocol: signed `compute.desired` tenant `networks`/`standaloneContainers`, top-level `containerDeletions`, and the `standaloneContainers` ACK capability bit. They also carry `vrt-container-runner` (shipped in the `openflare-container-agent` image with its firewall tools), vrt-host container routes, and `containerService` bindings. Cells installed with `--enable-standalone-containers` now advertise the capability, so the plane's standalone container API is no longer gated with 409 `standalone_containers_unsupported` on them.
