@@ -151,7 +151,12 @@ async function waitForReady(cdp, sessionId, timeoutMs, expectNavigation = false)
   for (;;) {
     let state
     try {
-      state = await evaluate(cdp, sessionId, "location.href + '\\n' + document.readyState")
+      // This source is itself inside a TypeScript template literal. Four
+      // backslashes here become two in the deployed worker, so the CDP
+      // expression text still contains a backslash-n escape inside its
+      // single-quoted string literal. One fewer level lets the runner pass
+      // a raw newline to the engine, which is an unterminated JS string.
+      state = await evaluate(cdp, sessionId, "location.href + '\\\\n' + document.readyState")
     } catch {
       state = undefined
     }
