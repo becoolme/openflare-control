@@ -25,6 +25,7 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
   // Present only with the opt-in Standalone containers overlay
   // (OPENFLARE_ENABLE_STANDALONE_CONTAINERS).
   'vrt-container-runner',
+  'vrt-container-gateway',
 ])
 
 // Opt-in overlays layered over the base compose file. The env file is the

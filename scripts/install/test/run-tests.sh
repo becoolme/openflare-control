@@ -537,7 +537,8 @@ test_containers_inputs_env_and_compose() {
     return 1
   fi
   grep -Fq 'rm -f -- ctr-vrt-container-agent' "$log" && grep -Fq 'rm -f -- ctr-vrt-ingress-loopback' "$log" &&
-    grep -Fq 'rm -f -- ctr-vrt-container-runner' "$log" || {
+    grep -Fq 'rm -f -- ctr-vrt-container-runner' "$log" &&
+    grep -Fq 'rm -f -- ctr-vrt-container-gateway' "$log" || {
     test_fail "disabled containers services were not removed: $(cat "$log")"
     return 1
   }
@@ -566,8 +567,8 @@ test_containers_inputs_env_and_compose() {
     test_fail 'enabling containers errored while retiring plane-loopback'
     return 1
   fi
-  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-vrt-container-runner ' "$(cat "$log")" \
-    'enable removes only plane-loopback (and the runner while Standalone is off)' || return 1
+  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-vrt-container-runner \nrm -f -- ctr-vrt-container-gateway ' "$(cat "$log")" \
+    'enable removes only plane-loopback (and the runner + gateway while Standalone is off)' || return 1
   set_valid_inputs
 }
 
@@ -3719,8 +3720,8 @@ test_compose_feature_removal_and_traefik_recreate() {
     return 1
   fi
   # With containers on, the only removals are the retired plane-loopback and
-  # the Standalone runner (Standalone stays off).
-  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-vrt-container-runner' ]] || {
+  # the Standalone runner and gateway (Standalone stays off).
+  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-vrt-container-runner\nrm -f -- ctr-vrt-container-gateway' ]] || {
     test_fail "enabled feature containers were touched: $(cat "$log")"
     return 1
   }
