@@ -53,6 +53,13 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
   if (read && ['/api/v1/identity', '/api/v1/identity/workers'].includes(url.pathname)) return
   // The report query checks the current team grant in its own snapshot.
   if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(url.pathname)) return
+  // Team-scoped project surface: any grant reads, deployers write.
+  const projectPath = url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/projects(?:\/[^]*)?$/)
+  if (projectPath) {
+    const role = await teamRole(deps, member.login, projectPath[1]!)
+    if (role && (read || role === 'deployer')) return
+    throw new VrtControlError(403, 'Membership does not grant this operation')
+  }
   let cell: string | undefined
   let worker: string | undefined
   let deployer = false
@@ -89,6 +96,15 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
     }
   }
   throw new VrtControlError(403, 'Membership does not grant this operation')
+}
+
+async function teamRole(deps: AdminDeps, login: string, team: string): Promise<string | null> {
+  const [grant] = await rows(
+    deps,
+    'select role from plane_team_members where login=$1 and team_id=$2',
+    [login, team]
+  )
+  return grant ? String(grant.role) : null
 }
 
 export function registerMembers(app: Hono, deps: AdminDeps) {
