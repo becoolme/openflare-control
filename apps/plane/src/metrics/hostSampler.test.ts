@@ -49,7 +49,11 @@ describe('sampleHost', () => {
     expect(value(points, 'disk_total_bytes', '/')).toBe(1000)
     expect(value(points, 'disk_free_bytes', '/')).toBe(250)
     expect(points.some((p) => p.labels.mount === '/missing')).toBe(false)
-    expect(points.every((p) => p.labels.node === 'plane' && p.kind === 'gauge')).toBe(true)
+    expect(
+      points.every(
+        (p) => p.labels.node === 'plane' && p.labels.cell === 'plane' && p.kind === 'gauge'
+      )
+    ).toBe(true)
   })
 
   it('writes nothing on a non-linux platform', () => {

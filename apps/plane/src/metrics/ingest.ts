@@ -14,6 +14,10 @@ export interface BucketPoints {
 
 type Histogram = CellReport['pods'][number]['wakeSeconds']
 
+/** Cell clocks may run ahead; a host/container sample is never stored later
+ * than this past the plane's clock, so a bad clock cannot pin `latestTs`. */
+const MAX_CLOCK_SKEW_MS = 5 * 60_000
+
 class Points {
   readonly points: Point[] = []
   constructor(private readonly ts: number) {}
@@ -165,11 +169,13 @@ function resourcePoints(report: CellReport): Point[] {
   return points
 }
 
-function hostPoints(report: CellReport): Point[] {
+/** Host and container series carry `cell` so a cell delete clears them and two
+ * cells reporting the same node name stay apart. */
+function hostPoints(report: CellReport, now: number): Point[] {
   const host = report.host
   if (!host) return []
-  const out = new Points(host.sampledAtMs)
-  const labels = { node: host.node || report.cellId }
+  const out = new Points(Math.min(host.sampledAtMs, now + MAX_CLOCK_SKEW_MS))
+  const labels = { cell: report.cellId, node: host.node || report.cellId }
   out.add('cpu_usage_ratio', 'gauge', labels, host.cpuUsageRatio)
   out.add('mem_total_bytes', 'gauge', labels, host.memTotalBytes)
   out.add('mem_available_bytes', 'gauge', labels, host.memAvailableBytes)
@@ -182,10 +188,15 @@ function hostPoints(report: CellReport): Point[] {
   return out.points
 }
 
-function containerPoints(report: CellReport): Point[] {
-  const out = new Points(report.sampledAtMs)
+function containerPoints(report: CellReport, now: number): Point[] {
+  const out = new Points(Math.min(report.sampledAtMs, now + MAX_CLOCK_SKEW_MS))
   for (const c of report.containers ?? []) {
-    const labels = { container_id: c.containerId, team_id: c.teamId, instance: c.instance }
+    const labels = {
+      cell: report.cellId,
+      container_id: c.containerId,
+      team_id: c.teamId,
+      instance: c.instance,
+    }
     out.add('cpu_seconds', 'counter', labels, c.cpuSeconds)
     out.add('net_rx_bytes', 'counter', labels, c.netRxBytes)
     out.add('net_tx_bytes', 'counter', labels, c.netTxBytes)
@@ -197,15 +208,16 @@ function containerPoints(report: CellReport): Point[] {
   return out.points
 }
 
-/** Non-empty buckets only. */
-export function reportToPoints(report: CellReport): BucketPoints[] {
+/** Non-empty buckets only. `now` is the plane's clock, used to clamp
+ * host/container timestamps. */
+export function reportToPoints(report: CellReport, now = Date.now()): BucketPoints[] {
   const all: BucketPoints[] = [
     { bucket: 'worker', points: workerPoints(report) },
     { bucket: 'tenant', points: tenantPoints(report) },
     { bucket: 'cell', points: cellPoints(report) },
     { bucket: 'resource', points: resourcePoints(report) },
-    { bucket: 'host', points: hostPoints(report) },
-    { bucket: 'container', points: containerPoints(report) },
+    { bucket: 'host', points: hostPoints(report, now) },
+    { bucket: 'container', points: containerPoints(report, now) },
   ]
   return all.filter((b) => b.points.length > 0)
 }

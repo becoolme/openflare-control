@@ -190,7 +190,7 @@ function hostRule(
   const disk = rule === 'disk_full'
   const forMs = disk ? cfg.diskForMs : cfg.memForMs
   const from = now - forMs
-  const names = disk ? ['node', 'mount'] : ['node']
+  const names = disk ? ['cell', 'node', 'mount'] : ['cell', 'node']
   const [totalMetric, otherMetric] = disk
     ? ['disk_total_bytes', 'disk_free_bytes']
     : ['mem_total_bytes', 'mem_available_bytes']
@@ -209,13 +209,17 @@ function hostRule(
     const test = (t: number, o: number) =>
       t > 0 && (disk ? ratioOf(t, o) > cfg.diskRatio : ratioOf(t, o) < cfg.memRatio)
     const last = samples.pairs.at(-1)
-    const { node = '', mount = '' } = total.labels
+    const { cell = '', node = '', mount = '' } = total.labels
+    // A node named after its cell (the default, and the plane's own) keeps
+    // the plain `host:<node>` subject; otherwise the cell disambiguates.
+    const host = cell && cell !== node ? `${cell}/${node}` : node
     out.push({
       rule,
-      subject: disk ? `host:${node}:${mount}` : `host:${node}:mem`,
+      subject: disk ? `host:${host}:${mount}` : `host:${host}:mem`,
       teamId: null,
       firing: holds(from, samples, test),
       detail: {
+        ...(cell ? { cell } : {}),
         node,
         ...(disk ? { mount } : {}),
         threshold: disk ? cfg.diskRatio : cfg.memRatio,

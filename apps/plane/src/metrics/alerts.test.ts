@@ -145,6 +145,35 @@ describe('mem_low', () => {
   })
 })
 
+describe('host alerts across cells', () => {
+  it('evaluates the same node name in two cells separately', async () => {
+    const points: Point[] = []
+    for (let ts = NOW - 11 * MIN; ts <= NOW; ts += MIN) {
+      // Each cell alone is at 50% / 60% available; summed they would differ.
+      points.push(gauge('mem_total_bytes', { cell: 'c1', node: 'n1' }, ts, 1000))
+      points.push(gauge('mem_available_bytes', { cell: 'c1', node: 'n1' }, ts, 50))
+      points.push(gauge('mem_total_bytes', { cell: 'c2', node: 'n1' }, ts, 1000))
+      points.push(gauge('mem_available_bytes', { cell: 'c2', node: 'n1' }, ts, 600))
+    }
+    store.write('host', points)
+    const events = await evaluate()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ rule: 'mem_low', subject: 'host:c1/n1:mem' })
+    expect(events[0]!.detail).toMatchObject({ cell: 'c1', node: 'n1' })
+  })
+
+  it('keeps the plain subject when the node is named after its cell', async () => {
+    const points: Point[] = []
+    for (let ts = NOW - 11 * MIN; ts <= NOW; ts += MIN) {
+      points.push(gauge('mem_total_bytes', { cell: 'plane', node: 'plane' }, ts, 1000))
+      points.push(gauge('mem_available_bytes', { cell: 'plane', node: 'plane' }, ts, 50))
+    }
+    store.write('host', points)
+    const [event] = await evaluate()
+    expect(event).toMatchObject({ subject: 'host:plane:mem' })
+  })
+})
+
 describe('cell_silent', () => {
   const report = (cell: string, ts: number): Point => ({
     metric: 'launches_ready',

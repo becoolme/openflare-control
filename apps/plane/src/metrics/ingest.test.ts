@@ -230,7 +230,7 @@ describe('reportToPoints', () => {
       {
         metric: 'cpu_usage_ratio',
         kind: 'gauge',
-        labels: { node: 'node-a' },
+        labels: { cell: 'c1', node: 'node-a' },
         ts: host.sampledAtMs,
         value: 0.25,
       },
@@ -239,12 +239,12 @@ describe('reportToPoints', () => {
     expect(find(hostPoints, 'mem_available_bytes')[0]?.value).toBe(3_000)
     expect(find(hostPoints, 'load1')[0]?.value).toBe(1.5)
     expect(find(hostPoints, 'disk_total_bytes')).toMatchObject([
-      { labels: { node: 'node-a', mount: '/' }, value: 100 },
+      { labels: { cell: 'c1', node: 'node-a', mount: '/' }, value: 100 },
     ])
     expect(find(hostPoints, 'disk_free_bytes')[0]?.value).toBe(40)
 
     const ct = bucket(out, 'container')
-    const labels = { container_id: 'ct1', team_id: 't1', instance: 'i0' }
+    const labels = { cell: 'c1', container_id: 'ct1', team_id: 't1', instance: 'i0' }
     const expected: Array<[string, string, number]> = [
       ['cpu_seconds', 'counter', 1.5],
       ['net_rx_bytes', 'counter', 10],
@@ -258,6 +258,18 @@ describe('reportToPoints', () => {
     for (const [metric, kind, value] of expected) {
       expect(find(ct, metric)).toEqual([{ metric, kind, labels, ts: TS, value }])
     }
+  })
+
+  it('clamps future host and container timestamps to now plus 5 minutes', () => {
+    const now = TS - 60 * 60_000
+    const out = reportToPoints(report({ host, containers: [container] }), now)
+    const limit = now + 5 * 60_000
+    expect(new Set(bucket(out, 'host').map((p) => p.ts))).toEqual(new Set([limit]))
+    expect(new Set(bucket(out, 'container').map((p) => p.ts))).toEqual(new Set([limit]))
+    // Timestamps inside the skew are kept as reported.
+    const inSkew = reportToPoints(report({ host, containers: [container] }), TS)
+    expect(new Set(bucket(inSkew, 'host').map((p) => p.ts))).toEqual(new Set([host.sampledAtMs]))
+    expect(new Set(bucket(inSkew, 'container').map((p) => p.ts))).toEqual(new Set([TS]))
   })
 
   it('omits absent optional host and container fields', () => {
@@ -365,6 +377,9 @@ describe('cellReportSchema host/containers', () => {
       cellReportSchema.safeParse({ ...base, host: { ...host, cpuUsageRatio: 1.5 } }).success
     ).toBe(false)
     expect(
+      cellReportSchema.safeParse({ ...base, host: { ...host, sampledAtMs: -1 } }).success
+    ).toBe(false)
+    expect(
       cellReportSchema.safeParse({
         ...base,
         host: { ...host, disks: [{ mount: '/', totalBytes: 1, freeBytes: 1, foo: 1 }] },
@@ -406,6 +421,41 @@ describe('ingestCellReport', () => {
     expect(series?.points.reduce((n, p) => n + (p.v ?? 0), 0)).toBe(5)
     expect(store.latestTs('cell', { cell: 'c1' })).toBe(TS)
     expect(store.latestTs('host', { node: 'node-a' })).toBe(host.sampledAtMs)
+  })
+
+  it("deleting a cell's series clears its host and container series only", () => {
+    const of = (cellId: string) =>
+      report({
+        cellId,
+        pods: [pod('a')],
+        host,
+        containers: [{ ...container, containerId: cellId }],
+      })
+    ingestCellReport(store, of('c1'))
+    ingestCellReport(store, of('c2'))
+    // What cell delete does (admin/cells.ts).
+    for (const b of store.bucketNames()) store.deleteSeries(b, { cell: 'c1' })
+    expect(store.latestTs('host', { cell: 'c1' })).toBeNull()
+    expect(store.latestTs('container', { container_id: 'c1' })).toBeNull()
+    expect(store.latestTs('host', { cell: 'c2' })).toBe(host.sampledAtMs)
+    expect(store.latestTs('container', { container_id: 'c2' })).toBe(TS)
+  })
+
+  it('keeps two cells reporting the same node apart', () => {
+    ingestCellReport(store, report({ cellId: 'c1', host }))
+    ingestCellReport(store, report({ cellId: 'c2', host: { ...host, memTotalBytes: 2_000 } }))
+    const series = store.query('host', {
+      metric: 'mem_total_bytes',
+      match: { node: 'node-a' },
+      from: TS - 60_000,
+      to: TS + 60_000,
+      agg: 'last',
+      groupBy: ['cell', 'node'],
+    })
+    expect(series.map((s) => [s.labels.cell, s.points.find((p) => p.v !== null)?.v])).toEqual([
+      ['c1', 8_000],
+      ['c2', 2_000],
+    ])
   })
 
   it('uses the cell id as host node when the node is empty', () => {

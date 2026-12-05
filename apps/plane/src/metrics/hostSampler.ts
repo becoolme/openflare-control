@@ -66,7 +66,8 @@ export function sampleHost(
 ): { points: Point[]; cpu: CpuSample | null } {
   if (reader.platform !== 'linux') return { points: [], cpu: null }
   const points: Point[] = []
-  const labels = { node }
+  // The plane is its own "cell" so host series always carry a cell label.
+  const labels = { cell: 'plane', node }
   const gauge = (metric: string, l: Record<string, string>, value: number) => {
     if (Number.isFinite(value)) points.push({ metric, kind: 'gauge', labels: l, ts: 0, value })
   }

@@ -18,7 +18,8 @@ const hostQuery = z.object({
 
 const alertsQuery = z.object({ state: z.enum(['firing', 'all']).default('firing') })
 
-const byKey = (s: Series) => `${s.labels.node ?? ''}\u0000${s.labels.mount ?? ''}`
+const byKey = (s: Series) =>
+  `${s.labels.cell ?? ''}\u0000${s.labels.node ?? ''}\u0000${s.labels.mount ?? ''}`
 
 /** `1 - numerator / total`, null wherever either side is missing. */
 function ratioSeries(
@@ -73,7 +74,8 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
       from,
       to,
       ...(q.step ? { step: q.step } : {}),
-      groupBy: ['node', 'mount'],
+      // Per cell too: two cells reporting the same node name must not sum.
+      groupBy: ['cell', 'node', 'mount'],
     })
     const pick = (metric: string) => stored.filter((s) => s.metric === metric)
     const find = (list: Series[], like: Series) => list.find((s) => byKey(s) === byKey(like))

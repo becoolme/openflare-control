@@ -135,7 +135,7 @@ const resourcesSchema = z
 const hostSchema = z
   .object({
     node: z.string().min(1).max(128),
-    sampledAtMs: z.number().int(),
+    sampledAtMs: z.number().int().nonnegative(),
     cpuUsageRatio: z.number().min(0).max(1).optional(),
     memTotalBytes: count.optional(),
     memAvailableBytes: count.optional(),
