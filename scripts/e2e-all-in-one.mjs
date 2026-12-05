@@ -11,6 +11,7 @@ import { verifyWorkerCompatibility } from './verify-worker-compatibility.mjs'
 import { verifyJsonBindings } from './verify-json-bindings.mjs'
 import { verifyTemplateRouting } from './verify-template-routing.mjs'
 import { verifyQueueRoundtrip } from './verify-queue-roundtrip.mjs'
+import { verifyBrowserRun } from './verify-browser-run.mjs'
 import { verifyHyperdrive } from './verify-hyperdrive.mjs'
 import { verifyDurableObjects } from './verify-durable-objects.mjs'
 import { verifyCronWebSocket } from './verify-cron-websocket.mjs'
@@ -597,6 +598,7 @@ await verifyWorkerCompatibility({
   name: 'compat-' + suffix,
 })
 await verifyQueueRoundtrip({ api, waitFor, ingress, cell: CELL, team, name: 'q-' + suffix })
+await verifyBrowserRun({ api, waitFor, ingress, cell: CELL, team, name: 'br-' + suffix })
 await verifyHyperdrive({
   api,
   waitFor,
@@ -620,5 +622,5 @@ await verifyCronWebSocket({
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + hyperdrive sslmode matrix + durable objects storage/alarm durability + cron firing + websocket roundtrip + backup drill OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + cron firing + websocket roundtrip + backup drill OK'
 )

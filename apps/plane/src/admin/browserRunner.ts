@@ -151,7 +151,12 @@ async function waitForReady(cdp, sessionId, timeoutMs, expectNavigation = false)
   for (;;) {
     let state
     try {
-      state = await evaluate(cdp, sessionId, "location.href + '\\n' + document.readyState")
+      // This source is itself inside a TypeScript template literal. Four
+      // backslashes here become two in the deployed worker, so the CDP
+      // expression text still contains a backslash-n escape inside its
+      // single-quoted string literal. One fewer level lets the runner pass
+      // a raw newline to the engine, which is an unterminated JS string.
+      state = await evaluate(cdp, sessionId, "location.href + '\\\\n' + document.readyState")
     } catch {
       state = undefined
     }
@@ -269,7 +274,10 @@ export default {
     const url = new URL(request.url)
     if (url.pathname !== "/__openflare/browser-run") return json({ error: "not found" }, 404)
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405)
-    if (!env.BROWSER_RUN_TOKEN || request.headers.get("x-openflare-browser-run-token") !== env.BROWSER_RUN_TOKEN) {
+    const authorization = request.headers.get("authorization") || ""
+    const bearer = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : null
+    const presented = bearer || request.headers.get("x-openflare-browser-run-token")
+    if (!env.BROWSER_RUN_TOKEN || presented !== env.BROWSER_RUN_TOKEN) {
       return json({ error: "unauthorized" }, 401)
     }
     let body
