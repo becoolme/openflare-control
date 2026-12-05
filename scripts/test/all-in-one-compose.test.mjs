@@ -28,6 +28,10 @@ import {
   renderClientIpTemplate,
 } from '../../deploy/docker/all-in-one/client-ip-config.mjs'
 import {
+  renderScaleZeroTemplate,
+  scaleZeroTemplateValues,
+} from '../../deploy/docker/all-in-one/scale-zero-config.mjs'
+import {
   fileUsable,
   writeFileAtomic,
   writeOnce,
@@ -57,6 +61,8 @@ function writeFixture({
   gitDeploy = false,
   edgeMode = 'dns-only',
   trustedIps = '',
+  scaleZero = null,
+  scaleZeroIdleMs = null,
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-compose-test-'))
   const configRoot = join(dir, 'config-root')
@@ -100,6 +106,8 @@ function writeFixture({
     `OPENFLARE_CLOUDFLARE_EDGE_MODE=${edgeMode}`,
     `OPENFLARE_TRAEFIK_TRUSTED_IPS=${trustedIps}`,
   ]
+  if (scaleZero !== null) envLines.push(`OPENFLARE_SCALE_TO_ZERO=${scaleZero}`)
+  if (scaleZeroIdleMs !== null) envLines.push(`OPENFLARE_SCALE_TO_ZERO_IDLE_MS=${scaleZeroIdleMs}`)
   if (gitDeploy) {
     envLines.push(
       'OPENFLARE_ENABLE_GIT_DEPLOY=1',
@@ -155,11 +163,14 @@ test('vrt-host client-IP rendering matches the runtime edge-mode contract', () =
   const trustedProxyCidr = '172.31.42.250/32'
   const cloudflareCidrs = '104.16.0.0/13,2400:cb00::/32'
 
-  const dnsOnly = renderClientIpTemplate(template, {
-    edgeMode: 'dns-only',
-    trustedProxyCidr,
-    cloudflareCidrs: '',
-  })
+  const dnsOnly = renderScaleZeroTemplate(
+    renderClientIpTemplate(template, {
+      edgeMode: 'dns-only',
+      trustedProxyCidr,
+      cloudflareCidrs: '',
+    }),
+    { enabled: '', idleMs: '' }
+  )
   assert.match(
     dnsOnly,
     /\[ingress\.clientIp\]\nmode = "trusted-xff"\ntrustedCidrs = \["172\.31\.42\.250\/32"\]/
@@ -175,11 +186,14 @@ test('vrt-host client-IP rendering matches the runtime edge-mode contract', () =
   )
 
   for (const edgeMode of ['proxied', 'mixed']) {
-    const rendered = renderClientIpTemplate(template, {
-      edgeMode,
-      trustedProxyCidr,
-      cloudflareCidrs,
-    })
+    const rendered = renderScaleZeroTemplate(
+      renderClientIpTemplate(template, {
+        edgeMode,
+        trustedProxyCidr,
+        cloudflareCidrs,
+      }),
+      { enabled: '', idleMs: '' }
+    )
     assert.match(
       rendered,
       /\[ingress\.clientIp\]\nmode = "cloudflare"\ntrustedCidrs = \["172\.31\.42\.250\/32"\]\ncloudflareCidrs = \["104\.16\.0\.0\/13", "2400:cb00::\/32"\]/
@@ -250,6 +264,52 @@ test('vrt-host client-IP rendering matches the runtime edge-mode contract', () =
   }
 })
 
+test('vrt-host scale-to-zero rendering defaults on and validates explicit values', () => {
+  const template = readFileSync(
+    join(root, 'deploy', 'docker', 'all-in-one', 'config', 'vrt-host.toml'),
+    'utf8'
+  )
+  const clientIpRendered = renderClientIpTemplate(template, {
+    edgeMode: 'dns-only',
+    trustedProxyCidr: '172.31.42.250/32',
+    cloudflareCidrs: '',
+  })
+  const renderedDefault = renderScaleZeroTemplate(clientIpRendered, { enabled: '', idleMs: '' })
+  assert.equal(renderedDefault.includes('__SCALE_TO_ZERO_'), false)
+  assert.deepEqual(
+    { ...parseToml(renderedDefault).scaleToZero },
+    {
+      enabled: true,
+      idleMs: 600000,
+      minResidencyMs: 120000,
+      maxConcurrentWakes: 4,
+      maxWakeQueue: 256,
+      drainTimeoutMs: 30000,
+      wakeDeadlineMs: 30000,
+      alarmWakeGraceMs: 60000,
+    }
+  )
+
+  const renderedDisabled = renderScaleZeroTemplate(clientIpRendered, {
+    enabled: '0',
+    idleMs: '300000',
+  })
+  assert.equal(parseToml(renderedDisabled).scaleToZero.enabled, false)
+  assert.equal(parseToml(renderedDisabled).scaleToZero.idleMs, 300000)
+  assert.deepEqual(scaleZeroTemplateValues({ enabled: '1', idleMs: '1000' }), {
+    enabled: true,
+    idleMs: 1000,
+  })
+  for (const [input, pattern] of [
+    [{ enabled: 'true', idleMs: '' }, /OPENFLARE_SCALE_TO_ZERO must be 1 or 0/],
+    [{ enabled: '', idleMs: 'abc' }, /must be an integer/],
+    [{ enabled: '', idleMs: '999' }, /must be 1000\.\.604800000/],
+    [{ enabled: '', idleMs: '604800001' }, /must be 1000\.\.604800000/],
+  ]) {
+    assert.throws(() => scaleZeroTemplateValues(input), pattern)
+  }
+})
+
 test(
   'cell-init receives the persisted edge mode and Cloudflare CIDRs',
   { skip: skipCompose },
@@ -263,6 +323,16 @@ test(
     assert.equal(environment.OPENFLARE_CLOUDFLARE_EDGE_MODE, 'proxied')
     assert.equal(environment.OPENFLARE_TRAEFIK_TRUSTED_IPS, '104.16.0.0/13,2400:cb00::/32')
     assert.equal(environment.VRT_TRUSTED_CIDR, '172.31.42.250/32')
+    assert.equal(environment.OPENFLARE_SCALE_TO_ZERO, '1')
+    assert.equal(environment.OPENFLARE_SCALE_TO_ZERO_IDLE_MS, '600000')
+
+    const persisted = writeFixture({ scaleZero: '0', scaleZeroIdleMs: '300000' })
+    const { model: persistedModel } = renderCompose(persisted.envFile, ['tls'])
+    assert.equal(persistedModel.services['cell-init'].environment.OPENFLARE_SCALE_TO_ZERO, '0')
+    assert.equal(
+      persistedModel.services['cell-init'].environment.OPENFLARE_SCALE_TO_ZERO_IDLE_MS,
+      '300000'
+    )
 
     const dnsOnly = writeFixture()
     const { model: dnsOnlyModel } = renderCompose(dnsOnly.envFile, ['tls'])
@@ -300,7 +370,11 @@ test('traefik service shape matches the file-provider contract', { skip: skipCom
   const traefik = model.services.traefik
   assert.ok(traefik, 'traefik service missing from tls render')
 
-  assert.equal(traefik.image, 'traefik:v3.7.20', 'default image pin')
+  assert.equal(
+    traefik.image,
+    'traefik:v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28',
+    'default image pin'
+  )
   assert.deepEqual(
     traefik.command,
     ['--configFile=/etc/traefik/traefik.yml'],
@@ -901,7 +975,10 @@ test(
       ),
       'updater mounts config root at the same absolute path'
     )
-    assert.equal(model.services.traefik.image, 'traefik:v3.7.20')
+    assert.equal(
+      model.services.traefik.image,
+      'traefik:v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28'
+    )
   }
 )
 

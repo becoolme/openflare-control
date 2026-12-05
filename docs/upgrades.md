@@ -222,25 +222,69 @@ rc mode, a stable-pin deployment is never auto-suggested an rc target; rc mode
 exists for dogfooding rc-to-rc release trains. Mixed stable/rc transitions,
 downgrades, partial trains and floating tags remain refused.
 
+## Cell scale-to-zero switches
+
+`OPENFLARE_SCALE_TO_ZERO` is durable host runtime policy for the Docker
+all-in-one cell. It defaults to enabled when absent; the installer writes it
+explicitly for new installations. Console Settings exposes a local-cell switch
+only when the updater sidecar is available. The mutation uses the same job
+store and interruption gate as release updates, but it is not a release
+upgrade: it does not checkout, pull, back up or roll back a release train.
+
+The fixed sequence is:
+
+1. validate the boolean target and exact confirmation;
+2. atomically write `OPENFLARE_SCALE_TO_ZERO=1|0` to the authoritative env
+   file;
+3. run `scripts/all-in-one-reconcile.mjs` for the same release;
+4. run one-shot `cell-init` in the foreground, which re-renders
+   `vrt-host.toml` from `OPENFLARE_SCALE_TO_ZERO` and
+   `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` and fails the job before any runtime
+   restart if rendering fails;
+5. recreate `vrt-host`, `cell-controller`, `vrt-provider` and, outside the
+   Containers host-network overlay, `plane-loopback`.
+
+The last step is a tenant-traffic interruption window. If the job fails after
+the env write, the job record is authoritative about the incomplete
+convergence: the stored intent may differ from the still-running runtime until
+the operator repairs and retries. Remote worker nodes are outside this v1
+control boundary because their `vrt-host.toml` is node-local.
+
 ## The upgrade state machine
 
-| step        | what happens                                                                                                                                                                                                                                                | service impact                                                              |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `preflight` | docker-in-docker path translation, external env/config validation, git cleanliness, tag fetch, active profile detection, target manifest preflight, rollback digest evidence (pulling a missing pull-only evidence image such as git-builder when required) | none                                                                        |
-| `backup`    | `pg_dump` of the plane database into the `updater-state` volume                                                                                                                                                                                             | none                                                                        |
-| `checkout`  | git checkout of the target release tag — compose file, templates and manifest move together                                                                                                                                                                 | none                                                                        |
-| `env`       | only `OPENFLARE_IMAGE_TAG` pinned in the external env file atomically                                                                                                                                                                                       | none                                                                        |
-| `reconcile` | release reconcile hook runs when present; env tag and required config are revalidated                                                                                                                                                                       | none                                                                        |
-| `plan`      | compute the reconciliation set: base + already-active optional services, never the updater itself                                                                                                                                                           | none                                                                        |
-| `pull`      | pull only the OpenFlare release-train images (third-party images are never blindly upgraded)                                                                                                                                                                | none                                                                        |
-| `control`   | recreate **plane alone**, gate on healthy                                                                                                                                                                                                                   | management API only — **tenants unaffected**                                |
-| `runtime`   | recreate the vrt-* chain, gate on healthy                                                                                                                                                                                                                   | **tenant traffic interruption window** (seconds — images are already local) |
-| `console`   | recreate console, gate on healthy                                                                                                                                                                                                                           | management UI only                                                          |
-| `verify`    | confirm configured version                                                                                                                                                                                                                                  | none                                                                        |
-| —           | updater self-refresh via a detached helper container                                                                                                                                                                                                        | updater only                                                                |
+| step        | what happens                                                                                                                                                                                                                                                                                         | service impact                                                              |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `preflight` | docker-in-docker path translation, external env/config validation, git cleanliness, tag fetch, active profile detection, target manifest preflight, target release digest-evidence download, rollback digest evidence (pulling a missing pull-only evidence image such as git-builder when required) | none                                                                        |
+| `backup`    | `pg_dump` of the plane database into the `updater-state` volume                                                                                                                                                                                                                                      | none                                                                        |
+| `checkout`  | git checkout of the target release tag — compose file, templates and manifest move together                                                                                                                                                                                                          | none                                                                        |
+| `env`       | only `OPENFLARE_IMAGE_TAG` pinned in the external env file atomically                                                                                                                                                                                                                                | none                                                                        |
+| `reconcile` | release reconcile hook runs when present; env tag and required config are revalidated                                                                                                                                                                                                                | none                                                                        |
+| `plan`      | compute the reconciliation set: base + already-active optional services, never the updater itself                                                                                                                                                                                                    | none                                                                        |
+| `pull`      | pull only the OpenFlare release-train images, then fail closed unless post-pull digests match the target release asset (third-party images are never blindly upgraded)                                                                                                                               | none                                                                        |
+| `control`   | recreate **plane alone**, gate on healthy                                                                                                                                                                                                                                                            | management API only — **tenants unaffected**                                |
+| `runtime`   | recreate the vrt-* chain, gate on healthy                                                                                                                                                                                                                                                            | **tenant traffic interruption window** (seconds — images are already local) |
+| `console`   | recreate console, gate on healthy                                                                                                                                                                                                                                                                    | management UI only                                                          |
+| `verify`    | confirm configured version                                                                                                                                                                                                                                                                           | none                                                                        |
+| —           | updater self-refresh via a detached helper container                                                                                                                                                                                                                                                 | updater only                                                                |
 
 The Settings page labels the live stage with these exact impact levels rather
 than hiding behind a single opaque progress bar.
+
+### Release digest admission
+
+The exact release tag is only the update coordinate. Before mutation the
+updater downloads `image-digests.txt` for that exact tag from the canonical
+GitHub release. Stable and strict rc releases both carry the asset; absence or
+malformed/empty content is a preflight failure. The updater deliberately does
+not hard-code its own train inventory as the completeness boundary — that
+would brick forward upgrades when a newer release adds or retires an image.
+After the target images are pulled, Docker's local `RepoDigests` must contain
+the digest required by the release record for every first-party image in the
+target pull/evidence set. A missing or conflicting same-name digest stops the job
+before any container is recreated. The target compose model is also checked
+before rollout: first-party images must carry the exact target tag and every
+third-party service image must be digest-pinned. See
+[image-pinning.md](image-pinning.md) for the complete pinning contract.
 
 ### Why this stage order
 

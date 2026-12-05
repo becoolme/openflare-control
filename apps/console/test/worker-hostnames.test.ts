@@ -10,6 +10,8 @@ import {
   canonicalHostname,
   hasObviousHostnameInputError,
   hostnameTone,
+  relativeAge,
+  tlsStateView,
   workerUrl,
 } from '~/utils/hostnames'
 
@@ -192,5 +194,187 @@ describe('custom hostname DNS table', () => {
       ],
     })
     expect(wrapper.find('.dns-box').exists()).toBe(false)
+  })
+})
+
+describe('tlsStateView', () => {
+  const base = {
+    hostname: 'api.example.com',
+    status: 'VERIFIED',
+    kind: 'CUSTOM',
+    verifiedAt: new Date().toISOString(),
+  }
+  const now = new Date('2026-01-15T12:00:00Z').getTime()
+
+  it('is untested when the plane never probed — absence, not a claim', () => {
+    const view = tlsStateView(base, { nowMs: now })
+    expect(view.state).toBe('untested')
+    expect(view.label).toBe('TLS not yet checked')
+    expect(view.tone).toBe('neu')
+  })
+
+  it('active shows the expiry date with an ok tone', () => {
+    const view = tlsStateView(
+      {
+        ...base,
+        tlsStatus: 'ACTIVE',
+        certExpiresAt: '2027-03-04T00:00:00Z',
+        tlsCheckedAt: '2026-01-15T11:55:00Z',
+      },
+      { nowMs: now }
+    )
+    expect(view.state).toBe('active')
+    expect(view.tone).toBe('ok')
+    expect(view.detail).toContain('Mar 4, 2027')
+    expect(view.detail).not.toContain('overdue')
+    expect(view.checkedAgo).toBe('5m ago')
+  })
+
+  it('warns when a still-valid certificate is inside the renewal window', () => {
+    const view = tlsStateView(
+      { ...base, tlsStatus: 'ACTIVE', certExpiresAt: '2026-01-20T00:00:00Z' },
+      { nowMs: now }
+    )
+    expect(view.tone).toBe('warn')
+    expect(view.expiringSoon).toBe(true)
+    expect(view.detail).toContain('overdue')
+    expect(view.hint).toContain('renewal')
+  })
+
+  it('pending carries the probe error and issuance guidance', () => {
+    const view = tlsStateView(
+      {
+        ...base,
+        tlsStatus: 'PENDING',
+        tlsError: 'no certificate issued for this hostname',
+        tlsErrorKind: 'no-cert',
+      },
+      { nowMs: now }
+    )
+    expect(view.state).toBe('pending')
+    expect(view.tone).toBe('warn')
+    expect(view.detail).toBe('no certificate issued for this hostname')
+    expect(view.hint).toContain('in progress')
+  })
+
+  it('failed no-cert gives ACME/HTTP-01 remediation', () => {
+    const view = tlsStateView(
+      { ...base, tlsStatus: 'FAILED', tlsError: 'x', tlsErrorKind: 'no-cert' },
+      { nowMs: now }
+    )
+    expect(view.state).toBe('failed')
+    expect(view.tone).toBe('err')
+    expect(view.hint).toContain('port 80')
+    expect(view.hint).toContain('HTTP-01')
+  })
+
+  it('failed dns names the CNAME target when one is known', () => {
+    const view = tlsStateView(
+      { ...base, tlsStatus: 'FAILED', tlsError: 'x', tlsErrorKind: 'dns' },
+      { nowMs: now, edgeTarget: 'demo.workers.example.com' }
+    )
+    expect(view.hint).toContain('demo.workers.example.com')
+    expect(view.hint).toContain('CNAME')
+  })
+
+  it('failed kinds point at the right layer', () => {
+    const cases: Array<[string, string]> = [
+      ['connect', 'port 443'],
+      ['cert-expired', 'renewal'],
+      ['cert-mismatch', 'does not point at this edge'],
+      ['cert-untrusted', 'not point at this edge'],
+    ]
+    for (const [kind, needle] of cases) {
+      const view = tlsStateView(
+        { ...base, tlsStatus: 'FAILED', tlsError: 'x', tlsErrorKind: kind },
+        { nowMs: now }
+      )
+      expect(view.hint, kind).toContain(needle)
+    }
+  })
+
+  it('surfaces staleness without hiding the verdict', () => {
+    const view = tlsStateView(
+      { ...base, tlsStatus: 'ACTIVE', tlsStale: true, tlsCheckedAt: '2026-01-15T11:00:00Z' },
+      { nowMs: now }
+    )
+    expect(view.stale).toBe(true)
+    expect(view.state).toBe('active')
+  })
+})
+
+describe('relativeAge', () => {
+  const now = new Date('2026-01-15T12:00:00Z').getTime()
+  it('compacts probe ages', () => {
+    expect(relativeAge('2026-01-15T11:59:40Z', now)).toBe('just now')
+    expect(relativeAge('2026-01-15T11:55:00Z', now)).toBe('5m ago')
+    expect(relativeAge('2026-01-15T09:00:00Z', now)).toBe('3h ago')
+    expect(relativeAge('2026-01-12T12:00:00Z', now)).toBe('3d ago')
+  })
+})
+
+describe('WorkerHostnames TLS lifecycle rendering', () => {
+  const verified = {
+    hostname: 'api.example.com',
+    status: 'VERIFIED',
+    kind: 'CUSTOM',
+    verifiedAt: new Date().toISOString(),
+  }
+
+  it('never renders the retired static "TLS untested" claim', () => {
+    const w = setup({ hostnames: [verified] })
+    expect(w.text()).not.toContain('TLS untested')
+    expect(w.text()).toContain('TLS not yet checked')
+  })
+
+  it('renders the active state with expiry and emits tls-check', async () => {
+    const w = setup({
+      hostnames: [
+        {
+          ...verified,
+          tlsStatus: 'ACTIVE',
+          certExpiresAt: new Date(Date.now() + 60 * 86_400_000).toISOString(),
+          tlsCheckedAt: new Date().toISOString(),
+        },
+      ],
+    })
+    expect(w.text()).toContain('TLS active')
+    expect(w.text()).toContain('cert expires')
+    expect(w.text()).toContain('checked just now')
+    const check = w.findAll('button').find((b) => b.text() === 'Check TLS')!
+    await check.trigger('click')
+    expect(w.emitted('tlsCheck')).toEqual([['api.example.com']])
+  })
+
+  it('renders failure detail and the remediation hint', () => {
+    const w = setup({
+      hostnames: [
+        {
+          ...verified,
+          tlsStatus: 'FAILED',
+          tlsErrorKind: 'no-cert',
+          tlsError:
+            'no certificate issued for this hostname — the edge serves its fallback certificate',
+        },
+      ],
+    })
+    expect(w.text()).toContain('TLS failed')
+    expect(w.text()).toContain('fallback certificate')
+    expect(w.text()).toContain('HTTP-01')
+  })
+
+  it('renders pending with issuance guidance', () => {
+    const w = setup({
+      hostnames: [
+        {
+          ...verified,
+          tlsStatus: 'PENDING',
+          tlsErrorKind: 'no-cert',
+          tlsError: 'no certificate issued for this hostname',
+        },
+      ],
+    })
+    expect(w.text()).toContain('TLS pending')
+    expect(w.text()).toContain('in progress')
   })
 })

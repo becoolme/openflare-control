@@ -46,6 +46,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_RUNNER_VERIFY_PROBE OPENFLARE_GIT_VERIFY_PROBE
   OPENFLARE_CLOUDFLARE_EDGE_MODE OPENFLARE_TRAEFIK_TRUSTED_IPS
+  OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   VRT_PORT WORKERS_DNS_PORT OPENFLARE_BACKUP_AGE_RECIPIENTS
 )
 
@@ -294,6 +295,8 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_GIT_BUILDER_PIDS_LIMIT GIT_BUILDER_PIDS_LIMIT
   reconfigure_load_env_key OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_BUILDER_TIMEOUT_MS
   reconfigure_load_env_key OPENFLARE_GIT_VERIFY_PROBE GIT_RUNNER_VERIFY_PROBE
+  reconfigure_load_env_key OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO
+  reconfigure_load_env_key OPENFLARE_SCALE_TO_ZERO_IDLE_MS OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   reconfigure_load_env_key VRT_PORT VRT_PORT
   reconfigure_load_env_key WORKERS_DNS_PORT WORKERS_DNS_PORT
 }
@@ -867,6 +870,21 @@ render_env_content() {
   fi
   content+="OPENFLARE_CLOUDFLARE_EDGE_MODE=$INSTALLER_CLOUDFLARE_EDGE_MODE"$'\n'
   content+="OPENFLARE_TRAEFIK_TRUSTED_IPS=$trusted_ips"$'\n'
+  # Scale-to-zero is durable cell runtime policy. It is deliberately explicit
+  # in the env file even when unset input means the default: the updater and
+  # console use this key as the operator-intent contract across upgrades.
+  local scale_to_zero=${OPENFLARE_SCALE_TO_ZERO:-1}
+  case $scale_to_zero in
+    0|1) ;;
+    *) die_input 'E_ENV_RENDER' "OPENFLARE_SCALE_TO_ZERO must be 1 or 0, got $scale_to_zero" ;;
+  esac
+  local scale_to_zero_idle_ms=${OPENFLARE_SCALE_TO_ZERO_IDLE_MS:-600000}
+  if [[ ! $scale_to_zero_idle_ms =~ ^[0-9]{1,9}$ ]] || \
+    ((10#$scale_to_zero_idle_ms < 1000 || 10#$scale_to_zero_idle_ms > 604800000)); then
+    die_input 'E_ENV_RENDER' "OPENFLARE_SCALE_TO_ZERO_IDLE_MS must be 1000..604800000, got $scale_to_zero_idle_ms"
+  fi
+  content+="OPENFLARE_SCALE_TO_ZERO=$scale_to_zero"$'\n'
+  content+="OPENFLARE_SCALE_TO_ZERO_IDLE_MS=$scale_to_zero_idle_ms"$'\n'
   content+="WORKERS_DOMAIN=$OPENFLARE_WORKER_BASE_DOMAIN"$'\n'
   content+="OPENFLARE_CONSOLE_HOST=$OPENFLARE_CONSOLE_HOST"$'\n'
   content+="CONSOLE_HOST=$OPENFLARE_CONSOLE_HOST"$'\n'
@@ -929,6 +947,7 @@ validate_rendered_env_or_die() {
     OPENFLARE_TRAEFIK_STATIC_CONFIG OPENFLARE_TRAEFIK_DYNAMIC_DIR
     OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_PUBLIC_IPV4
     OPENFLARE_ACME_EMAIL WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST VRT_TLS_EMAIL
+    OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
     VRT_PORT WORKERS_DNS_PORT PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
     OPENFLARE_UPDATER_URL
     PLANE_ADMIN_TOKEN PLANE_SIGNING_SECRET PLANE_SECRETS_KEY CONSOLE_AUTH_PASSWORD
@@ -946,12 +965,12 @@ validate_rendered_env_or_die() {
   fi
 
   for key in "${required_keys[@]}"; do
-    if ! printf '%s\n' "$content" | grep -Eq "^${key}=.+$"; then
+    if ! grep -Eq "^${key}=.+$" <<<"$content"; then
       die_input 'E_ENV_RENDER' "rendered env is missing a non-empty value for $key"
     fi
   done
 
-  if printf '%s\n' "$content" | grep -Eq '\$\{|<cloudflare-ip-range>|\.invalid|REPLACE_ME'; then
+  if grep -Eq '\$\{|<cloudflare-ip-range>|\.invalid|REPLACE_ME' <<<"$content"; then
     die_input 'E_ENV_RENDER' 'rendered env contains an unresolved placeholder'
   fi
 

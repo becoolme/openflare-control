@@ -20,6 +20,17 @@ import {
   logNotify,
   pgAlertStateStore,
 } from './metrics/alerts.js'
+import {
+  DEFAULT_TLS_PROBE_INTERVAL_MS,
+  DEFAULT_TLS_PROBE_PENDING_MS,
+  DEFAULT_TLS_PROBE_PORT,
+  DEFAULT_TLS_PROBE_TIMEOUT_MS,
+  probeHostnameTls,
+  type TlsProbeConfig,
+} from './tlsProbe.js'
+import { runTlsVerificationSweep } from './tlsVerification.js'
+import { isIP } from 'node:net'
+import { readFileSync } from 'node:fs'
 
 function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
   const enabled = process.env.PLANE_MCP_ENABLED !== '0'
@@ -105,6 +116,83 @@ function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
   }
 }
 
+/**
+ * TLS verification lifecycle composition. The probe itself always exists —
+ * the on-demand endpoint uses it even when the sweep is disabled — but the
+ * periodic sweep only runs when intervalMs > 0. Operators behind NAT/hairpin
+ * that makes the edge unreachable from the plane host disable the sweep
+ * (PLANE_TLS_PROBE_INTERVAL_MS=0); the console then honestly shows hostnames
+ * as untested instead of manufacturing vantage-point failures.
+ */
+function parseTlsProbeConfig(): {
+  intervalMs: number
+  pendingWindowMs: number
+  probeConfig: TlsProbeConfig
+} {
+  const int = (name: string, fallback: number, min: number, max: number): number => {
+    const value = Number(process.env[name] ?? fallback)
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      throw new Error(`${name} must be an integer between ${min} and ${max}`)
+    }
+    return value
+  }
+  const intervalMs = int(
+    'PLANE_TLS_PROBE_INTERVAL_MS',
+    DEFAULT_TLS_PROBE_INTERVAL_MS,
+    0,
+    86_400_000
+  )
+  const pendingWindowMs = int(
+    'PLANE_TLS_PROBE_PENDING_MS',
+    DEFAULT_TLS_PROBE_PENDING_MS,
+    60_000,
+    7 * 86_400_000
+  )
+  const timeoutMs = int('PLANE_TLS_PROBE_TIMEOUT_MS', DEFAULT_TLS_PROBE_TIMEOUT_MS, 1_000, 30_000)
+  const dnsServers = (process.env.PLANE_TLS_PROBE_DNS_SERVERS ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+  for (const server of dnsServers) {
+    if (isIP(server) === 0) {
+      throw new Error('PLANE_TLS_PROBE_DNS_SERVERS must be a comma-separated list of IP addresses')
+    }
+  }
+  // Private/staging ACME CAs (the same operators who render caCertificates
+  // into Traefik) need the probe to trust that CA too, or every issued
+  // certificate would misreport as untrusted. The file is read once at boot
+  // like every other plane configuration input. A missing file degrades to
+  // system roots with a warning rather than crash-looping the plane: private
+  // CA material is often rendered by a sidecar or operator step that can lag
+  // the first boot, and the probe's honest interim verdict (untrusted) is
+  // strictly better than no control plane at all. Malformed content still
+  // fails fast — that is a real misconfiguration, not a timing artifact.
+  const caFile = process.env.PLANE_TLS_PROBE_CA_FILE
+  let ca: string | undefined
+  if (caFile) {
+    try {
+      ca = readFileSync(caFile, 'utf8')
+    } catch {
+      console.warn(
+        `openflare-plane: PLANE_TLS_PROBE_CA_FILE ${caFile} is not readable yet — probing with system trust roots until restart`
+      )
+    }
+    if (ca !== undefined && !ca.includes('-----BEGIN CERTIFICATE-----')) {
+      throw new Error('PLANE_TLS_PROBE_CA_FILE must point at a PEM certificate bundle')
+    }
+  }
+  return {
+    intervalMs,
+    pendingWindowMs,
+    probeConfig: {
+      timeoutMs,
+      port: DEFAULT_TLS_PROBE_PORT,
+      ...(dnsServers.length > 0 ? { dnsServers } : {}),
+      ...(ca ? { ca } : {}),
+    },
+  }
+}
+
 const env = (name: string, fallback?: string): string => {
   const value = process.env[name] ?? fallback
   if (!value) throw new Error(`${name} is required`)
@@ -182,6 +270,7 @@ if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
 const metrics = openMetrics(process.env)
+const tlsProbeSettings = parseTlsProbeConfig()
 const app = createApp({
   metrics,
   // Preserve an explicit empty string as invalid input instead of silently
@@ -208,6 +297,12 @@ const app = createApp({
   githubWebhookSecret: envSecret('GITHUB_WEBHOOK_SECRET'),
   backupToken: backupToken || undefined,
   backupDir,
+  tlsVerification: {
+    probe: probeHostnameTls,
+    probeConfig: tlsProbeSettings.probeConfig,
+    pendingWindowMs: tlsProbeSettings.pendingWindowMs,
+    intervalMs: tlsProbeSettings.intervalMs,
+  },
   mcp: parseMcpConfig(),
 })
 
@@ -261,6 +356,42 @@ if (retention.sweepMs > 0) {
     })
   }, retention.sweepMs)
   timer.unref()
+}
+
+// TLS verification sweep: re-probe verified custom hostnames on a fixed
+// cadence so issuance failures, broken renewals and mispointed DNS surface
+// in the console instead of silently becoming browser certificate errors.
+// The first pass runs shortly after boot rather than immediately — boot-time
+// DNS/edge warmup makes an instant probe noisier than one cadence behind.
+if (tlsProbeSettings.intervalMs > 0) {
+  const sweepDeps = {
+    pool,
+    probe: probeHostnameTls,
+    probeConfig: tlsProbeSettings.probeConfig,
+    pendingWindowMs: tlsProbeSettings.pendingWindowMs,
+  }
+  const sweep = () =>
+    runTlsVerificationSweep(sweepDeps)
+      .then((report) => {
+        if (report.scanned > 0) {
+          console.log(
+            `[openflare-plane] tls verification sweep: probed=${report.scanned} ` +
+              `active=${report.active} pending=${report.pending} failed=${report.failed}`
+          )
+        }
+      })
+      .catch((error) => {
+        console.error('[openflare-plane] tls verification sweep failed:', error)
+      })
+  const warmup = setTimeout(() => void sweep(), 30_000)
+  warmup.unref()
+  const timer = setInterval(() => void sweep(), tlsProbeSettings.intervalMs)
+  timer.unref()
+  console.log(
+    `tls verification: sweep=${tlsProbeSettings.intervalMs}ms pendingWindow=${tlsProbeSettings.pendingWindowMs}ms`
+  )
+} else {
+  console.log('tls verification: sweep disabled — hostnames only probe on demand')
 }
 
 // Snapshot publications embed their expiry in the signature and cells

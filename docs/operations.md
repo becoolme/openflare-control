@@ -31,6 +31,47 @@ must inject them as bindings). Therefore:
 - `*_BIND=0.0.0.0` on the compose ports is the deliberate opt-out — use it
   only behind a TLS terminator or on a fully trusted network.
 
+### Custom-hostname TLS verification
+
+The plane actively verifies the TLS posture of DNS-verified custom hostnames
+by resolving each hostname and completing a real TLS handshake to port 443
+with the hostname as SNI, then validating chain trust and name coverage. The
+verdict (`PENDING`/`ACTIVE`/`FAILED` plus the factual error, error kind,
+check time and certificate expiry) is persisted on the hostname row and
+rendered in the console; see `docs/management-api.md` for the wire shape.
+
+Configuration (all optional, with production-safe defaults):
+
+- `PLANE_TLS_PROBE_INTERVAL_MS` — sweep cadence, default 600000 (10 minutes).
+  **Set `0` to disable the sweep** on deployments where the plane cannot
+  reach its own edge — the classic case is a plane host behind NAT without
+  hairpinning, where public IPs are unreachable from inside. Disabled means
+  the console honestly shows hostnames as untested rather than manufacturing
+  vantage-point failures. The on-demand `tls-check` endpoint still probes
+  when called.
+- `PLANE_TLS_PROBE_PENDING_MS` — how long after DNS verification a missing
+  certificate still reads as `PENDING` (issuance in progress) rather than
+  `FAILED`; default 1800000 (30 minutes), covering normal HTTP-01 issuance
+  including retry backoff.
+- `PLANE_TLS_PROBE_DNS_SERVERS` — comma-separated resolver IPs for probe DNS
+  lookups, for split-horizon deployments where the plane's system resolver
+  cannot see the public view. Independent of the system resolver, so the
+  plane's own service discovery is unaffected.
+- `PLANE_TLS_PROBE_CA_FILE` — extra PEM bundle the probe trusts in addition
+  to system roots, for private or staging ACME CAs. A missing file degrades
+  to system roots with a boot warning (the file often appears only after a
+  sidecar renders it); malformed content fails fast.
+
+**What the verdict does and does not prove.** The probe is single vantage
+point: `ACTIVE` proves the edge serves a valid, hostname-covering certificate
+**as reachable from the plane** — it does not prove public reachability
+end-to-end, and `connect`/`timeout` failures can reflect the plane's own
+egress or DNS view rather than the edge. Conversely a `no-cert` verdict (the
+edge serving its fallback certificate) is unambiguous regardless of vantage
+point: ACME issuance has not completed. Remediation hints in the console are
+written for the common case; operators with exotic network topologies should
+confirm reachability from an external vantage point before acting on them.
+
 ## Secrets at rest
 
 `PLANE_SECRETS_KEY` (at least 32 characters) roots the AES-256-GCM cipher for
@@ -120,11 +161,17 @@ deadline-passed ops that can never be dispatched) so the action is observable.
    self-contained `install.sh`, `install.sh.sha256` and `image-digests.txt`
    onto the GitHub release — the installer bundle embeds exactly this tag in
    `OPENFLARE_INSTALLER_RELEASE_TAG`, so installer, compose, images and
-   updater expectations cannot drift apart. The sha256 asset is a
-   transport/TOFU integrity check, not a supply-chain signature.
+   updater expectations cannot drift apart. `image-digests.txt` is admission
+   evidence, not just audit output: the installer and updater download the
+   exact-tag record and fail closed when post-pull release-train digests do
+   not match it. Strict rc tags publish the same digest asset (without the
+   stable installer bundle) so rc updates follow the same enforcement path.
+   The sha256 asset is a transport/TOFU integrity check, not a supply-chain
+   signature. See [image-pinning.md](image-pinning.md) for the enforcement
+   model, third-party digest inventory and pin-update procedure.
 
 3. `--verify` anonymously checks that every image carries the tag, then checks
-   the installer asset contract on the release: both assets present, published
+   the installer asset contract on the release: all installer assets present, published
    sha256 matching the asset, embedded tag equal to the release tag, and —
    when the tag's git objects are available locally — byte-identical
    reproduction of the deterministic bundle. Missing or misaligned installer
@@ -165,6 +212,30 @@ checks out the matching release tag in the deployment checkout, pins
 `OPENFLARE_IMAGE_TAG`, pulls only the OpenFlare release-train images, and
 reconciles the compose services in stages. It never recreates the updater
 service halfway through its own job.
+
+### Docker all-in-one tenant scale-to-zero
+
+Scale-to-zero is enabled by default for the Docker all-in-one cell. Idle
+tenants hibernate after `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` milliseconds
+(default `600000`, ten minutes); HTTP, cron, queue and alarm traffic wakes
+them on demand. The runtime remains fail-closed: active requests, pending
+`waitUntil` work, unsafe Durable Object alarm state and workflows do not
+hibernate. WebSocket hibernation remains a separate ingress opt-in.
+
+New installations persist the policy explicitly as:
+
+```env
+OPENFLARE_SCALE_TO_ZERO=1
+OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
+```
+
+Existing installations that predate those keys use the same defaults when the
+keys are absent. Console **Settings → Tenant scale-to-zero** can disable or
+re-enable the policy on the local all-in-one cell. The console does not mount
+Docker or edit `vrt-host.toml`; it starts an updater job which atomically
+writes `OPENFLARE_SCALE_TO_ZERO`, re-runs the reconcile/config render path,
+and recreates the vrt-host runtime chain. Tenant traffic has a brief restart
+window. Remote worker nodes are not controlled by this all-in-one switch.
 
 ### Staged rollout, interruption windows and rollback
 

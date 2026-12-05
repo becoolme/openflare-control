@@ -859,7 +859,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const mutation = await mutateContainer(c, 'CONFIG', async (client, locked) => {
       const updated = await client.query(
         `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
-                verification_error=null, verification_token=null, verification_expires_at=null
+                verification_error=null, verification_token=null, verification_expires_at=null,
+                tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null, cert_expires_at=null
           where id=$1 and container_id=$2 and verification_token=$3 and verification_expires_at > now()`,
         [challenge.id, locked.container_id, challenge.verification_token]
       )

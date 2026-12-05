@@ -13,6 +13,10 @@
   - `PLANE_HOST_METRICS` — `on` or `off`; all-in-one compose defaults to `off`.
   - `PLANE_ALERT_DISK_RATIO` (default `0.9`), `PLANE_ALERT_DISK_FOR_MS` (`600000`), `PLANE_ALERT_MEM_RATIO` (free-memory ratio, `0.1`), `PLANE_ALERT_MEM_FOR_MS` (`600000`), `PLANE_ALERT_CELL_SILENT_PERIODS` (`3`), `PLANE_ALERT_CONTAINER_MEM_RATIO` (`0.95`), `PLANE_ALERT_CONTAINER_MEM_FOR_MS` (`300000`). A `_FOR_MS` alert fires when every minute of the window held a breaching sample (worst sample per minute, so a dip inside a minute counts). Resolved alerts are deleted 30 days after they resolve.
 
+## 2026-12-05 — unreleased: `of login` approval links are single-use
+
+- `POST /api/v1/cli-auth/approve` now approves a PKCE challenge at most once. Reopening the console `/cli-auth` link after approving (or denying and retrying the same link) returns 409 `VRT_CLI_AUTH_USED` ("This login link was already approved. Run `of login` again to sign in."), so the page can no longer mint a second code. Spent challenges are kept for 7 days after their code expires, then pruned. Each `of login --browser` run brings a fresh challenge, so normal logins are unaffected.
+
 ## 2026-12-05 — unreleased: Analytics Engine object store wired in the shipped deploy configs
 
 - The k8s base/example and all-in-one `vrt-host.toml` now carry an fs `[placement]` (`/data/objstore`), so AE parquet syncs off the spool (`ae/` prefix) and DO placement runs through the manifest store (`do/` prefix; existing installs start at epoch 1). It stays single-copy, so `allowLocalDurability` is unchanged; deployable overlays still switch to `backend = "s3"`.

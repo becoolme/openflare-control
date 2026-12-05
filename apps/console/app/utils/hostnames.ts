@@ -8,6 +8,14 @@ export interface WorkerHostname {
   verifiedAt?: string | null
   verificationToken?: string | null
   verificationExpiresAt?: string | null
+  /** TLS verification lifecycle — absent entirely when never probed
+   * (untested), otherwise the plane's latest verdict. */
+  tlsStatus?: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+  tlsError?: string | null
+  tlsErrorKind?: string | null
+  tlsCheckedAt?: string | null
+  certExpiresAt?: string | null
+  tlsStale?: boolean
   kind: string
 }
 
@@ -59,4 +67,159 @@ export function canonicalHostname(hostnames: readonly WorkerHostname[]): WorkerH
 
 export function isRoutedHostname(host: WorkerHostname) {
   return host.status === 'VERIFIED' && host.routeEnabled !== false
+}
+
+/* ------------------------------------------------------------------ */
+/* TLS verification lifecycle presentation                              */
+/* ------------------------------------------------------------------ */
+
+export type TlsState = 'untested' | 'pending' | 'active' | 'failed'
+
+export interface TlsStateView {
+  state: TlsState
+  tone: Tone
+  /** Short state label, e.g. "TLS active". */
+  label: string
+  /** Factual one-line detail: certificate expiry or the probe's own error. */
+  detail?: string
+  /** Remediation guidance keyed to the failure kind — never claims the
+   * platform knows more than the probe observed. */
+  hint?: string
+  /** ACTIVE with expiry inside the renewal window: renewal is behind. */
+  expiringSoon?: boolean
+  /** The sweep should have refreshed this verdict by now. */
+  stale?: boolean
+  /** Compact age of the last check, e.g. "5m ago". */
+  checkedAgo?: string
+}
+
+/** Certificates this close to expiry should already have renewed — the
+ * edge's ACME renewal runs well ahead of it, so observing one means the
+ * renewal pipeline is behind or broken. */
+export const TLS_EXPIRING_SOON_MS = 14 * 86_400_000
+
+/** Compact relative age for probe freshness display. */
+export function relativeAge(iso: string, nowMs: number = Date.now()): string {
+  const ms = nowMs - new Date(iso).getTime()
+  if (!Number.isFinite(ms) || ms < 0) return 'just now'
+  if (ms < 45_000) return 'just now'
+  if (ms < 90_000) return '1m ago'
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m ago`
+  if (ms < 90_000 * 60 * 24) return `${Math.round(ms / 3_600_000)}h ago`
+  return `${Math.round(ms / 86_400_000)}d ago`
+}
+
+/** UTC-pinned: certificate instants render as their UTC date — a
+ * local-timezone rendering would shift the day and misstate the deadline. */
+const dateFmt = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+})
+
+function formatExpiry(iso: string): string {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? iso : dateFmt.format(date)
+}
+
+/**
+ * Remediation hint per failure kind. `edgeTarget` is the platform hostname
+ * the CNAME should point at (the worker's managed hostname); without it the
+ * guidance stays generic rather than inventing a target.
+ */
+function tlsHint(
+  kind: string | null | undefined,
+  state: TlsState,
+  edgeTarget?: string | null
+): string | undefined {
+  const target = edgeTarget ? `\`${edgeTarget}\`` : 'this platform’s edge'
+  const pending = state === 'pending'
+  switch (kind) {
+    case 'dns':
+      return pending
+        ? `Waiting for DNS — create the CNAME record pointing this hostname at ${target} if you have not yet.`
+        : `The hostname does not resolve — create or fix the CNAME record pointing it at ${target}.`
+    case 'connect':
+    case 'timeout':
+      return pending
+        ? 'The edge is not answering yet at the resolved address — DNS may still be propagating.'
+        : 'Nothing answers on port 443 at the resolved address — check the CNAME target and that the edge is publicly reachable.'
+    case 'no-cert':
+      return pending
+        ? 'Certificate issuance is in progress — this typically completes within a few minutes of DNS propagating.'
+        : 'No certificate has been issued — ACME issuance is failing. Check the CNAME target and that port 80 is publicly reachable for the HTTP-01 challenge.'
+    case 'cert-expired':
+      return 'The served certificate has expired — automatic renewal is failing. Check the edge’s ACME state and logs.'
+    case 'cert-mismatch':
+      return 'The served certificate covers different names — the hostname probably does not point at this edge.'
+    case 'cert-untrusted':
+      return 'The served certificate is not publicly trusted — the hostname may not point at this edge.'
+    case 'tls':
+      return 'The resolved address does not complete a TLS handshake — the hostname may not point at this edge.'
+    default:
+      return undefined
+  }
+}
+
+/**
+ * Presentational state machine for a custom hostname's TLS verdict. Renders
+ * exactly what the plane persisted — never upgrades a stale or missing
+ * verdict into something more reassuring.
+ */
+export function tlsStateView(
+  host: WorkerHostname,
+  opts: { nowMs?: number; edgeTarget?: string | null } = {}
+): TlsStateView {
+  const nowMs = opts.nowMs ?? Date.now()
+  const checkedAgo = host.tlsCheckedAt ? relativeAge(host.tlsCheckedAt, nowMs) : undefined
+  const stale = host.tlsStale === true
+  if (!host.tlsStatus) {
+    return {
+      state: 'untested',
+      tone: 'neu',
+      label: 'TLS not yet checked',
+      ...(checkedAgo ? { checkedAgo } : {}),
+    }
+  }
+  if (host.tlsStatus === 'ACTIVE') {
+    const expiresMs = host.certExpiresAt ? new Date(host.certExpiresAt).getTime() : null
+    const expiringSoon = expiresMs !== null && expiresMs - nowMs < TLS_EXPIRING_SOON_MS
+    return {
+      state: 'active',
+      tone: expiringSoon ? 'warn' : 'ok',
+      label: 'TLS active',
+      detail: host.certExpiresAt
+        ? `cert expires ${formatExpiry(host.certExpiresAt)}${
+            expiringSoon ? ' — renewal appears overdue' : ''
+          }`
+        : undefined,
+      hint: expiringSoon
+        ? 'Automatic renewal should have completed by now — check the edge’s ACME state and logs.'
+        : undefined,
+      ...(expiringSoon ? { expiringSoon: true } : {}),
+      ...(stale ? { stale: true } : {}),
+      ...(checkedAgo ? { checkedAgo } : {}),
+    }
+  }
+  if (host.tlsStatus === 'PENDING') {
+    return {
+      state: 'pending',
+      tone: 'warn',
+      label: 'TLS pending',
+      detail: host.tlsError ?? undefined,
+      hint: tlsHint(host.tlsErrorKind, 'pending', opts.edgeTarget),
+      ...(stale ? { stale: true } : {}),
+      ...(checkedAgo ? { checkedAgo } : {}),
+    }
+  }
+  return {
+    state: 'failed',
+    tone: 'err',
+    label: 'TLS failed',
+    detail: host.tlsError ?? undefined,
+    hint: tlsHint(host.tlsErrorKind, 'failed', opts.edgeTarget),
+    ...(stale ? { stale: true } : {}),
+    ...(checkedAgo ? { checkedAgo } : {}),
+  }
 }

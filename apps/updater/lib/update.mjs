@@ -27,6 +27,12 @@ import {
   inspectImageDigestEvidence,
   writeImageDigestRecordAtomic,
 } from './imageDigests.mjs'
+import {
+  fetchReleaseImageDigests,
+  imageReferenceBasename,
+  validateComposeImageSupplyChain,
+  verifyReleaseImageDigestEntries,
+} from './releaseImageDigests.mjs'
 import { execText, execToFile } from './proc.mjs'
 import {
   evaluateReleaseRequirements,
@@ -496,6 +502,8 @@ export async function performUpdate(job, store, config) {
     configRoot: configuredConfigRoot,
     execTextImpl = execText,
     execToFileImpl = execToFile,
+    fetchImpl = fetch,
+    releaseImageDigestsUrlTemplate = process.env.OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE,
     hostname = process.env.HOSTNAME,
     verifyTimeoutMs = 180_000,
     pollIntervalMs = 2_000,
@@ -558,6 +566,7 @@ export async function performUpdate(job, store, config) {
   let digestRecordPath = null
   let rollbackState = null
   let pullOnlyImages = []
+  let releaseDigestEvidence = null
   const digestEvidence = {}
 
   const persistJobEvidence = async () => {
@@ -930,6 +939,19 @@ export async function performUpdate(job, store, config) {
     }
     await log('preflight: target release required configuration is present')
 
+    // Download release-published build digest evidence before any mutation.
+    // The record is small, exact and channel-aligned (stable and rc releases);
+    // if it is absent or malformed there is no trustworthy way to know what
+    // the immutable-looking target tag resolved to, so the update fails before
+    // backup/checkout/env mutation rather than after pulling.
+    releaseDigestEvidence = await fetchReleaseImageDigests(target, {
+      fetchImpl,
+      template: releaseImageDigestsUrlTemplate,
+    })
+    await log(
+      `preflight: downloaded release image digest evidence (${releaseDigestEvidence.entries.size} images)`
+    )
+
     // Capture the rollback point before any mutation. This evidence is
     // inspected from the local Docker daemon rather than trusting the prior
     // canonical file, so it describes the images actually available to the
@@ -1026,6 +1048,11 @@ export async function performUpdate(job, store, config) {
       ).stdout
     )
     const targetComposeModel = await readComposeModel()
+    try {
+      validateComposeImageSupplyChain(targetComposeModel, target)
+    } catch (error) {
+      throw new UpdateFailed(step, error instanceof Error ? error.message : String(error), error)
+    }
     // An explicitly enabled gitdeploy profile must be able to introduce the
     // runner during this update; failover-style emergency profiles remain
     // existing-container-only and are not auto-enabled here.
@@ -1039,6 +1066,26 @@ export async function performUpdate(job, store, config) {
       existingServices: updateSelectionExisting,
     })
     const pullServices = selectPullServices(updateServices)
+    // The static service inventory above is not a forward-compatibility
+    // boundary: a newer target release may introduce a first-party service
+    // this updater version does not know by name. Pull every service whose
+    // rendered image is an openflare-* release-train reference, while treating
+    // third-party infrastructure as deliberately out of scope. Services sharing
+    // one image (for example plane and its one-shot materializers) need only
+    // one compose pull.
+    const coveredPullImages = new Set(
+      pullServices
+        .map((service) => targetComposeModel.services?.[service]?.image)
+        .filter((image) => typeof image === 'string')
+    )
+    for (const service of updateServices) {
+      if (pullServices.includes(service)) continue
+      const image = targetComposeModel.services?.[service]?.image
+      if (typeof image !== 'string' || coveredPullImages.has(image)) continue
+      if (!imageReferenceBasename(image).startsWith('openflare-')) continue
+      pullServices.push(service)
+      coveredPullImages.add(image)
+    }
     pullOnlyImages = []
     if (profiles.includes('gitdeploy') && targetServices.includes('git-runner')) {
       const builderImage = gitBuilderImageFromComposeModel(targetComposeModel)
@@ -1090,8 +1137,19 @@ export async function performUpdate(job, store, config) {
       composeModel: targetComposeModel,
       extraImages: pullOnlyImages,
     })
+    const verifiedReleaseImages = verifyReleaseImageDigestEntries({
+      entries: targetDigestEvidence.entries,
+      releaseEntries: releaseDigestEvidence.entries,
+    })
+    digestEvidence.releaseVerification = {
+      version: target,
+      url: releaseDigestEvidence.url,
+      verifiedImages: verifiedReleaseImages.length,
+      verifiedAt: new Date().toISOString(),
+    }
+    await persistJobEvidence()
     await log(
-      `pull: recorded target image digest evidence (${targetDigestEvidence.entries.length} images)`
+      `pull: recorded target image digest evidence (${targetDigestEvidence.entries.length} images); release digest verification passed for ${verifiedReleaseImages.length} first-party images`
     )
 
     // Staged rollout with health gates. Compose recreate is NOT transactional

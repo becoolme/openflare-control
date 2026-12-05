@@ -58,6 +58,7 @@ import {
   type VrtCellCapabilities,
 } from 'openflare-control'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
+import { mapTlsWireFields } from '../tlsVerification.js'
 import { bindingsSchema } from './bindingSchema.js'
 import {
   type AdminDeps,
@@ -1524,7 +1525,8 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const hosts = await rows(
       deps,
       `select hostname, status, kind, route_enabled, route_revision, verified_at as "verifiedAt", verification_token as "verificationToken",
-        verification_expires_at as "verificationExpiresAt" from plane_hostnames where worker_id=$1`,
+        verification_expires_at as "verificationExpiresAt", tls_status, tls_error, tls_error_kind,
+        tls_checked_at, cert_expires_at from plane_hostnames where worker_id=$1`,
       [id]
     )
     return c.json({
@@ -1553,6 +1555,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
             verifiedAt,
             verificationToken,
             verificationExpiresAt,
+            tls_status,
+            tls_error,
+            tls_error_kind,
+            tls_checked_at,
+            cert_expires_at,
             ...host
           }) => ({
             ...(route_enabled === false ? { routeEnabled: false } : {}),
@@ -1560,6 +1567,10 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
             ...host,
             ...(verifiedAt ? { verifiedAt } : {}),
             ...(verificationToken ? { verificationToken, verificationExpiresAt } : {}),
+            ...mapTlsWireFields(
+              { tls_status, tls_error, tls_error_kind, tls_checked_at, cert_expires_at },
+              deps.tlsVerification?.intervalMs
+            ),
           })
         ),
       },

@@ -101,7 +101,7 @@ reset_tracked_input_marks() {
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
-    VRT_PORT WORKERS_DNS_PORT; do
+    VRT_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -153,6 +153,8 @@ set_valid_inputs() {
   OPENFLARE_GIT_VERIFY_PROBE=public
   VRT_PORT=8080
   WORKERS_DNS_PORT=15353
+  OPENFLARE_SCALE_TO_ZERO=1
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
   unset INSTALLER_EDGE_POST_CHECK_ATTEMPTS INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS 2>/dev/null || true
   unset INSTALLER_DOCKER_SOCKET_PATH INSTALLER_PLANE_API_BASE OPENFLARE_UPDATE_CHANNEL 2>/dev/null || true
@@ -276,6 +278,19 @@ test_validation_and_normalization() {
   set_valid_inputs
   WORKERS_DNS_PORT=$VRT_PORT
   expect_failure_with 'must be different host ports' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_SCALE_TO_ZERO=yes
+  expect_failure_with 'OPENFLARE_SCALE_TO_ZERO must be 0 or 1' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=999
+  expect_failure_with 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS must be between 1000 and 604800000' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=0600000
+  validate_input_configuration
+  assert_eq 600000 "$OPENFLARE_SCALE_TO_ZERO_IDLE_MS" 'scale-zero idle milliseconds normalized' || return 1
 
   set_valid_inputs
   VRT_PORT=18080
@@ -881,6 +896,16 @@ test_env_rendering() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
 
+  # grep -q must never be fed by a printf pipeline here: its early close can
+  # SIGPIPE printf and, under pipefail, falsely fail an otherwise valid large
+  # render. Keep enough trailing bytes in this regression input to make that
+  # failure deterministic if the pipe form returns.
+  local large_content=$content filler_line
+  for filler_line in $(seq 1 2048); do
+    large_content+=$'\n# validation regression filler'
+  done
+  validate_rendered_env_or_die "$large_content"
+
   assert_content_line "$content" 'OPENFLARE_IMAGE_TAG=v1.2.3' || return 1
   assert_content_line "$content" 'OPENFLARE_REGISTRY=ghcr.io/becoolme' || return 1
   assert_content_line "$content" 'OPENFLARE_UPDATER_URL=http://updater:8790' || return 1
@@ -894,6 +919,8 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_UPDATE_CHANNEL=stable' || return 1
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=' || return 1
+  assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=1' || return 1
+  assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
@@ -937,6 +964,20 @@ test_env_rendering() {
   content=$(render_env_content)
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=104.16.0.0/13,2400:cb00::/32' || return 1
+
+  # Scale-to-zero is explicit durable runtime policy: custom values render,
+  # invalid values fail before a partial env can be written.
+  OPENFLARE_SCALE_TO_ZERO=0
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=0' || return 1
+  assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000' || return 1
+  OPENFLARE_SCALE_TO_ZERO=yes
+  expect_failure_with 'OPENFLARE_SCALE_TO_ZERO must be 1 or 0' render_env_content || return 1
+  OPENFLARE_SCALE_TO_ZERO=1
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=999
+  expect_failure_with 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS must be 1000..604800000' render_env_content || return 1
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
 }
 
 test_backup_age_recipients() {
@@ -1071,6 +1112,8 @@ PLANE_RESERVED_WORKER_LABELS=console,api,hooks
 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
 VRT_PORT=18080
 WORKERS_DNS_PORT=15354
+OPENFLARE_SCALE_TO_ZERO=0
+OPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000
 EOF
   unset OPENFLARE_VERSION OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_CONSOLE_HOST OPENFLARE_ACME_EMAIL OPENFLARE_PUBLIC_IPV4
   OPENFLARE_ENABLE_UPDATER=0
@@ -1088,6 +1131,8 @@ EOF
   assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
   assert_eq 18080 "$VRT_PORT" 'stored vrt port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
+  assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
+  assert_eq 300000 "$OPENFLARE_SCALE_TO_ZERO_IDLE_MS" 'stored scale-to-zero idle timeout' || return 1
 
   OPENFLARE_BASE_DOMAIN=explicit.example
   INPUT_EXPLICIT_OPENFLARE_BASE_DOMAIN=1
@@ -3098,6 +3143,7 @@ test_dns_mutation_happens_after_release_runnability_verification() {
     preflight_platform_gate() { :; }
     preflight_all() { :; }
     installer_updater_exclusion_check() { :; }
+    postgres_volume_recovery_guard_or_die() { :; }
     detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
     cloudflare_validate_and_verify() { printf 'cf-token-verify\n' >>"$order"; }
     cloudflare_zone_records_ssl_hook() {
@@ -4543,6 +4589,45 @@ test_plane_api_base_is_loopback_only() {
   unset -f plane_probe_with_base
 }
 
+wait_for_post_exec_ready() {
+  # The child shell truncates the output file while setting up redirections,
+  # before exec. Only the target program writes the marker, so observing it is
+  # proof that the fork/exec window is over. A timeout or dead child is a test
+  # failure at the call site, never an implicit pass.
+  local ready_file=$1 pid=$2
+  local attempt line
+  for ((attempt = 0; attempt < 200; attempt++)); do
+    line=''
+    if [[ -e $ready_file ]]; then
+      IFS= read -r line <"$ready_file" 2>/dev/null || true
+    fi
+    [[ $line == ready ]] && return 0
+    kill -0 "$pid" 2>/dev/null || return 1
+    sleep 0.05
+  done
+  return 1
+}
+
+start_foreign_lock_process() {
+  # The fork/exec ambiguity is a fixture race, not a production state a real
+  # lock holder can publish: installer code writes its pid only after it is
+  # already running. Keep production fail-closed and synchronize this fixture
+  # instead. `tail` is unambiguously foreign to the installer. It emits the
+  # pre-seeded input only after exec and then stays alive following the file,
+  # giving the test a post-exec synchronization point instead of a guessed delay.
+  local dir
+  dir=$(mktemp -d "$TEST_TMP/foreign-lock-process.XXXXXX") || return 1
+  printf 'ready\n' >"$dir/input"
+  tail -n 1 -f "$dir/input" >"$dir/ready" 2>/dev/null &
+  FOREIGN_LOCK_PROCESS_PID=$!
+  if ! wait_for_post_exec_ready "$dir/ready" "$FOREIGN_LOCK_PROCESS_PID"; then
+    kill "$FOREIGN_LOCK_PROCESS_PID" 2>/dev/null || true
+    FOREIGN_LOCK_PROCESS_PID=''
+    return 1
+  fi
+  return 0
+}
+
 start_installer_named_lock_holder() {
   # Positive install.sh identity can only be tested where /proc exposes the
   # holder cmdline. On macOS and other /proc-less development hosts there is
@@ -4554,17 +4639,24 @@ start_installer_named_lock_holder() {
     INSTALLER_HOLDER_PID=$$
     return 0
   fi
-  local dir="$TEST_TMP/installer-lock-holder"
-  mkdir -p "$dir"
+  local dir
+  dir=$(mktemp -d "$TEST_TMP/installer-lock-holder.XXXXXX") || return 1
   cat >"$dir/install.sh" <<'EOF'
 #!/usr/bin/env bash
+printf 'ready\n'
 while :; do
   sleep 1
 done
 EOF
   chmod 755 "$dir/install.sh"
-  "$dir/install.sh" >/dev/null 2>&1 &
+  "$dir/install.sh" >"$dir/ready" 2>/dev/null &
   INSTALLER_HOLDER_PID=$!
+  if ! wait_for_post_exec_ready "$dir/ready" "$INSTALLER_HOLDER_PID"; then
+    stop_installer_named_lock_holder "$INSTALLER_HOLDER_PID"
+    INSTALLER_HOLDER_PID=''
+    return 1
+  fi
+  return 0
 }
 
 stop_installer_named_lock_holder() {
@@ -4597,7 +4689,10 @@ test_dry_run_install_lock_is_read_only() {
   # /proc the same live pid is ambiguous and must still fail closed.
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
   local holder_pid
-  start_installer_named_lock_holder
+  start_installer_named_lock_holder || {
+    test_fail 'installer-shaped lock holder did not signal post-exec readiness'
+    return 1
+  }
   holder_pid=$INSTALLER_HOLDER_PID
   printf '%s\n' "$holder_pid" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
   INSTALLER_DRY_RUN=1
@@ -4654,15 +4749,16 @@ test_install_lock_concurrency_and_stale_reclaim() {
   if installer_lock_process_args_are_installer bash -c install.sh; then
     test_fail 'bash -c argv was misclassified as installer'; return 1; fi
   if [[ -r /proc/1/cmdline ]]; then
-    sleep 20 & local foreign_pid=$!
-    # Until the forked child execs, its cmdline is still this bash test
-    # runner (which reads as possibly-installer); wait for the exec.
-    local exec_wait
-    for exec_wait in $(seq 1 50); do
-      [[ $(tr '\0' ' ' <"/proc/$foreign_pid/cmdline" 2>/dev/null) == sleep* ]] && break
-      sleep 0.1
-    done
-    assert_eq foreign "$(installer_lock_pid_state "$foreign_pid")" 'sleep process is foreign' || return 1
+    local foreign_pid
+    start_foreign_lock_process || {
+      test_fail 'foreign lock process did not signal post-exec readiness'
+      return 1
+    }
+    foreign_pid=$FOREIGN_LOCK_PROCESS_PID
+    assert_eq foreign "$(installer_lock_pid_state "$foreign_pid")" 'foreign helper process is foreign' || {
+      kill "$foreign_pid" 2>/dev/null || true
+      return 1
+    }
     kill "$foreign_pid" 2>/dev/null || true
   else
     assert_eq ambiguous "$(installer_lock_pid_state "$$")" 'live pid without /proc evidence is ambiguous' || return 1
@@ -4673,27 +4769,32 @@ test_install_lock_concurrency_and_stale_reclaim() {
   printf '%s\n' "$$" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
   if [[ -r /proc/1/cmdline ]]; then
     # The harness is not install.sh on Linux, so it is reclaimed there; use a
-    # bounded shell whose argv positively contains install.sh.
-    local dir="$TEST_TMP/installer-lock-holder"
-    mkdir -p "$dir"
-    printf '#!/usr/bin/env bash\nwhile :; do sleep 1; done\n' >"$dir/install.sh"
-    chmod 755 "$dir/install.sh"
-    "$dir/install.sh" & local holder_pid=$!
+    # bounded shell whose argv positively contains install.sh. The helper does
+    # not return until the interpreter has execed and emitted its marker.
+    local holder_pid
+    start_installer_named_lock_holder || {
+      test_fail 'installer-shaped lock holder did not signal post-exec readiness'
+      return 1
+    }
+    holder_pid=$INSTALLER_HOLDER_PID
     printf '%s\n' "$holder_pid" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
-    expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
+    expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || {
+      stop_installer_named_lock_holder "$holder_pid"
+      return 1
+    }
     if touch -d '10 minutes ago' "$OPENFLARE_CONFIG_ROOT/.install.lock" 2>/dev/null; then
       assert_eq reused "$(installer_lock_pid_state "$holder_pid" "$OPENFLARE_CONFIG_ROOT/.install.lock")" 'backdated lock before installer-shaped pid is pid-reuse evidence' || {
-        kill "$holder_pid" 2>/dev/null || true
+        stop_installer_named_lock_holder "$holder_pid"
         return 1
       }
       # Reuse evidence is fail-closed, not an automatic reclaim signal: clock
       # correction or a copied lock can produce the same shape.
       expect_failure_with 'predates installer-shaped pid' installer_acquire_install_lock || {
-        kill "$holder_pid" 2>/dev/null || true
+        stop_installer_named_lock_holder "$holder_pid"
         return 1
       }
     fi
-    kill "$holder_pid" 2>/dev/null || true
+    stop_installer_named_lock_holder "$holder_pid"
   else
     expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
   fi
@@ -4719,6 +4820,109 @@ test_install_lock_concurrency_and_stale_reclaim() {
   installer_acquire_install_lock
   rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
   INSTALLER_LOCK_DIR=''
+}
+
+
+test_release_image_digest_enforcement() {
+  test_begin 'release digest evidence is complete, exact, enforced after pull, and all RepoDigests are recorded'
+  local digest_a digest_b name asset_dir
+  digest_a=$(printf 'a%.0s' $(seq 1 64))
+  digest_b=$(printf 'b%.0s' $(seq 1 64))
+  asset_dir="$TEST_TMP/release-digests"
+  mkdir -p "$asset_dir/config"
+  INSTALLER_TMPDIR="$asset_dir/tmp"
+  mkdir -p "$INSTALLER_TMPDIR"
+  OPENFLARE_CONFIG_ROOT="$asset_dir/config"
+  OPENFLARE_VERSION=v9.9.9
+  OPENFLARE_ENABLE_GIT_DEPLOY=0
+  OPENFLARE_ENABLE_CONTAINERS=0
+  INSTALLER_DRY_RUN=0
+
+  write_release_digest_fixture() {
+    local file=$1 image
+    : >"$file"
+    for image in \
+      host provider sql cell-controller container-agent plane console updater \
+      git-builder git-runner cell-router backup-runner; do
+      printf 'ghcr.io/becoolme/openflare-%s@sha256:%s\n' "$image" "$digest_a" >>"$file"
+    done
+  }
+  write_release_digest_fixture "$asset_dir/complete.txt"
+  if ! compose_validate_release_image_digest_asset_or_die "$asset_dir/complete.txt"; then
+    test_fail 'complete twelve-image release digest evidence was rejected'
+    return 1
+  fi
+  grep -v 'openflare-container-agent@' "$asset_dir/complete.txt" >"$asset_dir/truncated.txt"
+  expect_failure_with 'missing openflare-container-agent' \
+    compose_validate_release_image_digest_asset_or_die "$asset_dir/truncated.txt" || return 1
+  printf 'ghcr.io/becoolme/openflare-plane:latest\n' >>"$asset_dir/mutable.txt"
+  cp "$asset_dir/complete.txt" "$asset_dir/mutable.txt"
+  printf 'ghcr.io/becoolme/openflare-plane:latest\n' >>"$asset_dir/mutable.txt"
+  expect_failure_with 'malformed release image digest evidence line' \
+    compose_validate_release_image_digest_asset_or_die "$asset_dir/mutable.txt" || return 1
+
+  # Static rendering fails before any pull when a third-party mutable tag
+  # enters the compose model.
+  if ! (
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" 'postgres:16'
+      else
+        printf '%s\n' 'services: {}'
+      fi
+    }
+    compose_validate_static_or_die
+  ); then
+    :
+  else
+    test_fail 'mutable third-party compose image was accepted'
+    return 1
+  fi
+  if ! (
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" "postgres:16@sha256:$digest_a"
+      else
+        printf '%s\n' 'services: {}'
+      fi
+    }
+    compose_validate_static_or_die
+  ); then
+    test_fail 'digest-pinned third-party compose image was rejected'
+    return 1
+  fi
+
+  # Post-pull admission: the same basename at a different digest is a hard
+  # mismatch, while the release digest passes and is recorded with every alias.
+  cp "$asset_dir/complete.txt" "$INSTALLER_TMPDIR/release-image-digests.txt"
+  compose_command() {
+    if [[ ${1:-} == config && ${2:-} == --images ]]; then
+      printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION"
+    else
+      printf '%s\n' 'services: {}'
+    fi
+  }
+  installer_controlled_docker() {
+    printf 'ghcr.io/becoolme/openflare-plane@sha256:%s\n' "$digest_b"
+  }
+  expect_failure_with 'pulled digest mismatch' compose_verify_release_image_digests_or_die || return 1
+  installer_controlled_docker() {
+    printf '%s\n' \
+      "ghcr.io/becoolme/openflare-plane@sha256:$digest_a" \
+      "mirror.local/openflare-plane@sha256:$digest_a"
+  }
+  if ! compose_verify_release_image_digests_or_die; then
+    test_fail 'matching post-pull release digest evidence was rejected'
+    return 1
+  fi
+  if ! compose_record_image_digests_or_die; then
+    test_fail 'digest recording failed for multiple RepoDigest aliases'
+    return 1
+  fi
+  assert_file_line "$OPENFLARE_CONFIG_ROOT/image-digests.txt" \
+    "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION ghcr.io/becoolme/openflare-plane@sha256:$digest_a" || return 1
+  assert_file_line "$OPENFLARE_CONFIG_ROOT/image-digests.txt" \
+    "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION mirror.local/openflare-plane@sha256:$digest_a" || return 1
 }
 
 main() {
@@ -4792,6 +4996,7 @@ main() {
   test_exact_release_checkout
   test_config_root_exclusive_dir_contract
   test_postgres_volume_recovery_guard
+  test_release_image_digest_enforcement
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
   ((TESTS_FAILED == 0))

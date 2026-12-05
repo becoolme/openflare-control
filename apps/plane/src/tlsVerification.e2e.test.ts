@@ -1,0 +1,358 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in route tests */
+/**
+ * End-to-end TLS verification lifecycle: management API, state machine
+ * persistence and the sweep, driven against real Postgres with a scripted
+ * probe substituted at the composition seam. The probe implementation itself
+ * is covered against real TLS servers in tlsProbe.test.ts; here the seam
+ * being proven is plane-side — verdicts persist, wire shapes are honest and
+ * the state machine follows verification age rather than wishful thinking.
+ */
+import { createHash } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import { bundleKeyFor, type BundleStore } from 'openflare-control'
+import { applySchema } from './applySchema.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { createPlaneStore } from './store.js'
+import { createApp } from './routes.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { runTlsVerificationSweep } from './tlsVerification.js'
+import type { TlsProbeResult } from './tlsProbe.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const TOKEN = 'tls-verification-test-admin-token'
+const sha256 = (body: Uint8Array | string) => createHash('sha256').update(body).digest('hex')
+
+class MemoryBundles implements BundleStore {
+  readonly objects = new Map<string, Uint8Array>()
+  async put(_key: string, body: Uint8Array) {
+    const digest = sha256(body)
+    this.objects.set(digest, body)
+    return { key: bundleKeyFor(digest), sha256: digest }
+  }
+  async get(key: string) {
+    const body = this.objects.get(key.slice(key.lastIndexOf('/') + 1))
+    if (!body) return null
+    return {
+      stream: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(body)
+          controller.close()
+        },
+      }),
+      bytes: body.byteLength,
+    }
+  }
+}
+
+maybe('TLS verification lifecycle', () => {
+  const dns = new Map<string, string[][]>()
+  const probeResults = new Map<string, TlsProbeResult>()
+  let probeCalls: string[] = []
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 18)
+  const cell = `tv-${suffix}`
+  const team = `tv-t-${suffix}`
+  const base = `/api/v1/cells/${cell}`
+  const headers = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
+  const expiry = new Date(Date.now() + 60 * 86_400_000)
+
+  const okResult = (): TlsProbeResult => ({ ok: true, certExpiresAt: expiry })
+  const failResult = (kind: string, error = `${kind} happened`): TlsProbeResult => ({
+    ok: false,
+    kind: kind as never,
+    error,
+    certExpiresAt: null,
+  })
+
+  async function call(
+    method: string,
+    path: string,
+    body?: unknown
+  ): Promise<{ status: number; body: any }> {
+    const res = await app.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  async function createWorkerWithCustomHost(name: string): Promise<string> {
+    expect((await call('POST', `${base}/workers`, { teamId: team, name })).status).toBe(201)
+    const host = `${name}.example.net`
+    const path = `${base}/teams/${team}/workers/${name}/hostnames`
+    const post = await call('POST', path, { hostname: host })
+    expect(post.status).toBe(201)
+    dns.set(post.body.data.verification.name, [[post.body.data.verification.value]])
+    const verify = await call('POST', `${path}/${host}/verify`)
+    expect(verify.status).toBe(200)
+    return host
+  }
+
+  const tlsCheck = (name: string, host: string) =>
+    call('POST', `${base}/teams/${team}/workers/${name}/hostnames/${host}/tls-check`)
+
+  const detail = (name: string) => call('GET', `${base}/teams/${team}/workers/${name}`)
+
+  async function ageVerdict(
+    host: string,
+    verifiedAgoSeconds: number | null,
+    checkedAgoSeconds: number | null
+  ) {
+    if (verifiedAgoSeconds !== null) {
+      await pool.query(
+        `update plane_hostnames set verified_at=now()-make_interval(secs=>$2) where hostname=$1`,
+        [host, verifiedAgoSeconds]
+      )
+    }
+    if (checkedAgoSeconds !== null) {
+      await pool.query(
+        `update plane_hostnames set tls_checked_at=now()-make_interval(secs=>$2) where hostname=$1`,
+        [host, checkedAgoSeconds]
+      )
+    }
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await applySchema(pool)
+    app = createApp({
+      store: createPlaneStore(pool),
+      pool,
+      resolveHostnameTxt: async (host) => dns.get(host) ?? [],
+      bundleStore: new MemoryBundles(),
+      adminToken: TOKEN,
+      signing: resolvePlaneSigningKey('test-tls-verify-signing-key-0123456789ab'),
+      secrets: createSecretsCipher('tls-verify-test-secrets-key-0001'),
+      defaultWorkerDomain: 'example.com',
+      tlsVerification: {
+        probe: async (hostname) => {
+          probeCalls.push(hostname)
+          return (
+            probeResults.get(hostname) ??
+            failResult('dns', 'DNS resolution failed (ENOTFOUND): the hostname does not resolve')
+          )
+        },
+        probeConfig: { timeoutMs: 1000, port: 443 },
+        pendingWindowMs: 30 * 60_000,
+        intervalMs: 600_000,
+      },
+    })
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
+      [cell]
+    )
+    await pool.query(
+      'insert into plane_teams (team_id, name) values ($1, $2) on conflict (team_id) do nothing',
+      [team, 'TLS verification']
+    )
+  })
+
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  it('exposes no TLS fields before the first probe — untested is the absence of claims', async () => {
+    probeCalls = []
+    const name = `untested${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    const detailBody = (await detail(name)).body
+    const row = detailBody.data.hostnames.find((h: any) => h.hostname === host)
+    expect(row.status).toBe('VERIFIED')
+    expect(row.tlsStatus).toBeUndefined()
+    expect(row.tlsCheckedAt).toBeUndefined()
+    expect(row.certExpiresAt).toBeUndefined()
+  })
+
+  it('probes on demand, persists ACTIVE with the observed expiry and serves it on reads', async () => {
+    const name = `active${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    probeResults.set(host, okResult())
+    const res = await tlsCheck(name, host)
+    expect(res.status).toBe(200)
+    expect(res.body.data).toMatchObject({
+      hostname: host,
+      cached: false,
+      tlsStatus: 'ACTIVE',
+      tlsError: null,
+      tlsErrorKind: null,
+      certExpiresAt: expiry.toISOString(),
+    })
+    expect(res.body.data.tlsCheckedAt).toEqual(expect.any(String))
+    expect(res.body.data.tlsStale).toBe(false)
+
+    const stored = await pool.query(
+      'select tls_status, tls_error, tls_error_kind, cert_expires_at from plane_hostnames where hostname=$1',
+      [host]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      tls_status: 'ACTIVE',
+      tls_error: null,
+      tls_error_kind: null,
+    })
+    expect(new Date(stored.rows[0].cert_expires_at).toISOString()).toBe(expiry.toISOString())
+
+    const row = (await detail(name)).body.data.hostnames.find((h: any) => h.hostname === host)
+    expect(row).toMatchObject({
+      tlsStatus: 'ACTIVE',
+      tlsError: null,
+      tlsErrorKind: null,
+      certExpiresAt: expiry.toISOString(),
+      tlsStale: false,
+    })
+  })
+
+  it('serves a fresh verdict from the store instead of hammering the edge', async () => {
+    const name = `cached${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    probeResults.set(host, okResult())
+    const before = probeCalls.length
+    const first = await tlsCheck(name, host)
+    expect(first.body.data.cached).toBe(false)
+    expect(probeCalls.length).toBe(before + 1)
+    const second = await tlsCheck(name, host)
+    expect(second.body.data.cached).toBe(true)
+    expect(second.body.data.tlsStatus).toBe('ACTIVE')
+    expect(probeCalls.length).toBe(before + 1)
+  })
+
+  it('maps issuance-consistent failures inside the grace window to PENDING', async () => {
+    const name = `pending${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    probeResults.set(
+      host,
+      failResult(
+        'no-cert',
+        'no certificate issued for this hostname — the edge serves its fallback certificate'
+      )
+    )
+    const res = await tlsCheck(name, host)
+    expect(res.status).toBe(200)
+    expect(res.body.data.tlsStatus).toBe('PENDING')
+    expect(res.body.data.tlsErrorKind).toBe('no-cert')
+    expect(res.body.data.tlsError).toContain('no certificate issued')
+  })
+
+  it('flips the same failure to FAILED once verification is older than the window', async () => {
+    const name = `flip${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    probeResults.set(host, failResult('no-cert'))
+    const first = await tlsCheck(name, host)
+    expect(first.body.data.tlsStatus).toBe('PENDING')
+    // Age both the verification (beyond the 30-minute grace) and the stored
+    // verdict (beyond the freshness cache) so the next probe re-evaluates.
+    await ageVerdict(host, 31 * 60, 60)
+    const second = await tlsCheck(name, host)
+    expect(second.body.data.cached).toBe(false)
+    expect(second.body.data.tlsStatus).toBe('FAILED')
+    expect(second.body.data.tlsErrorKind).toBe('no-cert')
+  })
+
+  it('fails concrete certificate problems immediately even inside the window', async () => {
+    const name = `expired${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    probeResults.set(host, failResult('cert-expired', 'certificate expired 2020-06-30'))
+    const res = await tlsCheck(name, host)
+    expect(res.body.data.tlsStatus).toBe('FAILED')
+    expect(res.body.data.tlsErrorKind).toBe('cert-expired')
+  })
+
+  it('never returns to PENDING after a certificate was observed working', async () => {
+    const name = `flap${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    probeResults.set(host, okResult())
+    expect((await tlsCheck(name, host)).body.data.tlsStatus).toBe('ACTIVE')
+    probeResults.set(host, failResult('timeout'))
+    await ageVerdict(host, null, 60)
+    const res = await tlsCheck(name, host)
+    expect(res.body.data.tlsStatus).toBe('FAILED')
+    expect(res.body.data.tlsErrorKind).toBe('timeout')
+  })
+
+  it('rejects checks for unknown, managed and unverified hostnames', async () => {
+    const name = `guards${suffix}`
+    expect((await call('POST', `${base}/workers`, { teamId: team, name })).status).toBe(201)
+    const missing = await tlsCheck(name, `missing-${suffix}.example.net`)
+    expect(missing.status).toBe(404)
+    const managed = await tlsCheck(name, `${name}.example.com`)
+    expect(managed.status).toBe(409)
+    expect(managed.body.error.message).toContain('wildcard')
+    const custom = `unverified-${suffix}.example.net`
+    await call('POST', `${base}/teams/${team}/workers/${name}/hostnames`, { hostname: custom })
+    const unverified = await tlsCheck(name, custom)
+    expect(unverified.status).toBe(409)
+    expect(unverified.body.error.message).toContain('Verify DNS ownership')
+  })
+
+  it('sweeps every verified custom hostname, oldest first, regardless of owner type', async () => {
+    probeCalls = []
+    const sweptA = `swepta${suffix}`
+    const hostA = await createWorkerWithCustomHost(sweptA)
+    const sweptB = `sweptb${suffix}`
+    const hostB = await createWorkerWithCustomHost(sweptB)
+    probeResults.set(hostA, okResult())
+    probeResults.set(hostB, failResult('connect', 'connection refused'))
+    const report = await runTlsVerificationSweep(
+      {
+        pool,
+        probe: async (hostname) => {
+          probeCalls.push(hostname)
+          return probeResults.get(hostname) ?? failResult('dns')
+        },
+        probeConfig: { timeoutMs: 1000, port: 443 },
+        pendingWindowMs: 30 * 60_000,
+      },
+      { batchSize: 100, concurrency: 2 }
+    )
+    expect(report.scanned).toBeGreaterThanOrEqual(2)
+    expect(probeCalls).toContain(hostA)
+    expect(probeCalls).toContain(hostB)
+    const rows = await pool.query(
+      'select hostname, tls_status, tls_error_kind from plane_hostnames where hostname=any($1::text[]) order by hostname',
+      [[hostA, hostB]]
+    )
+    expect(rows.rows).toEqual([
+      { hostname: hostA, tls_status: 'ACTIVE', tls_error_kind: null },
+      { hostname: hostB, tls_status: 'PENDING', tls_error_kind: 'connect' },
+    ])
+    // PENDING rows created above by earlier tests must not become ACTIVE just
+    // because the sweep now passes for unrelated names; and PENDING/other
+    // lifecycle rows are sweep targets only when verified.
+    const statuses = await pool.query(
+      `select count(*) filter (where tls_checked_at is null) as unchecked
+         from plane_hostnames
+        where kind='CUSTOM' and status='VERIFIED' and route_enabled and hostname like $1`,
+      [`%${suffix}.example.net`]
+    )
+    expect(Number(statuses.rows[0].unchecked)).toBe(0)
+  })
+
+  it('skips hostnames that are no longer verified-and-routed in the sweep', async () => {
+    probeCalls = []
+    const name = `gone${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    // Deleting the row entirely is the strongest form of "not a target".
+    expect(
+      (await call('DELETE', `${base}/teams/${team}/workers/${name}/hostnames/${host}`)).status
+    ).toBe(200)
+    await runTlsVerificationSweep(
+      {
+        pool,
+        probe: async (hostname) => {
+          probeCalls.push(hostname)
+          return probeResults.get(hostname) ?? okResult()
+        },
+        probeConfig: { timeoutMs: 1000, port: 443 },
+        pendingWindowMs: 30 * 60_000,
+      },
+      { batchSize: 100 }
+    )
+    expect(probeCalls).not.toContain(host)
+  })
+})

@@ -849,8 +849,9 @@ OPENFLARE_VERSION=vX.Y.Z bash install.sh
 供应链边界必须写清：
 
 - sha256 只能检测下载损坏和与 release asset 不一致，不能证明 release 本身可信；
-- 第一版至少记录实际拉取 image digest；
-- 后续考虑 cosign/signify 和 digest pinning。
+- installer 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
+- 第三方 compose 镜像直接在 compose surface 用 digest pin 固定；实际拉取证据会记录所有 `RepoDigests` alias，而不是只记录第一个；
+- cosign/Sigstore 不能在 installer 内部循环自证。签名验证当前不做半实现，具体端到端设计见 `docs/image-pinning.md` 的 “Signature verification status”。
 
 ### 11.2 安装目录
 
@@ -901,7 +902,7 @@ bash install.sh --reconfigure [需要变更的 flags]
 
 语义必须准确理解：
 
-- `--reconfigure` 从既有 `/var/lib/openflare/.env` 重新加载所有非 secret 设置（域名、edge mode、builder 资源、`OPENFLARE_ENABLE_UPDATER`/`OPENFLARE_ENABLE_GIT_DEPLOY` 等）；显式传入的 flag/环境变量优先于已存值；
+- `--reconfigure` 从既有 `/var/lib/openflare/.env` 重新加载所有非 secret 设置（域名、edge mode、builder 资源、`OPENFLARE_ENABLE_UPDATER`/`OPENFLARE_ENABLE_GIT_DEPLOY`、scale-to-zero 等）；显式传入的 flag/环境变量优先于已存值；
 - **不带 `--reconfigure` 重跑 installer 不是增量操作**：可选功能输入回落到默认值。只传必填值重跑会把 updater/gitdeploy 重置为关闭（`COMPOSE_PROFILES` 掉回 `tls`）、把 builder egress/资源/`OPENFLARE_API_HOST` 等重置为默认。要保留已启用功能，必须每次显式传全量输入，或用 `--reconfigure`；
 - secret 行为与 `--reconfigure` 无关：无论哪种模式，`.env` 中已存在的 secret 一律保留，缺失的按新安装规则生成，绝不自动轮换；
 - 任何模式都不允许变更 release 版本：只要既有 `.env` 存有 `OPENFLARE_IMAGE_TAG`/`OPENFLARE_VERSION`，installer 请求不同版本即 fail closed（`E_RELEASE_UPGRADE_BYPASS`），因为那会绕过 updater 的备份、staged rollout、digest 记录和 rollback。升级走 updater 的 release train（§14），不走 installer；没有 `--force-reinstall` 逃生门，灾难恢复必须先备份，再由 operator 明确移走/删除旧 env 后全新安装；
@@ -1115,7 +1116,8 @@ UI 文案只显示必要内容。
 - Worker base domain；
 - DNS mode；
 - Certificate mode；
-- Updater status。
+- Updater status；
+- 本地 all-in-one cell 的 tenant scale-to-zero 状态与开关。默认开启，env 合同为 `OPENFLARE_SCALE_TO_ZERO=1|0` 和 `OPENFLARE_SCALE_TO_ZERO_IDLE_MS`（默认 `600000`）；console 通过 updater job 原子写 env、重渲染 `vrt-host.toml` 并重建 runtime chain，切换期间 tenant traffic 会短暂中断。该开关不控制远端 worker node。
 
 不要在 console 中显示 Cloudflare token 或 secrets。
 
@@ -1487,7 +1489,7 @@ install.sh
 install.sh.sha256
 ```
 
-至少记录每个 image digest。后续再考虑 cosign/signify。
+必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence，而不是只做审计记录。cosign/Sigstore 签名仍按 `docs/image-pinning.md` 的 deferral 设计单独实施，不做半实现。
 
 ### 17.2 image architecture
 

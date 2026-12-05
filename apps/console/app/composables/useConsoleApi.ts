@@ -505,8 +505,9 @@ export interface UpdateJob {
   startedAt: string | null
   finishedAt: string | null
   error: string | null
-  kind?: 'update' | 'edge-mode'
+  kind?: 'update' | 'edge-mode' | 'scale-zero'
   edgeModeTarget?: 'proxied' | 'dns-only' | null
+  scaleZeroTarget?: boolean | null
   log: string[]
 }
 
@@ -538,6 +539,14 @@ export interface UpdateStatus {
   checkedAt: string | null
   support: { supported: boolean; reason: string | null }
   edgeMode?: { mode: string | null; baseDomain: string | null; available: boolean } | null
+  scaleZero?: {
+    enabled: boolean | null
+    configured: '0' | '1' | null
+    idleMs: number | null
+    source: string
+    available: boolean
+    error: string | null
+  } | null
   updateChannel?: {
     channel: 'stable' | 'rc'
     configured: 'stable' | 'rc' | null
@@ -580,6 +589,13 @@ export function apiSwitchEdgeMode(mode: 'proxied' | 'dns-only') {
   return consoleApi<{ job: UpdateJob }>('/api/update/edge-mode', {
     method: 'POST',
     body: { mode, confirmMode: mode },
+  })
+}
+
+export function apiSwitchScaleZero(enabled: boolean) {
+  return consoleApi<{ job: UpdateJob }>('/api/update/scale-zero', {
+    method: 'POST',
+    body: { enabled, confirmEnabled: enabled },
   })
 }
 

@@ -181,6 +181,27 @@ await waitFor(
 )
 console.log('tls-edge e2e: Pebble issuance root exported')
 
+// The plane-side TLS probe must trust the ephemeral Pebble issuance root or
+// every issued certificate would honestly report untrusted. The root only
+// exists after Pebble boots, so the plane starts without it (a missing CA
+// file degrades to system roots with a warning, never a crash loop), receives
+// it here through the bind-mounted handoff directory, and restarts to pick it
+// up — exactly the operator sequence for a private/staging ACME CA.
+{
+  // The plane container runs as an unprivileged user and the handoff
+  // directory is root-owned, so writing through `exec` is refused. `compose
+  // cp` copies through the docker daemon — as root, independent of the
+  // container user — which is exactly the operator-moving-files case.
+  compose(['cp', issuanceRootPath, 'plane:/plane-tls-ca/ca.pem'])
+  compose(['restart', 'plane'])
+}
+await waitFor(
+  async () => (await fetch(`${PLANE}/healthz`)).ok,
+  'plane healthz after CA restart',
+  90_000
+)
+console.log('tls-edge e2e: plane restarted with the Pebble issuance root as probe CA')
+
 const wildcardDomain = `*.${workerBaseDomain}`
 await waitFor(
   () => {
@@ -322,6 +343,16 @@ response = await api('POST', `/api/v1/cells/${CELL}/teams/${team}/workers/${work
   hostname: customHost,
 })
 assert.equal(response.status, 201, `custom hostname attach: ${JSON.stringify(response.body)}`)
+
+// Untested is the absence of a verdict, never a claim: before the first probe
+// the wire shape carries no TLS fields at all.
+{
+  const pre = await api('GET', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}`)
+  const preHost = pre.body.data.hostnames.find((host) => host.hostname === customHost)
+  assert.ok(preHost, 'custom hostname must appear in the worker detail')
+  assert.equal(preHost.tlsStatus, undefined, 'untested hostname must not serialize a TLS status')
+  assert.equal(preHost.tlsCheckedAt, undefined, 'untested hostname must not serialize a check time')
+}
 const verificationUpdate = compose([
   'exec',
   '-T',
@@ -383,6 +414,61 @@ await waitFor(
 )
 console.log('tls-edge e2e: HTTP-01 custom hostname route reaches workerd')
 
+// (g) The plane-side TLS verification lifecycle converges on its own: the
+// sweep probes the verified hostname through challtestsrv DNS, completes a
+// real handshake against the edge with SNI, validates the Pebble chain and
+// name coverage, and persists the verdict the management API serializes.
+await waitFor(
+  async () => {
+    const detail = await api('GET', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}`)
+    const host = detail.body.data.hostnames.find((entry) => entry.hostname === customHost)
+    if (host?.tlsStatus !== 'ACTIVE') {
+      throw new Error(
+        `tlsStatus=${host?.tlsStatus ?? 'absent'} error=${host?.tlsError ?? 'none'} kind=${host?.tlsErrorKind ?? 'none'}`
+      )
+    }
+    return host
+  },
+  `TLS verification ACTIVE for ${customHost}`,
+  120_000,
+  2000
+).then((host) => {
+  assert.ok(host.tlsCheckedAt, 'ACTIVE verdict must carry tlsCheckedAt')
+  assert.ok(host.certExpiresAt, 'ACTIVE verdict must carry certExpiresAt')
+  // Pebble issues 90-day-ish certificates; a correct parse lands far in the
+  // future, never in the past and never at the fallback certificate.
+  const expiresMs = new Date(host.certExpiresAt).getTime()
+  assert.ok(
+    expiresMs > Date.now() + 7 * 86_400_000,
+    `certExpiresAt ${host.certExpiresAt} must be a real leaf expiry`
+  )
+  assert.equal(host.tlsError, null, 'ACTIVE verdict must not carry an error')
+})
+console.log('tls-edge e2e: plane TLS verification converged to ACTIVE with real expiry')
+
+// The on-demand endpoint serves the fresh verdict from the sweep rather than
+// re-probing, and its wire shape matches the worker detail exactly.
+{
+  const check = await api(
+    'POST',
+    `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/hostnames/${customHost}/tls-check`
+  )
+  assert.equal(check.status, 200, `tls-check: ${JSON.stringify(check.body)}`)
+  assert.equal(check.body.data.tlsStatus, 'ACTIVE', 'on-demand tls-check must report ACTIVE')
+  assert.ok(check.body.data.certExpiresAt, 'on-demand tls-check must carry certExpiresAt')
+}
+console.log('tls-edge e2e: on-demand tls-check endpoint verified')
+
+// Managed hostnames have no per-hostname TLS lifecycle: the wildcard covers
+// them and the endpoint says so instead of manufacturing a verdict.
+{
+  const managedCheck = await api(
+    'POST',
+    `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/hostnames/${workerHost}/tls-check`
+  )
+  assert.equal(managedCheck.status, 409, 'managed hostname tls-check must be a typed 409')
+}
+
 response = await api(
   'DELETE',
   `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/hostnames/${customHost}`
@@ -397,5 +483,5 @@ await waitFor(
 console.log('tls-edge e2e: tls-materializer cleanup converged')
 
 console.log(
-  'tls-edge e2e: OK — DNS-01 wildcard/exact issuance, HTTPS edge routing, API non-exposure, HTTP-01 custom hostname materialization and cleanup'
+  'tls-edge e2e: OK — DNS-01 wildcard/exact issuance, HTTPS edge routing, API non-exposure, HTTP-01 custom hostname materialization, plane TLS verification lifecycle and cleanup'
 )
