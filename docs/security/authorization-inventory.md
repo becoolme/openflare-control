@@ -1,0 +1,66 @@
+# Management API authorization inventory
+
+This document lists every principal that can call the plane, what decides its
+access, and which tests pin those decisions. The negative matrix lives in
+[`apps/plane/src/authz.e2e.test.ts`](../../apps/plane/src/authz.e2e.test.ts);
+it must fail if any boundary below is widened.
+
+## Principals
+
+| Principal        | Credential                                                                                                                    | Decided in                                        | Reach                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Master operator  | `PLANE_ADMIN_TOKEN` (Bearer)                                                                                                  | `admin/index.ts` (constant-time compare)          | Everything under `/api/v1`.                                                                                                                                                                                                                                                                                                                                                                           |
+| Scoped API key   | `ofk_` + 48 hex                                                                                                               | `authorizeApiKey` in `admin/apiKeys.ts`           | Routes whose **template** names an API-key resource, at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                    |
+| MCP OAuth client | OAuth access token → delegated API key                                                                                        | `mcp/`                                            | The same model as its API key; `execute` replays requests through the admin app with that key.                                                                                                                                                                                                                                                                                                        |
+| Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from the console)                                                             | `authorizeMember` in `admin/members.ts`           | Identity routes; team project routes (any grant reads, deployers write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deployer actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. |
+| Worker token     | `ofw_` + 64 hex                                                                                                               | `authorizeWorkerToken` in `admin/workerTokens.ts` | Exactly one worker: `logs:read` (single `workerId`), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name.                                                                                                                                                                                                                  |
+| Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                          | `routes.ts` internal routes                       | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                 |
+| Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback) | `gitRunnerAuth.ts`                                | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                         |
+
+## API key scope resolution
+
+1. Hono resolves the handler first (`routeShape` → `matchedRoutes`). If no
+   handler matches, the request is master-only (403 for every key).
+2. Only the literal template segments are compared with resource names.
+   Parameter positions (`:name`, `:teamId`, `:login`, `:cellId`, …) are never
+   read as resources, so a worker named `kv` or a member called `edge` grants
+   nothing.
+3. Any template containing a master-only segment is denied to every key,
+   including `*`:
+   - `members`: member accounts, credential rotation/revocation and
+     `/teams/:t/members/:login` grants (a `teams:write` key could otherwise
+     promote a member to deployer);
+   - `render-inputs`: the cell render inputs, which contain decrypted
+     secrets.
+4. Otherwise the last resource segment in the template decides the scope.
+   Earlier ones (`cells`, `teams`) are containment.
+5. Templates with no resource segment (API key management, config ops) are
+   master-only.
+
+## Holes closed by this inventory
+
+| #   | Hole                                                                                                                                                                                                     | Fix                                                                               |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account. | Scope is derived from the matched route template; parameter positions are opaque. |
+| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                   | `members` is a master-only segment.                                               |
+| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                               | `render-inputs` is a master-only segment.                                         |
+
+## Known follow-ups
+
+- The cell meter batch endpoint trusts `workerId` in each sample without
+  checking that the worker belongs to the reporting cell (`routes.ts` meter
+  ingest, `admin/teamUsage.ts`). A compromised cell could inflate or deflate
+  another cell's usage figures. Severity is low (cell tokens are operator
+  infrastructure), but the check belongs in ingest.
+
+## Adding a route
+
+- Put the resource name as a literal segment in the template, e.g.
+  `/api/v1/cells/:cellId/kv/...`. A route without one is master-only by
+  default.
+- If the route returns secret material or changes another principal's
+  access, add its distinguishing literal segment to `MASTER_ONLY_SEGMENTS`
+  and a case to `authz.e2e.test.ts`.
+- Member and worker-token access is an allow-list in their authorizers. New
+  routes are not reachable by those principals unless added there
+  explicitly.

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
+import { matchedRoutes } from 'hono/route'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, rows, type Row } from './context.js'
@@ -230,20 +231,44 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
   })
 }
 
-/** Path segment → resource. Nested resources hang under cells/teams
- * scaffolding (/cells/:c/teams/:t/kv/...), so the LAST matching segment is
- * the operative resource — the earlier ones are containment, not the object
- * of the operation. Unmatched paths are master-token-only surface (key
- * management, members, config ops) that no API key may touch. */
-function pathScope(method: string, pathname: string): string | null {
-  const segments = pathname.split('/').filter(Boolean)
-  const match = [...segments]
+/** Literal route-template segments that keep a route master-token-only even
+ * though an earlier segment names an API-key resource: team membership grants
+ * (`/teams/:t/members/:login`) and the cell render inputs, which carry
+ * decrypted tenant secrets. */
+const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set(['members', 'render-inputs'])
+
+/** A parameter or wildcard position in a route template. Never compared
+ * against a resource name: tenants choose those values (`workers/kv`,
+ * `teams/edge`, `members/assets`), so treating one as a resource segment
+ * would let a narrow key reach an unrelated surface. */
+const PARAM = ':'
+
+/** Route template → resource. Nested resources hang under cells/teams
+ * scaffolding (/cells/:c/teams/:t/kv/...), so the LAST matching literal
+ * segment is the operative resource — the earlier ones are containment, not
+ * the object of the operation. Unmatched templates are master-token-only
+ * surface (key management, members, config ops) that no API key may touch. */
+function pathScope(method: string, shape: readonly string[]): string | null {
+  if (shape.some((s) => MASTER_ONLY_SEGMENTS.has(s))) return null
+  const resource = [...shape]
     .reverse()
     .find((s) => (API_KEY_RESOURCES as readonly string[]).includes(s))
-  const resource = match
   if (!resource) return null
   const action = method === 'GET' || method === 'HEAD' ? 'read' : 'write'
   return `${resource}:${action}`
+}
+
+/** The template of the handler that will serve this request, as segments with
+ * every parameter/wildcard position replaced by PARAM. Middleware (registered
+ * for ALL methods) is skipped; the first method-specific match is the route
+ * Hono dispatches to. `null` when no handler matches — callers deny. */
+export function routeShape(c: Context): string[] | null {
+  const route = matchedRoutes(c).find((r) => r.method !== 'ALL')
+  if (!route) return null
+  return route.path
+    .split('/')
+    .filter(Boolean)
+    .map((s) => (s.startsWith(':') || s.includes('*') ? PARAM : s))
 }
 
 type ScopeRequirement =
@@ -256,7 +281,7 @@ type ScopeRequirement =
 const anyOf = (scopes: readonly string[]): ScopeRequirement => ({ type: 'anyOf', scopes })
 const none: ScopeRequirement = { type: 'none' }
 
-function resourceOpEndpoint(segments: string[]): { resource: 'kv' | 'r2' | 'd1' } | null {
+function resourceOpEndpoint(segments: readonly string[]): { resource: 'kv' | 'r2' | 'd1' } | null {
   if (segments.length !== 8 || segments[0] !== 'api' || segments[1] !== 'v1') return null
   if (segments[2] !== 'cells' || segments[7] !== 'ops') return null
   if (segments[4] === 'kv' && segments[5] === 'namespaces') return { resource: 'kv' }
@@ -265,7 +290,7 @@ function resourceOpEndpoint(segments: string[]): { resource: 'kv' | 'r2' | 'd1' 
   return null
 }
 
-function workflowOpEndpoint(segments: string[]): boolean {
+function workflowOpEndpoint(segments: readonly string[]): boolean {
   return (
     segments.length === 11 &&
     segments[0] === 'api' &&
@@ -298,9 +323,18 @@ async function unifiedOpScope(deps: AdminDeps, cell: string, id: string): Promis
 async function scopeRequirement(
   method: string,
   pathname: string,
+  shape: readonly string[] | null,
   deps: AdminDeps
 ): Promise<ScopeRequirement> {
-  const segments = pathname.split('/').filter(Boolean)
+  // Literal comparisons below run on the route template (`shape`) so a
+  // tenant-chosen name in a parameter position can never impersonate a
+  // structural segment; ids are read from the concrete path.
+  // No handler serves this path: fail closed (master-only), exactly as an
+  // unknown surface always has been for keys.
+  if (!shape) return none
+  const values = pathname.split('/').filter(Boolean)
+  if (values.length !== shape.length) return none
+  const segments = shape
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
 
@@ -310,7 +344,7 @@ async function scopeRequirement(
     segments[4] === 'ops' &&
     (method === 'GET' || method === 'HEAD')
   ) {
-    const scope = await unifiedOpScope(deps, segments[3]!, segments[5]!)
+    const scope = await unifiedOpScope(deps, values[3]!, values[5]!)
     return scope ? anyOf([scope]) : { type: 'op-unknown' }
   }
 
@@ -377,7 +411,7 @@ async function scopeRequirement(
     return { type: 'open' }
   }
 
-  const scope = pathScope(method, pathname)
+  const scope = pathScope(method, segments)
   return scope ? anyOf([scope]) : none
 }
 
@@ -392,7 +426,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   if (!key) throw new VrtControlError(401, 'Invalid management token')
   const scopes = Array.isArray(key.scopes) ? (key.scopes as string[]) : []
   const url = new URL(c.req.url)
-  const requirement = await scopeRequirement(c.req.method, url.pathname, deps)
+  const requirement = await scopeRequirement(c.req.method, url.pathname, routeShape(c), deps)
   const admitted =
     requirement.type === 'open'
       ? true
