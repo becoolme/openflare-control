@@ -14,6 +14,7 @@ import { Resolver } from 'node:dns/promises'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { VrtControlError, type VrtCellCapabilities } from 'openflare-control'
+import { listLogs, logQuery } from './logs.js'
 import {
   type AdminDeps,
   type Row,
@@ -654,8 +655,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
   })
 
-  app.get(`${base}/:name/logs`, async () => {
-    throw new VrtControlError(501, 'Container logs are not available yet', 'VRT_NOT_IMPLEMENTED')
+  // Runner spools stdout/stderr per instance; cell-controller ships them into
+  // plane_logs under worker id `ctr:<containerId>` (one boot id per instance).
+  app.get(`${base}/:name/logs`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    // The owner is pinned to this container; a workerId query param is ignored.
+    const q = parse(logQuery, c.req.query())
+    const row = await loadContainer(deps, team, cell, name)
+    return c.json({ data: await listLogs(deps, cell, `ctr:${s(row.container_id)}`, q) })
   })
 
   // ------------------------------------------------------------------ vars

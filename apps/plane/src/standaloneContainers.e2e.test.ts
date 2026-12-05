@@ -264,7 +264,47 @@ maybe('standalone containers e2e', () => {
     expect(
       (await call('PATCH', `${base}/shop`, { ports: [{ name: 'web', containerPort: 80 }] })).status
     ).toBe(409)
-    expect((await call('GET', `${base}/shop/logs`)).status).toBe(501)
+    // Container stdout/stderr arrives through the normal log ingest under
+    // `ctr:<containerId>`; the route only shows this container's records.
+    const shopId = (await call('GET', `${base}/shop`)).body.data.container.containerId
+    const ingest = await call('POST', `/api/internal/clusters/${cell}/vrt/logs`, {
+      podId: 'standalone',
+      bootId: 'ofc-shop-a',
+      records: [
+        {
+          workerId: `ctr:${shopId}`,
+          seq: 1,
+          tsMs: 1000,
+          level: 'info',
+          kind: 'stdout',
+          message: 'listening',
+        },
+        {
+          workerId: `ctr:${shopId}`,
+          seq: 2,
+          tsMs: 2000,
+          level: 'error',
+          kind: 'stderr',
+          message: 'boom',
+        },
+        {
+          workerId: 'ctr:other',
+          seq: 3,
+          tsMs: 3000,
+          level: 'info',
+          kind: 'stdout',
+          message: 'not mine',
+        },
+      ],
+    })
+    expect(ingest.status).toBe(200)
+    const logs = await call('GET', `${base}/shop/logs?workerId=ctr:other`)
+    expect(logs.status).toBe(200)
+    expect(logs.body.data.logs.map((l: any) => l.message)).toEqual(['boom', 'listening'])
+    const errs = await call('GET', `${base}/shop/logs?level=error`)
+    expect(errs.body.data.logs.map((l: any) => [l.kind, l.message])).toEqual([['stderr', 'boom']])
+    expect((await call('GET', `${base}/nope/logs`)).status).toBe(404)
+    expect((await call('GET', `${base}/shop/logs?since=5&until=1`)).status).toBe(400)
     const vols = await call('GET', `${base}/shop/volumes`)
     expect(vols.body.data.volumes).toMatchObject([{ name: 'data', sizeGb: 5, mountPath: '/data' }])
   })
