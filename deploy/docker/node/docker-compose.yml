@@ -122,7 +122,7 @@ services:
     # RESP store backing the KV binding + purge ops. Same password-in-env
     # tradeoff as the all-in-one: never in argv, never in the rendered
     # model, owner-only /proc/pid/environ.
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     volumes: ['${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/kv-data:/data']
     environment:
@@ -151,7 +151,7 @@ services:
   # serious state should swap envs + endpoints for a real external S3 —
   # the binding credentials model stays identical either way.
   silo:
-    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
+    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
     restart: unless-stopped
     command: ['server', '/data']
     environment:
@@ -168,7 +168,7 @@ services:
       retries: 30
 
   silo-init:
-    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
+    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
     restart: 'no'
     depends_on:
       silo:

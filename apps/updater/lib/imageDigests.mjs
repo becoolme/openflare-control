@@ -1,6 +1,8 @@
-// Exact repository-digest evidence for images pulled by the updater. Digest
-// records are evidence only: compose continues to use the immutable release
-// tag, so this module deliberately implements no digest pinning.
+// Exact repository-digest evidence for images pulled by the updater. Compose
+// continues to select first-party images by immutable release tag; the
+// release-published digest record is the admission check that proves what that
+// tag resolved to before rollout. Records retain every valid RepoDigest alias
+// Docker reports rather than silently discarding ambiguity evidence.
 
 import { randomUUID } from 'node:crypto'
 import { chmod, chown, lstat, open, rename, unlink } from 'node:fs/promises'
@@ -52,11 +54,7 @@ function validRepositoryDigests(repoDigests) {
   if (!Array.isArray(repoDigests)) return []
   return repoDigests.filter(
     (entry) =>
-      typeof entry === 'string' &&
-      entry.includes('@') &&
-      !/\s/.test(entry) &&
-      entry.indexOf('@') > 0 &&
-      entry.length > entry.indexOf('@') + 1
+      typeof entry === 'string' && /^[^\s/@]+(?:\/[^\s/@]+)*@sha256:[0-9a-f]{64}$/.test(entry)
   )
 }
 
@@ -129,10 +127,20 @@ export async function inspectImageDigestEvidence(images, execTextImpl, execOptio
         `unable to inspect image digest evidence for ${image}: ${error instanceof Error ? error.message : String(error)}`
       )
     }
-    const repositoryDigest = selectRepositoryDigest(image, parseRepoDigests(stdout, image))
+    const repoDigests = parseRepoDigests(stdout, image)
+    const malformed = repoDigests.filter(
+      (entry) =>
+        typeof entry !== 'string' || !/^[^\s/@]+(?:\/[^\s/@]+)*@sha256:[0-9a-f]{64}$/.test(entry)
+    )
+    if (malformed.length) {
+      throw new Error(`docker recorded malformed repository digest evidence for image: ${image}`)
+    }
+    const repositoryDigest = selectRepositoryDigest(image, repoDigests)
+    const repositoryDigests = [...new Set(validRepositoryDigests(repoDigests))]
     entries.push({
       image,
       repositoryDigest,
+      repositoryDigests,
       digest: digestFromRepositoryDigest(repositoryDigest),
     })
   }
@@ -143,13 +151,19 @@ export function formatImageDigestRecord(entries) {
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new Error('image digest record must contain at least one entry')
   }
-  return `${entries
-    .map((entry) => {
-      assertReferencePart(entry?.image, 'image reference')
-      assertReferencePart(entry?.repositoryDigest, 'repository digest')
-      return `${entry.image} ${entry.repositoryDigest}`
-    })
-    .join('\n')}\n`
+  const lines = []
+  for (const entry of entries) {
+    assertReferencePart(entry?.image, 'image reference')
+    const repositoryDigests = entry.repositoryDigests ?? [entry.repositoryDigest]
+    if (!Array.isArray(repositoryDigests) || repositoryDigests.length === 0) {
+      throw new Error(`image digest entry has no repository digests: ${entry.image}`)
+    }
+    for (const repositoryDigest of [...new Set(repositoryDigests)]) {
+      assertReferencePart(repositoryDigest, 'repository digest')
+      lines.push(`${entry.image} ${repositoryDigest}`)
+    }
+  }
+  return `${lines.join('\n')}\n`
 }
 
 async function fsyncDirectory(path) {

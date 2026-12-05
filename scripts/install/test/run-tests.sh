@@ -3143,6 +3143,7 @@ test_dns_mutation_happens_after_release_runnability_verification() {
     preflight_platform_gate() { :; }
     preflight_all() { :; }
     installer_updater_exclusion_check() { :; }
+    postgres_volume_recovery_guard_or_die() { :; }
     detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
     cloudflare_validate_and_verify() { printf 'cf-token-verify\n' >>"$order"; }
     cloudflare_zone_records_ssl_hook() {
@@ -4700,13 +4701,23 @@ test_install_lock_concurrency_and_stale_reclaim() {
     test_fail 'bash -c argv was misclassified as installer'; return 1; fi
   if [[ -r /proc/1/cmdline ]]; then
     sleep 20 & local foreign_pid=$!
-    # Until the forked child execs, its cmdline is still this bash test
-    # runner (which reads as possibly-installer); wait for the exec.
-    local exec_wait
-    for exec_wait in $(seq 1 50); do
-      [[ $(tr '\0' ' ' <"/proc/$foreign_pid/cmdline" 2>/dev/null) == sleep* ]] && break
-      sleep 0.1
+    # There is a fork/exec window in which the child still has the parent's
+    # shell argv. Wait for the child to become the clearly foreign sleep
+    # process; otherwise Linux correctly reports the transient shell shape as
+    # ambiguous and this assertion becomes scheduler-dependent.
+    local foreign_ready=0 foreign_attempt foreign_cmdline=''
+    for foreign_attempt in $(seq 1 40); do
+      foreign_cmdline=$(tr '\0' ' ' <"/proc/$foreign_pid/cmdline" 2>/dev/null || printf '')
+      if [[ $foreign_cmdline == sleep* ]]; then
+        foreign_ready=1
+        break
+      fi
+      sleep 0.025
     done
+    assert_eq 1 "$foreign_ready" 'foreign sleep process execed before classification' || {
+      kill "$foreign_pid" 2>/dev/null || true
+      return 1
+    }
     assert_eq foreign "$(installer_lock_pid_state "$foreign_pid")" 'sleep process is foreign' || return 1
     kill "$foreign_pid" 2>/dev/null || true
   else
@@ -4764,6 +4775,109 @@ test_install_lock_concurrency_and_stale_reclaim() {
   installer_acquire_install_lock
   rm -f -- "$OPENFLARE_CONFIG_ROOT/.install.lock"
   INSTALLER_LOCK_DIR=''
+}
+
+
+test_release_image_digest_enforcement() {
+  test_begin 'release digest evidence is complete, exact, enforced after pull, and all RepoDigests are recorded'
+  local digest_a digest_b name asset_dir
+  digest_a=$(printf 'a%.0s' $(seq 1 64))
+  digest_b=$(printf 'b%.0s' $(seq 1 64))
+  asset_dir="$TEST_TMP/release-digests"
+  mkdir -p "$asset_dir/config"
+  INSTALLER_TMPDIR="$asset_dir/tmp"
+  mkdir -p "$INSTALLER_TMPDIR"
+  OPENFLARE_CONFIG_ROOT="$asset_dir/config"
+  OPENFLARE_VERSION=v9.9.9
+  OPENFLARE_ENABLE_GIT_DEPLOY=0
+  OPENFLARE_ENABLE_CONTAINERS=0
+  INSTALLER_DRY_RUN=0
+
+  write_release_digest_fixture() {
+    local file=$1 image
+    : >"$file"
+    for image in \
+      host provider sql cell-controller container-agent plane console updater \
+      git-builder git-runner cell-router backup-runner; do
+      printf 'ghcr.io/becoolme/openflare-%s@sha256:%s\n' "$image" "$digest_a" >>"$file"
+    done
+  }
+  write_release_digest_fixture "$asset_dir/complete.txt"
+  if ! compose_validate_release_image_digest_asset_or_die "$asset_dir/complete.txt"; then
+    test_fail 'complete twelve-image release digest evidence was rejected'
+    return 1
+  fi
+  grep -v 'openflare-container-agent@' "$asset_dir/complete.txt" >"$asset_dir/truncated.txt"
+  expect_failure_with 'missing openflare-container-agent' \
+    compose_validate_release_image_digest_asset_or_die "$asset_dir/truncated.txt" || return 1
+  printf 'ghcr.io/becoolme/openflare-plane:latest\n' >>"$asset_dir/mutable.txt"
+  cp "$asset_dir/complete.txt" "$asset_dir/mutable.txt"
+  printf 'ghcr.io/becoolme/openflare-plane:latest\n' >>"$asset_dir/mutable.txt"
+  expect_failure_with 'malformed release image digest evidence line' \
+    compose_validate_release_image_digest_asset_or_die "$asset_dir/mutable.txt" || return 1
+
+  # Static rendering fails before any pull when a third-party mutable tag
+  # enters the compose model.
+  if ! (
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" 'postgres:16'
+      else
+        printf '%s\n' 'services: {}'
+      fi
+    }
+    compose_validate_static_or_die
+  ); then
+    :
+  else
+    test_fail 'mutable third-party compose image was accepted'
+    return 1
+  fi
+  if ! (
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" "postgres:16@sha256:$digest_a"
+      else
+        printf '%s\n' 'services: {}'
+      fi
+    }
+    compose_validate_static_or_die
+  ); then
+    test_fail 'digest-pinned third-party compose image was rejected'
+    return 1
+  fi
+
+  # Post-pull admission: the same basename at a different digest is a hard
+  # mismatch, while the release digest passes and is recorded with every alias.
+  cp "$asset_dir/complete.txt" "$INSTALLER_TMPDIR/release-image-digests.txt"
+  compose_command() {
+    if [[ ${1:-} == config && ${2:-} == --images ]]; then
+      printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION"
+    else
+      printf '%s\n' 'services: {}'
+    fi
+  }
+  installer_controlled_docker() {
+    printf 'ghcr.io/becoolme/openflare-plane@sha256:%s\n' "$digest_b"
+  }
+  expect_failure_with 'pulled digest mismatch' compose_verify_release_image_digests_or_die || return 1
+  installer_controlled_docker() {
+    printf '%s\n' \
+      "ghcr.io/becoolme/openflare-plane@sha256:$digest_a" \
+      "mirror.local/openflare-plane@sha256:$digest_a"
+  }
+  if ! compose_verify_release_image_digests_or_die; then
+    test_fail 'matching post-pull release digest evidence was rejected'
+    return 1
+  fi
+  if ! compose_record_image_digests_or_die; then
+    test_fail 'digest recording failed for multiple RepoDigest aliases'
+    return 1
+  fi
+  assert_file_line "$OPENFLARE_CONFIG_ROOT/image-digests.txt" \
+    "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION ghcr.io/becoolme/openflare-plane@sha256:$digest_a" || return 1
+  assert_file_line "$OPENFLARE_CONFIG_ROOT/image-digests.txt" \
+    "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION mirror.local/openflare-plane@sha256:$digest_a" || return 1
 }
 
 main() {
@@ -4837,6 +4951,7 @@ main() {
   test_exact_release_checkout
   test_config_root_exclusive_dir_contract
   test_postgres_volume_recovery_guard
+  test_release_image_digest_enforcement
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
   ((TESTS_FAILED == 0))

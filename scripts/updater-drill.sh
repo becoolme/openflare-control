@@ -77,15 +77,15 @@ mkdir -p "$DRILL_AUX/img"
 cd "$DRILL_AUX/img"
 
 cat > Dockerfile.v100 <<'EOF'
-FROM nginx:alpine
+FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
 RUN printf 'drill-version v1.0.0\n' > /usr/share/nginx/html/index.html
 EOF
 cat > Dockerfile.v110 <<'EOF'
-FROM nginx:alpine
+FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
 RUN printf 'drill-version v1.1.0\n' > /usr/share/nginx/html/index.html
 EOF
 cat > Dockerfile.v110crash <<'EOF'
-FROM nginx:alpine
+FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
 RUN printf 'drill-version v1.2.0-broken\n' > /usr/share/nginx/html/index.html
 CMD ["sh", "-c", "echo crashing-on-purpose >&2; exit 1"]
 EOF
@@ -95,14 +95,25 @@ docker build -q -f Dockerfile.v110 -t drill-app:v1.1.0 . >/dev/null
 docker build -q -f Dockerfile.v110crash -t drill-app-crash:v1.2.0 . >/dev/null
 
 say "starting local registry on :${REGISTRY_PORT}"
-docker run -d --name updater-drill-registry -p "${REGISTRY_PORT}:5000" registry:2 >/dev/null
+docker run -d --name updater-drill-registry -p "${REGISTRY_PORT}:5000" registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
 for i in $(seq 1 30); do
   curl -sf "http://localhost:${REGISTRY_PORT}/v2/" >/dev/null 2>&1 && break
   sleep 0.5
 done
 curl -sf "http://localhost:${REGISTRY_PORT}/v2/" >/dev/null || fail "registry did not start"
 
-ROLES="plane console host provider sql cell-controller cell-router backup-runner"
+registry_manifest_digest() {
+  local image=$1 tag=$2 digest
+  digest=$(curl -sf -o /dev/null -D - \
+    -H 'Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json' \
+    "http://localhost:${REGISTRY_PORT}/v2/${image}/manifests/${tag}" \
+    | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}' | tail -1)
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || \
+    fail "unable to read local registry digest for ${image}:${tag} (got ${digest:-empty})"
+  printf '%s' "$digest"
+}
+
+ROLES="plane console host provider sql cell-controller cell-router backup-runner container-agent git-runner git-builder"
 for role in $ROLES; do
   docker tag drill-app:v1.0.0 "${REGISTRY}/openflare-${role}:v1.0.0"
   docker tag drill-app:v1.1.0 "${REGISTRY}/openflare-${role}:v1.1.0"
@@ -123,6 +134,7 @@ done
 # digest evidence has the same shape as every other compose image.
 docker tag drill-app:v1.1.0 "${REGISTRY}/drill-infra:stable"
 docker push -q "${REGISTRY}/drill-infra:stable" >/dev/null
+DRILL_INFRA_DIGEST=$(registry_manifest_digest drill-infra stable)
 for v in v1.0.0 v1.1.0 v1.2.0 v1.3.0; do
   docker tag "$UPDATER_IMAGE_LOCAL" "${REGISTRY}/openflare-updater:${v}"
   docker push -q "${REGISTRY}/openflare-updater:${v}" >/dev/null
@@ -153,7 +165,7 @@ render_compose() {
 name: updater-drill
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     environment:
       POSTGRES_USER: vrt
       POSTGRES_DB: vrt_plane
@@ -188,7 +200,7 @@ services:
   # gate from the compose inventory, so the drill must not present a smaller
   # inventory than production merely because these services are expensive.
   redis:
-    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable
+    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable@${DRILL_INFRA_DIGEST}
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
       interval: 2s
@@ -196,7 +208,7 @@ services:
       retries: 10
 
   silo:
-    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable
+    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable@${DRILL_INFRA_DIGEST}
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
       interval: 2s
@@ -204,7 +216,7 @@ services:
       retries: 10
 
   silo-init:
-    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable
+    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable@${DRILL_INFRA_DIGEST}
     restart: 'no'
     depends_on:
       silo:
@@ -213,7 +225,7 @@ services:
     command: ['wget -q -O /dev/null http://silo/']
 
   worker-dns:
-    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable
+    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable@${DRILL_INFRA_DIGEST}
 
   # Mirrors the real release's one-shot init contract: it uses an OpenFlare
   # image, runs once, and runtime services depend on successful completion.
@@ -276,7 +288,7 @@ services:
   # drill only needs the inventory/convergence shape, so the stub is an
   # independent nginx container with the same service name and no healthcheck.
   plane-loopback:
-    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable
+    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable@${DRILL_INFRA_DIGEST}
     depends_on:
       vrt-host:
         condition: service_healthy
@@ -323,7 +335,7 @@ services:
   # inside the tested surface without publishing host ports or ACME material.
   traefik:
     profiles: ['tls']
-    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable
+    image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable@${DRILL_INFRA_DIGEST}
     depends_on:
       console:
         condition: service_started
@@ -342,6 +354,7 @@ services:
       # the production HTTP admission path intact without publishing anything
       # to or depending on the real ghcr.io.
       OPENFLARE_REGISTRY: ghcr.io/drill
+      OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE: https://ghcr.io/image-digests/{tag}.txt
       NODE_EXTRA_CA_CERTS: \${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}/release-check-tls/ca.crt
       OPENFLARE_REPO_DIR: /openflare
       OPENFLARE_STATE_DIR: /state
@@ -534,10 +547,10 @@ render_release_fixture() {
   fixture_dir="$DRILL_CONFIG_ROOT/release-check-www"
   mkdir -p "$fixture_dir"
   printf '{"token":"drill-release-check-token"}\n' > "$fixture_dir/token"
-  # Keep this list in the same order as RELEASE_IMAGE_NAMES in
-  # apps/updater/lib/registry.mjs. An incomplete fixture would fail closed in
-  # exactly the way the production admission logic is meant to behave.
-  for image in plane console host provider sql cell-controller updater git-runner git-builder; do
+  # Cover the update-check image intersection plus every optional/newest train
+  # member represented in the local registry. An incomplete fixture would fail
+  # closed in exactly the way the production admission logic is meant to behave.
+  for image in plane console host provider sql cell-controller updater git-runner git-builder container-agent cell-router backup-runner; do
     mkdir -p "$fixture_dir/v2/drill/openflare-${image}/tags"
     tags=''
     for version in v1.0.0 v1.1.0 v1.2.0 v1.3.0; do
@@ -547,6 +560,21 @@ render_release_fixture() {
     done
     printf '{"name":"drill/openflare-%s","tags":[%s]}\n' "$image" "$tags" \
       > "$fixture_dir/v2/drill/openflare-${image}/tags/list"
+  done
+
+  # Digest evidence fixture mirroring the release asset contract. The updater
+  # must verify post-pull daemon digests against release-published build
+  # evidence, so derive these values from the local registry manifests rather
+  # than hand-authoring digests that could drift from what was pushed.
+  mkdir -p "$fixture_dir/image-digests"
+  local digest tag_name evidence_image
+  for tag_name in v1.0.0 v1.1.0 v1.2.0 v1.3.0; do
+    : > "$fixture_dir/image-digests/${tag_name}.txt"
+    for evidence_image in host provider sql cell-controller container-agent plane console updater git-builder git-runner cell-router backup-runner; do
+      digest=$(registry_manifest_digest "openflare-${evidence_image}" "$tag_name")
+      printf 'ghcr.io/drill/openflare-%s@%s\n' "$evidence_image" "$digest" \
+        >> "$fixture_dir/image-digests/${tag_name}.txt"
+    done
   done
 }
 render_release_fixture v1.1.0
@@ -803,6 +831,9 @@ STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const required=['plane','console','postgres','redis','silo','silo-init','worker-dns','cell-init','vrt-sql','vrt-host','vrt-provider','cell-controller','plane-loopback','cell-router','backup-runner','tls-materializer','traefik'];const verified=new Set(j.result?.verifiedServices??[]);const missing=required.filter(s=>!verified.has(s));if(missing.length){console.error('missing verified services:',missing.join(','));process.exit(1)}" \
   || fail "scenario 1 did not convergence-gate the production-shaped service inventory"
 echo "production-shaped service inventory convergence ok"
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const v=j.imageDigests?.releaseVerification;if(!v||v.version!=='v1.1.0'||v.verifiedImages<1||!String(v.url).includes('/image-digests/v1.1.0.txt')){console.error('missing release digest verification evidence',v);process.exit(1)}" \
+  || fail "scenario 1 did not verify target images against release digest evidence before rollout"
+echo "release digest admission evidence ok"
 
 # Wait for the self-refresh BEFORE any cexec assertion: the helper recreates
 # the updater container asynchronously, and a `docker exec` racing that

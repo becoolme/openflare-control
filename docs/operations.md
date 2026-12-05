@@ -159,11 +159,17 @@ deadline-passed ops that can never be dispatched) so the action is observable.
    self-contained `install.sh`, `install.sh.sha256` and `image-digests.txt`
    onto the GitHub release — the installer bundle embeds exactly this tag in
    `OPENFLARE_INSTALLER_RELEASE_TAG`, so installer, compose, images and
-   updater expectations cannot drift apart. The sha256 asset is a
-   transport/TOFU integrity check, not a supply-chain signature.
+   updater expectations cannot drift apart. `image-digests.txt` is admission
+   evidence, not just audit output: the installer and updater download the
+   exact-tag record and fail closed when post-pull release-train digests do
+   not match it. Strict rc tags publish the same digest asset (without the
+   stable installer bundle) so rc updates follow the same enforcement path.
+   The sha256 asset is a transport/TOFU integrity check, not a supply-chain
+   signature. See [image-pinning.md](image-pinning.md) for the enforcement
+   model, third-party digest inventory and pin-update procedure.
 
 3. `--verify` anonymously checks that every image carries the tag, then checks
-   the installer asset contract on the release: both assets present, published
+   the installer asset contract on the release: all installer assets present, published
    sha256 matching the asset, embedded tag equal to the release tag, and —
    when the tag's git objects are available locally — byte-identical
    reproduction of the deterministic bundle. Missing or misaligned installer

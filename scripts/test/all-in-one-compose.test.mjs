@@ -370,7 +370,11 @@ test('traefik service shape matches the file-provider contract', { skip: skipCom
   const traefik = model.services.traefik
   assert.ok(traefik, 'traefik service missing from tls render')
 
-  assert.equal(traefik.image, 'traefik:v3.7.20', 'default image pin')
+  assert.equal(
+    traefik.image,
+    'traefik:v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28',
+    'default image pin'
+  )
   assert.deepEqual(
     traefik.command,
     ['--configFile=/etc/traefik/traefik.yml'],
@@ -971,7 +975,10 @@ test(
       ),
       'updater mounts config root at the same absolute path'
     )
-    assert.equal(model.services.traefik.image, 'traefik:v3.7.20')
+    assert.equal(
+      model.services.traefik.image,
+      'traefik:v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28'
+    )
   }
 )
 
