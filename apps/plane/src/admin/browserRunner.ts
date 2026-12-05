@@ -269,7 +269,10 @@ export default {
     const url = new URL(request.url)
     if (url.pathname !== "/__openflare/browser-run") return json({ error: "not found" }, 404)
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405)
-    if (!env.BROWSER_RUN_TOKEN || request.headers.get("x-openflare-browser-run-token") !== env.BROWSER_RUN_TOKEN) {
+    const authorization = request.headers.get("authorization") || ""
+    const bearer = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : null
+    const presented = bearer || request.headers.get("x-openflare-browser-run-token")
+    if (!env.BROWSER_RUN_TOKEN || presented !== env.BROWSER_RUN_TOKEN) {
       return json({ error: "unauthorized" }, 401)
     }
     let body
