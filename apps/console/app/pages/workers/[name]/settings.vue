@@ -201,12 +201,13 @@ const gitInlineError = computed(
       @cancel-job="cancelGitJob"
     />
     <GitBuildSettings @saved="git.refresh" v-if="worker && activeCell && git.binding.value" :key="'build:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
-    <section v-if="detail?.activeCompatibility" class="card" style="padding:16px" aria-label="Active compatibility">
-      <h3>Active compatibility</h3>
-      <dl><dt>Compatibility date</dt><dd class="mono">{{ detail.activeCompatibility.date }}</dd>
-        <dt>Flags</dt><dd class="mono">{{ detail.activeCompatibility.flags.join(', ') || 'None' }}</dd>
-        <dt v-if="detail.versionMetadata">Version metadata binding</dt><dd v-if="detail.versionMetadata" class="mono">{{ detail.versionMetadata }}</dd>
-      </dl>
+    <section v-if="detail?.activeCompatibility" class="card pnl" aria-label="Active compatibility">
+      <div class="pnl-h"><h2 class="pnl-t">Active compatibility</h2></div>
+      <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+        <div style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">Compatibility date</span><span class="mono">{{ detail.activeCompatibility.date }}</span></div>
+        <div style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">Flags</span><span class="mono">{{ detail.activeCompatibility.flags.join(', ') || 'None' }}</span></div>
+        <div v-if="detail.versionMetadata" style="display: flex; justify-content: space-between; gap: 12px"><span class="muted">Version metadata binding</span><span class="mono">{{ detail.versionMetadata }}</span></div>
+      </div>
     </section>
     <WorkerExecutionLimits v-if="worker && activeCell" :key="'limits:' + activeCell + worker.workerId + worker.activeVersionId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
     <WorkerApiTokens v-if="worker && activeCell" :key="'tokens:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />

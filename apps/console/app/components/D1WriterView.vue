@@ -103,18 +103,23 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
         <table class="tbl rg">
           <thead>
             <tr>
-              <th>seq</th>
-              <th>status</th>
-              <th>epoch</th>
-              <th>lsn</th>
-              <th>created</th>
-              <th>error</th>
+              <th>Seq</th>
+              <th>Status</th>
+              <th>Epoch</th>
+              <th>LSN</th>
+              <th>Created</th>
+              <th>Error</th>
             </tr>
           </thead>
           <tbody>
             <UiSkeletonRows v-if="props.pending" :cols="6" />
             <tr v-else-if="props.detail.promotions.length === 0">
-              <td colspan="6" class="muted">No promotions yet.</td>
+              <td
+                colspan="6"
+                class="muted"
+                style="padding: 18px 0 6px; text-align: center; font-family: inherit"
+                >No promotions yet.</td
+              >
             </tr>
             <tr v-for="p in props.detail.promotions" :key="p.id">
               <td class="dim">{{ p.seq }}</td>

@@ -157,34 +157,43 @@ async function sendAction(verb: string) {
     </div>
 
     <ResourceMetricHistory v-if="wfBase" kind="workflow" :path="wfBase + '/stats'" />
-    <section class="card" style="padding:12px 16px">
-      <strong>Recently observed instances</strong>
-      <UiSelect v-model="observedStatus" aria-label="Last observed status"><option value="">All statuses</option><option v-for="status in ['queued','running','waiting','paused','errored','terminated','complete']" :key="status">{{ status }}</option></UiSelect>
-      <UiButton size="sm" @click="refreshInstances()">Refresh</UiButton>
-      <table class="tbl"><tbody><tr v-for="instance in recent?.instances" :key="instance.id">
-        <td><UiButton size="sm" @click="inspectId = instance.id; submitInspect()">{{ instance.id }}</UiButton></td>
-        <td>{{ instance.status ?? 'Unknown' }}</td><td>{{ new Date(instance.lastSeen).toLocaleString() }}</td>
-      </tr></tbody></table>
+    <section class="card" style="padding: 0">
+      <div class="card-h">
+        <span class="sec-t">Recently observed instances</span>
+        <span class="mono dim" style="font-size: 12px">{{ recent?.instances?.length ?? 0 }}</span>
+        <div class="card-h-acts">
+          <UiSelect v-model="observedStatus" aria-label="Last observed status" style="width: 150px"><option value="">All statuses</option><option v-for="status in ['queued','running','waiting','paused','errored','terminated','complete']" :key="status">{{ status }}</option></UiSelect>
+          <UiButton variant="secondary" size="sm" @click="refreshInstances()"><UiIcon name="redo" :size="12" />Refresh</UiButton>
+        </div>
+      </div>
+      <table v-if="recent?.instances?.length" class="tbl">
+        <thead><tr><th>Instance</th><th style="width: 140px">Status</th><th style="width: 200px">Last seen</th></tr></thead>
+        <tbody><tr v-for="instance in recent.instances" :key="instance.id">
+          <td><button type="button" class="row-link wf-inst" :title="`Inspect ${instance.id}`" @click="inspectId = instance.id; submitInspect()">{{ instance.id }}</button></td>
+          <td class="sm">{{ instance.status ?? 'Unknown' }}</td><td class="sm">{{ new Date(instance.lastSeen).toLocaleString() }}</td>
+        </tr></tbody>
+      </table>
+      <p v-else class="pnl-empty" style="padding: 18px 16px">No instances observed{{ observedStatus ? ` with status ${observedStatus}` : '' }}.</p>
     </section>
     <section class="card" style="padding: 0">
-      <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Inspect an instance</span></div>
-      <div style="padding: 14px 16px; display: flex; gap: 10px; align-items: center">
-        <input v-model="inspectId" placeholder="instance id" class="mono" style="flex: 1; max-width: 420px" @keydown.enter="submitInspect" />
+      <div class="card-h"><span class="sec-t">Inspect an instance</span></div>
+      <div class="card-b" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+        <input v-model="inspectId" placeholder="instance id" aria-label="Instance id" class="mono" style="flex: 1 1 260px; max-width: 420px" @keydown.enter="submitInspect" />
         <UiButton variant="primary" size="sm" @click="submitInspect">Inspect</UiButton>
-        <template v-if="inspecting">
+        <div v-if="inspecting" class="card-h-acts">
           <UiButton variant="secondary" size="sm" @click="sendAction('pause')">Pause</UiButton>
           <UiButton variant="secondary" size="sm" @click="sendAction('resume')">Resume</UiButton>
           <UiButton variant="secondary" size="sm" @click="sendAction('restart')">Restart</UiButton>
-          <UiButton variant="secondary" size="sm" style="color: var(--err)" @click="sendAction('terminate')">Terminate</UiButton>
-        </template>
+          <UiButton variant="secondary" size="sm" class="danger" @click="sendAction('terminate')">Terminate</UiButton>
+        </div>
       </div>
-      <div v-if="inspecting" style="padding: 0 16px 16px">
-        <form style="display:flex;gap:8px" @submit.prevent="sendEvent">
-          <input v-model="eventType" aria-label="Event type" placeholder="Event type" pattern="[a-zA-Z0-9_.\-]+" maxlength="128" required>
-          <textarea v-model="eventPayload" aria-label="Event payload (JSON)" rows="2" required />
+      <div v-if="inspecting" class="card-b" style="display: grid; gap: 12px; padding-top: 0">
+        <pre class="dlg-pre mono">{{ inspecting.body }}</pre>
+        <form class="pnl-form wf-event" @submit.prevent="sendEvent">
+          <label class="control-field">Event type<input v-model="eventType" aria-label="Event type" placeholder="approval" pattern="[a-zA-Z0-9_.\-]+" maxlength="128" required></label>
+          <label class="control-field">Payload (JSON)<textarea v-model="eventPayload" aria-label="Event payload (JSON)" class="mono" rows="2" required /></label>
           <UiButton type="submit" size="sm" :disabled="action.pending.value">Send event</UiButton>
         </form>
-        <pre class="mono" style="background: var(--s2); padding: 12px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; max-height: 320px; overflow-y: auto">{{ inspecting.body }}</pre>
       </div>
     </section>
 
@@ -204,3 +213,10 @@ async function sendAction(verb: string) {
     </template>
     <UiSkeletonPage v-else :tiles="2" />
   </div></template>
+
+<style scoped>
+.wf-event { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+.wf-event textarea { width: 100%; }
+.wf-inst { padding: 0; border: 0; background: none; cursor: pointer; }
+@media (max-width: 640px) { .wf-event { grid-template-columns: minmax(0, 1fr); } }
+</style>

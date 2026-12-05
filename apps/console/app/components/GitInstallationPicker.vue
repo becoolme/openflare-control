@@ -45,9 +45,6 @@ function pick() {
 </script>
 <template>
   <div class="gip control-row">
-    <UiButton v-if="next" size="sm" :disabled="loading" @click="discover">{{
-      loading ? 'Loading…' : loaded ? 'More installations' : 'Find installations'
-    }}</UiButton>
     <label v-if="available.length" class="control-field"
       >GitHub account
       <UiSelect v-model="selected" aria-label="GitHub account" @change="pick"
@@ -58,6 +55,14 @@ function pick() {
       >
     </label>
     <span v-else-if="loaded && !next" class="gip-note">No new installations</span>
+    <UiButton
+      v-if="next"
+      size="sm"
+      style="margin-bottom: 2px"
+      :disabled="loading"
+      @click="discover"
+      >{{ loading ? 'Loading…' : loaded ? 'More installations' : 'Find installations' }}</UiButton
+    >
     <span v-if="error" class="gip-err" role="alert">{{ error }}</span>
   </div>
 </template>
