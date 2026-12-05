@@ -34,10 +34,19 @@ permissions:
   packages: write
 
 jobs:
+  # Security is a release precondition, not a parallel advisory scan:
+  # no release coordinate is resolved and no image is published unless the
+  # reusable release-security matrix passes.
+  security:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-security.yml
+
   # Coordinates are resolved once here and fan out to the parallel image legs:
   # every leg builds with byte-identical pins because they read the same job
   # outputs, not independently re-resolved state.
   prepare:
+    needs: security
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.coords.outputs.tag }}

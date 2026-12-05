@@ -2,6 +2,7 @@ import { createPrivateKey, createSign } from 'node:crypto'
 import { conciseText, GitHubApiError } from './errors.mjs'
 import { isValidCommitSha, isValidGitHubOwner, isValidGitHubRepositoryName } from './job.mjs'
 import { hasControlCharacters } from './text.mjs'
+import { HttpResponseTooLargeError, readBoundedResponseJson } from './httpResponse.mjs'
 
 /** @typedef {{ method: string, token: string, body?: Record<string, unknown>, failureCode: string, step: string }} GitHubRequest */
 
@@ -108,10 +109,16 @@ export class GitHubAppClient {
 
     let payload = null
     try {
-      payload = await response.json()
+      payload = await readBoundedResponseJson(response, 4 * 1024 * 1024, 'GitHub response')
     } catch (cause) {
       if (timedOut) {
         throw new GitHubApiError(request.failureCode, 0, 'GitHub request timed out', {
+          cause,
+          step: request.step,
+        })
+      }
+      if (cause instanceof HttpResponseTooLargeError) {
+        throw new GitHubApiError(request.failureCode, response.status, cause.message, {
           cause,
           step: request.step,
         })

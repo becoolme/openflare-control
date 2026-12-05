@@ -10,7 +10,15 @@ permissions:
   id-token: write
 
 jobs:
+  # npm publication is a release artifact too: apply the same blocking
+  # security gate before package tests or provenance publication.
+  security:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-security.yml
+
   publish:
+    needs: security
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

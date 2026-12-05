@@ -3,6 +3,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
 import { type AdminDeps, parse, rows } from './context.js'
+import { readBoundedResponseJson } from '../httpResponse.js'
 
 const id = z.string().regex(/^[0-9]{1,39}$/)
 const positive = z.number().int().positive().safe()
@@ -43,7 +44,9 @@ async function fetchCatalog(deps: AdminDeps, query: URLSearchParams, schema: z.Z
     if ([403, 404, 422].includes(result.status))
       throw new VrtControlError(422, 'GitHub App cannot access this installation or repository')
     if (!result.ok) throw new VrtControlError(503, 'GitHub catalog unavailable')
-    return schema.parse(await result.json())
+    return schema.parse(
+      await readBoundedResponseJson(result, 1024 * 1024, 'GitHub catalog response')
+    )
   } catch (error) {
     if (error instanceof VrtControlError) throw error
     throw new VrtControlError(503, 'GitHub catalog unavailable')

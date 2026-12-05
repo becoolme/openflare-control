@@ -155,11 +155,14 @@ test('plane timeout also bounds a response body that never finishes', async () =
     token: testToken,
     timeoutMs: 5,
     fetchImpl: async (_url, init) => {
-      const response = new Response('', { status: 200 })
-      response.json = () =>
-        new Promise((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
-        })
+      const response = new Response(
+        new ReadableStream({
+          start(controller) {
+            init?.signal?.addEventListener('abort', () => controller.error(new Error('aborted')))
+          },
+        }),
+        { status: 200 }
+      )
       return response
     },
   })

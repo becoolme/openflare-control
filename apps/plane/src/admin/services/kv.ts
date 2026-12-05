@@ -188,7 +188,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
       z
         .object({
           kind: z.enum(KV_KINDS),
-          payload: z.record(z.unknown()).default({}),
+          payload: z.record(z.string(), z.unknown()).default({}),
           expiresAt: opExpiresAt,
         })
         .strict(),

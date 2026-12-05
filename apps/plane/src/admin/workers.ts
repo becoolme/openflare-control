@@ -108,7 +108,7 @@ export const versionBody = z
           z.boolean(),
           z.null(),
           z.array(z.unknown()),
-          z.record(z.unknown()),
+          z.record(z.string(), z.unknown()),
         ])
       )
       .default({}),
@@ -1989,7 +1989,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
             ? { containers: templateContainers(template) }
             : {}),
         }
-      : parse(z.record(z.unknown()), input)
+      : parse(z.record(z.string(), z.unknown()), input)
     const tokenId = c.get('workerToken')?.id
     const member = c.get('member')
     const actor = member ? 'member:' + member.login : tokenId ? 'token:' + tokenId : undefined

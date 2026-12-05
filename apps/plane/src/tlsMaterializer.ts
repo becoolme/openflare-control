@@ -28,6 +28,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readBoundedResponseJson } from './httpResponse.js'
 
 const MARKER = '# openflare-managed: custom-tls'
 
@@ -82,7 +83,9 @@ async function fetchExternalHostnames({
     { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }
   )
   if (!response.ok) throw new Error(`plane responded ${response.status}`)
-  const body = (await response.json()) as { data?: { hostnames?: unknown } }
+  const body = (await readBoundedResponseJson(response, 256 * 1024, 'plane hostname response')) as {
+    data?: { hostnames?: unknown }
+  }
   const hostnames = body.data?.hostnames
   if (!Array.isArray(hostnames) || hostnames.some((h) => typeof h !== 'string'))
     throw new Error('plane response malformed')

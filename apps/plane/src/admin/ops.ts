@@ -80,7 +80,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
         .object({
           databaseId,
           kind: z.enum(['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE']),
-          payload: z.record(z.unknown()),
+          payload: z.record(z.string(), z.unknown()),
           expiresAt: expires,
         })
         .strict(),
@@ -122,7 +122,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
           kind: z.enum(CELL_OP_KINDS),
           workerId: z.string().min(1).max(128).optional(),
           resourceKey: z.string().max(128).optional(),
-          payload: z.record(z.unknown()),
+          payload: z.record(z.string(), z.unknown()),
           expiresAt: expires,
         })
         .strict(),

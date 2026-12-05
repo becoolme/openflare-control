@@ -142,11 +142,14 @@ test('GitHub timeout also bounds a response body that never finishes', async () 
     apiBaseUrl: 'https://github-api.test',
     timeoutMs: 5,
     fetchImpl: async (_url, init) => {
-      const response = new Response('', { status: 201 })
-      response.json = () =>
-        new Promise((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
-        })
+      const response = new Response(
+        new ReadableStream({
+          start(controller) {
+            init?.signal?.addEventListener('abort', () => controller.error(new Error('aborted')))
+          },
+        }),
+        { status: 201 }
+      )
       return response
     },
   })

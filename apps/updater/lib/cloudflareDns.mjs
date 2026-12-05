@@ -1,3 +1,4 @@
+import { readBoundedResponseJson } from './httpResponse.mjs'
 // Minimal Cloudflare API client for the edge-mode switch. Only the three
 // operations the switch needs: zone resolution by progressive suffix, exact
 // wildcard A-record lookup, and proxied-state mutation. Plus the published
@@ -32,7 +33,7 @@ async function cfApi(fetchImpl, token, method, path, body) {
   }
   let payload
   try {
-    payload = await response.json()
+    payload = await readBoundedResponseJson(response, 1024 * 1024, 'Cloudflare API response')
   } catch {
     fail(
       'E_CLOUDFLARE_API',

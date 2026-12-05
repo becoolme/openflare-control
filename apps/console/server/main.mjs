@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { createProxy } from './proxy.mjs'
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
+import { readBoundedResponseJson } from './httpResponse.mjs'
 
 // Mirrors the plane's CLI_AUTH_EXCHANGE_PATH (apps/plane/src/admin/cliAuth.ts).
 const CLI_AUTH_EXCHANGE_PATH = '/api/v1/cli-auth/exchange'
@@ -162,13 +163,15 @@ const runPreUpgradeBackup = async () => {
       error: `backup enqueue failed: HTTP ${enqueue.status} ${text.slice(0, 200)}`,
     }
   }
-  const { data } = await enqueue.json()
+  const { data } = await readBoundedResponseJson(enqueue, 1024 * 1024, 'backup enqueue response')
   const deadline = Date.now() + 8 * 60_000
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 2000))
     const list = await fetch(`${planeUrl}/api/v1/backups`, { headers })
     if (!list.ok) continue
-    const jobs = (await list.json())?.data?.backups ?? []
+    const jobs =
+      (await readBoundedResponseJson(list, 1024 * 1024, 'backup list response'))?.data?.backups ??
+      []
     const job = jobs.find((j) => j.id === data.id)
     if (!job) continue
     if (job.status === 'done') return { ok: true, job }
