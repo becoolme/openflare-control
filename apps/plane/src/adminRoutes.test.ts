@@ -1322,4 +1322,38 @@ maybe('management API edges', () => {
       )
     }
   })
+
+  it('keeps the same node name reported by two cells apart', async () => {
+    const node = `shared-${suffix}`
+    const ts = Date.now() - 60_000
+    const g = (cell: string, metric: string, value: number) => ({
+      metric,
+      kind: 'gauge' as const,
+      labels: { cell, node },
+      ts,
+      value,
+    })
+    testMetricsStore().write('host', [
+      g(`c1-${suffix}`, 'mem_total_bytes', 1000),
+      g(`c1-${suffix}`, 'mem_available_bytes', 400),
+      g(`c2-${suffix}`, 'mem_total_bytes', 1000),
+      g(`c2-${suffix}`, 'mem_available_bytes', 900),
+    ])
+    const path = `/api/v1/metrics/host?node=${node}&from=${ts - 60_000}&to=${ts + 60_000}`
+    const ok = await call(app, 'GET', path, undefined, json)
+    expect(ok.status).toBe(200)
+    expect(ok.body.data.nodes).toEqual([node])
+    const used = ok.body.data.series
+      .filter((s: any) => s.metric === 'mem_used_ratio')
+      .map((s: any) => [
+        s.labels.cell,
+        s.points.map((p: any) => p.v).find((v: unknown) => v !== null),
+      ])
+      .sort()
+    expect(used).toHaveLength(2)
+    expect(used[0][0]).toBe(`c1-${suffix}`)
+    expect(used[0][1]).toBeCloseTo(0.6)
+    expect(used[1][0]).toBe(`c2-${suffix}`)
+    expect(used[1][1]).toBeCloseTo(0.1)
+  })
 })
