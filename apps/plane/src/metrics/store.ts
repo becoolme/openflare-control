@@ -23,6 +23,8 @@ const D = 24 * H
 const RAW_STEP = MIN
 const FIVE_MIN = 5 * MIN
 const OVERFLOW = '_overflow'
+/** Most slots one read returns: a year of 1h slots fits. */
+export const MAX_SLOTS = 10_000
 const LABEL_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 type Tier = 'raw' | '5m' | '1h'
@@ -42,7 +44,7 @@ interface SeriesRow {
   id: number
   metric: string
   kind: Kind
-  labels: string
+  labels: Record<string, string>
 }
 
 /** One contributing row: a raw sample (count 1) or a rolled window. */
@@ -75,6 +77,9 @@ interface Bucket {
   db: DatabaseSync
   opts: BucketOptions
   seriesCount: number
+  /** Every series by metric, loaded on first read and dropped whenever a
+   * series is created or deleted, so a query never scans the series table. */
+  seriesByMetric: Map<string, SeriesRow[]> | null
   lastWarnMs: number
   stmts: {
     dedupe: StatementSync
@@ -138,6 +143,7 @@ export class MetricsStore {
       db,
       opts,
       seriesCount: n,
+      seriesByMetric: null,
       lastWarnMs: Number.NEGATIVE_INFINITY,
       stmts: {
         dedupe: db.prepare('insert into ingested (key, ts) values (?, ?) on conflict do nothing'),
@@ -221,6 +227,7 @@ export class MetricsStore {
       throw err
     }
     b.seriesCount += created
+    if (created > 0) b.seriesByMetric = null
     if (overflowed > 0) {
       const now = this.now()
       if (now - b.lastWarnMs >= MIN) {
@@ -266,7 +273,7 @@ export class MetricsStore {
       { metric: string; labels: Record<string, string>; merged: Map<number, Cell> }
     >()
     for (const s of series) {
-      const labels = JSON.parse(s.labels) as Record<string, string>
+      const labels = s.labels
       const picked: Record<string, string> = {}
       for (const key of groupBy) if (key in labels) picked[key] = labels[key] as string
       const key = `${s.metric}\u0000${canonical(picked)}`
@@ -317,13 +324,17 @@ export class MetricsStore {
     const countIds = new Set(countSeries.map((s) => s.id))
 
     const leOf = new Map<number, number>()
+    /** `le="+Inf"` series: the total when no `_count` was written. */
+    const infIds = new Set<number>()
     const labelsOf = new Map<number, Record<string, string>>()
     for (const s of all) {
-      const labels = JSON.parse(s.labels) as Record<string, string>
+      const labels = s.labels
       labelsOf.set(s.id, labels)
       if (s.metric !== `${q.metric}_bucket`) continue
-      const le = Number(labels.le)
+      // Prometheus writes `+Inf`, which Number() does not parse.
+      const le = labels.le === '+Inf' ? Infinity : Number(labels.le)
       if (Number.isFinite(le) && le >= 0) leOf.set(s.id, le)
+      else if (le === Infinity) infIds.add(s.id)
     }
 
     const sets = groupings.map((keys) => {
@@ -347,13 +358,20 @@ export class MetricsStore {
       this.eachRow(b, ranges, all, (row) => {
         const t = Math.floor(row.ts / step) * step
         const isCount = countIds.has(row.series_id)
+        const isInf = infIds.has(row.series_id)
         const le = leOf.get(row.series_id)
-        if (!isCount && le === undefined) return
+        if (!isCount && !isInf && le === undefined) return
         for (const set of sets) {
           const key = `${set.groupOf.get(row.series_id) ?? ''}\u0000${t}`
           let slot = set.perSlot.get(key)
           if (!slot) {
-            slot = { cover: new Map(), sums: new Map(), counted: new Map(), total: null }
+            slot = {
+              cover: new Map(),
+              sums: new Map(),
+              counted: new Map(),
+              total: null,
+              inf: null,
+            }
             set.perSlot.set(key, slot)
           }
           if (isCount) {
@@ -362,6 +380,10 @@ export class MetricsStore {
             // least one did when max > 0. Empty histograms carry no bounds.
             const counted = row.min > 0 ? row.count : row.max > 0 ? 1 : 0
             slot.counted.set(row.ts, (slot.counted.get(row.ts) ?? 0) + counted)
+            continue
+          }
+          if (isInf) {
+            slot.inf = (slot.inf ?? 0) + row.sum
             continue
           }
           slot.sums.set(le as number, (slot.sums.get(le as number) ?? 0) + row.sum)
@@ -374,7 +396,10 @@ export class MetricsStore {
 
     return sets.map(({ groups, perSlot }) => {
       const cumulative = new Map<string, { bounds: Map<number, number>; total: number }>()
-      for (const [key, slot] of perSlot) cumulative.set(key, commonBounds(slot))
+      for (const [key, slot] of perSlot) {
+        const c = commonBounds(slot)
+        if (c) cumulative.set(key, c)
+      }
       return [...groups.entries()]
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .flatMap(([group, labels]) =>
@@ -412,6 +437,7 @@ export class MetricsStore {
       const { changes } = this.stmt(b, `delete from series where ${where}`).run(...params)
       b.db.exec('commit')
       b.seriesCount -= Number(changes)
+      if (Number(changes) > 0) b.seriesByMetric = null
       return Number(changes)
     } catch (err) {
       b.db.exec('rollback')
@@ -434,6 +460,7 @@ export class MetricsStore {
       log: this.log,
       seriesDeleted: (n) => {
         b.seriesCount -= n
+        if (n > 0) b.seriesByMetric = null
       },
     }
   }
@@ -468,7 +495,12 @@ export class MetricsStore {
   private plan(b: Bucket, from: number, to: number, requested?: number, coarser = false) {
     const base = TIERS.indexOf(tierFor(from, to, this.now(), b.opts.retention))
     const resolution = RESOLUTION[TIERS[base] as Tier]
-    const step = Math.max(requested ?? resolution, resolution)
+    let step = Math.max(requested ?? resolution, resolution)
+    // A tiny step over a wide range would allocate millions of slots: widen
+    // it (in whole multiples of the tier's resolution) to at most MAX_SLOTS.
+    if ((to - from) / step > MAX_SLOTS) {
+      step = Math.ceil((to - from) / MAX_SLOTS / resolution) * resolution
+    }
     const slots: number[] = []
     for (let t = Math.floor(from / step) * step; t < to; t += step) slots.push(t)
     let read = base
@@ -533,11 +565,27 @@ export class MetricsStore {
   }
 
   private findSeries(b: Bucket, metrics: string[], match: Record<string, string>): SeriesRow[] {
-    if (metrics.length === 0) return []
-    const m = matchClause(match)
-    const sql = `select id, metric, kind, labels from series
-      where metric in (${metrics.map(() => '?').join(', ')}) and ${m.where}`
-    return this.stmt(b, sql).all(...metrics, ...m.params) as unknown as SeriesRow[]
+    const keys = Object.keys(match)
+    for (const key of keys) labelPath(key) // validates the key
+    if (!b.seriesByMetric) {
+      const byMetric = new Map<string, SeriesRow[]>()
+      const rows = this.stmt(b, 'select id, metric, kind, labels from series').all() as Array<
+        Omit<SeriesRow, 'labels'> & { labels: string }
+      >
+      for (const r of rows) {
+        const list = byMetric.get(r.metric) ?? []
+        list.push({ ...r, labels: JSON.parse(r.labels) as Record<string, string> })
+        byMetric.set(r.metric, list)
+      }
+      b.seriesByMetric = byMetric
+    }
+    const out: SeriesRow[] = []
+    for (const metric of new Set(metrics)) {
+      for (const s of b.seriesByMetric.get(metric) ?? []) {
+        if (keys.every((k) => s.labels[k] === match[k])) out.push(s)
+      }
+    }
+    return out
   }
 
   private watermark(b: Bucket, key: string): number {
@@ -686,18 +734,23 @@ class SlotAccumulator {
 
 /** Per group and slot of a histogram read: le -> (row ts -> samples covered),
  * le -> sum, row ts -> samples with a nonzero _count (a lower bound on rolled
- * rows), and the _count total. */
+ * rows), the _count total and the le="+Inf" total. */
 interface HistogramSlot {
   cover: Map<number, Map<number, number>>
   sums: Map<number, number>
   counted: Map<number, number>
   total: number | null
+  inf: number | null
 }
 
 /** A bound is common when, at every sampled instant (raw) or window (rolled)
  * in the slot, it covers as many samples as the fullest bound and as every
- * sample that counted requests. */
-function commonBounds(slot: HistogramSlot): { bounds: Map<number, number>; total: number } {
+ * sample that counted requests. The total is `_count`, else the +Inf bucket;
+ * with neither it is unknown (a finite bound would understate the tail), so
+ * the slot has no quantiles. */
+function commonBounds(slot: HistogramSlot): { bounds: Map<number, number>; total: number } | null {
+  const total = slot.total ?? slot.inf
+  if (total === null) return null
   const fullest = new Map(slot.counted)
   for (const cover of slot.cover.values()) {
     for (const [ts, n] of cover) fullest.set(ts, Math.max(fullest.get(ts) ?? 0, n))
@@ -713,7 +766,7 @@ function commonBounds(slot: HistogramSlot): { bounds: Map<number, number>; total
     }
     if (common) bounds.set(le, slot.sums.get(le) ?? 0)
   }
-  return { bounds, total: slot.total ?? Math.max(0, ...bounds.values()) }
+  return { bounds, total }
 }
 
 /** Merge two series' values for the same slot: min/max keep their extreme,

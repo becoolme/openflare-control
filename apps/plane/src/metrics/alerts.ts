@@ -21,6 +21,8 @@ export interface AlertEvent {
 export interface AlertStateStore {
   load(): Promise<Map<string, AlertEvent>>
   save(e: AlertEvent): Promise<void>
+  /** Drop resolved alerts whose resolution is older than `before` (epoch ms). */
+  prune?(before: number): Promise<void>
 }
 
 export interface AlertConfig {
@@ -39,6 +41,8 @@ const MAX_FOR_MS = 24 * 60 * MIN
 /** Raw reads come back in one-minute slots. */
 const SLOT_MS = MIN
 const DEFAULT_REPORT_PERIOD_MS = MIN
+/** Resolved alerts stay listed (`state=all`) this long, then are deleted. */
+export const RESOLVED_RETENTION_MS = 30 * 24 * 60 * MIN
 
 export const DEFAULT_ALERT_CONFIG: AlertConfig = {
   diskRatio: 0.9,
@@ -132,6 +136,12 @@ export function pgAlertStateStore(pool: Pool): AlertStateStore {
         ]
       )
     },
+    async prune(before) {
+      await pool.query(
+        `delete from plane_metric_alerts where state = 'resolved' and resolved_at < $1`,
+        [new Date(before)]
+      )
+    },
   }
 }
 
@@ -161,9 +171,11 @@ function paired(
 }
 
 /**
- * "For X": every sample in `[now-X, now]` meets the condition, at least two
- * samples exist, and the first one lies within a slot of the window start
- * (so a breach that began 9 minutes ago is not a 10-minute breach).
+ * "For X": every one-minute slot in `[now-X, now]` breaches, at least two
+ * slots exist, and the first one lies within a slot of the window start (so a
+ * breach that began 9 minutes ago is not a 10-minute breach). Callers read the
+ * breaching side of each slot as its worst sample (min free/available, max
+ * used), so a breach inside a minute is not hidden by a recovered last sample.
  */
 function holds(
   from: number,
@@ -194,16 +206,13 @@ function hostRule(
   const [totalMetric, otherMetric] = disk
     ? ['disk_total_bytes', 'disk_free_bytes']
     : ['mem_total_bytes', 'mem_available_bytes']
-  const stored = store.query('host', {
-    metric: [totalMetric, otherMetric],
-    from,
-    to: now + 1,
-    agg: 'last',
-    groupBy: names,
-  })
-  const others = byLabels(stored, otherMetric, names)
+  const read = (metric: string, agg: 'last' | 'min') =>
+    store.query('host', { metric, from, to: now + 1, agg, groupBy: names })
+  // Totals keep `last` (their lastTs anchors the window); free/available take
+  // each slot's minimum, the worst sample in that minute.
+  const others = byLabels(read(otherMetric, 'min'), otherMetric, names)
   const out: Candidate[] = []
-  for (const total of stored.filter((s) => s.metric === totalMetric)) {
+  for (const total of read(totalMetric, 'last')) {
     const samples = paired(total, others.get(key(total.labels, ...names)))
     const ratioOf = (t: number, o: number) => (disk ? 1 - o / t : o / t)
     const test = (t: number, o: number) =>
@@ -273,32 +282,29 @@ function containerRule(store: MetricsStore, now: number, cfg: AlertConfig): Cand
   const names = ['container_id', 'team_id', 'instance']
   // Pair used/max per cell: during a move both cells report the same id.
   const perCell = [...names, 'cell']
-  const stored = store.query('container', {
-    metric: ['memory_bytes', 'memory_max_bytes'],
-    from,
-    to: now + 1,
-    agg: 'last',
-    groupBy: perCell,
-  })
-  const maxes = byLabels(stored, 'memory_max_bytes', perCell)
+  const read = (metric: string, agg: 'last' | 'max') =>
+    store.query('container', { metric, from, to: now + 1, agg, groupBy: perCell })
+  // Limits keep `last` (their lastTs anchors the window and picks the cell);
+  // usage takes each slot's maximum, the worst sample in that minute.
+  const useds = byLabels(read('memory_bytes', 'max'), 'memory_bytes', perCell)
   // One candidate per (team, container, instance): the cell that reported last.
   const chosen = new Map<string, { used: Series; max: Series; lastTs: number }>()
-  for (const used of stored.filter((s) => s.metric === 'memory_bytes')) {
-    const max = maxes.get(key(used.labels, ...perCell))
-    if (!max) continue
+  for (const max of read('memory_max_bytes', 'last')) {
+    const used = useds.get(key(max.labels, ...perCell))
+    if (!used) continue
     const lastTs = Math.max(
-      ...used.points.map((p) => (p.v === null ? -Infinity : (p.lastTs ?? p.t)))
+      ...max.points.map((p) => (p.v === null ? -Infinity : (p.lastTs ?? p.t)))
     )
-    const k = key(used.labels, ...names)
+    const k = key(max.labels, ...names)
     const prev = chosen.get(k)
     if (!prev || lastTs > prev.lastTs) chosen.set(k, { used, max, lastTs })
   }
   const out: Candidate[] = []
   for (const { used, max } of chosen.values()) {
-    const samples = paired(used, max)
-    const test = (m: number, limit: number) => limit > 0 && m >= cfg.containerMemRatio * limit
+    const samples = paired(max, used)
+    const test = (limit: number, m: number) => limit > 0 && m >= cfg.containerMemRatio * limit
     const last = samples.pairs.at(-1)
-    const { container_id = '', team_id = '', instance = '' } = used.labels
+    const { container_id = '', team_id = '', instance = '' } = max.labels
     out.push({
       rule: 'container_mem',
       subject: `container:${team_id}:${container_id}:${instance}`,
@@ -309,7 +315,7 @@ function containerRule(store: MetricsStore, now: number, cfg: AlertConfig): Cand
         instance,
         threshold: cfg.containerMemRatio,
         forMs: cfg.containerMemForMs,
-        ...(last ? { memoryBytes: last[0], memoryMaxBytes: last[1] } : {}),
+        ...(last ? { memoryBytes: last[1], memoryMaxBytes: last[0] } : {}),
       },
     })
   }
@@ -366,5 +372,6 @@ export async function evaluateAlerts(
   for (const [k, prev] of previous) {
     if (prev.state === 'firing' && !seen.has(k)) await emit({ ...prev, state: 'resolved' })
   }
+  await state.prune?.(now - RESOLVED_RETENTION_MS)
   return changed
 }

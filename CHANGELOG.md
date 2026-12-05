@@ -11,7 +11,7 @@
   - `PLANE_METRICS_MAINTAIN_MS` — rollup/retention/vacuum interval, default `300000` (minimum 1000).
   - `PLANE_METRICS_<BUCKET>_RAW_HOURS`, `_5M_DAYS`, `_1H_DAYS`, `_MAX_SERIES`, `_MAX_BYTES` — per-bucket retention and caps; `<BUCKET>` is one of `WORKER`, `TENANT`, `CELL`, `RESOURCE`, `HOST`, `CONTAINER`. Defaults: raw 48h, 5m 30d, 1h 365d; max series 200000 for `WORKER`, 50000 for the others.
   - `PLANE_HOST_METRICS` — `on` or `off`; all-in-one compose defaults to `off`.
-  - `PLANE_ALERT_DISK_RATIO` (default `0.9`), `PLANE_ALERT_DISK_FOR_MS` (`600000`), `PLANE_ALERT_MEM_RATIO` (free-memory ratio, `0.1`), `PLANE_ALERT_MEM_FOR_MS` (`600000`), `PLANE_ALERT_CELL_SILENT_PERIODS` (`3`), `PLANE_ALERT_CONTAINER_MEM_RATIO` (`0.95`), `PLANE_ALERT_CONTAINER_MEM_FOR_MS` (`300000`).
+  - `PLANE_ALERT_DISK_RATIO` (default `0.9`), `PLANE_ALERT_DISK_FOR_MS` (`600000`), `PLANE_ALERT_MEM_RATIO` (free-memory ratio, `0.1`), `PLANE_ALERT_MEM_FOR_MS` (`600000`), `PLANE_ALERT_CELL_SILENT_PERIODS` (`3`), `PLANE_ALERT_CONTAINER_MEM_RATIO` (`0.95`), `PLANE_ALERT_CONTAINER_MEM_FOR_MS` (`300000`). A `_FOR_MS` alert fires when every minute of the window held a breaching sample (worst sample per minute, so a dip inside a minute counts). Resolved alerts are deleted 30 days after they resolve.
 
 ## 2026-12-05 — unreleased: Analytics Engine object store wired in the shipped deploy configs
 

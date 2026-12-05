@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import {
   alertConfigFromEnv,
   evaluateAlerts,
+  RESOLVED_RETENTION_MS,
   type AlertEvent,
   type AlertStateStore,
 } from './alerts.js'
@@ -27,6 +28,10 @@ class MemoryState implements AlertStateStore {
   }
   async save(e: AlertEvent) {
     this.rows.set(`${e.rule}\u0000${e.subject}`, structuredClone(e))
+  }
+  readonly pruned: number[] = []
+  async prune(before: number) {
+    this.pruned.push(before)
   }
 }
 
@@ -118,6 +123,20 @@ describe('disk_full', () => {
     expect(events[0]).toMatchObject({ state: 'resolved', startedAt: NOW })
     expect(notify).toHaveBeenCalledTimes(1)
     expect(await evaluate(later)).toEqual([])
+  })
+
+  it('fires on a dip inside every minute even when each minute ends recovered', async () => {
+    const labels = { node: 'n1', mount: '/' }
+    const points: Point[] = []
+    for (let ts = NOW - 11 * MIN; ts <= NOW; ts += MIN) {
+      points.push(gauge('disk_total_bytes', labels, ts, 1000))
+      points.push(gauge('disk_free_bytes', labels, ts, 50)) // 95% used
+      if (ts < NOW) points.push(gauge('disk_free_bytes', labels, ts + 30_000, 500)) // back to 50%
+    }
+    store.write('host', points)
+    const events = await evaluate()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ rule: 'disk_full', state: 'firing' })
   })
 
   it('a fresh evaluator restores state from the store and stays quiet', async () => {
@@ -244,6 +263,26 @@ describe('container_mem', () => {
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({ subject: 'container:acme:ctr1:i-1', state: 'firing' })
     expect(events[0]!.detail).toMatchObject({ memoryBytes: 990, memoryMaxBytes: 1000 })
+  })
+
+  it('fires on a spike inside every minute even when each minute ends low', async () => {
+    const points: Point[] = []
+    for (let ts = NOW - 6 * MIN; ts <= NOW; ts += MIN) {
+      points.push(gauge('memory_max_bytes', labels('i-1'), ts, 1000))
+      points.push(gauge('memory_bytes', labels('i-1'), ts, 990))
+      if (ts < NOW) points.push(gauge('memory_bytes', labels('i-1'), ts + 30_000, 200))
+    }
+    store.write('container', points)
+    const events = await evaluate()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ subject: 'container:acme:ctr1:i-1', state: 'firing' })
+  })
+})
+
+describe('resolved alert retention', () => {
+  it('asks the state store to prune resolved alerts past the retention window', async () => {
+    await evaluate()
+    expect(state.pruned).toEqual([NOW - RESOLVED_RETENTION_MS])
   })
 })
 

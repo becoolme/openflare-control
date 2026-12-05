@@ -343,6 +343,43 @@ describe('maintainStore', () => {
     expect(logs.some((l) => l.includes('maxBytes'))).toBe(true)
   })
 
+  it('a late write into trimmed raw does not shrink the rolled 5m row', async () => {
+    const points: Point[] = []
+    for (let i = 0; i < 20_000; i++) {
+      points.push(counter(START - 40 * H + i * 6_000, 1, { worker_id: `w${i % 20}` }))
+    }
+    store.write('worker', points)
+    const [before] = await maintainStore(store)
+    const slot = START - 40 * H
+    const row = () =>
+      select<Record<string, number>>(
+        `select r.sum, r.count from samples_5m r join series s on s.id = r.series_id
+          where s.labels = '{"worker_id":"w0"}' and r.ts = ?`,
+        slot
+      )[0]
+    const rolledBefore = row()
+    // w0 reports every 2 minutes: three samples in its first 5m slot.
+    expect(rolledBefore).toEqual({ sum: 3, count: 3 })
+
+    store.close()
+    open(opts({ maxBytes: Math.floor(before!.bytes * 0.8) }))
+    const [trimmed] = await maintainStore(store, { batch: 500 })
+    expect(trimmed!.trimmedForSize).toBe(true)
+    expect(count('samples_raw')).toBeGreaterThan(0)
+    expect(
+      select<{ n: number }>(
+        'select count(*) as n from samples_raw where ts < ?',
+        slot + 5 * MIN
+      )[0]!.n
+    ).toBe(0)
+
+    // A straggler lands in the trimmed slot: recomputing it from what is left
+    // of raw would replace 3 samples with 1.
+    store.write('worker', [counter(slot + 1_000, 1, { worker_id: 'w0' })])
+    await maintainStore(store, { batch: 500 })
+    expect(row()).toEqual(rolledBefore)
+  })
+
   it('yields to the event loop between chunks', async () => {
     // Twelve hours of raw: twelve 1h rollup chunks for the 5m tier.
     for (let m = 0; m < 12 * 60; m++) {

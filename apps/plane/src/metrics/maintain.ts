@@ -207,6 +207,15 @@ function reclaim(db: DatabaseSync): void {
   db.prepare('pragma wal_checkpoint(TRUNCATE)').get()
 }
 
+/** Newest sample timestamp a maxBytes trim deleted, per source table. */
+const TRIMMED = { samples_raw: 'trimmed_raw_max', samples_5m: 'trimmed_5m_max' } as const
+
+/** The first window of `size` lying wholly after the trimmed rows. */
+function trimFloor(db: DatabaseSync, key: string, size: number): number {
+  const reach = getMeta(db, key)
+  return reach === null ? Number.NEGATIVE_INFINITY : alignDown(reach, size) + size
+}
+
 async function maintainBucket(
   name: BucketName,
   h: BucketHandle,
@@ -222,16 +231,24 @@ async function maintainBucket(
 
   // 1. Rollups. 1h only rolls hours whose 5m windows are all rolled.
   // A 5m rewrite below the 1h watermark marks 1h dirty inside its own chunk.
+  // A recompute never reaches a window whose source rows were trimmed for
+  // size: rebuilding it from what is left would overwrite the full rollup.
   const five = await rollTier(
     db,
     TIER_5M,
     alignDown(now, FIVE_MIN),
-    alignUp(rawCutoff, FIVE_MIN),
+    Math.max(alignUp(rawCutoff, FIVE_MIN), trimFloor(db, TRIMMED.samples_raw, FIVE_MIN)),
     signal
   )
   const rolled5m = getMeta(db, TIER_5M.watermark) ?? 0
   await yieldToLoop(signal)
-  const hour = await rollTier(db, TIER_1H, alignDown(rolled5m, H), alignUp(fiveCutoff, H), signal)
+  const hour = await rollTier(
+    db,
+    TIER_1H,
+    alignDown(rolled5m, H),
+    Math.max(alignUp(fiveCutoff, H), trimFloor(db, TRIMMED.samples_5m, H)),
+    signal
+  )
   await yieldToLoop(signal)
 
   // 2. Retention: a tier only loses rows the next tier up has already absorbed.
@@ -289,13 +306,23 @@ async function maintainBucket(
   let trimmedForSize = false
   if (opts.maxBytes !== undefined && bytes > opts.maxBytes) {
     const before = bytes
-    for (const table of ['samples_raw', 'samples_5m']) {
+    for (const table of ['samples_raw', 'samples_5m'] as const) {
       const stmt = db.prepare(
         `delete from ${table} where (series_id, ts) in
            (select series_id, ts from ${table} order by ts limit ?)`
       )
+      const newest = db.prepare(
+        `select max(ts) as ts from (select ts from ${table} order by ts limit ?)`
+      )
       while (bytes > opts.maxBytes) {
-        const n = transaction(db, () => Number(stmt.run(batch).changes))
+        const n = transaction(db, () => {
+          // Remember how far the trim reached, in the same transaction.
+          const reach = (newest.get(batch) as { ts: number | null }).ts
+          if (reach !== null) {
+            setMeta(db, TRIMMED[table], Math.max(getMeta(db, TRIMMED[table]) ?? reach, reach))
+          }
+          return Number(stmt.run(batch).changes)
+        })
         if (n === 0) break
         deleted += n
         trimmedForSize = true

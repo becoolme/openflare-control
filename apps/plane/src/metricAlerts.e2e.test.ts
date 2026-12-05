@@ -6,6 +6,8 @@
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
+import { Hono } from 'hono'
+import { registerMetricsRoutes } from './admin/metrics.js'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
@@ -86,6 +88,37 @@ maybe('metric alerts e2e', () => {
     expect(row.resolved_at).not.toBeNull()
     expect(row.last_notified_at).not.toBeNull()
     await pool.query('delete from plane_metric_alerts')
+  })
+
+  it('prunes only resolved alerts older than the cutoff', async () => {
+    const state = pgAlertStateStore(pool)
+    await state.save(event({ subject: 'old-resolved', state: 'resolved' }))
+    await state.save(event({ subject: 'new-resolved', state: 'resolved' }))
+    await state.save(event({ subject: 'old-firing' }))
+    await pool.query(
+      `update plane_metric_alerts set resolved_at = now() - interval '40 days'
+        where subject = 'old-resolved'`
+    )
+    await state.prune!(Date.now() - 30 * 86_400_000)
+    const left = (await pool.query('select subject from plane_metric_alerts')).rows
+    expect(left.map((r) => r.subject).sort()).toEqual(['new-resolved', 'old-firing'])
+    await pool.query('delete from plane_metric_alerts')
+  })
+
+  it('refuses a caller that is neither the admin token nor a member', async () => {
+    // Mounted without the /api/v1 auth middleware: the route itself must not
+    // fall through to the unfiltered list for an unknown credential.
+    const bare = new Hono()
+    registerMetricsRoutes(bare, { pool, adminToken: TOKEN, metrics: testMetricsStore() } as any)
+    bare.onError((err: any, c) => c.json({ error: err.message }, err.status ?? 500))
+    const res = await bare.request('/api/v1/metrics/alerts', {
+      headers: { authorization: 'Bearer ofw_' + '0'.repeat(64) },
+    })
+    expect(res.status).toBe(403)
+    const ok = await bare.request('/api/v1/metrics/alerts', {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(ok.status).toBe(200)
   })
 
   it('scopes the alert list by credential', async () => {

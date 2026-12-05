@@ -101,11 +101,22 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
   // reach this route (no `metrics` resource scope, so the key gate refuses).
   app.get('/api/v1/metrics/alerts', async (c) => {
     const q = parse(alertsQuery, c.req.query())
-    const member = c.get('member') as { login?: string } | undefined
+    const header = c.req.header('authorization') ?? ''
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    const admin = isAdminToken(token, deps.adminToken ?? '')
+    const login = admin ? undefined : (c.get('member') as { login?: string } | undefined)?.login
+    // Neither the admin token nor a member session (e.g. a worker token):
+    // refuse outright instead of falling through to the unfiltered list.
+    if (!admin && !login) {
+      throw new VrtControlError(
+        403,
+        'Metric alerts require the admin token or a member session',
+        'VRT_METRICS_ALERTS_FORBIDDEN'
+      )
+    }
     let alerts = [...(await pgAlertStateStore(deps.pool).load()).values()]
     if (q.state === 'firing') alerts = alerts.filter((a) => a.state === 'firing')
-    if (member?.login) {
-      const login = member.login
+    if (login) {
       const allowed = new Map<string, boolean>()
       for (const team of new Set(alerts.flatMap((a) => (a.teamId ? [a.teamId] : [])))) {
         allowed.set(team, (await teamRole(deps, login, team)) !== null)

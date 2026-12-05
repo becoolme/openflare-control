@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { percentile } from '../cellReport.js'
 import { bucketDefaults } from './config.js'
 import { maintainStore } from './maintain.js'
-import { MetricsStore } from './store.js'
+import { MAX_SLOTS, MetricsStore } from './store.js'
 import type { BucketOptions, Point } from './types.js'
 
 const MIN = 60_000
@@ -421,6 +421,7 @@ describe('MetricsStore', () => {
     store.write('worker', [
       counter({ worker_id: 'a', le: '0.1' }, NOW - MIN, 1, 'lat_bucket'),
       counter({ worker_id: 'a', le: '1' }, NOW - MIN, 1, 'lat_bucket'),
+      counter({ worker_id: 'a', le: '+Inf' }, NOW - MIN, 1, 'lat_bucket'),
     ])
     const ts = NOW - 3 * D
     const row = (le: string, sum: number, count: number) =>
@@ -437,6 +438,7 @@ describe('MetricsStore', () => {
       )
     row('0.1', 3, 10)
     row('1', 8, 5) // missing from half the samples in the window: dropped
+    row('+Inf', 6, 10)
     setMeta('rolled_5m', NOW - D)
     const [p50] = store.histogramQuantiles('worker', {
       metric: 'lat',
@@ -445,7 +447,7 @@ describe('MetricsStore', () => {
       step: 5 * MIN,
       q: [0.5],
     })
-    // No _count series: total falls back to the largest kept cumulative bucket.
+    // No _count series: the total comes from +Inf (6); p50 lands in le=0.1.
     expect(p50?.points.find((p) => p.t === ts)?.v).toBe(100)
   })
 
@@ -522,6 +524,67 @@ describe('MetricsStore', () => {
       db.close()
     }
     expect(() => store.deleteSeries('worker', {})).toThrow()
+  })
+
+  it('histogram quantiles fall back to the +Inf bucket when _count is missing', () => {
+    const t = NOW - 2 * MIN
+    const b = (le: string, v: number) =>
+      counter({ worker_id: 'a', le }, t, v, 'request_duration_bucket')
+    store.write('worker', [b('0.005', 5), b('0.05', 10), b('+Inf', 20)])
+    const q = (metric: string) =>
+      store.histogramQuantiles('worker', {
+        metric,
+        from: NOW - 5 * MIN,
+        to: NOW,
+        step: 5 * MIN,
+        q: [0.25, 0.99],
+      })
+    // Total 20 from +Inf: p25 is in the first bucket, p99 past the last finite one.
+    expect(q('request_duration').map((s) => s.points[0]?.v)).toEqual([5, null])
+
+    // Neither _count nor +Inf: no total to rank against, so no quantile.
+    store.write('worker', [
+      counter({ worker_id: 'a', le: '0.005' }, t, 5, 'other_bucket'),
+      counter({ worker_id: 'a', le: '0.05' }, t, 10, 'other_bucket'),
+    ])
+    expect(q('other').map((s) => s.points[0]?.v)).toEqual([null, null])
+  })
+
+  it('caps the slot count for a tiny step over a wide range', () => {
+    store.write('worker', [counter({ worker_id: 'a' }, NOW - MIN, 1)])
+    const from = NOW - 5 * 365 * D
+    const step = store.stepFor('worker', from, NOW, 1000)
+    expect(step % H).toBe(0)
+    expect((NOW - from) / step).toBeLessThanOrEqual(MAX_SLOTS)
+    const [s] = store.query('worker', { metric: 'requests', from, to: NOW, step: 1000 })
+    expect(s!.points.length).toBeLessThanOrEqual(MAX_SLOTS)
+  })
+
+  it('sees series created or deleted after an earlier query', () => {
+    store.write('worker', [counter({ worker_id: 'a' }, NOW - MIN, 1)])
+    const ids = () =>
+      store
+        .query('worker', {
+          metric: 'requests',
+          from: NOW - 5 * MIN,
+          to: NOW,
+          groupBy: ['worker_id'],
+        })
+        .map((s) => s.labels.worker_id)
+        .sort()
+    expect(ids()).toEqual(['a'])
+    store.write('worker', [counter({ worker_id: 'b' }, NOW - MIN, 1)])
+    expect(ids()).toEqual(['a', 'b'])
+    store.deleteSeries('worker', { worker_id: 'a' })
+    expect(ids()).toEqual(['b'])
+    expect(
+      store.query('worker', {
+        metric: 'requests',
+        match: { worker_id: 'b' },
+        from: NOW - 5 * MIN,
+        to: NOW,
+      })
+    ).toHaveLength(1)
   })
 
   it('pragmas', () => {
