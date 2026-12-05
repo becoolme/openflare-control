@@ -17,6 +17,7 @@ import {
 } from 'openflare-control'
 import { collectRenderInputs } from './renderInputs.js'
 import { cellReportSchema } from './cellReport.js'
+import { containerStatusPushSchema, storeContainerStatus } from './containerStatus.js'
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
@@ -1236,6 +1237,26 @@ export function createApp(deps: AppDeps): Hono {
           pods: report.pods.length,
         },
       })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
+  // Standalone container runtime status (design §4.7): the runner's full
+  // view of the cell, relayed by cell-controller. Replaces per-cell state;
+  // an older push than the stored one is acknowledged but ignored.
+  app.post('/api/internal/clusters/:clusterId/vrt/containers/status', async (c) => {
+    try {
+      const cellId = await auth(c, deps)
+      const parsed = containerStatusPushSchema.safeParse(await readJson(c, 4 * 1024 * 1024))
+      if (!parsed.success) {
+        const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
+        throw new VrtControlError(400, `Invalid container status: ${path}`)
+      }
+      const result = await withAdvisoryLocks(deps, ['container-status:' + cellId], (client) =>
+        storeContainerStatus(client, cellId, parsed.data)
+      )
+      return c.json({ data: result })
     } catch (error) {
       return errorResponse(c, error)
     }
