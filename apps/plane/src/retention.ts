@@ -5,7 +5,7 @@
  *
  *   PLANE_LOG_RETENTION_DAYS=7       # 0 = keep forever
  *   PLANE_OPS_RETENTION_DAYS=30      # terminal ops only; pending is never deleted
- *   PLANE_METRICS_RETENTION_DAYS=14  # runtime cell reports (metrics/stats source)
+ *   PLANE_METRICS_RETENTION_DAYS=14  # DEPRECATED, ignored: see PLANE_METRICS_<BUCKET>_* in metrics/config.ts
  *   PLANE_ASSET_RETENTION_DAYS=7     # unreferenced asset manifests/objects
  *   PLANE_PUBLICATION_KEEP=20        # rows per cell (existing prune semantics)
  *   PLANE_RETENTION_SWEEP_MS=21600000
@@ -34,6 +34,12 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
   const logRetentionDays = int(env.PLANE_LOG_RETENTION_DAYS, 7)
   const opsRetentionDays = int(env.PLANE_OPS_RETENTION_DAYS, 30)
   const metricsRetentionDays = int(env.PLANE_METRICS_RETENTION_DAYS, 14)
+  if (env.PLANE_METRICS_RETENTION_DAYS) {
+    console.warn(
+      'PLANE_METRICS_RETENTION_DAYS is deprecated and has no effect; ' +
+        'metrics retention is set per bucket (PLANE_METRICS_<BUCKET>_RAW_HOURS / _5M_DAYS / _1H_DAYS)'
+    )
+  }
   const assetRetentionDays = int(env.PLANE_ASSET_RETENTION_DAYS, 7)
   const keepPerCell = int(env.PLANE_PUBLICATION_KEEP, 20)
   const sweepMs = int(env.PLANE_RETENTION_SWEEP_MS, 6 * 60 * 60 * 1000)
@@ -173,31 +179,6 @@ export async function pruneRetention(
           values: [limit],
         }))
       : 0
-  let resourceHistoryDeleted = 0
-  let metricsDeleted = 0
-  if (cfg.metricsRetentionDays > 0) {
-    resourceHistoryDeleted = await deleteBatched(pool, (limit) => ({
-      text: `delete from plane_resource_history where (cell_id,kind,resource_id,bucket_ms) in (
-        select cell_id,kind,resource_id,bucket_ms from plane_resource_history
-        where bucket_ms < extract(epoch from (now()- $1::int * interval '1 day'))*1000
-        order by bucket_ms limit $2)`,
-      values: [cfg.metricsRetentionDays, limit],
-    }))
-    metricsDeleted = await deleteBatched(pool, (limit) => ({
-      text: `with victims as materialized (
-               select id,cell_id,sampled_at,payload from plane_cell_metrics
-               where created_at < now() - ($1::int * interval '1 day')
-               order by id limit $2 for update skip locked
-             ), archived as (
-               insert into plane_team_cpu_usage(team_id,sampled_at,cell_id,cpu_ms)
-               select t.team_id,v.sampled_at,v.cell_id,s.cpu_ms from victims v
-               cross join lateral plane_usage_report_cpu(v.payload) s
-               join plane_teams t on t.team_id=s.team_id and v.sampled_at>=t.created_at
-               order by t.team_id,v.sampled_at,v.cell_id on conflict do nothing
-             ) delete from plane_cell_metrics where id in (select id from victims)`,
-      values: [cfg.metricsRetentionDays, limit],
-    }))
-  }
   const publications = await store.pruneTerminalPublications({
     keepPerCell: cfg.keepPerCell,
     batchSize: 500,
@@ -214,8 +195,9 @@ export async function pruneRetention(
     cellOpsDeleted,
     expiredD1OpsDeleted,
     expiredCellOpsDeleted,
-    metricsDeleted,
-    resourceHistoryDeleted,
+    // Metrics now live in the sqlite store; the fields stay for API shape.
+    metricsDeleted: 0,
+    resourceHistoryDeleted: 0,
     assetManifestsDeleted: assetsResult.manifestsDeleted,
     assetObjectsDeleted: assetsResult.objectsDeleted,
     publicationsDeleted: publications.deletedRows,

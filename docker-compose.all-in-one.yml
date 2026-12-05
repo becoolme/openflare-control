@@ -86,6 +86,12 @@ services:
       # charset is RFC 3986 unreserved, so it embeds without percent-encoding.
       DATABASE_URL: 'postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane'
       PLANE_ASSET_DIR: /data/assets
+      # SQLite metrics store. Deliberately not part of the backup set: it is
+      # derived, high-churn telemetry (backup-runner mounts only bundles and
+      # assets), and it rebuilds from fresh cell reports after a restore.
+      PLANE_METRICS_DIR: /var/lib/openflare/plane-metrics
+      # Plane's own host sampling (node=plane). Off by default.
+      PLANE_HOST_METRICS: ${PLANE_HOST_METRICS:-off}
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       PLANE_SIGNING_SECRET_FILE: /run/secrets/plane_signing_secret
       PLANE_SECRETS_KEY_FILE: /run/secrets/plane_secrets_key
@@ -124,6 +130,7 @@ services:
       # node-writable. Without it the default ./data/assets resolves under
       # root-owned /app and every asset upload fails with EACCES.
       - 'plane-assets:/data/assets'
+      - 'plane-metrics:/var/lib/openflare/plane-metrics'
       # Backup artifacts are written by backup-runner; the plane only streams
       # them for GET /api/v1/backups/:id/download, so it reads the same volume
       # at PLANE_BACKUP_DIR, read-only. Without this mount every download is a
@@ -962,6 +969,7 @@ volumes:
   plane-db:
   plane-bundles:
   plane-assets:
+  plane-metrics:
   cell-run:
   cell-config:
   cell-data:

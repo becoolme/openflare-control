@@ -11,9 +11,8 @@ import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
-import { MetricsStore } from './metrics/store.js'
-import { bucketDefaults } from './metrics/config.js'
-import type { BucketName } from './metrics/types.js'
+import { openMetrics } from './metrics/index.js'
+import { startMetricsRunner } from './metrics/runner.js'
 
 function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
   const enabled = process.env.PLANE_MCP_ENABLED !== '0'
@@ -175,11 +174,7 @@ const secretsKey = requireEnvSecret('PLANE_SECRETS_KEY')
 if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
-// Temporary wiring; Task 5 replaces this with `openMetrics` (maintenance timer).
-const metrics = new MetricsStore(env('PLANE_METRICS_DIR', './data/metrics'))
-for (const [name, opts] of Object.entries(bucketDefaults(process.env))) {
-  metrics.registerBucket(name as BucketName, opts)
-}
+const metrics = openMetrics(process.env)
 const app = createApp({
   metrics,
   // Preserve an explicit empty string as invalid input instead of silently
@@ -216,6 +211,19 @@ console.log(
     `publications=${retention.keepPerCell}/cell sweep=${retention.sweepMs}ms`
 )
 const server = serve({ fetch: app.fetch, port })
+
+// Rollup and retention for the sqlite metrics store. A round is one
+// synchronous `maintainStore` call, so it blocks the event loop while it runs.
+const metricsMaintainMs = Number(process.env.PLANE_METRICS_MAINTAIN_MS ?? 300_000)
+if (!Number.isSafeInteger(metricsMaintainMs) || metricsMaintainMs < 1000) {
+  throw new Error('PLANE_METRICS_MAINTAIN_MS must be an integer >= 1000')
+}
+const metricsRunner = startMetricsRunner({
+  store: metrics,
+  pool,
+  intervalMs: metricsMaintainMs,
+  log: (msg, extra) => console.log(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : ''),
+})
 
 if (retention.sweepMs > 0) {
   const timer = setInterval(() => {
@@ -279,6 +287,8 @@ const shutdown = async (signal: string): Promise<void> => {
     }
   })
   await pool.end()
+  metricsRunner.stop()
+  metrics.close()
   process.exit(0)
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

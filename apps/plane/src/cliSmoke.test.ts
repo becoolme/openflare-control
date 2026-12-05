@@ -7,7 +7,9 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 
@@ -72,8 +74,17 @@ maybe('ops CLI against Postgres', () => {
   })
 
   it('maintain runs a real retention sweep', async () => {
-    const res = await cli('maintain.ts', ['--keep', '1'], { DATABASE_URL: url! })
-    expect(res.stdout).toContain('openflare-plane retention:')
+    const metricsDir = await mkdtemp(join(tmpdir(), 'plane-maintain-metrics-'))
+    try {
+      const res = await cli('maintain.ts', ['--keep', '1'], {
+        DATABASE_URL: url!,
+        PLANE_METRICS_DIR: metricsDir,
+      })
+      expect(res.stdout).toContain('openflare-plane retention:')
+      expect(res.stdout).toContain('openflare-plane metrics: worker[')
+    } finally {
+      await rm(metricsDir, { recursive: true, force: true })
+    }
   })
 
   it('seed publishes through the whole deploy path', async () => {

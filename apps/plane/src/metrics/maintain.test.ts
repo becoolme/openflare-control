@@ -282,6 +282,14 @@ describe('maintainStore', () => {
     expect(rolled('samples_1h').map((r) => r.ts)).toEqual([START - 36 * H])
   })
 
+  it('a failing bucket is logged and does not stop the others', () => {
+    store.registerBucket('tenant', opts({ overflowLabel: 'tenant_id' }))
+    store.bucketHandle('worker').db.exec('drop table samples_raw')
+    const reports = maintainStore(store)
+    expect(reports.map((r) => r.bucket)).toEqual(['tenant'])
+    expect(logs).toContain('metrics maintain failed for bucket')
+  })
+
   it('does nothing on an empty store', () => {
     const [report] = maintainStore(store)
     expect(report).toMatchObject({ rolled5m: 0, rolled1h: 0, deleted: 0, trimmedForSize: false })

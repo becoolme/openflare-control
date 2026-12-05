@@ -263,15 +263,26 @@ function maintainBucket(
 }
 
 /** One maintenance round over every registered bucket: rollup, retention,
- * optional series cleanup, space reclaim and the maxBytes backstop. */
+ * optional series cleanup, space reclaim and the maxBytes backstop.
+ *
+ * A bucket that throws is logged and skipped (it has no report), so one bad
+ * db cannot starve the others. */
 export function maintainStore(
   store: MetricsStore,
   opts: { batch?: number; seriesCleanup?: boolean } = {}
 ): BucketMaintainReport[] {
   const batch = opts.batch ?? DEFAULT_BATCH
-  return store
-    .bucketNames()
-    .map((name) =>
-      maintainBucket(name, store.bucketHandle(name), batch, opts.seriesCleanup ?? false)
-    )
+  const reports: BucketMaintainReport[] = []
+  for (const name of store.bucketNames()) {
+    const h = store.bucketHandle(name)
+    try {
+      reports.push(maintainBucket(name, h, batch, opts.seriesCleanup ?? false))
+    } catch (err) {
+      h.log('metrics maintain failed for bucket', {
+        bucket: name,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+  return reports
 }

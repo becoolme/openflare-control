@@ -106,24 +106,6 @@ maybe('retention e2e', () => {
     await call('POST', `/api/internal/clusters/${cell}/vrt/d1-ops/ack`, {
       acks: [{ seq: ops[0]!.seq, status: 'DONE' }],
     })
-    // One old metrics report (the retention target) and one fresh.
-    await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, {
-      schemaVersion: 1,
-      cellId: cell,
-      sampledAtMs: Date.now(),
-      windowMs: 30000,
-      pods: [],
-    })
-    await pool.query(
-      `update plane_cell_metrics set created_at = now() - interval '40 days' where cell_id=$1`,
-      [cell]
-    )
-    const recent = Math.floor(Date.now() / 300_000) * 300_000
-    await pool.query(
-      `insert into plane_resource_history(cell_id,kind,resource_id,bucket_ms,sampled_ms,values,partial)
-      values($1,'d1',$2,0,1,'{}',false),($1,'d1',$2,$3,$3,'{}',false)`,
-      [cell, databaseId, recent]
-    )
     // One expired PENDING D1 op and one expired PENDING cell op: they can
     // never be dispatched, so the sweep reclaims them (one-day grace).
     await call('POST', `/api/v1/cells/${cell}/d1-ops`, {
@@ -177,7 +159,6 @@ maybe('retention e2e', () => {
     expect(pruned.body.data.d1OpsDeleted).toBe(1) // terminal + old only
     expect(pruned.body.data.expiredD1OpsDeleted).toBe(1)
     expect(pruned.body.data.expiredCellOpsDeleted).toBe(1)
-    expect(pruned.body.data.metricsDeleted).toBe(1)
     const {
       rows: [oauthCode],
     } = await pool.query(
@@ -193,11 +174,6 @@ maybe('retention e2e', () => {
     expect(oauthCode.principal_credential).toBeNull()
     expect(oauthToken.principal_credential).toBeNull()
 
-    expect(pruned.body.data.resourceHistoryDeleted).toBe(1)
-    expect(
-      (await pool.query('select bucket_ms from plane_resource_history where cell_id=$1', [cell]))
-        .rows
-    ).toEqual([{ bucket_ms: String(recent) }])
     const logCount = await pool.query(
       'select count(*)::int as n from plane_logs where cell_id=$1',
       [cell]
@@ -208,11 +184,6 @@ maybe('retention e2e', () => {
       [cell]
     )
     expect(remaining.rows[0].n).toBe(2) // old pending + fresh
-    const metrics = await pool.query(
-      'select count(*)::int as n from plane_cell_metrics where cell_id=$1',
-      [cell]
-    )
-    expect(metrics.rows[0].n).toBe(0)
     const pending = await pool.query(
       `select count(*)::int as n from plane_d1_ops where cell_id=$1 and status='PENDING'`,
       [cell]
