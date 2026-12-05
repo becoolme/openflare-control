@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ContainerDeclaration } from '~/utils/containers'
 const props = defineProps<{
   cell: string
   team: string
@@ -9,12 +10,14 @@ const props = defineProps<{
 const edits = defineModel<Record<string, unknown>>({ required: true })
 const invalid = defineModel<boolean>('invalid', { required: true })
 const fieldInvalid = ref(false)
+const containerInvalid = ref(false)
 const fields = [
   ['crons', 'Cron triggers'],
   ['compatibilityFlags', 'Compatibility flags'],
   ['jsonVars', 'JSON variables'],
   ['quotas', 'Limits'],
   ['queueConsumers', 'Queue consumers'],
+  ['containers', 'Container declarations'],
   ['observability', 'Observability'],
   ['cache', 'Response cache'],
   ['tailConsumers', 'Tail Workers'],
@@ -83,7 +86,7 @@ const compatibilityError = computed(() => {
   return pair ? 'Conflicting flags: ' + pair.join(', ') : ''
 })
 watchEffect(() => {
-  invalid.value = fieldInvalid.value || !!compatibilityError.value
+  invalid.value = fieldInvalid.value || containerInvalid.value || !!compatibilityError.value
 })
 function addFlag() {
   const flag = selectedFlag.value
@@ -137,6 +140,25 @@ function setConsumers(value: unknown[]) {
   edits.value = { ...edits.value, queueConsumers: value }
   if (field.value === 'queueConsumers') readField()
 }
+const containers = computed(() => {
+  const value = currentValue('containers')
+  if (
+    !Array.isArray(value) ||
+    value.some((row) => row === null || typeof row !== 'object' || Array.isArray(row))
+  )
+    return []
+  return value as ContainerDeclaration[]
+})
+function setContainers(value: ContainerDeclaration[]) {
+  edits.value = { ...edits.value, containers: value }
+  if (field.value === 'containers') readField()
+}
+watch(
+  () => containers.value.length,
+  (length) => {
+    if (length === 0) containerInvalid.value = false
+  }
+)
 const catalogs = {
   KV: 'kv',
   R2: 'r2',
@@ -391,6 +413,12 @@ function addBinding() {
         @change="setConsumers"
       />
       <CronTriggers :triggers="triggers" :disabled="invalid" @change="setTriggers" />
+      <WorkerContainerSettings
+        v-if="containers.length"
+        :containers="containers"
+        @change="setContainers"
+        @validity="containerInvalid = !$event"
+      />
       <section class="fsec fsec-sub">
         <div class="fsec-h"
           ><span

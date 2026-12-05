@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import type { DeploySourceInput } from '~/composables/useConsoleApi'
+import {
+  EFFECTIVE_WORKER_CONFIG_FILE,
+  effectiveWorkerConfigText,
+} from '~/utils/workerConfigFile'
+
 /** Files tab: source files of the active version, editable in place.
  * Saving redeploys the full module set as a new activated version. */
 definePageMeta({
@@ -19,41 +25,98 @@ const activeVersion = computed(() => {
 })
 
 /* ---------- bundle loading ---------- */
+type TextModuleType = 'esModule' | 'commonJs' | 'json' | 'text'
+type BinaryModuleType = 'data' | 'wasm'
 interface ModuleFile {
+  key: string
   name: string
   text: string
+  type?: TextModuleType | BinaryModuleType
+  dataBase64?: string
+  byteSize?: number
+  readOnly?: boolean
+  generated?: boolean
 }
-const files = ref<ModuleFile[]>([])
+const moduleFiles = ref<ModuleFile[]>([])
+const sourceConfig = ref<Record<string, unknown> | null>(null)
+const sourceMainModule = ref('')
+const configFile = computed<ModuleFile | null>(() => {
+  const w = worker.value
+  if (!w || !sourceConfig.value) return null
+  return {
+    key: 'generated:effective-worker-config',
+    name: EFFECTIVE_WORKER_CONFIG_FILE,
+    text: effectiveWorkerConfigText(w.name, {
+      mainModule: sourceMainModule.value,
+      ...sourceConfig.value,
+    }),
+    readOnly: true,
+    generated: true,
+  }
+})
+const files = computed<ModuleFile[]>(() =>
+  configFile.value ? [configFile.value, ...moduleFiles.value] : moduleFiles.value
+)
 const bundleError = ref<string | null>(null)
 const bundleLoading = ref(false)
-const loadedDigest = ref<string | null>(null)
+const loadedVersionId = ref<string | null>(null)
+let sourceGeneration = 0
+
+function base64ByteLength(data: string): number {
+  const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0
+  return Math.max(0, Math.floor((data.length * 3) / 4) - padding)
+}
 
 async function loadBundle() {
   const v = activeVersion.value
-  if (!v?.bundleSha256 || !activeCell.value) return
-  if (loadedDigest.value === v.bundleSha256) return
+  const w = worker.value
+  const generation = ++sourceGeneration
+  if (!v?.versionId || !w || !activeCell.value) return
+  if (loadedVersionId.value === v.versionId) return
   bundleLoading.value = true
   bundleError.value = null
+  sourceConfig.value = null
+  sourceMainModule.value = ''
   try {
-    // the bundle endpoint streams the raw artifact as octet-stream (not the
-    // usual data envelope); the artifact itself is the module-set JSON, so
-    // parse it manually — content-type-driven parsing would yield a blob.
-    const res = await fetch(
-      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/bundles/${encodeURIComponent(v.bundleSha256)}`
+    const source = await consoleApi<{
+      mainModule: string
+      modules?: { name: string; type?: ModuleFile['type']; text?: string; dataBase64?: string }[]
+      config?: Record<string, unknown>
+    }>(
+      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(v.versionId)}/source`
     )
-    if (!res.ok) throw new Error(`bundle fetch failed (${res.status})`)
-    const bundle = JSON.parse(await res.text()) as { modules?: { name: string; text: string }[] }
-    files.value = (bundle?.modules ?? []).map((m) => ({ name: m.name, text: m.text }))
-    loadedDigest.value = v.bundleSha256
-    if (!selectedName.value && files.value.length > 0) {
+    if (generation !== sourceGeneration) return
+    moduleFiles.value = (source?.modules ?? []).map((m) => {
+      const type = m.type ?? 'esModule'
+      if (type === 'data' || type === 'wasm') {
+        const bytes = m.dataBase64 ? base64ByteLength(m.dataBase64) : 0
+        return {
+          key: `module:${m.name}`,
+          name: m.name,
+          type,
+          dataBase64: m.dataBase64,
+          byteSize: bytes,
+          text: `Binary ${type} module (${formatBytes(bytes)}). Editing binary modules is not supported here; the original bytes are preserved when other files are deployed.`,
+          readOnly: true,
+        }
+      }
+      return { key: `module:${m.name}`, name: m.name, type, text: m.text ?? '' }
+    })
+    sourceConfig.value = source.config ?? null
+    sourceMainModule.value = source.mainModule
+    loadedVersionId.value = v.versionId
+    if (!selectedName.value && (moduleFiles.value.length > 0 || configFile.value)) {
       selectedName.value =
-        files.value.find((f) => f.name === 'main.js' || f.name === 'index.js')?.name ??
-        files.value[0]!.name
+        moduleFiles.value.find((f) => f.name === 'main.js' || f.name === 'index.js')?.key ??
+        moduleFiles.value[0]?.key ??
+        configFile.value?.key ??
+        ''
     }
   } catch (e) {
-    bundleError.value = e instanceof Error ? e.message : 'could not load the bundle'
+    if (generation === sourceGeneration)
+      bundleError.value = e instanceof Error ? e.message : 'could not load the version source'
   } finally {
-    bundleLoading.value = false
+    if (generation === sourceGeneration) bundleLoading.value = false
   }
 }
 watch(activeVersion, () => void loadBundle(), { immediate: false })
@@ -62,15 +125,19 @@ watch(detail, () => void loadBundle())
 
 /* ---------- editing ---------- */
 const selectedName = ref('')
-const selected = computed(() => files.value.find((f) => f.name === selectedName.value) ?? null)
+const selected = computed(() => files.value.find((f) => f.key === selectedName.value) ?? null)
 const draft = ref('')
 const savedText = ref('')
 watch(selected, (f) => {
   draft.value = f?.text ?? ''
   savedText.value = f?.text ?? ''
 })
-const dirty = computed(() => draft.value !== savedText.value)
-const anyDirty = computed(() => files.value.some((f) => f.text !== originalText(f.name)))
+const dirty = computed(
+  () => !!selected.value && !selected.value.readOnly && draft.value !== savedText.value
+)
+const anyDirty = computed(() =>
+  moduleFiles.value.some((f) => !f.readOnly && f.text !== originalText(f.name))
+)
 watch(dirty, (d) => {
   if (d && (deployPhase.value === 'live' || deployPhase.value === 'stale')) deployPhase.value = 'idle'
 })
@@ -79,7 +146,7 @@ function originalText(n: string): string {
   return originals.get(n) ?? ''
 }
 watch(
-  files,
+  moduleFiles,
   (fs) => {
     originals.clear()
     for (const f of fs) originals.set(f.name, f.text)
@@ -88,7 +155,7 @@ watch(
 )
 function applyDraft() {
   const f = selected.value
-  if (!f) return
+  if (!f || f.readOnly) return
   f.text = draft.value
   savedText.value = draft.value
 }
@@ -97,7 +164,7 @@ function select(n: string) {
   selectedName.value = n
 }
 
-/* ---------- save: redeploy the full module set, carrying bindings ----------
+/* ---------- save: redeploy the module set based on the active version ----------
  * Activation is a control-plane fact; the edge only serves the new version
  * once the cell has applied the publication. Track ack_status honestly. */
 const saveError = ref<string | null>(null)
@@ -128,12 +195,31 @@ async function save() {
   applyDraft()
   const w = worker.value
   if (!w) return
-  const bindings = activeVersion.value?.bindings ?? []
+  const baseVersionId = activeVersion.value?.versionId
+  if (!baseVersionId) {
+    saveError.value = 'No active version to deploy from'
+    deployPhase.value = 'idle'
+    return
+  }
+  let modules: DeploySourceInput['modules']
+  try {
+    modules = moduleFiles.value.map((f) => {
+      if (f.type === 'data' || f.type === 'wasm') {
+        if (!f.dataBase64) throw new Error(`binary module ${f.name} cannot be reconstructed`)
+        return { name: f.name, type: f.type, dataBase64: f.dataBase64 }
+      }
+      return { name: f.name, type: f.type ?? 'esModule', text: f.text }
+    })
+  } catch (error) {
+    saveError.value = error instanceof Error ? error.message : 'cannot reconstruct the module set'
+    deployPhase.value = 'idle'
+    return
+  }
   const done = await action.run(
     () =>
       apiDeploySource(activeCell.value, w.teamId, w.name, {
-        modules: files.value.map((f) => ({ name: f.name, type: 'esModule' as const, text: f.text })),
-        ...(bindings.length > 0 ? { bindings: bindings as unknown as Record<string, unknown>[] } : {}),
+        baseVersionId,
+        modules,
       }),
     { silent: true }
   )
@@ -142,7 +228,7 @@ async function save() {
     deployPhase.value = 'idle'
     return
   }
-  loadedDigest.value = null
+  loadedVersionId.value = null
   await refresh()
   const rev = (done as { revision?: number | null }).revision ?? null
   deployRevision.value = rev
@@ -163,7 +249,7 @@ const saveButtonLabel = computed(() => {
   if (deployPhase.value === 'converging') return 'Converging…'
   return 'Save & deploy'
 })
-const fmtSize = (t: string) => formatBytes(new Blob([t]).size)
+const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).size)
 </script>
 
 <template>
@@ -175,20 +261,25 @@ const fmtSize = (t: string) => formatBytes(new Blob([t]).size)
       <section class="card" style="padding: 8px; width: 200px; flex-shrink: 0; align-self: flex-start">
         <button
           v-for="f in files"
-          :key="f.name"
+          :key="f.key"
           style="display: block; width: 100%; text-align: left; padding: 7px 10px; border: none; background: none; cursor: pointer; font-size: 12.5px; border-radius: 4px; color: inherit"
-          :style="f.name === selectedName ? 'background: var(--s2); color: var(--t1)' : 'color: var(--t3)'"
-          @click="select(f.name)"
+          :style="f.key === selectedName ? 'background: var(--s2); color: var(--t1)' : 'color: var(--t3)'"
+          @click="select(f.key)"
         >
-          <span class="mono">{{ f.name }}</span><span v-if="f.text !== originalText(f.name)" style="color: var(--warn, #d97706); margin-left: 4px">●</span>
-          <span class="muted" style="font-size: 11px; margin-left: 6px">{{ fmtSize(f.text) }}</span>
+          <span class="mono">{{ f.name }}</span><span v-if="!f.readOnly && f.text !== originalText(f.name)" style="color: var(--warn, #d97706); margin-left: 4px">●</span>
+          <span v-if="f.generated" class="muted" style="font-size: 10.5px; margin-left: 5px">generated</span>
+          <span class="muted" style="font-size: 11px; margin-left: 6px">{{ fmtSize(f) }}</span>
         </button>
         <div v-if="files.length === 0 && !bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">No files.</div>
         <div v-if="bundleLoading" style="padding: 8px"><UiSkeleton :lines="5" /></div>
       </section>
       <section class="card" style="padding: 0; flex: 1; min-width: 320px; display: flex; flex-direction: column; overflow: hidden">
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b1)">
-          <span class="mono" style="font-size: 12.5px">{{ selectedName }}<span v-if="dirty" style="color: var(--warn, #d97706)"> ●</span></span>
+          <span style="display: flex; align-items: baseline; gap: 8px; min-width: 0">
+            <span class="mono" style="font-size: 12.5px">{{ selected?.name }}<span v-if="dirty" style="color: var(--warn, #d97706)"> ●</span></span>
+            <span v-if="selected?.generated" class="muted" style="font-size: 11px; white-space: nowrap">generated from the active version · read-only · edit via Deploy → Version settings</span>
+            <span v-else-if="selected?.readOnly" class="muted" style="font-size: 11px; white-space: nowrap">read-only</span>
+          </span>
           <span style="display: flex; align-items: center; gap: 10px">
             <span v-if="deployPhase === 'deploying'" class="muted" style="font-size: 12px">deploying…</span>
             <span v-else-if="deployPhase === 'converging'" class="muted" style="font-size: 12px">rolling out to the edge…</span>
@@ -203,7 +294,11 @@ const fmtSize = (t: string) => formatBytes(new Blob([t]).size)
             >{{ saveButtonLabel }}</UiButton>
           </span>
         </div>
-        <UiCodeEditor v-model="draft" />
+        <UiCodeEditor
+          :key="selectedName"
+          v-model="draft"
+          :readonly="selected?.readOnly ?? false"
+        />
         <div v-if="saveError" style="color: var(--err); font-size: 12.5px; padding: 8px 12px; border-top: 1px solid var(--b1)">{{ saveError }}</div>
       </section>
     </div>
