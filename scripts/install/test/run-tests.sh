@@ -4608,9 +4608,12 @@ wait_for_post_exec_ready() {
 }
 
 start_foreign_lock_process() {
-  # `tail` is unambiguously foreign to the installer. It emits the pre-seeded
-  # input only after exec and then stays alive following the file, giving the
-  # test a post-exec synchronization point without a fixed sleep.
+  # The fork/exec ambiguity is a fixture race, not a production state a real
+  # lock holder can publish: installer code writes its pid only after it is
+  # already running. Keep production fail-closed and synchronize this fixture
+  # instead. `tail` is unambiguously foreign to the installer. It emits the
+  # pre-seeded input only after exec and then stays alive following the file,
+  # giving the test a post-exec synchronization point instead of a guessed delay.
   local dir
   dir=$(mktemp -d "$TEST_TMP/foreign-lock-process.XXXXXX") || return 1
   printf 'ready\n' >"$dir/input"
