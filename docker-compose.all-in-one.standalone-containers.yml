@@ -1,0 +1,119 @@
+# All-in-one Standalone Containers overlay — OPT-IN, layered ON TOP OF the
+# Containers overlay (never on its own). Adds the long-running container
+# runtime (Dokploy-style services with their own domains) to the local cell.
+#
+#   docker compose -f docker-compose.all-in-one.yml \
+#     -f docker-compose.all-in-one.containers.yml \
+#     -f docker-compose.all-in-one.standalone-containers.yml \
+#     --profile containers up -d
+#
+# The installer does this for you with `--enable-standalone-containers`
+# (which requires `--enable-containers`): it writes
+# OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 + VRT_STANDALONE_RUNTIME to .env
+# and passes this file after the containers overlay to every compose call
+# (the updater and reconcile hook do the same while both flags are set).
+#
+# Source builds: the runner ships in the container-agent image, so set
+#   OPENFLARE_CONTAINER_AGENT_IMAGE=openflare-container-agent:local
+# (built by the dev overlay's vrt-container-agent). The dev overlay itself
+# deliberately has no runner entry: on its own it would start a bare,
+# unconfigured runner whenever the containers profile is active.
+#
+# Required (.env): everything the containers overlay requires, plus
+#   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+# Optional:
+#   VRT_STANDALONE_RUNTIME=runsc   (default; gVisor). runc is a single-owner
+#                                   opt-in (installer: --standalone-runtime runc):
+#                                   no sandbox between tenant images and the
+#                                   host kernel — never on a shared host.
+#
+# ---- Privilege boundary (design §8.9) ------------------------------------
+#   * Only vrt-container-agent and vrt-container-runner see the real Docker
+#     socket or hold NET_ADMIN. vrt-host / workerd only ever connect to the
+#     per-port unix sockets the runner listens on under the runtime dir.
+#   * The runner opens no TCP listener and publishes no host port; tenant
+#     containers publish none either (they live on per-environment bridges).
+#   * Its only input is the verified assignment cell-controller writes into
+#     the delivery dir, plus the cell's render-inputs (read-only) for
+#     container secrets and registry credentials.
+#
+# ---- Shared paths (standalone P1 contract) -------------------------------
+#   /run/openflare/standalone   cell-controller [standalone].dir: it writes
+#                               assignment.json, the runner writes status.json
+#                               (cell-standalone volume, 0700 uid 10001).
+#   /run/openflare/containers   runtime_dir: <tenant>/<container>/<port>.sock,
+#                               owned by the runner, group = vrt-host's group
+#                               (both run as VRT_UID:VRT_GID), dirs 0750 /
+#                               sockets 0660. Mounted read-only into vrt-host:
+#                               connecting to a unix socket needs no write
+#                               access to the mount, only to the socket inode.
+#   /run/vrt/render-inputs      read-only in the runner (cell-run volume).
+
+x-vrt-cell-standalone: &vrt-cell-standalone
+  user: '${VRT_UID:-10001}:${VRT_GID:-10001}'
+  restart: unless-stopped
+
+services:
+  cell-init:
+    environment:
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1'
+    volumes:
+      - cell-standalone:/run/openflare/standalone
+      - cell-standalone-sockets:/run/openflare/containers
+
+  # Rendered with a `[standalone]` section by cell-init (only with this
+  # overlay), which is what makes it report capabilities.standaloneContainers.
+  cell-controller:
+    volumes:
+      - cell-standalone:/run/openflare/standalone
+
+  # Route target / containerService binding peer: read-only view of the
+  # runner's socket tree at vrt-host's default runtime_dir.
+  vrt-host:
+    volumes:
+      - cell-standalone-sockets:/run/openflare/containers:ro
+
+  # The standalone container runtime. Same image as vrt-container-agent.
+  # Host netns: it reconciles the DOCKER-USER firewall for the
+  # per-environment bridges and dials container bridge IPs from the
+  # per-port unix sockets.
+  vrt-container-runner:
+    <<: *vrt-cell-standalone
+    profiles: ['containers']
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.9.0}}
+    network_mode: host
+    cap_add: ['NET_ADMIN']
+    group_add:
+      ['${VRT_DOCKER_SOCKET_GID:?set VRT_DOCKER_SOCKET_GID to the gid owning /var/run/docker.sock}']
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    volumes:
+      - cell-standalone:/run/openflare/standalone
+      - cell-standalone-sockets:/run/openflare/containers
+      - cell-run:/run/vrt:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
+    environment:
+      VRT_STANDALONE_RUNTIME: ${VRT_STANDALONE_RUNTIME:-runsc}
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        case "$$VRT_STANDALONE_RUNTIME" in
+          runsc) set -- ;;
+          runc) set -- --allow-runc-single-owner ;;
+          *) echo "vrt-container-runner: unsupported VRT_STANDALONE_RUNTIME=$$VRT_STANDALONE_RUNTIME" >&2; exit 1 ;;
+        esac
+        exec /usr/local/bin/vrt-container-runner \
+          --assignment-dir /run/openflare/standalone \
+          --render-inputs-dir /run/vrt/render-inputs \
+          --runtime-dir /run/openflare/containers \
+          --docker-socket /var/run/docker.sock \
+          --runtime "$$VRT_STANDALONE_RUNTIME" \
+          "$$@"
+
+volumes:
+  cell-standalone:
+  cell-standalone-sockets:

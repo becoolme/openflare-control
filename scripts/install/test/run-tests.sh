@@ -135,6 +135,8 @@ set_valid_inputs() {
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
   OPENFLARE_CONTAINER_RUNTIME=runsc
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=0
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  OPENFLARE_STANDALONE_RUNTIME=runsc
   INSTALLER_DOCKER_SOCKET_GID=''
   OPENFLARE_GITHUB_WEBHOOK_HOST=''
   OPENFLARE_GITHUB_APP_ID=''
@@ -488,7 +490,8 @@ test_containers_inputs_env_and_compose() {
     test_fail 'containers removal errored'
     return 1
   fi
-  grep -Fq 'rm -f -- ctr-vrt-container-agent' "$log" && grep -Fq 'rm -f -- ctr-vrt-ingress-loopback' "$log" || {
+  grep -Fq 'rm -f -- ctr-vrt-container-agent' "$log" && grep -Fq 'rm -f -- ctr-vrt-ingress-loopback' "$log" &&
+    grep -Fq 'rm -f -- ctr-vrt-container-runner' "$log" || {
     test_fail "disabled containers services were not removed: $(cat "$log")"
     return 1
   }
@@ -517,7 +520,8 @@ test_containers_inputs_env_and_compose() {
     test_fail 'enabling containers errored while retiring plane-loopback'
     return 1
   fi
-  assert_eq 'rm -f -- ctr-plane-loopback ' "$(cat "$log")" 'enable removes only plane-loopback' || return 1
+  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-vrt-container-runner ' "$(cat "$log")" \
+    'enable removes only plane-loopback (and the runner while Standalone is off)' || return 1
   set_valid_inputs
 }
 
@@ -671,6 +675,119 @@ test_containers_disable_guard() {
   }
   set_valid_inputs
   INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
+}
+
+test_standalone_containers_inputs_env_and_compose() {
+  test_begin 'standalone containers: requires containers, persists keys, layers its overlay'
+  installer_init_defaults
+  installer_parse_args --enable-containers --enable-standalone-containers --standalone-runtime runc --
+  assert_eq 1 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'enable flag parsing' || return 1
+  assert_eq runc "$OPENFLARE_STANDALONE_RUNTIME" 'runtime flag parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}" 'enable flag marked explicit' || return 1
+  installer_init_defaults
+  installer_parse_args --standalone-runtime=runsc --disable-standalone-containers --
+  assert_eq 0 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'disable flag parsing' || return 1
+  assert_eq runsc "$OPENFLARE_STANDALONE_RUNTIME" 'runtime = form parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME:-0}" 'runtime flag marked explicit' || return 1
+
+  set_valid_inputs
+  use_isolated_install_paths standalone
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  expect_failure_with 'requires --enable-containers' validate_input_configuration || return 1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=yes
+  expect_failure_with 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS' validate_input_configuration || return 1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_RUNTIME=kata
+  expect_failure_with 'OPENFLARE_STANDALONE_RUNTIME must be runsc or runc' validate_input_configuration || return 1
+  OPENFLARE_STANDALONE_RUNTIME=runc
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  INSTALLER_DOCKER_SOCKET_GID=998
+  local content
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1' || return 1
+  assert_content_line "$content" 'VRT_STANDALONE_RUNTIME=runc' || return 1
+  assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  content=$(render_env_content)
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_STANDALONE_CONTAINERS|VRT_STANDALONE_)'; then
+    test_fail 'standalone keys rendered while the feature is disabled'
+    return 1
+  fi
+
+  # Reconfigure keeps the stored flag and runtime without re-passing them.
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  content=$(render_env_content)
+  printf '%s\n' "$content" >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  set_valid_inputs
+  use_isolated_install_paths standalone
+  reset_tracked_input_marks
+  local mark
+  for mark in OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_RUNTIME \
+    OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME; do
+    printf -v "INPUT_EXPLICIT_$mark" '%s' 0
+  done
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq 1 "$OPENFLARE_ENABLE_CONTAINERS" 'reconfigure keeps containers' || return 1
+  assert_eq 1 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'reconfigure keeps standalone' || return 1
+  assert_eq runc "$OPENFLARE_STANDALONE_RUNTIME" 'reconfigure keeps standalone runtime' || return 1
+  validate_input_configuration
+
+  # compose_command layers the standalone overlay after the containers one
+  # and refuses a release that predates it.
+  local log="$TEST_TMP/standalone-compose.log"
+  mkdir -p "$OPENFLARE_INSTALL_DIR"
+  : >"$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
+  rm -f "$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
+  expect_failure_with 'has no Standalone containers overlay' compose_command config || return 1
+  : >"$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
+  : >"$log"
+  (
+    compose_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/standalone-compose.log"; echo >>"$TEST_TMP/standalone-compose.log"; }
+    compose_command config
+  ) || { test_fail 'compose_command failed with standalone enabled'; return 1; }
+  grep -Fq -- "-f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml -f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml --profile containers" "$log" || {
+    test_fail "standalone overlay not layered after the containers overlay: $(cat "$log")"
+    return 1
+  }
+
+  # Enabled: the runner is kept; only plane-loopback is retired.
+  : >"$log"
+  (
+    OPENFLARE_ENABLE_UPDATER=1
+    OPENFLARE_ENABLE_GIT_DEPLOY=1
+    INSTALLER_DRY_RUN=0
+    compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
+    installer_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/standalone-compose.log"; echo >>"$TEST_TMP/standalone-compose.log"; }
+    compose_remove_disabled_feature_services_or_die
+  ) || { test_fail 'standalone removal errored'; return 1; }
+  assert_eq 'rm -f -- ctr-plane-loopback ' "$(cat "$log")" 'standalone keeps the runner' || return 1
+
+  # Preflight: the standalone runtime must be registered even when the
+  # Containers dev runtime is runc.
+  local sock="$TEST_TMP/sa.sock"
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$sock"
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    OPENFLARE_CONTAINER_RUNTIME=runc
+    OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1
+    OPENFLARE_STANDALONE_RUNTIME=runsc
+    installer_controlled_docker() { printf '{"runc":{}}\n'; }
+    preflight_containers
+  ) >/dev/null 2>"$TEST_TMP/standalone-preflight.err" && {
+    test_fail 'preflight accepted standalone runsc without runsc registered'
+    return 1
+  }
+  grep -Fq 'for Standalone containers' "$TEST_TMP/standalone-preflight.err" || {
+    test_fail "unexpected standalone preflight failure: $(cat "$TEST_TMP/standalone-preflight.err")"
+    return 1
+  }
+  set_valid_inputs
 }
 
 test_containers_preflight_fails_closed() {
@@ -3408,8 +3525,9 @@ test_compose_feature_removal_and_traefik_recreate() {
     test_fail 'feature removal errored for enabled features'
     return 1
   fi
-  # With containers on, the only removal is the retired plane-loopback.
-  [[ $(cat "$log") == 'rm -f -- ctr-plane-loopback' ]] || {
+  # With containers on, the only removals are the retired plane-loopback and
+  # the Standalone runner (Standalone stays off).
+  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-vrt-container-runner' ]] || {
     test_fail "enabled feature containers were touched: $(cat "$log")"
     return 1
   }
@@ -4204,6 +4322,7 @@ main() {
   test_dotenv_secret_preservation
   test_containers_inputs_env_and_compose
   test_containers_preflight_fails_closed
+  test_standalone_containers_inputs_env_and_compose
   test_containers_enable_on_existing_install
   test_containers_disable_guard
   test_reconfigure_fallback_and_precedence

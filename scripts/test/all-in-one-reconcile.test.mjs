@@ -1327,3 +1327,29 @@ test('manifest covers exactly the secrets and secret files reconcile requires', 
     'manifest evaluation fails closed for a missing secret file'
   )
 })
+
+test('Standalone containers layers its overlay after the containers overlay', () => {
+  const fixture = makeFixture()
+  for (const overlay of [
+    'docker-compose.all-in-one.containers.yml',
+    'docker-compose.all-in-one.standalone-containers.yml',
+  ]) {
+    writeFileSync(join(fixture.repo, overlay), 'services: {}\n')
+  }
+  rewriteFixtureEnv(fixture, [
+    [
+      'COMPOSE_PROFILES=tls\n',
+      'COMPOSE_PROFILES=tls,containers\nOPENFLARE_ENABLE_CONTAINERS=1\nOPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\n',
+    ],
+  ])
+  const { result, calls } = runFixture(fixture)
+  assert.equal(result.ok ?? true, true)
+  const config = calls.find((call) => call.cmd === 'docker' && call.args.at(-1) === 'config')
+  assert.ok(config, 'compose config ran')
+  const files = config.args.flatMap((arg, i) => (config.args[i - 1] === '-f' ? [arg] : []))
+  assert.deepEqual(files, [
+    join(fixture.repo, 'docker-compose.all-in-one.yml'),
+    join(fixture.repo, 'docker-compose.all-in-one.containers.yml'),
+    join(fixture.repo, 'docker-compose.all-in-one.standalone-containers.yml'),
+  ])
+})

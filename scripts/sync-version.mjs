@@ -15,6 +15,7 @@ const tag = `v${version}`
 const composeFiles = [
   'docker-compose.all-in-one.yml',
   'docker-compose.all-in-one.containers.yml',
+  'docker-compose.all-in-one.standalone-containers.yml',
   'deploy/docker/node/docker-compose.yml',
 ]
 const testFiles = ['scripts/test/all-in-one-compose.test.mjs']
