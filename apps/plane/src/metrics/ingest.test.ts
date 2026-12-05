@@ -191,13 +191,36 @@ describe('reportToPoints', () => {
     expect(find(cell, 'wake_seconds_bucket').map((p) => p.labels.le)).toEqual(['0.5', '+Inf'])
   })
 
-  it('omits hibernated_tenants when no pod reports hibernation, and cell points without pods', () => {
+  it('omits hibernated_tenants when no pod reports hibernation', () => {
     const tenant = { tenantId: 't1', cpuSeconds: 0, memoryRssBytes: 0, doStorage: [] }
     const out = reportToPoints(report({ pods: [pod('a', { tenants: [tenant] })] }))
     expect(find(bucket(out, 'cell'), 'hibernated_tenants')).toEqual([])
     expect(find(bucket(out, 'cell'), 'launches_ready')).toHaveLength(1)
     expect(find(bucket(out, 'tenant'), 'hibernated_seconds')).toEqual([])
-    expect(bucket(reportToPoints(report()), 'cell')).toEqual([])
+  })
+
+  it('writes zero cell counters for a report without pods', () => {
+    // An idle or scaled-to-zero cell still proves liveness every report.
+    const cell = bucket(reportToPoints(report({ pods: [] })), 'cell')
+    const zero = (metric: string) => ({
+      metric,
+      kind: 'counter',
+      labels: { cell: 'c1' },
+      ts: TS,
+      value: 0,
+    })
+    expect(cell).toEqual(
+      expect.arrayContaining([
+        zero('launches_ready'),
+        zero('launches_failed'),
+        zero('wakes_ok'),
+        zero('wakes_failed'),
+        zero('wake_seconds_count'),
+        zero('wake_seconds_sum'),
+      ])
+    )
+    expect(find(cell, 'hibernated_tenants')).toEqual([])
+    expect(find(cell, 'wake_seconds_bucket')).toEqual([])
   })
 
   it('maps host and container sections', () => {

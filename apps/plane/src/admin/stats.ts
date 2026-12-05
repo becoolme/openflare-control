@@ -54,7 +54,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   const windowFrom = (raw: string | null | undefined): number =>
     Math.min(Math.max(Math.trunc(Number(raw ?? '86400000')) || 86_400_000, 1000), 30 * 86_400_000)
 
-  /** Null when the cell sent no report with pods inside the window. */
+  /** Null when the cell sent no report inside the window. */
   const reportMetrics = (cell: string, windowMs: number, worker?: string | null) => {
     const untilMs = Date.now()
     // The window includes both ends; the store reads [from, to).

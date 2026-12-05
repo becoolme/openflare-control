@@ -34,7 +34,7 @@ const windowOf = (from: number, to: number): Window => ({ from, to, step: Math.m
 const valueOf = (s: Series | undefined) => s?.points[0]?.v ?? null
 const lastTsOf = (s: Series | undefined) => s?.points[0]?.lastTs ?? null
 
-/** Time of the cell's newest report with pods inside [from, to), or null.
+/** Time of the cell's newest report inside [from, to), or null.
  * Every such report writes cell-bucket counters (zeros included). */
 export function latestReportTs(
   store: MetricsStore,

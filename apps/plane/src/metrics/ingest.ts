@@ -111,10 +111,10 @@ function tenantPoints(report: CellReport): Point[] {
   return out.points
 }
 
-/** Written for every report with pods (zeros included) so `latestTs({cell})`
- * tracks report liveness. */
+/** Written for every report, zeros included and pods or not, so
+ * `latestTs({cell})` tracks report liveness. `hibernated_tenants` needs a pod
+ * that reports hibernation. */
 function cellPoints(report: CellReport): Point[] {
-  if (!report.pods.length) return []
   const out = new Points(report.sampledAtMs)
   const labels = { cell: report.cellId }
   const wake = new HistogramSum()

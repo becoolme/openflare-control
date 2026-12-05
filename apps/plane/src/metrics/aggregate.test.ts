@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMetricsAccumulator, type CellReport, type MetricsAggregate } from '../cellReport.js'
-import { metricsAggregateFromStore } from './aggregate.js'
+import { latestReportTs, metricsAggregateFromStore } from './aggregate.js'
 import { bucketDefaults } from './config.js'
 import { ingestCellReport } from './ingest.js'
 import { maintainStore } from './maintain.js'
@@ -190,6 +190,16 @@ describe('metricsAggregateFromStore', () => {
     expect(
       withoutNotes(metricsAggregateFromStore(store, { cell: CELL, workerId: 'team:a', from, to }))
     ).toEqual(expected(list, from, to, 'team:a'))
+  })
+
+  it('counts a window of pod-less reports as observed zeros', () => {
+    const list = [report(NOW - 10 * MIN, []), report(NOW - 5 * MIN, [])]
+    for (const r of list) ingestCellReport(store, r)
+    expect(latestReportTs(store, CELL, NOW - H, NOW)).toBe(NOW - 5 * MIN)
+    const actual = metricsAggregateFromStore(store, { cell: CELL, from: NOW - H, to: NOW })
+    expect(withoutNotes(actual)).toEqual(expected(list, NOW - H, NOW))
+    expect(actual).toMatchObject({ requests: 0, cpuMs: 0, coldStarts: 0, source: 'runtime' })
+    expect(actual.launches).toEqual({ ready: 0, failed: 0 })
   })
 
   it('returns zeros and nulls for a cell with no reports', () => {

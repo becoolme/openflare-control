@@ -751,6 +751,34 @@ maybe('cell report e2e', () => {
       lastEventAt: new Date(now).toISOString(),
     })
   })
+  it('reports an idle cell with pod-less reports as runtime zeros', async () => {
+    const other = `idle-${suffix}`
+    await provisionCellToken(other)
+    const now = Date.now()
+    for (const sampledAtMs of [now - 60_000, now - 30_000]) {
+      const pushed = await call('POST', `/api/internal/clusters/${other}/vrt/metrics`, {
+        schemaVersion: 1,
+        cellId: other,
+        sampledAtMs,
+        windowMs: 30_000,
+        pods: [],
+      })
+      expect(pushed.status).toBe(200)
+    }
+    const metrics = await call('GET', `/api/v1/cells/${other}/metrics`)
+    expect(metrics.status).toBe(200)
+    expect(metrics.body.data).toMatchObject({
+      source: 'runtime',
+      requests: 0,
+      errors: 0,
+      cpuMs: 0,
+      coldStarts: 0,
+      launches: { ready: 0, failed: 0 },
+      hibernatedTenants: null,
+      workers: [],
+      lastEventAt: new Date(now - 30_000).toISOString(),
+    })
+  })
   it('falls back to logs before the first report arrives', async () => {
     const other = `logs-${suffix}`
     expect((await call('POST', '/api/v1/cells', { cellId: other })).status).toBe(201)
