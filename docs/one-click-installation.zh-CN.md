@@ -741,28 +741,28 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 
 ### 10.2 installer → compose/Traefik 映射
 
-| installer 输入                          | 实际写入/用途                                                                                                           |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `OPENFLARE_BASE_DOMAIN`                 | 派生 console/api host、apex 元数据、安装状态                                                                            |
-| `OPENFLARE_WORKER_BASE_DOMAIN`          | `WORKERS_DOMAIN`；plane 的 `PLANE_DEFAULT_WORKER_DOMAIN` 间接来源                                                       |
-| `OPENFLARE_CONSOLE_HOST`                | `CONSOLE_HOST`，同时渲染 console route                                                                                  |
-| `OPENFLARE_API_HOST`                    | `PLANE_API_HOST`；未设置时不生成 plane-api route                                                                        |
-| `OPENFLARE_ACME_EMAIL`                  | `VRT_TLS_EMAIL`（兼容期）和新模板 email                                                                                 |
-| `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN`   | `CF_ZONE_API_TOKEN` secret 文件                                                                                         |
-| `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN`    | `CF_DNS_API_TOKEN` secret 文件                                                                                          |
-| `OPENFLARE_VERSION`                     | `OPENFLARE_IMAGE_TAG`                                                                                                   |
-| `OPENFLARE_ENABLE_UPDATER=1`            | `COMPOSE_PROFILES` 加入 `update`，并确保 `OPENFLARE_UPDATER_TOKEN` 存在                                                 |
+| installer 输入                          | 实际写入/用途                                                                                                                                                      |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OPENFLARE_BASE_DOMAIN`                 | 派生 console/api host、apex 元数据、安装状态                                                                                                                       |
+| `OPENFLARE_WORKER_BASE_DOMAIN`          | `WORKERS_DOMAIN`；plane 的 `PLANE_DEFAULT_WORKER_DOMAIN` 间接来源                                                                                                  |
+| `OPENFLARE_CONSOLE_HOST`                | `CONSOLE_HOST`，同时渲染 console route                                                                                                                             |
+| `OPENFLARE_API_HOST`                    | `PLANE_API_HOST`；未设置时不生成 plane-api route                                                                                                                   |
+| `OPENFLARE_ACME_EMAIL`                  | `VRT_TLS_EMAIL`（兼容期）和新模板 email                                                                                                                            |
+| `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN`   | `CF_ZONE_API_TOKEN` secret 文件                                                                                                                                    |
+| `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN`    | `CF_DNS_API_TOKEN` secret 文件                                                                                                                                     |
+| `OPENFLARE_VERSION`                     | `OPENFLARE_IMAGE_TAG`                                                                                                                                              |
+| `OPENFLARE_ENABLE_UPDATER=1`            | `COMPOSE_PROFILES` 加入 `update`，并确保 `OPENFLARE_UPDATER_TOKEN` 存在                                                                                            |
 | `OPENFLARE_REGISTRY`                    | 同名持久化 key；所有 control-plane 镜像的 registry/namespace 前缀，默认 `ghcr.io/becoolme`。这是高信任输入，必须是小写 registry/namespace 前缀，可含 registry 端口 |
-| `OPENFLARE_UPDATER_URL`                 | 同名持久化 key；console 访问 updater 的 http(s) `host[:port]` origin，默认 `http://updater:8790`，不允许凭据、路径、query 或 fragment |
-| `OPENFLARE_ENABLE_GIT_DEPLOY=1`         | `COMPOSE_PROFILES` 加入 `gitdeploy`；写入 GitHub/受控 runner secret 文件路径、workspace 路径和 builder 资源/egress 配置 |
-| `OPENFLARE_GITHUB_WEBHOOK_HOST`         | 渲染 `github-webhook.yml` 中的 hooks exact route；未启用 gitdeploy 时该文件不存在                                       |
-| `OPENFLARE_GITHUB_APP_ID`               | plane GitHub App 配置                                                                                                   |
-| `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                           |
-| `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH`  | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                           |
-| `OPENFLARE_CONFIG_ROOT`                 | `/var/lib/openflare`                                                                                                    |
-| `OPENFLARE_ENV_FILE`                    | `/var/lib/openflare/.env`                                                                                               |
-| `OPENFLARE_TRAEFIK_STATIC_CONFIG`       | compose mount 路径                                                                                                      |
-| `OPENFLARE_TRAEFIK_DYNAMIC_DIR`         | compose mount 路径                                                                                                      |
+| `OPENFLARE_UPDATER_URL`                 | 同名持久化 key；console 访问 updater 的 http(s) `host[:port]` origin，默认 `http://updater:8790`，不允许凭据、路径、query 或 fragment                              |
+| `OPENFLARE_ENABLE_GIT_DEPLOY=1`         | `COMPOSE_PROFILES` 加入 `gitdeploy`；写入 GitHub/受控 runner secret 文件路径、workspace 路径和 builder 资源/egress 配置                                            |
+| `OPENFLARE_GITHUB_WEBHOOK_HOST`         | 渲染 `github-webhook.yml` 中的 hooks exact route；未启用 gitdeploy 时该文件不存在                                                                                  |
+| `OPENFLARE_GITHUB_APP_ID`               | plane GitHub App 配置                                                                                                                                              |
+| `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                                                                      |
+| `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH`  | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                                                                      |
+| `OPENFLARE_CONFIG_ROOT`                 | `/var/lib/openflare`                                                                                                                                               |
+| `OPENFLARE_ENV_FILE`                    | `/var/lib/openflare/.env`                                                                                                                                          |
+| `OPENFLARE_TRAEFIK_STATIC_CONFIG`       | compose mount 路径                                                                                                                                                 |
+| `OPENFLARE_TRAEFIK_DYNAMIC_DIR`         | compose mount 路径                                                                                                                                                 |
 
 #### gitdeploy 输入 → 持久化 key 精确映射
 
@@ -771,8 +771,8 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 | installer 输入                          | 持久化 `.env`/compose key                                                      | 默认值/取值                                                                                                                                                                     |
 | --------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OPENFLARE_GIT_VERIFY_PROBE`            | `GIT_RUNNER_VERIFY_PROBE`                                                      | `public`（默认）/`off`；`off` 是 NAT/hairpin 受限主机的显式逃生门，verification 记录如实标记 probe disabled，绝不伪造可达性                                                     |
-| `OPENFLARE_GIT_RUNNER_ID`               | `GIT_RUNNER_ID`                                                                | `all-in-one`；必须匹配 git-runner 的 id shape                                                                                                                                    |
-| `OPENFLARE_GIT_RUNNER_COMMIT_STATUS`    | `GIT_RUNNER_COMMIT_STATUS`                                                     | `1`（默认）/`0`/`true`/`false`；installer 归一化为小写                                                                                                                           |
+| `OPENFLARE_GIT_RUNNER_ID`               | `GIT_RUNNER_ID`                                                                | `all-in-one`；必须匹配 git-runner 的 id shape                                                                                                                                   |
+| `OPENFLARE_GIT_RUNNER_COMMIT_STATUS`    | `GIT_RUNNER_COMMIT_STATUS`                                                     | `1`（默认）/`0`/`true`/`false`；installer 归一化为小写                                                                                                                          |
 | `OPENFLARE_GIT_BUILDER_EGRESS`          | `GIT_BUILDER_EGRESS`                                                           | `internal`（默认，零外部出口）/`bridge`                                                                                                                                         |
 | `OPENFLARE_GIT_BUILDER_CPUS`            | `GIT_BUILDER_CPUS`                                                             | `1`                                                                                                                                                                             |
 | `OPENFLARE_GIT_BUILDER_MEMORY`          | `GIT_BUILDER_MEMORY`                                                           | `512m`                                                                                                                                                                          |
