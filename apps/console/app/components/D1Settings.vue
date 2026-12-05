@@ -4,9 +4,26 @@
  *  writer epoch/LSN so a stale view cannot promote over a newer writer. */
 import { apiDeleteD1 } from '../composables/useConsoleApi'
 
-export interface D1BoundWorker { workerId: string; name: string; teamId: string; active: boolean; bindingNames: string[] }
-interface WriterState { epoch: number; addr: string | null; lsn: number | null; updatedAt: string | null }
-interface PromotionRow { id: string; seq: number; status: string; error: string | null; created_at?: string }
+export interface D1BoundWorker {
+  workerId: string
+  name: string
+  teamId: string
+  active: boolean
+  bindingNames: string[]
+}
+interface WriterState {
+  epoch: number
+  addr: string | null
+  lsn: number | null
+  updatedAt: string | null
+}
+interface PromotionRow {
+  id: string
+  seq: number
+  status: string
+  error: string | null
+  created_at?: string
+}
 
 const props = defineProps<{
   cell: string
@@ -16,7 +33,10 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ deleted: [] }>()
 const action = useAction()
-const base = computed(() => `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.db.database_id)}`)
+const base = computed(
+  () =>
+    `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.db.database_id)}`
+)
 
 /* ---------- writer ---------- */
 const writer = ref<WriterState | null>(null)
@@ -25,7 +45,9 @@ const writerError = ref('')
 async function loadWriter() {
   writerError.value = ''
   try {
-    const d = await consoleApi<{ writer: WriterState; promotions: PromotionRow[] }>(`${base.value}/promotions`)
+    const d = await consoleApi<{ writer: WriterState; promotions: PromotionRow[] }>(
+      `${base.value}/promotions`
+    )
     writer.value = d.writer
     lastPromotion.value = d.promotions[0] ?? null
   } catch (e) {
@@ -50,7 +72,10 @@ async function submitPromote() {
       body.expectedLsn = writer.value.lsn
     }
     if (promoteReason.value.trim()) body.reason = promoteReason.value.trim()
-    const { opId } = await consoleApi<{ opId: string }>(`${base.value}/promote`, { method: 'POST', body })
+    const { opId } = await consoleApi<{ opId: string }>(`${base.value}/promote`, {
+      method: 'POST',
+      body,
+    })
     const op = await waitForOp(props.cell, opId, 15_000)
     if (op.status === 'DONE') {
       promoteOpen.value = false
@@ -73,6 +98,10 @@ async function submitPromote() {
 /* ---------- delete ---------- */
 const deleteOpen = ref(false)
 const deleteConfirm = ref('')
+function openDelete() {
+  deleteConfirm.value = ''
+  deleteOpen.value = true
+}
 async function submitDelete() {
   const done = await action.run(() => apiDeleteD1(props.cell, props.db.database_id), {
     success: `database ${props.db.name} deleted`,
@@ -82,7 +111,8 @@ async function submitDelete() {
     emit('deleted')
   }
 }
-const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : '—')
+const fmtTime = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : '—'
 </script>
 
 <template>
@@ -102,17 +132,31 @@ const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toISOSt
         <span class="sec-t">Bound Workers</span>
         <span class="muted">Worker versions with a D1 binding to this database</span>
       </div>
-      <div v-if="workersError" class="d1s-pad" style="color: var(--err); font-size: 12.5px">{{ workersError }}</div>
+      <div v-if="workersError" class="d1s-pad" style="color: var(--err); font-size: 12.5px">{{
+        workersError
+      }}</div>
       <UiSkeletonRows v-else-if="!workers" :rows="2" :cols="4" />
-      <div v-else-if="workers.length === 0" class="muted d1s-pad" style="font-size: 13px">No Worker binds this database.</div>
+      <div v-else-if="workers.length === 0" class="muted d1s-pad" style="font-size: 13px"
+        >No Worker binds this database.</div
+      >
       <table v-else class="tbl">
-        <thead><tr><th>Worker</th><th>Team</th><th>Binding</th><th>Version</th></tr></thead>
+        <thead
+          ><tr><th>Worker</th><th>Team</th><th>Binding</th><th>Version</th></tr></thead
+        >
         <tbody>
           <tr v-for="w in workers" :key="w.workerId">
-            <td><div class="nm"><NuxtLink :to="workerPath(w)">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workerId }}</div></td>
+            <td
+              ><div class="nm"
+                ><NuxtLink :to="workerPath(w)">{{ w.name }}</NuxtLink></div
+              ><div class="sm">{{ w.workerId }}</div></td
+            >
             <td class="mono sm">{{ w.teamId }}</td>
             <td class="mono sm">{{ w.bindingNames.map((n) => `env.${n}`).join(', ') || '—' }}</td>
-            <td><UiBadge :tone="w.active ? 'ok' : 'neu'">{{ w.active ? 'active' : 'older version' }}</UiBadge></td>
+            <td
+              ><UiBadge :tone="w.active ? 'ok' : 'neu'">{{
+                w.active ? 'active' : 'older version'
+              }}</UiBadge></td
+            >
           </tr>
         </tbody>
       </table>
@@ -121,20 +165,43 @@ const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toISOSt
     <section class="card d1s-card" aria-label="Writer">
       <div class="d1s-h">
         <span class="sec-t">Writer</span>
-        <span class="muted">The replica that accepts writes; promotion moves it with a new epoch</span>
+        <span class="muted"
+          >The replica that accepts writes; promotion moves it with a new epoch</span
+        >
         <div style="flex: 1"></div>
-        <NuxtLink :to="`/d1-writer?db=${encodeURIComponent(db.database_id)}`" class="d1s-link">Promotion history</NuxtLink>
-        <UiButton variant="secondary" size="sm" :disabled="!writer" @click="promoteOpen = true">Promote writer</UiButton>
+        <NuxtLink :to="`/d1-writer?db=${encodeURIComponent(db.database_id)}`" class="d1s-link"
+          >Promotion history</NuxtLink
+        >
+        <UiButton variant="secondary" size="sm" :disabled="!writer" @click="promoteOpen = true"
+          >Promote writer</UiButton
+        >
       </div>
-      <div v-if="writerError" class="d1s-pad" style="color: var(--err); font-size: 12.5px">{{ writerError }}</div>
+      <div v-if="writerError" class="d1s-pad" style="color: var(--err); font-size: 12.5px">{{
+        writerError
+      }}</div>
       <div v-else-if="writer" class="d1s-kv">
         <UiKeyValueRow label="Epoch" value-class="mono">{{ writer.epoch }}</UiKeyValueRow>
-        <UiKeyValueRow label="Address" value-class="mono">{{ writer.addr ?? 'cell default' }}</UiKeyValueRow>
+        <UiKeyValueRow label="Address" value-class="mono">{{
+          writer.addr ?? 'cell default'
+        }}</UiKeyValueRow>
         <UiKeyValueRow label="LSN" value-class="mono">{{ writer.lsn ?? '—' }}</UiKeyValueRow>
-        <UiKeyValueRow label="Updated" value-class="mono">{{ fmtTime(writer.updatedAt) }}</UiKeyValueRow>
+        <UiKeyValueRow label="Updated" value-class="mono">{{
+          fmtTime(writer.updatedAt)
+        }}</UiKeyValueRow>
         <UiKeyValueRow v-if="lastPromotion" label="Last promotion">
-          <UiBadge :tone="lastPromotion.status === 'DONE' ? 'ok' : lastPromotion.status === 'FAILED' ? 'err' : 'neu'">{{ lastPromotion.status }}</UiBadge>
-          <span class="mono dim" style="margin-left: 8px">{{ fmtTime(lastPromotion.created_at) }}</span>
+          <UiBadge
+            :tone="
+              lastPromotion.status === 'DONE'
+                ? 'ok'
+                : lastPromotion.status === 'FAILED'
+                  ? 'err'
+                  : 'neu'
+            "
+            >{{ lastPromotion.status }}</UiBadge
+          >
+          <span class="mono dim" style="margin-left: 8px">{{
+            fmtTime(lastPromotion.created_at)
+          }}</span>
         </UiKeyValueRow>
       </div>
     </section>
@@ -145,11 +212,23 @@ const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toISOSt
         <div>
           <div style="font-weight: 600; font-size: 13.5px">Delete this database</div>
           <div class="muted" style="font-size: 12.5px; margin-top: 2px">
-            <template v-if="workers?.length">{{ workers.length }} Worker{{ workers.length === 1 ? '' : 's' }} still bind{{ workers.length === 1 ? 's' : '' }} it — remove the binding before deleting.</template>
+            <template v-if="workers?.length"
+              >{{ workers.length }} Worker{{ workers.length === 1 ? '' : 's' }} still bind{{
+                workers.length === 1 ? 's' : ''
+              }}
+              it — remove the binding before deleting.</template
+            >
             <template v-else>Drops the SQLite file on the cell. This cannot be undone.</template>
           </div>
         </div>
-        <UiButton variant="secondary" size="sm" class="d1s-del" :disabled="!!workers?.length" @click="deleteOpen = true; deleteConfirm = ''">Delete database</UiButton>
+        <UiButton
+          variant="secondary"
+          size="sm"
+          class="d1s-del"
+          :disabled="!!workers?.length"
+          @click="openDelete"
+          >Delete database</UiButton
+        >
       </div>
     </section>
 
@@ -157,27 +236,62 @@ const fmtTime = (iso: string | null | undefined) => (iso ? new Date(iso).toISOSt
       <template #title>Promote writer</template>
       <form class="dlg-body" @submit.prevent="submitPromote">
         <p class="dlg-hint">
-          Queues a PROMOTE op that bumps the writer epoch from <span class="mono">{{ writer?.epoch }}</span>.
-          <template v-if="writer?.lsn !== null && writer?.lsn !== undefined">It only applies if the writer is still at LSN <span class="mono">{{ writer.lsn }}</span>.</template>
+          Queues a PROMOTE op that bumps the writer epoch from
+          <span class="mono">{{ writer?.epoch }}</span>.
+          <template v-if="writer?.lsn !== null && writer?.lsn !== undefined"
+            >It only applies if the writer is still at LSN
+            <span class="mono">{{ writer.lsn }}</span>.</template
+          >
           Refused while other operations on this database are pending.
         </p>
-        <label>Reason <span class="dim">(optional)</span><input v-model="promoteReason" class="inp" maxlength="200" placeholder="planned failover" /></label>
-        <p v-if="promoteError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ promoteError }}</p>
+        <label
+          >Reason <span class="dim">(optional)</span
+          ><input
+            v-model="promoteReason"
+            class="inp"
+            maxlength="200"
+            placeholder="planned failover"
+        /></label>
+        <p v-if="promoteError" style="color: var(--err); font-size: 12.5px; margin: 0">{{
+          promoteError
+        }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="promoteOpen = false">Cancel</UiButton>
-          <UiButton variant="primary" type="submit" :disabled="promoting">{{ promoting ? 'Promoting…' : 'Promote' }}</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="promoting">{{
+            promoting ? 'Promoting…' : 'Promote'
+          }}</UiButton>
         </div>
       </form>
     </UiDialog>
 
-    <UiDialog :open="deleteOpen" label="Delete database" width="420px" alert @close="deleteOpen = false">
+    <UiDialog
+      :open="deleteOpen"
+      label="Delete database"
+      width="420px"
+      alert
+      @close="deleteOpen = false"
+    >
       <template #title>Delete {{ db.name }}?</template>
       <form class="dlg-body" @submit.prevent="submitDelete">
-        <p class="muted" style="font-size: 13px; margin: 0">All tables and data are dropped on the cell. This cannot be undone.</p>
-        <label>Type <span class="mono">{{ db.name }}</span> to confirm<input v-model="deleteConfirm" class="inp mono" autocomplete="off" spellcheck="false" /></label>
+        <p class="muted" style="font-size: 13px; margin: 0"
+          >All tables and data are dropped on the cell. This cannot be undone.</p
+        >
+        <label
+          >Type <span class="mono">{{ db.name }}</span> to confirm<input
+            v-model="deleteConfirm"
+            class="inp mono"
+            autocomplete="off"
+            spellcheck="false"
+        /></label>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="deleteOpen = false">Cancel</UiButton>
-          <UiButton variant="primary" type="submit" style="background: var(--err)" :disabled="deleteConfirm !== db.name || action.pending.value">{{ action.pending.value ? 'Deleting…' : 'Delete database' }}</UiButton>
+          <UiButton
+            variant="primary"
+            type="submit"
+            style="background: var(--err)"
+            :disabled="deleteConfirm !== db.name || action.pending.value"
+            >{{ action.pending.value ? 'Deleting…' : 'Delete database' }}</UiButton
+          >
         </div>
       </form>
     </UiDialog>

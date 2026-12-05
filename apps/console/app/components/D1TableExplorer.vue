@@ -2,7 +2,16 @@
 /** One D1 table: paginated rows (with total count) and its schema
  *  (PRAGMA table_info / index_list / foreign_key_list + the CREATE statement).
  *  Each view loads through a single multi-statement query op. */
-import { cellText, columnsOf, opFailure, quoteIdent, quoteText, runD1Query, unwrapD1Statements, type D1Row } from '../utils/d1'
+import {
+  cellText,
+  columnsOf,
+  opFailure,
+  quoteIdent,
+  quoteText,
+  runD1Query,
+  unwrapD1Statements,
+  type D1Row,
+} from '../utils/d1'
 
 const props = defineProps<{ cell: string; database: string; table: string }>()
 const emit = defineEmits<{ query: [sql: string]; inspect: [title: string, value: unknown] }>()
@@ -17,13 +26,19 @@ const rows = ref<D1Row[] | null>(null)
 const dataError = ref<string | null>(null)
 const dataLoading = ref(false)
 const cols = computed(() => columnsOf(rows.value ?? []))
-const pageSql = computed(() => `SELECT * FROM ${quoteIdent(props.table)} LIMIT ${PAGE} OFFSET ${page.value * PAGE};`)
+const pageSql = computed(
+  () => `SELECT * FROM ${quoteIdent(props.table)} LIMIT ${PAGE} OFFSET ${page.value * PAGE};`
+)
 let dataSeq = 0
 async function loadData() {
   const seq = ++dataSeq
   dataLoading.value = true
   dataError.value = null
-  const op = await runD1Query(props.cell, props.database, `SELECT COUNT(*) AS n FROM ${quoteIdent(props.table)}; ${pageSql.value}`)
+  const op = await runD1Query(
+    props.cell,
+    props.database,
+    `SELECT COUNT(*) AS n FROM ${quoteIdent(props.table)}; ${pageSql.value}`
+  )
   if (seq !== dataSeq) return
   dataLoading.value = false
   if (op.status !== 'DONE') {
@@ -36,7 +51,9 @@ async function loadData() {
   rows.value = (data ?? count)?.rows ?? []
   if (Number.isNaN(total.value)) total.value = null
 }
-const pages = computed(() => (total.value === null ? null : Math.max(1, Math.ceil(total.value / PAGE))))
+const pages = computed(() =>
+  total.value === null ? null : Math.max(1, Math.ceil(total.value / PAGE))
+)
 const rangeLabel = computed(() => {
   if (!rows.value) return ''
   if (rows.value.length === 0) return total.value ? `page ${page.value + 1} is empty` : '0 rows'
@@ -44,17 +61,42 @@ const rangeLabel = computed(() => {
   const to = page.value * PAGE + rows.value.length
   return `${from.toLocaleString('en-US')}–${to.toLocaleString('en-US')} of ${total.value === null ? '?' : total.value.toLocaleString('en-US')} rows`
 })
-const hasNext = computed(() => (total.value === null ? (rows.value?.length ?? 0) === PAGE : (page.value + 1) * PAGE < total.value))
+const hasNext = computed(() =>
+  total.value === null ? (rows.value?.length ?? 0) === PAGE : (page.value + 1) * PAGE < total.value
+)
 function go(delta: number) {
   page.value = Math.max(0, page.value + delta)
   void loadData()
 }
 
 /* ---------- schema ---------- */
-interface ColumnInfo { cid: number; name: string; type: string; notnull: number; dflt_value: unknown; pk: number }
-interface IndexInfo { name: string; unique: number; origin: string; partial: number }
-interface ForeignKey { table: string; from: string; to: string | null; on_update: string; on_delete: string }
-const schema = ref<{ columns: ColumnInfo[]; indexes: IndexInfo[]; foreignKeys: ForeignKey[]; createSql: string | null } | null>(null)
+interface ColumnInfo {
+  cid: number
+  name: string
+  type: string
+  notnull: number
+  dflt_value: unknown
+  pk: number
+}
+interface IndexInfo {
+  name: string
+  unique: number
+  origin: string
+  partial: number
+}
+interface ForeignKey {
+  table: string
+  from: string
+  to: string | null
+  on_update: string
+  on_delete: string
+}
+const schema = ref<{
+  columns: ColumnInfo[]
+  indexes: IndexInfo[]
+  foreignKeys: ForeignKey[]
+  createSql: string | null
+} | null>(null)
 const schemaError = ref<string | null>(null)
 const schemaLoading = ref(false)
 let schemaSeq = 0
@@ -83,7 +125,8 @@ async function loadSchema() {
     createSql: (s?.rows[0]?.sql as string | undefined) ?? null,
   }
 }
-const indexOrigin = (o: string) => (o === 'pk' ? 'primary key' : o === 'u' ? 'unique constraint' : 'CREATE INDEX')
+const indexOrigin = (o: string) =>
+  o === 'pk' ? 'primary key' : o === 'u' ? 'unique constraint' : 'CREATE INDEX'
 
 function reload() {
   if (view.value === 'data') void loadData()
@@ -115,8 +158,16 @@ watch(view, (v) => {
         <UiSegment :pressed="view === 'schema'" @click="view = 'schema'">Schema</UiSegment>
       </UiSegmented>
       <div style="flex: 1"></div>
-      <UiButton variant="secondary" size="sm" @click="emit('query', pageSql)">Query in console</UiButton>
-      <UiIconButton icon="redo" :size="12" label="Reload table" style="width: 26px; height: 26px" @click="reload" />
+      <UiButton variant="secondary" size="sm" @click="emit('query', pageSql)"
+        >Query in console</UiButton
+      >
+      <UiIconButton
+        icon="redo"
+        :size="12"
+        label="Reload table"
+        style="width: 26px; height: 26px"
+        @click="reload"
+      />
     </div>
 
     <!-- data -->
@@ -124,10 +175,16 @@ watch(view, (v) => {
       <div v-if="dataError" class="d1x-err">{{ dataError }}</div>
       <UiSkeletonRows v-else-if="!rows && dataLoading" :rows="4" :cols="3" />
       <template v-else-if="rows">
-        <div v-if="rows.length === 0" class="muted d1x-empty">{{ total ? 'No rows on this page.' : 'This table has no rows.' }}</div>
+        <div v-if="rows.length === 0" class="muted d1x-empty">{{
+          total ? 'No rows on this page.' : 'This table has no rows.'
+        }}</div>
         <div v-else class="d1x-scroll">
           <table class="tbl">
-            <thead><tr><th v-for="c in cols" :key="c" class="mono">{{ c }}</th></tr></thead>
+            <thead
+              ><tr
+                ><th v-for="c in cols" :key="c" class="mono">{{ c }}</th></tr
+              ></thead
+            >
             <tbody>
               <tr v-for="(row, i) in rows" :key="i">
                 <td
@@ -137,7 +194,8 @@ watch(view, (v) => {
                   :class="{ dim: row[c] === null }"
                   title="click to inspect"
                   @click="emit('inspect', `${c} — row ${page * PAGE + i + 1}`, row[c])"
-                >{{ cellText(row[c]) }}</td>
+                  >{{ cellText(row[c]) }}</td
+                >
               </tr>
             </tbody>
           </table>
@@ -146,8 +204,16 @@ watch(view, (v) => {
           <span class="mono dim">{{ rangeLabel }}</span>
           <div style="flex: 1"></div>
           <span v-if="pages" class="dim">page {{ page + 1 }} / {{ pages }}</span>
-          <UiButton variant="secondary" size="sm" :disabled="page === 0 || dataLoading" @click="go(-1)">Previous</UiButton>
-          <UiButton variant="secondary" size="sm" :disabled="!hasNext || dataLoading" @click="go(1)">Next</UiButton>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            :disabled="page === 0 || dataLoading"
+            @click="go(-1)"
+            >Previous</UiButton
+          >
+          <UiButton variant="secondary" size="sm" :disabled="!hasNext || dataLoading" @click="go(1)"
+            >Next</UiButton
+          >
         </div>
       </template>
     </template>
@@ -158,25 +224,43 @@ watch(view, (v) => {
       <UiSkeletonRows v-else-if="!schema" :rows="4" :cols="5" />
       <div v-else class="d1x-schema">
         <div>
-          <div class="d1x-sub">Columns <span class="dim">{{ schema.columns.length }}</span></div>
+          <div class="d1x-sub"
+            >Columns <span class="dim">{{ schema.columns.length }}</span></div
+          >
           <table class="tbl">
-            <thead><tr><th>Name</th><th>Type</th><th>Nullable</th><th>Default</th><th>Key</th></tr></thead>
+            <thead
+              ><tr
+                ><th>Name</th><th>Type</th><th>Nullable</th><th>Default</th><th>Key</th></tr
+              ></thead
+            >
             <tbody>
               <tr v-for="c in schema.columns" :key="c.cid">
                 <td class="mono sm">{{ c.name }}</td>
                 <td class="mono sm">{{ c.type || '—' }}</td>
                 <td class="sm">{{ c.notnull ? 'NOT NULL' : 'yes' }}</td>
-                <td class="mono sm">{{ c.dflt_value === null || c.dflt_value === undefined ? '—' : String(c.dflt_value) }}</td>
-                <td><UiBadge v-if="c.pk" tone="neu">PK{{ schema.columns.filter((x) => x.pk).length > 1 ? ` ${c.pk}` : '' }}</UiBadge></td>
+                <td class="mono sm">{{
+                  c.dflt_value === null || c.dflt_value === undefined ? '—' : String(c.dflt_value)
+                }}</td>
+                <td
+                  ><UiBadge v-if="c.pk" tone="neu"
+                    >PK{{
+                      schema.columns.filter((x) => x.pk).length > 1 ? ` ${c.pk}` : ''
+                    }}</UiBadge
+                  ></td
+                >
               </tr>
             </tbody>
           </table>
         </div>
         <div>
-          <div class="d1x-sub">Indexes <span class="dim">{{ schema.indexes.length }}</span></div>
+          <div class="d1x-sub"
+            >Indexes <span class="dim">{{ schema.indexes.length }}</span></div
+          >
           <div v-if="schema.indexes.length === 0" class="muted d1x-empty">No indexes.</div>
           <table v-else class="tbl">
-            <thead><tr><th>Name</th><th>Unique</th><th>Origin</th><th>Partial</th></tr></thead>
+            <thead
+              ><tr><th>Name</th><th>Unique</th><th>Origin</th><th>Partial</th></tr></thead
+            >
             <tbody>
               <tr v-for="ix in schema.indexes" :key="ix.name">
                 <td class="mono sm">{{ ix.name }}</td>
@@ -188,13 +272,21 @@ watch(view, (v) => {
           </table>
         </div>
         <div v-if="schema.foreignKeys.length">
-          <div class="d1x-sub">Foreign keys <span class="dim">{{ schema.foreignKeys.length }}</span></div>
+          <div class="d1x-sub"
+            >Foreign keys <span class="dim">{{ schema.foreignKeys.length }}</span></div
+          >
           <table class="tbl">
-            <thead><tr><th>Column</th><th>References</th><th>On update</th><th>On delete</th></tr></thead>
+            <thead
+              ><tr
+                ><th>Column</th><th>References</th><th>On update</th><th>On delete</th></tr
+              ></thead
+            >
             <tbody>
               <tr v-for="(fk, i) in schema.foreignKeys" :key="i">
                 <td class="mono sm">{{ fk.from }}</td>
-                <td class="mono sm">{{ fk.table }}<template v-if="fk.to">.{{ fk.to }}</template></td>
+                <td class="mono sm"
+                  >{{ fk.table }}<template v-if="fk.to">.{{ fk.to }}</template></td
+                >
                 <td class="sm">{{ fk.on_update }}</td>
                 <td class="sm">{{ fk.on_delete }}</td>
               </tr>
