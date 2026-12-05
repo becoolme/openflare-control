@@ -10,6 +10,14 @@
 
 ### Security
 
+- Meter ingest checks worker ownership: a usage entry is kept only when the
+  reporting cell owned the worker during the batch window. Ownership comes
+  from the new append-only `plane_worker_placements` table, maintained by
+  triggers on `plane_workers` and kept after a worker is deleted, so late
+  usage for deleted or moved workers stays with the cell that ran it. The
+  batch response adds `accepted` and `rejected` counts. Existing workers are
+  backfilled on schema apply; late batches for workers deleted before the
+  upgrade are dropped.
 - Browser quick-action tokens are encrypted secrets, never plaintext vars or
   API-response payloads; terminal-op acknowledgement strips the token from the
   durable op payload. Quick-action execution has a dedicated

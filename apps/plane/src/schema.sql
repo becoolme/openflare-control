@@ -961,6 +961,79 @@ create index if not exists plane_meter_batches_cell_window on plane_meter_batche
 create index if not exists plane_meter_batches_usage_time on plane_meter_batches(window_start);
 create index if not exists plane_meter_batches_cell_created on plane_meter_batches (cell_id, created_at desc);
 
+-- Worker placement history: which cell owned a worker id, and when. Meter
+-- ingest accepts a usage entry only when the reporting cell owned the worker
+-- during the batch window, so a cell cannot claim another cell's worker and
+-- late windows for a deleted or re-created worker still land in the cell
+-- that actually ran it. Rows are written only by the plane_workers triggers
+-- below (cells have no write path); history is append-only and outlives the
+-- worker row so historical accounting keeps its owner.
+create table if not exists plane_worker_placements (
+  id bigserial primary key,
+  worker_id text not null,
+  cell_id text not null,
+  placed_at timestamptz not null default now(),
+  removed_at timestamptz,
+  check (removed_at is null or removed_at >= placed_at)
+);
+create unique index if not exists plane_worker_placements_open
+  on plane_worker_placements (worker_id) where removed_at is null;
+create index if not exists plane_worker_placements_cell_worker
+  on plane_worker_placements (cell_id, worker_id);
+
+-- Workers that predate the history table have an unknown start: their open
+-- placement covers all past windows. A worker that already has history but no
+-- open row is only covered from now on.
+insert into plane_worker_placements (worker_id, cell_id, placed_at)
+select w.id, w.cluster_id,
+  case when exists (select 1 from plane_worker_placements p where p.worker_id = w.id)
+    then now() else '-infinity'::timestamptz end
+from plane_workers w
+where not exists (
+  select 1 from plane_worker_placements p where p.worker_id = w.id and p.removed_at is null
+);
+
+create or replace function plane_worker_placements_track() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    update plane_worker_placements set removed_at = now()
+     where worker_id = old.id and cell_id = old.cluster_id and removed_at is null;
+  end if;
+  if tg_op in ('INSERT', 'UPDATE') then
+    insert into plane_worker_placements (worker_id, cell_id, placed_at)
+    values (new.id, new.cluster_id, now());
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists plane_workers_placement_insert on plane_workers;
+create trigger plane_workers_placement_insert after insert on plane_workers
+  for each row execute function plane_worker_placements_track();
+drop trigger if exists plane_workers_placement_move on plane_workers;
+create trigger plane_workers_placement_move after update of id, cluster_id on plane_workers
+  for each row when (old.id is distinct from new.id or old.cluster_id is distinct from new.cluster_id)
+  execute function plane_worker_placements_track();
+drop trigger if exists plane_workers_placement_delete on plane_workers;
+create trigger plane_workers_placement_delete after delete on plane_workers
+  for each row execute function plane_worker_placements_track();
+
+-- The only permitted change to a placement is closing an open one.
+create or replace function plane_worker_placements_guard() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'UPDATE' and old.removed_at is null and new.removed_at is not null
+     and new.id = old.id and new.worker_id = old.worker_id and new.cell_id = old.cell_id
+     and new.placed_at = old.placed_at then
+    return new;
+  end if;
+  raise exception 'plane_worker_placements is append-only' using errcode = '42501';
+end
+$$;
+drop trigger if exists plane_worker_placements_immutable on plane_worker_placements;
+create trigger plane_worker_placements_immutable before update or delete on plane_worker_placements
+  for each row execute function plane_worker_placements_guard();
+
 create table if not exists plane_cell_resources (
   cell_id text primary key,
   sampled_at timestamptz not null,
