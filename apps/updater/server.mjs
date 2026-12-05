@@ -15,6 +15,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { setImmediate } from 'node:timers'
 import { evaluateTargetAdmission } from './lib/admission.mjs'
 import { edgeModeState, normalizeEdgeMode, performEdgeModeSwitch } from './lib/edgeMode.mjs'
+import { performScaleZeroSwitch, scaleZeroState } from './lib/scaleZero.mjs'
 import { JobStore, jobSummary, serializeJob } from './lib/jobs.mjs'
 import { queryReleaseUpdate, UpdateCheckError } from './lib/registry.mjs'
 import { releaseNotesForUpdate } from './lib/releaseNotes.mjs'
@@ -202,6 +203,30 @@ async function edgeModePayload() {
   }
 }
 
+async function scaleZeroPayload() {
+  try {
+    const envText = await readFile(envFile, 'utf8')
+    const state = scaleZeroState(envText)
+    return {
+      enabled: state.enabled,
+      configured: state.configured,
+      idleMs: state.idleMs,
+      source: state.source,
+      available: true,
+      error: null,
+    }
+  } catch (error) {
+    return {
+      enabled: null,
+      configured: null,
+      idleMs: null,
+      source: 'unavailable',
+      available: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
 async function statusPayload() {
   const channelState = await updateChannelState()
   const versionInfo = await currentVersionInfo(channelState.channel)
@@ -228,6 +253,7 @@ async function statusPayload() {
     enabled: true,
     mode: 'git-checkout-compose',
     edgeMode: await edgeModePayload(),
+    scaleZero: await scaleZeroPayload(),
     updateChannel: channelState,
     registry,
     currentVersion: versionInfo.version,
@@ -423,6 +449,57 @@ const server = createServer(async (req, res) => {
             envFile,
             configRoot: configRoot ?? '/var/lib/openflare',
             targetMode,
+          })
+        })
+        ok(res, { job: serializeJob(job) }, 202)
+      } finally {
+        starting = false
+      }
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/scale-zero') {
+      const body = await readJsonBody(req)
+      // The same unresolved-interruption gate as release updates: a job that
+      // died mid-convergence means the deployment may be half-applied, and no
+      // further infrastructure mutation may stack on top of that unknown.
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} was interrupted mid-update — inspect and repair the deployment, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before switching scale-to-zero.`
+        )
+        return
+      }
+      if (typeof body.enabled !== 'boolean') {
+        fail(res, 400, 'ENABLED_INVALID', 'enabled must be a boolean')
+        return
+      }
+      const targetEnabled = body.enabled
+      if (body.confirmEnabled !== targetEnabled) {
+        fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmEnabled must exactly match enabled')
+        return
+      }
+      if (starting || (await store.active())) {
+        fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or configuration job is already active')
+        return
+      }
+      starting = true
+      try {
+        const versionInfo = await currentVersionInfo()
+        const job = await store.create(versionInfo.version ?? 'unknown')
+        job.kind = 'scale-zero'
+        job.scaleZeroTarget = targetEnabled
+        await store.save(job)
+        setImmediate(() => {
+          void performScaleZeroSwitch(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            configRoot: configRoot ?? '/var/lib/openflare',
+            targetEnabled,
           })
         })
         ok(res, { job: serializeJob(job) }, 202)

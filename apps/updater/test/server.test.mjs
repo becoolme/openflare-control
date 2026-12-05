@@ -332,6 +332,38 @@ test('update channel defaults to stable and switches through a confirmed durable
   assert.equal(status.body.data.updateChannel.source, 'env')
 })
 
+test('scale-zero status is reported and mutation input is strictly validated', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-updater-scale-zero-'))
+  const envFile = join(dir, '.env')
+  await writeFile(envFile, 'OPENFLARE_SCALE_TO_ZERO=1\nOPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000\n', {
+    mode: 0o600,
+  })
+  const { base } = await startServer(t, { envFile })
+
+  const status = await api(base, 'GET', '/v1/status', {})
+  assert.equal(status.status, 200)
+  assert.deepEqual(status.body.data.scaleZero, {
+    enabled: true,
+    configured: '1',
+    idleMs: 300000,
+    source: 'env',
+    available: true,
+    error: null,
+  })
+
+  const invalid = await api(base, 'POST', '/v1/scale-zero', {
+    body: { enabled: 'false', confirmEnabled: false },
+  })
+  assert.equal(invalid.status, 400)
+  assert.equal(invalid.body.error.code, 'ENABLED_INVALID')
+
+  const mismatch = await api(base, 'POST', '/v1/scale-zero', {
+    body: { enabled: false, confirmEnabled: true },
+  })
+  assert.equal(mismatch.status, 400)
+  assert.equal(mismatch.body.error.code, 'CONFIRMATION_REQUIRED')
+})
+
 test('status exposes persisted release notes for the offered version range', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
   const envFile = join(state, '.env')

@@ -21,6 +21,10 @@ describe('updateTarget', () => {
       upstream: '/v1/edge-mode',
       mutation: true,
     })
+    expect(updateTarget('/api/update/scale-zero', 'POST')).toEqual({
+      upstream: '/v1/scale-zero',
+      mutation: true,
+    })
     expect(updateTarget('/api/update/channel', 'POST')).toEqual({
       upstream: '/v1/update-channel',
       mutation: true,
@@ -35,6 +39,7 @@ describe('updateTarget', () => {
     expect(updateTarget('/api/update/status', 'POST')).toBeNull()
     expect(updateTarget('/api/update/start', 'GET')).toBeNull()
     expect(updateTarget('/api/update/edge-mode', 'GET')).toBeNull()
+    expect(updateTarget('/api/update/scale-zero', 'GET')).toBeNull()
     expect(updateTarget('/api/update/channel', 'GET')).toBeNull()
     expect(updateTarget('/api/update/jobs/../status', 'GET')).toBeNull()
     expect(updateTarget('/api/v1/cells', 'GET')).toBeNull()

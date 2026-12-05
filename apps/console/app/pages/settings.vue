@@ -5,6 +5,7 @@ import {
   apiPutGitInstallation,
   apiStartUpdate,
   apiSwitchEdgeMode,
+  apiSwitchScaleZero,
   apiSwitchUpdateChannel,
   apiUpdateCheck,
   apiUpdateJob,
@@ -274,7 +275,9 @@ async function submitChannelSwitch() {
 const edgeMode = computed(() => status.value?.edgeMode ?? null)
 const edgeModeCurrent = computed(() => edgeMode.value?.mode ?? null)
 const edgeModeJob = computed(() => (job.value?.kind === 'edge-mode' ? job.value : null))
-const platformJob = computed(() => (job.value?.kind === 'edge-mode' ? null : job.value))
+const platformJob = computed(() =>
+  job.value?.kind === 'edge-mode' || job.value?.kind === 'scale-zero' ? null : job.value
+)
 const edgeSwitchOpen = ref(false)
 const edgeSwitchText = ref('')
 const edgeSwitching = ref(false)
@@ -286,6 +289,46 @@ const edgeModeLabel = computed(() => {
   if (!edgeModeCurrent.value) return 'unknown'
   return edgeModeCurrent.value
 })
+
+/* ---------- tenant scale-to-zero ----------
+ * This is cell-local host runtime policy for the all-in-one deployment. The
+ * updater persists it in the installation env file, cell-init re-renders
+ * vrt-host.toml, and the runtime chain is recreated. */
+const scaleZero = computed(() => status.value?.scaleZero ?? null)
+const scaleZeroJob = computed(() => (job.value?.kind === 'scale-zero' ? job.value : null))
+const scaleSwitchOpen = ref(false)
+const scaleSwitchText = ref('')
+const scaleSwitching = ref(false)
+const scaleZeroTarget = computed(() => !(scaleZero.value?.enabled ?? true))
+const scaleZeroTargetLabel = computed(() => (scaleZeroTarget.value ? 'enable' : 'disable'))
+const scaleZeroLabel = computed(() => {
+  if (!scaleZero.value?.available) return 'unavailable'
+  if (scaleZero.value.enabled === null) return 'unknown'
+  return scaleZero.value.enabled ? 'enabled' : 'disabled'
+})
+
+function openScaleSwitch() {
+  scaleSwitchText.value = ''
+  scaleSwitchOpen.value = true
+}
+
+async function submitScaleSwitch() {
+  const target = scaleZeroTarget.value
+  const expected = scaleZeroTargetLabel.value
+  if (scaleSwitchText.value !== expected || scaleSwitching.value) return
+  scaleSwitching.value = true
+  try {
+    const started = await apiSwitchScaleZero(target)
+    job.value = started.job
+    scaleSwitchOpen.value = false
+    toasts.ok(`scale-to-zero ${expected} started`)
+    void pollJob(started.job.id)
+  } catch (error) {
+    toasts.err(error instanceof Error ? error.message : String(error))
+  } finally {
+    scaleSwitching.value = false
+  }
+}
 
 function openEdgeSwitch() {
   edgeSwitchText.value = ''
@@ -406,6 +449,8 @@ async function pollJob(jobId: string) {
         // the toast and the celebration must name the switch instead.
         if (found.job.kind === 'edge-mode') {
           toasts.ok(`edge mode switched to ${found.job.edgeModeTarget}`)
+        } else if (found.job.kind === 'scale-zero') {
+          toasts.ok(`scale-to-zero ${found.job.scaleZeroTarget ? 'enabled' : 'disabled'}`)
         } else {
           toasts.ok(`platform updated to ${found.job.targetVersion}`)
         }
@@ -417,7 +462,7 @@ async function pollJob(jobId: string) {
       if (found.job.status === 'FAILED' || found.job.status === 'INTERRUPTED') {
         toasts.err(
           found.job.error ??
-            `${found.job.kind === 'edge-mode' ? 'edge mode switch' : 'update'} ${found.job.status.toLowerCase()}`
+            `${found.job.kind === 'edge-mode' ? 'edge mode switch' : found.job.kind === 'scale-zero' ? 'scale-to-zero switch' : 'update'} ${found.job.status.toLowerCase()}`
         )
         stopPolling()
         await refreshStatus()
@@ -446,7 +491,7 @@ function maybeCelebrateUpdate(found: { id: string; status: string; kind?: string
   if (found.status !== 'SUCCEEDED') return
   // the celebration is platform-upgrade only — an edge-mode switch neither
   // recreates the console nor needs the reload prompt
-  if (found.kind === 'edge-mode') return
+  if (found.kind === 'edge-mode' || found.kind === 'scale-zero') return
   try {
     if (window.localStorage.getItem(celebratedKey(found.id))) return
   } catch {
@@ -660,6 +705,51 @@ onBeforeUnmount(stopPolling)
       </div>
     </section>
 
+    <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+      <div class="ch-h">
+        <span class="t">Tenant scale-to-zero</span>
+        <span class="muted" style="font-size: 12.5px">local all-in-one cell runtime policy</span>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px">
+            <UiBadge :tone="scaleZero?.enabled === true ? 'ok' : scaleZero?.enabled === false ? 'warn' : 'neu'" dot>{{ scaleZeroLabel }}</UiBadge>
+            <span v-if="scaleZero?.idleMs" class="mono" style="font-size: 12.5px; font-weight: 400; opacity: 0.75">idle {{ Math.round(scaleZero.idleMs / 60000) }}m</span>
+          </div>
+          <div class="muted" style="font-size: 12.5px; max-width: 680px">
+            <template v-if="scaleZero?.enabled">
+              Idle tenants hibernate and their workerd processes exit; HTTP, cron, queue and alarm traffic wakes them on demand. Workflow tenants never sleep, and active requests or pending waitUntil work fail closed and keep a tenant resident.
+            </template>
+            <template v-else-if="scaleZero?.enabled === false">
+              Tenant workerd processes stay resident even when idle. Enable scale-to-zero to reclaim memory on this cell at the cost of a cold-start wake after the idle timeout.
+            </template>
+            <template v-else>
+              The scale-to-zero state could not be determined from the deployment environment.
+            </template>
+          </div>
+          <div v-if="scaleZero?.error" class="muted" style="font-size: 12px; color: var(--warn)">{{ scaleZero.error }}</div>
+        </div>
+        <UiButton
+          v-if="scaleZero?.available && scaleZero.enabled !== null"
+          variant="secondary"
+          :disabled="jobActive || scaleSwitching"
+          @click="openScaleSwitch"
+        >
+          <UiIcon name="redo" />{{ scaleZeroTargetLabel === 'enable' ? 'Enable' : 'Disable' }}
+        </UiButton>
+      </div>
+
+      <div v-if="scaleZeroJob" style="border-top: 1px solid var(--b1); padding-top: 14px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <UiBadge :tone="scaleZeroJob.status === 'SUCCEEDED' ? 'ok' : scaleZeroJob.status === 'FAILED' || scaleZeroJob.status === 'INTERRUPTED' ? 'err' : 'info'" dot>{{ scaleZeroJob.status }}</UiBadge>
+          <span class="muted" style="font-size: 12.5px">{{ scaleZeroJob.scaleZeroTarget ? 'enabling' : 'disabling' }} scale-to-zero · step {{ scaleZeroJob.step }}</span>
+        </div>
+        <UiErrorDetail v-if="scaleZeroJob.error" :error="scaleZeroJob.error" style="margin-top: 10px" />
+        <pre v-if="scaleZeroJob.log?.length" class="update-log">{{ scaleZeroJob.log.join('\n') }}</pre>
+      </div>
+    </section>
+
     <GitInstallations
       v-model:installation-id="gitInstallationForm.installationId"
       v-model:app-id="gitInstallationForm.appId"
@@ -773,6 +863,37 @@ onBeforeUnmount(stopPolling)
           </UiButton>
         </div>
       </form>
+    </UiDialog>
+
+      <UiDialog :open="scaleSwitchOpen" label="Switch scale-to-zero" width="500px" alert @close="scaleSwitchOpen = false">
+      <div class="dlg-h">
+            {{ scaleZeroTargetLabel === 'enable' ? 'Enable' : 'Disable' }} tenant scale-to-zero?
+          </div>
+          <form class="dlg-body" @submit.prevent="submitScaleSwitch">
+            <p class="muted" style="font-size: 13px; margin: 0">
+              This updates host runtime policy for the local all-in-one cell. The updater rewrites the installation environment, re-renders <span class="mono">vrt-host.toml</span>, and recreates the worker runtime chain. Tenant traffic sees a brief interruption while the runtime restarts.
+            </p>
+            <p v-if="scaleZeroTarget" class="muted" style="font-size: 13px; margin: 0">
+              After enabling, tenants idle for <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span> hibernate and wake on demand. Durable Objects only sleep when their alarm gate is safe; workflows never sleep.
+            </p>
+            <p v-else class="muted" style="font-size: 13px; margin: 0">
+              After disabling, tenant workerd processes remain resident even when idle. This removes cold-start wake latency but keeps memory allocated on the cell.
+            </p>
+            <label>
+              <span class="muted">Type <span class="mono">{{ scaleZeroTargetLabel }}</span> to confirm</span>
+              <input
+                v-model="scaleSwitchText"
+                :placeholder="scaleZeroTargetLabel"
+                autofocus
+              />
+            </label>
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="scaleSwitchOpen = false">Cancel</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="scaleSwitching || scaleSwitchText !== scaleZeroTargetLabel">
+                {{ scaleSwitching ? 'Starting…' : scaleZeroTargetLabel === 'enable' ? 'Enable scale-to-zero' : 'Disable scale-to-zero' }}
+              </UiButton>
+            </div>
+          </form>
     </UiDialog>
 
       <UiDialog :open="edgeSwitchOpen" label="Switch edge mode" width="500px" alert @close="edgeSwitchOpen = false">

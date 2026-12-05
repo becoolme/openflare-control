@@ -26,6 +26,9 @@ export function updateTarget(url, method) {
     if (method === 'POST' && decoded === '/api/update/edge-mode') {
       return { upstream: '/v1/edge-mode', mutation: true }
     }
+    if (method === 'POST' && decoded === '/api/update/scale-zero') {
+      return { upstream: '/v1/scale-zero', mutation: true }
+    }
     if (method === 'POST' && decoded === '/api/update/channel') {
       return { upstream: '/v1/update-channel', mutation: true }
     }
