@@ -149,10 +149,36 @@ describe('maintainStore', () => {
     now += 10 * MIN
     store.write('worker', [counter(base + 3 * MIN, 6)])
     expect(meta('dirty_5m_min')).toBe(base + 3 * MIN)
-    expect(meta('dirty_1h_min')).toBe(base + 3 * MIN)
+    expect(meta('dirty_1h_min')).toBeUndefined()
     maintainStore(store)
     expect(rolled('samples_5m')[0]).toMatchObject({ ts: base, sum: 10, count: 2, last: 6 })
     expect(rolled('samples_1h')[0]).toMatchObject({ ts: base, sum: 10, count: 2 })
+    expect(meta('dirty_5m_min')).toBeUndefined()
+    expect(meta('dirty_1h_min')).toBeUndefined()
+  })
+
+  it('ignores a late sample older than raw retention', () => {
+    // 48h of minutely data rolled, then a sample from 3 days ago shows up.
+    for (let m = 0; m < 47 * 60; m++) store.write('worker', [counter(START - 47 * H + m * MIN, 1)])
+    maintainStore(store)
+    now += 5 * MIN
+    store.write('worker', [counter(START - 3 * D, 1)])
+    expect(meta('dirty_5m_min')).toBeUndefined()
+    expect(meta('dirty_1h_min')).toBeUndefined()
+    const [report] = maintainStore(store)
+    expect(report).toMatchObject({ rolled5m: 0, rolled1h: 0 })
+    expect(meta('dirty_5m_min')).toBeUndefined()
+    expect(meta('dirty_1h_min')).toBeUndefined()
+  })
+
+  it('a late sample inside raw retention recomputes only from its window', () => {
+    for (let m = 0; m < 47 * 60; m++) store.write('worker', [counter(START - 47 * H + m * MIN, 1)])
+    maintainStore(store)
+    now += 5 * MIN
+    store.write('worker', [counter(START - 2 * H + MIN, 1)])
+    const [report] = maintainStore(store)
+    // The 24 windows from the late one up to START (the newly closed one is empty), 2 hours.
+    expect(report).toMatchObject({ rolled5m: 24, rolled1h: 2 })
     expect(meta('dirty_5m_min')).toBeUndefined()
     expect(meta('dirty_1h_min')).toBeUndefined()
   })

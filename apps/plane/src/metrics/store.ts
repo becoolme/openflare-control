@@ -166,6 +166,9 @@ export class MetricsStore {
     let written = 0
     let overflowed = 0
     let created = 0
+    // Samples older than raw retention can never be re-rolled (their window's
+    // raw may be gone), so they do not count as late data.
+    const rollable = this.now() - b.opts.retention.rawHours * H
     let minTs = Number.POSITIVE_INFINITY
     db.exec('begin immediate')
     try {
@@ -197,14 +200,13 @@ export class MetricsStore {
         const insert = point.kind === 'counter' ? stmts.addCounter : stmts.setGauge
         insert.run(id, point.ts, point.value)
         written++
-        if (point.ts < minTs) minTs = point.ts
+        if (point.ts >= rollable && point.ts < minTs) minTs = point.ts
       }
-      // A sample behind a rollup watermark lands in an already-rolled window:
-      // leave a marker so maintenance recomputes from there.
-      for (const tier of ['5m', '1h']) {
-        if (minTs < this.watermark(b, `rolled_${tier}`)) {
-          stmts.markDirty.run(`dirty_${tier}_min`, String(minTs))
-        }
+      // A sample behind the 5m watermark lands in an already-rolled window:
+      // leave a marker so maintenance recomputes from there. The 1h tier needs
+      // no marker here: rewriting a 5m window below `rolled_1h` marks it.
+      if (minTs < this.watermark(b, 'rolled_5m')) {
+        stmts.markDirty.run('dirty_5m_min', String(minTs))
       }
       db.exec('commit')
     } catch (err) {
