@@ -52,6 +52,8 @@ export interface QuantileInput {
   to: number
   step: number
   q: number[]
+  /** Labels (other than `le`) to compute quantiles per group of. */
+  groupBy?: string[]
 }
 
 export interface WriteResult {

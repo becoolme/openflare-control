@@ -700,7 +700,9 @@ maybe('cell report e2e', () => {
     const agg = (await call('GET', prefix + '/metrics?windowMs=3600000')).body.data
     expect(agg).toMatchObject({
       requests: 11,
-      inflight: 1,
+      // Gauges come from the newest report: pod b last reported in-flight
+      // work two reports ago, and the store keeps no per-pod state.
+      inflight: 0,
       durationCount: 11,
       latency: { p50: null, p99: null },
     })
@@ -713,11 +715,22 @@ maybe('cell report e2e', () => {
     const r = await fixtureReport()
     const now = Date.now()
     const start = now - 10020
-    await pool.query(
-      `insert into plane_cell_metrics(cell_id,sampled_at,payload)
-      select $1,to_timestamp(($2::bigint+n)/1000.0),jsonb_build_object('sampledAtMs',$2::bigint+n,'pods','[]'::jsonb)
-      from generate_series(0,10000) n`,
-      [other, start]
+    const samples = Array.from({ length: 10001 }, (_, n) => ({
+      kind: 'counter' as const,
+      ts: start + n,
+      value: 0,
+    }))
+    metricsStore.write(
+      'cell',
+      samples.map((p) => ({ ...p, metric: 'wakes_ok', labels: { cell: other } }))
+    )
+    metricsStore.write(
+      'worker',
+      samples.map((p) => ({
+        ...p,
+        metric: 'requests',
+        labels: { cell: other, worker_id: String(r.pods[0].workers[0].workerId) },
+      }))
     )
     expect(
       (

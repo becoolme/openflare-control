@@ -326,6 +326,96 @@ describe('MetricsStore', () => {
     expect(p60?.points[0]?.v).toBeNull()
   })
 
+  it('reads only samples at or after from, even inside the first aligned slot', () => {
+    const b = (le: string, ts: number, v: number) =>
+      counter({ worker_id: 'a', le }, ts, v, 'lat_bucket')
+    store.write('worker', [
+      counter({ worker_id: 'a' }, NOW - 4 * MIN, 7),
+      counter({ worker_id: 'a' }, NOW - 2 * MIN, 3),
+      b('0.1', NOW - 4 * MIN, 9),
+      counter({ worker_id: 'a' }, NOW - 4 * MIN, 9, 'lat_count'),
+      b('1', NOW - 2 * MIN, 1),
+      counter({ worker_id: 'a' }, NOW - 2 * MIN, 1, 'lat_count'),
+    ])
+    const from = NOW - 3 * MIN
+    const [s] = store.query('worker', { metric: 'requests', from, to: NOW, step: 5 * MIN })
+    expect(s?.points).toEqual([{ t: NOW - 5 * MIN, v: 3 }])
+    const [p50] = store.histogramQuantiles('worker', {
+      metric: 'lat',
+      from,
+      to: NOW,
+      step: 5 * MIN,
+      q: [0.5],
+    })
+    expect(p50?.points).toEqual([{ t: NOW - 5 * MIN, v: 1000 }])
+  })
+
+  it('histogram quantiles group by labels', () => {
+    const ts = NOW - 2 * MIN
+    const b = (worker_id: string, le: string, v: number) =>
+      counter({ worker_id, le }, ts, v, 'lat_bucket')
+    store.write('worker', [
+      b('a', '0.1', 4),
+      b('a', '1', 4),
+      b('b', '0.1', 0),
+      b('b', '5', 2),
+      counter({ worker_id: 'a' }, ts, 4, 'lat_count'),
+      counter({ worker_id: 'b' }, ts, 2, 'lat_count'),
+    ])
+    const out = store.histogramQuantiles('worker', {
+      metric: 'lat',
+      from: NOW - 5 * MIN,
+      to: NOW,
+      step: 5 * MIN,
+      q: [0.5],
+      groupBy: ['worker_id'],
+    })
+    expect(out).toEqual([
+      {
+        metric: 'lat',
+        labels: { worker_id: 'a', q: '0.5' },
+        points: [{ t: NOW - 5 * MIN, v: 100 }],
+      },
+      {
+        metric: 'lat',
+        labels: { worker_id: 'b', q: '0.5' },
+        points: [{ t: NOW - 5 * MIN, v: 5000 }],
+      },
+    ])
+  })
+
+  it('histogram quantiles drop bounds missing from a counted sample', () => {
+    // At t2 worker b counts requests but reports no finite bound, and at t1
+    // worker a and c disagree on every bound: nothing is comparable.
+    const t1 = NOW - 4 * MIN
+    const t2 = NOW - 2 * MIN
+    store.write('worker', [
+      counter({ worker_id: 'a', le: '0.1' }, t1, 4, 'lat_bucket'),
+      counter({ worker_id: 'c', le: '1' }, t1, 2, 'lat_bucket'),
+      counter({ worker_id: 'a' }, t1, 4, 'lat_count'),
+      counter({ worker_id: 'c' }, t1, 2, 'lat_count'),
+      counter({ worker_id: 'a', le: '0.1' }, t2, 4, 'lat_bucket'),
+      counter({ worker_id: 'a' }, t2, 4, 'lat_count'),
+      counter({ worker_id: 'b', le: '+Inf' }, t2, 3, 'lat_bucket'),
+      counter({ worker_id: 'b' }, t2, 3, 'lat_count'),
+      counter({ worker_id: 'z' }, t2, 0, 'lat_count'), // empty histograms count nothing
+    ])
+    const at = (from: number, to: number) =>
+      store.histogramQuantiles('worker', { metric: 'lat', from, to, step: 5 * MIN, q: [0.5] })[0]
+        ?.points[0]?.v
+    expect(at(t1, t1 + 1)).toBeNull()
+    expect(at(t2, t2 + 1)).toBeNull()
+    const a = store.histogramQuantiles('worker', {
+      metric: 'lat',
+      match: { worker_id: 'a' },
+      from: NOW - 5 * MIN,
+      to: NOW,
+      step: 5 * MIN,
+      q: [0.5],
+    })
+    expect(a[0]?.points[0]?.v).toBe(100)
+  })
+
   it('histogram quantiles on a rolled tier keep bounds with full count', () => {
     store.write('worker', [
       counter({ worker_id: 'a', le: '0.1' }, NOW - MIN, 1, 'lat_bucket'),

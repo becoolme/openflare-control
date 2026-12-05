@@ -235,7 +235,7 @@ export class MetricsStore {
     const { tier, step, slots } = this.plan(b, q.from, q.to, q.step)
     const series = this.findSeries(b, metrics, q.match ?? {})
     if (series.length === 0 || slots.length === 0) return []
-    const rows = this.rows(b, tier, series, slots[0] as number, q.to)
+    const rows = this.rows(b, tier, series, q.from, q.to)
     const bySeries = new Map<number, Row[]>()
     for (const row of rows) {
       const list = bySeries.get(row.series_id)
@@ -282,31 +282,54 @@ export class MetricsStore {
     const b = this.bucket(bucket)
     const { tier, step, slots } = this.plan(b, q.from, q.to, q.step)
     const match = q.match ?? {}
+    const groupBy = (q.groupBy ?? []).filter((key) => key !== 'le')
     const bucketSeries = this.findSeries(b, [`${q.metric}_bucket`], match)
     const countSeries = this.findSeries(b, [`${q.metric}_count`], match)
     const all = [...bucketSeries, ...countSeries]
-    const rows = all.length && slots.length ? this.rows(b, tier, all, slots[0] as number, q.to) : []
+    const rows = all.length && slots.length ? this.rows(b, tier, all, q.from, q.to) : []
 
+    /** Group key per series; with no groupBy every series is in group ''. */
+    const groups = new Map<string, Record<string, string>>()
+    if (groupBy.length === 0) groups.set('', {})
+    const groupOf = new Map<number, string>()
     const leOf = new Map<number, number>()
-    for (const s of bucketSeries) {
-      const le = Number((JSON.parse(s.labels) as Record<string, string>).le)
+    for (const s of all) {
+      const labels = JSON.parse(s.labels) as Record<string, string>
+      const picked: Record<string, string> = {}
+      for (const key of groupBy) if (key in labels) picked[key] = labels[key] as string
+      const key = groupBy.length ? canonical(picked) : ''
+      if (!groups.has(key)) groups.set(key, picked)
+      groupOf.set(s.id, key)
+      if (s.metric !== `${q.metric}_bucket`) continue
+      const le = Number(labels.le)
       if (Number.isFinite(le) && le >= 0) leOf.set(s.id, le)
     }
     const countIds = new Set(countSeries.map((s) => s.id))
-    /** Per slot: le -> (row ts -> samples covered), le -> sum, and _count total. */
+    /** Per group and slot: le -> (row ts -> samples covered), le -> sum, row ts ->
+     * samples with a nonzero _count (a lower bound on rolled rows), and _count total. */
     const perSlot = new Map<
-      number,
-      { cover: Map<number, Map<number, number>>; sums: Map<number, number>; total: number | null }
+      string,
+      {
+        cover: Map<number, Map<number, number>>
+        sums: Map<number, number>
+        counted: Map<number, number>
+        total: number | null
+      }
     >()
     for (const row of rows) {
       const t = Math.floor(row.ts / step) * step
-      let slot = perSlot.get(t)
+      const key = `${groupOf.get(row.series_id) ?? ''}\u0000${t}`
+      let slot = perSlot.get(key)
       if (!slot) {
-        slot = { cover: new Map(), sums: new Map(), total: null }
-        perSlot.set(t, slot)
+        slot = { cover: new Map(), sums: new Map(), counted: new Map(), total: null }
+        perSlot.set(key, slot)
       }
       if (countIds.has(row.series_id)) {
         slot.total = (slot.total ?? 0) + row.sum
+        // Every sample of a row with min > 0 counted requests; otherwise at
+        // least one did when max > 0. Empty histograms carry no bounds.
+        const counted = row.min > 0 ? row.count : row.max > 0 ? 1 : 0
+        slot.counted.set(row.ts, (slot.counted.get(row.ts) ?? 0) + counted)
         continue
       }
       const le = leOf.get(row.series_id)
@@ -317,11 +340,12 @@ export class MetricsStore {
       cover.set(row.ts, (cover.get(row.ts) ?? 0) + row.count)
     }
 
-    const cumulative = new Map<number, { bounds: Map<number, number>; total: number }>()
-    for (const [t, slot] of perSlot) {
+    const cumulative = new Map<string, { bounds: Map<number, number>; total: number }>()
+    for (const [key, slot] of perSlot) {
       // A bound is common when, at every sampled instant (raw) or window
-      // (rolled) in the slot, it covers as many samples as the fullest bound.
-      const fullest = new Map<number, number>()
+      // (rolled) in the slot, it covers as many samples as the fullest bound
+      // and as every sample that counted requests.
+      const fullest = new Map(slot.counted)
       for (const cover of slot.cover.values()) {
         for (const [ts, n] of cover) fullest.set(ts, Math.max(fullest.get(ts) ?? 0, n))
       }
@@ -337,17 +361,21 @@ export class MetricsStore {
         if (common) bounds.set(le, slot.sums.get(le) ?? 0)
       }
       const total = slot.total ?? Math.max(0, ...bounds.values())
-      cumulative.set(t, { bounds, total })
+      cumulative.set(key, { bounds, total })
     }
 
-    return q.q.map((quantile) => ({
-      metric: q.metric,
-      labels: { q: String(quantile) },
-      points: slots.map((t) => {
-        const c = cumulative.get(t)
-        return { t, v: c ? percentile(c.bounds, c.total, quantile) : null }
-      }),
-    }))
+    return [...groups.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .flatMap(([group, labels]) =>
+        q.q.map((quantile) => ({
+          metric: q.metric,
+          labels: { ...labels, q: String(quantile) },
+          points: slots.map((t) => {
+            const c = cumulative.get(`${group}\u0000${t}`)
+            return { t, v: c ? percentile(c.bounds, c.total, quantile) : null }
+          }),
+        }))
+      )
   }
 
   latestTs(bucket: BucketName, match: Record<string, string>): number | null {

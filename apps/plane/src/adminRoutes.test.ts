@@ -715,11 +715,16 @@ maybe('management API edges', () => {
         })
       ).status
     ).toBe(201)
-    await pool.query(
-      `insert into plane_cell_metrics (cell_id, sampled_at, window_ms, payload)
-       values ($1, now(), 1, '{}'::jsonb)`,
-      [cell]
-    )
+    const metrics = testMetricsStore()
+    const seriesOf = (c: string) =>
+      metrics.bucketNames().map((b) => metrics.latestTs(b, { cell: c }))
+    const point = { kind: 'gauge' as const, ts: Date.now(), value: 1 }
+    metrics.write('cell', [{ ...point, metric: 'hibernated_tenants', labels: { cell } }])
+    metrics.write('worker', [
+      { ...point, metric: 'inflight', labels: { cell, worker_id: `${team}:w` } },
+    ])
+    metrics.write('cell', [{ ...point, metric: 'hibernated_tenants', labels: { cell: 'other' } }])
+    expect(seriesOf(cell).filter((ts) => ts !== null)).toHaveLength(2)
     await pool.query(
       `insert into plane_cell_resources (cell_id, sampled_at, payload)
        values ($1, now(), '{}'::jsonb)
@@ -739,11 +744,12 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_k2_streams where cluster_id=$1) +
          (select count(*)::int from plane_r2_buckets where cluster_id=$1) +
          (select count(*)::int from plane_hyperdrives where cluster_id=$1) +
-         (select count(*)::int from plane_cell_metrics where cell_id=$1) +
          (select count(*)::int from plane_cell_resources where cell_id=$1) as n`,
       [cell]
     )
     expect(orphans.rows[0]!.n).toBe(0)
+    expect(seriesOf(cell).every((ts) => ts === null)).toBe(true)
+    expect(metrics.latestTs('cell', { cell: 'other' })).not.toBeNull()
 
     // Re-creating the same cell id starts with an empty catalog.
     expect((await call(app, 'POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)

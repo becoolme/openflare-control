@@ -172,11 +172,13 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_queues where cluster_id=$1', [cell])
       await client.query('delete from plane_k2_streams where cluster_id=$1', [cell])
       await client.query('delete from plane_pg_tenants where cluster_id=$1', [cell])
-      await client.query('delete from plane_cell_metrics where cell_id=$1', [cell])
       await client.query('delete from plane_cell_resources where cell_id=$1', [cell])
       const deleted = await client.query('delete from plane_cells where cell_id=$1', [cell])
       await client.query('commit')
       if (deleted.rowCount === 0) throw new VrtControlError(404, 'Cell not found')
+      // The metrics store is not transactional with Postgres: drop the cell's
+      // series once its catalog is gone.
+      for (const bucket of deps.metrics.bucketNames()) deps.metrics.deleteSeries(bucket, { cell })
       return c.json({ data: { deleted: true } })
     } catch (error) {
       await client.query('rollback')

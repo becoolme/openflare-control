@@ -3,12 +3,8 @@ import { resourceHistory } from '../resourceHistory.js'
 import { randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { VrtControlError } from 'openflare-control'
-import {
-  createMetricsAccumulator,
-  type CellReport,
-  type CellReportInstanceSet,
-  type CellReportResources,
-} from '../cellReport.js'
+import type { CellReportInstanceSet, CellReportResources } from '../cellReport.js'
+import { latestReportTs, metricsAggregateFromStore } from '../metrics/aggregate.js'
 import { type AdminDeps, rows, workerId } from './context.js'
 
 /** Reuse a bucket scan for a minute; a refresh (or a stale result) rescans. */
@@ -58,35 +54,17 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
   const windowFrom = (raw: string | null | undefined): number =>
     Math.min(Math.max(Math.trunc(Number(raw ?? '86400000')) || 86_400_000, 1000), 30 * 86_400_000)
 
-  const reportMetrics = async (cell: string, windowMs: number, worker?: string | null) => {
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin read only')
-      await client.query(
-        `declare metric_reports no scroll cursor for
-        select payload from plane_cell_metrics where cell_id=$1
-        and sampled_at between now()-($2::bigint * interval '1 millisecond') and now()
-        order by sampled_at`,
-        [cell, windowMs]
-      )
-      const accumulator = createMetricsAccumulator(windowMs, worker)
-      let observed = false
-      for (;;) {
-        const { rows } = await client.query<{ payload: CellReport }>(
-          'fetch forward 16 from metric_reports'
-        )
-        for (const row of rows) accumulator.add(row.payload)
-        observed ||= rows.length > 0
-        if (rows.length < 16) break
-      }
-      await client.query('commit')
-      return observed ? accumulator.finish() : null
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
+  /** Null when the cell sent no report with pods inside the window. */
+  const reportMetrics = (cell: string, windowMs: number, worker?: string | null) => {
+    const untilMs = Date.now()
+    // The window includes both ends; the store reads [from, to).
+    const range = { cell, from: untilMs - windowMs, to: untilMs + 1 }
+    if (latestReportTs(deps.metrics, range.cell, range.from, range.to) === null) return null
+    const aggregate = metricsAggregateFromStore(deps.metrics, {
+      ...range,
+      ...(worker ? { workerId: worker } : {}),
+    })
+    return { ...aggregate, windowMs }
   }
 
   const loadResources = async (
@@ -106,7 +84,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
 
   const metrics = async (cell: string, worker?: string | null, window?: string | null) => {
     const windowMs = windowFrom(window)
-    const recorded = await reportMetrics(cell, windowMs, worker)
+    const recorded = reportMetrics(cell, windowMs, worker)
     if (recorded) return recorded
     // Older cells before the report channel existed: logs are the only
     // source of request/error counts.
@@ -196,13 +174,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const metric = c.req.query('metric') ?? 'traffic'
     if (metric === 'latency')
       return c.json({
-        data: await workerLatencySeries(
-          deps.pool,
-          cellId,
-          workerId(teamId, name),
-          windowMs,
-          stepMs
-        ),
+        data: workerLatencySeries(deps.metrics, cellId, workerId(teamId, name), windowMs, stepMs),
       })
     if (metric !== 'traffic') throw new VrtControlError(400, 'metric must be traffic or latency')
     const samples = await rows(
@@ -263,7 +235,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     if (c.req.query('history') !== undefined)
       return c.json({
         data: await resourceHistory(
-          deps.pool,
+          deps,
           cell,
           'd1',
           id,
@@ -323,7 +295,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     if (c.req.query('history') !== undefined)
       return c.json({
         data: await resourceHistory(
-          deps.pool,
+          deps,
           cell,
           'r2',
           String(bucket.bucket_id),
@@ -456,7 +428,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     if (c.req.query('history') !== undefined)
       return c.json({
         data: await resourceHistory(
-          deps.pool,
+          deps,
           cell,
           'queue',
           id,
@@ -526,10 +498,11 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       if (c.req.query('history') !== undefined)
         return c.json({
           data: await resourceHistory(
-            deps.pool,
+            deps,
             cell,
             'workflow',
-            String(workflow.workflow_id),
+            // Resource series are keyed by execution Worker and workflow name.
+            `${String(workflow.service_worker_id ?? id)}/${workflowName}`,
             workflow.created_at as Date,
             c.req.query('history')!
           ),
@@ -580,7 +553,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const owner = c.req.query('workerId') ?? null
     const declared = await rows(
       deps,
-      `select w.id,c.unique_key,c.created_at
+      `select w.id,c.created_at
          from plane_workers w
          join plane_do_classes c on c.worker_id = w.id
         where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)
@@ -595,10 +568,11 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       const cls = declared[0]!
       return c.json({
         data: await resourceHistory(
-          deps.pool,
+          deps,
           cell,
           'do',
-          String(cls.unique_key),
+          // Resource series are keyed by owning Worker and class name.
+          `${String(cls.id)}/${className}`,
           cls.created_at as Date,
           c.req.query('history')!
         ),

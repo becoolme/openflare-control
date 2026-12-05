@@ -288,10 +288,6 @@ maybe('meter ingest e2e', () => {
       used: '9007199254741002',
       status: null,
     })
-    await pool.query(
-      "update plane_cell_metrics set created_at=now()-interval '400 days' where cell_id=$1 and sampled_at=$2",
-      [cell, new Date(start)]
-    )
     expect((await api('POST', 'maintenance/prune', { metricsRetentionDays: 365 })).status).toBe(200)
     expect(
       (await pool.query('select cpu_ms from plane_team_cpu_usage where team_id=$1', [team])).rows

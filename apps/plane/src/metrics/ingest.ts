@@ -145,11 +145,14 @@ function cellPoints(report: CellReport): Point[] {
 }
 
 /** Resource ids: d1/queue use the catalog id the report keys them by; DO and
- * workflow entries are `<owner worker id>/<name>`. */
+ * workflow entries are `<owner worker id>/<name>`. Each gauge carries its
+ * observation time (a DO/workflow set has its own `sampledAtMs`), which the
+ * history API returns as `sampledAtMs`. */
 function resourcePoints(report: CellReport): Point[] {
   if (!report.resources) return []
-  const out = new Points(report.sampledAtMs)
+  const points: Point[] = []
   for (const o of observations(report.resources)) {
+    const out = new Points(o.ms)
     const labels = {
       cell: report.cellId,
       kind: o.kind,
@@ -157,8 +160,9 @@ function resourcePoints(report: CellReport): Point[] {
     }
     for (const [metric, value] of Object.entries(o.values)) out.add(metric, 'gauge', labels, value)
     out.add('partial', 'gauge', labels, o.partial ? 1 : 0)
+    points.push(...out.points)
   }
-  return out.points
+  return points
 }
 
 function hostPoints(report: CellReport): Point[] {

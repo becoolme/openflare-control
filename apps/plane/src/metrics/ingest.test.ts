@@ -293,6 +293,34 @@ describe('reportToPoints', () => {
     expect(find(res, 'partial', { kind: 'do', id: 'team:api/Other' })[0]?.value).toBe(0)
     expect(find(res, 'instances', { kind: 'do', id: 'team:api/Counter' })[0]?.value).toBe(3)
   })
+
+  it('stamps resource gauges with the observation time', () => {
+    const out = reportToPoints(
+      report({
+        resources: {
+          sampledAtMs: TS - 5,
+          d1: {},
+          queues: {},
+          workflows: {},
+          durableObjects: {
+            'team:api': {
+              Counter: {
+                declared: true,
+                instances: [],
+                instanceCount: 1,
+                storageBytes: 1,
+                truncated: false,
+                sampledAtMs: TS - 42,
+              },
+            },
+          },
+          errors: [],
+        },
+      })
+    )
+    const res = bucket(out, 'resource')
+    expect(new Set(res.map((p) => p.ts))).toEqual(new Set([TS - 42]))
+  })
 })
 
 describe('cellReportSchema host/containers', () => {

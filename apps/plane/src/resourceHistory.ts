@@ -131,8 +131,65 @@ const r2Scans = `select
   and jsonb_typeof(result->'sizeBytes')='number' and result->'sizeBytes' between '0'::jsonb and '9007199254740991'::jsonb
   and (result->>'objects') ~ '^[0-9]+$' and (result->>'sizeBytes') ~ '^[0-9]+$'`
 
+/** Value keys per kind, in the shape `observations` reports them. */
+const valueKeys: Record<Exclude<Kind, 'r2'>, string[]> = {
+  d1: ['sizeBytes', 'pageCount', 'pageSize', 'tableCount', 'indexCount'],
+  queue: [
+    'backlog',
+    'backlogBytes',
+    'visible',
+    'inFlight',
+    'delayed',
+    'deadLetterDepth',
+    'oldestMessageAgeMs',
+  ],
+  do: ['instances', 'storageBytes'],
+  workflow: ['instances', 'storageBytes'],
+}
+
+interface Sample {
+  sampled_ms: number
+  values: Values
+  partial: boolean
+}
+
+/** Newest observation per slot from the resource bucket. Every observation
+ * writes `partial`; a value stored at another instant (or not at all, as a
+ * negative queue gauge) was null in that observation. */
+function storedSamples(
+  metrics: MetricsStore,
+  cell: string,
+  kind: Exclude<Kind, 'r2'>,
+  id: string,
+  from: number,
+  to: number,
+  step: number
+): Sample[] {
+  const keys = valueKeys[kind]
+  const series = metrics.query('resource', {
+    metric: [...keys, 'partial'],
+    match: { cell, kind, id },
+    from,
+    to,
+    step,
+    agg: 'last',
+  })
+  const byMetric = new Map(series.map((s) => [s.metric, new Map(s.points.map((p) => [p.t, p]))]))
+  const samples: Sample[] = []
+  for (const p of byMetric.get('partial')?.values() ?? []) {
+    if (p.v === null || p.lastTs === undefined) continue
+    const values: Values = {}
+    for (const key of keys) {
+      const point = byMetric.get(key)?.get(p.t)
+      values[key] = point && point.lastTs === p.lastTs ? point.v : null
+    }
+    samples.push({ sampled_ms: p.lastTs, values, partial: p.v === 1 })
+  }
+  return samples
+}
+
 export async function resourceHistory(
-  pool: Pool,
+  deps: { pool: Pool; metrics: MetricsStore },
   cell: string,
   kind: Kind,
   id: string,
@@ -143,25 +200,22 @@ export async function resourceHistory(
   if (!range) throw new VrtControlError(400, 'history must be 1h, 24h or 7d')
   const untilMs = Date.now()
   const sinceMs = untilMs - range.window
-  const source =
+  // Samples from before the resource existed belong to an earlier resource
+  // with the same id.
+  const fromMs = Math.max(new Date(createdAt).getTime(), sinceMs)
+  const rows: Sample[] =
     kind === 'r2'
-      ? r2Scans
-      : `select sampled_ms,values,partial from plane_resource_history
-    where cell_id=$1 and resource_id=$2 and kind=$6 and bucket_ms >= ($3::bigint/${fiveMinutes})*${fiveMinutes} and bucket_ms <= $4`
-  const args: (string | number)[] = [
-    cell,
-    id,
-    Math.max(new Date(createdAt).getTime(), sinceMs),
-    untilMs,
-    range.step,
-  ]
-  if (kind !== 'r2') args.push(kind)
-  const { rows } = await pool.query(
-    `select distinct on (slot) (sampled_ms/$5::bigint)*$5 as slot,sampled_ms,values,partial
-    from (${source}) s where sampled_ms between $3::bigint and $4::bigint order by slot,sampled_ms desc`,
-    args
+      ? (
+          await deps.pool.query(
+            `select distinct on (slot) (sampled_ms/$5::bigint)*$5 as slot,sampled_ms,values,partial
+            from (${r2Scans}) s where sampled_ms between $3::bigint and $4::bigint order by slot,sampled_ms desc`,
+            [cell, id, fromMs, untilMs, range.step]
+          )
+        ).rows
+      : storedSamples(deps.metrics, cell, kind, id, fromMs, untilMs + 1, range.step)
+  const samples = new Map(
+    rows.map((r) => [Math.floor(Number(r.sampled_ms) / range.step) * range.step, r])
   )
-  const samples = new Map(rows.map((r) => [Number(r.slot), r]))
   const points = []
   for (
     let startMs = Math.floor(sinceMs / range.step) * range.step;
