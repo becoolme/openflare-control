@@ -1275,3 +1275,39 @@ do $$ begin
   end if;
 end $$;
 create index if not exists plane_hostnames_container on plane_hostnames(container_id) where container_id is not null;
+
+-- Standalone container runtime state as the cell's vrt-container-runner
+-- reports it (design §4.7: runner status.json -> cell-controller ->
+-- POST /api/internal/clusters/:id/vrt/containers/status). Observational only:
+-- every push is a full snapshot of the cell, so rows absent from the latest
+-- push are dropped. `observed_at` orders pushes (an older one is ignored).
+create table if not exists plane_cell_container_status (
+  cluster_id text primary key,
+  revision bigint not null,
+  assignment_error text,
+  observed_at timestamptz not null,
+  received_at timestamptz not null default now()
+);
+create table if not exists plane_container_runtime (
+  container_id text primary key references plane_containers(container_id) on delete cascade,
+  cluster_id text not null,
+  deployment_id text not null,
+  desired_replicas integer not null,
+  ready_replicas integer not null,
+  error text,
+  observed_at timestamptz not null
+);
+create index if not exists plane_container_runtime_cell on plane_container_runtime(cluster_id);
+create table if not exists plane_container_instances (
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  instance_id text not null,
+  cluster_id text not null,
+  deployment_id text not null,
+  state text not null,
+  restarts integer not null default 0,
+  started_at timestamptz,
+  last_exit integer,
+  observed_at timestamptz not null,
+  primary key (container_id, instance_id)
+);
+create index if not exists plane_container_instances_cell on plane_container_instances(cluster_id);

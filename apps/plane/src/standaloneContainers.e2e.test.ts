@@ -288,6 +288,106 @@ maybe('standalone containers e2e', () => {
     )
   })
 
+  it('ingests runner status as a full per-cell snapshot', async () => {
+    const shop = (await call('GET', `${base}/shop`)).body.data.container
+    expect(shop.runtime).toBeNull()
+    const path = `/api/internal/clusters/${cell}/vrt/containers/status`
+    const entry = (extra: Record<string, unknown> = {}) => ({
+      tenantId: team,
+      containerId: shop.containerId,
+      deploymentId: shop.activeDeploymentId,
+      desiredReplicas: 1,
+      readyReplicas: 1,
+      instances: [
+        {
+          id: 'ofc-shop-0',
+          deploymentId: shop.activeDeploymentId,
+          state: 'ready',
+          restarts: 2,
+          startedAt: 1_700_000_000,
+        },
+      ],
+      ...extra,
+    })
+    const now = Date.now()
+    const push = await call('POST', path, {
+      observedAtMs: now,
+      revision: 9,
+      containers: [
+        entry(),
+        // Another tenant naming our container, and an unknown container: ignored.
+        entry({ tenantId: 'someone-else' }),
+        entry({ containerId: 'ctr_unknown' }),
+      ],
+    })
+    expect(push.status).toBe(200)
+    expect(push.body.data).toEqual({ stored: true, accepted: 1, ignored: 2 })
+
+    const got = (await call('GET', `${base}/shop`)).body.data.container.runtime
+    expect(got).toMatchObject({
+      deploymentId: shop.activeDeploymentId,
+      desiredReplicas: 1,
+      readyReplicas: 1,
+      error: null,
+      instances: [
+        {
+          id: 'ofc-shop-0',
+          state: 'ready',
+          restarts: 2,
+          startedAt: new Date(1_700_000_000_000).toISOString(),
+          lastExit: null,
+        },
+      ],
+    })
+    const listed = await call('GET', `/api/v1/cells/${cell}/containers?kind=standalone`)
+    expect(listed.body.data.containers.find((x: any) => x.name === 'shop').runtime).toMatchObject({
+      readyReplicas: 1,
+    })
+
+    // An older push is acknowledged but changes nothing.
+    const stale = await call('POST', path, {
+      observedAtMs: now - 1000,
+      revision: 8,
+      containers: [],
+    })
+    expect(stale.body.data.stored).toBe(false)
+    expect((await call('GET', `${base}/shop`)).body.data.container.runtime).not.toBeNull()
+
+    // A newer push replaces the state: crash-looping, then gone.
+    await call('POST', path, {
+      observedAtMs: now + 1000,
+      revision: 9,
+      containers: [
+        entry({
+          readyReplicas: 0,
+          error: 'container exited',
+          instances: [
+            {
+              id: 'ofc-shop-0',
+              deploymentId: shop.activeDeploymentId,
+              state: 'backoff',
+              restarts: 3,
+              lastExit: 137,
+            },
+          ],
+        }),
+      ],
+    })
+    const crashed = (await call('GET', `${base}/shop`)).body.data.container.runtime
+    expect(crashed).toMatchObject({ readyReplicas: 0, error: 'container exited' })
+    expect(crashed.instances).toEqual([
+      expect.objectContaining({ state: 'backoff', lastExit: 137, startedAt: null }),
+    ])
+    await call('POST', path, { observedAtMs: now + 2000, revision: 10, containers: [] })
+    expect((await call('GET', `${base}/shop`)).body.data.container.runtime).toBeNull()
+
+    // Bad token and malformed bodies are refused.
+    expect((await call('POST', path, { observedAtMs: now }, 'Bearer nope')).status).toBe(401)
+    expect(
+      (await call('POST', path, { observedAtMs: now + 3000, revision: 1, containers: 'x' })).status
+    ).toBe(400)
+  })
+
   it('applies API-key scopes and member roles', async () => {
     const key = async (scopes: string[]) => {
       const res = await call('POST', '/api/v1/api-keys', { label: `k-${scopes.join('-')}`, scopes })
