@@ -82,75 +82,72 @@ async function deploy() {
 }
 </script>
 <template>
-  <section class="member-worker">
-    <div class="pnl-acts"
-      ><UiButton size="sm" :disabled="pending" @click="refresh()">Refresh activity</UiButton></div
-    >
-    <p v-if="error" role="alert">{{ error.message }}</p>
-    <template v-else-if="data"
-      ><p class="pnl-note"
-        ><UiNum :value="data.metrics.requests" /> requests ·
-        <UiNum :value="data.metrics.errors" /> errors · last
-        {{ data.metrics.windowMs / 60000 }} min</p
+  <section class="card pnl" aria-label="Worker activity">
+    <div class="pnl-h">
+      <div class="pnl-hd">
+        <h2 class="pnl-t">Recent activity</h2>
+        <p v-if="data" class="pnl-sub"
+          ><UiNum :value="data.metrics.requests" /> requests ·
+          <UiNum :value="data.metrics.errors" /> errors · last
+          {{ data.metrics.windowMs / 60000 }} min</p
+        >
+      </div>
+      <div class="pnl-acts"
+        ><UiButton size="sm" :disabled="pending" @click="refresh()"
+          ><UiIcon name="redo" :size="12" /> Refresh activity</UiButton
+        ></div
       >
-      <h2 class="pnl-t">Recent logs</h2
+    </div>
+    <UiBanner v-if="error" tone="err" icon="warn">{{ error.message }}</UiBanner>
+    <template v-else-if="data"
       ><p v-if="!data.logs.length" class="pnl-empty">No log entries</p>
       <table v-else class="tbl"
         ><thead
-          ><tr><th>Time</th><th>Message</th></tr></thead
+          ><tr><th style="width: 200px">Time</th><th>Message</th></tr></thead
         ><tbody
           ><tr v-for="entry in data.logs" :key="entry.id"
-            ><td>{{ new Date(entry.tsMs).toLocaleString() }}</td
+            ><td class="mono">{{ new Date(entry.tsMs).toLocaleString() }}</td
             ><td>{{ entry.message }}</td></tr
           ></tbody
         ></table
       ></template
     >
-    <template v-if="role === 'deployer'"
-      ><div class="pnl-h">
-        <h2 class="pnl-t">Source</h2>
-        <div class="pnl-acts"
-          ><UiButton size="sm" :disabled="busy || uploading" @click="edit()"
-            >Open source editor</UiButton
-          ></div
-        >
-      </div>
-      <fieldset v-if="modules.length" class="pnl-form mw-editor" :disabled="busy || uploading"
-        ><label class="control-field"
-          >Module
-          <UiSelect v-model="file"
-            ><option v-for="m in modules" :key="m.name">{{ m.name }}</option></UiSelect
-          ></label
-        >
-        <label v-if="active && 'text' in active" class="control-field"
-          >Source <textarea v-model="active.text" rows="12" spellcheck="false" />
-        </label>
-        <WorkerModules
-          v-model="modules"
-          v-model:main="main"
-          v-model:selected="file"
-          v-model:loading="uploading"
-        />
-        <div class="pnl-acts mw-submit"
-          ><UiButton variant="primary" @click="deploy()">Publish source</UiButton></div
-        ></fieldset
+  </section>
+  <section v-if="role === 'deployer'" class="card pnl" aria-label="Worker source">
+    <div class="pnl-h">
+      <h2 class="pnl-t">Source</h2>
+      <div class="pnl-acts"
+        ><UiButton size="sm" :disabled="busy || uploading" @click="edit()"
+          >Open source editor</UiButton
+        ></div
       >
-      <p v-if="failure" role="alert">{{ failure }}</p><p
-        v-if="result"
-        class="pnl-note"
-        role="status"
-        >{{ result }}</p
+    </div>
+    <fieldset v-if="modules.length" class="pnl-form mw-editor" :disabled="busy || uploading"
+      ><label class="control-field"
+        >Module
+        <UiSelect v-model="file"
+          ><option v-for="m in modules" :key="m.name">{{ m.name }}</option></UiSelect
+        ></label
       >
-    </template>
+      <label v-if="active && 'text' in active" class="control-field"
+        >Source <textarea v-model="active.text" rows="12" spellcheck="false" />
+      </label>
+      <WorkerModules
+        v-model="modules"
+        v-model:main="main"
+        v-model:selected="file"
+        v-model:loading="uploading"
+      />
+      <div class="pnl-form-acts"
+        ><UiButton variant="primary" @click="deploy()">Publish source</UiButton></div
+      ></fieldset
+    >
+    <p v-else class="pnl-empty">Open the source editor to load the active modules.</p>
+    <UiBanner v-if="failure" tone="err" icon="warn" role="alert">{{ failure }}</UiBanner>
+    <p v-if="result" class="pnl-note" role="status">{{ result }}</p>
   </section>
 </template>
 <style scoped>
-.member-worker {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 .mw-editor {
   display: grid;
   gap: 12px;
@@ -160,10 +157,6 @@ async function deploy() {
 .mw-editor select,
 .mw-editor textarea {
   width: 100%;
-}
-.mw-submit {
-  margin-left: 0;
-  justify-content: flex-end;
 }
 textarea {
   display: block;

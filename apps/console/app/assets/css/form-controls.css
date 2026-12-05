@@ -297,6 +297,152 @@ details.card[open] > summary {
 .btn.danger {
   color: var(--err);
 }
+/* Page header: eyebrow, title and description left, primary actions right. */
+.pg-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.pg-head > :first-child {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+.pg-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* Header strip of a zero-padding card (title, count, actions right). */
+.card-h {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--b1);
+}
+.card-h > .sec-t {
+  font-size: 14px;
+}
+.card-h-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.card-b {
+  padding: 14px 16px;
+}
+/* Header with a title and a description stacked on the left. */
+.pnl-hd {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+p.pnl-sub {
+  margin: 0;
+  max-width: 760px;
+  line-height: 1.5;
+}
+/* Multi-field inline form: a two-column grid of stacked labels with the
+   actions in a footer row, right-aligned like a dialog. */
+.pnl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 14px;
+}
+.pnl-grid > .span-all {
+  grid-column: 1 / -1;
+}
+.pnl-grid .control-field > :is(input, select, textarea, .ui-select) {
+  width: 100%;
+  min-width: 0;
+}
+.pnl-form-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pnl-form-acts > [role='alert'] {
+  margin-right: auto;
+  font-size: 12.5px;
+}
+
+/* Filter toolbar below a card header: one row of equal-height controls that
+   wraps cleanly; .tbar-q grows, .tbar-end pins trailing controls right. */
+.tbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--b1);
+}
+.tbar-q {
+  flex: 1 1 200px;
+}
+.tbar-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tbar-end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+/* Input with a caption inside its box ("From ▢"). */
+.inp-grp {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding-left: 10px;
+  border: 1px solid var(--b-input, var(--b2));
+  border-radius: 8px;
+  background: var(--s1);
+  color: var(--t3);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.inp-grp > input {
+  min-height: 30px;
+  border: 0;
+  background: transparent;
+}
+.inp-grp > input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.inp-grp:focus-within {
+  border-color: var(--t3);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+/* Inline checkbox with its caption, sized to sit in a toolbar. */
+.chk-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t2);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+.chk-inline > input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.chk-inline:has(> input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 
 /* ── Skeleton placeholders (UiSkeleton / UiSkeletonRows / UiSkeletonPage) ── */
 .sr-only {
