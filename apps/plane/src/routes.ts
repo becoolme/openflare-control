@@ -1046,7 +1046,9 @@ export function createApp(deps: AppDeps): Hono {
           try {
             await tx.query('begin')
             const r = await tx.query(
-              `update plane_cell_ops set status=$1, result=$2, error=$3
+              `update plane_cell_ops
+                 set status=$1, result=$2, error=$3,
+                   payload=case when kind='BROWSER_RUN' then payload-'token' else payload end
               where cell_id=$4 and seq=$5 and status='PENDING'
               returning id, kind, payload, resource_key`,
               [

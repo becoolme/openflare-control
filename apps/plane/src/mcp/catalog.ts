@@ -51,6 +51,7 @@ const STATIC_TAGS = new Set([
   'assets',
   'backup-destinations',
   'backups',
+  'browser-run',
   'bundles',
   'cache',
   'cells',

@@ -1,3 +1,24 @@
+## Unreleased
+
+### Added
+
+- Browser Run control-plane support: cell capability inventory, immutable
+  singleton `BROWSER` binding management, a per-team system runner, and
+  authenticated `content`/`screenshot`/`pdf` quick actions over the pinned
+  runtime `BROWSER_RUN` bridge. Adds `browser-run` API-key scopes and a
+  capability-gated console page.
+
+### Security
+
+- Browser quick-action tokens are encrypted secrets, never plaintext vars or
+  API-response payloads; terminal-op acknowledgement strips the token from the
+  durable op payload. Quick-action execution has a dedicated
+  `browser-run:write` authorization boundary and is not accepted through the
+  generic cell-op submission route.
+- The unauthenticated browser session probe from the orphaned prototype was
+  not carried forward because it would expose browser-session control on a
+  public Worker hostname.
+
 # Changelog
 
 ## 2026-12-05 — unreleased: metrics move to a SQLite store

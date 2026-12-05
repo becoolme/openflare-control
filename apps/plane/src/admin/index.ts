@@ -37,6 +37,7 @@ import { registerWorkers } from './workers.js'
 import { registerGitDeployments } from './gitDeployments.js'
 import { registerEdge } from './edge.js'
 import { registerBackups } from './backups.js'
+import { registerBrowserRun } from './browserRun.js'
 import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
 import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
 
@@ -89,6 +90,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerTeams(app, normalizedDeps)
   registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)
+  registerBrowserRun(app, normalizedDeps)
   registerCronRun(app, normalizedDeps)
   registerWorkerTokens(app, normalizedDeps)
   registerEnvironments(app, normalizedDeps)

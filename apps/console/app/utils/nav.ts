@@ -38,6 +38,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { key: 'Workers', label: 'Workers', to: '/workers' },
       { key: 'Workflows', label: 'Workflows', to: '/workflows' },
+      { key: 'BrowserRun', label: 'Browser Run', to: '/browser-run', requires: 'browser' },
       {
         key: 'Containers',
         label: 'Containers',

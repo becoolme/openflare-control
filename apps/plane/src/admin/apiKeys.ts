@@ -61,6 +61,7 @@ export const API_KEY_RESOURCES = [
   'assets',
   'projects',
   'containers',
+  'browser-run',
 ] as const
 
 const scopeShape = z
@@ -135,6 +136,8 @@ export function opScope(input: OpAuthorizationInput): string | null {
       return 'workflows:write'
     case 'CRON_RUN':
       return 'workers:write'
+    case 'BROWSER_RUN':
+      return 'browser-run:write'
     case 'CACHE_PURGE':
       return 'teams:write'
     case 'AE_QUERY':
@@ -178,6 +181,8 @@ const CELL_OP_LEDGER_SCOPES = [
   'workflows:write',
   'workers:read',
   'workers:write',
+  'browser-run:read',
+  'browser-run:write',
   'teams:write',
   'cells:read',
   'cells:write',
