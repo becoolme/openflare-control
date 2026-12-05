@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -34,6 +35,7 @@ maybe('cell report e2e', () => {
   let pool: Pool
   let store: ReturnType<typeof createPlaneStore>
   let app: ReturnType<typeof createApp>
+  const metricsStore = testMetricsStore()
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `report-${suffix}`
   const provisionCellToken = async (cellId: string) => {
@@ -65,6 +67,7 @@ maybe('cell report e2e', () => {
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
       signing: resolvePlaneSigningKey('cell-report-signing-secret-0123456789abcdef'),
+      metrics: metricsStore,
     })
     await provisionCellToken(cell)
   })
@@ -241,12 +244,26 @@ maybe('cell report e2e', () => {
     const retried = await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, report)
     expect(retried.status).toBe(200)
     expect(retried.body.data).toMatchObject({ stored: false, duplicate: true })
-    const storedRow = await pool.query(
-      'select payload from plane_cell_metrics where cell_id=$1 and sampled_at=$2',
-      [cell, new Date(report.sampledAtMs)]
+    // Billing CPU lands once in Postgres; metrics never touch the legacy tables.
+    const cpuRows = await pool.query(
+      'select cpu_ms from plane_team_cpu_usage where team_id=$1 and cell_id=$2',
+      [team, cell]
     )
-    expect(storedRow.rows[0]?.payload.resources).toBeUndefined()
-    expect(storedRow.rows[0]?.payload.pods).toHaveLength(1)
+    expect(cpuRows.rows.map((r) => Number(r.cpu_ms))).toEqual([250])
+    for (const table of ['plane_cell_metrics', 'plane_resource_history']) {
+      const { rows } = await pool.query(
+        `select count(*)::int as n from ${table} where cell_id=$1`,
+        [cell]
+      )
+      expect(rows[0].n).toBe(0)
+    }
+    const snapshot = await pool.query(
+      'select sampled_at,payload from plane_cell_resources where cell_id=$1',
+      [cell]
+    )
+    expect(snapshot.rows[0]?.sampled_at.getTime()).toBe(report.resources.sampledAtMs)
+    expect(Object.keys(snapshot.rows[0]?.payload.d1)).toEqual([databaseId])
+    expect(metricsStore.latestTs('worker', { cell, worker_id: workerId })).toBe(report.sampledAtMs)
 
     // Cell metrics: deltas + CPU + cold starts + latency.
     const metrics = await call('GET', `${base}/metrics`)

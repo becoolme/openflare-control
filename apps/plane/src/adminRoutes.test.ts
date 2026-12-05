@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { MemoryAssetStore } from './assetStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -73,6 +74,7 @@ maybe('management API edges', () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     const deps = {
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new MemoryBundles(),
@@ -1082,6 +1084,7 @@ maybe('management API edges', () => {
       }
     }
     const failApp = createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new MemoryBundles(),

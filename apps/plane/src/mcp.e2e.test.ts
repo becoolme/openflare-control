@@ -8,6 +8,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { McpOauthConfig } from './mcp/oauth.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const databaseUrl = process.env.DATABASE_URL
 const maybe = databaseUrl ? describe : describe.skip
@@ -50,6 +51,7 @@ maybe('MCP OAuth and meta-tools', () => {
 
   const createTestApp = (mcpOverrides: Partial<McpOauthConfig> = {}) =>
     createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new MemoryBundles(),

@@ -12,6 +12,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -56,6 +57,7 @@ maybe('projects and environments e2e', () => {
     schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8')
     await pool.query(schema)
     app = createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new NoBundles(),

@@ -1275,3 +1275,12 @@ do $$ begin
   end if;
 end $$;
 create index if not exists plane_hostnames_container on plane_hostnames(container_id) where container_id is not null;
+
+-- Metrics moved to the SQLite metrics store: plane_cell_metrics no longer
+-- receives reports. Archive the tenant CPU still held only in its raw rows
+-- (idempotent; old rows are kept for rollback until a later drop).
+insert into plane_team_cpu_usage(team_id,sampled_at,cell_id,cpu_ms)
+select t.team_id,r.sampled_at,r.cell_id,s.cpu_ms from plane_cell_metrics r
+cross join lateral plane_usage_report_cpu(r.payload) s
+join plane_teams t on t.team_id=s.team_id and r.sampled_at>=t.created_at
+order by t.team_id,r.sampled_at,r.cell_id on conflict do nothing;

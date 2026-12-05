@@ -11,6 +11,9 @@ import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
+import { MetricsStore } from './metrics/store.js'
+import { bucketDefaults } from './metrics/config.js'
+import type { BucketName } from './metrics/types.js'
 
 function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
   const enabled = process.env.PLANE_MCP_ENABLED !== '0'
@@ -172,7 +175,13 @@ const secretsKey = requireEnvSecret('PLANE_SECRETS_KEY')
 if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
+// Temporary wiring; Task 5 replaces this with `openMetrics` (maintenance timer).
+const metrics = new MetricsStore(env('PLANE_METRICS_DIR', './data/metrics'))
+for (const [name, opts] of Object.entries(bucketDefaults(process.env))) {
+  metrics.registerBucket(name as BucketName, opts)
+}
 const app = createApp({
+  metrics,
   // Preserve an explicit empty string as invalid input instead of silently
   // disabling managed ingress; composition-time validation rejects it.
   defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN,
