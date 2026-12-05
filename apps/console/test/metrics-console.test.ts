@@ -1,0 +1,308 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import MetricAlertBanner from '~/components/MetricAlertBanner.vue'
+import MetricChart from '~/components/MetricChart.vue'
+import MetricRangePicker from '~/components/MetricRangePicker.vue'
+import NavIcon from '~/components/ui/NavIcon.vue'
+import HostsPage from '~/pages/hosts.vue'
+import ContainerMetricsPage from '~/pages/containers/s/[name]/metrics.vue'
+import { NAV_FOOTER, NAV_GROUPS } from '~/utils/nav'
+import { METRIC_RANGES } from '~/utils/metricRanges'
+import { NAV_ICONS } from '~/utils/icons'
+
+enableAutoUnmount(afterEach)
+
+// The page tests read what the real chart draws.
+const global = { components: { MetricChart, MetricRangePicker } }
+
+vi.stubGlobal('computed', computed)
+vi.stubGlobal('ref', ref)
+vi.stubGlobal('watch', watch)
+vi.stubGlobal('onMounted', onMounted)
+vi.stubGlobal('onBeforeUnmount', onBeforeUnmount)
+vi.stubGlobal('definePageMeta', () => undefined)
+
+const metricAlerts = vi.fn()
+const hostMetrics = vi.fn()
+const containerMetrics = vi.fn()
+vi.stubGlobal('metricAlerts', metricAlerts)
+vi.stubGlobal('hostMetrics', hostMetrics)
+vi.stubGlobal('containerMetrics', containerMetrics)
+vi.stubGlobal('useRoute', () => ({ params: { name: 'api' }, query: { team: 'team-1' } }))
+const activeCell = ref<string | null>('cell-1')
+vi.stubGlobal('useCellSelection', () => ({ activeCell }))
+// The container's team as the shared container state resolved it.
+const teamId = ref('team-1')
+vi.stubGlobal('useStandaloneContainer', () => ({ teamId }))
+
+const NOW = Date.UTC(2026, 11, 5, 12, 0, 0)
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(NOW)
+  metricAlerts.mockReset()
+  hostMetrics.mockReset()
+  containerMetrics.mockReset()
+  activeCell.value = 'cell-1'
+  teamId.value = 'team-1'
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+const alert = (rule: string, subject: string, startedAt = NOW) => ({
+  rule,
+  subject,
+  teamId: null,
+  state: 'firing' as const,
+  startedAt,
+  detail: {},
+})
+
+describe('MetricAlertBanner', () => {
+  it('shows the firing count and the first summary, expanding to the list on click', async () => {
+    metricAlerts.mockResolvedValue({
+      alerts: [alert('disk_full', 'node-a'), alert('cell_silent', 'cell-9')],
+    })
+    const w = mount(MetricAlertBanner)
+    await flushPromises()
+    expect(metricAlerts).toHaveBeenCalledWith('firing')
+    const bar = w.get('[data-alert-banner]')
+    expect(bar.text()).toContain('2')
+    expect(bar.text()).toContain('disk_full')
+    expect(bar.text()).toContain('node-a')
+    expect(w.find('[data-alert-list]').exists()).toBe(false)
+    await w.get('[data-alert-toggle]').trigger('click')
+    const items = w.findAll('[data-alert-item]')
+    expect(items).toHaveLength(2)
+    expect(items[1]!.text()).toContain('cell-9')
+  })
+
+  it('renders nothing without firing alerts', async () => {
+    metricAlerts.mockResolvedValue({ alerts: [] })
+    const w = mount(MetricAlertBanner)
+    await flushPromises()
+    expect(w.find('[data-alert-banner]').exists()).toBe(false)
+  })
+
+  it('stays silent on errors and keeps polling every 60s', async () => {
+    metricAlerts.mockRejectedValue(Object.assign(new Error('forbidden'), { status: 403 }))
+    const w = mount(MetricAlertBanner)
+    await flushPromises()
+    expect(w.find('[data-alert-banner]').exists()).toBe(false)
+    expect(w.text()).toBe('')
+    expect(metricAlerts).toHaveBeenCalledTimes(1)
+    metricAlerts.mockResolvedValue({ alerts: [alert('mem_high', 'node-b')] })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(metricAlerts).toHaveBeenCalledTimes(2)
+    expect(w.get('[data-alert-banner]').text()).toContain('mem_high')
+  })
+
+  it('stops polling when unmounted', async () => {
+    metricAlerts.mockResolvedValue({ alerts: [] })
+    const w = mount(MetricAlertBanner)
+    await flushPromises()
+    w.unmount()
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(metricAlerts).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('MetricChart', () => {
+  const path = (w: ReturnType<typeof mount>) => w.get('path[data-series]').attributes('d') ?? ''
+  it('breaks the line at null points instead of drawing zeros', () => {
+    const points = [1, 1, null, 2, 2].map((v, i) => ({ t: i * 1000, v }))
+    const w = mount(MetricChart, { props: { title: 'CPU', series: [{ label: 'a', points }] } })
+    expect(path(w).match(/M/g)).toHaveLength(2)
+    expect(path(w)).not.toContain('NaN')
+  })
+
+  it('draws an isolated point as a dot and says so when nothing was sampled', () => {
+    const lone = [null, 5, null].map((v, i) => ({ t: i * 1000, v }))
+    const w = mount(MetricChart, {
+      props: { title: 'CPU', series: [{ label: 'a', points: lone }] },
+    })
+    expect(w.findAll('circle[data-dot]')).toHaveLength(1)
+    const empty = mount(MetricChart, {
+      props: { title: 'CPU', series: [{ label: 'a', points: [{ t: 0, v: null }] }] },
+    })
+    expect(empty.text()).toContain('No samples')
+  })
+
+  it('draws a dashed reference series', () => {
+    const points = [1, 2].map((v, i) => ({ t: i * 1000, v }))
+    const w = mount(MetricChart, {
+      props: {
+        title: 'Memory',
+        series: [
+          { label: 'used', points },
+          { label: 'max', points, dashed: true },
+        ],
+      },
+    })
+    expect(w.findAll('path[data-series]')).toHaveLength(2)
+    expect(w.findAll('path[data-series][stroke-dasharray]')).toHaveLength(1)
+  })
+})
+
+const pts = (vals: (number | null)[]) => vals.map((v, i) => ({ t: NOW - 60_000 * (3 - i), v }))
+
+describe('hosts page', () => {
+  it('re-requests with the matching from and step when the range changes', async () => {
+    hostMetrics.mockResolvedValue({
+      nodes: ['cell-1', 'plane'],
+      series: [
+        { metric: 'cpu_usage_ratio', labels: { node: 'cell-1' }, points: pts([0.1, null, 0.3]) },
+        { metric: 'mem_used_ratio', labels: { node: 'cell-1' }, points: pts([0.5, 0.5, 0.5]) },
+        {
+          metric: 'disk_used_ratio',
+          labels: { node: 'cell-1', mount: '/' },
+          points: pts([0.2, 0.2, 0.2]),
+        },
+        {
+          metric: 'disk_used_ratio',
+          labels: { node: 'cell-1', mount: '/data' },
+          points: pts([0.4, 0.4, 0.4]),
+        },
+      ],
+    })
+    const w = mount(HostsPage, { global })
+    await flushPromises()
+    expect(hostMetrics).toHaveBeenCalledTimes(1)
+    expect(hostMetrics.mock.calls[0]![0]).toMatchObject({ from: NOW - DAY, to: NOW, step: 300_000 })
+    expect(w.findAll('[data-chart]')).toHaveLength(3)
+
+    for (const range of METRIC_RANGES) {
+      await w.get(`[data-range="${range.key}"]`).trigger('click')
+      await flushPromises()
+      expect(hostMetrics.mock.calls.at(-1)![0]).toMatchObject({
+        from: NOW - range.ms,
+        to: NOW,
+        step: range.stepMs,
+      })
+    }
+    expect(METRIC_RANGES.map((r) => r.key)).toEqual(['1h', '24h', '7d', '30d'])
+    expect(METRIC_RANGES.map((r) => r.ms)).toEqual([HOUR, DAY, 7 * DAY, 30 * DAY])
+  })
+
+  it('passes the chosen node and draws one line per mount', async () => {
+    hostMetrics.mockResolvedValue({
+      nodes: ['cell-1', 'plane'],
+      series: [
+        {
+          metric: 'disk_used_ratio',
+          labels: { node: 'cell-1', mount: '/' },
+          points: pts([0.2, 0.2, 0.2]),
+        },
+        {
+          metric: 'disk_used_ratio',
+          labels: { node: 'cell-1', mount: '/data' },
+          points: pts([0.4, 0.4, 0.4]),
+        },
+      ],
+    })
+    const w = mount(HostsPage, { global })
+    await flushPromises()
+    const disk = w.get('[data-chart="disk"]')
+    expect(disk.findAll('path[data-series]')).toHaveLength(2)
+    await w.get('select[aria-label="Node"]').setValue('plane')
+    await flushPromises()
+    expect(hostMetrics.mock.calls.at(-1)![0]).toMatchObject({ node: 'plane' })
+  })
+
+  it('shows the plane error instead of charts when the request fails', async () => {
+    hostMetrics.mockRejectedValue(new Error('boom'))
+    const w = mount(HostsPage, { global })
+    await flushPromises()
+    expect(w.get('[role="alert"]').text()).toContain('boom')
+  })
+})
+
+describe('container metrics page', () => {
+  const response = (instances: string[]) => ({
+    instances,
+    series: [
+      { metric: 'cpu_cores', labels: {}, points: pts([0.1, 0.2, null]) },
+      { metric: 'memory_bytes', labels: {}, points: pts([100, 200, 300]) },
+      { metric: 'memory_max_bytes', labels: {}, points: pts([1000, 1000, 1000]) },
+      { metric: 'net_rx_bytes', labels: {}, points: pts([1, 2, 3]) },
+      { metric: 'net_tx_bytes', labels: {}, points: pts([1, 2, 3]) },
+      { metric: 'blk_read_bytes', labels: {}, points: pts([1, 2, 3]) },
+      { metric: 'blk_write_bytes', labels: {}, points: pts([1, 2, 3]) },
+    ],
+  })
+
+  it('requests the container for the cell and team, and sends instance once picked', async () => {
+    containerMetrics.mockResolvedValue(response(['i-1', 'i-2']))
+    const w = mount(ContainerMetricsPage, { global })
+    await flushPromises()
+    expect(containerMetrics).toHaveBeenCalledTimes(1)
+    const [cell, team, name, params] = containerMetrics.mock.calls[0]!
+    expect([cell, team, name]).toEqual(['cell-1', 'team-1', 'api'])
+    expect(params).toMatchObject({ from: NOW - DAY, to: NOW, step: 300_000 })
+    expect(params).not.toHaveProperty('instance')
+    expect(w.findAll('[data-chart]')).toHaveLength(4)
+    expect(w.findAll('[data-chart="memory"] path[data-series]')).toHaveLength(2)
+
+    const select = w.get('select[aria-label="Instance"]')
+    expect(select.findAll('option').map((o) => o.text())).toEqual(['All', 'i-1', 'i-2'])
+    await select.setValue('i-2')
+    await flushPromises()
+    expect(containerMetrics.mock.calls.at(-1)![3]).toMatchObject({ instance: 'i-2' })
+  })
+
+  it('re-requests on range change with the instance kept', async () => {
+    containerMetrics.mockResolvedValue(response(['i-1']))
+    const w = mount(ContainerMetricsPage, { global })
+    await flushPromises()
+    await w.get('select[aria-label="Instance"]').setValue('i-1')
+    await flushPromises()
+    await w.get('[data-range="1h"]').trigger('click')
+    await flushPromises()
+    expect(containerMetrics.mock.calls.at(-1)![3]).toMatchObject({
+      instance: 'i-1',
+      from: NOW - HOUR,
+      step: 60_000,
+    })
+    await nextTick()
+  })
+
+  it('says what is missing instead of rendering blank without a cell or team', async () => {
+    activeCell.value = null
+    const w = mount(ContainerMetricsPage, { global })
+    await flushPromises()
+    expect(containerMetrics).not.toHaveBeenCalled()
+    expect(w.get('[data-empty]').text()).toContain('Select a cell')
+    expect(w.findAll('[data-chart]')).toHaveLength(0)
+
+    activeCell.value = 'cell-1'
+    teamId.value = ''
+    await flushPromises()
+    expect(containerMetrics).not.toHaveBeenCalled()
+    expect(w.get('[data-empty]').text()).toContain('team')
+
+    containerMetrics.mockResolvedValue(response([]))
+    teamId.value = 'team-2'
+    await flushPromises()
+    expect(containerMetrics.mock.calls[0]!.slice(0, 2)).toEqual(['cell-1', 'team-2'])
+    expect(w.find('[data-empty]').exists()).toBe(false)
+  })
+})
+
+describe('nav', () => {
+  it('adds a Hosts entry linking to /hosts', () => {
+    const item = [...NAV_GROUPS.flatMap((g) => g.items), ...NAV_FOOTER].find(
+      (i) => i.key === 'Hosts'
+    )
+    expect(item?.to).toBe('/hosts')
+  })
+
+  it('draws the Hosts icon without it living in the generated icon file', () => {
+    expect(NAV_ICONS).not.toHaveProperty('Hosts')
+    expect(mount(NavIcon, { props: { name: 'Hosts' } }).html()).toContain('<rect')
+    expect(mount(NavIcon, { props: { name: 'Cells' } }).html()).toContain('<rect')
+  })
+})

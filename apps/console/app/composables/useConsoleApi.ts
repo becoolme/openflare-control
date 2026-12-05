@@ -1065,3 +1065,69 @@ export function useWorkerDetail(name: Ref<string>) {
 
   return { detail, pending, error, notFound, refresh }
 }
+
+/* ---------- control-plane metrics ---------- */
+
+/** One time series from the plane metrics store. A missing point is `null`
+ *  (never 0): charts draw it as a gap. */
+export interface MetricSeries {
+  metric: string
+  labels: Record<string, string>
+  points: { t: number; v: number | null }[]
+}
+
+export interface MetricRangeParams {
+  from: number
+  to: number
+  step: number
+}
+
+export interface HostMetricsInfo {
+  nodes: string[]
+  series: MetricSeries[]
+}
+
+export interface ContainerMetricsInfo {
+  instances: string[]
+  series: MetricSeries[]
+}
+
+export interface MetricAlert {
+  rule: string
+  subject: string
+  teamId: string | null
+  state: 'firing' | 'resolved'
+  startedAt: number
+  detail: Record<string, unknown>
+}
+
+function metricQuery(params: Record<string, string | number | undefined>): string {
+  const query = Object.entries(params)
+    .filter((entry): entry is [string, string | number] => entry[1] !== undefined)
+    .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`)
+  return query.length ? `?${query.join('&')}` : ''
+}
+
+/** Host CPU / memory / disk series (platform admin). */
+export function hostMetrics(params: MetricRangeParams & { node?: string }) {
+  const { node, from, to, step } = params
+  return consoleApi<HostMetricsInfo>(`/api/v1/metrics/host${metricQuery({ node, from, to, step })}`)
+}
+
+/** Standalone container usage; instances are summed unless `instance` narrows. */
+export function containerMetrics(
+  cellId: string,
+  teamId: string,
+  name: string,
+  params: MetricRangeParams & { instance?: string }
+) {
+  const { from, to, step, instance } = params
+  const base =
+    `/api/v1/cells/${encodeURIComponent(cellId)}/teams/${encodeURIComponent(teamId)}` +
+    `/containers/${encodeURIComponent(name)}/metrics`
+  return consoleApi<ContainerMetricsInfo>(base + metricQuery({ from, to, step, instance }))
+}
+
+export function metricAlerts(state: 'firing' | 'all' = 'firing') {
+  return consoleApi<{ alerts: MetricAlert[] }>(`/api/v1/metrics/alerts${metricQuery({ state })}`)
+}

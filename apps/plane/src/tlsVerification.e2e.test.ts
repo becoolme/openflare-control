@@ -15,6 +15,7 @@ import { applySchema } from './applySchema.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { createPlaneStore } from './store.js'
 import { createApp } from './routes.js'
+import { testMetricsStore } from './metrics/testing.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
 import type { TlsProbeResult } from './tlsProbe.js'
@@ -123,6 +124,7 @@ maybe('TLS verification lifecycle', () => {
     pool = new Pool({ connectionString: url })
     await applySchema(pool)
     app = createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       resolveHostnameTxt: async (host) => dns.get(host) ?? [],

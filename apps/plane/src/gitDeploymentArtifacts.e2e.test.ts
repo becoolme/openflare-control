@@ -22,6 +22,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { MemoryAssetStore } from './assetStore.js'
 import { cancelGitDeployment } from './gitDeployments.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -98,6 +99,7 @@ maybe('trusted-runner artifact deployment API', () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     const deps = {
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: bundles,

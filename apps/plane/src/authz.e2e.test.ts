@@ -21,6 +21,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -92,6 +93,7 @@ maybe('authorization negative matrix e2e', () => {
       signing: resolvePlaneSigningKey('authz-signing-secret-test-0000000001'),
       secrets: createSecretsCipher('authz-secrets-key-test-00000000000001'),
       bundleStore: new NoBundles(),
+      metrics: testMetricsStore(),
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',

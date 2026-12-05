@@ -110,22 +110,24 @@ accepts the keys in its config, and an unknown key fails closed.
 The plane keeps three kinds of operator data, each with a deployment-level
 window (set these in the plane's Deployment/env):
 
-| Env                            | Default         | Data                                                                                                                                    |
-| ------------------------------ | --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `PLANE_LOG_RETENTION_DAYS`     | `7`             | ingested worker logs (fallback request/error source)                                                                                    |
-| `PLANE_OPS_RETENTION_DAYS`     | `30`            | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace |
-| `PLANE_METRICS_RETENTION_DAYS` | `14`            | runtime cell reports (metrics + resource snapshot history)                                                                              |
-| `PLANE_ASSET_RETENTION_DAYS`   | `7`             | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                         |
-| `PLANE_PUBLICATION_KEEP`       | `20`            | terminal-acked publications per cell                                                                                                    |
-| `PLANE_RETENTION_SWEEP_MS`     | `21600000` (6h) | background sweep interval; `0` disables it                                                                                              |
+| Env                            | Default         | Data                                                                                                                                                                     |
+| ------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PLANE_LOG_RETENTION_DAYS`     | `7`             | ingested worker logs (fallback request/error source)                                                                                                                     |
+| `PLANE_OPS_RETENTION_DAYS`     | `30`            | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace                                  |
+| `PLANE_METRICS_RETENTION_DAYS` | `14`            | DEPRECATED, ignored (warns at startup). Metrics live in the SQLite store under `PLANE_METRICS_DIR`; tune `PLANE_METRICS_<BUCKET>_{RAW_HOURS,5M_DAYS,1H_DAYS,MAX_SERIES}` |
+| `PLANE_ASSET_RETENTION_DAYS`   | `7`             | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                          |
+| `PLANE_PUBLICATION_KEEP`       | `20`            | terminal-acked publications per cell                                                                                                                                     |
+| `PLANE_RETENTION_SWEEP_MS`     | `21600000` (6h) | background sweep interval; `0` disables it                                                                                                                               |
 
 The plane runs the sweep in-process (unref'd timer). The same policy is
 available from cron, with per-run overrides:
 
 ```sh
 DATABASE_URL=... pnpm --filter openflare-plane exec tsx src/maintain.ts \
-  --keep 20 --log-days 7 --ops-days 30 --metrics-days 14
+  --keep 20 --log-days 7 --ops-days 30
 ```
+
+The command also runs one metrics maintenance round (`PLANE_METRICS_DIR`). The plane runs it itself every `PLANE_METRICS_MAINTAIN_MS` (default 300000). The `plane-metrics` volume is not part of backups.
 
 `POST /api/v1/maintenance/prune` accepts the same overrides for an on-demand
 run. Publication pruning deletes terminal rows beyond the newest N per cell and

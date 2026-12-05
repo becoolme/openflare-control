@@ -917,6 +917,20 @@ create table if not exists plane_team_cpu_usage (
   primary key(team_id,sampled_at,cell_id)
 );
 create index if not exists plane_cell_metrics_usage_time on plane_cell_metrics(sampled_at);
+
+-- Built-in metric alert state (firing/resolved), so a restart neither forgets
+-- nor re-notifies. Metric samples themselves live in the sqlite store.
+create table if not exists plane_metric_alerts (
+  rule text not null,
+  subject text not null,
+  team_id text,
+  state text not null check (state in ('firing','resolved')),
+  started_at timestamptz not null,
+  resolved_at timestamptz,
+  last_notified_at timestamptz,
+  detail jsonb not null default '{}',
+  primary key (rule, subject)
+);
 create or replace function plane_usage_report_cpu(report jsonb)
 returns table(team_id text, cpu_ms numeric)
 language sql immutable parallel safe as $$
@@ -1340,3 +1354,12 @@ create table if not exists plane_container_instances (
   primary key (container_id, instance_id)
 );
 create index if not exists plane_container_instances_cell on plane_container_instances(cluster_id);
+
+-- Metrics moved to the SQLite metrics store: plane_cell_metrics no longer
+-- receives reports. Archive the tenant CPU still held only in its raw rows
+-- (idempotent; old rows are kept for rollback until a later drop).
+insert into plane_team_cpu_usage(team_id,sampled_at,cell_id,cpu_ms)
+select t.team_id,r.sampled_at,r.cell_id,s.cpu_ms from plane_cell_metrics r
+cross join lateral plane_usage_report_cpu(r.payload) s
+join plane_teams t on t.team_id=s.team_id and r.sampled_at>=t.created_at
+order by t.team_id,r.sampled_at,r.cell_id on conflict do nothing;

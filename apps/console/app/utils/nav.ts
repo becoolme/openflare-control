@@ -1,7 +1,7 @@
 import type { RouteLocationRaw } from 'vue-router'
-import type { NavIconName } from './icons'
+import type { NavIconKey } from './localIcons'
 
-export type NavKey = NavIconName
+export type NavKey = NavIconKey
 
 export interface NavItem {
   key: NavKey
@@ -64,6 +64,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 /** Side navigation below the CLI card. */
 export const NAV_FOOTER: readonly NavItem[] = [
   { key: 'Cells', label: 'Cells', to: '/cells' },
+  { key: 'Hosts', label: 'Hosts', to: '/hosts' },
   { key: 'Backups', label: 'Backups', to: '/backups' },
   { key: 'API Keys', label: 'API Keys', to: '/api-keys' },
   { key: 'Settings', label: 'Settings', to: '/settings' },

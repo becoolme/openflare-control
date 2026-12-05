@@ -15,6 +15,7 @@ import { createPlaneStore } from './store.js'
 import { publishCell } from './publish.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -73,7 +74,14 @@ maybe('reference plane routes', () => {
     store = createPlaneStore(pool)
     signing = resolvePlaneSigningKey('routes-test-secret-0123456789abcdef')
     bundles = new MemoryBundles()
-    app = createApp({ store, pool, bundleStore: bundles, secrets: TEST_SECRETS_CIPHER, signing })
+    app = createApp({
+      metrics: testMetricsStore(),
+      store,
+      pool,
+      bundleStore: bundles,
+      secrets: TEST_SECRETS_CIPHER,
+      signing,
+    })
     await provisionCellToken(cluster)
   })
   afterAll(async () => {
@@ -380,6 +388,7 @@ maybe('reference plane routes', () => {
 
   it('refuses payloads and bundles over the configured limits', async () => {
     const tiny = createApp({
+      metrics: testMetricsStore(),
       store,
       pool,
       bundleStore: bundles,

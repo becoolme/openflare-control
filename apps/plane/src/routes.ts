@@ -1,5 +1,6 @@
 import { resolveMount } from './r2Mounts.js'
 import { storeCellReport } from './resourceHistory.js'
+import type { MetricsStore } from './metrics/store.js'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -57,6 +58,8 @@ const meterBatchSchema = z
 export interface AppDeps {
   store: VrtControlStore
   pool: Pool
+  /** Per-bucket SQLite metrics (cell reports, host and container samples). */
+  metrics: MetricsStore
   bundleStore: BundleStore
   /** Management API token — required, distinct from every cell token. */
   adminToken?: string
@@ -1269,7 +1272,7 @@ export function createApp(deps: AppDeps): Hono {
       if (!Number.isFinite(sampledAt.getTime())) {
         throw new VrtControlError(400, 'Invalid cell report: sampledAtMs')
       }
-      const stored = await storeCellReport(deps.pool, report, sampledAt)
+      const stored = await storeCellReport(deps.pool, deps.metrics, report, sampledAt)
       return c.json({
         data: {
           stored,

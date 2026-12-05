@@ -70,7 +70,7 @@ Add `?history=1h`, `24h`, or `7d` to a resource's GET stats endpoint. The window
 
 `data` contains `period`, `sinceMs`, `untilMs`, `intervalMs` and ascending `points`. Each point includes `startMs`, `sampledAtMs`, `values` and `partial`. The last three fields are null for an empty interval. An individual gauge may be null if unavailable. A measured zero is retained. A partial sample means the cell capped that scan. The first and last intervals may cover part of a UTC interval.
 
-Report-based history starts on upgrade and follows `PLANE_METRICS_RETENTION_DAYS`. R2 history reads completed operations retained under `PLANE_OPS_RETENTION_DAYS`, including earlier scans. For older scan results without a sample timestamp, it uses the operation creation time. Reading R2 history does not enqueue an operation.
+Report-based history starts on upgrade and is kept in the plane's SQLite metrics store and follows the per-bucket retention settings (`PLANE_METRICS_<BUCKET>_RAW_HOURS`, `_5M_DAYS`, `_1H_DAYS`; defaults 48 hours, 30 days and 365 days). `PLANE_METRICS_RETENTION_DAYS` is deprecated and ignored. R2 history reads completed operations retained under `PLANE_OPS_RETENTION_DAYS`, including earlier scans. For older scan results without a sample timestamp, it uses the operation creation time. Reading R2 history does not enqueue an operation.
 
 ### Personal access
 

@@ -130,6 +130,48 @@ const resourcesSchema = z
   })
   .strict()
 
+// Whole-machine sample of the cell node. Fields the runtime cannot read are
+// omitted, never zero-filled.
+const hostSchema = z
+  .object({
+    node: z.string().min(1).max(128),
+    sampledAtMs: z.number().int().nonnegative(),
+    cpuUsageRatio: z.number().min(0).max(1).optional(),
+    memTotalBytes: count.optional(),
+    memAvailableBytes: count.optional(),
+    load1: z.number().min(0).optional(),
+    disks: z
+      .array(
+        z
+          .object({ mount: z.string().min(1).max(256), totalBytes: count, freeBytes: count })
+          .strict()
+      )
+      .max(8),
+  })
+  .strict()
+
+// Standalone container instances. Counters are window deltas;
+// `memoryMaxBytes` is omitted when the instance has no limit.
+const containersSchema = z
+  .array(
+    z
+      .object({
+        containerId: z.string(),
+        teamId: z.string(),
+        instance: z.string(),
+        sampledAtMs: z.number().int(),
+        cpuSeconds: z.number().min(0).optional(),
+        memoryBytes: count.optional(),
+        memoryMaxBytes: count.optional(),
+        netRxBytes: count.optional(),
+        netTxBytes: count.optional(),
+        blkReadBytes: count.optional(),
+        blkWriteBytes: count.optional(),
+      })
+      .strict()
+  )
+  .max(2000)
+
 export const cellReportSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -138,6 +180,8 @@ export const cellReportSchema = z
     windowMs: count,
     pods: z.array(podSchema).max(256),
     resources: resourcesSchema.optional(),
+    host: hostSchema.optional(),
+    containers: containersSchema.optional(),
   })
   .strict()
 
@@ -190,11 +234,11 @@ export interface MetricsAggregate {
   workers: WorkerMetrics[]
 }
 
-type Duration = CellReport['pods'][number]['workers'][number]['requestDuration']
+type Histogram = z.output<typeof histogramSchema>
 
 // Combine only cumulative bounds present in every contributing histogram.
 // A valid request count can exceed the last finite bucket (+Inf is implicit).
-function mergeBounds(current: Map<number, number> | undefined, hist: Duration) {
+export function mergeBounds(current: Map<number, number> | undefined, hist: Histogram) {
   if (!hist.count) return current
   const next = new Map<number, number>()
   const seen = new Set<number>()

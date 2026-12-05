@@ -40,6 +40,7 @@ import { writeArtifactFixture } from '../../git-runner/test/artifactFixture.mjs'
 import { countLogicalBindingEntries } from '../../git-runner/lib/artifact.mjs'
 // @ts-expect-error the git-runner ships typed-via-JSDoc .mjs modules without .d.ts
 import { RunnerError } from '../../git-runner/lib/errors.mjs'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -185,6 +186,7 @@ maybe('git push to deployment: real runner against real plane', () => {
     scratchRoot = await mkdtemp(join(tmpdir(), 'xrt-plane-e2e-'))
     tempDirs.push(scratchRoot)
     const app = createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new DirBundles(join(scratchRoot, 'bundles')),

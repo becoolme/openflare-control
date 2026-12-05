@@ -70,6 +70,7 @@ spec:
             - secretRef: { name: plane-env }
           env:
             - { name: PLANE_BUNDLE_DIR, value: /data/bundles }
+            - { name: PLANE_METRICS_DIR, value: /var/lib/openflare/plane-metrics }
             - { name: PORT, value: '8787' }
           ports: [{ name: http, containerPort: 8787 }]
           readinessProbe:
@@ -82,8 +83,11 @@ spec:
             periodSeconds: 5
           volumeMounts:
             - { name: bundles, mountPath: /data/bundles }
+            - { name: metrics, mountPath: /var/lib/openflare/plane-metrics }
       volumes:
         - name: bundles
+          emptyDir: {}
+        - name: metrics
           emptyDir: {}
 ---
 apiVersion: v1

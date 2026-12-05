@@ -15,6 +15,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { MemoryAssetStore } from './assetStore.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -79,6 +80,7 @@ maybe('version-scoped fields', () => {
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     store = createPlaneStore(pool)
     app = createApp({
+      metrics: testMetricsStore(),
       store,
       pool,
       bundleStore: new MemoryBundles(),
