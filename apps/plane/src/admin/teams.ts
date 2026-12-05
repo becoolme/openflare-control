@@ -198,6 +198,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_pg_tenants where team_id=$1', [id])
       await client.query('delete from plane_asset_manifests where team_id=$1', [id])
       await client.query('delete from plane_asset_objects where team_id=$1', [id])
+      await client.query('delete from plane_projects where team_id=$1', [id])
       const deleted = await client.query('delete from plane_teams where team_id=$1', [id])
       if (deleted.rowCount === 0) throw new VrtControlError(404, 'Team not found')
       await client.query('commit')

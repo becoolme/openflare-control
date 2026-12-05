@@ -575,7 +575,7 @@ OPENFLARE_TRAEFIK_DYNAMIC_DIR=/var/lib/openflare/config/traefik-dynamic
 
 兼容已有 `/opt/openflare/.env` 的安装时，migrate/reconcile 必须先复制到外部路径，验证 compose 可用后才更新引用；不得在验证前删除旧文件。
 
-迁移先只读解析并合并到内存；输入、secret 和渲染结果验证通过后，外部 env 才原子写入。迁移优先级为：显式 CLI/环境变量输入 > 已存在的外部 env > legacy checkout env。secret 不适用该覆盖顺序：两侧同 key 值不同必须 fail closed，不能自动选择或轮换。installer 只迁移能映射到一键安装契约的 key、兼容 alias（如 `WORKERS_DOMAIN`、`CONSOLE_HOST`、`VRT_TLS_EMAIL`）和受管 secret；`COMPOSE_PROFILES` 只识别 `tls`、`update`、`gitdeploy`；直接 `OPENFLARE_ENABLE_UPDATER`/`OPENFLARE_ENABLE_GIT_DEPLOY` 值优先于 profile 推导。任何其他 active key（包括自定义 compose override，例如 `OPENFLARE_REGISTRY`、`VRT_BIND`）都必须以 coded error 拒绝，不能静默丢弃。legacy 文件只读，迁移后保留作人工核对材料。legacy 文件缺失的一键安装必需 secret 按新安装规则生成；已存在值不得因此被覆盖。
+迁移先只读解析并合并到内存；输入、secret 和渲染结果验证通过后，外部 env 才原子写入。迁移优先级为：显式 CLI/环境变量输入 > 已存在的外部 env > legacy checkout env。secret 不适用该覆盖顺序：两侧同 key 值不同必须 fail closed，不能自动选择或轮换。installer 只迁移能映射到一键安装契约的 key、兼容 alias（如 `WORKERS_DOMAIN`、`CONSOLE_HOST`、`VRT_TLS_EMAIL`）和受管 secret；`COMPOSE_PROFILES` 只识别 `tls`、`update`、`gitdeploy`；直接 `OPENFLARE_ENABLE_UPDATER`/`OPENFLARE_ENABLE_GIT_DEPLOY` 值优先于 profile 推导。installer 已支持的 compose 级 key（如 `OPENFLARE_REGISTRY`、`OPENFLARE_UPDATER_URL`、gitdeploy runner/builder 配置和 installer 生成的 secret/file 路径）可按合同迁移；任何其他 active key（尤其是自定义 compose override，例如 `VRT_BIND`）都必须以 coded error 拒绝，不能静默丢弃。legacy 文件只读，迁移后保留作人工核对材料。legacy 文件缺失的一键安装必需 secret 按新安装规则生成；已存在值不得因此被覆盖。
 
 ### 9.4 静态配置模板
 
@@ -741,26 +741,28 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 
 ### 10.2 installer → compose/Traefik 映射
 
-| installer 输入                          | 实际写入/用途                                                                                                           |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `OPENFLARE_BASE_DOMAIN`                 | 派生 console/api host、apex 元数据、安装状态                                                                            |
-| `OPENFLARE_WORKER_BASE_DOMAIN`          | `WORKERS_DOMAIN`；plane 的 `PLANE_DEFAULT_WORKER_DOMAIN` 间接来源                                                       |
-| `OPENFLARE_CONSOLE_HOST`                | `CONSOLE_HOST`，同时渲染 console route                                                                                  |
-| `OPENFLARE_API_HOST`                    | `PLANE_API_HOST`；未设置时不生成 plane-api route                                                                        |
-| `OPENFLARE_ACME_EMAIL`                  | `VRT_TLS_EMAIL`（兼容期）和新模板 email                                                                                 |
-| `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN`   | `CF_ZONE_API_TOKEN` secret 文件                                                                                         |
-| `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN`    | `CF_DNS_API_TOKEN` secret 文件                                                                                          |
-| `OPENFLARE_VERSION`                     | `OPENFLARE_IMAGE_TAG`                                                                                                   |
-| `OPENFLARE_ENABLE_UPDATER=1`            | `COMPOSE_PROFILES` 加入 `update`，并确保 `OPENFLARE_UPDATER_TOKEN` 存在                                                 |
-| `OPENFLARE_ENABLE_GIT_DEPLOY=1`         | `COMPOSE_PROFILES` 加入 `gitdeploy`；写入 GitHub/受控 runner secret 文件路径、workspace 路径和 builder 资源/egress 配置 |
-| `OPENFLARE_GITHUB_WEBHOOK_HOST`         | 渲染 `github-webhook.yml` 中的 hooks exact route；未启用 gitdeploy 时该文件不存在                                       |
-| `OPENFLARE_GITHUB_APP_ID`               | plane GitHub App 配置                                                                                                   |
-| `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                           |
-| `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH`  | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                           |
-| `OPENFLARE_CONFIG_ROOT`                 | `/var/lib/openflare`                                                                                                    |
-| `OPENFLARE_ENV_FILE`                    | `/var/lib/openflare/.env`                                                                                               |
-| `OPENFLARE_TRAEFIK_STATIC_CONFIG`       | compose mount 路径                                                                                                      |
-| `OPENFLARE_TRAEFIK_DYNAMIC_DIR`         | compose mount 路径                                                                                                      |
+| installer 输入                          | 实际写入/用途                                                                                                                                                      |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OPENFLARE_BASE_DOMAIN`                 | 派生 console/api host、apex 元数据、安装状态                                                                                                                       |
+| `OPENFLARE_WORKER_BASE_DOMAIN`          | `WORKERS_DOMAIN`；plane 的 `PLANE_DEFAULT_WORKER_DOMAIN` 间接来源                                                                                                  |
+| `OPENFLARE_CONSOLE_HOST`                | `CONSOLE_HOST`，同时渲染 console route                                                                                                                             |
+| `OPENFLARE_API_HOST`                    | `PLANE_API_HOST`；未设置时不生成 plane-api route                                                                                                                   |
+| `OPENFLARE_ACME_EMAIL`                  | `VRT_TLS_EMAIL`（兼容期）和新模板 email                                                                                                                            |
+| `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN`   | `CF_ZONE_API_TOKEN` secret 文件                                                                                                                                    |
+| `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN`    | `CF_DNS_API_TOKEN` secret 文件                                                                                                                                     |
+| `OPENFLARE_VERSION`                     | `OPENFLARE_IMAGE_TAG`                                                                                                                                              |
+| `OPENFLARE_ENABLE_UPDATER=1`            | `COMPOSE_PROFILES` 加入 `update`，并确保 `OPENFLARE_UPDATER_TOKEN` 存在                                                                                            |
+| `OPENFLARE_REGISTRY`                    | 同名持久化 key；所有 control-plane 镜像的 registry/namespace 前缀，默认 `ghcr.io/becoolme`。这是高信任输入，必须是小写 registry/namespace 前缀，可含 registry 端口 |
+| `OPENFLARE_UPDATER_URL`                 | 同名持久化 key；console 访问 updater 的 http(s) `host[:port]` origin，默认 `http://updater:8790`，不允许凭据、路径、query 或 fragment                              |
+| `OPENFLARE_ENABLE_GIT_DEPLOY=1`         | `COMPOSE_PROFILES` 加入 `gitdeploy`；写入 GitHub/受控 runner secret 文件路径、workspace 路径和 builder 资源/egress 配置                                            |
+| `OPENFLARE_GITHUB_WEBHOOK_HOST`         | 渲染 `github-webhook.yml` 中的 hooks exact route；未启用 gitdeploy 时该文件不存在                                                                                  |
+| `OPENFLARE_GITHUB_APP_ID`               | plane GitHub App 配置                                                                                                                                              |
+| `OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH` | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                                                                      |
+| `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH`  | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                                                                      |
+| `OPENFLARE_CONFIG_ROOT`                 | `/var/lib/openflare`                                                                                                                                               |
+| `OPENFLARE_ENV_FILE`                    | `/var/lib/openflare/.env`                                                                                                                                          |
+| `OPENFLARE_TRAEFIK_STATIC_CONFIG`       | compose mount 路径                                                                                                                                                 |
+| `OPENFLARE_TRAEFIK_DYNAMIC_DIR`         | compose mount 路径                                                                                                                                                 |
 
 #### gitdeploy 输入 → 持久化 key 精确映射
 
@@ -769,6 +771,8 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 | installer 输入                          | 持久化 `.env`/compose key                                                      | 默认值/取值                                                                                                                                                                     |
 | --------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OPENFLARE_GIT_VERIFY_PROBE`            | `GIT_RUNNER_VERIFY_PROBE`                                                      | `public`（默认）/`off`；`off` 是 NAT/hairpin 受限主机的显式逃生门，verification 记录如实标记 probe disabled，绝不伪造可达性                                                     |
+| `OPENFLARE_GIT_RUNNER_ID`               | `GIT_RUNNER_ID`                                                                | `all-in-one`；必须匹配 git-runner 的 id shape                                                                                                                                   |
+| `OPENFLARE_GIT_RUNNER_COMMIT_STATUS`    | `GIT_RUNNER_COMMIT_STATUS`                                                     | `1`（默认）/`0`/`true`/`false`；installer 归一化为小写                                                                                                                          |
 | `OPENFLARE_GIT_BUILDER_EGRESS`          | `GIT_BUILDER_EGRESS`                                                           | `internal`（默认，零外部出口）/`bridge`                                                                                                                                         |
 | `OPENFLARE_GIT_BUILDER_CPUS`            | `GIT_BUILDER_CPUS`                                                             | `1`                                                                                                                                                                             |
 | `OPENFLARE_GIT_BUILDER_MEMORY`          | `GIT_BUILDER_MEMORY`                                                           | `512m`                                                                                                                                                                          |
@@ -791,6 +795,24 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 | （preflight 自动探测）                                                    | `VRT_DOCKER_SOCKET_GID`           | `/var/run/docker.sock` 的 gid，只授予 `vrt-container-agent`                                                                                     |
 
 preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `runsc`，且必须带 `--network=host` runtimeArgs）、宿主机 9090/9091/9493/9494/9495/19543/18080 端口被占用，或 ufw 启用但未放行 `ufw allow from 172.31.42.0/24 to any port 18080 proto tcp` 时拒绝继续。网络取舍（vrt-host/cell-controller/vrt-provider 进入宿主机网络命名空间）见 overlay 文件头注释。
+
+#### Standalone containers（opt-in，依赖 Containers）输入 → 持久化 key
+
+`--enable-standalone-containers` 在 Containers cell 运行时之上打开 Standalone 常驻容器（自带域名的长期服务）。它**必须**与 `--enable-containers` 同时启用，否则 validation 以 `E_CONTAINERS_INPUT` 拒绝（“requires --enable-containers”）。关闭时（默认）`.env` 不写入下表任何 key，compose 模型与未启用前逐字节一致。启用后 installer、updater、reconcile hook 都会在 containers overlay **之后**再叠加 `docker-compose.all-in-one.standalone-containers.yml`（复用 `containers` profile，不新增 profile）。
+
+| installer 输入 / flag                                                       | 持久化 `.env` key                        | 默认值/取值                                                                                 |
+| --------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                     |
+| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                     | `VRT_STANDALONE_RUNTIME`                 | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱） |
+
+overlay 内容与权限边界：
+
+- 新增 `vrt-container-runner`（与 `vrt-container-agent` 同一镜像，uid/gid 10001，宿主机网络命名空间，只读 rootfs）。**只有** agent 和 runner 挂载 `/var/run/docker.sock` 并持有 `NET_ADMIN`；runner 不开 TCP 监听、不发布任何宿主机端口。
+- 投递目录 `/run/openflare/standalone`（`cell-standalone` volume，0700）由 cell-controller 写 `assignment.json`、runner 写 `status.json`；cell-init 仅在启用时给 `cell-controller.toml` 追加 `[standalone] dir = "/run/openflare/standalone"`，cell-controller 据此上报 `capabilities.standaloneContainers`。
+- 运行时目录 `/run/openflare/containers`（`cell-standalone-sockets` volume，0750）存放 runner 创建的每端口 unix socket，以只读方式挂进 vrt-host（与 vrt-host 默认 `runtime_dir` 一致，两者同为 VRT_UID:VRT_GID，组可读）。
+- runner 只读挂载 `cell-run`（`/run/vrt/render-inputs`）读取容器 secret 与 registry 凭据。
+
+preflight 在启用时额外要求 dockerd 已注册 Standalone 所选 runtime（即使 Containers 本身用 `runc` dev 模式，默认的 `runsc` 也必须注册）。`--reconfigure`、edge-mode 切换与 updater 升级都从 `.env` 读取该开关并保持叠加；updater 在目标 release 缺少 standalone overlay 时于 preflight 拒绝升级（不动 checkout）。关闭 Standalone 时 installer 定向移除残留的 `vrt-container-runner` 容器。
 
 兼容性要求：
 
@@ -948,7 +970,7 @@ NAT/split-horizon 环境必须允许手动指定。
 9. 渲染 Traefik static/dynamic config。
 10. 运行 `docker compose --env-file /var/lib/openflare/.env config` 静态验证。
 11. 拉取镜像并记录 digest。
-12. 启动前先定向移除已禁用功能的残留容器（`updater`/`git-runner` 关闭时），然后：
+12. 启动前先定向移除已禁用功能的残留容器（`updater`/`git-runner` 关闭时；Containers 关闭时的 agent/ingress-loopback；Standalone 关闭时的 `vrt-container-runner`），然后：
 
     ```sh
     docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml --profile tls up -d

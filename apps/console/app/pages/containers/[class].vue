@@ -92,6 +92,7 @@ const imageSummary = (d: Declaration | null) => {
         </p>
       </div>
       <div style="display: flex; gap: 8px">
+        <UiButton v-if="c" :to="workerPath({ teamId: c.teamId, name: c.workerName })" variant="secondary">Worker</UiButton>
         <UiButton v-if="c" :to="`/durable-objects/${encodeURIComponent(c.className)}?workerId=${encodeURIComponent(c.workerId)}`" variant="secondary">Durable Object</UiButton>
         <UiButton to="/containers" variant="secondary"><UiIcon name="chev" :size="13" />All containers</UiButton>
       </div>
@@ -129,7 +130,7 @@ const imageSummary = (d: Declaration | null) => {
             <dd>{{ c.registryCredential ? 'configured' : 'none (public image)' }}</dd>
           </template>
           <dt>Worker</dt>
-          <dd><NuxtLink class="wk" :to="workerPath({ teamId: c.teamId, name: c.workerName })">{{ c.workerId }}</NuxtLink></dd>
+          <dd><NuxtLink class="wk" :to="workerPath({ teamId: c.teamId, name: c.workerName })">{{ c.workerName }}</NuxtLink> <span class="dim mono">{{ c.workerId }}</span></dd>
         </dl>
       </section>
 

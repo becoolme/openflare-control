@@ -243,7 +243,16 @@ maybe('worker lifecycle e2e', () => {
           environment: 'production',
         })
       ).status
-    ).toBe(409)
+    ).toBe(200)
+    // An environment now holds many resources; names stay unique per environment.
+    expect(
+      (
+        await call('PUT', workerPath('staging') + '/environment', {
+          project: 'web',
+          environment: 'staging',
+        })
+      ).status
+    ).toBe(200)
     const view = await call('GET', workerPath('staging') + '/environment')
     expect(view.body.data.members).toMatchObject([
       { environment: 'production', vars: { MODE: 'production' }, secretKeys: [] },

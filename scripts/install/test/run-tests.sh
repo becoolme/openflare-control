@@ -96,8 +96,10 @@ reset_tracked_input_marks() {
     OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME \
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS \
     OPENFLARE_ENABLE_UPDATER OPENFLARE_ENABLE_GIT_DEPLOY \
+    OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL \
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
-    OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
+    OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
+    OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
     VRT_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
@@ -126,16 +128,23 @@ set_valid_inputs() {
   OPENFLARE_CREATE_DNS_RECORDS=0
   OPENFLARE_ENABLE_UPDATER=0
   OPENFLARE_ENABLE_GIT_DEPLOY=0
+  OPENFLARE_REGISTRY=ghcr.io/becoolme
+  OPENFLARE_UPDATER_URL=http://updater:8790
   OPENFLARE_ENABLE_CONTAINERS=0
+  INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
   OPENFLARE_CONTAINER_RUNTIME=runsc
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=0
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  OPENFLARE_STANDALONE_RUNTIME=runsc
   INSTALLER_DOCKER_SOCKET_GID=''
   OPENFLARE_GITHUB_WEBHOOK_HOST=''
   OPENFLARE_GITHUB_APP_ID=''
   OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
   OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$TEST_TMP/gitrunner-workspace"
+  OPENFLARE_GIT_RUNNER_ID=all-in-one
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=1
   OPENFLARE_GIT_BUILDER_EGRESS=internal
   OPENFLARE_GIT_BUILDER_CPUS=1
   OPENFLARE_GIT_BUILDER_MEMORY=512m
@@ -287,6 +296,26 @@ test_validation_and_normalization() {
   assert_eq 18080 "$VRT_PORT" 'custom vrt port accepted' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'custom worker-dns port accepted' || return 1
 
+  set_valid_inputs
+  OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror
+  validate_input_configuration
+  assert_eq registry.example.com:5000/openflare-mirror "$OPENFLARE_REGISTRY" 'custom registry mirror accepted' || return 1
+  for invalid_registry in 'https://registry.example.com/openflare' 'Ghcr.io/becoolme' 'ghcr.io//becoolme' 'ghcr.io/becoolme/' 'ghcr.io/becoolme@sha256:abc' 'ghcr.io:99999/becoolme'; do
+    set_valid_inputs
+    OPENFLARE_REGISTRY=$invalid_registry
+    expect_failure_with 'E_REGISTRY_INPUT' validate_input_configuration || return 1
+  done
+
+  set_valid_inputs
+  OPENFLARE_UPDATER_URL=https://updater.internal:8790/
+  validate_input_configuration
+  assert_eq https://updater.internal:8790 "$OPENFLARE_UPDATER_URL" 'updater URL trailing slash normalized' || return 1
+  for invalid_updater_url in 'updater:8790' 'http://user@updater:8790' 'http://updater:8790/path' 'http://updater:8790?x=1' 'http://updater:99999' 'ftp://updater:8790'; do
+    set_valid_inputs
+    OPENFLARE_UPDATER_URL=$invalid_updater_url
+    expect_failure_with 'E_UPDATER_INPUT' validate_input_configuration || return 1
+  done
+
   for invalid_timeout in 0 29 3601 nope; do
     set_valid_inputs
     COMPOSE_WAIT_TIMEOUT_SECONDS=$invalid_timeout
@@ -338,6 +367,19 @@ test_gitdeploy_input_validation() {
   OPENFLARE_GIT_VERIFY_PROBE=off
   validate_input_configuration
   assert_eq off "$OPENFLARE_GIT_VERIFY_PROBE" 'probe off accepted' || return 1
+
+  OPENFLARE_GIT_RUNNER_ID='runner:colo-1_a'
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=TRUE
+  validate_input_configuration
+  assert_eq 'runner:colo-1_a' "$OPENFLARE_GIT_RUNNER_ID" 'custom runner id accepted' || return 1
+  assert_eq true "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'commit status normalized lowercase' || return 1
+  OPENFLARE_GIT_RUNNER_ID='-bad-runner'
+  expect_failure_with 'OPENFLARE_GIT_RUNNER_ID' validate_input_configuration || return 1
+  OPENFLARE_GIT_RUNNER_ID=all-in-one
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=maybe
+  expect_failure_with 'OPENFLARE_GIT_RUNNER_COMMIT_STATUS' validate_input_configuration || return 1
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=1
+  validate_input_configuration
 
   # Workspace exclusion follows the configured install/config paths, not the
   # upstream default literals.
@@ -421,6 +463,34 @@ test_containers_inputs_env_and_compose() {
     return 1
   }
 
+  if ! (
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION"
+      else
+        printf '%s\n' 'command: "$${VRT_CONTAINER_INTERCEPTOR_IMAGE##*@}"'
+      fi
+    }
+    INSTALLER_DRY_RUN=0
+    compose_validate_static_or_die
+  ); then
+    test_fail 'compose validation rejected an escaped literal dollar in a container command'
+    return 1
+  fi
+  compose_validate_with_unresolved_placeholder_for_test() {
+    compose_command() {
+      if [[ ${1:-} == config && ${2:-} == --images ]]; then
+        printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION"
+      else
+        printf '%s\n' 'command: "${UNRESOLVED_PLACEHOLDER}"'
+      fi
+    }
+    INSTALLER_DRY_RUN=0
+    compose_validate_static_or_die
+  }
+  expect_failure_with 'unresolved placeholder' \
+    compose_validate_with_unresolved_placeholder_for_test || return 1
+
   # Disabling removes the supervisor and the ingress forwarder.
   : >"$log"
   if ! (
@@ -435,7 +505,8 @@ test_containers_inputs_env_and_compose() {
     test_fail 'containers removal errored'
     return 1
   fi
-  grep -Fq 'rm -f -- ctr-vrt-container-agent' "$log" && grep -Fq 'rm -f -- ctr-vrt-ingress-loopback' "$log" || {
+  grep -Fq 'rm -f -- ctr-vrt-container-agent' "$log" && grep -Fq 'rm -f -- ctr-vrt-ingress-loopback' "$log" &&
+    grep -Fq 'rm -f -- ctr-vrt-container-runner' "$log" || {
     test_fail "disabled containers services were not removed: $(cat "$log")"
     return 1
   }
@@ -464,7 +535,8 @@ test_containers_inputs_env_and_compose() {
     test_fail 'enabling containers errored while retiring plane-loopback'
     return 1
   fi
-  assert_eq 'rm -f -- ctr-plane-loopback ' "$(cat "$log")" 'enable removes only plane-loopback' || return 1
+  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-vrt-container-runner ' "$(cat "$log")" \
+    'enable removes only plane-loopback (and the runner while Standalone is off)' || return 1
   set_valid_inputs
 }
 
@@ -550,6 +622,189 @@ test_containers_enable_on_existing_install() {
   set_valid_inputs
 }
 
+
+test_containers_disable_guard() {
+  test_begin 'disabling containers refuses active declarations and unknown rollback state'
+  set_valid_inputs
+  use_isolated_install_paths ctrs-disable-guard
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  printf '%s
+' 'OPENFLARE_ENABLE_CONTAINERS=1' >"$OPENFLARE_ENV_FILE"
+  OPENFLARE_ENABLE_CONTAINERS=0
+  INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
+
+  if (
+    edge_plane_api_request() {
+      EDGE_PLANE_RC=0 EDGE_PLANE_STATUS=200
+      EDGE_PLANE_BODY='{"data":{"containers":[{"workerId":"team-1:nginx-worker"}]}}'
+      return 0
+    }
+    containers_disable_guard_or_die
+  ) >/dev/null 2>"$TEST_TMP/ctrs-guard-active.err"; then
+    test_fail 'disable guard accepted an active container declaration'
+    return 1
+  fi
+  grep -Fq 'E_CONTAINERS_ROLLBACK_WORKERS' "$TEST_TMP/ctrs-guard-active.err" || {
+    test_fail "unexpected active-declaration error: $(cat "$TEST_TMP/ctrs-guard-active.err")"
+    return 1
+  }
+
+  if ! (
+    edge_plane_api_request() {
+      EDGE_PLANE_RC=0 EDGE_PLANE_STATUS=200
+      EDGE_PLANE_BODY='{"data":{"containers":[]}}'
+      return 0
+    }
+    containers_disable_guard_or_die
+  ) >/dev/null 2>"$TEST_TMP/ctrs-guard-empty.err"; then
+    test_fail "disable guard rejected an empty container projection: $(cat "$TEST_TMP/ctrs-guard-empty.err")"
+    return 1
+  fi
+
+  if (
+    edge_plane_api_request() {
+      EDGE_PLANE_RC=7 EDGE_PLANE_STATUS=000 EDGE_PLANE_ERROR='connection refused' EDGE_PLANE_BODY=''
+      return 7
+    }
+    containers_disable_guard_or_die
+  ) >/dev/null 2>"$TEST_TMP/ctrs-guard-unknown.err"; then
+    test_fail 'disable guard accepted an unknown container projection'
+    return 1
+  fi
+  grep -Fq 'E_CONTAINERS_ROLLBACK_UNKNOWN' "$TEST_TMP/ctrs-guard-unknown.err" || {
+    test_fail "unexpected unknown-state error: $(cat "$TEST_TMP/ctrs-guard-unknown.err")"
+    return 1
+  }
+
+  if ! (
+    INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=1
+    edge_plane_api_request() { return 99; }
+    containers_disable_guard_or_die
+  ) >/dev/null 2>"$TEST_TMP/ctrs-guard-override.err"; then
+    test_fail "explicit disaster-recovery override did not bypass the plane query: $(cat "$TEST_TMP/ctrs-guard-override.err")"
+    return 1
+  fi
+  grep -Fq 'CONTAINERS_DISABLE_WITH_ACTIVE_WORKERS' "$TEST_TMP/ctrs-guard-override.err" || {
+    test_fail 'explicit disaster-recovery override did not emit a warning'
+    return 1
+  }
+  set_valid_inputs
+  INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
+}
+
+test_standalone_containers_inputs_env_and_compose() {
+  test_begin 'standalone containers: requires containers, persists keys, layers its overlay'
+  installer_init_defaults
+  installer_parse_args --enable-containers --enable-standalone-containers --standalone-runtime runc --
+  assert_eq 1 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'enable flag parsing' || return 1
+  assert_eq runc "$OPENFLARE_STANDALONE_RUNTIME" 'runtime flag parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}" 'enable flag marked explicit' || return 1
+  installer_init_defaults
+  installer_parse_args --standalone-runtime=runsc --disable-standalone-containers --
+  assert_eq 0 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'disable flag parsing' || return 1
+  assert_eq runsc "$OPENFLARE_STANDALONE_RUNTIME" 'runtime = form parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME:-0}" 'runtime flag marked explicit' || return 1
+
+  set_valid_inputs
+  use_isolated_install_paths standalone
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  expect_failure_with 'requires --enable-containers' validate_input_configuration || return 1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=yes
+  expect_failure_with 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS' validate_input_configuration || return 1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_RUNTIME=kata
+  expect_failure_with 'OPENFLARE_STANDALONE_RUNTIME must be runsc or runc' validate_input_configuration || return 1
+  OPENFLARE_STANDALONE_RUNTIME=runc
+  validate_input_configuration
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  INSTALLER_DOCKER_SOCKET_GID=998
+  local content
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1' || return 1
+  assert_content_line "$content" 'VRT_STANDALONE_RUNTIME=runc' || return 1
+  assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  content=$(render_env_content)
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_STANDALONE_CONTAINERS|VRT_STANDALONE_)'; then
+    test_fail 'standalone keys rendered while the feature is disabled'
+    return 1
+  fi
+
+  # Reconfigure keeps the stored flag and runtime without re-passing them.
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  content=$(render_env_content)
+  printf '%s\n' "$content" >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  set_valid_inputs
+  use_isolated_install_paths standalone
+  reset_tracked_input_marks
+  local mark
+  for mark in OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_RUNTIME \
+    OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME; do
+    printf -v "INPUT_EXPLICIT_$mark" '%s' 0
+  done
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq 1 "$OPENFLARE_ENABLE_CONTAINERS" 'reconfigure keeps containers' || return 1
+  assert_eq 1 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'reconfigure keeps standalone' || return 1
+  assert_eq runc "$OPENFLARE_STANDALONE_RUNTIME" 'reconfigure keeps standalone runtime' || return 1
+  validate_input_configuration
+
+  # compose_command layers the standalone overlay after the containers one
+  # and refuses a release that predates it.
+  local log="$TEST_TMP/standalone-compose.log"
+  mkdir -p "$OPENFLARE_INSTALL_DIR"
+  : >"$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
+  rm -f "$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
+  expect_failure_with 'has no Standalone containers overlay' compose_command config || return 1
+  : >"$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
+  : >"$log"
+  (
+    compose_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/standalone-compose.log"; echo >>"$TEST_TMP/standalone-compose.log"; }
+    compose_command config
+  ) || { test_fail 'compose_command failed with standalone enabled'; return 1; }
+  grep -Fq -- "-f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml -f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml --profile containers" "$log" || {
+    test_fail "standalone overlay not layered after the containers overlay: $(cat "$log")"
+    return 1
+  }
+
+  # Enabled: the runner is kept; only plane-loopback is retired.
+  : >"$log"
+  (
+    OPENFLARE_ENABLE_UPDATER=1
+    OPENFLARE_ENABLE_GIT_DEPLOY=1
+    INSTALLER_DRY_RUN=0
+    compose_container_for_service() { printf 'ctr-%s\n' "$1"; }
+    installer_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/standalone-compose.log"; echo >>"$TEST_TMP/standalone-compose.log"; }
+    compose_remove_disabled_feature_services_or_die
+  ) || { test_fail 'standalone removal errored'; return 1; }
+  assert_eq 'rm -f -- ctr-plane-loopback ' "$(cat "$log")" 'standalone keeps the runner' || return 1
+
+  # Preflight: the standalone runtime must be registered even when the
+  # Containers dev runtime is runc.
+  local sock="$TEST_TMP/sa.sock"
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$sock"
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    OPENFLARE_CONTAINER_RUNTIME=runc
+    OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1
+    OPENFLARE_STANDALONE_RUNTIME=runsc
+    installer_controlled_docker() { printf '{"runc":{}}\n'; }
+    preflight_containers
+  ) >/dev/null 2>"$TEST_TMP/standalone-preflight.err" && {
+    test_fail 'preflight accepted standalone runsc without runsc registered'
+    return 1
+  }
+  grep -Fq 'for Standalone containers' "$TEST_TMP/standalone-preflight.err" || {
+    test_fail "unexpected standalone preflight failure: $(cat "$TEST_TMP/standalone-preflight.err")"
+    return 1
+  }
+  set_valid_inputs
+}
+
 test_containers_preflight_fails_closed() {
   test_begin 'containers preflight fails closed without the sandbox runtime'
   set_valid_inputs
@@ -595,6 +850,8 @@ test_env_rendering() {
   validate_rendered_env_or_die "$content"
 
   assert_content_line "$content" 'OPENFLARE_IMAGE_TAG=v1.2.3' || return 1
+  assert_content_line "$content" 'OPENFLARE_REGISTRY=ghcr.io/becoolme' || return 1
+  assert_content_line "$content" 'OPENFLARE_UPDATER_URL=http://updater:8790' || return 1
   assert_content_line "$content" 'WORKERS_DOMAIN=example.com' || return 1
   assert_content_line "$content" 'CONSOLE_HOST=console.example.com' || return 1
   assert_content_line "$content" 'PLANE_API_HOST=api.example.com' || return 1
@@ -770,6 +1027,10 @@ OPENFLARE_CONSOLE_HOST=console.stored.example
 OPENFLARE_ACME_EMAIL=admin@stored.example
 OPENFLARE_PUBLIC_IPV4=8.8.4.4
 OPENFLARE_ENABLE_UPDATER=1
+OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror
+OPENFLARE_UPDATER_URL=https://updater.internal:8790
+GIT_RUNNER_ID=stored-runner
+GIT_RUNNER_COMMIT_STATUS=false
 PLANE_RESERVED_WORKER_LABELS=console,api,hooks
 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
 VRT_PORT=18080
@@ -785,6 +1046,10 @@ EOF
   assert_eq stored.example "$OPENFLARE_BASE_DOMAIN" 'stored base domain' || return 1
   assert_eq workers.stored.example "$OPENFLARE_WORKER_BASE_DOMAIN" 'stored worker base' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'stored updater flag' || return 1
+  assert_eq registry.example.com:5000/openflare-mirror "$OPENFLARE_REGISTRY" 'stored registry mirror' || return 1
+  assert_eq https://updater.internal:8790 "$OPENFLARE_UPDATER_URL" 'stored updater URL' || return 1
+  assert_eq stored-runner "$OPENFLARE_GIT_RUNNER_ID" 'stored runner id' || return 1
+  assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'stored commit status' || return 1
   assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
   assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
   assert_eq 18080 "$VRT_PORT" 'stored vrt port override' || return 1
@@ -911,6 +1176,26 @@ WORKERS_DOMAIN=workers.legacy.example
 CONSOLE_HOST=console.legacy.example
 PLANE_API_HOST="api.legacy.example" # quoted compose value
 VRT_TLS_EMAIL=admin@legacy.example # unquoted inline comment
+OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror
+OPENFLARE_UPDATER_URL=https://updater.internal:8790
+GIT_RUNNER_ID=legacy-runner
+GIT_RUNNER_COMMIT_STATUS=false
+GIT_RUNNER_WORKSPACE_ROOT=/var/lib/openflare-gitrunner/workspace
+GIT_RUNNER_VERIFY_PROBE=off
+GIT_BUILDER_EGRESS=bridge
+GIT_BUILDER_CPUS=2
+GIT_BUILDER_MEMORY=1g
+GIT_BUILDER_PIDS_LIMIT=256
+GIT_BUILDER_TIMEOUT_MS=900000
+OPENFLARE_CONFIG_ROOT=/var/lib/openflare
+OPENFLARE_ENV_FILE=/var/lib/openflare/.env
+OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE=/var/lib/openflare/secrets/github_app_private_key
+OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE=/var/lib/openflare/secrets/github_webhook_secret
+OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=/var/lib/openflare/secrets/git_runner_token
+GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key
+GITHUB_WEBHOOK_SECRET_FILE=/run/secrets/github_webhook_secret
+PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token
+GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token
 COMPOSE_PROFILES=update
 EOF
   cp "$legacy_env" "$legacy_before"
@@ -925,6 +1210,17 @@ EOF
   assert_eq console.legacy.example "$OPENFLARE_CONSOLE_HOST" 'legacy CONSOLE_HOST imported' || return 1
   assert_eq api.legacy.example "$OPENFLARE_API_HOST" 'legacy PLANE_API_HOST imported' || return 1
   assert_eq admin@legacy.example "$OPENFLARE_ACME_EMAIL" 'legacy VRT_TLS_EMAIL imported' || return 1
+  assert_eq registry.example.com:5000/openflare-mirror "$OPENFLARE_REGISTRY" 'legacy registry mirror imported' || return 1
+  assert_eq https://updater.internal:8790 "$OPENFLARE_UPDATER_URL" 'legacy updater URL imported' || return 1
+  assert_eq legacy-runner "$OPENFLARE_GIT_RUNNER_ID" 'legacy runner id imported' || return 1
+  assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'legacy commit status imported' || return 1
+  assert_eq /var/lib/openflare-gitrunner/workspace "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE" 'legacy runner workspace imported' || return 1
+  assert_eq off "$OPENFLARE_GIT_VERIFY_PROBE" 'legacy git verify probe imported' || return 1
+  assert_eq bridge "$OPENFLARE_GIT_BUILDER_EGRESS" 'legacy builder egress imported' || return 1
+  assert_eq 2 "$OPENFLARE_GIT_BUILDER_CPUS" 'legacy builder cpus imported' || return 1
+  assert_eq 1g "$OPENFLARE_GIT_BUILDER_MEMORY" 'legacy builder memory imported' || return 1
+  assert_eq 256 "$OPENFLARE_GIT_BUILDER_PIDS_LIMIT" 'legacy builder pids limit imported' || return 1
+  assert_eq 900000 "$OPENFLARE_GIT_BUILDER_TIMEOUT_MS" 'legacy builder timeout imported' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_UPDATER" 'legacy update compose profile imported' || return 1
   assert_eq 1 "$INSTALLER_LEGACY_MIGRATION_ACTIVE" 'legacy migration marked active' || return 1
   if ! cmp -s "$legacy_before" "$legacy_env"; then
@@ -946,6 +1242,8 @@ EOF
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_API_HOST=api.legacy.example' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_API_HOST=api.legacy.example' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'VRT_TLS_EMAIL=admin@legacy.example' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_UPDATER_URL=https://updater.internal:8790' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'COMPOSE_PROFILES=tls,update' || return 1
   legacy_migration_reset_state
   legacy_checkout_env_migration_hook 2>/dev/null
@@ -1249,6 +1547,8 @@ test_gitdeploy_env_and_secret_files() {
   INSTALLER_DRY_RUN=0
   OPENFLARE_ENABLE_GIT_DEPLOY=1
   OPENFLARE_GITHUB_APP_ID=123456
+  OPENFLARE_GIT_RUNNER_ID=runner:colo-1
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=false
   mkdir -p "$TEST_TMP/gitdeploy-secrets"
   printf '%s\n' 'fixture-github-app-private-key' >"$TEST_TMP/gitdeploy-secrets/app.pem"
   printf '%s\n' 'fixture-github-webhook-secret-0123456789' >"$TEST_TMP/gitdeploy-secrets/webhook-secret"
@@ -1269,6 +1569,8 @@ test_gitdeploy_env_and_secret_files() {
   assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token" || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_TOKEN_FILE=/run/secrets/git_runner_token' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_ID=runner:colo-1' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_COMMIT_STATUS=false' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_BUILDER_EGRESS=internal' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_BUILDER_MEMORY=512m' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'GIT_RUNNER_VERIFY_PROBE=public' || return 1
@@ -1296,6 +1598,30 @@ test_gitdeploy_env_and_secret_files() {
   write_env_configuration
   cmp -s "$TEST_TMP/gitdeploy-env-before-repeat" "$OPENFLARE_ENV_FILE" || {
     test_fail 'repeated gitdeploy env write was not idempotent'; return 1; }
+
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-secrets/app.pem"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-secrets/webhook-secret"
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq "$TEST_TMP/gitdeploy-secrets/app.pem" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'explicit GitHub App key input preserved' || return 1
+  assert_eq "$TEST_TMP/gitdeploy-secrets/webhook-secret" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'explicit GitHub webhook secret input preserved' || return 1
+
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH=''
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH=''
+  reconfigure_load_existing_nonsecrets
+  assert_eq "$key_copy" "$OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH" 'reconfigure GitHub App key input' || return 1
+  assert_eq "$webhook_copy" "$OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH" 'reconfigure GitHub webhook secret input' || return 1
+  assert_eq runner:colo-1 "$OPENFLARE_GIT_RUNNER_ID" 'reconfigure preserves runner id' || return 1
+  assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'reconfigure preserves commit status' || return 1
+  validate_input_configuration
+  write_github_secret_files
+  cmp -s "$key_copy" "$TEST_TMP/gitdeploy-secrets/app.pem" || {
+    test_fail 'reconfigure rewrote the managed GitHub App key bytes'; return 1; }
+  cmp -s "$webhook_copy" "$TEST_TMP/gitdeploy-secrets/webhook-secret" || {
+    test_fail 'reconfigure rewrote the managed GitHub webhook secret bytes'; return 1; }
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_GITHUB_APP_PRIVATE_KEY_PATH="$TEST_TMP/gitdeploy-secrets/app.pem"
+  OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH="$TEST_TMP/gitdeploy-secrets/webhook-secret"
 
   printf '%s\n' 'rotated-webhook-secret' >"$TEST_TMP/gitdeploy-secrets/webhook-secret"
   expect_failure_with 'E_SECRET_ROTATION' write_github_secret_files || return 1
@@ -2270,6 +2596,24 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
     return 1
   fi
   assert_content_line "$(cat "$out")" 'dns-probe-ok' || return 1
+
+  INSTALLER_TMPDIR="$TEST_TMP/cf-mock-proxied-skip-ssl"
+  mkdir -p "$INSTALLER_TMPDIR"
+  out="$TEST_TMP/cf-proxied-skip-ssl.out"
+  err="$TEST_TMP/cf-proxied-skip-ssl.err"
+  if ! ( INSTALLER_SKIP_CLOUDFLARE_SSL_CHECK=1 run_cloudflare_mock_proxied ) >"$out" 2>"$err"; then
+    test_fail "proxied Cloudflare mock with explicit SSL-check skip failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mode=proxied trusted=4 wildcard=true console=true' || return 1
+  if grep -Eq '/ssl/universal/settings|/ssl/certificate_packs|/settings/ssl' "$INSTALLER_TMPDIR/cf-mock-urls.log"; then
+    test_fail 'explicit SSL-check skip still queried Cloudflare SSL endpoints'
+    return 1
+  fi
+  grep -Fq 'CLOUDFLARE_SSL_CHECK_SKIPPED' "$err" || {
+    test_fail "explicit SSL-check skip did not emit a durable warning: $(cat "$err")"
+    return 1
+  }
 }
 
 test_cloudflare_caa_fail_closed() {
@@ -3216,8 +3560,9 @@ test_compose_feature_removal_and_traefik_recreate() {
     test_fail 'feature removal errored for enabled features'
     return 1
   fi
-  # With containers on, the only removal is the retired plane-loopback.
-  [[ $(cat "$log") == 'rm -f -- ctr-plane-loopback' ]] || {
+  # With containers on, the only removals are the retired plane-loopback and
+  # the Standalone runner (Standalone stays off).
+  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-vrt-container-runner' ]] || {
     test_fail "enabled feature containers were touched: $(cat "$log")"
     return 1
   }
@@ -4012,7 +4357,9 @@ main() {
   test_dotenv_secret_preservation
   test_containers_inputs_env_and_compose
   test_containers_preflight_fails_closed
+  test_standalone_containers_inputs_env_and_compose
   test_containers_enable_on_existing_install
+  test_containers_disable_guard
   test_reconfigure_fallback_and_precedence
   test_release_upgrade_bypass_guard
   test_legacy_checkout_env_migration_imports_values_and_preserves_secrets

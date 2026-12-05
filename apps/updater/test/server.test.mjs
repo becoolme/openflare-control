@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer as createNetServer } from 'node:net'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,8 +25,10 @@ async function freePort() {
 /** Boot the real updater HTTP server as a child process against a temporary
  *  state directory. The update execution path is never reached in these
  *  tests (there is no real deployment), so no docker socket is needed. */
-async function startServer(t, { stateDir, envFile } = {}) {
+async function startServer(t, { stateDir, envFile, repoDir } = {}) {
   const state = stateDir ?? (await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-')))
+  const ownedRepo = repoDir ? null : await mkdtemp(join(tmpdir(), 'openflare-updater-server-repo-'))
+  const repo = repoDir ?? ownedRepo
   const port = await freePort()
   const child = spawn(process.execPath, [serverPath], {
     env: {
@@ -35,7 +37,7 @@ async function startServer(t, { stateDir, envFile } = {}) {
       OPENFLARE_UPDATER_TOKEN: TOKEN,
       OPENFLARE_STATE_DIR: state,
       ...(envFile ? { OPENFLARE_ENV_FILE: envFile } : {}),
-      OPENFLARE_REPO_DIR: await mkdtemp(join(tmpdir(), 'openflare-updater-server-repo-')),
+      OPENFLARE_REPO_DIR: repo,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -51,6 +53,7 @@ async function startServer(t, { stateDir, envFile } = {}) {
       setTimeout(resolve, 2000)
     })
     await rm(state, { recursive: true, force: true }).catch(() => {})
+    if (ownedRepo) await rm(ownedRepo, { recursive: true, force: true }).catch(() => {})
   })
   const base = `http://127.0.0.1:${port}`
   const deadline = Date.now() + 10_000
@@ -359,4 +362,56 @@ test('scale-zero status is reported and mutation input is strictly validated', a
   })
   assert.equal(mismatch.status, 400)
   assert.equal(mismatch.body.error.code, 'CONFIRMATION_REQUIRED')
+
+test('status exposes persisted release notes for the offered version range', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const repoDir = join(state, 'repo')
+  await mkdir(repoDir, { recursive: true })
+  await writeFile(
+    join(repoDir, 'docker-compose.all-in-one.yml'),
+    'image: x:${OPENFLARE_IMAGE_TAG:-v1.0.0}\n'
+  )
+  const releaseNotes = {
+    state: 'ok',
+    currentVersion: 'v1.0.0',
+    targetVersion: 'v1.1.0',
+    versions: [
+      {
+        version: 'v1.1.0',
+        title: 'target release',
+        entries: ['Target feature'],
+      },
+      {
+        version: 'v1.0.1',
+        title: 'intermediate release',
+        entries: ['Intermediate fix'],
+      },
+    ],
+    error: null,
+  }
+  await writeFile(
+    join(state, 'last-check.json'),
+    `${JSON.stringify(
+      {
+        currentVersion: 'v1.0.0',
+        channel: 'stable',
+        latestVersion: 'v1.1.0',
+        updateAvailable: true,
+        incompleteVersion: null,
+        checkedAt: new Date().toISOString(),
+        releaseNotes,
+      },
+      null,
+      2
+    )}\n`,
+    { mode: 0o600 }
+  )
+  const { base } = await startServer(t, { stateDir: state, envFile, repoDir })
+
+  const status = await api(base, 'GET', '/v1/status', {})
+  assert.equal(status.status, 200)
+  assert.equal(status.body.data.updateAvailable, true)
+  assert.deepEqual(status.body.data.releaseNotes, releaseNotes)
 })

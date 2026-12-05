@@ -41,9 +41,16 @@ Common options:
   --enable-containers | --disable-containers
                                 opt-in Container template support (needs gVisor
                                 runsc registered with dockerd; see docs)
+  --enable-standalone-containers | --disable-standalone-containers
+                                opt-in long-running Standalone containers
+                                (own domains); requires --enable-containers
+  --standalone-runtime RUNTIME  runsc (default) or runc; runc has no sandbox
+                                and is for single-owner hosts only
   --reconfigure                 update non-secret configuration only; the
                                 requested release must equal the stored release
   --skip-dns-check              mark result DNS_CHECK_SKIPPED
+  --skip-cloudflare-ssl-check   operator attestation for reconfigure/recovery
+                                when the token cannot read Cloudflare SSL state
   --install-docker              allow Docker installation on supported Debian/Ubuntu
   --stage STAGE                 preflight, checkout, configure, install (default)
   --preflight-only              equivalent to --stage preflight
@@ -109,10 +116,13 @@ installer_mark_environment_inputs() {
     OPENFLARE_ACME_CA_SERVER OPENFLARE_ACME_CA_CERTIFICATES OPENFLARE_ACME_CA_SERVER_NAME
     TRAEFIK_LOG_LEVEL OPENFLARE_PUBLIC_IPV4 OPENFLARE_CREATE_DNS_RECORDS
     OPENFLARE_ENABLE_UPDATER OPENFLARE_UPDATE_CHANNEL OPENFLARE_ENABLE_GIT_DEPLOY
+    OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL
     OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE
     OPENFLARE_CONTAINER_RUNTIME OPENFLARE_CONTAINER_ALLOW_RUNC_DEV
+    OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
-    OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
+    OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS
+    OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE
     VRT_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   )
@@ -135,6 +145,7 @@ installer_init_defaults() {
   INSTALLER_RECONFIGURE=${OPENFLARE_RECONFIGURE:-0}
   INSTALLER_STAGE=${OPENFLARE_INSTALLER_STAGE:-install}
   INSTALLER_SKIP_DNS_CHECK=${OPENFLARE_SKIP_DNS_CHECK:-0}
+  INSTALLER_SKIP_CLOUDFLARE_SSL_CHECK=${OPENFLARE_SKIP_CLOUDFLARE_SSL_CHECK:-0}
   INSTALLER_ASSUME_YES=${OPENFLARE_INSTALLER_ASSUME_YES:-0}
   INSTALLER_DNS_CHECK_SKIPPED=0
   INSTALLER_ACME_CA_CERTIFICATES=()
@@ -148,11 +159,18 @@ installer_init_defaults() {
   OPENFLARE_CREATE_DNS_RECORDS=${OPENFLARE_CREATE_DNS_RECORDS:-0}
   OPENFLARE_ENABLE_UPDATER=${OPENFLARE_ENABLE_UPDATER:-0}
   OPENFLARE_ENABLE_GIT_DEPLOY=${OPENFLARE_ENABLE_GIT_DEPLOY:-0}
+  OPENFLARE_REGISTRY=${OPENFLARE_REGISTRY:-ghcr.io/becoolme}
+  OPENFLARE_UPDATER_URL=${OPENFLARE_UPDATER_URL:-http://updater:8790}
   OPENFLARE_ENABLE_CONTAINERS=${OPENFLARE_ENABLE_CONTAINERS:-0}
+  INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=${OPENFLARE_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS:-0}
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=${OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE:-$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE}
   OPENFLARE_CONTAINER_RUNTIME=${OPENFLARE_CONTAINER_RUNTIME:-runsc}
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=${OPENFLARE_CONTAINER_ALLOW_RUNC_DEV:-0}
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}
+  OPENFLARE_STANDALONE_RUNTIME=${OPENFLARE_STANDALONE_RUNTIME:-runsc}
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}
+  OPENFLARE_GIT_RUNNER_ID=${OPENFLARE_GIT_RUNNER_ID:-all-in-one}
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=${OPENFLARE_GIT_RUNNER_COMMIT_STATUS:-1}
   OPENFLARE_GIT_BUILDER_EGRESS=${OPENFLARE_GIT_BUILDER_EGRESS:-internal}
   OPENFLARE_GIT_BUILDER_CPUS=${OPENFLARE_GIT_BUILDER_CPUS:-1}
   OPENFLARE_GIT_BUILDER_MEMORY=${OPENFLARE_GIT_BUILDER_MEMORY:-512m}
@@ -241,6 +259,10 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_CONTAINER_RUNTIME=1 ;;
       --container-allow-runc-dev)
         INPUT_EXPLICIT_OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1 ;;
+      --enable-standalone-containers|--disable-standalone-containers)
+        INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 ;;
+      --standalone-runtime|--standalone-runtime=*)
+        INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=1 ;;
       --reserved-worker-labels|--reserved-worker-labels=*)
         INPUT_EXPLICIT_PLANE_RESERVED_WORKER_LABELS=1 ;;
       --backup-age-recipients|--backup-age-recipients=*)
@@ -459,6 +481,9 @@ installer_parse_args() {
       --disable-containers)
         OPENFLARE_ENABLE_CONTAINERS=0
         ;;
+      --disable-containers-with-active-workers)
+        INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=1
+        ;;
       --container-interceptor-image)
         shift
         (($#)) || die_usage 'E_CLI' "$arg requires a value"
@@ -477,6 +502,20 @@ installer_parse_args() {
         ;;
       --container-allow-runc-dev)
         OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1
+        ;;
+      --enable-standalone-containers)
+        OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+        ;;
+      --disable-standalone-containers)
+        OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+        ;;
+      --standalone-runtime)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_STANDALONE_RUNTIME=$1
+        ;;
+      --standalone-runtime=*)
+        OPENFLARE_STANDALONE_RUNTIME=${arg#*=}
         ;;
       --github-webhook-host)
         shift
@@ -601,6 +640,9 @@ installer_parse_args() {
         ;;
       --skip-dns-check)
         INSTALLER_SKIP_DNS_CHECK=1
+        ;;
+      --skip-cloudflare-ssl-check)
+        INSTALLER_SKIP_CLOUDFLARE_SSL_CHECK=1
         ;;
       --install-docker)
         OPENFLARE_INSTALL_DOCKER=1

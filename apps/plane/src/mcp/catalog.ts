@@ -65,6 +65,7 @@ const STATIC_TAGS = new Set([
   'kv',
   'members',
   'pg',
+  'projects',
   'publications',
   'queues',
   'r2',

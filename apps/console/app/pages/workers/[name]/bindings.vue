@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { containerPath } from '~/utils/containers'
+
 /** Bindings tab: the active version's resource bindings, linked to each
  * resource's detail page where one exists. */
 definePageMeta({
@@ -15,10 +17,19 @@ const worker = computed(() => detail.value?.worker ?? null)
 
 /* bindings of the active version — falling back to the newest version when
  * nothing is active yet. */
-const bindings = computed<BindingInfo[]>(() => {
+const bindingVersion = computed(() => {
   const versions = detail.value?.versions ?? []
-  const active = versions.find((v) => v.versionId === worker.value?.activeVersionId)
-  return (active ?? versions[0])?.bindings ?? []
+  return versions.find((v) => v.versionId === worker.value?.activeVersionId) ?? versions[0] ?? null
+})
+const bindings = computed<BindingInfo[]>(() => bindingVersion.value?.bindings ?? [])
+const containerClassNames = computed(() => {
+  const declared = bindingVersion.value?.containers
+  if (!Array.isArray(declared)) return new Set<string>()
+  return new Set(
+    declared
+      .map((item) => (item && typeof item === 'object' ? (item as { className?: unknown }).className : null))
+      .filter((name): name is string => typeof name === 'string')
+  )
 })
 
 /* resourceId → detail-link resolution. KV/R2/SERVICE key directly; D1 and
@@ -63,6 +74,14 @@ function linkFor(b: BindingInfo): string | null {
     case 'SERVICE': {
       const wname = b.resourceId.split(':')[1]
       return wname ? `/workers/${encodeURIComponent(wname)}` : null
+    }
+    case 'DO': {
+      const split = b.resourceId.lastIndexOf(':')
+      if (split < 1) return null
+      const workerId = b.resourceId.slice(0, split)
+      const className = b.resourceId.slice(split + 1)
+      if (containerClassNames.value.has(className)) return containerPath({ className, workerId })
+      return `/durable-objects/${encodeURIComponent(className)}?workerId=${encodeURIComponent(workerId)}`
     }
     default:
       return null

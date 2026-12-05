@@ -115,3 +115,39 @@ export function cellIngressEndpoint(settings, env = process.env) {
   if (!settings.enabled) return `vrt-host:${env.VRT_HOST_INGRESS_PORT ?? '8080'}`
   return `${settings.hostAddr}:${settings.ingressPort}`
 }
+
+// ---- Standalone containers (opt-in, layered on Containers) --------------
+// docker-compose.all-in-one.standalone-containers.yml. Contract (standalone
+// P1): cell-controller reports capabilities.standaloneContainers only with a
+// `[standalone]` table whose `dir` is the runner delivery dir; it writes
+// assignment.json there and the runner writes status.json beside it. The
+// runner's per-port sockets live under STANDALONE_RUNTIME_DIR, which is also
+// vrt-host's default runtime_dir, so vrt-host.toml needs no new key.
+export const STANDALONE_DELIVERY_DIR = '/run/openflare/standalone'
+export const STANDALONE_RUNTIME_DIR = '/run/openflare/containers'
+
+// Resolve from cell-init's environment. Requires Containers: the overlay is
+// only ever layered on the containers overlay, and the runner shares its
+// Docker/runsc prerequisites.
+export function standaloneSettings(env = process.env, containers = containersSettings(env)) {
+  const raw = env.OPENFLARE_ENABLE_STANDALONE_CONTAINERS
+  if (raw === undefined || raw === null || raw === '' || raw === '0' || raw === 'false') {
+    return { enabled: false }
+  }
+  if (raw !== '1' && raw !== 'true') {
+    fail(`OPENFLARE_ENABLE_STANDALONE_CONTAINERS must be 0/1/true/false, got: ${raw}`)
+  }
+  if (!containers.enabled) {
+    fail('OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 requires OPENFLARE_ENABLE_CONTAINERS=1')
+  }
+  return { enabled: true, deliveryDir: STANDALONE_DELIVERY_DIR, runtimeDir: STANDALONE_RUNTIME_DIR }
+}
+
+export function renderStandaloneCellController(template, settings) {
+  if (!settings.enabled) return template
+  if (/^\[standalone\]\s*$/m.test(template)) {
+    fail('cell-controller.toml template already contains a [standalone] table')
+  }
+  const body = template.endsWith('\n') ? template : `${template}\n`
+  return `${body}\n# Standalone containers runner delivery (opt-in, rendered by cell-init).\n[standalone]\ndir = "${settings.deliveryDir}"\n`
+}

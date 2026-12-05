@@ -16,6 +16,8 @@ import {
   containersSettings,
   renderContainersCellController,
   renderContainersVrtHost,
+  renderStandaloneCellController,
+  standaloneSettings,
 } from './containers-config.mjs'
 
 const PLANE_URL = process.env.PLANE_URL ?? 'http://plane:8787'
@@ -47,6 +49,9 @@ if (!ADMIN) throw new Error('PLANE_ADMIN_TOKEN is required')
 // before any plane call so a bad interceptor reference fails cell-init
 // without side effects. Disabled = byte-identical configs to the default.
 const CONTAINERS = containersSettings()
+// Opt-in Standalone containers (docker-compose.all-in-one.standalone-
+// containers.yml); requires CONTAINERS. Disabled = no [standalone] table.
+const STANDALONE = standaloneSettings(process.env, CONTAINERS)
 
 const api = async (method, path, body) => {
   const res = await fetch(`${PLANE_URL}${path}`, {
@@ -102,7 +107,10 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
     })
     t = renderContainersVrtHost(t, CONTAINERS)
   }
-  if (name === 'cell-controller') t = renderContainersCellController(t, CONTAINERS)
+  if (name === 'cell-controller') {
+    t = renderContainersCellController(t, CONTAINERS)
+    t = renderStandaloneCellController(t, STANDALONE)
+  }
   t = t
     .replaceAll('__CONTROL_PLANE_URL__', 'http://127.0.0.1:8787')
     .replaceAll('__ALLOW_INSECURE_HTTP__', 'true')
@@ -132,6 +140,15 @@ if (CONTAINERS.enabled) {
     await mkdir(d, { recursive: true, mode: 0o700 })
     await chown(d, VRT_UID, VRT_GID)
   }
+}
+// Standalone runner dirs (uid 10001 for cell-controller, runner and vrt-host
+// alike). Delivery dir: assignment.json/status.json, private. Runtime dir:
+// the runner's per-tenant socket tree, traversable by vrt-host's group.
+if (STANDALONE.enabled) {
+  await mkdir(STANDALONE.deliveryDir, { recursive: true, mode: 0o700 })
+  await chown(STANDALONE.deliveryDir, VRT_UID, VRT_GID)
+  await mkdir(STANDALONE.runtimeDir, { recursive: true, mode: 0o750 })
+  await chown(STANDALONE.runtimeDir, VRT_UID, VRT_GID)
 }
 // Plane cell tokens are randomBytes(32) hex (64 chars) plus this file's
 // trailing newline — 65 bytes on disk. Anything shorter is a truncated

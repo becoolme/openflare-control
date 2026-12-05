@@ -1,10 +1,11 @@
 # Changelog
 
-## 2026-12-04 — unreleased: op-aware API-key authorization
+## 2026-12-04 — unreleased: op-aware API-key authorization, upgrade release notes
 
 - Scoped API keys now classify asynchronous resource operations by the stored operation kind rather than by the HTTP method: KV/R2/Workflow read-kind operations can be submitted with the matching `:read` scope, while mutating kinds still require `:write`. D1 SQL execution and queue data operations remain write-scoped because their read/write effect cannot be represented safely as a read-only op kind.
 - Unified op polling (`GET /api/v1/cells/{cell}/ops/{op}`) is authorized from the originating op row's resource and kind. `cells:read` is no longer an implicit readback scope for resource results; wildcard keys and the master token keep their existing broad behavior. Raw op-history endpoints filter rows by the same rule so they cannot bypass unified polling.
 - The management API documentation now records the full operation/scope matrix, including conservative D1/queue classification, same-cell/creator-independent polling semantics, and fail-closed handling for unknown op kinds.
+- Upgrade checks now prefetch target-release changelog sections through the updater, and the confirmation dialog lists every target-train version in the upgrade interval in a fixed-height scrollable region; notes-fetch failures degrade to the bare version without blocking the upgrade. Active platform-upgrade and edge-mode jobs also show an explicit spinner during their expected interruption window.
 
 ## 2026-12-04 — 0.9.0: OAuth-protected MCP meta-tools, age-encrypted backups
 

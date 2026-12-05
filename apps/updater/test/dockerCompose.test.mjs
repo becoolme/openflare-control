@@ -4,6 +4,7 @@ import {
   composeArgs,
   composeOverlaysForEnv,
   CONTAINERS_OVERLAY,
+  STANDALONE_CONTAINERS_OVERLAY,
   convergenceState,
   gitBuilderImageFromComposeModel,
   imagesForComposeServices,
@@ -357,4 +358,29 @@ test('observeRunningVersions reports converged, mixed, unreadable and absent sta
   })
   assert.equal(scoped.state, 'converged')
   assert.equal(scoped.version, 'v0.7.4')
+})
+
+test('the standalone overlay layers after the containers overlay only when both flags are set', () => {
+  assert.deepEqual(composeOverlaysForEnv('OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\n'), [])
+  assert.deepEqual(
+    composeOverlaysForEnv(
+      'OPENFLARE_ENABLE_CONTAINERS=1\nOPENFLARE_ENABLE_STANDALONE_CONTAINERS=0\n'
+    ),
+    [CONTAINERS_OVERLAY]
+  )
+  const overlays = composeOverlaysForEnv(
+    'OPENFLARE_ENABLE_CONTAINERS=1\nOPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\n'
+  )
+  assert.deepEqual(overlays, [CONTAINERS_OVERLAY, STANDALONE_CONTAINERS_OVERLAY])
+  assert.deepEqual(
+    composeArgs('/repo', 'docker-compose.all-in-one.yml', '/e/.env', overlays).slice(-6),
+    [
+      '-f',
+      '/repo/docker-compose.all-in-one.yml',
+      '-f',
+      `/repo/${CONTAINERS_OVERLAY}`,
+      '-f',
+      `/repo/${STANDALONE_CONTAINERS_OVERLAY}`,
+    ]
+  )
 })

@@ -510,6 +510,20 @@ export interface UpdateJob {
   log: string[]
 }
 
+export interface UpdateReleaseNotesVersion {
+  version: string
+  title: string | null
+  entries: string[]
+}
+
+export interface UpdateReleaseNotes {
+  state: 'ok' | 'unavailable'
+  currentVersion: string
+  targetVersion: string
+  versions: UpdateReleaseNotesVersion[]
+  error: string | null
+}
+
 export interface UpdateStatus {
   enabled: boolean
   mode: string
@@ -519,6 +533,7 @@ export interface UpdateStatus {
   currentVersionValid: boolean
   latestVersion: string | null
   updateAvailable: boolean
+  releaseNotes?: UpdateReleaseNotes | null
   incompleteVersion: string | null
   checkedAt: string | null
   support: { supported: boolean; reason: string | null }
@@ -545,6 +560,7 @@ export interface UpdateCheck {
   currentVersion: string | null
   latestVersion: string | null
   updateAvailable: boolean
+  releaseNotes?: UpdateReleaseNotes | null
   incompleteVersion: string | null
   checkedAt?: string
 }

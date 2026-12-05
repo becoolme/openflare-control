@@ -18,6 +18,7 @@ import { edgeModeState, normalizeEdgeMode, performEdgeModeSwitch } from './lib/e
 import { performScaleZeroSwitch, scaleZeroState } from './lib/scaleZero.mjs'
 import { JobStore, jobSummary, serializeJob } from './lib/jobs.mjs'
 import { queryReleaseUpdate, UpdateCheckError } from './lib/registry.mjs'
+import { releaseNotesForUpdate } from './lib/releaseNotes.mjs'
 import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
 import { compareReleaseVersions, isVersionInChannel, versionTrack } from './lib/semver.mjs'
 import { normalizeUpdateChannel, updateChannelFromEnvText } from './lib/updateChannel.mjs'
@@ -260,6 +261,7 @@ async function statusPayload() {
     currentVersionValid: versionInfo.valid,
     latestVersion: lastCheck?.latestVersion ?? null,
     updateAvailable,
+    releaseNotes: lastCheck?.releaseNotes ?? null,
     incompleteVersion: lastCheck?.incompleteVersion ?? null,
     checkedAt: lastCheck?.checkedAt ?? null,
     support: supportFor(versionInfo, channelState),
@@ -276,7 +278,11 @@ async function checkPayload() {
     currentVersion: versionInfo.valid ? versionInfo.version : null,
     channel: channelState.channel,
   })
-  return writeLastCheck(result)
+  const releaseNotes = await releaseNotesForUpdate({
+    currentVersion: versionInfo.valid ? versionInfo.version : null,
+    targetVersion: result.latestVersion,
+  })
+  return writeLastCheck({ ...result, releaseNotes })
 }
 
 let starting = false
@@ -539,9 +545,9 @@ const server = createServer(async (req, res) => {
       starting = true
       try {
         let target = typeof body.targetVersion === 'string' ? body.targetVersion : null
+        const previousCheck = await readLastCheck()
         if (!target) {
-          const check = await readLastCheck()
-          target = check?.latestVersion ?? null
+          target = previousCheck?.latestVersion ?? null
         }
         if (!target || !isVersionInChannel(target, channelState.channel)) {
           fail(
@@ -571,7 +577,14 @@ const server = createServer(async (req, res) => {
             currentVersion: versionInfo.version,
             channel: channelState.channel,
           })
-          await writeLastCheck(queried)
+          await writeLastCheck({
+            ...queried,
+            releaseNotes:
+              previousCheck?.latestVersion === queried.latestVersion &&
+              previousCheck?.currentVersion === queried.currentVersion
+                ? (previousCheck.releaseNotes ?? null)
+                : null,
+          })
         } catch (error) {
           const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
           fail(res, 502, code, error instanceof Error ? error.message : String(error))

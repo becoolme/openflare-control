@@ -202,7 +202,8 @@ alter table plane_workers add column if not exists creation_key uuid;
 alter table plane_workers add column if not exists creation_template jsonb;
 alter table plane_workers add column if not exists project_name text;
 alter table plane_workers add column if not exists environment_name text;
-create unique index if not exists plane_workers_project_environment on plane_workers(team_id,project_name,environment_name) where project_name is not null;
+-- The legacy plane_workers_project_environment index is dropped by the
+-- projects block below (names are now unique per environment); never recreate it.
 alter table plane_workers alter column compatibility_date set default '2025-01-01';
 
 create table if not exists plane_worker_tokens (
@@ -1118,3 +1119,61 @@ create table if not exists plane_oauth_tokens (
 create index if not exists idx_plane_oauth_tokens_client on plane_oauth_tokens(client_id);
 alter table plane_oauth_tokens add column if not exists authorization_code_hash text;
 create index if not exists idx_plane_oauth_tokens_code on plane_oauth_tokens(authorization_code_hash);
+
+-- Projects and project environments (containers-unified-design §5.2). A
+-- project groups resources of one team; an environment is the network and
+-- service-binding boundary inside it. Workers and standalone containers share
+-- one name namespace per environment (enforced by per-table unique indexes
+-- plus a cross-table check under an advisory lock in the write path).
+-- Legacy workers without a project keep environment_id null and their old
+-- same-tenant binding semantics.
+create table if not exists plane_projects (
+  project_id text primary key,
+  team_id text not null,
+  name text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (team_id, name)
+);
+create table if not exists plane_project_environments (
+  environment_id text primary key,
+  project_id text not null references plane_projects(project_id) on delete cascade,
+  name text not null,
+  egress_mode text not null default 'internet' check (egress_mode in ('internet','none')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (project_id, name)
+);
+alter table plane_workers add column if not exists environment_id text
+  references plane_project_environments(environment_id);
+
+-- Idempotent migration of the pre-project grouping (team, project_name,
+-- environment_name) into real rows. Ids are derived from the names so a
+-- re-run (or two replicas racing under the schema lock) converges on the
+-- same rows instead of minting duplicates.
+insert into plane_projects (project_id, team_id, name)
+select distinct 'prj_' || substr(md5(team_id || '/' || project_name), 1, 20), team_id, project_name
+  from plane_workers
+ where project_name is not null
+on conflict do nothing;
+insert into plane_project_environments (environment_id, project_id, name)
+select distinct 'env_' || substr(md5(w.team_id || '/' || w.project_name || '/' || w.environment_name), 1, 20),
+       p.project_id, w.environment_name
+  from plane_workers w
+  join plane_projects p on p.team_id = w.team_id and p.name = w.project_name
+ where w.project_name is not null and w.environment_name is not null
+on conflict do nothing;
+update plane_workers w
+   set environment_id = e.environment_id
+  from plane_projects p
+  join plane_project_environments e on e.project_id = p.project_id
+ where w.environment_id is null
+   and w.project_name is not null
+   and p.team_id = w.team_id and p.name = w.project_name and e.name = w.environment_name;
+
+-- "One worker per project environment" became "names unique per environment".
+drop index if exists plane_workers_project_environment;
+create unique index if not exists plane_workers_environment_name
+  on plane_workers(environment_id, name) where environment_id is not null;
+create index if not exists plane_workers_environment on plane_workers(environment_id)
+  where environment_id is not null;

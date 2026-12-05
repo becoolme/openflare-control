@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   composeArgs,
   composeOverlaysForEnv,
+  OVERLAY_ENV_FLAGS,
   convergenceState,
   ensureDaemonPathAlias,
   gitBuilderImageFromComposeModel,
@@ -754,16 +755,21 @@ export async function performUpdate(job, store, config) {
     await git(['fetch', '--tags', 'origin'])
     const tagRef = `refs/tags/${target}^{commit}`
     await git(['rev-parse', '--verify', tagRef])
-    // Containers is opt-in through a compose overlay. A target release
-    // without it would drop the cell back onto the bridge network while the
-    // env still says containers are on; refuse before touching the checkout.
+    // Containers (and Standalone containers on top of it) are opt-in through
+    // compose overlays. A target release without one would drop the cell
+    // back onto the bridge network (or strand the runner) while the env
+    // still says the feature is on; refuse before touching the checkout.
     for (const overlay of overlays) {
       try {
         await git(['cat-file', '-e', `refs/tags/${target}:${overlay}`])
       } catch {
+        const { flag, feature } = OVERLAY_ENV_FLAGS[overlay] ?? {
+          flag: 'its feature flag',
+          feature: 'its feature',
+        }
         throw new UpdateFailed(
           step,
-          `release ${target} has no ${overlay} but Containers is enabled on this install (OPENFLARE_ENABLE_CONTAINERS=1); choose a newer release, or disable containers with the installer first`
+          `release ${target} has no ${overlay} but ${feature} is enabled on this install (${flag}=1); choose a newer release, or disable ${feature.toLowerCase()} with the installer first`
         )
       }
     }

@@ -47,6 +47,7 @@ export const API_KEY_RESOURCES = [
   'edge',
   'git-deploy',
   'assets',
+  'projects',
 ] as const
 
 const scopeShape = z
