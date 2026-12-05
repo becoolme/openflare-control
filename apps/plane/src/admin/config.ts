@@ -3,7 +3,11 @@ import { Resolver } from 'node:dns/promises'
 import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import {
+  VRT_MAX_WORKER_ENV_ENTRIES,
+  VRT_MAX_WORKER_ENV_VALUE_BYTES,
+  VrtControlError,
+} from 'openflare-control'
 import {
   type AdminDeps,
   claimHostname,
@@ -26,6 +30,47 @@ import {
   mutateCellAndPublish,
   publishCellInTransaction,
 } from '../publish.js'
+
+const workerEnvValue = z.string().superRefine((value, ctx) => {
+  if (Buffer.byteLength(value, 'utf8') > VRT_MAX_WORKER_ENV_VALUE_BYTES) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `value exceeds ${VRT_MAX_WORKER_ENV_VALUE_BYTES} UTF-8 bytes`,
+    })
+  }
+})
+
+/** Render inputs are a per-cell fanout of every worker environment. Individual
+ * request bodies are already byte-capped, but without a per-worker cardinality
+ * cap thousands of small keys would still amplify database reads and cell
+ * memory. Count text vars, secrets, and the active version's JSON vars in the
+ * same namespace, matching the Cloudflare Workers env budget. */
+async function assertWorkerEnvBudget(client: PoolClient, worker: string): Promise<void> {
+  const [row] = (
+    await client.query(
+      `select
+         (select count(*) from plane_vars where worker_id=$1) +
+         (select count(*) from plane_secrets where worker_id=$1) +
+         coalesce((
+           select count(*)
+           from plane_workers w
+           left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id,
+           jsonb_object_keys(
+             case when jsonb_typeof(v.row->'jsonVars')='object' then v.row->'jsonVars' else '{}'::jsonb end
+           )
+           where w.id=$1
+         ),0) as count`,
+      [worker]
+    )
+  ).rows
+  if (Number(row?.count ?? 0) > VRT_MAX_WORKER_ENV_ENTRIES) {
+    throw new VrtControlError(
+      409,
+      `Worker environment exceeds ${VRT_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
+      'VRT_WORKER_ENV_LIMIT'
+    )
+  }
+}
 
 async function assertEnvNameAvailable(
   client: PoolClient,
@@ -111,7 +156,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
-    const body = parse(z.object({ value: z.string() }).strict(), await readJson(c))
+    const body = parse(z.object({ value: workerEnvValue }).strict(), await readJson(c))
     const mutation = await mutateCellAndPublish(
       deps,
       {
@@ -127,6 +172,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
            on conflict (worker_id, key) do update set value=excluded.value`,
           [worker(c), k, body.value]
         )
+        await assertWorkerEnvBudget(client, worker(c))
       }
     )
     return c.json({ data: { key: k, value: body.value, revision: mutation.revision } })
@@ -165,7 +211,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
-    const body = parse(z.object({ value: z.string() }).strict(), await readJson(c))
+    const body = parse(z.object({ value: workerEnvValue }).strict(), await readJson(c))
     const mutation = await mutateCellAndPublish(
       deps,
       {
@@ -181,6 +227,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
            on conflict (worker_id, key) do update set value=excluded.value`,
           [worker(c), k, deps.secrets.encrypt(body.value)]
         )
+        await assertWorkerEnvBudget(client, worker(c))
       }
     )
     return c.json({ data: { key: k, revision: mutation.revision } })

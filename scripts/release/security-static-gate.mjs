@@ -91,6 +91,24 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'apps/plane/src/admin/config.ts',
+    why: 'worker env writes cannot amplify render-inputs or database memory without a namespace budget',
+    tokens: [
+      'VRT_MAX_WORKER_ENV_ENTRIES',
+      'VRT_MAX_WORKER_ENV_VALUE_BYTES',
+      'assertWorkerEnvBudget',
+    ],
+  },
+  {
+    file: 'apps/plane/src/admin/workers.ts',
+    why: 'version deployment validates the complete worker env namespace before activation',
+    tokens: [
+      'VRT_MAX_WORKER_ENV_ENTRIES',
+      'VRT_MAX_WORKER_ENV_VALUE_BYTES',
+      'VRT_WORKER_ENV_LIMIT',
+    ],
+  },
+  {
     file: 'apps/plane/src/mcp/server.ts',
     why: 'MCP requires OAuth and constrains JSON-RPC, bridge fanout, responses, and concurrency',
     tokens: [

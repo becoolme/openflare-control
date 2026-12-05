@@ -763,6 +763,59 @@ maybe('management API edges', () => {
     expect(cells.body.data.cells.some((row: { cellId: string }) => row.cellId === cell)).toBe(true)
   })
 
+  it('enforces byte and cardinality budgets for worker vars and secrets', async () => {
+    const envWorker = 'envcap'
+    expect(
+      (await call(app, 'POST', `${base}/workers`, { teamId: team, name: envWorker })).status
+    ).toBe(201)
+    const envBase = `${base}/teams/${team}/workers/${envWorker}`
+    expect(
+      (await call(app, 'PUT', `${envBase}/vars/TOO_BIG`, { value: 'x'.repeat(5121) })).status
+    ).toBe(400)
+    expect(
+      (await call(app, 'PUT', `${envBase}/secrets/TOO_BIG`, { value: 'x'.repeat(5121) })).status
+    ).toBe(400)
+
+    // Seed 126 small vars directly; the API write below must count the whole
+    // namespace rather than relying on the size of any one request body.
+    await pool.query(
+      `insert into plane_vars (worker_id,key,value)
+       select $1,'V'||g,'x' from generate_series(1,126) g`,
+      [`${team}:${envWorker}`]
+    )
+    expect((await call(app, 'PUT', `${envBase}/vars/V127`, { value: 'x' })).status).toBe(200)
+    expect((await call(app, 'PUT', `${envBase}/secrets/S1`, { value: 'x' })).status).toBe(200)
+    const extra = await call(app, 'PUT', `${envBase}/vars/EXTRA`, { value: 'x' })
+    expect(extra.status).toBe(409)
+    expect(extra.body.error.code).toBe('VRT_WORKER_ENV_LIMIT')
+
+    const source = { modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }] }
+    const vars = Object.fromEntries(Array.from({ length: 128 }, (_, i) => [`D${i}`, 'x']))
+    const tooMany = await call(app, 'POST', `${envBase}/deploy-source`, {
+      ...source,
+      vars,
+      activate: false,
+      publish: false,
+    })
+    expect(tooMany.status).toBe(409)
+    expect(tooMany.body.error.code).toBe('VRT_WORKER_ENV_LIMIT')
+    const oversizedDeployVar = await call(app, 'POST', `${envBase}/deploy-source`, {
+      ...source,
+      vars: { BIG: 'x'.repeat(5121) },
+      activate: false,
+      publish: false,
+    })
+    expect(oversizedDeployVar.status).toBe(400)
+
+    const atBudget = await call(app, 'POST', `${envBase}/deploy-source`, {
+      ...source,
+      vars: Object.fromEntries(Array.from({ length: 127 }, (_, i) => [`E${i}`, 'x'])),
+      activate: false,
+      publish: false,
+    })
+    expect(atBudget.status).toBe(201)
+  })
+
   it('pins worker-scoped routes to the :cellId in the path', async () => {
     // The cascade test deleted this cell's workers along with the cell —
     // recreate the team + worker so the scope assertions have a target.

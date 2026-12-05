@@ -539,6 +539,12 @@ catalog mutation.
 
 `PUT .../default-hostname` accepts a hostname and boolean `enabled`. Disabling an attached managed hostname keeps the unique claim and removes only its route from the desired state. Enabling can also restore the installation's configured default if its row is missing. Another owner's claim returns 409. Responses contain the requested state and its publication revision, or null without a publication. Repeating the same setting keeps the prior revision. In the Worker detail, `defaultHostname` is the eligible configured name or null. Disabled rows carry `routeEnabled: false` alongside their original verification status. A stored `routeRevision` can be used to look up the cell ACK after a reload. The existing DELETE endpoint releases the claim.
 
+Worker text vars, JSON vars and secrets share one environment budget: at
+most 128 entries per Worker, and each text var or secret value is at most 5
+KiB of UTF-8. The budget is enforced both by the direct config endpoints and
+before version activation so many small writes cannot amplify the cell
+render-inputs payload.
+
 `PUT .../vars` updates the worker-level var table immediately. Activating a
 version replaces the whole worker var set with that version's `vars` (CF
 version semantics), so direct PUT writes are for bootstrap/pre-version edits;

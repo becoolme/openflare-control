@@ -80,6 +80,7 @@ jobs:
           src/gitDeployRunner.e2e.test.ts
           src/meterIngest.e2e.test.ts
           src/routes.test.ts
+          src/adminRoutes.test.ts
           src/backup.e2e.test.ts
           src/edgeMultiServer.e2e.test.ts
 
