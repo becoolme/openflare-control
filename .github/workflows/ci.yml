@@ -268,7 +268,8 @@ jobs:
       VRT_CELL_ID: aio-e2e
       # CI exercises the source-build path: the dev override layers build
       # sections back onto the prebuilt base. Users ride the base alone.
-      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml
+      ACTIONS_CACHE_SERVICE_V2: 'true'
     steps:
       - uses: actions/checkout@v4
       - id: contract
@@ -303,6 +304,11 @@ jobs:
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+      # buildx docker-container builder + the Actions runtime env, so the
+      # compose builds read/write the type=gha layer cache wired up in
+      # .github/docker-compose.build-cache.yml.
+      - uses: docker/setup-buildx-action@v3
+      - uses: crazy-max/ghaction-github-runtime@v3
       - run: docker compose up -d --build
       - run: node scripts/e2e-all-in-one.mjs
       - name: D1 failover drill (Docker)
@@ -338,7 +344,8 @@ jobs:
       VRT_CELL_ID: aio-ctr-e2e
       # Same order the installer/updater use: base, containers overlay, then
       # the source-build override (it only adds build sections).
-      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.dev.yml
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml
+      ACTIONS_CACHE_SERVICE_V2: 'true'
       COMPOSE_PROFILES: containers
       OPENFLARE_ENABLE_CONTAINERS: '1'
       VRT_CONTAINER_RUNTIME: runsc
@@ -383,6 +390,11 @@ jobs:
           printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+      # buildx docker-container builder + the Actions runtime env, so the
+      # compose builds read/write the type=gha layer cache wired up in
+      # .github/docker-compose.build-cache.yml.
+      - uses: docker/setup-buildx-action@v3
+      - uses: crazy-max/ghaction-github-runtime@v3
       - run: docker pull "$VRT_CONTAINER_INTERCEPTOR_IMAGE"
       - run: docker compose up -d --build
       - run: node scripts/e2e-all-in-one-containers.mjs
@@ -545,11 +557,19 @@ jobs:
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+      # buildx docker-container builder + the Actions runtime env, so the
+      # compose builds read/write the type=gha layer cache wired up in
+      # .github/docker-compose.build-cache.yml.
+      - uses: docker/setup-buildx-action@v3
+      - uses: crazy-max/ghaction-github-runtime@v3
       - name: Build the active all-in-one images from source
+        env:
+          ACTIONS_CACHE_SERVICE_V2: 'true'
         run: |
           docker compose \
             -f docker-compose.all-in-one.yml \
             -f docker-compose.all-in-one.dev.yml \
+            -f .github/docker-compose.build-cache.yml \
             build plane console cell-router backup-runner vrt-host cell-controller vrt-provider vrt-sql
       - name: Retag the builds as the base file's prebuilt image set
         run: |
