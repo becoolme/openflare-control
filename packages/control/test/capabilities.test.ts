@@ -71,6 +71,7 @@ describe('capability requirements', () => {
       'unsafeEval',
       'versionMetadata',
       'browser',
+      'browserRun',
       'cachePurge',
       'cache',
       'containers',

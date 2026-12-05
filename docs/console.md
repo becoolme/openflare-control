@@ -154,3 +154,27 @@ The all-in-one `gitdeploy` profile runs the catalog on the private plane–runne
 Use **Add build variable** during Git import or **Worker Settings → Git build variables and secrets** on a connected Worker. The next push or redeploy snapshots the current values. Existing queued jobs and retries retain their original inputs. Changing the installation, repository, branch or root directory clears the settings for subsequent jobs.
 
 The install command, build command and artifact build run with these variables in the container. Worker runtime bindings are configured separately. Repository code can deliberately write environment values into its output artifacts. The runner masks literal secret values and their URL-encoded, JSON-escaped and base64 forms in build diagnostics, disables Docker's persistent output log for secret-bearing builds, and omits clipped streams that could contain a partial secret. Upgrade the runner along with the plane to execute jobs that use this feature. [Cloudflare build environment](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-variables-and-secrets)
+
+## Browser Run
+
+The left navigation contains **Browser Run** on cells that report the `browser`
+capability. The page separates two concepts:
+
+- Cloudflare-compatible tenant usage: attach/rename/remove the singleton
+  `[browser]` binding on ordinary Workers and call it with
+  `puppeteer.launch(env.BROWSER)`.
+- Control-plane Quick Actions (`content`, `screenshot`, `pdf`) through the
+  reserved per-team runner `sys-browser-run-runner`.
+
+Quick Actions require the cell-reported `browserRun` execution capability and
+the runner's deterministic internal route. The page renders the bounded op
+result returned by the unified op API. The run table is explicitly scoped to
+control-plane-initiated operations; user-initiated CDP sessions are not
+inventoried there.
+
+The first orphaned implementation included a convenience "session probe"
+Worker whose public probe endpoints could acquire and drive browser sessions
+without their own authentication. That probe is deliberately not part of the
+shipped UI: it would turn any managed public hostname into a browser-control
+proxy. Binding-level verification should instead be performed by an ordinary
+tenant Worker with application-controlled authentication.

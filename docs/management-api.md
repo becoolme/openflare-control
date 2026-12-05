@@ -972,3 +972,44 @@ failures preserve a durable source outbox and retry automatically. The target
 persists a receipt alongside the message before the source is removed.
 A repeated transfer cannot enqueue the message again after target consumption.
 Without a dead-letter queue, exhausted messages enter the local audit table.
+
+## Browser Run
+
+Browser Rendering follows Cloudflare's binding model: a Worker gets at most one
+`BROWSER` binding whose `resourceId` is the account-local sentinel `browser`.
+The control plane manages that binding by cloning the serving immutable Worker
+version, activating the clone and publishing the cell in one transaction; a
+failed publication never leaves a half-applied binding edit.
+
+- `GET /api/v1/cells/:cell/browser-run` — capability and active-version binding
+  inventory. `capability` is serving support (`browser`); quick actions are
+  separately gated on the cell-reported `browserRun` bridge capability.
+- `POST /api/v1/cells/:cell/teams/:team/workers/:name/browser-binding` — body
+  `{action:'upsert'|'remove', name?, activate?, publish?}`. Repeating the same
+  upsert/remove is a no-op. This route is governed by the existing
+  `workers:write` scope because it changes the Worker's immutable serving
+  configuration.
+- `POST /api/v1/cells/:cell/teams/:team/browser-run/runner` — provisions the
+  reserved per-team system worker `sys-browser-run-runner`, its singleton
+  `BROWSER` binding, its encrypted runner token secret, and the deterministic
+  internal route `br-<first 16 hex chars of sha256(worker-id)>.browser-run.internal`.
+- `POST /api/v1/cells/:cell/teams/:team/browser-run/quick-actions/:action` —
+  `action` is `content`, `screenshot`, or `pdf`; input must contain exactly one
+  of an HTTP(S) `url` or bounded inline `html`. The plane server-injects the
+  runner host and token and returns a `BROWSER_RUN` cell op id. Execute/poll
+  authorization is `browser-run:write`; `browser-run:read` covers the inventory
+  endpoint below. `workers:*` does not imply browser execution.
+- `GET /api/v1/cells/:cell/teams/:team/browser-run/runs` — recent
+  control-plane quick actions. The inventory deliberately summarizes inputs and
+  omits result bodies; fetch the op itself for the bounded whitelisted result.
+
+The runner token is stored encrypted in `plane_secrets`, never as a plaintext
+Worker var. Tokens necessarily exist in the PENDING op payload because the
+loopback cell executor must pass them to tenant ingress, but the control plane
+removes `payload.token` when the cell acknowledges the terminal op. Op API
+responses do not expose op payloads at all.
+
+Browser Run quick actions are navigation-capable code execution against a
+tenant browser session and can reach anything the cell network can reach. They
+are intentionally not exposed through the generic `/cell-ops` submission route;
+only the dedicated route can mint the server-derived host/token payload.

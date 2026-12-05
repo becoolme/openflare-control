@@ -76,6 +76,9 @@ export const VRT_CELL_CAPABILITY_KEYS = [
    * `facade-browser` system worker (Browser Rendering `/v1/*` over the
    * vendored kitesurf engine). */
   'browser',
+  /** `BROWSER_RUN` control-plane quick-action ops are wired through the
+   * tenant-local runner bridge. Separate from browser binding serving. */
+  'browserRun',
   /** `[cache_purge]` wired: the cell accepts CACHE_PURGE ops and fans
    * them out to every pod's loopback purge endpoint. Recognized here so
    * an older control plane never rejects a newer cell's ACK — the bit is
