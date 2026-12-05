@@ -35,8 +35,8 @@ function config(dynamicDir: string): TlsMaterializerConfig {
   }
 }
 
-function hostnamesResponse(hostnames: string[]): Response {
-  return new Response(JSON.stringify({ data: { hostnames } }), {
+function hostnamesResponse(hostnames: string[], nextCursor: string | null = null): Response {
+  return new Response(JSON.stringify({ data: { hostnames, nextCursor } }), {
     status: 200,
     headers: { 'content-type': 'application/json' },
   })
@@ -83,7 +83,7 @@ describe('tlsMaterializer', () => {
     await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 1, removed: 0 })
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://plane.test/api/v1/cells/edge-1/hostnames/external',
+      'http://plane.test/api/v1/cells/edge-1/hostnames/external?limit=500',
       expect.objectContaining({ headers: { authorization: 'Bearer admin-token' } })
     )
     expect(readFileSync(routePath(dir, 'www.example.com'), 'utf8')).toBe(
@@ -99,6 +99,29 @@ http:
         certResolver: le-http
 `
     )
+  })
+
+  it('fetches every hostname page before converging routes', async () => {
+    const dir = tempDir()
+    const fetchMock = stubFetch(
+      hostnamesResponse(['a.example.com'], 'a.example.com'),
+      hostnamesResponse(['b.example.com'])
+    )
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 2, removed: 0 })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('cursor=a.example.com')
+    expect(existsSync(routePath(dir, 'a.example.com'))).toBe(true)
+    expect(existsSync(routePath(dir, 'b.example.com'))).toBe(true)
+  })
+
+  it('keeps previous routes when a later hostname page fails', async () => {
+    const dir = tempDir()
+    stubFetch(hostnamesResponse(['a.example.com'], 'a.example.com'), new Error('page lost'))
+
+    await expect(materializeOnce(config(dir))).resolves.toBeNull()
+    expect(existsSync(routePath(dir, 'a.example.com'))).toBe(false)
   })
 
   it('removes a managed route when its hostname disappears from the inventory', async () => {

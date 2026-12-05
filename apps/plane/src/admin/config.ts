@@ -263,6 +263,13 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/hostnames/external', async (c) => {
     const cell = c.req.param('cellId')
     const base = deps.defaultWorkerDomain?.toLowerCase()
+    const limitParam = c.req.query('limit')
+    const pageSize = limitParam === undefined ? null : Number(limitParam)
+    if (pageSize !== null && (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 500))
+      throw new VrtControlError(400, 'limit must be an integer between 1 and 500')
+    const cursor = c.req.query('cursor')
+    if (cursor !== undefined) parse(hostname, cursor)
+    const paged = pageSize !== null || cursor !== undefined
     const list = await rows(
       deps,
       `select distinct h.hostname from plane_hostnames h
@@ -270,8 +277,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
          left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
         where coalesce(w.cluster_id, ct.cluster_id)=$1
           and h.kind='CUSTOM' and h.status='VERIFIED' and h.route_enabled
-        order by h.hostname`,
-      [cell]
+          and ($2::text is null or h.hostname>$2)
+        order by h.hostname
+        ${paged ? 'limit $3' : ''}`,
+      paged ? [cell, cursor ?? null, pageSize ?? 500] : [cell, null]
     )
     const hostnames = list
       .map((r) => String(r.hostname).toLowerCase())
@@ -281,7 +290,9 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
         // Single-label subdomains of the platform base are wildcard-covered.
         return hostname.slice(0, -(base.length + 1)).includes('.')
       })
-    return c.json({ data: { hostnames } })
+    const nextCursor =
+      paged && list.length === (pageSize ?? 500) ? String(list[list.length - 1]!.hostname) : null
+    return c.json({ data: { hostnames, ...(paged ? { nextCursor } : {}) } })
   })
 
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames', async (c) => {

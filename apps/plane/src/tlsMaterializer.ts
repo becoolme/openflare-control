@@ -78,18 +78,34 @@ async function fetchExternalHostnames({
   cellId,
 }: TlsMaterializerConfig): Promise<string[]> {
   const baseUrl = planeUrl.replace(/\/+$/, '')
-  const response = await fetch(
-    `${baseUrl}/api/v1/cells/${encodeURIComponent(cellId)}/hostnames/external`,
-    { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }
-  )
-  if (!response.ok) throw new Error(`plane responded ${response.status}`)
-  const body = (await readBoundedResponseJson(response, 256 * 1024, 'plane hostname response')) as {
-    data?: { hostnames?: unknown }
+  const hostnames: string[] = []
+  let cursor: string | null = null
+  for (;;) {
+    const url = new URL(`${baseUrl}/api/v1/cells/${encodeURIComponent(cellId)}/hostnames/external`)
+    url.searchParams.set('limit', '500')
+    if (cursor) url.searchParams.set('cursor', cursor)
+    const response = await fetch(url.toString(), {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) throw new Error(`plane responded ${response.status}`)
+    const body = (await readBoundedResponseJson(
+      response,
+      256 * 1024,
+      'plane hostname response'
+    )) as {
+      data?: { hostnames?: unknown; nextCursor?: unknown }
+    }
+    const page = body.data?.hostnames
+    if (!Array.isArray(page) || page.some((h) => typeof h !== 'string'))
+      throw new Error('plane response malformed')
+    hostnames.push(...(page as string[]))
+    const next = body.data?.nextCursor
+    if (next === null || next === undefined) return hostnames
+    if (typeof next !== 'string' || (cursor !== null && next <= cursor))
+      throw new Error('plane pagination cursor malformed')
+    cursor = next
   }
-  const hostnames = body.data?.hostnames
-  if (!Array.isArray(hostnames) || hostnames.some((h) => typeof h !== 'string'))
-    throw new Error('plane response malformed')
-  return hostnames as string[]
 }
 
 export function writeRouteFileAtomically(path: string, content: string): void {

@@ -763,6 +763,34 @@ maybe('management API edges', () => {
     expect(cells.body.data.cells.some((row: { cellId: string }) => row.cellId === cell)).toBe(true)
   })
 
+  it('pages the external hostname inventory with a stable cursor', async () => {
+    const pageWorker = 'hostpage'
+    expect(
+      (await call(app, 'POST', `${base}/workers`, { teamId: team, name: pageWorker })).status
+    ).toBe(201)
+    for (const host of ['a.example.com', 'b.example.com', 'c.example.com']) {
+      await pool.query(
+        `insert into plane_hostnames (id,hostname,worker_id,status,kind,route_enabled)
+         values ($1,$2,$3,'VERIFIED','CUSTOM',true)`,
+        [`hp-${host}-${suffix}`, host, `${team}:${pageWorker}`]
+      )
+    }
+    const first = await call(app, 'GET', `${base}/hostnames/external?limit=2`)
+    expect(first.status).toBe(200)
+    expect(first.body.data.hostnames).toEqual(['a.example.com', 'b.example.com'])
+    expect(first.body.data.nextCursor).toBe('b.example.com')
+    const second = await call(
+      app,
+      'GET',
+      `${base}/hostnames/external?limit=2&cursor=${encodeURIComponent(first.body.data.nextCursor)}`
+    )
+    expect(second.body.data.hostnames).toEqual(['c.example.com'])
+    expect(second.body.data.nextCursor).toBeNull()
+    const unpaged = await call(app, 'GET', `${base}/hostnames/external`)
+    expect(unpaged.body.data.hostnames).toEqual(['a.example.com', 'b.example.com', 'c.example.com'])
+    expect(unpaged.body.data).not.toHaveProperty('nextCursor')
+  })
+
   it('enforces byte and cardinality budgets for worker vars and secrets', async () => {
     const envWorker = 'envcap'
     expect(

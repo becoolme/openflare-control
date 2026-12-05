@@ -106,6 +106,13 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { backups: list.map(mapBackupJob) } })
   })
 
+  app.get('/api/v1/backups/:id', async (c) => {
+    const id = parse(jobId, c.req.param('id'))
+    const [job] = await rows(deps, 'select * from plane_backup_jobs where id=$1', [id])
+    if (!job) throw new VrtControlError(404, 'Backup not found', 'VRT_BACKUP_NOT_FOUND')
+    return c.json({ data: { backup: mapBackupJob(job) } })
+  })
+
   app.get('/api/v1/backups/:id/download', async (c) => {
     const id = parse(jobId, c.req.param('id'))
     const [job] = await rows(deps, 'select * from plane_backup_jobs where id=$1', [id])

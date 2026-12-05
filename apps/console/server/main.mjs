@@ -167,12 +167,12 @@ const runPreUpgradeBackup = async () => {
   const deadline = Date.now() + 8 * 60_000
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 2000))
-    const list = await fetch(`${planeUrl}/api/v1/backups`, { headers })
-    if (!list.ok) continue
-    const jobs =
-      (await readBoundedResponseJson(list, 1024 * 1024, 'backup list response'))?.data?.backups ??
-      []
-    const job = jobs.find((j) => j.id === data.id)
+    const status = await fetch(`${planeUrl}/api/v1/backups/${encodeURIComponent(data.id)}`, {
+      headers,
+    })
+    if (!status.ok) continue
+    const job = (await readBoundedResponseJson(status, 64 * 1024, 'backup status response'))?.data
+      ?.backup
     if (!job) continue
     if (job.status === 'done') return { ok: true, job }
     if (job.status === 'failed') {
