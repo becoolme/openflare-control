@@ -1,0 +1,62 @@
+# CI-only override: buildx layer cache in the GitHub Actions cache backend
+# for every service the dev override (docker-compose.all-in-one.dev.yml)
+# builds from source. Appended to COMPOSE_FILE / -f by the all-in-one e2e
+# jobs in .github/workflows/ci.yml; never used by installs.
+#
+# Needs a docker-container buildx builder (docker/setup-buildx-action) and the
+# Actions runtime env (crazy-max/ghaction-github-runtime) in the job.
+#
+# Rust images (sibling openflare checkout, pinned by OPENFLARE_CONTRACT_REV):
+# mode=min. The source is identical between bumps, so the final-stage layers
+# alone give a full hit, and the multi-GB cargo builder layers stay out of the
+# 10 GB repo cache budget. Node images: mode=max, so the pnpm install layer is
+# reused when only source changes.
+
+services:
+  plane:
+    build:
+      cache_from: ["type=gha,scope=aio-plane"]
+      cache_to: ["type=gha,scope=aio-plane,mode=max"]
+  # Same Dockerfile and context as plane: share its cache entry.
+  cell-init:
+    build:
+      cache_from: ["type=gha,scope=aio-plane"]
+  tls-materializer:
+    build:
+      cache_from: ["type=gha,scope=aio-plane"]
+  console:
+    build:
+      cache_from: ["type=gha,scope=aio-console"]
+      cache_to: ["type=gha,scope=aio-console,mode=max"]
+  updater:
+    build:
+      cache_from: ["type=gha,scope=aio-updater"]
+      cache_to: ["type=gha,scope=aio-updater,mode=max"]
+  cell-router:
+    build:
+      cache_from: ["type=gha,scope=aio-cell-router"]
+      cache_to: ["type=gha,scope=aio-cell-router,mode=max"]
+  backup-runner:
+    build:
+      cache_from: ["type=gha,scope=aio-backup-runner"]
+      cache_to: ["type=gha,scope=aio-backup-runner,mode=max"]
+  vrt-host:
+    build:
+      cache_from: ["type=gha,scope=aio-vrt-host"]
+      cache_to: ["type=gha,scope=aio-vrt-host,mode=min"]
+  cell-controller:
+    build:
+      cache_from: ["type=gha,scope=aio-cell-controller"]
+      cache_to: ["type=gha,scope=aio-cell-controller,mode=min"]
+  vrt-provider:
+    build:
+      cache_from: ["type=gha,scope=aio-vrt-provider"]
+      cache_to: ["type=gha,scope=aio-vrt-provider,mode=min"]
+  vrt-sql:
+    build:
+      cache_from: ["type=gha,scope=aio-vrt-sql"]
+      cache_to: ["type=gha,scope=aio-vrt-sql,mode=min"]
+  vrt-container-agent:
+    build:
+      cache_from: ["type=gha,scope=aio-vrt-container-agent"]
+      cache_to: ["type=gha,scope=aio-vrt-container-agent,mode=min"]
