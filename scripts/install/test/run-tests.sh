@@ -4553,6 +4553,42 @@ test_plane_api_base_is_loopback_only() {
   unset -f plane_probe_with_base
 }
 
+wait_for_post_exec_ready() {
+  # The child shell truncates the output file while setting up redirections,
+  # before exec. Only the target program writes the marker, so observing it is
+  # proof that the fork/exec window is over. A timeout or dead child is a test
+  # failure at the call site, never an implicit pass.
+  local ready_file=$1 pid=$2
+  local attempt line
+  for attempt in {1..200}; do
+    line=''
+    if [[ -e $ready_file ]]; then
+      IFS= read -r line <"$ready_file" 2>/dev/null || true
+    fi
+    [[ $line == ready ]] && return 0
+    kill -0 "$pid" 2>/dev/null || return 1
+    sleep 0.05
+  done
+  return 1
+}
+
+start_foreign_lock_process() {
+  # `tail` is unambiguously foreign to the installer. It emits the pre-seeded
+  # input only after exec and then stays alive following the file, giving the
+  # test a post-exec synchronization point without a fixed sleep.
+  local dir
+  dir=$(mktemp -d "$TEST_TMP/foreign-lock-process.XXXXXX") || return 1
+  printf 'ready\n' >"$dir/input"
+  tail -n 1 -f "$dir/input" >"$dir/ready" 2>/dev/null &
+  FOREIGN_LOCK_PROCESS_PID=$!
+  if ! wait_for_post_exec_ready "$dir/ready" "$FOREIGN_LOCK_PROCESS_PID"; then
+    kill "$FOREIGN_LOCK_PROCESS_PID" 2>/dev/null || true
+    FOREIGN_LOCK_PROCESS_PID=''
+    return 1
+  fi
+  return 0
+}
+
 start_installer_named_lock_holder() {
   # Positive install.sh identity can only be tested where /proc exposes the
   # holder cmdline. On macOS and other /proc-less development hosts there is
@@ -4564,17 +4600,24 @@ start_installer_named_lock_holder() {
     INSTALLER_HOLDER_PID=$$
     return 0
   fi
-  local dir="$TEST_TMP/installer-lock-holder"
-  mkdir -p "$dir"
+  local dir
+  dir=$(mktemp -d "$TEST_TMP/installer-lock-holder.XXXXXX") || return 1
   cat >"$dir/install.sh" <<'EOF'
 #!/usr/bin/env bash
+printf 'ready\n'
 while :; do
   sleep 1
 done
 EOF
   chmod 755 "$dir/install.sh"
-  "$dir/install.sh" >/dev/null 2>&1 &
+  "$dir/install.sh" >"$dir/ready" 2>/dev/null &
   INSTALLER_HOLDER_PID=$!
+  if ! wait_for_post_exec_ready "$dir/ready" "$INSTALLER_HOLDER_PID"; then
+    stop_installer_named_lock_holder "$INSTALLER_HOLDER_PID"
+    INSTALLER_HOLDER_PID=''
+    return 1
+  fi
+  return 0
 }
 
 stop_installer_named_lock_holder() {
@@ -4607,7 +4650,10 @@ test_dry_run_install_lock_is_read_only() {
   # /proc the same live pid is ambiguous and must still fail closed.
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
   local holder_pid
-  start_installer_named_lock_holder
+  start_installer_named_lock_holder || {
+    test_fail 'installer-shaped lock holder did not signal post-exec readiness'
+    return 1
+  }
   holder_pid=$INSTALLER_HOLDER_PID
   printf '%s\n' "$holder_pid" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
   INSTALLER_DRY_RUN=1
@@ -4664,15 +4710,16 @@ test_install_lock_concurrency_and_stale_reclaim() {
   if installer_lock_process_args_are_installer bash -c install.sh; then
     test_fail 'bash -c argv was misclassified as installer'; return 1; fi
   if [[ -r /proc/1/cmdline ]]; then
-    sleep 20 & local foreign_pid=$!
-    # Until the forked child execs, its cmdline is still this bash test
-    # runner (which reads as possibly-installer); wait for the exec.
-    local exec_wait
-    for exec_wait in $(seq 1 50); do
-      [[ $(tr '\0' ' ' <"/proc/$foreign_pid/cmdline" 2>/dev/null) == sleep* ]] && break
-      sleep 0.1
-    done
-    assert_eq foreign "$(installer_lock_pid_state "$foreign_pid")" 'sleep process is foreign' || return 1
+    local foreign_pid
+    start_foreign_lock_process || {
+      test_fail 'foreign lock process did not signal post-exec readiness'
+      return 1
+    }
+    foreign_pid=$FOREIGN_LOCK_PROCESS_PID
+    assert_eq foreign "$(installer_lock_pid_state "$foreign_pid")" 'foreign helper process is foreign' || {
+      kill "$foreign_pid" 2>/dev/null || true
+      return 1
+    }
     kill "$foreign_pid" 2>/dev/null || true
   else
     assert_eq ambiguous "$(installer_lock_pid_state "$$")" 'live pid without /proc evidence is ambiguous' || return 1
@@ -4683,27 +4730,32 @@ test_install_lock_concurrency_and_stale_reclaim() {
   printf '%s\n' "$$" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
   if [[ -r /proc/1/cmdline ]]; then
     # The harness is not install.sh on Linux, so it is reclaimed there; use a
-    # bounded shell whose argv positively contains install.sh.
-    local dir="$TEST_TMP/installer-lock-holder"
-    mkdir -p "$dir"
-    printf '#!/usr/bin/env bash\nwhile :; do sleep 1; done\n' >"$dir/install.sh"
-    chmod 755 "$dir/install.sh"
-    "$dir/install.sh" & local holder_pid=$!
+    # bounded shell whose argv positively contains install.sh. The helper does
+    # not return until the interpreter has execed and emitted its marker.
+    local holder_pid
+    start_installer_named_lock_holder || {
+      test_fail 'installer-shaped lock holder did not signal post-exec readiness'
+      return 1
+    }
+    holder_pid=$INSTALLER_HOLDER_PID
     printf '%s\n' "$holder_pid" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
-    expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
+    expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || {
+      stop_installer_named_lock_holder "$holder_pid"
+      return 1
+    }
     if touch -d '10 minutes ago' "$OPENFLARE_CONFIG_ROOT/.install.lock" 2>/dev/null; then
       assert_eq reused "$(installer_lock_pid_state "$holder_pid" "$OPENFLARE_CONFIG_ROOT/.install.lock")" 'backdated lock before installer-shaped pid is pid-reuse evidence' || {
-        kill "$holder_pid" 2>/dev/null || true
+        stop_installer_named_lock_holder "$holder_pid"
         return 1
       }
       # Reuse evidence is fail-closed, not an automatic reclaim signal: clock
       # correction or a copied lock can produce the same shape.
       expect_failure_with 'predates installer-shaped pid' installer_acquire_install_lock || {
-        kill "$holder_pid" 2>/dev/null || true
+        stop_installer_named_lock_holder "$holder_pid"
         return 1
       }
     fi
-    kill "$holder_pid" 2>/dev/null || true
+    stop_installer_named_lock_holder "$holder_pid"
   else
     expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
   fi
