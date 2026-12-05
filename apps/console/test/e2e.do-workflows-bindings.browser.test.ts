@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { api, AUTH, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { api, AUTH, bootHarness, PASSWORD, seedResourceSample, type Harness } from './harness.js'
 import { startFakeCell, type FakeCell } from './fakeCell.js'
 // @ts-expect-error -- plane has no exported types entrypoint for its src
 import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
@@ -273,22 +273,8 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     // metric history: empty, then a sample lands and Refresh picks it up
     const history = page.getByRole('region', { name: 'Resource history' })
     await expect.poll(() => history.textContent(), T).toContain('No samples in this period')
-    const [cls] = await q<{ unique_key: string }>(
-      'select unique_key from plane_do_classes where worker_id=$1 and class_name=$2',
-      [shopId, 'Cart']
-    )
     const ms = Date.now()
-    await h.pool.query(
-      `insert into plane_resource_history(cell_id,kind,resource_id,bucket_ms,sampled_ms,values,partial)
-       values($1,'do',$2,$3,$4,$5,false)`,
-      [
-        cellId,
-        cls!.unique_key,
-        Math.floor(ms / 300_000) * 300_000,
-        ms,
-        { instances: 2, storageBytes: 6144 },
-      ]
-    )
+    seedResourceSample(cellId, 'do', `${shopId}/Cart`, ms, { instances: 2, storageBytes: 6144 })
     await history.getByRole('button', { name: 'Refresh' }).click()
     await expect.poll(() => history.textContent(), T).toMatch(/Last sample · [^·]* UTC · 2\b/)
     await history.getByRole('combobox', { name: 'History metric' }).selectOption('storageBytes')
@@ -836,25 +822,26 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       'select database_id from plane_d1_databases where name=$1',
       [d1Name]
     )
-    const [wf] = await q<{ workflow_id: string }>(
-      "select workflow_id from plane_workflows where name='order-flow'"
+    const [wf] = await q<{ id: string }>(
+      "select coalesce(service_worker_id, worker_id) as id from plane_workflows where name='order-flow'"
     )
     // keep the original and the updated sample (ms + 1s) in one 5-minute bucket and in the past
     let ms = Date.now() - 3000
     if (ms % 300_000 > 297_000) ms -= 3000
-    const bucket = Math.floor(ms / 300_000) * 300_000
-    await h.pool.query(
-      `insert into plane_resource_history(cell_id,kind,resource_id,bucket_ms,sampled_ms,values,partial) values
-       ($1,'d1',$2,$4,$5,$6,false),($1,'workflow',$3,$4,$5,$7,true)`,
-      [
-        cellId,
-        db!.database_id,
-        wf!.workflow_id,
-        bucket,
-        ms,
-        { sizeBytes: 12288, tableCount: 3, indexCount: 1, pageCount: 3, pageSize: 4096 },
-        { instances: 5, storageBytes: 9000 },
-      ]
+    seedResourceSample(cellId, 'd1', db!.database_id, ms, {
+      sizeBytes: 12288,
+      tableCount: 3,
+      indexCount: 1,
+      pageCount: 3,
+      pageSize: 4096,
+    })
+    seedResourceSample(
+      cellId,
+      'workflow',
+      `${wf!.id}/order-flow`,
+      ms,
+      { instances: 5, storageBytes: 9000 },
+      true
     )
 
     // d1
@@ -872,15 +859,13 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await metric.selectOption('tableCount')
     await expect.poll(() => history.textContent(), T).toMatch(/Last sample · [^·]* UTC · 3\b/)
     // a newer sample in the same bucket replaces the older one; Refresh shows it
-    await h.pool.query(
-      `update plane_resource_history set sampled_ms=$3, values=$4 where cell_id=$1 and kind='d1' and resource_id=$2`,
-      [
-        cellId,
-        db!.database_id,
-        ms + 1000,
-        { sizeBytes: 16384, tableCount: 4, indexCount: 1, pageCount: 4, pageSize: 4096 },
-      ]
-    )
+    seedResourceSample(cellId, 'd1', db!.database_id, ms + 1000, {
+      sizeBytes: 16384,
+      tableCount: 4,
+      indexCount: 1,
+      pageCount: 4,
+      pageSize: 4096,
+    })
     await history.getByRole('button', { name: 'Refresh' }).click()
     await expect.poll(() => history.textContent(), T).toMatch(/Last sample · [^·]* UTC · 4\b/)
     await history.getByRole('combobox', { name: 'History period' }).selectOption('1h')

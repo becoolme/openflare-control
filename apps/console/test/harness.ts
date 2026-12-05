@@ -19,6 +19,8 @@ import { resolvePlaneSigningKey } from '../../plane/src/signing.js'
 import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
 // @ts-expect-error -- same
 import { testMetricsStore } from '../../plane/src/metrics/testing.js'
+// @ts-expect-error -- same
+import { ingestCellReport } from '../../plane/src/metrics/ingest.js'
 
 export const TOKEN = 'console-e2e-admin-token-000000000001'
 export const PASSWORD = 'console-e2e-password'
@@ -174,4 +176,31 @@ export async function api(
     /* html or empty */
   }
   return { status: res.status, body: parsed as never }
+}
+
+/** Metrics live in the plane's store, not Postgres: seed through it. */
+export function seedResourceSample(
+  cell: string,
+  kind: 'd1' | 'queue' | 'do' | 'workflow',
+  id: string,
+  ms: number,
+  values: Record<string, number>,
+  partial = false
+) {
+  const labels = { cell, kind, id }
+  testMetricsStore().write('resource', [
+    ...Object.entries(values).map(([metric, value]) => ({
+      metric,
+      kind: 'gauge' as const,
+      labels,
+      ts: ms,
+      value,
+    })),
+    { metric: 'partial', kind: 'gauge' as const, labels, ts: ms, value: partial ? 1 : 0 },
+  ])
+}
+
+/** Ingest a minimal cell report (pods only) the way the plane does. */
+export function ingestPodReport(cellId: string, sampledAtMs: number, pods: unknown[]) {
+  ingestCellReport(testMetricsStore(), { cellId, sampledAtMs, windowMs: 30_000, pods })
 }

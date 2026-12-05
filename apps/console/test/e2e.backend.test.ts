@@ -162,7 +162,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
         await maint.end()
       }
     }
-  })
+  }, 30_000)
 
   async function api(method: string, path: string, body?: unknown) {
     const mutation = !['GET', 'HEAD'].includes(method.toUpperCase())

@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import type { HostMetricsInfo, MetricSeries } from '../composables/useConsoleApi'
-import { DEFAULT_METRIC_RANGE, METRIC_RANGES, metricWindow, type MetricRange } from '~/utils/metricRanges'
+import {
+  DEFAULT_METRIC_RANGE,
+  METRIC_RANGES,
+  metricWindow,
+  type MetricRange,
+} from '~/utils/metricRanges'
 
 definePageMeta({
   nav: 'Hosts',
@@ -20,7 +25,10 @@ async function load() {
   pending.value = true
   error.value = null
   try {
-    const res = await hostMetrics({ ...metricWindow(range.value), ...(node.value ? { node: node.value } : {}) })
+    const res = await hostMetrics({
+      ...metricWindow(range.value),
+      ...(node.value ? { node: node.value } : {}),
+    })
     if (mine === seq) data.value = res
   } catch (e) {
     if (mine === seq) error.value = e instanceof Error ? e.message : String(e)
@@ -41,7 +49,9 @@ const nodeChoice = computed({
 })
 const of = (metric: string): MetricSeries[] =>
   (data.value?.series ?? []).filter(
-    (s) => s.metric === metric && (!activeNode.value || !s.labels.node || s.labels.node === activeNode.value)
+    (s) =>
+      s.metric === metric &&
+      (!activeNode.value || !s.labels.node || s.labels.node === activeNode.value)
   )
 const lines = (metric: string, label: (s: MetricSeries) => string) =>
   of(metric).map((s) => ({ label: label(s), points: s.points }))
@@ -54,7 +64,15 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
 
 <template>
   <div class="wrap pg-hosts" style="display: flex; flex-direction: column; gap: 20px">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+    <div
+      style="
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      "
+    >
       <div>
         <div class="gl" style="margin-bottom: 6px">Platform · Hosts</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Hosts</h1>
@@ -63,33 +81,42 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
         <UiSelect v-model="nodeChoice" aria-label="Node" :disabled="!nodes.length">
           <option v-for="n in nodes" :key="n" :value="n">{{ n }}</option>
         </UiSelect>
-        <div role="group" aria-label="Time range" style="display: inline-flex; gap: 4px">
-          <button
+        <UiSegmented role="group" aria-label="Time range">
+          <UiSegment
             v-for="r in METRIC_RANGES"
             :key="r.key"
-            type="button"
-            class="btn sm"
-            :style="r.key === range ? 'background: var(--accent); color: var(--bg)' : undefined"
             :data-range="r.key"
-            :aria-pressed="r.key === range"
+            :pressed="r.key === range"
             @click="range = r.key"
+            >{{ r.label }}</UiSegment
           >
-            {{ r.label }}
-          </button>
-        </div>
+        </UiSegmented>
       </div>
     </div>
 
-    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{ error }}</section>
+    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{
+      error
+    }}</section>
     <UiSkeletonPage v-else-if="pending && !data" label="Loading host metrics…" />
-    <p v-else-if="data && !nodes.length" class="card pnl-empty" style="padding: 16px 18px" role="status">
+    <p
+      v-else-if="data && !nodes.length"
+      class="card pnl-empty"
+      style="padding: 16px 18px"
+      role="status"
+    >
       No host samples yet. Cells report host metrics every minute; the plane host only when
       <span class="mono">PLANE_HOST_METRICS=on</span>.
     </p>
     <template v-else-if="data">
       <MetricChart data-chart="cpu" title="CPU" :series="cpu" :max="1" :format="percent" />
       <MetricChart data-chart="memory" title="Memory" :series="memory" :max="1" :format="percent" />
-      <MetricChart data-chart="disk" title="Disk (per mount)" :series="disk" :max="1" :format="percent" />
+      <MetricChart
+        data-chart="disk"
+        title="Disk (per mount)"
+        :series="disk"
+        :max="1"
+        :format="percent"
+      />
     </template>
   </div>
 </template>

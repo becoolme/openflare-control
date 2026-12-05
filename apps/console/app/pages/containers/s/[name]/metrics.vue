@@ -1,11 +1,19 @@
 <script setup lang="ts">
 import type { ContainerMetricsInfo, MetricSeries } from '../../../../composables/useConsoleApi'
-import { DEFAULT_METRIC_RANGE, METRIC_RANGES, metricWindow, type MetricRange } from '~/utils/metricRanges'
+import {
+  DEFAULT_METRIC_RANGE,
+  METRIC_RANGES,
+  metricWindow,
+  type MetricRange,
+} from '~/utils/metricRanges'
 import { formatBytes } from '~/utils/format'
 
 definePageMeta({
   nav: 'Containers',
-  crumbs: (r) => [{ label: 'containers', to: '/containers' }, { label: decodeURIComponent(String(r.params.name ?? '')) }],
+  crumbs: (r) => [
+    { label: 'containers', to: '/containers' },
+    { label: decodeURIComponent(String(r.params.name ?? '')) },
+  ],
 })
 
 const route = useRoute()
@@ -47,9 +55,18 @@ const pick = (metric: string, label: string, dashed = false) =>
     .filter((s: MetricSeries) => s.metric === metric)
     .map((s) => ({ label, points: s.points, dashed }))
 const cpu = computed(() => pick('cpu_cores', 'CPU'))
-const memory = computed(() => [...pick('memory_bytes', 'Used'), ...pick('memory_max_bytes', 'Limit', true)])
-const network = computed(() => [...pick('net_rx_bytes', 'Received'), ...pick('net_tx_bytes', 'Sent')])
-const blockIo = computed(() => [...pick('blk_read_bytes', 'Read'), ...pick('blk_write_bytes', 'Written')])
+const memory = computed(() => [
+  ...pick('memory_bytes', 'Used'),
+  ...pick('memory_max_bytes', 'Limit', true),
+])
+const network = computed(() => [
+  ...pick('net_rx_bytes', 'Received'),
+  ...pick('net_tx_bytes', 'Sent'),
+])
+const blockIo = computed(() => [
+  ...pick('blk_read_bytes', 'Read'),
+  ...pick('blk_write_bytes', 'Written'),
+])
 const cores = (v: number) => `${v.toFixed(2)} cores`
 const perInterval = (v: number) => `${formatBytes(v)}/interval`
 </script>
@@ -61,22 +78,20 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
         <option value="">All</option>
         <option v-for="i in instances" :key="i" :value="i">{{ i }}</option>
       </UiSelect>
-      <div role="group" aria-label="Time range" style="display: inline-flex; gap: 4px">
-        <button
+      <UiSegmented role="group" aria-label="Time range">
+        <UiSegment
           v-for="r in METRIC_RANGES"
           :key="r.key"
-          type="button"
-          class="btn sm"
-          :style="r.key === range ? 'background: var(--accent); color: var(--bg)' : undefined"
           :data-range="r.key"
-          :aria-pressed="r.key === range"
+          :pressed="r.key === range"
           @click="range = r.key"
+          >{{ r.label }}</UiSegment
         >
-          {{ r.label }}
-        </button>
-      </div>
+      </UiSegmented>
     </div>
-    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{ error }}</section>
+    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{
+      error
+    }}</section>
     <UiSkeletonPage v-else-if="pending && !data" label="Loading container metrics…" />
     <template v-else-if="data">
       <MetricChart data-chart="cpu" title="CPU" :series="cpu" :format="cores" />
