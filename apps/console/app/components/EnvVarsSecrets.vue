@@ -119,6 +119,13 @@ const pasteText = ref('')
 const pasteError = ref<string | null>(null)
 const pasteTarget = ref<'vars' | 'secrets'>('vars')
 
+function openPaste(target: 'vars' | 'secrets') {
+  pasteTarget.value = target
+  pasteText.value = ''
+  pasteError.value = null
+  pasteOpen.value = true
+}
+
 const parsedFile = computed(() => parseEnvFile(pasteText.value))
 async function applyPaste() {
   pasteError.value = null
@@ -184,15 +191,7 @@ const inpStyle =
         <UiButton variant="secondary" size="sm" :disabled="vars.length === 0" @click="copyEnv"
           ><UiIcon name="copy" :size="12" />Copy as .env</UiButton
         >
-        <UiButton
-          variant="secondary"
-          size="sm"
-          @click="
-            pasteTarget = 'vars'
-            pasteText = ''
-            pasteError = null
-            pasteOpen = true
-          "
+        <UiButton variant="secondary" size="sm" @click="openPaste('vars')"
           ><UiIcon name="upload" :size="12" />Paste .env</UiButton
         >
       </div>
@@ -258,15 +257,7 @@ const inpStyle =
           >write-only — values are never readable back</span
         ></div
       >
-      <UiButton
-        variant="secondary"
-        size="sm"
-        @click="
-          pasteTarget = 'secrets'
-          pasteText = ''
-          pasteError = null
-          pasteOpen = true
-        "
+      <UiButton variant="secondary" size="sm" @click="openPaste('secrets')"
         ><UiIcon name="upload" :size="12" />Paste .env</UiButton
       >
     </div>
