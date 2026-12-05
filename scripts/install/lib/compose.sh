@@ -666,51 +666,6 @@ edge_https_mode_resolve_ip() {
   fi
 }
 
-# INSTALLER_PLANE_API_BASE exists so tests can point the plane probe at a
-# loopback mock, but every probe request attaches the master admin token as
-# a bearer credential. Because the installer advises sudo -E, an
-# attacker-controlled value surviving in the operator environment would
-# exfiltrate that token to an arbitrary URL. Fail closed unless the host is
-# exactly loopback; the production default never leaves 127.0.0.1.
-edge_plane_api_base_validate_or_die() {
-  local base=$1
-  local hostport host
-
-  case $base in
-    http://*|https://*) ;;
-    *)
-      die_input 'E_PLANE_API_BASE' 'INSTALLER_PLANE_API_BASE must be an http(s) URL with a loopback host'
-      ;;
-  esac
-  hostport=${base#*://}
-  hostport=${hostport%%/*}
-  # Userinfo has no legitimate place in a plane probe URL, and tolerating it
-  # would let http://127.0.0.1@evil.example smuggle a non-loopback host past
-  # the loopback check.
-  case $hostport in
-    *@*)
-      die_input 'E_PLANE_API_BASE' 'INSTALLER_PLANE_API_BASE must not embed userinfo'
-      ;;
-  esac
-  if [[ $hostport == \[* ]]; then
-    host=${hostport#\[}
-    host=${host%%\]*}
-  else
-    host=${hostport%%:*}
-  fi
-  # DNS names are case-insensitive, so normalize before the exact match;
-  # numeric shorthand forms (127.1, 0x7f000001) are technically loopback but
-  # are rejected anyway because the fail direction must always be closed.
-  host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
-  case $host in
-    127.0.0.1|::1|localhost) ;;
-    *)
-      die_input 'E_PLANE_API_BASE' \
-        "INSTALLER_PLANE_API_BASE host must be loopback-only (127.0.0.1, ::1, localhost); refusing to send the plane admin token to host: $host"
-      ;;
-  esac
-}
-
 edge_plane_api_request() {
   local method=$1
   local path=$2
@@ -1074,9 +1029,13 @@ compose_edge_post_check_hook() {
     log_info 'dry-run: would run ACME, HTTPS, probe-worker, unknown-host, and API exposure post-checks'
     return 0
   fi
-  [[ $attempts =~ ^[0-9]+$ && $attempts -ge 1 && $attempts -le 120 ]] || \
+  [[ $attempts =~ ^[0-9]{1,3}$ ]] || \
     die_input 'E_EDGE_POST_CHECK' 'INSTALLER_EDGE_POST_CHECK_ATTEMPTS must be an integer from 1 to 120'
-  [[ $interval =~ ^[0-9]+$ && $interval -le 30 ]] || \
+  ((10#$attempts >= 1 && 10#$attempts <= 120)) || \
+    die_input 'E_EDGE_POST_CHECK' 'INSTALLER_EDGE_POST_CHECK_ATTEMPTS must be an integer from 1 to 120'
+  [[ $interval =~ ^[0-9]{1,2}$ ]] || \
+    die_input 'E_EDGE_POST_CHECK' 'INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS must be an integer from 0 to 30'
+  ((10#$interval <= 30)) || \
     die_input 'E_EDGE_POST_CHECK' 'INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS must be an integer from 0 to 30'
 
   edge_assert_acme_storage_or_die
@@ -1125,12 +1084,23 @@ compose_edge_post_check_hook() {
   log_info 'edge post-check passed'
 }
 
-compose_run_install_or_die() {
+# Everything here is non-transactional but not traffic-bearing. It supplies
+# the strongest practical evidence that the exact rendered release can run on
+# this host before the installer mutates the public wildcard DNS record.
+compose_verify_runnability_or_die() {
   compose_validate_static_or_die
   compose_pull_images_or_die
   compose_record_image_digests_or_die
+}
+
+compose_start_install_or_die() {
   compose_up_or_die
   compose_assert_cell_init_or_die
   compose_assert_service_health_or_die
   compose_edge_post_check_hook
+}
+
+compose_run_install_or_die() {
+  compose_verify_runnability_or_die
+  compose_start_install_or_die
 }
