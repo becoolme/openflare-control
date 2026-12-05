@@ -1,0 +1,287 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/**
+ * Authorization negative matrix. Every principal kind other than the master
+ * token — scoped API keys (`ofk_`), team members (`ofm_`), and per-worker
+ * tokens (`ofw_`) — is exercised against routes it must NOT reach:
+ *
+ *  - user-chosen path params (worker / team / cell / login names) that happen
+ *    to spell a resource name never widen an API key's scope;
+ *  - team membership grants and cell render inputs (decrypted secrets) are
+ *    master-only, even for `*` keys;
+ *  - a member of team B can never act on team A's workers;
+ *  - a worker token is pinned to its own worker and its granted operations.
+ *
+ * See docs/security/authorization-inventory.md for the full principal model.
+ */
+import { readFile } from 'node:fs/promises'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import type { BundleStore } from 'openflare-control'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const ADMIN = 'authz-admin-token-0123456789abcdef000'
+const CELL = 'authz-cell'
+const RESOURCE_NAMES = ['kv', 'edge', 'assets', 'domains', 'projects', 'backups', 'workers']
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+type Headers = Record<string, string>
+
+maybe('authorization negative matrix e2e', () => {
+  let app: ReturnType<typeof createApp>
+  let pool: Pool
+  const admin: Headers = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
+  const bearer = (token: string): Headers => ({
+    authorization: `Bearer ${token}`,
+    'content-type': 'application/json',
+  })
+
+  async function call(method: string, path: string, headers: Headers, body?: unknown) {
+    const res = await app.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    return { status: res.status, body: (await res.json().catch(() => null)) as any }
+  }
+
+  async function ok(method: string, path: string, body?: unknown): Promise<any> {
+    const res = await call(method, path, admin, body)
+    expect(res.status, `${method} ${path}: ${JSON.stringify(res.body)}`).toBeLessThan(300)
+    return res.body
+  }
+
+  async function key(scopes: string[]): Promise<Headers> {
+    const created = await ok('POST', '/api/v1/api-keys', { label: scopes.join(' '), scopes })
+    return bearer(created.data.key.token)
+  }
+
+  const worker = (team: string, name: string) =>
+    `/api/v1/cells/${CELL}/teams/${team}/workers/${name}`
+
+  async function workerExists(team: string, name: string): Promise<boolean> {
+    const { rows } = await pool.query('select 1 from plane_workers where id=$1 and cluster_id=$2', [
+      `${team}:${name}`,
+      CELL,
+    ])
+    return rows.length === 1
+  }
+
+  let deployerB: Headers
+  let viewerA: Headers
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    app = createApp({
+      store: createPlaneStore(pool),
+      pool,
+      adminToken: ADMIN,
+      signing: resolvePlaneSigningKey('authz-signing-secret-test-0000000001'),
+      secrets: createSecretsCipher('authz-secrets-key-test-00000000000001'),
+      bundleStore: new NoBundles(),
+    })
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
+      [CELL]
+    )
+    for (const team of ['authz-a', 'authz-b']) {
+      const existing = await call('GET', '/api/v1/teams', admin)
+      if (!existing.body.data.teams?.some((t: any) => t.teamId === team))
+        await ok('POST', '/api/v1/teams', { teamId: team, name: team })
+    }
+    // Workers whose user-chosen names collide with API-key resource names.
+    for (const name of [...RESOURCE_NAMES, 'app']) {
+      if (!(await workerExists('authz-a', name)))
+        await ok('POST', `/api/v1/cells/${CELL}/workers`, { teamId: 'authz-a', name })
+    }
+    if (!(await workerExists('authz-b', 'app')))
+      await ok('POST', `/api/v1/cells/${CELL}/workers`, { teamId: 'authz-b', name: 'app' })
+    await ok('PUT', worker('authz-a', 'app') + '/secrets/TOKEN', { value: 'team-a-secret' })
+
+    const suffix = Date.now().toString(36)
+    const b = await ok('POST', '/api/v1/members', {
+      login: `deployer-b-${suffix}`,
+      teamId: 'authz-b',
+      role: 'deployer',
+    })
+    deployerB = bearer(b.data.credential)
+    const v = await ok('POST', '/api/v1/members', {
+      login: `viewer-a-${suffix}`,
+      teamId: 'authz-a',
+      role: 'viewer',
+    })
+    viewerA = bearer(v.data.credential)
+    // Members literally named after resources, for the rotate/revoke cases.
+    for (const login of ['kv', 'edge']) {
+      await call('POST', '/api/v1/members', admin, { login, teamId: 'authz-a', role: 'viewer' })
+    }
+  })
+
+  describe('API keys: user-named path params never widen scope', () => {
+    it('a resource-scoped key cannot delete or reconfigure a worker that shares its name', async () => {
+      for (const name of RESOURCE_NAMES.filter((n) => n !== 'workers')) {
+        const auth = await key([`${name}:write`, `${name}:read`])
+        const target = worker('authz-a', name)
+        expect((await call('DELETE', target, auth)).status, name).toBe(403)
+        expect((await call('PUT', target + '/secrets/X', auth, { value: 'x' })).status, name).toBe(
+          403
+        )
+        expect((await call('GET', target + '/secrets', auth)).status, name).toBe(403)
+        expect(await workerExists('authz-a', name)).toBe(true)
+      }
+    })
+
+    it('a resource-scoped key cannot rotate, revoke, or mint credentials via a resource-named login or cell', async () => {
+      const auth = await key(['kv:write', 'edge:write'])
+      for (const login of ['kv', 'edge']) {
+        expect((await call('POST', `/api/v1/members/${login}/rotate`, auth)).status).toBe(403)
+        expect((await call('DELETE', `/api/v1/members/${login}`, auth)).status).toBe(403)
+      }
+      expect((await call('POST', '/api/v1/cells/kv/token', auth)).status).toBe(403)
+      expect((await call('POST', '/api/v1/cells/edge/token', auth)).status).toBe(403)
+    })
+
+    it('the same key still reaches its genuine resource route', async () => {
+      const auth = await key(['kv:write'])
+      const res = await call('POST', `/api/v1/cells/${CELL}/kv/namespaces`, auth, {
+        title: 'authz-ns',
+      })
+      expect([401, 403]).not.toContain(res.status)
+    })
+
+    it('unknown routes fail closed for keys, even *', async () => {
+      const auth = await key(['*'])
+      expect((await call('GET', '/api/v1/definitely/not/a/route', auth)).status).toBe(403)
+    })
+  })
+
+  describe('API keys: master-only surfaces', () => {
+    it('team membership grants cannot be changed by any key, including *', async () => {
+      for (const scopes of [['teams:write'], ['*']]) {
+        const auth = await key(scopes)
+        const grant = '/api/v1/teams/authz-a/members/kv'
+        expect((await call('PUT', grant, auth, { role: 'deployer' })).status).toBe(403)
+        expect((await call('DELETE', grant, auth)).status).toBe(403)
+        expect((await call('POST', '/api/v1/members', auth, {})).status).toBe(403)
+        expect((await call('GET', '/api/v1/members', auth)).status).toBe(403)
+      }
+      // read access to the teams resource itself is unaffected
+      expect((await call('GET', '/api/v1/teams', await key(['teams:read']))).status).toBe(200)
+    })
+
+    it('render inputs (decrypted secrets) are master-only', async () => {
+      const path = `/api/v1/cells/${CELL}/render-inputs`
+      for (const scopes of [['cells:read'], ['*']]) {
+        const res = await call('GET', path, await key(scopes))
+        expect(res.status).toBe(403)
+        expect(JSON.stringify(res.body)).not.toContain('team-a-secret')
+      }
+      expect((await call('GET', path, admin)).status).toBe(200)
+    })
+  })
+
+  describe('members: no cross-team reach', () => {
+    it('a deployer of team B cannot read or mutate team A workers', async () => {
+      const a = worker('authz-a', 'app')
+      const denied: [string, string, unknown?][] = [
+        ['GET', a],
+        ['GET', a + '/deployment-state'],
+        ['GET', a + '/metrics'],
+        ['GET', a + '/limits'],
+        ['GET', a + '/versions/v1/source'],
+        ['GET', a + '/secrets'],
+        ['PUT', a + '/secrets/TOKEN', { value: 'pwned' }],
+        ['DELETE', a],
+        [
+          'POST',
+          a + '/deploy-source',
+          { modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }] },
+        ],
+        ['POST', a + '/cron/run', { cron: '* * * * *' }],
+        [
+          'POST',
+          a + '/api-tokens',
+          { label: 'x', scopes: ['logs:read'], expiresAt: '2999-01-01T00:00:00Z' },
+        ],
+        ['GET', `/api/v1/cells/${CELL}/logs?workerId=authz-a:app`],
+        // a B grant must not leak through a URL that names team B but A's worker
+        ['GET', worker('authz-b', 'kv') + '/deployment-state'],
+      ]
+      for (const [method, path, body] of denied) {
+        const res = await call(method, path, deployerB, body)
+        expect([403, 404], `${method} ${path} -> ${res.status}`).toContain(res.status)
+      }
+      expect(await workerExists('authz-a', 'app')).toBe(true)
+      // sanity: the same credential reaches its own team's worker
+      const own = await call('GET', worker('authz-b', 'app') + '/deployment-state', deployerB)
+      expect([401, 403]).not.toContain(own.status)
+    })
+
+    it('a viewer can read but not deploy, run crons, or touch secrets/teams', async () => {
+      const a = worker('authz-a', 'app')
+      const read = await call('GET', a + '/deployment-state', viewerA)
+      expect([401, 403]).not.toContain(read.status)
+      for (const [method, path, body] of [
+        ['POST', a + '/deploy-source', { modules: [] }],
+        ['POST', a + '/cron/run', { cron: '* * * * *' }],
+        ['PUT', a + '/secrets/TOKEN', { value: 'x' }],
+        ['GET', a + '/secrets'],
+        ['GET', '/api/v1/members'],
+        ['PUT', '/api/v1/teams/authz-a/members/kv', { role: 'deployer' }],
+        ['GET', `/api/v1/cells/${CELL}/render-inputs`],
+        ['GET', '/api/v1/api-keys'],
+      ] as [string, string, unknown?][]) {
+        const res = await call(method, path, viewerA, body)
+        expect(res.status, `${method} ${path}`).toBe(403)
+      }
+    })
+  })
+
+  describe('worker tokens: pinned to one worker and its scopes', () => {
+    it('cannot cross to a sibling worker or reach non-granted operations', async () => {
+      const own = worker('authz-a', 'app')
+      const minted = await ok('POST', own + '/api-tokens', {
+        label: 'ci',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const auth = bearer(minted.data.token)
+      expect([401, 403]).not.toContain((await call('GET', own + '/metrics', auth)).status)
+      const sibling = worker('authz-a', 'kv')
+      for (const [method, path, body] of [
+        ['GET', sibling + '/metrics'],
+        ['GET', sibling + '/deployment-state'],
+        ['POST', sibling + '/deploy-source', { modules: [] }],
+        ['GET', worker('authz-b', 'app') + '/metrics'],
+        ['GET', `/api/v1/cells/${CELL}/logs?workerId=authz-a:kv`],
+        ['GET', `/api/v1/cells/${CELL}/logs?workerId=authz-a:app&workerId=authz-a:kv`],
+        ['GET', own + '/secrets'],
+        ['PUT', own + '/secrets/TOKEN', { value: 'x' }],
+        ['DELETE', own],
+        [
+          'POST',
+          own + '/api-tokens',
+          { label: 'x', scopes: ['logs:read'], expiresAt: '2999-01-01T00:00:00Z' },
+        ],
+        ['GET', `/api/v1/cells/${CELL}/render-inputs`],
+        ['GET', '/api/v1/members'],
+      ] as [string, string, unknown?][]) {
+        const res = await call(method, path, auth, body)
+        expect(res.status, `${method} ${path}`).toBe(403)
+      }
+    })
+  })
+})

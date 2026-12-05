@@ -101,7 +101,7 @@ maybe('api keys e2e', () => {
     }
     // kv read passes scope enforcement (404/200 downstream of authz is fine —
     // the point is it is NOT a 401/403)
-    const kvRead = await call('GET', '/api/v1/cells/cell-a/teams/t/kv/namespaces', undefined, auth)
+    const kvRead = await call('GET', '/api/v1/cells/cell-a/kv/namespaces', undefined, auth)
     expect([200, 404, 400]).toContain(kvRead.status)
     // kv write is forbidden for a read-only key
     expect(
