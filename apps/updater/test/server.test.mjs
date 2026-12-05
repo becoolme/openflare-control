@@ -362,6 +362,7 @@ test('scale-zero status is reported and mutation input is strictly validated', a
   })
   assert.equal(mismatch.status, 400)
   assert.equal(mismatch.body.error.code, 'CONFIRMATION_REQUIRED')
+})
 
 test('status exposes persisted release notes for the offered version range', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
