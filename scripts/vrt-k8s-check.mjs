@@ -910,6 +910,109 @@ export function cacheUpperFailures(rendered) {
   return out
 }
 
+/// AE: vrt-host uploads Analytics Engine parquet to its object-store
+/// `[placement]` (prefix `ae/`), and the cell-controller's AE_QUERY
+/// executor reads it back through `[objstore]`. They must name the SAME
+/// store: a host store without `[objstore]` leaves every AE_QUERY op
+/// PENDING forever; an `[objstore]` without a host store queries an
+/// empty store. fs roots are resolved through each container's
+/// volumeMounts so both sides land on one volume directory.
+function resolveMount(mounts, path) {
+  let best = null
+  for (const m of mounts ?? []) {
+    const mp = String(m?.mountPath ?? '').replace(/\/+$/, '')
+    if (!mp || (path !== mp && !path.startsWith(`${mp}/`))) continue
+    if (!best || mp.length > best.mp.length) best = { mp, m }
+  }
+  if (!best) return null
+  const rel = path.slice(best.mp.length).replace(/^\/+/, '')
+  const sub = String(best.m.subPath ?? '').replace(/^\/+|\/+$/g, '')
+  return { volume: best.m.name, path: [sub, rel].filter(Boolean).join('/') }
+}
+
+export function aeObjstoreFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out
+  }
+  const files = {}
+  for (const d of docs.filter((x) => x.kind === 'ConfigMap')) {
+    for (const [k, v] of Object.entries(d.data ?? {})) {
+      if (k.endsWith('.toml')) {
+        try {
+          files[k] = parseToml(String(v))
+        } catch {
+          // malformed toml is already reported by configContractFailures
+        }
+      }
+    }
+  }
+  const host = files['vrt-host.toml']
+  const cell = files['cell-controller.toml']
+  if (!host || !cell) return out
+  const hb = host.placement?.backend
+  const hostStore = hb === 'fs' || hb === 's3' ? hb : null
+  const cc = cell.objstore
+  if (hostStore && !cc) {
+    out.push(
+      `ae: vrt-host has an object-store [placement] (backend=${hostStore}) but cell-controller has no [objstore] — AE data syncs but every AE_QUERY op stays PENDING`
+    )
+    return out
+  }
+  if (!hostStore && cc) {
+    out.push(
+      'ae: cell-controller has [objstore] but vrt-host has no object-store [placement] — AE data never leaves the host, queries see an empty store'
+    )
+    return out
+  }
+  if (!hostStore) return out
+  if (cc.backend !== hostStore) {
+    out.push(
+      `ae: backend mismatch — vrt-host [placement].backend=${hostStore}, cell-controller [objstore].backend=${cc.backend}`
+    )
+    return out
+  }
+  if (hostStore === 's3') {
+    const a = host.placement.s3 ?? {}
+    const b = cc.s3 ?? {}
+    for (const f of ['endpoint', 'region', 'bucket', 'prefix']) {
+      if ((a[f] ?? '') !== (b[f] ?? '')) {
+        out.push(
+          `ae: s3 ${f} differs — vrt-host [placement.s3].${f}=${JSON.stringify(a[f] ?? '')}, cell-controller [objstore.s3].${f}=${JSON.stringify(b[f] ?? '')}`
+        )
+      }
+    }
+    for (const [key, want] of [
+      ['access_key_file', '/run/vrt/secrets/s3-access-key'],
+      ['secret_key_file', '/run/vrt/secrets/s3-secret-key'],
+    ]) {
+      if (b[key] !== want) {
+        out.push(
+          `ae: cell-controller [objstore.s3].${key} must be ${want} (init-normalized copy of the vrt-secrets key), got ${JSON.stringify(b[key])}`
+        )
+      }
+    }
+    return out
+  }
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'vrt-host')
+  if (!dep) return out
+  const containers = dep.spec?.template?.spec?.containers ?? []
+  const mountsOf = (n) => containers.find((c) => c?.name === n)?.volumeMounts
+  const hr = String(host.placement.fs?.root ?? '')
+  const cr = String(cc.fs?.root ?? '')
+  const h = resolveMount(mountsOf('vrt-host'), hr)
+  const c = resolveMount(mountsOf('cell-controller'), cr)
+  if (!h || !c || h.volume !== c.volume || h.path !== c.path) {
+    out.push(
+      `ae: fs roots are not the same directory — vrt-host [placement.fs].root=${hr} (${h ? `${h.volume}:/${h.path}` : 'unmounted'}), cell-controller [objstore.fs].root=${cr} (${c ? `${c.volume}:/${c.path}` : 'unmounted'})`
+    )
+  }
+  return out
+}
+
 export function r2BindingFailures(rendered) {
   const out = []
   let docs
@@ -1489,6 +1592,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...kvrocksFailures(rendered),
     ...cachePurgeFailures(rendered),
     ...cacheUpperFailures(rendered),
+    ...aeObjstoreFailures(rendered),
     ...r2BindingFailures(rendered),
     ...tenantIngressNetpolFailures(rendered),
     ...tenantEgressNetpolFailures(rendered),
