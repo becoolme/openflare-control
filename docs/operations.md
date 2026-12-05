@@ -205,6 +205,30 @@ checks out the matching release tag in the deployment checkout, pins
 reconciles the compose services in stages. It never recreates the updater
 service halfway through its own job.
 
+### Docker all-in-one tenant scale-to-zero
+
+Scale-to-zero is enabled by default for the Docker all-in-one cell. Idle
+tenants hibernate after `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` milliseconds
+(default `600000`, ten minutes); HTTP, cron, queue and alarm traffic wakes
+them on demand. The runtime remains fail-closed: active requests, pending
+`waitUntil` work, unsafe Durable Object alarm state and workflows do not
+hibernate. WebSocket hibernation remains a separate ingress opt-in.
+
+New installations persist the policy explicitly as:
+
+```env
+OPENFLARE_SCALE_TO_ZERO=1
+OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
+```
+
+Existing installations that predate those keys use the same defaults when the
+keys are absent. Console **Settings → Tenant scale-to-zero** can disable or
+re-enable the policy on the local all-in-one cell. The console does not mount
+Docker or edit `vrt-host.toml`; it starts an updater job which atomically
+writes `OPENFLARE_SCALE_TO_ZERO`, re-runs the reconcile/config render path,
+and recreates the vrt-host runtime chain. Tenant traffic has a brief restart
+window. Remote worker nodes are not controlled by this all-in-one switch.
+
 ### Staged rollout, interruption windows and rollback
 
 Compose recreation is not transactional: a container whose replacement fails
