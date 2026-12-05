@@ -12,6 +12,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -61,6 +62,7 @@ maybe('meter ingest e2e', () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     app = createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new NoBundles(),
@@ -286,10 +288,6 @@ maybe('meter ingest e2e', () => {
       used: '9007199254741002',
       status: null,
     })
-    await pool.query(
-      "update plane_cell_metrics set created_at=now()-interval '400 days' where cell_id=$1 and sampled_at=$2",
-      [cell, new Date(start)]
-    )
     expect((await api('POST', 'maintenance/prune', { metricsRetentionDays: 365 })).status).toBe(200)
     expect(
       (await pool.query('select cpu_ms from plane_team_cpu_usage where team_id=$1', [team])).rows

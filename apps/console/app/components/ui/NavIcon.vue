@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { NAV_ICONS, type NavIconName } from '../../utils/icons'
+import { ALL_NAV_ICONS, type NavIconKey } from '../../utils/localIcons'
 
-defineProps<{ name: NavIconName }>()
+defineProps<{ name: NavIconKey }>()
 </script>
 
 <template>
@@ -15,6 +15,6 @@ defineProps<{ name: NavIconName }>()
     stroke-linecap="round"
     stroke-linejoin="round"
     aria-hidden="true"
-    v-html="NAV_ICONS[name]"
+    v-html="ALL_NAV_ICONS[name]"
   ></svg>
 </template>

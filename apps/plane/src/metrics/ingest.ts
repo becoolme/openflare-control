@@ -1,0 +1,237 @@
+/**
+ * Split a validated cell report into per-bucket points. Pods are summed, never
+ * a label. A retried report dedupes per bucket on `cellId:sampledAtMs`.
+ */
+import { mergeBounds, type CellReport } from '../cellReport.js'
+import { observations } from '../resourceHistory.js'
+import type { MetricsStore } from './store.js'
+import type { BucketName, Kind, Point } from './types.js'
+
+export interface BucketPoints {
+  bucket: BucketName
+  points: Point[]
+}
+
+type Histogram = CellReport['pods'][number]['wakeSeconds']
+
+/** Cell clocks may run ahead; a host/container sample is never stored later
+ * than this past the plane's clock, so a bad clock cannot pin `latestTs`. */
+const MAX_CLOCK_SKEW_MS = 5 * 60_000
+
+class Points {
+  readonly points: Point[] = []
+  constructor(private readonly ts: number) {}
+
+  /** Absent (null/undefined) values are skipped, never written as 0. */
+  add(
+    metric: string,
+    kind: Kind,
+    labels: Record<string, string>,
+    value: number | null | undefined
+  ) {
+    if (value === null || value === undefined || !Number.isFinite(value)) return
+    this.points.push({ metric, kind, labels, ts: this.ts, value })
+  }
+}
+
+/** Cumulative histogram across pods. Empty histograms are skipped, and only
+ * bounds common to every non-empty one survive (`mergeBounds`). */
+class HistogramSum {
+  count = 0
+  sumSeconds = 0
+  private bounds: Map<number, number> | undefined
+
+  add(hist: Histogram) {
+    this.count += hist.count
+    this.sumSeconds += hist.sumSeconds
+    this.bounds = mergeBounds(this.bounds, hist)
+  }
+
+  emit(out: Points, metric: string, labels: Record<string, string>) {
+    out.add(`${metric}_sum`, 'counter', labels, this.sumSeconds)
+    out.add(`${metric}_count`, 'counter', labels, this.count)
+    if (!this.bounds) return
+    for (const [le, n] of [...this.bounds].sort((a, b) => a[0] - b[0])) {
+      out.add(`${metric}_bucket`, 'counter', { ...labels, le: String(le) }, n)
+    }
+    out.add(`${metric}_bucket`, 'counter', { ...labels, le: '+Inf' }, this.count)
+  }
+}
+
+type Worker = CellReport['pods'][number]['workers'][number]
+
+const WORKER_FIELDS: Array<[string, Kind, (w: Worker) => number]> = [
+  ['requests', 'counter', (w) => w.requests],
+  ['error_requests', 'counter', (w) => w.errorRequests],
+  ['server_errors', 'counter', (w) => w.serverErrors],
+  ['exceptions', 'counter', (w) => w.exceptions],
+  ['request_bytes', 'counter', (w) => w.requestBytes],
+  ['response_bytes', 'counter', (w) => w.responseBytes],
+  ['inflight', 'gauge', (w) => w.inflight],
+]
+
+function workerPoints(report: CellReport): Point[] {
+  const out = new Points(report.sampledAtMs)
+  const byWorker = new Map<string, { sums: number[]; duration: HistogramSum }>()
+  for (const pod of report.pods) {
+    for (const w of pod.workers) {
+      let acc = byWorker.get(w.workerId)
+      if (!acc) {
+        acc = { sums: WORKER_FIELDS.map(() => 0), duration: new HistogramSum() }
+        byWorker.set(w.workerId, acc)
+      }
+      const { sums } = acc
+      WORKER_FIELDS.forEach(([, , read], i) => (sums[i] = (sums[i] ?? 0) + read(w)))
+      acc.duration.add(w.requestDuration)
+    }
+  }
+  for (const [workerId, { sums, duration }] of byWorker) {
+    const labels = { cell: report.cellId, worker_id: workerId }
+    WORKER_FIELDS.forEach(([metric, kind], i) => out.add(metric, kind, labels, sums[i]))
+    duration.emit(out, 'request_duration', labels)
+  }
+  return out.points
+}
+
+function tenantPoints(report: CellReport): Point[] {
+  const out = new Points(report.sampledAtMs)
+  const byTenant = new Map<string, { cpu: number; rss: number; hibernated: number | null }>()
+  for (const pod of report.pods) {
+    for (const t of pod.tenants) {
+      const acc = byTenant.get(t.tenantId) ?? { cpu: 0, rss: 0, hibernated: null }
+      acc.cpu += t.cpuSeconds
+      acc.rss += t.memoryRssBytes
+      if (t.hibernatedSeconds !== undefined)
+        acc.hibernated = (acc.hibernated ?? 0) + t.hibernatedSeconds
+      byTenant.set(t.tenantId, acc)
+    }
+  }
+  for (const [tenantId, acc] of byTenant) {
+    const labels = { cell: report.cellId, tenant_id: tenantId }
+    out.add('cpu_seconds', 'counter', labels, acc.cpu)
+    out.add('hibernated_seconds', 'counter', labels, acc.hibernated)
+    out.add('memory_rss_bytes', 'gauge', labels, acc.rss)
+  }
+  return out.points
+}
+
+/** Written for every report, zeros included and pods or not, so
+ * `latestTs({cell})` tracks report liveness. `hibernated_tenants` needs a pod
+ * that reports hibernation. */
+function cellPoints(report: CellReport): Point[] {
+  const out = new Points(report.sampledAtMs)
+  const labels = { cell: report.cellId }
+  const wake = new HistogramSum()
+  let ready = 0,
+    failed = 0,
+    wakesOk = 0,
+    wakesFailed = 0,
+    asleep: number | null = null
+  for (const pod of report.pods) {
+    ready += pod.launches.ready
+    failed += pod.launches.failed
+    wakesOk += pod.wakes.ok
+    wakesFailed += pod.wakes.failed
+    wake.add(pod.wakeSeconds)
+    // Same rule as the read path: a pod without any `hibernatedSeconds` is a
+    // pre-s2z runtime and reports nothing, not zero.
+    if (pod.tenants.some((t) => t.hibernatedSeconds !== undefined)) {
+      asleep = (asleep ?? 0) + pod.tenants.filter((t) => (t.hibernatedSeconds ?? 0) > 0).length
+    }
+  }
+  out.add('launches_ready', 'counter', labels, ready)
+  out.add('launches_failed', 'counter', labels, failed)
+  out.add('wakes_ok', 'counter', labels, wakesOk)
+  out.add('wakes_failed', 'counter', labels, wakesFailed)
+  wake.emit(out, 'wake_seconds', labels)
+  out.add('hibernated_tenants', 'gauge', labels, asleep)
+  return out.points
+}
+
+/** Resource ids: d1/queue use the catalog id the report keys them by; DO and
+ * workflow entries are `<owner worker id>/<name>`. Each gauge carries its
+ * observation time (a DO/workflow set has its own `sampledAtMs`), which the
+ * history API returns as `sampledAtMs`. */
+function resourcePoints(report: CellReport): Point[] {
+  if (!report.resources) return []
+  const points: Point[] = []
+  for (const o of observations(report.resources)) {
+    const out = new Points(o.ms)
+    const labels = {
+      cell: report.cellId,
+      kind: o.kind,
+      id: o.owner ? `${o.owner}/${o.name}` : o.name,
+    }
+    for (const [metric, value] of Object.entries(o.values)) out.add(metric, 'gauge', labels, value)
+    out.add('partial', 'gauge', labels, o.partial ? 1 : 0)
+    points.push(...out.points)
+  }
+  return points
+}
+
+/** Host and container series carry `cell` so a cell delete clears them and two
+ * cells reporting the same node name stay apart. */
+function hostPoints(report: CellReport, now: number): Point[] {
+  const host = report.host
+  if (!host) return []
+  const out = new Points(Math.min(host.sampledAtMs, now + MAX_CLOCK_SKEW_MS))
+  const labels = { cell: report.cellId, node: host.node || report.cellId }
+  out.add('cpu_usage_ratio', 'gauge', labels, host.cpuUsageRatio)
+  out.add('mem_total_bytes', 'gauge', labels, host.memTotalBytes)
+  out.add('mem_available_bytes', 'gauge', labels, host.memAvailableBytes)
+  out.add('load1', 'gauge', labels, host.load1)
+  for (const disk of host.disks) {
+    const diskLabels = { ...labels, mount: disk.mount }
+    out.add('disk_total_bytes', 'gauge', diskLabels, disk.totalBytes)
+    out.add('disk_free_bytes', 'gauge', diskLabels, disk.freeBytes)
+  }
+  return out.points
+}
+
+function containerPoints(report: CellReport, now: number): Point[] {
+  const out = new Points(Math.min(report.sampledAtMs, now + MAX_CLOCK_SKEW_MS))
+  for (const c of report.containers ?? []) {
+    const labels = {
+      cell: report.cellId,
+      container_id: c.containerId,
+      team_id: c.teamId,
+      instance: c.instance,
+    }
+    out.add('cpu_seconds', 'counter', labels, c.cpuSeconds)
+    out.add('net_rx_bytes', 'counter', labels, c.netRxBytes)
+    out.add('net_tx_bytes', 'counter', labels, c.netTxBytes)
+    out.add('blk_read_bytes', 'counter', labels, c.blkReadBytes)
+    out.add('blk_write_bytes', 'counter', labels, c.blkWriteBytes)
+    out.add('memory_bytes', 'gauge', labels, c.memoryBytes)
+    out.add('memory_max_bytes', 'gauge', labels, c.memoryMaxBytes)
+  }
+  return out.points
+}
+
+/** Non-empty buckets only. `now` is the plane's clock, used to clamp
+ * host/container timestamps. */
+export function reportToPoints(report: CellReport, now = Date.now()): BucketPoints[] {
+  const all: BucketPoints[] = [
+    { bucket: 'worker', points: workerPoints(report) },
+    { bucket: 'tenant', points: tenantPoints(report) },
+    { bucket: 'cell', points: cellPoints(report) },
+    { bucket: 'resource', points: resourcePoints(report) },
+    { bucket: 'host', points: hostPoints(report, now) },
+    { bucket: 'container', points: containerPoints(report, now) },
+  ]
+  return all.filter((b) => b.points.length > 0)
+}
+
+/** `deduped` is true when every bucket had already ingested this report. The
+ * cell bucket is always written (even with no points) so an empty report
+ * still records its dedupe key. */
+export function ingestCellReport(store: MetricsStore, report: CellReport): { deduped: boolean } {
+  const dedupeKey = `${report.cellId}:${report.sampledAtMs}`
+  const buckets = reportToPoints(report)
+  if (!buckets.some((b) => b.bucket === 'cell')) buckets.push({ bucket: 'cell', points: [] })
+  let deduped = true
+  for (const { bucket, points } of buckets) {
+    if (!store.write(bucket, points, { dedupeKey }).deduped) deduped = false
+  }
+  return { deduped }
+}

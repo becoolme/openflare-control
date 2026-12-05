@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { MemoryAssetStore } from './assetStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -73,6 +74,7 @@ maybe('management API edges', () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     const deps = {
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new MemoryBundles(),
@@ -713,11 +715,16 @@ maybe('management API edges', () => {
         })
       ).status
     ).toBe(201)
-    await pool.query(
-      `insert into plane_cell_metrics (cell_id, sampled_at, window_ms, payload)
-       values ($1, now(), 1, '{}'::jsonb)`,
-      [cell]
-    )
+    const metrics = testMetricsStore()
+    const seriesOf = (c: string) =>
+      metrics.bucketNames().map((b) => metrics.latestTs(b, { cell: c }))
+    const point = { kind: 'gauge' as const, ts: Date.now(), value: 1 }
+    metrics.write('cell', [{ ...point, metric: 'hibernated_tenants', labels: { cell } }])
+    metrics.write('worker', [
+      { ...point, metric: 'inflight', labels: { cell, worker_id: `${team}:w` } },
+    ])
+    metrics.write('cell', [{ ...point, metric: 'hibernated_tenants', labels: { cell: 'other' } }])
+    expect(seriesOf(cell).filter((ts) => ts !== null)).toHaveLength(2)
     await pool.query(
       `insert into plane_cell_resources (cell_id, sampled_at, payload)
        values ($1, now(), '{}'::jsonb)
@@ -737,11 +744,12 @@ maybe('management API edges', () => {
          (select count(*)::int from plane_k2_streams where cluster_id=$1) +
          (select count(*)::int from plane_r2_buckets where cluster_id=$1) +
          (select count(*)::int from plane_hyperdrives where cluster_id=$1) +
-         (select count(*)::int from plane_cell_metrics where cell_id=$1) +
          (select count(*)::int from plane_cell_resources where cell_id=$1) as n`,
       [cell]
     )
     expect(orphans.rows[0]!.n).toBe(0)
+    expect(seriesOf(cell).every((ts) => ts === null)).toBe(true)
+    expect(metrics.latestTs('cell', { cell: 'other' })).not.toBeNull()
 
     // Re-creating the same cell id starts with an empty catalog.
     expect((await call(app, 'POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
@@ -1082,6 +1090,7 @@ maybe('management API edges', () => {
       }
     }
     const failApp = createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new MemoryBundles(),
@@ -1257,5 +1266,94 @@ maybe('management API edges', () => {
     expect(alarms.status).toBe(200)
     expect(alarms.body.data.snapshot).toEqual(snapshot)
     expect(typeof alarms.body.data.updatedAt).toBe('string')
+  })
+
+  it('serves host metrics to the admin token only', async () => {
+    const node = `host-${suffix}`
+    const ts = Date.now() - 60_000
+    const g = (metric: string, value: number, labels: Record<string, string> = {}) => ({
+      metric,
+      kind: 'gauge' as const,
+      labels: { node, ...labels },
+      ts,
+      value,
+    })
+    testMetricsStore().write('host', [
+      g('cpu_usage_ratio', 0.25),
+      g('load1', 1.5),
+      g('mem_total_bytes', 1000),
+      g('mem_available_bytes', 400),
+      g('disk_total_bytes', 2000, { mount: '/' }),
+      g('disk_free_bytes', 500, { mount: '/' }),
+    ])
+    const path = `/api/v1/metrics/host?node=${node}&from=${ts - 60_000}&to=${ts + 60_000}`
+    const ok = await call(app, 'GET', path, undefined, json)
+    expect(ok.status).toBe(200)
+    expect(ok.body.data.nodes).toEqual([node])
+    const latest = (metric: string) =>
+      ok.body.data.series
+        .find((s: any) => s.metric === metric)
+        ?.points.map((p: any) => p.v)
+        .find((v: unknown) => v !== null)
+    expect(latest('cpu_usage_ratio')).toBeCloseTo(0.25)
+    expect(latest('load1')).toBeCloseTo(1.5)
+    expect(latest('mem_used_ratio')).toBeCloseTo(0.6)
+    expect(latest('disk_used_ratio')).toBeCloseTo(0.75)
+    expect(ok.body.data.series.find((s: any) => s.metric === 'disk_used_ratio').labels).toEqual({
+      node,
+      mount: '/',
+    })
+
+    // A team-scoped key is authenticated, then refused.
+    const minted = await call(app, 'POST', '/api/v1/api-keys', {
+      label: `host-${suffix}`,
+      scopes: ['workers:read'],
+    })
+    expect(minted.status).toBe(201)
+    const keyAuth = { ...json, authorization: `Bearer ${minted.body.data.key.token}` }
+    expect((await call(app, 'GET', path, undefined, keyAuth)).status).toBe(403)
+    expect(
+      (await call(app, 'GET', path, undefined, { ...json, authorization: 'Bearer wrong' })).status
+    ).toBe(401)
+
+    for (const bad of ['from=2000&to=1000', 'from=0&to=999999999999999', 'step=abc']) {
+      expect((await call(app, 'GET', `/api/v1/metrics/host?${bad}`, undefined, json)).status).toBe(
+        400
+      )
+    }
+  })
+
+  it('keeps the same node name reported by two cells apart', async () => {
+    const node = `shared-${suffix}`
+    const ts = Date.now() - 60_000
+    const g = (cell: string, metric: string, value: number) => ({
+      metric,
+      kind: 'gauge' as const,
+      labels: { cell, node },
+      ts,
+      value,
+    })
+    testMetricsStore().write('host', [
+      g(`c1-${suffix}`, 'mem_total_bytes', 1000),
+      g(`c1-${suffix}`, 'mem_available_bytes', 400),
+      g(`c2-${suffix}`, 'mem_total_bytes', 1000),
+      g(`c2-${suffix}`, 'mem_available_bytes', 900),
+    ])
+    const path = `/api/v1/metrics/host?node=${node}&from=${ts - 60_000}&to=${ts + 60_000}`
+    const ok = await call(app, 'GET', path, undefined, json)
+    expect(ok.status).toBe(200)
+    expect(ok.body.data.nodes).toEqual([node])
+    const used = ok.body.data.series
+      .filter((s: any) => s.metric === 'mem_used_ratio')
+      .map((s: any) => [
+        s.labels.cell,
+        s.points.map((p: any) => p.v).find((v: unknown) => v !== null),
+      ])
+      .sort()
+    expect(used).toHaveLength(2)
+    expect(used[0][0]).toBe(`c1-${suffix}`)
+    expect(used[0][1]).toBeCloseTo(0.6)
+    expect(used[1][0]).toBe(`c2-${suffix}`)
+    expect(used[1][1]).toBeCloseTo(0.1)
   })
 })

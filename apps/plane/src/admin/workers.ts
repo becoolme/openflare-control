@@ -363,7 +363,10 @@ type VersionAdmissionLockShape = {
 /** The exact advisory keys shared with the resource lifecycle routes. The
  * keys are sorted once for every transaction so multi-resource admissions
  * acquire them in one canonical order. */
-function versionAdmissionLockKeys(workerId: string, body: VersionAdmissionLockShape): string[] {
+export function versionAdmissionLockKeys(
+  workerId: string,
+  body: VersionAdmissionLockShape
+): string[] {
   const keys = new Set<string>()
   const teamIdPrefix = workerId.slice(0, workerId.indexOf(':'))
   for (const binding of body.bindings) {
@@ -439,7 +442,7 @@ async function acquireAdvisoryXactLocks(
   }
 }
 
-function lockWorkerEnvAndKeysBeforeCell(
+export function lockWorkerEnvAndKeysBeforeCell(
   workerId: string,
   keys: readonly string[]
 ): (client: PoolClient) => Promise<void> {
@@ -991,6 +994,13 @@ export async function createVersionInTransaction(
   }
   if (assetsRunWorkerFirst.length > 0 && !validRunWorkerFirstRules(assetsRunWorkerFirst)) {
     throw new VrtControlError(400, 'Invalid assetsRunWorkerFirst rules')
+  }
+  // Cloudflare models Browser Rendering as one `[browser]` binding per
+  // Worker. Binding-name collision validation alone would permit BROWSER and
+  // BROWSER_ALT side by side, which has no CF semantics and would make the
+  // runner/session contract ambiguous.
+  if (body.bindings.filter((binding) => binding.type === 'BROWSER').length > 1) {
+    throw new VrtControlError(400, 'Only one BROWSER binding is allowed per Worker')
   }
 
   const fp = sha256(
@@ -1548,6 +1558,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         assetsRunWorkerFirst: activeVersion?.assetsRunWorkerFirst ?? [],
         secretKeys: secrets.map((r) => r.key),
         defaultHostname: defaultHostnameFor(deps, name),
+        bindings: activeVersion?.bindings ?? [],
         hostnames: hosts.map(
           ({
             route_enabled,

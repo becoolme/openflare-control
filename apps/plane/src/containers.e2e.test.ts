@@ -14,6 +14,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
 import { TEMPLATE_CONTAINER_IMAGE } from './workerTemplates.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -106,6 +107,7 @@ maybe('containers API e2e', () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     app = createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new NoBundles(),

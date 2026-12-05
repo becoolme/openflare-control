@@ -39,16 +39,9 @@ export function registerTeamUsage(app: Hono, deps: AdminDeps) {
       ), calls as (
         select k,sum(v::numeric)::text as total from entries
         cross join lateral jsonb_each_text(e->'subrequests') s(k,v) group by k
-      ), archived as (
+      ), cpu_samples as (
         select a.cell_id,a.sampled_at,a.cpu_ms from team join plane_team_cpu_usage a using(team_id)
         where a.sampled_at>=greatest(team.created_at,$2) and a.sampled_at<$3 and a.sampled_at<=$4
-      ), cpu_samples as (
-        select * from archived union all
-        select r.cell_id,r.sampled_at,s.cpu_ms from team
-        join plane_cell_metrics r on r.sampled_at>=greatest(team.created_at,$2) and r.sampled_at<$3 and r.sampled_at<=$4
-        cross join lateral plane_usage_report_cpu(r.payload) s
-        where s.team_id=team.team_id and not exists (
-          select 1 from archived a where a.cell_id=r.cell_id and a.sampled_at=r.sampled_at)
       )
       select team.*, (select count(*) from plane_workers w where w.team_id=team.team_id) as worker_count,
         (select sum(requests)::text from workers) as requests,

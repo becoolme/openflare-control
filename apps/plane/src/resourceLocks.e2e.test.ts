@@ -9,6 +9,7 @@ import type { BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -36,6 +37,7 @@ maybe('resource advisory lock connection reuse', () => {
     pool = new Pool({ connectionString: url, max: 1 })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     app = createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new NoBundles(),

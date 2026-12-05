@@ -11,6 +11,15 @@ import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
+import { metricsDir, openMetrics } from './metrics/index.js'
+import { startMetricsRunner } from './metrics/runner.js'
+import { startHostSampler } from './metrics/hostSampler.js'
+import {
+  alertConfigFromEnv,
+  evaluateAlerts,
+  logNotify,
+  pgAlertStateStore,
+} from './metrics/alerts.js'
 import {
   DEFAULT_TLS_PROBE_INTERVAL_MS,
   DEFAULT_TLS_PROBE_PENDING_MS,
@@ -260,8 +269,10 @@ const secretsKey = requireEnvSecret('PLANE_SECRETS_KEY')
 if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
+const metrics = openMetrics(process.env)
 const tlsProbeSettings = parseTlsProbeConfig()
 const app = createApp({
+  metrics,
   // Preserve an explicit empty string as invalid input instead of silently
   // disabling managed ingress; composition-time validation rejects it.
   defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN,
@@ -302,6 +313,41 @@ console.log(
     `publications=${retention.keepPerCell}/cell sweep=${retention.sweepMs}ms`
 )
 const server = serve({ fetch: app.fetch, port })
+
+// Rollup and retention for the sqlite metrics store. The first round runs from
+// a timer after boot, and every round yields to the event loop between steps.
+const metricsMaintainMs = Number(process.env.PLANE_METRICS_MAINTAIN_MS ?? 300_000)
+if (!Number.isSafeInteger(metricsMaintainMs) || metricsMaintainMs < 1000) {
+  throw new Error('PLANE_METRICS_MAINTAIN_MS must be an integer >= 1000')
+}
+const metricsRunner = startMetricsRunner({
+  store: metrics,
+  pool,
+  intervalMs: metricsMaintainMs,
+  onRound: async () => {
+    await evaluateAlerts(
+      metrics,
+      pgAlertStateStore(pool),
+      async () =>
+        (await pool.query('select cell_id from plane_cells')).rows.map((r) => r.cell_id as string),
+      Date.now(),
+      logNotify,
+      alertConfigFromEnv(process.env)
+    )
+  },
+  log: (msg, extra) => console.log(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : ''),
+})
+
+// Plane's own machine, written to the host bucket as node=plane. Off by
+// default: in all-in-one compose the cell on the same host already reports.
+const hostSampler =
+  process.env.PLANE_HOST_METRICS?.trim().toLowerCase() === 'on'
+    ? startHostSampler(metrics, {
+        mounts: ['/', metricsDir(process.env)],
+        log: (msg, extra) =>
+          console.error(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : ''),
+      })
+    : undefined
 
 if (retention.sweepMs > 0) {
   const timer = setInterval(() => {
@@ -400,7 +446,11 @@ const shutdown = async (signal: string): Promise<void> => {
       server.closeIdleConnections()
     }
   })
+  // Both use the pool or the store; stop them before the pool goes away.
+  hostSampler?.stop()
+  await metricsRunner.stop()
   await pool.end()
+  metrics.close()
   process.exit(0)
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

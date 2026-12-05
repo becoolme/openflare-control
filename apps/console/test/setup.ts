@@ -2,6 +2,8 @@ import { config } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import UiSelect from '../app/components/ui/Select.vue'
 import UiDialog from '../app/components/ui/Dialog.vue'
+import UiSegment from '../app/components/ui/Segment.vue'
+import UiSegmented from '../app/components/ui/Segmented.vue'
 
 /**
  * Nuxt auto-registers NuxtLink and every app component, but these unit tests
@@ -51,4 +53,7 @@ stubs.UiSelect = UiSelect
 // already stub teleport per-file, so the slot content renders inline there
 // exactly as before.
 stubs.UiDialog = UiDialog
+// The range pickers are real segmented buttons the tests click by data-range.
+stubs.UiSegmented = UiSegmented
+stubs.UiSegment = UiSegment
 config.global.components = { ...config.global.components, ...stubs }

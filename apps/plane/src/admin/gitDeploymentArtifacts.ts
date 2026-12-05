@@ -277,19 +277,17 @@ function validRuntimeCompatDate(value: string): boolean {
   return day <= days[month - 1]!
 }
 
-function validRuntimeModuleName(value: string): boolean {
+export function validRuntimeModuleName(value: string): boolean {
   const bytes = Buffer.from(value, 'utf8')
   return (
     value.length > 0 &&
     bytes.byteLength <= RUNTIME_MAX_MODULE_NAME_BYTES &&
-    !value.includes('..') &&
     !value.includes('\\') &&
     !value.includes(':') &&
     !value.startsWith('/') &&
     !value.endsWith('/') &&
     !value.includes('//') &&
-    value !== '.' &&
-    !value.split('/').some((segment) => segment === '.') &&
+    !value.split('/').some((segment) => segment === '.' || segment === '..') &&
     [...bytes].every((byte) => (byte >= 0x20 && byte <= 0x7e) || byte >= 0x80)
   )
 }

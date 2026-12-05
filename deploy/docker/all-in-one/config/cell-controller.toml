@@ -86,6 +86,17 @@ backend = "fs"
 [objstore.fs]
 root = "/host-data/objstore"
 
+
+# Browser Run control-plane execution bridge. The runner worker stays
+# inside the target tenant; this executor only posts the validated op to
+# the same-pod tenant ingress with a strict Host header. Requires a cell
+# image carrying the BROWSER_RUN executor (older binaries refuse this
+# section because ProdConfig is deny_unknown_fields).
+[browser_run]
+ingressBase = "http://127.0.0.1:8080"
+timeoutMs = 30000
+maxResultBytes = 1048576
+
 [[pods]]
 id = "pod-0"
 dir = "/run/vrt/pod-delivery"

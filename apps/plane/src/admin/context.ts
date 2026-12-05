@@ -17,6 +17,7 @@ import {
 export interface AdminDeps {
   pool: Pool
   store: VrtControlStore
+  metrics: import('../metrics/store.js').MetricsStore
   bundleStore: BundleStore
   adminToken?: string
   /** Scoped credential for /api/internal/git-deploy; admin fallback applies only when absent. */

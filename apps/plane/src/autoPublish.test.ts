@@ -12,6 +12,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -43,6 +44,7 @@ maybe('auto-publish on lifecycle mutations', () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     app = createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new MemoryBundles() as never,
@@ -54,6 +56,7 @@ maybe('auto-publish on lifecycle mutations', () => {
     // failure after the mutation write, letting the tests prove rollback rather
     // than merely asserting the happy-path revision count.
     brokenSigningApp = createApp({
+      metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new MemoryBundles() as never,

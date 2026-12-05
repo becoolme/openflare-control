@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -34,6 +35,7 @@ maybe('cell report e2e', () => {
   let pool: Pool
   let store: ReturnType<typeof createPlaneStore>
   let app: ReturnType<typeof createApp>
+  const metricsStore = testMetricsStore()
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `report-${suffix}`
   const provisionCellToken = async (cellId: string) => {
@@ -65,6 +67,7 @@ maybe('cell report e2e', () => {
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
       signing: resolvePlaneSigningKey('cell-report-signing-secret-0123456789abcdef'),
+      metrics: metricsStore,
     })
     await provisionCellToken(cell)
   })
@@ -241,12 +244,26 @@ maybe('cell report e2e', () => {
     const retried = await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, report)
     expect(retried.status).toBe(200)
     expect(retried.body.data).toMatchObject({ stored: false, duplicate: true })
-    const storedRow = await pool.query(
-      'select payload from plane_cell_metrics where cell_id=$1 and sampled_at=$2',
-      [cell, new Date(report.sampledAtMs)]
+    // Billing CPU lands once in Postgres; metrics never touch the legacy tables.
+    const cpuRows = await pool.query(
+      'select cpu_ms from plane_team_cpu_usage where team_id=$1 and cell_id=$2',
+      [team, cell]
     )
-    expect(storedRow.rows[0]?.payload.resources).toBeUndefined()
-    expect(storedRow.rows[0]?.payload.pods).toHaveLength(1)
+    expect(cpuRows.rows.map((r) => Number(r.cpu_ms))).toEqual([250])
+    for (const table of ['plane_cell_metrics', 'plane_resource_history']) {
+      const { rows } = await pool.query(
+        `select count(*)::int as n from ${table} where cell_id=$1`,
+        [cell]
+      )
+      expect(rows[0].n).toBe(0)
+    }
+    const snapshot = await pool.query(
+      'select sampled_at,payload from plane_cell_resources where cell_id=$1',
+      [cell]
+    )
+    expect(snapshot.rows[0]?.sampled_at.getTime()).toBe(report.resources.sampledAtMs)
+    expect(Object.keys(snapshot.rows[0]?.payload.d1)).toEqual([databaseId])
+    expect(metricsStore.latestTs('worker', { cell, worker_id: workerId })).toBe(report.sampledAtMs)
 
     // Cell metrics: deltas + CPU + cold starts + latency.
     const metrics = await call('GET', `${base}/metrics`)
@@ -683,7 +700,9 @@ maybe('cell report e2e', () => {
     const agg = (await call('GET', prefix + '/metrics?windowMs=3600000')).body.data
     expect(agg).toMatchObject({
       requests: 11,
-      inflight: 1,
+      // Gauges come from the newest report: pod b last reported in-flight
+      // work two reports ago, and the store keeps no per-pod state.
+      inflight: 0,
       durationCount: 11,
       latency: { p50: null, p99: null },
     })
@@ -696,11 +715,22 @@ maybe('cell report e2e', () => {
     const r = await fixtureReport()
     const now = Date.now()
     const start = now - 10020
-    await pool.query(
-      `insert into plane_cell_metrics(cell_id,sampled_at,payload)
-      select $1,to_timestamp(($2::bigint+n)/1000.0),jsonb_build_object('sampledAtMs',$2::bigint+n,'pods','[]'::jsonb)
-      from generate_series(0,10000) n`,
-      [other, start]
+    const samples = Array.from({ length: 10001 }, (_, n) => ({
+      kind: 'counter' as const,
+      ts: start + n,
+      value: 0,
+    }))
+    metricsStore.write(
+      'cell',
+      samples.map((p) => ({ ...p, metric: 'wakes_ok', labels: { cell: other } }))
+    )
+    metricsStore.write(
+      'worker',
+      samples.map((p) => ({
+        ...p,
+        metric: 'requests',
+        labels: { cell: other, worker_id: String(r.pods[0].workers[0].workerId) },
+      }))
     )
     expect(
       (
@@ -719,6 +749,34 @@ maybe('cell report e2e', () => {
       requests: 10,
       durationCount: 10,
       lastEventAt: new Date(now).toISOString(),
+    })
+  })
+  it('reports an idle cell with pod-less reports as runtime zeros', async () => {
+    const other = `idle-${suffix}`
+    await provisionCellToken(other)
+    const now = Date.now()
+    for (const sampledAtMs of [now - 60_000, now - 30_000]) {
+      const pushed = await call('POST', `/api/internal/clusters/${other}/vrt/metrics`, {
+        schemaVersion: 1,
+        cellId: other,
+        sampledAtMs,
+        windowMs: 30_000,
+        pods: [],
+      })
+      expect(pushed.status).toBe(200)
+    }
+    const metrics = await call('GET', `/api/v1/cells/${other}/metrics`)
+    expect(metrics.status).toBe(200)
+    expect(metrics.body.data).toMatchObject({
+      source: 'runtime',
+      requests: 0,
+      errors: 0,
+      cpuMs: 0,
+      coldStarts: 0,
+      launches: { ready: 0, failed: 0 },
+      hibernatedTenants: null,
+      workers: [],
+      lastEventAt: new Date(now - 30_000).toISOString(),
     })
   })
   it('falls back to logs before the first report arrives', async () => {

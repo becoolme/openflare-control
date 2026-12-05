@@ -138,21 +138,21 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await prev.click()
     await expect.poll(() => footer.textContent()).toContain('page 1 of 2')
 
-    // sort cycles: name → requests → errors → p99 → deployed
-    await page.getByRole('button', { name: /Recently deployed ↓/ }).click()
+    // sort is a dropdown: pick any order directly
+    const sort = page.getByLabel('Sort workers')
+    await sort.selectOption('name')
     await expect.poll(() => footer.textContent()).toContain('sorted by name')
     expect(await firstName()).toBe(main) // "alpha-main" < "w-00"
     expect(await rows.nth(1).locator('.nm').textContent()).toBe('w-00')
     // changing sort while on page 2 resets to page 1
     await next.click()
     await expect.poll(() => footer.textContent()).toContain('page 2 of 2')
-    await page.getByRole('button', { name: /^Name ↓/ }).click()
+    await sort.selectOption('requests')
     await expect
       .poll(() => footer.textContent())
       .toBe('24 workers · page 1 of 2 · sorted by requests')
-    for (const label of ['Requests', 'Errors', 'p99 latency']) {
-      await page.getByRole('button', { name: new RegExp(`^${label} ↓`) }).click()
-    }
+    for (const key of ['errors', 'p99']) await sort.selectOption(key)
+    await sort.selectOption('deployed')
     await expect.poll(() => footer.textContent()).toContain('sorted by recently deployed')
 
     const status = page.getByRole('group', { name: 'Status' })

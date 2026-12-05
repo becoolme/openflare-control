@@ -1,6 +1,8 @@
 import type { Pool } from 'pg'
 import { VrtControlError } from 'openflare-control'
 import type { CellReport, CellReportResources } from './cellReport.js'
+import { ingestCellReport } from './metrics/ingest.js'
+import type { MetricsStore } from './metrics/store.js'
 
 const fiveMinutes = 300_000
 const hour = 3_600_000
@@ -20,7 +22,7 @@ interface Observation {
   partial: boolean
 }
 
-function observations(resources: CellReportResources): Observation[] {
+export function observations(resources: CellReportResources): Observation[] {
   const result: Observation[] = []
   const ms = resources.sampledAtMs
   for (const [name, { sizeBytes, pageCount, pageSize, tableCount, indexCount }] of Object.entries(
@@ -77,43 +79,27 @@ function observations(resources: CellReportResources): Observation[] {
   return result.filter((row) => Number.isFinite(new Date(row.ms).getTime()))
 }
 
-// Only catalogued resources can acquire history. A workflow observation identifies
-// an execution Worker and workflow name. The catalog uniquely indexes that pair.
-const insertObservations = `
-  with obs as (
-    select * from jsonb_to_recordset($2) as o(kind text, owner text, name text, ms bigint, values jsonb, partial boolean)
-  ), resolved as (
-    select o.*, d.database_id as id,d.created_at from obs o join plane_d1_databases d
-      on o.kind='d1' and d.cluster_id=$1 and d.database_id=o.name
-    union all
-    select o.*,q.queue_id,q.created_at from obs o join plane_queues q
-      on o.kind='queue' and q.cluster_id=$1 and q.queue_id=o.name
-    union all
-    select o.*,c.unique_key,c.created_at from obs o join plane_do_classes c
-      on o.kind='do' and c.worker_id=o.owner and c.class_name=o.name join plane_workers w on w.id=c.worker_id and w.cluster_id=$1
-    union all
-    select o.*,f.workflow_id,f.created_at from obs o join plane_workflows f on o.kind='workflow'
-      and f.cluster_id=$1 and coalesce(f.service_worker_id,f.worker_id)=o.owner and f.name=o.name
-  )
-  insert into plane_resource_history(cell_id,kind,resource_id,bucket_ms,sampled_ms,values,partial)
-  select $1,kind,id,(ms/$3::bigint)*$3,ms,values,partial from resolved
-  where ms >= floor(extract(epoch from created_at)*1000)
-  order by kind,id,ms
-  on conflict(cell_id,kind,resource_id,bucket_ms) do update set
-    sampled_ms=excluded.sampled_ms,values=excluded.values,partial=excluded.partial
-  where excluded.sampled_ms > plane_resource_history.sampled_ms`
-
-export async function storeCellReport(pool: Pool, report: CellReport, sampledAt: Date) {
-  const { resources, ...metrics } = report
+/** Metrics go to the store; Postgres keeps only billing CPU and the latest
+ * resource snapshot. Both writes are idempotent and run even for a deduped
+ * report, so a retry after a failed Postgres write still lands them. */
+export async function storeCellReport(
+  pool: Pool,
+  store: MetricsStore,
+  report: CellReport,
+  sampledAt: Date
+) {
+  const { deduped } = ingestCellReport(store, report)
+  const { resources } = report
   const connection = await pool.connect()
   try {
     await connection.query('begin')
-    const inserted = await connection.query(
-      `insert into plane_cell_metrics(cell_id,sampled_at,window_ms,payload)
-      values($1,$2,$3,$4) on conflict(cell_id,sampled_at) do nothing`,
-      [report.cellId, sampledAt, report.windowMs, metrics]
+    await connection.query(
+      `insert into plane_team_cpu_usage(team_id,sampled_at,cell_id,cpu_ms)
+      select t.team_id,$2,$3,s.cpu_ms from plane_usage_report_cpu($1::jsonb) s
+      join plane_teams t on t.team_id=s.team_id and $2>=t.created_at on conflict do nothing`,
+      [{ pods: report.pods }, sampledAt, report.cellId]
     )
-    if (resources && inserted.rowCount) {
+    if (resources) {
       const resourceAt = new Date(resources.sampledAtMs)
       if (Number.isFinite(resourceAt.getTime())) {
         await connection.query(
@@ -122,17 +108,10 @@ export async function storeCellReport(pool: Pool, report: CellReport, sampledAt:
           payload=excluded.payload,updated_at=now() where excluded.sampled_at > plane_cell_resources.sampled_at`,
           [report.cellId, resourceAt, resources]
         )
-        const samples = observations(resources)
-        if (samples.length)
-          await connection.query(insertObservations, [
-            report.cellId,
-            JSON.stringify(samples),
-            fiveMinutes,
-          ])
       }
     }
     await connection.query('commit')
-    return !!inserted.rowCount
+    return !deduped
   } catch (error) {
     await connection.query('rollback')
     throw error
@@ -152,8 +131,65 @@ const r2Scans = `select
   and jsonb_typeof(result->'sizeBytes')='number' and result->'sizeBytes' between '0'::jsonb and '9007199254740991'::jsonb
   and (result->>'objects') ~ '^[0-9]+$' and (result->>'sizeBytes') ~ '^[0-9]+$'`
 
+/** Value keys per kind, in the shape `observations` reports them. */
+const valueKeys: Record<Exclude<Kind, 'r2'>, string[]> = {
+  d1: ['sizeBytes', 'pageCount', 'pageSize', 'tableCount', 'indexCount'],
+  queue: [
+    'backlog',
+    'backlogBytes',
+    'visible',
+    'inFlight',
+    'delayed',
+    'deadLetterDepth',
+    'oldestMessageAgeMs',
+  ],
+  do: ['instances', 'storageBytes'],
+  workflow: ['instances', 'storageBytes'],
+}
+
+interface Sample {
+  sampled_ms: number
+  values: Values
+  partial: boolean
+}
+
+/** Newest observation per slot from the resource bucket. Every observation
+ * writes `partial`; a value stored at another instant (or not at all, as a
+ * negative queue gauge) was null in that observation. */
+function storedSamples(
+  metrics: MetricsStore,
+  cell: string,
+  kind: Exclude<Kind, 'r2'>,
+  id: string,
+  from: number,
+  to: number,
+  step: number
+): Sample[] {
+  const keys = valueKeys[kind]
+  const series = metrics.query('resource', {
+    metric: [...keys, 'partial'],
+    match: { cell, kind, id },
+    from,
+    to,
+    step,
+    agg: 'last',
+  })
+  const byMetric = new Map(series.map((s) => [s.metric, new Map(s.points.map((p) => [p.t, p]))]))
+  const samples: Sample[] = []
+  for (const p of byMetric.get('partial')?.values() ?? []) {
+    if (p.v === null || p.lastTs === undefined) continue
+    const values: Values = {}
+    for (const key of keys) {
+      const point = byMetric.get(key)?.get(p.t)
+      values[key] = point && point.lastTs === p.lastTs ? point.v : null
+    }
+    samples.push({ sampled_ms: p.lastTs, values, partial: p.v === 1 })
+  }
+  return samples
+}
+
 export async function resourceHistory(
-  pool: Pool,
+  deps: { pool: Pool; metrics: MetricsStore },
   cell: string,
   kind: Kind,
   id: string,
@@ -164,25 +200,22 @@ export async function resourceHistory(
   if (!range) throw new VrtControlError(400, 'history must be 1h, 24h or 7d')
   const untilMs = Date.now()
   const sinceMs = untilMs - range.window
-  const source =
+  // Samples from before the resource existed belong to an earlier resource
+  // with the same id.
+  const fromMs = Math.max(new Date(createdAt).getTime(), sinceMs)
+  const rows: Sample[] =
     kind === 'r2'
-      ? r2Scans
-      : `select sampled_ms,values,partial from plane_resource_history
-    where cell_id=$1 and resource_id=$2 and kind=$6 and bucket_ms >= ($3::bigint/${fiveMinutes})*${fiveMinutes} and bucket_ms <= $4`
-  const args: (string | number)[] = [
-    cell,
-    id,
-    Math.max(new Date(createdAt).getTime(), sinceMs),
-    untilMs,
-    range.step,
-  ]
-  if (kind !== 'r2') args.push(kind)
-  const { rows } = await pool.query(
-    `select distinct on (slot) (sampled_ms/$5::bigint)*$5 as slot,sampled_ms,values,partial
-    from (${source}) s where sampled_ms between $3::bigint and $4::bigint order by slot,sampled_ms desc`,
-    args
+      ? (
+          await deps.pool.query(
+            `select distinct on (slot) (sampled_ms/$5::bigint)*$5 as slot,sampled_ms,values,partial
+            from (${r2Scans}) s where sampled_ms between $3::bigint and $4::bigint order by slot,sampled_ms desc`,
+            [cell, id, fromMs, untilMs, range.step]
+          )
+        ).rows
+      : storedSamples(deps.metrics, cell, kind, id, fromMs, untilMs + 1, range.step)
+  const samples = new Map(
+    rows.map((r) => [Math.floor(Number(r.sampled_ms) / range.step) * range.step, r])
   )
-  const samples = new Map(rows.map((r) => [Number(r.slot), r]))
   const points = []
   for (
     let startMs = Math.floor(sinceMs / range.step) * range.step;

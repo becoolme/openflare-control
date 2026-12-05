@@ -15,7 +15,14 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { gitCatalogFixture } from './gitCatalogFixture.js'
 import { chromium, type Browser, type Page } from 'playwright'
-import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import {
+  api,
+  bootHarness,
+  ingestPodReport,
+  PASSWORD,
+  seedResourceSample,
+  type Harness,
+} from './harness.js'
 
 const hasBackend = Boolean(process.env.DATABASE_URL)
 const hasSpa = existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -831,11 +838,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
     expect(created.status).toBe(201)
     const id = (created.body.data as unknown as { queue: { queue_id: string } }).queue.queue_id
     const now = Date.now()
-    await harness.pool.query(
-      `insert into plane_resource_history(cell_id,kind,resource_id,bucket_ms,sampled_ms,values,partial)
-      values($1,'queue',$2,$3,$4,$5,false)`,
-      [cell, id, Math.floor(now / 300_000) * 300_000, now, { backlog: 321, visible: 0 }]
-    )
+    seedResourceSample(cell, 'queue', id, now, { backlog: 321, visible: 0 })
     const page = await openPage('/queues/' + name + '?id=' + id)
     try {
       const section = page.getByRole('region', { name: 'Resource history' })
@@ -998,7 +1001,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
         {
           podId: 'pod',
           tenants: [],
-          wakes: { ok: 0 },
+          wakes: { ok: 0, failed: 0 },
+          wakeSeconds: { count: 0, sumSeconds: 0, buckets: [] },
           launches: { ready: 0, failed: 0 },
           workers: [
             {
@@ -1020,16 +1024,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
         },
       ],
     })
-    await harness.pool.query(
-      `insert into plane_cell_metrics(cell_id,sampled_at,payload) values($1,$2,$3),($1,$4,$5)`,
-      [
-        cell,
-        new Date(start + 100),
-        { ...sample(10, 0.35), sampledAtMs: start + 100 },
-        new Date(start + hour + 100),
-        { ...sample(0, 0), sampledAtMs: start + hour + 100 },
-      ]
-    )
+    ingestPodReport(cell, start + 100, sample(10, 0.35).pods)
+    ingestPodReport(cell, start + hour + 100, sample(0, 0).pods)
     const page = await openPage('/workers/' + name + '?team=' + team)
     try {
       await page.getByLabel('Worker metric').selectOption('latency')
