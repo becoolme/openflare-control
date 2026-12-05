@@ -344,6 +344,11 @@ services:
       # cell-init uses them for vrt-host's cloudflare client-IP policy.
       OPENFLARE_CLOUDFLARE_EDGE_MODE: ${OPENFLARE_CLOUDFLARE_EDGE_MODE:-dns-only}
       OPENFLARE_TRAEFIK_TRUSTED_IPS: ${OPENFLARE_TRAEFIK_TRUSTED_IPS:-}
+      # Scale-to-zero is a host-level runtime policy rendered into vrt-host.toml.
+      # It defaults on for new and upgraded all-in-one cells; the updater's
+      # console switch persists operator intent in these env values.
+      OPENFLARE_SCALE_TO_ZERO: ${OPENFLARE_SCALE_TO_ZERO:-1}
+      OPENFLARE_SCALE_TO_ZERO_IDLE_MS: ${OPENFLARE_SCALE_TO_ZERO_IDLE_MS:-600000}
       VRT_R2_BUCKET: ${VRT_R2_BUCKET:-vrt-r2}
     secrets:
       - plane_admin_token

@@ -99,7 +99,7 @@ reset_tracked_input_marks() {
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID \
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
-    VRT_PORT WORKERS_DNS_PORT; do
+    VRT_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -144,6 +144,8 @@ set_valid_inputs() {
   OPENFLARE_GIT_VERIFY_PROBE=public
   VRT_PORT=8080
   WORKERS_DNS_PORT=15353
+  OPENFLARE_SCALE_TO_ZERO=1
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
   OPENFLARE_VERSION=v1.2.3
   OPENFLARE_BASE_DOMAIN=example.com
@@ -264,6 +266,19 @@ test_validation_and_normalization() {
   set_valid_inputs
   WORKERS_DNS_PORT=$VRT_PORT
   expect_failure_with 'must be different host ports' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_SCALE_TO_ZERO=yes
+  expect_failure_with 'OPENFLARE_SCALE_TO_ZERO must be 0 or 1' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=999
+  expect_failure_with 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS must be between 1000 and 604800000' validate_input_configuration || return 1
+
+  set_valid_inputs
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=0600000
+  validate_input_configuration
+  assert_eq 600000 "$OPENFLARE_SCALE_TO_ZERO_IDLE_MS" 'scale-zero idle milliseconds normalized' || return 1
 
   set_valid_inputs
   VRT_PORT=18080
@@ -590,6 +605,8 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_UPDATE_CHANNEL=stable' || return 1
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=' || return 1
+  assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=1' || return 1
+  assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
   assert_content_line "$content" 'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token' || return 1
   if printf '%s\n' "$content" | grep -Fq "$OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN"; then
@@ -633,6 +650,20 @@ test_env_rendering() {
   content=$(render_env_content)
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=104.16.0.0/13,2400:cb00::/32' || return 1
+
+  # Scale-to-zero is explicit durable runtime policy: custom values render,
+  # invalid values fail before a partial env can be written.
+  OPENFLARE_SCALE_TO_ZERO=0
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=0' || return 1
+  assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000' || return 1
+  OPENFLARE_SCALE_TO_ZERO=yes
+  expect_failure_with 'OPENFLARE_SCALE_TO_ZERO must be 1 or 0' render_env_content || return 1
+  OPENFLARE_SCALE_TO_ZERO=1
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=999
+  expect_failure_with 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS must be 1000..604800000' render_env_content || return 1
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
 }
 
 test_backup_age_recipients() {
@@ -743,6 +774,8 @@ PLANE_RESERVED_WORKER_LABELS=console,api,hooks
 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
 VRT_PORT=18080
 WORKERS_DNS_PORT=15354
+OPENFLARE_SCALE_TO_ZERO=0
+OPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000
 EOF
   unset OPENFLARE_VERSION OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_CONSOLE_HOST OPENFLARE_ACME_EMAIL OPENFLARE_PUBLIC_IPV4
   OPENFLARE_ENABLE_UPDATER=0
@@ -756,6 +789,8 @@ EOF
   assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
   assert_eq 18080 "$VRT_PORT" 'stored vrt port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
+  assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
+  assert_eq 300000 "$OPENFLARE_SCALE_TO_ZERO_IDLE_MS" 'stored scale-to-zero idle timeout' || return 1
 
   OPENFLARE_BASE_DOMAIN=explicit.example
   INPUT_EXPLICIT_OPENFLARE_BASE_DOMAIN=1

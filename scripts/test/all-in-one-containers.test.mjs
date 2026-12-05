@@ -40,6 +40,8 @@ function fillPlaceholders(text) {
   return text
     .replace(/^\s*__[A-Z0-9_]+__\s*$/gm, '')
     .replaceAll('__ALLOW_INSECURE_HTTP__', 'true')
+    .replaceAll('__SCALE_TO_ZERO_ENABLED__', 'true')
+    .replaceAll('__SCALE_TO_ZERO_IDLE_MS__', '600000')
     .replace(/__[A-Z0-9_]+__/g, 'placeholder')
 }
 

@@ -211,6 +211,34 @@ rc mode, a stable-pin deployment is never auto-suggested an rc target; rc mode
 exists for dogfooding rc-to-rc release trains. Mixed stable/rc transitions,
 downgrades, partial trains and floating tags remain refused.
 
+## Cell scale-to-zero switches
+
+`OPENFLARE_SCALE_TO_ZERO` is durable host runtime policy for the Docker
+all-in-one cell. It defaults to enabled when absent; the installer writes it
+explicitly for new installations. Console Settings exposes a local-cell switch
+only when the updater sidecar is available. The mutation uses the same job
+store and interruption gate as release updates, but it is not a release
+upgrade: it does not checkout, pull, back up or roll back a release train.
+
+The fixed sequence is:
+
+1. validate the boolean target and exact confirmation;
+2. atomically write `OPENFLARE_SCALE_TO_ZERO=1|0` to the authoritative env
+   file;
+3. run `scripts/all-in-one-reconcile.mjs` for the same release;
+4. run one-shot `cell-init` in the foreground, which re-renders
+   `vrt-host.toml` from `OPENFLARE_SCALE_TO_ZERO` and
+   `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` and fails the job before any runtime
+   restart if rendering fails;
+5. recreate `vrt-host`, `cell-controller`, `vrt-provider` and, outside the
+   Containers host-network overlay, `plane-loopback`.
+
+The last step is a tenant-traffic interruption window. If the job fails after
+the env write, the job record is authoritative about the incomplete
+convergence: the stored intent may differ from the still-running runtime until
+the operator repairs and retries. Remote worker nodes are outside this v1
+control boundary because their `vrt-host.toml` is node-local.
+
 ## The upgrade state machine
 
 | step        | what happens                                                                                                                                                                                                                                                | service impact                                                              |

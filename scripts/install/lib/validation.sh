@@ -141,6 +141,15 @@ validate_loopback_port_inputs_or_die() {
   fi
 }
 
+validate_scale_zero_inputs_or_die() {
+  validate_bool_or_die OPENFLARE_SCALE_TO_ZERO "$OPENFLARE_SCALE_TO_ZERO"
+  [[ $OPENFLARE_SCALE_TO_ZERO_IDLE_MS =~ ^[0-9]{1,9}$ ]] || \
+    die_input 'E_SCALE_ZERO_INPUT' 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS must be an integer number of milliseconds'
+  ((10#$OPENFLARE_SCALE_TO_ZERO_IDLE_MS >= 1000 && 10#$OPENFLARE_SCALE_TO_ZERO_IDLE_MS <= 604800000)) || \
+    die_input 'E_SCALE_ZERO_INPUT' 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS must be between 1000 and 604800000'
+  OPENFLARE_SCALE_TO_ZERO_IDLE_MS=$((10#$OPENFLARE_SCALE_TO_ZERO_IDLE_MS))
+}
+
 validate_compose_wait_timeout_or_die() {
   local value=${COMPOSE_WAIT_TIMEOUT_SECONDS:-300}
   [[ $value =~ ^[0-9]{1,4}$ ]] || \
@@ -586,6 +595,7 @@ validate_input_configuration() {
   validate_modes_or_die
   validate_containers_inputs_or_die
   validate_loopback_port_inputs_or_die
+  validate_scale_zero_inputs_or_die
   validate_compose_wait_timeout_or_die
 
   [[ -n ${OPENFLARE_VERSION:-} ]] || die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_VERSION' "$INSTALLER_EXIT_NOINPUT"

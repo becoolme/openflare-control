@@ -8,6 +8,7 @@ import { readFile, mkdir, chown } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { renderClientIpTemplate } from './client-ip-config.mjs'
+import { renderScaleZeroTemplate } from './scale-zero-config.mjs'
 import { fileUsable, writeFileAtomic, writeOnce } from './atomic-write.mjs'
 import {
   CONTAINER_AGENT_DIRS,
@@ -34,6 +35,8 @@ const R2_BUCKET = process.env.VRT_R2_BUCKET ?? 'vrt-r2'
 const CIDR = process.env.VRT_TRUSTED_CIDR ?? '172.31.42.250/32'
 const EDGE_MODE = process.env.OPENFLARE_CLOUDFLARE_EDGE_MODE ?? 'dns-only'
 const CLOUDFLARE_EDGE_CIDRS = process.env.OPENFLARE_TRAEFIK_TRUSTED_IPS ?? ''
+const SCALE_TO_ZERO = process.env.OPENFLARE_SCALE_TO_ZERO ?? ''
+const SCALE_TO_ZERO_IDLE_MS = process.env.OPENFLARE_SCALE_TO_ZERO_IDLE_MS ?? ''
 const VRT_UID = 10001
 const VRT_GID = 10001
 const RUN = '/run/vrt'
@@ -92,6 +95,10 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
       edgeMode: EDGE_MODE,
       trustedProxyCidr: CIDR,
       cloudflareCidrs: CLOUDFLARE_EDGE_CIDRS,
+    })
+    t = renderScaleZeroTemplate(t, {
+      enabled: SCALE_TO_ZERO,
+      idleMs: SCALE_TO_ZERO_IDLE_MS,
     })
     t = renderContainersVrtHost(t, CONTAINERS)
   }
