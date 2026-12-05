@@ -1189,6 +1189,7 @@ export async function activateVersionInTransaction(
       version: ActivatableVersion
     ) => Promise<void>
     applyVersionVars?: (workerId: string, vars: Readonly<Record<string, string>>) => Promise<void>
+    workerSecretCount?: (workerId: string) => Promise<number>
   }
   if (referenceTx.assertVersionReferences) {
     await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
@@ -1198,6 +1199,23 @@ export async function activateVersionInTransaction(
   await tx.activateVersion(workerIdToActivate, version.versionId)
   if (typeof referenceTx.applyVersionVars !== 'function') {
     throw new VrtControlError(501, 'store does not support version vars')
+  }
+  if (typeof referenceTx.workerSecretCount !== 'function') {
+    throw new VrtControlError(501, 'store does not support worker env budgets')
+  }
+  // Secrets can be created after a candidate version was saved, and legacy
+  // versions can predate this budget. Re-validate at activation time because
+  // activation atomically replaces the worker's text vars.
+  const activationEnvEntries =
+    Object.keys(version.varValues ?? {}).length +
+    Object.keys(version.jsonVars ?? {}).length +
+    (await referenceTx.workerSecretCount(workerIdToActivate))
+  if (activationEnvEntries > VRT_MAX_WORKER_ENV_ENTRIES) {
+    throw new VrtControlError(
+      409,
+      `Worker environment exceeds ${VRT_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
+      'VRT_WORKER_ENV_LIMIT'
+    )
   }
   await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
 }

@@ -814,6 +814,18 @@ maybe('management API edges', () => {
       publish: false,
     })
     expect(atBudget.status).toBe(201)
+
+    // Activation revalidates the budget because secrets may have been added
+    // after the candidate was created (and legacy versions predate the rule).
+    const candidate = atBudget.body.data.version.versionId
+    await pool.query('insert into plane_secrets (worker_id,key,value) values ($1,$2,$3)', [
+      `${team}:${envWorker}`,
+      'S2',
+      TEST_SECRETS_CIPHER.encrypt('x'),
+    ])
+    const activation = await call(app, 'POST', `${envBase}/versions/${candidate}/activate`, {})
+    expect(activation.status).toBe(409)
+    expect(activation.body.error.code).toBe('VRT_WORKER_ENV_LIMIT')
   })
 
   it('pins worker-scoped routes to the :cellId in the path', async () => {
