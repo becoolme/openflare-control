@@ -66,7 +66,7 @@ const embers = computed(() =>
       r: 2 * (1 - 0.6 * ph),
       o: Math.sin(Math.PI * ph) * 0.85 * amp.value,
     }
-  }),
+  })
 )
 
 const FLAME =
