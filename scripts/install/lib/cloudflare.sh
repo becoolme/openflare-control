@@ -474,7 +474,7 @@ cloudflare_validate_and_verify() {
     die_input 'E_CLOUDFLARE_PERMISSION' 'OPENFLARE_CLOUDFLARE_DNS_API_TOKEN policies do not include DNS Write'
   fi
   if [[ ${CF_DNS_TOKEN_POLICIES_EXPOSED:-0} != 1 ]]; then
-    log_verbose 'DNS Write permission cannot be proven non-interactively when Cloudflare omits token policies; ACME will fail closed if the token lacks it'
+    log_verbose 'Cloudflare omitted DNS token policy details; DNS Write will be proven with a disposable TXT probe before ACME'
   fi
 }
 
@@ -713,7 +713,6 @@ cloudflare_apply_wildcard_mutation_or_die() {
   cloudflare_confirm_dns_mutation_or_die "$diff"
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     CF_WILDCARD_MUTATION_DEFERRED=1
-    CF_WILDCARD_PLANNED_PROXIED=$proxied
     return 0
   fi
 
@@ -816,10 +815,18 @@ cloudflare_validate_wildcard_state_or_die() {
   CF_WILDCARD_PROXIED=${CF_DNS_QUERY_PROXIED[0]}
 }
 
-cloudflare_reconcile_wildcard_or_die() {
+# Reads the wildcard state and computes the desired-state plan without any
+# traffic-bearing mutation. CF_WILDCARD_PROXIED is the proxied state the edge
+# configuration must render for: the preserved state of an existing record, or
+# the operator-selected state for a record --create-dns is allowed to create.
+cloudflare_plan_wildcard_or_die() {
   CF_WILDCARD_NAME="*.$OPENFLARE_WORKER_BASE_DOMAIN"
   CF_WILDCARD_MUTATION_DEFERRED=0
-  CF_WILDCARD_PLANNED_PROXIED=false
+  CF_WILDCARD_MUTATION_PENDING=0
+  CF_WILDCARD_ACTION=none
+  CF_WILDCARD_RECORD_ID=''
+  CF_WILDCARD_TTL=1
+  CF_WILDCARD_OLD_CONTENT=''
 
   cloudflare_query_dns_type_or_die "$CF_WORKER_ZONE_ID" AAAA "$CF_WILDCARD_NAME"
   if ((CF_DNS_QUERY_COUNT > 0)); then
@@ -841,20 +848,26 @@ cloudflare_reconcile_wildcard_or_die() {
       # expectation for a fresh install — and --edge-mode=dns-only opts out.
       # Operators can also pre-create the record in either state to override
       # this default; pre-existing state is always preserved.
+      CF_WILDCARD_ACTION=create
+      CF_WILDCARD_MUTATION_PENDING=1
       if [[ ${OPENFLARE_EDGE_MODE_CHOICE:-proxied} == dns-only ]]; then
-        cloudflare_apply_wildcard_mutation_or_die create '' false
+        CF_WILDCARD_PROXIED=false
       else
-        cloudflare_apply_wildcard_mutation_or_die create '' true
+        CF_WILDCARD_PROXIED=true
       fi
       ;;
     1)
       cloudflare_require_record_proxied_or_die "${CF_DNS_QUERY_PROXIED[0]}" "$CF_WILDCARD_NAME"
+      CF_WILDCARD_RECORD_ID=${CF_DNS_QUERY_IDS[0]}
+      CF_WILDCARD_PROXIED=${CF_DNS_QUERY_PROXIED[0]}
+      CF_WILDCARD_TTL=${CF_DNS_QUERY_TTLS[0]}
       if [[ ${CF_DNS_QUERY_CONTENTS[0]} != "$OPENFLARE_PUBLIC_IPV4" ]]; then
         if [[ $OPENFLARE_CREATE_DNS_RECORDS != 1 ]]; then
           die_input 'E_CLOUDFLARE_DNS' "A record for $CF_WILDCARD_NAME is ${CF_DNS_QUERY_CONTENTS[0]}, expected $OPENFLARE_PUBLIC_IPV4; fix it or pass --create-dns"
         fi
         CF_WILDCARD_OLD_CONTENT=${CF_DNS_QUERY_CONTENTS[0]}
-        cloudflare_apply_wildcard_mutation_or_die update "${CF_DNS_QUERY_IDS[0]}" "${CF_DNS_QUERY_PROXIED[0]}" "${CF_DNS_QUERY_TTLS[0]}"
+        CF_WILDCARD_ACTION=update
+        CF_WILDCARD_MUTATION_PENDING=1
       fi
       ;;
     *)
@@ -862,12 +875,61 @@ cloudflare_reconcile_wildcard_or_die() {
       ;;
   esac
 
-  if [[ $CF_WILDCARD_MUTATION_DEFERRED == 1 ]]; then
-    CF_WILDCARD_RECORD_ID='dry-run'
-    CF_WILDCARD_PROXIED=$CF_WILDCARD_PLANNED_PROXIED
-  else
-    cloudflare_validate_wildcard_state_or_die
+  CF_WILDCARD_RENDER_PROXIED=$CF_WILDCARD_PROXIED
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 && $CF_WILDCARD_MUTATION_PENDING == 1 ]]; then
+    CF_WILDCARD_MUTATION_DEFERRED=1
   fi
+}
+
+# Applies the previously computed wildcard plan only after release checkout,
+# compose rendering, static validation, and image pull have all supplied
+# runnability evidence. Re-reading the record here is mandatory: minutes may
+# have elapsed since the render-time plan, and DNS is shared operator state.
+cloudflare_apply_wildcard_plan_or_die() {
+  local render_proxied=${CF_WILDCARD_RENDER_PROXIED:-$CF_WILDCARD_PROXIED}
+
+  cloudflare_plan_wildcard_or_die
+  if [[ $CF_WILDCARD_PROXIED != "$render_proxied" ]]; then
+    die_input 'E_CLOUDFLARE_DNS' \
+      "wildcard proxied state changed concurrently from $render_proxied to $CF_WILDCARD_PROXIED while release runnability was being verified; re-run the installer so the edge configuration is rendered from one consistent DNS plan"
+  fi
+
+  case $CF_WILDCARD_ACTION in
+    none)
+      CF_WILDCARD_MUTATION_PENDING=0
+      log_verbose 'wildcard DNS already matches the desired release state'
+      return 0
+      ;;
+    create)
+      cloudflare_apply_wildcard_mutation_or_die create '' "$CF_WILDCARD_PROXIED"
+      ;;
+    update)
+      cloudflare_apply_wildcard_mutation_or_die update "$CF_WILDCARD_RECORD_ID" "$CF_WILDCARD_PROXIED" "$CF_WILDCARD_TTL"
+      ;;
+    *)
+      die_input 'E_CLOUDFLARE_DNS' "internal unsupported wildcard DNS plan action: $CF_WILDCARD_ACTION"
+      ;;
+  esac
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    CF_WILDCARD_MUTATION_DEFERRED=1
+    CF_WILDCARD_RECORD_ID='dry-run'
+    return 0
+  fi
+
+  cloudflare_validate_wildcard_state_or_die
+  CF_WILDCARD_MUTATION_PENDING=0
+  if [[ $CF_WILDCARD_PROXIED != "$render_proxied" ]]; then
+    die_input 'E_CLOUDFLARE_DNS' \
+      "wildcard proxied state is $CF_WILDCARD_PROXIED after reconciliation, but the edge configuration was rendered for $render_proxied; re-run the installer"
+  fi
+}
+
+# Compatibility wrapper for narrow reconciliation callers: plan and apply in
+# one step. The installer flow deliberately separates the two phases.
+cloudflare_reconcile_wildcard_or_die() {
+  cloudflare_plan_wildcard_or_die
+  cloudflare_apply_wildcard_plan_or_die
 }
 
 cloudflare_inspect_exact_host_or_die() {
@@ -1196,6 +1258,143 @@ cloudflare_finalize_proxy_mode_or_die() {
   log_verbose "Cloudflare edge mode: $INSTALLER_CLOUDFLARE_EDGE_MODE"
 }
 
+# /user/tokens/verify does not reliably expose policy details, and even a
+# policy named "DNS Write" is not zone-scoped endpoint evidence. ACME will
+# otherwise be the first real write. Prove the permission against every zone
+# that can participate in certificate issuance with a random TXT probe, then
+# delete that probe before continuing. The probe name is random and unique to
+# this run, so any exact-name record observed after an ambiguous response is
+# installer-owned cleanup state rather than operator data.
+cloudflare_write_probe_create_or_die() {
+  local zone_id=$1
+  local name=$2
+  local content=$3
+  local body_file="$INSTALLER_TMPDIR/cloudflare-write-probe-create.json"
+  local response="$INSTALLER_TMPDIR/cloudflare-write-probe-create-response.json"
+  local flat="$INSTALLER_TMPDIR/cloudflare-write-probe-create-response.flat"
+  local attempt ambiguous sleep_seconds record_id
+
+  printf '{"type":"TXT","name":"%s","content":"%s","ttl":120}\n' "$name" "$content" >"$body_file"
+  for ((attempt = 1; attempt <= 3; attempt++)); do
+    ambiguous=0
+    if cloudflare_api_request "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN" POST \
+      "/zones/$zone_id/dns_records" "$response" "$body_file"; then
+      case $CF_HTTP_STATUS in
+        429|5[0-9][0-9])
+          ambiguous=1
+          ;;
+        *)
+          cloudflare_response_flat_or_die "$response" "creation of DNS write-permission probe $name" "$flat" 'DNS Write'
+          record_id=$(json_path_value "$flat" '/result/id' 2>/dev/null || true)
+          [[ $record_id =~ ^[0-9a-f]{32}$ ]] || \
+            die_unavailable 'E_CLOUDFLARE_API' "Cloudflare did not return a valid id for DNS write-permission probe $name"
+          CF_WRITE_PROBE_RECORD_ID=$record_id
+          return 0
+          ;;
+      esac
+    else
+      ambiguous=1
+    fi
+
+    ((ambiguous == 1)) || die_input 'E_CLOUDFLARE_DNS' 'internal write-probe retry state error'
+    cloudflare_query_dns_type_or_die "$zone_id" TXT "$name"
+    case $CF_DNS_QUERY_COUNT in
+      0)
+        ;;
+      1)
+        CF_WRITE_PROBE_RECORD_ID=${CF_DNS_QUERY_IDS[0]}
+        return 0
+        ;;
+      *)
+        die_input 'E_CLOUDFLARE_DNS' "multiple TXT records exist for unique write-permission probe $name; refusing to guess cleanup ownership"
+        ;;
+    esac
+    if ((attempt < 3)); then
+      sleep_seconds=$((1 << (attempt - 1)))
+      log_verbose "DNS write-permission probe create ambiguous after attempt $attempt/3; retrying in ${sleep_seconds}s"
+      sleep "$sleep_seconds"
+    fi
+  done
+
+  die_unavailable 'E_CLOUDFLARE_API' "unable to create DNS write-permission probe $name after 3 attempts"
+}
+
+cloudflare_write_probe_delete_or_die() {
+  local zone_id=$1
+  local name=$2
+  local record_id=$3
+  local response="$INSTALLER_TMPDIR/cloudflare-write-probe-delete-response.json"
+  local flat="$INSTALLER_TMPDIR/cloudflare-write-probe-delete-response.flat"
+  local attempt ambiguous sleep_seconds delete_id=$record_id
+
+  for ((attempt = 1; attempt <= 3; attempt++)); do
+    ambiguous=0
+    if cloudflare_api_request "$OPENFLARE_CLOUDFLARE_DNS_API_TOKEN" DELETE \
+      "/zones/$zone_id/dns_records/$delete_id" "$response"; then
+      case $CF_HTTP_STATUS in
+        # 404 is ambiguous for this unique probe as well as 429/5xx: the
+        # create/delete may have been applied but not yet be visible to every
+        # Cloudflare API edge. Re-read the exact random name before deciding.
+        404|429|5[0-9][0-9])
+          ambiguous=1
+          ;;
+        *)
+          cloudflare_response_flat_or_die "$response" "deletion of DNS write-permission probe $name; manual cleanup of record id $delete_id may be required" "$flat" 'DNS Write'
+          return 0
+          ;;
+      esac
+    else
+      ambiguous=1
+    fi
+
+    ((ambiguous == 1)) || die_input 'E_CLOUDFLARE_DNS' 'internal write-probe cleanup retry state error'
+    cloudflare_query_dns_type_or_die "$zone_id" TXT "$name"
+    case $CF_DNS_QUERY_COUNT in
+      0)
+        return 0
+        ;;
+      1)
+        delete_id=${CF_DNS_QUERY_IDS[0]}
+        ;;
+      *)
+        die_input 'E_CLOUDFLARE_DNS' "multiple TXT records exist for unique write-permission probe $name; refusing to guess cleanup ownership"
+        ;;
+    esac
+    if ((attempt < 3)); then
+      sleep_seconds=$((1 << (attempt - 1)))
+      log_verbose "DNS write-permission probe delete ambiguous after attempt $attempt/3; retrying in ${sleep_seconds}s"
+      sleep "$sleep_seconds"
+    fi
+  done
+
+  die_unavailable 'E_CLOUDFLARE_API' "unable to delete DNS write-permission probe $name after 3 attempts; remove record id $delete_id manually if it remains"
+}
+
+cloudflare_verify_zone_dns_write_permission_or_die() {
+  local zone_id=$1
+  local zone_name=$2
+  local probe_name probe_content record_id
+
+  probe_name="_ofw-$(random_hex 8).$zone_name"
+  probe_content="openflare-write-probe-$(random_hex 16)"
+  cloudflare_write_probe_create_or_die "$zone_id" "$probe_name" "$probe_content"
+  record_id=$CF_WRITE_PROBE_RECORD_ID
+  cloudflare_write_probe_delete_or_die "$zone_id" "$probe_name" "$record_id"
+  log_verbose "DNS Write permission proven in zone $zone_name with a created+deleted TXT probe"
+}
+
+cloudflare_verify_dns_write_permission_or_die() {
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info 'dry-run: would prove Cloudflare DNS Write permission with a disposable TXT record in each certificate zone'
+    return 0
+  fi
+
+  cloudflare_verify_zone_dns_write_permission_or_die "$CF_WORKER_ZONE_ID" "$CF_WORKER_ZONE_NAME"
+  if [[ $CF_BASE_ZONE_ID != "$CF_WORKER_ZONE_ID" ]]; then
+    cloudflare_verify_zone_dns_write_permission_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
+  fi
+}
+
 cloudflare_zone_records_ssl_hook() {
   CF_ANY_PROXIED=0
   CF_TARGET_COUNT=0
@@ -1204,7 +1403,11 @@ cloudflare_zone_records_ssl_hook() {
   CF_WORKER_ZONE_HAS_PROXIED=0
 
   cloudflare_lookup_zones_or_die
-  cloudflare_reconcile_wildcard_or_die
+  # Desired-state planning is deliberately read-only. The traffic-bearing A
+  # record mutation is deferred until after release checkout, compose rendering,
+  # static validation, and image pull have all succeeded.
+  cloudflare_plan_wildcard_or_die
+  cloudflare_verify_dns_write_permission_or_die
   cloudflare_register_target_state "$CF_WILDCARD_PROXIED" "$CF_WORKER_ZONE_ID"
 
   cloudflare_inspect_exact_host_or_die "$OPENFLARE_CONSOLE_HOST"
@@ -1474,7 +1677,7 @@ cloudflare_probe_dns_name_or_die() {
 }
 
 dns_validation_hook() {
-  local probe_name
+  local probe_name mutation_unapplied=0
 
   if [[ ${INSTALLER_SKIP_DNS_CHECK:-0} == 1 ]]; then
     INSTALLER_DNS_CHECK_SKIPPED=1
@@ -1482,9 +1685,15 @@ dns_validation_hook() {
     return 0
   fi
 
+  if [[ ${CF_WILDCARD_MUTATION_PENDING:-0} == 1 && ${CF_WILDCARD_MUTATION_DEFERRED:-0} != 1 ]]; then
+    mutation_unapplied=1
+  fi
+
   probe_name="install-probe-$(random_hex 4).$OPENFLARE_WORKER_BASE_DOMAIN"
   if [[ ${CF_WILDCARD_MUTATION_DEFERRED:-0} == 1 ]]; then
     log_info 'dry-run: skipping live wildcard DNS probes for the planned record mutation'
+  elif ((mutation_unapplied)); then
+    log_info 'wildcard DNS mutation is deliberately unapplied in this non-mutating stage; skipping live wildcard propagation probes'
   else
     cloudflare_probe_dns_name_or_die "$probe_name" "$CF_WILDCARD_PROXIED" "$CF_WORKER_ZONE_NAME_SERVERS"
   fi
@@ -1492,6 +1701,8 @@ dns_validation_hook() {
   cloudflare_host_zone_context_or_die "$OPENFLARE_CONSOLE_HOST"
   if [[ ${CF_WILDCARD_MUTATION_DEFERRED:-0} == 1 && ${CF_CONSOLE_DNS_SOURCE:-} == wildcard ]]; then
     log_info 'dry-run: skipping live console DNS probe because it inherits the planned wildcard record'
+  elif ((mutation_unapplied)) && [[ ${CF_CONSOLE_DNS_SOURCE:-} == wildcard ]]; then
+    log_info 'skipping live console DNS probe because it inherits the deliberately unapplied wildcard mutation'
   else
     cloudflare_probe_dns_name_or_die "$OPENFLARE_CONSOLE_HOST" "$CF_CONSOLE_PROXIED" "$CF_HOST_ZONE_NAME_SERVERS"
   fi
@@ -1499,6 +1710,8 @@ dns_validation_hook() {
     cloudflare_host_zone_context_or_die "$OPENFLARE_API_HOST"
     if [[ ${CF_WILDCARD_MUTATION_DEFERRED:-0} == 1 && ${CF_API_DNS_SOURCE:-} == wildcard ]]; then
       log_info 'dry-run: skipping live API DNS probe because it inherits the planned wildcard record'
+    elif ((mutation_unapplied)) && [[ ${CF_API_DNS_SOURCE:-} == wildcard ]]; then
+      log_info 'skipping live API DNS probe because it inherits the deliberately unapplied wildcard mutation'
     else
       cloudflare_probe_dns_name_or_die "$OPENFLARE_API_HOST" "$CF_API_PROXIED" "$CF_HOST_ZONE_NAME_SERVERS"
     fi

@@ -347,11 +347,11 @@ installer_main() {
   if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == configure || $INSTALLER_STAGE == install ]]; then
     cloudflare_zone_records_ssl_hook
   fi
-  if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == install ]]; then
-    dns_validation_hook
-  fi
-
   if [[ $INSTALLER_STAGE == preflight ]]; then
+    # Preflight never applies the traffic-bearing wildcard mutation. When
+    # --create-dns would create or update the wildcard later, propagation
+    # cannot be proven yet; exact host records that already exist are probed.
+    dns_validation_hook
     finish_stage preflight
   fi
 
@@ -370,6 +370,12 @@ installer_main() {
   fi
 
   render_traefik_configuration
-  compose_run_install_or_die
+  # Verify everything verifiable before the traffic-bearing mutation: exact
+  # release checkout happened above, and compose now proves the rendered model
+  # plus every required image can be pulled on this host.
+  compose_verify_runnability_or_die
+  cloudflare_apply_wildcard_plan_or_die
+  dns_validation_hook
+  compose_start_install_or_die
   print_install_summary
 }

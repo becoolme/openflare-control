@@ -154,6 +154,9 @@ set_valid_inputs() {
   VRT_PORT=8080
   WORKERS_DNS_PORT=15353
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
+  unset INSTALLER_EDGE_POST_CHECK_ATTEMPTS INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS 2>/dev/null || true
+  unset INSTALLER_DOCKER_SOCKET_PATH INSTALLER_PLANE_API_BASE OPENFLARE_UPDATE_CHANNEL 2>/dev/null || true
+  INSTALLER_SKIP_CLOUDFLARE_SSL_CHECK=0
   OPENFLARE_VERSION=v1.2.3
   OPENFLARE_BASE_DOMAIN=example.com
   OPENFLARE_WORKER_BASE_DOMAIN=example.com
@@ -310,6 +313,44 @@ test_validation_and_normalization() {
   COMPOSE_WAIT_TIMEOUT_SECONDS=30
   validate_input_configuration
   COMPOSE_WAIT_TIMEOUT_SECONDS=3600
+  validate_input_configuration
+
+  for invalid_attempts in 0 121 nope 08x; do
+    set_valid_inputs
+    INSTALLER_EDGE_POST_CHECK_ATTEMPTS=$invalid_attempts
+    expect_failure_with 'E_EDGE_POST_CHECK' validate_input_configuration || return 1
+  done
+  for invalid_interval in 31 nope 08x; do
+    set_valid_inputs
+    INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS=$invalid_interval
+    expect_failure_with 'E_EDGE_POST_CHECK' validate_input_configuration || return 1
+  done
+  set_valid_inputs
+  INSTALLER_EDGE_POST_CHECK_ATTEMPTS=1
+  INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS=0
+  validate_input_configuration
+
+  for invalid_channel in beta STABLE; do
+    set_valid_inputs
+    OPENFLARE_UPDATE_CHANNEL=$invalid_channel
+    expect_failure_with 'E_UPDATE_CHANNEL' validate_input_configuration || return 1
+  done
+  set_valid_inputs
+  OPENFLARE_UPDATE_CHANNEL=rc
+  validate_input_configuration
+
+  set_valid_inputs
+  INSTALLER_DOCKER_SOCKET_PATH=relative/docker.sock
+  expect_failure_with 'INSTALLER_DOCKER_SOCKET_PATH must be an absolute path' validate_input_configuration || return 1
+  set_valid_inputs
+  INSTALLER_DOCKER_SOCKET_PATH=/var/run/docker.sock
+  validate_input_configuration
+
+  set_valid_inputs
+  INSTALLER_PLANE_API_BASE='http://127.0.0.1@evil.example'
+  expect_failure_with 'E_PLANE_API_BASE' validate_input_configuration || return 1
+  set_valid_inputs
+  INSTALLER_PLANE_API_BASE='http://localhost:9999'
   validate_input_configuration
 }
 
@@ -2134,8 +2175,11 @@ run_mocked_full_dry_run() {
   detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
   cloudflare_validate_and_verify() { :; }
   cloudflare_zone_records_ssl_hook() { :; }
+  cloudflare_apply_wildcard_plan_or_die() { :; }
   dns_validation_hook() { :; }
   ensure_exact_release_checkout() { :; }
+  compose_verify_runnability_or_die() { :; }
+  compose_start_install_or_die() { :; }
   installer_main --non-interactive --dry-run
 }
 
@@ -2389,6 +2433,7 @@ cf_mock_curl_common_args() {
   CF_MOCK_OUTFILE=''
   CF_MOCK_URL=''
   CF_MOCK_METHOD=GET
+  CF_MOCK_DATA_FILE=''
   local -a args=("$@")
   local index
   for ((index = 0; index < ${#args[@]}; index++)); do
@@ -2460,10 +2505,33 @@ cf_mock_prepare_common_inputs() {
   : >"$CF_MOCK_LOG"
 }
 
+# Handles the disposable DNS Write proof for the standard single-zone mocks.
+# The probe name is random in production, so matching is endpoint-shaped rather
+# than name-shaped. Successful create/delete responses mean the production
+# ambiguity re-read path is not exercised here; dedicated negative tests cover
+# refusal before any ACME-adjacent validation.
+cf_mock_write_probe_endpoint() {
+  if [[ $CF_MOCK_METHOD == POST && $CF_MOCK_URL == *'/zones/'*'/dns_records' && -n ${CF_MOCK_DATA_FILE:-} ]] && \
+     grep -Fq '"type":"TXT"' "$CF_MOCK_DATA_FILE" 2>/dev/null; then
+    cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}}'
+    return 0
+  fi
+  if [[ $CF_MOCK_METHOD == DELETE && $CF_MOCK_URL == *'/zones/'*'/dns_records/'* ]]; then
+    cf_mock_write_json '{"success":true,"errors":[],"result":{"id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}}'
+    return 0
+  fi
+  if [[ $CF_MOCK_METHOD == GET && $CF_MOCK_URL == *'/dns_records?type=TXT&name.exact=_ofw-'* ]]; then
+    cf_mock_dns_empty
+    return 0
+  fi
+  return 1
+}
+
 run_cloudflare_mock_dns_only() {
   cf_mock_prepare_common_inputs
   curl() {
     cf_mock_curl_common_args "$@" || return 2
+    if cf_mock_write_probe_endpoint; then return 0; fi
     case $CF_MOCK_URL in
       *'/user/tokens/verify') cf_mock_verify_response ;;
       *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
@@ -2493,6 +2561,7 @@ run_cloudflare_mock_proxied() {
   cf_mock_prepare_common_inputs
   curl() {
     cf_mock_curl_common_args "$@" || return 2
+    if cf_mock_write_probe_endpoint; then return 0; fi
     case $CF_MOCK_URL in
       *'/user/tokens/verify') cf_mock_verify_response ;;
       *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
@@ -2538,6 +2607,14 @@ test_cloudflare_mocked_dns_only_and_proxied_preflight() {
   fi
   assert_content_line "$(cat "$out")" 'mode=dns-only trusted=0 wildcard=false console=false' || return 1
   assert_content_line "$(cat "$out")" 'dns-probe-ok' || return 1
+  grep -Eq '^POST .*/zones/11111111111111111111111111111111/dns_records$' "$INSTALLER_TMPDIR/cf-mock-urls.log" || {
+    test_fail 'DNS Write proof did not create its disposable probe record'
+    return 1
+  }
+  grep -Eq '^DELETE .*/zones/11111111111111111111111111111111/dns_records/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee$' "$INSTALLER_TMPDIR/cf-mock-urls.log" || {
+    test_fail 'DNS Write proof did not delete its disposable probe record'
+    return 1
+  }
 
   # Full (strict) is enforced for DNS-only installs too.
   INSTALLER_TMPDIR="$TEST_TMP/cf-mock-dns-only-flexible"
@@ -2716,6 +2793,7 @@ test_cloudflare_ipv6_unsupported_fail_closed() {
     cf_mock_prepare_common_inputs
     curl() {
       cf_mock_curl_common_args "$@" || return 2
+      if cf_mock_write_probe_endpoint; then return 0; fi
       case $CF_MOCK_URL in
         *'/user/tokens/verify') cf_mock_verify_response ;;
         *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
@@ -2748,6 +2826,7 @@ test_cloudflare_ipv6_unsupported_fail_closed() {
     cf_mock_prepare_common_inputs
     curl() {
       cf_mock_curl_common_args "$@" || return 2
+      if cf_mock_write_probe_endpoint; then return 0; fi
       case $CF_MOCK_URL in
         *'/user/tokens/verify') cf_mock_verify_response ;;
         *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
@@ -2927,6 +3006,111 @@ test_cloudflare_create_dns_edge_mode_dns_only() {
   fi
   assert_content_line "$(cat "$out")" 'post-body={"type":"A","name":"*.example.com","content":"8.8.8.8","ttl":1,"proxied":false}' || return 1
   assert_content_line "$(cat "$out")" 'proxied=false' || return 1
+}
+
+test_cloudflare_write_probe_fails_before_acme_prereqs() {
+  test_begin 'DNS Write probe fails before exact-host, CAA, SSL, or ACME-adjacent validation'
+  INSTALLER_TMPDIR="$TEST_TMP/cf-write-probe-denied"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local out="$TEST_TMP/cf-write-probe-denied.out"
+  local err="$TEST_TMP/cf-write-probe-denied.err"
+  if (
+    cf_mock_prepare_common_inputs
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      if [[ $CF_MOCK_METHOD == POST && $CF_MOCK_URL == *'/zones/'*'/dns_records' ]]; then
+        cf_mock_write_json '{"success":false,"errors":[{"code":9109,"message":"cannot access zone"}]}' 403
+        return 0
+      fi
+      case $CF_MOCK_URL in
+        *'/user/tokens/verify') cf_mock_verify_response ;;
+        *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+        *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*) cf_mock_dns_empty ;;
+        *'/dns_records?type=A&name.exact=%2A.example.com'*)
+          cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)" ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    cloudflare_validate_and_verify
+    cloudflare_zone_records_ssl_hook
+  ) >"$out" 2>"$err"; then
+    test_fail 'read-only DNS token unexpectedly passed the write-permission probe'
+    return 1
+  fi
+  grep -Fq 'E_CLOUDFLARE_PERMISSION' "$err" || {
+    test_fail "write-probe refusal did not fail as a permission error: $(cat "$err")"
+    return 1
+  }
+  grep -Fq 'DNS write-permission probe' "$err" || {
+    test_fail "write-probe refusal did not identify the probe: $(cat "$err")"
+    return 1
+  }
+  if grep -Fq 'name.exact=console.example.com' "$INSTALLER_TMPDIR/cf-mock-urls.log"; then
+    test_fail 'write-permission failure happened after exact-host inspection instead of before it'
+    return 1
+  fi
+  if grep -Eq '/settings/ssl|/dns_records\?type=CAA' "$INSTALLER_TMPDIR/cf-mock-urls.log"; then
+    test_fail 'write-permission failure happened after CAA/SSL validation instead of before it'
+    return 1
+  fi
+}
+
+test_dns_mutation_happens_after_release_runnability_verification() {
+  test_begin 'traffic-bearing DNS mutation is ordered after checkout, render, compose validation, and image pull'
+  set_valid_inputs
+  use_isolated_install_paths dns-ordering
+  local order="$TEST_TMP/dns-ordering.log"
+  local expected="$TEST_TMP/dns-ordering.expected"
+  local out="$TEST_TMP/dns-ordering.out"
+  local err="$TEST_TMP/dns-ordering.err"
+  : >"$order"
+  if ! (
+    assert_full_install_integrations() { :; }
+    preflight_platform_gate() { :; }
+    preflight_all() { :; }
+    installer_updater_exclusion_check() { :; }
+    detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
+    cloudflare_validate_and_verify() { printf 'cf-token-verify\n' >>"$order"; }
+    cloudflare_zone_records_ssl_hook() {
+      printf 'dns-plan-and-write-probe\n' >>"$order"
+      CF_WILDCARD_MUTATION_PENDING=1
+    }
+    ensure_exact_release_checkout() { printf 'release-checkout\n' >>"$order"; }
+    release_assert_m3_template_inputs() { :; }
+    prepare_config_layout() { printf 'config-layout\n' >>"$order"; }
+    write_env_configuration() { printf 'env-write\n' >>"$order"; }
+    render_traefik_configuration() { printf 'traefik-render\n' >>"$order"; }
+    compose_verify_runnability_or_die() { printf 'compose-static-and-image-pull\n' >>"$order"; }
+    cloudflare_apply_wildcard_plan_or_die() {
+      printf 'traffic-bearing-dns-mutation\n' >>"$order"
+      CF_WILDCARD_MUTATION_PENDING=0
+    }
+    dns_validation_hook() { printf 'dns-propagation-validation\n' >>"$order"; }
+    compose_start_install_or_die() { printf 'compose-start\n' >>"$order"; }
+    print_install_summary() { printf 'summary\n' >>"$order"; }
+    installer_main --non-interactive --stage install
+  ) >"$out" 2>"$err"; then
+    test_fail "mocked full install ordering flow failed: $(cat "$err")"
+    return 1
+  fi
+  cat >"$expected" <<'EOF'
+cf-token-verify
+dns-plan-and-write-probe
+release-checkout
+config-layout
+env-write
+traefik-render
+compose-static-and-image-pull
+traffic-bearing-dns-mutation
+dns-propagation-validation
+compose-start
+summary
+EOF
+  if ! cmp -s "$expected" "$order"; then
+    test_fail "unexpected full-install ordering:\n$(cat "$order")"
+    diff -u "$expected" "$order" >&2 || true
+    return 1
+  fi
 }
 
 # Mutation-retry harness. The mock curl runs inside command substitution, so
@@ -4359,6 +4543,8 @@ main() {
   test_cloudflare_update_dns_preserves_proxy_and_ttl
   test_cloudflare_create_dns_confirmation_and_scope
   test_cloudflare_create_dns_edge_mode_dns_only
+  test_cloudflare_write_probe_fails_before_acme_prereqs
+  test_dns_mutation_happens_after_release_runnability_verification
   test_cloudflare_mutation_retry_re_reads_state
   test_cloudflare_dns_probe_propagation_polling
   test_edge_postcheck_success_and_cleanup
