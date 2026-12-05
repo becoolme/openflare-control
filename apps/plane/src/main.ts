@@ -11,8 +11,9 @@ import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
-import { openMetrics } from './metrics/index.js'
+import { metricsDir, openMetrics } from './metrics/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
+import { startHostSampler } from './metrics/hostSampler.js'
 
 function parseMcpConfig(): NonNullable<Parameters<typeof createApp>[0]['mcp']> {
   const enabled = process.env.PLANE_MCP_ENABLED !== '0'
@@ -225,6 +226,17 @@ const metricsRunner = startMetricsRunner({
   log: (msg, extra) => console.log(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : ''),
 })
 
+// Plane's own machine, written to the host bucket as node=plane. Off by
+// default: in all-in-one compose the cell on the same host already reports.
+const hostSampler =
+  process.env.PLANE_HOST_METRICS?.trim().toLowerCase() === 'on'
+    ? startHostSampler(metrics, {
+        mounts: ['/', metricsDir(process.env)],
+        log: (msg, extra) =>
+          console.error(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : ''),
+      })
+    : undefined
+
 if (retention.sweepMs > 0) {
   const timer = setInterval(() => {
     void pruneRetention(pool, store, retention, assetStore).catch((error) => {
@@ -286,6 +298,7 @@ const shutdown = async (signal: string): Promise<void> => {
       server.closeIdleConnections()
     }
   })
+  hostSampler?.stop()
   await pool.end()
   metricsRunner.stop()
   metrics.close()

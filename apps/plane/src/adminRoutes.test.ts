@@ -1267,4 +1267,59 @@ maybe('management API edges', () => {
     expect(alarms.body.data.snapshot).toEqual(snapshot)
     expect(typeof alarms.body.data.updatedAt).toBe('string')
   })
+
+  it('serves host metrics to the admin token only', async () => {
+    const node = `host-${suffix}`
+    const ts = Date.now() - 60_000
+    const g = (metric: string, value: number, labels: Record<string, string> = {}) => ({
+      metric,
+      kind: 'gauge' as const,
+      labels: { node, ...labels },
+      ts,
+      value,
+    })
+    testMetricsStore().write('host', [
+      g('cpu_usage_ratio', 0.25),
+      g('load1', 1.5),
+      g('mem_total_bytes', 1000),
+      g('mem_available_bytes', 400),
+      g('disk_total_bytes', 2000, { mount: '/' }),
+      g('disk_free_bytes', 500, { mount: '/' }),
+    ])
+    const path = `/api/v1/metrics/host?node=${node}&from=${ts - 60_000}&to=${ts + 60_000}`
+    const ok = await call(app, 'GET', path, undefined, json)
+    expect(ok.status).toBe(200)
+    expect(ok.body.data.nodes).toEqual([node])
+    const latest = (metric: string) =>
+      ok.body.data.series
+        .find((s: any) => s.metric === metric)
+        ?.points.map((p: any) => p.v)
+        .find((v: unknown) => v !== null)
+    expect(latest('cpu_usage_ratio')).toBeCloseTo(0.25)
+    expect(latest('load1')).toBeCloseTo(1.5)
+    expect(latest('mem_used_ratio')).toBeCloseTo(0.6)
+    expect(latest('disk_used_ratio')).toBeCloseTo(0.75)
+    expect(ok.body.data.series.find((s: any) => s.metric === 'disk_used_ratio').labels).toEqual({
+      node,
+      mount: '/',
+    })
+
+    // A team-scoped key is authenticated, then refused.
+    const minted = await call(app, 'POST', '/api/v1/api-keys', {
+      label: `host-${suffix}`,
+      scopes: ['workers:read'],
+    })
+    expect(minted.status).toBe(201)
+    const keyAuth = { ...json, authorization: `Bearer ${minted.body.data.key.token}` }
+    expect((await call(app, 'GET', path, undefined, keyAuth)).status).toBe(403)
+    expect(
+      (await call(app, 'GET', path, undefined, { ...json, authorization: 'Bearer wrong' })).status
+    ).toBe(401)
+
+    for (const bad of ['from=2000&to=1000', 'from=0&to=999999999999999', 'step=abc']) {
+      expect((await call(app, 'GET', `/api/v1/metrics/host?${bad}`, undefined, json)).status).toBe(
+        400
+      )
+    }
+  })
 })
