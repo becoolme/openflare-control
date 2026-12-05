@@ -118,7 +118,8 @@ export async function hostnameUniqueIndexPresent(db: Queryable): Promise<boolean
 
 export async function inspectHostnameMigration(db: Queryable): Promise<HostnameMigrationPlan> {
   const { rows } = await db.query(
-    `select id, hostname, worker_id from plane_hostnames order by hostname, id`
+    `select id, hostname, coalesce(worker_id, 'container:' || container_id) as worker_id
+       from plane_hostnames order by hostname, id`
   )
   const audit = analyzeHostnameRows(
     rows.map((row) => ({

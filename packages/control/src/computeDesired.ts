@@ -24,6 +24,15 @@ import {
 } from './hyperdriveCodec.js'
 import { WORKER_DO_CLASS_NAME_MAX_LEN } from './bindingName.js'
 import { assertWorkerCompatibility } from './workerCompatibility.js'
+import type { VrtStandaloneState } from './domainTypes.js'
+import {
+  CONTAINER_PORT_NAME_RE,
+  type ContainerDeletionDesired,
+  type NetworkDesired,
+  prepareStandaloneState,
+  serializeStandaloneContainer,
+  VRT_MAX_STANDALONE_CONTAINERS_PER_TENANT,
+} from './standaloneDesired.js'
 import {
   isLowerHex,
   validVrtBindingName,
@@ -111,6 +120,10 @@ export interface ComputeDesiredPayload {
    * `deny_unknown_fields` verifier fails closed — destruction simply
    * waits for the cell binary upgrade). */
   readonly deletions?: readonly DeletionDesired[]
+  /** CONTRACT CHANGE 1: standalone container tombstones — kept apart from
+   * `deletions` (a workerId-less entry there is a whole-tenant DO purge).
+   * Omitted when empty. */
+  readonly containerDeletions?: readonly ContainerDeletionDesired[]
 }
 
 /** RV-R53.1: one signed deletion tombstone (mirrors
@@ -142,11 +155,18 @@ export interface TenantDesired {
    * empty so old cells (deny_unknown_fields) keep accepting non-flagship
    * snapshots. */
   readonly flagshipApps?: readonly { readonly appId: string; readonly config: string }[]
+  /** Standalone containers: per-environment networks. Omitted when empty. */
+  readonly networks?: readonly NetworkDesired[]
+  /** Standalone containers (sorted by containerId). Omitted when empty. */
+  readonly standaloneContainers?: readonly Record<string, unknown>[]
 }
 
 export interface WorkerDesired {
   readonly workerId: string
   readonly name: string
+  /** Project-environment network the worker joins (omitted for legacy
+   * project-less workers and for environments without containers). */
+  readonly networkId?: string
   readonly activeVersion: {
     readonly versionId: string
     readonly artifactDigest: string
@@ -670,6 +690,20 @@ export function serializeBinding(
       // means a corrupted or hand-built record.
       if (resourceId !== 'browser') throw invalid('bindings.browser')
       return { type: 'browser', name }
+    case 'CONTAINER_SERVICE': {
+      // Same-tenant / same-network resolution is checked in build() where
+      // the tenant's serving containers are known.
+      if (!validVrtIdentifier(resourceId)) throw invalid('bindings.containerId')
+      if (binding.portName !== undefined && !CONTAINER_PORT_NAME_RE.test(binding.portName)) {
+        throw invalid('bindings.portName')
+      }
+      return {
+        type: 'containerService',
+        name,
+        containerId: resourceId,
+        ...(binding.portName !== undefined ? { portName: binding.portName } : {}),
+      }
+    }
     case 'SERVICE': {
       // Target membership in the same tenant is checked in build() where the
       // tenant worker set is known. Optional fields are emitted only when set,
@@ -1035,6 +1069,10 @@ export function buildComputeDesiredPayload(input: {
    * Tenant-level: a flag edit republishes without a redeploy. Absent ⇒
    * no tenant carries `flagshipApps`. */
   flagshipApps?: readonly { tenantId: string; appId: string; config: string }[]
+  /** Standalone containers, networks, worker network membership and
+   * container tombstones. Absent ⇒ none (legacy snapshots unchanged). The
+   * caller has already checked the cell's `standaloneContainers` capability. */
+  standalone?: VrtStandaloneState
 }): ComputeDesiredBuild {
   const { cellId, revision } = input
   const memoryBudgetMb = resolveCellMemoryBudgetMb(input.capacity)
@@ -1067,12 +1105,20 @@ export function buildComputeDesiredPayload(input: {
   }
   if (deletions.length > VRT_DO_TOMBSTONE_MAX) throw invalid('deletions')
 
+  const standalone = prepareStandaloneState(input.standalone)
   const tenants = new Map<string, VrtCellWorkerView[]>()
   for (const worker of input.workers) {
     if (!validVrtIdentifier(worker.teamId)) throw invalid('tenantId')
     const list = tenants.get(worker.teamId) ?? []
     list.push(worker)
     tenants.set(worker.teamId, list)
+  }
+  // Container-only tenants still need a tenant entry.
+  for (const tenantId of [
+    ...standalone.containersByTenant.keys(),
+    ...standalone.networksByTenant.keys(),
+  ]) {
+    if (!tenants.has(tenantId)) tenants.set(tenantId, [])
   }
   const excluded: { workerId: string; reason: string }[] = []
 
@@ -1179,6 +1225,8 @@ export function buildComputeDesiredPayload(input: {
     const excludedHere: { workerId: string; reason: string }[] = []
     const candidateIds = new Set<string>()
     const workers: WorkerDesired[] = []
+    const tenantNetworks = standalone.networksByTenant.get(tenantId) ?? []
+    const tenantNetworkIds = new Set(tenantNetworks.map((n) => n.networkId))
     for (const worker of list) {
       try {
         if (!validVrtIdentifier(worker.workerId)) throw invalid('workerId')
@@ -1479,9 +1527,11 @@ export function buildComputeDesiredPayload(input: {
           if (!validVrtIdentifier(c.queueName)) throw invalid('queueConsumers.queueName')
         }
 
+        const networkId = standalone.workerNetworks.get(worker.workerId)
         workers.push({
           workerId: worker.workerId,
           name: worker.name,
+          ...(networkId !== undefined && tenantNetworkIds.has(networkId) ? { networkId } : {}),
           activeVersion: {
             versionId: worker.versionId,
             artifactDigest: worker.artifactDigest,
@@ -1555,6 +1605,42 @@ export function buildComputeDesiredPayload(input: {
       }
     }
 
+    // Standalone containers do not depend on workers: validate them before
+    // the worker fixpoint so containerService bindings resolve against the
+    // serving set. A bad container is excluded, never a cell failure.
+    const standaloneContainers: Record<string, unknown>[] = []
+    {
+      const namesByNetwork = new Set<string>()
+      const list = standalone.containersByTenant.get(tenantId) ?? []
+      for (const [i, container] of list.entries()) {
+        try {
+          if (i >= VRT_MAX_STANDALONE_CONTAINERS_PER_TENANT) {
+            throw invalid('tenant standalone container capacity exceeded')
+          }
+          if (workerIds.has(container.containerId)) throw invalid('duplicate containerId')
+          const serialized = serializeStandaloneContainer(container, tenantNetworkIds, hostnames)
+          const nameKey = `${container.networkId} ${container.name}`
+          if (namesByNetwork.has(nameKey)) throw invalid('duplicate container name in network')
+          namesByNetwork.add(nameKey)
+          standaloneContainers.push(serialized)
+          workerIds.add(container.containerId)
+          for (const r of (serialized.routes as { hostname: string }[] | undefined) ?? []) {
+            hostnames.add(r.hostname)
+          }
+        } catch (error) {
+          excludedHere.push({
+            workerId: validVrtIdentifier(container.containerId)
+              ? container.containerId
+              : '<invalid>',
+            reason:
+              'standalone container: ' +
+              (error instanceof Error ? error.message.slice(0, 140) : 'invalid state'),
+          })
+        }
+      }
+    }
+    const servingContainers = new Map(standaloneContainers.map((c) => [c.containerId as string, c]))
+
     // Service bindings may only target workers that actually serve. A
     // target excluded above (or never present) poisons its referrer the
     // same way — resolve to a fixed point so cascaded exclusions are
@@ -1574,6 +1660,15 @@ export function buildComputeDesiredPayload(input: {
       // misleads diagnostics).
       const bad = (worker: (typeof workers)[number]): string | null =>
         worker.bindings.some((binding) => {
+          if (binding.type === 'containerService') {
+            // Worker must join a network; the container must serve in this
+            // tenant on the SAME network and expose the named port.
+            const target = servingContainers.get(binding.containerId as string)
+            if (!target || worker.networkId === undefined) return true
+            if (target.networkId !== worker.networkId) return true
+            const ports = target.ports as { name: string }[]
+            return binding.portName !== undefined && !ports.some((p) => p.name === binding.portName)
+          }
           if (binding.type === 'service') {
             return (
               typeof binding.workerId !== 'string' ||
@@ -1657,6 +1752,8 @@ export function buildComputeDesiredPayload(input: {
       ...(tenantFlagshipApps && tenantFlagshipApps.length > 0
         ? { flagshipApps: tenantFlagshipApps }
         : {}),
+      ...(tenantNetworks.length > 0 ? { networks: tenantNetworks } : {}),
+      ...(standaloneContainers.length > 0 ? { standaloneContainers } : {}),
     }
   })
 
@@ -1669,6 +1766,9 @@ export function buildComputeDesiredPayload(input: {
       // Omitted when empty — tombstone-free snapshots stay
       // byte-compatible with cells that predate the field.
       ...(deletions.length > 0 ? { deletions } : {}),
+      ...(standalone.containerDeletions.length > 0
+        ? { containerDeletions: standalone.containerDeletions }
+        : {}),
     },
     excluded,
   }

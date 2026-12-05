@@ -59,6 +59,7 @@ export const API_KEY_RESOURCES = [
   'git-deploy',
   'assets',
   'projects',
+  'containers',
 ] as const
 
 const scopeShape = z
@@ -376,6 +377,17 @@ async function scopeRequirement(
   ) {
     return { type: 'open' }
   }
+  // Standalone containers: everything under a team's containers path
+  // (domains, secrets, vars, deployments …) is the container resource, not
+  // the last matching segment (`domains` would otherwise win).
+  if (cellPath && segments.length >= 7 && segments[4] === 'teams' && segments[6] === 'containers') {
+    if (method === 'GET' || method === 'HEAD') return anyOf(['containers:read', 'containers:write'])
+    return anyOf(['containers:write'])
+  }
+  // Unified cell container list/detail: `cells:read` keeps admitting keys
+  // minted before the `containers` scope existed.
+  if (cellPath && segments[4] === 'containers' && (method === 'GET' || method === 'HEAD'))
+    return anyOf(['containers:read', 'containers:write', 'cells:read'])
 
   const scope = pathScope(method, pathname)
   return scope ? anyOf([scope]) : none

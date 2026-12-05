@@ -217,8 +217,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     const list = await rows(
       deps,
       `select distinct h.hostname from plane_hostnames h
-         join plane_workers w on w.id=h.worker_id
-        where w.cluster_id=$1 and h.kind='CUSTOM' and h.status='VERIFIED' and h.route_enabled
+         left join plane_workers w on w.id=h.worker_id
+         left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
+        where coalesce(w.cluster_id, ct.cluster_id)=$1
+          and h.kind='CUSTOM' and h.status='VERIFIED' and h.route_enabled
         order by h.hostname`,
       [cell]
     )

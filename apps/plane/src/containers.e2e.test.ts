@@ -227,6 +227,12 @@ maybe('containers API e2e', () => {
     expect(list.status).toBe(200)
     expect(list.body.data.containers).toEqual([
       {
+        kind: 'worker',
+        name: 'Sandbox',
+        status: 'ACTIVE',
+        hostnames: [],
+        projectName: null,
+        environmentName: null,
         className: 'Sandbox',
         workerId: `${team}:sandbox`,
         workerName: 'sandbox',
