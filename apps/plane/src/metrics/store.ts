@@ -11,6 +11,7 @@ import type {
   Point,
   QuantileInput,
   QueryInput,
+  Retention,
   Series,
   SeriesPoint,
   WriteResult,
@@ -82,10 +83,16 @@ function labelPath(key: string): string {
   return `$.${key}`
 }
 
-function tierFor(span: number): Tier {
-  if (span <= 48 * H) return 'raw'
-  if (span <= 30 * D) return '5m'
-  return '1h'
+const TIERS: Tier[] = ['raw', '5m', '1h']
+
+/** The coarser of the span tier (<=48h raw, <=30d 5m, else 1h) and the age
+ * tier: a window starting before a tier's retention reads the next tier up. */
+function tierFor(from: number, to: number, now: number, retention: Retention): Tier {
+  const span = to - from
+  const bySpan = span <= 48 * H ? 0 : span <= 30 * D ? 1 : 2
+  const byAge =
+    from >= now - retention.rawHours * H ? 0 : from >= now - retention.fiveMinDays * D ? 1 : 2
+  return TIERS[Math.max(bySpan, byAge)] as Tier
 }
 
 export class MetricsStore {
@@ -198,7 +205,7 @@ export class MetricsStore {
   query(bucket: BucketName, q: QueryInput): Series[] {
     const b = this.bucket(bucket)
     const metrics = Array.isArray(q.metric) ? q.metric : [q.metric]
-    const { tier, step, slots } = this.plan(q.from, q.to, q.step)
+    const { tier, step, slots } = this.plan(b, q.from, q.to, q.step)
     const series = this.findSeries(b, metrics, q.match ?? {})
     if (series.length === 0 || slots.length === 0) return []
     const rows = this.rows(b, tier, series, slots[0] as number, q.to)
@@ -246,7 +253,7 @@ export class MetricsStore {
 
   histogramQuantiles(bucket: BucketName, q: QuantileInput): Series[] {
     const b = this.bucket(bucket)
-    const { tier, step, slots } = this.plan(q.from, q.to, q.step)
+    const { tier, step, slots } = this.plan(b, q.from, q.to, q.step)
     const match = q.match ?? {}
     const bucketSeries = this.findSeries(b, [`${q.metric}_bucket`], match)
     const countSeries = this.findSeries(b, [`${q.metric}_count`], match)
@@ -365,8 +372,8 @@ export class MetricsStore {
     return stmt
   }
 
-  private plan(from: number, to: number, requested?: number) {
-    const tier = tierFor(to - from)
+  private plan(b: Bucket, from: number, to: number, requested?: number) {
+    const tier = tierFor(from, to, this.now(), b.opts.retention)
     const step = Math.max(requested ?? RESOLUTION[tier], RESOLUTION[tier])
     const slots: number[] = []
     for (let t = Math.floor(from / step) * step; t < to; t += step) slots.push(t)
@@ -419,7 +426,10 @@ export class MetricsStore {
         const chunk = ids.slice(i, i + 500)
         const sql = `select series_id, ts, ${cols} from ${table}
           where series_id in (${chunk.map(() => '?').join(', ')}) and ts >= ? and ts < ?`
-        out.push(...(this.stmt(b, sql).all(...chunk, lo, hi) as unknown as Row[]))
+        // Append one by one: spreading a large result overflows the call stack.
+        for (const row of this.stmt(b, sql).all(...chunk, lo, hi) as unknown as Row[]) {
+          out.push(row)
+        }
       }
     }
     return out

@@ -223,6 +223,35 @@ describe('MetricsStore', () => {
     ])
   })
 
+  it('steps up a tier when the window starts before raw retention', () => {
+    store.write('worker', [counter({ worker_id: 'a' }, NOW - MIN, 1)])
+    const ts = NOW - 3 * D - 30 * MIN
+    seed(
+      'insert into samples_5m (series_id, ts, avg, min, max, last, sum, count) values (?, ?, 1, 1, 1, 1, 6, 6)',
+      seriesId('requests', { worker_id: 'a' }),
+      ts
+    )
+    setMeta('rolled_5m', NOW - D)
+    const [s] = store.query('worker', {
+      metric: 'requests',
+      from: NOW - 3 * D - H,
+      to: NOW - 3 * D,
+    })
+    expect(s?.points.length).toBe(12)
+    expect(s?.points.find((p) => p.t === ts)?.v).toBe(6)
+  })
+
+  it('queries many dense series without overflowing the stack', () => {
+    const points: Point[] = []
+    for (let w = 0; w < 50; w++) {
+      for (let i = 1; i <= 2880; i++) points.push(counter({ worker_id: `w${w}` }, NOW - i * MIN, 1))
+    }
+    store.write('worker', points)
+    const [s] = store.query('worker', { metric: 'requests', from: NOW - 48 * H, to: NOW })
+    expect(s?.points.length).toBe(2880)
+    expect(s?.points.every((p) => p.v === 50)).toBe(true)
+  })
+
   it('histogram quantiles use common bounds', () => {
     const t1 = NOW - 4 * MIN
     const t2 = NOW - 2 * MIN
@@ -271,6 +300,30 @@ describe('MetricsStore', () => {
       q: [0.5],
     })
     expect(empty[0]?.points).toEqual([{ t: NOW - 10 * MIN, v: null }])
+  })
+
+  it('histogram quantiles drop a bound one series lacks at the same ts', () => {
+    const ts = NOW - 2 * MIN
+    const b = (worker_id: string, le: string, v: number) =>
+      counter({ worker_id, le }, ts, v, 'lat_bucket')
+    store.write('worker', [
+      b('a', '0.1', 1),
+      b('a', '1', 4),
+      b('b', '0.1', 2),
+      b('b', '5', 2),
+      counter({ worker_id: 'a' }, ts, 4, 'lat_count'),
+      counter({ worker_id: 'b' }, ts, 2, 'lat_count'),
+    ])
+    const [p60] = store.histogramQuantiles('worker', {
+      metric: 'lat',
+      from: NOW - 5 * MIN,
+      to: NOW,
+      step: 5 * MIN,
+      q: [0.6],
+    })
+    // Only le=0.1 is on both workers; with le=1 kept, p60 would be 1000.
+    expect(p60?.points[0]?.v).toBe(percentile(new Map([[0.1, 3]]), 6, 0.6))
+    expect(p60?.points[0]?.v).toBeNull()
   })
 
   it('histogram quantiles on a rolled tier keep bounds with full count', () => {
