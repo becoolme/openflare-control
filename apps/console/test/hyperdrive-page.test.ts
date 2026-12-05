@@ -1,5 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { Suspense, computed, defineComponent, h, onMounted, reactive, ref, watch } from 'vue'
+import {
+  Suspense,
+  computed,
+  defineComponent,
+  h,
+  nextTick,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import HyperdrivePage from '~/pages/hyperdrive/index.vue'
 import UiBadge from '~/components/ui/Badge.vue'
@@ -7,7 +17,12 @@ import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
 import { useAction } from '~/composables/useAction'
-import { parseHyperdriveOrigin } from '~/utils/hyperdriveOrigin'
+import {
+  elideSslRootCert,
+  parseHyperdriveOrigin,
+  userinfoEncodingProblem,
+} from '~/utils/hyperdriveOrigin'
+import { workerPath } from '~/utils/workerPath'
 
 const createHyperdrive = vi.fn()
 const deleteHyperdrive = vi.fn()
@@ -24,7 +39,11 @@ beforeEach(() => {
     reactive,
     onMounted,
     definePageMeta: () => undefined,
+    nextTick,
     parseHyperdriveOrigin,
+    userinfoEncodingProblem,
+    elideSslRootCert,
+    workerPath,
     useAction,
     useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
     useCellSelection: () => ({ activeCell: ref('cell-1') }),
@@ -198,5 +217,29 @@ describe('hyperdrive create form', () => {
     await flushPromises()
     expect(createHyperdrive).not.toHaveBeenCalled()
     expect(panel.text()).toContain('connect_timeout')
+  })
+
+  it('explains percent-encoding when the password holds an unencoded # / ?', async () => {
+    const panel = mountPage()
+    const { form, name, origin } = await openCreateForm(panel)
+    await name.setValue('pg-main')
+    await origin.setValue('postgres://alice:pa#ss@db.example.com/app')
+    expect(panel.text()).toContain('%23')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createHyperdrive).not.toHaveBeenCalled()
+  })
+
+  it('moves URL credentials into the masked fields when the field is left', async () => {
+    const panel = mountPage()
+    const { origin } = await openCreateForm(panel)
+    await origin.setValue('postgres://alice:s3cret@db.example.com/app')
+    await origin.trigger('blur')
+    await flushPromises()
+    const [, freshOrigin, user, password] = panel.get('form').findAll('input')
+    expect((freshOrigin!.element as HTMLInputElement).value).toBe('postgres://db.example.com/app')
+    expect((user!.element as HTMLInputElement).value).toBe('alice')
+    expect((password!.element as HTMLInputElement).value).toBe('s3cret')
+    expect(password!.attributes('type')).toBe('password')
   })
 })

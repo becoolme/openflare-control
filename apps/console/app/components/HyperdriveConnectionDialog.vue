@@ -1,67 +1,200 @@
 <script setup lang="ts">
-/** Edit a Hyperdrive config's connection: paste a full connection URL and
- *  the origin plus embedded credentials are replaced together. */
-const props = defineProps<{ cell: string; hyperdrive: { hyperdrive_id: string; name: string } }>()
+/** Edit a Hyperdrive config's connection. Host, port, database and sslmode
+ *  start from the current origin; the credentials are write-only in the plane,
+ *  so username and password are always entered fresh (the password in a
+ *  masked field). A pinned CA certificate is kept unless the user drops it.
+ *  A full connection URL can be pasted to fill every field at once. */
+const props = defineProps<{
+  cell: string
+  hyperdrive: { hyperdrive_id: string; name: string; origin?: string }
+}>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const action = useAction()
 
-const url = ref('')
+const current = summarizeHyperdriveOrigin(props.hyperdrive.origin ?? '')
+const scheme = ref(current?.scheme ?? 'postgres')
+const host = ref(current?.host ?? '')
+const port = ref(current?.port ?? '')
+const database = ref(current?.database ?? '')
+const sslmode = ref(current?.sslmode ?? '')
+const user = ref('')
+const password = ref('')
+const showPassword = ref(false)
+/** Raw sslrootcert to send — the current one, one from a pasted URL, or none. */
+const sslrootcertRaw = ref<string | null>(current?.sslrootcertRaw ?? null)
 const error = ref<string | null>(null)
-const parsed = computed(() => parseHyperdriveOrigin(url.value.trim()))
-const paramIssues = computed(() => parsed.value?.paramIssues ?? [])
+
+const sslmodeOptions = SSLMODE_OPTIONS
+const pasteUrl = ref('')
+const pasteProblem = ref<string | null>(null)
+/** Fill the fields from a pasted connection URL, then clear the paste box so
+ *  the password does not linger in a plain-text input. */
+function fillFromUrl() {
+  pasteProblem.value = null
+  const raw = pasteUrl.value.trim()
+  if (!raw) return
+  const encoding = userinfoEncodingProblem(raw)
+  if (encoding) {
+    pasteProblem.value = `${encoding}.`
+    return
+  }
+  const parsed = parseHyperdriveOrigin(raw)
+  const parts = parsed && summarizeHyperdriveOrigin(parsed.origin)
+  if (!parsed || !parts) {
+    pasteProblem.value = 'Not a postgres URL, like postgres://user:pass@host:5432/dbname.'
+    return
+  }
+  if (parsed.paramIssues.length > 0) {
+    pasteProblem.value = `Connection parameters: ${parsed.paramIssues.join('; ')}.`
+    return
+  }
+  scheme.value = parts.scheme
+  host.value = parts.host
+  port.value = parts.port
+  database.value = parts.database
+  sslmode.value = parts.sslmode ?? ''
+  sslrootcertRaw.value = parts.sslrootcertRaw
+  if (parsed.user) user.value = parsed.user
+  if (parsed.password) password.value = parsed.password
+  pasteUrl.value = ''
+}
+function onPaste() {
+  void nextTick(fillFromUrl)
+}
 
 async function submit() {
   error.value = null
-  const p = parsed.value
-  if (!p) {
-    error.value = 'Enter a postgres URL, like postgres://user:pass@host:5432/dbname.'
+  if (!host.value.trim() || !database.value.trim()) {
+    error.value = 'Host and database are required.'
     return
   }
-  if (p.paramIssues.length > 0) {
-    error.value = `Connection parameters: ${p.paramIssues.join('; ')}.`
+  if (port.value.trim() && !/^\d{1,5}$/.test(port.value.trim())) {
+    error.value = 'Port must be a number.'
     return
   }
-  if (!p.user || !p.password) {
-    error.value = 'The connection URL must include user:password.'
+  if (!user.value.trim() || !password.value) {
+    error.value =
+      'Enter the username and password — stored credentials are never shown, so they are always re-entered.'
     return
   }
-  const done = await action.run(
-    () =>
-      apiUpdateHyperdriveConnection(props.cell, props.hyperdrive.hyperdrive_id, {
-        origin: p.origin,
-        user: p.user,
-        password: p.password,
-      }),
+  const origin = buildHyperdriveOrigin({
+    scheme: scheme.value,
+    host: host.value,
+    port: port.value,
+    database: database.value,
+    sslmode: sslmode.value || null,
+    sslrootcertRaw: sslrootcertRaw.value,
+  })
+  let saved = false
+  await action.run(
+    async () => {
+      await apiUpdateHyperdriveConnection(props.cell, props.hyperdrive.hyperdrive_id, {
+        origin,
+        user: user.value.trim(),
+        password: password.value,
+      })
+      saved = true
+    },
     { success: 'Connection updated' }
   )
-  if (done !== undefined) emit('saved')
+  if (saved) emit('saved')
   else error.value = action.error.value ?? 'Update failed'
 }
 </script>
 
 <template>
   <Teleport to="body">
-    <UiDialog :open="true" width="460px" @close="emit('close')">
+    <UiDialog :open="true" width="480px" @close="emit('close')">
       <template #title>Edit connection · {{ hyperdrive.name }}</template>
       <form class="dlg-body" @submit.prevent="submit">
         <label
-          >Connection URL
+          >Paste a connection URL (optional)
           <input
-            v-model="url"
+            v-model="pasteUrl"
             class="inp mono"
+            type="password"
             placeholder="postgres://user:pass@host:5432/dbname"
             autocomplete="off"
             spellcheck="false"
-            required
             maxlength="16384"
-            autofocus
+            @paste="onPaste"
+            @change="fillFromUrl"
         /></label>
-        <p
-          v-for="issue in paramIssues"
-          :key="issue"
-          style="color: var(--warn); font-size: 12.5px; margin: 0"
-        >
-          Connection parameter problem: {{ issue }}.
+        <p v-if="pasteProblem" style="color: var(--warn); font-size: 12.5px; margin: 0">
+          {{ pasteProblem }}
+        </p>
+        <div class="dlg-row">
+          <label class="dlg-field" style="flex: 2"
+            >Host
+            <input
+              v-model="host"
+              class="inp mono"
+              placeholder="db.example.com"
+              autocomplete="off"
+              spellcheck="false"
+              required
+              autofocus
+          /></label>
+          <label class="dlg-field" style="flex: 1"
+            >Port
+            <input
+              v-model="port"
+              class="inp mono"
+              placeholder="5432"
+              inputmode="numeric"
+              autocomplete="off"
+          /></label>
+        </div>
+        <div class="dlg-row">
+          <label class="dlg-field"
+            >Database
+            <input
+              v-model="database"
+              class="inp mono"
+              placeholder="dbname"
+              autocomplete="off"
+              spellcheck="false"
+              required
+          /></label>
+          <label class="dlg-field"
+            >SSL mode
+            <select v-model="sslmode" class="inp">
+              <option value="">(not set)</option>
+              <option v-for="m in sslmodeOptions" :key="m" :value="m">{{ m }}</option>
+            </select></label
+          >
+        </div>
+        <div class="dlg-row">
+          <label class="dlg-field"
+            >Username
+            <input v-model="user" class="inp" autocomplete="off" spellcheck="false" required
+          /></label>
+          <label class="dlg-field"
+            >Password
+            <span style="display: flex; gap: 6px; align-items: center">
+              <input
+                v-model="password"
+                class="inp"
+                :type="showPassword ? 'text' : 'password'"
+                aria-label="Password"
+                autocomplete="new-password"
+                required
+                style="flex: 1; min-width: 0"
+              />
+              <UiButton
+                size="sm"
+                variant="secondary"
+                type="button"
+                :aria-label="showPassword ? 'Hide password' : 'Show password'"
+                @click="showPassword = !showPassword"
+                >{{ showPassword ? 'Hide' : 'Show' }}</UiButton
+              >
+            </span></label
+          >
+        </div>
+        <p v-if="sslrootcertRaw" class="dlg-hint" style="margin: 0">
+          CA certificate: configured — kept on save.
+          <a href="#" style="color: var(--link)" @click.prevent="sslrootcertRaw = null">Remove</a>
         </p>
         <p class="dlg-hint"
           >Replaces the host, port, database and credentials. The password is stored encrypted and
