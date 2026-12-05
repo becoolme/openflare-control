@@ -6,7 +6,7 @@ import {
   sweepRetention,
   sweepStale,
 } from './lib/backup.mjs'
-import { uploadToS3 } from './lib/s3.mjs'
+import { scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
 import { mkdir } from 'node:fs/promises'
 
 /**
@@ -98,7 +98,9 @@ async function executeOne(job) {
             )
             return { destinationId: dest.id, name: dest.name, status: 'done', key: uploaded.key }
           } catch (error) {
-            const message = error instanceof Error ? error.message.slice(0, 500) : String(error)
+            const message = scrubUrlCredentials(
+              error instanceof Error ? error.message : String(error)
+            ).slice(0, 500)
             console.error(
               `[backup-runner] job ${job.id}: upload to '${dest.name}' failed: ${message}`
             )
@@ -109,7 +111,9 @@ async function executeOne(job) {
     } catch (error) {
       // The destination LIST failing is not a backup failure — the artifact
       // exists locally. Report zero uploads and let the log carry the why.
-      console.error(`[backup-runner] job ${job.id}: destination fetch failed: ${error.message}`)
+      console.error(
+        `[backup-runner] job ${job.id}: destination fetch failed: ${scrubUrlCredentials(error.message)}`
+      )
     }
     await api('POST', `/api/internal/backup/jobs/${job.id}/complete`, {
       outcome: 'done',
@@ -117,7 +121,9 @@ async function executeOne(job) {
       uploads,
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message.slice(0, 2000) : String(error)
+    const message = scrubUrlCredentials(
+      error instanceof Error ? error.message : String(error)
+    ).slice(0, 2000)
     console.error(`[backup-runner] job ${job.id} failed: ${message}`)
     await api('POST', `/api/internal/backup/jobs/${job.id}/complete`, {
       outcome: 'failed',

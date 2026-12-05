@@ -1,4 +1,6 @@
 import { stageCapture } from '../lib/stageLogs.mjs'
+import { randomBytes } from 'node:crypto'
+import { inspect } from 'node:util'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -471,4 +473,84 @@ test('bounds archived bytes after masking and preserves complete UTF-8 character
   assert.equal(archived.truncated, true)
   const stored = Buffer.byteLength(archived.stdout) + Buffer.byteLength(archived.stderr)
   assert.ok(stored <= 4 * 1024 * 1024 && stored > 4 * 1024 * 1024 - 3)
+})
+
+// Sentinel length 28 (≡ 1 mod 3) so base64(value) is not a prefix of base64(value + '\n').
+const SENTINEL = `sk_SENTINEL_${randomBytes(8).toString('hex')}`
+const PEM_SENTINEL = [
+  '-----BEGIN PRIVATE KEY-----',
+  ...Array.from({ length: 3 }, () => randomBytes(48).toString('base64')),
+  `${SENTINEL}PEMtail`,
+  '-----END PRIVATE KEY-----',
+].join('\n')
+
+/** True when `text` reveals `secret` whole, by a line, or inside any base64 run. */
+function leaksSecret(/** @type {string} */ text, /** @type {string} */ secret) {
+  if (text.includes(secret)) return true
+  for (const line of secret.split('\n')) {
+    if (line.length >= 8 && text.includes(line)) return true
+  }
+  const runs = text.replace(/\n/g, '').match(/[A-Za-z0-9+/]{8,}={0,2}/g) ?? []
+  for (const run of runs) {
+    for (let skip = 0; skip < 4; skip++) {
+      const decoded = Buffer.from(run.slice(skip), 'base64').toString('latin1')
+      if (decoded.includes(secret)) return true
+      if (secret.split('\n').some((line) => line.length >= 8 && decoded.includes(line))) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+/** Run a build printing `stdout` and assert neither the tail nor the archived capture leaks. */
+async function assertBuildOutputMasked(/** @type {string} */ stdout) {
+  const env = [
+    { name: 'API_KEY', secret: true, value: SENTINEL },
+    { name: 'SIGNING_KEY', secret: true, value: PEM_SENTINEL },
+  ]
+  assert.ok(leaksSecret(stdout, SENTINEL) || leaksSecret(stdout, PEM_SENTINEL))
+  /** @type {string[]} */
+  const archived = []
+  const redactor = new Redactor()
+  const outcome = await executorWith(fakeDockerRunner({ runResult: { stdout } }), redactor).execute(
+    {
+      job: testJob(),
+      repoDir: '/tmp/repo',
+      artifactDir: '/tmp/out',
+      buildEnvironment: env,
+      recordOutput: async (_stage, result) => {
+        const capture = stageCapture(result, env, redactor)
+        archived.push(capture.stdout, capture.stderr)
+      },
+    }
+  )
+  for (const text of [outcome.stdoutTail, outcome.stderrTail, ...archived]) {
+    assert.equal(leaksSecret(text, SENTINEL), false, text)
+    assert.equal(leaksSecret(text, PEM_SENTINEL), false, text)
+  }
+}
+
+test('masks the lines of a multiline secret printed split by util.inspect', async () => {
+  const printed = inspect({ key: PEM_SENTINEL }, { breakLength: 80 })
+  assert.match(printed, /\\n' \+\n/)
+  await assertBuildOutputMasked(`config: ${printed}`)
+  await assertBuildOutputMasked(JSON.stringify(PEM_SENTINEL.split('\n')))
+})
+
+test('masks base64 of a secret with the trailing newline `echo | base64` adds', async () => {
+  await assertBuildOutputMasked(`encoded=${Buffer.from(SENTINEL + '\n').toString('base64')}`)
+})
+
+test('masks 76-column wrapped base64 of a multiline secret', async () => {
+  const encoded = Buffer.from(PEM_SENTINEL + '\n').toString('base64')
+  const wrapped = (encoded.match(/.{1,76}/g) ?? []).join('\n')
+  await assertBuildOutputMasked(`-- payload --\n${wrapped}\n-- end --`)
+})
+
+test('masks a secret base64-encoded inside a larger blob at any byte offset', async () => {
+  for (const user of ['', 'u', 'us', 'usr', 'user:']) {
+    const blob = Buffer.from(`${user}${SENTINEL}:trailing-bytes`).toString('base64')
+    await assertBuildOutputMasked(`Authorization: Basic ${blob}`)
+  }
 })
