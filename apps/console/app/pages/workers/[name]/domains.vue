@@ -66,6 +66,13 @@ async function verifyHostname(host: string) {
     await refresh()
   }
 }
+async function checkTls(host: string) {
+  const done = await action.run(() =>
+    consoleApi(`${wpath()}/hostnames/${encodeURIComponent(host)}/tls-check`, { method: 'POST' })
+  )
+  hostError.value = action.error.value
+  if (done !== undefined) await refresh()
+}
 async function renew(host: string) {
   newHostname.value = host
   await addHostname()
@@ -96,6 +103,7 @@ async function copyHostname(host: string) {
       :error="hostError"
       :pending="action.pending.value"
       @verify="verifyHostname"
+      @tls-check="checkTls"
       @renew="renew"
       @add="addHostname"
       @remove="removeHostname"

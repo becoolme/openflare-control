@@ -91,6 +91,15 @@ export interface AppDeps {
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('./imageResolver.js').ResolveImageDigest
+  /** TLS verification lifecycle for custom hostnames — probe binding,
+      timing configuration and the sweep cadence read paths use for
+      staleness derivation. */
+  tlsVerification?: {
+    probe: import('./tlsProbe.js').TlsProbeFn
+    probeConfig: import('./tlsProbe.js').TlsProbeConfig
+    pendingWindowMs: number
+    intervalMs: number
+  }
   /** MCP/OAuth endpoint settings. Enabled by default in main.ts. */
   mcp?: Partial<McpOauthConfig>
 }

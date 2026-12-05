@@ -301,6 +301,16 @@ alter table plane_hostnames add column if not exists verification_expires_at tim
 alter table plane_hostnames add column if not exists verification_error text;
 alter table plane_hostnames add column if not exists verified_at timestamptz;
 alter table plane_hostnames add column if not exists last_checked_at timestamptz;
+-- TLS verification lifecycle (active probe verdicts). All nullable: rows
+-- that were never probed have no honest TLS state to backfill. tls_status is
+-- ACTIVE/PENDING/FAILED; tls_error_kind is the coarse machine class of the
+-- last failure; cert_expires_at records the expiry of the certificate the
+-- last probe actually observed, whether or not the probe passed.
+alter table plane_hostnames add column if not exists tls_status text;
+alter table plane_hostnames add column if not exists tls_error text;
+alter table plane_hostnames add column if not exists tls_error_kind text;
+alter table plane_hostnames add column if not exists tls_checked_at timestamptz;
+alter table plane_hostnames add column if not exists cert_expires_at timestamptz;
 
 -- GitHub App installation metadata for managed push deploys. Secret material
 -- is never stored in the plane database: the *_secret_ref columns are pointers

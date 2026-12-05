@@ -881,6 +881,16 @@ test_env_rendering() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
 
+  # grep -q must never be fed by a printf pipeline here: its early close can
+  # SIGPIPE printf and, under pipefail, falsely fail an otherwise valid large
+  # render. Keep enough trailing bytes in this regression input to make that
+  # failure deterministic if the pipe form returns.
+  local large_content=$content filler_line
+  for filler_line in $(seq 1 2048); do
+    large_content+=$'\n# validation regression filler'
+  done
+  validate_rendered_env_or_die "$large_content"
+
   assert_content_line "$content" 'OPENFLARE_IMAGE_TAG=v1.2.3' || return 1
   assert_content_line "$content" 'OPENFLARE_REGISTRY=ghcr.io/becoolme' || return 1
   assert_content_line "$content" 'OPENFLARE_UPDATER_URL=http://updater:8790' || return 1

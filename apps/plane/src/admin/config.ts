@@ -19,6 +19,8 @@ import {
 } from './context.js'
 import { runPlaneCellClientTransaction } from '../store.js'
 import { assertHostnameWritesSafe } from '../hostnames.js'
+import { mapTlsWireFields, probeAndPersistTlsState } from '../tlsVerification.js'
+import { TLS_CHECK_FRESH_MS } from '../tlsProbe.js'
 import {
   lockWorkerEnvBeforeCell,
   mutateCellAndPublish,
@@ -321,7 +323,8 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
         async (client) => {
           const updated = await client.query(
             `update plane_hostnames set status='VERIFIED', verified_at=now(),
-        last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null
+        last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null,
+        tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null, cert_expires_at=null
         where id=$1 and worker_id=$2 and verification_token=$3 and verification_expires_at > now()`,
             [challenge.id, id, challenge.verification_token]
           )
@@ -330,6 +333,87 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
         }
       )
       return c.json({ data: { hostname: host, status: 'VERIFIED', revision } })
+    }
+  )
+
+  /**
+   * On-demand TLS probe for one verified custom hostname. Runs the same
+   * probe+persist pipeline as the background sweep and returns the fresh
+   * verdict, so an operator who just fixed DNS gets immediate feedback
+   * instead of waiting for the next cadence. A verdict younger than
+   * TLS_CHECK_FRESH_MS is served from the store rather than re-probed —
+   * re-checks are for debugging, not for hammering the edge.
+   */
+  app.post(
+    '/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames/:hostname/tls-check',
+    async (c) => {
+      await assertWorkerOnCell(c)
+      const tls = deps.tlsVerification
+      if (!tls) {
+        throw new VrtControlError(
+          503,
+          'TLS verification is not configured on this plane',
+          'VRT_TLS_PROBE_NOT_CONFIGURED'
+        )
+      }
+      const id = worker(c)
+      const host = normalizeHostname(c.req.param('hostname'))
+      const [row] = await rows(
+        deps,
+        `select id, hostname, kind, status, verified_at, tls_status, tls_error, tls_error_kind,
+           tls_checked_at, cert_expires_at
+           from plane_hostnames where worker_id=$1 and hostname=$2`,
+        [id, host]
+      )
+      if (!row) throw new VrtControlError(404, 'Hostname not found', 'VRT_HOSTNAME_NOT_FOUND')
+      if (row.kind !== 'CUSTOM') {
+        throw new VrtControlError(
+          409,
+          'Managed hostnames use the platform wildcard certificate — there is no per-hostname TLS lifecycle to check'
+        )
+      }
+      if (row.status !== 'VERIFIED') {
+        throw new VrtControlError(
+          409,
+          'Verify DNS ownership first — the edge never routes unverified hostnames, so there is nothing to probe'
+        )
+      }
+      const checkedAt = row.tls_checked_at ? new Date(String(row.tls_checked_at)) : null
+      if (row.tls_status && checkedAt && Date.now() - checkedAt.getTime() < TLS_CHECK_FRESH_MS) {
+        return c.json({
+          data: {
+            hostname: host,
+            cached: true,
+            ...mapTlsWireFields(row, tls.intervalMs),
+          },
+        })
+      }
+      const state = await probeAndPersistTlsState(
+        {
+          pool: deps.pool,
+          probe: tls.probe,
+          probeConfig: tls.probeConfig,
+          pendingWindowMs: tls.pendingWindowMs,
+        },
+        {
+          id: String(row.id),
+          hostname: String(row.hostname),
+          verified_at: row.verified_at ? new Date(String(row.verified_at)) : null,
+          tls_status: (row.tls_status as string | null) ?? null,
+        }
+      )
+      return c.json({
+        data: {
+          hostname: host,
+          cached: false,
+          tlsStatus: state.status,
+          tlsError: state.error,
+          tlsErrorKind: state.errorKind,
+          tlsCheckedAt: state.checkedAt.toISOString(),
+          certExpiresAt: state.certExpiresAt?.toISOString() ?? null,
+          tlsStale: false,
+        },
+      })
     }
   )
 
