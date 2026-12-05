@@ -26,12 +26,15 @@ const env = retentionFromEnv()
 const keepPerCell = Number(arg('keep') ?? env.keepPerCell)
 const logRetentionDays = Number(arg('log-days') ?? env.logRetentionDays)
 const opsRetentionDays = Number(arg('ops-days') ?? env.opsRetentionDays)
-const metricsRetentionDays = Number(arg('metrics-days') ?? env.metricsRetentionDays)
+// Deprecated and ignored: accepted for old cron lines, never validated.
+const metricsRetentionDays = Math.min(
+  Number(arg('metrics-days') ?? env.metricsRetentionDays) || 0,
+  365
+)
 for (const [name, value, max] of [
   ['keep', keepPerCell, 10_000],
   ['log-days', logRetentionDays, 365],
   ['ops-days', opsRetentionDays, 3650],
-  ['metrics-days', metricsRetentionDays, 365],
 ] as const) {
   if (!Number.isSafeInteger(value) || value < 0 || value > max) {
     throw new Error(`--${name} must be an integer in [0, ${max}]`)
@@ -55,8 +58,8 @@ try {
       `publications=${report.publicationsDeleted}` +
       (report.publicationsTruncated ? ' (publication budget reached, run again)' : '')
   )
-  // One sqlite metrics round (rollup + retention + series cleanup). Run it
-  // It may overlap a running plane: WAL plus busy_timeout serialise the writers.
+  // One sqlite metrics round (rollup + retention + series cleanup). It may
+  // overlap a running plane: WAL plus busy_timeout serialise the writers.
   const metrics = openMetrics(process.env)
   try {
     const reports = maintainStore(metrics, { seriesCleanup: true })

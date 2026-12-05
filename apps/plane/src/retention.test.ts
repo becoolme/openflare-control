@@ -26,6 +26,18 @@ describe('retention config', () => {
     }
   })
 
+  it('ignores a legacy PLANE_METRICS_RETENTION_DAYS above 365 instead of failing boot', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const config = retentionFromEnv({ PLANE_METRICS_RETENTION_DAYS: '400' })
+      expect(config.metricsRetentionDays).toBeLessThanOrEqual(365)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0]![0]).toContain('PLANE_METRICS_RETENTION_DAYS is deprecated')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('reads overrides and rejects out-of-range values', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect(
@@ -46,7 +58,6 @@ describe('retention config', () => {
     })
     expect(() => retentionFromEnv({ PLANE_LOG_RETENTION_DAYS: '366' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_OPS_RETENTION_DAYS: '3651' })).toThrow()
-    expect(() => retentionFromEnv({ PLANE_METRICS_RETENTION_DAYS: '366' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_ASSET_RETENTION_DAYS: '3651' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_PUBLICATION_KEEP: '10001' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_RETENTION_SWEEP_MS: '1000' })).toThrow()

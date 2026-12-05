@@ -33,7 +33,8 @@ const int = (value: string | undefined, fallback: number): number => {
 export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): RetentionConfig {
   const logRetentionDays = int(env.PLANE_LOG_RETENTION_DAYS, 7)
   const opsRetentionDays = int(env.PLANE_OPS_RETENTION_DAYS, 30)
-  const metricsRetentionDays = int(env.PLANE_METRICS_RETENTION_DAYS, 14)
+  // Deprecated and ignored: a legacy value above the old cap must not block boot.
+  const metricsRetentionDays = Math.min(int(env.PLANE_METRICS_RETENTION_DAYS, 14), 365)
   if (env.PLANE_METRICS_RETENTION_DAYS) {
     console.warn(
       'PLANE_METRICS_RETENTION_DAYS is deprecated and has no effect; ' +
@@ -45,7 +46,6 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
   const sweepMs = int(env.PLANE_RETENTION_SWEEP_MS, 6 * 60 * 60 * 1000)
   if (logRetentionDays > 365) throw new Error('PLANE_LOG_RETENTION_DAYS must be <= 365')
   if (opsRetentionDays > 3650) throw new Error('PLANE_OPS_RETENTION_DAYS must be <= 3650')
-  if (metricsRetentionDays > 365) throw new Error('PLANE_METRICS_RETENTION_DAYS must be <= 365')
   if (assetRetentionDays > 3650) throw new Error('PLANE_ASSET_RETENTION_DAYS must be <= 3650')
   if (keepPerCell > 10_000) throw new Error('PLANE_PUBLICATION_KEEP must be <= 10000')
   if (sweepMs !== 0 && sweepMs < 60_000) {
