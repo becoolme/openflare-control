@@ -123,9 +123,7 @@ for (const field of ['endpoint', 'region', 'bucket', 'prefix']) {
 
 test('aeObjstore: controller s3 credential files are pinned', () => {
   assert.match(
-    aeObjstoreFailures(
-      host(hostS3()) + cell(ccS3({ access_key_file: '/etc/vrt/key' }))
-    ).join('\n'),
+    aeObjstoreFailures(host(hostS3()) + cell(ccS3({ access_key_file: '/etc/vrt/key' }))).join('\n'),
     /access_key_file must be \/run\/vrt\/secrets\/s3-access-key/
   )
 })
