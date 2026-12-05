@@ -22,10 +22,12 @@ services:
       PLANE_TLS_PROBE_DNS_SERVERS: '172.31.42.251'
       PLANE_TLS_PROBE_CA_FILE: /plane-tls-ca/ca.pem
     volumes:
+      # Not read-only: the e2e driver installs the ephemeral Pebble issuance
+      # root here through `compose exec` after Pebble boots (the root does not
+      # exist earlier), then restarts the plane to pick it up. Test-only.
       - type: bind
         source: ./aio-tls-config/plane-tls-ca
         target: /plane-tls-ca
-        read_only: true
         bind:
           create_host_path: true
     depends_on:
