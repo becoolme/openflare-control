@@ -9,6 +9,29 @@
 # file's already-pinned test subnet (172.31.42.0/24).
 
 services:
+  plane:
+    environment:
+      # CI proves the plane-side TLS verification lifecycle end to end. The
+      # probe resolves customer hosts through challtestsrv (not Docker's
+      # embedded resolver, which knows nothing about them) and trusts the
+      # ephemeral Pebble issuance root the driver exports and restarts the
+      # plane for. The fast interval keeps the lane quick; production keeps
+      # the conservative defaults.
+      PLANE_TLS_PROBE_INTERVAL_MS: '5000'
+      PLANE_TLS_PROBE_TIMEOUT_MS: '5000'
+      PLANE_TLS_PROBE_DNS_SERVERS: '172.31.42.251'
+      PLANE_TLS_PROBE_CA_FILE: /plane-tls-ca/ca.pem
+    volumes:
+      - type: bind
+        source: ./aio-tls-config/plane-tls-ca
+        target: /plane-tls-ca
+        read_only: true
+        bind:
+          create_host_path: true
+    depends_on:
+      pebble-challtestsrv:
+        condition: service_started
+
   tls-materializer:
     environment:
       # CI convergence must observe route creation/removal promptly; production
@@ -81,6 +104,11 @@ services:
       # validation lookup inside the hermetic network.
       - '-defaultIPv4'
       - '${VRT_TRAEFIK_IP:-172.31.42.250}'
+      # Pebble's VA queries :8053; the plane's TLS probe resolver (like every
+      # stub resolver) is fixed to :53. Bind both inside the container —
+      # test-only, harmless, and confined to the hermetic network.
+      - '-dnsserver'
+      - ':8053,:53'
     ports:
       # Loopback-only management API, useful for diagnostics and history.
       - '127.0.0.1:8055:8055'

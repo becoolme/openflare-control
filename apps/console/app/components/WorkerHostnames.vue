@@ -7,7 +7,7 @@
  */
 import { ref } from 'vue'
 import type { WorkerHostname } from '~/utils/hostnames'
-import { hostnameTone, isRoutedHostname, workerUrl } from '~/utils/hostnames'
+import { hostnameTone, isRoutedHostname, tlsStateView, workerUrl } from '~/utils/hostnames'
 
 defineProps<{
   defaultHostname?: string | null
@@ -36,10 +36,15 @@ const emit = defineEmits<{
   routing: [hostname: string, enabled: boolean]
   verify: [hostname: string]
   renew: [hostname: string]
+  tlsCheck: [hostname: string]
   add: []
   remove: [hostname: string]
   copy: [hostname: string]
 }>()
+
+function tlsView(h: WorkerHostname) {
+  return tlsStateView(h)
+}
 </script>
 
 <template>
@@ -76,8 +81,31 @@ const emit = defineEmits<{
                 @click="emit('copy', h.hostname)"
               />
             </div>
-            <div v-if="h.kind === 'CUSTOM' && !h.verificationToken" class="sm">
-              <template v-if="h.verifiedAt">DNS ownership verified · TLS untested</template>
+            <div v-if="h.kind === 'CUSTOM' && !h.verificationToken" class="sm tls-cell">
+              <template v-if="h.verifiedAt">
+                <div class="tls-line">
+                  <span>DNS verified</span>
+                  <span class="dim">·</span>
+                  <span class="tls-state" :class="`tls-${tlsView(h).tone}`">{{
+                    tlsView(h).label
+                  }}</span>
+                  <span v-if="tlsView(h).expiringSoon" class="dim">(renewal overdue)</span>
+                  <span v-if="tlsView(h).checkedAgo" class="dim"
+                    >· checked {{ tlsView(h).checkedAgo
+                    }}<template v-if="tlsView(h).stale"> — stale</template></span
+                  >
+                  <button
+                    type="button"
+                    class="dns-copy tls-recheck"
+                    :disabled="pending"
+                    :title="`Probe the TLS handshake for ${h.hostname} now`"
+                    @click="emit('tlsCheck', h.hostname)"
+                    >Check TLS</button
+                  >
+                </div>
+                <div v-if="tlsView(h).detail" class="tls-detail">{{ tlsView(h).detail }}</div>
+                <div v-if="tlsView(h).hint" class="tls-hint">{{ tlsView(h).hint }}</div>
+              </template>
               <UiButton v-else size="sm" :disabled="pending" @click="emit('renew', h.hostname)"
                 >Verify ownership</UiButton
               >
@@ -267,6 +295,45 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
+.tls-cell {
+  white-space: normal;
+}
+.tls-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.tls-state.tls-ok {
+  color: var(--ok);
+}
+.tls-state.tls-warn {
+  color: var(--warn);
+}
+.tls-state.tls-err {
+  color: var(--err);
+}
+.tls-state.tls-neu {
+  color: var(--t4);
+}
+.tls-recheck {
+  margin-left: 4px;
+}
+.tls-recheck:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.tls-detail {
+  margin-top: 2px;
+  color: var(--t4);
+  overflow-wrap: anywhere;
+}
+.tls-hint {
+  margin-top: 2px;
+  color: var(--t3);
+  font-family: inherit;
+  overflow-wrap: anywhere;
+}
 .dns-box {
   border: 1px solid var(--b1);
   border-radius: 8px;
