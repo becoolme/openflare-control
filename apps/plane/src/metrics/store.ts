@@ -229,6 +229,12 @@ export class MetricsStore {
     return { written, deduped: false, overflowed }
   }
 
+  /** The step `query` / `histogramQuantiles` will actually use: the requested
+   * one, raised to the chosen tier's resolution. */
+  stepFor(bucket: BucketName, from: number, to: number, requested?: number): number {
+    return this.plan(this.bucket(bucket), from, to, requested).step
+  }
+
   query(bucket: BucketName, q: QueryInput): Series[] {
     const b = this.bucket(bucket)
     const metrics = Array.isArray(q.metric) ? q.metric : [q.metric]

@@ -33,6 +33,7 @@ import {
   workerId,
 } from './context.js'
 import { mutateCellAndPublish } from '../publish.js'
+import type { Series } from '../metrics/types.js'
 import {
   CONTAINER_VOLUME_RETENTION_MS,
   type ContainerSpec,
@@ -58,6 +59,25 @@ import {
 } from './projects.js'
 
 type Db = AdminDeps | PoolClient
+
+const DAY_MS = 86_400_000
+const MAX_METRICS_SPAN_MS = 365 * DAY_MS
+
+const metricsQuery = z.object({
+  instance: z.string().min(1).max(128).optional(),
+  from: z.coerce.number().int().nonnegative().safe().optional(),
+  to: z.coerce.number().int().nonnegative().safe().optional(),
+  step: z.coerce.number().int().min(1000).safe().optional(),
+})
+
+const CONTAINER_METRICS = [
+  'memory_bytes',
+  'memory_max_bytes',
+  'net_rx_bytes',
+  'net_tx_bytes',
+  'blk_read_bytes',
+  'blk_write_bytes',
+] as const
 
 const newContainerId = () => 'ctr_' + randomBytes(10).toString('hex')
 const newDeploymentId = () => 'dep_' + randomBytes(10).toString('hex')
@@ -865,6 +885,66 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
   })
 
+  // --------------------------------------------------------------- metrics
+  // Instances are summed unless `instance` narrows to one. `instances` comes
+  // from a by-instance query over the same window: the store cannot list
+  // label values.
+  app.get(`${base}/:name/metrics`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const q = parse(metricsQuery, c.req.query())
+    const to = q.to ?? Date.now()
+    const from = q.from ?? to - DAY_MS
+    if (from >= to) throw new VrtControlError(400, 'Invalid request: from must be before to')
+    if (to - from > MAX_METRICS_SPAN_MS) {
+      throw new VrtControlError(400, 'Invalid request: time range is limited to 365 days')
+    }
+    const containerId = s(row.container_id)
+    const scope = { container_id: containerId, team_id: team }
+    const window = { from, to, ...(q.step ? { step: q.step } : {}) }
+    const stepMs = deps.metrics.stepFor('container', from, to, q.step)
+
+    const byInstance = deps.metrics.query('container', {
+      metric: 'memory_bytes',
+      match: scope,
+      ...window,
+      groupBy: ['instance'],
+    })
+    const instances = [
+      ...new Set(byInstance.map((x) => x.labels.instance).filter((i): i is string => !!i)),
+    ].sort()
+
+    const match = q.instance ? { ...scope, instance: q.instance } : scope
+    const stored = deps.metrics.query('container', {
+      metric: ['cpu_seconds', ...CONTAINER_METRICS],
+      match,
+      ...window,
+      groupBy: [],
+    })
+    const cpu = stored.find((x) => x.metric === 'cpu_seconds')
+    const series: Series[] = [
+      ...(cpu
+        ? [
+            {
+              metric: 'cpu_cores',
+              labels: cpu.labels,
+              points: cpu.points.map((p) => ({
+                t: p.t,
+                v: p.v === null ? null : p.v / (stepMs / 1000),
+              })),
+            },
+          ]
+        : []),
+      ...CONTAINER_METRICS.flatMap((m) => stored.filter((x) => x.metric === m)),
+    ]
+    return c.json({
+      data: {
+        instances: q.instance ? instances.filter((i) => i === q.instance) : instances,
+        series,
+      },
+    })
+  })
+
   // ---------------------------------------------------------------- delete
   app.delete(`${base}/:name`, async (c) => {
     const { teamId: team, name } = c.req.param()
@@ -931,9 +1011,17 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           targetId: id,
           detail: { name, purgeVolumes: purge },
         })
+        return id
       },
       { allocateRevisionFirst: true }
     )
+    // The metrics store is not transactional with Postgres: drop the series
+    // once the delete has committed, and never fail a committed delete on it.
+    try {
+      deps.metrics.deleteSeries('container', { container_id: mutation.result })
+    } catch (error) {
+      console.warn('container metrics cleanup failed', { container: mutation.result, error })
+    }
     return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
 }

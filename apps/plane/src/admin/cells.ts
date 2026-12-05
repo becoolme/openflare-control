@@ -178,7 +178,14 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       if (deleted.rowCount === 0) throw new VrtControlError(404, 'Cell not found')
       // The metrics store is not transactional with Postgres: drop the cell's
       // series once its catalog is gone.
-      for (const bucket of deps.metrics.bucketNames()) deps.metrics.deleteSeries(bucket, { cell })
+      // A failure here must not turn the committed delete into a 500.
+      for (const bucket of deps.metrics.bucketNames()) {
+        try {
+          deps.metrics.deleteSeries(bucket, { cell })
+        } catch (error) {
+          console.warn('cell metrics cleanup failed', { cell, bucket, error })
+        }
+      }
       return c.json({ data: { deleted: true } })
     } catch (error) {
       await client.query('rollback')
