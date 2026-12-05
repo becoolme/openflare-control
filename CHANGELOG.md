@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-05 — unreleased: `of login` approval links are single-use
+
+- `POST /api/v1/cli-auth/approve` now approves a PKCE challenge at most once. Reopening the console `/cli-auth` link after approving (or denying and retrying the same link) returns 409 `VRT_CLI_AUTH_USED` ("This login link was already approved. Run `of login` again to sign in."), so the page can no longer mint a second code. Spent challenges are kept for 7 days after their code expires, then pruned. Each `of login --browser` run brings a fresh challenge, so normal logins are unaffected.
+
 ## 2026-12-05 — unreleased: Analytics Engine object store wired in the shipped deploy configs
 
 - The k8s base/example and all-in-one `vrt-host.toml` now carry an fs `[placement]` (`/data/objstore`), so AE parquet syncs off the spool (`ae/` prefix) and DO placement runs through the manifest store (`do/` prefix; existing installs start at epoch 1). It stays single-copy, so `allowLocalDurability` is unchanged; deployable overlays still switch to `backend = "s3"`.

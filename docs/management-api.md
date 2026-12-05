@@ -188,7 +188,7 @@ keys hold no team memberships, so a key broad enough to pass its
 
 ### CLI browser login
 
-`POST /api/v1/cli-auth/approve {challenge, label}` (master token only) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds. `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.
+`POST /api/v1/cli-auth/approve {challenge, label}` (master token only) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds; a challenge can be approved only once (a second approve returns 409 `VRT_CLI_AUTH_USED`). `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.
 
 ### Cells
 

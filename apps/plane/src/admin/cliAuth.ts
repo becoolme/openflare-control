@@ -15,6 +15,9 @@ import { type AdminDeps, parse, readJson } from './context.js'
  *    the code; the CLI posts code + verifier to `exchange` (unauthenticated —
  *    the verifier is the proof) and receives a revocable `ofk_` key once.
  *
+ * A challenge can be approved once: reopening the approval link afterwards
+ * is refused (409 `VRT_CLI_AUTH_USED`).
+ *
  * Only a hash of the code is stored; a stolen code is useless without the
  * verifier that never leaves the CLI process.
  */
@@ -22,6 +25,7 @@ import { type AdminDeps, parse, readJson } from './context.js'
 export const CLI_AUTH_EXCHANGE_PATH = '/api/v1/cli-auth/exchange'
 const CODE_TTL_SECONDS = 120
 const KEY_TTL_DAYS = 90
+const USED_LINK_RETENTION_DAYS = 7
 
 const sha256hex = (s: string) => createHash('sha256').update(s).digest('hex')
 const b64url = (buf: Buffer) => buf.toString('base64url')
@@ -56,12 +60,27 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     }
     const body = parse(approveInput, await readJson(c))
     const code = b64url(randomBytes(32))
-    await deps.pool.query('delete from plane_cli_auth_codes where expires_at<now()')
+    // Rows outlive their code so a reopened approval link stays refused.
     await deps.pool.query(
+      `delete from plane_cli_auth_codes
+        where expires_at < now() - make_interval(days => $1)`,
+      [USED_LINK_RETENTION_DAYS]
+    )
+    // Each `of login` run has a fresh PKCE challenge, so one challenge is
+    // approved at most once: reopening the link after approving is refused.
+    const { rowCount } = await deps.pool.query(
       `insert into plane_cli_auth_codes (code_hash,challenge,label,expires_at)
-       values ($1,$2,$3, now() + make_interval(secs => $4))`,
+       select $1,$2,$3, now() + make_interval(secs => $4)
+        where not exists (select 1 from plane_cli_auth_codes where challenge=$2)`,
       [sha256hex(code), body.challenge, body.label, CODE_TTL_SECONDS]
     )
+    if (!rowCount) {
+      throw new VrtControlError(
+        409,
+        'This login link was already approved. Run `of login` again to sign in.',
+        'VRT_CLI_AUTH_USED'
+      )
+    }
     return c.json({ data: { code, expiresInSeconds: CODE_TTL_SECONDS } })
   })
 
