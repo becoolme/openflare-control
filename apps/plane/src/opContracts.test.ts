@@ -203,8 +203,43 @@ maybe('kv/r2 op payload translation', () => {
         })
       ).status
     ).toBe(400)
+    // Disabling keeps the DLQ name and retries as stored settings (the id is
+    // cleared while nothing routes there); an explicit null clears the name.
+    expect(
+      (
+        await call('POST', `${path}/consumer/http`, {
+          enabled: true,
+          max_retries: 7,
+          dead_letter_queue: 'failed-jobs',
+        })
+      ).status
+    ).toBe(202)
     expect((await call('POST', `${path}/consumer/http`, { enabled: false })).status).toBe(202)
+    expect(await lastPayload('QUEUE_HTTP_CONFIG')).toMatchObject({
+      enabled: false,
+      max_retries: 7,
+      deadLetterQueueId: null,
+      previousDeadLetterQueueId: target.queue_id,
+    })
+    const stored = async () =>
+      (
+        await pool.query(
+          'select http_pull, http_max_retries, http_dead_letter_queue, http_dead_letter_queue_id from plane_queues where queue_id=$1',
+          [id]
+        )
+      ).rows[0]
+    expect(await stored()).toEqual({
+      http_pull: false,
+      http_max_retries: 7,
+      http_dead_letter_queue: 'failed-jobs',
+      http_dead_letter_queue_id: null,
+    })
     expect((await call('POST', `${path}/messages/pull`, {})).status).toBe(409)
+    expect(
+      (await call('POST', `${path}/consumer/http`, { enabled: false, dead_letter_queue: null }))
+        .status
+    ).toBe(202)
+    expect((await stored()).http_dead_letter_queue).toBeNull()
     const worker = `push-${suffix}`
     const version = `push-v-${suffix}`
     await pool.query(
@@ -220,6 +255,50 @@ maybe('kv/r2 op payload translation', () => {
       (await pool.query('select http_pull from plane_queues where queue_id=$1', [id])).rows[0]
         .http_pull
     ).toBe(false)
+
+    // Stats list the Workers on the active version: consumers with their
+    // settings, producers by their 'QUEUE' bindings (not the lowercase type).
+    const producer = `prod-${suffix}`
+    const producerVersion = `prod-v-${suffix}`
+    await pool.query(
+      'insert into plane_workers(id,team_id,cluster_id,name,active_version_id) values($1,$2,$3,$1,$4)',
+      [producer, team, cell, producerVersion]
+    )
+    await pool.query(
+      "insert into plane_versions(version_id,worker_id,bundle_sha256,bindings_fingerprint,row) values($1,$2,'test','test',$3)",
+      [
+        producerVersion,
+        producer,
+        {
+          bindings: [
+            { name: 'JOBS', type: 'QUEUE', resourceId: id },
+            { name: 'OTHER', type: 'queue', resourceId: id },
+          ],
+        },
+      ]
+    )
+    await pool.query('update plane_versions set row=$2 where version_id=$1', [
+      version,
+      { queueConsumers: [{ queueId: id, maxBatchSize: 25, maxRetries: 2 }] },
+    ])
+    const stats = await call('GET', `${path}/stats`)
+    expect(stats.status).toBe(200)
+    expect(stats.body.data).toMatchObject({
+      producers: 1,
+      consumers: 1,
+      producerWorkers: [{ workerId: producer, teamId: team, name: producer, bindings: ['JOBS'] }],
+      consumerWorkers: [
+        {
+          workerId: worker,
+          teamId: team,
+          name: worker,
+          maxBatchSize: 25,
+          maxRetries: 2,
+          maxConcurrency: null,
+          deadLetterQueueId: null,
+        },
+      ],
+    })
   })
 
   it('R2_PUT translates text body and camelCases contentType', async () => {

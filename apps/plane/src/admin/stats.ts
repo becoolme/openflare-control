@@ -437,23 +437,41 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         ),
       })
     // Only the ACTIVE version of workers on this cell binds the queue;
-    // inactive versions must not inflate the producer/consumer counts.
-    const [consumers] = await rows(
+    // inactive versions must not inflate the producer/consumer lists.
+    const consumerWorkers = await rows(
       deps,
-      `select count(*)::int as n
+      `select w.id as "workerId", w.team_id as "teamId", w.name,
+              c->'maxBatchSize' as "maxBatchSize",
+              c->'maxBatchTimeoutMs' as "maxBatchTimeoutMs",
+              c->'maxRetries' as "maxRetries",
+              c->'retryDelaySeconds' as "retryDelaySeconds",
+              c->'maxConcurrency' as "maxConcurrency",
+              c->>'deadLetterQueueId' as "deadLetterQueueId"
          from plane_workers w
          join plane_versions v on v.version_id = w.active_version_id,
-              jsonb_array_elements(coalesce(v.row->'queueConsumers','[]'::jsonb)) c
-        where w.cluster_id=$1 and c->>'queueId'=$2`,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'queueConsumers')='array'
+                  then v.row->'queueConsumers' else '[]'::jsonb end
+              ) c
+        where w.cluster_id=$1 and c->>'queueId'=$2
+        order by w.team_id, w.name`,
       [cell, id]
     )
-    const [producers] = await rows(
+    // Producer bindings are typed 'QUEUE' (bindingSchema); one row per Worker
+    // with the binding names it uses for this queue.
+    const producerWorkers = await rows(
       deps,
-      `select count(*)::int as n
+      `select w.id as "workerId", w.team_id as "teamId", w.name,
+              array_agg(b->>'name' order by b->>'name') as bindings
          from plane_workers w
          join plane_versions v on v.version_id = w.active_version_id,
-              jsonb_array_elements(coalesce(v.row->'bindings','[]'::jsonb)) b
-        where w.cluster_id=$1 and b->>'type'='queue' and b->>'resourceId'=$2`,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) b
+        where w.cluster_id=$1 and b->>'type'='QUEUE' and b->>'resourceId'=$2
+        group by w.id, w.team_id, w.name
+        order by w.team_id, w.name`,
       [cell, id]
     )
     const snapshot = await loadResources(cell)
@@ -463,8 +481,10 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       data: {
         queueId: id,
         deliveryDelaySeconds: queue.delivery_delay_seconds,
-        consumers: Number(consumers?.n ?? 0),
-        producers: Number(producers?.n ?? 0),
+        consumers: consumerWorkers.length,
+        producers: producerWorkers.length,
+        consumerWorkers,
+        producerWorkers,
         backlog: stats?.backlog ?? null,
         backlogBytes: stats?.backlogBytes ?? null,
         visible: stats?.visible ?? null,

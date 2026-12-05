@@ -739,17 +739,18 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect(sendOp.payload.messages).toEqual([
       { body: Buffer.from('{"order":42}').toString('hex'), contentType: 'json', delaySecs: 7 },
     ])
-    const status = page.locator('p[role=status]')
-    await expect.poll(() => status.textContent(), { timeout: 15_000 }).toBe(`DONE · ${sendOp.id}`)
+    // DONE → success toast, dialog closes
+    await expect.poll(() => toast(page, 'message sent').isVisible(), T).toBe(true)
+    await expect.poll(() => dlg.count()).toBe(0)
 
     // delivery delay edit → PATCH
     const settings = page.locator('section', { hasText: 'Delivery delay' })
-    await expect.poll(() => settings.textContent()).toContain('0s')
+    await expect.poll(() => settings.textContent()).toContain('0 s')
     await settings.getByRole('button', { name: 'Edit' }).click()
     await settings.locator('input[type=number]').fill('15')
     await settings.getByRole('button', { name: 'Save' }).click()
     await expect.poll(() => toast(page, 'delivery delay set to 15s').isVisible(), T).toBe(true)
-    await expect.poll(() => settings.textContent()).toContain('15s')
+    await expect.poll(() => settings.textContent()).toContain('15 s')
     expect(
       ((await call('GET', `${base}/queues`)).queues as Record<string, unknown>[]).find(
         (x) => x.name === q1
@@ -759,9 +760,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // delete queue → back to /queues, DROP acked, row gone
     await page.getByRole('button', { name: 'Delete queue' }).click()
     const confirm = page.getByRole('alertdialog')
+    // type-the-name confirmation gates the destructive button
+    expect(await confirm.getByRole('button', { name: 'Delete queue' }).isDisabled()).toBe(true)
+    await confirm.getByLabel('Confirm queue name').fill(q1)
     await confirm.getByRole('button', { name: 'Delete queue' }).click()
     await expect.poll(() => new URL(page.url()).pathname).toBe('/queues')
-    await expect.poll(() => toast(page, `queue ${q1} deleted`).isVisible(), T).toBe(true)
+    // deletion is asynchronous (PURGE_PENDING) — the toast says so
+    await expect.poll(() => toast(page, `queue ${q1} is being deleted`).isVisible(), T).toBe(true)
     await cell.waitFor(
       (o) => o.kind === 'DROP' && o.payload.kind === 'queue' && o.resourceKey === q.queue_id
     )
@@ -876,7 +881,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
 
     // ---- pull two messages with explicit batch/visibility parameters
     await consumer.getByLabel('Batch size').fill('2')
-    await consumer.getByLabel('Visibility timeout (ms)').fill('45000')
+    await consumer.getByLabel('Visibility timeout (seconds)').fill('45')
     await consumer.getByRole('button', { name: 'Pull messages' }).click()
     const pullOp = await cell.waitFor((o) => o.kind === 'QUEUE_PULL')
     expect(pullOp.payload).toMatchObject({
@@ -891,12 +896,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .poll(() => consumer.locator('div.card', { hasText: 'hello queue' }).count())
       .toBe(1)
     await expect
-      .poll(() => consumer.locator('div.card', { hasText: '{"order":42}' }).count())
+      .poll(() => consumer.locator('div.card', { hasText: '"order": 42' }).count())
       .toBe(1)
     expect(await consumer.textContent()).toContain('1 attempts')
     expect(await consumer.textContent()).toContain('3 attempts')
-    // a non-empty pull disables further pulls until the batch is settled
+    // a non-empty pull disables further pulls until the batch is settled (or cleared)
     expect(await consumer.getByRole('button', { name: 'Pull messages' }).isDisabled()).toBe(true)
+    expect(await consumer.textContent()).toMatch(/lease \d+ s/)
 
     // ---- acknowledge the first message
     await card('hello queue').getByRole('button', { name: 'Acknowledge' }).click()
@@ -907,11 +913,11 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect
       .poll(() => consumer.locator('div.card', { hasText: 'hello queue' }).count())
       .toBe(0)
-    expect(await consumer.locator('div.card', { hasText: '{"order":42}' }).count()).toBe(1)
+    expect(await consumer.locator('div.card', { hasText: '"order": 42' }).count()).toBe(1)
 
     // ---- retry the second with an explicit delay
     await consumer.getByLabel('Retry delay (seconds)').fill('30')
-    await card('{"order":42}').getByRole('button', { name: 'Retry' }).click()
+    await card('"order": 42').getByRole('button', { name: 'Retry' }).click()
     const retryOp = await cell.waitFor(
       (o) => o.kind === 'QUEUE_ACK' && (o.payload.retries as unknown[]).length > 0
     )
@@ -919,7 +925,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       retries: [{ lease_id: 'lease-2', delay_seconds: 30 }],
     })
     await expect
-      .poll(() => consumer.locator('div.card', { hasText: '{"order":42}' }).count())
+      .poll(() => consumer.locator('div.card', { hasText: '"order": 42' }).count())
       .toBe(0)
 
     // ---- empty pull reports honestly instead of rendering nothing
