@@ -57,6 +57,8 @@ maybe('cli browser login e2e', () => {
 
   const verifier = 'v'.repeat(50)
   const challenge = createHash('sha256').update(verifier).digest('base64url')
+  const verifier2 = 'u'.repeat(50)
+  const challenge2 = createHash('sha256').update(verifier2).digest('base64url')
   const anon = { 'content-type': 'application/json' }
 
   it('approve is master-only, exchange issues a revocable key once', async () => {
@@ -76,11 +78,25 @@ maybe('cli browser login e2e', () => {
     const again = await call('POST', '/api/v1/cli-auth/exchange', { code, verifier }, anon)
     expect(again.status).toBe(400)
 
-    const ok2 = await call('POST', '/api/v1/cli-auth/approve', { challenge, label: 'of on laptop' })
+    // the approval link is single-use: approving the same challenge again
+    // (e.g. reopening the link) is refused
+    const reopened = await call('POST', '/api/v1/cli-auth/approve', {
+      challenge,
+      label: 'of on laptop',
+    })
+    expect(reopened.status).toBe(409)
+    expect(reopened.body.error.code).toBe('VRT_CLI_AUTH_USED')
+
+    // a fresh `of login` run brings a fresh challenge
+    const ok2 = await call('POST', '/api/v1/cli-auth/approve', {
+      challenge: challenge2,
+      label: 'of on laptop',
+    })
+    expect(ok2.status).toBe(200)
     const done = await call(
       'POST',
       '/api/v1/cli-auth/exchange',
-      { code: ok2.body.data.code, verifier },
+      { code: ok2.body.data.code, verifier: verifier2 },
       anon
     )
     expect(done.status).toBe(200)
@@ -91,10 +107,16 @@ maybe('cli browser login e2e', () => {
     const reuse = await call(
       'POST',
       '/api/v1/cli-auth/exchange',
-      { code: ok2.body.data.code, verifier },
+      { code: ok2.body.data.code, verifier: verifier2 },
       anon
     )
     expect(reuse.status).toBe(400)
+    // and that challenge is spent too, even after a successful login
+    const again2 = await call('POST', '/api/v1/cli-auth/approve', {
+      challenge: challenge2,
+      label: 'of on laptop',
+    })
+    expect(again2.status).toBe(409)
   })
 
   it('a scoped key cannot approve logins', async () => {
@@ -102,7 +124,7 @@ maybe('cli browser login e2e', () => {
     const res = await call(
       'POST',
       '/api/v1/cli-auth/approve',
-      { challenge, label: 'x' },
+      { challenge: createHash('sha256').update('s'.repeat(50)).digest('base64url'), label: 'x' },
       { authorization: `Bearer ${created.body.data.key.token}`, 'content-type': 'application/json' }
     )
     expect(res.status).toBe(403)
