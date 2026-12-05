@@ -80,13 +80,13 @@ or rotation. Use it as the Basic password in the console or as a Bearer token
 against the management API. Basic-auth mutations require
 `X-OpenFlare-Console-Request: 1`.
 
-| Method       | Path                                           | Request or result                                                |
-| ------------ | ---------------------------------------------- | ---------------------------------------------------------------- |
-| GET / POST   | `/api/v1/members`                              | List accounts and grants, or create with `{login, teamId, role}` |
-| POST         | `/api/v1/members/{login}/rotate`               | Replace the credential and return the new value                  |
-| DELETE       | `/api/v1/members/{login}`                      | Revoke all access and reserve the audit identity                 |
-| PUT / DELETE | `/api/v1/teams/{team}/members/{login}`         | Grant or change `{role}`, or remove the membership               |
-| GET          | `/api/v1/identity`, `/api/v1/identity/workers` | Get the current login or the Workers visible to that member      |
+| Method       | Path                                           | Request or result                                                              |
+| ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------ |
+| GET / POST   | `/api/v1/members`                              | List accounts and grants, or create with `{login, teamId, role}`               |
+| POST         | `/api/v1/members/{login}/rotate`               | Replace the credential and return the new value                                |
+| DELETE       | `/api/v1/members/{login}`                      | Revoke all access and reserve the audit identity                               |
+| PUT / DELETE | `/api/v1/teams/{team}/members/{login}`         | Grant or change `{role}`, or remove the membership                             |
+| GET          | `/api/v1/identity`, `/api/v1/identity/workers` | Introspect the caller's credential, or list the Workers visible to that member |
 
 A `viewer` can read team Worker logs, metrics and deployment state. A `deployer`
 can also read Worker source and deploy code with the current configuration.
@@ -158,6 +158,33 @@ there: callers cannot forge a KV/R2/queue authorization carrier by supplying a
 kind, `resourceKey`, or scope payload fields themselves. Dedicated resource
 endpoints validate the target row and inject tenant/physical identity
 server-side.
+
+### Credential introspection
+
+`GET /api/v1/identity` reports who the caller is, by credential kind. Every
+response carries `login` — the principal's display identity — and `authType`
+(`master`, `member` or `api-key`) for consumers that need more than a display
+string:
+
+- Master token: `{login: "admin", authType: "master"}`.
+- Member credential: `{login: "<login>", authType: "member"}`.
+- Scoped API key: `{login: "api-key:<label>", authType: "api-key", key: {...}}`
+  where `key` is the caller's own row minus the hash — `id`, `label`,
+  `scopes`, `createdAt`, `expiresAt` and `lastUsedAt`, the same shape the
+  master-only key-management listing returns. `lastUsedAt` is the value at
+  authentication time, so it predates the introspection request itself.
+
+The composite `api-key:<label>` display identity cannot collide with `admin`
+or a member login — neither may contain a colon — so clients reading only
+`login` never mistake a scoped key for the master token. Introspection is
+read-only self-knowledge: any authenticated key is admitted however narrow
+its scopes, and the response never carries secret material or another key's
+metadata. Key management itself (`/api/v1/api-keys*`) stays master-only —
+introspection does not weaken that gate. Revoked and expired keys fail
+authentication exactly as before (401); an absent or malformed token is
+unchanged as well. `/api/v1/identity/workers` remains member-grant surface:
+keys hold no team memberships, so a key broad enough to pass its
+`workers:read` path classification reads honestly empty lists.
 
 ### CLI browser login
 

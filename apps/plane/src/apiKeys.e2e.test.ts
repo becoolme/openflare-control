@@ -3,6 +3,7 @@
  * API key lifecycle: master-only management, one-time plaintext, scope
  * enforcement matrix across the management surface, revoke/expiry semantics.
  */
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
@@ -499,5 +500,130 @@ maybe('api keys e2e', () => {
         })
       ).status
     ).toBe(401)
+  })
+
+  describe('identity introspection', () => {
+    it('reports the master token and member credentials by their auth type', async () => {
+      const master = await call('GET', '/api/v1/identity')
+      expect(master.status).toBe(200)
+      expect(master.body.data).toEqual({ login: 'admin', authType: 'master' })
+
+      const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+      const team = `aki-${suffix}`
+      const login = `intro${suffix.slice(-8)}`.replace(/[^a-z0-9]/g, 'x')
+      await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'intro'])
+      const member = await call('POST', '/api/v1/members', { login, teamId: team, role: 'viewer' })
+      expect(member.status).toBe(201)
+      const memberIdentity = await call('GET', '/api/v1/identity', undefined, {
+        authorization: `Bearer ${member.body.data.credential}`,
+      })
+      expect(memberIdentity.status).toBe(200)
+      expect(memberIdentity.body.data).toEqual({ login, authType: 'member' })
+    })
+
+    it('introspects scoped keys without leaking secret material or other keys', async () => {
+      const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+      const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+      const created = await call('POST', '/api/v1/api-keys', {
+        label: `ci key ${suffix}`,
+        scopes: ['workers:write'],
+        expiresAt,
+      })
+      expect(created.status).toBe(201)
+      const token = created.body.data.key.token
+      const other = await call('POST', '/api/v1/api-keys', {
+        label: `other key ${suffix}`,
+        scopes: ['*'],
+      })
+      expect(other.status).toBe(201)
+
+      const identity = await call('GET', '/api/v1/identity', undefined, {
+        authorization: `Bearer ${token}`,
+      })
+      expect(identity.status).toBe(200)
+      const data = identity.body.data
+      expect(data.authType).toBe('api-key')
+      // The display identity is composite so it can never collide with
+      // `admin` or a member login — even for a key whose label is `admin`.
+      expect(data.login).toBe(`api-key:ci key ${suffix}`)
+      // Introspection is self-knowledge: a `workers:write`-only key is
+      // admitted although it cannot read a single resource listing.
+      expect(data.key.id).toBe(created.body.data.key.id)
+      expect(data.key.label).toBe(`ci key ${suffix}`)
+      expect(data.key.scopes).toEqual(['workers:write'])
+      expect(Date.parse(data.key.createdAt)).not.toBeNaN()
+      expect(Date.parse(data.key.expiresAt)).toBe(Date.parse(expiresAt))
+      // Never secret material, never the management shape's revokedAt, and
+      // never another key's row — the response mentions exactly one key.
+      const serialized = JSON.stringify(identity.body)
+      const tokenHash = createHash('sha256').update(token).digest('hex')
+      expect(serialized).not.toContain(token)
+      expect(serialized).not.toContain(tokenHash)
+      expect(serialized).not.toContain('tokenHash')
+      expect(serialized).not.toContain('token_hash')
+      expect(serialized).not.toContain('revokedAt')
+      expect(serialized).not.toContain(other.body.data.key.id)
+      expect(serialized).not.toContain(`other key ${suffix}`)
+    })
+
+    it('reports lastUsedAt honestly across uses', async () => {
+      const auth = await mintKey('last used probe', ['*'])
+      // The very first introspection predates any completed use.
+      const first = await call('GET', '/api/v1/identity', undefined, auth)
+      expect(first.status).toBe(200)
+      expect(first.body.data.key.lastUsedAt).toBeNull()
+      // Bookkeeping is fire-and-forget; a later introspection reflects the
+      // earlier requests once the write has landed.
+      await expect
+        .poll(
+          async () =>
+            (await call('GET', '/api/v1/identity', undefined, auth)).body.data.key.lastUsedAt,
+          { interval: 50, timeout: 5000 }
+        )
+        .not.toBeNull()
+    })
+
+    it('keeps member surface and non-GET methods refused for keys', async () => {
+      const auth = await mintKey('identity boundary', ['*'])
+      // `/api/v1/identity/workers` classifies as `workers:read` surface by
+      // path segment: broad keys are admitted but hold no team memberships,
+      // so the response is honestly empty; keys without the scope stay out.
+      const memberSurface = await call('GET', '/api/v1/identity/workers', undefined, auth)
+      expect(memberSurface.status).toBe(200)
+      expect(memberSurface.body.data).toEqual({ workers: [], teams: [] })
+      const noWorkers = await mintKey('identity no workers', ['kv:read'])
+      expect((await call('GET', '/api/v1/identity/workers', undefined, noWorkers)).status).toBe(403)
+      expect((await call('POST', '/api/v1/identity', {}, auth)).status).toBe(403)
+      // Garbage and revoked keys keep the exact pre-introspection 401.
+      expect(
+        (
+          await call('GET', '/api/v1/identity', undefined, {
+            authorization: 'Bearer ofk_' + '0'.repeat(48),
+          })
+        ).status
+      ).toBe(401)
+      const doomed = await call('POST', '/api/v1/api-keys', { label: 'doomed', scopes: ['*'] })
+      const doomedAuth = {
+        authorization: `Bearer ${doomed.body.data.key.token}`,
+        'content-type': 'application/json',
+      }
+      expect((await call('GET', '/api/v1/identity', undefined, doomedAuth)).status).toBe(200)
+      expect((await call('DELETE', `/api/v1/api-keys/${doomed.body.data.key.id}`)).status).toBe(200)
+      expect((await call('GET', '/api/v1/identity', undefined, doomedAuth)).status).toBe(401)
+      // Expiry enforcement matches what introspection reports: an expired
+      // key is refused authentication entirely rather than introspected.
+      const expired = await call('POST', '/api/v1/api-keys', {
+        label: 'expired introspectee',
+        scopes: ['*'],
+        expiresAt: new Date(Date.now() - 1000).toISOString(),
+      })
+      expect(
+        (
+          await call('GET', '/api/v1/identity', undefined, {
+            authorization: `Bearer ${expired.body.data.key.token}`,
+          })
+        ).status
+      ).toBe(401)
+    })
   })
 })
