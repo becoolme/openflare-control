@@ -117,6 +117,7 @@ const errRate = computed(() => {
       </div>
     </section>
 
+    <WorkerRelatedContainers :cell="activeCell" :team="worker.teamId" :name="worker.name" :worker-id="worker.workerId" />
     <WorkerDependencies :cell="activeCell" :team="worker.teamId" :name="worker.name" :version="worker.activeVersionId" />
     <WorkerTrafficSeries :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
 
