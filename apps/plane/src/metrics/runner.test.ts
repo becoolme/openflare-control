@@ -24,8 +24,27 @@ let logs: Array<[string, object | undefined]>
 const log = (msg: string, extra?: object) => void logs.push([msg, extra])
 const pool = {} as Pool
 
+/** Fire due timers, then let a round in flight finish: it yields through the
+ * real setImmediate. */
+async function settle() {
+  await vi.advanceTimersByTimeAsync(0)
+  for (let i = 0; i < 200; i++) await new Promise<void>((resolve) => setImmediate(resolve))
+}
+
+/** Advance the clock `ms` in `step` increments, settling rounds after each. */
+async function advance(ms: number, step = 500) {
+  for (let t = 0; t < ms; t += step) {
+    await vi.advanceTimersByTimeAsync(Math.min(step, ms - t))
+    await settle()
+  }
+}
+
 beforeEach(() => {
-  vi.useFakeTimers({ now: 400 * DAY })
+  // setImmediate stays real: rounds yield through it.
+  vi.useFakeTimers({
+    now: 400 * DAY,
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+  })
   dir = mkdtempSync(join(tmpdir(), 'metrics-runner-'))
   store = new MetricsStore(dir, { log: () => {} })
   for (const [name, opts] of Object.entries(bucketDefaults({}))) {
@@ -42,20 +61,22 @@ afterEach(() => {
 })
 
 describe('startMetricsRunner', () => {
-  it('runs once immediately, then every interval', async () => {
+  it('defers the first round past boot, then runs every interval', async () => {
     const runner = startMetricsRunner({ store, pool, intervalMs: 1000, log })
+    expect(maintainSpy).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(0)
     expect(maintainSpy).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(2500)
+    await advance(2500)
     expect(maintainSpy).toHaveBeenCalledTimes(3)
     runner.stop()
-    await vi.advanceTimersByTimeAsync(5000)
+    await advance(5000)
     expect(maintainSpy).toHaveBeenCalledTimes(3)
   })
 
   it('logs one line per round with per-bucket numbers', async () => {
     const runner = startMetricsRunner({ store, pool, intervalMs: 1000, log })
-    await runner.runOnce()
-    runner.stop()
+    await settle()
+    await runner.stop()
     const line = logs.find(([msg]) => msg === 'metrics maintain')
     expect(line).toBeDefined()
     const buckets = (line![1] as { buckets: Record<string, object> }).buckets
@@ -79,20 +100,18 @@ describe('startMetricsRunner', () => {
     let release!: () => void
     const onRound = vi.fn(() => new Promise<void>((resolve) => (release = resolve)))
     const runner = startMetricsRunner({ store, pool, intervalMs: 1000, onRound, log })
-    await vi.advanceTimersByTimeAsync(3500)
+    await advance(3500)
     expect(maintainSpy).toHaveBeenCalledTimes(1)
     release()
-    await vi.advanceTimersByTimeAsync(1000)
+    await advance(1000)
     expect(maintainSpy).toHaveBeenCalledTimes(2)
     runner.stop()
   })
 
   it('keeps running after a round throws', async () => {
-    maintainSpy.mockImplementationOnce(() => {
-      throw new Error('boom')
-    })
+    maintainSpy.mockRejectedValueOnce(new Error('boom'))
     const runner = startMetricsRunner({ store, pool, intervalMs: 1000, log })
-    await vi.advanceTimersByTimeAsync(1000)
+    await advance(1000)
     expect(maintainSpy).toHaveBeenCalledTimes(2)
     expect(
       logs.some(
@@ -110,25 +129,48 @@ describe('startMetricsRunner', () => {
       .mockRejectedValueOnce(new Error('alerts down'))
       .mockResolvedValue(undefined)
     const runner = startMetricsRunner({ store, pool, intervalMs: 1000, onRound, log })
-    await vi.advanceTimersByTimeAsync(1000)
+    await advance(1000)
     expect(onRound).toHaveBeenCalledTimes(2)
+    const failed = logs.filter(([msg]) => msg.endsWith('failed'))
+    expect(failed.map(([msg]) => msg)).toEqual(['metric alerts failed'])
+    expect(JSON.stringify(failed[0]![1])).toContain('alerts down')
     runner.stop()
+  })
+
+  it('stop waits for the round in flight', async () => {
+    let release!: () => void
+    const onRound = vi.fn(() => new Promise<void>((resolve) => (release = resolve)))
+    const runner = startMetricsRunner({ store, pool, intervalMs: 1000, onRound, log })
+    await settle()
+    expect(onRound).toHaveBeenCalledTimes(1)
+    let stopped = false
+    const stopping = runner.stop().then(() => (stopped = true))
+    await settle()
+    expect(stopped).toBe(false)
+    release()
+    await stopping
+    expect(stopped).toBe(true)
   })
 
   it('cleans up series once a day', async () => {
     const runner = startMetricsRunner({ store, pool, intervalMs: H, log })
-    await vi.advanceTimersByTimeAsync(23 * H)
+    await settle()
+    await advance(23 * H, H)
     const flags = () => maintainSpy.mock.calls.map(([, opts]) => opts?.seriesCleanup)
     expect(flags()[0]).toBe(true)
     expect(flags().slice(1)).toEqual(Array(23).fill(false))
-    await vi.advanceTimersByTimeAsync(H)
+    await advance(H, H)
     expect(flags().at(-1)).toBe(true)
     runner.stop()
   })
 
   it('remembers the last cleanup across restarts', async () => {
-    startMetricsRunner({ store, pool, intervalMs: H, log }).stop()
-    startMetricsRunner({ store, pool, intervalMs: H, log }).stop()
+    const first = startMetricsRunner({ store, pool, intervalMs: H, log })
+    await settle()
+    await first.stop()
+    const second = startMetricsRunner({ store, pool, intervalMs: H, log })
+    await settle()
+    await second.stop()
     expect(maintainSpy.mock.calls.map(([, opts]) => opts?.seriesCleanup)).toEqual([true, false])
   })
 })

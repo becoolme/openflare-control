@@ -219,8 +219,8 @@ console.log(
 )
 const server = serve({ fetch: app.fetch, port })
 
-// Rollup and retention for the sqlite metrics store. A round is one
-// synchronous `maintainStore` call, so it blocks the event loop while it runs.
+// Rollup and retention for the sqlite metrics store. The first round runs from
+// a timer after boot, and every round yields to the event loop between steps.
 const metricsMaintainMs = Number(process.env.PLANE_METRICS_MAINTAIN_MS ?? 300_000)
 if (!Number.isSafeInteger(metricsMaintainMs) || metricsMaintainMs < 1000) {
   throw new Error('PLANE_METRICS_MAINTAIN_MS must be an integer >= 1000')
@@ -317,7 +317,7 @@ const shutdown = async (signal: string): Promise<void> => {
   })
   // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
-  metricsRunner.stop()
+  await metricsRunner.stop()
   await pool.end()
   metrics.close()
   process.exit(0)

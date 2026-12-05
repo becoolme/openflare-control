@@ -62,7 +62,7 @@ try {
   // overlap a running plane: WAL plus busy_timeout serialise the writers.
   const metrics = openMetrics(process.env)
   try {
-    const reports = maintainStore(metrics, { seriesCleanup: true })
+    const reports = await maintainStore(metrics, { seriesCleanup: true })
     console.log(
       'openflare-plane metrics: ' +
         reports

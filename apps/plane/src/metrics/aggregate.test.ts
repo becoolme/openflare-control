@@ -172,12 +172,12 @@ describe('metricsAggregateFromStore', () => {
     )
   })
 
-  it('stays equal when the window crosses the 5m rollup watermark', () => {
+  it('stays equal when the window crosses the 5m rollup watermark', async () => {
     const list = reports(NOW - 50 * MIN)
     const rolledBefore = NOW - 20 * MIN
     now = rolledBefore
     for (const r of list.filter((r) => r.sampledAtMs < rolledBefore)) ingestCellReport(store, r)
-    const [rolled] = maintainStore(store).filter((r) => r.bucket === 'worker')
+    const [rolled] = (await maintainStore(store)).filter((r) => r.bucket === 'worker')
     expect(rolled?.rolled5m).toBeGreaterThan(0)
     now = NOW
     for (const r of list.filter((r) => r.sampledAtMs >= rolledBefore)) ingestCellReport(store, r)

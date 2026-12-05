@@ -59,6 +59,9 @@ const TIER_1H: Tier = {
     join samples_5m s on s.series_id = g.series_id and s.ts = g.last_ts`,
 }
 
+/** Let queued I/O and timers run: a round must never hold the event loop. */
+const yieldToLoop = () => new Promise<void>((resolve) => setImmediate(resolve))
+
 const alignDown = (ts: number, size: number) => Math.floor(ts / size) * size
 const alignUp = (ts: number, size: number) => Math.ceil(ts / size) * size
 
@@ -96,14 +99,18 @@ function transaction<T>(db: DatabaseSync, fn: () => T): T {
  * A late-data recompute never reaches below `floor`: the source rows there
  * may already be deleted, and rolling them again would drop data.
  *
+ * The round yields between chunks, so a write can lower the late-data marker
+ * in between; each chunk re-reads the marker inside its transaction and keeps
+ * any such value, so that window is recomputed by a later round.
+ *
  * Returns the rows written and the lowest window rewritten (or null).
  */
-function rollTier(
+async function rollTier(
   db: DatabaseSync,
   tier: Tier,
   end: number,
   floor: number
-): { rows: number; lowest: number | null } {
+): Promise<{ rows: number; lowest: number | null }> {
   const watermark = getMeta(db, tier.watermark) ?? 0
   const dirty = getMeta(db, tier.dirty)
   let cursor = watermark
@@ -117,6 +124,9 @@ function rollTier(
   )
   let rows = 0
   let lowest: number | null = null
+  /** The marker as this loop last left it, and the lowest one written by others. */
+  let marker = dirty
+  let concurrent: number | null = null
   do {
     const next = (nextSource.get(cursor, end) as { ts: number | null }).ts
     // Nothing left to roll: settle the watermark at `end` (never move it back).
@@ -127,23 +137,35 @@ function rollTier(
         rows += Number(insert.run(from, to).changes)
         lowest ??= from
       }
+      const current = getMeta(db, tier.dirty)
+      if (current !== null && current !== marker) {
+        concurrent = Math.min(concurrent ?? current, current)
+      }
       // While recomputing below the watermark, the marker tracks progress.
-      setMeta(db, tier.dirty, to < watermark ? to : null)
+      const progress = to < watermark ? to : null
+      marker =
+        progress === null
+          ? concurrent
+          : concurrent === null
+            ? progress
+            : Math.min(progress, concurrent)
+      setMeta(db, tier.dirty, marker)
       setMeta(db, tier.watermark, Math.max(watermark, to))
     })
     cursor = to
+    if (cursor < end) await yieldToLoop()
   } while (cursor < end)
   return { rows, lowest }
 }
 
 /** Delete matching rows `batch` at a time, oldest first, each batch its own transaction. */
-function deleteBatched(
+async function deleteBatched(
   db: DatabaseSync,
   table: string,
   where: string,
   params: number[],
   batch: number
-): number {
+): Promise<number> {
   const stmt = db.prepare(
     `delete from ${table} where (series_id, ts) in
        (select series_id, ts from ${table} where ${where} order by ts limit ?)`
@@ -153,6 +175,7 @@ function deleteBatched(
     const n = transaction(db, () => Number(stmt.run(...params, batch).changes))
     total += n
     if (n < batch) return total
+    await yieldToLoop()
   }
 }
 
@@ -167,12 +190,12 @@ function reclaim(db: DatabaseSync): void {
   db.prepare('pragma wal_checkpoint(TRUNCATE)').get()
 }
 
-function maintainBucket(
+async function maintainBucket(
   name: BucketName,
   h: BucketHandle,
   batch: number,
   seriesCleanup: boolean
-): BucketMaintainReport {
+): Promise<BucketMaintainReport> {
   const { db, opts } = h
   const now = h.now()
   const rawCutoff = now - opts.retention.rawHours * H
@@ -180,21 +203,23 @@ function maintainBucket(
   const hourCutoff = now - opts.retention.hourDays * D
 
   // 1. Rollups. 1h only rolls hours whose 5m windows are all rolled.
-  const five = rollTier(db, TIER_5M, alignDown(now, FIVE_MIN), alignUp(rawCutoff, FIVE_MIN))
+  const five = await rollTier(db, TIER_5M, alignDown(now, FIVE_MIN), alignUp(rawCutoff, FIVE_MIN))
   const rolled1h = getMeta(db, TIER_1H.watermark)
   if (five.lowest !== null && rolled1h !== null && five.lowest < rolled1h) {
     const dirty = getMeta(db, TIER_1H.dirty)
     setMeta(db, TIER_1H.dirty, Math.min(dirty ?? five.lowest, five.lowest))
   }
   const rolled5m = getMeta(db, TIER_5M.watermark) ?? 0
-  const hour = rollTier(db, TIER_1H, alignDown(rolled5m, H), alignUp(fiveCutoff, H))
+  await yieldToLoop()
+  const hour = await rollTier(db, TIER_1H, alignDown(rolled5m, H), alignUp(fiveCutoff, H))
+  await yieldToLoop()
 
   // 2. Retention: a tier only loses rows the next tier up has already absorbed.
   const w5m = getMeta(db, TIER_5M.watermark) ?? 0
   const w1h = getMeta(db, TIER_1H.watermark) ?? 0
-  let deleted = deleteBatched(db, 'samples_raw', 'ts < ?', [Math.min(rawCutoff, w5m)], batch)
-  deleted += deleteBatched(db, 'samples_5m', 'ts < ?', [Math.min(fiveCutoff, w1h)], batch)
-  deleted += deleteBatched(db, 'samples_1h', 'ts < ?', [hourCutoff], batch)
+  let deleted = await deleteBatched(db, 'samples_raw', 'ts < ?', [Math.min(rawCutoff, w5m)], batch)
+  deleted += await deleteBatched(db, 'samples_5m', 'ts < ?', [Math.min(fiveCutoff, w1h)], batch)
+  deleted += await deleteBatched(db, 'samples_1h', 'ts < ?', [hourCutoff], batch)
 
   // 3. Series without samples in any tier, and dedupe keys past raw retention.
   let seriesDeleted = 0
@@ -218,6 +243,7 @@ function maintainBucket(
     for (;;) {
       const n = transaction(db, () => Number(stmt.run(rawCutoff, batch).changes))
       if (n < batch) break
+      await yieldToLoop()
     }
   }
 
@@ -241,6 +267,7 @@ function maintainBucket(
         trimmedForSize = true
         reclaim(db)
         bytes = dbBytes(db)
+        await yieldToLoop()
       }
     }
     h.log('metrics db over maxBytes: trimmed oldest samples', {
@@ -266,17 +293,21 @@ function maintainBucket(
  * optional series cleanup, space reclaim and the maxBytes backstop.
  *
  * A bucket that throws is logged and skipped (it has no report), so one bad
- * db cannot starve the others. */
-export function maintainStore(
+ * db cannot starve the others.
+ *
+ * node:sqlite is synchronous, so the round yields to the event loop between
+ * rollup chunks, delete batches and buckets; each step is its own transaction. */
+export async function maintainStore(
   store: MetricsStore,
   opts: { batch?: number; seriesCleanup?: boolean } = {}
-): BucketMaintainReport[] {
+): Promise<BucketMaintainReport[]> {
   const batch = opts.batch ?? DEFAULT_BATCH
   const reports: BucketMaintainReport[] = []
-  for (const name of store.bucketNames()) {
+  for (const [i, name] of store.bucketNames().entries()) {
+    if (i > 0) await yieldToLoop()
     const h = store.bucketHandle(name)
     try {
-      reports.push(maintainBucket(name, h, batch, opts.seriesCleanup ?? false))
+      reports.push(await maintainBucket(name, h, batch, opts.seriesCleanup ?? false))
     } catch (err) {
       h.log('metrics maintain failed for bucket', {
         bucket: name,

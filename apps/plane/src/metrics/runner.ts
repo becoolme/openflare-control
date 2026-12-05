@@ -36,26 +36,27 @@ function writeStamp(store: MetricsStore, ms: number): void {
 }
 
 /**
- * Run `maintainStore` now and then every `intervalMs`.
+ * Run `maintainStore` shortly after boot and then every `intervalMs`.
  *
- * `maintainStore` is synchronous (node:sqlite), so a round blocks the event
- * loop for its whole duration; keep each round to exactly one call. A round
- * that throws is logged and the next one runs as scheduled.
+ * The first round is deferred to a timer so it never runs during startup, and
+ * a round yields to the event loop between its steps. Only one round runs at a
+ * time: a tick that finds one in flight is skipped. A round that throws is
+ * logged and the next one runs as scheduled. `stop` resolves once the round in
+ * flight (if any) has finished, so the store can be closed after it.
  */
 export function startMetricsRunner(deps: MetricsRunnerDeps): {
-  stop(): void
+  stop(): Promise<void>
   runOnce(): Promise<void>
 } {
-  let running = false
+  let current: Promise<void> | null = null
 
-  const runOnce = async (): Promise<void> => {
-    if (running) return
-    running = true
+  const round = async (): Promise<void> => {
+    let reports: BucketMaintainReport[]
     try {
       const now = Date.now()
       const last = readStamp(deps.store)
       const seriesCleanup = last === null || now - last >= DAY_MS
-      const reports = maintainStore(deps.store, { seriesCleanup })
+      reports = await maintainStore(deps.store, { seriesCleanup })
       if (seriesCleanup) writeStamp(deps.store, now)
       deps.log('metrics maintain', {
         buckets: Object.fromEntries(
@@ -65,18 +66,39 @@ export function startMetricsRunner(deps: MetricsRunnerDeps): {
           ])
         ),
       })
-      await deps.onRound?.(reports)
     } catch (err) {
       deps.log('metrics maintain failed', {
         error: err instanceof Error ? err.message : String(err),
       })
-    } finally {
-      running = false
+      return
+    }
+    try {
+      await deps.onRound?.(reports)
+    } catch (err) {
+      deps.log('metric alerts failed', {
+        error: err instanceof Error ? err.message : String(err),
+      })
     }
   }
 
-  void runOnce()
+  const runOnce = (): Promise<void> => {
+    if (current) return current
+    current = round().finally(() => {
+      current = null
+    })
+    return current
+  }
+
+  const first = setTimeout(() => void runOnce(), 0)
+  first.unref()
   const timer = setInterval(() => void runOnce(), deps.intervalMs)
   timer.unref()
-  return { stop: () => clearInterval(timer), runOnce }
+  return {
+    stop: async () => {
+      clearTimeout(first)
+      clearInterval(timer)
+      await current
+    },
+    runOnce,
+  }
 }

@@ -74,7 +74,7 @@ const rolled = (table: 'samples_5m' | 'samples_1h') =>
 const count = (table: string) => select<{ n: number }>(`select count(*) as n from ${table}`)[0]!.n
 
 describe('maintainStore', () => {
-  it('rolls raw into 5m and 1h', () => {
+  it('rolls raw into 5m and 1h', async () => {
     const base = START - 2 * H
     store.write('worker', [
       gauge(base, 1),
@@ -85,7 +85,7 @@ describe('maintainStore', () => {
       counter(base + 4 * MIN, 3),
       counter(base + 30 * MIN, 7),
     ])
-    const [report] = maintainStore(store)
+    const [report] = await maintainStore(store)
     expect(report).toMatchObject({ bucket: 'worker', rolled5m: 4, rolled1h: 2, deleted: 0 })
     expect(meta('rolled_5m')).toBe(START)
     expect(meta('rolled_1h')).toBe(START)
@@ -108,7 +108,7 @@ describe('maintainStore', () => {
     ])
   })
 
-  it('leaves coarse-tier query results unchanged', () => {
+  it('leaves coarse-tier query results unchanged', async () => {
     for (let m = 0; m < 3 * 60; m++) {
       store.write('worker', [
         gauge(START - 3 * H + m * MIN, m % 11),
@@ -127,71 +127,71 @@ describe('maintainStore', () => {
         })
         .map((s) => ({ ...s, points: s.points.map(({ t, v }) => ({ t, v })) }))
     const before = [q(), q('min'), q('max'), q('last'), q('sum')]
-    maintainStore(store)
+    await maintainStore(store)
     expect([q(), q('min'), q('max'), q('last'), q('sum')]).toEqual(before)
   })
 
-  it('rerun is idempotent', () => {
+  it('rerun is idempotent', async () => {
     for (let m = 0; m < 120; m++) store.write('worker', [gauge(START - 3 * H + m * MIN, m)])
-    maintainStore(store)
+    await maintainStore(store)
     const first = { fives: rolled('samples_5m'), hours: rolled('samples_1h') }
-    const [again] = maintainStore(store)
+    const [again] = await maintainStore(store)
     expect(again).toMatchObject({ rolled5m: 0, rolled1h: 0 })
     expect({ fives: rolled('samples_5m'), hours: rolled('samples_1h') }).toEqual(first)
   })
 
-  it('late sample recomputes its window', () => {
+  it('late sample recomputes its window', async () => {
     const base = START - 2 * H
     store.write('worker', [counter(base + MIN, 4)])
-    maintainStore(store)
+    await maintainStore(store)
     expect(rolled('samples_5m')[0]).toMatchObject({ ts: base, sum: 4, count: 1 })
 
     now += 10 * MIN
     store.write('worker', [counter(base + 3 * MIN, 6)])
     expect(meta('dirty_5m_min')).toBe(base + 3 * MIN)
     expect(meta('dirty_1h_min')).toBeUndefined()
-    maintainStore(store)
+    await maintainStore(store)
     expect(rolled('samples_5m')[0]).toMatchObject({ ts: base, sum: 10, count: 2, last: 6 })
     expect(rolled('samples_1h')[0]).toMatchObject({ ts: base, sum: 10, count: 2 })
     expect(meta('dirty_5m_min')).toBeUndefined()
     expect(meta('dirty_1h_min')).toBeUndefined()
   })
 
-  it('ignores a late sample older than raw retention', () => {
+  it('ignores a late sample older than raw retention', async () => {
     // 48h of minutely data rolled, then a sample from 3 days ago shows up.
     for (let m = 0; m < 47 * 60; m++) store.write('worker', [counter(START - 47 * H + m * MIN, 1)])
-    maintainStore(store)
+    await maintainStore(store)
     now += 5 * MIN
     store.write('worker', [counter(START - 3 * D, 1)])
     expect(meta('dirty_5m_min')).toBeUndefined()
     expect(meta('dirty_1h_min')).toBeUndefined()
-    const [report] = maintainStore(store)
+    const [report] = await maintainStore(store)
     expect(report).toMatchObject({ rolled5m: 0, rolled1h: 0 })
     expect(meta('dirty_5m_min')).toBeUndefined()
     expect(meta('dirty_1h_min')).toBeUndefined()
   })
 
-  it('a late sample inside raw retention recomputes only from its window', () => {
+  it('a late sample inside raw retention recomputes only from its window', async () => {
     for (let m = 0; m < 47 * 60; m++) store.write('worker', [counter(START - 47 * H + m * MIN, 1)])
-    maintainStore(store)
+    await maintainStore(store)
     now += 5 * MIN
     store.write('worker', [counter(START - 2 * H + MIN, 1)])
-    const [report] = maintainStore(store)
+    const [report] = await maintainStore(store)
     // The 24 windows from the late one up to START (the newly closed one is empty), 2 hours.
     expect(report).toMatchObject({ rolled5m: 24, rolled1h: 2 })
     expect(meta('dirty_5m_min')).toBeUndefined()
     expect(meta('dirty_1h_min')).toBeUndefined()
   })
 
-  it('catches up after downtime', () => {
+  it('catches up after downtime', async () => {
     store.write('worker', [gauge(START - MIN, 1)])
-    maintainStore(store)
+    await maintainStore(store)
     expect(meta('rolled_5m')).toBe(START)
 
     // Six hours pass with writes but no maintenance.
     for (let m = 0; m < 6 * 60; m++) store.write('worker', [counter(START + m * MIN, 1)])
     now = START + 6 * H
-    const [report] = maintainStore(store)
+    const [report] = await maintainStore(store)
     expect(report!.rolled5m).toBe(72)
     expect(report!.deleted).toBe(0)
     expect(meta('rolled_5m')).toBe(now)
@@ -204,12 +204,12 @@ describe('maintainStore', () => {
     expect(count('samples_raw')).toBe(1 + 6 * 60)
   })
 
-  it('catches up after downtime longer than raw retention without losing unrolled raw', () => {
+  it('catches up after downtime longer than raw retention without losing unrolled raw', async () => {
     store.close()
     open(opts({ retention: { rawHours: 1, fiveMinDays: 30, hourDays: 365 } }))
     for (let m = 0; m < 6 * 60; m++) store.write('worker', [counter(START + m * MIN, 1)])
     now = START + 6 * H
-    const [report] = maintainStore(store)
+    const [report] = await maintainStore(store)
     expect(report!.rolled5m).toBe(72)
     // Raw older than 1h (and already rolled) is gone; every window kept its full sum.
     const { total } = select<{ total: number }>('select sum(sum) as total from samples_5m')[0]!
@@ -218,26 +218,26 @@ describe('maintainStore', () => {
     expect(report!.deleted).toBe(5 * 60)
   })
 
-  it('resumes from watermark', () => {
+  it('resumes from watermark', async () => {
     for (let m = 0; m < 4 * 60; m++) {
       store.write('worker', [
         gauge(START - 4 * H + m * MIN, m % 7),
         counter(START - 4 * H + m * MIN, 1),
       ])
     }
-    maintainStore(store)
+    await maintainStore(store)
     const full = { fives: rolled('samples_5m'), hours: rolled('samples_1h') }
 
     // Crash half way: rows past the watermark were written but it never advanced.
     store.close()
     exec("update meta set value = ? where key = 'rolled_5m'", String(START - 2 * H - 25 * MIN))
     open()
-    maintainStore(store)
+    await maintainStore(store)
     expect({ fives: rolled('samples_5m'), hours: rolled('samples_1h') }).toEqual(full)
     expect(meta('rolled_5m')).toBe(START)
   })
 
-  it('deletes only rolled data', () => {
+  it('deletes only rolled data', async () => {
     store.close()
     open(opts({ retention: { rawHours: 0, fiveMinDays: 30, hourDays: 365 } }))
     now = START + 2 * MIN
@@ -246,70 +246,70 @@ describe('maintainStore', () => {
       counter(START - 3 * MIN, 1),
       counter(START + MIN, 1),
     ])
-    const [report] = maintainStore(store)
+    const [report] = await maintainStore(store)
     expect(meta('rolled_5m')).toBe(START)
     expect(report!.deleted).toBe(2)
     expect(select<{ ts: number }>('select ts from samples_raw')).toEqual([{ ts: START + MIN }])
   })
 
-  it('never deletes raw past the watermark even when retention has expired', () => {
+  it('never deletes raw past the watermark even when retention has expired', async () => {
     store.close()
     open(opts({ retention: { rawHours: 0, fiveMinDays: 0, hourDays: 365 } }))
     store.write('worker', [counter(START - 7 * MIN, 1), counter(START - 3 * MIN, 1)])
     exec("insert into meta (key, value) values ('rolled_5m', ?)", String(START - 5 * MIN))
     exec("insert into meta (key, value) values ('rolled_1h', ?)", String(START - H))
     now = START - MIN // the window at START - 5m is not closed yet
-    maintainStore(store)
+    await maintainStore(store)
     expect(select<{ ts: number }>('select ts from samples_raw')).toEqual([{ ts: START - 3 * MIN }])
   })
 
-  it('batches deletes', () => {
+  it('batches deletes', async () => {
     store.close()
     open(opts({ retention: { rawHours: 0, fiveMinDays: 30, hourDays: 365 } }))
     for (let i = 0; i < 10; i++) store.write('worker', [counter(START - H + i * MIN, 1)])
-    const [report] = maintainStore(store, { batch: 3 })
+    const [report] = await maintainStore(store, { batch: 3 })
     expect(report!.deleted).toBe(10)
     expect(count('samples_raw')).toBe(0)
   })
 
-  it('expires 5m and 1h rows by retention', () => {
+  it('expires 5m and 1h rows by retention', async () => {
     store.close()
     open(opts({ retention: { rawHours: 1, fiveMinDays: 1, hourDays: 2 } }))
     store.write('worker', [counter(START - 3 * D, 1), counter(START - 36 * H, 1)])
-    const [report] = maintainStore(store)
+    const [report] = await maintainStore(store)
     // raw: both; 5m: both windows; 1h: only the one older than 2d.
     expect(report!.deleted).toBe(2 + 2 + 1)
     expect(rolled('samples_1h').map((r) => r.ts)).toEqual([START - 36 * H])
   })
 
-  it('a failing bucket is logged and does not stop the others', () => {
+  it('a failing bucket is logged and does not stop the others', async () => {
     store.registerBucket('tenant', opts({ overflowLabel: 'tenant_id' }))
     store.bucketHandle('worker').db.exec('drop table samples_raw')
-    const reports = maintainStore(store)
+    const reports = await maintainStore(store)
     expect(reports.map((r) => r.bucket)).toEqual(['tenant'])
     expect(logs).toContain('metrics maintain failed for bucket')
   })
 
-  it('does nothing on an empty store', () => {
-    const [report] = maintainStore(store)
+  it('does nothing on an empty store', async () => {
+    const [report] = await maintainStore(store)
     expect(report).toMatchObject({ rolled5m: 0, rolled1h: 0, deleted: 0, trimmedForSize: false })
     expect(report!.bytes).toBeGreaterThan(0)
     expect(meta('rolled_5m')).toBe(START)
     expect(meta('rolled_1h')).toBe(START)
   })
 
-  it('series cleanup drops empty series and old ingested keys', () => {
+  it('series cleanup drops empty series and old ingested keys', async () => {
     store.write('worker', [counter(START - 3 * D, 1, { worker_id: 'old' })], { dedupeKey: 'k-old' })
     store.write('worker', [counter(START - MIN, 1, { worker_id: 'new' })], { dedupeKey: 'k-new' })
     store.close()
     exec("update ingested set ts = ? where key = 'k-old'", START - 3 * D)
     open(opts({ retention: { rawHours: 1, fiveMinDays: 1, hourDays: 1 } }))
 
-    const [without] = maintainStore(store)
+    const [without] = await maintainStore(store)
     expect(without!.seriesDeleted).toBe(0)
     expect(count('series')).toBe(2)
 
-    const [report] = maintainStore(store, { seriesCleanup: true })
+    const [report] = await maintainStore(store, { seriesCleanup: true })
     expect(report!.seriesDeleted).toBe(1)
     expect(select<{ labels: string }>('select labels from series')).toEqual([
       { labels: '{"worker_id":"new"}' },
@@ -317,13 +317,13 @@ describe('maintainStore', () => {
     expect(select<{ key: string }>('select key from ingested')).toEqual([{ key: 'k-new' }])
   })
 
-  it('maxBytes trims oldest raw first', () => {
+  it('maxBytes trims oldest raw first', async () => {
     const points: Point[] = []
     for (let i = 0; i < 20_000; i++) {
       points.push(counter(START - 40 * H + i * 6_000, i, { worker_id: `w${i % 20}` }))
     }
     store.write('worker', points)
-    const [before] = maintainStore(store)
+    const [before] = await maintainStore(store)
     expect(before!.trimmedForSize).toBe(false)
     const rawBefore = count('samples_raw')
     const fivesBefore = count('samples_5m')
@@ -331,7 +331,7 @@ describe('maintainStore', () => {
     store.close()
     const maxBytes = Math.floor(before!.bytes * 0.8)
     open(opts({ maxBytes }))
-    const [report] = maintainStore(store, { batch: 500 })
+    const [report] = await maintainStore(store, { batch: 500 })
     expect(report!.trimmedForSize).toBe(true)
     expect(report!.bytes).toBeLessThanOrEqual(maxBytes)
     expect(count('samples_raw')).toBeLessThan(rawBefore)
@@ -341,5 +341,67 @@ describe('maintainStore', () => {
     const { newest } = select<{ newest: number }>('select max(ts) as newest from samples_raw')[0]!
     expect(newest).toBe(START - 40 * H + 19_999 * 6_000)
     expect(logs.some((l) => l.includes('maxBytes'))).toBe(true)
+  })
+
+  it('yields to the event loop between chunks', async () => {
+    // Twelve hours of raw: twelve 1h rollup chunks for the 5m tier.
+    for (let m = 0; m < 12 * 60; m++) {
+      store.write('worker', [
+        counter(START - 12 * H + m * MIN, 1),
+        gauge(START - 12 * H + m * MIN, m),
+      ])
+    }
+    let done = false
+    let ticks = 0
+    const tick = () => {
+      if (done) return
+      ticks++
+      setImmediate(tick)
+    }
+    setImmediate(tick)
+    const round = maintainStore(store).then((r) => {
+      done = true
+      return r
+    })
+    const [report] = await round
+    expect(report!.rolled5m).toBe(2 * 12 * 12)
+    expect(ticks).toBeGreaterThanOrEqual(12)
+  })
+
+  it('keeps a late-data marker written while a round is recomputing', async () => {
+    for (let m = 0; m < 6 * 60; m++) store.write('worker', [counter(START - 6 * H + m * MIN, 1)])
+    await maintainStore(store)
+    now += 5 * MIN
+    // A late sample 6h back: the next round recomputes six 1h chunks.
+    store.write('worker', [counter(START - 6 * H + 2 * MIN, 1)])
+    expect(meta('dirty_5m_min')).toBe(START - 6 * H + 2 * MIN)
+
+    // Once the first recompute chunk is committed, another late sample lands
+    // in the window that chunk already rebuilt.
+    let wrote = false
+    const lateWrite = () => {
+      const marker = store
+        .bucketHandle('worker')
+        .db.prepare("select value from meta where key = 'dirty_5m_min'")
+        .get() as { value: string } | undefined
+      if (marker && Number(marker.value) >= START - 5 * H) {
+        store.write('worker', [counter(START - 6 * H + 3 * MIN, 1)])
+        wrote = true
+        return
+      }
+      setImmediate(lateWrite)
+    }
+    setImmediate(lateWrite)
+    await maintainStore(store)
+    expect(wrote).toBe(true)
+    expect(meta('dirty_5m_min')).toBe(START - 6 * H + 3 * MIN)
+
+    await maintainStore(store)
+    const [first] = select<{ sum: number }>(
+      'select sum from samples_5m where ts = ?',
+      START - 6 * H
+    )
+    expect(first!.sum).toBe(5 + 2)
+    expect(meta('dirty_5m_min')).toBeUndefined()
   })
 })
