@@ -17,10 +17,14 @@ watch(
     rows.value = []
     if (!cell || !(has('containers') || has('standaloneContainers'))) return
     try {
-      const res = await consoleApi<{ containers: ContainerListRow[] }>(`/api/v1/cells/${encodeURIComponent(cell)}/containers`)
+      const res = await consoleApi<{ containers: ContainerListRow[] }>(
+        `/api/v1/cells/${encodeURIComponent(cell)}/containers`
+      )
       if (cell !== props.cell || name !== props.name) return
       rows.value = (res.containers ?? []).filter((r) =>
-        isStandaloneRow(r) ? r.teamId === team && r.workerName === name : r.workerId === props.workerId
+        isStandaloneRow(r)
+          ? r.teamId === team && r.workerName === name
+          : r.workerId === props.workerId
       )
     } catch {
       rows.value = []
@@ -32,13 +36,40 @@ watch(
 
 <template>
   <section v-if="rows.length" class="card" style="padding: 16px" data-related-containers>
-    <div class="ch-h"><span class="t">Related containers</span><NuxtLink to="/containers" class="muted" style="font-size: 12.5px">all containers →</NuxtLink></div>
-    <div v-for="r in rows" :key="isStandaloneRow(r) ? `s:${r.name}` : `w:${r.className}`" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
-      <NuxtLink v-if="isStandaloneRow(r)" :to="standalonePath(r)" class="mono" style="color: inherit"><UiIcon name="layers" :size="12" /> {{ r.name }}</NuxtLink>
-      <NuxtLink v-else :to="containerPath(r)" class="mono" style="color: inherit"><UiIcon name="layers" :size="12" /> {{ r.className }}</NuxtLink>
+    <div class="ch-h"
+      ><span class="t">Related containers</span
+      ><NuxtLink to="/containers" class="muted" style="font-size: 12.5px"
+        >all containers →</NuxtLink
+      ></div
+    >
+    <div
+      v-for="r in rows"
+      :key="isStandaloneRow(r) ? `s:${r.name}` : `w:${r.className}`"
+      style="
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 4px 0;
+        font-size: 13px;
+      "
+    >
+      <NuxtLink
+        v-if="isStandaloneRow(r)"
+        :to="standalonePath(r)"
+        class="mono"
+        style="color: inherit"
+        ><UiIcon name="layers" :size="12" /> {{ r.name }}</NuxtLink
+      >
+      <NuxtLink v-else :to="containerPath(r)" class="mono" style="color: inherit"
+        ><UiIcon name="layers" :size="12" /> {{ r.className }}</NuxtLink
+      >
       <span style="display: flex; gap: 6px">
-        <UiBadge :tone="isStandaloneRow(r) ? 'vio' : 'info'">{{ isStandaloneRow(r) ? 'standalone' : 'worker' }}</UiBadge>
-        <UiBadge v-if="isStandaloneRow(r)" :tone="containerStatusTone(r.status)" dot>{{ r.status }}</UiBadge>
+        <UiBadge :tone="isStandaloneRow(r) ? 'vio' : 'info'">{{
+          isStandaloneRow(r) ? 'standalone' : 'worker'
+        }}</UiBadge>
+        <UiBadge v-if="isStandaloneRow(r)" :tone="containerStatusTone(r.status)" dot>{{
+          r.status
+        }}</UiBadge>
       </span>
     </div>
   </section>

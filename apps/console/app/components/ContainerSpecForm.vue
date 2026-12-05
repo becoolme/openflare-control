@@ -44,28 +44,85 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
   <div class="csf">
     <section class="card csf-sec">
       <div class="ch-h"><span class="t">Image</span></div>
-      <label class="csf-f">Image reference
-        <input v-model="spec.image" class="inp mono" placeholder="ghcr.io/acme/api:1.4 or …@sha256:…" aria-label="Image reference" spellcheck="false" />
-        <span class="csf-hint">Tags are resolved to a digest at deploy time; the digest is what runs.</span>
+      <label class="csf-f"
+        >Image reference
+        <input
+          v-model="spec.image"
+          class="inp mono"
+          placeholder="ghcr.io/acme/api:1.4 or …@sha256:…"
+          aria-label="Image reference"
+          spellcheck="false"
+        />
+        <span class="csf-hint"
+          >Tags are resolved to a digest at deploy time; the digest is what runs.</span
+        >
       </label>
-      <label class="csf-f">Registry credential <span class="dim">(optional)</span>
-        <input v-model="spec.imageCredentialRef" class="inp mono" placeholder="credential ref, e.g. ghcr-pull" aria-label="Registry credential" />
+      <label class="csf-f"
+        >Registry credential <span class="dim">(optional)</span>
+        <input
+          v-model="spec.imageCredentialRef"
+          class="inp mono"
+          placeholder="credential ref, e.g. ghcr-pull"
+          aria-label="Registry credential"
+        />
       </label>
       <div class="csf-row">
-        <label class="csf-f">Command <span class="dim">(optional)</span><input v-model="spec.command" class="inp mono" placeholder="image default" aria-label="Command" /></label>
-        <label class="csf-f">Args <span class="dim">(optional)</span><input v-model="spec.args" class="inp mono" placeholder="image default" aria-label="Args" /></label>
+        <label class="csf-f"
+          >Command <span class="dim">(optional)</span
+          ><input
+            v-model="spec.command"
+            class="inp mono"
+            placeholder="image default"
+            aria-label="Command"
+        /></label>
+        <label class="csf-f"
+          >Args <span class="dim">(optional)</span
+          ><input
+            v-model="spec.args"
+            class="inp mono"
+            placeholder="image default"
+            aria-label="Args"
+        /></label>
       </div>
     </section>
 
     <section class="card csf-sec">
-      <div class="ch-h"><span class="t">Ports</span><span class="muted" style="font-size: 12px">HTTP only · up to 16</span></div>
+      <div class="ch-h"
+        ><span class="t">Ports</span
+        ><span class="muted" style="font-size: 12px">HTTP only · up to 16</span></div
+      >
       <div v-for="(p, i) in spec.ports" :key="i" class="csf-row csf-port" data-port-row>
-        <label class="csf-f">Name<input v-model="p.name" class="inp mono" :aria-label="`Port ${i + 1} name`" /></label>
-        <label class="csf-f">Container port<input :value="p.containerPort ?? ''" class="inp mono" inputmode="numeric" :aria-label="`Port ${i + 1} number`" @input="setPort(i, ($event.target as HTMLInputElement).value)" /></label>
+        <label class="csf-f"
+          >Name<input v-model="p.name" class="inp mono" :aria-label="`Port ${i + 1} name`"
+        /></label>
+        <label class="csf-f"
+          >Container port<input
+            :value="p.containerPort ?? ''"
+            class="inp mono"
+            inputmode="numeric"
+            :aria-label="`Port ${i + 1} number`"
+            @input="setPort(i, ($event.target as HTMLInputElement).value)"
+        /></label>
         <span class="csf-proto mono dim">http</span>
-        <UiButton variant="secondary" size="sm" type="button" :disabled="spec.ports.length <= 1" @click="removePort(i)">Remove</UiButton>
+        <UiButton
+          variant="secondary"
+          size="sm"
+          type="button"
+          :disabled="spec.ports.length <= 1"
+          @click="removePort(i)"
+          >Remove</UiButton
+        >
       </div>
-      <div><UiButton variant="secondary" size="sm" type="button" :disabled="spec.ports.length >= 16" @click="addPort"><UiIcon name="plus" :size="12" />Add port</UiButton></div>
+      <div
+        ><UiButton
+          variant="secondary"
+          size="sm"
+          type="button"
+          :disabled="spec.ports.length >= 16"
+          @click="addPort"
+          ><UiIcon name="plus" :size="12" />Add port</UiButton
+        ></div
+      >
     </section>
 
     <section class="card csf-sec">
@@ -95,13 +152,28 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           <span class="mono sm">{{ containerInstanceLabel(currentInstance) }}</span>
         </button>
       </div>
-      <p class="csf-hint">Disk is a quota only where the host filesystem supports it; elsewhere it is not enforced.</p>
+      <p class="csf-hint"
+        >Disk is a quota only where the host filesystem supports it; elsewhere it is not
+        enforced.</p
+      >
       <div class="csf-row">
-        <label class="csf-f">Replicas
-          <input v-model.number="spec.replicas" class="inp mono" type="number" min="1" max="8" :disabled="volumeCount > 0" aria-label="Replicas" />
-          <span v-if="volumeCount > 0" class="csf-hint">Fixed at 1 — a container with volumes runs one replica.</span>
+        <label class="csf-f"
+          >Replicas
+          <input
+            v-model.number="spec.replicas"
+            class="inp mono"
+            type="number"
+            min="1"
+            max="8"
+            :disabled="volumeCount > 0"
+            aria-label="Replicas"
+          />
+          <span v-if="volumeCount > 0" class="csf-hint"
+            >Fixed at 1 — a container with volumes runs one replica.</span
+          >
         </label>
-        <label class="csf-f">Restart policy
+        <label class="csf-f"
+          >Restart policy
           <UiSelect v-model="spec.restartPolicy" aria-label="Restart policy">
             <option value="always">Always</option>
             <option value="onFailure">On failure</option>
@@ -109,37 +181,86 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
         </label>
       </div>
       <label class="csf-check">
-        <input v-model="spec.readonlyRootfs" type="checkbox" aria-label="Read-only root filesystem" />
-        <span><b>Read-only root filesystem</b> <UiBadge tone="ok">recommended</UiBadge><br /><span class="muted sm">Writes go to volumes or the <code>/tmp</code> tmpfs. Turn off only for images that must write elsewhere.</span></span>
+        <input
+          v-model="spec.readonlyRootfs"
+          type="checkbox"
+          aria-label="Read-only root filesystem"
+        />
+        <span
+          ><b>Read-only root filesystem</b> <UiBadge tone="ok">recommended</UiBadge><br /><span
+            class="muted sm"
+            >Writes go to volumes or the <code>/tmp</code> tmpfs. Turn off only for images that must
+            write elsewhere.</span
+          ></span
+        >
       </label>
     </section>
 
     <section class="card csf-sec">
       <div class="ch-h"><span class="t">Health check</span></div>
       <label class="csf-check">
-        <input v-model="spec.healthCheck.enabled" type="checkbox" aria-label="Enable health check" />
+        <input
+          v-model="spec.healthCheck.enabled"
+          type="checkbox"
+          aria-label="Enable health check"
+        />
         <span>Probe the container and replace replicas that stay unhealthy</span>
       </label>
       <template v-if="spec.healthCheck.enabled">
         <div class="csf-row">
-          <label class="csf-f">Kind
+          <label class="csf-f"
+            >Kind
             <UiSelect v-model="spec.healthCheck.kind" aria-label="Health check kind">
               <option value="http">HTTP</option>
               <option value="tcp">TCP</option>
             </UiSelect>
           </label>
-          <label class="csf-f">Port
+          <label class="csf-f"
+            >Port
             <UiSelect v-model="spec.healthCheck.portName" aria-label="Health check port">
               <option v-for="n in portNames" :key="n" :value="n">{{ n }}</option>
             </UiSelect>
           </label>
-          <label v-if="spec.healthCheck.kind === 'http'" class="csf-f">Path<input v-model="spec.healthCheck.path" class="inp mono" aria-label="Health check path" /></label>
+          <label v-if="spec.healthCheck.kind === 'http'" class="csf-f"
+            >Path<input
+              v-model="spec.healthCheck.path"
+              class="inp mono"
+              aria-label="Health check path"
+          /></label>
         </div>
         <div class="csf-row">
-          <label class="csf-f">Interval (s)<input v-model.number="spec.healthCheck.intervalSecs" class="inp mono" type="number" min="1" aria-label="Health check interval" /></label>
-          <label class="csf-f">Timeout (s)<input v-model.number="spec.healthCheck.timeoutSecs" class="inp mono" type="number" min="1" aria-label="Health check timeout" /></label>
-          <label class="csf-f">Retries<input v-model.number="spec.healthCheck.retries" class="inp mono" type="number" min="1" aria-label="Health check retries" /></label>
-          <label class="csf-f">Start period (s)<input v-model.number="spec.healthCheck.startPeriodSecs" class="inp mono" type="number" min="0" aria-label="Health check start period" /></label>
+          <label class="csf-f"
+            >Interval (s)<input
+              v-model.number="spec.healthCheck.intervalSecs"
+              class="inp mono"
+              type="number"
+              min="1"
+              aria-label="Health check interval"
+          /></label>
+          <label class="csf-f"
+            >Timeout (s)<input
+              v-model.number="spec.healthCheck.timeoutSecs"
+              class="inp mono"
+              type="number"
+              min="1"
+              aria-label="Health check timeout"
+          /></label>
+          <label class="csf-f"
+            >Retries<input
+              v-model.number="spec.healthCheck.retries"
+              class="inp mono"
+              type="number"
+              min="1"
+              aria-label="Health check retries"
+          /></label>
+          <label class="csf-f"
+            >Start period (s)<input
+              v-model.number="spec.healthCheck.startPeriodSecs"
+              class="inp mono"
+              type="number"
+              min="0"
+              aria-label="Health check start period"
+          /></label>
         </div>
       </template>
     </section>
