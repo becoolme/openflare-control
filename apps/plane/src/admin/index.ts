@@ -3,6 +3,7 @@ import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
 import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
 import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
+import { registerProjects } from './projects.js'
 import { Hono } from 'hono'
 import { VrtControlError } from 'openflare-control'
 import {
@@ -88,6 +89,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerCronRun(app, normalizedDeps)
   registerWorkerTokens(app, normalizedDeps)
   registerEnvironments(app, normalizedDeps)
+  registerProjects(app, normalizedDeps)
   registerConfig(app, normalizedDeps)
   registerAssets(app, normalizedDeps)
   registerBundles(app, normalizedDeps)
