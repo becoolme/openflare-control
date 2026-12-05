@@ -3,15 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MetricAlertBanner from '~/components/MetricAlertBanner.vue'
 import MetricChart from '~/components/MetricChart.vue'
+import MetricRangePicker from '~/components/MetricRangePicker.vue'
+import NavIcon from '~/components/ui/NavIcon.vue'
 import HostsPage from '~/pages/hosts.vue'
 import ContainerMetricsPage from '~/pages/containers/s/[name]/metrics.vue'
 import { NAV_FOOTER, NAV_GROUPS } from '~/utils/nav'
 import { METRIC_RANGES } from '~/utils/metricRanges'
+import { NAV_ICONS } from '~/utils/icons'
 
 enableAutoUnmount(afterEach)
 
 // The page tests read what the real chart draws.
-const global = { components: { MetricChart } }
+const global = { components: { MetricChart, MetricRangePicker } }
 
 vi.stubGlobal('computed', computed)
 vi.stubGlobal('ref', ref)
@@ -27,7 +30,11 @@ vi.stubGlobal('metricAlerts', metricAlerts)
 vi.stubGlobal('hostMetrics', hostMetrics)
 vi.stubGlobal('containerMetrics', containerMetrics)
 vi.stubGlobal('useRoute', () => ({ params: { name: 'api' }, query: { team: 'team-1' } }))
-vi.stubGlobal('useCellSelection', () => ({ activeCell: ref('cell-1') }))
+const activeCell = ref<string | null>('cell-1')
+vi.stubGlobal('useCellSelection', () => ({ activeCell }))
+// The container's team as the shared container state resolved it.
+const teamId = ref('team-1')
+vi.stubGlobal('useStandaloneContainer', () => ({ teamId }))
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0)
 const HOUR = 3_600_000
@@ -39,6 +46,8 @@ beforeEach(() => {
   metricAlerts.mockReset()
   hostMetrics.mockReset()
   containerMetrics.mockReset()
+  activeCell.value = 'cell-1'
+  teamId.value = 'team-1'
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -260,6 +269,27 @@ describe('container metrics page', () => {
     })
     await nextTick()
   })
+
+  it('says what is missing instead of rendering blank without a cell or team', async () => {
+    activeCell.value = null
+    const w = mount(ContainerMetricsPage, { global })
+    await flushPromises()
+    expect(containerMetrics).not.toHaveBeenCalled()
+    expect(w.get('[data-empty]').text()).toContain('Select a cell')
+    expect(w.findAll('[data-chart]')).toHaveLength(0)
+
+    activeCell.value = 'cell-1'
+    teamId.value = ''
+    await flushPromises()
+    expect(containerMetrics).not.toHaveBeenCalled()
+    expect(w.get('[data-empty]').text()).toContain('team')
+
+    containerMetrics.mockResolvedValue(response([]))
+    teamId.value = 'team-2'
+    await flushPromises()
+    expect(containerMetrics.mock.calls[0]!.slice(0, 2)).toEqual(['cell-1', 'team-2'])
+    expect(w.find('[data-empty]').exists()).toBe(false)
+  })
 })
 
 describe('nav', () => {
@@ -268,5 +298,11 @@ describe('nav', () => {
       (i) => i.key === 'Hosts'
     )
     expect(item?.to).toBe('/hosts')
+  })
+
+  it('draws the Hosts icon without it living in the generated icon file', () => {
+    expect(NAV_ICONS).not.toHaveProperty('Hosts')
+    expect(mount(NavIcon, { props: { name: 'Hosts' } }).html()).toContain('<rect')
+    expect(mount(NavIcon, { props: { name: 'Cells' } }).html()).toContain('<rect')
   })
 })

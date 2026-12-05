@@ -1,11 +1,6 @@
 <script setup lang="ts">
 import type { HostMetricsInfo, MetricSeries } from '../composables/useConsoleApi'
-import {
-  DEFAULT_METRIC_RANGE,
-  METRIC_RANGES,
-  metricWindow,
-  type MetricRange,
-} from '~/utils/metricRanges'
+import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/metricRanges'
 
 definePageMeta({
   nav: 'Hosts',
@@ -81,16 +76,7 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
         <UiSelect v-model="nodeChoice" aria-label="Node" :disabled="!nodes.length">
           <option v-for="n in nodes" :key="n" :value="n">{{ n }}</option>
         </UiSelect>
-        <UiSegmented role="group" aria-label="Time range">
-          <UiSegment
-            v-for="r in METRIC_RANGES"
-            :key="r.key"
-            :data-range="r.key"
-            :pressed="r.key === range"
-            @click="range = r.key"
-            >{{ r.label }}</UiSegment
-          >
-        </UiSegmented>
+        <MetricRangePicker v-model="range" />
       </div>
     </div>
 

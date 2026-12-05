@@ -1,7 +1,7 @@
 import type { RouteLocationRaw } from 'vue-router'
-import type { NavIconName } from './icons'
+import type { NavIconKey } from './localIcons'
 
-export type NavKey = NavIconName
+export type NavKey = NavIconKey
 
 export interface NavItem {
   key: NavKey

@@ -1,11 +1,6 @@
 <script setup lang="ts">
 import type { ContainerMetricsInfo, MetricSeries } from '../../../../composables/useConsoleApi'
-import {
-  DEFAULT_METRIC_RANGE,
-  METRIC_RANGES,
-  metricWindow,
-  type MetricRange,
-} from '~/utils/metricRanges'
+import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/metricRanges'
 import { formatBytes } from '~/utils/format'
 
 definePageMeta({
@@ -19,7 +14,17 @@ definePageMeta({
 const route = useRoute()
 const { activeCell } = useCellSelection()
 const name = computed(() => String((route.params as { name?: string }).name))
-const team = computed(() => (typeof route.query.team === 'string' ? route.query.team : ''))
+// Resolved from the container itself, falling back to `?team=`.
+const { teamId } = useStandaloneContainer(name)
+const team = computed(() => teamId.value)
+/** Why nothing can be loaded, or null when a cell and team are known. */
+const missing = computed(() =>
+  !activeCell.value
+    ? 'Select a cell to see container metrics.'
+    : !team.value
+      ? 'Open this container from Containers so its team is known.'
+      : null
+)
 
 const range = ref<MetricRange['key']>(DEFAULT_METRIC_RANGE)
 /** '' means every instance, summed. */
@@ -78,20 +83,16 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
         <option value="">All</option>
         <option v-for="i in instances" :key="i" :value="i">{{ i }}</option>
       </UiSelect>
-      <UiSegmented role="group" aria-label="Time range">
-        <UiSegment
-          v-for="r in METRIC_RANGES"
-          :key="r.key"
-          :data-range="r.key"
-          :pressed="r.key === range"
-          @click="range = r.key"
-          >{{ r.label }}</UiSegment
-        >
-      </UiSegmented>
+      <MetricRangePicker v-model="range" />
     </div>
-    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{
-      error
-    }}</section>
+    <section v-if="missing" class="card pnl-empty" data-empty>{{ missing }}</section>
+    <section
+      v-else-if="error"
+      class="card"
+      style="padding: 16px 18px; color: var(--err)"
+      role="alert"
+      >{{ error }}</section
+    >
     <UiSkeletonPage v-else-if="pending && !data" label="Loading container metrics…" />
     <template v-else-if="data">
       <MetricChart data-chart="cpu" title="CPU" :series="cpu" :format="cores" />
