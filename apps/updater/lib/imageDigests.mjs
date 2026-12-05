@@ -14,6 +14,16 @@ function assertReferencePart(value, what) {
   }
 }
 
+/** Gate for a reference about to become a `docker pull` argv entry: it must
+ *  start with an alphanumeric (never `-`, which docker would read as an
+ *  option) and contain only reference characters. */
+export function assertPullableImageReference(reference) {
+  if (typeof reference !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._\-/:@]*$/.test(reference)) {
+    throw new Error(`refusing to pull a malformed image reference: ${JSON.stringify(reference)}`)
+  }
+  return reference
+}
+
 /** Strip tag/digest syntax and return the repository portion of an image
  *  reference. The first slash-containing component is not mistaken for a tag
  *  separator, so registry ports such as localhost:5555 remain intact. */

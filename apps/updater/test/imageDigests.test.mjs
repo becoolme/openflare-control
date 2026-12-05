@@ -4,6 +4,7 @@ import { chmod, mkdtemp, readFile, stat, symlink, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  assertPullableImageReference,
   digestFromRepositoryDigest,
   formatImageDigestRecord,
   imageReferenceRepository,
@@ -135,4 +136,17 @@ test('inspectImageDigestEvidence fails closed on malformed RepoDigest entries', 
     })),
     /malformed repository digest evidence/
   )
+})
+
+test('assertPullableImageReference refuses option-shaped and malformed references', () => {
+  for (const ok of [
+    'postgres:16',
+    'ghcr.io/becoolme/openflare-git-builder:1.2.3',
+    'localhost:5555/x/y@sha256:' + 'a'.repeat(64),
+  ]) {
+    assert.equal(assertPullableImageReference(ok), ok)
+  }
+  for (const bad of ['', '-q', '--platform=evil', 'a b', 'img;id', 'img$(id)', '\nimg', 42, null]) {
+    assert.throws(() => assertPullableImageReference(bad), /malformed image reference/)
+  }
 })

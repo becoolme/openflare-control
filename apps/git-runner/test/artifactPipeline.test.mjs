@@ -228,6 +228,45 @@ test('verifier non-zero exit fails with redacted bounded stderr detail', async (
   }
 })
 
+test('verifier failure detail masks build secrets the shared redactor does not know', async () => {
+  const dirs = await makeDirs()
+  try {
+    await writeArtifactFixture(dirs.artifactDir)
+    const secret = `sk_SENTINEL_${process.pid}_${Date.now()}`
+    const proc = processRunnerMock({
+      code: 1,
+      stderr: `bad asset contains ${secret} and ${Buffer.from(secret).toString('base64')}`,
+    })
+    const pipeline = new GitArtifactPipeline({
+      planeClient: /** @type {never} */ (planePipelineMock()),
+      runnerId: 'runner-test',
+      ofBinary: '/usr/local/bin/of',
+      processRunner: /** @type {never} */ (proc),
+      redactor: new Redactor(),
+      statFile: /** @type {never} */ (executableStat),
+    })
+    await assert.rejects(
+      pipeline.validateArtifact({
+        job: /** @type {never} */ (testJob()),
+        artifactDir: dirs.artifactDir,
+        homeDir: dirs.homeDir,
+        buildEnvironment: [{ name: 'API_KEY', secret: true, value: secret }],
+      }),
+      (error) => {
+        assert.equal(/** @type {{ code?: string }} */ (error).code, 'ARTIFACT_VERIFY_FAILED')
+        const message = /** @type {Error} */ (error).message
+        assert.equal(
+          message,
+          'artifact verification failed: bad asset contains [redacted] and [redacted]'
+        )
+        return true
+      }
+    )
+  } finally {
+    await dirs.cleanup()
+  }
+})
+
 test('verifier timeout, execution failure, and contract-violating output are distinct typed failures', async () => {
   const dirs = await makeDirs()
   try {

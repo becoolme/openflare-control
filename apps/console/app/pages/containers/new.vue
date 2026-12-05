@@ -151,7 +151,7 @@ async function submit() {
         <p v-if="projectMode === 'auto'" class="csf-hint">A project and a <span class="mono">production</span> environment named after the container are created for it.</p>
       </section>
 
-      <ContainerSpecForm v-model="draft" :volume-count="draft.volumes.length" />
+      <ContainerSpecForm v-model="draft" :volume-count="draft.volumes.length" :team-id="team" />
 
       <section class="card csf-sec">
         <div class="ch-h"><span class="t">Domains</span></div>

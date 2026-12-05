@@ -121,8 +121,11 @@ const workerOnly = (c: ContainerListRow): WorkerContainerRow => c as WorkerConta
           to Durable Object classes and declared with <code>[[containers]]</code> in wrangler config.
         </p>
       </div>
-      <UiButton v-if="standaloneSupported" variant="primary" to="/containers/new"><UiIcon name="plus" />New container</UiButton>
-      <UiButton v-else variant="secondary" to="/workers" title="This cell does not run standalone containers"><UiIcon name="plus" />Deploy via a worker</UiButton>
+      <div style="display: flex; gap: 8px">
+        <UiButton v-if="standaloneSupported" variant="secondary" to="/containers/registry-credentials"><UiIcon name="lock" />Registry credentials</UiButton>
+        <UiButton v-if="standaloneSupported" variant="primary" to="/containers/new"><UiIcon name="plus" />New container</UiButton>
+        <UiButton v-else variant="secondary" to="/workers" title="This cell does not run standalone containers"><UiIcon name="plus" />Deploy via a worker</UiButton>
+      </div>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
