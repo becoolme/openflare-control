@@ -1236,8 +1236,14 @@ maybe('management API edges', () => {
       status: 'PENDING',
     })
 
-    // The console treats a missing snapshot as "not reported yet", not an error.
-    expect((await call(app, 'GET', `${pageBase}/do-alarms`)).status).toBe(404)
+    // A known cell without a snapshot answers an empty one; an unknown cell is a 404.
+    const empty = await call(app, 'GET', `${pageBase}/do-alarms`)
+    expect(empty.status).toBe(200)
+    expect(empty.body.data).toEqual({
+      updatedAt: null,
+      snapshot: { entries: [], unknown: [], truncated: [], observed: [] },
+    })
+    expect((await call(app, 'GET', '/api/v1/cells/no-such-cell/do-alarms')).status).toBe(404)
 
     const snapshot = {
       entries: [

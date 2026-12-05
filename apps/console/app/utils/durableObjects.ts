@@ -17,7 +17,8 @@ export interface AlarmSnapshot {
   observed: AlarmClassRef[]
 }
 export interface AlarmData {
-  updatedAt: string
+  /** null: the cell is known but has not pushed a snapshot yet (empty snapshot). */
+  updatedAt: string | null
   snapshot: AlarmSnapshot
 }
 
@@ -33,11 +34,9 @@ export interface DoBindingRef {
   classWorkerId: string
 }
 
-/** The cell's alarm snapshot route answers 404 until the cell has pushed one. */
-export function isNotFound(error: unknown): boolean {
-  return (
-    typeof error === 'object' && error !== null && (error as { status?: unknown }).status === 404
-  )
+/** The alarm route answers an empty snapshot with `updatedAt: null` until the cell pushes one. */
+export function reportedAlarms(data: AlarmData | null): AlarmData | null {
+  return data && data.updatedAt !== null ? data : null
 }
 
 /** Human message for a failed request — never the `FetchError:` prefix. */

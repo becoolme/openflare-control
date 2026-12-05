@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { errorMessage, isNotFound, type AlarmData } from '~/utils/durableObjects'
+import { errorMessage, reportedAlarms, type AlarmData } from '~/utils/durableObjects'
 
 definePageMeta({
   nav: 'DurableObjects',
@@ -11,15 +11,10 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   () => `do-alarms:${activeCell.value}`,
   async () => {
     if (!activeCell.value) return null
-    try {
-      return await consoleApi<AlarmData>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/do-alarms`
-      )
-    } catch (e) {
-      // 404 = the cell has not pushed a snapshot yet: the empty state, not an error.
-      if (isNotFound(e)) return null
-      throw e
-    }
+    // A known cell without a snapshot answers `updatedAt: null` → the empty state.
+    return reportedAlarms(
+      await consoleApi<AlarmData>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/do-alarms`)
+    )
   },
   { watch: [activeCell] }
 )

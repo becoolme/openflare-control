@@ -29,6 +29,7 @@ async function loadStats() {
   const seq = ++statsSeq
   if (!activeCell.value) {
     statsByClass.value = {}
+    statsLoading.value = false
     return
   }
   statsLoading.value = true
@@ -52,6 +53,8 @@ async function loadStats() {
     DoStatsInfo
   >
 }
+// A cell switch must not show the previous cell's numbers while the new ones load.
+watch(activeCell, () => (statsByClass.value = {}))
 watch([activeCell, classes], loadStats, { immediate: true })
 
 /** Totals over the classes that reported; `reported < classes` marks them partial. */
@@ -73,9 +76,9 @@ const totalsReady = computed(
 )
 const partial = computed(() => totalsReady.value && totals.value.reported < classes.value.length)
 
+/* `refresh()` replaces `classes`, which re-runs loadStats through the watcher. */
 async function refreshAll() {
   await refresh()
-  await loadStats()
 }
 
 /* real search */

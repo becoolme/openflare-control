@@ -100,7 +100,7 @@ async function copy(text: string) {
         </UiMetricCard>
       </div>
       <div class="muted" style="font-size: 12.5px">
-        Snapshot updated {{ fmt(props.data.updatedAt) }}
+        Snapshot updated {{ props.data.updatedAt ? fmt(props.data.updatedAt) : '—' }}
       </div>
 
       <section class="card" style="padding: 16px 18px">
@@ -142,7 +142,10 @@ async function copy(text: string) {
                   {{ total ? 'No alarms match the filters.' : 'No pending alarms.' }}
                 </td>
               </tr>
-              <tr v-for="e in entries" :key="`${e.tenantId}:${e.classKey}:${e.objectId}`">
+              <tr
+                v-for="e in entries"
+                :key="`${e.tenantId}:${e.workerId}:${e.classKey}:${e.objectId}`"
+              >
                 <td class="mono" :title="fmt(e.atMs)"
                   >{{ relativeTime(e.atMs, now) }} <div class="sm muted">{{ fmt(e.atMs) }}</div></td
                 >

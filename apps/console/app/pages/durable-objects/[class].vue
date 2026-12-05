@@ -2,7 +2,7 @@
 import { workerPath } from '~/utils/workerPath'
 import {
   errorMessage,
-  isNotFound,
+  reportedAlarms,
   relativeTime,
   shortId,
   splitWorkerId,
@@ -97,14 +97,9 @@ const alarmsQ = useLazyAsyncData(
   () => `do-class-alarms:${activeCell.value}`,
   async () => {
     if (!activeCell.value) return null
-    try {
-      return await consoleApi<AlarmData>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/do-alarms`
-      )
-    } catch (e) {
-      if (isNotFound(e)) return null
-      throw e
-    }
+    return reportedAlarms(
+      await consoleApi<AlarmData>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/do-alarms`)
+    )
   },
   { watch: [activeCell] }
 )
