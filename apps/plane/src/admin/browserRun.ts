@@ -241,7 +241,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
 
     const capabilities = await deps.store.cellCapabilities(cell)
     const capability = capabilities?.browser === true
-    const bridge = capabilities?.browserRun === true
+    const bridge = capabilities?.browser === true && capabilities?.browserRun === true
     const workersRows = await rows(
       deps,
       `select w.id, w.team_id, w.name, w.compatibility_date, w.active_version_id,
@@ -544,10 +544,14 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
     )
     requireApiKeyOp(c, { channel: 'cell', kind: 'BROWSER_RUN' })
     const capabilities = await deps.store.cellCapabilities(cell)
-    if (capabilities?.browserRun !== true) {
+    const missing = [
+      capabilities?.browser === true ? null : 'browser',
+      capabilities?.browserRun === true ? null : 'browserRun',
+    ].filter(Boolean)
+    if (missing.length > 0) {
       throw new VrtControlError(
         409,
-        'Cell lacks capabilities: browserRun',
+        `Cell lacks capabilities: ${missing.join(', ')}`,
         'VRT_CAPABILITY_UNSUPPORTED'
       )
     }

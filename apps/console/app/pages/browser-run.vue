@@ -369,7 +369,7 @@ const restSnippet = `# OpenFlare control-plane binding record
       <table class="tbl">
         <thead><tr><th>Worker</th><th>Binding</th><th>Version</th><th>Ingress</th><th style="text-align: right">Actions</th></tr></thead>
         <tbody>
-          <tr v-if="pending"><td colspan="5" class="muted" style="padding: 18px">Loading Browser Run state…</td></tr>
+          <tr v-if="pending && !overview"><td colspan="5" class="muted" style="padding: 18px">Loading Browser Run state…</td></tr>
           <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="browserWorkers.length === 0"><td colspan="5" class="muted" style="padding: 18px">No workers carry a browser binding yet. Attach one above to start a Browser Run session.</td></tr>
           <tr v-for="worker in filteredWorkers" v-else :key="worker.workerId">
