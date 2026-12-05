@@ -1,0 +1,433 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { percentile } from '../cellReport.js'
+import { bucketDefaults } from './config.js'
+import { MetricsStore } from './store.js'
+import type { BucketOptions, Point } from './types.js'
+
+const MIN = 60_000
+const H = 60 * MIN
+const D = 24 * H
+const NOW = 400 * D // aligned to every tier
+
+const opts = (over: Partial<BucketOptions> = {}): BucketOptions => ({
+  retention: { rawHours: 48, fiveMinDays: 30, hourDays: 365 },
+  maxSeries: 1000,
+  overflowLabel: 'worker_id',
+  ...over,
+})
+
+const counter = (labels: Record<string, string>, ts: number, value: number, metric = 'requests') =>
+  ({ metric, kind: 'counter', labels, ts, value }) satisfies Point
+const gauge = (labels: Record<string, string>, ts: number, value: number, metric = 'inflight') =>
+  ({ metric, kind: 'gauge', labels, ts, value }) satisfies Point
+
+let dir: string
+let store: MetricsStore
+let logs: string[]
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'metrics-store-'))
+  logs = []
+  store = new MetricsStore(dir, { now: () => NOW, log: (msg) => logs.push(msg) })
+  store.registerBucket('worker', opts())
+})
+
+afterEach(() => {
+  store.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+/** Seed rolled-tier rows and watermarks directly: the rollup job is Task 2. */
+function seed(sql: string, ...params: Array<string | number>) {
+  const db = new DatabaseSync(join(dir, 'worker.db'))
+  try {
+    db.prepare(sql).run(...params)
+  } finally {
+    db.close()
+  }
+}
+const seriesId = (metric: string, labels: Record<string, string>) => {
+  const db = new DatabaseSync(join(dir, 'worker.db'))
+  try {
+    const row = db
+      .prepare('select id from series where metric = ? and labels = ?')
+      .get(metric, JSON.stringify(labels)) as { id: number }
+    return row.id
+  } finally {
+    db.close()
+  }
+}
+const setMeta = (key: string, value: number) =>
+  seed('insert or replace into meta (key, value) values (?, ?)', key, String(value))
+
+describe('MetricsStore', () => {
+  it('dedupes a batch by key', () => {
+    const points = [counter({ worker_id: 'a' }, NOW - MIN, 5)]
+    expect(store.write('worker', points, { dedupeKey: 'cell-1:1' })).toEqual({
+      written: 1,
+      deduped: false,
+      overflowed: 0,
+    })
+    expect(store.write('worker', points, { dedupeKey: 'cell-1:1' })).toEqual({
+      written: 0,
+      deduped: true,
+      overflowed: 0,
+    })
+    const [s] = store.query('worker', {
+      metric: 'requests',
+      from: NOW - MIN,
+      to: NOW,
+      agg: 'sum',
+    })
+    expect(s?.points).toEqual([{ t: NOW - MIN, v: 5 }])
+  })
+
+  it('counter same ts adds, gauge overwrites', () => {
+    const ts = NOW - MIN
+    store.write('worker', [counter({ worker_id: 'a' }, ts, 2), gauge({ worker_id: 'a' }, ts, 7)])
+    store.write('worker', [counter({ worker_id: 'a' }, ts, 3), gauge({ worker_id: 'a' }, ts, 4)])
+    const q = { from: ts, to: NOW }
+    expect(store.query('worker', { ...q, metric: 'requests' })[0]?.points[0]?.v).toBe(5)
+    expect(store.query('worker', { ...q, metric: 'inflight' })[0]?.points[0]?.v).toBe(4)
+  })
+
+  it('query picks tier by span', () => {
+    store.write('worker', [counter({ worker_id: 'a' }, NOW - 2 * H, 9)])
+    const raw = store.query('worker', { metric: 'requests', from: NOW - 47 * H, to: NOW })
+    expect(raw[0]?.points.length).toBe(47 * 60)
+    expect(raw[0]?.points.find((p) => p.v !== null)).toEqual({ t: NOW - 2 * H, v: 9 })
+
+    // Only the 5m row exists for this window; the raw tier would read nothing.
+    const id = seriesId('requests', { worker_id: 'a' })
+    const ts = NOW - 3 * D
+    seed(
+      'insert into samples_5m (series_id, ts, avg, min, max, last, sum, count) values (?, ?, ?, ?, ?, ?, ?, ?)',
+      id,
+      ts,
+      4,
+      1,
+      7,
+      7,
+      40,
+      10
+    )
+    setMeta('rolled_5m', NOW - 2 * D)
+    const [s] = store.query('worker', { metric: 'requests', from: NOW - 7 * D, to: NOW })
+    expect(s?.points.length).toBe((7 * D) / (5 * MIN))
+    expect(s?.points.find((p) => p.t === ts)?.v).toBe(40)
+    const avg = store.query('worker', {
+      metric: 'requests',
+      from: NOW - 7 * D,
+      to: NOW,
+      agg: 'avg',
+    })
+    expect(avg[0]?.points.find((p) => p.t === ts)?.v).toBe(4)
+  })
+
+  it('uses the 1h tier beyond 30 days and floors step to the tier resolution', () => {
+    store.write('worker', [counter({ worker_id: 'a' }, NOW - H, 1)])
+    const id = seriesId('requests', { worker_id: 'a' })
+    seed(
+      'insert into samples_1h (series_id, ts, avg, min, max, last, sum, count) values (?, ?, ?, ?, ?, ?, ?, ?)',
+      id,
+      NOW - 40 * D,
+      2,
+      1,
+      3,
+      3,
+      24,
+      12
+    )
+    setMeta('rolled_1h', NOW - 31 * D)
+    setMeta('rolled_5m', NOW - 31 * D)
+    const [s] = store.query('worker', { metric: 'requests', from: NOW - 60 * D, to: NOW, step: 1 })
+    expect(s?.points.length).toBe(60 * 24)
+    expect(s?.points.find((p) => p.t === NOW - 40 * D)?.v).toBe(24)
+    expect(s?.points.find((p) => p.t === NOW - H)?.v).toBe(1)
+  })
+
+  it('returns null for empty slots', () => {
+    store.write('worker', [gauge({ worker_id: 'a' }, NOW - 2 * MIN + 5_000, 3)])
+    const [s] = store.query('worker', { metric: 'inflight', from: NOW - 3 * MIN, to: NOW })
+    expect(s?.points.map((p) => p.v)).toEqual([null, 3, null])
+  })
+
+  it('groupBy merges other labels', () => {
+    const ts = NOW - MIN
+    store.write('worker', [counter({ worker_id: 'a' }, ts, 2), counter({ worker_id: 'b' }, ts, 3)])
+    const merged = store.query('worker', { metric: 'requests', from: ts, to: NOW })
+    expect(merged).toEqual([{ metric: 'requests', labels: {}, points: [{ t: ts, v: 5 }] }])
+    const grouped = store.query('worker', {
+      metric: 'requests',
+      from: ts,
+      to: NOW,
+      groupBy: ['worker_id'],
+    })
+    expect(grouped).toEqual([
+      { metric: 'requests', labels: { worker_id: 'a' }, points: [{ t: ts, v: 2 }] },
+      { metric: 'requests', labels: { worker_id: 'b' }, points: [{ t: ts, v: 3 }] },
+    ])
+    const max = store.query('worker', { metric: 'requests', from: ts, to: NOW, agg: 'max' })
+    expect(max[0]?.points[0]?.v).toBe(3)
+    const only = store.query('worker', {
+      metric: 'requests',
+      from: ts,
+      to: NOW,
+      match: { worker_id: 'b' },
+    })
+    expect(only[0]?.points[0]?.v).toBe(3)
+  })
+
+  it('reports lastTs for agg last', () => {
+    store.write('worker', [
+      gauge({ worker_id: 'a' }, NOW - 4 * MIN, 1),
+      gauge({ worker_id: 'a' }, NOW - 2 * MIN, 6),
+    ])
+    const [s] = store.query('worker', {
+      metric: 'inflight',
+      from: NOW - 5 * MIN,
+      to: NOW,
+      step: 5 * MIN,
+      agg: 'last',
+    })
+    expect(s?.points).toEqual([{ t: NOW - 5 * MIN, v: 6, lastTs: NOW - 2 * MIN }])
+  })
+
+  it('stitches unrolled tail', () => {
+    const id = (() => {
+      store.write('worker', [counter({ worker_id: 'a' }, NOW - 8 * MIN, 3)])
+      store.write('worker', [counter({ worker_id: 'a' }, NOW - 3 * MIN, 4)])
+      return seriesId('requests', { worker_id: 'a' })
+    })()
+    seed(
+      'insert into samples_5m (series_id, ts, avg, min, max, last, sum, count) values (?, ?, ?, ?, ?, ?, ?, ?)',
+      id,
+      NOW - 15 * MIN,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2
+    )
+    setMeta('rolled_5m', NOW - 10 * MIN)
+    const [s] = store.query('worker', { metric: 'requests', from: NOW - 7 * D, to: NOW })
+    expect(s?.points.slice(-3)).toEqual([
+      { t: NOW - 15 * MIN, v: 2 },
+      { t: NOW - 10 * MIN, v: 3 },
+      { t: NOW - 5 * MIN, v: 4 },
+    ])
+  })
+
+  it('histogram quantiles use common bounds', () => {
+    const t1 = NOW - 4 * MIN
+    const t2 = NOW - 2 * MIN
+    const labels = (le: string) => ({ worker_id: 'a', le })
+    const b = (le: string, ts: number, v: number) =>
+      counter(labels(le), ts, v, 'request_duration_bucket')
+    store.write('worker', [
+      b('0.005', t1, 5),
+      b('0.05', t1, 10),
+      counter({ worker_id: 'a' }, t1, 10, 'request_duration_count'),
+      b('0.005', t2, 1),
+      b('0.05', t2, 4),
+      b('5', t2, 4),
+      counter({ worker_id: 'a' }, t2, 4, 'request_duration_count'),
+    ])
+    const out = store.histogramQuantiles('worker', {
+      metric: 'request_duration',
+      from: NOW - 5 * MIN,
+      to: NOW,
+      step: 5 * MIN,
+      q: [0.5, 0.99],
+    })
+    const merged = new Map([
+      [0.005, 6],
+      [0.05, 14],
+    ])
+    expect(out).toEqual([
+      {
+        metric: 'request_duration',
+        labels: { q: '0.5' },
+        points: [{ t: NOW - 5 * MIN, v: percentile(merged, 14, 0.5) }],
+      },
+      {
+        metric: 'request_duration',
+        labels: { q: '0.99' },
+        points: [{ t: NOW - 5 * MIN, v: percentile(merged, 14, 0.99) }],
+      },
+    ])
+    expect(out[0]?.points[0]?.v).toBe(50)
+
+    const empty = store.histogramQuantiles('worker', {
+      metric: 'request_duration',
+      from: NOW - 10 * MIN,
+      to: NOW - 5 * MIN,
+      step: 5 * MIN,
+      q: [0.5],
+    })
+    expect(empty[0]?.points).toEqual([{ t: NOW - 10 * MIN, v: null }])
+  })
+
+  it('histogram quantiles on a rolled tier keep bounds with full count', () => {
+    store.write('worker', [
+      counter({ worker_id: 'a', le: '0.1' }, NOW - MIN, 1, 'lat_bucket'),
+      counter({ worker_id: 'a', le: '1' }, NOW - MIN, 1, 'lat_bucket'),
+    ])
+    const ts = NOW - 3 * D
+    const row = (le: string, sum: number, count: number) =>
+      seed(
+        'insert into samples_5m (series_id, ts, avg, min, max, last, sum, count) values (?, ?, ?, ?, ?, ?, ?, ?)',
+        seriesId('lat_bucket', { le, worker_id: 'a' }),
+        ts,
+        sum / count,
+        0,
+        sum,
+        sum,
+        sum,
+        count
+      )
+    row('0.1', 3, 10)
+    row('1', 8, 5) // missing from half the samples in the window: dropped
+    setMeta('rolled_5m', NOW - D)
+    const [p50] = store.histogramQuantiles('worker', {
+      metric: 'lat',
+      from: NOW - 7 * D,
+      to: NOW,
+      step: 5 * MIN,
+      q: [0.5],
+    })
+    // No _count series: total falls back to the largest kept cumulative bucket.
+    expect(p50?.points.find((p) => p.t === ts)?.v).toBe(100)
+  })
+
+  it('overflow folds new series', () => {
+    store.close()
+    store = new MetricsStore(dir, { now: () => NOW, log: (msg) => logs.push(msg) })
+    store.registerBucket('tenant', opts({ maxSeries: 2, overflowLabel: 'worker_id' }))
+    const ts = NOW - MIN
+    const r = store.write('tenant', [
+      counter({ worker_id: 'a', team: 't' }, ts, 1),
+      counter({ worker_id: 'b', team: 't' }, ts, 2),
+      counter({ worker_id: 'c', team: 't' }, ts, 4),
+      counter({ worker_id: 'd', team: 't' }, ts, 8),
+    ])
+    expect(r).toEqual({ written: 4, deduped: false, overflowed: 2 })
+    const grouped = store.query('tenant', {
+      metric: 'requests',
+      from: ts,
+      to: NOW,
+      groupBy: ['worker_id'],
+    })
+    expect(grouped.map((s) => [s.labels, s.points[0]?.v])).toEqual([
+      [{ worker_id: '_overflow' }, 12],
+      [{ worker_id: 'a' }, 1],
+      [{ worker_id: 'b' }, 2],
+    ])
+    expect(store.query('tenant', { metric: 'requests', from: ts, to: NOW })[0]?.points[0]?.v).toBe(
+      15
+    )
+    // Existing series keep writing normally.
+    expect(
+      store.write('tenant', [counter({ worker_id: 'a', team: 't' }, NOW - 2 * MIN, 1)])
+    ).toEqual({ written: 1, deduped: false, overflowed: 0 })
+    expect(logs.filter((m) => m.includes('overflow'))).toHaveLength(1)
+  })
+
+  it('latestTs returns the newest sample of matching series', () => {
+    expect(store.latestTs('worker', { worker_id: 'a' })).toBeNull()
+    store.write('worker', [
+      counter({ worker_id: 'a' }, NOW - 3 * MIN, 1),
+      counter({ worker_id: 'a' }, NOW - 5 * MIN, 1),
+      counter({ worker_id: 'b' }, NOW - MIN, 1),
+    ])
+    expect(store.latestTs('worker', { worker_id: 'a' })).toBe(NOW - 3 * MIN)
+    expect(store.latestTs('worker', {})).toBe(NOW - MIN)
+  })
+
+  it('deleteSeries removes series and samples in all tiers', () => {
+    store.write('worker', [
+      counter({ worker_id: 'a' }, NOW - MIN, 1),
+      gauge({ worker_id: 'a' }, NOW - MIN, 1),
+      counter({ worker_id: 'b' }, NOW - MIN, 1),
+    ])
+    const id = seriesId('requests', { worker_id: 'a' })
+    for (const table of ['samples_5m', 'samples_1h']) {
+      seed(
+        `insert into ${table} (series_id, ts, avg, min, max, last, sum, count) values (?, ?, 1, 1, 1, 1, 1, 1)`,
+        id,
+        NOW - 40 * D
+      )
+    }
+    expect(store.deleteSeries('worker', { worker_id: 'a' })).toBe(2)
+    const db = new DatabaseSync(join(dir, 'worker.db'))
+    try {
+      for (const table of ['samples_raw', 'samples_5m', 'samples_1h']) {
+        const row = db.prepare(`select count(*) n from ${table} where series_id = ?`).get(id) as {
+          n: number
+        }
+        expect(row.n).toBe(0)
+      }
+      const left = db.prepare('select labels from series').all() as Array<{ labels: string }>
+      expect(left.map((r) => r.labels)).toEqual(['{"worker_id":"b"}'])
+    } finally {
+      db.close()
+    }
+    expect(() => store.deleteSeries('worker', {})).toThrow()
+  })
+
+  it('pragmas', () => {
+    const db = new DatabaseSync(join(dir, 'worker.db'))
+    try {
+      expect(db.prepare('pragma journal_mode').get()).toEqual({ journal_mode: 'wal' })
+      expect(db.prepare('pragma auto_vacuum').get()).toEqual({ auto_vacuum: 2 })
+      expect(db.prepare("select value from meta where key = 'schema_version'").get()).toEqual({
+        value: '1',
+      })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('rejects unregistered buckets and unsafe label keys', () => {
+    expect(() => store.query('host', { metric: 'x', from: 0, to: 1 })).toThrow(/not registered/)
+    expect(() =>
+      store.query('worker', { metric: 'x', from: 0, to: MIN, match: { "a'b": '1' } })
+    ).toThrow(/label key/)
+  })
+})
+
+describe('bucketDefaults', () => {
+  it('applies defaults and env overrides', () => {
+    const d = bucketDefaults({
+      PLANE_METRICS_WORKER_RAW_HOURS: '12',
+      PLANE_METRICS_HOST_5M_DAYS: '7',
+      PLANE_METRICS_TENANT_1H_DAYS: '90',
+      PLANE_METRICS_CELL_MAX_SERIES: '10',
+      PLANE_METRICS_CONTAINER_MAX_BYTES: '1000000',
+    })
+    expect(d.worker).toEqual({
+      retention: { rawHours: 12, fiveMinDays: 30, hourDays: 365 },
+      maxSeries: 200_000,
+      overflowLabel: 'worker_id',
+    })
+    expect(d.host.retention.fiveMinDays).toBe(7)
+    expect(d.tenant.retention.hourDays).toBe(90)
+    expect(d.cell.maxSeries).toBe(10)
+    expect(d.container.maxBytes).toBe(1_000_000)
+    expect(d.resource.maxSeries).toBe(50_000)
+    expect(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.overflowLabel]))).toEqual({
+      worker: 'worker_id',
+      tenant: 'tenant_id',
+      cell: 'cell',
+      resource: 'id',
+      host: 'node',
+      container: 'container_id',
+    })
+    expect(() => bucketDefaults({ PLANE_METRICS_WORKER_RAW_HOURS: 'abc' })).toThrow()
+  })
+})
