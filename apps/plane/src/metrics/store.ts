@@ -28,6 +28,16 @@ const LABEL_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
 type Tier = 'raw' | '5m' | '1h'
 const RESOLUTION: Record<Tier, number> = { raw: RAW_STEP, '5m': FIVE_MIN, '1h': H }
 
+/** @internal What maintenance needs from a bucket. */
+export interface BucketHandle {
+  db: DatabaseSync
+  opts: BucketOptions
+  now: () => number
+  log: (msg: string, extra?: object) => void
+  /** Keep the cached series count in step after maintenance deletes series. */
+  seriesDeleted: (n: number) => void
+}
+
 interface SeriesRow {
   id: number
   metric: string
@@ -67,6 +77,7 @@ interface Bucket {
     addCounter: StatementSync
     setGauge: StatementSync
     getMeta: StatementSync
+    markDirty: StatementSync
   }
   /** Statements whose SQL depends on the shape of a query (metric count, match keys). */
   dynamic: Map<string, StatementSync>
@@ -139,6 +150,11 @@ export class MetricsStore {
            on conflict (series_id, ts) do update set value = excluded.value`
         ),
         getMeta: db.prepare('select value from meta where key = ?'),
+        markDirty: db.prepare(
+          `insert into meta (key, value) values (?, ?)
+           on conflict (key) do update
+           set value = min(cast(value as integer), cast(excluded.value as integer))`
+        ),
       },
       dynamic: new Map(),
     })
@@ -150,6 +166,7 @@ export class MetricsStore {
     let written = 0
     let overflowed = 0
     let created = 0
+    let minTs = Number.POSITIVE_INFINITY
     db.exec('begin immediate')
     try {
       if (opts.dedupeKey !== undefined) {
@@ -180,6 +197,14 @@ export class MetricsStore {
         const insert = point.kind === 'counter' ? stmts.addCounter : stmts.setGauge
         insert.run(id, point.ts, point.value)
         written++
+        if (point.ts < minTs) minTs = point.ts
+      }
+      // A sample behind a rollup watermark lands in an already-rolled window:
+      // leave a marker so maintenance recomputes from there.
+      for (const tier of ['5m', '1h']) {
+        if (minTs < this.watermark(b, `rolled_${tier}`)) {
+          stmts.markDirty.run(`dirty_${tier}_min`, String(minTs))
+        }
       }
       db.exec('commit')
     } catch (err) {
@@ -349,6 +374,25 @@ export class MetricsStore {
     } catch (err) {
       b.db.exec('rollback')
       throw err
+    }
+  }
+
+  /** @internal Registered bucket names, for maintenance. */
+  bucketNames(): BucketName[] {
+    return [...this.buckets.keys()]
+  }
+
+  /** @internal Raw access to a bucket's db for `maintainStore`. */
+  bucketHandle(name: BucketName): BucketHandle {
+    const b = this.bucket(name)
+    return {
+      db: b.db,
+      opts: b.opts,
+      now: this.now,
+      log: this.log,
+      seriesDeleted: (n) => {
+        b.seriesCount -= n
+      },
     }
   }
 
