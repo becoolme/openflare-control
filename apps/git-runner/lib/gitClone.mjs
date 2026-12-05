@@ -21,6 +21,10 @@ export function gitBaseEnvironment(homeDir, env = process.env) {
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_SYSTEM: '/dev/null',
+    // Defence in depth: the remote is always https://github.com, so no other
+    // transport (ext::, file://, ssh) may ever be reached, even via a
+    // redirect or a future code path.
+    GIT_ALLOW_PROTOCOL: 'https',
   }
   for (const key of [
     'HTTPS_PROXY',
