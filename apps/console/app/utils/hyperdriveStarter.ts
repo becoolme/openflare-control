@@ -1,3 +1,22 @@
+/** Worker binding name derived from a Hyperdrive config name: upper-cased,
+ *  non-identifier characters folded to `_`, and prefixed with `HD_` when the
+ *  name starts with a digit — config names may (`1db`), JS identifiers may not,
+ *  and the binding is read as `env.<NAME>` in the snippet and the starter. */
+export function hyperdriveBindingName(configName: string): string {
+  const base = configName.toUpperCase().replace(/[^A-Z0-9_]/g, '_') || 'HYPERDRIVE'
+  return /^[0-9]/.test(base) ? `HD_${base}` : base
+}
+
+const JS_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+
+/** Wrangler config for binding a Hyperdrive config from an OpenFlare Worker.
+ *  The `of` CLI resolves `database_tenant` (config name or id) in the deploy
+ *  team; a Cloudflare-style `id` is accepted but ignored, and the entry is
+ *  rejected without `database_tenant`. */
+export function hyperdriveWranglerToml(configName: string, binding: string): string {
+  return `[[hyperdrive]]\nbinding = "${binding}"\ndatabase_tenant = "${configName}"`
+}
+
 /** Starter Worker deployed from a Hyperdrive config's detail page.
  *
  *  It has no npm dependencies — the console deploys raw modules without a
@@ -6,6 +25,8 @@
  *  with AuthenticationOk and logs in upstream with the provider-held
  *  credentials, so the isolate never needs a password. */
 export function hyperdriveStarterSource(binding: string): string {
+  if (!JS_IDENTIFIER.test(binding))
+    throw new Error(`binding name ${binding} is not a JS identifier`)
   return `import { connect } from 'cloudflare:sockets'
 
 const enc = new TextEncoder()

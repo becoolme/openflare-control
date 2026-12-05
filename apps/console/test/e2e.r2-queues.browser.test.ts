@@ -198,6 +198,17 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await row.getByRole('button', { name: 'More' }).click()
     await page.getByRole('menuitem', { name: item, exact: true }).click()
   }
+  /** Fill the Hyperdrive Edit-connection dialog; omitted fields keep their prefill. */
+  async function fillConnection(
+    dlg: ReturnType<Page['getByRole']>,
+    f: { host?: string; port?: string; database?: string; user: string; password: string }
+  ) {
+    if (f.host !== undefined) await dlg.getByLabel('Host').fill(f.host)
+    if (f.port !== undefined) await dlg.getByLabel('Port').fill(f.port)
+    if (f.database !== undefined) await dlg.getByLabel('Database').fill(f.database)
+    await dlg.getByLabel('Username').fill(f.user)
+    await dlg.getByLabel('Password', { exact: true }).fill(f.password)
+  }
 
   // -------------------------------------------------------------------------
   it('/storage overview shows live counts and its cards navigate', async () => {
@@ -987,7 +998,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .getByPlaceholder('postgres://user:pass@host:5432/dbname')
       .fill('postgres://warehouse.internal:5432/events')
     await dlg.getByLabel('Username').fill('reader')
-    await dlg.getByLabel('Password').fill('pw')
+    await dlg.getByLabel('Password', { exact: true }).fill('pw')
     await dlg.getByRole('button', { name: 'Create', exact: true }).click()
     await expect.poll(() => page.locator('tbody tr', { hasText: hd2 }).count()).toBe(1)
 
@@ -1014,7 +1025,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // edit connection: the whole URL replaces origin + credentials
     await rowMenu(page, hd1, 'Edit connection')
     const rot = page.getByRole('dialog').filter({ hasText: `Edit connection · ${hd1}` })
-    await rot.getByLabel('Connection URL').fill('postgres://app2:n3w-pass@db2.internal:6543/app2')
+    await fillConnection(rot, {
+      host: 'db2.internal',
+      port: '6543',
+      database: 'app2',
+      user: 'app2',
+      password: 'n3w-pass',
+    })
     await rot.getByRole('button', { name: 'Save connection' }).click()
     await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
     await expect.poll(() => rot.isVisible()).toBe(false)
@@ -1087,7 +1104,10 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await banner.waitFor()
     await banner.getByRole('button', { name: 'Set connection' }).click()
     let conn = page.getByRole('dialog').filter({ hasText: `Edit connection · ${nocred}` })
-    await conn.getByLabel('Connection URL').fill('postgres://app:s3cret@db.internal:5432/shop')
+    // the dialog prefills host/port/database from the stored origin; the
+    // credentials are write-only and always re-entered
+    expect(await conn.getByLabel('Host').inputValue()).toBe('db.internal')
+    await fillConnection(conn, { user: 'app', password: 's3cret' })
     await conn.getByRole('button', { name: 'Save connection' }).click()
     await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
     await expect.poll(() => banner.count()).toBe(0)
@@ -1112,7 +1132,9 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const clipToml = await page.evaluate(() => navigator.clipboard.readText())
     expect(clipToml).toContain('[[hyperdrive]]')
     expect(clipToml).toContain(`binding = "${bindingName}"`)
-    expect(clipToml).toContain(nc.hyperdrive_id)
+    // the of CLI resolves database_tenant (config name or id); it ignores `id`
+    expect(clipToml).toContain(`database_tenant = "${nocred}"`)
+    expect(clipToml).not.toMatch(/^id\s*=/m)
     await snippet('src/index.js').getByRole('button', { name: 'Copy' }).click()
     await expect
       .poll(() => snippet('src/index.js').getByRole('button', { name: 'Copied' }).isVisible())
@@ -1123,7 +1145,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // ---- edit connection from the detail page (the list row-menu is not the only entry)
     await page.getByRole('button', { name: 'Edit connection' }).first().click()
     conn = page.getByRole('dialog').filter({ hasText: `Edit connection · ${nocred}` })
-    await conn.getByLabel('Connection URL').fill('postgres://app2:n3w@db2.internal:6543/shop2')
+    await fillConnection(conn, {
+      host: 'db2.internal',
+      port: '6543',
+      database: 'shop2',
+      user: 'app2',
+      password: 'n3w',
+    })
     await conn.getByRole('button', { name: 'Save connection' }).click()
     await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
     // the save is applied through the cell op pipeline — poll the row
@@ -1176,10 +1204,14 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await bwRow.waitFor()
     expect(await bwRow.textContent()).toContain(bindingName)
     expect(await bwRow.textContent()).toContain('active')
-    // the delete confirm warns while versions still bind the config
+    // the delete confirm refuses while versions still bind the config and lists them
     await page.getByRole('button', { name: 'Delete', exact: true }).first().click()
     const delDlg = page.getByRole('alertdialog')
-    await expect.poll(() => delDlg.textContent()).toContain('still bind this config')
+    await expect.poll(() => delDlg.textContent()).toContain("can't be deleted while")
+    expect(await delDlg.textContent()).toContain(bw)
+    expect(await delDlg.getByRole('button', { name: 'Delete', exact: true }).isDisabled()).toBe(
+      true
+    )
     await delDlg.getByRole('button', { name: 'Cancel' }).click()
     await page.context().close()
 
@@ -1197,7 +1229,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => del.locator('h1').first().textContent()).toBe(delme)
     await del.getByRole('button', { name: 'Delete', exact: true }).first().click()
     const confirm = del.getByRole('alertdialog')
-    await expect.poll(() => confirm.textContent()).toContain('lose database connectivity')
+    await expect.poll(() => confirm.textContent()).toContain('No Worker binds this config')
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(() => new URL(del.url()).pathname).toBe('/hyperdrive')
     await expect.poll(() => toast(del, `config ${delme} deleted`).isVisible(), T).toBe(true)

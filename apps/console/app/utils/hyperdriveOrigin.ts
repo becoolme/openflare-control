@@ -84,3 +84,115 @@ export function parseHyperdriveOrigin(raw: string): ParsedHyperdriveOrigin | nul
   url.password = ''
   return { origin: url.toString(), user, password, paramIssues }
 }
+
+/** Port postgres listens on when the origin names none. */
+export const DEFAULT_POSTGRES_PORT = '5432'
+
+const USERINFO_ESCAPES: Record<string, string> = { '#': '%23', '/': '%2F', '?': '%3F' }
+
+/**
+ * A password (or username) pasted into a connection URL unencoded breaks the
+ * URL in confusing ways: `#`, `/` and `?` end the authority early, so the
+ * parser either fails outright or silently reads part of the password as the
+ * host. Detect that shape — `scheme://user:pa#ss@host…` where an `@` follows
+ * the first authority terminator — and explain the fix instead of a generic
+ * "not a postgres URL". Returns null when the userinfo looks fine.
+ */
+export function userinfoEncodingProblem(raw: string): string | null {
+  const m = /^postgres(?:ql)?:\/\/(.*)$/i.exec(raw.trim())
+  if (!m) return null
+  const rest = m[1]!
+  const at = rest.lastIndexOf('@')
+  if (at < 0) return null
+  const firstStop = rest.search(/[/?#]/)
+  if (firstStop < 0 || firstStop > at) return null
+  // `host:5432/db?x=a@b` is not userinfo — only flag when the text before the
+  // first terminator looks like the start of `user:password`.
+  const head = rest.slice(0, firstStop)
+  if (head.includes('@')) return null
+  const userinfo = rest.slice(0, at)
+  const bad = [...new Set(userinfo.match(/[#/?]/g) ?? [])]
+  if (bad.length === 0) return null
+  const fixes = bad.map((c) => `${c} → ${USERINFO_ESCAPES[c]}`).join(', ')
+  return `The username or password contains ${bad.join(' ')} unencoded — percent-encode it in the URL (${fixes}), or leave the credentials out of the URL and use the Username/Password fields`
+}
+
+export interface HyperdriveOriginSummary {
+  scheme: string
+  host: string
+  /** The port written in the origin; empty when the origin names none. */
+  port: string
+  /** Port the runtime connects to — the stored one, or postgres' default. */
+  effectivePort: string
+  portIsDefault: boolean
+  database: string
+  /** libpq sslmode from the origin query; null when the origin sets none. */
+  sslmode: string | null
+  /** Whether a CA certificate (sslrootcert) is pinned on the origin. */
+  caConfigured: boolean
+  /** Raw (still percent-encoded) sslrootcert value, kept verbatim for re-saving. */
+  sslrootcertRaw: string | null
+  /** The origin with the bulky sslrootcert PEM elided, for display. */
+  display: string
+}
+
+/** Split a stored (masked) origin into the parts the detail page shows.
+ *  Returns null when the origin is not a parseable URL. */
+export function summarizeHyperdriveOrigin(origin: string): HyperdriveOriginSummary | null {
+  let url: URL
+  try {
+    url = new URL(origin)
+  } catch {
+    return null
+  }
+  let database = url.pathname.replace(/^\//, '')
+  try {
+    database = decodeURIComponent(database)
+  } catch {
+    /* keep the raw path */
+  }
+  const rawCert = /[?&]sslrootcert=([^&#]*)/.exec(origin)?.[1] ?? null
+  return {
+    scheme: url.protocol.replace(/:$/, ''),
+    host: url.hostname,
+    port: url.port,
+    effectivePort: url.port || DEFAULT_POSTGRES_PORT,
+    portIsDefault: !url.port,
+    database,
+    sslmode: url.searchParams.get('sslmode'),
+    caConfigured: rawCert !== null && rawCert.length > 0,
+    sslrootcertRaw: rawCert,
+    display: elideSslRootCert(origin),
+  }
+}
+
+/** Replace any sslrootcert value with a short marker — a percent-encoded PEM
+ *  chain is kilobytes of noise in a table cell or key/value row. */
+export function elideSslRootCert(origin: string): string {
+  return origin.replace(/([?&]sslrootcert=)[^&#]*/g, '$1<CA certificate>')
+}
+
+/** Assemble a credential-less postgres origin from its parts. `sslrootcertRaw`
+ *  is appended verbatim (already percent-encoded) so a pinned CA survives an
+ *  edit byte-for-byte. */
+export function buildHyperdriveOrigin(parts: {
+  scheme?: string
+  host: string
+  port?: string
+  database: string
+  sslmode?: string | null
+  sslrootcertRaw?: string | null
+}): string {
+  const host = parts.host.trim()
+  const h = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+  const port = parts.port?.trim()
+  const scheme = parts.scheme === 'postgresql' ? 'postgresql' : 'postgres'
+  let out = `${scheme}://${h}${port ? `:${port}` : ''}/${encodeURIComponent(parts.database.trim())}`
+  const query: string[] = []
+  if (parts.sslmode) query.push(`sslmode=${encodeURIComponent(parts.sslmode)}`)
+  if (parts.sslrootcertRaw) query.push(`sslrootcert=${parts.sslrootcertRaw}`)
+  if (query.length) out += `?${query.join('&')}`
+  return out
+}
+
+export const SSLMODE_OPTIONS = [...SSLMODE_VALUES]
