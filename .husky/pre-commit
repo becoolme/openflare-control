@@ -1,1 +1,2 @@
 pnpm exec lint-staged
+node scripts/pre-commit-build.mjs
