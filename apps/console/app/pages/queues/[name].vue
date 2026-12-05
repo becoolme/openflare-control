@@ -93,6 +93,9 @@ async function load(background = false) {
     if (seq === loadSeq) loadError.value = e instanceof Error ? e.message : String(e)
   }
 }
+function isCurrent(cell: string, queueId: string) {
+  return activeCell.value === cell && queue.value?.queue_id === queueId
+}
 async function loadStats(seq = loadSeq) {
   const target = queue.value
   if (!target) return
@@ -196,7 +199,6 @@ async function submitSend() {
   const target = queue.value
   if (!target || !canSend.value) return
   const cell = activeCell.value
-  const seq = loadSeq
   const done = await action.run(
     async () => {
       const submitted = await consoleApi<{ opId: string }>(
@@ -226,7 +228,8 @@ async function submitSend() {
           : `message submitted — waiting for the cell (op ${op.id})`,
     }
   )
-  if (done && seq === loadSeq) {
+  // Refreshes don't matter here; only a switch to another queue/cell does.
+  if (done && isCurrent(cell, target.queue_id)) {
     showSend.value = false
     sendBody.value = ''
     sendDelay.value = 0
@@ -343,8 +346,9 @@ const pullValid = computed(
 )
 const retryValid = computed(() => intInRange(retryDelay.value, 0, 86400))
 async function pullMessages() {
-  if (pulled.value.length || !pullValid.value) return
-  const seq = loadSeq
+  if (pulled.value.length || !pullValid.value || !queue.value) return
+  const cell = activeCell.value
+  const queueId = queue.value.queue_id
   const visibilityMs = (visibilitySeconds.value as number) * 1000
   pullStatus.value = ''
   expiredNote.value = ''
@@ -358,7 +362,9 @@ async function pullMessages() {
       throw new Error(
         'Pull is still pending on the cell; any leased messages return to the queue after the visibility timeout.'
       )
-    if (seq !== loadSeq) return
+    // Only a navigation to another queue/cell discards the batch: a Refresh
+    // or config save during the wait must not lose messages already leased.
+    if (!isCurrent(cell, queueId)) return
     const messages =
       (outcome.result as { messages?: Omit<PulledMessage, 'expiresAt'>[] } | null)?.messages ?? []
     now.value = Date.now()
@@ -367,12 +373,13 @@ async function pullMessages() {
   })
   void loadStats()
 }
+const LEASE_GONE = /lease|expired|not found|unknown/i
 async function settle(messages: PulledMessage[], retry: boolean) {
   if (!messages.length || (retry && !retryValid.value)) return
   const leases = new Set(messages.map((m) => m.lease_id))
   const n = messages.length
   const noun = n === 1 ? 'message' : `${n} messages`
-  await action.run(
+  const outcome = await action.run(
     () =>
       queueOperation(
         'messages/ack',
@@ -392,9 +399,15 @@ async function settle(messages: PulledMessage[], retry: boolean) {
           : `${noun} ${retry ? 'scheduled for retry' : 'acknowledged'}`,
     }
   )
-  // Success or not, these leases are settled from the page's view: a failed
-  // ack means the lease is gone (expired), and the message is redelivered.
-  pulled.value = pulled.value.filter((m) => !leases.has(m.lease_id))
+  // A failed settle drops the message only when its lease is gone (expired or
+  // unknown to the cell — it will be redelivered). Network and other errors
+  // keep it so the user can try again; useAction has already toasted.
+  const leaseGone =
+    outcome === undefined &&
+    (LEASE_GONE.test(action.error.value ?? '') ||
+      messages.every((m) => m.expiresAt <= Date.now()))
+  if (outcome !== undefined || leaseGone)
+    pulled.value = pulled.value.filter((m) => !leases.has(m.lease_id))
   void loadStats()
 }
 function clearPulled() {

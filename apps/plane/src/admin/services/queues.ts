@@ -234,23 +234,23 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
             if (active.rowCount) throw new VrtControlError(409, 'Queue has a Worker consumer')
           }
           const requested = 'dead_letter_queue' in body ? body.dead_letter_queue : undefined
-          const name = enabled ? (requested ?? null) : null
-          deadLetterQueueName = name
-          // Disabling keeps the configured DLQ name (and retries) as a stored
-          // setting so re-enabling restores it; only an explicit null clears
-          // it. The id stays null while disabled: nothing routes there.
-          const storedName: string | null = enabled
-            ? name
-            : requested === undefined
+          // The DLQ name (and retries) is a stored setting: omitting it keeps
+          // the stored one — across disable and on re-enable — and only an
+          // explicit null clears it. The id stays null while disabled:
+          // nothing routes there.
+          const storedName: string | null =
+            requested === undefined
               ? ((queue.http_dead_letter_queue as string | null) ?? null)
               : requested
+          if (storedName && storedName === queue.name)
+            throw new VrtControlError(400, 'Dead-letter queue must differ from source')
+          const name = enabled ? storedName : null
+          deadLetterQueueName = name
           maxRetries =
             ('max_retries' in body ? body.max_retries : undefined) ??
             (queue.http_max_retries as number | null) ??
             3
           if (name) {
-            if (name === queue.name)
-              throw new VrtControlError(400, 'Dead-letter queue must differ from source')
             const targetId = generatedId(randomUUID())
             await client.query(
               'insert into plane_queues(queue_id,team_id,cluster_id,name) values($1,$2,$3,$4) on conflict(team_id,cluster_id,name) do nothing',

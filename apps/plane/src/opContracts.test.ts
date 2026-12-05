@@ -235,6 +235,31 @@ maybe('kv/r2 op payload translation', () => {
       http_dead_letter_queue_id: null,
     })
     expect((await call('POST', `${path}/messages/pull`, {})).status).toBe(409)
+    // Re-enabling without naming a DLQ restores the stored one (and retries).
+    expect((await call('POST', `${path}/consumer/http`, { enabled: true })).status).toBe(202)
+    expect(await lastPayload('QUEUE_HTTP_CONFIG')).toMatchObject({
+      enabled: true,
+      max_retries: 7,
+      dead_letter_queue: 'failed-jobs',
+      deadLetterQueueId: target.queue_id,
+    })
+    expect(await stored()).toEqual({
+      http_pull: true,
+      http_max_retries: 7,
+      http_dead_letter_queue: 'failed-jobs',
+      http_dead_letter_queue_id: target.queue_id,
+    })
+    expect((await call('POST', `${path}/consumer/http`, { enabled: false })).status).toBe(202)
+    // The self-reference check applies while disabled too.
+    expect(
+      (
+        await call('POST', `${path}/consumer/http`, {
+          enabled: false,
+          dead_letter_queue: `pull-${suffix}`,
+        })
+      ).status
+    ).toBe(400)
+    expect((await stored()).http_dead_letter_queue).toBe('failed-jobs')
     expect(
       (await call('POST', `${path}/consumer/http`, { enabled: false, dead_letter_queue: null }))
         .status
