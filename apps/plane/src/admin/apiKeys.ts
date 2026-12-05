@@ -418,6 +418,17 @@ async function scopeRequirement(
     if (method === 'GET' || method === 'HEAD') return anyOf(['containers:read', 'containers:write'])
     return anyOf(['containers:write'])
   }
+  // Team registry credentials belong to the container resource.
+  if (
+    segments.length >= 5 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'teams' &&
+    segments[4] === 'registry-credentials'
+  ) {
+    if (method === 'GET' || method === 'HEAD') return anyOf(['containers:read', 'containers:write'])
+    return anyOf(['containers:write'])
+  }
   // Unified cell container list/detail: `cells:read` keeps admitting keys
   // minted before the `containers` scope existed.
   if (cellPath && segments[4] === 'containers' && (method === 'GET' || method === 'HEAD'))
