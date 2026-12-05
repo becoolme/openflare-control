@@ -189,7 +189,12 @@ console.log('tls-edge e2e: Pebble issuance root exported')
 // up — exactly the operator sequence for a private/staging ACME CA.
 {
   const pem = readFileSync(issuanceRootPath, 'utf8')
-  compose(['exec', '-T', 'plane', 'sh', '-c', 'cat > /plane-tls-ca/ca.pem'], { input: pem })
+  // The shared compose helper pins stdin to 'ignore', which would silently
+  // discard the PEM — override stdio so the input actually reaches cat.
+  compose(['exec', '-T', 'plane', 'sh', '-c', 'cat > /plane-tls-ca/ca.pem'], {
+    input: pem,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
   compose(['restart', 'plane'])
 }
 await waitFor(
