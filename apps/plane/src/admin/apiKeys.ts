@@ -6,7 +6,18 @@ import { type AdminDeps, parse, readJson, rows, type Row } from './context.js'
 
 declare module 'hono' {
   interface ContextVariableMap {
-    apiKey?: { id: string; scopes: string[] }
+    /** The authenticated key row, minus the secret hash. `createdAt` /
+     * `expiresAt` / `lastUsedAt` are the stored `timestamptz` values as the
+     * pg driver returns them; `lastUsedAt` is the value at authentication
+     * time, i.e. it predates the request currently being served. */
+    apiKey?: {
+      id: string
+      scopes: string[]
+      label: string
+      createdAt: unknown
+      expiresAt: unknown
+      lastUsedAt: unknown
+    }
   }
 }
 
@@ -238,6 +249,7 @@ type ScopeRequirement =
   | { type: 'anyOf'; scopes: readonly string[] }
   | { type: 'deferred'; admission: readonly string[] }
   | { type: 'op-unknown' }
+  | { type: 'open' }
   | { type: 'none' }
 
 const anyOf = (scopes: readonly string[]): ScopeRequirement => ({ type: 'anyOf', scopes })
@@ -348,6 +360,22 @@ async function scopeRequirement(
     if (method === 'GET' || method === 'HEAD') return anyOf(['d1:read', 'd1:write'])
   }
 
+  // Credential introspection is read-only self-knowledge: the response
+  // carries the caller's own key row minus the hash — never secret material,
+  // never another key's metadata — so every authenticated key is admitted
+  // regardless of how narrow its scopes are. Exact-path match only:
+  // `/api/v1/identity/workers` stays member surface (keys hold no team
+  // memberships), and non-GET methods have no route behind them.
+  if (
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 3 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'identity'
+  ) {
+    return { type: 'open' }
+  }
+
   const scope = pathScope(method, pathname)
   return scope ? anyOf([scope]) : none
 }
@@ -356,7 +384,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   const {
     rows: [key],
   } = await deps.pool.query(
-    `select id,scopes from plane_api_keys
+    `select id,label,scopes,created_at,expires_at,last_used_at from plane_api_keys
       where token_hash=$1 and revoked_at is null and (expires_at is null or expires_at>now())`,
     [tokenHash(token)]
   )
@@ -365,11 +393,13 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   const url = new URL(c.req.url)
   const requirement = await scopeRequirement(c.req.method, url.pathname, deps)
   const admitted =
-    requirement.type === 'deferred'
-      ? requirement.admission.some((scope) => hasScope(scopes, scope))
-      : requirement.type === 'anyOf'
-        ? requirement.scopes.some((scope) => hasScope(scopes, scope))
-        : requirement.type === 'op-unknown' && scopes.includes('*')
+    requirement.type === 'open'
+      ? true
+      : requirement.type === 'deferred'
+        ? requirement.admission.some((scope) => hasScope(scopes, scope))
+        : requirement.type === 'anyOf'
+          ? requirement.scopes.some((scope) => hasScope(scopes, scope))
+          : requirement.type === 'op-unknown' && scopes.includes('*')
   if (!admitted) {
     const needed = requirement.type === 'anyOf' ? requirement.scopes[0]! : null
     throw new VrtControlError(
@@ -387,7 +417,14 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   deps.pool
     .query('update plane_api_keys set last_used_at=now() where id=$1', [key.id])
     .catch(() => {})
-  c.set('apiKey', { id: key.id, scopes })
+  c.set('apiKey', {
+    id: String(key.id),
+    scopes,
+    label: String(key.label),
+    createdAt: key.created_at,
+    expiresAt: key.expires_at,
+    lastUsedAt: key.last_used_at,
+  })
 }
 
 const createInput = z

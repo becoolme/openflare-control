@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-04 — unreleased: scoped API-key introspection at /api/v1/identity
+
+- `GET /api/v1/identity` now introspects scoped API keys instead of refusing them: an authenticated `ofk_` caller receives its own key row minus the hash — `id`, `label`, `scopes`, `createdAt`, `expiresAt`, `lastUsedAt` — however narrow the key's scopes, because read-only self-knowledge widens nothing. Every response now also carries `authType` (`master`/`member`/`api-key`) alongside the existing `login` display identity; keys render as the composite `api-key:<label>`, which cannot collide with `admin` or a member login, so older clients reading only `login` keep reporting a truthful identity and never mistake a key for the master token. The response never contains secret material or another key's metadata, revoked/expired keys keep the exact pre-change 401 semantics, key management (`/api/v1/api-keys*`) remains master-only, and `/api/v1/identity/workers` stays member-grant surface (keys broad enough to pass its `workers:read` classification read honestly empty lists). This unblocks `of whoami` reporting key label/scopes/expiry (openflare-control#215).
+
 ## 2026-12-04 — unreleased: op-aware API-key authorization, upgrade release notes
 
 - Scoped API keys now classify asynchronous resource operations by the stored operation kind rather than by the HTTP method: KV/R2/Workflow read-kind operations can be submitted with the matching `:read` scope, while mutating kinds still require `:write`. D1 SQL execution and queue data operations remain write-scoped because their read/write effect cannot be represented safely as a read-only op kind.
