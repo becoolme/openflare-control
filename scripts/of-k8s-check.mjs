@@ -3,12 +3,12 @@
  * Renders a kustomize overlay and fails if any placeholder or unsafe
  * posture survives — the gate ops run before `kubectl apply`.
  *
- * Usage: node scripts/vrt-k8s-check.mjs [--help] [--template] [overlay-dir]
+ * Usage: node scripts/of-k8s-check.mjs [--help] [--template] [overlay-dir]
  * Requires `kubectl kustomize` (or `kustomize build`).
  *
  * RV-R83 image rules (every container AND initContainer `image:`):
  *   - deployable overlay (default): each image must end in
- *     `@sha256:<64 lowercase hex>`; any REPLACE_ME / VRT_IMAGE_TAG /
+ *     `@sha256:<64 lowercase hex>`; any REPLACE_ME / OF_IMAGE_TAG /
  *     `:latest` survivor fails. `newTag: <sha>` renders `name:<sha>` and
  *     is therefore rejected — tags are mutable, digests are not.
  *   - template overlay (`--template`, e.g. overlays/internal-test and
@@ -29,7 +29,7 @@ const repoRequire = createRequire(new URL('../package.json', import.meta.url))
 const { parseAllDocuments } = repoRequire('yaml')
 const { parse: parseToml } = repoRequire('smol-toml')
 
-export const USAGE = `Usage: node scripts/vrt-k8s-check.mjs [--help] [--template] [overlay-dir]
+export const USAGE = `Usage: node scripts/of-k8s-check.mjs [--help] [--template] [overlay-dir]
 
 Renders a kustomize overlay (default: server/tools/workers-runtime/
 deploy/k8s/overlays/internal-test) and fails if any REPLACE_ME
@@ -85,7 +85,7 @@ const docName = (d) =>
   /^metadata:\s*\n(?:[ ]{2}\S.*\n)*?[ ]{2}name:\s*["']?([^"'\s]+)/m.exec(d)?.[1] ?? '?'
 
 /// `Kind/name[key]: TOKEN` for each REPLACE_ME_* token. For a ConfigMap
-/// the data key (e.g. `vrt-host.toml`) is the block header the line sits
+/// the data key (e.g. `of-host.toml`) is the block header the line sits
 /// under. Only the token NAME is printed, never surrounding values.
 export function placeholderLocations(rendered) {
   const out = []
@@ -217,13 +217,11 @@ function dataEgressFailures(rendered) {
   // NO NetworkPolicy means an overlay deleted the egress policy.
   if (!docs.some((x) => docKind(x) === 'NetworkPolicy')) {
     return docs.some((x) => ['Deployment', 'Ingress'].includes(docKind(x)))
-      ? ['NetworkPolicy vrt-host-data-egress (Kvrocks/S3 egress) is missing']
+      ? ['NetworkPolicy of-host-data-egress (Kvrocks/S3 egress) is missing']
       : []
   }
-  const d = docs.find(
-    (x) => docKind(x) === 'NetworkPolicy' && docName(x) === 'vrt-host-data-egress'
-  )
-  if (!d) return ['NetworkPolicy vrt-host-data-egress (Kvrocks/S3 egress) is missing']
+  const d = docs.find((x) => docKind(x) === 'NetworkPolicy' && docName(x) === 'of-host-data-egress')
+  if (!d) return ['NetworkPolicy of-host-data-egress (Kvrocks/S3 egress) is missing']
   const out = []
   // Overlays may patch the Kvrocks/S3 ports, so the defaults (6666/9000)
   // are NOT hard-coded here: require at least two distinct, valid
@@ -234,7 +232,7 @@ function dataEgressFailures(rendered) {
   for (const p of ports) {
     if (!/^\d+$/.test(p) || Number(p) < 1 || Number(p) > 65535) {
       out.push(
-        `NetworkPolicy vrt-host-data-egress has invalid egress port '${p}' (need integer 1-65535)`
+        `NetworkPolicy of-host-data-egress has invalid egress port '${p}' (need integer 1-65535)`
       )
     }
   }
@@ -247,16 +245,16 @@ function dataEgressFailures(rendered) {
   if (new Set(ports).size < (needKvPort ? 2 : 1)) {
     out.push(
       needKvPort
-        ? 'NetworkPolicy vrt-host-data-egress needs at least two distinct egress ports (Kvrocks and S3)'
-        : 'NetworkPolicy vrt-host-data-egress needs at least one egress port (S3)'
+        ? 'NetworkPolicy of-host-data-egress needs at least two distinct egress ports (Kvrocks and S3)'
+        : 'NetworkPolicy of-host-data-egress needs at least one egress port (S3)'
     )
   }
   return out
 }
 
 /// S3-compatible object store (Cloudflare R2): credentials are mounted as
-/// 0600 FILES from the out-of-band `vrt-secrets` Secret (never inline), and
-/// vrt-sql needs HTTPS egress to the endpoint. Active only when the rendered
+/// 0600 FILES from the out-of-band `of-secrets` Secret (never inline), and
+/// of-sql needs HTTPS egress to the endpoint. Active only when the rendered
 /// configs actually use an s3 backend/table.
 export function s3Failures(rendered) {
   const out = []
@@ -266,17 +264,17 @@ export function s3Failures(rendered) {
   ]
   for (const [, key, path] of fileKeys) {
     const want = key === 'accessKeyFile' ? 's3-access-key' : 's3-secret-key'
-    if (path !== `/run/vrt/secrets/${want}`) {
+    if (path !== `/run/of/secrets/${want}`) {
       out.push(
-        `s3 ${key} must be /run/vrt/secrets/${want} (init-normalized copy of the vrt-secrets key), got '${path}'`
+        `s3 ${key} must be /run/of/secrets/${want} (init-normalized copy of the of-secrets key), got '${path}'`
       )
     }
   }
   for (const m of rendered.matchAll(/^\s*(accessKeyEnv|secretKeyEnv)\s*=\s*["']([^"']*)["']/gm)) {
     // accessKeyEnv/secretKeyEnv only appear in the R2 binding store tables
-    // (provider [s3] / cell [storage_purge.s3]); vrt-sql + placement use
+    // (provider [s3] / cell [storage_purge.s3]); of-sql + placement use
     // FILE credentials. Pinned to the dedicated r2-binding-* Secret keys.
-    const want = m[1] === 'accessKeyEnv' ? 'VRT_R2_BINDING_ACCESS_KEY' : 'VRT_R2_BINDING_SECRET_KEY'
+    const want = m[1] === 'accessKeyEnv' ? 'OF_R2_BINDING_ACCESS_KEY' : 'OF_R2_BINDING_SECRET_KEY'
     if (m[2] !== want) out.push(`s3 ${m[1]} must be ${want}, got '${m[2]}'`)
   }
   const usesS3 =
@@ -288,7 +286,7 @@ export function s3Failures(rendered) {
   if (deployments.length > 0) {
     for (const k of ['s3-access-key', 's3-secret-key']) {
       if (!deployments.some((d) => new RegExp(`key:\\s*${k}\\b`).test(d))) {
-        out.push(`s3 backend configured but no Deployment mounts vrt-secrets key '${k}'`)
+        out.push(`s3 backend configured but no Deployment mounts of-secrets key '${k}'`)
       }
     }
   }
@@ -297,12 +295,10 @@ export function s3Failures(rendered) {
     /^\s*backend\s*=\s*["']s3["']/m.test(sqlCfg) &&
     docs.some((d) => docKind(d) === 'NetworkPolicy')
   ) {
-    const np = docs.find(
-      (d) => docKind(d) === 'NetworkPolicy' && docName(d) === 'vrt-sql-s3-egress'
-    )
+    const np = docs.find((d) => docKind(d) === 'NetworkPolicy' && docName(d) === 'of-sql-s3-egress')
     if (!np || !/port:\s*['"]?443['"]?\b/.test(np) || !/protocol:\s*TCP/.test(np)) {
       out.push(
-        'NetworkPolicy vrt-sql-s3-egress must allow TCP 443 egress to the S3-compatible endpoint (vrt-sql backend = "s3")'
+        'NetworkPolicy of-sql-s3-egress must allow TCP 443 egress to the S3-compatible endpoint (of-sql backend = "s3")'
       )
     }
   }
@@ -324,7 +320,7 @@ export const HOST_MEMORY_MARGIN_BYTES = 256 * 1024 ** 2
 ///    request AND limit;
 ///  - ConfigMap volume refs carry a content-hash suffix (or the pod template
 ///    a checksum/config annotation) so a config change rolls the pod;
-///  - vrt-host container memory limit >= toml [limits] maxRssBytes + margin.
+///  - of-host container memory limit >= toml [limits] maxRssBytes + margin.
 function workloadFailures(rendered) {
   const out = []
   const docs = docsOf(rendered)
@@ -357,14 +353,14 @@ function workloadFailures(rendered) {
         )
       }
     }
-    if (name === 'vrt-host' && rssMatch) {
-      // Rendered keys are sorted: the container's `name: vrt-host` is
+    if (name === 'of-host' && rssMatch) {
+      // Rendered keys are sorted: the container's `name: of-host` is
       // followed by ports, then resources (limits before requests).
-      const at = d.search(/^\s+name: vrt-host\n\s+ports:/m)
+      const at = d.search(/^\s+name: of-host\n\s+ports:/m)
       const lim = at < 0 ? undefined : /limits:\s*\n[\s\S]*?memory:\s*(\S+)/.exec(d.slice(at))?.[1]
       const bytes = lim ? memBytes(lim) : null
       if (bytes === null || bytes < Number(rssMatch[1]) + HOST_MEMORY_MARGIN_BYTES) {
-        out.push(`${tag}: vrt-host memory limit must be >= [limits] maxRssBytes + 256Mi`)
+        out.push(`${tag}: of-host memory limit must be >= [limits] maxRssBytes + 256Mi`)
       }
     }
   }
@@ -382,15 +378,15 @@ export function devConfigFailures(rendered) {
   if (/^\s*backend\s*=\s*["']none["']/m.test(rendered)) {
     out.push('dev-only config: persistence backend = "none" is forbidden in a deployable overlay')
   }
-  // The cell-controller's `[d1sql].endpoint` is the in-cluster vrt-sql data
-  // plane (cleartext, HMAC-signed, like the provider's `[vrtSql].addr`); its
+  // The cell-controller's `[d1sql].endpoint` is the in-cluster of-sql data
+  // plane (cleartext, HMAC-signed, like the provider's `[ofSql].addr`); its
   // shape is enforced by configContractFailures. Every OTHER http:// endpoint
   // (object stores) still fails: strip only the `[d1sql]` table body.
   const withoutD1sql = rendered.replace(/^[ \t]*\[d1sql\][ \t]*\n(?:(?![ \t]*\[).*\n?)*/gm, '')
   // The R2 binding store tables (provider `[s3]`, cell `[storage_purge.s3]`)
   // may address an in-cluster object store over cleartext ONLY at the strict
   // `http://<svc>.<ns>.svc[.cluster.local]:<port>` shape; r2BindingFailures
-  // then requires vrt-host-data-egress to admit exactly that namespace +
+  // then requires of-host-data-egress to admit exactly that namespace +
   // port (fail closed when the policy is absent). Any other http endpoint in
   // these tables (bare host, localhost, external) still fails here.
   const withoutClusterR2 = withoutD1sql.replace(
@@ -409,7 +405,7 @@ export function devConfigFailures(rendered) {
 }
 
 /// RV-R66: durability posture. fs persistence on the same PVC as the
-/// local DB, and a vrt-host without an object-store [placement], both mean
+/// local DB, and a of-host without an object-store [placement], both mean
 /// a single copy of D1/Queue/DO/workflow state. A deployable overlay must
 /// use s3; template overlays (internal-test/example) may stay single-copy
 /// only by carrying the explicit acknowledgement flag (the binaries
@@ -423,8 +419,8 @@ export function durabilityFailures(rendered, { template = false } = {}) {
       if (fs && (!template || !ack)) {
         out.push(
           template
-            ? 'single-copy durability: vrt-sql backend = "fs" needs allowSameDeviceDurability = true (no disaster recovery)'
-            : 'single-copy durability: vrt-sql backend = "fs" is forbidden in a deployable overlay (use s3)'
+            ? 'single-copy durability: of-sql backend = "fs" needs allowSameDeviceDurability = true (no disaster recovery)'
+            : 'single-copy durability: of-sql backend = "fs" is forbidden in a deployable overlay (use s3)'
         )
       }
       if (ack && !template) {
@@ -439,8 +435,8 @@ export function durabilityFailures(rendered, { template = false } = {}) {
       if (!s3 && (!template || !ack)) {
         out.push(
           template
-            ? 'single-copy durability: vrt-host without [placement] backend = "s3" needs allowLocalDurability = true (DO/workflow state is single-copy)'
-            : 'single-copy durability: vrt-host requires [placement] backend = "s3" in a deployable overlay'
+            ? 'single-copy durability: of-host without [placement] backend = "s3" needs allowLocalDurability = true (DO/workflow state is single-copy)'
+            : 'single-copy durability: of-host requires [placement] backend = "s3" in a deployable overlay'
         )
       }
       if (ack && !template) {
@@ -454,14 +450,14 @@ export function durabilityFailures(rendered, { template = false } = {}) {
 }
 
 /// Pod Security posture. Base is pure `restricted`. The ONLY sanctioned
-/// root workload is the first init `vrt-data-perms` from the opt-in
+/// root workload is the first init `of-data-perms` from the opt-in
 /// components/local-path-perms (fsGroup-less PVs such as k3s local-path):
 /// exact name + command shape + CHOWN/FOWNER caps + PVC-only mounts, and
 /// only with the namespace at enforce=baseline / audit,warn=restricted.
 /// Any other root / added-cap / privileged container fails; a local-path
 /// PVC without the component fails (explicit storageClassName only — an
 /// unset class cannot be resolved offline).
-export const DATA_PERMS_NAME = 'vrt-data-perms'
+export const DATA_PERMS_NAME = 'of-data-perms'
 
 function parseDocs(rendered) {
   const out = []
@@ -483,7 +479,7 @@ function isRootish(c) {
   )
 }
 
-/// Violations of the sanctioned vrt-data-perms shape (empty = exact match).
+/// Violations of the sanctioned of-data-perms shape (empty = exact match).
 export function dataPermsShapeViolations(c, spec, isFirstInit) {
   const out = []
   const sc = c.securityContext ?? {}
@@ -583,7 +579,7 @@ export function podSecurityFailures(rendered) {
   for (const claim of localPathClaims) {
     if (!coveredClaims.has(claim)) {
       out.push(
-        `local-path PVC ${claim} has no ${DATA_PERMS_NAME} init: local-path ignores fsGroup and vrt-securefs rejects the world-writable PV root — enable components/local-path-perms in the overlay`
+        `local-path PVC ${claim} has no ${DATA_PERMS_NAME} init: local-path ignores fsGroup and of-securefs rejects the world-writable PV root — enable components/local-path-perms in the overlay`
       )
     }
   }
@@ -621,12 +617,12 @@ const CLUSTER_SVC_ENDPOINT =
   /^http:\/\/(?:localhost|127(?:\.\d{1,3}){3}|[a-z0-9]([-a-z0-9]*[a-z0-9])?\.[a-z0-9]([-a-z0-9]*[a-z0-9])?\.svc(?:\.cluster\.local)?):[1-9]\d{0,4}\/?$/
 
 /// Bugs 2 + 3: cross-file config contracts on the rendered ConfigMaps.
-///   - cell-controller.toml MUST carry `[d1sql]` (vrt-sql is a separate
+///   - cell-controller.toml MUST carry `[d1sql]` (of-sql is a separate
 ///     Pod; without it d1/queue capability is never reported) whose
 ///     endpoint is loopback or an in-cluster Service DNS name (never a
 ///     public host) and whose auth_secret_file is the same secret the
-///     provider's [vrtSql].authSecretFile uses.
-///   - vrt-provider.toml MUST carry `[assets] dir` equal to the host's
+///     provider's [ofSql].authSecretFile uses.
+///   - of-provider.toml MUST carry `[assets] dir` equal to the host's
 ///     `[assets] dir` (else every ASSETS route is 503).
 /// Only checked when the rendered config set is present (a bare overlay
 /// without the generated ConfigMaps is reported by the other checks).
@@ -651,13 +647,13 @@ export function configContractFailures(rendered) {
     }
   }
   const cell = files['cell-controller.toml']
-  const provider = files['vrt-provider.toml']
-  const host = files['vrt-host.toml']
+  const provider = files['of-provider.toml']
+  const host = files['of-host.toml']
   if (cell) {
     const d1 = cell.d1sql
     if (!d1) {
       out.push(
-        'config: cell-controller.toml has no [d1sql] (vrt-sql is a separate Pod; D1/queue capability would never be reported)'
+        'config: cell-controller.toml has no [d1sql] (of-sql is a separate Pod; D1/queue capability would never be reported)'
       )
     } else {
       if (typeof d1.endpoint !== 'string' || !CLUSTER_SVC_ENDPOINT.test(d1.endpoint)) {
@@ -666,11 +662,11 @@ export function configContractFailures(rendered) {
         )
       }
       if (
-        provider?.vrtSql?.authSecretFile &&
-        d1.auth_secret_file !== provider.vrtSql.authSecretFile
+        provider?.ofSql?.authSecretFile &&
+        d1.auth_secret_file !== provider.ofSql.authSecretFile
       ) {
         out.push(
-          'config: cell-controller [d1sql].auth_secret_file must equal vrt-provider [vrtSql].authSecretFile (one shared vrt-sql secret)'
+          'config: cell-controller [d1sql].auth_secret_file must equal of-provider [ofSql].authSecretFile (one shared of-sql secret)'
         )
       }
     }
@@ -678,7 +674,7 @@ export function configContractFailures(rendered) {
   if (provider && host?.assets?.dir) {
     if (provider.assets?.dir !== host.assets.dir) {
       out.push(
-        `config: vrt-provider.toml [assets].dir must equal vrt-host.toml [assets].dir (${host.assets.dir}); otherwise ASSETS routes answer 503 ASSETS_ROUTE_UNAVAILABLE`
+        `config: of-provider.toml [assets].dir must equal of-host.toml [assets].dir (${host.assets.dir}); otherwise ASSETS routes answer 503 ASSETS_ROUTE_UNAVAILABLE`
       )
     }
   }
@@ -688,7 +684,7 @@ export function configContractFailures(rendered) {
 /// KV1: the Kvrocks wiring is a THREE-way contract — provider
 /// `[kvrocks]` (KV bindings + data-plane), cell-controller
 /// `[storage_purge.kvrocks]` (STORAGE_PURGE + KV data cell-ops), and
-/// both containers' `VRT_KVROCKS_URL` env (the Secret key the toml
+/// both containers' `OF_KVROCKS_URL` env (the Secret key the toml
 /// `urlEnv` names). One side wired without the other means KV deploys
 /// land on a cell that can never serve or purge them — fail the
 /// render instead of discovering it at runtime. The data-egress port
@@ -713,51 +709,51 @@ export function kvrocksFailures(rendered) {
       }
     }
   }
-  const provider = files['vrt-provider.toml']
+  const provider = files['of-provider.toml']
   const cell = files['cell-controller.toml']
   const providerKv = provider?.kvrocks
   const cellKv = cell?.storage_purge?.kvrocks
   if (!providerKv && !cellKv) return out
   if (providerKv && !cellKv) {
     out.push(
-      'kvrocks: vrt-provider.toml has [kvrocks] but cell-controller.toml has no [storage_purge.kvrocks] — KV namespaces would be unservable/unpurgeable on this cell'
+      'kvrocks: of-provider.toml has [kvrocks] but cell-controller.toml has no [storage_purge.kvrocks] — KV namespaces would be unservable/unpurgeable on this cell'
     )
   }
   if (cellKv && !providerKv) {
     out.push(
-      'kvrocks: cell-controller.toml has [storage_purge.kvrocks] but vrt-provider.toml has no [kvrocks] — purge backend wired with no KV data plane'
+      'kvrocks: cell-controller.toml has [storage_purge.kvrocks] but of-provider.toml has no [kvrocks] — purge backend wired with no KV data plane'
     )
   }
   const envs = [providerKv?.urlEnv, cellKv?.urlEnv].filter(Boolean)
   if (providerKv && cellKv && providerKv.urlEnv !== cellKv.urlEnv) {
     out.push(
-      `kvrocks: vrt-provider [kvrocks].urlEnv (${providerKv.urlEnv}) must equal cell-controller [storage_purge.kvrocks].urlEnv (${cellKv.urlEnv}) — one store, one URL`
+      `kvrocks: of-provider [kvrocks].urlEnv (${providerKv.urlEnv}) must equal cell-controller [storage_purge.kvrocks].urlEnv (${cellKv.urlEnv}) — one store, one URL`
     )
   }
   const envName = providerKv?.urlEnv ?? cellKv?.urlEnv
   if (typeof envName !== 'string' || envName.length === 0) {
     out.push(
-      'kvrocks: urlEnv must name the env var carrying the Kvrocks URL (expected VRT_KVROCKS_URL)'
+      'kvrocks: urlEnv must name the env var carrying the Kvrocks URL (expected OF_KVROCKS_URL)'
     )
     return out
   }
   for (const name of envs) {
-    if (name !== 'VRT_KVROCKS_URL') {
+    if (name !== 'OF_KVROCKS_URL') {
       out.push(
-        `kvrocks: urlEnv must be VRT_KVROCKS_URL (got ${name}) — the name is pinned with the vrt-secrets kvrocks-url key`
+        `kvrocks: urlEnv must be OF_KVROCKS_URL (got ${name}) — the name is pinned with the of-secrets kvrocks-url key`
       )
     }
   }
-  // Both containers in the vrt-host Deployment must receive the env.
-  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'vrt-host')
+  // Both containers in the of-host Deployment must receive the env.
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
   const containers = dep?.spec?.template?.spec?.containers ?? []
   if (dep) {
-    for (const cname of ['vrt-provider', 'cell-controller']) {
+    for (const cname of ['of-provider', 'cell-controller']) {
       const c = containers.find((x) => x?.name === cname)
       const has = (c?.env ?? []).some((e) => e?.name === envName)
       if (!has) {
         out.push(
-          `kvrocks: Deployment vrt-host container ${cname} has no env ${envName} — [kvrocks]/[storage_purge.kvrocks] urlEnv would resolve to nothing`
+          `kvrocks: Deployment of-host container ${cname} has no env ${envName} — [kvrocks]/[storage_purge.kvrocks] urlEnv would resolve to nothing`
         )
       }
     }
@@ -765,13 +761,13 @@ export function kvrocksFailures(rendered) {
   // Data egress must allow the Kvrocks port (default 6666 — keep in
   // sync with kvrocks-url when the store listens elsewhere).
   const np = docs.find(
-    (d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'vrt-host-data-egress'
+    (d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'of-host-data-egress'
   )
   if (np) {
     const ports = (np.spec?.egress ?? []).flatMap((r) => r?.ports ?? []).map((p) => Number(p?.port))
     if (!ports.includes(6666)) {
       out.push(
-        'kvrocks: NetworkPolicy vrt-host-data-egress must allow TCP port 6666 (Kvrocks) when [kvrocks] is configured'
+        'kvrocks: NetworkPolicy of-host-data-egress must allow TCP port 6666 (Kvrocks) when [kvrocks] is configured'
       )
     }
   }
@@ -781,19 +777,19 @@ export function kvrocksFailures(rendered) {
 /// R2 binding store is a THREE-way contract like Kvrocks: provider `[s3]`
 /// (R2 bindings), cell-controller `[storage_purge.s3]` (STORAGE_PURGE + R2
 /// data cell-ops), and both containers' env sourced from the dedicated
-/// vrt-secrets keys r2-binding-access-key / r2-binding-secret-key. The two
+/// of-secrets keys r2-binding-access-key / r2-binding-secret-key. The two
 /// tables must address the SAME store (endpoint/region/bucket/env/
 /// conditionalWrites/multipartTtlMs identical, defaults applied) -
 /// otherwise purge/import writes land somewhere the binding never reads.
 /// An in-cluster http endpoint `http://<svc>.<ns>.svc[.cluster.local]:<port>`
-/// additionally needs vrt-host-data-egress to admit that namespace AND port.
+/// additionally needs of-host-data-egress to admit that namespace AND port.
 /// Strict in-cluster Service shape for a cleartext R2 binding store
 /// (lowercase DNS-1123 labels, explicit port, no userinfo/path/query).
 const R2_CLUSTER_ENDPOINT =
   /^http:\/\/([a-z0-9](?:[-a-z0-9]*[a-z0-9])?)\.([a-z0-9](?:[-a-z0-9]*[a-z0-9])?)\.svc(?:\.cluster\.local)?:([1-9]\d{0,4})\/?$/
 const R2_BINDING_ENV = {
-  accessKeyEnv: ['VRT_R2_BINDING_ACCESS_KEY', 'r2-binding-access-key'],
-  secretKeyEnv: ['VRT_R2_BINDING_SECRET_KEY', 'r2-binding-secret-key'],
+  accessKeyEnv: ['OF_R2_BINDING_ACCESS_KEY', 'r2-binding-access-key'],
+  secretKeyEnv: ['OF_R2_BINDING_SECRET_KEY', 'r2-binding-secret-key'],
 }
 const R2_LOCKSTEP_KEYS = [
   ['endpoint', undefined],
@@ -805,8 +801,8 @@ const R2_LOCKSTEP_KEYS = [
   ['multipartTtlMs', 604800000],
 ]
 /// Workers Cache purge is a TWO-container contract over ONE token:
-/// vrt-host mounts `/internal/cache/purge` on its loopback control
-/// listener only when VRT_CACHE_PURGE_TOKEN is set, and the
+/// of-host mounts `/internal/cache/purge` on its loopback control
+/// listener only when OF_CACHE_PURGE_TOKEN is set, and the
 /// cell-controller's [cache_purge] fan-out executor signs requests
 /// with the same value (its tokenEnv names the env). Wiring one side
 /// without the other means the cell either claims cachePurge against
@@ -837,20 +833,20 @@ export function cachePurgeFailures(rendered) {
   const section = cell?.cache_purge
   if (!section) return out
   const envName = section.tokenEnv
-  if (envName !== 'VRT_CACHE_PURGE_TOKEN') {
+  if (envName !== 'OF_CACHE_PURGE_TOKEN') {
     out.push(
-      `cache_purge: tokenEnv must be VRT_CACHE_PURGE_TOKEN (got ${envName}) — the name is pinned with the vrt-secrets cache-purge-token key`
+      `cache_purge: tokenEnv must be OF_CACHE_PURGE_TOKEN (got ${envName}) — the name is pinned with the of-secrets cache-purge-token key`
     )
   }
-  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'vrt-host')
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
   const containers = dep?.spec?.template?.spec?.containers ?? []
   if (dep) {
-    for (const cname of ['vrt-host', 'cell-controller']) {
+    for (const cname of ['of-host', 'cell-controller']) {
       const c = containers.find((x) => x?.name === cname)
       const has = (c?.env ?? []).some((e) => e?.name === envName)
       if (!has) {
         out.push(
-          `cache_purge: Deployment vrt-host container ${cname} has no env ${envName} — the purge channel is half-wired (one side of host/controller cannot authenticate)`
+          `cache_purge: Deployment of-host container ${cname} has no env ${envName} — the purge channel is half-wired (one side of host/controller cannot authenticate)`
         )
       }
     }
@@ -878,21 +874,19 @@ export function cacheUpperFailures(rendered) {
       }
     }
   }
-  const section = files['vrt-host.toml']?.cacheUpper
-  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'vrt-host')
-  const container = (dep?.spec?.template?.spec?.containers ?? []).find(
-    (c) => c?.name === 'vrt-host'
-  )
+  const section = files['of-host.toml']?.cacheUpper
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
+  const container = (dep?.spec?.template?.spec?.containers ?? []).find((c) => c?.name === 'of-host')
   const envs = container?.env ?? []
   const hasValue = (e) =>
     Boolean(e?.valueFrom?.secretKeyRef || e?.valueFrom?.configMapKeyRef) ||
     (typeof e?.value === 'string' && e.value.trim() !== '')
   if (section) {
-    const envName = section.urlEnv ?? 'VRT_CACHE_UPPER_URL'
+    const envName = section.urlEnv ?? 'OF_CACHE_UPPER_URL'
     const e = envs.find((x) => x?.name === envName)
     if (!e) {
       out.push(
-        `cacheUpper: [cacheUpper] is enabled but the vrt-host container has no env ${envName} — half-wired; the host would log and stay local-only`
+        `cacheUpper: [cacheUpper] is enabled but the of-host container has no env ${envName} — half-wired; the host would log and stay local-only`
       )
     } else if (!hasValue(e)) {
       out.push(
@@ -901,16 +895,16 @@ export function cacheUpperFailures(rendered) {
     }
     return out
   }
-  const stray = envs.find((x) => x?.name === 'VRT_CACHE_UPPER_URL' && hasValue(x))
+  const stray = envs.find((x) => x?.name === 'OF_CACHE_UPPER_URL' && hasValue(x))
   if (stray) {
     out.push(
-      'cacheUpper: VRT_CACHE_UPPER_URL is set but vrt-host.toml has no [cacheUpper] — the env is inert (misleading)'
+      'cacheUpper: OF_CACHE_UPPER_URL is set but of-host.toml has no [cacheUpper] — the env is inert (misleading)'
     )
   }
   return out
 }
 
-/// AE: vrt-host uploads Analytics Engine parquet to its object-store
+/// AE: of-host uploads Analytics Engine parquet to its object-store
 /// `[placement]` (prefix `ae/`), and the cell-controller's AE_QUERY
 /// executor reads it back through `[objstore]`. They must name the SAME
 /// store: a host store without `[objstore]` leaves every AE_QUERY op
@@ -950,7 +944,7 @@ export function aeObjstoreFailures(rendered) {
       }
     }
   }
-  const host = files['vrt-host.toml']
+  const host = files['of-host.toml']
   const cell = files['cell-controller.toml']
   if (!host || !cell) return out
   const hb = host.placement?.backend
@@ -958,20 +952,20 @@ export function aeObjstoreFailures(rendered) {
   const cc = cell.objstore
   if (hostStore && !cc) {
     out.push(
-      `ae: vrt-host has an object-store [placement] (backend=${hostStore}) but cell-controller has no [objstore] — AE data syncs but every AE_QUERY op stays PENDING`
+      `ae: of-host has an object-store [placement] (backend=${hostStore}) but cell-controller has no [objstore] — AE data syncs but every AE_QUERY op stays PENDING`
     )
     return out
   }
   if (!hostStore && cc) {
     out.push(
-      'ae: cell-controller has [objstore] but vrt-host has no object-store [placement] — AE data never leaves the host, queries see an empty store'
+      'ae: cell-controller has [objstore] but of-host has no object-store [placement] — AE data never leaves the host, queries see an empty store'
     )
     return out
   }
   if (!hostStore) return out
   if (cc.backend !== hostStore) {
     out.push(
-      `ae: backend mismatch — vrt-host [placement].backend=${hostStore}, cell-controller [objstore].backend=${cc.backend}`
+      `ae: backend mismatch — of-host [placement].backend=${hostStore}, cell-controller [objstore].backend=${cc.backend}`
     )
     return out
   }
@@ -981,33 +975,33 @@ export function aeObjstoreFailures(rendered) {
     for (const f of ['endpoint', 'region', 'bucket', 'prefix']) {
       if ((a[f] ?? '') !== (b[f] ?? '')) {
         out.push(
-          `ae: s3 ${f} differs — vrt-host [placement.s3].${f}=${JSON.stringify(a[f] ?? '')}, cell-controller [objstore.s3].${f}=${JSON.stringify(b[f] ?? '')}`
+          `ae: s3 ${f} differs — of-host [placement.s3].${f}=${JSON.stringify(a[f] ?? '')}, cell-controller [objstore.s3].${f}=${JSON.stringify(b[f] ?? '')}`
         )
       }
     }
     for (const [key, want] of [
-      ['access_key_file', '/run/vrt/secrets/s3-access-key'],
-      ['secret_key_file', '/run/vrt/secrets/s3-secret-key'],
+      ['access_key_file', '/run/of/secrets/s3-access-key'],
+      ['secret_key_file', '/run/of/secrets/s3-secret-key'],
     ]) {
       if (b[key] !== want) {
         out.push(
-          `ae: cell-controller [objstore.s3].${key} must be ${want} (init-normalized copy of the vrt-secrets key), got ${JSON.stringify(b[key])}`
+          `ae: cell-controller [objstore.s3].${key} must be ${want} (init-normalized copy of the of-secrets key), got ${JSON.stringify(b[key])}`
         )
       }
     }
     return out
   }
-  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'vrt-host')
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
   if (!dep) return out
   const containers = dep.spec?.template?.spec?.containers ?? []
   const mountsOf = (n) => containers.find((c) => c?.name === n)?.volumeMounts
   const hr = String(host.placement.fs?.root ?? '')
   const cr = String(cc.fs?.root ?? '')
-  const h = resolveMount(mountsOf('vrt-host'), hr)
+  const h = resolveMount(mountsOf('of-host'), hr)
   const c = resolveMount(mountsOf('cell-controller'), cr)
   if (!h || !c || h.volume !== c.volume || h.path !== c.path) {
     out.push(
-      `ae: fs roots are not the same directory — vrt-host [placement.fs].root=${hr} (${h ? `${h.volume}:/${h.path}` : 'unmounted'}), cell-controller [objstore.fs].root=${cr} (${c ? `${c.volume}:/${c.path}` : 'unmounted'})`
+      `ae: fs roots are not the same directory — of-host [placement.fs].root=${hr} (${h ? `${h.volume}:/${h.path}` : 'unmounted'}), cell-controller [objstore.fs].root=${cr} (${c ? `${c.volume}:/${c.path}` : 'unmounted'})`
     )
   }
   return out
@@ -1033,17 +1027,17 @@ export function r2BindingFailures(rendered) {
       }
     }
   }
-  const prov = files['vrt-provider.toml']?.s3
+  const prov = files['of-provider.toml']?.s3
   const cell = files['cell-controller.toml']?.storage_purge?.s3
   if (!prov && !cell) return out
   if (prov && !cell) {
     out.push(
-      'r2: vrt-provider.toml has [s3] but cell-controller.toml has no [storage_purge.s3] - R2 buckets would be unpurgeable and R2 data cell-ops unavailable on this cell'
+      'r2: of-provider.toml has [s3] but cell-controller.toml has no [storage_purge.s3] - R2 buckets would be unpurgeable and R2 data cell-ops unavailable on this cell'
     )
   }
   if (cell && !prov) {
     out.push(
-      'r2: cell-controller.toml has [storage_purge.s3] but vrt-provider.toml has no [s3] - purge backend wired with no R2 binding store'
+      'r2: cell-controller.toml has [storage_purge.s3] but of-provider.toml has no [s3] - purge backend wired with no R2 binding store'
     )
   }
   if (prov && cell) {
@@ -1052,28 +1046,28 @@ export function r2BindingFailures(rendered) {
       const b = cell[k] ?? dflt
       if (a !== b) {
         out.push(
-          `r2: vrt-provider [s3].${k} (${String(a)}) must equal cell-controller [storage_purge.s3].${k} (${String(b)}) - one store`
+          `r2: of-provider [s3].${k} (${String(a)}) must equal cell-controller [storage_purge.s3].${k} (${String(b)}) - one store`
         )
       }
     }
   }
   const tbl = prov ?? cell
-  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'vrt-host')
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
   const containers = dep?.spec?.template?.spec?.containers ?? []
   if (dep) {
     for (const [field, [envName, secretKey]] of Object.entries(R2_BINDING_ENV)) {
       if (tbl[field] !== envName) continue // name pinned (and reported) by s3Failures
-      for (const cname of ['vrt-provider', 'cell-controller']) {
+      for (const cname of ['of-provider', 'cell-controller']) {
         const c = containers.find((x) => x?.name === cname)
         const e = (c?.env ?? []).find((x) => x?.name === envName)
         const ref = e?.valueFrom?.secretKeyRef
         if (!e) {
           out.push(
-            `r2: Deployment vrt-host container ${cname} has no env ${envName} - ${field} would resolve to nothing`
+            `r2: Deployment of-host container ${cname} has no env ${envName} - ${field} would resolve to nothing`
           )
-        } else if (e.value !== undefined || ref?.name !== 'vrt-secrets' || ref?.key !== secretKey) {
+        } else if (e.value !== undefined || ref?.name !== 'of-secrets' || ref?.key !== secretKey) {
           out.push(
-            `r2: container ${cname} env ${envName} must come from secretKeyRef vrt-secrets/${secretKey} (never inline, never the vrt-sql s3-* keys)`
+            `r2: container ${cname} env ${envName} must come from secretKeyRef of-secrets/${secretKey} (never inline, never the of-sql s3-* keys)`
           )
         }
       }
@@ -1081,11 +1075,11 @@ export function r2BindingFailures(rendered) {
   }
   const m = R2_CLUSTER_ENDPOINT.exec(String(tbl.endpoint ?? ''))
   const np = docs.find(
-    (d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'vrt-host-data-egress'
+    (d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'of-host-data-egress'
   )
   if (m && !np) {
     out.push(
-      'r2: [s3] endpoint is an in-cluster cleartext Service but NetworkPolicy vrt-host-data-egress is not rendered - refusing an unscoped cleartext store'
+      'r2: [s3] endpoint is an in-cluster cleartext Service but NetworkPolicy of-host-data-egress is not rendered - refusing an unscoped cleartext store'
     )
   }
   if (m && np) {
@@ -1099,7 +1093,7 @@ export function r2BindingFailures(rendered) {
     )
     if (!ok) {
       out.push(
-        `r2: [s3] endpoint is in-cluster (namespace ${ns}, port ${port}) but NetworkPolicy vrt-host-data-egress has no rule admitting that namespace + port`
+        `r2: [s3] endpoint is in-cluster (namespace ${ns}, port ${port}) but NetworkPolicy of-host-data-egress has no rule admitting that namespace + port`
       )
     }
   }
@@ -1195,7 +1189,7 @@ function ipBlockIsSingleAddress(ipBlock) {
   return true
 }
 
-/// MIG-9: trusted TCP-peer CIDRs from the rendered vrt-host.toml —
+/// MIG-9: trusted TCP-peer CIDRs from the rendered of-host.toml —
 /// `forwardedProtoTrusted` and `clientIp.trustedCidrs` are the two
 /// peer-trust lists the ingress honors; the NP `from` set must stay
 /// inside their union (NP is authoritative on disagreement — a source
@@ -1204,7 +1198,7 @@ function trustedIngressCidrs(docs) {
   const out = []
   for (const d of docs.filter((x) => x.kind === 'ConfigMap')) {
     for (const [k, v] of Object.entries(d.data ?? {})) {
-      if (k !== 'vrt-host.toml') continue
+      if (k !== 'of-host.toml') continue
       try {
         const toml = parseToml(String(v))
         for (const c of toml?.ingress?.forwardedProtoTrusted ?? []) out.push(c)
@@ -1220,13 +1214,13 @@ function trustedIngressCidrs(docs) {
 
 /// MIG-8: tenant port :8080 must only be reachable from the front
 /// proxy. Without a `from:` any pod in the cluster could hit :8080 and
-/// forge the x-forwarded-* headers that vrt-host's forwardedProtoTrusted
+/// forge the x-forwarded-* headers that of-host's forwardedProtoTrusted
 /// honors (trusted CIDRs = exactly the range this rule admits; the
 /// NetworkPolicy is authoritative on disagreement). Checked on parsed
-/// YAML only when the vrt-host policy renders — policy-only fixtures
+/// YAML only when the of-host policy renders — policy-only fixtures
 /// and renders without the policy are other checks' business. A
-/// Deployment vrt-host rendered with NetworkPolicies but NOT the
-/// vrt-host one means an overlay deleted it — fail closed.
+/// Deployment of-host rendered with NetworkPolicies but NOT the
+/// of-host one means an overlay deleted it — fail closed.
 /// MIG-9: ipBlock peers are allowed for hostNetwork proxies (pod
 /// selectors never match host-network traffic) — each must be a single
 /// /32 or /128 address inside the toml's trusted CIDR set.
@@ -1238,11 +1232,11 @@ export function tenantIngressNetpolFailures(rendered) {
   } catch {
     return out // unparsable text is reported by the other checks
   }
-  const np = docs.find((d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'vrt-host')
+  const np = docs.find((d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'of-host')
   if (!np) {
-    const hasHost = docs.some((d) => d.kind === 'Deployment' && d.metadata?.name === 'vrt-host')
+    const hasHost = docs.some((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
     if (hasHost && docs.some((d) => d.kind === 'NetworkPolicy')) {
-      out.push('NetworkPolicy vrt-host is missing')
+      out.push('NetworkPolicy of-host is missing')
     }
     return out
   }
@@ -1250,11 +1244,11 @@ export function tenantIngressNetpolFailures(rendered) {
     (r?.ports ?? []).some((p) => Number(p?.port) === 8080)
   )
   if (!covering.length) {
-    out.push('NetworkPolicy vrt-host has no ingress rule covering tenant port 8080')
+    out.push('NetworkPolicy of-host has no ingress rule covering tenant port 8080')
     return out
   }
   for (const r of covering) {
-    const tag = 'NetworkPolicy vrt-host :8080 ingress'
+    const tag = 'NetworkPolicy of-host :8080 ingress'
     if (!Array.isArray(r.from) || !r.from.length) {
       out.push(
         `${tag} has no \`from:\` — every pod can reach tenants and forge trusted-proxy headers`
@@ -1278,11 +1272,11 @@ export function tenantIngressNetpolFailures(rendered) {
           )
         } else if (!trusted.length) {
           out.push(
-            `${tag} ipBlock ${peer.ipBlock.cidr} cannot be verified — vrt-host.toml carries no trusted ingress CIDRs`
+            `${tag} ipBlock ${peer.ipBlock.cidr} cannot be verified — of-host.toml carries no trusted ingress CIDRs`
           )
         } else if (!trusted.some((t) => cidrContainedBy(peer.ipBlock.cidr, t))) {
           out.push(
-            `${tag} ipBlock ${peer.ipBlock.cidr} is outside the trusted CIDRs of vrt-host.toml (forwardedProtoTrusted ∪ clientIp.trustedCidrs) — NP/toml drift`
+            `${tag} ipBlock ${peer.ipBlock.cidr} is outside the trusted CIDRs of of-host.toml (forwardedProtoTrusted ∪ clientIp.trustedCidrs) — NP/toml drift`
           )
         }
         continue
@@ -1418,7 +1412,7 @@ export function portNameFailures(rendered) {
 /// ipBlock's `except` list must cover every deny-range CIDR of
 /// egress.rs (mirrored in contract/egress-deny-ranges.json: v4 +
 /// v6 + embedded-IPv4 prefixes). Applies to every NetworkPolicy whose
-/// podSelector selects vrt-host pods.
+/// podSelector selects of-host pods.
 export function tenantEgressNetpolFailures(rendered) {
   const out = []
   let docs
@@ -1430,7 +1424,7 @@ export function tenantEgressNetpolFailures(rendered) {
   const hostPolicies = docs.filter(
     (d) =>
       d.kind === 'NetworkPolicy' &&
-      d.spec?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'vrt-host'
+      d.spec?.podSelector?.matchLabels?.['app.kubernetes.io/name'] === 'of-host'
   )
   if (!hostPolicies.length) return out
   const fixture = JSON.parse(
@@ -1521,7 +1515,7 @@ export function tenantEgressNetpolFailures(rendered) {
   for (const port of [43, 80, 443]) {
     if (!publicPorts.has(port)) {
       out.push(
-        `vrt-host pod has no public ipBlock egress rule for TCP ${port} — tenant fetch()/connect() to the internet is denied (MIG-10/MIG-14 regression)`
+        `of-host pod has no public ipBlock egress rule for TCP ${port} — tenant fetch()/connect() to the internet is denied (MIG-10/MIG-14 regression)`
       )
     }
   }
@@ -1539,10 +1533,10 @@ export function validateRendered(rendered, { template = false } = {}) {
         'template overlay no longer carries REPLACE_ME placeholders (use a deployable check)'
       )
     }
-    if (/VRT_IMAGE_TAG|:latest/.test(rendered)) {
+    if (/OF_IMAGE_TAG|:latest/.test(rendered)) {
       failures.push('floating image tag survived the render')
     }
-  } else if (/REPLACE_ME|VRT_IMAGE_TAG|:latest/.test(rendered)) {
+  } else if (/REPLACE_ME|OF_IMAGE_TAG|:latest/.test(rendered)) {
     failures.push('placeholder or floating image tag survived the render')
     // RV-R199: name WHERE each placeholder survived (ConfigMap data
     // key / resource), so the operator edits the right file.

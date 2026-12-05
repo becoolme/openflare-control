@@ -5,14 +5,14 @@
  *
  * Rules (fail closed):
  *  - Every consumer (ACK zod schema, Prisma read path, in-memory store,
- *    change detection) derives from `VRT_CELL_CAPABILITY_KEYS`; adding a bit
+ *    change detection) derives from `OF_CELL_CAPABILITY_KEYS`; adding a bit
  *    here is the only edit needed for it to survive a store round trip.
  *  - A missing / non-`true` bit is "unsupported", never "supported".
  */
 
 import { z } from 'zod'
 
-export const VRT_CELL_CAPABILITY_KEYS = [
+export const OF_CELL_CAPABILITY_KEYS = [
   'cron',
   'assets',
   'd1',
@@ -110,38 +110,38 @@ export const VRT_CELL_CAPABILITY_KEYS = [
   'standaloneContainers',
 ] as const
 
-export type VrtCellCapabilityKey = (typeof VRT_CELL_CAPABILITY_KEYS)[number]
+export type OfCellCapabilityKey = (typeof OF_CELL_CAPABILITY_KEYS)[number]
 
 /** `cron` / `assets` predate the optional bits and stay mandatory on the wire. */
-export type VrtCellCapabilities = Record<'cron' | 'assets', boolean> &
-  Partial<Record<Exclude<VrtCellCapabilityKey, 'cron' | 'assets'>, boolean>>
+export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
+  Partial<Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, boolean>>
 
 /** Read a stored (untrusted JSON) capability object: every known key is
  * normalised to a strict boolean; unknown keys are dropped. */
-export function normalizeVrtCellCapabilities(raw: unknown): VrtCellCapabilities | null {
+export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const obj = raw as Record<string, unknown>
   const out: Record<string, boolean> = {}
-  for (const key of VRT_CELL_CAPABILITY_KEYS) out[key] = obj[key] === true
-  return out as VrtCellCapabilities
+  for (const key of OF_CELL_CAPABILITY_KEYS) out[key] = obj[key] === true
+  return out as OfCellCapabilities
 }
 
 /** ACK wire schema, DERIVED from the key list so it cannot drift: `cron` /
  * `assets` mandatory (pre-T21 shape), every other bit optional and read as
  * unsupported when absent. Strict: an unknown bit is a malformed ACK. */
-export const vrtCellCapabilitiesSchema = z
+export const ofCellCapabilitiesSchema = z
   .object(
     Object.fromEntries(
-      VRT_CELL_CAPABILITY_KEYS.map((k) => [
+      OF_CELL_CAPABILITY_KEYS.map((k) => [
         k,
         k === 'cron' || k === 'assets' ? z.boolean() : z.boolean().optional(),
       ])
     ) as Record<'cron' | 'assets', z.ZodBoolean> &
-      Record<Exclude<VrtCellCapabilityKey, 'cron' | 'assets'>, z.ZodOptional<z.ZodBoolean>>
+      Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, z.ZodOptional<z.ZodBoolean>>
   )
   .strict()
 
-export interface VrtCapabilityNeeds {
+export interface OfCapabilityNeeds {
   readonly cronCount: number
   /** Binding `type` strings of the version (only the typed subset matters). */
   readonly bindingTypes: readonly string[]
@@ -186,17 +186,17 @@ export interface VrtCapabilityNeeds {
 }
 
 /** Pure: capability bits a config needs. Deploy and rollback both call it. */
-export function requiredCapabilities(needs: VrtCapabilityNeeds): VrtCellCapabilityKey[] {
-  const out = new Set<VrtCellCapabilityKey>()
+export function requiredCapabilities(needs: OfCapabilityNeeds): OfCellCapabilityKey[] {
+  const out = new Set<OfCellCapabilityKey>()
   if (needs.cronCount > 0) out.add('cron')
   if (needs.queueConsumerCount > 0) out.add('queue')
   for (const t of needs.bindingTypes) {
     if (t === 'ASSETS') out.add('assets')
-    // D1 and QUEUE bindings are both served by vrt-sql.
+    // D1 and QUEUE bindings are both served by of-sql.
     if (t === 'D1' || t === 'QUEUE') out.add('d1')
     // KV needs a KV backend behind the provider; v1 base cells have none.
     if (t === 'KV') out.add('kv')
-    // K2 is served by vrt-sql too — `d1` proves the backend channel, `k2`
+    // K2 is served by of-sql too — `d1` proves the backend channel, `k2`
     // proves the cell can render + facade the binding.
     if (t === 'K2') {
       out.add('d1')
@@ -239,14 +239,14 @@ export function requiredCapabilities(needs: VrtCapabilityNeeds): VrtCellCapabili
   if (needs.containerMaxInstancesDeclared) out.add('containerMaxInstances')
   if (needs.containerRegistryCredentialsDeclared) out.add('containerRegistryCredentials')
   if (needs.versionMetadata) out.add('versionMetadata')
-  return VRT_CELL_CAPABILITY_KEYS.filter((k) => out.has(k))
+  return OF_CELL_CAPABILITY_KEYS.filter((k) => out.has(k))
 }
 
 /** Required bits the cell does not report as exactly `true` (null caps ⇒ all). */
 export function missingCapabilities(
-  required: readonly VrtCellCapabilityKey[],
-  caps: Partial<Record<VrtCellCapabilityKey, boolean>> | null
-): VrtCellCapabilityKey[] {
+  required: readonly OfCellCapabilityKey[],
+  caps: Partial<Record<OfCellCapabilityKey, boolean>> | null
+): OfCellCapabilityKey[] {
   return required.filter((k) => caps?.[k] !== true)
 }
 
@@ -264,7 +264,7 @@ export function containerCapabilityNeeds(
     | null
     | undefined
 ): Pick<
-  VrtCapabilityNeeds,
+  OfCapabilityNeeds,
   | 'containersDeclared'
   | 'containerInstanceTypesDeclared'
   | 'containerMaxInstancesDeclared'

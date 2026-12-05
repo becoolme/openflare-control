@@ -7,13 +7,13 @@ import {
   publicationCoversDesired,
   signAndRecordCellPublication,
   tenantsOverShareCap,
-  VrtControlError,
+  OfControlError,
   type SnapshotSigningContext,
-  type VrtCellTx,
-  type VrtCellWorkerView,
+  type OfCellTx,
+  type OfCellWorkerView,
 } from '../src/index.js'
 
-const view = (over: Partial<VrtCellWorkerView> = {}): VrtCellWorkerView => ({
+const view = (over: Partial<OfCellWorkerView> = {}): OfCellWorkerView => ({
   workerId: 'w1',
   teamId: 't1',
   name: 'hello',
@@ -37,7 +37,7 @@ function signing(): SnapshotSigningContext {
   }
 }
 
-function fakeTx(workers: VrtCellWorkerView[] = [view()]): VrtCellTx {
+function fakeTx(workers: OfCellWorkerView[] = [view()]): OfCellTx {
   return {
     cellId: 'c1',
     cellView: async () => workers,
@@ -54,7 +54,7 @@ function fakeTx(workers: VrtCellWorkerView[] = [view()]): VrtCellTx {
       payloadDigest: input.payloadDigest,
       envelopeDigest: input.envelopeDigest,
     }),
-  } as unknown as VrtCellTx
+  } as unknown as OfCellTx
 }
 
 const now = new Date('2026-01-01T00:00:00.000Z')
@@ -99,7 +99,7 @@ describe('signAndRecordCellPublication', () => {
           envelopeDigest: input.envelopeDigest,
         }
       },
-    } as unknown as VrtCellTx
+    } as unknown as OfCellTx
     await signAndRecordCellPublication(tx, {
       revision: 2,
       cause: 'DEPLOY',
@@ -156,7 +156,7 @@ describe('signAndRecordCellPublication', () => {
       requestTeamId: 't1',
       tenantShareDivisor: 100_000,
     }).catch((e) => e)
-    expect(error).toBeInstanceOf(VrtControlError)
+    expect(error).toBeInstanceOf(OfControlError)
     expect(error.status).toBe(413)
   })
 })

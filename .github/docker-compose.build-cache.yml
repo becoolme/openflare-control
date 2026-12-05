@@ -40,23 +40,23 @@ services:
     build:
       cache_from: ['type=gha,scope=aio-backup-runner']
       cache_to: ['type=gha,scope=aio-backup-runner,mode=max']
-  vrt-host:
+  of-host:
     build:
-      cache_from: ['type=gha,scope=aio-vrt-host']
-      cache_to: ['type=gha,scope=aio-vrt-host,mode=min']
+      cache_from: ['type=gha,scope=aio-of-host']
+      cache_to: ['type=gha,scope=aio-of-host,mode=min']
   cell-controller:
     build:
       cache_from: ['type=gha,scope=aio-cell-controller']
       cache_to: ['type=gha,scope=aio-cell-controller,mode=min']
-  vrt-provider:
+  of-provider:
     build:
-      cache_from: ['type=gha,scope=aio-vrt-provider']
-      cache_to: ['type=gha,scope=aio-vrt-provider,mode=min']
-  vrt-sql:
+      cache_from: ['type=gha,scope=aio-of-provider']
+      cache_to: ['type=gha,scope=aio-of-provider,mode=min']
+  of-sql:
     build:
-      cache_from: ['type=gha,scope=aio-vrt-sql']
-      cache_to: ['type=gha,scope=aio-vrt-sql,mode=min']
-  vrt-container-agent:
+      cache_from: ['type=gha,scope=aio-of-sql']
+      cache_to: ['type=gha,scope=aio-of-sql,mode=min']
+  of-container-agent:
     build:
-      cache_from: ['type=gha,scope=aio-vrt-container-agent']
-      cache_to: ['type=gha,scope=aio-vrt-container-agent,mode=min']
+      cache_from: ['type=gha,scope=aio-of-container-agent']
+      cache_to: ['type=gha,scope=aio-of-container-agent,mode=min']

@@ -95,8 +95,8 @@ export function loadConfig(env = process.env) {
     pg: {
       host: env.PGHOST ?? 'postgres',
       port: integerInRange(env.PGPORT, 'PGPORT', 5432, 1, 65535),
-      user: env.PGUSER ?? 'vrt',
-      database: env.PGDATABASE ?? 'vrt_plane',
+      user: env.PGUSER ?? 'of',
+      database: env.PGDATABASE ?? 'of_plane',
       password: pgPassword,
     },
     pollIntervalMs: integerInRange(

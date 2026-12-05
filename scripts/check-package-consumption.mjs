@@ -37,9 +37,9 @@ try {
     [
       '--input-type=module',
       '-e',
-      `import { serializeBinding, VRT_CELL_CAPABILITY_KEYS } from 'openflare-control';
+      `import { serializeBinding, OF_CELL_CAPABILITY_KEYS } from 'openflare-control';
        const b = serializeBinding({ name: 'B', type: 'QUEUE', resourceId: 'b'.repeat(26), permissionRead: true, permissionWrite: false }, 'self', null, []);
-       if (b.type !== 'queue' || !VRT_CELL_CAPABILITY_KEYS.includes('serviceProps')) process.exit(1);
+       if (b.type !== 'queue' || !OF_CELL_CAPABILITY_KEYS.includes('serviceProps')) process.exit(1);
        console.log('OK: packed package imports and serializes');`,
     ],
     consumer

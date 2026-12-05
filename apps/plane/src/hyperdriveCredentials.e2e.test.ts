@@ -114,7 +114,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
         {
           type: 'HYPERDRIVE',
           name: 'HD',
-          resourceId: `vrtdb:${hyperdriveId}`,
+          resourceId: `ofdb:${hyperdriveId}`,
           permissionRead: true,
           permissionWrite: true,
         },
@@ -136,12 +136,12 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       `v-hd-${suffix}`,
     ])
 
-    const render = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    const render = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
     expect(render.status).toBe(200)
     const inputs = (await render.json()) as any
-    const credential = inputs.tenants[team].pg[`vrtdbcred:${hyperdriveId}`]
+    const credential = inputs.tenants[team].pg[`ofdbcred:${hyperdriveId}`]
     expect(credential).toMatchObject({
       tenantSlug: team,
       credentialVersion: 1,
@@ -165,13 +165,13 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       { user: 'hduser2', password: 'hd-pass-2' }
     )
     expect(rotated.status).toBe(200)
-    const renderAfter = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    const renderAfter = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
     const after = (await renderAfter.json()) as any
-    expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].credentialVersion).toBe(2)
-    expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.user).toBe('hduser2')
-    expect(after.tenants[team].pg[`vrtdbcred:${hyperdriveId}`].tcp.password).toBe('hd-pass-2')
+    expect(after.tenants[team].pg[`ofdbcred:${hyperdriveId}`].credentialVersion).toBe(2)
+    expect(after.tenants[team].pg[`ofdbcred:${hyperdriveId}`].tcp.user).toBe('hduser2')
+    expect(after.tenants[team].pg[`ofdbcred:${hyperdriveId}`].tcp.password).toBe('hd-pass-2')
 
     const source = {
       modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
@@ -179,7 +179,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
         {
           type: 'HYPERDRIVE',
           name: 'HD',
-          resourceId: `vrtdb:${hyperdriveId}`,
+          resourceId: `ofdb:${hyperdriveId}`,
           permissionRead: true,
           permissionWrite: true,
         },
@@ -200,7 +200,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`,
       {
         ...source,
-        bindings: [{ ...source.bindings[0], resourceId: `vrtdb:${'f'.repeat(26)}` }],
+        bindings: [{ ...source.bindings[0], resourceId: `ofdb:${'f'.repeat(26)}` }],
       }
     )
     expect(missing.status).toBe(400)
@@ -243,14 +243,14 @@ maybe('hyperdrive credential render-inputs e2e', () => {
         {
           type: 'HYPERDRIVE',
           name: 'HDVF',
-          resourceId: `vrtdb:${verifyFull.body.data.hyperdrive.hyperdrive_id}`,
+          resourceId: `ofdb:${verifyFull.body.data.hyperdrive.hyperdrive_id}`,
           permissionRead: true,
           permissionWrite: true,
         },
         {
           type: 'HYPERDRIVE',
           name: 'HDPIN',
-          resourceId: `vrtdb:${pinned.body.data.hyperdrive.hyperdrive_id}`,
+          resourceId: `ofdb:${pinned.body.data.hyperdrive.hyperdrive_id}`,
           permissionRead: true,
           permissionWrite: true,
         },
@@ -272,13 +272,13 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       `v-hd-ssl-${suffix}`,
     ])
 
-    const render = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    const render = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
     expect(render.status).toBe(200)
     const inputs = (await render.json()) as any
     const verifyFullCred =
-      inputs.tenants[team].pg[`vrtdbcred:${verifyFull.body.data.hyperdrive.hyperdrive_id}`]
+      inputs.tenants[team].pg[`ofdbcred:${verifyFull.body.data.hyperdrive.hyperdrive_id}`]
     expect(verifyFullCred.tcp).toMatchObject({
       host: 'ep-x.tcp.pgcheap.app',
       port: 15435,
@@ -287,7 +287,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
     })
     expect(verifyFullCred.tcp).not.toHaveProperty('sslrootcert')
     const pinnedCred =
-      inputs.tenants[team].pg[`vrtdbcred:${pinned.body.data.hyperdrive.hyperdrive_id}`]
+      inputs.tenants[team].pg[`ofdbcred:${pinned.body.data.hyperdrive.hyperdrive_id}`]
     expect(pinnedCred.tcp.sslmode).toBe('verify-ca')
     expect(pinnedCred.tcp.sslrootcert).toBe(pem)
   })
@@ -375,7 +375,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
           {
             type: 'HYPERDRIVE',
             name: 'HD',
-            resourceId: `vrtdb:${noCredentials.body.data.hyperdrive.hyperdrive_id}`,
+            resourceId: `ofdb:${noCredentials.body.data.hyperdrive.hyperdrive_id}`,
             permissionRead: true,
             permissionWrite: true,
           },
@@ -429,7 +429,7 @@ maybe('hyperdrive credential render-inputs e2e', () => {
         {
           type: 'PG',
           name: 'PG',
-          resourceId: `vrtpg:${pgId}`,
+          resourceId: `ofpg:${pgId}`,
           permissionRead: true,
           permissionWrite: true,
         },
@@ -451,19 +451,19 @@ maybe('hyperdrive credential render-inputs e2e', () => {
       `v-pg-${suffix}`,
     ])
 
-    const render = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    const render = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
     expect(render.status).toBe(200)
     const inputs = (await render.json()) as any
-    expect(inputs.tenants[pgTeam].pg[`vrtpgcred:${pgId}`]).toMatchObject({
+    expect(inputs.tenants[pgTeam].pg[`ofpgcred:${pgId}`]).toMatchObject({
       token: 'pg-token-1',
       endpoint: 'https://pg.example.com/query',
       tenantSlug: 'tenant-main',
       credentialVersion: 1,
       readOnly: true,
     })
-    expect(inputs.tenants[pgTeam].pg[`vrtpgcred:${pgId}`].tcp).toBeUndefined()
+    expect(inputs.tenants[pgTeam].pg[`ofpgcred:${pgId}`].tcp).toBeUndefined()
 
     expect(
       (
@@ -472,11 +472,11 @@ maybe('hyperdrive credential render-inputs e2e', () => {
         })
       ).status
     ).toBe(200)
-    const renderAfter = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    const renderAfter = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
     const after = (await renderAfter.json()) as any
-    expect(after.tenants[pgTeam].pg[`vrtpgcred:${pgId}`]).toMatchObject({
+    expect(after.tenants[pgTeam].pg[`ofpgcred:${pgId}`]).toMatchObject({
       token: 'pg-token-2',
       credentialVersion: 2,
     })
@@ -495,11 +495,11 @@ maybe('hyperdrive credential render-inputs e2e', () => {
         })
       ).status
     ).toBe(400)
-    const renderPatched = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    const renderPatched = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
     const patchedInputs = (await renderPatched.json()) as any
-    expect(patchedInputs.tenants[pgTeam].pg[`vrtpgcred:${pgId}`]).toMatchObject({
+    expect(patchedInputs.tenants[pgTeam].pg[`ofpgcred:${pgId}`]).toMatchObject({
       token: 'pg-token-2',
       endpoint: 'https://pg2.example.com',
       tenantSlug: 'tenant-main-2',

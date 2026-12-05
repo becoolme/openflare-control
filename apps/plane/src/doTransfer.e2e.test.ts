@@ -217,7 +217,7 @@ maybe('durable object transfer lifecycle e2e', () => {
     expect(
       (await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'DO_TRANSFER' })).status
     ).toBe(201)
-    const desiredRes = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const desiredRes = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     expect(desiredRes.status).toBe(200)
@@ -409,7 +409,7 @@ maybe('durable object transfer lifecycle e2e', () => {
       ).toBe(201)
     }
     const desired = async () => {
-      const res = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+      const res = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
         headers: auth,
       })
       expect(res.status).toBe(200)

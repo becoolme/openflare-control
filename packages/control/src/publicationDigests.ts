@@ -4,7 +4,7 @@
  * are trusted server-side documents; every field is read defensively so
  * a malformed row can never widen the derived set.
  *
- * A digest is LIVE when any retained `vrt_desired_publications` row
+ * A digest is LIVE when any retained `of_desired_publications` row
  * references it: a cell may still be loading that snapshot, so deleting
  * the object would turn a valid serve into a fetch 404.
  */

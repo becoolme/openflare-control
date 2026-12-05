@@ -1,5 +1,5 @@
 /** Content-addressed asset store for the reference plane. Layout matches
- * openflare `vrt-provider` (`<root>/<segment(team)>/{manifests,objects}`), so
+ * openflare `of-provider` (`<root>/<segment(team)>/{manifests,objects}`), so
  * the cell can read the same directory/S3 mount. */
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'

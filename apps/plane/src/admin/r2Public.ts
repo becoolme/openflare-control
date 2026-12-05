@@ -4,8 +4,8 @@ import { z } from 'zod'
 import {
   buildRuntimeBundle,
   bundleKeyFor,
-  VrtControlError,
-  validVrtBucketName,
+  OfControlError,
+  validOfBucketName,
 } from 'openflare-control'
 import {
   type AdminDeps,
@@ -35,7 +35,7 @@ import type { VersionBody } from './workers.js'
 export const R2_PUBLIC_WORKER_PREFIX = 'sys-r2-'
 
 export function r2PublicWorkerName(bucketId: string): string {
-  return R2_PUBLIC_WORKER_PREFIX + bucketId.replace(/^(ofp|vrt)-/, '').slice(0, 24)
+  return R2_PUBLIC_WORKER_PREFIX + bucketId.replace(/^(ofp|of)-/, '').slice(0, 24)
 }
 
 const PUBLIC_SOURCE = `export default {
@@ -267,7 +267,7 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
         'select bucket_name,bucket_id,team_id,cluster_id,public_access from plane_r2_buckets where bucket_name=$1 and cluster_id=$2 for update',
         [name, cell]
       )
-      if (!row) throw new VrtControlError(404, 'R2 bucket not found')
+      if (!row) throw new OfControlError(404, 'R2 bucket not found')
       await client.query('update plane_r2_buckets set public_access=$2 where bucket_name=$1', [
         name,
         body.enabled,
@@ -299,8 +299,8 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     const bucket = await loadBucket(deps, cell, name)
-    if (!bucket) throw new VrtControlError(404, 'R2 bucket not found')
-    if (!validVrtBucketName(name)) throw new VrtControlError(400, 'Invalid bucket name')
+    if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
+    if (!validOfBucketName(name)) throw new OfControlError(400, 'Invalid bucket name')
     const hostname = (
       body.hostname ??
       (deps.defaultWorkerDomain
@@ -311,14 +311,14 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
           ).hostname
         : null)
     )?.toLowerCase()
-    if (!hostname) throw new VrtControlError(400, 'A hostname is required')
+    if (!hostname) throw new OfControlError(400, 'A hostname is required')
     if (!/^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$/.test(hostname) || hostname.includes('..'))
-      throw new VrtControlError(400, 'Invalid hostname')
+      throw new OfControlError(400, 'Invalid hostname')
     const inserted = await deps.pool.query(
       'insert into plane_r2_bucket_domains(bucket_name,hostname) values($1,$2) on conflict do nothing',
       [name, hostname]
     )
-    if ((inserted.rowCount ?? 0) === 0) throw new VrtControlError(409, 'Domain already attached')
+    if ((inserted.rowCount ?? 0) === 0) throw new OfControlError(409, 'Domain already attached')
     try {
       await syncR2PublicAccess(deps, cell, bucket)
     } catch (error) {
@@ -336,12 +336,12 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
     const name = parse(serviceName, c.req.param('bucketName'))
     const hostname = c.req.param('hostname').toLowerCase()
     const bucket = await loadBucket(deps, cell, name)
-    if (!bucket) throw new VrtControlError(404, 'R2 bucket not found')
+    if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
     const deleted = await deps.pool.query(
       'delete from plane_r2_bucket_domains where bucket_name=$1 and hostname=$2',
       [name, hostname]
     )
-    if ((deleted.rowCount ?? 0) === 0) throw new VrtControlError(404, 'Domain not found')
+    if ((deleted.rowCount ?? 0) === 0) throw new OfControlError(404, 'Domain not found')
     await syncR2PublicAccess(deps, cell, bucket)
     return c.json({ data: { deleted: true } })
   })

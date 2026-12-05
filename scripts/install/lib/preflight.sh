@@ -380,9 +380,9 @@ preflight_one_published_port() {
     # proof of an existing same-project installation, not a conflict: the
     # compose project name is fixed, so re-running the installer reconciles
     # that same stack. Only foreign port owners are fatal. Host/container
-    # ports differ for worker-dns and can differ for vrt-host through VRT_PORT.
+    # ports differ for worker-dns and can differ for of-host through OF_PORT.
     if openflare_project_owns_port "$host_port" "$container_port" "$proto" || \
-       { [[ $service == vrt-host ]] && openflare_project_has_service vrt-ingress-loopback; }; then
+       { [[ $service == of-host ]] && openflare_project_has_service of-ingress-loopback; }; then
       log_verbose "$proto/$host_port ($service) is owned by the existing OpenFlare compose project"
       return 0
     fi
@@ -392,22 +392,22 @@ preflight_one_published_port() {
 }
 
 preflight_ports() {
-  local vrt_host_port=${VRT_PORT:-8080}
+  local of_host_port=${OF_PORT:-8080}
   local worker_dns_port=${WORKERS_DNS_PORT:-15353}
 
   # The installer contract keeps plane/console on fixed host ports. Compose's
-  # PLANE_BIND/CONSOLE_BIND (and VRT_BIND) select the bind address only; they
-  # do not select another port. VRT_PORT and WORKERS_DNS_PORT are the only
+  # PLANE_BIND/CONSOLE_BIND (and OF_BIND) select the bind address only; they
+  # do not select another port. OF_PORT and WORKERS_DNS_PORT are the only
   # compose-supported port overrides, and validation renders them into the
   # installer-owned env file so this preflight checks the actual model.
-  validate_host_port_or_die VRT_PORT "$vrt_host_port"
+  validate_host_port_or_die OF_PORT "$of_host_port"
   validate_host_port_or_die WORKERS_DNS_PORT "$worker_dns_port"
 
   preflight_one_published_port 80 80 tcp traefik
   preflight_one_published_port 443 443 tcp traefik
   preflight_one_published_port 8787 8787 tcp plane
   preflight_one_published_port 8788 8788 tcp console
-  preflight_one_published_port "$vrt_host_port" 8080 tcp vrt-host
+  preflight_one_published_port "$of_host_port" 8080 tcp of-host
   preflight_one_published_port "$worker_dns_port" 5353 tcp worker-dns
   preflight_one_published_port "$worker_dns_port" 5353 udp worker-dns
 }
@@ -453,9 +453,9 @@ preflight_containers() {
   [[ $INSTALLER_DOCKER_SOCKET_GID =~ ^[0-9]+$ ]] || \
     die_unavailable 'E_CONTAINERS_DOCKER_SOCKET' "cannot read the group id of $socket"
 
-  # vrt-host and its sidecars join the host network namespace: their
+  # of-host and its sidecars join the host network namespace: their
   # loopback listeners become host listeners.
-  if ! openflare_project_has_service vrt-host || ! openflare_project_has_service vrt-container-agent; then
+  if ! openflare_project_has_service of-host || ! openflare_project_has_service of-container-agent; then
     local port
     for port in 9090 9091 9493 9494 9495 19543 "$INSTALLER_CONTAINERS_HOST_PORT"; do
       if port_in_use "$port" tcp; then

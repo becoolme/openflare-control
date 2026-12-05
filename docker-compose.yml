@@ -2,9 +2,9 @@ services:
   postgres:
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     environment:
-      POSTGRES_USER: vrt
-      POSTGRES_PASSWORD: vrt
-      POSTGRES_DB: vrt_plane
+      POSTGRES_USER: of
+      POSTGRES_PASSWORD: of
+      POSTGRES_DB: of_plane
     # Loopback-only by default: the DB holds every worker secret in
     # `plane_secrets`, so it must never be reachable off-host. Services reach
     # it over the internal compose network; this mapping is only for local
@@ -12,7 +12,7 @@ services:
     ports: ['${POSTGRES_BIND:-127.0.0.1}:5432:5432']
     volumes: ['plane-db:/var/lib/postgresql/data']
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U vrt -d vrt_plane']
+      test: ['CMD-SHELL', 'pg_isready -U of -d of_plane']
       interval: 2s
       timeout: 3s
       retries: 30
@@ -26,7 +26,7 @@ services:
     # Cells in this compose stack use the internal network; expose off-host
     # (PLANE_BIND=0.0.0.0) only behind TLS on a trusted network.
     environment:
-      DATABASE_URL: postgresql://vrt:vrt@postgres:5432/vrt_plane
+      DATABASE_URL: postgresql://of:of@postgres:5432/of_plane
       PLANE_ADMIN_TOKEN: ${PLANE_ADMIN_TOKEN:?set PLANE_ADMIN_TOKEN}
       PLANE_SIGNING_SECRET: ${PLANE_SIGNING_SECRET:?set PLANE_SIGNING_SECRET}
       PLANE_SECRETS_KEY: ${PLANE_SECRETS_KEY:?set PLANE_SECRETS_KEY}

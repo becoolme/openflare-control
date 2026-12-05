@@ -63,7 +63,7 @@ export interface GitWebhookDelivery {
  * - `verifyWebhookSignature` must be constant-time over the exact raw body and
  *   must return false (never throw) for a missing or malformed header.
  * - `parseWebhookEvent` runs only after verification and throws a 400
- *   `VrtControlError` for a payload that cannot be trusted as the event it
+ *   `OfControlError` for a payload that cannot be trusted as the event it
  *   claims to be.
  */
 export interface GitProvider {

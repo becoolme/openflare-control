@@ -6,10 +6,10 @@
 import type { Pool, PoolClient } from 'pg'
 import {
   signAndRecordCellPublication,
-  VrtControlError,
+  OfControlError,
   type SnapshotSigningContext,
-  type VrtCellTx,
-  type VrtControlStore,
+  type OfCellTx,
+  type OfControlStore,
 } from 'openflare-control'
 import { runPlaneCellClientTransaction, runPlaneCellClientTransactionOnClient } from './store.js'
 
@@ -41,7 +41,7 @@ function fallbackRequestTeamId(workerId: string | null | undefined): string | un
 
 /** Allocate/sign/record a publication inside an existing cell transaction. */
 export async function publishCellInTransaction(
-  tx: VrtCellTx,
+  tx: OfCellTx,
   opts: PublishCellOptions
 ): Promise<number> {
   if (!(await tx.lockCell())) throw new Error(`cell ${opts.cellId} has no state row`)
@@ -66,10 +66,10 @@ export async function publishCellInTransaction(
       const reason = excluded
         ? excluded.reason
         : `tenant ${requestTeamId} was evicted from the signed publication`
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `publication does not include target worker ${targetWorkerId}: ${reason}`,
-        'VRT_PUBLICATION_TARGET_EXCLUDED'
+        'OF_PUBLICATION_TARGET_EXCLUDED'
       )
     }
   }
@@ -77,7 +77,7 @@ export async function publishCellInTransaction(
 }
 
 export async function publishCell(
-  store: VrtControlStore,
+  store: OfControlStore,
   opts: PublishCellOptions
 ): Promise<number> {
   return store.runCellTransaction(opts.cellId, async (tx) => publishCellInTransaction(tx, opts))
@@ -136,13 +136,13 @@ export function lockWorkerEnvBeforeCell(workerId: string): (client: PoolClient) 
 export async function mutateCellAndPublish<T>(
   deps: { pool: Pool; signing?: SnapshotSigningContext | null },
   opts: MutateCellAndPublishOptions<T>,
-  mutate: (client: PoolClient, tx: VrtCellTx, publicationRevision: number | null) => Promise<T>
+  mutate: (client: PoolClient, tx: OfCellTx, publicationRevision: number | null) => Promise<T>
 ): Promise<MutateCellAndPublishResult<T>> {
   if (opts.allocateRevisionFirst === true && opts.publish === false) {
     throw new Error('allocateRevisionFirst requires publication')
   }
   const transaction = async (
-    tx: VrtCellTx,
+    tx: OfCellTx,
     client: PoolClient
   ): Promise<MutateCellAndPublishResult<T>> => {
     let publicationRevision: number | null = null
@@ -189,7 +189,7 @@ export async function mutateCellAndPublish<T>(
  * and surfaces to the caller.
  */
 export async function autoPublishCell(
-  deps: { store: VrtControlStore; signing?: SnapshotSigningContext | null },
+  deps: { store: OfControlStore; signing?: SnapshotSigningContext | null },
   cellId: string,
   cause: string,
   workerId?: string | null,

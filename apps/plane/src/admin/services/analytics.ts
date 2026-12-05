@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   type AdminDeps,
   mapOp,
@@ -65,7 +65,7 @@ export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
         where cell_id=$1 and id=$2 and kind='AE_QUERY'`,
       [c.req.param('cellId'), c.req.param('opId')]
     )
-    if (!op) throw new VrtControlError(404, 'query op not found')
+    if (!op) throw new OfControlError(404, 'query op not found')
     return c.json({ data: { op: mapOp(op) } })
   })
 

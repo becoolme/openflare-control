@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * RV-R199: verify a workerd binary's ELF architecture matches the
- * target VRT_PLATFORM before docker buildx runs (the Dockerfile checks
+ * target OF_PLATFORM before docker buildx runs (the Dockerfile checks
  * again inside the image; this fails fast, offline, without docker).
  *
- * Usage: node scripts/vrt-check-elf-arch.mjs <binary> <linux/amd64|linux/arm64>
+ * Usage: node scripts/of-check-elf-arch.mjs <binary> <linux/amd64|linux/arm64>
  * Exit 0 = match; 1 = mismatch / not a 64-bit LE ELF / unreadable; 2 = usage.
  */
 import { openSync, readSync, closeSync, realpathSync } from 'node:fs'
@@ -55,7 +55,7 @@ if (
 ) {
   const [bin, platform, ...rest] = process.argv.slice(2)
   if (!bin || !platform || rest.length) {
-    console.error('usage: vrt-check-elf-arch.mjs <binary> <linux/amd64|linux/arm64>')
+    console.error('usage: of-check-elf-arch.mjs <binary> <linux/amd64|linux/arm64>')
     process.exit(2)
   }
   let res

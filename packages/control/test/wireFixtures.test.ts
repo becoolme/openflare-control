@@ -1,7 +1,7 @@
 /**
  * Cross-language contract: the desired/ack JSON that OpenFlare's cell
  * controller emits must validate under the same schema the plane uses.
- * The fixtures are copies of OpenFlare's `fixtures/vrt-wire/*` (MIT).
+ * The fixtures are copies of OpenFlare's `fixtures/of-wire/*` (MIT).
  *
  * The vendored set is discovered from disk instead of hard-coded here, so a
  * fixture added by `pnpm run sync:openflare-contract` is validated immediately
@@ -12,7 +12,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { VRT_CELL_CAPABILITY_KEYS, vrtAckReasonForApi, vrtDesiredAckSchema } from '../src/index.js'
+import { OF_CELL_CAPABILITY_KEYS, ofAckReasonForApi, ofDesiredAckSchema } from '../src/index.js'
 
 const fixturesDir = join(__dirname, 'fixtures')
 
@@ -32,7 +32,7 @@ describe('desired/ack wire fixtures', () => {
 
   it('validates every vendored ACK fixture', () => {
     for (const name of ackFixtures) {
-      const parsed = vrtDesiredAckSchema.safeParse(fixture(name))
+      const parsed = ofDesiredAckSchema.safeParse(fixture(name))
       // Print the failing issues: a drift report is useless without them.
       if (!parsed.success) console.error(name, parsed.error.issues)
       expect(parsed.success, name).toBe(true)
@@ -40,11 +40,11 @@ describe('desired/ack wire fixtures', () => {
   })
 
   it('accepts the PARTIAL fixture', () => {
-    const parsed = vrtDesiredAckSchema.safeParse(fixture('desired-ack-partial.json'))
+    const parsed = ofDesiredAckSchema.safeParse(fixture('desired-ack-partial.json'))
     expect(parsed.success).toBe(true)
     if (parsed.success) {
       expect(parsed.data.status).toBe('PARTIAL')
-      expect(vrtAckReasonForApi(parsed.data.reason)).toEqual({
+      expect(ofAckReasonForApi(parsed.data.reason)).toEqual({
         code: 'pods-not-applied',
         failedPods: 2,
       })
@@ -52,7 +52,7 @@ describe('desired/ack wire fixtures', () => {
   })
 
   it('accepts tenant failures with and without worker ids', () => {
-    const parsed = vrtDesiredAckSchema.safeParse(fixture('desired-ack-tenant-failures.json'))
+    const parsed = ofDesiredAckSchema.safeParse(fixture('desired-ack-tenant-failures.json'))
     expect(parsed.success).toBe(true)
     if (parsed.success) {
       expect(parsed.data.tenantFailures).toEqual([
@@ -71,13 +71,13 @@ describe('desired/ack wire fixtures', () => {
     for (const name of ackFixtures) {
       const body = fixture(name) as { capabilities?: Record<string, unknown> }
       for (const key of Object.keys(body.capabilities ?? {})) {
-        expect(VRT_CELL_CAPABILITY_KEYS as readonly string[], key).toContain(key)
+        expect(OF_CELL_CAPABILITY_KEYS as readonly string[], key).toContain(key)
       }
     }
   })
 
   it('rejects a fixture with an extra unknown field', () => {
     const body = fixture('desired-ack-partial.json') as Record<string, unknown>
-    expect(vrtDesiredAckSchema.safeParse({ ...body, unexpected: true }).success).toBe(false)
+    expect(ofDesiredAckSchema.safeParse({ ...body, unexpected: true }).success).toBe(false)
   })
 })

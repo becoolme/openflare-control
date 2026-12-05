@@ -10,13 +10,13 @@ were tested against (currently `4a18cd1`). Rebuild and digest-pin all four
 images from that exact OpenFlare revision; the base config uses
 `scaleToZero.alarmWakeGraceMs`, which older runtimes reject as an unknown key.
 
-- `vrt-host`, `vrt-provider`, `vrt-cell-controller`, `vrt-sql`
+- `of-host`, `of-provider`, `of-cell-controller`, `of-sql`
 - replace the `images:` digests in the production overlay
-- `OPENFLARE_DIR=<checkout@pin> node scripts/vrt-k8s-check.mjs <overlay>`
+- `OPENFLARE_DIR=<checkout@pin> node scripts/of-k8s-check.mjs <overlay>`
 
 ## 2. Cell config already enabled
 
-`deploy/k8s/base/config/vrt-host.toml` and the example overlay enable:
+`deploy/k8s/base/config/of-host.toml` and the example overlay enable:
 
 - `[scaleToZero] enabled = true` (10 min idle, 2 min residency)
 - `[ingress.websocket] hibernation = true` (64 KiB replay window)
@@ -40,10 +40,10 @@ the content-hashed ConfigMaps. A config change must roll the pod.
 
 ## 4. Watch the first tenant cycle
 
-- `vrt_host_hibernate_total{outcome="committed"}` — tenants actually sleep.
-- `vrt_host_wake_total{source="alarm"|"websocket"}` and
-  `vrt_host_wake_seconds{source="alarm"}` — wake path/latency.
-- `vrt_host_ws_session_end_total{reason="detached"|"reattached"}` — WS
+- `of_host_hibernate_total{outcome="committed"}` — tenants actually sleep.
+- `of_host_wake_total{source="alarm"|"websocket"}` and
+  `of_host_wake_seconds{source="alarm"}` — wake path/latency.
+- `of_host_ws_session_end_total{reason="detached"|"reattached"}` — WS
   sessions survive sleep; `reattach_failed`/`replay_overflow` mean the replay
   window is too small or the client is misbehaving.
 - Alerts: `OpenflareAlarmWakeSlow`, `OpenflareDoAlarmWakeFailures`,

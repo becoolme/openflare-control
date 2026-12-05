@@ -1,7 +1,7 @@
 /**
  * Queue publish e2e: POST /queues/:id/messages mints a QUEUE_SEND cell-op
  * with server-injected scope (tenantId/queueId from the signed registry
- * row, never the client) and hex-encoded bodies for the vrt-sql wire shape.
+ * row, never the client) and hex-encoded bodies for the of-sql wire shape.
  */
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'

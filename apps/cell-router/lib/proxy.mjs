@@ -4,14 +4,14 @@ import net from 'node:net'
 /**
  * Reverse proxy core. Deliberately small surface: extract Host, resolve
  * upstream through the route table, stream the exchange in both directions.
- * The original Host header is always preserved verbatim — vrt-host routes
+ * The original Host header is always preserved verbatim — of-host routes
  * tenants by it, so rewriting it would break the data plane's own indexing.
  *
  * Correctness rules implemented here:
  * - hop-by-hop headers never cross the proxy, including headers nominated
  *   by the Connection token (RFC 9110 §7.6.1);
  * - X-Forwarded-For is appended, never replaced: the client-visible chain
- *   (Cloudflare edge -> Traefik -> here -> vrt-host) must stay truthful;
+ *   (Cloudflare edge -> Traefik -> here -> of-host) must stay truthful;
  * - request/response bodies stream with backpressure (pipe), nothing is
  *   buffered in the router;
  * - failure taxonomy is honest: unroutable upstream connection 502,

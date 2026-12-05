@@ -8,7 +8,7 @@
  */
 
 /** Binding row shape shared by the control store implementations. */
-export interface VrtBindingRecord {
+export interface OfBindingRecord {
   readonly name: string
   readonly type:
     | 'VAR'
@@ -47,7 +47,7 @@ export interface VrtBindingRecord {
   /** SERVICE only: canonical JSON **text** for `ctx.props` (the DB column
    * stores text; the cell embeds it verbatim). Absent/null keeps the signed
    * bytes unchanged; the text must parse to a JSON object and is bounded by
-   * `VRT_MAX_SERVICE_PROPS_BYTES`. */
+   * `OF_MAX_SERVICE_PROPS_BYTES`. */
   readonly props?: string | null
   /** QUEUE only: queue-level default delivery delay in seconds
    * (0..86400). Absent = no default; explicit `0` is a real value. */
@@ -74,7 +74,7 @@ export interface VrtBindingRecord {
  * cell turns into a `durableObjectNamespaces` entry. `uniqueKey` is
  * the server-minted storage identity (32-lower-hex); `enableSql`
  * exposes `state.storage.sql` (platform DOs are always SQLite). */
-export interface VrtDoClassView {
+export interface OfDoClassView {
   readonly className: string
   readonly uniqueKey: string
   readonly enableSql: boolean
@@ -87,16 +87,16 @@ export interface VrtDoClassView {
 /** M2.2: one container-enabled DO class in the signed runtime wire.
  * Images are immutable digest references only; Dockerfile paths and mutable
  * tags must be resolved by the deploy supply chain before publication. */
-export interface VrtContainerInstanceView {
+export interface OfContainerInstanceView {
   readonly vcpuMicros: number
   readonly memoryMib: number
   readonly diskMb: number
 }
 
-export interface VrtContainerView {
+export interface OfContainerView {
   readonly className: string
   readonly schedulingPolicy: 'default' | 'durable_object'
-  readonly instance?: VrtContainerInstanceView
+  readonly instance?: OfContainerInstanceView
   /** Default-policy application concurrency ceiling. CF default is 20;
    * durable_object scheduling must not carry this field. */
   readonly maxInstances?: number
@@ -111,7 +111,7 @@ export interface VrtContainerView {
   }[]
 }
 
-export interface VrtQueueConsumerView {
+export interface OfQueueConsumerView {
   readonly queueId: string
   readonly queueName: string
   readonly maxBatchSize: number | null
@@ -122,14 +122,14 @@ export interface VrtQueueConsumerView {
   readonly maxConcurrency: number | null
 }
 
-export const VRT_MAX_QUEUE_CONSUMERS_PER_WORKER = 100
+export const OF_MAX_QUEUE_CONSUMERS_PER_WORKER = 100
 
-export interface VrtCronRecord {
+export interface OfCronRecord {
   readonly scheduleId: string
   readonly expression: string
 }
 
-export interface VrtQuotasRecord {
+export interface OfQuotasRecord {
   readonly cpuMs: number
   readonly memoryMb: number
   readonly subrequests: number
@@ -138,7 +138,7 @@ export interface VrtQuotasRecord {
 
 /** CF `[observability]` — effective Worker Logs gates + head sampling
  * stored on the serving version (`null` = collection defaults). */
-export interface VrtObservability {
+export interface OfObservability {
   readonly enabled: boolean
   readonly logsEnabled: boolean
   readonly invocationLogs: boolean
@@ -147,22 +147,22 @@ export interface VrtObservability {
 
 /** Workers Cache (`[cache]`) — version-scoped entrypoint response cache.
  * `key` shapes the cache key (`cf.cacheKey`); absent = default key. */
-export interface VrtCacheDesired {
+export interface OfCacheDesired {
   readonly enabled: boolean
   readonly crossVersionCache: boolean
-  readonly key?: VrtCacheKeyDesired | null
+  readonly key?: OfCacheKeyDesired | null
 }
 
 /** Query-string shaping for the cache key. Empty `includeQuery` means
  * "all", `excludeQuery` always wins; computeDesired sorts + dedupes. */
-export interface VrtCacheKeyDesired {
+export interface OfCacheKeyDesired {
   readonly includeQuery?: readonly string[] | null
   readonly excludeQuery?: readonly string[] | null
 }
 
 /** Wire shape emitted into WorkerDesired.workflows — uniqueKey included;
  * ordering is canonicalized in computeDesired. */
-export interface VrtWorkflowView {
+export interface OfWorkflowView {
   readonly name: string
   readonly binding: string
   readonly className: string
@@ -179,7 +179,7 @@ export interface VrtWorkflowView {
 
 /** One worker's contribution to the cell's desired state — the materialized
  * view of "the version that should serve traffic". */
-export interface VrtCellWorkerView {
+export interface OfCellWorkerView {
   readonly workerId: string
   readonly teamId: string
   readonly name: string
@@ -187,25 +187,25 @@ export interface VrtCellWorkerView {
   readonly artifactDigest: string
   readonly compatibilityDate: string
   readonly compatibilityFlags: readonly string[]
-  readonly bindings: readonly VrtBindingRecord[]
+  readonly bindings: readonly OfBindingRecord[]
   readonly hostnames: readonly string[]
-  readonly crons: readonly VrtCronRecord[]
+  readonly crons: readonly OfCronRecord[]
   /** T37b: consumers declared by the serving version (rows from
-   * `vrt_queue_consumers`); absent/empty ⇒ nothing dispatched. */
-  readonly queueConsumers?: readonly VrtQueueConsumerView[]
-  /** P3c-1: DO classes the worker DECLARES (rows from `vrt_do_classes`
+   * `of_queue_consumers`); absent/empty ⇒ nothing dispatched. */
+  readonly queueConsumers?: readonly OfQueueConsumerView[]
+  /** P3c-1: DO classes the worker DECLARES (rows from `of_do_classes`
    * — worker-scoped, uniqueKey stable across versions). Absent ⇒ the
    * worker owns no namespace and any `durableObject` binding pointing
    * at it resolves to nothing (fail closed at validation). */
-  readonly durableObjectClasses?: readonly VrtDoClassView[]
+  readonly durableObjectClasses?: readonly OfDoClassView[]
   /** M2.2: container-enabled DO classes declared by the serving version.
    * Absent/empty keeps pre-container snapshots byte-identical. */
-  readonly containers?: readonly VrtContainerView[]
+  readonly containers?: readonly OfContainerView[]
   /** W2: workflow declarations (rows from
-   * `vrt_workflow_declarations` — worker-scoped, uniqueKey stable
+   * `of_workflow_declarations` — worker-scoped, uniqueKey stable
    * across redeploys while the name persists). Absent ⇒ the worker
    * owns no workflow engine namespace. */
-  readonly workflows?: readonly VrtWorkflowView[]
+  readonly workflows?: readonly OfWorkflowView[]
   /** Tail Workers: resolved consumer workerIds; absent/empty ⇒ no tails. */
   readonly tailConsumers?: readonly string[]
   /** Streaming Tail Workers: resolved consumer workerIds. */
@@ -216,12 +216,12 @@ export interface VrtCellWorkerView {
   /** CF `[version_metadata]`: env binding name for `{id, tag, timestamp}`. */
   readonly versionMetadata?: string | null
   /** CF `[observability]`: gates + sampling; absent ⇒ defaults. */
-  readonly observability?: VrtObservability | null
+  readonly observability?: OfObservability | null
   /** Workers Cache: absent/disabled ⇒ no `cache` wire field (byte-compat). */
-  readonly cache?: VrtCacheDesired | null
+  readonly cache?: OfCacheDesired | null
   /** CF typed `[vars]`: non-string values emitted as `{"type":"json"}`. */
   readonly jsonVars?: Readonly<Record<string, unknown>> | null
-  readonly quotas: VrtQuotasRecord
+  readonly quotas: OfQuotasRecord
   /** T31c: Cloudflare-compatible assets routing for this version.
    * `null`/absent ⇒ legacy worker-first (no router service emitted). */
   readonly assetsRouting?: 'ASSETS_FIRST' | 'WORKER_FIRST' | null
@@ -236,7 +236,7 @@ export interface VrtCellWorkerView {
 
 // --- store rows / mutation inputs -------------------------------------------
 
-export interface VrtWorkflowInput {
+export interface OfWorkflowInput {
   readonly name: string
   readonly binding: string
   readonly className: string
@@ -249,7 +249,7 @@ export interface VrtWorkflowInput {
   readonly scriptName?: string
 }
 
-export interface VrtWorkflowRow {
+export interface OfWorkflowRow {
   readonly workerId: string
   readonly name: string
   readonly binding: string
@@ -263,7 +263,7 @@ export interface VrtWorkflowRow {
   readonly serviceWorkerId: string | null
 }
 
-export interface VrtDoClassRow {
+export interface OfDoClassRow {
   readonly workerId: string
   readonly className: string
   readonly uniqueKey: string
@@ -276,7 +276,7 @@ export interface VrtDoClassRow {
   readonly transferFromWorkerId?: string | null
 }
 
-export interface VrtDoMigrationInput {
+export interface OfDoMigrationInput {
   readonly tag?: string
   readonly newClasses?: readonly string[]
   readonly newSqliteClasses?: readonly string[]
@@ -292,7 +292,7 @@ export interface VrtDoMigrationInput {
   }[]
 }
 
-export interface VrtQueueConsumerDraft {
+export interface OfQueueConsumerDraft {
   readonly queueId: string
   readonly queueName: string
   readonly maxBatchSize: number | null
@@ -305,18 +305,17 @@ export interface VrtQueueConsumerDraft {
 
 /** Max tombstones emitted per compute.desired — must match the Rust
  * verifier bound (snapshot-protocol MAX_DELETIONS = 256). */
-export const VRT_DO_TOMBSTONE_MAX = 256
+export const OF_DO_TOMBSTONE_MAX = 256
 /** Signed tombstones stay emittable for 24h — generous over the cell
  * poll cadence; expiry only risks retention, never wrongful deletion. */
-export const VRT_DO_TOMBSTONE_RETENTION_MS = 24 * 60 * 60 * 1000
+export const OF_DO_TOMBSTONE_RETENTION_MS = 24 * 60 * 60 * 1000
 
-export type VrtWorkflowOp =
-  { kind: 'upsert'; row: VrtWorkflowRow } | { kind: 'delete'; name: string }
+export type OfWorkflowOp = { kind: 'upsert'; row: OfWorkflowRow } | { kind: 'delete'; name: string }
 
 /** Standalone containers (containers-unified-design §4): one container's
  * wire fields plus its tenant. Mirrors snapshot-protocol
  * `StandaloneContainerDesired`. */
-export interface VrtStandaloneContainerView {
+export interface OfStandaloneContainerView {
   readonly tenantId: string
   readonly containerId: string
   readonly name: string
@@ -363,7 +362,7 @@ export interface VrtStandaloneContainerView {
 }
 
 /** Standalone-container publication input, fetched once per publication. */
-export interface VrtStandaloneState {
+export interface OfStandaloneState {
   /** Per-tenant networks (one per project environment holding containers). */
   readonly networks: readonly {
     readonly tenantId: string
@@ -372,7 +371,7 @@ export interface VrtStandaloneState {
   }[]
   /** workerId → networkId for workers that join a network. */
   readonly workerNetworks: Readonly<Record<string, string>>
-  readonly containers: readonly VrtStandaloneContainerView[]
+  readonly containers: readonly OfStandaloneContainerView[]
   /** CONTRACT CHANGE 1: top-level container tombstones. */
   readonly containerDeletions: readonly {
     readonly tenantId: string

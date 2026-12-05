@@ -4,9 +4,9 @@ import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import {
-  VRT_MAX_WORKER_ENV_ENTRIES,
-  VRT_MAX_WORKER_ENV_VALUE_BYTES,
-  VrtControlError,
+  OF_MAX_WORKER_ENV_ENTRIES,
+  OF_MAX_WORKER_ENV_VALUE_BYTES,
+  OfControlError,
 } from 'openflare-control'
 import {
   type AdminDeps,
@@ -32,10 +32,10 @@ import {
 } from '../publish.js'
 
 const workerEnvValue = z.string().superRefine((value, ctx) => {
-  if (Buffer.byteLength(value, 'utf8') > VRT_MAX_WORKER_ENV_VALUE_BYTES) {
+  if (Buffer.byteLength(value, 'utf8') > OF_MAX_WORKER_ENV_VALUE_BYTES) {
     ctx.addIssue({
       code: 'custom',
-      message: `value exceeds ${VRT_MAX_WORKER_ENV_VALUE_BYTES} UTF-8 bytes`,
+      message: `value exceeds ${OF_MAX_WORKER_ENV_VALUE_BYTES} UTF-8 bytes`,
     })
   }
 })
@@ -63,11 +63,11 @@ async function assertWorkerEnvBudget(client: PoolClient, worker: string): Promis
       [worker]
     )
   ).rows
-  if (Number(row?.count ?? 0) > VRT_MAX_WORKER_ENV_ENTRIES) {
-    throw new VrtControlError(
+  if (Number(row?.count ?? 0) > OF_MAX_WORKER_ENV_ENTRIES) {
+    throw new OfControlError(
       409,
-      `Worker environment exceeds ${VRT_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
-      'VRT_WORKER_ENV_LIMIT'
+      `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
+      'OF_WORKER_ENV_LIMIT'
     )
   }
 }
@@ -86,7 +86,7 @@ async function assertEnvNameAvailable(
     ])
   ).rows
   if (other) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       `${name} is already used by a ${source === 'var' ? 'secret' : 'var'}`
     )
@@ -117,7 +117,7 @@ async function assertEnvNameAvailable(
     )
   ).rows
   if (inVersion) {
-    throw new VrtControlError(409, `${name} is already used by the active version`)
+    throw new OfControlError(409, `${name} is already used by the active version`)
   }
 }
 
@@ -139,7 +139,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       worker(c),
       c.req.param('cellId'),
     ])
-    if (!row) throw new VrtControlError(404, 'Worker not found')
+    if (!row) throw new OfControlError(404, 'Worker not found')
   }
 
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars', async (c) => {
@@ -266,7 +266,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     const limitParam = c.req.query('limit')
     const pageSize = limitParam === undefined ? null : Number(limitParam)
     if (pageSize !== null && (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 500))
-      throw new VrtControlError(400, 'limit must be an integer between 1 and 500')
+      throw new OfControlError(400, 'limit must be an integer between 1 and 500')
     const cursor = c.req.query('cursor')
     if (cursor !== undefined) parse(hostname, cursor)
     const paged = pageSize !== null || cursor !== undefined
@@ -302,7 +302,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       id,
       cell,
     ])
-    if (!row) throw new VrtControlError(404, 'Worker not found')
+    if (!row) throw new OfControlError(404, 'Worker not found')
     const body = parse(z.object({ hostname }).strict(), await readJson(c))
     const normalized = validateCustomHostname(body.hostname, {
       workerBaseDomain: deps.defaultWorkerDomain,
@@ -359,7 +359,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
         [id, host]
       )
       if (!challenge?.verification_token)
-        throw new VrtControlError(409, 'Attach this hostname to request a current TXT record')
+        throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
       let records: string[][]
       try {
         const name = `_openflare.${host}`
@@ -367,10 +367,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           ? await deps.resolveHostnameTxt(name)
           : await new Resolver({ timeout: 2000, tries: 2 }).resolveTxt(name)
       } catch {
-        throw new VrtControlError(409, 'TXT record unavailable. Check DNS and retry.')
+        throw new OfControlError(409, 'TXT record unavailable. Check DNS and retry.')
       }
       if (!records.some((r) => r.join('') === challenge.verification_token))
-        throw new VrtControlError(409, 'TXT record does not match')
+        throw new OfControlError(409, 'TXT record does not match')
       const { revision } = await mutateCellAndPublish(
         deps,
         {
@@ -387,7 +387,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
             [challenge.id, id, challenge.verification_token]
           )
           if (!updated.rowCount)
-            throw new VrtControlError(409, 'Verification changed. Refresh the hostname.')
+            throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
         }
       )
       return c.json({ data: { hostname: host, status: 'VERIFIED', revision } })
@@ -408,10 +408,10 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       await assertWorkerOnCell(c)
       const tls = deps.tlsVerification
       if (!tls) {
-        throw new VrtControlError(
+        throw new OfControlError(
           503,
           'TLS verification is not configured on this plane',
-          'VRT_TLS_PROBE_NOT_CONFIGURED'
+          'OF_TLS_PROBE_NOT_CONFIGURED'
         )
       }
       const id = worker(c)
@@ -423,15 +423,15 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
            from plane_hostnames where worker_id=$1 and hostname=$2`,
         [id, host]
       )
-      if (!row) throw new VrtControlError(404, 'Hostname not found', 'VRT_HOSTNAME_NOT_FOUND')
+      if (!row) throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
       if (row.kind !== 'CUSTOM') {
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'Managed hostnames use the platform wildcard certificate — there is no per-hostname TLS lifecycle to check'
         )
       }
       if (row.status !== 'VERIFIED') {
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'Verify DNS ownership first — the edge never routes unverified hostnames, so there is nothing to probe'
         )
@@ -488,7 +488,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           'select 1 from plane_workers where id=$1 and cluster_id=$2 for share',
           [id, cellId]
         )
-        if (!owner.rowCount) throw new VrtControlError(404, 'Worker not found')
+        if (!owner.rowCount) throw new OfControlError(404, 'Worker not found')
         await assertHostnameWritesSafe(client)
         const existing = (
           await client.query(
@@ -497,9 +497,9 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           )
         ).rows[0]
         if (existing && existing.kind !== 'MANAGED')
-          throw new VrtControlError(409, 'This hostname is attached as a custom domain')
+          throw new OfControlError(409, 'This hostname is attached as a custom domain')
         if (!existing && defaultHostnameFor(deps, name) !== host)
-          throw new VrtControlError(404, 'Managed hostname not found')
+          throw new OfControlError(404, 'Managed hostname not found')
         if ((!existing && !body.enabled) || existing?.route_enabled === body.enabled) {
           return {
             hostname: host,
@@ -557,7 +557,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           'delete from plane_hostnames where worker_id=$1 and hostname=$2',
           [worker(c), normalized]
         )
-        if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hostname not found')
+        if (deleted.rowCount === 0) throw new OfControlError(404, 'Hostname not found')
       }
     )
     return c.json({ data: { deleted: true, revision: mutation.revision } })

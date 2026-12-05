@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
   type AdminDeps,
@@ -61,7 +61,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
         Number(existing.dimensions) !== body.dimensions ||
         String(existing.metric) !== body.metric
       ) {
-        throw new VrtControlError(409, 'Vectorize index dimensions/metric are immutable')
+        throw new OfControlError(409, 'Vectorize index dimensions/metric are immutable')
       }
       return c.json({ data: { index: existing } }, 200)
     }
@@ -99,7 +99,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
         where index_id=$1 and cluster_id=$2`,
         [indexId, cell]
       )
-      if (!index) throw new VrtControlError(404, 'Vectorize index not found')
+      if (!index) throw new OfControlError(404, 'Vectorize index not found')
       const [referenced] = await rows(
         lockClient,
         `select 1
@@ -114,7 +114,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
         limit 1`,
         [cell, indexId]
       )
-      if (referenced) throw new VrtControlError(409, 'Vectorize index is referenced by a version')
+      if (referenced) throw new OfControlError(409, 'Vectorize index is referenced by a version')
       // Purge is a runtime storage operation. A cell that cannot prove both
       // the storage-purge channel and a Vectorize store must not lose the
       // metadata (which would orphan the data with no retry path).
@@ -128,7 +128,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
         vectorizePurge?: boolean
       } | null
       if (!caps?.storagePurge || !caps.vectorizePurge) {
-        throw new VrtControlError(409, 'Cell does not support Vectorize storage purge')
+        throw new OfControlError(409, 'Cell does not support Vectorize storage purge')
       }
       const [pending] = await rows(
         lockClient,
@@ -187,7 +187,7 @@ export function registerVectorizeService(app: Hono, deps: AdminDeps): void {
         where index_id=$1 and cluster_id=$2`,
       [parse(resourceId, c.req.param('indexId')), c.req.param('cellId')]
     )
-    if (!index) throw new VrtControlError(404, 'Vectorize index not found')
+    if (!index) throw new OfControlError(404, 'Vectorize index not found')
     return c.json({
       data: {
         binding: {

@@ -108,7 +108,7 @@ test('heartbeat fencing rejections surface the plane code for supervision decisi
       jsonResponse(409, {
         data: null,
         error: {
-          code: 'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED',
+          code: 'OF_GIT_DEPLOYMENT_LEASE_EXPIRED',
           message: 'deployment runner lease has expired',
         },
       }),
@@ -119,7 +119,7 @@ test('heartbeat fencing rejections surface the plane code for supervision decisi
   } catch (error) {
     const object = /** @type {{ status?: number, planeCode?: string }} */ (error)
     assert.equal(object.status, 409)
-    assert.equal(object.planeCode, 'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+    assert.equal(object.planeCode, 'OF_GIT_DEPLOYMENT_LEASE_EXPIRED')
   }
 })
 
@@ -130,7 +130,7 @@ test('plane API errors expose status and plane code without copying the bearer t
     fetchImpl: async () =>
       jsonResponse(409, {
         data: null,
-        error: { code: 'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION', message: 'cannot transition' },
+        error: { code: 'OF_GIT_DEPLOYMENT_INVALID_TRANSITION', message: 'cannot transition' },
       }),
   })
   try {
@@ -143,7 +143,7 @@ test('plane API errors expose status and plane code without copying the bearer t
       )
     assert.equal(object.code, 'PLANE_API_ERROR')
     assert.equal(object.status, 409)
-    assert.equal(object.planeCode, 'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION')
+    assert.equal(object.planeCode, 'OF_GIT_DEPLOYMENT_INVALID_TRANSITION')
     assert.match(String(object.message), /cannot transition/)
     assert.equal(String(object.message).includes(testToken), false)
   }

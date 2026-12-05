@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { domainToASCII } from 'node:url'
 import type { PoolClient } from 'pg'
-import { SNAPSHOT_MAX_TTL_MS, VrtControlError, type VrtStoreHostname } from 'openflare-control'
+import { SNAPSHOT_MAX_TTL_MS, OfControlError, type OfStoreHostname } from 'openflare-control'
 import { formatHostnameMigrationIssues, inspectHostnameMigration } from './hostnameMigration.js'
 
 /** Infrastructure labels reserved by default under the worker base domain. */
@@ -30,8 +30,8 @@ export const DEFAULT_RESERVED_WORKER_LABELS = [
   'hooks',
 ] as const
 
-function invalidHostname(message: string, errorCode = 'VRT_HOSTNAME_INVALID'): never {
-  throw new VrtControlError(400, message, errorCode)
+function invalidHostname(message: string, errorCode = 'OF_HOSTNAME_INVALID'): never {
+  throw new OfControlError(400, message, errorCode)
 }
 
 function normalizeDnsName(value: string, subject: string): string {
@@ -127,7 +127,7 @@ export function normalizeReservedWorkerLabels(labels: Iterable<string>): readonl
     if (label.includes('.')) {
       invalidHostname(
         'reserved worker labels must be single DNS labels',
-        'VRT_RESERVED_WORKER_LABEL_INVALID'
+        'OF_RESERVED_WORKER_LABEL_INVALID'
       )
     }
     if (!seen.has(label)) {
@@ -149,7 +149,7 @@ export function parseReservedWorkerLabels(value: string | undefined): readonly s
   if (parts.length === 0 || parts.some((part) => part.length === 0)) {
     invalidHostname(
       'PLANE_RESERVED_WORKER_LABELS must be a comma-separated list of DNS labels',
-      'VRT_RESERVED_WORKER_LABEL_INVALID'
+      'OF_RESERVED_WORKER_LABEL_INVALID'
     )
   }
   return normalizeReservedWorkerLabels(parts)
@@ -166,10 +166,10 @@ export function assertNotReservedLabel(
   }
   const reserved = new Set(normalizeReservedWorkerLabels(reservedLabels))
   if (reserved.has(normalized)) {
-    throw new VrtControlError(
+    throw new OfControlError(
       400,
       `worker label "${normalized}" is reserved`,
-      'VRT_WORKER_LABEL_RESERVED'
+      'OF_WORKER_LABEL_RESERVED'
     )
   }
 }
@@ -241,16 +241,16 @@ export interface ClaimHostnameInput {
   /** Port name a container hostname routes to. */
   readonly containerPort?: string
   readonly hostname: string
-  readonly kind?: VrtStoreHostname['kind']
-  readonly status?: VrtStoreHostname['status']
+  readonly kind?: OfStoreHostname['kind']
+  readonly status?: OfStoreHostname['status']
 }
 
-export interface HostnameClaim extends VrtStoreHostname {
+export interface HostnameClaim extends OfStoreHostname {
   readonly created: boolean
 }
 
-const hostnameTaken = (): VrtControlError =>
-  new VrtControlError(409, 'Hostname already claimed', 'VRT_HOSTNAME_TAKEN')
+const hostnameTaken = (): OfControlError =>
+  new OfControlError(409, 'Hostname already claimed', 'OF_HOSTNAME_TAKEN')
 
 /**
  * How long a released routable hostname stays reserved for the team that
@@ -261,11 +261,11 @@ const hostnameTaken = (): VrtControlError =>
  */
 export const HOSTNAME_RELEASE_COOLDOWN_MS = SNAPSHOT_MAX_TTL_MS
 
-const hostnameCoolingDown = (): VrtControlError =>
-  new VrtControlError(
+const hostnameCoolingDown = (): OfControlError =>
+  new OfControlError(
     409,
     'Hostname was recently released by another team and is reserved until every cell has dropped the old route',
-    'VRT_HOSTNAME_COOLDOWN'
+    'OF_HOSTNAME_COOLDOWN'
   )
 
 /**
@@ -335,12 +335,12 @@ export async function assertHostnameWritesSafe(client: PoolClient): Promise<void
     plan.invalidRows.length === 0 &&
     plan.updates.length === 0
   if (!clean) {
-    throw new VrtControlError(
+    throw new OfControlError(
       503,
       `hostname writes are disabled until the hostname uniqueness migration completes: ` +
         `${formatHostnameMigrationIssues(plan)}; ` +
         'run `node dist/migrateHostnames.js --apply` after resolving duplicates/invalid rows',
-      'VRT_HOSTNAME_MIGRATION_REQUIRED'
+      'OF_HOSTNAME_MIGRATION_REQUIRED'
     )
   }
   hostnameWritesVerifiedClean = true
@@ -397,8 +397,8 @@ export async function claimHostname(
     container_id: string | null
     container_port: string | null
     expired?: boolean
-    status: VrtStoreHostname['status']
-    kind: VrtStoreHostname['kind']
+    status: OfStoreHostname['status']
+    kind: OfStoreHostname['kind']
   }[]
 
   const expired = claims.filter((row) => row.expired)
@@ -433,8 +433,8 @@ export async function claimHostname(
         | {
             id: string
             hostname: string
-            status: VrtStoreHostname['status']
-            kind: VrtStoreHostname['kind']
+            status: OfStoreHostname['status']
+            kind: OfStoreHostname['kind']
           }
         | undefined
       if (updated) return { ...updated, created: false }
@@ -488,8 +488,8 @@ export async function claimHostname(
     ).rows[0] as {
       id: string
       hostname: string
-      status: VrtStoreHostname['status']
-      kind: VrtStoreHostname['kind']
+      status: OfStoreHostname['status']
+      kind: OfStoreHostname['kind']
     }
     return { ...inserted, created: true }
   } catch (error) {

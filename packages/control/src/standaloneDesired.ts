@@ -9,19 +9,19 @@
  * the cell would reject whole. A single bad container is excluded (with a
  * diagnostic), never a poisoned publication.
  */
-import type { VrtStandaloneContainerView, VrtStandaloneState } from './domainTypes.js'
-import { validVrtHostname, validVrtIdentifier } from './vrtValidation.js'
+import type { OfStandaloneContainerView, OfStandaloneState } from './domainTypes.js'
+import { validOfHostname, validOfIdentifier } from './ofValidation.js'
 
-export const VRT_MAX_STANDALONE_CONTAINERS_PER_TENANT = 128
-export const VRT_MAX_CONTAINER_DELETIONS = 1024
-export const VRT_MAX_CONTAINER_PORTS = 16
-export const VRT_MAX_CONTAINER_REPLICAS = 8
-export const VRT_MAX_CONTAINER_ENV = 128
-export const VRT_MAX_CONTAINER_VOLUMES = 8
-export const VRT_MAX_CONTAINER_ROUTES = 64
-export const VRT_MAX_CONTAINER_ARGV = 64
-export const VRT_MAX_CONTAINER_ARG_BYTES = 4096
-export const VRT_MAX_CONTAINER_ENV_VALUE_BYTES = 32 * 1024
+export const OF_MAX_STANDALONE_CONTAINERS_PER_TENANT = 128
+export const OF_MAX_CONTAINER_DELETIONS = 1024
+export const OF_MAX_CONTAINER_PORTS = 16
+export const OF_MAX_CONTAINER_REPLICAS = 8
+export const OF_MAX_CONTAINER_ENV = 128
+export const OF_MAX_CONTAINER_VOLUMES = 8
+export const OF_MAX_CONTAINER_ROUTES = 64
+export const OF_MAX_CONTAINER_ARGV = 64
+export const OF_MAX_CONTAINER_ARG_BYTES = 4096
+export const OF_MAX_CONTAINER_ENV_VALUE_BYTES = 32 * 1024
 
 /** DNS label: container names and port names. */
 export const CONTAINER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
@@ -54,9 +54,9 @@ function plainText(value: unknown, maxBytes: number): value is string {
 }
 
 function argv(value: unknown, field: string): string[] {
-  if (!Array.isArray(value) || value.length > VRT_MAX_CONTAINER_ARGV) throw invalid(field)
+  if (!Array.isArray(value) || value.length > OF_MAX_CONTAINER_ARGV) throw invalid(field)
   return value.map((item) => {
-    if (!plainText(item, VRT_MAX_CONTAINER_ARG_BYTES)) throw invalid(field)
+    if (!plainText(item, OF_MAX_CONTAINER_ARG_BYTES)) throw invalid(field)
     return item
   })
 }
@@ -101,19 +101,19 @@ export function validContainerInstanceSize(
 /** Validate + canonicalize one container. Throws `invalid()` on any fault;
  * `hostnames` is the payload-wide route set (checked, not mutated). */
 export function serializeStandaloneContainer(
-  c: VrtStandaloneContainerView,
+  c: OfStandaloneContainerView,
   networkIds: ReadonlySet<string>,
   hostnames: ReadonlySet<string>
 ): Record<string, unknown> {
-  if (!validVrtIdentifier(c.containerId)) throw invalid('containerId')
+  if (!validOfIdentifier(c.containerId)) throw invalid('containerId')
   if (typeof c.name !== 'string' || !CONTAINER_NAME_RE.test(c.name)) throw invalid('name')
-  if (!validVrtIdentifier(c.networkId) || !networkIds.has(c.networkId)) throw invalid('networkId')
-  if (!validVrtIdentifier(c.deploymentId)) throw invalid('deploymentId')
+  if (!validOfIdentifier(c.networkId) || !networkIds.has(c.networkId)) throw invalid('networkId')
+  if (!validOfIdentifier(c.deploymentId)) throw invalid('deploymentId')
   if (!validContainerImageDigestRef(c.image)) throw invalid('image')
-  if (c.imageCredentialRef !== undefined && !validVrtIdentifier(c.imageCredentialRef, 256))
+  if (c.imageCredentialRef !== undefined && !validOfIdentifier(c.imageCredentialRef, 256))
     throw invalid('imageCredentialRef')
 
-  if (!Array.isArray(c.ports) || c.ports.length < 1 || c.ports.length > VRT_MAX_CONTAINER_PORTS)
+  if (!Array.isArray(c.ports) || c.ports.length < 1 || c.ports.length > OF_MAX_CONTAINER_PORTS)
     throw invalid('ports')
   const portNames = new Set<string>()
   const containerPorts = new Set<number>()
@@ -129,7 +129,7 @@ export function serializeStandaloneContainer(
     return { name: p.name, containerPort: p.containerPort, protocol: 'http' }
   })
 
-  if (!Array.isArray(c.env) || c.env.length > VRT_MAX_CONTAINER_ENV) throw invalid('env')
+  if (!Array.isArray(c.env) || c.env.length > OF_MAX_CONTAINER_ENV) throw invalid('env')
   const envNames = new Set<string>()
   const env = [...c.env]
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
@@ -143,7 +143,7 @@ export function serializeStandaloneContainer(
       if (hasValue === hasRef) throw invalid('env value|secretRef')
       if (hasValue) {
         if (e.asFile !== undefined) throw invalid('env.asFile')
-        if (!plainText(e.value, VRT_MAX_CONTAINER_ENV_VALUE_BYTES)) throw invalid('env.value')
+        if (!plainText(e.value, OF_MAX_CONTAINER_ENV_VALUE_BYTES)) throw invalid('env.value')
         return { name: e.name, value: e.value }
       }
       if (e.secretRef !== `ctrsec:${c.containerId}:${e.name}`) throw invalid('env.secretRef')
@@ -151,13 +151,12 @@ export function serializeStandaloneContainer(
       return { name: e.name, secretRef: e.secretRef, ...(e.asFile ? { asFile: true } : {}) }
     })
 
-  if (!Array.isArray(c.routes) || c.routes.length > VRT_MAX_CONTAINER_ROUTES)
-    throw invalid('routes')
+  if (!Array.isArray(c.routes) || c.routes.length > OF_MAX_CONTAINER_ROUTES) throw invalid('routes')
   const seenRoutes = new Set<string>()
   const routes = [...c.routes]
     .sort((a, b) => (a.hostname < b.hostname ? -1 : a.hostname > b.hostname ? 1 : 0))
     .map((r) => {
-      if (!validVrtHostname(r.hostname)) throw invalid('routes.hostname')
+      if (!validOfHostname(r.hostname)) throw invalid('routes.hostname')
       if (hostnames.has(r.hostname) || seenRoutes.has(r.hostname))
         throw invalid('duplicate hostname')
       if (!portNames.has(r.portName)) throw invalid('routes.portName')
@@ -166,16 +165,16 @@ export function serializeStandaloneContainer(
     })
 
   if (!validContainerInstanceSize(c.instance)) throw invalid('instance')
-  if (!Array.isArray(c.volumes) || c.volumes.length > VRT_MAX_CONTAINER_VOLUMES)
+  if (!Array.isArray(c.volumes) || c.volumes.length > OF_MAX_CONTAINER_VOLUMES)
     throw invalid('volumes')
-  if (!boundedInt(c.replicas, 1, VRT_MAX_CONTAINER_REPLICAS)) throw invalid('replicas')
+  if (!boundedInt(c.replicas, 1, OF_MAX_CONTAINER_REPLICAS)) throw invalid('replicas')
   if (c.volumes.length > 0 && c.replicas !== 1) throw invalid('replicas with volumes')
   const volumeIds = new Set<string>()
   const mountPaths = new Set<string>()
   const volumes = [...c.volumes]
     .sort((a, b) => (a.volumeId < b.volumeId ? -1 : a.volumeId > b.volumeId ? 1 : 0))
     .map((v) => {
-      if (!validVrtIdentifier(v.volumeId) || volumeIds.has(v.volumeId))
+      if (!validOfIdentifier(v.volumeId) || volumeIds.has(v.volumeId))
         throw invalid('volumes.volumeId')
       if (!validContainerMountPath(v.mountPath) || mountPaths.has(v.mountPath))
         throw invalid('volumes.mountPath')
@@ -250,22 +249,22 @@ export function serializeStandaloneContainer(
 /** Group the standalone state per tenant with validated networks and
  * deduplicated tombstones. Throws on a malformed network / tombstone row
  * (those are plane-authored, never user input — fail the publication). */
-export function prepareStandaloneState(state: VrtStandaloneState | undefined): {
+export function prepareStandaloneState(state: OfStandaloneState | undefined): {
   networksByTenant: Map<string, NetworkDesired[]>
-  containersByTenant: Map<string, VrtStandaloneContainerView[]>
+  containersByTenant: Map<string, OfStandaloneContainerView[]>
   workerNetworks: ReadonlyMap<string, string>
   containerDeletions: ContainerDeletionDesired[]
 } {
   const networksByTenant = new Map<string, NetworkDesired[]>()
-  const containersByTenant = new Map<string, VrtStandaloneContainerView[]>()
+  const containersByTenant = new Map<string, OfStandaloneContainerView[]>()
   const containerDeletions: ContainerDeletionDesired[] = []
   if (!state) {
     return { networksByTenant, containersByTenant, workerNetworks: new Map(), containerDeletions }
   }
   const seenNetworks = new Set<string>()
   for (const n of state.networks) {
-    if (!validVrtIdentifier(n.tenantId)) throw invalid('networks.tenantId')
-    if (!validVrtIdentifier(n.networkId)) throw invalid('networks.networkId')
+    if (!validOfIdentifier(n.tenantId)) throw invalid('networks.tenantId')
+    if (!validOfIdentifier(n.networkId)) throw invalid('networks.networkId')
     if (n.egress !== 'internet' && n.egress !== 'none') throw invalid('networks.egress')
     if (seenNetworks.has(n.networkId)) throw invalid('duplicate networkId')
     seenNetworks.add(n.networkId)
@@ -277,7 +276,7 @@ export function prepareStandaloneState(state: VrtStandaloneState | undefined): {
     list.sort((a, b) => (a.networkId < b.networkId ? -1 : a.networkId > b.networkId ? 1 : 0))
   }
   for (const c of state.containers) {
-    if (!validVrtIdentifier(c.tenantId)) throw invalid('containers.tenantId')
+    if (!validOfIdentifier(c.tenantId)) throw invalid('containers.tenantId')
     const list = containersByTenant.get(c.tenantId) ?? []
     list.push(c)
     containersByTenant.set(c.tenantId, list)
@@ -289,9 +288,9 @@ export function prepareStandaloneState(state: VrtStandaloneState | undefined): {
   }
   const seenDeletions = new Set<string>()
   for (const d of state.containerDeletions) {
-    if (!validVrtIdentifier(d.tenantId)) throw invalid('containerDeletions.tenantId')
-    if (!validVrtIdentifier(d.containerId)) throw invalid('containerDeletions.containerId')
-    if (d.volumeId !== undefined && !validVrtIdentifier(d.volumeId))
+    if (!validOfIdentifier(d.tenantId)) throw invalid('containerDeletions.tenantId')
+    if (!validOfIdentifier(d.containerId)) throw invalid('containerDeletions.containerId')
+    if (d.volumeId !== undefined && !validOfIdentifier(d.volumeId))
       throw invalid('containerDeletions.volumeId')
     if (!Number.isSafeInteger(d.revision) || d.revision < 0)
       throw invalid('containerDeletions.revision')
@@ -305,7 +304,7 @@ export function prepareStandaloneState(state: VrtStandaloneState | undefined): {
       revision: d.revision,
     })
   }
-  if (containerDeletions.length > VRT_MAX_CONTAINER_DELETIONS) throw invalid('containerDeletions')
+  if (containerDeletions.length > OF_MAX_CONTAINER_DELETIONS) throw invalid('containerDeletions')
   containerDeletions.sort((a, b) => {
     const ka = `${a.tenantId} ${a.containerId} ${a.volumeId ?? ''}`
     const kb = `${b.tenantId} ${b.containerId} ${b.volumeId ?? ''}`
@@ -313,7 +312,7 @@ export function prepareStandaloneState(state: VrtStandaloneState | undefined): {
   })
   const workerNetworks = new Map<string, string>()
   for (const [workerId, networkId] of Object.entries(state.workerNetworks)) {
-    if (!validVrtIdentifier(networkId)) throw invalid('workerNetworks')
+    if (!validOfIdentifier(networkId)) throw invalid('workerNetworks')
     workerNetworks.set(workerId, networkId)
   }
   return { networksByTenant, containersByTenant, workerNetworks, containerDeletions }
@@ -321,7 +320,7 @@ export function prepareStandaloneState(state: VrtStandaloneState | undefined): {
 
 /** True when the desired content needs the cell's `standaloneContainers`
  * capability (networks, containers, containerService bindings, tombstones). */
-export function standaloneStateNeedsCapability(state: VrtStandaloneState | undefined): boolean {
+export function standaloneStateNeedsCapability(state: OfStandaloneState | undefined): boolean {
   return (
     !!state &&
     (state.networks.length > 0 ||

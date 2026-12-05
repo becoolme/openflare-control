@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   desiredWorkerVersions,
-  vrtAckReasonForApi,
-  vrtAckTenantFailureSchema,
-  vrtDesiredAckSchema,
+  ofAckReasonForApi,
+  ofAckTenantFailureSchema,
+  ofDesiredAckSchema,
 } from '../src/index.js'
 
 const baseAck = {
@@ -16,45 +16,45 @@ const baseAck = {
 
 describe('desired ACK wire schema', () => {
   it('accepts the minimal ack', () => {
-    expect(vrtDesiredAckSchema.safeParse(baseAck).success).toBe(true)
+    expect(ofDesiredAckSchema.safeParse(baseAck).success).toBe(true)
   })
 
   it('is strict: unknown fields are malformed, not ignored', () => {
-    expect(vrtDesiredAckSchema.safeParse({ ...baseAck, extra: 1 }).success).toBe(false)
+    expect(ofDesiredAckSchema.safeParse({ ...baseAck, extra: 1 }).success).toBe(false)
   })
 
   it('rejects short digests, bad statuses, bad revisions', () => {
-    expect(vrtDesiredAckSchema.safeParse({ ...baseAck, payloadDigest: 'abc' }).success).toBe(false)
-    expect(vrtDesiredAckSchema.safeParse({ ...baseAck, status: 'DONE' }).success).toBe(false)
-    expect(vrtDesiredAckSchema.safeParse({ ...baseAck, revision: 0 }).success).toBe(false)
-    expect(vrtDesiredAckSchema.safeParse({ ...baseAck, fenceRevision: -1 }).success).toBe(false)
+    expect(ofDesiredAckSchema.safeParse({ ...baseAck, payloadDigest: 'abc' }).success).toBe(false)
+    expect(ofDesiredAckSchema.safeParse({ ...baseAck, status: 'DONE' }).success).toBe(false)
+    expect(ofDesiredAckSchema.safeParse({ ...baseAck, revision: 0 }).success).toBe(false)
+    expect(ofDesiredAckSchema.safeParse({ ...baseAck, fenceRevision: -1 }).success).toBe(false)
   })
 
   it('bounds tenant failure entries and their codes', () => {
-    expect(
-      vrtAckTenantFailureSchema.safeParse({ tenant: 't', code: 'switch-failed' }).success
-    ).toBe(true)
-    expect(vrtAckTenantFailureSchema.safeParse({ tenant: 't', code: 'Bad Code' }).success).toBe(
+    expect(ofAckTenantFailureSchema.safeParse({ tenant: 't', code: 'switch-failed' }).success).toBe(
+      true
+    )
+    expect(ofAckTenantFailureSchema.safeParse({ tenant: 't', code: 'Bad Code' }).success).toBe(
       false
     )
-    expect(vrtAckTenantFailureSchema.safeParse({ tenant: 't', code: 'ok', extra: 1 }).success).toBe(
+    expect(ofAckTenantFailureSchema.safeParse({ tenant: 't', code: 'ok', extra: 1 }).success).toBe(
       false
     )
     const many = Array.from({ length: 129 }, (_, i) => ({ tenant: `t${i}`, code: 'bridge-failed' }))
-    expect(vrtDesiredAckSchema.safeParse({ ...baseAck, tenantFailures: many }).success).toBe(false)
+    expect(ofDesiredAckSchema.safeParse({ ...baseAck, tenantFailures: many }).success).toBe(false)
   })
 })
 
 describe('ack reason whitelist', () => {
   it('exposes only typed codes', () => {
-    expect(vrtAckReasonForApi('switch-failed')).toEqual({ code: 'switch-failed' })
-    expect(vrtAckReasonForApi('tenant-failed:secret-name')).toEqual({ code: 'tenant-failed' })
-    expect(vrtAckReasonForApi('not-a-code')).toBeNull()
-    expect(vrtAckReasonForApi(null)).toBeNull()
+    expect(ofAckReasonForApi('switch-failed')).toEqual({ code: 'switch-failed' })
+    expect(ofAckReasonForApi('tenant-failed:secret-name')).toEqual({ code: 'tenant-failed' })
+    expect(ofAckReasonForApi('not-a-code')).toBeNull()
+    expect(ofAckReasonForApi(null)).toBeNull()
   })
 
   it('collapses pod identities to a count', () => {
-    expect(vrtAckReasonForApi('pods-not-applied:p0,p1,p2')).toEqual({
+    expect(ofAckReasonForApi('pods-not-applied:p0,p1,p2')).toEqual({
       code: 'pods-not-applied',
       failedPods: 3,
     })

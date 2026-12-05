@@ -227,7 +227,7 @@ function isDirectRun(): boolean {
 function start(): void {
   const planeUrl = env('PLANE_URL', 'http://plane:8787').replace(/\/$/, '')
   const token = secretEnv('PLANE_ADMIN_TOKEN')
-  const cellId = env('VRT_CELL_ID', 'local')
+  const cellId = env('OF_CELL_ID', 'local')
   const dynamicDir = env('TRAEFIK_DYNAMIC_DIR')
   const pollMs = Number(
     process.env.TLA_MATERIALIZER_POLL_MS ?? process.env.POLL_INTERVAL_MS ?? 30_000

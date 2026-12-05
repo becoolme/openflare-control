@@ -72,10 +72,10 @@ cat <<OUT
 # ---- copy everything below onto the new server --------------------------
 # Provisioned cell ${CELL} with endpoint(s): ${ENDPOINTS[*]}
 # The token is shown exactly once; the plane stores only its hash.
-export VRT_CELL_ID='${CELL}'
-export VRT_CELL_TOKEN='${TOKEN}'
-export VRT_SIGNING_KEY_ID='${KEY_ID}'
-export VRT_SIGNING_PUBLIC_KEY='${PUBKEY}'
+export OF_CELL_ID='${CELL}'
+export OF_CELL_TOKEN='${TOKEN}'
+export OF_SIGNING_KEY_ID='${KEY_ID}'
+export OF_SIGNING_PUBLIC_KEY='${PUBKEY}'
 # Then run the node installer with the plane's INTERNAL API URL as the
 # nodes reach it (https via OPENFLARE_API_HOST, or a private-network URL):
 #   ./scripts/install-node.sh --plane-url https://api.example.com

@@ -37,7 +37,7 @@ fi
 # workflow, then embed it so the shipped `of` remains one self-contained binary.
 cargo build --release --locked --manifest-path of-bundler/Cargo.toml
 OF_EMBED_BUNDLER="$PWD/of-bundler/target/release/of-bundler" \
-  cargo build --release --locked -p vrt-local --bin of
+  cargo build --release --locked -p of-local --bin of
 install -D -m 0755 target/release/of /out/of
 # Co-install the bundler next to `of` in the runtime image: the hardened
 # build container mounts /tmp noexec, so the embedded-extract-and-spawn
@@ -49,7 +49,7 @@ install -D -m 0755 of-bundler/target/release/of-bundler /out/of-bundler
 # into an openflare artifact and require the trusted verifier's JSON summary.
 rm -rf /tmp/of-contract-smoke /out/contract-smoke
 mkdir -p /tmp/of-contract-smoke/worker /out/contract-smoke/artifact
-cat > /tmp/of-contract-smoke/worker/vrt.toml <<'EOF'
+cat > /tmp/of-contract-smoke/worker/of.toml <<'EOF'
 name = "of-contract-smoke"
 mainModule = "index.js"
 compatibilityDate = "2026-01-01"

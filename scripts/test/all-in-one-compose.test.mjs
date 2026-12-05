@@ -54,7 +54,7 @@ const GIT_RUNNER_TOKEN_SENTINEL = 'git-runner-token-sentinel-9e8d7c6b-never-in-c
 // POSTGRES_PASSWORD; the sentinel rides inside the fixture secret file and
 // must never leak into the rendered compose model.
 const DATABASE_URL_SENTINEL =
-  'postgresql://vrt:database-url-sentinel-4c5e6f7a-never-in-config@postgres:5432/vrt_plane'
+  'postgresql://of:database-url-sentinel-4c5e6f7a-never-in-config@postgres:5432/of_plane'
 
 function writeFixture({
   withRenderedFiles = true,
@@ -90,11 +90,11 @@ function writeFixture({
     'CONSOLE_AUTH_PASSWORD=fixture-console-password',
     'POSTGRES_PASSWORD=fixture-postgres-password',
     'REDIS_PASSWORD=fixture-redis-password',
-    'VRT_CACHE_PURGE_TOKEN=fixture-purge-token',
-    'VRT_R2_ACCESS_KEY=fixture-r2-access',
-    'VRT_R2_SECRET_KEY=fixture-r2-secret',
-    'VRT_R2_BINDING_ACCESS_KEY=fixture-r2-binding-access',
-    'VRT_R2_BINDING_SECRET_KEY=fixture-r2-binding-secret',
+    'OF_CACHE_PURGE_TOKEN=fixture-purge-token',
+    'OF_R2_ACCESS_KEY=fixture-r2-access',
+    'OF_R2_SECRET_KEY=fixture-r2-secret',
+    'OF_R2_BINDING_ACCESS_KEY=fixture-r2-binding-access',
+    'OF_R2_BINDING_SECRET_KEY=fixture-r2-binding-secret',
     'OPENFLARE_UPDATER_TOKEN=fixture-updater-token-0123456789ab',
     `OPENFLARE_CONFIG_ROOT=${configRoot}`,
     `OPENFLARE_ENV_FILE=${envFile}`,
@@ -155,9 +155,9 @@ const forbiddenPatterns = [
   [/Host\(`localhost`\)/, 'localhost hostname fallback'],
 ]
 
-test('vrt-host client-IP rendering matches the runtime edge-mode contract', () => {
+test('of-host client-IP rendering matches the runtime edge-mode contract', () => {
   const template = readFileSync(
-    join(root, 'deploy', 'docker', 'all-in-one', 'config', 'vrt-host.toml'),
+    join(root, 'deploy', 'docker', 'all-in-one', 'config', 'of-host.toml'),
     'utf8'
   )
   const trustedProxyCidr = '172.31.42.250/32'
@@ -253,7 +253,7 @@ test('vrt-host client-IP rendering matches the runtime edge-mode contract', () =
     ],
     [
       { edgeMode: 'dns-only', trustedProxyCidr: '0.0.0.0/0', cloudflareCidrs: '' },
-      /VRT_TRUSTED_CIDR must not trust every address/,
+      /OF_TRUSTED_CIDR must not trust every address/,
     ],
     [
       { edgeMode: 'proxied', trustedProxyCidr, cloudflareCidrs: '104.16.0.0/13, 2400:cb00::/32' },
@@ -264,9 +264,9 @@ test('vrt-host client-IP rendering matches the runtime edge-mode contract', () =
   }
 })
 
-test('vrt-host scale-to-zero rendering defaults on and validates explicit values', () => {
+test('of-host scale-to-zero rendering defaults on and validates explicit values', () => {
   const template = readFileSync(
-    join(root, 'deploy', 'docker', 'all-in-one', 'config', 'vrt-host.toml'),
+    join(root, 'deploy', 'docker', 'all-in-one', 'config', 'of-host.toml'),
     'utf8'
   )
   const clientIpRendered = renderClientIpTemplate(template, {
@@ -322,7 +322,7 @@ test(
     const environment = model.services['cell-init'].environment
     assert.equal(environment.OPENFLARE_CLOUDFLARE_EDGE_MODE, 'proxied')
     assert.equal(environment.OPENFLARE_TRAEFIK_TRUSTED_IPS, '104.16.0.0/13,2400:cb00::/32')
-    assert.equal(environment.VRT_TRUSTED_CIDR, '172.31.42.250/32')
+    assert.equal(environment.OF_TRUSTED_CIDR, '172.31.42.250/32')
     assert.equal(environment.OPENFLARE_SCALE_TO_ZERO, '1')
     assert.equal(environment.OPENFLARE_SCALE_TO_ZERO_IDLE_MS, '600000')
 
@@ -430,7 +430,7 @@ test('traefik service shape matches the file-provider contract', { skip: skipCom
   assert.equal(traefik.labels, undefined, 'file-provider edge carries no Docker labels')
 
   const dependsOn = Object.keys(traefik.depends_on ?? {})
-  assert.deepEqual(dependsOn.sort(), ['console', 'vrt-host'], 'no socket-proxy dependency')
+  assert.deepEqual(dependsOn.sort(), ['console', 'of-host'], 'no socket-proxy dependency')
 
   assert.ok(traefik.healthcheck, 'traefik listener healthcheck missing')
   assert.equal(traefik.healthcheck.test?.[0], 'CMD-SHELL')
@@ -448,13 +448,13 @@ test(
     const fixture = writeFixture()
     writeFileSync(
       fixture.envFile,
-      `${readFileSync(fixture.envFile, 'utf8')}VRT_CELL_ID=fixture-cell\n`
+      `${readFileSync(fixture.envFile, 'utf8')}OF_CELL_ID=fixture-cell\n`
     )
     const { model } = renderCompose(fixture.envFile, ['tls'])
     const materializer = model.services['tls-materializer']
     assert.ok(materializer, 'tls-materializer missing from tls render')
     assert.deepEqual(materializer.profiles, ['tls'])
-    assert.equal(materializer.environment?.VRT_CELL_ID, 'fixture-cell')
+    assert.equal(materializer.environment?.OF_CELL_ID, 'fixture-cell')
     assert.equal(materializer.environment?.TRAEFIK_DYNAMIC_DIR, '/dynamic-out')
     // A failed route render must surface as unhealthy, not pass silently.
     const marker = materializer.environment?.TLS_MATERIALIZER_FAILURE_FILE
@@ -496,7 +496,7 @@ test(
     // credential that could drift or rotate out of sync.
     assert.equal(
       plane.environment?.DATABASE_URL,
-      'postgresql://vrt:fixture-postgres-password@postgres:5432/vrt_plane',
+      'postgresql://of:fixture-postgres-password@postgres:5432/of_plane',
       'plane DATABASE_URL must be the exact composite of the persisted POSTGRES_PASSWORD'
     )
     for (const [key, value] of Object.entries(plane.environment ?? {})) {
@@ -796,7 +796,7 @@ test('compose source never interpolates render-time host variables', () => {
     false,
     'CONSOLE_HOST is render-time only — no compose interpolation, no localhost fallback'
   )
-  assert.equal(source.includes('${VRT_TLS_EMAIL'), false, 'ACME email renders into the template')
+  assert.equal(source.includes('${OF_TLS_EMAIL'), false, 'ACME email renders into the template')
   assert.equal(
     source.includes('deploy/docker/all-in-one/traefik:/dynamic'),
     false,
@@ -863,7 +863,7 @@ test('compose source declares fail-closed mounts and file-backed secrets', () =>
   // service consumes, never an independent value that could drift.
   assert.equal(
     planeEnv.DATABASE_URL,
-    'postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane',
+    'postgresql://of:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/of_plane',
     'compose source DATABASE_URL must be the exact derived composite interpolation'
   )
   assert.equal(planeEnv.DATABASE_URL_FILE, '/run/secrets/database_url')
@@ -923,7 +923,7 @@ test(
       (consoleService.ports ?? []).some((port) => port.host_ip === '127.0.0.1'),
       'console loopback bind'
     )
-    const host = model.services['vrt-host']
+    const host = model.services['of-host']
     assert.ok(
       (host.ports ?? []).some((port) => port.host_ip === '127.0.0.1'),
       'ingress loopback bind'
@@ -1073,7 +1073,7 @@ test('plane mounts the backup-runner artifact volume at PLANE_BACKUP_DIR (read-o
   // The console "download" link hits GET /api/v1/backups/:id/download on the
   // plane, which stats `${PLANE_BACKUP_DIR}/<artifact>`. The runner writes
   // artifacts to its own volume; unless the plane mounts that same volume at
-  // PLANE_BACKUP_DIR every download is a 409 VRT_BACKUP_FILE_MISSING.
+  // PLANE_BACKUP_DIR every download is a 409 OF_BACKUP_FILE_MISSING.
   const source = parseYaml(readFileSync(composeFile, 'utf8'))
   const { plane, 'backup-runner': runner } = source.services
   const planeDir = plane.environment.PLANE_BACKUP_DIR
@@ -1108,7 +1108,7 @@ test('writeFileAtomic writes content with mode and ownership in one shot', async
 
 test('writeOnce never rotates a complete existing file', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-'))
-  const target = join(dir, 'vrt-sql-auth-secret')
+  const target = join(dir, 'of-sql-auth-secret')
   writeFileSync(target, 'original-complete-secret-content-here\n')
   const written = await writeOnce(target, 'original-complete-secret-content-here\n', {
     mode: 0o600,
@@ -1125,7 +1125,7 @@ test('writeOnce never rotates a complete existing file', async () => {
 
 test('writeOnce rewrites a pre-existing zero-byte file (crash recovery self-heals)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-zero-'))
-  for (const name of ['cell-token', 'vrt-sql-auth-secret', 'render-inputs.json']) {
+  for (const name of ['cell-token', 'of-sql-auth-secret', 'render-inputs.json']) {
     const target = join(dir, name)
     writeFileSync(target, '')
     assert.equal(statSync(target).size, 0)
@@ -1141,7 +1141,7 @@ test('writeOnce rewrites a pre-existing zero-byte file (crash recovery self-heal
 
 test('writeOnce rewrites truncated files under the byte-length floor', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-write-once-truncated-'))
-  const target = join(dir, 'vrt-sql-bookmark-secret')
+  const target = join(dir, 'of-sql-bookmark-secret')
   const content = `${'a'.repeat(64)}\n` // 65 bytes, the hex-secret shape
   // 64 of 65 bytes: a one-byte truncation is still never a valid credential.
   writeFileSync(target, content.slice(0, -1))

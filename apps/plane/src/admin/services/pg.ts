@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   type AdminDeps,
   generatedId,
@@ -72,7 +72,7 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     if (!validEndpoint(body.endpoint)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         400,
         'PG endpoint must be an http(s) URL without credentials, query, or fragment'
       )
@@ -97,7 +97,7 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
     // Like Hyperdrive credentials, the initial token is write-only: returning
     // an existing row would make it ambiguous whether the supplied token was
     // applied. Creation is non-idempotent; rotation uses the credential endpoint.
-    if (inserted.rowCount === 0) throw new VrtControlError(409, 'PG tenant already exists')
+    if (inserted.rowCount === 0) throw new OfControlError(409, 'PG tenant already exists')
     const [tenant] = await rows(deps, 'select * from plane_pg_tenants where pg_id=$1', [id])
     return c.json({ data: { pgTenant: publicPgTenant(tenant as Record<string, unknown>) } }, 201)
   })
@@ -109,14 +109,14 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         where pg_id=$1 and cluster_id=$2`,
       [parse(resourceId, c.req.param('pgId')), c.req.param('cellId')]
     )
-    if (!tenant) throw new VrtControlError(404, 'PG tenant not found')
+    if (!tenant) throw new OfControlError(404, 'PG tenant not found')
     return c.json({ data: { pgTenant: publicPgTenant(tenant as Record<string, unknown>) } })
   })
 
   app.delete('/api/v1/cells/:cellId/pg/:pgId', async (c) => {
     const cell = c.req.param('cellId')
     const pgId = parse(resourceId, c.req.param('pgId'))
-    return withAdvisoryLocks(deps, [`pg:vrtpg:${pgId}`], async (lockClient) => {
+    return withAdvisoryLocks(deps, [`pg:ofpg:${pgId}`], async (lockClient) => {
       const [referenced] = await rows(
         lockClient,
         `select 1
@@ -129,14 +129,14 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         where w.cluster_id=$1 and binding->>'type'='PG'
           and binding->>'resourceId'=$2
         limit 1`,
-        [cell, `vrtpg:${pgId}`]
+        [cell, `ofpg:${pgId}`]
       )
-      if (referenced) throw new VrtControlError(409, 'PG tenant is referenced by a version')
+      if (referenced) throw new OfControlError(409, 'PG tenant is referenced by a version')
       const deleted = await lockClient.query(
         'delete from plane_pg_tenants where pg_id=$1 and cluster_id=$2',
         [pgId, cell]
       )
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'PG tenant not found')
+      if (deleted.rowCount === 0) throw new OfControlError(404, 'PG tenant not found')
       return c.json({ data: { deleted: true } })
     })
   })
@@ -157,13 +157,13 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     if (body.endpoint !== undefined && !validEndpoint(body.endpoint)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         400,
         'PG endpoint must be an http(s) URL without credentials, query, or fragment'
       )
     }
     const pgId = parse(resourceId, c.req.param('pgId'))
-    return withAdvisoryLocks(deps, [`pg:vrtpg:${pgId}`], async (lockClient) => {
+    return withAdvisoryLocks(deps, [`pg:ofpg:${pgId}`], async (lockClient) => {
       const updated = await lockClient.query(
         `update plane_pg_tenants
             set endpoint=coalesce($3, endpoint),
@@ -179,7 +179,7 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
           body.readOnly ?? null,
         ]
       )
-      if (updated.rowCount === 0) throw new VrtControlError(404, 'PG tenant not found')
+      if (updated.rowCount === 0) throw new OfControlError(404, 'PG tenant not found')
       const [tenant] = await rows(lockClient, 'select * from plane_pg_tenants where pg_id=$1', [
         pgId,
       ])
@@ -196,7 +196,7 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         where pg_id=$1 and cluster_id=$2`,
       [pgId, c.req.param('cellId'), deps.secrets.encrypt(body.token)]
     )
-    if (updated.rowCount === 0) throw new VrtControlError(404, 'PG tenant not found')
+    if (updated.rowCount === 0) throw new OfControlError(404, 'PG tenant not found')
     return c.json({ data: { credentialConfigured: true } })
   })
 
@@ -207,12 +207,12 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         where pg_id=$1 and cluster_id=$2`,
       [parse(resourceId, c.req.param('pgId')), c.req.param('cellId')]
     )
-    if (!tenant) throw new VrtControlError(404, 'PG tenant not found')
+    if (!tenant) throw new OfControlError(404, 'PG tenant not found')
     return c.json({
       data: {
         binding: {
           type: 'PG',
-          resourceId: `vrtpg:${String(tenant.pg_id)}`,
+          resourceId: `ofpg:${String(tenant.pg_id)}`,
         },
         credentialConfigured:
           typeof tenant.credential_token === 'string' && tenant.credential_token.length > 0,

@@ -39,7 +39,7 @@ is a usage error (exit 64).
 | `tls`          | The certificate Traefik serves on `127.0.0.1:443` for each of those names verifies for the name, and does not expire within 14 days. Traefik renews 30 days ahead, so 14 days left means renewal has failed for two weeks.                                                                                        |
 | `edge-cell`    | An HTTPS request for the wildcard probe name through the local edge reaches the cell. A `cell-router:` 5xx body (router cannot reach the cell) or a bare Traefik 5xx (edge cannot reach cell-router) fails.                                                                                                       |
 | `plane-api`    | The loopback admin API answers with `PLANE_ADMIN_TOKEN`.                                                                                                                                                                                                                                                          |
-| `cell-plane`   | The newest publication of `VRT_CELL_ID` (system renewals included, so it doubles as a heartbeat) is `ACKED`/`APPLIED`. `PENDING` for more than 10 minutes or `EXPIRED` fails; `PARTIAL`/`REJECTED` warns.                                                                                                         |
+| `cell-plane`   | The newest publication of `OF_CELL_ID` (system renewals included, so it doubles as a heartbeat) is `ACKED`/`APPLIED`. `PENDING` for more than 10 minutes or `EXPIRED` fails; `PARTIAL`/`REJECTED` warns.                                                                                                          |
 | `runner-plane` | `backup-runner` (and `git-runner` with `gitdeploy`) reach `http://plane:8787/healthz` from inside their containers.                                                                                                                                                                                               |
 | `backup-jobs`  | The newest backup job is not `pending` for more than 30 minutes (runner not claiming jobs) and not `failed`; the last successful backup is younger than twice `OPENFLARE_BACKUP_SCHEDULE_HOURS`.                                                                                                                  |
 | `backup-dest`  | `/backups` is writable inside `backup-runner`; `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set; every enabled offsite destination's newest upload report is `done`.                                                                                                                                                      |
@@ -281,9 +281,9 @@ OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
 Existing installations that predate those keys use the same defaults when the
 keys are absent. Console **Settings → Tenant scale-to-zero** can disable or
 re-enable the policy on the local all-in-one cell. The console does not mount
-Docker or edit `vrt-host.toml`; it starts an updater job which atomically
+Docker or edit `of-host.toml`; it starts an updater job which atomically
 writes `OPENFLARE_SCALE_TO_ZERO`, re-runs the reconcile/config render path,
-and recreates the vrt-host runtime chain. Tenant traffic has a brief restart
+and recreates the of-host runtime chain. Tenant traffic has a brief restart
 window. Remote worker nodes are not controlled by this all-in-one switch.
 
 ### Staged rollout, interruption windows and rollback
@@ -294,7 +294,7 @@ minimize blast radius and gates each stage on health before proceeding:
 
 1. **control** — plane first. Tenant traffic never touches plane, so a
    control-plane failure here leaves tenants completely unaffected.
-2. **runtime** — the vrt-* chain. This is the only stage with a tenant-facing
+2. **runtime** — the of-* chain. This is the only stage with a tenant-facing
    interruption window (seconds, since images are already pulled).
 3. **console** — the management UI last.
 
@@ -398,9 +398,9 @@ Choose one of these operator-visible recovery paths:
      -e POSTGRES_PASSWORD=unused-recovery-password \
      -v openflare-all-in-one_plane-db:/var/lib/postgresql/data \
      postgres:16
-   until docker exec openflare-postgres-recovery pg_isready -U vrt >/dev/null 2>&1; do sleep 2; done
-   printf "ALTER ROLE vrt WITH PASSWORD '%s';\n" "$NEW_POSTGRES_PASSWORD" |
-     docker exec -i openflare-postgres-recovery psql -U vrt -d vrt_plane -v ON_ERROR_STOP=1
+   until docker exec openflare-postgres-recovery pg_isready -U of >/dev/null 2>&1; do sleep 2; done
+   printf "ALTER ROLE of WITH PASSWORD '%s';\n" "$NEW_POSTGRES_PASSWORD" |
+     docker exec -i openflare-postgres-recovery psql -U of -d of_plane -v ON_ERROR_STOP=1
    docker stop openflare-postgres-recovery >/dev/null
    umask 077
    mkdir -p /var/lib/openflare
@@ -439,12 +439,12 @@ as `/var/lib` or `/etc`.
 
 ## Failure modes
 
-| Symptom                           | Cause                                            | Action                                                |
-| --------------------------------- | ------------------------------------------------ | ----------------------------------------------------- |
-| cells report 401                  | token rotated out of sync                        | update `vrt-secrets` `cell-token`, roll the cell      |
-| render-inputs 500                 | `PLANE_SECRETS_KEY` changed or lost              | restore the key; otherwise re-enter every secret      |
-| desired 404                       | no publication yet                               | run the seed/publish command                          |
-| ACK 409 `VRT_ACK_DIGEST_MISMATCH` | plane re-signed while the cell held an older doc | normal during a publish race; the cell retries        |
-| ACK 409 `VRT_ACK_TERMINAL`        | conflicting verdict for a terminal revision      | investigate; the first verdict stands                 |
-| bundle 404                        | digest not referenced by a retained publication  | check retention/keep-N and the publication history    |
-| snapshots expire on cells         | plane down or renewals stopped                   | restore the plane; publish a new revision within 24 h |
+| Symptom                          | Cause                                            | Action                                                |
+| -------------------------------- | ------------------------------------------------ | ----------------------------------------------------- |
+| cells report 401                 | token rotated out of sync                        | update `of-secrets` `cell-token`, roll the cell       |
+| render-inputs 500                | `PLANE_SECRETS_KEY` changed or lost              | restore the key; otherwise re-enter every secret      |
+| desired 404                      | no publication yet                               | run the seed/publish command                          |
+| ACK 409 `OF_ACK_DIGEST_MISMATCH` | plane re-signed while the cell held an older doc | normal during a publish race; the cell retries        |
+| ACK 409 `OF_ACK_TERMINAL`        | conflicting verdict for a terminal revision      | investigate; the first verdict stands                 |
+| bundle 404                       | digest not referenced by a retained publication  | check retention/keep-N and the publication history    |
+| snapshots expire on cells        | plane down or renewals stopped                   | restore the plane; publish a new revision within 24 h |

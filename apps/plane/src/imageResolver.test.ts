@@ -52,7 +52,7 @@ describe('image resolver credential scope', () => {
       `ghcr.io/acme/api@${DIGEST}`
     )
     await expect(resolve(`ghcr.io/other/api@${DIGEST}`, { credential })).rejects.toMatchObject({
-      errorCode: 'VRT_REGISTRY_CREDENTIAL_SCOPE',
+      errorCode: 'OF_REGISTRY_CREDENTIAL_SCOPE',
     })
   })
 })

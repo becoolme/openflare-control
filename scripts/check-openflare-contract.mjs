@@ -2,7 +2,7 @@
 /**
  * The wire contract is owned by the OpenFlare runtime, not this repository.
  * `packages/control/test/fixtures/*` are vendored copies of
- * `fixtures/vrt-wire/*`; this gate makes that dependency explicit.
+ * `fixtures/of-wire/*`; this gate makes that dependency explicit.
  *
  *   OPENFLARE_DIR=../openflare node scripts/check-openflare-contract.mjs
  *   OPENFLARE_DIR=../openflare node scripts/check-openflare-contract.mjs --write
@@ -31,7 +31,7 @@ const write = process.argv.includes('--write')
 const FILES = ['desired-ack-partial.json', 'desired-ack-tenant-failures.json', 'cell-report.json']
 
 const localDir = join(root, 'packages/control/test/fixtures')
-const upstreamDir = join(upstream, 'fixtures/vrt-wire')
+const upstreamDir = join(upstream, 'fixtures/of-wire')
 const problems = []
 const copied = []
 
@@ -39,7 +39,7 @@ for (const name of FILES) {
   const src = join(upstreamDir, name)
   const dst = join(localDir, name)
   if (!existsSync(src)) {
-    problems.push(`missing upstream fixture: fixtures/vrt-wire/${name}`)
+    problems.push(`missing upstream fixture: fixtures/of-wire/${name}`)
     continue
   }
   if (!existsSync(dst)) {

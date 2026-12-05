@@ -1,8 +1,8 @@
 # All-in-one Docker deploy
 
 One host, the whole platform: **control plane** (postgres + plane +
-console) **and one cell** (vrt-host + cell-controller + vrt-provider +
-vrt-sql + redis KV). The management API is the plane's `/api/v1` — the
+console) **and one cell** (of-host + cell-controller + of-provider +
+of-sql + redis KV). The management API is the plane's `/api/v1` — the
 same code the k8s layout runs — so Docker and k8s expose an identical
 management surface; they differ only in orchestration.
 
@@ -10,9 +10,9 @@ management surface; they differ only in orchestration.
 openflare-system ─────────────────────────────────────────────
  traefik(:443, profile tls) ── console.<base-domain>  → console:8788
                             ├─ api.<base-domain>      → plane:8787  (opt-in, /api/internal/ only)
-                            └─ *.<worker-base-domain> → vrt-host:8080
- plane:8787 ← cell-controller (pull) ← signed desired → vrt-host
- postgres / plane-bundles      /run/vrt (secrets, delivery, listeners)
+                            └─ *.<worker-base-domain> → of-host:8080
+ plane:8787 ← cell-controller (pull) ← signed desired → of-host
+ postgres / plane-bundles      /run/of (secrets, delivery, listeners)
 ```
 
 All Traefik routes above are generated file-provider configuration — there
@@ -60,7 +60,7 @@ override:
 git clone https://github.com/becoolme/openflare.git ../openflare
 git -C ../openflare checkout "$(cat OPENFLARE_CONTRACT_REV)"
 export OPENFLARE_DIR=../openflare   # default; only needed for other paths
-node scripts/vrt-fetch-workerd.mjs --arch linux-x64   # or linux-arm64
+node scripts/of-fetch-workerd.mjs --arch linux-x64   # or linux-arm64
 export WORKERD_SHA256=<value printed by the fetch script>
 
 docker compose -f docker-compose.all-in-one.yml \
@@ -72,7 +72,7 @@ and use plain compose unchanged. CI exercises this path so a source build
 can never rot while users ride the prebuilt one.
 
 `cell-init` runs once on every `up`: creates the cell
-(`VRT_CELL_ID`, default `local`), issues its pull token via
+(`OF_CELL_ID`, default `local`), issues its pull token via
 `POST /api/v1/cells/:id/token`, renders the four service configs with
 the derived signing key, and seeds shared HMAC secrets. Existing files
 are never overwritten — re-running `up` never rotates credentials.
@@ -82,8 +82,8 @@ are never overwritten — re-running `up` never rotates credentials.
 | Capability                                                           | Status                                                                                                                |
 | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Workers, versions, hostnames, secrets, assets, D1, queue, cron, logs | ✅                                                                                                                    |
-| KV                                                                   | ✅ via bundled, **password-protected** `redis` (override `VRT_KVROCKS_URL`; M10)                                      |
-| R2                                                                   | ✅ via bundled `silo` (maintained MinIO fork; `VRT_R2_*` → real S3)                                                   |
+| KV                                                                   | ✅ via bundled, **password-protected** `redis` (override `OF_KVROCKS_URL`; M10)                                       |
+| R2                                                                   | ✅ via bundled `silo` (maintained MinIO fork; `OF_R2_*` → real S3)                                                    |
 | Hyperdrive/pg                                                        | ✅ register origin via admin API; worker connects through `pgProxy`                                                   |
 | TLS                                                                  | File-provider edge: exact console cert + worker wildcard cert via Cloudflare DNS-01; requires rendered config (below) |
 
@@ -135,7 +135,7 @@ all live in the rendered file. The rendered dynamic routes are:
   present **only** when the render enables the remote-cell API
   (`OPENFLARE_API_HOST`); never exposes `/api/v1`;
 - `Host(*.<worker-base-domain>)` minus console/api/reserved-label
-  exclusions → `vrt-host:8080` — one wildcard certificate covering every
+  exclusions → `of-host:8080` — one wildcard certificate covering every
   one-label worker hostname.
 
 Certificates resolve through Cloudflare DNS-01 into the persistent
@@ -145,7 +145,7 @@ rate limit. Traefik renews automatically. Renewal and wildcard issuance
 work behind a Cloudflare-proxied wildcard record, which is exactly why
 DNS-01 is the only challenge type here.
 
-In Cloudflare `proxied`/`mixed` edge mode `cell-init` renders vrt-host's
+In Cloudflare `proxied`/`mixed` edge mode `cell-init` renders of-host's
 `[ingress.clientIp]` as `mode = "cloudflare"` with the same persisted
 Cloudflare edge CIDRs (`OPENFLARE_TRAEFIK_TRUSTED_IPS`) that Traefik trusts.
 Only a verified Cloudflare adjacent XFF hop can supply `cf-connecting-ip`;
@@ -178,7 +178,7 @@ their loopback `${*_BIND}` ports.
 Fully wired, just no origin registered yet:
 
 ```sh
-curl -X POST $PLANE/api/v1/cells/$VRT_CELL_ID/hyperdrive \
+curl -X POST $PLANE/api/v1/cells/$OF_CELL_ID/hyperdrive \
   -H "authorization: Bearer $PLANE_ADMIN_TOKEN" -H 'content-type: application/json' \
   -d '{"teamId":"<team>","name":"my-db","origin":"postgresql://user:pass@postgres:5432/app"}'
 ```
@@ -186,9 +186,9 @@ curl -X POST $PLANE/api/v1/cells/$VRT_CELL_ID/hyperdrive \
 then bind it on the worker (`hyperdrive` binding). Plane carries the
 credential in render-inputs `tenants.<team>.pg`; cell-controller writes
 it to `pg-credentials.json` (0600, provider-side only — it never enters
-an isolate's env), and `vrt-provider`'s `[pg]`/`[pgProxy]` listener
+an isolate's env), and `of-provider`'s `[pg]`/`[pgProxy]` listener
 (`127.0.0.1:19543` inside the pod) tunnels worker connections to the
-origin. The origin just needs to be reachable from the `vrt-provider`
+origin. The origin just needs to be reachable from the `of-provider`
 container — the bundled `postgres`, another compose service, or an
 external database.
 
@@ -196,10 +196,10 @@ external database.
 
 | Service                 | Default                                        |
 | ----------------------- | ---------------------------------------------- |
-| traefik (profile `tls`) | `0.0.0.0:80/443` (`VRT_TLS_BIND`)              |
+| traefik (profile `tls`) | `0.0.0.0:80/443` (`OF_TLS_BIND`)               |
 | console                 | `127.0.0.1:8788` (`CONSOLE_BIND`)              |
 | plane                   | `127.0.0.1:8787` (`PLANE_BIND`)                |
-| vrt-host ingress        | `127.0.0.1:8080` (`VRT_BIND` + `VRT_PORT`)     |
+| of-host ingress         | `127.0.0.1:8080` (`OF_BIND` + `OF_PORT`)       |
 | worker-dns              | `127.0.0.1:15353` udp/tcp (`WORKERS_DNS_PORT`) |
 | postgres                | unpublished (internal only)                    |
 
@@ -232,10 +232,10 @@ dig @127.0.0.1 -p 15353 probe.workers.local +short
 
 Both should report `127.0.0.1`. DNS only chooses the destination address —
 the worker is still selected by the HTTP Host header and the ingress port is
-independent. Use the port from `.env` (`VRT_PORT`, default `8080`):
+independent. Use the port from `.env` (`OF_PORT`, default `8080`):
 
 ```text
-http://<worker>.workers.local:<VRT_PORT>/
+http://<worker>.workers.local:<OF_PORT>/
 ```
 
 For example, with the default port:
@@ -244,7 +244,7 @@ For example, with the default port:
 curl http://hello.workers.local:8080/
 ```
 
-If `VRT_PORT=18080` in `.env` (for example to avoid a standalone stack on
+If `OF_PORT=18080` in `.env` (for example to avoid a standalone stack on
 `8080`), the URL is `http://hello.workers.local:18080/` instead. Without
 the resolver, the equivalent explicit-Host check is:
 
@@ -273,7 +273,7 @@ and the resolver script, then recreate the stack:
 # .env
 WORKERS_DOMAIN=workers.test
 WORKERS_DNS_PORT=15353
-VRT_PORT=8080
+OF_PORT=8080
 
 # recreate first so worker-dns serves the new zone, then install the resolver;
 # pass the flags explicitly because the setup script does not read .env itself
@@ -304,7 +304,7 @@ API (`/api/v1`) is never exposed publicly: use the loopback `PLANE_BIND`
   shared only with `plane`, `console` and `cell-init`. The cell data-plane
   (`default`) cannot reach it, so a tenant escaping to the host container
   cannot touch the control-plane database. Credentials are required (no
-  `vrt/vrt` default).
+  `of/of` default).
 - **H3**: Traefik has no Docker API access at all — edge routing is
   file-provider only, so neither the raw socket nor a filtering
   socket-proxy sidecar exists. Docker-socket access is limited to two

@@ -12,7 +12,7 @@ describe('useAction', () => {
     const action = useAction()
     const result = await action.run(
       async () => {
-        throw new ConsoleApiError(409, 'binding is disabled', 'VRT_GIT_BINDING_DISABLED')
+        throw new ConsoleApiError(409, 'binding is disabled', 'OF_GIT_BINDING_DISABLED')
       },
       { silent: true }
     )
@@ -20,7 +20,7 @@ describe('useAction', () => {
     expect(action.error.value).toBe('binding is disabled')
     expect(action.errorDetail.value).toEqual({
       message: 'binding is disabled',
-      code: 'VRT_GIT_BINDING_DISABLED',
+      code: 'OF_GIT_BINDING_DISABLED',
       status: 409,
     })
   })

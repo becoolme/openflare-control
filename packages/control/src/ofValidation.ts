@@ -5,31 +5,31 @@
  * re-validates everything again on receipt (fail closed at both ends).
  */
 import { z } from 'zod'
-import { VrtControlError } from './errors.js'
-import { routeLabelMatchesPolicy, type RouteBasePolicy } from './vrtRouteBasePolicy.js'
+import { OfControlError } from './errors.js'
+import { routeLabelMatchesPolicy, type RouteBasePolicy } from './ofRouteBasePolicy.js'
 import { WORKER_BINDING_NAME_MAX_LEN } from './bindingName.js'
 
 // Bounds — identical to compute_desired.rs constants.
-export const VRT_MAX_TENANTS = 512
-export const VRT_MAX_WORKERS_PER_TENANT = 256
-export const VRT_MAX_BINDINGS_PER_WORKER = 64
-export const VRT_MAX_ROUTES_PER_WORKER = 64
-export const VRT_MAX_CRONS_PER_WORKER = 32
-export const VRT_MAX_COMPAT_FLAGS = 32
+export const OF_MAX_TENANTS = 512
+export const OF_MAX_WORKERS_PER_TENANT = 256
+export const OF_MAX_BINDINGS_PER_WORKER = 64
+export const OF_MAX_ROUTES_PER_WORKER = 64
+export const OF_MAX_CRONS_PER_WORKER = 32
+export const OF_MAX_COMPAT_FLAGS = 32
 /** Bound for one `{"type":"json"}` literal binding (typed `[vars]`,
  * `[version_metadata]`) — same order as Cloudflare's value bound. */
-export const VRT_MAX_JSON_BINDING_BYTES = 16 * 1024
+export const OF_MAX_JSON_BINDING_BYTES = 16 * 1024
 /** Cloudflare-compatible per-Worker environment budget: text vars, JSON
  * vars and secrets share one namespace. The count prevents unbounded
  * render-inputs fanout even when every individual request body is small. */
-export const VRT_MAX_WORKER_ENV_ENTRIES = 128
+export const OF_MAX_WORKER_ENV_ENTRIES = 128
 /** Cloudflare-compatible byte bound for one text var or secret value. */
-export const VRT_MAX_WORKER_ENV_VALUE_BYTES = 5 * 1024
-export const VRT_MAX_IDENTIFIER_LEN = 128
-export const VRT_MAX_REF_LEN = 256
-export const VRT_MAX_WORKER_NAME_LEN = 63
-export const VRT_MAX_BINDING_NAME_LEN = WORKER_BINDING_NAME_MAX_LEN
-export const VRT_MAX_HOSTNAME_LEN = 253
+export const OF_MAX_WORKER_ENV_VALUE_BYTES = 5 * 1024
+export const OF_MAX_IDENTIFIER_LEN = 128
+export const OF_MAX_REF_LEN = 256
+export const OF_MAX_WORKER_NAME_LEN = 63
+export const OF_MAX_BINDING_NAME_LEN = WORKER_BINDING_NAME_MAX_LEN
+export const OF_MAX_HOSTNAME_LEN = 253
 
 /** workerd exposes one env slot per Secrets Store secret name inside each Worker. */
 export function assertSecretsStoreBindings(
@@ -49,10 +49,10 @@ export function assertSecretsStoreBindings(
       continue
     const previous = stores.get(item.secretName)
     if (previous !== undefined && previous !== item.storeId)
-      throw new VrtControlError(
+      throw new OfControlError(
         422,
         `Secret "${item.secretName}" is bound from both "${previous}" and "${item.storeId}" in this Worker`,
-        'VRT_SECRETS_STORE_NAME_CONFLICT'
+        'OF_SECRETS_STORE_NAME_CONFLICT'
       )
     stores.set(item.secretName, item.storeId)
   }
@@ -64,45 +64,45 @@ export function assertSecretsStoreBindings(
  * wrangler config keeps `bucket_name = "<cf bucket>"`; the storage
  * registry keys the bucket by that name (`cf-<name>`), so workers that
  * declare the same bucket share it as on Cloudflare (see
- * `resolveBindingStorage`). Every VRT bucket storageId starts with `vrt-`, so a
+ * `resolveBindingStorage`). Every OF bucket storageId starts with `of-`, so a
  * name with that prefix is never treated as a Cloudflare name: a claim
  * on another team's platform bucket keeps failing closed.
  */
 export function isCloudflareR2BucketName(name: string): boolean {
-  return /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(name) && !name.startsWith('vrt-')
+  return /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(name) && !name.startsWith('of-')
 }
-export const VRT_MAX_COMPAT_FLAG_LEN = 64
-export const VRT_MAX_CRON_EXPR_LEN = 128
-export const VRT_MIN_CPU_MS = 1
-export const VRT_MAX_CPU_MS = 300_000
-export const VRT_MIN_MEMORY_MB = 1
-export const VRT_MAX_MEMORY_MB = 4096
+export const OF_MAX_COMPAT_FLAG_LEN = 64
+export const OF_MAX_CRON_EXPR_LEN = 128
+export const OF_MIN_CPU_MS = 1
+export const OF_MAX_CPU_MS = 300_000
+export const OF_MIN_MEMORY_MB = 1
+export const OF_MAX_MEMORY_MB = 4096
 /** RV-R55: per-tenant effective committed memory — a tenant runs in ONE
- * workerd process whose RSS is capped by vrt-host `[limits] maxRssBytes`
+ * workerd process whose RSS is capped by of-host `[limits] maxRssBytes`
  * (512 MiB), so its summed worker `memoryMb` never counts above this. */
-export const VRT_TENANT_MAX_COMMIT_MB = 512
+export const OF_TENANT_MAX_COMMIT_MB = 512
 /** RV-R55: default committed-memory budget per cell (sum of tenant effective
- * commits). Deliberately an OVERCOMMIT figure vs the 1 GiB vrt-host container
+ * commits). Deliberately an OVERCOMMIT figure vs the 1 GiB of-host container
  * (quotas are ceilings, not usage); operators of a smaller host pass a lower
  * typed budget. Absent/invalid budget never means "unbounded" — see
  * resolveCellMemoryBudgetMb. */
-export const VRT_DEFAULT_CELL_MEMORY_BUDGET_MB = 32768
-export const VRT_MAX_CELL_MEMORY_BUDGET_MB = 1_048_576
-export const VRT_MAX_SUBREQUESTS = 10_000
+export const OF_DEFAULT_CELL_MEMORY_BUDGET_MB = 32768
+export const OF_MAX_CELL_MEMORY_BUDGET_MB = 1_048_576
+export const OF_MAX_SUBREQUESTS = 10_000
 // Matches snapshot-protocol MAX_OUTBOUND_CONNECTIONS — the pinned
 // workerd itself rejects > 1000 at config load.
-export const VRT_MAX_OUTBOUND_CONNECTIONS = 1000
+export const OF_MAX_OUTBOUND_CONNECTIONS = 1000
 
 /** Identifier charset identical to the protocol's `valid_identifier`. */
-export function validVrtIdentifier(value: string, maxLen = VRT_MAX_IDENTIFIER_LEN): boolean {
+export function validOfIdentifier(value: string, maxLen = OF_MAX_IDENTIFIER_LEN): boolean {
   return value.length > 0 && value.length <= maxLen && /^[A-Za-z0-9_.:-]+$/.test(value)
 }
 
 /** Lowercase DNS label without `--` (the `<worker>--<team>` separator). */
-export function validVrtWorkerName(value: string): boolean {
+export function validOfWorkerName(value: string): boolean {
   return (
     value.length > 0 &&
-    value.length <= VRT_MAX_WORKER_NAME_LEN &&
+    value.length <= OF_MAX_WORKER_NAME_LEN &&
     /^[a-z0-9-]+$/.test(value) &&
     !value.startsWith('-') &&
     !value.endsWith('-') &&
@@ -111,18 +111,28 @@ export function validVrtWorkerName(value: string): boolean {
 }
 
 /** JS identifier for `env.<name>` bindings. */
-export function validVrtBindingName(value: string): boolean {
+export function validOfBindingName(value: string): boolean {
   return (
     value.length > 0 &&
-    value.length <= VRT_MAX_BINDING_NAME_LEN &&
+    value.length <= OF_MAX_BINDING_NAME_LEN &&
     /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(value)
   )
 }
 
 /** Entrypoint-name prefixes reserved for platform-injected exports
- * (e.g. the `VrtWaituntilProbe` drain probe). Mirrors
- * `RESERVED_ENTRYPOINT_PREFIXES` in snapshot-protocol. */
-export const VRT_RESERVED_ENTRYPOINT_PREFIXES = ['Vrt', 'vrt'] as const
+ * (e.g. the `OfWaituntilProbe` drain probe). Reserved only as a whole
+ * word — `offer` / `Office` stay available. Mirrors
+ * `RESERVED_ENTRYPOINT_PREFIXES` / `is_reserved_entrypoint` in
+ * snapshot-protocol. */
+export const OF_RESERVED_ENTRYPOINT_PREFIXES = ['Of', 'of'] as const
+
+/** Whether `value` starts with a reserved prefix not followed by a
+ * lowercase ASCII letter. */
+export function isOfReservedEntrypoint(value: string): boolean {
+  return OF_RESERVED_ENTRYPOINT_PREFIXES.some(
+    (p) => value.startsWith(p) && !/^[a-z]/.test(value.slice(p.length))
+  )
+}
 
 /**
  * Named `WorkerEntrypoint` export a SERVICE binding targets. Same charset
@@ -130,12 +140,8 @@ export const VRT_RESERVED_ENTRYPOINT_PREFIXES = ['Vrt', 'vrt'] as const
  * export), never a reserved platform prefix. Mirrors the protocol's
  * `valid_service_entrypoint`.
  */
-export function validVrtServiceEntrypoint(value: string): boolean {
-  return (
-    validVrtBindingName(value) &&
-    value !== 'default' &&
-    !VRT_RESERVED_ENTRYPOINT_PREFIXES.some((p) => value.startsWith(p))
-  )
+export function validOfServiceEntrypoint(value: string): boolean {
+  return validOfBindingName(value) && value !== 'default' && !isOfReservedEntrypoint(value)
 }
 
 /**
@@ -143,21 +149,21 @@ export function validVrtServiceEntrypoint(value: string): boolean {
  * `modules/workers/lib/bindingName.ts` under the runtime-neutral name
  * `workerBindingNameSchema` so shared route files never reference this
  * runtime's validator module (RV-R8 #0). It is the zod mirror of
- * `validVrtBindingName` — the single write-path rule for var keys,
+ * `validOfBindingName` — the single write-path rule for var keys,
  * secret names and binding names (RV-R2 #1).
  */
-export { workerBindingNameSchema as vrtBindingNameSchema } from './bindingName.js'
+export { workerBindingNameSchema as ofBindingNameSchema } from './bindingName.js'
 
 /**
  * Per-worker write-path caps for locally stored vars and secrets (RV-R2 #1):
  * both land on the same env-binding surface that is already capped at deploy
- * by `VRT_MAX_BINDINGS_PER_WORKER`, so writes are bounded to the same number.
+ * by `OF_MAX_BINDINGS_PER_WORKER`, so writes are bounded to the same number.
  */
-export const MAX_WORKER_VARS_PER_WORKER = VRT_MAX_BINDINGS_PER_WORKER
-export const MAX_WORKER_SECRETS_PER_WORKER = VRT_MAX_BINDINGS_PER_WORKER
+export const MAX_WORKER_VARS_PER_WORKER = OF_MAX_BINDINGS_PER_WORKER
+export const MAX_WORKER_SECRETS_PER_WORKER = OF_MAX_BINDINGS_PER_WORKER
 
 /** R2-style bucket name: lowercase DNS label, 3–63 chars. */
-export function validVrtBucketName(value: string): boolean {
+export function validOfBucketName(value: string): boolean {
   return (
     value.length >= 3 &&
     value.length <= 63 &&
@@ -170,8 +176,8 @@ export function validVrtBucketName(value: string): boolean {
 /** Lowercase FQDN hostname — no wildcards, at least two labels, ASCII only.
  * Unicode/IDN input is rejected outright; callers must supply the A-label
  * (punycode `xn--` form) so a lookalike can never slip through. */
-export function validVrtHostname(value: string): boolean {
-  if (value.length === 0 || value.length > VRT_MAX_HOSTNAME_LEN) return false
+export function validOfHostname(value: string): boolean {
+  if (value.length === 0 || value.length > OF_MAX_HOSTNAME_LEN) return false
   const labels = value.split('.')
   if (labels.length < 2) return false
   return labels.every(
@@ -187,14 +193,14 @@ export function validVrtHostname(value: string): boolean {
 /** Normalize + validate an operator-supplied hostname. Rejects uppercase
  * (normalized), Unicode (rejected — requires the caller-supplied A-label),
  * and surrounding whitespace; returns the canonical lowercase hostname. */
-export function normalizeVrtHostname(raw: string): string {
+export function normalizeOfHostname(raw: string): string {
   const trimmed = raw.trim()
   if (/[^\x20-\x7e]/.test(trimmed)) {
-    throw new VrtControlError(400, 'Hostname must be ASCII (supply the punycode A-label form)')
+    throw new OfControlError(400, 'Hostname must be ASCII (supply the punycode A-label form)')
   }
   const normalized = trimmed.toLowerCase()
-  if (!validVrtHostname(normalized)) {
-    throw new VrtControlError(400, 'Invalid hostname')
+  if (!validOfHostname(normalized)) {
+    throw new OfControlError(400, 'Invalid hostname')
   }
   return normalized
 }
@@ -225,13 +231,13 @@ const CRON_DOW_NAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
  * `xL`/`x#n` in day-of-week). Day-of-week numbering is Cloudflare's
  * 1=Sunday..7=Saturday — mirrors `compute_desired.rs::valid_cron_expression`
  * exactly. */
-export function validVrtCronExpression(value: string): boolean {
+export function validOfCronExpression(value: string): boolean {
   // RV-R69 #3: Rust measures BYTES and splits on ASCII whitespace only
   // (`split_ascii_whitespace`: space \t \n \f \r). Reject every non-ASCII
   // char outright (NBSP, U+3000, ...) so UTF-16 length == byte length and
   // `\s` Unicode splitting can never accept what Rust rejects. The value
   // is stored verbatim (validation is identical on both sides).
-  if (value.length === 0 || value.length > VRT_MAX_CRON_EXPR_LEN) return false
+  if (value.length === 0 || value.length > OF_MAX_CRON_EXPR_LEN) return false
   for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) > 0x7f) return false
   const fields = value.split(/[ \t\n\f\r]+/).filter((f) => f.length > 0)
   if (fields.length !== 5) return false
@@ -350,29 +356,29 @@ function validCronPart(
 }
 
 /** Strict `YYYY-MM-DD` (zero-padded, real calendar date). */
-export function validVrtCompatDate(value: string): boolean {
+export function validOfCompatDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const parsed = Date.parse(`${value}T00:00:00Z`)
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value
 }
 
 /** Compatibility-flag token (`[A-Za-z0-9_+.-]` ≤64). */
-export function validVrtCompatFlag(value: string): boolean {
+export function validOfCompatFlag(value: string): boolean {
   return (
-    value.length > 0 && value.length <= VRT_MAX_COMPAT_FLAG_LEN && /^[A-Za-z0-9_+.-]+$/.test(value)
+    value.length > 0 && value.length <= OF_MAX_COMPAT_FLAG_LEN && /^[A-Za-z0-9_+.-]+$/.test(value)
   )
 }
 
-export const vrtQuotaSchema = z
+export const ofQuotaSchema = z
   .object({
-    cpuMs: z.number().int().min(VRT_MIN_CPU_MS).max(VRT_MAX_CPU_MS),
-    memoryMb: z.number().int().min(VRT_MIN_MEMORY_MB).max(VRT_MAX_MEMORY_MB),
-    subrequests: z.number().int().min(0).max(VRT_MAX_SUBREQUESTS),
-    outboundConnections: z.number().int().min(0).max(VRT_MAX_OUTBOUND_CONNECTIONS),
+    cpuMs: z.number().int().min(OF_MIN_CPU_MS).max(OF_MAX_CPU_MS),
+    memoryMb: z.number().int().min(OF_MIN_MEMORY_MB).max(OF_MAX_MEMORY_MB),
+    subrequests: z.number().int().min(0).max(OF_MAX_SUBREQUESTS),
+    outboundConnections: z.number().int().min(0).max(OF_MAX_OUTBOUND_CONNECTIONS),
   })
   .strict()
 
-export const VRT_DEFAULT_QUOTAS = Object.freeze({
+export const OF_DEFAULT_QUOTAS = Object.freeze({
   cpuMs: 50,
   memoryMb: 128,
   subrequests: 50,
@@ -380,11 +386,11 @@ export const VRT_DEFAULT_QUOTAS = Object.freeze({
 })
 
 /**
- * Route-label blocklist for `vrt_runtime.routeBaseDomains` hostname claims.
+ * Route-label blocklist for `of_runtime.routeBaseDomains` hostname claims.
  * Reserving obvious platform/infra labels prevents a tenant from squatting
  * names operators or customers would reasonably assume are ours.
  */
-export const VRT_ROUTE_LABEL_BLOCKLIST: ReadonlySet<string> = new Set([
+export const OF_ROUTE_LABEL_BLOCKLIST: ReadonlySet<string> = new Set([
   'www',
   'api',
   'admin',
@@ -474,7 +480,7 @@ export const VRT_ROUTE_LABEL_BLOCKLIST: ReadonlySet<string> = new Set([
   'noc',
   'security',
   'openflare',
-  'vrt',
+  'of',
   'wdl',
   'gateway',
   'proxy',
@@ -491,19 +497,15 @@ export const VRT_ROUTE_LABEL_BLOCKLIST: ReadonlySet<string> = new Set([
  *  - the bare base domain       → rejected (it is the platform's own name)
  *  - deeper subdomains          → rejected (only one tenant label allowed)
  *  - blocklisted label          → rejected
- * All rejections are typed 403 `VRT_HOSTNAME_NOT_ALLOWED`. The caller must
- * pass an already-normalized lowercase hostname (`normalizeVrtHostname`).
+ * All rejections are typed 403 `OF_HOSTNAME_NOT_ALLOWED`. The caller must
+ * pass an already-normalized lowercase hostname (`normalizeOfHostname`).
  */
-export function assertVrtRouteHostnameAllowed(
+export function assertOfRouteHostnameAllowed(
   normalized: string,
   routeBases: ReadonlyArray<string | RouteBasePolicy>
 ): void {
   const denied = (detail: string) =>
-    new VrtControlError(
-      403,
-      `VRT route hostname not allowed: ${detail}`,
-      'VRT_HOSTNAME_NOT_ALLOWED'
-    )
+    new OfControlError(403, `OF route hostname not allowed: ${detail}`, 'OF_HOSTNAME_NOT_ALLOWED')
 
   if (routeBases.length === 0) {
     throw denied('no route base domains configured')
@@ -539,7 +541,7 @@ export function assertVrtRouteHostnameAllowed(
     throw denied('only a single label under the base domain is allowed')
   }
   const label = labels[0]!
-  if (VRT_ROUTE_LABEL_BLOCKLIST.has(label) || label.startsWith('_')) {
+  if (OF_ROUTE_LABEL_BLOCKLIST.has(label) || label.startsWith('_')) {
     throw denied(`label '${label}' is reserved`)
   }
   if (!routeLabelMatchesPolicy(label, matched.policy)) {
@@ -552,7 +554,7 @@ export function assertVrtRouteHostnameAllowed(
 }
 
 /** Matches the locked snapshot protocol's `valid_email` and CLI translation. */
-export function validVrtEmailAddress(address: string): boolean {
+export function validOfEmailAddress(address: string): boolean {
   const at = address.indexOf('@')
   return (
     at > 0 &&

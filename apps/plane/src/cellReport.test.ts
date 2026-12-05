@@ -207,7 +207,7 @@ describe('DO takeover status wire field', () => {
 describe('vendored cell-report wire fixture', () => {
   it('parses under the strict schema the ingest route uses', () => {
     // `packages/control/test/fixtures/cell-report.json` is a copy of the
-    // runtime's `fixtures/vrt-wire/cell-report.json` (refreshed by
+    // runtime's `fixtures/of-wire/cell-report.json` (refreshed by
     // `pnpm run sync:openflare-contract`). Validating it here keeps the
     // periodic-report contract honest without needing a database.
     const raw = readFileSync(

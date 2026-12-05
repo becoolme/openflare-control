@@ -9,7 +9,7 @@ DATABASE_URL=postgresql://.../openflare_plane_test pnpm --filter openflare-plane
 # without DATABASE_URL most of the plane suite silently skips (16+ files
 # gate `describe` on it) — a green local run without it proves little.
 pnpm lint && pnpm format:check
-OPENFLARE_DIR=../openflare node scripts/vrt-k8s-check.mjs --template deploy/k8s/overlays/example
+OPENFLARE_DIR=../openflare node scripts/of-k8s-check.mjs --template deploy/k8s/overlays/example
 ```
 
 Requirements for a change:

@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, iso, parse, readJson, rows, s } from './context.js'
 import { Readable } from 'node:stream'
 
@@ -23,17 +23,17 @@ const ARTIFACT_SHAPE = /^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz(?:\.age)?$/
 function assertBackupEndpoint(endpoint: string): void {
   const url = new URL(endpoint)
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new VrtControlError(400, 'endpoint must be an http or https URL')
+    throw new OfControlError(400, 'endpoint must be an http or https URL')
   }
   const authority = endpoint.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0]!
   if (url.username || url.password || authority.includes('@')) {
-    throw new VrtControlError(
+    throw new OfControlError(
       400,
       'endpoint must not embed credentials — put them in accessKey/secretKey'
     )
   }
   if (url.search || url.hash || /[?#]/.test(endpoint)) {
-    throw new VrtControlError(400, 'endpoint must not carry a query string or fragment')
+    throw new OfControlError(400, 'endpoint must not carry a query string or fragment')
   }
 }
 
@@ -82,10 +82,10 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
       "select id from plane_backup_jobs where status in ('pending','running') limit 1"
     )
     if (busy) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'A backup job is already pending or running — backups are serialized',
-        'VRT_BACKUP_BUSY'
+        'OF_BACKUP_BUSY'
       )
     }
     const id = randomBytes(13).toString('hex')
@@ -109,27 +109,27 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/backups/:id', async (c) => {
     const id = parse(jobId, c.req.param('id'))
     const [job] = await rows(deps, 'select * from plane_backup_jobs where id=$1', [id])
-    if (!job) throw new VrtControlError(404, 'Backup not found', 'VRT_BACKUP_NOT_FOUND')
+    if (!job) throw new OfControlError(404, 'Backup not found', 'OF_BACKUP_NOT_FOUND')
     return c.json({ data: { backup: mapBackupJob(job) } })
   })
 
   app.get('/api/v1/backups/:id/download', async (c) => {
     const id = parse(jobId, c.req.param('id'))
     const [job] = await rows(deps, 'select * from plane_backup_jobs where id=$1', [id])
-    if (!job) throw new VrtControlError(404, 'Backup not found', 'VRT_BACKUP_NOT_FOUND')
+    if (!job) throw new OfControlError(404, 'Backup not found', 'OF_BACKUP_NOT_FOUND')
     const file = job.artifact_file ? String(job.artifact_file) : ''
     if (!file || !ARTIFACT_SHAPE.test(file)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'Backup has no downloadable artifact (not finished, failed, or pruned)',
-        'VRT_BACKUP_NO_ARTIFACT'
+        'OF_BACKUP_NO_ARTIFACT'
       )
     }
     if (!deps.backupDir) {
-      throw new VrtControlError(
+      throw new OfControlError(
         503,
         'Backup directory is not configured on the plane',
-        'VRT_BACKUP_DIR_UNAVAILABLE'
+        'OF_BACKUP_DIR_UNAVAILABLE'
       )
     }
     // ARTIFACT_SHAPE admits no slashes, so the join below cannot traverse —
@@ -139,10 +139,10 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     try {
       size = (await stat(path)).size
     } catch {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'Artifact file is missing from the backup directory',
-        'VRT_BACKUP_FILE_MISSING'
+        'OF_BACKUP_FILE_MISSING'
       )
     }
     c.header(
@@ -158,12 +158,12 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
   app.delete('/api/v1/backups/:id', async (c) => {
     const id = parse(jobId, c.req.param('id'))
     const [job] = await rows(deps, 'select status from plane_backup_jobs where id=$1', [id])
-    if (!job) throw new VrtControlError(404, 'Backup not found', 'VRT_BACKUP_NOT_FOUND')
+    if (!job) throw new OfControlError(404, 'Backup not found', 'OF_BACKUP_NOT_FOUND')
     if (job.status === 'running' || job.status === 'pending') {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'Cannot delete a pending or running backup job',
-        'VRT_BACKUP_ACTIVE'
+        'OF_BACKUP_ACTIVE'
       )
     }
     await deps.pool.query('delete from plane_backup_jobs where id=$1', [id])
@@ -257,7 +257,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     const id = c.req.param('id')
     const [existing] = await rows(deps, 'select * from plane_backup_destinations where id=$1', [id])
     if (!existing) {
-      throw new VrtControlError(404, 'Backup destination not found', 'VRT_BACKUP_DEST_NOT_FOUND')
+      throw new OfControlError(404, 'Backup destination not found', 'OF_BACKUP_DEST_NOT_FOUND')
     }
     const body = parse(destinationPatch, await readJson(c))
     if (body.endpoint !== undefined) assertBackupEndpoint(body.endpoint)
@@ -291,7 +291,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     const id = c.req.param('id')
     const result = await deps.pool.query('delete from plane_backup_destinations where id=$1', [id])
     if (result.rowCount === 0) {
-      throw new VrtControlError(404, 'Backup destination not found', 'VRT_BACKUP_DEST_NOT_FOUND')
+      throw new OfControlError(404, 'Backup destination not found', 'OF_BACKUP_DEST_NOT_FOUND')
     }
     return c.json({ data: { deleted: true } })
   })

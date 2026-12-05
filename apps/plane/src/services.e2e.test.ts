@@ -147,14 +147,14 @@ maybe('service resource API e2e', () => {
     const listed = await call('GET', `/api/v1/cells/${cellId}/cell-ops`)
     const op = (listed.body.data.ops as { id: string; seq: number }[]).find((o) => o.id === opId)
     expect(op).toBeTruthy()
-    const ack = await call('POST', `/api/internal/clusters/${cellId}/vrt/cell-ops/ack`, {
+    const ack = await call('POST', `/api/internal/clusters/${cellId}/of/cell-ops/ack`, {
       acks: [{ seq: op!.seq, status: 'DONE', result }],
     })
     expect(ack.body.data.acked).toBe(1)
     return op
   }
 
-  const enableVrtSqlDrop = async (cellId = cell) => {
+  const enableOfSqlDrop = async (cellId = cell) => {
     await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
       cellId,
       JSON.stringify({ d1: true, d1CellOps: true, queue: true, secretsStore: true }),
@@ -185,7 +185,7 @@ maybe('service resource API e2e', () => {
     expect(d1Op.kind).toBe('EXECUTE')
     expect(
       (
-        await call('POST', `/api/internal/clusters/${cell}/vrt/d1-ops/ack`, {
+        await call('POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
           acks: [{ seq: d1Op.seq, status: 'DONE', result: { results: [{ n: 1 }] } }],
         })
       ).body.data.acked
@@ -366,7 +366,7 @@ maybe('service resource API e2e', () => {
       ).status
     ).toBe(400)
     expect((await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'DO' })).status).toBe(201)
-    const doDesired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const doDesired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     const doEnvelope = (await doDesired.json()) as any
@@ -712,7 +712,7 @@ maybe('service resource API e2e', () => {
     expect(
       (await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'FLAGSHIP' })).status
     ).toBe(201)
-    const flagshipDesired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const flagshipDesired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     const flagshipEnvelope = (await flagshipDesired.json()) as any
@@ -820,7 +820,7 @@ maybe('service resource API e2e', () => {
     expect((await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'SECRETS' })).status).toBe(
       201
     )
-    const secretInputs = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    const secretInputs = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: auth,
     })
     const secretBody = (await secretInputs.json()) as any
@@ -882,7 +882,7 @@ maybe('service resource API e2e', () => {
       bindings: [bindings[0], { ...bindings[1], storeId: 'other', resourceId: 'other:API_KEY' }],
     })
     expect(ambiguous.status).toBe(422)
-    expect(ambiguous.body.error.code).toBe('VRT_SECRETS_STORE_NAME_CONFLICT')
+    expect(ambiguous.body.error.code).toBe('OF_SECRETS_STORE_NAME_CONFLICT')
     expect((await call('GET', secretPath + '/references')).body.data.workers[0].versionCount).toBe(
       2
     )
@@ -899,7 +899,7 @@ maybe('service resource API e2e', () => {
         })
       ).status
     ).toBe(200)
-    const reboundInputs = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    const reboundInputs = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: auth,
     })
     const reboundBody = (await reboundInputs.json()) as any
@@ -907,7 +907,7 @@ maybe('service resource API e2e', () => {
     expect(reboundBody.tenants[team].secrets['secrets-store:default:API_KEY']).toBe(
       'rotated-' + winner
     )
-    const secretsDesired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const secretsDesired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     const secretsEnvelope = (await secretsDesired.json()) as any
@@ -1038,7 +1038,7 @@ maybe('service resource API e2e', () => {
     expect(
       (await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'WORKFLOW' })).status
     ).toBe(201)
-    const desired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     expect(desired.status).toBe(200)
@@ -1139,7 +1139,7 @@ maybe('service resource API e2e', () => {
     const hdId = hd.body.data.hyperdrive.hyperdrive_id as string
     const hdBinding = await call(`GET`, `${base}/hyperdrive/${hdId}/binding`)
     expect(hdBinding.status).toBe(200)
-    expect(hdBinding.body.data.binding.resourceId).toBe(`vrtdb:${hdId}`)
+    expect(hdBinding.body.data.binding.resourceId).toBe(`ofdb:${hdId}`)
     const catalogWithHd = await call('GET', `${base}/services`)
     expect(catalogWithHd.body.data.hyperdrive[0].hyperdriveId).toBe(hdId)
 
@@ -1207,7 +1207,7 @@ maybe('service resource API e2e', () => {
       ).status
     ).toBe(202)
     expect((await call('GET', `${base}/d1/databases/${dbId}/ops`)).status).toBe(200)
-    await enableVrtSqlDrop(cellE)
+    await enableOfSqlDrop(cellE)
     const dbDrop = await call('DELETE', `${base}/d1/databases/${dbId}`)
     expect(dbDrop.status).toBe(202)
     expect(dbDrop.body.data.status).toBe('PURGE_PENDING')
@@ -1286,7 +1286,7 @@ maybe('service resource API e2e', () => {
         })
       ).status
     ).toBe(400)
-    await enableVrtSqlDrop(cellE)
+    await enableOfSqlDrop(cellE)
     const qDrop = await call('DELETE', `${base}/queues/${qid}`)
     expect(qDrop.status).toBe(202)
     expect(qDrop.body.data.status).toBe('PURGE_PENDING')
@@ -1494,7 +1494,7 @@ maybe('service resource API e2e', () => {
         })
       ).status
     ).toBe(201)
-    await enableVrtSqlDrop(lifeCell)
+    await enableOfSqlDrop(lifeCell)
 
     const source = {
       modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
@@ -1647,7 +1647,7 @@ maybe('service resource API e2e', () => {
           {
             type: 'HYPERDRIVE',
             name: 'HD',
-            resourceId: `vrtdb:${hyperdriveId}`,
+            resourceId: `ofdb:${hyperdriveId}`,
             permissionRead: true,
             permissionWrite: true,
           },
@@ -1687,7 +1687,7 @@ maybe('service resource API e2e', () => {
     ).toBe(409)
     const pgBinding = await call('GET', `${base}/pg/${pgId}/binding`)
     expect(pgBinding.status).toBe(200)
-    expect(pgBinding.body.data.binding).toEqual({ type: 'PG', resourceId: `vrtpg:${pgId}` })
+    expect(pgBinding.body.data.binding).toEqual({ type: 'PG', resourceId: `ofpg:${pgId}` })
     expect(JSON.stringify(pgBinding.body)).not.toContain('initial-token')
     expect(
       (
@@ -1702,7 +1702,7 @@ maybe('service resource API e2e', () => {
           {
             type: 'PG',
             name: 'PG',
-            resourceId: `vrtpg:${pgId}`,
+            resourceId: `ofpg:${pgId}`,
             permissionRead: true,
             permissionWrite: true,
           },
@@ -1735,7 +1735,7 @@ maybe('service resource API e2e', () => {
             {
               type: 'PG',
               name: 'PG_UNCONFIGURED',
-              resourceId: `vrtpg:${pgNoCredentialId}`,
+              resourceId: `ofpg:${pgNoCredentialId}`,
               permissionRead: true,
               permissionWrite: true,
             },
@@ -1763,7 +1763,7 @@ maybe('service resource API e2e', () => {
             {
               type: 'PG',
               name: 'PG_OTHER',
-              resourceId: `vrtpg:${otherPg.body.data.pgTenant.pg_id}`,
+              resourceId: `ofpg:${otherPg.body.data.pgTenant.pg_id}`,
               permissionRead: true,
               permissionWrite: true,
             },

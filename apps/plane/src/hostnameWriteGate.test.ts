@@ -94,7 +94,7 @@ maybe('hostname write gate', () => {
     // 409 contract.
     await expect(claim('wg-b', host)).rejects.toMatchObject({
       status: 409,
-      errorCode: 'VRT_HOSTNAME_TAKEN',
+      errorCode: 'OF_HOSTNAME_TAKEN',
     })
 
     // The index itself is the final defense even for writers bypassing the
@@ -118,7 +118,7 @@ maybe('hostname write gate', () => {
 
     await expect(claim('wg-a', `empty-${suffix}.example.com`)).rejects.toMatchObject({
       status: 503,
-      errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+      errorCode: 'OF_HOSTNAME_MIGRATION_REQUIRED',
     })
   })
 
@@ -133,7 +133,7 @@ maybe('hostname write gate', () => {
     const attempt = claim('wg-a', `unrelated-${suffix}.example.com`)
     await expect(attempt).rejects.toMatchObject({
       status: 503,
-      errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+      errorCode: 'OF_HOSTNAME_MIGRATION_REQUIRED',
     })
     // No row may have been written for the refused claim.
     const written = await pool.query('select 1 from plane_hostnames where hostname=$1', [
@@ -157,7 +157,7 @@ maybe('hostname write gate', () => {
 
     await expect(claim('wg-a', `mixed-${suffix}.example.com`)).rejects.toMatchObject({
       status: 503,
-      errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+      errorCode: 'OF_HOSTNAME_MIGRATION_REQUIRED',
     })
   })
 
@@ -171,7 +171,7 @@ maybe('hostname write gate', () => {
 
     await expect(claim('wg-a', `after-${suffix}.example.com`)).rejects.toMatchObject({
       status: 503,
-      errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+      errorCode: 'OF_HOSTNAME_MIGRATION_REQUIRED',
     })
 
     const applied = await migrateHostnameUniqueness(pool)
@@ -193,7 +193,7 @@ maybe('hostname write gate', () => {
     // of its DNS-equivalent canonical spelling through the normal 409 path.
     await expect(claim('wg-a', canonical)).rejects.toMatchObject({
       status: 409,
-      errorCode: 'VRT_HOSTNAME_TAKEN',
+      errorCode: 'OF_HOSTNAME_TAKEN',
     })
   })
 
@@ -205,10 +205,10 @@ maybe('hostname write gate', () => {
     // Two consecutive refused writes prove the negative verdict is re-evaluated
     // every time rather than latched.
     await expect(claim('wg-a', `one-${suffix}.example.com`)).rejects.toMatchObject({
-      errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+      errorCode: 'OF_HOSTNAME_MIGRATION_REQUIRED',
     })
     await expect(claim('wg-a', `two-${suffix}.example.com`)).rejects.toMatchObject({
-      errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+      errorCode: 'OF_HOSTNAME_MIGRATION_REQUIRED',
     })
 
     const applied = await migrateHostnameUniqueness(pool)
@@ -229,7 +229,7 @@ maybe('hostname write gate', () => {
     resetHostnameWriteGateForTests()
     await expect(claim('wg-a', `regressed-${suffix}.example.com`)).rejects.toMatchObject({
       status: 503,
-      errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+      errorCode: 'OF_HOSTNAME_MIGRATION_REQUIRED',
     })
   })
 
@@ -244,7 +244,7 @@ maybe('hostname write gate', () => {
       await expect(claimOnClient(client, 'wg-a', `tx-${suffix}.example.com`)).rejects.toMatchObject(
         {
           status: 503,
-          errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+          errorCode: 'OF_HOSTNAME_MIGRATION_REQUIRED',
         }
       )
     } finally {

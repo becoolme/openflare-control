@@ -17,7 +17,7 @@ Names are stored canonical: lowercase, punycode (IDNA), no trailing dot,
 enforced by `normalizeHostname` in `apps/plane/src/hostnames.ts`. A global
 unique index enforces uniqueness. `claimHostname` is the single insert path.
 It takes a per-hostname advisory transaction lock and maps a unique violation
-to `409 VRT_HOSTNAME_TAKEN`.
+to `409 OF_HOSTNAME_TAKEN`.
 
 There are two kinds of claim:
 
@@ -53,7 +53,7 @@ old owner, so this was an instant cross-tenant takeover of a managed name.
 - Before inserting a directly-`VERIFIED` claim, `claimHostname` calls
   `assertReleaseCooldownClear`. For `HOSTNAME_RELEASE_COOLDOWN_MS`, which
   equals `SNAPSHOT_MAX_TTL_MS` (24h), only the releasing team may reclaim.
-  Every other team gets `409 VRT_HOSTNAME_COOLDOWN`.
+  Every other team gets `409 OF_HOSTNAME_COOLDOWN`.
 - A team id that was deleted and recreated after the release counts as a
   different team. Team ids are operator-chosen, so a reused id alone would
   otherwise inherit the name.
@@ -65,7 +65,7 @@ old owner, so this was an instant cross-tenant takeover of a managed name.
 
 - Worker delete removes the host from the route index and the latest
   snapshot.
-- Another team is refused with `VRT_HOSTNAME_COOLDOWN` until the cooldown
+- Another team is refused with `OF_HOSTNAME_COOLDOWN` until the cooldown
   passes.
 - The same team can reclaim immediately.
 - A recreated team is refused.
@@ -81,9 +81,9 @@ is immutable, and `cluster_id` is never updated after creation. There is no
 rename or move API: moving means deleting and recreating, which goes through
 section 1.
 
-Creating the same worker in another cell returns `409 VRT_WORKER_CONFLICT`.
+Creating the same worker in another cell returns `409 OF_WORKER_CONFLICT`.
 The same name in another team collides on the managed hostname with
-`409 VRT_HOSTNAME_TAKEN`. Hostname mutation routes are scoped by the team in
+`409 OF_HOSTNAME_TAKEN`. Hostname mutation routes are scoped by the team in
 the path, so team B gets `404` on team A's hostname.
 
 **Tests** (`2. rename and move`): cross-cell and cross-team recreation are
@@ -108,7 +108,7 @@ team's DELETE on the owner's path returns 404.
 
 **Tests** (`3. cross-team claims and normalization`):
 
-- Every DNS-equivalent spelling returns `409 VRT_HOSTNAME_TAKEN`.
+- Every DNS-equivalent spelling returns `409 OF_HOSTNAME_TAKEN`.
 - A wildcard returns `400`.
 - A subdomain stays `PENDING`, has its own challenge record, cannot verify
   with the apex proof, and is absent from the route index.
@@ -131,7 +131,7 @@ team's DELETE on the owner's path returns 404.
 - The route index now filters on `status = 'VERIFIED' and route_enabled`,
   matching the signed snapshot's desired set. It also inner-joins
   `plane_cells`, so a row whose cell is gone can never be listed.
-- `DELETE /api/v1/cells/:cellId` refuses with `409 VRT_CELL_NOT_EMPTY` while
+- `DELETE /api/v1/cells/:cellId` refuses with `409 OF_CELL_NOT_EMPTY` while
   live standalone containers remain on the cell. Workers and endpoints are
   removed with the cell as before.
 

@@ -1,7 +1,7 @@
 /** GitHub implementation of the plane-side git provider contract. */
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   isValidGitBranch,
   isValidGitHubOwner,
@@ -70,8 +70,8 @@ export function isValidGitHubSignature(
   return actual.length === expected.length && timingSafeEqual(actual, expected)
 }
 
-function invalidPushPayload(): VrtControlError {
-  return new VrtControlError(400, 'Invalid GitHub push webhook payload')
+function invalidPushPayload(): OfControlError {
+  return new OfControlError(400, 'Invalid GitHub push webhook payload')
 }
 
 function parseRepository(fullName: string): { owner: string; name: string } {
@@ -180,7 +180,7 @@ export const gitHubProvider: GitProvider = {
     const deliveryId = printableHeader(delivery.header('x-github-delivery'), 255)
     const eventType = printableHeader(delivery.header('x-github-event'), 100)
     if (!deliveryId || !eventType) {
-      throw new VrtControlError(400, 'Missing or invalid GitHub webhook headers')
+      throw new OfControlError(400, 'Missing or invalid GitHub webhook headers')
     }
     const payload = parseJsonObject(delivery.rawBody)
     return eventType === 'push'

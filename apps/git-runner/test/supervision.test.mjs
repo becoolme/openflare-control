@@ -166,7 +166,7 @@ test('a heartbeat rejected for wrong ownership declares the lease lost and abort
         409,
         'plane request rejected: deployment is owned by a different runner',
         {
-          planeCode: 'VRT_GIT_DEPLOYMENT_RUNNER_MISMATCH',
+          planeCode: 'OF_GIT_DEPLOYMENT_RUNNER_MISMATCH',
           step: 'heartbeat',
         }
       )
@@ -190,8 +190,8 @@ test('a heartbeat rejected for wrong ownership declares the lease lost and abort
 
 test('lease expiry rejection and no-longer-executing rejection both fence the runner', async () => {
   for (const planeCode of [
-    'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED',
-    'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION',
+    'OF_GIT_DEPLOYMENT_LEASE_EXPIRED',
+    'OF_GIT_DEPLOYMENT_INVALID_TRANSITION',
   ]) {
     const fixture = supervisorFixture({
       heartbeat: async () => {
@@ -212,7 +212,7 @@ test('authentication failure is a definite loss while a server error is transien
   const unauthorized = supervisorFixture({
     heartbeat: async () => {
       throw new PlaneApiError(401, 'plane request rejected: Invalid git runner token', {
-        planeCode: 'VRT_GIT_RUNNER_UNAUTHORIZED',
+        planeCode: 'OF_GIT_RUNNER_UNAUTHORIZED',
         step: 'heartbeat',
       })
     },
@@ -323,7 +323,7 @@ test('loss declaration is final and does not flap on later rejection kinds', asy
   const fixture = supervisorFixture({
     heartbeat: async () => {
       throw new PlaneApiError(409, 'plane request rejected: mismatch', {
-        planeCode: 'VRT_GIT_DEPLOYMENT_RUNNER_MISMATCH',
+        planeCode: 'OF_GIT_DEPLOYMENT_RUNNER_MISMATCH',
         step: 'heartbeat',
       })
     },

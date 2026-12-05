@@ -124,10 +124,10 @@ maybe('d1 time travel e2e', () => {
     })
 
     // Acking it terminal (simulating the cell) unblocks further restores.
-    const dispatch = await call('GET', `/api/internal/clusters/${cell}/vrt/d1-ops`)
+    const dispatch = await call('GET', `/api/internal/clusters/${cell}/of/d1-ops`)
     const seq = dispatch.body.data.ops.find((o: any) => o.id === opId)?.seq
     expect(seq).toBeGreaterThan(0)
-    const ack = await call('POST', `/api/internal/clusters/${cell}/vrt/d1-ops/ack`, {
+    const ack = await call('POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
       acks: [
         {
           seq,
@@ -158,10 +158,10 @@ maybe('d1 time travel e2e', () => {
     expect(mine).toMatchObject({ kind: 'EXECUTE' })
     expect(mine).not.toHaveProperty('payload')
     // clean up: never leave a PENDING op behind — it would 409 the next test's restores
-    const dispatch = await call('GET', `/api/internal/clusters/${cell}/vrt/d1-ops`)
+    const dispatch = await call('GET', `/api/internal/clusters/${cell}/of/d1-ops`)
     const seq = dispatch.body.data.ops.find((o: any) => o.id === query.body.data.opId)?.seq
     expect(seq).toBeGreaterThan(0)
-    await call('POST', `/api/internal/clusters/${cell}/vrt/d1-ops/ack`, {
+    await call('POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
       acks: [{ seq, status: 'DONE', result: { results: [] } }],
     })
   })

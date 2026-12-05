@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError, hyperdriveResourceId } from 'openflare-control'
+import { OfControlError, hyperdriveResourceId } from 'openflare-control'
 import { parseTcpOrigin } from '../../hyperdriveOrigin.js'
 import {
   type AdminDeps,
@@ -71,7 +71,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     assertOriginNoCredentials(body.origin)
     const originShape = parseTcpOrigin(body.origin)
     if (!originShape.ok) {
-      throw new VrtControlError(400, originShape.error)
+      throw new OfControlError(400, originShape.error)
     }
     const id = generatedId(`${cell}:${body.teamId}:hyperdrive:${body.name}`)
     await requireTeam(deps, body.teamId)
@@ -94,7 +94,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     // a false success: the caller cannot tell whether the credential they
     // just supplied was applied. Creation is therefore explicitly
     // non-idempotent; rotation must go through the credential endpoint.
-    if (inserted.rowCount === 0) throw new VrtControlError(409, 'Hyperdrive already exists')
+    if (inserted.rowCount === 0) throw new OfControlError(409, 'Hyperdrive already exists')
     const [hyperdrive] = await rows(
       deps,
       'select * from plane_hyperdrives where hyperdrive_id=$1',
@@ -113,14 +113,14 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         where hyperdrive_id=$1 and cluster_id=$2`,
       [parse(resourceId, c.req.param('hyperdriveId')), c.req.param('cellId')]
     )
-    if (!hyperdrive) throw new VrtControlError(404, 'Hyperdrive not found')
+    if (!hyperdrive) throw new OfControlError(404, 'Hyperdrive not found')
     return c.json({ data: { hyperdrive: publicHyperdrive(hyperdrive as Record<string, unknown>) } })
   })
 
   app.delete('/api/v1/cells/:cellId/hyperdrive/:hyperdriveId', async (c) => {
     const cell = c.req.param('cellId')
     const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
-    return withAdvisoryLocks(deps, [`hyperdrive:vrtdb:${hyperdriveId}`], async (lockClient) => {
+    return withAdvisoryLocks(deps, [`hyperdrive:ofdb:${hyperdriveId}`], async (lockClient) => {
       const [referenced] = await rows(
         lockClient,
         `select 1
@@ -133,14 +133,14 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         where w.cluster_id=$1 and binding->>'type'='HYPERDRIVE'
           and binding->>'resourceId'=$2
         limit 1`,
-        [cell, `vrtdb:${hyperdriveId}`]
+        [cell, `ofdb:${hyperdriveId}`]
       )
-      if (referenced) throw new VrtControlError(409, 'Hyperdrive is referenced by a version')
+      if (referenced) throw new OfControlError(409, 'Hyperdrive is referenced by a version')
       const deleted = await lockClient.query(
         'delete from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
         [hyperdriveId, cell]
       )
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'Hyperdrive not found')
+      if (deleted.rowCount === 0) throw new OfControlError(404, 'Hyperdrive not found')
       return c.json({ data: { deleted: true } })
     })
   })
@@ -161,9 +161,9 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       'select origin from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
       [hyperdriveId, c.req.param('cellId')]
     )
-    if (!existing) throw new VrtControlError(404, 'Hyperdrive not found')
+    if (!existing) throw new OfControlError(404, 'Hyperdrive not found')
     if (!parseTcpOrigin(String(existing.origin)).ok) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'Hyperdrive origin is not a valid postgres TCP URL; recreate the resource before configuring credentials'
       )
@@ -194,7 +194,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     assertOriginNoCredentials(body.origin)
     const connectionShape = parseTcpOrigin(body.origin)
     if (!connectionShape.ok) {
-      throw new VrtControlError(400, connectionShape.error)
+      throw new OfControlError(400, connectionShape.error)
     }
     const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
     const updated = await deps.pool.query(
@@ -210,7 +210,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         deps.secrets.encrypt(body.password),
       ]
     )
-    if (updated.rowCount === 0) throw new VrtControlError(404, 'Hyperdrive not found')
+    if (updated.rowCount === 0) throw new OfControlError(404, 'Hyperdrive not found')
     const [hyperdrive] = await rows(
       deps,
       'select * from plane_hyperdrives where hyperdrive_id=$1',
@@ -229,7 +229,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
       'select 1 from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
       [hyperdriveId, cell]
     )
-    if (!exists) throw new VrtControlError(404, 'Hyperdrive not found')
+    if (!exists) throw new OfControlError(404, 'Hyperdrive not found')
     const list = await rows(
       deps,
       `select w.id as worker_id, w.name, w.team_id,
@@ -246,7 +246,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
           and binding->>'resourceId'=$2
         group by w.id, w.name, w.team_id
         order by w.team_id, w.name`,
-      [cell, `vrtdb:${hyperdriveId}`]
+      [cell, `ofdb:${hyperdriveId}`]
     )
     return c.json({
       data: {
@@ -270,7 +270,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         where hyperdrive_id=$1 and cluster_id=$2`,
       [parse(resourceId, c.req.param('hyperdriveId')), c.req.param('cellId')]
     )
-    if (!hyperdrive) throw new VrtControlError(404, 'Hyperdrive not found')
+    if (!hyperdrive) throw new OfControlError(404, 'Hyperdrive not found')
     return c.json({
       data: {
         binding: {

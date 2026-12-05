@@ -265,7 +265,7 @@ maybe('containers API e2e', () => {
     expect(
       (await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'containers' })).status
     ).toBe(201)
-    const desired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     expect(desired.status).toBe(200)
@@ -445,7 +445,7 @@ maybe('containers API e2e', () => {
     await setCapabilities(tplCell, { cron: true, assets: true })
     const refused = await create('box-denied')
     expect(refused.status).toBe(409)
-    expect(refused.body.error.code).toBe('VRT_CELL_CAPABILITY_MISSING')
+    expect(refused.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect(refused.body.error.message).toContain('containers')
     const leftover = await pool.query('select 1 from plane_workers where id=$1', [
       `${team}:box-denied`,

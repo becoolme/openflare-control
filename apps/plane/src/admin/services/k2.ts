@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   type AdminDeps,
   parse,
@@ -63,7 +63,7 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
         where team_id=$1 and cluster_id=$2 and name=$3`,
       [body.teamId, cell, body.name]
     )
-    if (!existing) throw new VrtControlError(409, 'K2 stream id collision; retry create')
+    if (!existing) throw new OfControlError(409, 'K2 stream id collision; retry create')
     return c.json({ data: { stream: existing } }, 200)
   })
 
@@ -75,7 +75,7 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
         where stream_id=$1 and cluster_id=$2`,
       [parse(streamId, c.req.param('streamId')), c.req.param('cellId')]
     )
-    if (!stream) throw new VrtControlError(404, 'K2 stream not found')
+    if (!stream) throw new OfControlError(404, 'K2 stream not found')
     return c.json({ data: { stream } })
   })
 
@@ -97,13 +97,13 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
         limit 1`,
         [cell, id]
       )
-      if (referenced) throw new VrtControlError(409, 'K2 stream is referenced by a version')
+      if (referenced) throw new OfControlError(409, 'K2 stream is referenced by a version')
       const [stream] = await rows(
         lockClient,
         'select team_id from plane_k2_streams where stream_id=$1 and cluster_id=$2',
         [id, cell]
       )
-      if (!stream) throw new VrtControlError(404, 'K2 stream not found')
+      if (!stream) throw new OfControlError(404, 'K2 stream not found')
       const [capabilityRow] = await rows(
         lockClient,
         'select capabilities from plane_cells where cluster_id=$1',
@@ -111,7 +111,7 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
       )
       const caps = capabilityRow?.capabilities as { d1?: boolean; d1CellOps?: boolean } | null
       if (!caps?.d1 || !caps.d1CellOps) {
-        throw new VrtControlError(409, 'Cell does not support K2 storage purge')
+        throw new OfControlError(409, 'Cell does not support K2 storage purge')
       }
       const [pending] = await rows(
         lockClient,
@@ -162,7 +162,7 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
         where stream_id=$1 and cluster_id=$2`,
       [parse(streamId, c.req.param('streamId')), c.req.param('cellId')]
     )
-    if (!stream) throw new VrtControlError(404, 'K2 stream not found')
+    if (!stream) throw new OfControlError(404, 'K2 stream not found')
     return c.json({
       data: {
         binding: {

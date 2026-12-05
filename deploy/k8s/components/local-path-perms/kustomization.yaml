@@ -2,10 +2,10 @@
 # local-path). Default base stays pure Pod Security `restricted`.
 #
 # Why: local-path creates the PV root `drwxrwsrwx root:10001` (0777 +
-# setgid) and ignores fsGroup. vrt-securefs (correctly) refuses a
+# setgid) and ignores fsGroup. of-securefs (correctly) refuses a
 # world-writable, non-sticky ancestor, so the binaries exit with
 # `secure directory check failed`. securefs is NOT relaxed; instead the
-# first initContainer `vrt-data-perms` chowns/chmods ONLY the PVC mount
+# first initContainer `of-data-perms` chowns/chmods ONLY the PVC mount
 # roots - to gid=10001 + 2770 (setgid, g+rwx, NOT world-accessible): the
 # exact shape kubelet's `fsGroupChangePolicy: OnRootMismatch` treats as
 # "already correct", so it never recursively re-chmods the tree (Bug 1: the
@@ -15,8 +15,8 @@
 # forbids (runAsNonRoot=false, extra caps) — so this component also
 # lowers the namespace `enforce` to `baseline`. audit/warn stay
 # `restricted`. Trade-off documented in doc/platform/workers-runtime-deploy.md;
-# scripts/vrt-k8s-check.mjs pins the exact container shape and the
-# namespace labels whenever vrt-data-perms is rendered.
+# scripts/of-k8s-check.mjs pins the exact container shape and the
+# namespace labels whenever of-data-perms is rendered.
 #
 # Enable from an overlay:  components: [../../components/local-path-perms]
 # Do NOT use with fsGroup-capable storage (Longhorn, EBS, ...).
@@ -28,13 +28,13 @@ patches:
       - op: replace
         path: /metadata/labels/pod-security.kubernetes.io~1enforce
         value: baseline
-  - target: { kind: Deployment, name: vrt-host, namespace: openflare-system }
+  - target: { kind: Deployment, name: of-host, namespace: openflare-system }
     patch: |
       - op: add
         path: /spec/template/spec/initContainers/0
         value:
-          name: vrt-data-perms
-          image: REPLACE_ME_REGISTRY/openflare-host:VRT_IMAGE_TAG
+          name: of-data-perms
+          image: REPLACE_ME_REGISTRY/openflare-host:OF_IMAGE_TAG
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -66,13 +66,13 @@ patches:
               mountPath: /data
             - name: cell-state
               mountPath: /cell-data
-  - target: { kind: Deployment, name: vrt-sql, namespace: openflare-system }
+  - target: { kind: Deployment, name: of-sql, namespace: openflare-system }
     patch: |
       - op: add
         path: /spec/template/spec/initContainers/0
         value:
-          name: vrt-data-perms
-          image: REPLACE_ME_REGISTRY/openflare-sql:VRT_IMAGE_TAG
+          name: of-data-perms
+          image: REPLACE_ME_REGISTRY/openflare-sql:OF_IMAGE_TAG
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh

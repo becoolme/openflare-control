@@ -5,7 +5,7 @@
 // Assumes docker-compose.all-in-one.yml is up (the CI job does that) and the
 // cell image `openflare-cell-sql:local` exists. It:
 //   1. creates a D1 database through the management API;
-//   2. writes through a control-plane EXECUTE op (real vrt-sql writer);
+//   2. writes through a control-plane EXECUTE op (real of-sql writer);
 //   3. starts a follower container on the same persistence volume;
 //   4. stops the writer and enqueues PROMOTE until the follower is caught up;
 //   5. asserts the control plane advanced the writer epoch and published;
@@ -17,7 +17,7 @@ import { join } from 'node:path'
 
 const PLANE = 'http://127.0.0.1:8787'
 const ADMIN = process.env.PLANE_ADMIN_TOKEN
-const CELL = process.env.VRT_CELL_ID ?? 'local'
+const CELL = process.env.OF_CELL_ID ?? 'local'
 const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
 const team = `d1fail-${suffix}`
 const dbName = `d1-fail-${suffix}`
@@ -81,7 +81,7 @@ await waitFor(
   'd1 row visible'
 )
 
-// Real writer path: EXECUTE op -> cell-controller -> vrt-sql.
+// Real writer path: EXECUTE op -> cell-controller -> of-sql.
 await runOp('CREATE TABLE IF NOT EXISTS t(v INTEGER)')
 await runOp('INSERT INTO t VALUES (1)')
 
@@ -93,7 +93,7 @@ writeFileSync(
   cfg,
   `dbRoot = "/data/replica"
 listenTcp = "0.0.0.0:8092"
-authSecretFile = "/run/vrt/secrets/vrt-sql-auth-secret"
+authSecretFile = "/run/of/secrets/of-sql-auth-secret"
 promoteWriterDbRoot = "/data/db"
 
 [persistence]
@@ -118,18 +118,18 @@ let followerStarted = false
 const stopFollower = () => {
   if (!followerStarted) return
   try {
-    docker([...compose, 'rm', '-sf', 'vrt-sql-follower'])
+    docker([...compose, 'rm', '-sf', 'of-sql-follower'])
   } catch {
     // best-effort cleanup
   }
   followerStarted = false
 }
 try {
-  docker([...compose, 'up', '-d', 'vrt-sql-follower'])
+  docker([...compose, 'up', '-d', 'of-sql-follower'])
   followerStarted = true
 
   // Stop the writer so the follower's manifest head is final.
-  docker(['compose', ...composeArgv, 'stop', 'vrt-sql'])
+  docker(['compose', ...composeArgv, 'stop', 'of-sql'])
 
   // Enqueue PROMOTE until the follower is caught up (409/FAILED before that).
   const promoteWithDiagnostics = async () => {
@@ -137,7 +137,7 @@ try {
       return await waitFor(
         async () => {
           const enq = await api('POST', `/api/v1/cells/${CELL}/d1/databases/${dbId}/promote`, {
-            writerAddr: 'http://vrt-sql.openflare.svc:8082',
+            writerAddr: 'http://of-sql.openflare.svc:8082',
             reason: 'docker e2e',
           })
           if (enq.status !== 202) return null
@@ -162,7 +162,7 @@ try {
       try {
         console.error(
           'd1 failover: follower logs\n' +
-            docker([...compose, 'logs', '--no-color', 'vrt-sql-follower'])
+            docker([...compose, 'logs', '--no-color', 'of-sql-follower'])
         )
       } catch (logErr) {
         console.error('d1 failover: follower logs unavailable', logErr.message)
@@ -189,7 +189,7 @@ try {
   console.log('d1 failover: writer epoch', detail.writer.epoch, 'addr', detail.writer.addr)
 
   // Restart the writer: it claims the promoted epoch and must serve the data.
-  docker(['compose', ...composeArgv, 'start', 'vrt-sql'])
+  docker(['compose', ...composeArgv, 'start', 'of-sql'])
   await waitFor(
     async () => {
       const h = await api('POST', `/api/v1/cells/${CELL}/d1/databases/${dbId}/query`, {

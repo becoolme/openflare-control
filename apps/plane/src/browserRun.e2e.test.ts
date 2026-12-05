@@ -242,7 +242,7 @@ maybe('browser-run management API', () => {
     })
     expect(String(op.payload.token).length).toBeGreaterThanOrEqual(32)
 
-    const ack = await app.request(`/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const ack = await app.request(`/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       method: 'POST',
       headers: json,
       body: JSON.stringify({

@@ -8,7 +8,7 @@ spec:
   podSelector: {}
   policyTypes: ['Ingress', 'Egress']
 ---
-# vrt-host pod = vrt-host + vrt-provider + cell-controller (one pod,
+# of-host pod = of-host + of-provider + cell-controller (one pod,
 # one policy — K8s NetworkPolicy cannot scope rules to a container;
 # the union below is the honest minimum and the widened-by-necessity
 # rules are called out). The host control listener (:9091) appears in
@@ -17,19 +17,19 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: vrt-host
+  name: of-host
   namespace: openflare-system
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: vrt-host
+      app.kubernetes.io/name: of-host
   policyTypes: ['Ingress', 'Egress']
   ingress:
     # tenant ingress — ONLY the front proxy (k3s Traefik). Anything else
     # in the pod CIDR is denied so an arbitrary pod cannot reach :8080
     # and forge the `x-forwarded-proto`/`x-forwarded-for`/`cf-*` headers
     # that [ingress] forwardedProtoTrusted / [ingress.clientIp]
-    # trustedCidrs honor (see vrt-host.toml: the trusted CIDR list must
+    # trustedCidrs honor (see of-host.toml: the trusted CIDR list must
     # cover exactly the source range this rule admits — on disagreement
     # THIS policy is authoritative). A peer is
     # namespaceSelector+podSelector so overlays can retarget the proxy
@@ -40,7 +40,7 @@ spec:
     # same node. Such overlays must patch `from:` to additionally carry
     # /32 (or /128) ipBlock entries for the node IPs and gateway IPs —
     # single addresses only, each inside the toml trusted CIDRs
-    # (vrt-k8s-check enforces both).
+    # (of-k8s-check enforces both).
     - from:
         - namespaceSelector:
             matchLabels:
@@ -61,7 +61,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: vrt-monitoring
+              kubernetes.io/metadata.name: of-monitoring
           podSelector:
             matchLabels:
               app.kubernetes.io/name: vmagent
@@ -78,12 +78,12 @@ spec:
         - { port: 53, protocol: UDP }
         - { port: 53, protocol: TCP }
     # MIG-10/MIG-14: tenant-worker outbound fetch() + raw-TCP connect()
-    # (vrt-egress worker -> workerd outbound-network) — PUBLIC internet
+    # (of-egress worker -> workerd outbound-network) — PUBLIC internet
     # only, TCP 43+80+443 (the egress policy's default
     # tcpAllowedPorts + allowedPorts — WHOIS/HTTP/HTTPS). `except` lists every
-    # CIDR of vrt-config egress.rs IPV4/IPV6_DENY_RANGES (plus the
+    # CIDR of of-config egress.rs IPV4/IPV6_DENY_RANGES (plus the
     # embedded-IPv4 prefixes on the v6 side); the fixture
-    # contract/egress-deny-ranges.json and vrt-k8s-check keep this
+    # contract/egress-deny-ranges.json and of-k8s-check keep this
     # hand-written list honest against the Rust source of truth.
     # Coverage notes: k3s pod CIDR 10.42.0.0/16 and service CIDR
     # 10.43.0.0/16 sit inside 10.0.0.0/8; CGNAT 100.64.0.0/10,
@@ -158,23 +158,23 @@ spec:
     # control_plane_url) — covered by the tenant-egress public rule
     # above. A control plane on a non-public address needs its own
     # overlay-patched ipBlock rule just like the API VIP.
-    # vrt-provider sidecar backends (pod-wide policy — cannot narrow
+    # of-provider sidecar backends (pod-wide policy — cannot narrow
     # to one container; documented limitation):
-    #   Kvrocks KV (6666), in-cluster S3 (9000), vrt-sql D1 (8082).
+    #   Kvrocks KV (6666), in-cluster S3 (9000), of-sql D1 (8082).
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: vrt-sql
+              app.kubernetes.io/name: of-sql
       ports:
         - { port: 8082, protocol: TCP }
-    # (Kvrocks/S3 egress lives in the separate `vrt-host-data-egress`
+    # (Kvrocks/S3 egress lives in the separate `of-host-data-egress`
     # policy below so overlays can patch namespace/ports in one place.)
     # PG HTTP data plane → in-cluster tenant gateway Service
     # (per workers-runtime-pg-binding.md; never the public edge).
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: vrt-data
+              kubernetes.io/metadata.name: of-data
           podSelector:
             matchLabels:
               app.kubernetes.io/name: postgres-tenant-gateway
@@ -188,7 +188,7 @@ spec:
     # Hyperdrive `database` bindings: pg-wire proxy → a standalone CNPG
     # `<cluster>-rw` Service (any namespace, TCP 5432 only). This rule is
     # deliberately coarse — real admission is decided by the DATABASE-side
-    # per-binding ingress NetworkPolicy (component vrt-hyperdrive-ingress,
+    # per-binding ingress NetworkPolicy (component of-hyperdrive-ingress,
     # created/reclaimed by the platform; project namespaces stay
     # default-deny otherwise). The provider only dials targets present in
     # the signed desired snapshot, and workerd's own connect() stays blocked
@@ -203,48 +203,48 @@ spec:
       ports:
         - { port: 5432, protocol: TCP }
 ---
-# Kvrocks KV + S3 egress for the vrt-host pod (additive to `vrt-host`).
-# DEFAULT LOCATION ASSUMPTION: namespace `vrt-data`, Kvrocks 6666,
+# Kvrocks KV + S3 egress for the of-host pod (additive to `of-host`).
+# DEFAULT LOCATION ASSUMPTION: namespace `of-data`, Kvrocks 6666,
 # S3 9000. Split out so an overlay patches namespace/ports here only
 # (see overlays/internal-test). Not verified against kvrocks-url / the
-# [s3] endpoint at render time — vrt-k8s-check only asserts two valid ports
+# [s3] endpoint at render time — of-k8s-check only asserts two valid ports
 # exist; keep them in sync by hand.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: vrt-host-data-egress
+  name: of-host-data-egress
   namespace: openflare-system
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: vrt-host
+      app.kubernetes.io/name: of-host
   policyTypes: ['Egress']
   egress:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: vrt-data
+              kubernetes.io/metadata.name: of-data
       ports:
         - { port: 6666, protocol: TCP }
         - { port: 9000, protocol: TCP }
 ---
-# vrt-sql: D1 data plane. Ingress ONLY from vrt-host pods; egress:
+# of-sql: D1 data plane. Ingress ONLY from of-host pods; egress:
 # DNS only (it persists to its own PVC — nothing else needed).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: vrt-sql
+  name: of-sql
   namespace: openflare-system
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: vrt-sql
+      app.kubernetes.io/name: of-sql
   policyTypes: ['Ingress', 'Egress']
   ingress:
     - from:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: vrt-host
+              app.kubernetes.io/name: of-host
       ports:
         - { port: 8082, protocol: TCP }
     # health probes from kubelet. M4/L12: bare `ports:` = any source; scope
@@ -255,7 +255,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: vrt-monitoring
+              kubernetes.io/metadata.name: of-monitoring
           podSelector:
             matchLabels:
               app.kubernetes.io/name: vmagent
@@ -270,25 +270,25 @@ spec:
         - { port: 53, protocol: UDP }
         - { port: 53, protocol: TCP }
 ---
-# vrt-sql [persistence] backend = "s3": lease/CAS + snapshot objects go to
-# the S3-compatible endpoint (R2 or in-cluster). Additive to `vrt-sql`
+# of-sql [persistence] backend = "s3": lease/CAS + snapshot objects go to
+# the S3-compatible endpoint (R2 or in-cluster). Additive to `of-sql`
 # (which only allows DNS). NetworkPolicy cannot match FQDNs, so the rule is
 # "TCP 443 to non-private addresses": the except list is the full
 # egress.rs IPV4_DENY_RANGES set — private/link-local/CGNAT/loopback
 # plus reserved, doc and multicast space — so a
-# compromised vrt-sql cannot reach in-cluster services or the cloud metadata
+# compromised of-sql cannot reach in-cluster services or the cloud metadata
 # endpoint through it. An in-cluster S3 (MinIO etc.) is NOT covered - patch
 # this policy in the overlay with a namespaceSelector/ports instead
 # (see workers-runtime-deploy.md section 4.2).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: vrt-sql-s3-egress
+  name: of-sql-s3-egress
   namespace: openflare-system
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: vrt-sql
+      app.kubernetes.io/name: of-sql
   policyTypes: ['Egress']
   egress:
     - to:

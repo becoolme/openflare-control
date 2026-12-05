@@ -207,7 +207,7 @@ maybe('k2 stream management e2e', () => {
         [cell, raceId]
       )
       expect(raceOp.rows).toHaveLength(1)
-      const raceAck = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+      const raceAck = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
         acks: [
           {
             seq: Number(raceOp.rows[0].seq),
@@ -220,7 +220,7 @@ maybe('k2 stream management e2e', () => {
     }
 
     expect((await call('POST', `/api/v1/cells/${cell}/publish`, { cause: 'K2' })).status).toBe(201)
-    const desired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
     expect(desired.status).toBe(200)
@@ -266,7 +266,7 @@ maybe('k2 stream management e2e', () => {
       [cell, scratchId]
     )
     expect(op.rows).toHaveLength(1)
-    const ack = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const ack = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [
         { seq: Number(op.rows[0].seq), status: 'DONE', result: { success: true, dropped: true } },
       ],
@@ -291,7 +291,7 @@ maybe('k2 stream management e2e', () => {
       [cell, guardedId]
     )
     expect(badOp.rows).toHaveLength(1)
-    const badAck = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const badAck = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [
         {
           seq: Number(badOp.rows[0].seq),
@@ -312,7 +312,7 @@ maybe('k2 stream management e2e', () => {
       [cell, guardedId]
     )
     expect(retryOp.rows).toHaveLength(1)
-    const retryAck = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const retryAck = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [
         {
           seq: Number(retryOp.rows[0].seq),

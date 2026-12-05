@@ -154,7 +154,7 @@ doctor_load_config() {
   DOCTOR_PUBLIC_IPV4=$(doctor_env OPENFLARE_PUBLIC_IPV4)
   DOCTOR_EDGE_MODE=$(doctor_env OPENFLARE_CLOUDFLARE_EDGE_MODE mixed)
   DOCTOR_PROFILES=$(doctor_env COMPOSE_PROFILES)
-  DOCTOR_CELL_ID=$(doctor_env VRT_CELL_ID local)
+  DOCTOR_CELL_ID=$(doctor_env OF_CELL_ID local)
   DOCTOR_BACKUP_HOURS=$(doctor_env OPENFLARE_BACKUP_SCHEDULE_HOURS 24)
   DOCTOR_AGE_RECIPIENTS=$(doctor_env OPENFLARE_BACKUP_AGE_RECIPIENTS)
   DOCTOR_INSTALL_DIR=$(doctor_env OPENFLARE_INSTALL_DIR "$OPENFLARE_INSTALL_DIR")
@@ -215,7 +215,7 @@ doctor_container_for() {
 
 doctor_check_containers() {
   local out service name state status line problems=0 total=0 required
-  local -a required_services=(postgres plane console vrt-host cell-controller plane-loopback cell-router backup-runner traefik)
+  local -a required_services=(postgres plane console of-host cell-controller plane-loopback cell-router backup-runner traefik)
 
   DOCTOR_DOCKER_OK=0
   DOCTOR_CONTAINERS=''
@@ -487,7 +487,7 @@ doctor_check_edge_to_cell() {
   body=${body% }
   if [[ $EDGE_HTTPS_STATUS == 5* && $body == cell-router:* ]]; then
     doctor_report FAIL edge-cell "cell-router answered HTTP $EDGE_HTTPS_STATUS: $body" \
-      'cell-router cannot reach the cell: check vrt-host and cell-controller health and the cell endpoints in GET /api/v1/cells'
+      'cell-router cannot reach the cell: check of-host and cell-controller health and the cell endpoints in GET /api/v1/cells'
   elif [[ $EDGE_HTTPS_STATUS == 5* && ( $body == 'Bad Gateway' || $body == 'Service Unavailable' || $body == 'Gateway Timeout' ) ]]; then
     doctor_report FAIL edge-cell "Traefik answered HTTP $EDGE_HTTPS_STATUS: cell-router is unreachable from the edge" \
       'check the cell-router container status and logs'

@@ -1,6 +1,6 @@
 # R2 建桶时选择代理后端
 
-控制台、plane、cell-controller 和 vrt-provider 已接通。当前实现需要配套构建两个仓库；公开发行镜像仍使用既有版本。
+控制台、plane、cell-controller 和 of-provider 已接通。当前实现需要配套构建两个仓库；公开发行镜像仍使用既有版本。
 
 创建 OpenFlare R2 桶时，管理员可以沿用 cell 默认存储，或为这个逻辑桶指定 **Cloudflare R2** 或 **Amazon S3** 作为代理后端。同一 cell 内的两个桶可以选择不同后端。Worker 仍然通过 `env.BUCKET` 读写，控制台对象浏览器和 CLI 也使用这个逻辑桶。远端故障时操作返回错误，避免静默写到默认存储后产生两份数据。
 
@@ -66,7 +66,7 @@
 | `DELETE /r2/buckets/{name}`     | 活跃 Worker 引用返回 409；已连接的代理桶返回 202 和 opId。cell 检查该前缀未完成的上传，成功后移除映射并清除凭据，保留远端对象。                             |
 | `GET /ops/{opId}?waitMs=10000`  | 获取 cell 任务的状态、结果及脱敏错误。解除挂载成功的结果含 `emptyUploads:true`。                                                                            |
 
-以上路径均以 `/api/v1/cells/{cellId}` 开头。S3 需允许按前缀列举和对象读写删除。解除挂载时还需要列举该前缀的 multipart uploads。未能确认上传状态时保留挂载。运维在隔离环境为 S3 分支指定 `VRT_R2_MOUNT_S3_ENDPOINT` 时，cell 在内部按页列举上传、匹配前缀，兼容 Silo 的精确 key 过滤行为；预算内无法扫描完毕时保留挂载。
+以上路径均以 `/api/v1/cells/{cellId}` 开头。S3 需允许按前缀列举和对象读写删除。解除挂载时还需要列举该前缀的 multipart uploads。未能确认上传状态时保留挂载。运维在隔离环境为 S3 分支指定 `OF_R2_MOUNT_S3_ENDPOINT` 时，cell 在内部按页列举上传、匹配前缀，兼容 Silo 的精确 key 过滤行为；预算内无法扫描完毕时保留挂载。
 
 ## 配套部署
 
@@ -76,7 +76,7 @@
 docker compose -f docker-compose.all-in-one.yml -f docker-compose.all-in-one.dev.yml up -d --build
 ```
 
-运行时需要同时更新 plane、console、cell-controller 和 vrt-provider。后两者通过 `VRT_R2_MOUNTS_URL` 与 cell token 解析按团队隔离的挂载。cell-controller 通过 `VRT_R2_PROVIDER_READY_URLS` 检查目标 cell 中服务 Worker 的所有 provider 实例。自定义编排须配置相同的解析地址、token 文件及这些就绪探针。遇到远端或控制面不可达，代理操作返回错误。[开发 overlay](../docker-compose.all-in-one.dev.yml)
+运行时需要同时更新 plane、console、cell-controller 和 of-provider。后两者通过 `OF_R2_MOUNTS_URL` 与 cell token 解析按团队隔离的挂载。cell-controller 通过 `OF_R2_PROVIDER_READY_URLS` 检查目标 cell 中服务 Worker 的所有 provider 实例。自定义编排须配置相同的解析地址、token 文件及这些就绪探针。遇到远端或控制面不可达，代理操作返回错误。[开发 overlay](../docker-compose.all-in-one.dev.yml)
 
 ## 复跑端到端验证
 

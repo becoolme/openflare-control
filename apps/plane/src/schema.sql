@@ -33,7 +33,7 @@ begin
   end if;
 end $$;
 
--- Edge-registry of where a cell's vrt-host ingress is reachable
+-- Edge-registry of where a cell's of-host ingress is reachable
 -- ("host:port" entries, overlay or private-network addresses). The plane
 -- never dials these itself — the sync model is strictly cell-pull — so this
 -- table exists purely to serve the edge route-index. Write access is the
@@ -189,7 +189,7 @@ create table if not exists plane_workers (
   team_id text not null,
   cluster_id text not null,
   name text not null,
-  runtime text not null default 'VRT',
+  runtime text not null default 'OF',
   status text not null default 'ACTIVE',
   active_version_id text,
   entrypoint text not null default 'src/index.ts',
@@ -1465,9 +1465,9 @@ create table if not exists plane_registry_credentials (
   unique (team_id, name)
 );
 
--- Standalone container runtime state as the cell's vrt-container-runner
+-- Standalone container runtime state as the cell's of-container-runner
 -- reports it (design §4.7: runner status.json -> cell-controller ->
--- POST /api/internal/clusters/:id/vrt/containers/status). Observational only:
+-- POST /api/internal/clusters/:id/of/containers/status). Observational only:
 -- every push is a full snapshot of the cell, so rows absent from the latest
 -- push are dropped. `observed_at` orders pushes (an older one is ignored).
 create table if not exists plane_cell_container_status (

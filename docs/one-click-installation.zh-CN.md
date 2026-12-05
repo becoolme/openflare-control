@@ -222,7 +222,7 @@ assertNotReservedLabel()
 3. 写入门（write gate）：只要索引缺失、或仍有 canonical 重复/非法行/待规范化行，所有 hostname 写入路径 fail closed：
 
    ```text
-   503 VRT_HOSTNAME_MIGRATION_REQUIRED
+   503 OF_HOSTNAME_MIGRATION_REQUIRED
    ```
 
    读取路径不受影响——已有 worker 的 hostname 查询、路由渲染和流量分发全部继续工作，只有创建/修改 hostname 的写操作被拒绝。干净的判定结果按进程缓存；脏判定不缓存，迁移完成后同一进程内写入即恢复，不需要重启 plane；
@@ -284,7 +284,7 @@ assertNotReservedLabel()
 流量路径：
 
 ```text
-browser → server → Traefik → vrt-host
+browser → server → Traefik → of-host
 ```
 
 特点：
@@ -298,7 +298,7 @@ browser → server → Traefik → vrt-host
 流量路径：
 
 ```text
-browser → Cloudflare edge → server → Traefik → vrt-host
+browser → Cloudflare edge → server → Traefik → of-host
 ```
 
 要求：
@@ -309,7 +309,7 @@ browser → Cloudflare edge → server → Traefik → vrt-host
 - 源站防火墙/安全组必须允许 Cloudflare IP 段访问 80/443；
 - 不能使用 Flexible；
 - 源站证书必须通过 DNS-01 签发；
-- Traefik/vrt-host 必须正确还原客户端 IP：proxied/mixed 模式下 vrt-host 使用 `cloudflare` client-IP policy，只在相邻 XFF hop 属于已渲染 Cloudflare edge CIDR 时信任 `cf-connecting-ip`；直连流量回退到 XFF 推导。
+- Traefik/of-host 必须正确还原客户端 IP：proxied/mixed 模式下 of-host 使用 `cloudflare` client-IP policy，只在相邻 XFF hop 属于已渲染 Cloudflare edge CIDR 时信任 `cf-connecting-ip`；直连流量回退到 XFF 推导。
 
 proxied 模式下，外部 `curl https://console.example.com` 只能证明 Cloudflare edge 正常，不能证明源站证书正常。post-check 必须分别检查边缘和源站。
 
@@ -511,7 +511,7 @@ Traefik 证书库确实可能通过 wildcard SNI 匹配复用证书，但这个�
 
 原因：
 
-- console、plane、vrt-host 都是固定服务名，不需要 Docker API 服务发现；
+- console、plane、of-host 都是固定服务名，不需要 Docker API 服务发现；
 - custom domain 后续也由 edge-sync 生成 exact-host file route；
 - Traefik 不再需要访问 Docker socket；
 - 可以移除 `docker-socket-proxy` 这条攻击面；
@@ -527,7 +527,7 @@ Traefik :80/:443
    │
    ├─ console.example.com  → http://console:8788
    ├─ api.example.com      → http://plane:8787，仅 /api/internal/*
-   └─ *.example.com        → http://vrt-host:8080
+   └─ *.example.com        → http://of-host:8080
 ```
 
 ### 9.2 生成配置位置
@@ -582,7 +582,7 @@ OPENFLARE_TRAEFIK_DYNAMIC_DIR=/var/lib/openflare/config/traefik-dynamic
 
 兼容已有 `/opt/openflare/.env` 的安装时，migrate/reconcile 必须先复制到外部路径，验证 compose 可用后才更新引用；不得在验证前删除旧文件。
 
-迁移先只读解析并合并到内存；输入、secret 和渲染结果验证通过后，外部 env 才原子写入。迁移优先级为：显式 CLI/环境变量输入 > 已存在的外部 env > legacy checkout env。secret 不适用该覆盖顺序：两侧同 key 值不同必须 fail closed，不能自动选择或轮换。installer 只迁移能映射到一键安装契约的 key、兼容 alias（如 `WORKERS_DOMAIN`、`CONSOLE_HOST`、`VRT_TLS_EMAIL`）和受管 secret；`COMPOSE_PROFILES` 只识别 `tls`、`update`、`gitdeploy`；直接 `OPENFLARE_ENABLE_UPDATER`/`OPENFLARE_ENABLE_GIT_DEPLOY` 值优先于 profile 推导。installer 已支持的 compose 级 key（如 `OPENFLARE_REGISTRY`、`OPENFLARE_UPDATER_URL`、gitdeploy runner/builder 配置和 installer 生成的 secret/file 路径）可按合同迁移；任何其他 active key（尤其是自定义 compose override，例如 `VRT_BIND`）都必须以 coded error 拒绝，不能静默丢弃。legacy 文件只读，迁移后保留作人工核对材料。legacy 文件缺失的一键安装必需 secret 按新安装规则生成；已存在值不得因此被覆盖。
+迁移先只读解析并合并到内存；输入、secret 和渲染结果验证通过后，外部 env 才原子写入。迁移优先级为：显式 CLI/环境变量输入 > 已存在的外部 env > legacy checkout env。secret 不适用该覆盖顺序：两侧同 key 值不同必须 fail closed，不能自动选择或轮换。installer 只迁移能映射到一键安装契约的 key、兼容 alias（如 `WORKERS_DOMAIN`、`CONSOLE_HOST`、`OF_TLS_EMAIL`）和受管 secret；`COMPOSE_PROFILES` 只识别 `tls`、`update`、`gitdeploy`；直接 `OPENFLARE_ENABLE_UPDATER`/`OPENFLARE_ENABLE_GIT_DEPLOY` 值优先于 profile 推导。installer 已支持的 compose 级 key（如 `OPENFLARE_REGISTRY`、`OPENFLARE_UPDATER_URL`、gitdeploy runner/builder 配置和 installer 生成的 secret/file 路径）可按合同迁移；任何其他 active key（尤其是自定义 compose override，例如 `OF_BIND`）都必须以 coded error 拒绝，不能静默丢弃。legacy 文件只读，迁移后保留作人工核对材料。legacy 文件缺失的一键安装必需 secret 按新安装规则生成；已存在值不得因此被覆盖。
 
 ### 9.4 静态配置模板
 
@@ -684,7 +684,7 @@ http:
     tenant-ingress:
       loadBalancer:
         servers:
-          - url: 'http://vrt-host:8080'
+          - url: 'http://of-host:8080'
 ```
 
 规则要求：
@@ -706,10 +706,10 @@ http:
 
 - unknown managed subdomain 可以使用已有 wildcard certificate 完成 TLS handshake；
 - 不得触发新证书申请；
-- vrt-host 必须对 unknown Host 返回 404 或明确的 no-route 响应；
+- of-host 必须对 unknown Host 返回 404 或明确的 no-route 响应；
 - 不得落入默认 worker。
 
-`vrt-host` 在另一个仓库，本仓库无法控制其内部行为，因此必须把“unknown Host 返回 404”作为 runtime contract，在 openflare 侧补测试并在本仓库 e2e 中断言。
+`of-host` 在另一个仓库，本仓库无法控制其内部行为，因此必须把“unknown Host 返回 404”作为 runtime contract，在 openflare 侧补测试并在本仓库 e2e 中断言。
 
 ## 10. installer 输入和 `.env` 契约
 
@@ -754,7 +754,7 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 | `OPENFLARE_WORKER_BASE_DOMAIN`          | `WORKERS_DOMAIN`；plane 的 `PLANE_DEFAULT_WORKER_DOMAIN` 间接来源                                                                                                  |
 | `OPENFLARE_CONSOLE_HOST`                | `CONSOLE_HOST`，同时渲染 console route                                                                                                                             |
 | `OPENFLARE_API_HOST`                    | `PLANE_API_HOST`；未设置时不生成 plane-api route                                                                                                                   |
-| `OPENFLARE_ACME_EMAIL`                  | `VRT_TLS_EMAIL`（兼容期）和新模板 email                                                                                                                            |
+| `OPENFLARE_ACME_EMAIL`                  | `OF_TLS_EMAIL`（兼容期）和新模板 email                                                                                                                             |
 | `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN`   | `CF_ZONE_API_TOKEN` secret 文件                                                                                                                                    |
 | `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN`    | `CF_DNS_API_TOKEN` secret 文件                                                                                                                                     |
 | `OPENFLARE_VERSION`                     | `OPENFLARE_IMAGE_TAG`                                                                                                                                              |
@@ -793,15 +793,15 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 
 `--enable-containers` 打开 Container 模板（每租户 OCI 容器）。关闭时（默认）`.env` 不写入下表任何 key，`COMPOSE_PROFILES` 与 compose 模型和未启用前逐字节一致。启用后 installer 在 `COMPOSE_PROFILES` 追加 `containers`，并对每次 compose 调用叠加 `docker-compose.all-in-one.containers.yml`（updater/reconcile 读 `OPENFLARE_ENABLE_CONTAINERS` 做同样的事）。
 
-| installer 输入 / flag                                                     | 持久化 `.env` key                 | 默认值/取值                                                                                                                                     |
-| ------------------------------------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OPENFLARE_ENABLE_CONTAINERS` / `--enable-containers`                     | `OPENFLARE_ENABLE_CONTAINERS`     | `0`（默认）/`1`                                                                                                                                 |
-| `OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE` / `--container-interceptor-image` | `VRT_CONTAINER_INTERCEPTOR_IMAGE` | 必须 digest-pinned（`repo@sha256:<64 hex>`）；同一值同时进 vrt-host `containerEgressInterceptorImage` 和 supervisor `--platform-allowed-digest` |
-| `OPENFLARE_CONTAINER_RUNTIME` / `--container-runtime`                     | `VRT_CONTAINER_RUNTIME`           | `runsc`（默认，生产）/`runc`（仅开发，需同时 `--container-allow-runc-dev`）                                                                     |
-| `OPENFLARE_CONTAINER_ALLOW_RUNC_DEV` / `--container-allow-runc-dev`       | `VRT_CONTAINER_ALLOW_RUNC_DEV`    | `0`；`1` 只在开发主机使用（runc 无沙箱）                                                                                                        |
-| （preflight 自动探测）                                                    | `VRT_DOCKER_SOCKET_GID`           | `/var/run/docker.sock` 的 gid，只授予 `vrt-container-agent`                                                                                     |
+| installer 输入 / flag                                                     | 持久化 `.env` key                | 默认值/取值                                                                                                                                    |
+| ------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENFLARE_ENABLE_CONTAINERS` / `--enable-containers`                     | `OPENFLARE_ENABLE_CONTAINERS`    | `0`（默认）/`1`                                                                                                                                |
+| `OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE` / `--container-interceptor-image` | `OF_CONTAINER_INTERCEPTOR_IMAGE` | 必须 digest-pinned（`repo@sha256:<64 hex>`）；同一值同时进 of-host `containerEgressInterceptorImage` 和 supervisor `--platform-allowed-digest` |
+| `OPENFLARE_CONTAINER_RUNTIME` / `--container-runtime`                     | `OF_CONTAINER_RUNTIME`           | `runsc`（默认，生产）/`runc`（仅开发，需同时 `--container-allow-runc-dev`）                                                                    |
+| `OPENFLARE_CONTAINER_ALLOW_RUNC_DEV` / `--container-allow-runc-dev`       | `OF_CONTAINER_ALLOW_RUNC_DEV`    | `0`；`1` 只在开发主机使用（runc 无沙箱）                                                                                                       |
+| （preflight 自动探测）                                                    | `OF_DOCKER_SOCKET_GID`           | `/var/run/docker.sock` 的 gid，只授予 `of-container-agent`                                                                                     |
 
-preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `runsc`，且必须带 `--network=host` runtimeArgs）、宿主机 9090/9091/9493/9494/9495/19543/18080 端口被占用，或 ufw 启用但未放行 `ufw allow from 172.31.42.0/24 to any port 18080 proto tcp` 时拒绝继续。网络取舍（vrt-host/cell-controller/vrt-provider 进入宿主机网络命名空间）见 overlay 文件头注释。
+preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `runsc`，且必须带 `--network=host` runtimeArgs）、宿主机 9090/9091/9493/9494/9495/19543/18080 端口被占用，或 ufw 启用但未放行 `ufw allow from 172.31.42.0/24 to any port 18080 proto tcp` 时拒绝继续。网络取舍（of-host/cell-controller/of-provider 进入宿主机网络命名空间）见 overlay 文件头注释。
 
 #### Standalone containers（opt-in，依赖 Containers）输入 → 持久化 key
 
@@ -810,20 +810,20 @@ preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `r
 | installer 输入 / flag                                                       | 持久化 `.env` key                        | 默认值/取值                                                                                 |
 | --------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                     |
-| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                     | `VRT_STANDALONE_RUNTIME`                 | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱） |
+| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                     | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱） |
 
 overlay 内容与权限边界：
 
-- 新增 `vrt-container-runner`（与 `vrt-container-agent` 同一镜像，uid/gid 10001，宿主机网络命名空间，只读 rootfs）。**只有** agent 和 runner 挂载 `/var/run/docker.sock` 并持有 `NET_ADMIN`；runner 不开 TCP 监听、不发布任何宿主机端口。
+- 新增 `of-container-runner`（与 `of-container-agent` 同一镜像，uid/gid 10001，宿主机网络命名空间，只读 rootfs）。**只有** agent 和 runner 挂载 `/var/run/docker.sock` 并持有 `NET_ADMIN`；runner 不开 TCP 监听、不发布任何宿主机端口。
 - 投递目录 `/run/openflare/standalone`（`cell-standalone` volume，0700）由 cell-controller 写 `assignment.json`、runner 写 `status.json`；cell-init 仅在启用时给 `cell-controller.toml` 追加 `[standalone] dir = "/run/openflare/standalone"`，cell-controller 据此上报 `capabilities.standaloneContainers`。
-- 运行时目录 `/run/openflare/containers`（`cell-standalone-sockets` volume，0750）存放 runner 创建的每端口 unix socket，以只读方式挂进 vrt-host（与 vrt-host 默认 `runtime_dir` 一致，两者同为 VRT_UID:VRT_GID，组可读）。
-- runner 只读挂载 `cell-run`（`/run/vrt/render-inputs`）读取容器 secret 与 registry 凭据。
+- 运行时目录 `/run/openflare/containers`（`cell-standalone-sockets` volume，0750）存放 runner 创建的每端口 unix socket，以只读方式挂进 of-host（与 of-host 默认 `runtime_dir` 一致，两者同为 OF_UID:OF_GID，组可读）。
+- runner 只读挂载 `cell-run`（`/run/of/render-inputs`）读取容器 secret 与 registry 凭据。
 
-preflight 在启用时额外要求 dockerd 已注册 Standalone 所选 runtime（即使 Containers 本身用 `runc` dev 模式，默认的 `runsc` 也必须注册）。`--reconfigure`、edge-mode 切换与 updater 升级都从 `.env` 读取该开关并保持叠加；updater 在目标 release 缺少 standalone overlay 时于 preflight 拒绝升级（不动 checkout）。关闭 Standalone 时 installer 定向移除残留的 `vrt-container-runner` 容器。
+preflight 在启用时额外要求 dockerd 已注册 Standalone 所选 runtime（即使 Containers 本身用 `runc` dev 模式，默认的 `runsc` 也必须注册）。`--reconfigure`、edge-mode 切换与 updater 升级都从 `.env` 读取该开关并保持叠加；updater 在目标 release 缺少 standalone overlay 时于 preflight 拒绝升级（不动 checkout）。关闭 Standalone 时 installer 定向移除残留的 `of-container-runner` 容器。
 
 兼容性要求：
 
-- 保留现有 `VRT_TLS_EMAIL` 作为 deprecated alias；
+- 保留现有 `OF_TLS_EMAIL` 作为 deprecated alias；
 - `WORKERS_DOMAIN` 继续作为 compose 内部变量；
 - `.env` 中应写最终 compose 变量，而不是要求 compose 理解所有 installer 变量；
 - installer 渲染 `.env` 后必须执行 `docker compose --env-file "$OPENFLARE_ENV_FILE" config` 验证无空值、tag 正确、host 正确。
@@ -916,7 +916,7 @@ bash install.sh --reconfigure [需要变更的 flags]
 - root 或 sudo；
 - `uname -m`；
 - 内存、磁盘；
-- 80/443 以及固定 loopback 发布端口是否空闲——plane 8787、console 8788、vrt-host `$VRT_PORT`（默认 8080）、worker-dns `$WORKERS_DNS_PORT`（默认 15353，tcp+udp）。若端口已被 openflare-all-in-one compose project 自己占用（重复安装/reconfigure），不算冲突；被其他进程或无关容器占用则 fail closed 并显示占用者。`PLANE_BIND`/`CONSOLE_BIND`/`VRT_BIND` 只改 bind 地址，不改端口；
+- 80/443 以及固定 loopback 发布端口是否空闲——plane 8787、console 8788、of-host `$OF_PORT`（默认 8080）、worker-dns `$WORKERS_DNS_PORT`（默认 15353，tcp+udp）。若端口已被 openflare-all-in-one compose project 自己占用（重复安装/reconfigure），不算冲突；被其他进程或无关容器占用则 fail closed 并显示占用者。`PLANE_BIND`/`CONSOLE_BIND`/`OF_BIND` 只改 bind 地址，不改端口；
 - git/curl/openssl/ca-certificates 是否存在；
 - 系统时钟是否明显偏移；
 - 是否能访问 GitHub/GHCR/Cloudflare API/Let’s Encrypt；
@@ -969,7 +969,7 @@ NAT/split-horizon 环境必须允许手动指定。
 
 ### 11.5 安装流程
 
-1. 参数解析和 validation（包括 `VRT_PORT`/`WORKERS_DNS_PORT`、`COMPOSE_WAIT_TIMEOUT_SECONDS`、edge post-check retry knobs、`OPENFLARE_UPDATE_CHANNEL` 等 env-only knobs 的范围检查）。
+1. 参数解析和 validation（包括 `OF_PORT`/`WORKERS_DNS_PORT`、`COMPOSE_WAIT_TIMEOUT_SECONDS`、edge post-check retry knobs、`OPENFLARE_UPDATE_CHANNEL` 等 env-only knobs 的范围检查）。
 2. 系统/Docker/network preflight。
 3. 公网 IP 探测。
 4. Cloudflare token、zone、record desired-state read-only planning、DNS Write create+delete probe、exact host/CAA/SSL mode 检查。
@@ -981,7 +981,7 @@ NAT/split-horizon 环境必须允许手动指定。
 10. 拉取镜像并记录 digest（镜像不可拉取时在任何 wildcard mutation 前失败）。
 11. 重新读取 wildcard 状态，然后才执行已确认的可选创建/修正；proxied 状态并发漂移会 fail closed。
 12. wildcard、console/api propagation probe。
-13. 启动前先定向移除已禁用功能的残留容器（`updater`/`git-runner` 关闭时；Containers 关闭时的 agent/ingress-loopback；Standalone 关闭时的 `vrt-container-runner`），然后：
+13. 启动前先定向移除已禁用功能的残留容器（`updater`/`git-runner` 关闭时；Containers 关闭时的 agent/ingress-loopback；Standalone 关闭时的 `of-container-runner`），然后：
 
     ```sh
     docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml --profile tls up -d
@@ -1003,7 +1003,7 @@ NAT/split-horizon 环境必须允许手动指定。
 - postgres healthy；
 - plane healthy；
 - `cell-init` completed successfully；
-- vrt-host healthy；
+- of-host healthy；
 - console healthy；
 - Traefik running；
 - ACME storage 已创建。
@@ -1135,7 +1135,7 @@ UI 文案只显示必要内容。
 - DNS mode；
 - Certificate mode；
 - Updater status；
-- 本地 all-in-one cell 的 tenant scale-to-zero 状态与开关。默认开启，env 合同为 `OPENFLARE_SCALE_TO_ZERO=1|0` 和 `OPENFLARE_SCALE_TO_ZERO_IDLE_MS`（默认 `600000`）；console 通过 updater job 原子写 env、重渲染 `vrt-host.toml` 并重建 runtime chain，切换期间 tenant traffic 会短暂中断。该开关不控制远端 worker node。
+- 本地 all-in-one cell 的 tenant scale-to-zero 状态与开关。默认开启，env 合同为 `OPENFLARE_SCALE_TO_ZERO=1|0` 和 `OPENFLARE_SCALE_TO_ZERO_IDLE_MS`（默认 `600000`）；console 通过 updater job 原子写 env、重渲染 `of-host.toml` 并重建 runtime chain，切换期间 tenant traffic 会短暂中断。该开关不控制远端 worker node。
 
 不要在 console 中显示 Cloudflare token 或 secrets。
 
@@ -1321,7 +1321,7 @@ plane_git_deployment_events
 单凭据不变量（single-credential invariant）：所有 `ACTIVE` installation 必须共享同一个 `(app_id, private_key_secret_ref, webhook_secret_ref)` 三元组——任何一个字段不同，该 installation 与另一行的认证就会互相矛盾。upsert 在 `SHARE ROW EXCLUSIVE` 表锁内串行检查；激活（含重新激活）一个与现役 fleet 三元组不一致的 installation 返回：
 
 ```text
-409 VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT
+409 OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT
 ```
 
 错误不泄露 secret ref。`SUSPENDED`/`REMOVED` 行可以保留历史三元组，不参与检查。轮换流程：先把其余 ACTIVE installation 挂起（`SUSPENDED`），对唯一 ACTIVE 行 upsert 新三元组，再把其余行以新三元组重新激活——直接在多 ACTIVE 行之间部分轮换会被 409 拒绝。
@@ -1348,7 +1348,7 @@ QUEUED → SUPERSEDED
 activation 基线栅栏：runner claim job（QUEUED→CLONING）时 plane 在同一原子更新里记录该 worker 当时的 `active_version_id` 作为 baseline（首次部署的 NULL 是合法基线）。到达 DEPLOYING 激活时，若 worker 当前 active version 与 baseline 不一致——即部署在途期间有人（operator 手动部署、console 操作或另一条管线）改过激活版本——激活 fail closed：
 
 ```text
-409 VRT_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED
+409 OF_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED
 ```
 
 过时的 git deployment 绝不覆盖较新的激活状态。恢复方式不是重试原 job：先检查 worker 当前激活版本是否符合预期，再通过 console Redeploy 或新的 push 发起一次明确的重新部署。

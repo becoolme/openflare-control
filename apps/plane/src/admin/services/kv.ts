@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   type AdminDeps,
   generatedId,
@@ -42,7 +42,7 @@ function kvPutEntry(input: unknown, label = 'entry'): Record<string, unknown> {
     input
   )
   if (entry.expiration !== undefined && entry.expirationTtl !== undefined) {
-    throw new VrtControlError(400, `${label}: choose expiration or expirationTtl`)
+    throw new OfControlError(400, `${label}: choose expiration or expirationTtl`)
   }
   const { value, ...options } = entry
   return { ...options, valueBase64: Buffer.from(value, 'utf8').toString('base64') }
@@ -83,7 +83,7 @@ function kvCellPayload(
         !payload.entries.length ||
         payload.entries.length > 1000
       ) {
-        throw new VrtControlError(400, 'entries must contain 1–1000 entries')
+        throw new OfControlError(400, 'entries must contain 1–1000 entries')
       }
       return {
         entries: payload.entries.map((entry, index) => kvPutEntry(entry, `entries[${index}]`)),
@@ -118,7 +118,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     const namespaceId = generatedId(randomUUID())
-    const physicalId = `vrtkv_${namespaceId}`
+    const physicalId = `ofkv_${namespaceId}`
     await requireTeam(deps, body.teamId)
     await deps.pool.query(
       `insert into plane_kv_namespaces (namespace_id, physical_id, team_id, cluster_id, title, shared_storage)
@@ -130,7 +130,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
       'select * from plane_kv_namespaces where team_id=$1 and cluster_id=$2 and title=$3',
       [body.teamId, cell, body.title]
     )
-    if (!namespace) throw new VrtControlError(409, 'KV namespace id collision; retry create')
+    if (!namespace) throw new OfControlError(409, 'KV namespace id collision; retry create')
     return c.json({ data: { namespace } }, 201)
   })
 
@@ -149,7 +149,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
           [id, cell]
         )
       ).rows[0]
-      if (!namespace) throw new VrtControlError(404, 'KV namespace not found')
+      if (!namespace) throw new OfControlError(404, 'KV namespace not found')
       const serving = await client.query(
         `select 1 from plane_workers w join plane_versions v
         on v.worker_id=w.id and v.version_id=w.active_version_id
@@ -157,7 +157,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
         [cell, id]
       )
       if (serving.rowCount)
-        throw new VrtControlError(409, 'A selected Worker version references this KV namespace')
+        throw new OfControlError(409, 'A selected Worker version references this KV namespace')
       if (namespace.shared_storage)
         await client.query(
           'insert into plane_retired_kv_namespaces(namespace_id,cluster_id,team_id) values($1,$2,$3)',
@@ -196,7 +196,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
     )
     requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     if ('tenantId' in body.payload || 'namespaceId' in body.payload) {
-      throw new VrtControlError(400, 'Scope fields are server-injected')
+      throw new OfControlError(400, 'Scope fields are server-injected')
     }
     const opId = randomUUID()
     const inserted = await deps.pool.query(
@@ -205,7 +205,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
        select $3,$2,null,ns.physical_id,$4,$5::jsonb||jsonb_build_object('tenantId',ns.team_id,'namespaceId',ns.physical_id),to_timestamp($6::double precision) from ns`,
       [id, cell, opId, body.kind, kvCellPayload(body.kind, body.payload), body.expiresAt ?? null]
     )
-    if (!inserted.rowCount) throw new VrtControlError(404, 'KV namespace not found')
+    if (!inserted.rowCount) throw new OfControlError(404, 'KV namespace not found')
     return c.json({ data: { opId, channel: 'cell' } }, 202)
   })
 
@@ -215,7 +215,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
       'select physical_id from plane_kv_namespaces where namespace_id=$1 and cluster_id=$2',
       [parse(resourceId, c.req.param('namespaceId')), c.req.param('cellId')]
     )
-    if (!ns) throw new VrtControlError(404, 'KV namespace not found')
+    if (!ns) throw new OfControlError(404, 'KV namespace not found')
     const list = await rows(
       deps,
       `select id, seq, worker_id, resource_key, kind, status, result, error, expires_at, created_at

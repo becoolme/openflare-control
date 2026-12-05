@@ -3,12 +3,12 @@ import { describe, expect, it } from 'vitest'
 import {
   renewCellPublicationIfDue,
   type SnapshotSigningContext,
-  type VrtCellTx,
-  type VrtCellWorkerView,
-  type VrtStorePublicationDetail,
+  type OfCellTx,
+  type OfCellWorkerView,
+  type OfStorePublicationDetail,
 } from '../src/index.js'
 
-const view = (): VrtCellWorkerView => ({
+const view = (): OfCellWorkerView => ({
   workerId: 'w1',
   teamId: 't1',
   name: 'hello',
@@ -33,7 +33,7 @@ function signing(): SnapshotSigningContext {
 
 const now = new Date('2026-01-01T00:30:00.000Z')
 
-function publication(over: Partial<VrtStorePublicationDetail>): VrtStorePublicationDetail {
+function publication(over: Partial<OfStorePublicationDetail>): OfStorePublicationDetail {
   return {
     id: 'p1',
     cellId: 'c1',
@@ -53,7 +53,7 @@ function publication(over: Partial<VrtStorePublicationDetail>): VrtStorePublicat
     ackedAt: null,
     ackRevision: null,
     ...over,
-  } as VrtStorePublicationDetail
+  } as OfStorePublicationDetail
 }
 
 interface recordedInput {
@@ -63,7 +63,7 @@ interface recordedInput {
   publishedBySource?: 'USER' | 'SYSTEM_RENEWAL'
 }
 
-function fakeTx(latest: VrtStorePublicationDetail | null) {
+function fakeTx(latest: OfStorePublicationDetail | null) {
   const recorded: recordedInput[] = []
   let nextRevision = 8
   const tx = {
@@ -86,7 +86,7 @@ function fakeTx(latest: VrtStorePublicationDetail | null) {
         envelopeDigest: input.envelopeDigest,
       }
     },
-  } as unknown as VrtCellTx
+  } as unknown as OfCellTx
   return { tx, recorded }
 }
 
@@ -144,7 +144,7 @@ describe('renewCellPublicationIfDue', () => {
         calls.push('allocate')
         return 8
       },
-    } as unknown as VrtCellTx
+    } as unknown as OfCellTx
     await renewCellPublicationIfDue(tx, { now, signing: signing() })
     expect(calls).toEqual(['lock', 'read', 'allocate'])
   })

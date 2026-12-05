@@ -101,7 +101,7 @@ http:
 
     tenant-ingress:
       loadBalancer:
-        # vrt-host selects the worker from the original Host header.
+        # of-host selects the worker from the original Host header.
         passHostHeader: true
         servers:
           - url: 'http://cell-router:8791'
