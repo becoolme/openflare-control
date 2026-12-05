@@ -4636,6 +4636,23 @@ test_install_lock_concurrency_and_stale_reclaim() {
     test_fail 'bash -c argv was misclassified as installer'; return 1; fi
   if [[ -r /proc/1/cmdline ]]; then
     sleep 20 & local foreign_pid=$!
+    # There is a fork/exec window in which the child still has the parent's
+    # shell argv. Wait for the child to become the clearly foreign sleep
+    # process; otherwise Linux correctly reports the transient shell shape as
+    # ambiguous and this assertion becomes scheduler-dependent.
+    local foreign_ready=0 foreign_attempt foreign_cmdline=''
+    for foreign_attempt in $(seq 1 40); do
+      foreign_cmdline=$(tr '\0' ' ' <"/proc/$foreign_pid/cmdline" 2>/dev/null || printf '')
+      if [[ $foreign_cmdline == sleep* ]]; then
+        foreign_ready=1
+        break
+      fi
+      sleep 0.025
+    done
+    assert_eq 1 "$foreign_ready" 'foreign sleep process execed before classification' || {
+      kill "$foreign_pid" 2>/dev/null || true
+      return 1
+    }
     assert_eq foreign "$(installer_lock_pid_state "$foreign_pid")" 'sleep process is foreign' || return 1
     kill "$foreign_pid" 2>/dev/null || true
   else
