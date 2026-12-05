@@ -520,9 +520,9 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
                 .optional(),
               timeout: z.number().int().min(1000).max(25000).optional(),
               waitForTimeout: z.number().int().min(0).max(5000).optional(),
-              viewport: z.record(z.unknown()).optional(),
-              screenshotOptions: z.record(z.unknown()).optional(),
-              pdfOptions: z.record(z.unknown()).optional(),
+              viewport: z.record(z.string(), z.unknown()).optional(),
+              screenshotOptions: z.record(z.string(), z.unknown()).optional(),
+              pdfOptions: z.record(z.string(), z.unknown()).optional(),
             })
             .strict()
             .refine((input) => Boolean(input.url) !== Boolean(input.html), {

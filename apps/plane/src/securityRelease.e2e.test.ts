@@ -16,6 +16,7 @@ import { createApp, type AppDeps } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -86,6 +87,7 @@ maybe('release security route inventory e2e', () => {
       adminToken: ADMIN,
       secrets: createSecretsCipher('release-security-secrets-key-00000001'),
       signing: resolvePlaneSigningKey('release-security-signing-key-00000001'),
+      metrics: testMetricsStore(),
       githubWebhookSecret: 'release-security-webhook-secret',
     }
     app = createApp(deps)
