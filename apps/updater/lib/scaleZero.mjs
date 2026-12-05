@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import {
   composeArgs,
   composeOverlaysForEnv,
+  composeProfilesForOverlays,
   ensureDaemonPathAlias,
   resolveDaemonRepoPath,
 } from './dockerCompose.mjs'
@@ -122,10 +123,16 @@ export async function performScaleZeroSwitch(job, store, options) {
     step = 'restart'
     await store.transition(job, 'RUNNING', step)
     const envNow = await readFile(envFile, 'utf8')
-    const profiles = (readEnvValue(envNow, 'COMPOSE_PROFILES') ?? '')
-      .split(',')
-      .map((p) => p.trim())
-      .filter(Boolean)
+    const overlays = composeOverlaysForEnv(envNow)
+    const profiles = [
+      ...new Set([
+        ...(readEnvValue(envNow, 'COMPOSE_PROFILES') ?? '')
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean),
+        ...composeProfilesForOverlays(overlays),
+      ]),
+    ]
     const composeEnv = {
       PATH: process.env.PATH,
       HOME: process.env.HOME,
@@ -136,7 +143,6 @@ export async function performScaleZeroSwitch(job, store, options) {
       OPENFLARE_CONFIG_ROOT: configRoot,
       COMPOSE_PROFILES: profiles.join(','),
     }
-    const overlays = composeOverlaysForEnv(envNow)
     const base = ['compose', ...composeArgs(hostRepoDir, composeFile, envFile, overlays)]
     const compose = (args) =>
       execTextImpl('docker', [...base, ...args], {

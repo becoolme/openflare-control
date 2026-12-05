@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   composeArgs,
   composeOverlaysForEnv,
+  composeProfilesForOverlays,
   OVERLAY_ENV_FLAGS,
   convergenceState,
   ensureDaemonPathAlias,
@@ -83,6 +84,11 @@ const lines = (text) =>
   text
     .split('\n')
     .map((line) => line.trim())
+    .filter(Boolean)
+const profileList = (value) =>
+  (value ?? '')
+    .split(',')
+    .map((profile) => profile.trim())
     .filter(Boolean)
 
 function pathWithin(child, parent) {
@@ -726,8 +732,12 @@ export async function performUpdate(job, store, config) {
     validateDeclaredLocations({ envText, envFile, configRoot })
     await log(`preflight: authoritative env file ${envFile}; config root ${configRoot}`)
 
-    composeEnv = controlledComposeEnvironment({ profiles: [], envFile, configRoot })
     overlays = composeOverlaysForEnv(envText)
+    const overlayProfiles = composeProfilesForOverlays(overlays)
+    const bootstrapProfiles = [
+      ...new Set([...profileList(readEnvValue(envText, 'COMPOSE_PROFILES')), ...overlayProfiles]),
+    ]
+    composeEnv = controlledComposeEnvironment({ profiles: bootstrapProfiles, envFile, configRoot })
     if (overlays.length) await log(`preflight: compose overlays ${overlays.join(', ')}`)
     compose = (args, options = {}) =>
       execTextImpl(
@@ -805,11 +815,9 @@ export async function performUpdate(job, store, config) {
     const envProfiles = readEnvValue(envText, 'COMPOSE_PROFILES')
     profiles = [
       ...new Set([
-        ...(envProfiles ?? '')
-          .split(',')
-          .map((p) => p.trim())
-          .filter(Boolean),
+        ...profileList(envProfiles),
         ...profilesForExistingServices(existingServices),
+        ...overlayProfiles,
       ]),
     ]
     composeEnv = controlledComposeEnvironment({ profiles, envFile, configRoot })
@@ -1030,11 +1038,11 @@ export async function performUpdate(job, store, config) {
 
     step = 'plan'
     await store.transition(job, 'RUNNING', step)
-    const noProfileEnv = { ...composeEnv, COMPOSE_PROFILES: '' }
+    const baseProfileEnv = { ...composeEnv, COMPOSE_PROFILES: overlayProfiles.join(',') }
     const baseServices = lines(
       (
         await compose(['config', '--services'], {
-          env: noProfileEnv,
+          env: baseProfileEnv,
           timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
         })
       ).stdout

@@ -200,6 +200,9 @@ function fixtureImage(service, tag) {
     'vrt-sql': 'sql',
     'git-runner': 'git-runner',
     'git-builder': 'git-builder',
+    'vrt-container-agent': 'container-agent',
+    'vrt-container-runner': 'container-agent',
+    'vrt-container-gateway': 'container-agent',
     'future-daemon': 'container-agent',
   }
   return `localhost:5555/openflare-${roles[service] ?? 'plane'}:${tag}`
@@ -239,6 +242,14 @@ function fixtureTagFromEnvFile(envFile) {
   } catch {
     return 'v0.7.4'
   }
+}
+
+function composeActionArgs(args) {
+  let index = 1
+  while (index < args.length && ['--project-directory', '--env-file', '-f'].includes(args[index])) {
+    index += 2
+  }
+  return args.slice(index)
 }
 
 function releaseDigestFixtureText(tag, { digestOverrides = {} } = {}) {
@@ -380,7 +391,7 @@ function makeExecMock(
       return { stdout: '', stderr: '' }
     }
     if (cmd === 'docker' && args[0] === 'compose') {
-      const rest = args.slice(7)
+      const rest = composeActionArgs(args)
       if (rest[0] === 'ps' && rest.includes('--services')) {
         return { stdout: `${currentExisting.join('\n')}\n`, stderr: '' }
       }
@@ -627,9 +638,9 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     )
   }
 
-  const composeCalls = rawComposeCalls.map((call) => call.args.slice(7))
+  const composeCalls = rawComposeCalls.map((call) => composeActionArgs(call.args))
   const serviceConfigCalls = rawComposeCalls.filter((call) => {
-    const args = call.args.slice(7)
+    const args = composeActionArgs(call.args)
     return args[0] === 'config' && args.includes('--services')
   })
   // The first service-set capture is the OLD release baseline, read with the
@@ -640,7 +651,7 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.equal(serviceConfigCalls[1].env.COMPOSE_PROFILES, '')
   assert.equal(serviceConfigCalls[2].env.COMPOSE_PROFILES, 'update,customfuture')
   const modelConfigCalls = rawComposeCalls.filter((call) => {
-    const args = call.args.slice(7)
+    const args = composeActionArgs(call.args)
     return args[0] === 'config' && args.includes('--format')
   })
   assert.ok(
@@ -712,9 +723,9 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     )
   }
   assert.equal(calls[backupIndex].timeoutMs, 120_000, 'pg_dump is bounded at ~120s')
-  const pullCall = rawComposeCalls.find((call) => call.args.slice(7)[0] === 'pull')
+  const pullCall = rawComposeCalls.find((call) => composeActionArgs(call.args)[0] === 'pull')
   assert.equal(pullCall.timeoutMs, 600_000, 'compose pull is bounded at ~600s')
-  for (const call of rawComposeCalls.filter((c) => c.args.slice(7)[0] === 'up')) {
+  for (const call of rawComposeCalls.filter((c) => composeActionArgs(c.args)[0] === 'up')) {
     assert.equal(call.timeoutMs, 300_000, 'compose up is bounded at ~300s')
   }
   for (const call of calls.filter((c) => c.cmd === 'git')) {
@@ -723,7 +734,9 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   for (const call of calls.filter((c) => c.cmd === 'node')) {
     assert.equal(call.timeoutMs, 180_000, 'reconcile execution is bounded at ~180s')
   }
-  for (const call of rawComposeCalls.filter((c) => ['config', 'ps'].includes(c.args.slice(7)[0]))) {
+  for (const call of rawComposeCalls.filter((c) =>
+    ['config', 'ps'].includes(composeActionArgs(c.args)[0])
+  )) {
     assert.equal(call.timeoutMs, 30_000, 'compose config/ps queries are bounded at ~30s')
   }
   for (const call of calls.filter(
@@ -917,7 +930,7 @@ test('a runtime health failure rolls back env, checkout, reconcile state and ver
   const rollbackComposeCalls = calls
     .slice(rollbackCheckoutIndex)
     .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
-    .map((call) => call.args.slice(7))
+    .map((call) => composeActionArgs(call.args))
   const rollbackUps = rollbackComposeCalls.filter((args) => args[0] === 'up')
   assert.equal(rollbackUps.length, 3, 'rollback uses the same control/runtime/console stages')
   assert.deepEqual(
@@ -985,7 +998,7 @@ test('a crash-looping edge service fails the rollout and triggers rollback — n
 
   const composeUps = calls
     .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
-    .map((call) => call.args.slice(7))
+    .map((call) => composeActionArgs(call.args))
     .filter((args) => args[0] === 'up')
   const runtimeUp = composeUps.find((args) => args.includes('vrt-host'))
   assert.ok(
@@ -998,7 +1011,7 @@ test('a crash-looping edge service fails the rollout and triggers rollback — n
     (call) =>
       call.cmd === 'docker' &&
       call.args[0] === 'compose' &&
-      call.args.slice(7)[0] === 'ps' &&
+      composeActionArgs(call.args)[0] === 'ps' &&
       call.args.includes('--format')
   )
   assert.ok(psBeforeFailure.length >= 3, 'convergence keeps polling through the restart window')
@@ -1359,7 +1372,10 @@ test('services removed in the target release are stopped and removed after a suc
   assert.equal(stops[0].timeoutMs, 60_000, 'container removal is deadline-bounded')
 
   const composeUps = calls.filter(
-    (call) => call.cmd === 'docker' && call.args[0] === 'compose' && call.args.slice(7)[0] === 'up'
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'compose' &&
+      composeActionArgs(call.args)[0] === 'up'
   )
   const lastUpIndex = calls.indexOf(composeUps.at(-1))
   assert.ok(
@@ -1427,7 +1443,7 @@ test('a target-only service container is stopped and removed during rollback', a
       index > rollbackCheckoutIndex &&
       call.cmd === 'docker' &&
       call.args[0] === 'compose' &&
-      call.args.slice(7)[0] === 'up'
+      composeActionArgs(call.args)[0] === 'up'
   )
   assert.ok(firstRollbackUpIndex !== -1)
   assert.ok(
@@ -1474,7 +1490,7 @@ test('a subprocess deadline expiry is a normal step failure and rollback still r
       !rollbackStarted &&
       cmd === 'docker' &&
       args[0] === 'compose' &&
-      args.slice(7)[0] === 'up' &&
+      composeActionArgs(args)[0] === 'up' &&
       args.includes('vrt-host')
     ) {
       const error = new Error(`docker ${args.join(' ')} timed out after 300000ms`)
@@ -1705,7 +1721,7 @@ test('recovery resume: same-target retry of a stranded pin converges with the ob
   // release train onto the pinned target images.
   const ups = calls
     .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
-    .map((call) => call.args.slice(7))
+    .map((call) => composeActionArgs(call.args))
     .filter((args) => args[0] === 'up')
   assert.equal(ups.length, 3, 'the staged rollout drives convergence')
   assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
@@ -1825,6 +1841,44 @@ test('a clean upgrade observes agreement between the pin and running containers'
     ),
     'the observed rollback point is honestly logged on the normal path'
   )
+})
+
+test('the Containers overlay activates its profile during initial service discovery', async () => {
+  const deployment = await makeDeployment()
+  const env = await readFile(deployment.envFile, 'utf8')
+  await writeFile(deployment.envFile, `${env}OPENFLARE_ENABLE_CONTAINERS=1\n`, { mode: 0o600 })
+
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    extraExisting: ['vrt-container-agent'],
+    serviceSetExtras: ['vrt-container-agent'],
+    psRows: healthyRows({ extraRows: [containerRow('vrt-container-agent')] }),
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const composeCalls = mock.calls.filter(
+    (call) => call.cmd === 'docker' && call.args[0] === 'compose'
+  )
+  const initialPs = composeCalls.find(
+    (call) => composeActionArgs(call.args)[0] === 'ps' && call.args.includes('--services')
+  )
+  assert.ok(initialPs, 'initial compose service discovery ran')
+  assert.equal(initialPs.env.COMPOSE_PROFILES, 'update,customfuture,containers')
+  assert.ok(
+    initialPs.args.includes('-f') &&
+      initialPs.args.some((arg) => arg.endsWith('docker-compose.all-in-one.containers.yml')),
+    'the containers overlay is present on the initial query'
+  )
+
+  const serviceConfigCalls = composeCalls.filter(
+    (call) => composeActionArgs(call.args)[0] === 'config' && call.args.includes('--services')
+  )
+  assert.equal(serviceConfigCalls[0].env.COMPOSE_PROFILES, 'update,customfuture,containers')
+  assert.equal(
+    serviceConfigCalls[1].env.COMPOSE_PROFILES,
+    'containers',
+    'the profile-less base service query still keeps the overlay-mandatory profile; empty would make the compose project invalid'
+  )
+  assert.equal(serviceConfigCalls[2].env.COMPOSE_PROFILES, 'update,customfuture,containers')
 })
 
 test('an update to a release without the Containers overlay is refused in preflight', async () => {
