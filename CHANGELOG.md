@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — 0.10.1: Containers updater bootstrap hotfix
+
+- **Fix the Containers overlay updater bootstrap deadlock.** Updaters now activate overlay-implied Compose profiles during service discovery and profile-independent compose queries, so Containers-enabled all-in-one installations pass preflight instead of failing with `vrt-host` depending on an undefined `vrt-container-agent`. Scale-to-zero and edge-mode compose operations use the same overlay-aware profile set.
+- **Document the operator-only updater bootstrap.** Because the defect exists in the already-running updater, `docs/upgrades.md` now documents how to pull and recreate only the `v0.10.1` updater image without editing the authoritative env pin, then use the normal in-panel upgrade path for the rest of the release train.
+
 ## 2026-12-05 — 0.10.0: standalone containers, private registries, scale-to-zero, release supply-chain enforcement
 
 - **Standalone long-running containers** are now end-to-end: projects and environments, strict container specs, private registry credentials, create/patch/deploy/rollback/restart APIs, domains, volumes, write-only vars/secrets, runtime status ingestion, container logs, per-environment internal DNS, container-to-Worker internal ingress, and a console experience covering the unified list, creation wizard, detail tabs, logs, variables, domains, volumes, deployments, settings, and worker-related containers. Cells advertise the capability only when the pinned runtime and opt-in all-in-one overlay are present; unsupported cells fail closed instead of pretending the feature exists.
