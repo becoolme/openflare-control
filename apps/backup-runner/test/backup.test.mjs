@@ -19,6 +19,7 @@ import {
   sweepStale,
 } from '../lib/backup.mjs'
 import { loadConfig, parseAgeRecipients } from '../lib/config.mjs'
+import { scrubUrlCredentials, uploadToS3 } from '../lib/s3.mjs'
 
 const AGE_A = 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p'
 const AGE_B = 'age1lggyhqrw2nlhcxprm67z43rta597azn8gknawjehu9d9dl0jq3yqqvfafg'
@@ -265,6 +266,57 @@ test('startup sweep drops plaintext staging dirs and tmp artifacts only', async 
     await writeFile(join(dir, 'openflare-backup-x-manual-a.tar.gz.age'), 'keep')
     await sweepStale({ backupDir: dir })
     assert.deepEqual(await readdir(dir), ['openflare-backup-x-manual-a.tar.gz.age'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('scrubUrlCredentials masks URL userinfo and leaves plain URLs alone', () => {
+  const secret = `sk_SENTINEL_${process.pid}`
+  assert.equal(
+    scrubUrlCredentials(
+      `Request cannot be constructed from a URL that includes credentials: https://AKID:${secret}@minio.example.com/b/k`
+    ),
+    'Request cannot be constructed from a URL that includes credentials: https://***@minio.example.com/b/k'
+  )
+  assert.equal(
+    scrubUrlCredentials(`pg_dump: error: postgres://u:p@ss@${secret}@db:5432/x failed`),
+    'pg_dump: error: postgres://***@db:5432/x failed'
+  )
+  assert.equal(
+    scrubUrlCredentials('see https://AKID@host and http://x:y@h2/'),
+    'see https://***@host and http://***@h2/'
+  )
+  assert.equal(
+    scrubUrlCredentials('HTTP 403 at https://s3.example.com/b/k?x=1 by a@b.example'),
+    'HTTP 403 at https://s3.example.com/b/k?x=1 by a@b.example'
+  )
+})
+
+test('an s3 upload to a userinfo endpoint fails without echoing the secret', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'backup-s3-'))
+  try {
+    const file = join(dir, 'a.tar.gz')
+    await writeFile(file, 'payload')
+    const secret = `sk_SENTINEL_${Date.now()}`
+    const error = await uploadToS3(
+      {
+        endpoint: `https://AKID:${secret}@127.0.0.1:9`,
+        bucket: 'b',
+        accessKey: 'AKID',
+        secretKey: secret,
+        region: 'auto',
+        prefix: 'p',
+      },
+      file,
+      'a.tar.gz'
+    ).then(
+      () => assert.fail('upload must fail'),
+      (e) => e
+    )
+    assert.ok(error instanceof Error)
+    assert.doesNotMatch(error.message, new RegExp(secret))
+    assert.doesNotMatch(scrubUrlCredentials(error.message), /AKID:/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

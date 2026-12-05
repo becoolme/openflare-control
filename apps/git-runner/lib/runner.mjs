@@ -417,6 +417,7 @@ export class GitRunnerService {
       const validated = await this.artifactPipeline.validateArtifact({
         recordOutput,
         job,
+        buildEnvironment,
         artifactDir: artifactRoot,
         homeDir: workspace.homeDir,
         signal: abortController.signal,

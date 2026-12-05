@@ -62,11 +62,13 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
     if (role && (read || role === 'deployer')) return
     throw new VrtControlError(403, 'Membership does not grant this operation')
   }
-  // Standalone containers: viewers read; deployers write only when the team
-  // owner enabled `allow_member_container_deploy`.
-  const containerPath = url.pathname.match(
-    /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/([a-z0-9-]+)\/containers(?:\/[^]*)?$/
-  )
+  // Standalone containers and their team registry credentials: viewers read
+  // (never the password); deployers write only when the team owner enabled
+  // `allow_member_container_deploy`.
+  const containerPath =
+    url.pathname.match(
+      /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/([a-z0-9-]+)\/containers(?:\/[^]*)?$/
+    ) ?? url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/registry-credentials(?:\/[^]*)?$/)
   if (containerPath) {
     const [grant] = await rows(
       deps,

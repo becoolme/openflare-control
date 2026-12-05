@@ -3,6 +3,7 @@
  * Backup module e2e: admin trigger serialization, pull-model claim/complete
  * lifecycle, artifact download path safety, retention prune semantics.
  */
+import { randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -316,5 +317,138 @@ maybe('backup module e2e', () => {
     expect(job.uploads).toHaveLength(2)
     expect(job.uploads[1].status).toBe('failed')
     await call('DELETE', `/api/internal/backup/jobs/${enqueued.body.data.id}`, undefined, runner)
+  })
+
+  it('rejects backup endpoints that embed credentials, a query or a fragment', async () => {
+    const dest = {
+      name: 'creds-in-url',
+      endpoint: 'https://minio.example.com',
+      bucket: 'b',
+      accessKey: 'AKIDEXAMPLE',
+      secretKey: 'endpoint-test-secret',
+    }
+    try {
+      for (const endpoint of [
+        'https://AKID:sk_SECRET@minio.example.com',
+        'https://AKID@minio.example.com',
+        'https://minio.example.com?X-Amz-Credential=sk_SECRET',
+        'https://minio.example.com#sk_SECRET',
+        'ftp://minio.example.com',
+      ]) {
+        const rejected = await call('POST', '/api/v1/backup-destinations', { ...dest, endpoint })
+        expect(rejected.status, endpoint).toBe(400)
+        expect(JSON.stringify(rejected.body)).not.toContain('sk_SECRET')
+      }
+      const created = await call('POST', '/api/v1/backup-destinations', dest)
+      expect(created.status).toBe(201)
+      const id = created.body.data.destination.id
+      const patched = await call('PATCH', `/api/v1/backup-destinations/${id}`, {
+        endpoint: 'https://AKID:sk_SECRET@minio.example.com',
+      })
+      expect(patched.status).toBe(400)
+      expect(patched.body.error.message).toMatch(/credentials/)
+      const listed = await call('GET', '/api/v1/backup-destinations')
+      expect(JSON.stringify(listed.body)).not.toContain('sk_SECRET')
+    } finally {
+      await pool.query("delete from plane_backup_destinations where name='creds-in-url'")
+    }
+  })
+
+  async function completeWithLeakyErrors(secretKey: string, accessKey: string) {
+    const created = await call('POST', '/api/v1/backup-destinations', {
+      name: 'leaky',
+      endpoint: 'https://minio.example.com',
+      bucket: 'b',
+      accessKey,
+      secretKey,
+    })
+    expect(created.status).toBe(201)
+    const leakyUrl = `https://${accessKey}:${encodeURIComponent(secretKey)}@minio.example.com/b/k`
+    const enqueued = await call('POST', '/api/internal/backup/jobs', { kind: 'manual' }, runner)
+    const claimed = await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    const jobId = claimed.body.data.job.id
+    const done = await call(
+      'POST',
+      `/api/internal/backup/jobs/${jobId}/complete`,
+      {
+        outcome: 'failed',
+        error: `pg_dump failed: secret ${secretKey} key ${accessKey} url ${leakyUrl}`,
+        uploads: [
+          {
+            destinationId: created.body.data.destination.id,
+            name: 'leaky',
+            status: 'failed',
+            error: `Request cannot be constructed from a URL that includes credentials: ${leakyUrl}`,
+          },
+          { destinationId: 'd2', name: 'other', status: 'failed', error: `raw ${secretKey}` },
+        ],
+      },
+      runner
+    )
+    expect(done.status).toBe(200)
+    return {
+      jobId,
+      cleanup: async () => {
+        await call(
+          'DELETE',
+          `/api/internal/backup/jobs/${enqueued.body.data.id}`,
+          undefined,
+          runner
+        )
+        await pool.query("delete from plane_backup_destinations where name='leaky'")
+      },
+    }
+  }
+
+  it('scrubs destination keys and URL userinfo from reported backup errors', async () => {
+    const secretKey = `sk_SENTINEL_${randomBytes(8).toString('hex')}`
+    const accessKey = `AKID${randomBytes(6).toString('hex').toUpperCase()}`
+    const { jobId, cleanup } = await completeWithLeakyErrors(secretKey, accessKey)
+    try {
+      const listed = await call('GET', '/api/v1/backups')
+      const job = listed.body.data.backups.find((b: any) => b.id === jobId)
+      expect(job.status).toBe('failed')
+      expect(job.error).toContain('***')
+      expect(job.uploads[0].error).toContain('https://***@minio.example.com/b/k')
+      const text = JSON.stringify(listed.body)
+      expect(text).not.toContain(secretKey)
+      expect(text).not.toContain(accessKey)
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it('never exposes a destination secret through backup rows or backup reads', async () => {
+    // `"`, `/`, `+` and `=` make the raw, URL-encoded, JSON-escaped and
+    // base64 forms all distinct from each other.
+    const secretKey = `sk_SENTINEL_${randomBytes(8).toString('hex')}"/+=`
+    const { jobId, cleanup } = await completeWithLeakyErrors(
+      secretKey,
+      `AKID${randomBytes(6).toString('hex').toUpperCase()}`
+    )
+    try {
+      const forms = [
+        secretKey,
+        encodeURIComponent(secretKey),
+        JSON.stringify(secretKey).slice(1, -1),
+        Buffer.from(secretKey).toString('base64'),
+      ]
+      const haystacks: string[] = []
+      const dbRows = await pool.query('select row_to_json(t)::text as j from plane_backup_jobs t')
+      haystacks.push(...dbRows.rows.map((r) => String(r.j)))
+      for (const path of [
+        '/api/v1/backups',
+        '/api/v1/backup-destinations',
+        `/api/v1/backups/${jobId}/download`,
+      ]) {
+        const res = await app.request(path, { headers: auth })
+        haystacks.push(await res.text())
+      }
+      for (const haystack of haystacks) {
+        for (const form of forms) expect(haystack).not.toContain(form)
+      }
+    } finally {
+      await cleanup()
+    }
   })
 })

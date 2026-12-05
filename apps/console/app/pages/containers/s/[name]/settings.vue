@@ -34,7 +34,17 @@ async function save() {
   const d = draft.value
   if (!d || errors.value.length) return
   const done = await action.run(
-    () => consoleApi(apiPath.value, { method: 'PATCH', body: specPayload(d, container.value?.instance) }),
+    () =>
+      consoleApi(apiPath.value, {
+        method: 'PATCH',
+        body: {
+          ...specPayload(d, container.value?.instance),
+          // An emptied picker detaches the credential (null clears it).
+          ...(container.value?.imageCredentialRef && !d.imageCredentialRef.trim()
+            ? { imageCredentialRef: null }
+            : {}),
+        },
+      }),
     { success: 'Spec saved — new deployment started' }
   )
   if (done === undefined) {
@@ -81,7 +91,7 @@ async function submitDelete() {
 <template>
   <div v-if="container && draft" style="display: flex; flex-direction: column; gap: 16px">
     <form style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="save">
-      <ContainerSpecForm v-model="draft" :volume-count="volumeCount" :current-instance="customInstance" />
+      <ContainerSpecForm v-model="draft" :volume-count="volumeCount" :current-instance="customInstance" :team-id="container?.teamId" />
       <ul v-if="submitted && errors.length" role="alert" class="nc-errs">
         <li v-for="e in errors" :key="e">{{ e }}</li>
       </ul>

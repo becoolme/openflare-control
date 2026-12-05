@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { containerInstanceLabel, type ContainerInstanceType } from '~/utils/containers'
 import { INSTANCE_PRESETS, type ContainerSpecDraft } from '~/utils/standaloneContainers'
+import {
+  REGISTRY_CREDENTIALS_PAGE,
+  registryCredentialsPath,
+  type RegistryCredential,
+} from '~/utils/registryCredentials'
 /**
  * Image + runtime spec of a standalone container: the part shared by the
  * create wizard and the Settings tab (which PATCHes it as a new deployment).
@@ -11,8 +16,10 @@ const props = withDefaults(
     volumeCount?: number
     /** Instance of an existing container whose size matches no preset. */
     currentInstance?: ContainerInstanceType | null
+    /** Owning team: its registry credentials fill the credential picker. */
+    teamId?: string | null
   }>(),
-  { volumeCount: 0, currentInstance: null }
+  { volumeCount: 0, currentInstance: null, teamId: null }
 )
 const spec = defineModel<ContainerSpecDraft>({ required: true })
 
@@ -37,6 +44,32 @@ function setPort(i: number, raw: string) {
   const n = Number(raw)
   spec.value.ports[i]!.containerPort = raw.trim() === '' || !Number.isFinite(n) ? null : n
 }
+// Registry credentials of the owning team. A failed load (older plane, no
+// read grant) falls back to typing the ref.
+const credentials = ref<RegistryCredential[] | null>(null)
+watch(
+  () => props.teamId,
+  async (team) => {
+    credentials.value = null
+    if (!team) return
+    try {
+      const res = await consoleApi<{ credentials: RegistryCredential[] }>(
+        registryCredentialsPath(team)
+      )
+      if (props.teamId === team) credentials.value = res.credentials ?? []
+    } catch {
+      credentials.value = null
+    }
+  },
+  { immediate: true }
+)
+const unknownRef = computed(() => {
+  const ref = spec.value.imageCredentialRef.trim()
+  return ref && credentials.value && !credentials.value.some((c) => c.credentialRef === ref)
+    ? ref
+    : null
+})
+
 const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Boolean))
 </script>
 
@@ -59,12 +92,28 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
       </label>
       <label class="csf-f"
         >Registry credential <span class="dim">(optional)</span>
+        <UiSelect
+          v-if="credentials"
+          v-model="spec.imageCredentialRef"
+          aria-label="Registry credential"
+        >
+          <option value="">None — public image</option>
+          <option v-for="c in credentials" :key="c.credentialRef" :value="c.credentialRef">
+            {{ c.name }} · {{ c.registry }}/{{ c.repositoryPrefix }}
+          </option>
+          <option v-if="unknownRef" :value="unknownRef">{{ unknownRef }} (not found)</option>
+        </UiSelect>
         <input
+          v-else
           v-model="spec.imageCredentialRef"
           class="inp mono"
-          placeholder="credential ref, e.g. ghcr-pull"
+          placeholder="credential ref, e.g. rc_…"
           aria-label="Registry credential"
         />
+        <span class="csf-hint"
+          >Pulls private images. The image must sit under the credential's registry and repository
+          prefix. <NuxtLink :to="REGISTRY_CREDENTIALS_PAGE">Manage credentials</NuxtLink></span
+        >
       </label>
       <div class="csf-row">
         <label class="csf-f"

@@ -41,6 +41,7 @@ maybe('standalone containers e2e', () => {
   const team = `ctr-team-${suffix}`
   const cipher = createSecretsCipher('test-secrets-cipher-key-0001')
   const resolved: string[] = []
+  const resolvedCredentials: unknown[] = []
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
 
   async function call(method: string, path: string, body?: unknown, auth = `Bearer ${TOKEN}`) {
@@ -82,8 +83,9 @@ maybe('standalone containers e2e', () => {
       signing: resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef'),
       defaultWorkerDomain: 'apps.example.test',
       resolveHostnameTxt: async () => [['txt-ok']],
-      resolveImageDigest: async (image) => {
+      resolveImageDigest: async (image, opts) => {
         resolved.push(image)
+        resolvedCredentials.push(opts?.credential)
         return image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${DIGEST}`
       },
     })
@@ -470,6 +472,128 @@ maybe('standalone containers e2e', () => {
     expect((await call('POST', `${base}/shop/restart`, undefined, `Bearer ${viewer}`)).status).toBe(
       403
     )
+  })
+
+  it('manages team registry credentials and projects them into render-inputs', async () => {
+    const creds = `/api/v1/teams/${team}/registry-credentials`
+    const bad = await call('POST', creds, {
+      name: 'ghcr',
+      registry: 'ghcr.io',
+      username: 'bot',
+      password: 'pat-1',
+      repositoryPrefix: 'acme',
+    })
+    expect(bad.status).toBe(400)
+    const hub = await call('POST', creds, {
+      name: 'hub',
+      registry: 'index.docker.io',
+      username: 'bot',
+      password: 'hub-pass',
+      repositoryPrefix: 'acme/',
+    })
+    expect(hub.status).toBe(201)
+    expect(hub.body.data.registry).toBe('docker.io')
+    const created = await call('POST', creds, {
+      name: 'ghcr',
+      registry: 'GHCR.io',
+      username: 'bot',
+      password: 'pat-1',
+      repositoryPrefix: 'acme/',
+    })
+    expect(created.status).toBe(201)
+    const ref = created.body.data.credentialRef as string
+    expect(ref).toMatch(/^rc_[0-9a-f]{24}$/)
+    expect(created.body.data).not.toHaveProperty('password')
+    expect((await call('POST', creds, { ...created.body.data, password: 'x' })).status).toBe(400)
+    const stored = await pool.query(
+      'select password from plane_registry_credentials where credential_ref=$1',
+      [ref]
+    )
+    expect(stored.rows[0].password).not.toContain('pat-1')
+
+    // Another team can neither see nor borrow the credential.
+    const otherTeam = `ctr-other-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: otherTeam, name: otherTeam })).status
+    ).toBe(201)
+    expect(
+      (await call('GET', `/api/v1/teams/${otherTeam}/registry-credentials/${ref}`)).status
+    ).toBe(404)
+    const borrow = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${otherTeam}/containers`,
+      createBody('borrow', { imageCredentialRef: ref })
+    )
+    expect(borrow.status).toBe(422)
+    expect(borrow.body.error?.code ?? borrow.body.code).toBe('VRT_REGISTRY_CREDENTIAL_NOT_FOUND')
+    expect(
+      (await call('POST', base, createBody('ghost', { imageCredentialRef: 'ghcr-pull' }))).status
+    ).toBe(422)
+
+    resolvedCredentials.length = 0
+    const priv = await call('POST', base, createBody('private', { imageCredentialRef: ref }))
+    expect(priv.status).toBe(201)
+    expect(resolvedCredentials[0]).toEqual({
+      registry: 'ghcr.io',
+      username: 'bot',
+      password: 'pat-1',
+      repositoryPrefix: 'acme/',
+    })
+
+    const before = await collectRenderInputs(pool, cell, cipher)
+    expect(before.containerRegistry?.[ref]).toEqual({
+      schema: 'vrt-container-registry-credential/v1',
+      registry: 'ghcr.io',
+      username: 'bot',
+      password: 'pat-1',
+      repositoryPrefix: 'acme/',
+      credentialRevision: 1,
+    })
+    // Unreferenced credentials never leave the plane.
+    expect(Object.keys(before.containerRegistry ?? {})).toEqual([ref])
+
+    const listed = await call('GET', creds)
+    const entry = listed.body.data.credentials.find((x: any) => x.credentialRef === ref)
+    expect(entry.usedBy).toEqual([{ kind: 'container', cellId: cell, name: 'private' }])
+    expect(JSON.stringify(listed.body)).not.toContain('pat-1')
+
+    const rotated = await call('PATCH', `${creds}/${ref}`, { password: 'pat-2' })
+    expect(rotated.status).toBe(200)
+    expect(rotated.body.data.revision).toBe(2)
+    const after = await collectRenderInputs(pool, cell, cipher)
+    expect(after.containerRegistry?.[ref]?.password).toBe('pat-2')
+    expect(after.containerRegistry?.[ref]?.credentialRevision).toBe(2)
+    expect(after.fingerprint).not.toBe(before.fingerprint)
+
+    expect((await call('DELETE', `${creds}/${ref}`)).status).toBe(409)
+    const unused = await call('DELETE', `${creds}/${hub.body.data.credentialRef}`)
+    expect(unused.status).toBe(200)
+
+    // Switching the credential re-checks ownership; clearing it releases it.
+    expect(
+      (await call('PATCH', `${base}/private`, { imageCredentialRef: 'rc_' + '0'.repeat(24) }))
+        .status
+    ).toBe(422)
+    expect((await call('PATCH', `${base}/private`, { imageCredentialRef: null })).status).toBe(200)
+    expect((await call('DELETE', `${creds}/${ref}`)).status).toBe(200)
+    expect((await collectRenderInputs(pool, cell, cipher)).containerRegistry).toBeUndefined()
+
+    const reader = await call('POST', '/api/v1/api-keys', {
+      label: `rc-read-${suffix}`,
+      scopes: ['containers:read'],
+    })
+    const readerAuth = `Bearer ${reader.body.data.key.token}`
+    expect((await call('GET', creds, undefined, readerAuth)).status).toBe(200)
+    expect(
+      (
+        await call(
+          'POST',
+          creds,
+          { name: 'x', registry: 'ghcr.io', username: 'u', password: 'p', repositoryPrefix: 'a/' },
+          readerAuth
+        )
+      ).status
+    ).toBe(403)
   })
 
   it('refuses SERVICE bindings to a container in another environment (S11)', async () => {

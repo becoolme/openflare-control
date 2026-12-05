@@ -6,8 +6,22 @@ import { hyperdriveCredentialRef } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
 import { parseTcpOrigin, type HyperdriveTcpOrigin } from './hyperdriveOrigin.js'
 
+/** One entry of the cell-global `containerRegistry` map, keyed by the
+ * team credential's `credentialRef`. */
+export interface ContainerRegistryInput {
+  schema: 'vrt-container-registry-credential/v1'
+  registry: string
+  username: string
+  password: string
+  repositoryPrefix: string
+  credentialRevision: number
+}
+
 export interface CellRenderInputs {
   fingerprint: string
+  /** Present only when a container on the cell names a registry credential,
+   * so cells and fingerprints without private images are unchanged. */
+  containerRegistry?: Record<string, ContainerRegistryInput>
   tenants: Record<
     string,
     {
@@ -283,6 +297,60 @@ export async function collectRenderInputs(
       }
     }
   }
-  const fingerprint = createHash('sha256').update(JSON.stringify(tenants)).digest('hex')
-  return { fingerprint, tenants }
+  // Registry credentials named by a container on this cell — standalone
+  // containers' active deployment or a worker's active version. The join on
+  // team_id means a container can only ever pull with its own team's
+  // credential, whatever ref string it carries.
+  const registryRows = await pool.query<{
+    credential_ref: string
+    registry: string
+    username: string
+    password: string
+    repository_prefix: string
+    revision: string | number
+  }>(
+    `with refs as (
+       select c.team_id, d.spec->>'imageCredentialRef' as ref
+         from plane_containers c join plane_container_deployments d
+           on d.deployment_id=c.active_deployment_id
+        where c.cluster_id=$1 and c.deleted_at is null
+       union
+       select w.team_id, ctr->>'imageCredentialRef'
+         from plane_workers w join plane_versions v
+           on v.worker_id=w.id and v.version_id=w.active_version_id
+         cross join lateral jsonb_array_elements(case when jsonb_typeof(v.row->'containers')='array'
+           then v.row->'containers' else '[]'::jsonb end) ctr
+        where w.cluster_id=$1 and w.runtime='VRT'
+       union
+       select w.team_id, ni->>'credentialRef'
+         from plane_workers w join plane_versions v
+           on v.worker_id=w.id and v.version_id=w.active_version_id
+         cross join lateral jsonb_array_elements(case when jsonb_typeof(v.row->'containers')='array'
+           then v.row->'containers' else '[]'::jsonb end) ctr
+         cross join lateral jsonb_array_elements(case when jsonb_typeof(ctr->'namedImages')='array'
+           then ctr->'namedImages' else '[]'::jsonb end) ni
+        where w.cluster_id=$1 and w.runtime='VRT'
+     )
+     select distinct r.credential_ref, r.registry, r.username, r.password,
+            r.repository_prefix, r.revision
+       from refs join plane_registry_credentials r
+         on r.credential_ref=refs.ref and r.team_id=refs.team_id
+      order by r.credential_ref`,
+    [cellId]
+  )
+  const containerRegistry: Record<string, ContainerRegistryInput> = Object.create(null)
+  for (const row of registryRows.rows)
+    containerRegistry[row.credential_ref] = {
+      schema: 'vrt-container-registry-credential/v1',
+      registry: row.registry,
+      username: row.username,
+      password: secrets.decrypt(row.password),
+      repositoryPrefix: row.repository_prefix,
+      credentialRevision: Number(row.revision),
+    }
+  const hasRegistry = Object.keys(containerRegistry).length > 0
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify(hasRegistry ? { tenants, containerRegistry } : tenants))
+    .digest('hex')
+  return hasRegistry ? { fingerprint, containerRegistry, tenants } : { fingerprint, tenants }
 }
