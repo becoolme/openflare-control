@@ -63,6 +63,17 @@ export function composeOverlaysForEnv(envText) {
     : [CONTAINERS_OVERLAY]
 }
 
+/** Profiles implied by the selected overlays. The containers overlay patches
+ *  the always-active vrt-host service to depend on vrt-container-agent, while
+ *  the agent itself is behind the containers profile. Compose validates that
+ *  dependency even for read-only ps/config queries, so every invocation that
+ *  includes the overlay must activate the profile — including the updater's
+ *  initial service-discovery query before it can infer profiles from existing
+ *  containers. */
+export function composeProfilesForOverlays(overlays) {
+  return overlays.includes(CONTAINERS_OVERLAY) ? ['containers'] : []
+}
+
 export function composeArgs(
   repoDir,
   composeFile = 'docker-compose.all-in-one.yml',

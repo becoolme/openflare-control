@@ -530,6 +530,60 @@ rendering and service health have been verified.
 New installations should let the installer perform this migration/reconfigure
 path rather than copying commands blindly.
 
+### Containers overlay updater bootstrap
+
+Updaters before `v0.10.1` could not upgrade a Containers-enabled all-in-one:
+their first service-discovery Compose query cleared `COMPOSE_PROFILES`, while
+`docker-compose.all-in-one.containers.yml` makes the always-active `vrt-host`
+depend on the profile-gated `vrt-container-agent`. Compose therefore failed
+before discovery with:
+
+```text
+service "vrt-host" depends on undefined service "vrt-container-agent": invalid compose project
+```
+
+That failure happens before backup, checkout, env mutation, pull or recreate,
+so no rollback is needed — but the old updater cannot repair itself. Bootstrap
+only the fixed updater image once, then use the normal in-panel update path.
+Do **not** edit the checkout or `OPENFLARE_IMAGE_TAG` manually; the exported
+variable below only overrides image interpolation for these two Compose
+commands and leaves the authoritative env pin unchanged:
+
+```sh
+cd /opt/openflare
+export OPENFLARE_IMAGE_TAG=v0.10.1
+
+overlay_args=(-f /opt/openflare/docker-compose.all-in-one.containers.yml)
+if grep -q '^OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1' /var/lib/openflare/.env; then
+  overlay_args+=(-f /opt/openflare/docker-compose.all-in-one.standalone-containers.yml)
+fi
+
+compose=(
+  docker compose
+  --project-directory /opt/openflare
+  --env-file /var/lib/openflare/.env
+  -f /opt/openflare/docker-compose.all-in-one.yml
+  "${overlay_args[@]}"
+  --profile update
+  --profile containers
+)
+
+"${compose[@]}" pull updater
+"${compose[@]}" up -d --force-recreate --no-deps updater
+unset OPENFLARE_IMAGE_TAG
+```
+
+Verify that only the updater moved forward:
+
+```sh
+docker inspect --format '{{.Config.Image}}' openflare-all-in-one-updater-1
+# ghcr.io/becoolme/openflare-updater:v0.10.1
+```
+
+Then start the upgrade to `v0.10.1` from Console → Settings. The fixed updater
+performs the normal checked-out release, env pin, pull, staged rollout,
+rollback and digest-evidence path for the rest of the train.
+
 ## Installer/update mutual exclusion
 
 The installer refuses to mutate a deployment while the updater is mutating it.
