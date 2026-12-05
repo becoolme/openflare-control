@@ -21,6 +21,7 @@ const PAGE_FOR: Record<string, string> = {
   '/hyperdrive': 'hyperdrive/index.vue',
   '/usage': 'usage.vue',
   '/cells': 'cells.vue',
+  '/hosts': 'hosts.vue',
   '/backups': 'backups.vue',
   '/api-keys': 'api-keys.vue',
   '/settings': 'settings.vue',
@@ -47,6 +48,7 @@ describe('navigation targets', () => {
     for (const file of [
       'index.vue',
       'deployments.vue',
+      'metrics.vue',
       'logs.vue',
       'variables.vue',
       'domains.vue',

@@ -16,6 +16,7 @@ const tabs = computed(() =>
   [
     { label: 'Overview', name: 'containers-s-name', path: '' },
     { label: 'Deployments', name: 'containers-s-name-deployments', path: '/deployments' },
+    { label: 'Metrics', name: 'containers-s-name-metrics', path: '/metrics' },
     { label: 'Logs', name: 'containers-s-name-logs', path: '/logs' },
     { label: 'Variables', name: 'containers-s-name-variables', path: '/variables' },
     { label: 'Domains', name: 'containers-s-name-domains', path: '/domains' },
