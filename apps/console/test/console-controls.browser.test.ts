@@ -14,6 +14,11 @@ function consoleRoutes(namespace: string) {
     '/workers/[name]': '/workers/shop',
     '/durable-objects/[class]': '/durable-objects/Cart',
     '/containers/[class]': '/containers/Cart',
+    // standalone container + project pages render their not-found /
+    // unsupported states until the plane serves them; the controls still
+    // have to be the console's own
+    '/containers/s/[name]': '/containers/s/web',
+    '/projects/[project]': '/projects/shop',
     '/r2/[bucket]': '/r2/design-test',
     '/kv/[namespace]': '/kv/' + namespace,
     '/d1/[db]': '/d1/shop-db',
@@ -28,11 +33,12 @@ function consoleRoutes(namespace: string) {
     path = path.replace(/\/index$/, '').replace('/[[...path]]', '') || '/'
     for (const [pattern, example] of Object.entries(values)) path = path.replace(pattern, example)
     expect(path, 'Seed a catalog record for this route').not.toContain('[')
-    const query = path.startsWith('/workers/shop')
-      ? '?team=design'
-      : ['/workflows/shop-flow', '/durable-objects/Cart', '/containers/Cart'].includes(path)
-        ? '?workerId=design:shop'
-        : ''
+    const query =
+      path.startsWith('/workers/shop') || path.startsWith('/containers/s/web')
+        ? '?team=design'
+        : ['/workflows/shop-flow', '/durable-objects/Cart', '/containers/Cart'].includes(path)
+          ? '?workerId=design:shop'
+          : ''
     paths.add(path + query)
   }
   return paths

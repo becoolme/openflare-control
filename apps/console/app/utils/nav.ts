@@ -10,8 +10,8 @@ export interface NavItem {
   /** Undefined when the design has no page for this section yet. */
   to?: RouteLocationRaw
   /** Shown only when the active cell reports this capability as enabled
-   *  (an opt-in runtime feature such as containers). */
-  requires?: string
+   *  (an opt-in runtime feature such as containers); a list means any of them. */
+  requires?: string | readonly string[]
 }
 
 export interface NavGroup {
@@ -29,11 +29,21 @@ export interface Crumb {
  *  live by the SideNav component, not hardcoded here. */
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
+    items: [
+      { key: 'Projects', label: 'Projects', to: '/projects', requires: 'standaloneContainers' },
+    ],
+  },
+  {
     heading: 'Compute',
     items: [
       { key: 'Workers', label: 'Workers', to: '/workers' },
       { key: 'Workflows', label: 'Workflows', to: '/workflows' },
-      { key: 'Containers', label: 'Containers', to: '/containers', requires: 'containers' },
+      {
+        key: 'Containers',
+        label: 'Containers',
+        to: '/containers',
+        requires: ['containers', 'standaloneContainers'],
+      },
     ],
   },
   {

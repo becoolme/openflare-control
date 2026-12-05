@@ -1,0 +1,120 @@
+<script setup lang="ts">
+import { presetFor, specDraftFrom, specErrors, specPayload, type ContainerSpecDraft, type StandaloneVolume } from '~/utils/standaloneContainers'
+definePageMeta({
+  nav: 'Containers',
+  crumbs: (r) => [{ label: 'containers', to: '/containers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/containers/s/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
+})
+const route = useRoute()
+const router = useRouter()
+const name = computed(() => String((route.params as { name?: string }).name))
+const { detail, apiPath, refresh } = useStandaloneContainer(name)
+const action = useAction()
+const container = computed(() => detail.value?.container ?? null)
+
+const draft = ref<ContainerSpecDraft | null>(null)
+watch(container, (c) => { if (c && !draft.value) draft.value = specDraftFrom(c) }, { immediate: true })
+const customInstance = computed(() => (container.value && !presetFor(container.value.instance) ? container.value.instance : null))
+
+const volumeCount = ref(0)
+watch(apiPath, async (path) => {
+  if (!path) return
+  try {
+    volumeCount.value = ((await consoleApi<{ volumes: StandaloneVolume[] }>(`${path}/volumes`)).volumes ?? []).length
+  } catch {
+    volumeCount.value = 0
+  }
+}, { immediate: true })
+
+const submitted = ref(false)
+const errors = computed(() => (draft.value ? specErrors(draft.value, volumeCount.value) : []))
+const saveError = ref<string | null>(null)
+async function save() {
+  submitted.value = true
+  saveError.value = null
+  const d = draft.value
+  if (!d || errors.value.length) return
+  const done = await action.run(
+    () => consoleApi(apiPath.value, { method: 'PATCH', body: specPayload(d, container.value?.instance) }),
+    { success: 'Spec saved — new deployment started' }
+  )
+  if (done === undefined) {
+    saveError.value = action.error.value
+    return
+  }
+  submitted.value = false
+  await refresh()
+  if (container.value) draft.value = specDraftFrom(container.value)
+}
+function reset() {
+  if (container.value) draft.value = specDraftFrom(container.value)
+  submitted.value = false
+}
+
+async function restart() {
+  const done = await action.run(() => consoleApi(`${apiPath.value}/restart`, { method: 'POST' }), { success: 'Restart requested' })
+  if (done !== undefined) await refresh()
+}
+
+const deleteOpen = ref(false)
+const purgeVolumes = ref(false)
+const confirmText = ref('')
+const deleteReady = computed(() => !purgeVolumes.value || confirmText.value === container.value?.name)
+function openDelete() {
+  purgeVolumes.value = false
+  confirmText.value = ''
+  deleteOpen.value = true
+}
+async function submitDelete() {
+  const c = container.value
+  if (!c || !deleteReady.value) return
+  const done = await action.run(
+    () => consoleApi(`${apiPath.value}${purgeVolumes.value ? '?purgeVolumes=1' : ''}`, { method: 'DELETE' }),
+    { success: `container ${c.name} deleted${purgeVolumes.value ? ' with its volumes' : ''}` }
+  )
+  if (done !== undefined) {
+    deleteOpen.value = false
+    void router.push('/containers')
+  }
+}
+</script>
+
+<template>
+  <div v-if="container && draft" style="display: flex; flex-direction: column; gap: 16px">
+    <form style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="save">
+      <ContainerSpecForm v-model="draft" :volume-count="volumeCount" :current-instance="customInstance" />
+      <ul v-if="submitted && errors.length" role="alert" class="nc-errs">
+        <li v-for="e in errors" :key="e">{{ e }}</li>
+      </ul>
+      <p v-if="saveError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ saveError }}</p>
+      <div style="display: flex; gap: 8px; justify-content: flex-end">
+        <UiButton variant="secondary" type="button" @click="reset">Reset</UiButton>
+        <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Saving…' : 'Save and deploy' }}</UiButton>
+      </div>
+    </form>
+
+    <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px">
+      <div><div class="sec-t" style="font-size: 14px">Restart</div><div class="muted" style="font-size: 12.5px">Replace every replica with the current deployment.</div></div>
+      <UiButton variant="secondary" :disabled="action.pending.value" @click="restart"><UiIcon name="redo" :size="13" />Restart</UiButton>
+    </section>
+
+    <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-color: var(--err)">
+      <div><div class="sec-t" style="font-size: 14px">Delete container</div><div class="muted" style="font-size: 12.5px">Stops it and removes its domains, variables and secrets. Volumes are kept unless you purge them.</div></div>
+      <UiButton variant="primary" style="background: var(--err)" @click="openDelete"><UiIcon name="trash" :size="13" />Delete</UiButton>
+    </section>
+
+    <UiDialog :open="deleteOpen" label="Delete container" width="440px" alert @close="deleteOpen = false">
+      <template #title>Delete {{ container.name }}?</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">The container, its deployments, domains, variables and secrets are removed. This cannot be undone.</p>
+        <label class="csf-check"><input v-model="purgeVolumes" type="checkbox" aria-label="Also purge volumes" /> <span>Also <b>purge volumes</b> — their data is erased permanently</span></label>
+        <label v-if="purgeVolumes" class="csf-f">Type <span class="mono">{{ container.name }}</span> to confirm
+          <input v-model="confirmText" class="inp mono" aria-label="Confirm container name" autocomplete="off" />
+        </label>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="deleteOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || !deleteReady" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : purgeVolumes ? 'Delete and purge' : 'Delete container' }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
+  </div>
+</template>
