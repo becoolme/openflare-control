@@ -4595,7 +4595,7 @@ wait_for_post_exec_ready() {
   # failure at the call site, never an implicit pass.
   local ready_file=$1 pid=$2
   local attempt line
-  for attempt in {1..200}; do
+  for ((attempt = 0; attempt < 200; attempt++)); do
     line=''
     if [[ -e $ready_file ]]; then
       IFS= read -r line <"$ready_file" 2>/dev/null || true
