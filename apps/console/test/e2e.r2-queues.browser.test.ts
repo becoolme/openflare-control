@@ -58,6 +58,12 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       })
       return { status: 'DONE', result: { key: p.key } }
     },
+    R2_HEAD: (op: CellOp): OpReply => {
+      const key = String(op.payload.key)
+      const o = bucketOf(op).get(key)
+      if (!o) return { status: 'DONE', result: { found: false } }
+      return { status: 'DONE', result: { found: true, object: describeObj(key, o) } }
+    },
     R2_GET: (op: CellOp): OpReply => {
       const key = String(op.payload.key)
       const o = bucketOf(op).get(key)
@@ -537,6 +543,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect
       .poll(() => viewer.getByLabel('Text preview').textContent())
       .toBe('hello from a file')
+    // metadata comes from R2_HEAD; the body is fetched separately for the preview
+    await cell.waitFor((o) => o.kind === 'R2_HEAD' && o.payload.key === 'hello.txt')
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       viewer.getByRole('button', { name: 'Download' }).click(),
@@ -648,7 +656,11 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await page.getByRole('button', { name: 'Delete bucket', exact: true }).click()
     const confirm = page.getByRole('alertdialog')
     await expect.poll(() => confirm.textContent()).toContain(`Delete ${objBucket}?`)
-    await confirm.getByRole('button', { name: 'Delete bucket', exact: true }).click()
+    // the bucket name must be typed before the destructive button arms
+    const confirmBucket = confirm.getByRole('button', { name: 'Delete bucket', exact: true })
+    expect(await confirmBucket.isDisabled()).toBe(true)
+    await confirm.getByLabel('Bucket name').fill(objBucket)
+    await confirmBucket.click()
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe('/r2')
     await expect.poll(() => toast(page, 'Bucket deleted').isVisible(), T).toBe(true)
     expect(await bucketRow(objBucket)).toBeUndefined()

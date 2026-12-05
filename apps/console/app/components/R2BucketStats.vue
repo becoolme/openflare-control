@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import type { R2StatsInfo } from '~/composables/useConsoleApi'
-const props = defineProps<{ cell: string; bucket: string }>()
+const props = defineProps<{
+  cell: string
+  bucket: string
+  /** Epoch ms of the last object write/delete made from the page. A sample
+   *  taken before it no longer reflects the bucket. */
+  changedAt?: number
+}>()
 const path = computed(
   () =>
     '/api/v1/cells/' +
@@ -26,6 +32,12 @@ async function load(scan: boolean) {
   }
 }
 onMounted(() => load(false))
+const outdated = computed(
+  () =>
+    !!props.changedAt &&
+    !!stats.value?.sampledAt &&
+    Date.parse(stats.value.sampledAt) < props.changedAt
+)
 </script>
 
 <template>
@@ -46,6 +58,9 @@ onMounted(() => load(false))
         <time :datetime="stats.sampledAt">{{ new Date(stats.sampledAt).toLocaleString() }}</time>
         <UiBadge v-if="stats.stale" tone="warn">Stale</UiBadge>
       </p>
+      <p v-if="outdated && !busy" role="status" class="pnl-note"
+        >Objects changed since this sample — scan the bucket to update it.</p
+      >
       <p v-else class="pnl-empty">No sample yet</p>
       <p v-if="stats.pending" role="status" class="pnl-note">Scan pending on cell</p>
       <p class="pnl-note"
