@@ -438,6 +438,14 @@ preflight_containers() {
   if [[ $OPENFLARE_CONTAINER_RUNTIME == runsc && $runtimes != *'--network=host'* ]]; then
     die_unavailable 'E_CONTAINERS_RUNTIME' "Docker's runsc runtime must be registered with '--network=host' so tenant containers share the interceptor sidecar network namespace; reinstall it with 'runsc install -- --network=host', then reload docker"
   fi
+  # Standalone containers pick their own runtime (runsc by default even when
+  # the Containers dev runtime is runc), so it must be registered too.
+  if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
+    local standalone_runtime=${OPENFLARE_STANDALONE_RUNTIME:-runsc}
+    if [[ $runtimes != *"\"$standalone_runtime\""* ]]; then
+      die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$standalone_runtime' runtime registered for Standalone containers; install gVisor, run 'runsc install -- --network=host', then 'systemctl reload docker' (or pass --standalone-runtime runc on a single-owner host)"
+    fi
+  fi
   local socket=${INSTALLER_DOCKER_SOCKET_PATH:-/var/run/docker.sock}
   [[ -S $socket ]] || \
     die_unavailable 'E_CONTAINERS_DOCKER_SOCKET' "Containers needs the local Docker socket at $socket"

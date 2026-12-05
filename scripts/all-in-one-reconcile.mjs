@@ -42,6 +42,8 @@ const COMPOSE_FILE = 'docker-compose.all-in-one.yml'
 // Opt-in overlay; must accompany every compose call while the env file sets
 // OPENFLARE_ENABLE_CONTAINERS=1 (it moves the cell services to the host netns).
 const CONTAINERS_OVERLAY = 'docker-compose.all-in-one.containers.yml'
+// Layered after it when OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 as well.
+const STANDALONE_CONTAINERS_OVERLAY = 'docker-compose.all-in-one.standalone-containers.yml'
 const GENERATED_CONFIG_BACKUP_LIMIT = 2 * 1024 * 1024
 
 const SECRET_KEY_PATTERN = /(?:TOKEN|SECRET|PASSWORD|PRIVATE_KEY)/
@@ -597,9 +599,11 @@ export function extractReconcileConfig({ values, envFile, configRoot, targetVers
     trustedIps,
     edgeMode: envValue(values, 'OPENFLARE_CLOUDFLARE_EDGE_MODE'),
     profiles,
-    overlays: ['1', 'true'].includes(envValue(values, 'OPENFLARE_ENABLE_CONTAINERS') ?? '')
-      ? [CONTAINERS_OVERLAY]
-      : [],
+    overlays: !['1', 'true'].includes(envValue(values, 'OPENFLARE_ENABLE_CONTAINERS') ?? '')
+      ? []
+      : ['1', 'true'].includes(envValue(values, 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS') ?? '')
+        ? [CONTAINERS_OVERLAY, STANDALONE_CONTAINERS_OVERLAY]
+        : [CONTAINERS_OVERLAY],
   }
   validateTemplateInputs(input)
   input.tenantExclusions = tenantHostExclusions(input)

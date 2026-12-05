@@ -19,6 +19,10 @@ import {
   containersSettings,
   renderContainersCellController,
   renderContainersVrtHost,
+  renderStandaloneCellController,
+  STANDALONE_DELIVERY_DIR,
+  STANDALONE_RUNTIME_DIR,
+  standaloneSettings,
   validDigestImageReference,
 } from '../../deploy/docker/all-in-one/containers-config.mjs'
 
@@ -285,3 +289,170 @@ test(
     assert.equal(model.services['vrt-ingress-loopback'].network_mode, 'host')
   }
 )
+
+// ---- standalone containers ---------------------------------------------------
+
+const STANDALONE_OVERLAY = 'docker-compose.all-in-one.standalone-containers.yml'
+
+test('disabled Standalone leaves cell-controller.toml byte-identical', () => {
+  for (const flag of [undefined, '', '0', 'false']) {
+    const env = { ...enabledEnv, OPENFLARE_ENABLE_STANDALONE_CONTAINERS: flag }
+    const settings = standaloneSettings(env)
+    assert.deepEqual(settings, { enabled: false })
+    assert.equal(
+      renderStandaloneCellController(cellControllerTemplate, settings),
+      cellControllerTemplate
+    )
+  }
+})
+
+test('enabled Standalone renders the [standalone] delivery dir', () => {
+  const settings = standaloneSettings({
+    ...enabledEnv,
+    OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1',
+  })
+  assert.deepEqual(settings, {
+    enabled: true,
+    deliveryDir: STANDALONE_DELIVERY_DIR,
+    runtimeDir: STANDALONE_RUNTIME_DIR,
+  })
+  const containers = containersSettings(enabledEnv)
+  const text = renderStandaloneCellController(
+    renderContainersCellController(cellControllerTemplate, containers),
+    settings
+  )
+  const rendered = parseToml(fillPlaceholders(text))
+  assert.equal(rendered.containers, true)
+  assert.deepEqual({ ...rendered.standalone }, { dir: '/run/openflare/standalone' })
+  // Every pre-existing table survives untouched.
+  const base = parseToml(fillPlaceholders(cellControllerTemplate))
+  for (const key of Object.keys(base)) assert.deepEqual(rendered[key], base[key], key)
+  assert.throws(
+    () => renderStandaloneCellController(text, settings),
+    /already contains a \[standalone\] table/
+  )
+})
+
+test('Standalone requires Containers and a boolean flag', () => {
+  assert.throws(
+    () => standaloneSettings({ OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1' }),
+    /requires OPENFLARE_ENABLE_CONTAINERS=1/
+  )
+  assert.throws(
+    () => standaloneSettings({ ...enabledEnv, OPENFLARE_ENABLE_STANDALONE_CONTAINERS: 'yes' }),
+    /must be 0\/1\/true\/false/
+  )
+})
+
+function standaloneEnv(extra = []) {
+  return writeEnv([
+    'OPENFLARE_ENABLE_CONTAINERS=1',
+    'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1',
+    `VRT_CONTAINER_INTERCEPTOR_IMAGE=${INTERCEPTOR}`,
+    'VRT_DOCKER_SOCKET_GID=998',
+    ...extra,
+  ])
+}
+
+test(
+  'Standalone overlay confines docker.sock and NET_ADMIN to the agent and runner',
+  { skip: skipCompose },
+  () => {
+    const result = composeConfig(
+      standaloneEnv(),
+      [BASE, OVERLAY, STANDALONE_OVERLAY],
+      ['tls', 'containers']
+    )
+    assert.equal(result.status, 0, result.stderr)
+    const model = JSON.parse(result.stdout)
+    const runner = model.services['vrt-container-runner']
+    assert.ok(runner, 'runner service present')
+    assert.equal(
+      runner.image,
+      model.services['vrt-container-agent'].image,
+      'ships in the agent image'
+    )
+    assert.equal(runner.network_mode, 'host')
+    assert.deepEqual(runner.cap_add, ['NET_ADMIN'])
+    assert.deepEqual(runner.group_add, ['998'])
+    assert.equal(runner.read_only, true)
+    assert.equal(runner.user, '10001:10001')
+    assert.deepEqual(runner.ports ?? [], [], 'runner publishes no host port')
+    assert.equal(runner.environment.VRT_STANDALONE_RUNTIME, 'runsc')
+    const script = runner.command.join('\n')
+    assert.match(script, /exec \/usr\/local\/bin\/vrt-container-runner/)
+    assert.match(script, /--assignment-dir \/run\/openflare\/standalone/)
+    assert.match(script, /--runtime-dir \/run\/openflare\/containers/)
+    assert.match(script, /--render-inputs-dir \/run\/vrt\/render-inputs/)
+    assert.match(script, /runc\) set -- --allow-runc-single-owner/)
+
+    const mounts = (name) =>
+      Object.fromEntries(
+        (model.services[name].volumes ?? []).map((v) => [
+          v.target,
+          { source: v.source, ro: !!v.read_only },
+        ])
+      )
+    const runnerMounts = mounts('vrt-container-runner')
+    assert.deepEqual(runnerMounts['/run/openflare/standalone'], {
+      source: 'cell-standalone',
+      ro: false,
+    })
+    assert.deepEqual(runnerMounts['/run/openflare/containers'], {
+      source: 'cell-standalone-sockets',
+      ro: false,
+    })
+    assert.deepEqual(
+      runnerMounts['/run/vrt'],
+      { source: 'cell-run', ro: true },
+      'render-inputs read-only'
+    )
+    assert.deepEqual(mounts('vrt-host')['/run/openflare/containers'], {
+      source: 'cell-standalone-sockets',
+      ro: true,
+    })
+    assert.deepEqual(mounts('cell-controller')['/run/openflare/standalone'], {
+      source: 'cell-standalone',
+      ro: false,
+    })
+    assert.equal(
+      model.services['cell-init'].environment.OPENFLARE_ENABLE_STANDALONE_CONTAINERS,
+      '1'
+    )
+
+    for (const [name, service] of Object.entries(model.services)) {
+      if (name === 'vrt-container-agent' || name === 'vrt-container-runner') continue
+      const hasSocket = (service.volumes ?? []).some((v) => v.source === '/var/run/docker.sock')
+      assert.equal(hasSocket, false, `${name} must not mount the docker socket`)
+      assert.equal(
+        (service.cap_add ?? []).includes('NET_ADMIN'),
+        false,
+        `${name} must not hold NET_ADMIN`
+      )
+      if (name !== 'vrt-container-runner') {
+        const sockets = (service.volumes ?? []).find((v) => v.source === 'cell-standalone-sockets')
+        if (sockets && name !== 'cell-init')
+          assert.equal(sockets.read_only, true, `${name} sockets ro`)
+      }
+    }
+  }
+)
+
+test('Standalone overlay honours the single-owner runc opt-in', { skip: skipCompose }, () => {
+  const result = composeConfig(
+    standaloneEnv(['VRT_STANDALONE_RUNTIME=runc']),
+    [BASE, OVERLAY, STANDALONE_OVERLAY],
+    ['tls', 'containers']
+  )
+  assert.equal(result.status, 0, result.stderr)
+  const model = JSON.parse(result.stdout)
+  assert.equal(model.services['vrt-container-runner'].environment.VRT_STANDALONE_RUNTIME, 'runc')
+})
+
+test('Containers overlay alone has no standalone runner', { skip: skipCompose }, () => {
+  const result = composeConfig(standaloneEnv(), [BASE, OVERLAY], ['tls', 'containers'])
+  assert.equal(result.status, 0, result.stderr)
+  const model = JSON.parse(result.stdout)
+  assert.equal(model.services['vrt-container-runner'], undefined)
+  assert.equal(model.volumes?.['cell-standalone'], undefined)
+})

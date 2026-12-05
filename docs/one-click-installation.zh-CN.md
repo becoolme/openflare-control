@@ -796,6 +796,24 @@ installer 输入名与 `.env`/compose 持久化 key **不同名**。compose 只�
 
 preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `runsc`，且必须带 `--network=host` runtimeArgs）、宿主机 9090/9091/9493/9494/9495/19543/18080 端口被占用，或 ufw 启用但未放行 `ufw allow from 172.31.42.0/24 to any port 18080 proto tcp` 时拒绝继续。网络取舍（vrt-host/cell-controller/vrt-provider 进入宿主机网络命名空间）见 overlay 文件头注释。
 
+#### Standalone containers（opt-in，依赖 Containers）输入 → 持久化 key
+
+`--enable-standalone-containers` 在 Containers cell 运行时之上打开 Standalone 常驻容器（自带域名的长期服务）。它**必须**与 `--enable-containers` 同时启用，否则 validation 以 `E_CONTAINERS_INPUT` 拒绝（“requires --enable-containers”）。关闭时（默认）`.env` 不写入下表任何 key，compose 模型与未启用前逐字节一致。启用后 installer、updater、reconcile hook 都会在 containers overlay **之后**再叠加 `docker-compose.all-in-one.standalone-containers.yml`（复用 `containers` profile，不新增 profile）。
+
+| installer 输入 / flag                                                       | 持久化 `.env` key                        | 默认值/取值                                                                                 |
+| --------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                     |
+| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                     | `VRT_STANDALONE_RUNTIME`                 | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱） |
+
+overlay 内容与权限边界：
+
+- 新增 `vrt-container-runner`（与 `vrt-container-agent` 同一镜像，uid/gid 10001，宿主机网络命名空间，只读 rootfs）。**只有** agent 和 runner 挂载 `/var/run/docker.sock` 并持有 `NET_ADMIN`；runner 不开 TCP 监听、不发布任何宿主机端口。
+- 投递目录 `/run/openflare/standalone`（`cell-standalone` volume，0700）由 cell-controller 写 `assignment.json`、runner 写 `status.json`；cell-init 仅在启用时给 `cell-controller.toml` 追加 `[standalone] dir = "/run/openflare/standalone"`，cell-controller 据此上报 `capabilities.standaloneContainers`。
+- 运行时目录 `/run/openflare/containers`（`cell-standalone-sockets` volume，0750）存放 runner 创建的每端口 unix socket，以只读方式挂进 vrt-host（与 vrt-host 默认 `runtime_dir` 一致，两者同为 VRT_UID:VRT_GID，组可读）。
+- runner 只读挂载 `cell-run`（`/run/vrt/render-inputs`）读取容器 secret 与 registry 凭据。
+
+preflight 在启用时额外要求 dockerd 已注册 Standalone 所选 runtime（即使 Containers 本身用 `runc` dev 模式，默认的 `runsc` 也必须注册）。`--reconfigure`、edge-mode 切换与 updater 升级都从 `.env` 读取该开关并保持叠加；updater 在目标 release 缺少 standalone overlay 时于 preflight 拒绝升级（不动 checkout）。关闭 Standalone 时 installer 定向移除残留的 `vrt-container-runner` 容器。
+
 兼容性要求：
 
 - 保留现有 `VRT_TLS_EMAIL` 作为 deprecated alias；
@@ -952,7 +970,7 @@ NAT/split-horizon 环境必须允许手动指定。
 9. 渲染 Traefik static/dynamic config。
 10. 运行 `docker compose --env-file /var/lib/openflare/.env config` 静态验证。
 11. 拉取镜像并记录 digest。
-12. 启动前先定向移除已禁用功能的残留容器（`updater`/`git-runner` 关闭时），然后：
+12. 启动前先定向移除已禁用功能的残留容器（`updater`/`git-runner` 关闭时；Containers 关闭时的 agent/ingress-loopback；Standalone 关闭时的 `vrt-container-runner`），然后：
 
     ```sh
     docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml --profile tls up -d

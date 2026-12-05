@@ -22,6 +22,9 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
   'git-runner',
   // Present only with the opt-in Containers overlay (OPENFLARE_ENABLE_CONTAINERS).
   'vrt-container-agent',
+  // Present only with the opt-in Standalone containers overlay
+  // (OPENFLARE_ENABLE_STANDALONE_CONTAINERS).
+  'vrt-container-runner',
 ])
 
 // Opt-in overlays layered over the base compose file. The env file is the
@@ -29,10 +32,29 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
 // OPENFLARE_ENABLE_CONTAINERS=1 and every compose call must include the
 // containers overlay, or compose would move vrt-host back onto the bridge.
 export const CONTAINERS_OVERLAY = 'docker-compose.all-in-one.containers.yml'
+// Layered after the containers overlay (never on its own) when the install
+// also carries OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1.
+export const STANDALONE_CONTAINERS_OVERLAY = 'docker-compose.all-in-one.standalone-containers.yml'
+
+// The flag each overlay is enabled by, for operator-facing errors.
+export const OVERLAY_ENV_FLAGS = Object.freeze({
+  [CONTAINERS_OVERLAY]: { flag: 'OPENFLARE_ENABLE_CONTAINERS', feature: 'Containers' },
+  [STANDALONE_CONTAINERS_OVERLAY]: {
+    flag: 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS',
+    feature: 'Standalone containers',
+  },
+})
+
+function envFlagEnabled(envText, key) {
+  const flag = (readEnvValue(envText ?? '', key) ?? '').trim()
+  return flag === '1' || flag === 'true'
+}
 
 export function composeOverlaysForEnv(envText) {
-  const flag = (readEnvValue(envText ?? '', 'OPENFLARE_ENABLE_CONTAINERS') ?? '').trim()
-  return flag === '1' || flag === 'true' ? [CONTAINERS_OVERLAY] : []
+  if (!envFlagEnabled(envText, 'OPENFLARE_ENABLE_CONTAINERS')) return []
+  return envFlagEnabled(envText, 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS')
+    ? [CONTAINERS_OVERLAY, STANDALONE_CONTAINERS_OVERLAY]
+    : [CONTAINERS_OVERLAY]
 }
 
 export function composeArgs(

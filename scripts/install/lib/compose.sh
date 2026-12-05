@@ -57,7 +57,14 @@ compose_command() {
     local overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
     [[ -f $overlay ]] || \
       die_input 'E_COMPOSE_CONFIG' "release $OPENFLARE_VERSION has no Containers overlay ($overlay); choose a newer release or drop --enable-containers"
-    cmd+=(-f "$overlay" --profile containers)
+    cmd+=(-f "$overlay")
+    if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
+      local standalone_overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
+      [[ -f $standalone_overlay ]] || \
+        die_input 'E_COMPOSE_CONFIG' "release $OPENFLARE_VERSION has no Standalone containers overlay ($standalone_overlay); choose a newer release or drop --enable-standalone-containers"
+      cmd+=(-f "$standalone_overlay")
+    fi
+    cmd+=(--profile containers)
   fi
   cmd+=(--profile tls)
 
@@ -248,8 +255,9 @@ compose_remove_disabled_feature_services_or_die() {
     # with the plane's 127.0.0.1:8787 in the host netns). Its profile is
     # inactive, so compose up would leave the stale container behind.
     disabled+=(plane-loopback)
+    [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]] || disabled+=(vrt-container-runner)
   else
-    disabled+=(vrt-container-agent vrt-ingress-loopback)
+    disabled+=(vrt-container-agent vrt-ingress-loopback vrt-container-runner)
   fi
   ((${#disabled[@]} > 0)) || return 0
 

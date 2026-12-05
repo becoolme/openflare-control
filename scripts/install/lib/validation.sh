@@ -538,6 +538,15 @@ validate_digest_image_reference() {
 
 validate_containers_inputs_or_die() {
   validate_bool_or_die OPENFLARE_ENABLE_CONTAINERS "$OPENFLARE_ENABLE_CONTAINERS"
+  validate_bool_or_die OPENFLARE_ENABLE_STANDALONE_CONTAINERS "${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}"
+  if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
+    [[ $OPENFLARE_ENABLE_CONTAINERS == 1 ]] || \
+      die_input 'E_CONTAINERS_INPUT' '--enable-standalone-containers requires --enable-containers (Standalone runs on the Containers cell runtime); add --enable-containers or drop --enable-standalone-containers'
+    case ${OPENFLARE_STANDALONE_RUNTIME:-runsc} in
+      runsc|runc) ;;
+      *) die_input 'E_CONTAINERS_INPUT' 'OPENFLARE_STANDALONE_RUNTIME must be runsc or runc' ;;
+    esac
+  fi
   [[ $OPENFLARE_ENABLE_CONTAINERS == 1 ]] || return 0
   validate_bool_or_die OPENFLARE_CONTAINER_ALLOW_RUNC_DEV "$OPENFLARE_CONTAINER_ALLOW_RUNC_DEV"
   validate_digest_image_reference "$OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE" || \
