@@ -4,6 +4,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import DoAlarmsView from '~/components/DoAlarmsView.vue'
+import { reportedAlarms } from '~/utils/durableObjects'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
 import Skeleton from '~/components/ui/Skeleton.vue'
@@ -80,6 +81,12 @@ describe('do alarms page', () => {
       global,
     })
     expect(failed.get('[role="alert"]').text()).toContain('alarm index unavailable')
+  })
+
+  it('treats the empty snapshot of a known cell (updatedAt null) as no snapshot', () => {
+    expect(reportedAlarms({ ...data, updatedAt: null })).toBeNull()
+    expect(reportedAlarms(data)).toBe(data)
+    expect(reportedAlarms(null)).toBeNull()
   })
 
   it('emits refresh', async () => {

@@ -571,21 +571,29 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const className = c.req.param('className')
     const owner = c.req.query('workerId') ?? null
+    // Classes of paused or never-deployed Workers stay visible (the class
+    // list does not filter them either); `active` tells the console why no
+    // instance data arrives for them.
     const declared = await rows(
       deps,
-      `select w.id,c.created_at
+      `select w.id,c.created_at,
+              (w.status='ACTIVE' and w.active_version_id is not null) as active
          from plane_workers w
          join plane_do_classes c on c.worker_id = w.id
         where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)
-          and w.status='ACTIVE' and w.active_version_id is not null`,
+        order by w.id`,
       [cell, className, owner]
     )
     if (declared.length === 0) {
       throw new VrtControlError(404, 'Durable Object class not found')
     }
     if (c.req.query('history') !== undefined) {
-      if (declared.length !== 1) throw new VrtControlError(409, 'Select a workerId for this class')
-      const cls = declared[0]!
+      // Unpinned: a single ACTIVE declaration still resolves (paused or
+      // undeployed declarations no longer hide it); 409 only if still ambiguous.
+      const active = declared.filter((w) => w.active === true)
+      const pick = declared.length === 1 ? declared : active
+      if (pick.length !== 1) throw new VrtControlError(409, 'Select a workerId for this class')
+      const cls = pick[0]!
       return c.json({
         data: await resourceHistory(
           deps,
@@ -598,15 +606,20 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         ),
       })
     }
-    const [bindings] = await rows(
+    // Only bindings that target one of the declaring Workers' class, from
+    // Workers of that declaring Worker's own team: refs never leak other
+    // teams' worker ids or binding names, and the count matches the refs.
+    const bindingRows = await rows(
       deps,
-      `select count(*)::int as n
+      `select w.id as "workerId", b->>'name' as name, b->>'resourceId' as "resourceId"
          from plane_workers w join plane_versions v on v.worker_id=w.id and v.version_id = w.active_version_id,
-              jsonb_array_elements(coalesce(v.row->'bindings','[]'::jsonb)) b
+              jsonb_array_elements(coalesce(v.row->'bindings','[]'::jsonb)) b,
+              plane_workers o
         where w.cluster_id=$1 and b->>'type'='DO'
-          and regexp_replace(b->>'resourceId', '^.*:', '') = $2
-          and ($3::text is null or b->>'resourceId'=$3 || ':' || $2)`,
-      [cell, className, owner]
+          and o.id = any($2::text[]) and b->>'resourceId' = o.id || ':' || $3
+          and w.team_id = o.team_id
+        order by w.id, b->>'name'`,
+      [cell, declared.map((w) => String(w.id)), className]
     )
     const snapshot = await loadResources(cell)
     const sets = declared
@@ -621,7 +634,13 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       data: {
         className,
         workers: declared.length,
-        bindings: Number(bindings?.n ?? 0),
+        bindings: bindingRows.length,
+        declarations: declared.map((w) => ({ workerId: String(w.id), active: w.active === true })),
+        bindingRefs: bindingRows.map((b) => ({
+          workerId: String(b.workerId),
+          name: String(b.name ?? ''),
+          classWorkerId: String(b.resourceId ?? '').replace(/:[^:]*$/, ''),
+        })),
         instances: sets.length > 0 ? instances : null,
         activeInstances: null,
         storageBytes: sets.length > 0 ? storageBytes : null,
@@ -668,8 +687,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         `select w.id
            from plane_workers w
            join plane_do_classes c on c.worker_id=w.id
-          where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)
-            and w.status='ACTIVE' and w.active_version_id is not null`,
+          where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)`,
         [cell, name, owner]
       )
       for (const w of workers) {
@@ -722,8 +740,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       `select w.id
          from plane_workers w
          join plane_do_classes c on c.worker_id = w.id
-        where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)
-          and w.status='ACTIVE' and w.active_version_id is not null`,
+        where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)`,
       [cell, className, owner]
     )
     if (declared.length === 0) {

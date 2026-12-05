@@ -256,7 +256,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   it('DO detail: metrics, instances, metric history Refresh, Worker settings and All classes links', async () => {
     const page = await openPage(`/durable-objects/Cart?workerId=${encodeURIComponent(shopId)}`)
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Cart')
-    const main = page.locator('.pg-durable-object')
+    const main = page.locator('.pg-durable-objects')
     await expect.poll(() => main.textContent(), T).toMatch(/1 worker\(s\) · 0 binding\(s\)/)
     const card = (label: string) =>
       main
@@ -289,7 +289,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await page.goBack()
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Cart')
     // All classes link
-    await page.locator('.pg-durable-object').getByRole('link', { name: 'All classes' }).click()
+    await page.locator('.pg-durable-objects').getByRole('link', { name: 'All classes' }).click()
     await page.waitForURL((u) => u.pathname === '/durable-objects', T)
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Durable Objects')
     await page.context().close()

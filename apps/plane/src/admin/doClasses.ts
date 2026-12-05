@@ -78,7 +78,8 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/durable-object-classes', async (c) => {
     const classes = await rows(
       deps,
-      `select d.class_name as "className", d.enable_sql as "enableSql", w.id as "workerId", w.team_id as "teamId", w.name as "workerName"
+      `select d.class_name as "className", d.enable_sql as "enableSql", w.id as "workerId", w.team_id as "teamId", w.name as "workerName",
+              (w.status='ACTIVE' and w.active_version_id is not null) as "workerActive"
        from plane_do_classes d join plane_workers w on w.id=d.worker_id
        where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
        order by d.class_name,w.id`,
