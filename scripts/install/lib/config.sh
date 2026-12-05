@@ -946,12 +946,12 @@ validate_rendered_env_or_die() {
   fi
 
   for key in "${required_keys[@]}"; do
-    if ! printf '%s\n' "$content" | grep -Eq "^${key}=.+$"; then
+    if ! grep -Eq "^${key}=.+$" <<<"$content"; then
       die_input 'E_ENV_RENDER' "rendered env is missing a non-empty value for $key"
     fi
   done
 
-  if printf '%s\n' "$content" | grep -Eq '\$\{|<cloudflare-ip-range>|\.invalid|REPLACE_ME'; then
+  if grep -Eq '\$\{|<cloudflare-ip-range>|\.invalid|REPLACE_ME' <<<"$content"; then
     die_input 'E_ENV_RENDER' 'rendered env contains an unresolved placeholder'
   fi
 
