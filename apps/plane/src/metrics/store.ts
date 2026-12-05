@@ -63,6 +63,13 @@ interface Cell {
   lastTs: number
 }
 
+/** A half-open `[lo, hi)` span of one samples table. */
+interface Range {
+  table: string
+  lo: number
+  hi: number
+}
+
 interface Bucket {
   name: BucketName
   db: DatabaseSync
@@ -238,16 +245,20 @@ export class MetricsStore {
   query(bucket: BucketName, q: QueryInput): Series[] {
     const b = this.bucket(bucket)
     const metrics = Array.isArray(q.metric) ? q.metric : [q.metric]
-    const { tier, step, slots } = this.plan(b, q.from, q.to, q.step)
+    // `last` reports the newest sample's own time (`lastTs`), which a rolled
+    // row does not keep, so it never reads coarser than the span needs.
+    const { step, slots, ranges } = this.plan(b, q.from, q.to, q.step, q.agg !== 'last')
     const series = this.findSeries(b, metrics, q.match ?? {})
     if (series.length === 0 || slots.length === 0) return []
-    const rows = this.rows(b, tier, series, q.from, q.to)
-    const bySeries = new Map<number, Row[]>()
-    for (const row of rows) {
-      const list = bySeries.get(row.series_id)
-      if (list) list.push(row)
-      else bySeries.set(row.series_id, [row])
+    const bySeries = new Map<number, SlotAccumulator>()
+    const fold = (row: Row) => {
+      let acc = bySeries.get(row.series_id)
+      if (!acc) bySeries.set(row.series_id, (acc = new SlotAccumulator(step)))
+      acc.add(row)
     }
+    // A single `last` slot only needs each series' newest row.
+    if (q.agg === 'last' && slots.length === 1) this.eachNewestRow(b, ranges, series, fold)
+    else this.eachRow(b, ranges, series, fold)
 
     const groupBy = q.groupBy ?? []
     const groups = new Map<
@@ -265,7 +276,9 @@ export class MetricsStore {
         groups.set(key, group)
       }
       const agg: Agg = q.agg ?? (s.kind === 'counter' ? 'sum' : 'avg')
-      for (const [t, cell] of aggregateSlots(bySeries.get(s.id) ?? [], step, agg)) {
+      const acc = bySeries.get(s.id)
+      if (!acc) continue
+      for (const [t, cell] of acc.cells(agg)) {
         const prev = group.merged.get(t)
         group.merged.set(t, prev ? mergeCells(prev, cell, agg) : cell)
       }
@@ -285,103 +298,96 @@ export class MetricsStore {
   }
 
   histogramQuantiles(bucket: BucketName, q: QuantileInput): Series[] {
+    return this.histogramQuantileSets(bucket, q, [q.groupBy ?? []])[0] ?? []
+  }
+
+  /** `histogramQuantiles` for several groupings at once (`q.groupBy` is
+   * ignored): the rows are read once and folded into every grouping. */
+  histogramQuantileSets(
+    bucket: BucketName,
+    q: Omit<QuantileInput, 'groupBy'>,
+    groupings: string[][]
+  ): Series[][] {
     const b = this.bucket(bucket)
-    const { tier, step, slots } = this.plan(b, q.from, q.to, q.step)
+    const { step, slots, ranges } = this.plan(b, q.from, q.to, q.step, true)
     const match = q.match ?? {}
-    const groupBy = (q.groupBy ?? []).filter((key) => key !== 'le')
     const bucketSeries = this.findSeries(b, [`${q.metric}_bucket`], match)
     const countSeries = this.findSeries(b, [`${q.metric}_count`], match)
     const all = [...bucketSeries, ...countSeries]
-    const rows = all.length && slots.length ? this.rows(b, tier, all, q.from, q.to) : []
+    const countIds = new Set(countSeries.map((s) => s.id))
 
-    /** Group key per series; with no groupBy every series is in group ''. */
-    const groups = new Map<string, Record<string, string>>()
-    if (groupBy.length === 0) groups.set('', {})
-    const groupOf = new Map<number, string>()
     const leOf = new Map<number, number>()
+    const labelsOf = new Map<number, Record<string, string>>()
     for (const s of all) {
       const labels = JSON.parse(s.labels) as Record<string, string>
-      const picked: Record<string, string> = {}
-      for (const key of groupBy) if (key in labels) picked[key] = labels[key] as string
-      const key = groupBy.length ? canonical(picked) : ''
-      if (!groups.has(key)) groups.set(key, picked)
-      groupOf.set(s.id, key)
+      labelsOf.set(s.id, labels)
       if (s.metric !== `${q.metric}_bucket`) continue
       const le = Number(labels.le)
       if (Number.isFinite(le) && le >= 0) leOf.set(s.id, le)
     }
-    const countIds = new Set(countSeries.map((s) => s.id))
-    /** Per group and slot: le -> (row ts -> samples covered), le -> sum, row ts ->
-     * samples with a nonzero _count (a lower bound on rolled rows), and _count total. */
-    const perSlot = new Map<
-      string,
-      {
-        cover: Map<number, Map<number, number>>
-        sums: Map<number, number>
-        counted: Map<number, number>
-        total: number | null
-      }
-    >()
-    for (const row of rows) {
-      const t = Math.floor(row.ts / step) * step
-      const key = `${groupOf.get(row.series_id) ?? ''}\u0000${t}`
-      let slot = perSlot.get(key)
-      if (!slot) {
-        slot = { cover: new Map(), sums: new Map(), counted: new Map(), total: null }
-        perSlot.set(key, slot)
-      }
-      if (countIds.has(row.series_id)) {
-        slot.total = (slot.total ?? 0) + row.sum
-        // Every sample of a row with min > 0 counted requests; otherwise at
-        // least one did when max > 0. Empty histograms carry no bounds.
-        const counted = row.min > 0 ? row.count : row.max > 0 ? 1 : 0
-        slot.counted.set(row.ts, (slot.counted.get(row.ts) ?? 0) + counted)
-        continue
-      }
-      const le = leOf.get(row.series_id)
-      if (le === undefined) continue
-      slot.sums.set(le, (slot.sums.get(le) ?? 0) + row.sum)
-      let cover = slot.cover.get(le)
-      if (!cover) slot.cover.set(le, (cover = new Map()))
-      cover.set(row.ts, (cover.get(row.ts) ?? 0) + row.count)
-    }
 
-    const cumulative = new Map<string, { bounds: Map<number, number>; total: number }>()
-    for (const [key, slot] of perSlot) {
-      // A bound is common when, at every sampled instant (raw) or window
-      // (rolled) in the slot, it covers as many samples as the fullest bound
-      // and as every sample that counted requests.
-      const fullest = new Map(slot.counted)
-      for (const cover of slot.cover.values()) {
-        for (const [ts, n] of cover) fullest.set(ts, Math.max(fullest.get(ts) ?? 0, n))
+    const sets = groupings.map((keys) => {
+      const groupBy = keys.filter((key) => key !== 'le')
+      /** Group key per series; with no groupBy every series is in group ''. */
+      const groups = new Map<string, Record<string, string>>()
+      if (groupBy.length === 0) groups.set('', {})
+      const groupOf = new Map<number, string>()
+      for (const s of all) {
+        const labels = labelsOf.get(s.id) ?? {}
+        const picked: Record<string, string> = {}
+        for (const key of groupBy) if (key in labels) picked[key] = labels[key] as string
+        const key = groupBy.length ? canonical(picked) : ''
+        if (!groups.has(key)) groups.set(key, picked)
+        groupOf.set(s.id, key)
       }
-      const bounds = new Map<number, number>()
-      for (const [le, cover] of slot.cover) {
-        let common = true
-        for (const [ts, n] of fullest) {
-          if ((cover.get(ts) ?? 0) !== n) {
-            common = false
-            break
+      return { groups, groupOf, perSlot: new Map<string, HistogramSlot>() }
+    })
+
+    if (all.length && slots.length) {
+      this.eachRow(b, ranges, all, (row) => {
+        const t = Math.floor(row.ts / step) * step
+        const isCount = countIds.has(row.series_id)
+        const le = leOf.get(row.series_id)
+        if (!isCount && le === undefined) return
+        for (const set of sets) {
+          const key = `${set.groupOf.get(row.series_id) ?? ''}\u0000${t}`
+          let slot = set.perSlot.get(key)
+          if (!slot) {
+            slot = { cover: new Map(), sums: new Map(), counted: new Map(), total: null }
+            set.perSlot.set(key, slot)
           }
+          if (isCount) {
+            slot.total = (slot.total ?? 0) + row.sum
+            // Every sample of a row with min > 0 counted requests; otherwise at
+            // least one did when max > 0. Empty histograms carry no bounds.
+            const counted = row.min > 0 ? row.count : row.max > 0 ? 1 : 0
+            slot.counted.set(row.ts, (slot.counted.get(row.ts) ?? 0) + counted)
+            continue
+          }
+          slot.sums.set(le as number, (slot.sums.get(le as number) ?? 0) + row.sum)
+          let cover = slot.cover.get(le as number)
+          if (!cover) slot.cover.set(le as number, (cover = new Map()))
+          cover.set(row.ts, (cover.get(row.ts) ?? 0) + row.count)
         }
-        if (common) bounds.set(le, slot.sums.get(le) ?? 0)
-      }
-      const total = slot.total ?? Math.max(0, ...bounds.values())
-      cumulative.set(key, { bounds, total })
+      })
     }
 
-    return [...groups.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .flatMap(([group, labels]) =>
-        q.q.map((quantile) => ({
-          metric: q.metric,
-          labels: { ...labels, q: String(quantile) },
-          points: slots.map((t) => {
-            const c = cumulative.get(`${group}\u0000${t}`)
-            return { t, v: c ? percentile(c.bounds, c.total, quantile) : null }
-          }),
-        }))
-      )
+    return sets.map(({ groups, perSlot }) => {
+      const cumulative = new Map<string, { bounds: Map<number, number>; total: number }>()
+      for (const [key, slot] of perSlot) cumulative.set(key, commonBounds(slot))
+      return [...groups.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .flatMap(([group, labels]) =>
+          q.q.map((quantile) => ({
+            metric: q.metric,
+            labels: { ...labels, q: String(quantile) },
+            points: slots.map((t) => {
+              const c = cumulative.get(`${group}\u0000${t}`)
+              return { t, v: c ? percentile(c.bounds, c.total, quantile) : null }
+            }),
+          }))
+        )
+    })
   }
 
   latestTs(bucket: BucketName, match: Record<string, string>): number | null {
@@ -452,12 +458,78 @@ export class MetricsStore {
     return stmt
   }
 
-  private plan(b: Bucket, from: number, to: number, requested?: number) {
-    const tier = tierFor(from, to, this.now(), b.opts.retention)
-    const step = Math.max(requested ?? RESOLUTION[tier], RESOLUTION[tier])
+  /**
+   * The tier the span needs (`tierFor`), the step (raised to that tier's
+   * resolution), its slots and the table ranges to read. With `coarser`, a
+   * coarser tier is read where every one of its windows falls inside a single
+   * slot (the step is a multiple of its resolution, or the range is one slot):
+   * the result is the same, from far fewer rows.
+   */
+  private plan(b: Bucket, from: number, to: number, requested?: number, coarser = false) {
+    const base = TIERS.indexOf(tierFor(from, to, this.now(), b.opts.retention))
+    const resolution = RESOLUTION[TIERS[base] as Tier]
+    const step = Math.max(requested ?? resolution, resolution)
     const slots: number[] = []
     for (let t = Math.floor(from / step) * step; t < to; t += step) slots.push(t)
-    return { tier, step, slots }
+    let read = base
+    if (coarser) {
+      const oneSlot = Math.floor(from / step) === Math.floor((to - 1) / step)
+      for (let i = TIERS.length - 1; i > base; i--) {
+        if (oneSlot || step % RESOLUTION[TIERS[i] as Tier] === 0) {
+          read = i
+          break
+        }
+      }
+    }
+    const ranges =
+      read === base
+        ? this.tierRanges(b, TIERS[base] as Tier, from, to)
+        : this.coarserRanges(b, base, read, from, to, this.freshWatermarks(b))
+    return { step, slots, ranges }
+  }
+
+  /** Each tier's rollup watermark, pulled back to the window of any late write
+   * not yet re-rolled, so a coarser read never misses it. */
+  private freshWatermarks(b: Bucket): Record<'5m' | '1h', number> {
+    const meta = (key: string) => {
+      const row = b.stmts.getMeta.get(key) as { value: string } | undefined
+      const value = row ? Number(row.value) : NaN
+      return Number.isFinite(value) ? value : null
+    }
+    const dirty5m = meta('dirty_5m_min')
+    const dirty1h = meta('dirty_1h_min')
+    let w5m = this.watermark(b, 'rolled_5m')
+    let w1h = this.watermark(b, 'rolled_1h')
+    if (dirty5m !== null) {
+      w5m = Math.min(w5m, Math.floor(dirty5m / FIVE_MIN) * FIVE_MIN)
+      w1h = Math.min(w1h, Math.floor(dirty5m / H) * H)
+    }
+    if (dirty1h !== null) w1h = Math.min(w1h, Math.floor(dirty1h / H) * H)
+    return { '5m': w5m, '1h': w1h }
+  }
+
+  /** Ranges for `[from, to)` reading tier `TIERS[read]` for its whole windows
+   * that are rolled, and the next finer tier (down to `base`) for the rest. */
+  private coarserRanges(
+    b: Bucket,
+    base: number,
+    read: number,
+    from: number,
+    to: number,
+    fresh: Record<'5m' | '1h', number>
+  ): Range[] {
+    if (from >= to) return []
+    if (read <= base) return this.tierRanges(b, TIERS[base] as Tier, from, to)
+    const tier = TIERS[read] as '5m' | '1h'
+    const size = RESOLUTION[tier]
+    const lo = Math.ceil(from / size) * size
+    const hi = Math.min(Math.floor(to / size) * size, fresh[tier])
+    if (lo >= hi) return this.coarserRanges(b, base, read - 1, from, to, fresh)
+    return [
+      ...this.coarserRanges(b, base, read - 1, from, lo, fresh),
+      { table: `samples_${tier}`, lo, hi },
+      ...this.coarserRanges(b, base, read - 1, hi, to, fresh),
+    ]
   }
 
   private findSeries(b: Bucket, metrics: string[], match: Record<string, string>): SeriesRow[] {
@@ -474,10 +546,10 @@ export class MetricsStore {
     return Number.isFinite(value) ? value : 0
   }
 
-  /** Rows of the chosen tier, with the part at or past that tier's rollup
+  /** Ranges of the chosen tier, with the part at or past that tier's rollup
    * watermark read from the next finer tier (recursively down to raw). */
-  private rows(b: Bucket, tier: Tier, series: SeriesRow[], from: number, to: number): Row[] {
-    const ranges: Array<{ table: string; lo: number; hi: number }> = []
+  private tierRanges(b: Bucket, tier: Tier, from: number, to: number): Range[] {
+    const ranges: Range[] = []
     if (tier === 'raw') {
       ranges.push({ table: 'samples_raw', lo: from, hi: to })
     } else {
@@ -493,8 +565,41 @@ export class MetricsStore {
       }
       ranges.push({ table: 'samples_raw', lo: rawFrom, hi: to })
     }
+    return ranges
+  }
+
+  /** Each series' newest row in `ranges` (an index seek per series and range,
+   * newest range first), passed to `fn`. */
+  private eachNewestRow(
+    b: Bucket,
+    ranges: Range[],
+    series: SeriesRow[],
+    fn: (row: Row) => void
+  ): void {
+    const pending = new Set(series.map((s) => s.id))
+    for (const { table, lo, hi } of [...ranges].reverse()) {
+      if (lo >= hi || pending.size === 0) continue
+      const cols =
+        table === 'samples_raw'
+          ? 'value as avg, value as min, value as max, value as last, value as sum, 1 as count'
+          : 'avg, min, max, last, sum, count'
+      const stmt = this.stmt(
+        b,
+        `select series_id, ts, ${cols} from ${table}
+          where series_id = ? and ts >= ? and ts < ? order by ts desc limit 1`
+      )
+      for (const id of [...pending]) {
+        const row = stmt.get(id, lo, hi) as Row | undefined
+        if (!row) continue
+        pending.delete(id)
+        fn(row)
+      }
+    }
+  }
+
+  /** Stream every row of `series` in `ranges` to `fn`, without collecting them. */
+  private eachRow(b: Bucket, ranges: Range[], series: SeriesRow[], fn: (row: Row) => void): void {
     const ids = series.map((s) => s.id)
-    const out: Row[] = []
     for (const { table, lo, hi } of ranges) {
       if (lo >= hi) continue
       const cols =
@@ -506,13 +611,9 @@ export class MetricsStore {
         const chunk = ids.slice(i, i + 500)
         const sql = `select series_id, ts, ${cols} from ${table}
           where series_id in (${chunk.map(() => '?').join(', ')}) and ts >= ? and ts < ?`
-        // Append one by one: spreading a large result overflows the call stack.
-        for (const row of this.stmt(b, sql).all(...chunk, lo, hi) as unknown as Row[]) {
-          out.push(row)
-        }
+        for (const row of this.stmt(b, sql).iterate(...chunk, lo, hi)) fn(row as unknown as Row)
       }
     }
-    return out
   }
 }
 
@@ -525,18 +626,22 @@ function matchClause(match: Record<string, string>) {
   }
 }
 
-/** Aggregate one series' rows into slots. Raw rows carry count 1, so the
- * rolled-tier formulas reduce to plain aggregation over raw values. */
-function aggregateSlots(rows: Row[], step: number, agg: Agg): Map<number, Cell> {
-  const acc = new Map<
+/** One series' rows folded into slots as they stream in. Raw rows carry
+ * count 1, so the rolled-tier formulas reduce to plain aggregation over raw
+ * values. */
+class SlotAccumulator {
+  private readonly acc = new Map<
     number,
     { wsum: number; n: number; min: number; max: number; sum: number; last: number; lastTs: number }
   >()
-  for (const r of rows) {
-    const t = Math.floor(r.ts / step) * step
-    const a = acc.get(t)
+
+  constructor(private readonly step: number) {}
+
+  add(r: Row): void {
+    const t = Math.floor(r.ts / this.step) * this.step
+    const a = this.acc.get(t)
     if (!a) {
-      acc.set(t, {
+      this.acc.set(t, {
         wsum: r.avg * r.count,
         n: r.count,
         min: r.min,
@@ -545,7 +650,7 @@ function aggregateSlots(rows: Row[], step: number, agg: Agg): Map<number, Cell> 
         last: r.last,
         lastTs: r.ts,
       })
-      continue
+      return
     }
     a.wsum += r.avg * r.count
     a.n += r.count
@@ -557,23 +662,58 @@ function aggregateSlots(rows: Row[], step: number, agg: Agg): Map<number, Cell> 
       a.lastTs = r.ts
     }
   }
-  const out = new Map<number, Cell>()
-  for (const [t, a] of acc) {
-    const v =
-      agg === 'avg'
-        ? a.n > 0
-          ? a.wsum / a.n
-          : null
-        : agg === 'min'
-          ? a.min
-          : agg === 'max'
-            ? a.max
-            : agg === 'last'
-              ? a.last
-              : a.sum
-    if (v !== null) out.set(t, { v, lastTs: a.lastTs })
+
+  cells(agg: Agg): Map<number, Cell> {
+    const out = new Map<number, Cell>()
+    for (const [t, a] of this.acc) {
+      const v =
+        agg === 'avg'
+          ? a.n > 0
+            ? a.wsum / a.n
+            : null
+          : agg === 'min'
+            ? a.min
+            : agg === 'max'
+              ? a.max
+              : agg === 'last'
+                ? a.last
+                : a.sum
+      if (v !== null) out.set(t, { v, lastTs: a.lastTs })
+    }
+    return out
   }
-  return out
+}
+
+/** Per group and slot of a histogram read: le -> (row ts -> samples covered),
+ * le -> sum, row ts -> samples with a nonzero _count (a lower bound on rolled
+ * rows), and the _count total. */
+interface HistogramSlot {
+  cover: Map<number, Map<number, number>>
+  sums: Map<number, number>
+  counted: Map<number, number>
+  total: number | null
+}
+
+/** A bound is common when, at every sampled instant (raw) or window (rolled)
+ * in the slot, it covers as many samples as the fullest bound and as every
+ * sample that counted requests. */
+function commonBounds(slot: HistogramSlot): { bounds: Map<number, number>; total: number } {
+  const fullest = new Map(slot.counted)
+  for (const cover of slot.cover.values()) {
+    for (const [ts, n] of cover) fullest.set(ts, Math.max(fullest.get(ts) ?? 0, n))
+  }
+  const bounds = new Map<number, number>()
+  for (const [le, cover] of slot.cover) {
+    let common = true
+    for (const [ts, n] of fullest) {
+      if ((cover.get(ts) ?? 0) !== n) {
+        common = false
+        break
+      }
+    }
+    if (common) bounds.set(le, slot.sums.get(le) ?? 0)
+  }
+  return { bounds, total: slot.total ?? Math.max(0, ...bounds.values()) }
 }
 
 /** Merge two series' values for the same slot: min/max keep their extreme,

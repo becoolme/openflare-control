@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { percentile } from '../cellReport.js'
 import { bucketDefaults } from './config.js'
+import { maintainStore } from './maintain.js'
 import { MetricsStore } from './store.js'
 import type { BucketOptions, Point } from './types.js'
 
@@ -541,6 +542,116 @@ describe('MetricsStore', () => {
     expect(() =>
       store.query('worker', { metric: 'x', from: 0, to: MIN, match: { "a'b": '1' } })
     ).toThrow(/label key/)
+  })
+})
+
+describe('coarser reads when the step allows', () => {
+  it('reads a whole rolled window for a single-slot window inside raw span', () => {
+    store.write('worker', [counter({ worker_id: 'a' }, NOW - MIN, 1)])
+    const id = seriesId('requests', { worker_id: 'a' })
+    // A rolled 5m row whose raw rows are gone: only a coarser read sees it.
+    seed(
+      'insert into samples_5m (series_id, ts, avg, min, max, last, sum, count) values (?, ?, 1, 1, 1, 1, 5, 5)',
+      id,
+      NOW - 30 * MIN
+    )
+    setMeta('rolled_5m', NOW - 5 * MIN)
+    const [one] = store.query('worker', { metric: 'requests', from: NOW - H, to: NOW, step: NOW })
+    expect(one?.points).toEqual([{ t: 0, v: 6 }])
+    // A 5m step reads the 5m tier too; a 1m step stays on raw.
+    const [five] = store.query('worker', {
+      metric: 'requests',
+      from: NOW - H,
+      to: NOW,
+      step: 5 * MIN,
+    })
+    expect(five?.points.find((p) => p.t === NOW - 30 * MIN)?.v).toBe(5)
+    const [raw] = store.query('worker', { metric: 'requests', from: NOW - H, to: NOW, step: MIN })
+    expect(raw?.points.find((p) => p.t === NOW - 30 * MIN)?.v).toBeNull()
+    // `last` keeps the sample's own time, so it never reads a rolled row.
+    const [last] = store.query('worker', {
+      metric: 'requests',
+      from: NOW - H,
+      to: NOW - 10 * MIN,
+      step: NOW,
+      agg: 'last',
+    })
+    expect(last?.points).toEqual([{ t: 0, v: null }])
+  })
+
+  it('answers exactly as an unrolled store, across unaligned edges and late writes', async () => {
+    const refDir = mkdtempSync(join(tmpdir(), 'metrics-store-ref-'))
+    const ref = new MetricsStore(refDir, { now: () => NOW, log: () => {} })
+    ref.registerBucket('worker', opts())
+    const both = (points: Point[]) => {
+      store.write('worker', points)
+      ref.write('worker', points)
+    }
+    try {
+      const hist = (ts: number, i: number): Point[] => {
+        const n = i % 7
+        const at = (le: string, v: number) =>
+          counter({ worker_id: `w${i % 3}`, le }, ts, v, 'request_duration_bucket')
+        return [
+          counter({ worker_id: `w${i % 3}` }, ts, n, 'request_duration_count'),
+          at('0.01', Math.floor(n / 3)),
+          at('0.1', Math.floor(n / 2)),
+          // Bound 1 appears in only part of the samples: it must drop out alike.
+          ...(i % 11 === 0 ? [] : [at('1', n)]),
+          at('+Inf', n),
+        ]
+      }
+      for (let i = 0; i < 6 * 60; i++) {
+        const ts = NOW - 6 * H + i * MIN
+        both([
+          counter({ worker_id: `w${i % 3}` }, ts, (i * 7) % 13),
+          gauge({ worker_id: `w${i % 3}` }, ts, (i * 5) % 9),
+          ...hist(ts, i),
+        ])
+      }
+      await maintainStore(store)
+      // A late write below both watermarks, not yet re-rolled.
+      both([counter({ worker_id: 'w1' }, NOW - 3 * H + 2 * MIN, 100)])
+
+      const windows: Array<[number, number, number]> = [
+        [NOW - 5 * H - 7 * MIN + 13_000, NOW - 11_000, NOW], // one slot, unaligned
+        [NOW - 6 * H, NOW, NOW], // one slot, aligned
+        [NOW - 6 * H, NOW, H], // hourly slots
+        [NOW - 5 * H - 3 * MIN, NOW - 2 * MIN, 5 * MIN], // 5m slots, unaligned
+      ]
+      for (const [from, to, step] of windows) {
+        for (const agg of ['sum', 'avg', 'min', 'max', 'last'] as const) {
+          for (const metric of ['requests', 'inflight']) {
+            const q = { metric, from, to, step, agg, groupBy: ['worker_id'] }
+            const got = store.query('worker', q)
+            const want = ref.query('worker', q)
+            expect(got.map((s) => s.labels)).toEqual(want.map((s) => s.labels))
+            got.forEach((s, i) =>
+              s.points.forEach((p, j) => {
+                const w = want[i]?.points[j]
+                expect(p.t).toBe(w?.t)
+                if (w?.v === null) expect(p.v).toBeNull()
+                else expect(p.v).toBeCloseTo(w?.v as number, 9)
+                expect(p.lastTs).toBe(w?.lastTs)
+              })
+            )
+          }
+        }
+        const quantiles = { metric: 'request_duration', from, to, step, q: [0.5, 0.9] }
+        const sets = [['worker_id'], []]
+        expect(store.histogramQuantileSets('worker', quantiles, sets)).toEqual(
+          ref.histogramQuantileSets('worker', quantiles, sets)
+        )
+        for (const groupBy of sets) {
+          expect(store.histogramQuantiles('worker', { ...quantiles, groupBy })).toEqual(
+            ref.histogramQuantiles('worker', { ...quantiles, groupBy })
+          )
+        }
+      }
+    } finally {
+      ref.close()
+      rmSync(refDir, { recursive: true, force: true })
+    }
   })
 })
 

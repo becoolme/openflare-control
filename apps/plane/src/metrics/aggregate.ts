@@ -121,14 +121,14 @@ export function metricsAggregateFromStore(
       inflight.set(id, valueOf(s) ?? 0)
   }
 
-  const quantiles = { metric: 'request_duration', match, ...window, q: [0.5, 0.99] }
-  const workerLatency = latencies(
-    store.histogramQuantiles('worker', { ...quantiles, groupBy: ['worker_id'] })
+  // One read of the histogram rows yields both the per-worker and the overall quantiles.
+  const [perWorker = [], overall = []] = store.histogramQuantileSets(
+    'worker',
+    { metric: 'request_duration', match, ...window, q: [0.5, 0.99] },
+    [['worker_id'], []]
   )
-  const latency = latencies(store.histogramQuantiles('worker', quantiles)).get('') ?? {
-    p50: null,
-    p99: null,
-  }
+  const workerLatency = latencies(perWorker)
+  const latency = latencies(overall).get('') ?? { p50: null, p99: null }
 
   const workers: WorkerMetrics[] = [...byWorker.entries()]
     .map(([id, c]) => ({
