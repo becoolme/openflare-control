@@ -9,7 +9,9 @@
 //   2. the Container template deploys and its Durable Object starts the
 //      digest-pinned nginx container through vrt-container-agent, and the
 //      Worker answers through the cell ingress with nginx's body,
-//   3. only vrt-container-agent mounts the Docker socket / holds NET_ADMIN.
+//   3. only vrt-container-agent holds NET_ADMIN; Docker socket access is
+//      limited to the agent and the existing control-plane roles that need it
+//      (git-runner for builds, updater for reconcile when those profiles are on).
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -98,11 +100,26 @@ const serviceOf = (c) => c.Config.Labels['com.docker.compose.service']
 const agent = inspected.find((c) => serviceOf(c) === 'vrt-container-agent')
 assert.ok(agent, 'vrt-container-agent is running')
 assert.equal(agent.HostConfig.NetworkMode, 'host')
+assert.ok(
+  (agent.HostConfig.CapAdd ?? []).some((cap) => cap === 'NET_ADMIN' || cap === 'CAP_NET_ADMIN'),
+  'vrt-container-agent must hold NET_ADMIN'
+)
 for (const c of inspected) {
   const service = serviceOf(c)
   if (service === 'vrt-container-agent') continue
   const socket = (c.Mounts ?? []).some((m) => m.Source === '/var/run/docker.sock')
-  const netAdmin = (c.HostConfig.CapAdd ?? []).includes('NET_ADMIN')
+  const netAdmin = (c.HostConfig.CapAdd ?? []).some(
+    (cap) => cap === 'NET_ADMIN' || cap === 'CAP_NET_ADMIN'
+  )
+  if (service === 'git-runner' || service === 'updater') {
+    assert.equal(
+      socket,
+      true,
+      `${service} intentionally mounts the Docker socket for its control-plane role`
+    )
+    assert.equal(netAdmin, false, `${service} must not hold NET_ADMIN`)
+    continue
+  }
   assert.equal(socket, false, `${service} must not mount the Docker socket`)
   assert.equal(netAdmin, false, `${service} must not hold NET_ADMIN`)
 }
@@ -110,7 +127,9 @@ for (const service of ['vrt-host', 'cell-controller', 'vrt-provider']) {
   const c = inspected.find((x) => serviceOf(x) === service)
   assert.equal(c?.HostConfig.NetworkMode, 'host', `${service} runs in the host netns`)
 }
-console.log('ok isolation: only vrt-container-agent holds docker.sock / NET_ADMIN')
+console.log(
+  'ok isolation: NET_ADMIN is limited to vrt-container-agent; docker.sock is limited to approved control services'
+)
 
 // ---- capability --------------------------------------------------------------
 await waitFor(async () => (await fetch(`${PLANE}/healthz`)).ok, 'plane healthz', 120_000)
@@ -170,7 +189,29 @@ console.log('ok container: nginx answered through the cell ingress')
 const tenantContainers = execFileSync('docker', ['ps', '--format', '{{.Image}} {{.Names}}'], {
   encoding: 'utf8',
 })
-assert.match(tenantContainers, /nginx/, tenantContainers)
+assert.match(tenantContainers, /workerd-vrt-/, tenantContainers)
+const tenantNames = execFileSync('docker', ['ps', '--format', '{{.Names}}'], {
+  encoding: 'utf8',
+})
+  .trim()
+  .split('\n')
+  .filter((name) => name.startsWith('workerd-vrt-'))
+assert.ok(tenantNames.length > 0, 'expected at least one workerd-vrt tenant container')
+for (const name of tenantNames) {
+  const runtime = execFileSync('docker', ['inspect', '--format', '{{.HostConfig.Runtime}}', name], {
+    encoding: 'utf8',
+  }).trim()
+  // The exact-digest platform egress proxy manipulates netlink/netfilter and
+  // is deliberately kept on the host runtime. Tenant application containers
+  // must stay on the configured sandbox runtime.
+  const expected = name.endsWith('-proxy')
+    ? 'runc'
+    : (process.env.EXPECTED_CONTAINER_RUNTIME ?? 'runsc')
+  assert.equal(runtime, expected, `${name} runtime`)
+}
+console.log(
+  'ok runtime: tenant app containers use the sandbox runtime; pinned platform proxies use runc'
+)
 
 const destroyed = await ingress(host, '/destroy?sandbox=e2e')
 assert.equal(destroyed.status, 200, destroyed.body)

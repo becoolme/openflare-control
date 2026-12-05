@@ -1238,18 +1238,22 @@ cloudflare_zone_records_ssl_hook() {
   # effect on grey-cloud records, and having it set up front keeps a later
   # switch to proxied a one-step change. Universal SSL is only needed once a
   # zone actually carries proxied records.
-  if [[ ${CF_WORKER_ZONE_HAS_PROXIED:-0} == 1 ]]; then
-    cloudflare_check_universal_ssl_or_die "$CF_WORKER_ZONE_ID" "$CF_WORKER_ZONE_NAME"
-  fi
-  cloudflare_check_ssl_mode_or_die "$CF_WORKER_ZONE_ID" "$CF_WORKER_ZONE_NAME"
-  if [[ $CF_BASE_ZONE_ID != "$CF_WORKER_ZONE_ID" ]]; then
-    if [[ ${CF_BASE_ZONE_HAS_PROXIED:-0} == 1 ]]; then
+  if [[ ${INSTALLER_SKIP_CLOUDFLARE_SSL_CHECK:-0} == 1 ]]; then
+    log_warn 'CLOUDFLARE_SSL_CHECK_SKIPPED: operator attests Universal SSL is enabled/active and SSL/TLS mode is Full (strict)'
+  else
+    if [[ ${CF_WORKER_ZONE_HAS_PROXIED:-0} == 1 ]]; then
+      cloudflare_check_universal_ssl_or_die "$CF_WORKER_ZONE_ID" "$CF_WORKER_ZONE_NAME"
+    fi
+    cloudflare_check_ssl_mode_or_die "$CF_WORKER_ZONE_ID" "$CF_WORKER_ZONE_NAME"
+    if [[ $CF_BASE_ZONE_ID != "$CF_WORKER_ZONE_ID" ]]; then
+      if [[ ${CF_BASE_ZONE_HAS_PROXIED:-0} == 1 ]]; then
+        cloudflare_check_universal_ssl_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
+      fi
+      cloudflare_check_ssl_mode_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
+    elif [[ ${CF_BASE_ZONE_HAS_PROXIED:-0} == 1 && ${CF_WORKER_ZONE_HAS_PROXIED:-0} != 1 ]]; then
+      # Shared zone where only the base-zone marker was set (exact management record).
       cloudflare_check_universal_ssl_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
     fi
-    cloudflare_check_ssl_mode_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
-  elif [[ ${CF_BASE_ZONE_HAS_PROXIED:-0} == 1 && ${CF_WORKER_ZONE_HAS_PROXIED:-0} != 1 ]]; then
-    # Shared zone where only the base-zone marker was set (exact management record).
-    cloudflare_check_universal_ssl_or_die "$CF_BASE_ZONE_ID" "$CF_BASE_ZONE_NAME"
   fi
 }
 

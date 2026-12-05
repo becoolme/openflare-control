@@ -514,6 +514,8 @@ validate_modes_or_die() {
   validate_bool_or_die OPENFLARE_INSTALLER_NON_INTERACTIVE "$INSTALLER_NON_INTERACTIVE"
   validate_bool_or_die OPENFLARE_RECONFIGURE "$INSTALLER_RECONFIGURE"
   validate_bool_or_die OPENFLARE_SKIP_DNS_CHECK "$INSTALLER_SKIP_DNS_CHECK"
+  validate_bool_or_die OPENFLARE_SKIP_CLOUDFLARE_SSL_CHECK "$INSTALLER_SKIP_CLOUDFLARE_SSL_CHECK"
+  validate_bool_or_die OPENFLARE_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS "$INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS"
   validate_bool_or_die OPENFLARE_INSTALLER_ASSUME_YES "$INSTALLER_ASSUME_YES"
   validate_bool_or_die OPENFLARE_INSTALL_DOCKER "$OPENFLARE_INSTALL_DOCKER"
   validate_bool_or_die OPENFLARE_CREATE_DNS_RECORDS "$OPENFLARE_CREATE_DNS_RECORDS"
@@ -547,6 +549,60 @@ validate_containers_inputs_or_die() {
         die_input 'E_CONTAINERS_INPUT' 'OPENFLARE_CONTAINER_RUNTIME=runc has no sandbox; it needs --container-allow-runc-dev and is for dev hosts only'
       ;;
     *) die_input 'E_CONTAINERS_INPUT' 'OPENFLARE_CONTAINER_RUNTIME must be runsc or runc' ;;
+  esac
+}
+
+
+# OPENFLARE_REGISTRY is a high-trust input: it selects the registry/namespace
+# every control-plane image is pulled from. Keep the accepted shape close to
+# Docker's lowercase repository grammar and reject shell/dotenv metacharacters
+# instead of trying to quote them after rendering.
+validate_registry_inputs_or_die() {
+  local value=$OPENFLARE_REGISTRY
+  local registry_re='^[a-z0-9]([a-z0-9.-]{0,252}[a-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]+([._-]*[a-z0-9]+)*)+$'
+  local hostport port
+
+  ((${#value} > 0 && ${#value} <= 255)) || \
+    die_input 'E_REGISTRY_INPUT' 'OPENFLARE_REGISTRY must be 1..255 characters'
+  [[ $value =~ $registry_re ]] || \
+    die_input 'E_REGISTRY_INPUT' 'OPENFLARE_REGISTRY must be a lowercase registry/namespace prefix such as ghcr.io/becoolme or registry.example.com:5000/openflare'
+  hostport=${value%%/*}
+  if [[ $hostport == *:* ]]; then
+    port=${hostport##*:}
+    ((10#$port >= 1 && 10#$port <= 65535)) || \
+      die_input 'E_REGISTRY_INPUT' 'OPENFLARE_REGISTRY registry port must be between 1 and 65535'
+  fi
+}
+
+# The console forwards updater-admin traffic to this exact origin. Accept only
+# an http(s) host[:port] origin: credentials, paths, queries, and fragments are
+# outside the all-in-one service-discovery contract and can leak tokens or
+# produce ambiguous endpoint construction.
+validate_updater_url_or_die() {
+  local value=$OPENFLARE_UPDATER_URL
+  local url_re='^https?://[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?(:[0-9]{1,5})?/?$'
+  local hostport port
+
+  [[ $value =~ $url_re ]] || \
+    die_input 'E_UPDATER_INPUT' 'OPENFLARE_UPDATER_URL must be an http(s) host[:port] origin such as http://updater:8790, without credentials, path, query, or fragment'
+  value=${value%/}
+  hostport=${value#http://}
+  hostport=${hostport#https://}
+  if [[ $hostport == *:* ]]; then
+    port=${hostport##*:}
+    ((10#$port >= 1 && 10#$port <= 65535)) || \
+      die_input 'E_UPDATER_INPUT' 'OPENFLARE_UPDATER_URL port must be between 1 and 65535'
+  fi
+  OPENFLARE_UPDATER_URL=$value
+}
+
+validate_git_runner_settings_or_die() {
+  [[ $OPENFLARE_GIT_RUNNER_ID =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$ ]] || \
+    die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_RUNNER_ID must match the git-runner id shape: start alphanumeric, then letters, digits, underscore, dot, colon, or dash'
+  OPENFLARE_GIT_RUNNER_COMMIT_STATUS=$(printf '%s' "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" | tr '[:upper:]' '[:lower:]')
+  case $OPENFLARE_GIT_RUNNER_COMMIT_STATUS in
+    0|1|false|true) ;;
+    *) die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_RUNNER_COMMIT_STATUS must be 0/1 or false/true' ;;
   esac
 }
 
@@ -585,6 +641,8 @@ normalize_backup_age_recipients_or_die() {
 validate_input_configuration() {
   validate_modes_or_die
   validate_containers_inputs_or_die
+  validate_registry_inputs_or_die
+  validate_updater_url_or_die
   validate_loopback_port_inputs_or_die
   validate_compose_wait_timeout_or_die
 
@@ -639,6 +697,7 @@ validate_input_configuration() {
     fi
     [[ ${OPENFLARE_GITHUB_APP_ID:-} =~ ^[0-9]+$ ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GITHUB_APP_ID is required and must be numeric when gitdeploy is enabled'
+    validate_git_runner_settings_or_die
     validate_absolute_env_path_or_die OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
     [[ $OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE != *,* && $OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE != *$'\n'* ]] || \
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE must not contain commas or control characters'
