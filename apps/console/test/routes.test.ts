@@ -12,6 +12,7 @@ const PAGE_FOR: Record<string, string> = {
   '/workers': 'workers/index.vue',
   '/workflows': 'workflows/index.vue',
   '/containers': 'containers/index.vue',
+  '/projects': 'projects/index.vue',
   '/kv': 'kv/index.vue',
   '/d1': 'd1/index.vue',
   '/r2': 'r2/index.vue',
@@ -40,6 +41,22 @@ describe('navigation targets', () => {
       expect(PAGE_FOR[to], to).toBeDefined()
       expect(existsSync(pages + PAGE_FOR[to]), to).toBe(true)
     }
+  })
+
+  it('has a page for every standalone container tab', () => {
+    for (const file of [
+      'index.vue',
+      'deployments.vue',
+      'logs.vue',
+      'variables.vue',
+      'domains.vue',
+      'volumes.vue',
+      'settings.vue',
+    ]) {
+      expect(existsSync(`${pages}containers/s/[name]/${file}`), file).toBe(true)
+    }
+    expect(existsSync(`${pages}containers/s/[name].vue`)).toBe(true)
+    expect(existsSync(`${pages}containers/new.vue`)).toBe(true)
   })
 
   it('has a page for every worker tab the detail shell links to', () => {

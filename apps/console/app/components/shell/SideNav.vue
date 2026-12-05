@@ -7,7 +7,9 @@ const NuxtLink = resolveComponent('NuxtLink')
 
 defineProps<{ active?: NavKey }>()
 const { has } = useCellCapabilities()
-const enabled = (item: NavItem) => !item.requires || has(item.requires)
+const enabled = (item: NavItem) =>
+  !item.requires ||
+  (typeof item.requires === 'string' ? has(item.requires) : item.requires.some((cap) => has(cap)))
 const groups = computed(() => NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(enabled) })))
 const footer: readonly NavItem[] = NAV_FOOTER
 const { latest: updateLatest } = useUpdateAvailable()
