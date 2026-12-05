@@ -267,6 +267,14 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
         await panel.getByRole('button', { name: 'Preview migration' }).click()
         await panel.locator('.preview strong', { hasText: description }).waitFor()
         await panel.getByRole('button', { name: apply }).click()
+        if (apply === 'Apply deletion') {
+          // deleting asks to type the class name before it applies
+          const dialog = page.getByRole('alertdialog')
+          const confirm = dialog.getByRole('button', { name: 'Delete class' })
+          expect(await confirm.isDisabled()).toBe(true)
+          await dialog.getByLabel('Type the class name to confirm').fill('Gone')
+          await confirm.click()
+        }
         await status
           .filter({ hasText: /Submitted · revision \d+|Saved in control plane/ })
           .waitFor()

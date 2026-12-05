@@ -362,7 +362,16 @@ maybe('cell report e2e', () => {
       instances: 1,
       storageBytes: 8192,
       activeInstances: null,
+      declarations: [{ workerId, active: true }],
+      bindingRefs: [],
     })
+    // A paused Worker's class stays readable (flagged inactive) instead of 404ing.
+    await pool.query(`update plane_workers set status='SUSPENDED' where id=$1`, [workerId])
+    const pausedStats = await call('GET', `${base}/durable-objects/MyDO/stats`)
+    expect(pausedStats.status).toBe(200)
+    expect(pausedStats.body.data.declarations).toEqual([{ workerId, active: false }])
+    expect((await call('GET', `${base}/durable-objects/MyDO/instances`)).status).toBe(200)
+    await pool.query(`update plane_workers set status='ACTIVE' where id=$1`, [workerId])
 
     // Instance listings are now live (no 501).
     const wfInstances = await call('GET', `${base}/workflows/OrderWorkflow/instances`)

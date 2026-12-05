@@ -46,3 +46,157 @@
 :where(.pg-durable-objects) .skv span:last-child {
   color: var(--t4);
 }
+
+/* Durable Objects detail + alarm pages (hand-written, not part of the v3 port). */
+:where(.pg-durable-objects).do-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+:where(.pg-durable-objects) .do-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+:where(.pg-durable-objects) .do-head > :first-child {
+  min-width: 0;
+}
+:where(.pg-durable-objects) .do-head h1 {
+  overflow-wrap: anywhere;
+}
+:where(.pg-durable-objects) .do-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+:where(.pg-durable-objects) .do-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+:where(.pg-durable-objects) .do-scroll {
+  overflow-x: auto;
+}
+:where(.pg-durable-objects) .wk {
+  font-family: 'Geist Mono', monospace;
+  font-size: 11.5px;
+  color: var(--t2);
+  background: var(--s2);
+  border: 1px solid var(--b1);
+  border-radius: 5px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+:where(.pg-durable-objects) a.wk:hover {
+  color: var(--t1);
+}
+:where(.pg-durable-objects) .do-id {
+  font-family: 'Geist Mono', monospace;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+:where(.pg-durable-objects) .do-copy {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--b1);
+  border-radius: 4px;
+  background: none;
+  color: var(--t3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+:where(.pg-durable-objects) .do-copy:hover {
+  color: var(--t1);
+  border-color: var(--b2);
+}
+:where(.pg-durable-objects) .do-alarm-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+:where(.pg-durable-objects) .do-filter,
+:where(.pg-durable-objects) .do-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+:where(.pg-durable-objects) .do-filter select,
+:where(.pg-durable-objects) .do-tools select,
+:where(.pg-durable-objects) .do-tools input {
+  max-width: 220px;
+  padding: 4px 8px;
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  background: var(--s1);
+  color: inherit;
+  font: inherit;
+}
+:where(.pg-durable-objects) .do-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--b1);
+}
+:where(.pg-durable-objects) .do-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--b1);
+  font-size: 12.5px;
+}
+:where(.pg-durable-objects) .do-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 24px;
+  margin: 0;
+  font-size: 13px;
+}
+:where(.pg-durable-objects) .do-facts dt {
+  color: var(--t3);
+}
+:where(.pg-durable-objects) .do-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  :where(.pg-durable-objects) .do-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  :where(.pg-durable-objects) .do-facts dd {
+    margin-bottom: 8px;
+  }
+}
+:where(.pg-durable-objects) .do-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+:where(.pg-durable-objects) .do-alarm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+:where(.pg-durable-objects) .do-alarm-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
