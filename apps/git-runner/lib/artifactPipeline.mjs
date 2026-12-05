@@ -8,6 +8,7 @@ import {
   safeArtifactPayloadPath,
 } from './artifact.mjs'
 import { conciseText, RunnerError, UnimplementedBoundaryError } from './errors.mjs'
+import { maskBuildOutput } from './stageLogs.mjs'
 
 /**
  * Artifact/deploy boundary contract. This object is the only place allowed to
@@ -374,9 +375,10 @@ export class GitArtifactPipeline {
    * @param {string} homeDir
    * @param {AbortSignal | undefined} signal
    * @param {import('./stageLogs.mjs').RecordOutput} [recordOutput]
+   * @param {import('./job.mjs').BuildVariable[]} [buildEnvironment]
    * @returns {Promise<import('./artifact.mjs').ArtifactVerifySummary>}
    */
-  async executeVerifier(artifactDir, homeDir, signal, recordOutput) {
+  async executeVerifier(artifactDir, homeDir, signal, recordOutput, buildEnvironment = []) {
     await this.assertVerifierBinary()
     /** @type {import('./process.mjs').ProcessResult} */
     let result
@@ -426,7 +428,9 @@ export class GitArtifactPipeline {
       )
     }
     if (result.code !== 0) {
-      const detail = conciseText(this.redactor?.redact(result.stderr || result.stdout) ?? '', 300)
+      // The verifier reads build output, which may quote a build secret back.
+      const masked = maskBuildOutput(result, buildEnvironment)
+      const detail = conciseText(this.redactor?.redact(masked.stderr || masked.stdout) ?? '', 300)
       throw new RunnerError(
         'ARTIFACT_VERIFY_FAILED',
         `artifact verification failed${detail ? `: ${detail}` : ''}`,
@@ -453,14 +457,20 @@ export class GitArtifactPipeline {
    * features). Source/repo/commit metadata is never consulted here — the
    * plane job is the only authority for what is being deployed.
    *
-   * @param {{ job: import('./job.mjs').GitDeploymentJob, artifactDir: string, homeDir?: string, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput }} input
+   * @param {{ job: import('./job.mjs').GitDeploymentJob, artifactDir: string, homeDir?: string, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput, buildEnvironment?: import('./job.mjs').BuildVariable[] }} input
    * @returns {Promise<{ manifest: import('./artifact.mjs').ParsedArtifactManifest, artifactDigest: string, bundleDigest: string }>}
    */
   async validateArtifact(input) {
     const { job, artifactDir, signal } = input
     const homeDir = input.homeDir ?? artifactDir
     throwIfAborted(signal, 'ARTIFACT_VALIDATE_CANCELED', 'artifact')
-    const summary = await this.executeVerifier(artifactDir, homeDir, signal, input.recordOutput)
+    const summary = await this.executeVerifier(
+      artifactDir,
+      homeDir,
+      signal,
+      input.recordOutput,
+      input.buildEnvironment
+    )
     throwIfAborted(signal, 'ARTIFACT_VALIDATE_CANCELED', 'artifact')
 
     /** @type {unknown} */

@@ -959,8 +959,8 @@ test_backup_age_recipients() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS='$OPENFLARE_BACKUP_AGE_RECIPIENTS'" || return 1
-  # restore.sh sources the env file with bash: the ssh recipient's space must
-  # survive that, not run its key body as a command.
+  # Operators (and older restore.sh versions) source the env file with bash:
+  # the ssh recipient's space must survive that, not run its key body.
   local sourced
   sourced=$(printf '%s\n' "$content" | grep '^OPENFLARE_BACKUP_AGE_RECIPIENTS=' | { set -a; . /dev/stdin; printf '%s' "$OPENFLARE_BACKUP_AGE_RECIPIENTS"; })
   assert_eq "$OPENFLARE_BACKUP_AGE_RECIPIENTS" "$sourced" 'env line survives bash sourcing' || return 1
@@ -976,6 +976,26 @@ test_backup_age_recipients() {
   set_valid_inputs
   validate_input_configuration
   assert_eq '' "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'empty stays empty' || return 1
+}
+
+test_restore_never_sources_archive_env() {
+  test_begin 'restore.sh hands the archived .env to compose as data and never sources it'
+  local restore="$INSTALLER_ROOT/restore.sh"
+  [[ -f $restore ]] || { test_fail "missing $restore"; return 1; }
+  # Any `. file` / `source file` of the restored .env would execute $(...) a
+  # tampered archive carried, as root.
+  if grep -nE '^[^#]*(^|[;&|[:space:]])(\.|source)[[:space:]]+[^[:space:]]*\.env' "$restore"; then
+    test_fail 'restore.sh sources an .env file'
+    return 1
+  fi
+  grep -Fq -- '--env-file "$ENV_FILE"' "$restore" || {
+    test_fail 'restore.sh must pass the restored .env via --env-file'
+    return 1
+  }
+  if grep -nE '^[^#]*docker compose ' "$restore" | grep -v -- '--env-file'; then
+    test_fail 'every compose call in restore.sh must use the --env-file array'
+    return 1
+  fi
 }
 
 test_atomic_writes() {
@@ -4635,6 +4655,13 @@ test_install_lock_concurrency_and_stale_reclaim() {
     test_fail 'bash -c argv was misclassified as installer'; return 1; fi
   if [[ -r /proc/1/cmdline ]]; then
     sleep 20 & local foreign_pid=$!
+    # Until the forked child execs, its cmdline is still this bash test
+    # runner (which reads as possibly-installer); wait for the exec.
+    local exec_wait
+    for exec_wait in $(seq 1 50); do
+      [[ $(tr '\0' ' ' <"/proc/$foreign_pid/cmdline" 2>/dev/null) == sleep* ]] && break
+      sleep 0.1
+    done
     assert_eq foreign "$(installer_lock_pid_state "$foreign_pid")" 'sleep process is foreign' || return 1
     kill "$foreign_pid" 2>/dev/null || true
   else
@@ -4700,6 +4727,7 @@ main() {
   test_gitdeploy_input_validation
   test_env_rendering
   test_backup_age_recipients
+  test_restore_never_sources_archive_env
   test_atomic_writes
   test_dotenv_secret_preservation
   test_containers_inputs_env_and_compose

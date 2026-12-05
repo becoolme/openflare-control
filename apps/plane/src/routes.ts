@@ -134,6 +134,18 @@ const backupJobCompleteSchema = z
 
 const MAX_BODY = 16 * 1024
 
+const URL_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi
+
+/** Mask URL userinfo and every exact occurrence of the given secrets. */
+function scrubBackupError(text: string, secrets: readonly string[]): string {
+  let out = text.replace(URL_USERINFO, '$1***@')
+  // Longest first, so a secret containing another one is masked whole.
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
+    if (secret.length >= 4) out = out.split(secret).join('***')
+  }
+  return out
+}
+
 // Cell pull auth is per-cell: the bearer token's sha256 must match the hash
 // provisioned for the `clusterId` in the URL (POST .../cells/:cellId/token,
 // admin-only). A single global token would let any one cell's leaked
@@ -346,6 +358,25 @@ export function createApp(deps: AppDeps): Hono {
     if (report.artifact && !/^[0-9a-f]{64}$/.test(report.artifact.sha256)) {
       throw new VrtControlError(400, 'artifact sha256 must be 64 lowercase hex chars')
     }
+    // Runner error text can quote a request URL or a credential back (an
+    // undici URL error echoes userinfo verbatim). Backup history is an
+    // operator read surface, so the destination keys never land in it.
+    const keyRows = await deps.pool.query(
+      'select access_key, secret_key from plane_backup_destinations'
+    )
+    const secrets = keyRows.rows.flatMap((r) => {
+      const values = [String(r.access_key ?? '')]
+      try {
+        values.push(deps.secrets.decrypt(String(r.secret_key)))
+      } catch {
+        // An undecryptable row cannot have reached the runner either.
+      }
+      return values
+    })
+    const scrub = (text: string) => scrubBackupError(text, secrets)
+    const uploads = (report.uploads ?? []).map((u) =>
+      u.error === undefined ? u : { ...u, error: scrub(u.error) }
+    )
     const updated = await deps.pool.query(
       `update plane_backup_jobs set status=$2, finished_at=now(),
          artifact_file=$3, artifact_bytes=$4, artifact_sha256=$5, error=$6, uploads=$7
@@ -356,8 +387,8 @@ export function createApp(deps: AppDeps): Hono {
         report.artifact?.file ?? null,
         report.artifact?.bytes ?? null,
         report.artifact?.sha256 ?? null,
-        report.error ?? null,
-        JSON.stringify(report.uploads ?? []),
+        report.error === undefined ? null : scrub(report.error),
+        JSON.stringify(uploads),
       ]
     )
     if ((updated.rowCount ?? 0) === 0) {

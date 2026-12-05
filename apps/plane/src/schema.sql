@@ -1285,6 +1285,25 @@ do $$ begin
   end if;
 end $$;
 create index if not exists plane_hostnames_container on plane_hostnames(container_id) where container_id is not null;
+-- Private registry pull credentials (containers-unified-design §7). Team
+-- owned; `credential_ref` (`rc_<24 hex>`) is the cell-global key render-inputs
+-- publishes under `containerRegistry`, and the value containers name in
+-- `imageCredentialRef`. `registry` is normalized (Docker Hub = `docker.io`)
+-- and `repository_prefix` ends in `/`; the password is SecretsCipher
+-- ciphertext. `revision` bumps on every rotation.
+create table if not exists plane_registry_credentials (
+  credential_ref text primary key,
+  team_id text not null,
+  name text not null,
+  registry text not null,
+  username text not null,
+  password text not null,
+  repository_prefix text not null,
+  revision bigint not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (team_id, name)
+);
 
 -- Standalone container runtime state as the cell's vrt-container-runner
 -- reports it (design §4.7: runner status.json -> cell-controller ->

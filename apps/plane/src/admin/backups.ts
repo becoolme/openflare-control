@@ -16,6 +16,33 @@ const jobId = z.string().regex(/^[0-9a-z]+$/)
 // `.age` is the age-sealed form backup-runner writes when recipients are set.
 const ARTIFACT_SHAPE = /^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz(?:\.age)?$/
 
+// The endpoint is echoed on every admin read and rebuilt into request URLs by
+// the runner (whose fetch errors quote it back), so it must stay a bare
+// http(s) origin/path: keys belong in accessKey/secretKey, never in userinfo
+// or a query/fragment.
+function assertBackupEndpoint(endpoint: string): void {
+  const url = new URL(endpoint)
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new VrtControlError(400, 'endpoint must be an http or https URL')
+  }
+  const authority = endpoint.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0]!
+  if (url.username || url.password || authority.includes('@')) {
+    throw new VrtControlError(
+      400,
+      'endpoint must not embed credentials — put them in accessKey/secretKey'
+    )
+  }
+  if (url.search || url.hash || /[?#]/.test(endpoint)) {
+    throw new VrtControlError(400, 'endpoint must not carry a query string or fragment')
+  }
+}
+
+// Rows written before endpoint validation may still carry userinfo.
+const maskEndpointUserinfo = (endpoint: unknown) =>
+  typeof endpoint === 'string'
+    ? endpoint.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, '$1***@')
+    : endpoint
+
 export function mapBackupJob(r: Record<string, unknown>) {
   return {
     id: s(r.id),
@@ -176,7 +203,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     id: r.id,
     name: r.name,
     type: r.type,
-    endpoint: r.endpoint,
+    endpoint: maskEndpointUserinfo(r.endpoint),
     bucket: r.bucket,
     accessKey: r.access_key,
     region: r.region,
@@ -197,6 +224,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/backup-destinations', async (c) => {
     const body = parse(destinationInput, await readJson(c))
+    assertBackupEndpoint(body.endpoint)
     const id = randomBytes(8).toString('hex')
     await deps.pool.query(
       `insert into plane_backup_destinations
@@ -225,6 +253,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
       throw new VrtControlError(404, 'Backup destination not found', 'VRT_BACKUP_DEST_NOT_FOUND')
     }
     const body = parse(destinationPatch, await readJson(c))
+    if (body.endpoint !== undefined) assertBackupEndpoint(body.endpoint)
     const sets: string[] = []
     const values: unknown[] = []
     const push = (column: string, value: unknown) => {

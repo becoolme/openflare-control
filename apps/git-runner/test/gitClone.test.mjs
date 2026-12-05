@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { gitBaseEnvironment, GitCloner } from '../lib/gitClone.mjs'
+import { isValidCommitSha, isValidGitHubOwner, isValidGitHubRepositoryName } from '../lib/job.mjs'
 import { stageCapture } from '../lib/stageLogs.mjs'
 import { Redactor } from '../lib/redaction.mjs'
 import { testCommitSha, testInstallationToken } from './helpers.mjs'
@@ -147,6 +148,19 @@ test('git base environment is a whitelist and cannot inherit runner secrets', ()
   assert.equal(env.PLANE_ADMIN_TOKEN, undefined)
   assert.equal(env.GITHUB_APP_PRIVATE_KEY, undefined)
   assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined)
+  assert.equal(env.GIT_ALLOW_PROTOCOL, 'https')
+})
+
+test('repository coordinates that could act as git options or other transports are rejected', () => {
+  for (const owner of ['-oops', '--upload-pack=touch', 'a b', 'ext::sh', 'file:', 'a/b', 'x-']) {
+    assert.equal(isValidGitHubOwner(owner), false, owner)
+  }
+  for (const name of ['..', '.', 'a/b', 'a b', 'x;id', 'x$(id)', '']) {
+    assert.equal(isValidGitHubRepositoryName(name), false, name)
+  }
+  for (const sha of ['--all', 'HEAD', 'a'.repeat(39), 'A'.repeat(40)]) {
+    assert.equal(isValidCommitSha(sha), false, sha)
+  }
 })
 
 test('credentialed proxy configuration fails closed instead of being inherited', () => {

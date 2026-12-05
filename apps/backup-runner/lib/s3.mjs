@@ -16,6 +16,16 @@ import { stat } from 'node:fs/promises'
 const sha256Hex = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const hmac = (key, data) => createHmac('sha256', key).update(data).digest()
 
+/**
+ * Mask URL userinfo (`scheme://user:pass@host` → `scheme://***@host`). Fetch
+ * and libpq errors quote the request URL verbatim, credentials included, and
+ * every runner error ends up in logs and the plane's backup history.
+ * @param {string} text
+ */
+export function scrubUrlCredentials(text) {
+  return String(text).replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi, '$1***@')
+}
+
 async function hashFile(path) {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256')
@@ -24,6 +34,16 @@ async function hashFile(path) {
       .on('end', () => resolve(hash.digest('hex')))
       .on('error', reject)
   })
+}
+
+/** @type {typeof fetch} */
+async function fetchScrubbed(url, init) {
+  try {
+    return await fetch(url, init)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    throw new Error(scrubUrlCredentials(message))
+  }
 }
 
 /**
@@ -36,7 +56,11 @@ export async function uploadToS3(s3, filePath, name) {
   const size = (await stat(filePath)).size
   const key = `${s3.prefix}/${name}`
   const url = `${s3.endpoint}/${encodeURIComponent(s3.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`
-  const host = new URL(s3.endpoint).host
+  const endpoint = new URL(s3.endpoint)
+  if (endpoint.username || endpoint.password) {
+    throw new Error('S3 endpoint must not embed credentials — use accessKey/secretKey')
+  }
+  const host = endpoint.host
 
   const now = new Date()
   const amzDate = now
@@ -70,7 +94,7 @@ export async function uploadToS3(s3, filePath, name) {
     `AWS4-HMAC-SHA256 Credential=${s3.accessKey}/${scope}, ` +
     `SignedHeaders=${signedHeaders}, Signature=${signature}`
 
-  const res = await fetch(url, {
+  const res = await fetchScrubbed(url, {
     method: 'PUT',
     headers: {
       authorization,

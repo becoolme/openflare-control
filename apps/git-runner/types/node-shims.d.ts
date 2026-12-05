@@ -107,6 +107,10 @@ declare module 'node:crypto' {
   export function randomBytes(size: number): Buffer
 }
 
+declare module 'node:util' {
+  export function inspect(value: unknown, options?: { breakLength?: number }): string
+}
+
 declare module 'node:child_process' {
   export interface ChildProcessWithoutNullStreams {
     stdin: {

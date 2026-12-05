@@ -115,13 +115,17 @@ COMPOSE_FILE="${CONFIG_ROOT}/docker-compose.yml"
 [ -f "$COMPOSE_FILE" ] || COMPOSE_FILE="${REPO_ROOT}/docker-compose.all-in-one.yml"
 [ -f "$COMPOSE_FILE" ] || die 'no compose file found in the restored state or the checkout'
 
-# shellcheck disable=SC1091
-set -a; . "${CONFIG_ROOT}/.env" 2>/dev/null || die "no .env in restored state — cannot boot"; set +a
+# The .env comes out of the archive, so it is data, never code: compose reads
+# it through --env-file (its own dotenv parser), and this root shell never
+# sources it. Sourcing would run any $(...) a tampered archive carried.
+ENV_FILE="${CONFIG_ROOT}/.env"
+[ -f "$ENV_FILE" ] || die "no .env in restored state — cannot boot"
+COMPOSE=(docker compose --project-name openflare --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 
-docker compose --project-name openflare -f "$COMPOSE_FILE" up -d postgres
+"${COMPOSE[@]}" up -d postgres
 info 'waiting for postgres to accept connections'
 for i in $(seq 1 30); do
-  if docker compose --project-name openflare -f "$COMPOSE_FILE" exec -T postgres pg_isready -U vrt >/dev/null 2>&1; then
+  if "${COMPOSE[@]}" exec -T postgres pg_isready -U vrt >/dev/null 2>&1; then
     break
   fi
   [ "$i" = 30 ] && die 'postgres did not become ready'
@@ -134,7 +138,7 @@ done
 # target is already empty and a clean pass would fight the schema bootstrap
 # ordering for zero benefit.
 info 'restoring the control-plane database (this can take minutes for large installs)'
-cat "$WORK/plane.pgdump" | docker compose --project-name openflare -f "$COMPOSE_FILE" exec -T postgres \
+cat "$WORK/plane.pgdump" | "${COMPOSE[@]}" exec -T postgres \
   pg_restore -U vrt -d vrt_plane --no-owner --no-privileges --exit-on-error \
   || die 'pg_restore failed — the database is in an unknown state; inspect before retrying'
 
@@ -155,7 +159,7 @@ done
 
 # ---------- full stack ----------
 info 'starting the full stack'
-docker compose --project-name openflare -f "$COMPOSE_FILE" up -d
+"${COMPOSE[@]}" up -d
 
 cat <<OUT
 
