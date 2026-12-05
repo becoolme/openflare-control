@@ -47,6 +47,7 @@ import {
   specFromPatch,
 } from '../containerSpec.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
+import { loadRegistryCredential } from './registryCredentials.js'
 import {
   DEFAULT_ENVIRONMENT,
   assertEnvironmentNameFree,
@@ -279,7 +280,19 @@ const containerLock = (team: string, cell: string, name: string) => async (clien
 
 export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   const base = '/api/v1/cells/:cellId/teams/:teamId/containers'
-  const resolveImage: ResolveImageDigest = deps.resolveImageDigest ?? createImageDigestResolver()
+  const resolveDigest: ResolveImageDigest = deps.resolveImageDigest ?? createImageDigestResolver()
+  /** Resolve with the team's own credential (422 when the ref is foreign or
+   * unknown, or the image is outside its scope). */
+  const resolveImage = async (team: string, image: string, credentialRef?: string | null) =>
+    resolveDigest(
+      image,
+      credentialRef
+        ? {
+            credentialRef,
+            credential: await loadRegistryCredential(deps, deps, team, credentialRef),
+          }
+        : undefined
+    )
   const customHost = (hostname: string) =>
     validateCustomHostname(hostname, {
       workerBaseDomain: deps.defaultWorkerDomain,
@@ -366,9 +379,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const body = parse(createContainerInput, await readJson(c))
     await requireTeam(deps, team)
     await assertCapability(deps, cell)
-    const image = await resolveImage(body.image, {
-      ...(body.imageCredentialRef ? { credentialRef: body.imageCredentialRef } : {}),
-    })
+    const image = await resolveImage(team, body.image, body.imageCredentialRef)
     const spec = specFromCreate(body, image)
     const secrets = body.secrets ?? []
     const secretNames = secrets.map((x) => x.name)
@@ -548,18 +559,17 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     } = c.req.param() as { cellId: string; teamId: string; name: string }
     const patch = parse(patchContainerInput, await readJsonOrEmpty(c))
     const current = await loadContainer(deps, team, cell, name)
+    const currentSpec = current.spec as ContainerSpec | null
+    const credentialRef =
+      patch.imageCredentialRef === undefined
+        ? currentSpec?.imageCredentialRef
+        : patch.imageCredentialRef
+    // A new image or a new credential re-checks ownership and scope against
+    // the image the deployment will run.
     const image =
-      patch.image === undefined
+      patch.image === undefined && patch.imageCredentialRef === undefined
         ? undefined
-        : await resolveImage(patch.image, {
-            ...((patch.imageCredentialRef ??
-            (current.spec as ContainerSpec | null)?.imageCredentialRef)
-              ? {
-                  credentialRef:
-                    patch.imageCredentialRef ?? (current.spec as ContainerSpec).imageCredentialRef!,
-                }
-              : {}),
-          })
+        : await resolveImage(team, patch.image ?? currentSpec?.image ?? '', credentialRef)
     const mutation = await redeploy(c, cause, (spec) => specFromPatch(spec, patch, image), {
       action,
       detail: () => ({ fields: Object.keys(patch) }),
