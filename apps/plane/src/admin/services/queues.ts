@@ -172,7 +172,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
               .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
               .nullable()
               .optional(),
-            max_retries: z.number().int().min(0).max(100).default(3),
+            max_retries: z.number().int().min(0).max(100).optional(),
           })
           .strict(),
         'messages/pull': z
@@ -219,8 +219,11 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         )
         if (!queue) throw new VrtControlError(404, 'Queue not found')
         let deadLetterQueueId: string | null = null
+        let maxRetries: number | undefined
+        let deadLetterQueueName: string | null = null
         if (operation === 'consumer/http') {
-          if ('enabled' in body && body.enabled) {
+          const enabled = 'enabled' in body && body.enabled
+          if (enabled) {
             const active = await client.query(
               `select 1 from plane_workers w join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
                where w.cluster_id=$1 and exists (
@@ -230,10 +233,24 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
             )
             if (active.rowCount) throw new VrtControlError(409, 'Queue has a Worker consumer')
           }
-          const name = 'dead_letter_queue' in body && body.enabled ? body.dead_letter_queue : null
+          const requested = 'dead_letter_queue' in body ? body.dead_letter_queue : undefined
+          // The DLQ name (and retries) is a stored setting: omitting it keeps
+          // the stored one — across disable and on re-enable — and only an
+          // explicit null clears it. The id stays null while disabled:
+          // nothing routes there.
+          const storedName: string | null =
+            requested === undefined
+              ? ((queue.http_dead_letter_queue as string | null) ?? null)
+              : requested
+          if (storedName && storedName === queue.name)
+            throw new VrtControlError(400, 'Dead-letter queue must differ from source')
+          const name = enabled ? storedName : null
+          deadLetterQueueName = name
+          maxRetries =
+            ('max_retries' in body ? body.max_retries : undefined) ??
+            (queue.http_max_retries as number | null) ??
+            3
           if (name) {
-            if (name === queue.name)
-              throw new VrtControlError(400, 'Dead-letter queue must differ from source')
             const targetId = generatedId(randomUUID())
             await client.query(
               'insert into plane_queues(queue_id,team_id,cluster_id,name) values($1,$2,$3,$4) on conflict(team_id,cluster_id,name) do nothing',
@@ -258,13 +275,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
           }
           await client.query(
             'update plane_queues set http_pull=$2,http_max_retries=$3,http_dead_letter_queue=$4,http_dead_letter_queue_id=$5 where queue_id=$1',
-            [
-              id,
-              'enabled' in body && body.enabled,
-              'max_retries' in body ? body.max_retries : 3,
-              name ?? null,
-              deadLetterQueueId,
-            ]
+            [id, enabled, maxRetries, storedName, deadLetterQueueId]
           )
         } else if (operation === 'messages/pull' && !queue.http_pull) {
           throw new VrtControlError(409, 'HTTP pull consumer disabled')
@@ -286,7 +297,12 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
             {
               ...body,
               ...(operation === 'consumer/http'
-                ? { deadLetterQueueId, previousDeadLetterQueueId: queue.http_dead_letter_queue_id }
+                ? {
+                    max_retries: maxRetries,
+                    dead_letter_queue: deadLetterQueueName,
+                    deadLetterQueueId,
+                    previousDeadLetterQueueId: queue.http_dead_letter_queue_id,
+                  }
                 : {}),
               tenantId: queue.team_id,
               queueId: id,
