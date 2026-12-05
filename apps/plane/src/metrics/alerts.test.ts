@@ -226,6 +226,25 @@ describe('container_mem', () => {
     })
     expect(events[0]!.detail.instance).toBe('i-hot')
   })
+
+  it('judges a container mid-move by the cell that reported last, not the sum', async () => {
+    const at = (cell: string) => ({ ...labels('i-1'), cell })
+    const points: Point[] = []
+    for (let ts = NOW - 6 * MIN; ts <= NOW; ts += MIN) {
+      // The new cell runs it hot; the old cell still reports a stale idle copy.
+      points.push(gauge('memory_bytes', at('new'), ts, 990))
+      points.push(gauge('memory_max_bytes', at('new'), ts, 1000))
+      if (ts < NOW - MIN) {
+        points.push(gauge('memory_bytes', at('old'), ts, 100))
+        points.push(gauge('memory_max_bytes', at('old'), ts, 1000))
+      }
+    }
+    store.write('container', points)
+    const events = await evaluate()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ subject: 'container:acme:ctr1:i-1', state: 'firing' })
+    expect(events[0]!.detail).toMatchObject({ memoryBytes: 990, memoryMaxBytes: 1000 })
+  })
 })
 
 describe('alertConfigFromEnv', () => {

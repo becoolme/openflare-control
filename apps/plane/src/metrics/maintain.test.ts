@@ -404,4 +404,65 @@ describe('maintainStore', () => {
     expect(first!.sum).toBe(5 + 2)
     expect(meta('dirty_5m_min')).toBeUndefined()
   })
+  it('marks 1h dirty as soon as a 5m chunk below its watermark commits', async () => {
+    for (let m = 0; m < 6 * 60; m++) store.write('worker', [counter(START - 6 * H + m * MIN, 1)])
+    await maintainStore(store)
+    expect(meta('rolled_1h')).toBeGreaterThan(START - 6 * H)
+    now += 5 * MIN
+    store.write('worker', [counter(START - 6 * H + 2 * MIN, 1)])
+    expect(meta('dirty_1h_min')).toBeUndefined()
+
+    // After the first 5m recompute chunk commits (and before the 1h tier is
+    // rolled), the 1h marker must already cover the rewritten window, so a
+    // 1h read falls back to the fresh 5m rows instead of the stale hour.
+    let seen: number | undefined
+    let hourSum: number | undefined
+    const probe = () => {
+      const db = store.bucketHandle('worker').db
+      const row = (key: string) =>
+        db.prepare('select value from meta where key = ?').get(key) as { value: string } | undefined
+      const five = row('dirty_5m_min')
+      if (five && Number(five.value) >= START - 5 * H) {
+        seen = row('dirty_1h_min') ? Number(row('dirty_1h_min')!.value) : -1
+        const [s] = store.query('worker', {
+          metric: 'requests',
+          from: START - 6 * H,
+          to: START - 5 * H,
+          step: H,
+          groupBy: [],
+        })
+        hourSum = s?.points[0]?.v ?? undefined
+        return
+      }
+      setImmediate(probe)
+    }
+    setImmediate(probe)
+    await maintainStore(store)
+    expect(seen).toBe(START - 6 * H)
+    expect(hourSum).toBe(61)
+    expect(meta('dirty_1h_min')).toBeUndefined()
+    const [hour] = select<{ sum: number }>('select sum from samples_1h where ts = ?', START - 6 * H)
+    expect(hour!.sum).toBe(61)
+  })
+
+  it('an aborted round keeps committed chunks and the next round finishes', async () => {
+    for (let m = 0; m < 12 * 60; m++) store.write('worker', [counter(START - 12 * H + m * MIN, 1)])
+    const abort = new AbortController()
+    const watch = () => {
+      if ((meta('rolled_5m') ?? 0) > 0) return abort.abort(new Error('shutdown'))
+      setImmediate(watch)
+    }
+    setImmediate(watch)
+    await expect(maintainStore(store, { signal: abort.signal })).rejects.toThrow('shutdown')
+    const partial = meta('rolled_5m')!
+    expect(partial).toBeGreaterThan(START - 12 * H)
+    expect(partial).toBeLessThan(START)
+    expect(count('samples_1h')).toBe(0)
+
+    await maintainStore(store)
+    const sums = select<{ sum: number }>('select sum from samples_1h order by ts')
+    expect(sums.map((r) => r.sum)).toEqual(Array(sums.length).fill(60))
+    expect(sums.length).toBeGreaterThan(0)
+    expect(meta('rolled_5m')).toBeGreaterThan(partial)
+  })
 })

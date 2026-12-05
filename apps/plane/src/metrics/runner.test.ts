@@ -152,6 +152,27 @@ describe('startMetricsRunner', () => {
     expect(stopped).toBe(true)
   })
 
+  it('stop aborts a maintain round in flight and skips onRound', async () => {
+    let seen: AbortSignal | undefined
+    maintainSpy.mockImplementationOnce(
+      (_store, opts) =>
+        new Promise((_resolve, reject) => {
+          seen = opts?.signal
+          seen?.addEventListener('abort', () => reject(seen!.reason))
+        })
+    )
+    const onRound = vi.fn(async () => {})
+    const runner = startMetricsRunner({ store, pool, intervalMs: 1000, onRound, log })
+    await settle()
+    expect(seen?.aborted).toBe(false)
+    await runner.stop()
+    expect(seen?.aborted).toBe(true)
+    expect(onRound).not.toHaveBeenCalled()
+    expect(logs.map(([msg]) => msg)).toEqual(['metrics maintain aborted for shutdown'])
+    await runner.runOnce()
+    expect(maintainSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('cleans up series once a day', async () => {
     const runner = startMetricsRunner({ store, pool, intervalMs: H, log })
     await settle()

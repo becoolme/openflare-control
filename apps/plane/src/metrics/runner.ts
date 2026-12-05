@@ -41,14 +41,16 @@ function writeStamp(store: MetricsStore, ms: number): void {
  * The first round is deferred to a timer so it never runs during startup, and
  * a round yields to the event loop between its steps. Only one round runs at a
  * time: a tick that finds one in flight is skipped. A round that throws is
- * logged and the next one runs as scheduled. `stop` resolves once the round in
- * flight (if any) has finished, so the store can be closed after it.
+ * logged and the next one runs as scheduled. `stop` aborts the round in flight
+ * at its next yield (committed steps stay) and resolves once it has unwound,
+ * so the store can be closed after it.
  */
 export function startMetricsRunner(deps: MetricsRunnerDeps): {
   stop(): Promise<void>
   runOnce(): Promise<void>
 } {
   let current: Promise<void> | null = null
+  const abort = new AbortController()
 
   const round = async (): Promise<void> => {
     let reports: BucketMaintainReport[]
@@ -56,7 +58,7 @@ export function startMetricsRunner(deps: MetricsRunnerDeps): {
       const now = Date.now()
       const last = readStamp(deps.store)
       const seriesCleanup = last === null || now - last >= DAY_MS
-      reports = await maintainStore(deps.store, { seriesCleanup })
+      reports = await maintainStore(deps.store, { seriesCleanup, signal: abort.signal })
       if (seriesCleanup) writeStamp(deps.store, now)
       deps.log('metrics maintain', {
         buckets: Object.fromEntries(
@@ -67,6 +69,10 @@ export function startMetricsRunner(deps: MetricsRunnerDeps): {
         ),
       })
     } catch (err) {
+      if (abort.signal.aborted) {
+        deps.log('metrics maintain aborted for shutdown')
+        return
+      }
       deps.log('metrics maintain failed', {
         error: err instanceof Error ? err.message : String(err),
       })
@@ -83,6 +89,7 @@ export function startMetricsRunner(deps: MetricsRunnerDeps): {
 
   const runOnce = (): Promise<void> => {
     if (current) return current
+    if (abort.signal.aborted) return Promise.resolve()
     current = round().finally(() => {
       current = null
     })
@@ -97,6 +104,7 @@ export function startMetricsRunner(deps: MetricsRunnerDeps): {
     stop: async () => {
       clearTimeout(first)
       clearInterval(timer)
+      abort.abort()
       await current
     },
     runOnce,

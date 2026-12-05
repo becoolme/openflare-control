@@ -60,8 +60,8 @@ maybe('container metrics e2e', () => {
   const at = (res: any, metric: string, t = slot) =>
     seriesOf(res, metric)?.points.find((p: any) => p.t === t)?.v
 
-  function writeInstance(instance: string, scale: number) {
-    const labels = { container_id: containerId, team_id: team, instance }
+  function writeInstance(instance: string, scale: number, inCell = cell) {
+    const labels = { container_id: containerId, team_id: team, instance, cell: inCell }
     const pts: Point[] = [
       ['cpu_seconds', 'counter', 6 * scale],
       ['net_rx_bytes', 'counter', 100 * scale],
@@ -120,6 +120,9 @@ maybe('container metrics e2e', () => {
     expect(containerId).toBeTruthy()
     writeInstance('i1', 1)
     writeInstance('i2', 2)
+    // A stale copy left on another cell mid-move must not be summed in.
+    writeInstance('i1', 100, `${cell}-old`)
+    writeInstance('i3', 100, `${cell}-old`)
   })
   afterAll(async () => {
     await pool.end()

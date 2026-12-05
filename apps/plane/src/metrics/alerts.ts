@@ -271,18 +271,30 @@ async function cellRule(
 function containerRule(store: MetricsStore, now: number, cfg: AlertConfig): Candidate[] {
   const from = now - cfg.containerMemForMs
   const names = ['container_id', 'team_id', 'instance']
+  // Pair used/max per cell: during a move both cells report the same id.
+  const perCell = [...names, 'cell']
   const stored = store.query('container', {
     metric: ['memory_bytes', 'memory_max_bytes'],
     from,
     to: now + 1,
     agg: 'last',
-    groupBy: names,
+    groupBy: perCell,
   })
-  const maxes = byLabels(stored, 'memory_max_bytes', names)
-  const out: Candidate[] = []
+  const maxes = byLabels(stored, 'memory_max_bytes', perCell)
+  // One candidate per (team, container, instance): the cell that reported last.
+  const chosen = new Map<string, { used: Series; max: Series; lastTs: number }>()
   for (const used of stored.filter((s) => s.metric === 'memory_bytes')) {
-    const max = maxes.get(key(used.labels, ...names))
+    const max = maxes.get(key(used.labels, ...perCell))
     if (!max) continue
+    const lastTs = Math.max(
+      ...used.points.map((p) => (p.v === null ? -Infinity : (p.lastTs ?? p.t)))
+    )
+    const k = key(used.labels, ...names)
+    const prev = chosen.get(k)
+    if (!prev || lastTs > prev.lastTs) chosen.set(k, { used, max, lastTs })
+  }
+  const out: Candidate[] = []
+  for (const { used, max } of chosen.values()) {
     const samples = paired(used, max)
     const test = (m: number, limit: number) => limit > 0 && m >= cfg.containerMemRatio * limit
     const last = samples.pairs.at(-1)

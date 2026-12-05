@@ -28,6 +28,9 @@ interface Tier {
   watermark: string
   dirty: string
   select: string
+  /** The next tier up: a rewrite below its watermark marks it dirty in the
+   * same transaction, so a coarser read never serves the stale window. */
+  next?: { watermark: string; dirty: string }
 }
 
 /** A rolled row's `last` is the source row with the greatest ts in its window. */
@@ -38,6 +41,7 @@ const TIER_5M: Tier = {
   chunk: H,
   watermark: 'rolled_5m',
   dirty: 'dirty_5m_min',
+  next: { watermark: 'rolled_1h', dirty: 'dirty_1h_min' },
   select: `select g.series_id, g.w, g.avg, g.min, g.max, s.value, g.sum, g.count
     from (select series_id, ts - ts % ${FIVE_MIN} as w, avg(value) as avg, min(value) as min,
             max(value) as max, sum(value) as sum, count(*) as count, max(ts) as last_ts
@@ -59,8 +63,12 @@ const TIER_1H: Tier = {
     join samples_5m s on s.series_id = g.series_id and s.ts = g.last_ts`,
 }
 
-/** Let queued I/O and timers run: a round must never hold the event loop. */
-const yieldToLoop = () => new Promise<void>((resolve) => setImmediate(resolve))
+/** Let queued I/O and timers run: a round must never hold the event loop.
+ * An aborted round stops here, between two committed steps. */
+async function yieldToLoop(signal?: AbortSignal): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  signal?.throwIfAborted()
+}
 
 const alignDown = (ts: number, size: number) => Math.floor(ts / size) * size
 const alignUp = (ts: number, size: number) => Math.ceil(ts / size) * size
@@ -109,7 +117,8 @@ async function rollTier(
   db: DatabaseSync,
   tier: Tier,
   end: number,
-  floor: number
+  floor: number,
+  signal?: AbortSignal
 ): Promise<{ rows: number; lowest: number | null }> {
   const watermark = getMeta(db, tier.watermark) ?? 0
   const dirty = getMeta(db, tier.dirty)
@@ -136,6 +145,13 @@ async function rollTier(
       if (from < to) {
         rows += Number(insert.run(from, to).changes)
         lowest ??= from
+        if (tier.next) {
+          const above = getMeta(db, tier.next.watermark)
+          if (above !== null && from < above) {
+            const dirtyAbove = getMeta(db, tier.next.dirty)
+            setMeta(db, tier.next.dirty, Math.min(dirtyAbove ?? from, from))
+          }
+        }
       }
       const current = getMeta(db, tier.dirty)
       if (current !== null && current !== marker) {
@@ -153,7 +169,7 @@ async function rollTier(
       setMeta(db, tier.watermark, Math.max(watermark, to))
     })
     cursor = to
-    if (cursor < end) await yieldToLoop()
+    if (cursor < end) await yieldToLoop(signal)
   } while (cursor < end)
   return { rows, lowest }
 }
@@ -164,7 +180,8 @@ async function deleteBatched(
   table: string,
   where: string,
   params: number[],
-  batch: number
+  batch: number,
+  signal?: AbortSignal
 ): Promise<number> {
   const stmt = db.prepare(
     `delete from ${table} where (series_id, ts) in
@@ -175,7 +192,7 @@ async function deleteBatched(
     const n = transaction(db, () => Number(stmt.run(...params, batch).changes))
     total += n
     if (n < batch) return total
-    await yieldToLoop()
+    await yieldToLoop(signal)
   }
 }
 
@@ -194,7 +211,8 @@ async function maintainBucket(
   name: BucketName,
   h: BucketHandle,
   batch: number,
-  seriesCleanup: boolean
+  seriesCleanup: boolean,
+  signal?: AbortSignal
 ): Promise<BucketMaintainReport> {
   const { db, opts } = h
   const now = h.now()
@@ -203,23 +221,39 @@ async function maintainBucket(
   const hourCutoff = now - opts.retention.hourDays * D
 
   // 1. Rollups. 1h only rolls hours whose 5m windows are all rolled.
-  const five = await rollTier(db, TIER_5M, alignDown(now, FIVE_MIN), alignUp(rawCutoff, FIVE_MIN))
-  const rolled1h = getMeta(db, TIER_1H.watermark)
-  if (five.lowest !== null && rolled1h !== null && five.lowest < rolled1h) {
-    const dirty = getMeta(db, TIER_1H.dirty)
-    setMeta(db, TIER_1H.dirty, Math.min(dirty ?? five.lowest, five.lowest))
-  }
+  // A 5m rewrite below the 1h watermark marks 1h dirty inside its own chunk.
+  const five = await rollTier(
+    db,
+    TIER_5M,
+    alignDown(now, FIVE_MIN),
+    alignUp(rawCutoff, FIVE_MIN),
+    signal
+  )
   const rolled5m = getMeta(db, TIER_5M.watermark) ?? 0
-  await yieldToLoop()
-  const hour = await rollTier(db, TIER_1H, alignDown(rolled5m, H), alignUp(fiveCutoff, H))
-  await yieldToLoop()
+  await yieldToLoop(signal)
+  const hour = await rollTier(db, TIER_1H, alignDown(rolled5m, H), alignUp(fiveCutoff, H), signal)
+  await yieldToLoop(signal)
 
   // 2. Retention: a tier only loses rows the next tier up has already absorbed.
   const w5m = getMeta(db, TIER_5M.watermark) ?? 0
   const w1h = getMeta(db, TIER_1H.watermark) ?? 0
-  let deleted = await deleteBatched(db, 'samples_raw', 'ts < ?', [Math.min(rawCutoff, w5m)], batch)
-  deleted += await deleteBatched(db, 'samples_5m', 'ts < ?', [Math.min(fiveCutoff, w1h)], batch)
-  deleted += await deleteBatched(db, 'samples_1h', 'ts < ?', [hourCutoff], batch)
+  let deleted = await deleteBatched(
+    db,
+    'samples_raw',
+    'ts < ?',
+    [Math.min(rawCutoff, w5m)],
+    batch,
+    signal
+  )
+  deleted += await deleteBatched(
+    db,
+    'samples_5m',
+    'ts < ?',
+    [Math.min(fiveCutoff, w1h)],
+    batch,
+    signal
+  )
+  deleted += await deleteBatched(db, 'samples_1h', 'ts < ?', [hourCutoff], batch, signal)
 
   // 3. Series without samples in any tier, and dedupe keys past raw retention.
   let seriesDeleted = 0
@@ -243,7 +277,7 @@ async function maintainBucket(
     for (;;) {
       const n = transaction(db, () => Number(stmt.run(rawCutoff, batch).changes))
       if (n < batch) break
-      await yieldToLoop()
+      await yieldToLoop(signal)
     }
   }
 
@@ -267,7 +301,7 @@ async function maintainBucket(
         trimmedForSize = true
         reclaim(db)
         bytes = dbBytes(db)
-        await yieldToLoop()
+        await yieldToLoop(signal)
       }
     }
     h.log('metrics db over maxBytes: trimmed oldest samples', {
@@ -296,19 +330,24 @@ async function maintainBucket(
  * db cannot starve the others.
  *
  * node:sqlite is synchronous, so the round yields to the event loop between
- * rollup chunks, delete batches and buckets; each step is its own transaction. */
+ * rollup chunks, delete batches and buckets; each step is its own transaction.
+ * When `signal` aborts, the round stops at the next yield and rejects with its
+ * reason; every committed step stays, and the next round resumes from the
+ * watermarks. */
 export async function maintainStore(
   store: MetricsStore,
-  opts: { batch?: number; seriesCleanup?: boolean } = {}
+  opts: { batch?: number; seriesCleanup?: boolean; signal?: AbortSignal } = {}
 ): Promise<BucketMaintainReport[]> {
+  const { signal } = opts
   const batch = opts.batch ?? DEFAULT_BATCH
   const reports: BucketMaintainReport[] = []
   for (const [i, name] of store.bucketNames().entries()) {
-    if (i > 0) await yieldToLoop()
+    if (i > 0) await yieldToLoop(signal)
     const h = store.bucketHandle(name)
     try {
-      reports.push(await maintainBucket(name, h, batch, opts.seriesCleanup ?? false))
+      reports.push(await maintainBucket(name, h, batch, opts.seriesCleanup ?? false, signal))
     } catch (err) {
+      if (signal?.aborted) throw err
       h.log('metrics maintain failed for bucket', {
         bucket: name,
         error: err instanceof Error ? err.message : String(err),

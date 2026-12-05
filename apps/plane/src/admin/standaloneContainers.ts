@@ -933,7 +933,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       throw new VrtControlError(400, 'Invalid request: time range is limited to 365 days')
     }
     const containerId = s(row.container_id)
-    const scope = { container_id: containerId, team_id: team }
+    // Cell-scoped like the route: while a container moves between cells both
+    // cells report it under the same id, and summing them double-counts.
+    const scope = { container_id: containerId, team_id: team, cell: s(row.cluster_id) }
     const window = { from, to, ...(q.step ? { step: q.step } : {}) }
     const stepMs = deps.metrics.stepFor('container', from, to, q.step)
 
