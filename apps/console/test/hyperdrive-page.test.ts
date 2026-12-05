@@ -242,4 +242,15 @@ describe('hyperdrive create form', () => {
     expect((password!.element as HTMLInputElement).value).toBe('s3cret')
     expect(password!.attributes('type')).toBe('password')
   })
+
+  it('splits credentials out of a pasted URL before it renders in the plain-text field', async () => {
+    const panel = mountPage()
+    const { origin } = await openCreateForm(panel)
+    const url = 'postgres://alice:s3cret@db.example.com/app'
+    await origin.trigger('paste', { clipboardData: { getData: () => url } })
+    const [, freshOrigin, user, password] = panel.get('form').findAll('input')
+    expect((freshOrigin!.element as HTMLInputElement).value).toBe('postgres://db.example.com/app')
+    expect((user!.element as HTMLInputElement).value).toBe('alice')
+    expect((password!.element as HTMLInputElement).value).toBe('s3cret')
+  })
 })

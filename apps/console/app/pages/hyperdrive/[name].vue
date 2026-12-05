@@ -124,8 +124,12 @@ const rotateUser = ref('')
 const rotatePassword = ref('')
 const rotateShow = ref(false)
 const rotateError = ref<string | null>(null)
-watch(rotateOpen, (open) => {
-  if (open) { rotateUser.value = ''; rotatePassword.value = ''; rotateShow.value = false; rotateError.value = null }
+watch(rotateOpen, () => {
+  // reset on open and on close (cancel / Esc) so the password never lingers
+  rotateUser.value = ''
+  rotatePassword.value = ''
+  rotateShow.value = false
+  rotateError.value = null
 })
 async function submitRotate() {
   rotateError.value = null
@@ -148,7 +152,10 @@ async function submitRotate() {
     rotateOpen.value = false
     rotatePassword.value = ''
     await load({ background: true })
-  } else rotateError.value = action.error.value ?? 'Update failed'
+  } else {
+    rotatePassword.value = ''
+    rotateError.value = action.error.value ?? 'Update failed'
+  }
 }
 
 /* deploy a starter Worker bound to this config */
@@ -223,9 +230,11 @@ async function submitDeployWorker() {
 /* delete */
 const confirmDelete = ref(false)
 const boundCount = computed(() => workers.value?.length ?? 0)
+/** Bound Workers still loading: the answer decides whether delete is allowed. */
+const boundLoading = computed(() => workers.value === null && !workersError.value)
 async function submitDelete() {
   const it = hd.value
-  if (!it || boundCount.value > 0) return
+  if (!it || boundCount.value > 0 || boundLoading.value) return
   let deleted = false
   await action.run(async () => {
     await apiDeleteHyperdrive(activeCell.value, it.hyperdrive_id)
@@ -370,7 +379,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         <UiDialog :open="rotateOpen" width="420px" @close="rotateOpen = false">
           <template #title>Rotate password · {{ hd.name }}</template>
           <form class="dlg-body" @submit.prevent="submitRotate">
-            <label>Username <input v-model="rotateUser" class="inp" autocomplete="off" spellcheck="false" required autofocus /></label>
+            <label>Username <input v-model="rotateUser" class="inp" autocomplete="off" spellcheck="false" maxlength="128" required autofocus /></label>
             <label>New password
               <span style="display: flex; gap: 6px; align-items: center">
                 <input v-model="rotatePassword" class="inp" :type="rotateShow ? 'text' : 'password'" aria-label="New password" autocomplete="new-password" required maxlength="1024" style="flex: 1; min-width: 0" />
@@ -395,11 +404,11 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
               </ul>
             </template>
             <p v-else class="muted" style="font-size: 13px; margin: 0">
-              {{ workers ? 'No Worker binds this config.' : 'Deletion is refused while any Worker version binds this config.' }} This cannot be undone.
+              {{ workers ? 'No Worker binds this config.' : workersError ? `Bound Workers unknown (${workersError}) — the delete is refused if any Worker version still binds this config.` : 'Checking bound Workers…' }} This cannot be undone.
             </p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || boundCount > 0" @click="submitDelete">Delete</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || boundCount > 0 || boundLoading" @click="submitDelete">Delete</UiButton>
             </div>
           </div>
         </UiDialog>

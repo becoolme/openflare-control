@@ -58,8 +58,14 @@ function fillFromUrl() {
   if (parsed.password) password.value = parsed.password
   pasteUrl.value = ''
 }
-function onPaste() {
-  void nextTick(fillFromUrl)
+/** Read the pasted text from the clipboard event (the model has not been
+ *  updated yet when the paste event fires) and fill the fields at once. */
+function onPaste(e: ClipboardEvent) {
+  const text = e.clipboardData?.getData('text')
+  if (!text) return
+  e.preventDefault()
+  pasteUrl.value = text
+  fillFromUrl()
 }
 
 async function submit() {
@@ -68,8 +74,12 @@ async function submit() {
     error.value = 'Host and database are required.'
     return
   }
-  if (port.value.trim() && !/^\d{1,5}$/.test(port.value.trim())) {
-    error.value = 'Port must be a number.'
+  const portNum = Number(port.value.trim())
+  if (
+    port.value.trim() &&
+    (!/^\d{1,5}$/.test(port.value.trim()) || portNum < 1 || portNum > 65535)
+  ) {
+    error.value = 'Port must be a number from 1 to 65535.'
     return
   }
   if (!user.value.trim() || !password.value) {
@@ -141,6 +151,7 @@ async function submit() {
               v-model="port"
               class="inp mono"
               placeholder="5432"
+              maxlength="5"
               inputmode="numeric"
               autocomplete="off"
           /></label>
@@ -167,7 +178,13 @@ async function submit() {
         <div class="dlg-row">
           <label class="dlg-field"
             >Username
-            <input v-model="user" class="inp" autocomplete="off" spellcheck="false" required
+            <input
+              v-model="user"
+              class="inp"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="128"
+              required
           /></label>
           <label class="dlg-field"
             >Password
@@ -177,6 +194,7 @@ async function submit() {
                 class="inp"
                 :type="showPassword ? 'text' : 'password'"
                 aria-label="Password"
+                maxlength="1024"
                 autocomplete="new-password"
                 required
                 style="flex: 1; min-width: 0"

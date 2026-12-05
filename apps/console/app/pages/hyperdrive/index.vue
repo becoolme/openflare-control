@@ -65,8 +65,14 @@ function splitOriginCredentials() {
   if (!createUser.value.trim() && parsed.user) createUser.value = parsed.user
   if (!createPassword.value && parsed.password) createPassword.value = parsed.password
 }
-function onOriginPaste() {
-  void nextTick(splitOriginCredentials)
+/** Take the pasted text straight from the clipboard event so credentials
+ *  are split out before the URL ever renders in the plain-text input. */
+function onOriginPaste(e: ClipboardEvent) {
+  const text = e.clipboardData?.getData('text')?.trim()
+  if (!text || !/^postgres(ql)?:\/\//i.test(text)) return
+  e.preventDefault()
+  createOrigin.value = text
+  splitOriginCredentials()
 }
 async function submitCreate() {
   createError.value = null
@@ -140,6 +146,7 @@ const confirmDelete = ref(false)
  *  the delete (409) while any exist, so the dialog lists them instead. */
 const deleteBound = ref<{ workerId: string; name: string; teamId: string; active: boolean }[] | null>(null)
 const deleteBoundError = ref('')
+const deleteBoundLoading = computed(() => deleteBound.value === null && !deleteBoundError.value)
 async function loadDeleteBound(it: HyperdriveRow) {
   deleteBound.value = null
   deleteBoundError.value = ''
@@ -166,7 +173,7 @@ function pickRowAction(key: string) {
 async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
-  if (deleteBound.value && deleteBound.value.length > 0) return
+  if (deleteBoundLoading.value || (deleteBound.value && deleteBound.value.length > 0)) return
   let deleted = false
   await action.run(async () => {
     await apiDeleteHyperdrive(activeCell.value, it.hyperdrive_id)
@@ -226,10 +233,10 @@ async function submitDelete() {
               Connection parameter problem: {{ issue }}.
             </p>
             <div class="dlg-row">
-              <label class="dlg-field">Username <input v-model="createUser" class="inp" placeholder="if not in URI" autocomplete="off" /></label>
+              <label class="dlg-field">Username <input v-model="createUser" class="inp" placeholder="if not in URI" autocomplete="off" maxlength="128" /></label>
               <label class="dlg-field">Password
                 <span style="display: flex; gap: 6px; align-items: center">
-                  <input v-model="createPassword" class="inp" placeholder="if not in URI" :type="showCreatePassword ? 'text' : 'password'" aria-label="Password" autocomplete="new-password" style="flex: 1; min-width: 0" />
+                  <input v-model="createPassword" class="inp" placeholder="if not in URI" :type="showCreatePassword ? 'text' : 'password'" aria-label="Password" maxlength="1024" autocomplete="new-password" style="flex: 1; min-width: 0" />
                   <UiButton size="sm" variant="secondary" type="button" :aria-label="showCreatePassword ? 'Hide password' : 'Show password'" @click="showCreatePassword = !showCreatePassword">{{ showCreatePassword ? 'Hide' : 'Show' }}</UiButton>
                 </span>
               </label>
@@ -251,11 +258,11 @@ async function submitDelete() {
               </ul>
             </template>
             <p v-else class="muted" style="font-size: 13px; margin: 0">
-              {{ deleteBound ? 'No Worker binds this config.' : deleteBoundError ? `Could not check bound Workers (${deleteBoundError}) — deletion is refused while any Worker version binds this config.` : 'Checking bound Workers…' }} This cannot be undone.
+              {{ deleteBound ? 'No Worker binds this config.' : deleteBoundError ? `Bound Workers unknown (${deleteBoundError}) — the delete is refused if any Worker version still binds this config.` : 'Checking bound Workers…' }} This cannot be undone.
             </p>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || (!!deleteBound && deleteBound.length > 0)" @click="submitDelete">Delete</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || deleteBoundLoading || (!!deleteBound && deleteBound.length > 0)" @click="submitDelete">Delete</UiButton>
             </div>
           </div>
     </UiDialog>
