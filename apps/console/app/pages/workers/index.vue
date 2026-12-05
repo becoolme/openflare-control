@@ -114,10 +114,6 @@ const sortLabels: Record<typeof sortKey.value, string> = {
   errors: 'Errors',
   p99: 'p99 latency',
 }
-function cycleSort() {
-  const order: (typeof sortKey.value)[] = ['deployed', 'name', 'requests', 'errors', 'p99']
-  sortKey.value = order[(order.indexOf(sortKey.value) + 1) % order.length]!
-}
 
 /* ---------- templates: real, working worker sources ---------- */
 interface WorkerTemplate {
@@ -458,7 +454,7 @@ onMounted(() => {
           <UiSegment :pressed="statusFilter === 'OTHER'" @click="statusFilter = 'OTHER'">Other <span class="n">{{ statusCounts.OTHER }}</span></UiSegment>
         </UiSegmented>
         <div style="flex: 1"></div>
-        <UiButton variant="secondary" size="sm" @click="cycleSort"><UiIcon name="updown" :size="12" />{{ sortLabels[sortKey] }} ↓</UiButton>
+        <UiSelect v-model="sortKey" aria-label="Sort workers" style="min-width: 180px"><option v-for="(label, key) in sortLabels" :key="key" :value="key">{{ label }}</option></UiSelect>
       </div>
       <table class="tbl">
         <thead><tr><th>Worker</th><th>Status</th><th>Deployment</th><th>Bindings</th><th>Requests 24h</th><th>Errors</th><th>p99 latency</th><th></th></tr></thead>
