@@ -194,6 +194,17 @@ truncated list would make newer releases permanently invisible. Before a
 mutation starts, the target is re-verified against the registry — a stale UI
 can never start a half-release.
 
+When a newer complete train is found, the updater also fetches the target
+tag's `CHANGELOG.md` from the canonical GitHub repository and extracts every
+versioned section on the target release train newer than the current deployment
+through the target. The
+result is cached with the check and exposed through `/v1/status` so the
+console can render the confirmation dialog without the browser contacting
+GitHub — important for airgapped or egress-restricted deployments. Release
+notes are informational only: fetch/parse failure is stored as unavailable,
+the dialog falls back to the version number alone, and neither the check nor
+the upgrade is blocked.
+
 ## Update channel policy
 
 `OPENFLARE_UPDATE_CHANNEL` defaults to `stable`, including for existing
@@ -541,9 +552,10 @@ docker compose \
   up -d
 ```
 
-**Upgrade:** Console → Settings → Check for updates → type the exact target
-version to confirm. The console may disconnect briefly while it is recreated;
-the page polls through that window.
+**Upgrade:** Console → Settings → Check for updates → review the included
+release entries when available → type the exact target version to confirm. The
+console may disconnect briefly while it is recreated; the page polls through
+that window.
 
 **If preflight reports missing required configuration:** do not edit files in
 `/opt/openflare`. Run the release's installer/reconcile command or repair the
