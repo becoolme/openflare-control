@@ -1,18 +1,55 @@
 <script setup lang="ts">
-/** Real D1 database detail: a working SQL console. Queries run as cell ops
- *  (the data plane executes SQLite on the cell); results render as tables.
- *  When no cell is connected the op stays PENDING and the UI says so. */
+/** D1 database detail, split into tabs (`?tab=`): overview, a table explorer,
+ *  the SQL console, metric history, migrations and settings. Queries run as
+ *  cell ops (the data plane executes SQLite on the cell); when no cell is
+ *  connected the op stays PENDING and the UI says so. */
+import type { D1BoundWorker } from '~/components/D1Settings.vue'
+import {
+  cellText,
+  columnsOf,
+  downloadText,
+  opFailure,
+  quoteIdent,
+  runD1Query,
+  statementSummary,
+  toCsv,
+  unwrapD1Statements,
+  type D1Statement,
+} from '~/utils/d1'
+
 definePageMeta({
-  key: (route) => route.fullPath,
+  // switching tabs / tables only changes the query: keep the page mounted
+  key: (route) => `${route.path}?id=${String(route.query.id ?? '')}`,
   nav: 'D1',
   crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'd1', to: '/d1' }, { label: decodeURIComponent(String(r.params.db ?? '')) }],
 })
 const route = useRoute()
 const dbName = computed(() => String((route.params as { db?: string }).db))
 const { activeCell } = useCellSelection()
-const action = useAction()
 
-/* resolve database row by name */
+/* ---------- tabs ---------- */
+const TABS = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'tables', label: 'Tables' },
+  { key: 'console', label: 'Console' },
+  { key: 'metrics', label: 'Metrics' },
+  { key: 'migrations', label: 'Migrations' },
+  { key: 'settings', label: 'Settings' },
+] as const
+type TabKey = (typeof TABS)[number]['key']
+const tab = computed<TabKey>(() => {
+  const t = String(route.query.tab ?? '')
+  return (TABS.find((x) => x.key === t)?.key ?? 'overview') as TabKey
+})
+const tabTo = (key: TabKey, extra: Record<string, string> = {}) => {
+  const query: Record<string, string> = {}
+  if (route.query.id) query.id = String(route.query.id)
+  if (key !== 'overview') query.tab = key
+  return { path: route.path, query: { ...query, ...extra } }
+}
+const selectedTable = computed(() => (route.query.table ? String(route.query.table) : null))
+
+/* ---------- resolve database row by name ---------- */
 interface D1Row {
   database_id: string
   team_id: string
@@ -26,124 +63,149 @@ async function resolveDb() {
   const request = ++lookup
   db.value = null
   if (!activeCell.value) return
-  const data = await consoleApi<{ databases: D1Row[] }>(
-    `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`
-  )
+  const data = await consoleApi<{ databases: D1Row[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`)
   if (request !== lookup) return
   const matches = data.databases.filter((d) => d.name === dbName.value && (!route.query.id || d.database_id === route.query.id))
   db.value = matches.length === 1 ? matches[0]! : null
   notFound.value = !db.value
 }
-watch(activeCell, () => { void resolveDb() }, { immediate: true })
+watch(activeCell, () => void resolveDb(), { immediate: true })
+const dbPath = computed(() => (db.value ? `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases/${encodeURIComponent(db.value.database_id)}` : ''))
+const query = (sql: string) => runD1Query(activeCell.value, db.value!.database_id, sql)
 
-interface OpResult {
-  status: string
-  result?: unknown
-  error?: string | null
+/* ---------- overview: data-plane snapshot + control-plane op ledger ---------- */
+interface D1Stats {
+  sizeBytes: number | null
+  tableCount: number | null
+  indexCount: number | null
+  ops: number
+  pendingOps: number
+  failedOps: number
+  lastOpAt: string | null
+  sampledAt: string | null
 }
-/* D1 ops return a multi-statement envelope: result.results is an array of
- * per-statement { meta, results, success } — the rows live one level deeper.
- * Flat shapes are tolerated for forward/backward compat. */
-function unwrapD1Result(result: unknown): { rows: Record<string, unknown>[]; meta: Record<string, unknown> | null } {
-  const r = result as {
-    results?: unknown
-    rows?: Record<string, unknown>[]
-    meta?: Record<string, unknown>
-  } | null
-  const outer = r?.results ?? r?.rows
-  if (
-    Array.isArray(outer) &&
-    outer.length > 0 &&
-    outer[0] !== null &&
-    typeof outer[0] === 'object' &&
-    Array.isArray((outer[0] as { results?: unknown }).results) &&
-    ('meta' in (outer[0] as object) || 'success' in (outer[0] as object))
-  ) {
-    const first = outer[0] as { results: Record<string, unknown>[]; meta?: Record<string, unknown> }
-    return { rows: first.results, meta: first.meta ?? null }
+const stats = ref<D1Stats | null>(null)
+async function loadStats() {
+  try {
+    stats.value = await consoleApi<D1Stats>(`${dbPath.value}/stats`)
+  } catch {
+    stats.value = null
   }
-  return { rows: (outer as Record<string, unknown>[]) ?? [], meta: r?.meta ?? null }
+}
+const ago = (iso: string | null) => {
+  if (!iso) return 'never'
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`
 }
 
-async function runQuery(sql: string): Promise<OpResult | undefined> {
-  return action.run(
-    async () => {
-      const cell = activeCell.value
-      const submitted = await consoleApi<{ opId: string }>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases/${encodeURIComponent(db.value!.database_id)}/query`,
-        { method: 'POST', body: { sql, params: [] } }
-      )
-      return waitForOp(cell, submitted.opId, 15_000)
-    },
-    { silent: true }
-  )
+/* ---------- bound workers ---------- */
+const workers = ref<D1BoundWorker[] | null>(null)
+const workersError = ref('')
+async function loadWorkers() {
+  workersError.value = ''
+  try {
+    workers.value = (await consoleApi<{ workers: D1BoundWorker[] }>(`${dbPath.value}/workers`)).workers
+  } catch (e) {
+    workersError.value = e instanceof Error ? e.message : String(e)
+  }
 }
 
-/* SQL console */
-const sql = ref('SELECT name, sql FROM sqlite_master WHERE type = \'table\' ORDER BY name;')
-const running = ref(false)
-const queryError = ref<string | null>(null)
-const resultRows = ref<Record<string, unknown>[] | null>(null)
-const resultMeta = ref('')
-async function execute() {
-  if (!sql.value.trim() || !db.value) return
-  running.value = true
-  queryError.value = null
-  resultRows.value = null
-  const op = await runQuery(sql.value)
-  running.value = false
-  if (!op) {
-    queryError.value = 'op submit failed'
-    return
-  }
-  if (op.status !== 'DONE') {
-    queryError.value =
-      op.status === 'PENDING'
-        ? 'query op is still PENDING — no cell is connected to execute it'
-        : op.error ?? `op ${op.status}`
-    return
-  }
-  const { rows: rowsOut, meta: m } = unwrapD1Result(op.result)
-  resultRows.value = rowsOut
-  lastRawResult.value = op.result
-  const changes = (m?.changes ?? 0) as number
-  const rowsRead = (m?.rows_read ?? '—') as number | string
-  const duration = (m?.duration ?? m?.duration_ms) as number | undefined
-  resultMeta.value = m
-    ? `${rowsOut.length} row${rowsOut.length === 1 ? '' : 's'} · ${changes} changes · ${rowsRead} read${duration !== undefined ? ` · ${Math.round(duration)} ms` : ''}`
-    : `${rowsOut.length} row${rowsOut.length === 1 ? '' : 's'}`
-}
-const columns = computed(() => {
-  if (!resultRows.value?.length) return []
-  const cols: string[] = []
-  for (const row of resultRows.value.slice(0, 50)) {
-    for (const k of Object.keys(row)) if (!cols.includes(k)) cols.push(k)
-  }
-  return cols
-})
-
-/* schema browser: tables through a real query */
+/* ---------- table list ---------- */
 const tables = ref<string[]>([])
+const tablesLoaded = ref(false)
 async function loadSchema() {
   if (!db.value) return
-  const op = await runQuery('SELECT name FROM sqlite_master WHERE type = \'table\' AND name NOT LIKE \'sqlite_%\' AND name NOT LIKE \'_litestream%\' ORDER BY name;')
-  if (op?.status === 'DONE') {
-    const { rows } = unwrapD1Result(op.result)
-    tables.value = rows.map((r) => r.name as string)
+  const op = await query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream%' ORDER BY name;")
+  if (op.status === 'DONE') {
+    const [first] = unwrapD1Statements(op.result)
+    // runtime-internal bookkeeping tables (e.g. _vrt_dedup) are not user-queryable
+    tables.value = (first?.rows ?? []).map((r) => r.name as string).filter((n) => !n.startsWith('_vrt_') && !n.startsWith('_cf_'))
   }
+  tablesLoaded.value = true
 }
+
 watch(db, () => {
-  if (db.value) void loadSchema()
+  if (!db.value) return
+  void loadSchema()
+  void loadStats()
+  void loadWorkers()
 })
-function browseTable(t: string) {
-  sql.value = `SELECT * FROM "${t}" LIMIT 100;`
-  void execute()
-}
+
 async function copyId() {
   if (!db.value) return
   await navigator.clipboard.writeText(db.value.database_id)
   useToasts().ok('database id copied')
 }
+
+/* ---------- SQL console ---------- */
+const MAX_ROWS = 200
+const sql = ref("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name;")
+const running = ref(false)
+const queryError = ref<string | null>(null)
+const statements = ref<(D1Statement & { cols: string[] })[] | null>(null)
+const lastRawResult = ref<unknown>(null)
+async function execute() {
+  const text = sql.value.trim()
+  if (!text || !db.value || running.value) return
+  running.value = true
+  queryError.value = null
+  statements.value = null
+  lastRawResult.value = null
+  remember(text)
+  const op = await query(sql.value)
+  running.value = false
+  if (op.status !== 'DONE') {
+    queryError.value = opFailure(op)
+    return
+  }
+  lastRawResult.value = op.result
+  statements.value = unwrapD1Statements(op.result).map((s) => ({ ...s, cols: columnsOf(s.rows) }))
+}
+function exportResult(s: D1Statement & { cols: string[] }, i: number, format: 'csv' | 'json') {
+  const stem = `${db.value?.name ?? 'd1'}-result${statements.value && statements.value.length > 1 ? `-${i + 1}` : ''}`
+  if (format === 'csv') downloadText(`${stem}.csv`, toCsv(s.rows, columnsOf(s.rows, s.rows.length)), 'text/csv')
+  else downloadText(`${stem}.json`, JSON.stringify(s.rows, null, 2) + '\n', 'application/json')
+}
+function openInConsole(text: string) {
+  sql.value = text
+  void navigateTo(tabTo('console'))
+  void execute()
+}
+
+/* query history: per database, this browser only */
+const HISTORY_MAX = 30
+const historyOpen = ref(false)
+const history = ref<string[]>([])
+const historyKey = computed(() => (db.value ? `openflare:d1-history:${db.value.database_id}` : ''))
+function readHistory() {
+  try {
+    const raw = historyKey.value ? localStorage.getItem(historyKey.value) : null
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    history.value = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    history.value = []
+  }
+}
+function writeHistory() {
+  try {
+    if (historyKey.value) localStorage.setItem(historyKey.value, JSON.stringify(history.value))
+  } catch {
+    /* storage unavailable: history stays in memory */
+  }
+}
+function remember(text: string) {
+  history.value = [text, ...history.value.filter((h) => h !== text)].slice(0, HISTORY_MAX)
+  writeHistory()
+}
+function clearHistory() {
+  history.value = []
+  writeHistory()
+}
+function pickHistory(text: string) {
+  sql.value = text
+  historyOpen.value = false
+}
+watch(historyKey, readHistory, { immediate: true })
 
 /* ---------- cell value viewer: click any cell to inspect full JSON ---------- */
 const viewerOpen = ref(false)
@@ -151,17 +213,13 @@ const viewerTitle = ref('')
 const viewerText = ref('')
 function openViewer(title: string, value: unknown) {
   viewerTitle.value = title
-  viewerText.value =
-    typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? 'null'
+  viewerText.value = typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? 'null'
   viewerOpen.value = true
 }
 async function copyViewer() {
   await navigator.clipboard.writeText(viewerText.value)
   useToasts().ok('copied')
 }
-
-/* ---------- raw response viewer ---------- */
-const lastRawResult = ref<unknown>(null)
 function openRawResult() {
   if (lastRawResult.value == null) return
   openViewer('Raw query result', lastRawResult.value)
@@ -187,164 +245,381 @@ function removeCol(i: number) {
 const createSql = computed(() => {
   const t = createName.value.trim()
   if (!t || createCols.value.length === 0) return ''
-  const cols = createCols.value
-    .filter((c) => c.name.trim())
-    .map((c) => {
-      let d = `"${c.name.trim()}" ${c.type}`
-      if (c.pk) d += ' PRIMARY KEY'
-      if (c.notNull) d += ' NOT NULL'
-      return d
-    })
+  const named = createCols.value.filter((c) => c.name.trim())
+  // SQLite allows one PRIMARY KEY clause: several pk columns become a table constraint
+  const pks = named.filter((c) => c.pk).map((c) => quoteIdent(c.name.trim()))
+  const cols = named.map((c) => {
+    let d = `${quoteIdent(c.name.trim())} ${c.type}`
+    if (c.pk && pks.length === 1) d += ' PRIMARY KEY'
+    if (c.notNull) d += ' NOT NULL'
+    return d
+  })
   if (cols.length === 0) return ''
-  return `CREATE TABLE "${t}" (\n  ${cols.join(',\n  ')}\n);`
+  if (pks.length > 1) cols.push(`PRIMARY KEY (${pks.join(', ')})`)
+  return `CREATE TABLE ${quoteIdent(t)} (\n  ${cols.join(',\n  ')}\n);`
 })
+const creating = ref(false)
 async function submitCreate() {
   createError.value = null
   if (!createSql.value) {
     createError.value = 'Table name and at least one column are required.'
     return
   }
-  const op = await runQuery(createSql.value)
-  if (op?.status === 'DONE') {
+  creating.value = true
+  const name = createName.value.trim()
+  const op = await query(createSql.value)
+  creating.value = false
+  if (op.status === 'DONE') {
     createOpen.value = false
     createName.value = ''
     createCols.value = [{ name: 'id', type: 'INTEGER', pk: true, notNull: true }]
     useToasts().ok('table created')
     await loadSchema()
+    void navigateTo(tabTo('tables', { table: name }))
   } else {
-    createError.value = op?.error ?? `op ${op?.status ?? 'submit failed'}`
+    createError.value = opFailure(op)
   }
 }
 </script>
 
-<template><div class="wrap pg-d1" style="display: flex; flex-direction: column; gap: 18px">
+<template><div class="wrap pg-d1">
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Database not found</h1>
       <p class="muted" style="font-size: 13.5px">No D1 database named <span class="mono">{{ dbName }}</span> on this cell.</p>
       <NuxtLink to="/d1" style="color: var(--link); font-size: 13.5px">← Back to D1</NuxtLink>
     </div>
     <template v-else>
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="d1" />D1 database</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ dbName }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center">
-          <span class="mono">{{ db?.database_id }}</span>
-          <UiIconButton icon="copy" :size="12" label="Copy ID" style="width: 22px; height: 22px" @click="copyId" />
-          <span v-if="db">team <span class="mono" style="color: var(--t2)">{{ db.team_id }}</span></span>
-        </p>
-      </div>
+    <div>
+      <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="d1" />D1 database</div>
+      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ dbName }}</h1>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center">
+        <span class="mono">{{ db?.database_id }}</span>
+        <UiIconButton icon="copy" :size="12" label="Copy ID" style="width: 22px; height: 22px" @click="copyId" />
+        <span v-if="db">team <span class="mono" style="color: var(--t2)">{{ db.team_id }}</span></span>
+      </p>
     </div>
 
-    <div style="display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px; align-items: start">
+    <UiTabs><UiTab v-for="t in TABS" :key="t.key" :to="tabTo(t.key)" :active="tab === t.key" :aria-current="tab === t.key ? 'page' : undefined">{{ t.label }}</UiTab></UiTabs>
+
+    <template v-if="db">
+    <!-- ============ overview ============ -->
+    <template v-if="tab === 'overview'">
+      <div class="d1-ov">
+        <UiMetricCard label="Database size">
+          <template #value><UiNum :value="stats?.sizeBytes ?? null" kind="bytes" /></template>
+          <UiMetricFoot>{{ stats?.sampledAt ? `sampled ${ago(stats.sampledAt)}` : 'not reported yet' }}</UiMetricFoot>
+        </UiMetricCard>
+        <UiMetricCard label="Tables">
+          <template #value><UiNum :value="stats?.tableCount ?? null" /></template>
+          <UiMetricFoot>{{ stats?.indexCount ?? '—' }} indexes</UiMetricFoot>
+        </UiMetricCard>
+        <UiMetricCard label="Operations">
+          <template #value><UiNum :value="stats?.ops ?? null" /></template>
+          <UiMetricFoot>last {{ ago(stats?.lastOpAt ?? null) }}</UiMetricFoot>
+        </UiMetricCard>
+        <UiMetricCard label="Failed / pending ops">
+          <template #value><span :style="stats?.failedOps ? 'color: var(--err)' : ''">{{ stats?.failedOps ?? '—' }}</span><small> / {{ stats?.pendingOps ?? '—' }}</small></template>
+          <UiMetricFoot>control-plane op ledger</UiMetricFoot>
+        </UiMetricCard>
+      </div>
+      <div class="d1-2col">
+        <section class="card d1-panel">
+          <div class="d1-ph"><span class="sec-t">Tables</span><span class="dim">{{ tables.length }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('tables')" class="d1-more">Explore tables →</NuxtLink></div>
+          <div v-if="tablesLoaded && tables.length === 0" class="muted d1-pad">No user tables yet.</div>
+          <div v-else class="d1-chips">
+            <NuxtLink v-for="t in tables.slice(0, 24)" :key="t" :to="tabTo('tables', { table: t })" class="mono d1-chip">{{ t }}</NuxtLink>
+            <span v-if="tables.length > 24" class="dim" style="font-size: 12px">+{{ tables.length - 24 }} more</span>
+          </div>
+        </section>
+        <section class="card d1-panel">
+          <div class="d1-ph"><span class="sec-t">Bound Workers</span><span class="dim">{{ workers?.length ?? '—' }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('settings')" class="d1-more">Settings →</NuxtLink></div>
+          <div v-if="workersError" class="d1-pad" style="color: var(--err); font-size: 12.5px">{{ workersError }}</div>
+          <div v-else-if="workers && workers.length === 0" class="muted d1-pad">No Worker binds this database yet.</div>
+          <div v-else-if="workers" class="d1-chips">
+            <NuxtLink v-for="w in workers" :key="w.workerId" :to="workerPath(w)" class="d1-chip"><span class="mono">{{ w.name }}</span><span class="dim"> · {{ w.bindingNames.map((n) => `env.${n}`).join(', ') }}</span></NuxtLink>
+          </div>
+        </section>
+      </div>
+    </template>
+
+    <!-- ============ tables ============ -->
+    <div v-else-if="tab === 'tables'" class="d1-main">
       <section class="card" style="padding: 12px">
-        <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">Tables</span><span style="display: flex; gap: 2px"><UiIconButton icon="plus" :size="12" label="New table" style="width: 22px; height: 22px" @click="createOpen = true" /><UiIconButton icon="redo" :size="12" label="Reload" style="width: 22px; height: 22px" @click="loadSchema" /></span></div>
-        <div v-if="tables.length === 0" class="muted" style="font-size: 12.5px">No user tables yet — or the schema query is still pending on the cell.</div>
-        <a v-for="t in tables" :key="t" href="#" class="mono d1-tbl" @click.prevent="browseTable(t)">{{ t }}</a>
+        <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">Tables</span><UiIconButton icon="redo" :size="12" label="Reload" style="width: 22px; height: 22px" @click="loadSchema" /></div>
+        <div v-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ tablesLoaded ? 'No user tables yet.' : 'Loading schema…' }}</div>
+        <NuxtLink
+          v-for="t in tables"
+          :key="t"
+          :to="tabTo('tables', { table: t })"
+          class="mono d1-tbl"
+          :class="{ on: selectedTable === t }"
+          :aria-current="selectedTable === t ? 'true' : undefined"
+        >{{ t }}</NuxtLink>
         <UiButton variant="secondary" size="sm" style="margin-top: 8px; width: 100%" @click="createOpen = true"><UiIcon name="plus" :size="12" />New table</UiButton>
       </section>
-
-      <section class="card" style="padding: 0">
-        <div style="padding: 12px 14px; border-bottom: 1px solid var(--b1); display: flex; gap: 10px; align-items: center">
-          <span class="sec-t" style="font-size: 14px">SQL console</span>
-          <span class="muted" style="font-size: 12px">executes as a cell op against the real SQLite file</span>
-        </div>
-        <div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
-          <textarea
-            v-model="sql"
-            rows="5"
-            spellcheck="false"
-            class="mono"
-            @keydown.meta.enter="execute"
-            @keydown.ctrl.enter="execute"
-          />
-          <div style="display: flex; align-items: center; gap: 10px">
-            <UiButton variant="primary" size="sm" :disabled="running" @click="execute">{{ running ? 'Running…' : 'Run query' }}</UiButton>
-            <span class="muted" style="font-size: 12px">⌘⏎ to run</span>
-            <div style="flex: 1"></div>
-            <span v-if="resultMeta" class="mono dim" style="font-size: 12px">{{ resultMeta }}</span>
-            <a v-if="lastRawResult" href="#" style="font-size: 12px; color: var(--link)" @click.prevent="openRawResult">raw json</a>
-          </div>
-          <div v-if="queryError" style="color: var(--err); font-size: 12.5px">{{ queryError }}</div>
-        </div>
-        <table v-if="resultRows && resultRows.length > 0" class="tbl" style="border-top: 1px solid var(--b1)">
-          <thead><tr><th v-for="c in columns" :key="c" class="mono">{{ c }}</th></tr></thead>
-          <tbody>
-            <tr v-for="(row, i) in resultRows.slice(0, 200)" :key="i">
-              <td
-                v-for="c in columns"
-                :key="c"
-                class="mono sm"
-                style="max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer"
-                :title="'click to inspect'"
-                @click="openViewer(`${c} — row ${i + 1}`, row[c])"
-              >{{ row[c] === null ? 'NULL' : typeof row[c] === 'object' ? JSON.stringify(row[c]) : String(row[c]) }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-else-if="resultRows" class="muted" style="padding: 14px; font-size: 13px; border-top: 1px solid var(--b1)">Query succeeded — no rows returned.</div>
-      </section>
+      <D1TableExplorer
+        v-if="selectedTable"
+        :cell="activeCell"
+        :database="db.database_id"
+        :table="selectedTable"
+        @query="openInConsole"
+        @inspect="openViewer"
+      />
+      <section v-else class="card d1-pad muted" style="font-size: 13px">Select a table to browse its rows and schema.</section>
     </div>
+
+    <!-- ============ console ============ -->
+    <section v-else-if="tab === 'console'" class="card" style="padding: 0">
+      <div class="d1-ph">
+        <span class="sec-t">SQL console</span>
+        <span class="muted" style="font-size: 12px">executes as a cell op against the real SQLite file</span>
+      </div>
+      <div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+        <textarea
+          v-model="sql"
+          rows="6"
+          spellcheck="false"
+          class="mono"
+          aria-label="SQL"
+          @keydown.meta.enter="execute"
+          @keydown.ctrl.enter="execute"
+        />
+        <div style="display: flex; align-items: center; gap: 10px">
+          <UiButton variant="primary" size="sm" :disabled="running" @click="execute">{{ running ? 'Running…' : 'Run query' }}</UiButton>
+          <span class="muted" style="font-size: 12px">⌘⏎ to run · separate statements with <span class="mono">;</span></span>
+          <div style="flex: 1"></div>
+          <a v-if="lastRawResult" href="#" style="font-size: 12px; color: var(--link)" @click.prevent="openRawResult">raw json</a>
+          <UiButton variant="secondary" size="sm" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen">History<span class="dim" style="margin-left: 4px">{{ history.length }}</span></UiButton>
+        </div>
+        <div v-if="historyOpen" class="d1-hist" role="list" aria-label="Query history">
+          <div v-if="history.length === 0" class="muted" style="padding: 10px; font-size: 12.5px">No queries yet — they are kept in this browser.</div>
+          <button v-for="(h, i) in history" :key="i" type="button" role="listitem" class="mono d1-hist-i" :title="h" @click="pickHistory(h)">{{ h }}</button>
+          <div v-if="history.length" style="padding: 6px 10px; text-align: right"><a href="#" style="font-size: 12px; color: var(--link)" @click.prevent="clearHistory">Clear history</a></div>
+        </div>
+        <div v-if="queryError" style="color: var(--err); font-size: 12.5px">{{ queryError }}</div>
+      </div>
+      <div v-for="(s, si) in statements ?? []" :key="si" class="d1-stmt" :aria-label="`Statement ${si + 1} result`">
+        <div class="d1-stmt-h">
+          <span v-if="statements!.length > 1" class="sec-t" style="font-size: 12.5px">Statement {{ si + 1 }}</span>
+          <span class="mono dim">{{ statementSummary(s) }}</span>
+          <div style="flex: 1"></div>
+          <template v-if="s.rows.length">
+            <UiButton variant="secondary" size="sm" @click="exportResult(s, si, 'csv')">Export CSV</UiButton>
+            <UiButton variant="secondary" size="sm" @click="exportResult(s, si, 'json')">Export JSON</UiButton>
+          </template>
+        </div>
+        <div v-if="s.rows.length > MAX_ROWS" class="d1-trunc">Showing the first {{ MAX_ROWS }} of {{ s.rows.length.toLocaleString('en-US') }} rows — export to get all of them.</div>
+        <div v-if="s.rows.length > 0" style="overflow-x: auto">
+          <table class="tbl">
+            <thead><tr><th v-for="c in s.cols" :key="c" class="mono">{{ c }}</th></tr></thead>
+            <tbody>
+              <tr v-for="(row, i) in s.rows.slice(0, MAX_ROWS)" :key="i">
+                <td
+                  v-for="c in s.cols"
+                  :key="c"
+                  class="mono sm d1-cell"
+                  :class="{ dim: row[c] === null }"
+                  title="click to inspect"
+                  @click="openViewer(`${c} — row ${i + 1}`, row[c])"
+                >{{ cellText(row[c]) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="muted" style="padding: 12px 14px; font-size: 13px">Query succeeded — no rows returned.</div>
+      </div>
+    </section>
+
+    <!-- ============ metrics ============ -->
+    <ResourceMetricHistory v-else-if="tab === 'metrics'" kind="d1" :path="`${dbPath}/stats`" />
+
+    <!-- ============ migrations ============ -->
+    <D1Migrations v-else-if="tab === 'migrations'" :key="db.database_id" :cell="activeCell" :database="db.database_id" />
+
+    <!-- ============ settings ============ -->
+    <D1Settings v-else-if="tab === 'settings'" :cell="activeCell" :db="db" :workers="workers" :workers-error="workersError" @deleted="navigateTo('/d1')" />
+    </template>
 
     <!-- cell / raw json viewer -->
     <UiDialog :open="viewerOpen" label="Value viewer" width="560px" @close="viewerOpen = false">
       <div class="dlg-h">
-            <span>{{ viewerTitle }}</span>
-            <span class="dlg-h-acts"><UiIconButton icon="copy" :size="13" label="Copy" @click="copyViewer" /></span>
-          </div>
-          <div class="dlg-body">
-            <pre class="dlg-pre mono" style="max-height: 56vh">{{ viewerText }}</pre>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="viewerOpen = false">Close</UiButton>
-            </div>
-          </div>
+        <span>{{ viewerTitle }}</span>
+        <span class="dlg-h-acts"><UiIconButton icon="copy" :size="13" label="Copy" @click="copyViewer" /></span>
+      </div>
+      <div class="dlg-body">
+        <pre class="dlg-pre mono" style="max-height: 56vh">{{ viewerText }}</pre>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="viewerOpen = false">Close</UiButton>
+        </div>
+      </div>
     </UiDialog>
-
-    <ResourceMetricHistory v-if="db && activeCell" kind="d1" :path="`/api/v1/cells/${encodeURIComponent(activeCell)}/d1/databases/${encodeURIComponent(db.database_id)}/stats`" />
-    <D1Migrations v-if="db" :key="db.database_id" :cell="activeCell" :database="db.database_id" />
 
     <!-- create table dialog -->
     <UiDialog :open="createOpen" label="Create table" width="560px" @close="createOpen = false">
       <template #title>Create table</template>
       <div class="dlg-body">
-            <label>
-              Table name
-              <input v-model="createName" class="inp mono" placeholder="users" />
-            </label>
-            <div class="dlg-field">
-              Columns
-              <div style="color: var(--t3); font-size: 11.5px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>column</span><span>type</span><span>pk</span><span>not null</span><span></span></div>
-              <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px; align-items: center">
-                <input v-model="col.name" class="inp mono" placeholder="name" />
-                <UiSelect v-model="col.type" class="mono">
-                  <option>INTEGER</option><option>TEXT</option><option>REAL</option><option>BLOB</option>
-                </UiSelect>
-                <input v-model="col.pk" type="checkbox" style="justify-self: center" />
-                <input v-model="col.notNull" type="checkbox" style="justify-self: center" />
-                <UiIconButton icon="trash" :size="12" label="Remove column" style="width: 24px; height: 24px" :disabled="createCols.length <= 1" @click="removeCol(i)" />
-              </div>
-              <UiButton variant="secondary" size="sm" style="align-self: flex-start" @click="addCol"><UiIcon name="plus" :size="12" />Add column</UiButton>
-            </div>
-            <pre v-if="createSql" class="dlg-pre mono" style="color: var(--t2)">{{ createSql }}</pre>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="createOpen = false">Cancel</UiButton>
-              <UiButton variant="primary" :disabled="!createSql" @click="submitCreate">Create table</UiButton>
-            </div>
+        <label>
+          Table name
+          <input v-model="createName" class="inp mono" placeholder="users" />
+        </label>
+        <div class="dlg-field">
+          Columns
+          <div style="color: var(--t3); font-size: 11.5px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>column</span><span>type</span><span>pk</span><span>not null</span><span></span></div>
+          <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px; align-items: center">
+            <input v-model="col.name" class="inp mono" placeholder="name" />
+            <UiSelect v-model="col.type" class="mono">
+              <option>INTEGER</option><option>TEXT</option><option>REAL</option><option>BLOB</option>
+            </UiSelect>
+            <input v-model="col.pk" type="checkbox" style="justify-self: center" />
+            <input v-model="col.notNull" type="checkbox" style="justify-self: center" />
+            <UiIconButton icon="trash" :size="12" label="Remove column" style="width: 24px; height: 24px" :disabled="createCols.length <= 1" @click="removeCol(i)" />
           </div>
+          <UiButton variant="secondary" size="sm" style="align-self: flex-start" @click="addCol"><UiIcon name="plus" :size="12" />Add column</UiButton>
+        </div>
+        <pre v-if="createSql" class="dlg-pre mono" style="color: var(--t2)">{{ createSql }}</pre>
+        <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="createOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" :disabled="!createSql || creating" @click="submitCreate">Create table</UiButton>
+        </div>
+      </div>
     </UiDialog>
     </template>
   </div></template>
 <style scoped>
-.d1-tbl {
-  display: block;
-  padding: 5px 6px;
+.pg-d1 {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.pg-d1 :deep(.sub) {
+  margin-top: -6px;
+}
+.d1-ov {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.d1-2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.d1-main {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .d1-ov { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .d1-2col, .d1-main { grid-template-columns: minmax(0, 1fr); }
+}
+.d1-panel {
+  padding: 0;
+}
+.d1-ph {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--b1);
+  font-size: 12.5px;
+}
+.d1-ph .sec-t {
+  font-size: 14px;
+}
+.d1-more {
+  color: var(--link);
+  font-size: 12.5px;
+}
+.d1-pad {
+  padding: 14px;
+  font-size: 13px;
+}
+.d1-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 14px;
+}
+.d1-chip {
+  padding: 3px 8px;
+  border: 1px solid var(--b1);
   border-radius: 5px;
   font-size: 12.5px;
   color: var(--t1);
   text-decoration: none;
 }
-.d1-tbl:hover {
+.d1-chip:hover {
   background: var(--s2);
+}
+.d1-tbl {
+  display: block;
+  padding: 5px 8px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--t1);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.d1-tbl:hover,
+.d1-tbl.on {
+  background: var(--s2);
+}
+.d1-tbl.on {
+  font-weight: 600;
+}
+.d1-hist {
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.d1-hist-i {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--b1);
+  background: none;
+  color: var(--t1);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.d1-hist-i:hover {
+  background: var(--s2);
+}
+.d1-stmt {
+  border-top: 1px solid var(--b1);
+}
+.d1-stmt-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  font-size: 12px;
+}
+.d1-trunc {
+  margin: 0 14px 8px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--warn, #d97706) 12%, transparent);
+  color: var(--t1);
+}
+.d1-cell {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
 }
 </style>

@@ -386,6 +386,46 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     })
   })
 
+  // Workers whose versions bind this database — the same reference set that
+  // blocks deletion, with whether the active version is among them. The last
+  // resource segment is `workers`, so API keys need `workers:read` here: the
+  // response describes Workers, not the database's contents.
+  app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/workers', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = c.req.param('databaseId')
+    parse(databaseId, id)
+    await requireDatabase(deps, cell, id)
+    const list = await rows(
+      deps,
+      `select w.id as worker_id, w.name, w.team_id,
+              bool_or(v.version_id = w.active_version_id) as active,
+              coalesce(array_agg(distinct binding->>'name')
+                filter (where binding->>'name' is not null), '{}') as binding_names
+         from plane_workers w
+         join plane_versions v on v.worker_id=w.id,
+              jsonb_array_elements(
+                case when jsonb_typeof(v.row->'bindings')='array'
+                  then v.row->'bindings' else '[]'::jsonb end
+              ) binding
+        where w.cluster_id=$1 and binding->>'type'='D1'
+          and binding->>'resourceId'=$2
+        group by w.id, w.name, w.team_id
+        order by w.team_id, w.name`,
+      [cell, id]
+    )
+    return c.json({
+      data: {
+        workers: list.map((r) => ({
+          workerId: String(r.worker_id),
+          name: String(r.name),
+          teamId: String(r.team_id),
+          active: r.active === true,
+          bindingNames: (r.binding_names as string[] | null) ?? [],
+        })),
+      },
+    })
+  })
+
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/promotions', async (c) => {
     const cell = c.req.param('cellId')
     const id = c.req.param('databaseId')

@@ -7,7 +7,7 @@
  * real click/keypress; results are asserted in the DOM, in the op payloads the
  * fake cell received, and through the plane API.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright'
@@ -133,29 +133,50 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
   /** mutable d1 handler table (fakeCell.on() only reaches the cell channel) */
   const d1: Record<string, OpHandler | undefined> = {
     EXECUTE: (op) => {
-      const sql = String(op.payload.sql)
       const tables = dbTables(op.databaseId!)
-      if (/sqlite_master/i.test(sql)) {
-        const names = [...tables.keys()].sort()
-        return {
-          status: 'DONE',
-          result: envelope(
-            /SELECT name, sql/i.test(sql)
-              ? names.map((name) => ({ name, sql: `CREATE TABLE "${name}" (...)` }))
-              : names.map((name) => ({ name }))
-          ),
+      /** rows for one statement of the (possibly multi-statement) SQL */
+      const one = (sql: string): Record<string, unknown>[] => {
+        const ddl = /^SELECT sql FROM sqlite_master .*name = '([^']+)'/i.exec(sql)
+        if (ddl) return tables.has(ddl[1]!) ? [{ sql: `CREATE TABLE "${ddl[1]}" (...)` }] : []
+        if (/sqlite_master/i.test(sql)) {
+          const names = [...tables.keys()].sort()
+          return /SELECT name, sql/i.test(sql)
+            ? names.map((name) => ({ name, sql: `CREATE TABLE "${name}" (...)` }))
+            : names.map((name) => ({ name }))
         }
+        const create = /^CREATE TABLE "([^"]+)"/i.exec(sql)
+        if (create) {
+          tables.set(create[1]!, [])
+          return []
+        }
+        const info = /^PRAGMA table_info\("([^"]+)"\)/i.exec(sql)
+        if (info)
+          return Object.keys(tables.get(info[1]!)?.[0] ?? {}).map((name, cid) => ({
+            cid,
+            name,
+            type: name === 'id' ? 'INTEGER' : 'TEXT',
+            notnull: name === 'id' ? 1 : 0,
+            dflt_value: null,
+            pk: name === 'id' ? 1 : 0,
+          }))
+        if (/^PRAGMA index_list/i.test(sql))
+          return [{ seq: 0, name: 'users_name', unique: 1, origin: 'c', partial: 0 }]
+        const count = /^SELECT COUNT\(\*\) AS n FROM "([^"]+)"/i.exec(sql)
+        if (count) return [{ n: tables.get(count[1]!)?.length ?? 0 }]
+        const select = /^SELECT \* FROM "([^"]+)"/i.exec(sql)
+        if (select) return tables.get(select[1]!) ?? []
+        const lit = /^SELECT (\d+) AS (\w+)/i.exec(sql)
+        if (lit) return [{ [lit[2]!]: Number(lit[1]) }]
+        return []
       }
-      const create = /^CREATE TABLE "([^"]+)"/i.exec(sql)
-      if (create) {
-        tables.set(create[1]!, [])
-        return { status: 'DONE', result: envelope([], 0) }
+      const parts = String(op.payload.sql)
+        .split(/;\s*/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      return {
+        status: 'DONE',
+        result: { results: parts.flatMap((p) => envelope(one(p)).results) },
       }
-      const select = /^SELECT \* FROM "([^"]+)"/i.exec(sql)
-      if (select) return { status: 'DONE', result: envelope(tables.get(select[1]!) ?? []) }
-      const lit = /^SELECT (\d+) AS (\w+)/i.exec(sql)
-      if (lit) return { status: 'DONE', result: envelope([{ [lit[2]!]: Number(lit[1]) }]) }
-      return { status: 'DONE', result: envelope([]) }
     },
     MIGRATIONS_APPLY: (op) => {
       if (holdMigrationsFor.has(op.databaseId!)) return undefined
@@ -560,14 +581,21 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     expect(await rowOf(`gamma-db-${suffix}`).count()).toBe(0)
   }, 60_000)
 
-  it('D1 detail: run query (button + ⌘/Ctrl+Enter), raw json, create table, reload, browse, cell viewer, Copy ID', async () => {
+  it('D1 detail: tabs, console (button + ⌘/Ctrl+Enter, multi-statement, history, export), raw json, create table, table explorer, cell viewer, Copy ID', async () => {
     const db = await createD1(`main-db-${suffix}`)
     const id = db.database_id!
     dbTables(id).set('users', [{ id: 1, name: 'ada', profile: { role: 'admin' } }])
     const page = await openPage(`/d1/main-db-${suffix}?id=${id}`)
-    // schema loaded through an EXECUTE op on the d1 channel
+    const tab = (name: string) => page.locator('.sub').getByRole('link', { name, exact: true })
+    // overview lists the tables (schema loaded through an EXECUTE op on the d1 channel)
+    await shown(page.locator('.card.met', { hasText: 'Database size' }))
     await shown(page.getByRole('link', { name: 'users', exact: true }))
-    const sqlBox = page.locator('textarea')
+    expect(await tab('Overview').getAttribute('aria-current')).toBe('page')
+
+    // ---- console ----
+    await tab('Console').click()
+    await page.waitForURL(/[?&]tab=console/)
+    const sqlBox = page.getByRole('textbox', { name: 'SQL' })
     const resultCell = (text: string) =>
       page.locator('td.mono').filter({ hasText: new RegExp(`^${text.replace(/[{}"]/g, '\\$&')}$`) })
 
@@ -603,8 +631,49 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await viewer.getByRole('button', { name: 'Close' }).click()
     await gone(viewer)
 
-    // create table through the dialog
-    await page.getByRole('button', { name: 'New table' }).first().click()
+    // multi-statement: one result block per statement
+    await sqlBox.fill('SELECT 1 AS one; SELECT 2 AS two')
+    await page.getByRole('button', { name: 'Run query' }).click()
+    await shown(page.getByLabel('Statement 2 result').locator('thead th', { hasText: /^two$/ }))
+    expect(await page.getByLabel('Statement 1 result').textContent()).toContain('Statement 1')
+    expect(
+      await page.getByLabel('Statement 1 result').locator('thead th').allTextContents()
+    ).toEqual(['one'])
+
+    // export the second statement as CSV / JSON
+    const csv = page.waitForEvent('download')
+    await page.getByLabel('Statement 2 result').getByRole('button', { name: 'Export CSV' }).click()
+    const csvFile = await csv
+    expect(csvFile.suggestedFilename()).toBe(`main-db-${suffix}-result-2.csv`)
+    expect(readFileSync((await csvFile.path())!, 'utf8')).toBe('two\r\n2\r\n')
+    const json = page.waitForEvent('download')
+    await page.getByLabel('Statement 2 result').getByRole('button', { name: 'Export JSON' }).click()
+    expect(JSON.parse(readFileSync((await (await json).path())!, 'utf8'))).toEqual([{ two: 2 }])
+
+    // history: newest first, de-duplicated, click to load, survives reload
+    await page.getByRole('button', { name: /^History/ }).click()
+    const hist = page.getByRole('list', { name: 'Query history' }).getByRole('listitem')
+    await shown(hist.first())
+    expect(await hist.allTextContents()).toEqual([
+      'SELECT 1 AS one; SELECT 2 AS two',
+      'SELECT 9 AS nine',
+      'SELECT 7 AS seven',
+      'SELECT 42 AS answer',
+    ])
+    await hist.nth(3).click()
+    expect(await sqlBox.inputValue()).toBe('SELECT 42 AS answer')
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: /^History/ }).click()
+    await shown(hist.first())
+    expect(await hist.count()).toBe(4)
+
+    // ---- tables ----
+    await tab('Tables').click()
+    await page.waitForURL(/[?&]tab=tables/)
+    await shown(page.getByText('Select a table to browse its rows and schema.'))
+
+    // create table through the dialog → opens the new table
+    await page.getByRole('button', { name: 'New table' }).click()
     const create = page.getByRole('dialog', { name: 'Create table' })
     await create.getByLabel('Table name').fill('orders')
     await create.getByRole('button', { name: 'Add column' }).click()
@@ -617,24 +686,29 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await create.getByRole('button', { name: 'Create table' }).click()
     await shown(toast(page, 'table created'))
     await gone(create)
-    await shown(page.getByRole('link', { name: 'orders', exact: true }))
+    await page.waitForURL(/[?&]table=orders/)
+    await shown(page.getByText('This table has no rows.'))
     expect(opsOf('EXECUTE', (op) => op.payload.sql === expectedSql)).toHaveLength(1)
 
     // schema reload picks up a table that appeared on the cell
     dbTables(id).set('audit', [])
-    await page.getByRole('button', { name: 'Reload' }).click()
+    await page.getByRole('button', { name: 'Reload', exact: true }).click()
     await shown(page.getByRole('link', { name: 'audit', exact: true }))
 
-    // browse a table
+    // browse a table: count + first page in one op
     await page.getByRole('link', { name: 'users', exact: true }).click()
-    await shown(resultCell('ada'))
-    expect(await sqlBox.inputValue()).toBe('SELECT * FROM "users" LIMIT 100;')
+    await page.waitForURL(/[?&]table=users/)
+    const explorer = page.getByRole('region', { name: 'Table users' })
+    await shown(explorer.locator('td.mono', { hasText: /^ada$/ }))
+    await shown(explorer.getByText('1–1 of 1 rows'))
+    const pageSql = 'SELECT * FROM "users" LIMIT 50 OFFSET 0;'
     expect(
-      opsOf('EXECUTE', (op) => op.payload.sql === 'SELECT * FROM "users" LIMIT 100;')
+      opsOf('EXECUTE', (op) => op.payload.sql === `SELECT COUNT(*) AS n FROM "users"; ${pageSql}`)
     ).toHaveLength(1)
+    expect(await explorer.getByRole('button', { name: 'Next' }).isDisabled()).toBe(true)
 
     // cell viewer on an object column, copy its JSON
-    await resultCell('{"role":"admin"}').click()
+    await explorer.locator('td.mono', { hasText: '{"role":"admin"}' }).click()
     await shown(viewer.getByText('profile — row 1'))
     expect(await viewer.locator('pre').textContent()).toBe('{\n  "role": "admin"\n}')
     await viewer.getByRole('button', { name: 'Copy' }).click()
@@ -643,16 +717,81 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await viewer.getByRole('button', { name: 'Close' }).click()
     await gone(viewer)
 
+    // schema view: PRAGMAs + definition in one op
+    await explorer.getByRole('button', { name: 'Schema' }).click()
+    await shown(explorer.getByText('users_name'))
+    const colRows = explorer.locator('table').first().locator('tbody tr')
+    expect(await colRows.count()).toBe(3)
+    expect(await colRows.first().textContent()).toContain('PK')
+    await shown(explorer.getByText('CREATE TABLE "users" (...)'))
+    const schemaOp = opsOf('EXECUTE', (op) =>
+      String(op.payload.sql).startsWith('PRAGMA table_info("users")')
+    )
+    expect(schemaOp).toHaveLength(1)
+
+    // "Query in console" carries the page query over and runs it
+    await explorer.getByRole('button', { name: 'Query in console' }).click()
+    await page.waitForURL(/[?&]tab=console/)
+    expect(await sqlBox.inputValue()).toBe(pageSql)
+    await shown(resultCell('ada'))
+
     // Copy ID
     await page.getByRole('button', { name: 'Copy ID' }).click()
     await shown(toast(page, 'database id copied'))
     expect(await clipboard(page)).toBe(id)
   }, 90_000)
 
+  it('D1 detail settings: identity, bound workers, writer promote, delete danger zone', async () => {
+    const db = await createD1(`set-db-${suffix}`)
+    const id = db.database_id!
+    const page = await openPage(`/d1/set-db-${suffix}?id=${id}&tab=settings`)
+    await shown(page.getByText(id, { exact: true }).last())
+    const workers = page.getByRole('region', { name: 'Bound Workers' })
+    await shown(workers.getByText('No Worker binds this database.'))
+
+    // promotion is refused while any op is pending: let the page's schema query settle
+    await expect
+      .poll(
+        async () =>
+          (await api(h.consolePort, 'GET', `${base}/d1/databases/${id}/stats`)).body.data
+            ?.pendingOps,
+        { timeout: 10_000 }
+      )
+      .toBe(0)
+
+    // writer state + promote through the dialog
+    const writer = page.getByRole('region', { name: 'Writer' })
+    await shown(writer.getByText('Epoch'))
+    expect(await writer.getByRole('link', { name: 'Promotion history' }).getAttribute('href')).toBe(
+      `/d1-writer?db=${id}`
+    )
+    await writer.getByRole('button', { name: 'Promote writer' }).click()
+    const promote = page.getByRole('dialog', { name: 'Promote writer' })
+    await promote.getByLabel(/Reason/).fill('e2e failover')
+    await promote.getByRole('button', { name: 'Promote' }).click()
+    await shown(toast(page, 'writer promoted'))
+    const op = await cell.waitFor((o) => o.kind === 'PROMOTE' && o.databaseId === id)
+    expect(op.payload).toMatchObject({ reason: 'e2e failover' })
+    await shown(writer.getByText('DONE'))
+
+    // delete: typed confirmation, DROP on the cell, back to the list
+    await page.getByRole('button', { name: 'Delete database' }).click()
+    const confirm = page.getByRole('alertdialog', { name: 'Delete database' })
+    const submit = confirm.getByRole('button', { name: 'Delete database' })
+    expect(await submit.isDisabled()).toBe(true)
+    await confirm.getByRole('textbox').fill(`set-db-${suffix}`)
+    await submit.click()
+    await shown(toast(page, `database set-db-${suffix} deleted`))
+    await page.waitForURL(/\/d1$/)
+    await expect
+      .poll(async () => (await listD1()).map((d) => d.name), { timeout: 10_000 })
+      .not.toContain(`set-db-${suffix}`)
+  }, 60_000)
+
   it('D1Migrations: apply (MIGRATIONS_APPLY) success + failure, status table, refresh', async () => {
     const db = await createD1(`mig-db-${suffix}`)
     const id = db.database_id!
-    const page = await openPage(`/d1/mig-db-${suffix}?id=${id}`)
+    const page = await openPage(`/d1/mig-db-${suffix}?id=${id}&tab=migrations`)
     const section = page
       .locator('section.card')
       .filter({ has: page.getByLabel('Migration SQL file') })
