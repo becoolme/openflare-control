@@ -2,7 +2,7 @@
 
 ## 2026-12-05 — unreleased: contract pin carries standalone containers
 
-- Contract pin `OPENFLARE_CONTRACT_REV` advances to `844ecee` (OpenFlare #272, #271, #273). Cell images built from the pin now carry the standalone-containers protocol: signed `compute.desired` tenant `networks`/`standaloneContainers`, top-level `containerDeletions`, and the `standaloneContainers` ACK capability bit. They also carry `vrt-container-runner`, vrt-host container routes, and `containerService` bindings. Cells installed with `--enable-standalone-containers` now advertise the capability, so the plane's standalone container API is no longer gated with 409 `standalone_containers_unsupported` on them.
+- Contract pin `OPENFLARE_CONTRACT_REV` advances to `f1f3855` (OpenFlare #272, #271, #273, #276). Cell images built from the pin now carry the standalone-containers protocol: signed `compute.desired` tenant `networks`/`standaloneContainers`, top-level `containerDeletions`, and the `standaloneContainers` ACK capability bit. They also carry `vrt-container-runner` (shipped in the `openflare-container-agent` image with its firewall tools), vrt-host container routes, and `containerService` bindings. Cells installed with `--enable-standalone-containers` now advertise the capability, so the plane's standalone container API is no longer gated with 409 `standalone_containers_unsupported` on them.
 
 ## 2026-12-04 — unreleased: scoped API-key introspection at /api/v1/identity
 
