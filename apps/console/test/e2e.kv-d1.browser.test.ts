@@ -379,7 +379,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await gone(viewer)
 
     // delete the key from its row, after confirming
-    await row.getByRole('button', { name: 'Delete' }).click()
+    await row.getByRole('button', { name: 'Delete greeting', exact: true }).click()
     const confirm = page.getByRole('alertdialog')
     await shown(confirm.getByText('Delete key?'))
     await confirm.getByRole('button', { name: 'Delete' }).click()

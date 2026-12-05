@@ -69,15 +69,21 @@ const STILL_RUNNING = 'submitted — still running on the cell; check back short
 /** Toast the non-DONE outcomes. `undefined` means the op was never
  *  submitted (or the submit threw and useAction already toasted it), so
  *  there is nothing more to say. */
-function reportOp(op: OpResult | undefined, label: string) {
+function reportOp(op: OpResult | undefined, label: string, opts: { inlineErrors?: boolean } = {}) {
   if (!op) return op
   if (op.status === 'PENDING') toasts.ok(`${label} ${STILL_RUNNING}`)
-  else if (op.status !== 'DONE') toasts.err(`${label} ${op.status.toLowerCase()}: ${op.error ?? 'the cell reported no detail'}`)
+  else if (op.status !== 'DONE' && !opts.inlineErrors) toasts.err(`${label} ${op.status.toLowerCase()}: ${op.error ?? 'the cell reported no detail'}`)
   if (opsOpen.value) void loadOps()
   return op
 }
-async function runOp(action: ReturnType<typeof useAction>, label: string, kind: string, payload: Record<string, unknown>) {
-  return reportOp(await action.run(() => submitOp(kind, payload), { silent: true }), label)
+async function runOp(
+  action: ReturnType<typeof useAction>,
+  label: string,
+  kind: string,
+  payload: Record<string, unknown>,
+  opts: { inlineErrors?: boolean } = {}
+) {
+  return reportOp(await action.run(() => submitOp(kind, payload), { silent: true }), label, opts)
 }
 
 /* key listing with prefix filter */
@@ -143,6 +149,22 @@ watch([activeCell, ns], () => {
   listState.value = 'pending'
   if (ns.value) void loadKeys()
 })
+/** Put/edit result applied in place, so loaded pages and selection survive.
+ *  A new key is only inserted when it falls inside the loaded, filtered range. */
+function upsertLocally(entry: KvKey) {
+  const at = keys.value.findIndex((k) => k.name === entry.name)
+  if (at >= 0) {
+    keys.value = keys.value.map((k, i) => (i === at ? entry : k))
+    return
+  }
+  if (!entry.name.startsWith(appliedPrefix.value)) return
+  const last = keys.value.at(-1)
+  if (nextCursor.value && last && entry.name > last.name) return
+  const next = [...keys.value]
+  const pos = next.findIndex((k) => k.name > entry.name)
+  next.splice(pos < 0 ? next.length : pos, 0, entry)
+  keys.value = next
+}
 function removeLocally(names: Iterable<string>) {
   const gone = new Set(names)
   keys.value = keys.value.filter((k) => !gone.has(k.name))
@@ -172,13 +194,17 @@ const BULK_LIMIT = 1000
 async function submitDeleteSelected() {
   const names = [...selected.value]
   if (!names.length) return
+  /** keys of chunks the cell confirmed — removed even when a later chunk fails */
+  const removed: string[] = []
   const op = reportOp(
     await bulkAction.run(
       async (): Promise<OpResult> => {
         let deleted = 0
         for (let i = 0; i < names.length; i += BULK_LIMIT) {
-          const chunk = await submitOp('KV_BULK_DELETE', { keys: names.slice(i, i + BULK_LIMIT) })
+          const chunkKeys = names.slice(i, i + BULK_LIMIT)
+          const chunk = await submitOp('KV_BULK_DELETE', { keys: chunkKeys })
           if (chunk.status !== 'DONE') return chunk
+          removed.push(...chunkKeys)
           deleted += (chunk.result as { deleted?: number })?.deleted ?? 0
         }
         return { status: 'DONE', result: { deleted } }
@@ -187,12 +213,10 @@ async function submitDeleteSelected() {
     ),
     'Delete'
   )
+  removeLocally(removed)
   if (!op) return
   confirmSelected.value = false
-  if (op.status === 'DONE') {
-    toasts.ok(keyCount((op.result as { deleted?: number }).deleted ?? names.length, 'deleted'))
-    removeLocally(names)
-  } else if (op.status !== 'PENDING') await loadKeys()
+  if (op.status === 'DONE') toasts.ok(keyCount((op.result as { deleted?: number }).deleted ?? names.length, 'deleted'))
 }
 
 /* key viewer: opens at once with a loading state, then fills in */
@@ -202,6 +226,8 @@ interface Viewing {
   error?: string
   /** UTF-8 text, or null when the value is not valid UTF-8 */
   text?: string | null
+  /** why the value cannot be edited as text without changing its bytes */
+  editBlocked?: string | null
   bytes?: Uint8Array
   base64?: string
   metadata?: unknown
@@ -254,7 +280,7 @@ async function viewKey(key: string) {
   if (typeof result?.valueBase64 === 'string') {
     bytes = base64ToBytes(result.valueBase64)
     try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
     } catch {
       text = null
     }
@@ -266,12 +292,23 @@ async function viewKey(key: string) {
     key,
     state: 'ready',
     text,
+    editBlocked: editBlockReason(text, bytes),
     bytes,
     base64: result?.valueBase64 ?? bytesToBase64(bytes),
     metadata: result?.metadata,
     hasMetadata: result?.metadata !== undefined,
     expiresAtMs: result?.expiresAtMs,
   }
+}
+/** The editor textarea normalizes CRLF to LF, so only values whose text
+ *  re-encodes to the exact same bytes (and has no CR) are editable. */
+function editBlockReason(text: string | null, bytes: Uint8Array) {
+  if (text === null) return 'Binary values cannot be edited here.'
+  if (text.includes('\r')) return 'This value contains carriage returns (CRLF); editing it here would change its bytes.'
+  const encoded = new TextEncoder().encode(text)
+  if (encoded.length !== bytes.length || encoded.some((b, i) => b !== bytes[i]))
+    return 'This value would not round-trip byte-for-byte through the text editor.'
+  return null
 }
 function closeViewer() {
   viewSeq++
@@ -310,6 +347,10 @@ const ttl = ref('')
 const expiresAt = ref('')
 const metadata = ref('')
 const editorError = ref('')
+/** the edited key's expiration as loaded, and its minute-floored input form —
+ *  sent verbatim when the user leaves "Expires at" untouched */
+const origExpiresAtMs = ref<number | null>(null)
+const origExpiresInput = ref('')
 function toLocalInput(ms: number) {
   const d = new Date(ms)
   return new Date(ms - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
@@ -320,18 +361,22 @@ function openAdd() {
   addValue.value = ''
   ttl.value = ''
   expiresAt.value = ''
+  origExpiresAtMs.value = null
+  origExpiresInput.value = ''
   metadata.value = ''
   editorError.value = ''
   editorOpen.value = true
 }
 function openEdit() {
   const v = viewing.value
-  if (!v || v.state !== 'ready' || v.text === null) return
+  if (!v || v.state !== 'ready' || v.text == null || v.editBlocked) return
   editMode.value = 'edit'
   addKey.value = v.key
   addValue.value = v.text ?? ''
   ttl.value = ''
   expiresAt.value = v.expiresAtMs ? toLocalInput(v.expiresAtMs) : ''
+  origExpiresAtMs.value = v.expiresAtMs ?? null
+  origExpiresInput.value = expiresAt.value
   metadata.value = v.hasMetadata ? JSON.stringify(v.metadata, null, 2) : ''
   editorError.value = ''
   closeViewer()
@@ -362,7 +407,9 @@ async function submitEditor() {
     }
     payload.expirationTtl = seconds
   }
-  if (expiresAt.value) {
+  if (expiresAt.value && origExpiresAtMs.value && expiresAt.value === origExpiresInput.value) {
+    payload.expiration = Math.floor(origExpiresAtMs.value / 1000)
+  } else if (expiresAt.value) {
     const at = Math.floor(new Date(expiresAt.value).getTime() / 1000)
     if (!Number.isFinite(at) || at < Date.now() / 1000 + 60) {
       editorError.value = 'Expiration must be at least 60 seconds in the future.'
@@ -370,12 +417,15 @@ async function submitEditor() {
     }
     payload.expiration = at
   }
-  const op = await runOp(writeAction, 'Write', 'KV_PUT', payload)
+  const op = await runOp(writeAction, 'Write', 'KV_PUT', payload, { inlineErrors: true })
   if (!op) return
   if (op.status === 'DONE') {
     toasts.ok(`key ${key} written`)
     editorOpen.value = false
-    await loadKeys()
+    const expiration =
+      (payload.expiration as number | undefined) ??
+      (payload.expirationTtl ? Math.floor(Date.now() / 1000) + (payload.expirationTtl as number) : null)
+    upsertLocally({ name: key, metadata: meta, expiration })
   } else if (op.status === 'PENDING') editorOpen.value = false
   else editorError.value = op.error ?? `Write ${op.status.toLowerCase()}`
 }
@@ -420,7 +470,7 @@ async function submitBulk() {
     bulkError.value = 'Base64-encoded entries are not supported here; use UTF-8 text values.'
     return
   }
-  const op = await runOp(bulkAction, write ? 'Write' : 'Delete', write ? 'KV_BULK_PUT' : 'KV_BULK_DELETE', write ? { entries: items } : { keys: items })
+  const op = await runOp(bulkAction, write ? 'Write' : 'Delete', write ? 'KV_BULK_PUT' : 'KV_BULK_DELETE', write ? { entries: items } : { keys: items }, { inlineErrors: true })
   if (!op) return
   if (op.status === 'DONE') {
     const result = op.result as { stored?: number; deleted?: number }
@@ -494,6 +544,16 @@ function toggleOps(event: Event) {
   opsOpen.value = (event.target as HTMLDetailsElement).open
   if (opsOpen.value) void loadOps()
 }
+
+/* dialogs bound to the previous namespace/cell must not act on the new one */
+watch([activeCell, nsId], () => {
+  closeViewer()
+  editorOpen.value = false
+  bulkMode.value = null
+  confirmKey.value = null
+  confirmSelected.value = false
+  confirmNsDelete.value = false
+})
 </script>
 
 <template><div class="wrap pg-kv" style="display: flex; flex-direction: column; gap: 18px">
@@ -563,7 +623,7 @@ function toggleOps(event: Event) {
             <td><span v-if="formatMetadata(k.metadata)" class="mt" :title="formatMetadata(k.metadata)!">{{ formatMetadata(k.metadata) }}</span><span v-else class="dim">—</span></td>
             <td class="sm">{{ formatExpiration(k.expiration) }}</td>
             <td style="text-align: right">
-              <UiButton variant="secondary" size="sm" :disabled="deleteAction.pending.value" @click="confirmKey = k.name">Delete</UiButton>
+              <UiButton variant="secondary" size="sm" :aria-label="`Delete ${k.name}`" :disabled="deleteAction.pending.value" @click="confirmKey = k.name">Delete</UiButton>
             </td>
           </tr>
         </tbody>
@@ -607,6 +667,7 @@ function toggleOps(event: Event) {
         <p v-else-if="viewing.state === 'stalled'" role="status" style="margin: 0; color: var(--t2)">The read was submitted but is still running on the cell. Try again shortly.</p>
         <p v-else-if="viewing.state === 'error'" style="margin: 0; color: var(--err)">{{ viewing.error }}</p>
         <template v-else>
+          <p v-if="viewing.text !== null && viewing.editBlocked" class="dlg-hint" role="note" style="margin: 0; color: var(--warn)">{{ viewing.editBlocked }}</p>
           <p v-if="viewing.text === null" class="dlg-hint" style="margin: 0">Binary, <UiNum :value="viewing.bytes?.length" kind="bytes" /> — not valid UTF-8 text.</p>
           <template v-else>
             <p v-if="prettyJson" class="dlg-hint" style="margin: 0">JSON, formatted for display</p>
@@ -626,7 +687,7 @@ function toggleOps(event: Event) {
               <UiButton variant="secondary" @click="copyText(viewing.base64!, 'base64 value')"><UiIcon name="copy" :size="13" />Copy base64</UiButton>
               <UiButton variant="secondary" @click="downloadValue"><UiIcon name="download" :size="13" />Download</UiButton>
             </template>
-            <UiButton v-if="viewing.text !== null" variant="secondary" @click="openEdit">Edit</UiButton>
+            <UiButton v-if="viewing.text !== null" variant="secondary" :disabled="!!viewing.editBlocked" :title="viewing.editBlocked ?? undefined" @click="openEdit">Edit</UiButton>
           </template>
           <UiButton variant="secondary" @click="closeViewer">Close</UiButton>
         </div>
@@ -660,8 +721,9 @@ function toggleOps(event: Event) {
         <p v-if="keyExists" class="dlg-hint" role="status" style="margin: 0; color: var(--warn, var(--t2))">A key with this name already exists — writing replaces its value, metadata and expiration.</p>
         <p v-else-if="editMode === 'edit'" class="dlg-hint" style="margin: 0">Writing replaces the value, metadata and expiration.</p>
         <label>Value <textarea v-model="addValue" placeholder="value" rows="6" class="inp mono" /></label>
-        <label>TTL (seconds) <input v-model="ttl" type="number" min="60" step="1" class="inp" placeholder="No expiry"></label>
-        <label>Expires at <input v-model="expiresAt" type="datetime-local" class="inp" aria-label="Expires at"></label>
+        <label>TTL (seconds) <input v-model="ttl" type="number" min="60" step="1" class="inp" placeholder="No expiry" @input="ttl && (expiresAt = '')"></label>
+        <label>Expires at <input v-model="expiresAt" type="datetime-local" class="inp" aria-label="Expires at" @input="expiresAt && (ttl = '')"></label>
+        <p class="dlg-hint" style="margin: -4px 0 0">Set either a TTL or an absolute expiration; filling one clears the other.</p>
         <label>Metadata (JSON) <textarea v-model="metadata" class="inp mono" rows="2" placeholder='{"owner": "team-a"}' /></label>
         <p v-if="editorError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ editorError }}</p>
         <div class="dlg-acts">
