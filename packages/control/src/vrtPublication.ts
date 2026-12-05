@@ -28,6 +28,7 @@ import {
   type SnapshotSigningContext,
 } from './snapshotSigner.js'
 import { vrtPublicationNeedsRenewal } from './vrtRenewalDue.js'
+import type { VrtStandaloneState } from './domainTypes.js'
 import type { VrtCellTx, VrtStorePublication, VrtStorePublicationDetail } from './vrtStorePort.js'
 
 /** Default tenant share: one team may occupy at most 1/8 of the cell
@@ -73,12 +74,14 @@ export async function publicationCoversDesired(
     const view = (await tx.cellView()) as readonly VrtCellWorkerView[]
     const deletions = await tx.pendingDoTombstones(now)
     const flagshipApps = await tx.flagshipApps()
+    const standalone = await tx.standaloneState?.(now)
     const built = buildComputeDesiredPayload({
       cellId: tx.cellId,
       revision: previous.revision,
       workers: view,
       deletions,
       flagshipApps,
+      ...(standalone ? { standalone } : {}),
     })
     if (built.excluded.length > 0) return false
     return (
@@ -140,6 +143,26 @@ export function tenantsOverShareCap(
     .sort()
 }
 
+/** Drop evicted tenants' standalone state (tombstones are kept: they only
+ * ever release resources and must keep riding until they age out). */
+function withoutTenants(
+  state: VrtStandaloneState,
+  evicted: ReadonlySet<string>
+): VrtStandaloneState {
+  if (evicted.size === 0) return state
+  const networkIds = new Set(
+    state.networks.filter((n) => evicted.has(n.tenantId)).map((n) => n.networkId)
+  )
+  return {
+    networks: state.networks.filter((n) => !evicted.has(n.tenantId)),
+    workerNetworks: Object.fromEntries(
+      Object.entries(state.workerNetworks).filter(([, n]) => !networkIds.has(n))
+    ),
+    containers: state.containers.filter((c) => !evicted.has(c.tenantId)),
+    containerDeletions: state.containerDeletions,
+  }
+}
+
 export async function signAndRecordCellPublication(
   tx: VrtCellTx,
   args: {
@@ -175,6 +198,10 @@ export async function signAndRecordCellPublication(
   // CF Flagship rows are constant across the eviction rebuild loop (it only
   // shrinks `view`) — fetched once so every rebuild signs the same model.
   const flagshipApps = await tx.flagshipApps()
+  // Standalone containers: fetched once (constant across the rebuild loop);
+  // evicted tenants are filtered out per iteration. Throws 409 when the cell
+  // lacks the capability — the publication is refused, never trimmed.
+  const standaloneAll = await tx.standaloneState?.(args.now)
   // Eviction rows live outside the rebuild loop so each iteration's
   // rebuild doesn't lose them (build only sees remaining workers).
   const evictedExcluded: { workerId: string; reason: string }[] = []
@@ -183,12 +210,14 @@ export async function signAndRecordCellPublication(
   // Bound the rebuild loop by the tenant count — every iteration either
   // finishes or removes one tenant, so it always terminates.
   for (;;) {
+    const standalone = standaloneAll && withoutTenants(standaloneAll, evicted)
     const built = buildComputeDesiredPayload({
       cellId: tx.cellId,
       revision: args.revision,
       workers: view,
       deletions,
       flagshipApps,
+      ...(standalone ? { standalone } : {}),
     })
     excluded.length = 0
     excluded.push(...evictedExcluded, ...built.excluded)
@@ -251,7 +280,12 @@ export async function signAndRecordCellPublication(
       // Whole-envelope overflow. Evict the most-recently-changed tenant
       // that is NOT the requester; if only the requester is left, the
       // request itself overflowed the budget → 413.
-      const candidates = [...new Set(view.map((w) => w.teamId))]
+      const candidates = [
+        ...new Set([
+          ...view.map((w) => w.teamId),
+          ...(standalone?.containers.map((c) => c.tenantId) ?? []),
+        ]),
+      ]
         .filter((t) => t !== args.requestTeamId)
         .sort((a, b) => {
           const ra = tenantRecency(view, a)

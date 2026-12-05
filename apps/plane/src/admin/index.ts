@@ -4,6 +4,8 @@ import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
 import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
 import { registerProjects } from './projects.js'
+import { registerStandaloneContainers } from './standaloneContainers.js'
+import { registerRegistryCredentials } from './registryCredentials.js'
 import { Hono } from 'hono'
 import { VrtControlError } from 'openflare-control'
 import {
@@ -100,6 +102,8 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerServices(app, normalizedDeps)
   registerDoAlarmService(app, normalizedDeps)
   registerContainers(app, normalizedDeps)
+  registerStandaloneContainers(app, normalizedDeps)
+  registerRegistryCredentials(app, normalizedDeps)
   registerStats(app, normalizedDeps)
   registerOps(app, normalizedDeps)
   registerLogs(app, normalizedDeps)

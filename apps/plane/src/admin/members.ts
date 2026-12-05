@@ -60,6 +60,24 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
     if (role && (read || role === 'deployer')) return
     throw new VrtControlError(403, 'Membership does not grant this operation')
   }
+  // Standalone containers and their team registry credentials: viewers read
+  // (never the password); deployers write only when the team owner enabled
+  // `allow_member_container_deploy`.
+  const containerPath =
+    url.pathname.match(
+      /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/([a-z0-9-]+)\/containers(?:\/[^]*)?$/
+    ) ?? url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/registry-credentials(?:\/[^]*)?$/)
+  if (containerPath) {
+    const [grant] = await rows(
+      deps,
+      `select m.role, t.allow_member_container_deploy as allowed
+         from plane_team_members m join plane_teams t using (team_id)
+        where m.login=$1 and m.team_id=$2`,
+      [member.login, containerPath[1]!]
+    )
+    if (grant && (read || (grant.role === 'deployer' && grant.allowed === true))) return
+    throw new VrtControlError(403, 'Membership does not grant this operation')
+  }
   let cell: string | undefined
   let worker: string | undefined
   let deployer = false
@@ -110,7 +128,36 @@ async function teamRole(deps: AdminDeps, login: string, team: string): Promise<s
 export function registerMembers(app: Hono, deps: AdminDeps) {
   const base = '/api/v1/members'
   const grantPath = '/api/v1/teams/:teamId/members/:login'
-  app.get('/api/v1/identity', (c) => c.json({ data: { login: c.get('member')?.login ?? 'admin' } }))
+  // Credential introspection. `login` is the principal's display identity in
+  // every case — the master token renders as `admin` although it is not a
+  // member either — and `authType` discriminates the credential kind for
+  // consumers that need more than a display string. Scoped API keys carry
+  // their own row minus the hash: the composite `api-key:<label>` cannot
+  // collide with `admin` or a member login (neither may contain `:`), so
+  // older clients that only read `login` still report a truthful identity
+  // and never mistake a key for the master token.
+  app.get('/api/v1/identity', (c) => {
+    const key = c.get('apiKey')
+    if (key) {
+      return c.json({
+        data: {
+          login: `api-key:${key.label}`,
+          authType: 'api-key',
+          key: {
+            id: key.id,
+            label: key.label,
+            scopes: key.scopes,
+            createdAt: key.createdAt,
+            expiresAt: key.expiresAt,
+            lastUsedAt: key.lastUsedAt,
+          },
+        },
+      })
+    }
+    const member = c.get('member')
+    if (member) return c.json({ data: { login: member.login, authType: 'member' } })
+    return c.json({ data: { login: 'admin', authType: 'master' } })
+  })
   app.get('/api/v1/identity/workers', async (c) => {
     const workers = await rows(
       deps,

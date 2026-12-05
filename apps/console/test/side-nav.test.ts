@@ -7,7 +7,7 @@ import { NAV_FOOTER, NAV_GROUPS } from '~/utils/nav'
 // SideNav relies on Nuxt auto-imports for the update hint; stub them out here.
 vi.stubGlobal('useUpdateAvailable', () => ({ latest: ref<string | null>(null) }))
 vi.stubGlobal('useUpdatePolling', () => {})
-const caps = ref<Record<string, boolean> | null>({ containers: true })
+const caps = ref<Record<string, boolean> | null>({ containers: true, standaloneContainers: true })
 vi.stubGlobal('useCellCapabilities', () => ({
   caps,
   has: (key: string) => caps.value?.[key] === true,
@@ -43,6 +43,16 @@ describe('ShellSideNav', () => {
     }
     caps.value = { containers: true }
     expect(mountNav().find('[data-k="Containers"]').attributes('href')).toBe('/containers')
+    expect(mountNav().find('[data-k="Projects"]').exists()).toBe(false)
+    caps.value = { containers: true, standaloneContainers: true }
+  })
+
+  it('shows Containers and Projects for standalone-only cells', () => {
+    caps.value = { standaloneContainers: true }
+    const nav = mountNav()
+    expect(nav.find('[data-k="Containers"]').exists()).toBe(true)
+    expect(nav.find('[data-k="Projects"]').attributes('href')).toBe('/projects')
+    caps.value = { containers: true, standaloneContainers: true }
   })
 
   it('routes sections with pages through NuxtLink and keeps the rest as placeholders', () => {

@@ -97,6 +97,16 @@ export async function setRecordProxied(fetchImpl, token, zoneId, record, proxied
   })
 }
 
+const IPV4_CIDR =
+  /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\/(?:3[0-2]|[12]?\d)$/
+const IPV6_CIDR = /^[0-9a-fA-F:]{2,39}\/(?:12[0-8]|1[01]\d|[1-9]?\d)$/
+
+/** True for a bare IPv4/IPv6 CIDR with nothing else on the line. */
+export function isPlainCidr(value) {
+  if (IPV4_CIDR.test(value)) return true
+  return IPV6_CIDR.test(value) && value.includes(':')
+}
+
 /** The published Cloudflare edge ranges. These are the CIDRs traefik must
  *  trust in proxied mode so tenant client IPs survive the proxy hop. */
 export async function fetchCloudflareEdgeCidrs(fetchImpl) {
@@ -112,7 +122,12 @@ export async function fetchCloudflareEdgeCidrs(fetchImpl) {
     const text = await response.text()
     for (const line of text.split('\n')) {
       const cidr = line.trim()
-      if (cidr) ranges.push(cidr)
+      if (!cidr) continue
+      // The list lands unquoted in .env, so a hostile or corrupted response
+      // must never get anything but a plain CIDR through.
+      if (!isPlainCidr(cidr))
+        fail('E_CLOUDFLARE_UNAVAILABLE', `${path} returned a malformed CIDR line`)
+      ranges.push(cidr)
     }
   }
   if (ranges.length === 0)

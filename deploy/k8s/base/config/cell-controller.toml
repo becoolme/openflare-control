@@ -83,6 +83,26 @@ conditionalWrites = true
 tokenEnv = "VRT_CACHE_PURGE_TOKEN"
 timeoutMs = 5000
 
+# Analytics Engine query store (AE_QUERY ops). MUST be the same store as
+# vrt-host [placement]: the fs root below is vrt-host's /data/objstore,
+# seen through the read-only /host-data mount of the same volume. With
+# an s3 [placement], use the same endpoint/region/bucket/prefix:
+#   [objstore]
+#   backend = "s3"
+#   [objstore.s3]
+#   endpoint = "<same as placement>"
+#   region = "<same as placement>"
+#   bucket = "<same as placement>"
+#   prefix = "<same as placement>"
+#   access_key_file = "/run/vrt/secrets/s3-access-key"
+#   secret_key_file = "/run/vrt/secrets/s3-secret-key"
+#   conditional_writes = true
+[objstore]
+backend = "fs"
+
+[objstore.fs]
+root = "/host-data/objstore"
+
 [[pods]]
 id = "pod-0"
 dir = "/run/vrt/pod-delivery"

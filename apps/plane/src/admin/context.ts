@@ -39,6 +39,9 @@ export interface AdminDeps {
   assetStore?: import('../assetStore.js').AssetStore
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** Tag → digest resolution for standalone container images. Defaults to
+      an anonymous, SSRF-pinned OCI registry lookup. */
+  resolveImageDigest?: import('../imageResolver.js').ResolveImageDigest
 }
 
 export {
@@ -261,6 +264,7 @@ export const mapTeam = (r: Row) => ({
   name: s(r.name),
   plan: nullableString(r.plan),
   createdAt: iso(r.created_at),
+  allowMemberContainerDeploy: r.allow_member_container_deploy === true,
   ...(r.workers === undefined ? {} : { workers: n(r.workers) }),
   ...(r.requests_month === undefined && r.cpu_ms_month === undefined && r.workers_max === undefined
     ? {}

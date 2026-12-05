@@ -17,6 +17,7 @@ import {
 } from 'openflare-control'
 import { collectRenderInputs } from './renderInputs.js'
 import { cellReportSchema } from './cellReport.js'
+import { containerStatusPushSchema, storeContainerStatus } from './containerStatus.js'
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
@@ -87,6 +88,9 @@ export interface AppDeps {
   backupToken?: string
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** Tag → digest resolution for standalone container images. Defaults to
+      an anonymous, SSRF-pinned OCI registry lookup. */
+  resolveImageDigest?: import('./imageResolver.js').ResolveImageDigest
   /** MCP/OAuth endpoint settings. Enabled by default in main.ts. */
   mcp?: Partial<McpOauthConfig>
 }
@@ -120,6 +124,18 @@ const backupJobCompleteSchema = z
   .strict()
 
 const MAX_BODY = 16 * 1024
+
+const URL_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi
+
+/** Mask URL userinfo and every exact occurrence of the given secrets. */
+function scrubBackupError(text: string, secrets: readonly string[]): string {
+  let out = text.replace(URL_USERINFO, '$1***@')
+  // Longest first, so a secret containing another one is masked whole.
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
+    if (secret.length >= 4) out = out.split(secret).join('***')
+  }
+  return out
+}
 
 // Cell pull auth is per-cell: the bearer token's sha256 must match the hash
 // provisioned for the `clusterId` in the URL (POST .../cells/:cellId/token,
@@ -333,6 +349,25 @@ export function createApp(deps: AppDeps): Hono {
     if (report.artifact && !/^[0-9a-f]{64}$/.test(report.artifact.sha256)) {
       throw new VrtControlError(400, 'artifact sha256 must be 64 lowercase hex chars')
     }
+    // Runner error text can quote a request URL or a credential back (an
+    // undici URL error echoes userinfo verbatim). Backup history is an
+    // operator read surface, so the destination keys never land in it.
+    const keyRows = await deps.pool.query(
+      'select access_key, secret_key from plane_backup_destinations'
+    )
+    const secrets = keyRows.rows.flatMap((r) => {
+      const values = [String(r.access_key ?? '')]
+      try {
+        values.push(deps.secrets.decrypt(String(r.secret_key)))
+      } catch {
+        // An undecryptable row cannot have reached the runner either.
+      }
+      return values
+    })
+    const scrub = (text: string) => scrubBackupError(text, secrets)
+    const uploads = (report.uploads ?? []).map((u) =>
+      u.error === undefined ? u : { ...u, error: scrub(u.error) }
+    )
     const updated = await deps.pool.query(
       `update plane_backup_jobs set status=$2, finished_at=now(),
          artifact_file=$3, artifact_bytes=$4, artifact_sha256=$5, error=$6, uploads=$7
@@ -343,8 +378,8 @@ export function createApp(deps: AppDeps): Hono {
         report.artifact?.file ?? null,
         report.artifact?.bytes ?? null,
         report.artifact?.sha256 ?? null,
-        report.error ?? null,
-        JSON.stringify(report.uploads ?? []),
+        report.error === undefined ? null : scrub(report.error),
+        JSON.stringify(uploads),
       ]
     )
     if ((updated.rowCount ?? 0) === 0) {
@@ -380,9 +415,12 @@ export function createApp(deps: AppDeps): Hono {
         'select cell_id, endpoints, updated_at from plane_cell_endpoints order by cell_id'
       ),
       deps.pool.query(
-        `select h.hostname, h.worker_id, w.cluster_id as cell_id
+        `select h.hostname, h.worker_id, h.container_id,
+                coalesce(w.cluster_id, ct.cluster_id) as cell_id
            from plane_hostnames h
-           join plane_workers w on w.id=h.worker_id
+           left join plane_workers w on w.id=h.worker_id
+           left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
+          where w.id is not null or ct.container_id is not null
           order by h.hostname`
       ),
     ])
@@ -394,7 +432,9 @@ export function createApp(deps: AppDeps): Hono {
     const routes = routesResult.rows.map((r) => ({
       hostname: r.hostname as string,
       cellId: r.cell_id as string,
-      workerId: r.worker_id as string,
+      ...(r.worker_id
+        ? { workerId: r.worker_id as string }
+        : { containerId: r.container_id as string }),
     }))
     const version = createHash('sha256')
       .update(JSON.stringify({ cells, routes }))
@@ -1228,6 +1268,26 @@ export function createApp(deps: AppDeps): Hono {
           pods: report.pods.length,
         },
       })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
+  // Standalone container runtime status (design §4.7): the runner's full
+  // view of the cell, relayed by cell-controller. Replaces per-cell state;
+  // an older push than the stored one is acknowledged but ignored.
+  app.post('/api/internal/clusters/:clusterId/vrt/containers/status', async (c) => {
+    try {
+      const cellId = await auth(c, deps)
+      const parsed = containerStatusPushSchema.safeParse(await readJson(c, 4 * 1024 * 1024))
+      if (!parsed.success) {
+        const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
+        throw new VrtControlError(400, `Invalid container status: ${path}`)
+      }
+      const result = await withAdvisoryLocks(deps, ['container-status:' + cellId], (client) =>
+        storeContainerStatus(client, cellId, parsed.data)
+      )
+      return c.json({ data: result })
     } catch (error) {
       return errorResponse(c, error)
     }

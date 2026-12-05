@@ -62,6 +62,9 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
           containerInstanceTypes: true,
           containerMaxInstances: true,
           containerRegistryCredentials: true,
+          // standalone container endpoints are mocked per test below until
+          // the plane side merges; the capability only unlocks the UI
+          standaloneContainers: true,
         }),
         cellId,
       ]
@@ -118,6 +121,169 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     return page
   }
 
+  // ---- standalone containers: plane endpoints not merged yet, so the
+  // browser intercepts them. TODO(OPENFLARE_CONTRACT_REV): drop the mocks
+  // once the pinned plane serves them.
+  const STANDALONE = {
+    kind: 'standalone',
+    name: 'web',
+    teamId: '',
+    image: 'ghcr.io/acme/web:1',
+    status: 'running',
+    hostnames: [] as string[],
+    projectName: 'web',
+    environmentName: 'production',
+  }
+  async function mockStandalone(page: Page) {
+    const row = { ...STANDALONE, teamId: team }
+    const json = (data: unknown, status = 200) => ({
+      status,
+      contentType: 'application/json',
+      body: JSON.stringify(status < 300 ? { data } : data),
+    })
+    await page.route(`**/api/v1/cells/${cellId}/containers`, async (route) => {
+      const res = await route.fetch()
+      const body = (await res.json()) as { data: { containers: unknown[] } }
+      body.data.containers.push(row)
+      await route.fulfill(json(body.data))
+    })
+    const base = `**/api/v1/cells/${cellId}/teams/${team}/containers`
+    const posted: unknown[] = []
+    await page.route(base, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      const body = route.request().postDataJSON() as { name: string }
+      posted.push(body)
+      await route.fulfill(json({ container: { ...row, name: body.name } }, 201))
+    })
+    const container = {
+      containerId: 'ctr_1',
+      name: 'web',
+      teamId: team,
+      projectName: 'web',
+      environmentName: 'production',
+      image: 'ghcr.io/acme/web:1',
+      ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+      instance: { vcpuMicros: 1_000_000, memoryMib: 1024, diskMb: 4000 },
+      replicas: 1,
+      restartPolicy: 'always',
+      readonlyRootfs: true,
+      status: 'running',
+      hostnames: [],
+      runsAsRoot: true,
+    }
+    await page.route(`${base}/web`, (route) => route.fulfill(json({ container })))
+    await page.route(`${base}/web/vars`, (route) => route.fulfill(json({ vars: [] })))
+    await page.route(`${base}/web/logs?**`, (route) =>
+      route.fulfill(
+        json({
+          logs: [
+            {
+              id: '2',
+              bootId: 'ofc-web-1',
+              tsMs: 2000,
+              level: 'error',
+              kind: 'stderr',
+              message: 'boom',
+            },
+            {
+              id: '1',
+              bootId: 'ofc-web-1',
+              tsMs: 1000,
+              level: 'info',
+              kind: 'stdout',
+              message: 'listening on :8080',
+            },
+          ],
+          hasMore: false,
+          nextCursor: null,
+        })
+      )
+    )
+    await page.route(`${base}/web/secrets`, (route) =>
+      route.fulfill(json({ secrets: [{ key: 'TOKEN', asFile: true }] }))
+    )
+    await page.route(`${base}/web/deployments`, (route) =>
+      route.fulfill(
+        json({
+          deployments: [
+            {
+              deploymentId: 'dep_2',
+              status: 'active',
+              image: 'ghcr.io/acme/web@sha256:22',
+              active: true,
+              createdAt: '2026-12-01T00:00:00Z',
+            },
+            {
+              deploymentId: 'dep_1',
+              status: 'superseded',
+              image: 'ghcr.io/acme/web@sha256:11',
+              createdAt: '2026-11-30T00:00:00Z',
+            },
+          ],
+        })
+      )
+    )
+    return posted
+  }
+
+  it('standalone rows join the list, are labelled Internal and filter by kind', async () => {
+    const page = await openPage('/containers')
+    await mockStandalone(page)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    const row = page.locator('[data-standalone="web"]')
+    await expect.poll(() => row.count(), T).toBe(1)
+    const text = (await row.innerText()).replace(/\s+/g, ' ')
+    expect(text).toContain('Standalone')
+    expect(text).toContain('Internal')
+    expect(text).toContain('web / production')
+    await page.getByLabel('Container kind').getByRole('button', { name: 'Standalone' }).click()
+    await expect.poll(() => page.locator('[data-container]').count(), T).toBe(0)
+    expect(await row.count()).toBe(1)
+    await page.getByLabel('Container kind').getByRole('button', { name: 'Worker' }).click()
+    await expect.poll(() => row.count(), T).toBe(0)
+    expect(await page.locator('[data-container]').count()).toBeGreaterThan(0)
+    await page.context().close()
+  })
+
+  it('standalone detail shows the tabs, Internal label and deployments', async () => {
+    const page = await openPage('/containers')
+    await mockStandalone(page)
+    await page.goto(`/containers/s/web?team=${team}`, { waitUntil: 'domcontentloaded' })
+    await expect.poll(() => page.locator('[data-internal]').count(), T).toBe(1)
+    expect(await page.locator('[data-warn="root"]').count()).toBe(1)
+    for (const tab of [
+      'Overview',
+      'Deployments',
+      'Logs',
+      'Variables',
+      'Domains',
+      'Volumes',
+      'Settings',
+    ])
+      expect(await page.getByRole('link', { name: tab, exact: true }).count()).toBeGreaterThan(0)
+    await page.getByRole('link', { name: 'Deployments', exact: true }).click()
+    await expect.poll(() => page.locator('[data-deployment]').count(), T).toBe(2)
+    await page.getByRole('link', { name: 'Logs', exact: true }).click()
+    await expect.poll(() => page.locator('[data-log-row]').count(), T).toBe(2)
+    expect(await page.locator('[data-log-row]').first().innerText()).toContain('boom')
+    await page.context().close()
+  })
+
+  it('the wizard posts the container and opens its detail', async () => {
+    const page = await openPage('/containers/new')
+    const posted = await mockStandalone(page)
+    await page.getByLabel('Name', { exact: true }).fill('web')
+    await page.getByLabel('Image reference').fill('ghcr.io/acme/web:1')
+    await expect
+      .poll(() => page.locator('[data-domain-preview]').innerText(), T)
+      .toContain(`web.${team}.`)
+    await page.getByRole('button', { name: 'Create container' }).click()
+    await page.waitForURL((u) => u.pathname === '/containers/s/web', T)
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toMatchObject({ name: 'web', image: 'ghcr.io/acme/web:1', autoDomain: true })
+    await page.context().close()
+  })
+
   it('API never leaks the registry credential ref', async () => {
     const r = await api(h.consolePort, 'GET', `/api/v1/cells/${cellId}/containers`)
     expect(r.status).toBe(200)
@@ -146,7 +312,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     // Runner has no ceiling, so the aggregate ceiling is unknown; nothing
     // reports live instances yet.
     expect(await page.getByText('not reported yet').count()).toBeGreaterThan(0)
-    expect(await page.getByText('2 container classes').count()).toBe(1)
+    expect(await page.getByText('2 containers').count()).toBe(1)
     // sidebar entry points at the page
     expect(await page.locator('a[href="/containers"]').count()).toBeGreaterThan(0)
     await page.context().close()
@@ -166,7 +332,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await expect.poll(() => rows.count(), T).toBe(2)
     await filter.fill('nothing-matches')
     await expect.poll(() => rows.count(), T).toBe(0)
-    expect(await page.getByText('0 container classes').count()).toBe(1)
+    expect(await page.getByText('0 containers').count()).toBe(1)
     await page.context().close()
   })
 

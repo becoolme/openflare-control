@@ -1177,3 +1177,156 @@ create unique index if not exists plane_workers_environment_name
   on plane_workers(environment_id, name) where environment_id is not null;
 create index if not exists plane_workers_environment on plane_workers(environment_id)
   where environment_id is not null;
+
+-- Standalone containers (containers-unified-design §5.3). A container lives in
+-- exactly one project environment; its image, ports, env, volumes and runtime
+-- knobs are an immutable deployment spec and `active_deployment_id` selects
+-- the one the cell runs. Rows are soft-deleted so the deletion tombstone and
+-- the volume retention window survive the user-visible delete.
+alter table plane_teams add column if not exists allow_member_container_deploy boolean not null default false;
+create table if not exists plane_containers (
+  container_id text primary key,
+  team_id text not null,
+  cluster_id text not null,
+  environment_id text not null references plane_project_environments(environment_id),
+  name text not null,
+  active_deployment_id text,
+  status text not null default 'ACTIVE',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+create unique index if not exists plane_containers_environment_name
+  on plane_containers(environment_id, name) where deleted_at is null;
+create unique index if not exists plane_containers_team_cell_name
+  on plane_containers(team_id, cluster_id, name) where deleted_at is null;
+create index if not exists plane_containers_cell on plane_containers(cluster_id) where deleted_at is null;
+create table if not exists plane_container_deployments (
+  deployment_id text primary key,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  spec jsonb not null,
+  cause text not null,
+  created_by text,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_container_deployments_container
+  on plane_container_deployments(container_id, created_at desc);
+-- Container secrets live apart from the worker-keyed plane_secrets (whose
+-- primary key and cascade are on worker_id). Values are SecretsCipher
+-- ciphertext; render-inputs exposes them as `ctrsec:<containerId>:<NAME>`.
+create table if not exists plane_container_secrets (
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  key text not null,
+  value text not null,
+  as_file boolean not null default false,
+  updated_at timestamptz not null default now(),
+  primary key (container_id, key)
+);
+-- Named volumes. Deleting the container retains them for 7 days
+-- (`retain_until`); the purge tombstone is recorded once the window passes or
+-- on an explicit `?purgeVolumes=1`.
+create table if not exists plane_container_volumes (
+  volume_id text primary key,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  team_id text not null,
+  cluster_id text not null,
+  name text not null,
+  size_gb integer not null,
+  created_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  retain_until timestamptz,
+  purged_at timestamptz,
+  unique (container_id, name)
+);
+-- Container tombstones (CONTRACT CHANGE 1): emitted as top-level
+-- `containerDeletions` for 7 days after they are recorded.
+create table if not exists plane_container_deletions (
+  id bigserial primary key,
+  team_id text not null,
+  cluster_id text not null,
+  container_id text not null,
+  volume_id text,
+  revision bigint not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_container_deletions_cell on plane_container_deletions(cluster_id, created_at);
+-- Minimal audit trail for project/container mutations (no UI this pass).
+create table if not exists plane_audit_events (
+  id bigserial primary key,
+  team_id text not null,
+  actor text not null,
+  action text not null,
+  target_kind text not null,
+  target_id text not null,
+  detail jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_audit_events_team on plane_audit_events(team_id, created_at desc);
+
+-- Hostnames route to exactly one worker or one standalone container port.
+alter table plane_hostnames add column if not exists container_id text
+  references plane_containers(container_id) on delete cascade;
+alter table plane_hostnames add column if not exists container_port text;
+alter table plane_hostnames alter column worker_id drop not null;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'plane_hostnames_one_owner') then
+    alter table plane_hostnames add constraint plane_hostnames_one_owner
+      check (num_nonnulls(worker_id, container_id) = 1);
+  end if;
+end $$;
+create index if not exists plane_hostnames_container on plane_hostnames(container_id) where container_id is not null;
+-- Private registry pull credentials (containers-unified-design §7). Team
+-- owned; `credential_ref` (`rc_<24 hex>`) is the cell-global key render-inputs
+-- publishes under `containerRegistry`, and the value containers name in
+-- `imageCredentialRef`. `registry` is normalized (Docker Hub = `docker.io`)
+-- and `repository_prefix` ends in `/`; the password is SecretsCipher
+-- ciphertext. `revision` bumps on every rotation.
+create table if not exists plane_registry_credentials (
+  credential_ref text primary key,
+  team_id text not null,
+  name text not null,
+  registry text not null,
+  username text not null,
+  password text not null,
+  repository_prefix text not null,
+  revision bigint not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (team_id, name)
+);
+
+-- Standalone container runtime state as the cell's vrt-container-runner
+-- reports it (design §4.7: runner status.json -> cell-controller ->
+-- POST /api/internal/clusters/:id/vrt/containers/status). Observational only:
+-- every push is a full snapshot of the cell, so rows absent from the latest
+-- push are dropped. `observed_at` orders pushes (an older one is ignored).
+create table if not exists plane_cell_container_status (
+  cluster_id text primary key,
+  revision bigint not null,
+  assignment_error text,
+  observed_at timestamptz not null,
+  received_at timestamptz not null default now()
+);
+create table if not exists plane_container_runtime (
+  container_id text primary key references plane_containers(container_id) on delete cascade,
+  cluster_id text not null,
+  deployment_id text not null,
+  desired_replicas integer not null,
+  ready_replicas integer not null,
+  error text,
+  observed_at timestamptz not null
+);
+create index if not exists plane_container_runtime_cell on plane_container_runtime(cluster_id);
+create table if not exists plane_container_instances (
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  instance_id text not null,
+  cluster_id text not null,
+  deployment_id text not null,
+  state text not null,
+  restarts integer not null default 0,
+  started_at timestamptz,
+  last_exit integer,
+  observed_at timestamptz not null,
+  primary key (container_id, instance_id)
+);
+create index if not exists plane_container_instances_cell on plane_container_instances(cluster_id);

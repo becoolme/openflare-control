@@ -158,6 +158,89 @@ validate_compose_wait_timeout_or_die() {
     die_input 'E_COMPOSE_WAIT_TIMEOUT' 'COMPOSE_WAIT_TIMEOUT_SECONDS must be between 30 and 3600 seconds'
 }
 
+# INSTALLER_PLANE_API_BASE exists so tests can point the plane probe at a
+# loopback mock, but every probe request attaches the master admin token as
+# a bearer credential. Because the installer advises sudo -E, an
+# attacker-controlled value surviving in the operator environment would
+# exfiltrate that token to an arbitrary URL. Fail closed unless the host is
+# exactly loopback; the production default never leaves 127.0.0.1.
+edge_plane_api_base_validate_or_die() {
+  local base=$1
+  local hostport host
+
+  case $base in
+    http://*|https://*) ;;
+    *)
+      die_input 'E_PLANE_API_BASE' 'INSTALLER_PLANE_API_BASE must be an http(s) URL with a loopback host'
+      ;;
+  esac
+  hostport=${base#*://}
+  hostport=${hostport%%/*}
+  # Userinfo has no legitimate place in a plane probe URL, and tolerating it
+  # would let http://127.0.0.1@evil.example smuggle a non-loopback host past
+  # the loopback check.
+  case $hostport in
+    *@*)
+      die_input 'E_PLANE_API_BASE' 'INSTALLER_PLANE_API_BASE must not embed userinfo'
+      ;;
+  esac
+  if [[ $hostport == \[* ]]; then
+    host=${hostport#\[}
+    host=${host%%\]*}
+  else
+    host=${hostport%%:*}
+  fi
+  # DNS names are case-insensitive, so normalize before the exact match;
+  # numeric shorthand forms (127.1, 0x7f000001) are technically loopback but
+  # are rejected anyway because the fail direction must always be closed.
+  host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+  case $host in
+    127.0.0.1|::1|localhost) ;;
+    *)
+      die_input 'E_PLANE_API_BASE' \
+        "INSTALLER_PLANE_API_BASE host must be loopback-only (127.0.0.1, ::1, localhost); refusing to send the plane admin token to host: $host"
+      ;;
+  esac
+}
+
+# Environment-only runtime knobs are validated with the rest of input rather
+# than minutes later inside compose/post-check. Several are primarily test or
+# disaster-recovery controls, but accepting garbage until the final edge probe
+# would turn a cheap input error into a partial installation.
+validate_hidden_runtime_knobs_or_die() {
+  local attempts=${INSTALLER_EDGE_POST_CHECK_ATTEMPTS:-18}
+  local interval=${INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS:-5}
+  local update_channel=${OPENFLARE_UPDATE_CHANNEL:-stable}
+
+  [[ $attempts =~ ^[0-9]{1,3}$ ]] || \
+    die_input 'E_EDGE_POST_CHECK' 'INSTALLER_EDGE_POST_CHECK_ATTEMPTS must be an integer from 1 to 120'
+  ((10#$attempts >= 1 && 10#$attempts <= 120)) || \
+    die_input 'E_EDGE_POST_CHECK' 'INSTALLER_EDGE_POST_CHECK_ATTEMPTS must be an integer from 1 to 120'
+  [[ $interval =~ ^[0-9]{1,2}$ ]] || \
+    die_input 'E_EDGE_POST_CHECK' 'INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS must be an integer from 0 to 30'
+  ((10#$interval <= 30)) || \
+    die_input 'E_EDGE_POST_CHECK' 'INSTALLER_EDGE_POST_CHECK_INTERVAL_SECONDS must be an integer from 0 to 30'
+
+  case $update_channel in
+    stable|rc) ;;
+    *) die_input 'E_UPDATE_CHANNEL' 'OPENFLARE_UPDATE_CHANNEL must be stable or rc' ;;
+  esac
+
+  if [[ -n ${INSTALLER_DOCKER_SOCKET_PATH:-} ]]; then
+    [[ $INSTALLER_DOCKER_SOCKET_PATH == /* ]] || \
+      die_input 'E_CONTAINERS_INPUT' 'INSTALLER_DOCKER_SOCKET_PATH must be an absolute path'
+    [[ $INSTALLER_DOCKER_SOCKET_PATH != *[[:cntrl:]]* ]] || \
+      die_input 'E_CONTAINERS_INPUT' 'INSTALLER_DOCKER_SOCKET_PATH must not contain control characters'
+  fi
+
+  # This test hook carries the plane master admin token on every request. Run
+  # the loopback-only validation at input time too, not only after the stack
+  # has started and post-check first builds a request.
+  if [[ -n ${INSTALLER_PLANE_API_BASE:-} ]]; then
+    edge_plane_api_base_validate_or_die "$INSTALLER_PLANE_API_BASE"
+  fi
+}
+
 validate_release_tag_or_die() {
   local tag=$1
   [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || \
@@ -664,6 +747,7 @@ validate_input_configuration() {
   validate_loopback_port_inputs_or_die
   validate_scale_zero_inputs_or_die
   validate_compose_wait_timeout_or_die
+  validate_hidden_runtime_knobs_or_die
 
   [[ -n ${OPENFLARE_VERSION:-} ]] || die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_VERSION' "$INSTALLER_EXIT_NOINPUT"
   validate_release_tag_or_die "$OPENFLARE_VERSION"

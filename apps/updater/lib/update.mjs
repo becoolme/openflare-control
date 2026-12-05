@@ -22,7 +22,11 @@ import {
 } from './dockerCompose.mjs'
 import { readFileSync } from 'node:fs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
-import { inspectImageDigestEvidence, writeImageDigestRecordAtomic } from './imageDigests.mjs'
+import {
+  assertPullableImageReference,
+  inspectImageDigestEvidence,
+  writeImageDigestRecordAtomic,
+} from './imageDigests.mjs'
 import { execText, execToFile } from './proc.mjs'
 import {
   evaluateReleaseRequirements,
@@ -633,6 +637,7 @@ export async function performUpdate(job, store, config) {
       } catch (error) {
         inspectError = error
       }
+      assertPullableImageReference(image)
       await log(`preflight: local digest evidence for ${image} is unavailable; pulling it`)
       try {
         await execTextImpl('docker', ['pull', image], {

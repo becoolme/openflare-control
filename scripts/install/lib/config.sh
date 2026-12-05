@@ -988,38 +988,18 @@ prepare_git_runner_workspace() {
   if [[ $OPENFLARE_ENABLE_GIT_DEPLOY != 1 ]]; then
     return 0
   fi
-  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
-    log_info "dry-run: would create git runner workspace $path (mode 0700)"
-    return 0
-  fi
-  [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink git runner workspace: $path"
-  if [[ -d $path ]]; then
-    # Pre-existing directory: validate, never mutate. Tightening permissions
-    # on a path the operator merely pointed at could revoke other users'
-    # access to a shared directory the moment the root install runs.
-    local mode owner
-    mode=$(stat -c '%a' "$path" 2>/dev/null || stat -f '%Lp' "$path" 2>/dev/null || echo unknown)
-    owner=$(stat -c '%u' "$path" 2>/dev/null || stat -f '%u' "$path" 2>/dev/null || echo unknown)
-    [[ $owner == 0 ]] || \
-      die_input 'E_CONFIG_PATH' "git runner workspace must be owned by root when reusing an existing directory (owner uid $owner): $path"
-    [[ $mode == 700 ]] || \
-      die_input 'E_CONFIG_PATH' "git runner workspace must be mode 0700 when reusing an existing directory (mode $mode); fix it yourself or choose a dedicated path: $path"
-    return 0
-  fi
-  mkdir -p -- "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to create git runner workspace: $path"
-  [[ -d $path ]] || die_input 'E_CONFIG_PATH' "git runner workspace is not a directory: $path"
-  chmod 0700 "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to chmod git runner workspace: $path"
+  ensure_exclusive_dir "$path" 0700 'git runner workspace'
 }
 
 prepare_config_layout() {
   local static_parent=${OPENFLARE_TRAEFIK_STATIC_CONFIG%/*}
   [[ -n $static_parent ]] || static_parent=/
-  ensure_dir "$OPENFLARE_CONFIG_ROOT" 0700
-  ensure_dir "$OPENFLARE_CONFIG_ROOT/secrets" 0700
-  ensure_dir "$OPENFLARE_CONFIG_ROOT/config" 0755
-  ensure_dir "$OPENFLARE_CONFIG_ROOT/acme-ca" 0700
-  ensure_dir "$static_parent" 0755
-  ensure_dir "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" 0755
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0700 'config root'
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/secrets" 0700 'config secrets directory'
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/config" 0755 'generated config directory'
+  ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT/acme-ca" 0700 'ACME CA directory'
+  ensure_exclusive_dir "$static_parent" 0755 'Traefik static config directory'
+  ensure_exclusive_dir "$OPENFLARE_TRAEFIK_DYNAMIC_DIR" 0755 'Traefik dynamic config directory'
   prepare_git_runner_workspace
 }
 

@@ -166,26 +166,23 @@ function downloadUrl(job: BackupJob) {
 
 <template>
   <div class="wrap pg-backups" style="display: flex; flex-direction: column; gap: 20px">
-    <div>
-      <div class="gl" style="margin-bottom: 6px">Infrastructure</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Backups</h1>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-        Control-plane restore points: the postgres database, worker bundle/asset stores, and the
-        installer state (secrets and configuration). Scheduled daily by default with retention
-        pruning; an automatic snapshot also precedes every console-driven update. Restore with
-        <span class="mono" style="color: var(--t2)">scripts/restore.sh</span> — cell-local data
-        (KV/D1/R2) is not part of this backup scope.
-      </p>
-    </div>
-
-    <div style="display: flex; align-items: center; gap: 12px">
+    <div class="pg-head">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">Infrastructure</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Backups</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
+          Control-plane restore points: the postgres database, worker bundle/asset stores, and the
+          installer state (secrets and configuration). Scheduled daily by default with retention
+          pruning; an automatic snapshot also precedes every console-driven update. Restore with
+          <span class="mono" style="color: var(--t2)">scripts/restore.sh</span> — cell-local data
+          (KV/D1/R2) is not part of this backup scope.
+        </p>
+      </div>
       <UiButton variant="primary" :disabled="action.pending.value" @click="triggerBackup">
         Back up now
       </UiButton>
-      <span v-if="triggerError" style="color: var(--err); font-size: 12.5px">{{
-        triggerError
-      }}</span>
     </div>
+    <UiBanner v-if="triggerError" tone="err" icon="warn">{{ triggerError }}</UiBanner>
 
     <section
       v-if="latestUnencrypted"
@@ -220,89 +217,68 @@ function downloadUrl(job: BackupJob) {
       </p>
     </section>
 
-    <section class="card" style="padding: 16px 18px">
-      <div
-        style="
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          margin-bottom: 10px;
-        "
-      >
-        <div>
-          <h2 style="margin: 0; font-size: 15px; font-weight: 600">Offsite destinations</h2>
-          <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+    <section class="card pnl">
+      <header class="pnl-h">
+        <div class="pnl-hd">
+          <h2 class="pnl-t">Offsite destinations</h2>
+          <p class="pnl-sub">
             Every backup uploads to all enabled destinations. Secret keys are stored encrypted and
             write-only — they never come back through this API.
           </p>
         </div>
-        <UiButton variant="secondary" size="sm" @click="showDestForm = !showDestForm">
-          {{ showDestForm ? 'Cancel' : 'Add destination' }}
-        </UiButton>
-      </div>
+        <div v-if="!showDestForm" class="pnl-acts">
+          <UiButton variant="secondary" size="sm" @click="showDestForm = true">
+            <UiIcon name="plus" :size="12" />Add destination
+          </UiButton>
+        </div>
+      </header>
 
-      <form v-if="showDestForm" class="dest-form" @submit.prevent="addDestination">
-        <div class="field span-2">
-          <label class="flb" for="dest-endpoint">Endpoint</label>
-          <div class="inp"
-            ><input
-              id="dest-endpoint"
-              v-model="destForm.endpoint"
-              required
-              placeholder="https://<account>.r2.cloudflarestorage.com"
-          /></div>
-        </div>
-        <div class="field">
-          <label class="flb" for="dest-name">Name</label>
-          <div class="inp"
-            ><input id="dest-name" v-model="destForm.name" required placeholder="offsite-r2"
-          /></div>
-        </div>
-        <div class="field">
-          <label class="flb" for="dest-bucket">Bucket</label>
-          <div class="inp"><input id="dest-bucket" v-model="destForm.bucket" required /></div>
-        </div>
-        <div class="field">
-          <label class="flb" for="dest-access">Access key</label>
-          <div class="inp"
-            ><input id="dest-access" v-model="destForm.accessKey" required autocomplete="off"
-          /></div>
-        </div>
-        <div class="field">
-          <label class="flb" for="dest-secret">Secret key</label>
-          <div class="inp"
-            ><input
-              id="dest-secret"
-              v-model="destForm.secretKey"
-              required
-              type="password"
-              autocomplete="new-password"
-          /></div>
-        </div>
-        <div class="field">
-          <label class="flb" for="dest-region">Region</label>
-          <div class="inp"
-            ><input id="dest-region" v-model="destForm.region" placeholder="auto"
-          /></div>
-        </div>
-        <div class="field">
-          <label class="flb" for="dest-prefix">Key prefix</label>
-          <div class="inp"
-            ><input id="dest-prefix" v-model="destForm.prefix" placeholder="openflare-backups"
-          /></div>
-        </div>
-        <div class="dest-actions span-2">
-          <UiButton variant="primary" type="submit" :disabled="action.pending.value"
+      <form v-if="showDestForm" class="pnl-form pnl-grid" @submit.prevent="addDestination">
+        <label class="control-field span-all">Endpoint
+          <input
+            v-model="destForm.endpoint"
+            class="inp mono"
+            required
+            placeholder="https://<account>.r2.cloudflarestorage.com"
+          >
+        </label>
+        <label class="control-field">Name
+          <input v-model="destForm.name" class="inp" required placeholder="offsite-r2">
+        </label>
+        <label class="control-field">Bucket
+          <input v-model="destForm.bucket" class="inp mono" required>
+        </label>
+        <label class="control-field">Access key
+          <input v-model="destForm.accessKey" class="inp mono" required autocomplete="off">
+        </label>
+        <label class="control-field">Secret key
+          <input
+            v-model="destForm.secretKey"
+            class="inp"
+            required
+            type="password"
+            autocomplete="new-password"
+          >
+        </label>
+        <label class="control-field">Region
+          <input v-model="destForm.region" class="inp mono" placeholder="auto">
+        </label>
+        <label class="control-field">Key prefix
+          <input v-model="destForm.prefix" class="inp mono" placeholder="openflare-backups">
+        </label>
+        <div class="pnl-form-acts span-all">
+          <span v-if="destError" role="alert">{{ destError }}</span>
+          <UiButton size="sm" @click="showDestForm = false">Cancel</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value"
             >Add destination</UiButton
           >
-          <span v-if="destError" style="color: var(--err); font-size: 12.5px">{{ destError }}</span>
         </div>
       </form>
 
       <table v-if="destinations.length > 0" class="tbl">
         <thead>
           <tr
-            ><th>Name</th><th>Endpoint</th><th>Bucket</th><th>Enabled</th
+            ><th>Name</th><th>Endpoint</th><th>Bucket</th><th>Status</th
             ><th style="text-align: right"></th
           ></tr>
         </thead>
@@ -315,33 +291,23 @@ function downloadUrl(job: BackupJob) {
             >
             <td>
               <button
-                class="sm"
-                style="cursor: pointer; background: none; border: none; padding: 0"
+                type="button"
+                class="st-toggle"
+                :title="dest.enabled ? 'Disable destination' : 'Enable destination'"
                 @click="toggleDestination(dest)"
               >
-                <span class="st" :class="dest.enabled ? 'ok' : ''" style="font-size: 12.5px"
+                <span class="st" :class="dest.enabled ? 'ok' : ''"
                   ><i></i>{{ dest.enabled ? 'enabled' : 'disabled' }}</span
                 >
               </button>
             </td>
             <td style="text-align: right">
-              <button
-                class="mono"
-                style="
-                  font-size: 12.5px;
-                  color: var(--err);
-                  background: none;
-                  border: none;
-                  cursor: pointer;
-                "
-                @click="removeDestination(dest)"
-                >remove</button
-              >
+              <UiButton size="sm" class="danger" @click="removeDestination(dest)">Remove</UiButton>
             </td>
           </tr>
         </tbody>
       </table>
-      <p v-else class="muted" style="font-size: 12.5px; margin: 0">
+      <p v-else-if="!showDestForm" class="pnl-empty">
         No offsite destinations — backups exist only on this machine's backup volume.
       </p>
     </section>
@@ -405,13 +371,12 @@ function downloadUrl(job: BackupJob) {
               </template>
             </td>
             <td style="text-align: right">
-              <a
+              <UiButton
                 v-if="job.status === 'done' && job.artifactFile"
+                size="sm"
                 :href="downloadUrl(job)"
-                class="mono"
-                style="font-size: 12.5px"
                 download
-                >download</a
+                ><UiIcon name="download" :size="12" />Download</UiButton
               >
               <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>
@@ -423,26 +388,13 @@ function downloadUrl(job: BackupJob) {
 </template>
 
 <style scoped>
-.dest-form {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 16px;
-  max-width: 720px;
-  margin: 14px 0 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--b1);
+.st-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
 }
-.dest-form .span-2 {
-  grid-column: 1 / -1;
-}
-.dest-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-@media (max-width: 640px) {
-  .dest-form {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.st-toggle .st {
+  font-size: 12.5px;
 }
 </style>

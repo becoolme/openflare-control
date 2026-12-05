@@ -18,6 +18,7 @@ import {
   renderContainersVrtHost,
   renderStandaloneCellController,
   standaloneSettings,
+  renderStandaloneVrtHost,
 } from './containers-config.mjs'
 
 const PLANE_URL = process.env.PLANE_URL ?? 'http://plane:8787'
@@ -106,6 +107,7 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
       idleMs: SCALE_TO_ZERO_IDLE_MS,
     })
     t = renderContainersVrtHost(t, CONTAINERS)
+    t = renderStandaloneVrtHost(t, STANDALONE)
   }
   if (name === 'cell-controller') {
     t = renderContainersCellController(t, CONTAINERS)
@@ -149,6 +151,12 @@ if (STANDALONE.enabled) {
   await chown(STANDALONE.deliveryDir, VRT_UID, VRT_GID)
   await mkdir(STANDALONE.runtimeDir, { recursive: true, mode: 0o750 })
   await chown(STANDALONE.runtimeDir, VRT_UID, VRT_GID)
+  // Gateway map (runner writes, gateway reads) and per-network ingress
+  // sockets (vrt-host binds, gateway connects): same uid/gid, group-only.
+  for (const d of [STANDALONE.gatewayMapDir, STANDALONE.networkIngressDir]) {
+    await mkdir(d, { recursive: true, mode: 0o750 })
+    await chown(d, VRT_UID, VRT_GID)
+  }
 }
 // Plane cell tokens are randomBytes(32) hex (64 chars) plus this file's
 // trailing newline — 65 bytes on disk. Anything shorter is a truncated

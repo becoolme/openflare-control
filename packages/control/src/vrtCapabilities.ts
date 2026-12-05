@@ -100,6 +100,11 @@ export const VRT_CELL_CAPABILITY_KEYS = [
    * `namedImages[].credentialRef`) is understood and consumed host-side by this
    * cell generation. A pre-contract cell rejects the unknown signed-wire keys. */
   'containerRegistryCredentials',
+  /** Standalone containers (`networks`, `standaloneContainers`, worker
+   * `networkId`, `containerService` bindings, `containerDeletions`) are
+   * delivered to the cell's runner. Reported only when cell-controller has a
+   * `[standalone]` section; publishing any of them without it is refused. */
+  'standaloneContainers',
 ] as const
 
 export type VrtCellCapabilityKey = (typeof VRT_CELL_CAPABILITY_KEYS)[number]

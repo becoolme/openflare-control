@@ -377,8 +377,11 @@ installer 调用 Cloudflare API 验证：
 - wildcard 或精确 host 上不得存在 `AAAA` 记录（IPv4-only，见 §7.1）；
 - 记录值等于 installer 探测到的公网 IP；
 - `proxied` 状态明确；
+- DNS token 真的拥有每个证书相关 zone 的写权限；
 - console/api host 若使用精确记录，也逐一检查；
 - CAA 记录允许 Let’s Encrypt，或明确提示风险。
+
+`/user/tokens/verify` 通常不暴露足够可靠的 zone-scoped policy 细节；即使 policy 名称里出现 “DNS Write”，也不等于目标 zone 的 create/delete 会成功。因此 installer 不等到 ACME 第一次写 `_acme-challenge` 才暴露权限问题：在读取 wildcard 目标状态后、exact-host/CAA/SSL 检查前，用随机 `_ofw-*` TXT 记录对每个证书相关 zone 做一次 create+delete 实证。这个 probe 不承载流量、内容随机、TTL 120 秒，成功路径立即删除；创建或删除响应歧义时先按精确随机名重新读取再决策，绝不盲目重试。读权限足够但写权限不足的 token 会在这里以 `E_CLOUDFLARE_PERMISSION` fail closed，而不是在 checkout、镜像拉取或 ACME issuance 后才失败。
 
 #### 自动创建模式，显式 opt-in
 
@@ -396,12 +399,14 @@ OPENFLARE_CREATE_DNS_RECORDS=1
 
 installer 可以创建或更新目标 `*` 记录。边界必须固定：
 
-- 只触碰目标 wildcard 记录；
+- 只触碰目标 wildcard 记录；唯一例外是上述随机 `_ofw-*` TXT 权限 probe，它必须随即删除；
 - 不触碰 apex 或非 wildcard 精确记录；
 - 不擅自改变 proxied 状态；
 - 修改前打印 diff；
 - TTY 下要求确认，非交互模式需要显式 `--yes`；
 - 操作写入安装日志，但不得记录 token。
+
+wildcard 变更分两段执行。第一段只做 read-only desired-state planning：读取记录、计算 create/update/noop、确定 renderer 应使用的 proxied 状态。真正承载流量的 A 记录 mutation 不在此时执行，而是推迟到 exact release checkout、配置渲染、`docker compose config` 静态验证以及全部镜像 pull 都成功之后；这样既让 ACME 所需的 DNS 变更尽量早完成，又确保 tag 不存在、模板不可渲染、compose 模型无效或镜像不可拉取时不会改变运营商可见 DNS。mutation 前必须重新读取 wildcard：若 proxied 状态在验证窗口内被并发改变，installer fail closed 并要求重跑，绝不用过期 plan 覆盖并发状态。
 
 变更请求的重试必须是有界且安全的，绝不盲目重试歧义变更：
 
@@ -423,6 +428,8 @@ DNS 检查需要考虑：
 刚变更的记录需要时间到达权威 nameserver 和递归缓存，因此 DNS probe 不做单次检查：权威 `dig` probe 和递归 resolver probe 都按有界次数和间隔轮询（秒级间隔、总时长约半分钟上限），收敛即通过；耗尽后报出与单次检查完全一致的精确错误——刚创建的 wildcard 记录传播滞后是暂时现象，但 TTL 较长的旧记录缓存可能超出轮询窗口，此时失败信息必须让 operator 能判断是传播未完成还是配置错误。
 
 proxied 模式下，解析到 Cloudflare IP 是预期行为，权威判断以 Cloudflare API 中的 origin 内容和 proxy 状态为准。
+
+DNS、compose 启动和 ACME issuance 不可能成为一个真正分布式事务。installer 能消除的是可验证失败发生在 DNS mutation 之前；不能消除的残余窗口是：wildcard mutation/传播已经完成，但随后的 compose startup、post-check 或 ACME issuance 仍失败。此时 installer 不自动回滚 operator 可见 DNS（旧记录可能本来就是 operator 数据，自动恢复同样非事务性），而是保留现场、打印精确失败阶段和下一步。operator 重跑 installer 会按幂等 desired-state reconcile 继续。换言之，DNS 变更必须被明确理解为 **non-transactional desired-state reconciliation**，绝不是可回滚事务。
 
 ## 8. 证书签发模型
 
@@ -941,7 +948,7 @@ NAT/split-horizon 环境必须允许手动指定。
 
 - token 有效；
 - zone active；
-- 权限足够；
+- 用一次性随机 TXT create+delete probe 实证 DNS Write 权限，而不是只看 token policy 名称或等到 ACME；
 - wildcard 记录；
 - console/api 精确记录（如适用）；
 - CAA；
@@ -957,29 +964,32 @@ NAT/split-horizon 环境必须允许手动指定。
 - DNS-only 模式检查解析值等于公网 IP；
 - split-horizon/内网测试可显式 `--skip-dns-check`，但结果必须标记为 `DNS_CHECK_SKIPPED`。
 
+`--preflight-only` 不应用承载流量的 wildcard 变更：即使传入 `--create-dns`，也不会在此 stage 创建/修正目标 `*` A 记录（DNS Write 权限 probe 仍会创建并立即删除不承载流量的随机 TXT）。若 wildcard 已正确存在，preflight 会完整执行传播 probe；若它只是 planned create/update，preflight 会明确跳过依赖该记录的传播 probe（已经存在的独立 exact host 仍会检查），因为传播只能在后续 install stage 真正 mutation 后证明。
+
 ### 11.5 安装流程
 
-1. 参数解析和 validation。
+1. 参数解析和 validation（包括 `VRT_PORT`/`WORKERS_DNS_PORT`、`COMPOSE_WAIT_TIMEOUT_SECONDS`、edge post-check retry knobs、`OPENFLARE_UPDATE_CHANNEL` 等 env-only knobs 的范围检查）。
 2. 系统/Docker/network preflight。
 3. 公网 IP 探测。
-4. Cloudflare token、zone、record、SSL mode 检查。
-5. 可选创建/修正 wildcard DNS。
-6. clone/fetch exact release tag。
-7. 生成或更新 `/var/lib/openflare/.env`。
-8. 写入 Cloudflare token secret 文件；启用 gitdeploy 时复制/生成 GitHub App secret 文件。
-9. 渲染 Traefik static/dynamic config。
-10. 运行 `docker compose --env-file /var/lib/openflare/.env config` 静态验证。
-11. 拉取镜像并记录 digest。
-12. 启动前先定向移除已禁用功能的残留容器（`updater`/`git-runner` 关闭时；Containers 关闭时的 agent/ingress-loopback；Standalone 关闭时的 `vrt-container-runner`），然后：
+4. Cloudflare token、zone、record desired-state read-only planning、DNS Write create+delete probe、exact host/CAA/SSL mode 检查。
+5. clone/fetch exact release tag（tag 不存在时在任何 wildcard mutation 前失败）。
+6. 生成或更新 `/var/lib/openflare/.env`。
+7. 写入 Cloudflare token secret 文件；启用 gitdeploy 时复制/生成 GitHub App secret 文件。
+8. 渲染 Traefik static/dynamic config。
+9. 运行 `docker compose --env-file /var/lib/openflare/.env config` 静态验证。
+10. 拉取镜像并记录 digest（镜像不可拉取时在任何 wildcard mutation 前失败）。
+11. 重新读取 wildcard 状态，然后才执行已确认的可选创建/修正；proxied 状态并发漂移会 fail closed。
+12. wildcard、console/api propagation probe。
+13. 启动前先定向移除已禁用功能的残留容器（`updater`/`git-runner` 关闭时；Containers 关闭时的 agent/ingress-loopback；Standalone 关闭时的 `vrt-container-runner`），然后：
 
     ```sh
     docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml --profile tls up -d
     ```
 
-13. 显式等待状态机（不使用 `--wait`）：one-shot 任务（`cell-init`/`silo-init`）必须 exit 0，常驻服务必须 healthy/running，异常退出立即失败；`--wait` 对已退出 one-shot container 的语义依赖具体 compose 版本，不能依赖。Traefik 静态配置内容变化时定向 force-recreate edge 容器（单文件 bind mount 的 inode 语义，与 updater reconcile 一致）。
+14. 显式等待状态机（不使用 `--wait`）：one-shot 任务（`cell-init`/`silo-init`）必须 exit 0，常驻服务必须 healthy/running，异常退出立即失败；`--wait` 对已退出 one-shot container 的语义依赖具体 compose 版本，不能依赖。Traefik 静态配置内容变化时定向 force-recreate edge 容器（单文件 bind mount 的 inode 语义，与 updater reconcile 一致）。
 
-14. post-check。
-15. 输出结果。
+15. post-check。
+16. 输出结果。
 
 失败时必须打印相关 service logs 的尾部和下一步，不得只输出 generic failure。
 

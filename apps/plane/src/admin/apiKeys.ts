@@ -1,12 +1,24 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
+import { matchedRoutes } from 'hono/route'
 import { z } from 'zod'
 import { VrtControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, rows, type Row } from './context.js'
 
 declare module 'hono' {
   interface ContextVariableMap {
-    apiKey?: { id: string; scopes: string[] }
+    /** The authenticated key row, minus the secret hash. `createdAt` /
+     * `expiresAt` / `lastUsedAt` are the stored `timestamptz` values as the
+     * pg driver returns them; `lastUsedAt` is the value at authentication
+     * time, i.e. it predates the request currently being served. */
+    apiKey?: {
+      id: string
+      scopes: string[]
+      label: string
+      createdAt: unknown
+      expiresAt: unknown
+      lastUsedAt: unknown
+    }
   }
 }
 
@@ -48,6 +60,7 @@ export const API_KEY_RESOURCES = [
   'git-deploy',
   'assets',
   'projects',
+  'containers',
 ] as const
 
 const scopeShape = z
@@ -219,32 +232,57 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
   })
 }
 
-/** Path segment → resource. Nested resources hang under cells/teams
- * scaffolding (/cells/:c/teams/:t/kv/...), so the LAST matching segment is
- * the operative resource — the earlier ones are containment, not the object
- * of the operation. Unmatched paths are master-token-only surface (key
- * management, members, config ops) that no API key may touch. */
-function pathScope(method: string, pathname: string): string | null {
-  const segments = pathname.split('/').filter(Boolean)
-  const match = [...segments]
+/** Literal route-template segments that keep a route master-token-only even
+ * though an earlier segment names an API-key resource: team membership grants
+ * (`/teams/:t/members/:login`) and the cell render inputs, which carry
+ * decrypted tenant secrets. */
+const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set(['members', 'render-inputs'])
+
+/** A parameter or wildcard position in a route template. Never compared
+ * against a resource name: tenants choose those values (`workers/kv`,
+ * `teams/edge`, `members/assets`), so treating one as a resource segment
+ * would let a narrow key reach an unrelated surface. */
+const PARAM = ':'
+
+/** Route template → resource. Nested resources hang under cells/teams
+ * scaffolding (/cells/:c/teams/:t/kv/...), so the LAST matching literal
+ * segment is the operative resource — the earlier ones are containment, not
+ * the object of the operation. Unmatched templates are master-token-only
+ * surface (key management, members, config ops) that no API key may touch. */
+function pathScope(method: string, shape: readonly string[]): string | null {
+  if (shape.some((s) => MASTER_ONLY_SEGMENTS.has(s))) return null
+  const resource = [...shape]
     .reverse()
     .find((s) => (API_KEY_RESOURCES as readonly string[]).includes(s))
-  const resource = match
   if (!resource) return null
   const action = method === 'GET' || method === 'HEAD' ? 'read' : 'write'
   return `${resource}:${action}`
+}
+
+/** The template of the handler that will serve this request, as segments with
+ * every parameter/wildcard position replaced by PARAM. Middleware (registered
+ * for ALL methods) is skipped; the first method-specific match is the route
+ * Hono dispatches to. `null` when no handler matches — callers deny. */
+export function routeShape(c: Context): string[] | null {
+  const route = matchedRoutes(c).find((r) => r.method !== 'ALL')
+  if (!route) return null
+  return route.path
+    .split('/')
+    .filter(Boolean)
+    .map((s) => (s.startsWith(':') || s.includes('*') ? PARAM : s))
 }
 
 type ScopeRequirement =
   | { type: 'anyOf'; scopes: readonly string[] }
   | { type: 'deferred'; admission: readonly string[] }
   | { type: 'op-unknown' }
+  | { type: 'open' }
   | { type: 'none' }
 
 const anyOf = (scopes: readonly string[]): ScopeRequirement => ({ type: 'anyOf', scopes })
 const none: ScopeRequirement = { type: 'none' }
 
-function resourceOpEndpoint(segments: string[]): { resource: 'kv' | 'r2' | 'd1' } | null {
+function resourceOpEndpoint(segments: readonly string[]): { resource: 'kv' | 'r2' | 'd1' } | null {
   if (segments.length !== 8 || segments[0] !== 'api' || segments[1] !== 'v1') return null
   if (segments[2] !== 'cells' || segments[7] !== 'ops') return null
   if (segments[4] === 'kv' && segments[5] === 'namespaces') return { resource: 'kv' }
@@ -253,7 +291,7 @@ function resourceOpEndpoint(segments: string[]): { resource: 'kv' | 'r2' | 'd1' 
   return null
 }
 
-function workflowOpEndpoint(segments: string[]): boolean {
+function workflowOpEndpoint(segments: readonly string[]): boolean {
   return (
     segments.length === 11 &&
     segments[0] === 'api' &&
@@ -286,9 +324,18 @@ async function unifiedOpScope(deps: AdminDeps, cell: string, id: string): Promis
 async function scopeRequirement(
   method: string,
   pathname: string,
+  shape: readonly string[] | null,
   deps: AdminDeps
 ): Promise<ScopeRequirement> {
-  const segments = pathname.split('/').filter(Boolean)
+  // Literal comparisons below run on the route template (`shape`) so a
+  // tenant-chosen name in a parameter position can never impersonate a
+  // structural segment; ids are read from the concrete path.
+  // No handler serves this path: fail closed (master-only), exactly as an
+  // unknown surface always has been for keys.
+  if (!shape) return none
+  const values = pathname.split('/').filter(Boolean)
+  if (values.length !== shape.length) return none
+  const segments = shape
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
 
@@ -298,7 +345,7 @@ async function scopeRequirement(
     segments[4] === 'ops' &&
     (method === 'GET' || method === 'HEAD')
   ) {
-    const scope = await unifiedOpScope(deps, segments[3]!, segments[5]!)
+    const scope = await unifiedOpScope(deps, values[3]!, values[5]!)
     return scope ? anyOf([scope]) : { type: 'op-unknown' }
   }
 
@@ -349,7 +396,45 @@ async function scopeRequirement(
     if (method === 'GET' || method === 'HEAD') return anyOf(['d1:read', 'd1:write'])
   }
 
-  const scope = pathScope(method, pathname)
+  // Credential introspection is read-only self-knowledge: the response
+  // carries the caller's own key row minus the hash — never secret material,
+  // never another key's metadata — so every authenticated key is admitted
+  // regardless of how narrow its scopes are. Exact-path match only:
+  // `/api/v1/identity/workers` stays member surface (keys hold no team
+  // memberships), and non-GET methods have no route behind them.
+  if (
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 3 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'identity'
+  ) {
+    return { type: 'open' }
+  }
+  // Standalone containers: everything under a team's containers path
+  // (domains, secrets, vars, deployments …) is the container resource, not
+  // the last matching segment (`domains` would otherwise win).
+  if (cellPath && segments.length >= 7 && segments[4] === 'teams' && segments[6] === 'containers') {
+    if (method === 'GET' || method === 'HEAD') return anyOf(['containers:read', 'containers:write'])
+    return anyOf(['containers:write'])
+  }
+  // Team registry credentials belong to the container resource.
+  if (
+    segments.length >= 5 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'teams' &&
+    segments[4] === 'registry-credentials'
+  ) {
+    if (method === 'GET' || method === 'HEAD') return anyOf(['containers:read', 'containers:write'])
+    return anyOf(['containers:write'])
+  }
+  // Unified cell container list/detail: `cells:read` keeps admitting keys
+  // minted before the `containers` scope existed.
+  if (cellPath && segments[4] === 'containers' && (method === 'GET' || method === 'HEAD'))
+    return anyOf(['containers:read', 'containers:write', 'cells:read'])
+
+  const scope = pathScope(method, segments)
   return scope ? anyOf([scope]) : none
 }
 
@@ -357,20 +442,22 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   const {
     rows: [key],
   } = await deps.pool.query(
-    `select id,scopes from plane_api_keys
+    `select id,label,scopes,created_at,expires_at,last_used_at from plane_api_keys
       where token_hash=$1 and revoked_at is null and (expires_at is null or expires_at>now())`,
     [tokenHash(token)]
   )
   if (!key) throw new VrtControlError(401, 'Invalid management token')
   const scopes = Array.isArray(key.scopes) ? (key.scopes as string[]) : []
   const url = new URL(c.req.url)
-  const requirement = await scopeRequirement(c.req.method, url.pathname, deps)
+  const requirement = await scopeRequirement(c.req.method, url.pathname, routeShape(c), deps)
   const admitted =
-    requirement.type === 'deferred'
-      ? requirement.admission.some((scope) => hasScope(scopes, scope))
-      : requirement.type === 'anyOf'
-        ? requirement.scopes.some((scope) => hasScope(scopes, scope))
-        : requirement.type === 'op-unknown' && scopes.includes('*')
+    requirement.type === 'open'
+      ? true
+      : requirement.type === 'deferred'
+        ? requirement.admission.some((scope) => hasScope(scopes, scope))
+        : requirement.type === 'anyOf'
+          ? requirement.scopes.some((scope) => hasScope(scopes, scope))
+          : requirement.type === 'op-unknown' && scopes.includes('*')
   if (!admitted) {
     const needed = requirement.type === 'anyOf' ? requirement.scopes[0]! : null
     throw new VrtControlError(
@@ -388,7 +475,14 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   deps.pool
     .query('update plane_api_keys set last_used_at=now() where id=$1', [key.id])
     .catch(() => {})
-  c.set('apiKey', { id: key.id, scopes })
+  c.set('apiKey', {
+    id: String(key.id),
+    scopes,
+    label: String(key.label),
+    createdAt: key.created_at,
+    expiresAt: key.expires_at,
+    lastUsedAt: key.last_used_at,
+  })
 }
 
 const createInput = z

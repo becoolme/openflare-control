@@ -32,7 +32,10 @@ import {
   type VrtStorePublicationDetail,
   type VrtStoreVersion,
   type VrtStoreWorker,
+  type VrtStandaloneState,
+  type VrtStandaloneContainerView,
 } from 'openflare-control'
+import { CONTAINER_TOMBSTONE_RETENTION_MS, type ContainerSpec } from './containerSpec.js'
 import { workerEnvRef } from './workerEnvRefs.js'
 import { quotaNeeds } from './workerLimits.js'
 import { claimHostname, normalizeHostname } from './hostnames.js'
@@ -340,7 +343,7 @@ export class PlaneStore {
     // layer; never let a raw mixed-case probe miss the canonical row.
     const normalized = normalizeHostname(hostname)
     const rows = await this.rows(
-      'select 1 from plane_hostnames where hostname=$1 and ($2::text is null or worker_id <> $2)',
+      'select 1 from plane_hostnames where hostname=$1 and ($2::text is null or worker_id is distinct from $2)',
       [normalized, opts.excludeWorkerId ?? null]
     )
     return rows.length > 0
@@ -1388,9 +1391,173 @@ class PlaneCellTx {
       revision: Number(row.revision),
     }))
   }
+  /** Standalone containers + their networks + tombstones for this cell
+   * (contract §Wire format). Lazily turns volumes whose retention window has
+   * passed into purge tombstones, and refuses (never drops) when the cell's
+   * ACK lacks `standaloneContainers`. */
+  async standaloneState(now: Date): Promise<VrtStandaloneState> {
+    const expired = await this.rows(
+      `update plane_container_volumes set purged_at=$2
+        where cluster_id=$1 and purged_at is null and retain_until is not null and retain_until <= $2
+        returning team_id, container_id, volume_id`,
+      [this.clusterId, now]
+    )
+    if (expired.length) {
+      const [cell] = await this.rows('select revision from plane_cells where cluster_id=$1', [
+        this.clusterId,
+      ])
+      for (const row of expired)
+        await this.client.query(
+          `insert into plane_container_deletions (team_id, cluster_id, container_id, volume_id, revision)
+           values ($1,$2,$3,$4,$5)`,
+          [
+            row.team_id,
+            this.clusterId,
+            row.container_id,
+            row.volume_id,
+            Number(cell?.revision ?? 0),
+          ]
+        )
+    }
+    await this.client.query(
+      'delete from plane_container_deletions where cluster_id=$1 and created_at < $2',
+      [this.clusterId, new Date(now.getTime() - CONTAINER_TOMBSTONE_RETENTION_MS)]
+    )
+    const tombstones = await this.rows(
+      `select team_id, container_id, volume_id, revision from plane_container_deletions
+        where cluster_id=$1 order by created_at, id limit 1024`,
+      [this.clusterId]
+    )
+    const live = await this.rows(
+      `select c.container_id, c.team_id, c.environment_id, c.name, c.active_deployment_id,
+              d.spec, e.egress_mode
+         from plane_containers c
+         join plane_container_deployments d on d.deployment_id = c.active_deployment_id
+         join plane_project_environments e on e.environment_id = c.environment_id
+        where c.cluster_id=$1 and c.deleted_at is null and c.status='ACTIVE'
+        order by c.container_id`,
+      [this.clusterId]
+    )
+    if ((live.length || tombstones.length) && !(await this.hasStandaloneCapability()))
+      throw new VrtControlError(
+        409,
+        'Cell lacks capability: standaloneContainers',
+        'standalone_containers_unsupported'
+      )
+    const ids = live.map((r) => String(r.container_id))
+    // Sequential: `this` runs on one transaction client.
+    const secretRows = await this.rows(
+      `select container_id, key, as_file from plane_container_secrets
+        where container_id = any($1::text[]) order by container_id, key`,
+      [ids]
+    )
+    const routeRows = await this.rows(
+      `select container_id, hostname, container_port from plane_hostnames
+        where container_id = any($1::text[]) and status='VERIFIED' and route_enabled
+        order by hostname`,
+      [ids]
+    )
+    const volumeRows = await this.rows(
+      `select container_id, volume_id, name from plane_container_volumes
+        where container_id = any($1::text[]) and deleted_at is null`,
+      [ids]
+    )
+    const group = (rows: Row[]) => {
+      const out = new Map<string, Row[]>()
+      for (const row of rows) {
+        const id = String(row.container_id)
+        out.set(id, [...(out.get(id) ?? []), row])
+      }
+      return out
+    }
+    const secretsBy = group(secretRows)
+    const routesBy = group(routeRows)
+    const volumesBy = group(volumeRows)
+    const networks = new Map<
+      string,
+      { tenantId: string; networkId: string; egress: 'internet' | 'none' }
+    >()
+    const containers: VrtStandaloneContainerView[] = []
+    for (const row of live) {
+      const id = String(row.container_id)
+      const tenantId = String(row.team_id)
+      const networkId = String(row.environment_id)
+      networks.set(networkId, {
+        tenantId,
+        networkId,
+        egress: row.egress_mode === 'none' ? 'none' : 'internet',
+      })
+      const spec = row.spec as ContainerSpec
+      const volumeIds = new Map(
+        (volumesBy.get(id) ?? []).map((v) => [String(v.name), String(v.volume_id)])
+      )
+      containers.push({
+        tenantId,
+        containerId: id,
+        name: String(row.name),
+        networkId,
+        deploymentId: String(row.active_deployment_id),
+        image: spec.image,
+        ...(spec.imageCredentialRef ? { imageCredentialRef: spec.imageCredentialRef } : {}),
+        ...(spec.command?.length ? { command: spec.command } : {}),
+        ...(spec.args?.length ? { args: spec.args } : {}),
+        env: [
+          ...spec.env.map((e) => ({ name: e.name, value: e.value })),
+          ...(secretsBy.get(id) ?? []).map((sec) => ({
+            name: String(sec.key),
+            secretRef: `ctrsec:${id}:${String(sec.key)}`,
+            ...(sec.as_file === true ? { asFile: true } : {}),
+          })),
+        ],
+        ports: spec.ports,
+        routes: (routesBy.get(id) ?? []).map((r) => ({
+          hostname: String(r.hostname),
+          portName: String(r.container_port),
+        })),
+        instance: spec.instance,
+        replicas: spec.replicas,
+        ...(spec.healthCheck ? { healthCheck: spec.healthCheck } : {}),
+        volumes: spec.volumes.flatMap((v) => {
+          const volumeId = volumeIds.get(v.name)
+          return volumeId ? [{ volumeId, mountPath: v.mountPath, readOnly: v.readOnly }] : []
+        }),
+        restartPolicy: spec.restartPolicy,
+        ...(spec.readonlyRootfs ? { readonlyRootfs: true } : {}),
+      })
+    }
+    const workerNetworks: Record<string, string> = {}
+    if (networks.size) {
+      const workers = await this.rows(
+        `select id, environment_id from plane_workers
+          where cluster_id=$1 and environment_id = any($2::text[]) and status <> 'DELETED'`,
+        [this.clusterId, [...networks.keys()]]
+      )
+      for (const w of workers) workerNetworks[String(w.id)] = String(w.environment_id)
+    }
+    return {
+      networks: [...networks.values()],
+      workerNetworks,
+      containers,
+      containerDeletions: tombstones.map((t) => ({
+        tenantId: String(t.team_id),
+        containerId: String(t.container_id),
+        ...(t.volume_id ? { volumeId: String(t.volume_id) } : {}),
+        revision: Number(t.revision),
+      })),
+    }
+  }
+
+  async hasStandaloneCapability(): Promise<boolean> {
+    const [cell] = await this.rows(
+      'select capabilities from plane_cells where cluster_id=$1 for share',
+      [this.clusterId]
+    )
+    return (cell?.capabilities as VrtCellCapabilities | null)?.standaloneContainers === true
+  }
+
   async assertServiceTargetsInTx(workerId: string, versionId: string): Promise<void> {
     const [version] = await this.rows(
-      `select w.team_id,v.row->'bindings' as bindings,
+      `select w.team_id,w.environment_id,v.row->'bindings' as bindings,
       array(select service_worker_id from plane_workflows where worker_id=w.id and service_worker_id is not null) as workflows
       from plane_workers w join plane_versions v on v.worker_id=w.id
       where w.id=$1 and w.cluster_id=$2 and v.version_id=$3`,
@@ -1400,8 +1567,32 @@ class PlaneCellTx {
     const bindings = (Array.isArray(version.bindings) ? version.bindings : []) as VrtBindingRecord[]
     if (bindings.some((b) => b.type === 'SERVICE' && b.resourceId === workerId))
       throw new VrtControlError(409, 'Service binding cannot target its own Worker')
-    const refs = collectCrossWorkerTargets(workerId, bindings, version.workflows as string[])
+    let refs = collectCrossWorkerTargets(workerId, bindings, version.workflows as string[])
     if (!refs.length) return
+    // SERVICE targets may name a standalone container. Same-environment
+    // containers satisfy the binding; one in another environment (or bound
+    // from a project-less worker) is refused (S11), never silently retargeted.
+    const team = String(version.team_id)
+    const serviceNames = refs
+      .filter((ref) => ref.kind === 'service' && ref.workerId.startsWith(`${team}:`))
+      .map((ref) => ref.workerId.slice(team.length + 1))
+    const otherEnvContainers = new Set<string>()
+    if (serviceNames.length) {
+      const ctrs = await this.rows(
+        `select name, environment_id from plane_containers
+          where team_id=$1 and cluster_id=$2 and deleted_at is null and name = any($3::text[])
+          order by container_id for share`,
+        [team, this.clusterId, serviceNames]
+      )
+      const sameEnv = new Set<string>()
+      for (const c of ctrs) {
+        const id = `${team}:${String(c.name)}`
+        if (version.environment_id && c.environment_id === version.environment_id) sameEnv.add(id)
+        else otherEnvContainers.add(id)
+      }
+      refs = refs.filter((ref) => !(ref.kind === 'service' && sameEnv.has(ref.workerId)))
+      if (!refs.length) return
+    }
     const found = await this.rows(
       `select id,status,active_version_id from plane_workers
       where id=any($1::text[]) and team_id=$2 and cluster_id=$3 and runtime='VRT' and status<>'DELETED'
@@ -1411,6 +1602,12 @@ class PlaneCellTx {
     const targets = new Map(found.map((row) => [row.id, row]))
     for (const ref of refs) {
       const row = targets.get(ref.workerId)
+      if (!row && ref.kind === 'service' && otherEnvContainers.has(ref.workerId))
+        throw new VrtControlError(
+          409,
+          'Service binding target container is in another environment',
+          'SERVICE_TARGET_CROSS_ENVIRONMENT'
+        )
       if (!row || (ref.requireActive && (row.status !== 'ACTIVE' || !row.active_version_id))) {
         throw new VrtControlError(
           409,
@@ -1578,13 +1775,41 @@ class PlaneCellTx {
         addr: row.writer_addr == null ? null : String(row.writer_addr),
       })
     }
+    // SERVICE bindings to a same-environment standalone container become
+    // CONTAINER_SERVICE (admission already refused cross-environment ones).
+    const containerTargets = new Map<string, string>()
+    for (const row of await this.rows(
+      `select container_id, team_id, environment_id, name from plane_containers
+        where cluster_id=$1 and deleted_at is null and status='ACTIVE'
+          and active_deployment_id is not null`,
+      [this.clusterId]
+    ))
+      containerTargets.set(
+        `${String(row.environment_id)}\u0000${String(row.team_id)}:${String(row.name)}`,
+        String(row.container_id)
+      )
     const hydrateBindings = (
       workerId: string,
+      environmentId: string | null,
       bindings: readonly VrtBindingRecord[],
       kvRoutes: Record<string, string>,
       r2Routes: Record<string, string>
     ): VrtBindingRecord[] =>
       bindings.map((binding) => {
+        if (binding.type === 'SERVICE' && environmentId) {
+          const containerId = containerTargets.get(`${environmentId}\u0000${binding.resourceId}`)
+          if (containerId) {
+            const entrypoint = (binding as { entrypoint?: unknown }).entrypoint
+            return {
+              type: 'CONTAINER_SERVICE',
+              name: binding.name,
+              resourceId: containerId,
+              permissionRead: binding.permissionRead,
+              permissionWrite: binding.permissionWrite,
+              ...(typeof entrypoint === 'string' && entrypoint ? { portName: entrypoint } : {}),
+            }
+          }
+        }
         if (binding.type === 'VAR' || binding.type === 'SECRET')
           return { ...binding, resourceId: workerEnvRef(workerId, binding.resourceId) }
         if (binding.type === 'KV' && Object.hasOwn(kvRoutes, binding.resourceId))
@@ -1670,6 +1895,7 @@ class PlaneCellTx {
         compatibilityFlags: version.compatibilityFlags,
         bindings: hydrateBindings(
           String(r.id),
+          (r.environment_id as string | null) ?? null,
           [...(version.bindings ?? []), ...synthesized],
           r.kv_binding_routes as Record<string, string>,
           r.r2_binding_routes as Record<string, string>

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-05 — unreleased: Analytics Engine object store wired in the shipped deploy configs
+
+- The k8s base/example and all-in-one `vrt-host.toml` now carry an fs `[placement]` (`/data/objstore`), so AE parquet syncs off the spool (`ae/` prefix) and DO placement runs through the manifest store (`do/` prefix; existing installs start at epoch 1). It stays single-copy, so `allowLocalDurability` is unchanged; deployable overlays still switch to `backend = "s3"`.
+- `cell-controller.toml` gains a matching `[objstore]` (fs root `/host-data/objstore`, the same directory through a new read-only mount of vrt-host's data volume), so `POST /api/v1/cells/:cellId/analytics/query` ops execute instead of staying PENDING.
+- `vrt-k8s-check` adds an AE lockstep rule: an object-store `[placement]` without `[objstore]` (or the reverse), a backend mismatch, s3 endpoint/region/bucket/prefix drift, non-pinned controller credential files, or fs roots that resolve to different volume paths fail the render. Deployable s3 overlays must add the matching `[objstore]`.
+
+## 2026-12-05 — unreleased: contract pin carries standalone containers
+
+- Contract pin `OPENFLARE_CONTRACT_REV` advances to `f1f3855` (OpenFlare #272, #271, #273, #276). Cell images built from the pin now carry the standalone-containers protocol: signed `compute.desired` tenant `networks`/`standaloneContainers`, top-level `containerDeletions`, and the `standaloneContainers` ACK capability bit. They also carry `vrt-container-runner` (shipped in the `openflare-container-agent` image with its firewall tools), vrt-host container routes, and `containerService` bindings. Cells installed with `--enable-standalone-containers` now advertise the capability, so the plane's standalone container API is no longer gated with 409 `standalone_containers_unsupported` on them.
+
+## 2026-12-04 — unreleased: scoped API-key introspection at /api/v1/identity
+
+- `GET /api/v1/identity` now introspects scoped API keys instead of refusing them: an authenticated `ofk_` caller receives its own key row minus the hash — `id`, `label`, `scopes`, `createdAt`, `expiresAt`, `lastUsedAt` — however narrow the key's scopes, because read-only self-knowledge widens nothing. Every response now also carries `authType` (`master`/`member`/`api-key`) alongside the existing `login` display identity; keys render as the composite `api-key:<label>`, which cannot collide with `admin` or a member login, so older clients reading only `login` keep reporting a truthful identity and never mistake a key for the master token. The response never contains secret material or another key's metadata, revoked/expired keys keep the exact pre-change 401 semantics, key management (`/api/v1/api-keys*`) remains master-only, and `/api/v1/identity/workers` stays member-grant surface (keys broad enough to pass its `workers:read` classification read honestly empty lists). This unblocks `of whoami` reporting key label/scopes/expiry (openflare-control#215).
+
 ## 2026-12-04 — unreleased: op-aware API-key authorization, upgrade release notes
 
 - Scoped API keys now classify asynchronous resource operations by the stored operation kind rather than by the HTTP method: KV/R2/Workflow read-kind operations can be submitted with the matching `:read` scope, while mutating kinds still require `:write`. D1 SQL execution and queue data operations remain write-scoped because their read/write effect cannot be represented safely as a read-only op kind.

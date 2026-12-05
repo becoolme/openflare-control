@@ -19,7 +19,7 @@ interface ApiKey {
 // full-access credential — it still cannot manage keys.
 const RESOURCES = [
   'workers', 'kv', 'd1', 'r2', 'queues', 'hyperdrive', 'workflows',
-  'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects',
+  'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers',
 ] as const
 
 const action = useAction()
@@ -97,50 +97,47 @@ async function copyToken() {
 
 <template>
   <div class="wrap pg-apikeys" style="display: flex; flex-direction: column; gap: 20px">
-    <div>
-      <div class="gl" style="margin-bottom: 6px">Access</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">API keys</h1>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-        Scoped credentials for the management API — plural, labeled, expirable, revocable. Use
-        them for CI, scripts and integrations instead of the master admin token. Keys are shown
-        once at creation; only the hash is stored. Key management itself always requires the
-        master token, so a leaked key can never mint new credentials.
-      </p>
-    </div>
-
-    <div style="display: flex; align-items: center; gap: 12px">
-      <UiButton variant="primary" @click="showCreate = !showCreate">
-        {{ showCreate ? 'Cancel' : 'Create API key' }}
+    <div class="pg-head">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">Access</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">API keys</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
+          Scoped credentials for the management API — plural, labeled, expirable, revocable. Use
+          them for CI, scripts and integrations instead of the master admin token. Keys are shown
+          once at creation; only the hash is stored. Key management itself always requires the
+          master token, so a leaked key can never mint new credentials.
+        </p>
+      </div>
+      <UiButton v-if="!showCreate" variant="primary" @click="showCreate = true">
+        <UiIcon name="plus" />Create API key
       </UiButton>
     </div>
 
     <!-- one-time token display -->
-    <section v-if="createdToken" class="card" style="border-color: var(--ok); padding: 16px 18px">
-      <h2 style="margin: 0 0 8px; font-size: 15px; font-weight: 600">
-        Copy this key now — it will never be shown again
-      </h2>
-      <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-        <code class="mono" style="font-size: 13px; word-break: break-all">{{ createdToken }}</code>
-        <UiButton variant="secondary" size="sm" @click="copyToken">{{ copied ? 'copied' : 'copy' }}</UiButton>
-        <UiButton variant="secondary" size="sm" @click="createdToken = null">done</UiButton>
+    <section v-if="createdToken" class="card pnl">
+      <div class="pnl-secret">
+        <h2 class="pnl-t">Copy this key now — it will never be shown again</h2>
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+          <code class="mono" style="flex: 1 1 280px; font-size: 13px; word-break: break-all">{{ createdToken }}</code>
+          <UiButton variant="secondary" size="sm" @click="copyToken"><UiIcon name="copy" :size="12" />{{ copied ? 'Copied' : 'Copy' }}</UiButton>
+          <UiButton variant="secondary" size="sm" @click="createdToken = null">Done</UiButton>
+        </div>
       </div>
     </section>
 
     <!-- create form -->
-    <section v-if="showCreate" class="card" style="padding: 16px 18px">
-      <h2 style="margin: 0 0 12px; font-size: 15px; font-weight: 600">New API key</h2>
-      <form style="display: flex; flex-direction: column; gap: 14px" @submit.prevent="createKey">
-        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px">
-          <label class="sm">Label<input v-model="label" required class="inp" placeholder="ci-deploy"></label>
-          <label class="sm">Expires at (optional)<input v-model="expiresAt" type="datetime-local" class="inp"></label>
-        </div>
+    <section v-if="showCreate" class="card pnl">
+      <header class="pnl-h"><h2 class="pnl-t">New API key</h2></header>
+      <form class="pnl-form pnl-grid" @submit.prevent="createKey">
+        <label class="control-field">Label<input v-model="label" required class="inp" placeholder="ci-deploy"></label>
+        <label class="control-field">Expires at (optional)<input v-model="expiresAt" type="datetime-local" class="inp"></label>
 
-        <div>
-          <label class="sm" style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px">
+        <div class="span-all" style="display: grid; gap: 10px">
+          <label class="chk-inline">
             <input v-model="fullAccess" type="checkbox">
-            Full access (<span class="mono">*</span>) — everything except key management
+            <span>Full access (<span class="mono">*</span>) — everything except key management</span>
           </label>
-          <table v-if="!fullAccess" class="tbl">
+          <table v-if="!fullAccess" class="tbl key-scopes">
             <thead>
               <tr><th>Resource</th><th>Permission</th></tr>
             </thead>
@@ -148,7 +145,7 @@ async function copyToken() {
               <tr v-for="r in RESOURCES" :key="r">
                 <td class="sm mono">{{ r }}</td>
                 <td>
-                  <UiSelect v-model="picks[r]" style="height: 28px; font-size: 12.5px">
+                  <UiSelect v-model="picks[r]" :aria-label="`${r} permission`" style="width: 180px">
                     <option :value="undefined">no access</option>
                     <option value="read">read</option>
                     <option value="write">write</option>
@@ -160,9 +157,10 @@ async function copyToken() {
           </table>
         </div>
 
-        <div style="display: flex; align-items: center; gap: 12px">
-          <UiButton variant="primary" type="submit" :disabled="action.pending.value">Create key</UiButton>
-          <span v-if="createError" style="color: var(--err); font-size: 12.5px">{{ createError }}</span>
+        <div class="pnl-form-acts span-all">
+          <span v-if="createError" role="alert">{{ createError }}</span>
+          <UiButton size="sm" @click="showCreate = false">Cancel</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">Create key</UiButton>
         </div>
       </form>
     </section>
@@ -196,12 +194,7 @@ async function copyToken() {
               <span v-else>{{ fmtDate(key.expiresAt) }}</span>
             </td>
             <td style="text-align: right">
-              <button
-                v-if="!key.revokedAt"
-                class="mono"
-                style="font-size: 12.5px; color: var(--err); background: none; border: none; cursor: pointer"
-                @click="revokeKey(key)"
-              >revoke</button>
+              <UiButton v-if="!key.revokedAt" size="sm" class="danger" @click="revokeKey(key)">Revoke</UiButton>
               <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>
           </tr>

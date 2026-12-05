@@ -76,6 +76,8 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         .object({
           name: z.string().min(1).max(191).optional(),
           plan: z.string().min(1).max(64).optional(),
+          /** Owner/admin-only: lets `deployer` members write standalone containers. */
+          allowMemberContainerDeploy: z.boolean().optional(),
           quotas: z
             .object({
               requestsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
@@ -92,9 +94,10 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     try {
       await client.query('begin')
       const upd = await client.query(
-        `update plane_teams set name=coalesce($2,name), plan=coalesce($3,plan)
+        `update plane_teams set name=coalesce($2,name), plan=coalesce($3,plan),
+                allow_member_container_deploy=coalesce($4,allow_member_container_deploy)
           where team_id=$1 returning *`,
-        [id, body.name ?? null, body.plan ?? null]
+        [id, body.name ?? null, body.plan ?? null, body.allowMemberContainerDeploy ?? null]
       )
       if (upd.rowCount === 0) throw new VrtControlError(404, 'Team not found')
       if (body.quotas) {
@@ -140,6 +143,14 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     )
     if (Number(count!.n) > 0) {
       throw new VrtControlError(409, 'Team still has workers', 'VRT_TEAM_NOT_EMPTY')
+    }
+    const [containers] = await rows(
+      deps,
+      'select count(*)::int as n from plane_containers where team_id=$1 and deleted_at is null',
+      [id]
+    )
+    if (Number(containers!.n) > 0) {
+      throw new VrtControlError(409, 'Team still has containers', 'VRT_TEAM_NOT_EMPTY')
     }
     // Asset rows are team-scoped across cells; their fs payloads are removed
     // through the store after commit so an abort can't orphan row state.
@@ -198,6 +209,18 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_pg_tenants where team_id=$1', [id])
       await client.query('delete from plane_asset_manifests where team_id=$1', [id])
       await client.query('delete from plane_asset_objects where team_id=$1', [id])
+      // Deleted containers keep rows for volume retention; the team is going
+      // away, so purge every retained volume now (tombstones outlive the
+      // rows and ride the next publication of each cell).
+      await client.query(
+        `insert into plane_container_deletions (team_id, cluster_id, container_id, volume_id, revision)
+         select v.team_id, v.cluster_id, v.container_id, v.volume_id, c.revision
+           from plane_container_volumes v join plane_cells c on c.cluster_id = v.cluster_id
+          where v.team_id=$1 and v.purged_at is null`,
+        [id]
+      )
+      await client.query('delete from plane_containers where team_id=$1', [id])
+      await client.query('delete from plane_audit_events where team_id=$1', [id])
       await client.query('delete from plane_projects where team_id=$1', [id])
       const deleted = await client.query('delete from plane_teams where team_id=$1', [id])
       if (deleted.rowCount === 0) throw new VrtControlError(404, 'Team not found')

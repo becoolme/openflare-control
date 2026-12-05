@@ -258,6 +258,87 @@ restored plane database can never re-sign a revision a cell already applied.
 - Signing secret: back it up separately; losing it means re-trusting a new key
   on every cell.
 
+## Disaster recovery
+
+The installer state (`OPENFLARE_CONFIG_ROOT`, normally `/var/lib/openflare`) and
+the postgres named volume (`openflare-all-in-one_plane-db`) are paired. The
+database volume stores the credential chosen when postgres first initialized
+it; the config root stores the `POSTGRES_PASSWORD` value that all OpenFlare
+services use. PostgreSQL does **not** apply `POSTGRES_PASSWORD` again when an
+already-initialized volume is restarted, so deleting the config root and then
+reinstalling cannot repair the pair by generating a fresh random password.
+
+When an initialized postgres volume exists but neither the config-root `.env`
+nor a legacy checkout `.env` contains `POSTGRES_PASSWORD`, the installer now
+fails closed with `E_POSTGRES_VOLUME_ORPHAN` before writing replacement state.
+It inspects Docker's reported volume mountpoint for `PG_VERSION`; a verifiably
+empty volume remains a safe first-install shape, while an unreadable or
+ambiguous volume fails closed as `E_POSTGRES_VOLUME_UNKNOWN`. The installer
+does not rotate the database password or remove the volume automatically.
+Choose one of these operator-visible recovery paths:
+
+1. **Preferred: restore a backup.** Use `scripts/restore.sh` with a backup
+   archive on a fresh host. The archive contains the original installer state
+   and database contents, so the restored password and data match. Do not run
+   a normal reinstall first if you intend to restore a backup.
+2. **Recover the original state.** If `.env` or the `secrets/` directory was
+   preserved outside the lost config root, restore it at the original absolute
+   path (mode `0700` for directories and `0600` for secret files) before
+   rerunning the installer. This also preserves `PLANE_SECRETS_KEY`; losing
+   that key means every encrypted worker secret must be re-entered even if the
+   database password is recovered.
+3. **Seed the postgres password deliberately.** If you know the database
+   password, create the config root and `.env` yourself and include exactly
+   `POSTGRES_PASSWORD=<password>` before rerunning the installer. If you do not
+   know it but the data matters, a deliberate password reset is possible with
+   the database offline:
+
+   ```bash
+   docker ps -q --filter label=com.docker.compose.project=openflare-all-in-one | xargs -r docker stop
+   NEW_POSTGRES_PASSWORD=$(openssl rand -hex 32)
+   docker run --rm -d --name openflare-postgres-recovery \
+     -e POSTGRES_PASSWORD=unused-recovery-password \
+     -v openflare-all-in-one_plane-db:/var/lib/postgresql/data \
+     postgres:16
+   until docker exec openflare-postgres-recovery pg_isready -U vrt >/dev/null 2>&1; do sleep 2; done
+   printf "ALTER ROLE vrt WITH PASSWORD '%s';\n" "$NEW_POSTGRES_PASSWORD" |
+     docker exec -i openflare-postgres-recovery psql -U vrt -d vrt_plane -v ON_ERROR_STOP=1
+   docker stop openflare-postgres-recovery >/dev/null
+   umask 077
+   mkdir -p /var/lib/openflare
+   printf 'POSTGRES_PASSWORD=%s\n' "$NEW_POSTGRES_PASSWORD" >/var/lib/openflare/.env
+   chmod 700 /var/lib/openflare
+   chmod 600 /var/lib/openflare/.env
+   unset NEW_POSTGRES_PASSWORD
+   ```
+
+   This relies on the local-socket trust behavior of the official postgres
+   image while the application stack is stopped. It is a disaster-recovery
+   operation, not routine rotation: it does not recover the other installer
+   secrets. After seeding `.env`, rerun the installer and re-enter any secrets
+   that cannot be recovered.
+
+4. **Discard the database.** If the postgres data is disposable, stop the
+   OpenFlare compose project and remove the volume yourself:
+
+   ```bash
+   docker ps -q --filter label=com.docker.compose.project=openflare-all-in-one | xargs -r docker stop
+   docker volume rm openflare-all-in-one_plane-db
+   ```
+
+   The bundle and asset volumes are independent of postgres authentication;
+   remove them only if you intentionally want a completely empty installation.
+
+The config root is dedicated installer state. New installer/updater versions
+create missing directories with the required modes, but an existing directory
+is validate-only: it must be a real non-symlink directory owned by the
+installer/reconcile user and already have the exact mode (`0700` for the root,
+secrets, and ACME CA directories; `0755` for generated Traefik config
+directories). The tooling deliberately never chmods a pre-existing directory
+into compliance. If validation fails, fix ownership/mode yourself or select a
+dedicated path; do not point `OPENFLARE_CONFIG_ROOT` at shared system roots such
+as `/var/lib` or `/etc`.
+
 ## Failure modes
 
 | Symptom                           | Cause                                            | Action                                                |

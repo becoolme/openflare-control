@@ -138,7 +138,10 @@ export async function assertEnvironmentNameFree(
 ): Promise<void> {
   const taken = await rows(
     db,
-    `select 'worker' as kind, id from plane_workers where environment_id=$1 and name=$2`,
+    `select 'worker' as kind, id from plane_workers where environment_id=$1 and name=$2
+     union all
+     select 'container' as kind, container_id as id from plane_containers
+      where environment_id=$1 and name=$2 and deleted_at is null`,
     [environmentId, name]
   )
   const clash = taken.find((r) => !(self && r.kind === self.kind && r.id === self.id))
@@ -257,7 +260,7 @@ export interface ProjectAuditHook {
     event: {
       teamId: string
       action: string
-      targetKind: 'project' | 'environment'
+      targetKind: 'project' | 'environment' | 'container' | 'team'
       targetId: string
       detail?: Record<string, unknown>
     },
