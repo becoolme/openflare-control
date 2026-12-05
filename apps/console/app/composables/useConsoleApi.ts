@@ -3,6 +3,7 @@
  * server, which injects the management token (the browser never holds it).
  */
 import type { WorkerHostname } from '~/utils/hostnames'
+import type { ContainerDeclaration } from '~/utils/containers'
 
 export interface CellInfo {
   cellId: string
@@ -707,6 +708,16 @@ export interface DeploySourceInput {
   jsonVars?: Record<string, unknown>
   vars?: Record<string, string>
   bindings?: Record<string, unknown>[]
+  crons?: { scheduleId: string; expression: string }[]
+  quotas?: Record<string, unknown> | null
+  queueConsumers?: Record<string, unknown>[]
+  tailConsumers?: string[]
+  streamingTailConsumers?: string[]
+  containers?: ContainerDeclaration[]
+  observability?: Record<string, unknown> | null
+  cache?: Record<string, unknown> | null
+  versionMetadata?: string | null
+  tag?: string
   activate?: boolean
   publish?: boolean
 }

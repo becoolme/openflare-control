@@ -14,7 +14,7 @@ import { javascript } from '@codemirror/lang-javascript'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language'
 
-const props = defineProps<{ modelValue: string }>()
+const props = defineProps<{ modelValue: string; readonly?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const host = ref<HTMLElement | null>(null)
@@ -33,6 +33,8 @@ onMounted(() => {
         history(),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
         javascript(),
+        EditorState.readOnly.of(props.readonly === true),
+        EditorView.editable.of(props.readonly !== true),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         oneDark,
         EditorView.updateListener.of((u) => {
@@ -67,5 +69,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="host" style="flex: 1; min-height: 380px; overflow: auto" />
+  <div ref="host" class="code-editor-host" />
 </template>
+
+<style scoped>
+.code-editor-host {
+  flex: 1;
+  min-height: 380px;
+  overflow: hidden;
+}
+
+.code-editor-host :deep(.cm-scroller) {
+  max-height: min(720px, calc(100vh - 240px));
+  overflow: auto;
+}
+</style>
