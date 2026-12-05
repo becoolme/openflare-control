@@ -364,12 +364,13 @@ of this contract, not accidents: the executor mints the trigger's idempotency
 identity per op (never the canonical automatic minute of the same schedule —
 a manual run must neither consume the automatic slot nor be deduped against a
 sibling manual run), and the pod-side cron facade socket
-(`sock-cron-<workerId>`) is assembled only for workers whose signed desired
-carries cron triggers. A `scheduleId` run is therefore deliverable by
-construction — its schedule being present in the desired is exactly the
-fail-closed condition — while an adhoc `expression` run on a worker with zero
-configured triggers has no delivery path and must fail closed until the
-runtime assembles cron endpoints unconditionally.
+(`sock-cron-<workerId>`) is assembled unconditionally for every active
+worker, regardless of whether its signed desired carries cron triggers.
+A `scheduleId` run is therefore deliverable by construction — its schedule
+being present in the desired is exactly the fail-closed condition — and an
+adhoc `expression` run is equally deliverable on a worker with zero
+configured triggers, because the delivery path no longer depends on the
+desired's cron configuration.
 
 ### Git build history and logs
 

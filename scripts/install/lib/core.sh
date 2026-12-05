@@ -263,6 +263,90 @@ ensure_dir() {
   chmod "$mode" "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to chmod directory: $path"
 }
 
+directory_mode_octal() {
+  stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null
+}
+
+directory_owner_uid() {
+  stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null
+}
+
+# Managed config directories use a strict reuse contract: a directory the
+# installer did not just create is evidence, never material to repair. It must
+# already be a real directory owned by the installer user with exactly the
+# required mode. In particular chmod is never used as a "fix" for an existing
+# directory — OPENFLARE_CONFIG_ROOT=/var/lib must fail before the root install
+# can revoke access to a shared system directory. The owner check uses the
+# current euid rather than a hard-coded zero so the no-root unit harness and
+# production root install enforce the same rule; preflight requires root in
+# production, where this becomes exactly root-owned.
+validate_existing_exclusive_dir_or_die() {
+  local path=$1
+  local mode=$2
+  local label=$3
+  local owner actual expected euid
+
+  require_absolute_path_for_write "$path"
+  [[ $path != / ]] || die_input 'E_CONFIG_PATH' "$label must not be the filesystem root"
+  [[ ! -L $path ]] || die_input 'E_CONFIG_PATH' "refusing symlink $label: $path"
+  [[ -d $path ]] || die_input 'E_CONFIG_PATH' "$label is not a real directory: $path"
+
+  owner=$(directory_owner_uid "$path") || owner=''
+  actual=$(directory_mode_octal "$path") || actual=''
+  [[ $owner =~ ^[0-9]+$ ]] || \
+    die_unavailable 'E_CONFIG_PATH' "unable to determine owner for $label: $path"
+  [[ $actual =~ ^[0-7]+$ ]] || \
+    die_unavailable 'E_CONFIG_PATH' "unable to determine mode for $label: $path"
+
+  euid=${EUID:-$(id -u)}
+  [[ $owner == "$euid" ]] || \
+    die_input 'E_CONFIG_OWNERSHIP' "$label must be owned by the installer user (uid $euid) when reusing an existing directory (owner uid $owner): $path"
+
+  printf -v expected '%o' "$((8#$mode))"
+  [[ $actual == "$expected" ]] || \
+    die_input 'E_CONFIG_MODE' "$label must be mode $mode when reusing an existing directory (mode $actual); fix it yourself or choose a dedicated path — the installer never chmods a pre-existing directory: $path"
+}
+
+# Create-or-validate an installer-managed directory. Only a successful fresh
+# mkdir is followed by chmod. If a concurrent actor created the path first, it
+# is treated as pre-existing and validated without mutation.
+ensure_exclusive_dir() {
+  local path=$1
+  local mode=$2
+  local label=$3
+  local parent
+
+  require_absolute_path_for_write "$path"
+  [[ $path != / ]] || die_input 'E_CONFIG_PATH' "$label must not be the filesystem root"
+  if [[ -e $path || -L $path ]]; then
+    validate_existing_exclusive_dir_or_die "$path" "$mode" "$label"
+    return 0
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would create $label $path (mode $mode)"
+    return 0
+  fi
+
+  parent=${path%/*}
+  [[ -n $parent ]] || parent=/
+  if [[ ! -d $parent ]]; then
+    mkdir -p -- "$parent" || die_unavailable 'E_CONFIG_WRITE' "unable to create parent directory for $label: $parent"
+  fi
+
+  if mkdir -- "$path" 2>/dev/null; then
+    chmod "$mode" "$path" || die_unavailable 'E_CONFIG_WRITE' "unable to chmod newly created $label: $path"
+    return 0
+  fi
+
+  # Lost a creation race: do not chmod. Re-validate whatever appeared and let
+  # the ownership/mode contract decide whether it is usable.
+  if [[ -e $path || -L $path ]]; then
+    validate_existing_exclusive_dir_or_die "$path" "$mode" "$label"
+    return 0
+  fi
+  die_unavailable 'E_CONFIG_WRITE' "unable to create $label: $path"
+}
+
 # Bash has no fsync primitive. Perl is part of the Debian/Ubuntu base systems
 # targeted by automatic Docker installation; python3 is accepted as a fallback
 # for other Linux/amd64 hosts. The directory itself must be opened and fsynced:

@@ -441,6 +441,9 @@ services:
       - cell-run:/run/vrt
       - cell-config:/etc/vrt:ro
       - cell-cc-data:/data
+      # vrt-host's data volume, read-only: [objstore] fs root
+      # /host-data/objstore is vrt-host's /data/objstore (AE parquet).
+      - cell-data:/host-data:ro
     depends_on:
       vrt-host:
         # Not service_started: attaching a container to another's netns

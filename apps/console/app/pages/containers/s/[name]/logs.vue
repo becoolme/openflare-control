@@ -1,14 +1,160 @@
 <script setup lang="ts">
+/** Container stdout/stderr: plane_logs rows shipped by the cell for this
+ *  container (worker id `ctr:<containerId>`, one boot id per instance), polled. */
 definePageMeta({
   nav: 'Containers',
   crumbs: (r) => [{ label: 'containers', to: '/containers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/containers/s/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'logs' }],
 })
+const route = useRoute()
+const router = useRouter()
+const name = computed(() => String((route.params as { name?: string }).name))
+const { apiPath } = useStandaloneContainer(name)
+
+interface LogRow {
+  id: string
+  bootId: string | null
+  tsMs: number
+  level: string
+  kind: string
+  message: string | null
+  truncated?: boolean
+}
+interface LogPage { logs: LogRow[]; nextCursor: string | null; hasMore: boolean }
+const logs = ref<LogRow[]>([])
+const loading = ref(false)
+const fetchError = ref('')
+const nextCursor = ref<string | null>(null)
+const live = ref(true)
+const historical = ref(false)
+const form = reactive({ q: '', level: '', kind: '', since: '', until: '' })
+const filterKeys = ['q', 'level', 'kind', 'since', 'until'] as const
+const filters = computed(() => {
+  const params = new URLSearchParams()
+  for (const key of filterKeys) {
+    const value = route.query[key]
+    if (typeof value === 'string' && value) params.set(key, value)
+  }
+  return params.toString()
+})
+const hasEndTime = computed(() => Boolean(route.query.until))
+watch(filters, (encoded) => {
+  const params = new URLSearchParams(encoded)
+  for (const key of ['q', 'level', 'kind'] as const) form[key] = params.get(key) ?? ''
+  for (const key of ['since', 'until'] as const) {
+    const value = params.get(key)
+    const date = new Date(Number(value))
+    form[key] = value && Number.isFinite(date.getTime()) ? date.toISOString().slice(0, -1) : ''
+  }
+}, { immediate: true })
+const url = computed(() => (apiPath.value ? `${apiPath.value}/logs?limit=200&${filters.value}` : ''))
+let seq = 0
+let newestId: string | null = null
+let timer: ReturnType<typeof setTimeout>
+function schedule(delay: number) {
+  clearTimeout(timer)
+  if (live.value && !hasEndTime.value && !historical.value && url.value) timer = setTimeout(() => void load(newestId === null ? 'latest' : 'tail'), delay)
+}
+async function load(mode: 'latest' | 'older' | 'tail') {
+  if (!url.value || (mode === 'older' && !nextCursor.value)) return
+  const id = ++seq
+  clearTimeout(timer)
+  if (mode === 'older') historical.value = true
+  if (mode === 'latest') historical.value = false
+  const suffix = mode === 'older' ? '&before=' + encodeURIComponent(nextCursor.value!)
+    : mode === 'tail' ? '&afterId=' + newestId : ''
+  loading.value = true
+  let delay = 5000
+  try {
+    const data = await consoleApi<LogPage>(url.value + suffix)
+    if (seq !== id) return
+    fetchError.value = ''
+    if (mode === 'tail') {
+      if (data.logs.length) {
+        newestId = data.logs[data.logs.length - 1]!.id
+        const merged = new Map([...logs.value, ...data.logs].map((row) => [row.id, row]))
+        const ordered = [...merged.values()].sort((a,b) => b.tsMs - a.tsMs || compareId(b.id, a.id))
+        logs.value = ordered.slice(0, 200)
+        const end = logs.value.at(-1)
+        if (end && (nextCursor.value || ordered.length > 200)) nextCursor.value = `${end.tsMs}:${end.id}`
+      }
+      if (data.hasMore) delay = 250
+    } else {
+      logs.value = data.logs
+      nextCursor.value = data.nextCursor
+      newestId = data.logs.reduce((max, row) => compareId(row.id, max) > 0 ? row.id : max, '0')
+    }
+  } catch (e) {
+    if (seq === id) fetchError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (seq === id) { loading.value = false; schedule(delay) }
+  }
+}
+function compareId(a: string, b: string) { return a.length - b.length || a.localeCompare(b) }
+async function applyFilters() {
+  const query = { ...route.query }
+  for (const key of filterKeys) {
+    const value = form[key]
+    if (!value) delete query[key]
+    else if (key === 'since' || key === 'until') query[key] = String(Date.parse(value + 'Z'))
+    else query[key] = value
+  }
+  if (router.resolve({ path: route.path, query }).fullPath === route.fullPath) await load('latest')
+  else await router.push({ path: route.path, query })
+}
+watch(url, () => {
+  ++seq
+  clearTimeout(timer)
+  logs.value = []
+  fetchError.value = ''
+  nextCursor.value = null
+  newestId = null
+  void load('latest')
+}, { immediate: true })
+watch(live, () => schedule(0))
+onBeforeUnmount(() => { ++seq; clearTimeout(timer) })
+
+const fmtTs = (ms: number) => new Date(ms).toLocaleString()
+const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' : undefined)
 </script>
 
 <template>
-  <section class="card" style="padding: 28px; text-align: center" data-logs-placeholder>
-    <UiIcon name="logs" :size="22" />
-    <h2 style="font-size: 16px; margin: 10px 0 6px">Logs are coming soon</h2>
-    <p class="muted" style="font-size: 13px; margin: 0">Container stdout/stderr streaming is not available from this cell yet.</p>
+  <section class="card" style="padding: 0">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--b1)">
+      <span class="sec-t" style="font-size: 14px">Logs</span>
+      <span class="mono dim" style="font-size: 12px">{{ logs.length }} rows</span>
+      <div style="flex: 1"></div>
+      <UiButton variant="secondary" size="sm" @click="load('latest')"><UiIcon name="redo" :size="12" />Refresh</UiButton>
+    </div>
+    <form class="log-filters" @submit.prevent="applyFilters">
+      <input v-model="form.q" type="search" placeholder="Search messages" aria-label="Search messages" maxlength="256">
+      <UiSelect v-model="form.level" aria-label="Level"><option value="">All levels</option><option v-for="level in ['debug','info','warn','error']" :key="level">{{ level }}</option></UiSelect>
+      <UiSelect v-model="form.kind" aria-label="Stream"><option value="">All streams</option><option v-for="k in ['stdout','stderr','system']" :key="k">{{ k }}</option></UiSelect>
+      <label>From (UTC) <input v-model="form.since" type="datetime-local" step="0.001"></label>
+      <label>To (UTC) <input v-model="form.until" type="datetime-local" step="0.001" :min="form.since"></label>
+      <UiButton type="submit" size="sm">Apply</UiButton>
+      <label><input type="checkbox" :checked="live && !hasEndTime && !historical" :disabled="hasEndTime || historical" @change="live = ($event.target as HTMLInputElement).checked"> Live</label>
+    </form>
+    <div v-if="fetchError" role="status" style="padding: 16px; color: var(--err)">{{ fetchError }}</div>
+    <div v-if="loading && !logs.length" style="padding: 16px"><UiSkeleton :lines="6" label="Loading logs…" /></div>
+    <div v-else-if="!fetchError && !logs.length" class="muted" style="padding: 16px" data-logs-empty>No matching logs. Output appears a few seconds after the container writes to stdout or stderr.</div>
+    <table v-else-if="logs.length" class="tbl">
+      <thead><tr><th style="width: 100px">Time</th><th style="width: 80px">Stream</th><th>Message</th><th style="width: 150px">Instance</th></tr></thead>
+      <tbody>
+        <tr v-for="l in logs" :key="l.id" data-log-row>
+          <td class="mono sm">{{ fmtTs(l.tsMs) }}</td>
+          <td><UiBadge :tone="levelTone(l.level) ?? 'neu'">{{ l.kind }}</UiBadge></td>
+          <td class="mono sm" style="word-break: break-all; white-space: pre-wrap">{{ l.message ?? '—' }}<span v-if="l.truncated" class="dim"> …</span></td>
+          <td class="mono sm dim">{{ l.bootId ?? '—' }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="log-filters">
+      <UiButton v-if="historical" size="sm" @click="load('latest')">Latest</UiButton>
+      <UiButton v-if="nextCursor" size="sm" :disabled="loading" @click="load('older')">Older logs</UiButton>
+    </div>
   </section>
 </template>
+
+<style scoped>
+.log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; }
+</style>

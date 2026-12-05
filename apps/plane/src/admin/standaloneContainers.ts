@@ -14,6 +14,7 @@ import { Resolver } from 'node:dns/promises'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { VrtControlError, type VrtCellCapabilities } from 'openflare-control'
+import { listLogs, logQuery } from './logs.js'
 import {
   type AdminDeps,
   type Row,
@@ -48,6 +49,7 @@ import {
   specFromPatch,
 } from '../containerSpec.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
+import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
 import {
   DEFAULT_ENVIRONMENT,
   assertEnvironmentNameFree,
@@ -195,7 +197,12 @@ const mapHostname = (r: Row) => ({
     : {}),
 })
 
-function mapContainer(r: Row, hostnames: Row[], secrets: Row[]) {
+function mapContainer(
+  r: Row,
+  hostnames: Row[],
+  secrets: Row[],
+  runtime: ContainerRuntimeView | null
+) {
   return {
     containerId: s(r.container_id),
     name: s(r.name),
@@ -209,6 +216,8 @@ function mapContainer(r: Row, hostnames: Row[], secrets: Row[]) {
     spec: r.spec ? publicSpec(r.spec as ContainerSpec) : null,
     hostnames: hostnames.map(mapHostname),
     secrets: secrets.map((x) => s(x.key)),
+    /** Runner-reported state; null until the cell first reports it. */
+    runtime,
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),
   }
@@ -226,8 +235,12 @@ const mapDeployment = (r: Row, activeId: string | null) => ({
 async function viewOf(db: Db, team: string, cell: string, name: string) {
   const row = await loadContainer(db, team, cell, name)
   const id = s(row.container_id)
-  const [hosts, secrets] = await Promise.all([hostnamesOf(db, [id]), secretKeys(db, id)])
-  return mapContainer(row, hosts.get(id) ?? [], secrets)
+  const [hosts, secrets, runtime] = await Promise.all([
+    hostnamesOf(db, [id]),
+    secretKeys(db, id),
+    containerRuntimeOf(db, [id]),
+  ])
+  return mapContainer(row, hosts.get(id) ?? [], secrets, runtime.get(id) ?? null)
 }
 
 async function insertDeployment(
@@ -533,7 +546,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       [team, cell]
     )
     const ids = list.map((r) => s(r.container_id))
-    const hosts = await hostnamesOf(deps, ids)
+    const [hosts, runtime] = await Promise.all([
+      hostnamesOf(deps, ids),
+      containerRuntimeOf(deps, ids),
+    ])
     const secrets = ids.length
       ? await rows(
           deps,
@@ -547,7 +563,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           mapContainer(
             r,
             hosts.get(s(r.container_id)) ?? [],
-            secrets.filter((x) => x.container_id === r.container_id)
+            secrets.filter((x) => x.container_id === r.container_id),
+            runtime.get(s(r.container_id)) ?? null
           )
         ),
       },
@@ -658,8 +675,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
   })
 
-  app.get(`${base}/:name/logs`, async () => {
-    throw new VrtControlError(501, 'Container logs are not available yet', 'VRT_NOT_IMPLEMENTED')
+  // Runner spools stdout/stderr per instance; cell-controller ships them into
+  // plane_logs under worker id `ctr:<containerId>` (one boot id per instance).
+  app.get(`${base}/:name/logs`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    // The owner is pinned to this container; a workerId query param is ignored.
+    const q = parse(logQuery, c.req.query())
+    const row = await loadContainer(deps, team, cell, name)
+    return c.json({ data: await listLogs(deps, cell, `ctr:${s(row.container_id)}`, q) })
   })
 
   // ------------------------------------------------------------------ vars

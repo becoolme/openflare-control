@@ -24,6 +24,20 @@ doStorageDir = "/data/do"
 # [placement] instead (vrt-k8s-check forbids this flag there).
 allowLocalDurability = true
 
+# Object store for DO placement (`do/` prefix) and Analytics Engine
+# parquet (`ae/` prefix; ae_sync uploads every 60s). fs keeps it on the
+# `state` PVC — still single-copy, so allowLocalDurability stays. A
+# deployable overlay switches this to backend = "s3". cell-controller
+# [objstore] MUST name the SAME store (AE_QUERY reads it back);
+# vrt-k8s-check enforces the lockstep.
+[placement]
+backend = "fs"
+leaseMs = 30000
+clockSkewMarginMs = 5000
+
+[placement.fs]
+root = "/data/objstore"
+
 [desired]
 # Written by the cell-controller's FileEnvelopePodChannel into the
 # pod-shared emptyDir — the controller runs in the SAME pod (its

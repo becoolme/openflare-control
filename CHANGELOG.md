@@ -13,6 +13,12 @@
   - `PLANE_HOST_METRICS` — `on` or `off`; all-in-one compose defaults to `off`.
   - `PLANE_ALERT_DISK_RATIO` (default `0.9`), `PLANE_ALERT_DISK_FOR_MS` (`600000`), `PLANE_ALERT_MEM_RATIO` (free-memory ratio, `0.1`), `PLANE_ALERT_MEM_FOR_MS` (`600000`), `PLANE_ALERT_CELL_SILENT_PERIODS` (`3`), `PLANE_ALERT_CONTAINER_MEM_RATIO` (`0.95`), `PLANE_ALERT_CONTAINER_MEM_FOR_MS` (`300000`).
 
+## 2026-12-05 — unreleased: Analytics Engine object store wired in the shipped deploy configs
+
+- The k8s base/example and all-in-one `vrt-host.toml` now carry an fs `[placement]` (`/data/objstore`), so AE parquet syncs off the spool (`ae/` prefix) and DO placement runs through the manifest store (`do/` prefix; existing installs start at epoch 1). It stays single-copy, so `allowLocalDurability` is unchanged; deployable overlays still switch to `backend = "s3"`.
+- `cell-controller.toml` gains a matching `[objstore]` (fs root `/host-data/objstore`, the same directory through a new read-only mount of vrt-host's data volume), so `POST /api/v1/cells/:cellId/analytics/query` ops execute instead of staying PENDING.
+- `vrt-k8s-check` adds an AE lockstep rule: an object-store `[placement]` without `[objstore]` (or the reverse), a backend mismatch, s3 endpoint/region/bucket/prefix drift, non-pinned controller credential files, or fs roots that resolve to different volume paths fail the render. Deployable s3 overlays must add the matching `[objstore]`.
+
 ## 2026-12-05 — unreleased: contract pin carries standalone containers
 
 - Contract pin `OPENFLARE_CONTRACT_REV` advances to `f1f3855` (OpenFlare #272, #271, #273, #276). Cell images built from the pin now carry the standalone-containers protocol: signed `compute.desired` tenant `networks`/`standaloneContainers`, top-level `containerDeletions`, and the `standaloneContainers` ACK capability bit. They also carry `vrt-container-runner` (shipped in the `openflare-container-agent` image with its firewall tools), vrt-host container routes, and `containerService` bindings. Cells installed with `--enable-standalone-containers` now advertise the capability, so the plane's standalone container API is no longer gated with 409 `standalone_containers_unsupported` on them.

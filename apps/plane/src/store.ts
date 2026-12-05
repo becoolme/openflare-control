@@ -1445,24 +1445,23 @@ class PlaneCellTx {
         'standalone_containers_unsupported'
       )
     const ids = live.map((r) => String(r.container_id))
-    const [secretRows, routeRows, volumeRows] = await Promise.all([
-      this.rows(
-        `select container_id, key, as_file from plane_container_secrets
-          where container_id = any($1::text[]) order by container_id, key`,
-        [ids]
-      ),
-      this.rows(
-        `select container_id, hostname, container_port from plane_hostnames
-          where container_id = any($1::text[]) and status='VERIFIED' and route_enabled
-          order by hostname`,
-        [ids]
-      ),
-      this.rows(
-        `select container_id, volume_id, name from plane_container_volumes
-          where container_id = any($1::text[]) and deleted_at is null`,
-        [ids]
-      ),
-    ])
+    // Sequential: `this` runs on one transaction client.
+    const secretRows = await this.rows(
+      `select container_id, key, as_file from plane_container_secrets
+        where container_id = any($1::text[]) order by container_id, key`,
+      [ids]
+    )
+    const routeRows = await this.rows(
+      `select container_id, hostname, container_port from plane_hostnames
+        where container_id = any($1::text[]) and status='VERIFIED' and route_enabled
+        order by hostname`,
+      [ids]
+    )
+    const volumeRows = await this.rows(
+      `select container_id, volume_id, name from plane_container_volumes
+        where container_id = any($1::text[]) and deleted_at is null`,
+      [ids]
+    )
     const group = (rows: Row[]) => {
       const out = new Map<string, Row[]>()
       for (const row of rows) {

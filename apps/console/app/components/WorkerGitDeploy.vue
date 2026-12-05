@@ -277,14 +277,17 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
             <input v-model="buildCommand" class="mono" />
           </label>
         </div>
-        <UiButton size="sm" @click="browsing = !browsing">{{
-          browsing ? 'Close repository list' : 'Browse repositories'
-        }}</UiButton>
+        <UiButton
+          size="sm"
+          style="align-self: flex-start; justify-self: start"
+          @click="browsing = !browsing"
+          >{{ browsing ? 'Close repository list' : 'Browse repositories' }}</UiButton
+        >
         <p v-if="changingSource && binding?.hasBuildEnvironment" class="muted"
           >Changing the Git source clears its build variables and secrets for future builds.</p
         >
         <GitSourcePicker v-if="browsing" :installation-id="installationId" @select="pickSource" />
-        <div style="display: flex; justify-content: flex-end; gap: 8px">
+        <div class="pnl-form-acts">
           <UiButton v-if="binding" variant="secondary" size="sm" @click="emit('cancel')">
             Cancel
           </UiButton>

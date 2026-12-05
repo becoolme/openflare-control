@@ -67,8 +67,10 @@ async function apply() {
         >Apply migration</UiButton
       >
     </form>
-    <p v-if="note" class="pnl-note" role="status">{{ note }}</p>
-    <p v-if="error" role="alert">{{ error.message }}</p>
+    <p v-if="note" class="pnl-note" role="status"
+      >Last apply · <span class="mono">{{ note }}</span></p
+    >
+    <UiBanner v-if="error" tone="err" icon="warn" role="alert">{{ error.message }}</UiBanner>
     <table
       v-if="data && (data.applied.length || data.pending.length || data.failed?.length)"
       class="tbl"

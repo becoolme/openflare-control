@@ -133,15 +133,19 @@ const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' :
       <div style="flex: 1"></div>
       <UiButton variant="secondary" size="sm" @click="load('latest')"><UiIcon name="redo" :size="12" />Refresh</UiButton>
     </div>
-    <form class="log-filters" @submit.prevent="applyFilters">
-      <input v-model="form.q" type="search" placeholder="Search messages" aria-label="Search messages" maxlength="256">
+    <form class="tbar" @submit.prevent="applyFilters">
+      <input v-model="form.q" class="tbar-q" type="search" placeholder="Search messages" aria-label="Search messages" maxlength="256">
       <UiSelect v-model="form.level" aria-label="Level"><option value="">All levels</option><option v-for="level in ['debug','info','warn','error']" :key="level">{{ level }}</option></UiSelect>
       <UiSelect v-model="form.kind" aria-label="Kind"><option value="">All kinds</option><option v-for="k in ['log','exception','outcome','cron']" :key="k">{{ k }}</option></UiSelect>
-      <input v-model="form.outcome" placeholder="Outcome" aria-label="Outcome" maxlength="64">
-      <label>From (UTC) <input v-model="form.since" type="datetime-local" step="0.001"></label>
-      <label>To (UTC) <input v-model="form.until" type="datetime-local" step="0.001" :min="form.since"></label>
-      <UiButton type="submit" size="sm">Apply</UiButton>
-      <label><input type="checkbox" :checked="live && !hasEndTime && !historical" :disabled="hasEndTime || historical" @change="live = ($event.target as HTMLInputElement).checked"> Live</label>
+      <input v-model="form.outcome" class="log-outcome" placeholder="Outcome" aria-label="Outcome" maxlength="64">
+      <div class="tbar-range">
+        <label class="inp-grp" title="UTC">From<input v-model="form.since" type="datetime-local" step="0.001" aria-label="From (UTC)"></label>
+        <label class="inp-grp" title="UTC">To<input v-model="form.until" type="datetime-local" step="0.001" :min="form.since" aria-label="To (UTC)"></label>
+      </div>
+      <div class="tbar-end">
+        <label class="chk-inline"><input type="checkbox" :checked="live && !hasEndTime && !historical" :disabled="hasEndTime || historical" @change="live = ($event.target as HTMLInputElement).checked">Live</label>
+        <UiButton type="submit" variant="primary" size="sm">Apply</UiButton>
+      </div>
     </form>
     <div v-if="fetchError" role="status" style="padding: 16px; color: var(--err)">{{ fetchError }}</div>
     <div v-if="loading && !logs.length" style="padding: 16px"><UiSkeleton :lines="6" label="Loading logs…" /></div>
@@ -159,7 +163,7 @@ const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' :
         </tr>
       </tbody>
     </table>
-    <div class="log-filters">
+    <div v-if="historical || nextCursor" class="log-pager">
       <UiButton v-if="historical" size="sm" @click="load('latest')">Latest</UiButton>
       <UiButton v-if="nextCursor" size="sm" :disabled="loading" @click="load('older')">Older logs</UiButton>
     </div>
@@ -167,5 +171,6 @@ const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' :
 </template>
 
 <style scoped>
-.log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; }
+.log-outcome { width: 130px; }
+.log-pager { display: flex; justify-content: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--b1); }
 </style>

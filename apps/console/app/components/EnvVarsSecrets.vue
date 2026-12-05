@@ -165,29 +165,16 @@ async function copyEnv() {
   }
   await copy(text)
 }
-
-const inpStyle =
-  'padding: 7px 10px; background: var(--s2); border: 1px solid var(--b1); border-radius: 6px; color: inherit; font: inherit; outline: none'
 </script>
 
 <template>
   <ConfigPublication v-if="publication" v-bind="publication" />
   <section class="card" style="padding: 0">
-    <div
-      style="
-        padding: 12px 16px;
-        border-bottom: 1px solid var(--b1);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-      "
-    >
-      <div
-        ><span class="sec-t" style="font-size: 14px">Environment variables</span
-        ><span class="mono dim" style="font-size: 12px; margin-left: 8px">{{ vars.length }}</span
-        ><span class="muted" style="font-size: 12px; margin-left: 8px">{{ varsHint }}</span></div
-      >
-      <div style="display: flex; gap: 8px">
+    <div class="card-h">
+      <span class="sec-t">Environment variables</span>
+      <span class="mono dim" style="font-size: 12px">{{ vars.length }}</span>
+      <span class="muted" style="font-size: 12px">{{ varsHint }}</span>
+      <div class="card-h-acts">
         <UiButton variant="secondary" size="sm" :disabled="vars.length === 0" @click="copyEnv"
           ><UiIcon name="copy" :size="12" />Copy as .env</UiButton
         >
@@ -196,11 +183,8 @@ const inpStyle =
         >
       </div>
     </div>
-    <table class="tbl">
+    <table v-if="vars.length" class="tbl">
       <tbody>
-        <tr v-if="vars.length === 0"
-          ><td class="muted" style="padding: 14px 16px">No vars yet.</td></tr
-        >
         <tr v-for="v in vars" :key="v.key">
           <td class="mono" style="width: 220px">{{ v.key }}</td>
           <td class="mono sm" style="word-break: break-all">{{ v.value }}</td>
@@ -208,64 +192,31 @@ const inpStyle =
             ><UiButton variant="secondary" size="sm" @click="removeVar(v.key)">Remove</UiButton></td
           >
         </tr>
-        <tr>
-          <td
-            ><input
-              v-model="newVarKey"
-              placeholder="KEY"
-              :style="inpStyle"
-              style="width: 100%"
-              class="mono"
-          /></td>
-          <td
-            ><input
-              v-model="newVarValue"
-              placeholder="value"
-              :style="inpStyle"
-              style="width: 100%"
-              class="mono"
-              @keydown.enter="addVar"
-          /></td>
-          <td style="text-align: right"
-            ><UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="addVar"
-              >Add var</UiButton
-            ></td
-          >
-        </tr>
       </tbody>
     </table>
+    <p v-else class="pnl-empty" style="padding: 14px 16px">No vars yet.</p>
+    <form class="kv-add" @submit.prevent="addVar">
+      <input v-model="newVarKey" class="mono" placeholder="KEY" aria-label="Variable name" />
+      <input v-model="newVarValue" class="mono" placeholder="value" aria-label="Variable value" />
+      <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
+        ><UiIcon name="plus" :size="12" />Add var</UiButton
+      >
+    </form>
   </section>
 
   <slot />
 
   <section class="card" style="padding: 0">
-    <div
-      style="
-        padding: 12px 16px;
-        border-bottom: 1px solid var(--b1);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-      "
-    >
-      <div
-        ><span class="sec-t" style="font-size: 14px">Secrets</span
-        ><span class="mono dim" style="font-size: 12px; margin-left: 8px">{{
-          secretKeys.length
-        }}</span
-        ><span class="muted" style="font-size: 12px; margin-left: 8px"
-          >write-only — values are never readable back</span
-        ></div
-      >
-      <UiButton variant="secondary" size="sm" @click="openPaste('secrets')"
+    <div class="card-h">
+      <span class="sec-t">Secrets</span>
+      <span class="mono dim" style="font-size: 12px">{{ secretKeys.length }}</span>
+      <span class="muted" style="font-size: 12px">write-only — values are never readable back</span>
+      <UiButton class="card-h-acts" variant="secondary" size="sm" @click="openPaste('secrets')"
         ><UiIcon name="upload" :size="12" />Paste .env</UiButton
       >
     </div>
-    <table class="tbl">
+    <table v-if="secretKeys.length" class="tbl">
       <tbody>
-        <tr v-if="secretKeys.length === 0"
-          ><td class="muted" style="padding: 14px 16px">No secrets yet.</td></tr
-        >
         <tr v-for="k in secretKeys" :key="k">
           <td class="mono" style="width: 220px">{{ k }}</td>
           <td class="mono sm dim"
@@ -277,51 +228,27 @@ const inpStyle =
             ><UiButton variant="secondary" size="sm" @click="removeSecret(k)">Remove</UiButton></td
           >
         </tr>
-        <tr>
-          <td
-            ><input
-              v-model="newSecretKey"
-              placeholder="KEY"
-              :style="inpStyle"
-              style="width: 100%"
-              class="mono"
-          /></td>
-          <td>
-            <input
-              v-model="newSecretValue"
-              type="password"
-              placeholder="secret value"
-              :style="inpStyle"
-              style="width: 100%"
-              class="mono"
-              @keydown.enter="addSecret"
-            />
-            <label
-              v-if="fileSecrets"
-              class="muted"
-              style="
-                display: inline-flex;
-                gap: 6px;
-                align-items: center;
-                font-size: 12px;
-                margin-top: 6px;
-              "
-              ><input v-model="newSecretAsFile" type="checkbox" aria-label="Mount as file" /> Mount
-              as file at /run/secrets/{{ newSecretKey.trim() || 'KEY' }}</label
-            >
-          </td>
-          <td style="text-align: right"
-            ><UiButton
-              variant="primary"
-              size="sm"
-              :disabled="action.pending.value"
-              @click="addSecret"
-              >Add secret</UiButton
-            ></td
-          >
-        </tr>
       </tbody>
     </table>
+    <p v-else class="pnl-empty" style="padding: 14px 16px">No secrets yet.</p>
+    <form class="kv-add" @submit.prevent="addSecret">
+      <input v-model="newSecretKey" class="mono" placeholder="KEY" aria-label="Secret name" />
+      <input
+        v-model="newSecretValue"
+        type="password"
+        class="mono"
+        placeholder="secret value"
+        aria-label="Secret value"
+        autocomplete="new-password"
+      />
+      <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
+        ><UiIcon name="plus" :size="12" />Add secret</UiButton
+      >
+      <label v-if="fileSecrets" class="chk-inline muted kv-file"
+        ><input v-model="newSecretAsFile" type="checkbox" aria-label="Mount as file" /> Mount as
+        file at /run/secrets/{{ newSecretKey.trim() || 'KEY' }}</label
+      >
+    </form>
   </section>
 
   <!-- .env bulk paste dialog -->
@@ -359,3 +286,29 @@ const inpStyle =
     </div>
   </UiDialog>
 </template>
+
+<style scoped>
+.kv-add {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 16px;
+  border-top: 1px solid var(--b1);
+}
+.kv-add input:not([type='checkbox']) {
+  width: 100%;
+}
+.kv-file {
+  grid-column: 2 / -1;
+  font-size: 12px;
+}
+@media (max-width: 560px) {
+  .kv-add {
+    grid-template-columns: 1fr;
+  }
+  .kv-file {
+    grid-column: auto;
+  }
+}
+</style>
