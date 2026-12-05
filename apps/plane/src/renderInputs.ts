@@ -119,6 +119,27 @@ export async function collectRenderInputs(
       }
     }
   }
+  // Standalone container secrets: the runner reads them from the tenant map
+  // under `ctrsec:<containerId>:<NAME>` (the secretRef signed into env).
+  const containerSecrets = await pool.query(
+    `select c.team_id, s.container_id, s.key, s.value
+       from plane_container_secrets s join plane_containers c using (container_id)
+      where c.cluster_id=$1 and c.deleted_at is null
+      order by c.team_id, s.container_id, s.key`,
+    [cellId]
+  )
+  for (const row of containerSecrets.rows as {
+    team_id: string
+    container_id: string
+    key: string
+    value: string
+  }[]) {
+    const tenant = (tenants[row.team_id] ??= {
+      vars: Object.create(null),
+      secrets: Object.create(null),
+    })
+    tenant.secrets[`ctrsec:${row.container_id}:${row.key}`] = secrets.decrypt(row.value)
+  }
   // Bridge generations signed by older planes. A bare key is safe only if
   // every retained serving generation that uses it names the same Worker.
   const legacy = await pool.query<{

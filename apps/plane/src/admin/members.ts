@@ -60,6 +60,22 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
     if (role && (read || role === 'deployer')) return
     throw new VrtControlError(403, 'Membership does not grant this operation')
   }
+  // Standalone containers: viewers read; deployers write only when the team
+  // owner enabled `allow_member_container_deploy`.
+  const containerPath = url.pathname.match(
+    /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/([a-z0-9-]+)\/containers(?:\/[^]*)?$/
+  )
+  if (containerPath) {
+    const [grant] = await rows(
+      deps,
+      `select m.role, t.allow_member_container_deploy as allowed
+         from plane_team_members m join plane_teams t using (team_id)
+        where m.login=$1 and m.team_id=$2`,
+      [member.login, containerPath[1]!]
+    )
+    if (grant && (read || (grant.role === 'deployer' && grant.allowed === true))) return
+    throw new VrtControlError(403, 'Membership does not grant this operation')
+  }
   let cell: string | undefined
   let worker: string | undefined
   let deployer = false

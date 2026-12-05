@@ -54,6 +54,7 @@ const STATIC_TAGS = new Set([
   'bundles',
   'cache',
   'cells',
+  'containers',
   'cron',
   'd1',
   'durable-objects',

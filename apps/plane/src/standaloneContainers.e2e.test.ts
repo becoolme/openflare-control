@@ -1,0 +1,427 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/**
+ * Standalone containers: create (auto project + production environment),
+ * capability gate, desired-state emission, secrets via render-inputs,
+ * deployments/rollback, domains, RBAC, cross-environment SERVICE refusal and
+ * deletion tombstones.
+ */
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import type { BundleStore } from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { collectRenderInputs } from './renderInputs.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const TOKEN = 'standalone-e2e-token'
+const DIGEST = 'sha256:' + 'a'.repeat(64)
+const DIGEST2 = 'sha256:' + 'b'.repeat(64)
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+maybe('standalone containers e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+  const cell = `ctr-${suffix}`
+  const bareCell = `ctr-bare-${suffix}`
+  const team = `ctr-team-${suffix}`
+  const cipher = createSecretsCipher('test-secrets-cipher-key-0001')
+  const resolved: string[] = []
+  const base = `/api/v1/cells/${cell}/teams/${team}/containers`
+
+  async function call(method: string, path: string, body?: unknown, auth = `Bearer ${TOKEN}`) {
+    const res = await app.request(path, {
+      method,
+      headers: { authorization: auth, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
+  }
+
+  async function desired(): Promise<any> {
+    const res = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(res.status).toBe(200)
+    return res.json()
+  }
+
+  const createBody = (name: string, extra: Record<string, unknown> = {}) => ({
+    name,
+    image: 'ghcr.io/acme/api:1.2.3',
+    ports: [{ name: 'http', containerPort: 8080 }],
+    instance: 'basic',
+    ...extra,
+  })
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    app = createApp({
+      store: createPlaneStore(pool),
+      pool,
+      bundleStore: new NoBundles(),
+      adminToken: TOKEN,
+      secrets: cipher,
+      signing: resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef'),
+      defaultWorkerDomain: 'apps.example.test',
+      resolveHostnameTxt: async () => [['txt-ok']],
+      resolveImageDigest: async (image) => {
+        resolved.push(image)
+        return image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${DIGEST}`
+      },
+    })
+    for (const c of [cell, bareCell]) {
+      await pool.query(
+        'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict do nothing',
+        [c]
+      )
+      await pool.query(
+        `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+           on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+        [c, createHash('sha256').update(TOKEN).digest('hex')]
+      )
+    }
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
+    expect((await call('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
+  })
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  it('refuses cells without the standaloneContainers capability', async () => {
+    const res = await call(
+      'POST',
+      `/api/v1/cells/${bareCell}/teams/${team}/containers`,
+      createBody('nope')
+    )
+    expect(res.status).toBe(409)
+    expect(res.body.error?.code ?? res.body.code).toBe('standalone_containers_unsupported')
+    const left = await pool.query('select 1 from plane_containers where cluster_id=$1', [bareCell])
+    expect(left.rowCount).toBe(0)
+  })
+
+  it('rejects privileged or unknown spec fields', async () => {
+    expect((await call('POST', base, createBody('bad', { privileged: true }))).status).toBe(400)
+    expect(
+      (
+        await call(
+          'POST',
+          base,
+          createBody('bad', {
+            volumes: [{ name: 'v', mountPath: '/data', sizeGb: 1 }],
+            replicas: 2,
+          })
+        )
+      ).status
+    ).toBe(400)
+  })
+
+  it('creates a container with an auto project, production env, secrets and domains', async () => {
+    const res = await call(
+      'POST',
+      base,
+      createBody('shop', {
+        env: [{ name: 'MODE', value: 'prod' }],
+        secrets: [{ name: 'DB_PASSWORD', value: 'hunter2' }],
+        volumes: [{ name: 'data', mountPath: '/data', sizeGb: 5 }],
+        autoDomain: true,
+        domains: [{ hostname: 'shop.customer.test', portName: 'http' }],
+      })
+    )
+    expect(res.status).toBe(201)
+    const { container, deployment, revision } = res.body.data
+    expect(container).toMatchObject({
+      name: 'shop',
+      projectName: 'shop',
+      environmentName: 'production',
+      status: 'ACTIVE',
+      secrets: ['DB_PASSWORD'],
+    })
+    expect(container.containerId).toMatch(/^ctr_/)
+    expect(container.spec.imageDigest).toBe(`ghcr.io/acme/api@${DIGEST}`)
+    expect(container.spec.image).toBe('ghcr.io/acme/api:1.2.3')
+    expect(deployment).toMatchObject({ cause: 'CREATE', active: true })
+    expect(typeof revision).toBe('number')
+    const hosts = Object.fromEntries(container.hostnames.map((h: any) => [h.hostname, h]))
+    expect(hosts['shop.apps.example.test']).toMatchObject({ status: 'VERIFIED', kind: 'MANAGED' })
+    expect(hosts['shop.customer.test']).toMatchObject({ status: 'PENDING', kind: 'CUSTOM' })
+    expect(hosts['shop.customer.test'].verification.name).toBe('_openflare.shop.customer.test')
+
+    const project = await call('GET', `/api/v1/teams/${team}/projects/shop`)
+    expect(project.status).toBe(200)
+    const audit = await pool.query(
+      `select action, detail from plane_audit_events where team_id=$1 and target_id=$2`,
+      [team, container.containerId]
+    )
+    expect(audit.rows[0].action).toBe('container.create')
+    expect(JSON.stringify(audit.rows[0].detail)).not.toContain('hunter2')
+
+    // Duplicate name → 409.
+    expect((await call('POST', base, createBody('shop'))).status).toBe(409)
+  })
+
+  it('publishes networks, standalone containers and secret refs', async () => {
+    const envelope = await desired()
+    const tenant = envelope.payload.tenants.find((t: any) => t.tenantId === team)
+    expect(tenant.networks).toHaveLength(1)
+    const ctr = tenant.standaloneContainers.find((x: any) => x.name === 'shop')
+    expect(ctr.image).toBe(`ghcr.io/acme/api@${DIGEST}`)
+    expect(ctr.networkId).toBe(tenant.networks[0].networkId)
+    const secretEnv = ctr.env.find((e: any) => e.name === 'DB_PASSWORD')
+    expect(secretEnv.secretRef).toBe(`ctrsec:${ctr.containerId}:DB_PASSWORD`)
+    expect(ctr.env.find((e: any) => e.name === 'MODE').value).toBe('prod')
+    expect(ctr.routes.map((r: any) => r.hostname)).toEqual(['shop.apps.example.test'])
+    const inputs = await collectRenderInputs(pool, cell, cipher)
+    expect(inputs.tenants[team]?.secrets[secretEnv.secretRef]).toBe('hunter2')
+  })
+
+  it('verifies a custom domain and routes it', async () => {
+    await pool.query(
+      `update plane_hostnames set verification_token='txt-ok' where hostname='shop.customer.test'`
+    )
+    const res = await call('POST', `${base}/shop/domains/shop.customer.test/verify`)
+    expect(res.status).toBe(200)
+    const envelope = await desired()
+    const tenant = envelope.payload.tenants.find((t: any) => t.tenantId === team)
+    const ctr = tenant.standaloneContainers.find((x: any) => x.name === 'shop')
+    expect(ctr.routes.map((r: any) => r.hostname).sort()).toEqual([
+      'shop.apps.example.test',
+      'shop.customer.test',
+    ])
+    // A worker can never claim a container's hostname.
+    const taken = await call('POST', `${base}/shop/domains`, {
+      hostname: 'shop.customer.test',
+      portName: 'nope',
+    })
+    expect(taken.status).toBe(400)
+  })
+
+  it('deploys, edits vars/secrets, restarts and rolls back', async () => {
+    const first = (await call('GET', `${base}/shop`)).body.data.container.activeDeploymentId
+    const patched = await call('PATCH', `${base}/shop`, { image: `ghcr.io/acme/api@${DIGEST2}` })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.deployment.cause).toBe('UPDATE')
+    expect(patched.body.data.container.spec.imageDigest).toBe(`ghcr.io/acme/api@${DIGEST2}`)
+
+    const v = await call('PUT', `${base}/shop/vars/LEVEL`, { value: 'debug' })
+    expect(v.status).toBe(200)
+    expect(v.body.data).toMatchObject({ key: 'LEVEL', value: 'debug' })
+    const vars = await call('GET', `${base}/shop/vars`)
+    expect(vars.body.data.vars).toEqual([
+      { key: 'LEVEL', value: 'debug' },
+      { key: 'MODE', value: 'prod' },
+    ])
+    // A var may not shadow a secret.
+    expect((await call('PUT', `${base}/shop/vars/DB_PASSWORD`, { value: 'x' })).status).toBe(400)
+    expect((await call('PUT', `${base}/shop/secrets/TOKEN`, { value: 's3cret' })).status).toBe(200)
+    expect((await call('GET', `${base}/shop/secrets`)).body.data.keys).toEqual([
+      'DB_PASSWORD',
+      'TOKEN',
+    ])
+    expect((await call('DELETE', `${base}/shop/secrets/TOKEN`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/shop/vars/LEVEL`)).status).toBe(200)
+
+    const restarted = await call('POST', `${base}/shop/restart`)
+    expect(restarted.status).toBe(200)
+    expect(restarted.body.data.deployment.cause).toBe('RESTART')
+
+    const rolled = await call('POST', `${base}/shop/rollback`, { deploymentId: first })
+    expect(rolled.status).toBe(200)
+    expect(rolled.body.data.container.spec.imageDigest).toBe(`ghcr.io/acme/api@${DIGEST}`)
+    const list = await call('GET', `${base}/shop/deployments`)
+    expect(list.body.data.deployments.map((d: any) => d.cause)).toEqual([
+      'ROLLBACK',
+      'RESTART',
+      'CONFIG',
+      'SECRETS',
+      'SECRETS',
+      'CONFIG',
+      'UPDATE',
+      'CREATE',
+    ])
+    expect((await call('POST', `${base}/shop/rollback`, { deploymentId: 'dep_x' })).status).toBe(
+      404
+    )
+    // A routed port cannot disappear.
+    expect(
+      (await call('PATCH', `${base}/shop`, { ports: [{ name: 'web', containerPort: 80 }] })).status
+    ).toBe(409)
+    expect((await call('GET', `${base}/shop/logs`)).status).toBe(501)
+    const vols = await call('GET', `${base}/shop/volumes`)
+    expect(vols.body.data.volumes).toMatchObject([{ name: 'data', sizeGb: 5, mountPath: '/data' }])
+  })
+
+  it('lists standalone and worker-backed containers on the cell', async () => {
+    const all = await call('GET', `/api/v1/cells/${cell}/containers?teamId=${team}`)
+    expect(all.status).toBe(200)
+    expect(all.body.data.containers.find((x: any) => x.name === 'shop')).toMatchObject({
+      kind: 'standalone',
+      projectName: 'shop',
+      environmentName: 'production',
+    })
+    const workersOnly = await call('GET', `/api/v1/cells/${cell}/containers?kind=worker`)
+    expect(workersOnly.body.data.containers.every((x: any) => x.kind === 'worker')).toBe(true)
+    const graph = await call(
+      'GET',
+      `/api/v1/teams/${team}/projects/shop/environments/production/graph`
+    )
+    expect(graph.body.data.nodes).toContainEqual(
+      expect.objectContaining({ kind: 'container', name: 'shop' })
+    )
+  })
+
+  it('applies API-key scopes and member roles', async () => {
+    const key = async (scopes: string[]) => {
+      const res = await call('POST', '/api/v1/api-keys', { label: `k-${scopes.join('-')}`, scopes })
+      expect(res.status).toBe(201)
+      return res.body.data.key.token as string
+    }
+    const reader = await key(['containers:read'])
+    expect((await call('GET', `${base}/shop`, undefined, `Bearer ${reader}`)).status).toBe(200)
+    expect((await call('POST', `${base}/shop/restart`, undefined, `Bearer ${reader}`)).status).toBe(
+      403
+    )
+    const writer = await key(['containers:write'])
+    expect((await call('POST', `${base}/shop/restart`, undefined, `Bearer ${writer}`)).status).toBe(
+      200
+    )
+
+    const member = async (login: string, role: string) => {
+      const res = await call('POST', '/api/v1/members', { login, teamId: team, role })
+      expect(res.status).toBe(201)
+      return res.body.data.credential as string
+    }
+    const tag = suffix.replace(/-/g, '').slice(-12)
+    const viewer = await member(`cv${tag}`, 'viewer')
+    const deployer = await member(`cd${tag}`, 'deployer')
+    expect((await call('GET', `${base}/shop`, undefined, `Bearer ${viewer}`)).status).toBe(200)
+    expect((await call('POST', `${base}/shop/restart`, undefined, `Bearer ${viewer}`)).status).toBe(
+      403
+    )
+    expect(
+      (await call('POST', `${base}/shop/restart`, undefined, `Bearer ${deployer}`)).status
+    ).toBe(403)
+    expect(
+      (await call('PATCH', `/api/v1/teams/${team}`, { allowMemberContainerDeploy: true })).status
+    ).toBe(200)
+    expect(
+      (await call('POST', `${base}/shop/restart`, undefined, `Bearer ${deployer}`)).status
+    ).toBe(200)
+    expect((await call('POST', `${base}/shop/restart`, undefined, `Bearer ${viewer}`)).status).toBe(
+      403
+    )
+  })
+
+  it('refuses SERVICE bindings to a container in another environment (S11)', async () => {
+    const other = await call(
+      'POST',
+      base,
+      createBody('svc', { project: 'shop', environment: 'staging' })
+    )
+    expect(other.status).toBe(201)
+    const [prod] = (
+      await pool.query(
+        `select e.environment_id from plane_project_environments e join plane_projects p using (project_id)
+          where p.team_id=$1 and p.name='shop' and e.name='production'`,
+        [team]
+      )
+    ).rows
+    const id = `${team}:caller`
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name, environment_id) values ($1,$2,$3,'caller',$4)`,
+      [id, team, cell, prod.environment_id]
+    )
+    for (const [vid, target] of [
+      ['v-cross', 'svc'],
+      ['v-same', 'shop'],
+    ])
+      await pool.query(
+        `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, row)
+         values ($1,$2,$3,$4,$5)`,
+        [
+          vid + suffix,
+          id,
+          '0'.repeat(64),
+          createHash('sha256').update(String(vid)).digest('hex'),
+          {
+            compatibilityDate: '2026-01-01',
+            compatibilityFlags: [],
+            bundleSha256: '0'.repeat(64),
+            crons: [],
+            quotas: { cpuMs: 50, memoryMb: 128, subrequests: 50, outboundConnections: 16 },
+            bindings: [{ type: 'SERVICE', name: 'BACKEND', resourceId: `${team}:${target}` }],
+          },
+        ]
+      )
+    const activate = (vid: string) =>
+      call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/workers/caller/versions/${vid + suffix}/activate`
+      )
+    const cross = await activate('v-cross')
+    expect(cross.status).toBe(409)
+    expect(JSON.stringify(cross.body)).toContain('SERVICE_TARGET_CROSS_ENVIRONMENT')
+    const same = await activate('v-same')
+    expect(same.status).toBe(200)
+    const caller = (await desired()).payload.tenants
+      .find((t: any) => t.tenantId === team)
+      .workers.find((w: any) => w.name === 'caller')
+    expect(caller.networkId).toBeDefined()
+    expect(caller.bindings).toContainEqual(
+      expect.objectContaining({ type: 'containerService', name: 'BACKEND' })
+    )
+    // A bound container cannot be deleted from under its caller.
+    const refused = await call('DELETE', `${base}/shop`)
+    expect(refused.status).toBe(409)
+    await pool.query('update plane_workers set active_version_id=null where id=$1', [id])
+  })
+
+  it('deletes with tombstones and retained or purged volumes', async () => {
+    const [row] = (
+      await pool.query('select container_id from plane_containers where team_id=$1 and name=$2', [
+        team,
+        'shop',
+      ])
+    ).rows
+    const res = await call('DELETE', `${base}/shop`)
+    expect(res.status).toBe(200)
+    expect((await call('GET', `${base}/shop`)).status).toBe(404)
+    const vol = await pool.query(
+      'select retain_until, purged_at from plane_container_volumes where container_id=$1',
+      [row.container_id]
+    )
+    expect(vol.rows[0].retain_until).not.toBeNull()
+    expect(vol.rows[0].purged_at).toBeNull()
+    const hosts = await pool.query('select 1 from plane_hostnames where container_id=$1', [
+      row.container_id,
+    ])
+    expect(hosts.rowCount).toBe(0)
+    const envelope = await desired()
+    expect(envelope.payload.containerDeletions).toContainEqual(
+      expect.objectContaining({ containerId: row.container_id })
+    )
+    // Name is free again after delete.
+    const again = await call('POST', base, createBody('shop'))
+    expect(again.status).toBe(201)
+    const purge = await call('DELETE', `${base}/svc?purgeVolumes=1`)
+    expect(purge.status).toBe(200)
+  })
+})

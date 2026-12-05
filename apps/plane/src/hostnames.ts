@@ -216,7 +216,11 @@ export const isUniqueViolation = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '23505'
 
 export interface ClaimHostnameInput {
-  readonly workerId: string
+  /** Exactly one of workerId / containerId owns the claim. */
+  readonly workerId?: string
+  readonly containerId?: string
+  /** Port name a container hostname routes to. */
+  readonly containerPort?: string
   readonly hostname: string
   readonly kind?: VrtStoreHostname['kind']
   readonly status?: VrtStoreHostname['status']
@@ -295,6 +299,13 @@ export async function claimHostname(
   input: ClaimHostnameInput
 ): Promise<HostnameClaim> {
   const hostname = normalizeHostname(input.hostname)
+  if ((input.workerId === undefined) === (input.containerId === undefined)) {
+    throw new Error('claimHostname requires exactly one of workerId or containerId')
+  }
+  const ownerWorker = input.workerId ?? null
+  const ownerContainer = input.containerId ?? null
+  const ownedBy = (row: { worker_id: string | null; container_id: string | null }): boolean =>
+    (row.worker_id ?? null) === ownerWorker && (row.container_id ?? null) === ownerContainer
   const kind = input.kind ?? 'CUSTOM'
   const status = input.status ?? 'VERIFIED'
 
@@ -309,7 +320,7 @@ export async function claimHostname(
   ])
   const claims = (
     await client.query(
-      `select id, hostname, worker_id, status, kind,
+      `select id, hostname, worker_id, container_id, container_port, status, kind,
           (kind='CUSTOM' and status='PENDING' and verification_expires_at<=now()) as expired
          from plane_hostnames
         where hostname=$1
@@ -319,7 +330,9 @@ export async function claimHostname(
   ).rows as {
     id: string
     hostname: string
-    worker_id: string
+    worker_id: string | null
+    container_id: string | null
+    container_port: string | null
     expired?: boolean
     status: VrtStoreHostname['status']
     kind: VrtStoreHostname['kind']
@@ -331,8 +344,18 @@ export async function claimHostname(
       expired.map((row) => row.id),
     ])
   const existing = claims.filter((row) => !row.expired)
-  if (existing.some((row) => row.worker_id !== input.workerId)) throw hostnameTaken()
-  const own = existing.find((row) => row.worker_id === input.workerId)
+  if (existing.some((row) => !ownedBy(row))) throw hostnameTaken()
+  const own = existing.find(ownedBy)
+  if (
+    own &&
+    ownerContainer !== null &&
+    (own.container_port ?? null) !== (input.containerPort ?? null)
+  ) {
+    await client.query('update plane_hostnames set container_port=$2 where id=$1', [
+      own.id,
+      input.containerPort ?? null,
+    ])
+  }
   if (own) {
     if (kind === 'MANAGED' && (own.kind !== 'MANAGED' || own.status !== 'VERIFIED')) {
       const updated = (
@@ -366,10 +389,11 @@ export async function claimHostname(
   try {
     const inserted = (
       await client.query(
-        `insert into plane_hostnames (id, hostname, worker_id, status, kind)
-         values ($1,$2,$3,$4,$5)
+        `insert into plane_hostnames
+           (id, hostname, worker_id, container_id, container_port, status, kind)
+         values ($1,$2,$3,$4,$5,$6,$7)
          returning id, hostname, status, kind`,
-        [id, hostname, input.workerId, status, kind]
+        [id, hostname, ownerWorker, ownerContainer, input.containerPort ?? null, status, kind]
       )
     ).rows[0] as {
       id: string

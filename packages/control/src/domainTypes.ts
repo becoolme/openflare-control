@@ -33,6 +33,7 @@ export interface VrtBindingRecord {
     | 'VECTORIZE'
     | 'SECRETS_STORE'
     | 'BROWSER'
+    | 'CONTAINER_SERVICE'
   readonly resourceId: string
   readonly permissionRead: boolean
   readonly permissionWrite: boolean
@@ -64,6 +65,9 @@ export interface VrtBindingRecord {
   /** SECRETS_STORE only: account/tenant store + secret name. */
   readonly storeId?: string
   readonly secretName?: string
+  /** CONTAINER_SERVICE only: target port name on the standalone container
+   * (`resourceId` is the containerId). Absent = first http port. */
+  readonly portName?: string
 }
 
 /** P3c-1: a DO class DECLARED by the worker — the rowset member the
@@ -308,3 +312,72 @@ export const VRT_DO_TOMBSTONE_RETENTION_MS = 24 * 60 * 60 * 1000
 
 export type VrtWorkflowOp =
   { kind: 'upsert'; row: VrtWorkflowRow } | { kind: 'delete'; name: string }
+
+/** Standalone containers (containers-unified-design §4): one container's
+ * wire fields plus its tenant. Mirrors snapshot-protocol
+ * `StandaloneContainerDesired`. */
+export interface VrtStandaloneContainerView {
+  readonly tenantId: string
+  readonly containerId: string
+  readonly name: string
+  readonly networkId: string
+  readonly deploymentId: string
+  readonly image: string
+  readonly imageCredentialRef?: string
+  readonly command?: readonly string[]
+  readonly args?: readonly string[]
+  readonly env: readonly {
+    readonly name: string
+    readonly value?: string
+    readonly secretRef?: string
+    readonly asFile?: boolean
+  }[]
+  readonly ports: readonly {
+    readonly name: string
+    readonly containerPort: number
+    readonly protocol: 'http'
+  }[]
+  readonly routes: readonly { readonly hostname: string; readonly portName: string }[]
+  readonly instance: {
+    readonly vcpuMicros: number
+    readonly memoryMib: number
+    readonly diskMb: number
+  }
+  readonly replicas: number
+  readonly healthCheck?: {
+    readonly kind: 'http' | 'tcp'
+    readonly portName: string
+    readonly path?: string
+    readonly intervalSecs: number
+    readonly timeoutSecs: number
+    readonly retries: number
+    readonly startPeriodSecs: number
+  }
+  readonly volumes: readonly {
+    readonly volumeId: string
+    readonly mountPath: string
+    readonly readOnly: boolean
+  }[]
+  readonly restartPolicy: 'always' | 'onFailure'
+  readonly readonlyRootfs?: boolean
+}
+
+/** Standalone-container publication input, fetched once per publication. */
+export interface VrtStandaloneState {
+  /** Per-tenant networks (one per project environment holding containers). */
+  readonly networks: readonly {
+    readonly tenantId: string
+    readonly networkId: string
+    readonly egress: 'internet' | 'none'
+  }[]
+  /** workerId → networkId for workers that join a network. */
+  readonly workerNetworks: Readonly<Record<string, string>>
+  readonly containers: readonly VrtStandaloneContainerView[]
+  /** CONTRACT CHANGE 1: top-level container tombstones. */
+  readonly containerDeletions: readonly {
+    readonly tenantId: string
+    readonly containerId: string
+    readonly volumeId?: string
+    readonly revision: number
+  }[]
+}

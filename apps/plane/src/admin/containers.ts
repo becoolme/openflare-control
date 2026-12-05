@@ -32,19 +32,34 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/containers', async (c) => {
     const cell = c.req.param('cellId')
     const team = c.req.query('teamId') ?? null
-    const list = await rows(
-      deps,
-      `select w.id, w.team_id, w.name, w.active_version_id, v.row->'containers' as containers
-         from plane_workers w
-         join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
-        where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
-          and jsonb_typeof(v.row->'containers')='array'
-          and jsonb_array_length(v.row->'containers')>0
-        order by w.team_id, w.name`,
-      [cell, team]
-    )
-    const containers = list.flatMap((worker) =>
+    const kind = c.req.query('kind') ?? null
+    if (kind !== null && kind !== 'worker' && kind !== 'standalone')
+      throw new VrtControlError(400, 'Invalid request: kind')
+    const list =
+      kind === 'standalone'
+        ? []
+        : await rows(
+            deps,
+            `select w.id, w.team_id, w.name, w.active_version_id, v.row->'containers' as containers,
+                    p.name as project_name, e.name as environment_name
+               from plane_workers w
+               join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
+               left join plane_project_environments e on e.environment_id=w.environment_id
+               left join plane_projects p on p.project_id=e.project_id
+              where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
+                and jsonb_typeof(v.row->'containers')='array'
+                and jsonb_array_length(v.row->'containers')>0
+              order by w.team_id, w.name`,
+            [cell, team]
+          )
+    const workerBacked = list.flatMap((worker) =>
       ((worker.containers as VrtContainerView[] | null) ?? []).map((container) => ({
+        kind: 'worker' as const,
+        name: container.className,
+        status: 'ACTIVE',
+        hostnames: [] as Array<{ hostname: string; portName: string; status: string }>,
+        projectName: worker.project_name == null ? null : String(worker.project_name),
+        environmentName: worker.environment_name == null ? null : String(worker.environment_name),
         ...view(container),
         workerId: String(worker.id),
         workerName: String(worker.name),
@@ -53,6 +68,43 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
         instances: null,
       }))
     )
+    const standalone =
+      kind === 'worker'
+        ? []
+        : await rows(
+            deps,
+            `select c.container_id, c.team_id, c.name, c.status, c.updated_at, d.spec,
+                    p.name as project_name, e.name as environment_name,
+                    coalesce((select jsonb_agg(jsonb_build_object('hostname', h.hostname,
+                                'portName', h.container_port, 'status', h.status) order by h.hostname)
+                                from plane_hostnames h where h.container_id=c.container_id),
+                             '[]'::jsonb) as hostnames
+               from plane_containers c
+               left join plane_container_deployments d on d.deployment_id=c.active_deployment_id
+               join plane_project_environments e on e.environment_id=c.environment_id
+               join plane_projects p on p.project_id=e.project_id
+              where c.cluster_id=$1 and ($2::text is null or c.team_id=$2) and c.deleted_at is null
+              order by c.team_id, c.name`,
+            [cell, team]
+          )
+    const containers = [
+      ...workerBacked,
+      ...standalone.map((r) => {
+        const spec = r.spec as { image?: string; imageRef?: string } | null
+        return {
+          kind: 'standalone' as const,
+          containerId: String(r.container_id),
+          name: String(r.name),
+          teamId: String(r.team_id),
+          image: spec?.imageRef ?? spec?.image ?? null,
+          status: String(r.status),
+          hostnames: r.hostnames as Array<{ hostname: string; portName: string; status: string }>,
+          projectName: String(r.project_name),
+          environmentName: String(r.environment_name),
+          updatedAt: iso(r.updated_at),
+        }
+      }),
+    ]
     return c.json({ data: { containers } })
   })
 

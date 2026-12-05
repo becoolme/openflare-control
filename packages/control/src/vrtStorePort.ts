@@ -9,6 +9,7 @@ import type { VrtAckStatus, VrtAckTenantFailure } from './cellContract.js'
 import type { VrtCellCapabilities } from './vrtCapabilities.js'
 import type {
   VrtContainerView,
+  VrtStandaloneState,
   VrtBindingRecord,
   VrtCacheDesired,
   VrtCellWorkerView,
@@ -315,6 +316,13 @@ export interface VrtCellTx {
    * that rides the desired document so a flag edit republishes without a
    * redeploy. Empty when no app exists. */
   flagshipApps(): Promise<readonly { tenantId: string; appId: string; config: string }[]>
+  /** Standalone containers: networks, worker network membership, serving
+   * containers and container tombstones. Optional — stores without
+   * standalone containers omit it. MUST throw 409
+   * `standalone_containers_unsupported` when the state is non-empty and the
+   * cell has not ACKed the `standaloneContainers` capability (never a silent
+   * drop). */
+  standaloneState?(now: Date): Promise<VrtStandaloneState>
   /** Activate `versionId` for `workerId`: supersede the worker's other ACTIVE
    * versions and point `workers.activeVrtVersionId` at it. */
   activateVersion(workerId: string, versionId: string): Promise<void>

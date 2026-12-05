@@ -53,6 +53,7 @@ describe('capability bits', () => {
         quotas: false,
         quotasOutboundConnections: false,
         serviceProps: false,
+        standaloneContainers: false,
         queueDeliveryDelay: false,
         analyticsEngine: false,
         flagship: false,

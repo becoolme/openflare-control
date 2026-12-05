@@ -87,6 +87,9 @@ export interface AppDeps {
   backupToken?: string
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** Tag → digest resolution for standalone container images. Defaults to
+      an anonymous, SSRF-pinned OCI registry lookup. */
+  resolveImageDigest?: import('./imageResolver.js').ResolveImageDigest
   /** MCP/OAuth endpoint settings. Enabled by default in main.ts. */
   mcp?: Partial<McpOauthConfig>
 }
@@ -380,9 +383,12 @@ export function createApp(deps: AppDeps): Hono {
         'select cell_id, endpoints, updated_at from plane_cell_endpoints order by cell_id'
       ),
       deps.pool.query(
-        `select h.hostname, h.worker_id, w.cluster_id as cell_id
+        `select h.hostname, h.worker_id, h.container_id,
+                coalesce(w.cluster_id, ct.cluster_id) as cell_id
            from plane_hostnames h
-           join plane_workers w on w.id=h.worker_id
+           left join plane_workers w on w.id=h.worker_id
+           left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
+          where w.id is not null or ct.container_id is not null
           order by h.hostname`
       ),
     ])
@@ -394,7 +400,9 @@ export function createApp(deps: AppDeps): Hono {
     const routes = routesResult.rows.map((r) => ({
       hostname: r.hostname as string,
       cellId: r.cell_id as string,
-      workerId: r.worker_id as string,
+      ...(r.worker_id
+        ? { workerId: r.worker_id as string }
+        : { containerId: r.container_id as string }),
     }))
     const version = createHash('sha256')
       .update(JSON.stringify({ cells, routes }))
