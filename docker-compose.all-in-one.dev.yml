@@ -101,6 +101,68 @@ services:
     image: openflare-cell-sql:local
     pull_policy: never
 
+  # Hyperdrive e2e fixture — a REAL PostgreSQL origin on the tenant
+  # data-plane network, TLS-enabled with a self-signed CA minted at
+  # container start (openssl ships in the postgres image, so nothing
+  # else is pulled). scripts/verify-hyperdrive.mjs reads the CA through
+  # docker exec and pins it into a verify-full hyperdrive origin; the
+  # `hyperdrive-pg-alt` alias is the same server under a name the
+  # certificate does NOT cover, so hostname verification has a negative
+  # control. Test-only by construction: no host port, a fixed dev-grade
+  # credential, unresolvable from anywhere but the compose network. The
+  # base release compose never carries it — the prebuilt/smoke lane
+  # exits before the hyperdrive assertions.
+  hyperdrive-pg:
+    image: postgres:16
+    restart: unless-stopped
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        set -e
+        dir=/tmp/hyperdrive-pg-tls
+        if [ ! -s "$$dir/ca.crt" ]; then
+          mkdir -p "$$dir"
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$$dir/ca.key" -out "$$dir/ca.crt" -days 3650 \
+            -subj "/CN=hyperdrive-e2e-ca" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign"
+          openssl req -newkey rsa:2048 -nodes \
+            -keyout "$$dir/server.key" -out "$$dir/server.csr" \
+            -subj "/CN=hyperdrive-pg"
+          printf '%s\n' \
+            'basicConstraints=critical,CA:FALSE' \
+            'keyUsage=critical,digitalSignature,keyEncipherment' \
+            'extendedKeyUsage=serverAuth' \
+            'subjectAltName=DNS:hyperdrive-pg' \
+            > "$$dir/san.ext"
+          openssl x509 -req -in "$$dir/server.csr" \
+            -CA "$$dir/ca.crt" -CAkey "$$dir/ca.key" -CAcreateserial \
+            -out "$$dir/server.crt" -days 3650 -extfile "$$dir/san.ext"
+          chown postgres:postgres "$$dir/server.key" "$$dir/server.crt" "$$dir/ca.crt"
+          chmod 0600 "$$dir/server.key"
+          chmod 0644 "$$dir/server.crt" "$$dir/ca.crt"
+        fi
+        exec docker-entrypoint.sh postgres \
+          -c ssl=on \
+          -c ssl_cert_file="$$dir/server.crt" \
+          -c ssl_key_file="$$dir/server.key"
+    environment:
+      POSTGRES_USER: hde2e
+      # Dev-grade fixture credential — never a real database, never
+      # reachable off the compose network. verify-hyperdrive.mjs reads
+      # the same variable with the same default.
+      POSTGRES_PASSWORD: ${HYPERDRIVE_E2E_PG_PASSWORD:-hyperdrive-e2e-fixture-credential}
+      POSTGRES_DB: hdtest
+    networks:
+      default:
+        aliases: ['hyperdrive-pg-alt']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hde2e -d hdtest']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   # Opt-in Containers supervisor (docker-compose.all-in-one.containers.yml).
   # Profile-gated so this source overlay alone never starts it; the
   # containers overlay supplies the command, socket and capabilities.

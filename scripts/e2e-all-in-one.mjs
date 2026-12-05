@@ -11,6 +11,8 @@ import { verifyWorkerCompatibility } from './verify-worker-compatibility.mjs'
 import { verifyJsonBindings } from './verify-json-bindings.mjs'
 import { verifyTemplateRouting } from './verify-template-routing.mjs'
 import { verifyQueueRoundtrip } from './verify-queue-roundtrip.mjs'
+import { verifyHyperdrive } from './verify-hyperdrive.mjs'
+import { verifyDurableObjects } from './verify-durable-objects.mjs'
 import { verifyCronWebSocket } from './verify-cron-websocket.mjs'
 import { verifyBackupDrill } from './verify-backup-drill.mjs'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
@@ -23,10 +25,13 @@ const composeFiles = (process.env.COMPOSE_FILE ?? 'docker-compose.all-in-one.yml
   .filter(Boolean)
 const composeArgs = composeFiles.flatMap((f) => ['-f', f])
 
-const PLANE = 'http://127.0.0.1:8787'
-const CONSOLE = 'http://127.0.0.1:8788'
-const INGRESS = 'http://127.0.0.1:8080'
-const CELL_ROUTER = 'http://127.0.0.1:8791'
+// Fixed loopback ports in CI; env-overridable so a local run can coexist
+// with anything already bound on the host (pair with a local compose
+// overlay that republishes the container ports elsewhere).
+const PLANE = process.env.E2E_PLANE_URL ?? 'http://127.0.0.1:8787'
+const CONSOLE = process.env.E2E_CONSOLE_URL ?? 'http://127.0.0.1:8788'
+const INGRESS = process.env.E2E_INGRESS_URL ?? 'http://127.0.0.1:8080'
+const CELL_ROUTER = process.env.E2E_CELL_ROUTER_URL ?? 'http://127.0.0.1:8791'
 const ADMIN = process.env.PLANE_ADMIN_TOKEN
 const CONSOLE_PW = process.env.CONSOLE_AUTH_PASSWORD
 const CELL = process.env.VRT_CELL_ID ?? 'local'
@@ -592,6 +597,16 @@ await verifyWorkerCompatibility({
   name: 'compat-' + suffix,
 })
 await verifyQueueRoundtrip({ api, waitFor, ingress, cell: CELL, team, name: 'q-' + suffix })
+await verifyHyperdrive({
+  api,
+  waitFor,
+  ingress,
+  composeArgs,
+  cell: CELL,
+  team,
+  name: 'hd-' + suffix,
+})
+await verifyDurableObjects({ api, waitFor, ingress, cell: CELL, team, name: 'do-' + suffix })
 await verifyCronWebSocket({
   api,
   waitFor,
@@ -605,5 +620,5 @@ await verifyCronWebSocket({
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + cron firing + websocket roundtrip + backup drill OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + hyperdrive sslmode matrix + durable objects storage/alarm durability + cron firing + websocket roundtrip + backup drill OK'
 )
