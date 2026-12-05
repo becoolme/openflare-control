@@ -74,6 +74,10 @@ describe('R2 folder prefixes', () => {
     expect(r2PrefixLocation('b', 'a//b/')).toBe('/r2/b/objects?prefix=a%2F%2Fb%2F')
     expect(r2PrefixLocation('b', '/')).toBe('/r2/b/objects?prefix=%2F')
     expect(r2PrefixLocation('b', '/x/')).toBe('/r2/b/objects?prefix=%2Fx%2F')
+    // the browser would normalize `.`/`..` path segments away
+    expect(r2PrefixLocation('b', './')).toBe('/r2/b/objects?prefix=.%2F')
+    expect(r2PrefixLocation('b', 'a/../')).toBe('/r2/b/objects?prefix=a%2F..%2F')
+    expect(r2PrefixLocation('b', '.hidden/..x/')).toBe('/r2/b/objects/.hidden/..x')
   })
 
   it('reads the prefix back from the route', () => {
@@ -84,7 +88,7 @@ describe('R2 folder prefixes', () => {
   })
 
   it('round-trips prefixes through location and route', () => {
-    for (const prefix of ['docs/', 'a//b/', '/', '//x/', 'x/y/']) {
+    for (const prefix of ['docs/', 'a//b/', '/', '//x/', 'x/y/', './', 'a/../b/']) {
       const url = new URL(r2PrefixLocation('b', prefix), 'http://h')
       const parts = url.pathname
         .replace('/r2/b/objects', '')

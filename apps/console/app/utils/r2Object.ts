@@ -72,12 +72,13 @@ export function parseCustomMetadata(
 /** Object-browser location for a folder prefix. Prefixes whose segments
  * are all non-empty use the readable path form; a prefix with empty
  * segments (`a//b/`, a leading `/`) cannot survive the router's path
- * splitting, so it travels verbatim in `?prefix=`. */
+ * splitting, and `.`/`..` segments get normalized away by the browser, so
+ * those travel verbatim in `?prefix=`. */
 export function r2PrefixLocation(bucket: string, prefix: string): string {
   const base = `/r2/${encodeURIComponent(bucket)}/objects`
   if (!prefix) return base
   const segments = prefix.endsWith('/') ? prefix.slice(0, -1).split('/') : null
-  if (segments && segments.every(Boolean))
+  if (segments && segments.every((seg) => seg && seg !== '.' && seg !== '..'))
     return `${base}/${segments.map(encodeURIComponent).join('/')}`
   return `${base}?prefix=${encodeURIComponent(prefix)}`
 }

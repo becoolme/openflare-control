@@ -621,35 +621,57 @@ async function submitDelete() {
   if (!req?.keys.length || req.counting) return
   const cell = activeCell.value
   const done: string[] = []
+  // keys in the batch that did not finish (pending or failed); later batches
+  // are not sent then, so the toast can say exactly what happened
+  let stuck: string[] = []
   const op = await deleteAction.run(
     async () => {
       let last: OpInfo | undefined
       for (let i = 0; i < req.keys.length; i += 1000) {
         const batch = req.keys.slice(i, i + 1000)
         last = await submitOp('R2_DELETE', { keys: batch }, cell)
-        if (last.status !== 'DONE') return last
+        if (last.status !== 'DONE') {
+          stuck = batch
+          return last
+        }
         done.push(...batch)
       }
       return last
     },
     { silent: true }
   )
+  const all = done.length === req.keys.length
   if (done.length) {
-    removeLocal(done, done.length === req.keys.length ? req.folder : undefined)
+    // a capped folder delete leaves objects behind, so the folder row stays
+    removeLocal(done, all && !req.capped ? req.folder : undefined)
     statsChangedAt.value = Date.now()
   }
-  // undefined: the runner already toasted a thrown error (or a run was in flight)
-  if (!op) return
+  const notSent = req.keys.length - done.length - stuck.length
+  const deletedPart = `${done.length} of ${req.keys.length} objects deleted`
+  const notSentPart = notSent > 0 ? `; ${notSent} not submitted` : ''
+  if (!op) {
+    // the runner already toasted the thrown error; say how far it got
+    if (done.length) toasts.err(`${deletedPart}; the rest were not deleted`)
+    return
+  }
   confirmDelete.value = null
   if (op.status === 'DONE') {
     toasts.ok(
       req.keys.length === 1 ? `object ${req.keys[0]} deleted` : `${req.keys.length} objects deleted`
     )
   } else if (op.status === 'PENDING') {
-    toasts.ok('delete submitted, waiting for a cell to run it')
+    toasts.ok(
+      req.keys.length === 1
+        ? 'delete submitted, waiting for a cell to run it'
+        : `${deletedPart}; ${stuck.length} submitted, waiting for a cell to run them${notSentPart}`
+    )
     followPendingOp(op, cell)
   } else {
-    toasts.err(`delete ${op.status}: ${op.error ?? 'op did not complete'}`)
+    toasts.err(
+      req.keys.length === 1
+        ? `delete ${op.status}: ${op.error ?? 'op did not complete'}`
+        : `${deletedPart}; ${stuck.length} ${op.status}: ${op.error ?? 'op did not complete'}${notSentPart}`
+    )
   }
 }
 const deleteTitle = computed(() => {
@@ -812,7 +834,6 @@ const publicObjectLinks = computed(() => {
             placeholder="prefix filter…"
             aria-label="Filter objects by prefix"
             @keydown.enter="applySearch"
-            @search="applySearch"
           />
         </div>
         <div style="flex: 1"></div>

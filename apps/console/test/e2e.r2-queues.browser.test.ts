@@ -590,6 +590,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .toMatch(/5 objects ·\s+38 B ·/)
     await cell.waitFor((o) => o.kind === 'R2_STATS')
     expect(await stats.textContent()).toMatch(/Class A [1-9]/)
+    // a sampled bucket shows only the sample — never the empty-state line
+    expect(await stats.textContent()).not.toContain('No sample yet')
     await page.context().close()
   }, 120_000)
 
