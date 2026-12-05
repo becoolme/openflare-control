@@ -76,6 +76,7 @@ test('inspectImageDigestEvidence deduplicates images and returns exact digest ev
     {
       image: 'localhost:5555/openflare-plane:v1.2.3',
       repositoryDigest: `localhost:5555/openflare-plane@sha256:${digestA}`,
+      repositoryDigests: [`localhost:5555/openflare-plane@sha256:${digestA}`],
       digest: `sha256:${digestA}`,
     },
   ])
@@ -106,6 +107,35 @@ test('digest records use the installer-compatible image plus repository-digest f
   const link = join(dir, 'linked-digests.txt')
   await symlink(file, link)
   await assert.rejects(writeImageDigestRecordAtomic(link, entries), /refusing to replace symlink/)
+})
+
+test('digest records retain every RepoDigest alias instead of only the selected first entry', async () => {
+  const entries = [
+    {
+      image: 'localhost:5555/openflare-plane:v1.2.3',
+      repositoryDigest: `localhost:5555/openflare-plane@sha256:${digestA}`,
+      repositoryDigests: [
+        `localhost:5555/openflare-plane@sha256:${digestA}`,
+        `ghcr.io/becoolme/openflare-plane@sha256:${digestA}`,
+      ],
+      digest: `sha256:${digestA}`,
+    },
+  ]
+  assert.equal(
+    formatImageDigestRecord(entries),
+    `localhost:5555/openflare-plane:v1.2.3 localhost:5555/openflare-plane@sha256:${digestA}\n` +
+      `localhost:5555/openflare-plane:v1.2.3 ghcr.io/becoolme/openflare-plane@sha256:${digestA}\n`
+  )
+})
+
+test('inspectImageDigestEvidence fails closed on malformed RepoDigest entries', async () => {
+  await assert.rejects(
+    inspectImageDigestEvidence(['example/app:v1'], async () => ({
+      stdout: `${JSON.stringify(['example/app@sha256:not-hex'])}\n`,
+      stderr: '',
+    })),
+    /malformed repository digest evidence/
+  )
 })
 
 test('assertPullableImageReference refuses option-shaped and malformed references', () => {

@@ -264,16 +264,28 @@ jobs:
     if: github.ref_type == 'tag' && needs.prepare.outputs.tag == github.ref_name && needs.prepare.outputs.platform == 'linux/amd64' && needs.prepare.outputs.registry == 'ghcr.io/becoolme'
     steps:
       - uses: actions/checkout@v4
-      - name: Gate on the stable release contract
+      - name: Gate on the release asset channel contract
         id: gate
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           if [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "stable=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "stable=true"
+              echo "digests=true"
+            } >> "$GITHUB_OUTPUT"
+          elif [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.(0|[1-9][0-9]*)$ ]]; then
+            {
+              echo "stable=false"
+              echo "digests=true"
+            } >> "$GITHUB_OUTPUT"
+            echo "::notice::$TAG is an rc tag — publishing image-digests.txt only; installer assets remain stable-channel-only"
           else
-            echo "stable=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$TAG is not a strict stable release tag — publishing images only, no installer assets"
+            {
+              echo "stable=false"
+              echo "digests=false"
+            } >> "$GITHUB_OUTPUT"
+            echo "::notice::$TAG is neither a strict stable nor strict rc tag — publishing images only, no release assets"
           fi
       - name: Package the self-contained installer
         if: steps.gate.outputs.stable == 'true'
@@ -284,7 +296,7 @@ jobs:
           # so the bundle is provably built from the tag's own content.
           node scripts/release/package-installer.mjs --tag "$TAG" --git-ref "$GITHUB_SHA" --out dist/release-assets
       - name: Collect the build digest record
-        if: steps.gate.outputs.stable == 'true'
+        if: steps.gate.outputs.digests == 'true'
         env:
           DIGEST_RECORD: ${{ needs.digests.outputs.record }}
         run: |
@@ -293,7 +305,7 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$DIGEST_RECORD" > dist/release-assets/image-digests.txt
-      - name: Publish the release assets
+      - name: Publish the stable installer assets
         if: steps.gate.outputs.stable == 'true'
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -304,22 +316,45 @@ jobs:
               echo 'Assets:'
               echo ''
               echo '- `install.sh` / `install.sh.sha256` — self-contained installer bundle for exactly this release tag (`bash install.sh`; verify with `sha256sum -c install.sh.sha256`). The sha256 is a transport/TOFU integrity check — corruption and asset-mismatch detection, not a supply-chain signature.'
-              echo '- `image-digests.txt` — digests of the release-train images recorded from this build'"'"'s own metadata.'
+              echo '- `image-digests.txt` — digests of the release-train images recorded from this build'"'"'s own metadata. The installer and updater fail closed if pulled release images do not match this record.'
             } > /tmp/release-notes.md
             gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md
           fi
           cd dist/release-assets
           gh release upload "$TAG" install.sh install.sh.sha256 image-digests.txt --clobber
-      - name: Assert the asset contract is published
-        if: steps.gate.outputs.stable == 'true'
+      - name: Publish the rc digest asset
+        if: steps.gate.outputs.stable != 'true' && steps.gate.outputs.digests == 'true'
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            {
+              echo 'Assets:'
+              echo ''
+              echo '- `image-digests.txt` — digests of the rc release-train images recorded from this build'"'"'s own metadata. The updater fails closed if pulled rc images do not match this record.'
+              echo ''
+              echo 'This is a release candidate. Self-contained installer assets are published only for strict stable tags.'
+            } > /tmp/release-notes.md
+            gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md --prerelease
+          fi
+          cd dist/release-assets
+          gh release upload "$TAG" image-digests.txt --clobber
+      - name: Assert the asset contract is published
+        if: steps.gate.outputs.digests == 'true'
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          STABLE: ${{ steps.gate.outputs.stable }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
           assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          for required in install.sh install.sh.sha256 image-digests.txt; do
-            if ! grep -qx "$required" <<< "$assets"; then
-              echo "FATAL: release $TAG is missing asset $required after upload" >&2
+          required='image-digests.txt'
+          if [ "$STABLE" = 'true' ]; then
+            required='install.sh install.sh.sha256 image-digests.txt'
+          fi
+          for asset in $required; do
+            if ! grep -qx "$asset" <<< "$assets"; then
+              echo "FATAL: release $TAG is missing asset $asset after upload" >&2
               exit 1
             fi
           done

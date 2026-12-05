@@ -383,7 +383,24 @@ const remoteArgs = () => {
       'install.sh': bundle,
       'install.sh.sha256': formatSha256Asset(sha256),
       'image-digests.txt':
-        '# fixture\nghcr.io/fixture/openflare-plane@sha256:' + 'a'.repeat(64) + '\n',
+        '# fixture\n' +
+        [
+          'host',
+          'provider',
+          'sql',
+          'cell-controller',
+          'container-agent',
+          'plane',
+          'console',
+          'updater',
+          'git-builder',
+          'git-runner',
+          'cell-router',
+          'backup-runner',
+        ]
+          .map((name) => `ghcr.io/fixture/openflare-${name}@sha256:${'a'.repeat(64)}`)
+          .join('\n') +
+        '\n',
     },
   }
 }
@@ -398,7 +415,7 @@ test('verifyReleaseInstallerAssets passes a complete fixture release', async () 
     expectedBundle: bundle,
   })
   assert.equal(report.ok, true, report.errors.join('; '))
-  assert.equal(report.digestCount, 1)
+  assert.equal(report.digestCount, 12)
 })
 
 test('verifyReleaseInstallerAssets fails when install.sh or its sha256 is missing', async () => {
@@ -492,7 +509,7 @@ test('release-images.yml publishes the installer asset contract after the images
   const assets = doc.jobs['release-assets']
   assert.ok(assets, 'release-assets job missing')
   // matrix structure: images build in parallel legs, the digests job assembles
-  // the eleven-image record, and assets publish strictly after both.
+  // the twelve-image record, and assets publish strictly after both.
   assert.deepEqual(
     [...assets.needs].sort(),
     ['digests', 'prepare'],
@@ -521,6 +538,36 @@ test('release-images.yml publishes the installer asset contract after the images
     assert.ok(runSteps.includes(asset), `${asset} is not part of the upload`)
   }
 
+  const stablePublish = assets.steps.find(
+    (step) => step.name === 'Publish the stable installer assets'
+  )
+  const rcPublish = assets.steps.find((step) => step.name === 'Publish the rc digest asset')
+  const collectDigests = assets.steps.find(
+    (step) => step.name === 'Collect the build digest record'
+  )
+  assert.ok(stablePublish, 'stable installer asset publication step missing')
+  assert.ok(rcPublish, 'rc digest publication step missing')
+  assert.ok(collectDigests, 'digest collection step missing')
+  assert.equal(collectDigests.if, "steps.gate.outputs.digests == 'true'")
+  assert.match(
+    rcPublish.if,
+    /steps\.gate\.outputs\.digests == 'true'/,
+    'rc releases must publish the updater digest evidence asset'
+  )
+  assert.match(rcPublish.run, /gh release upload "\$TAG" image-digests\.txt --clobber/)
+  assert.doesNotMatch(
+    rcPublish.run,
+    /install\.sh/,
+    'rc channels must not publish a self-contained stable installer contract'
+  )
+  assert.match(stablePublish.run, /install\.sh\.sha256 image-digests\.txt/)
+  const gate = assets.steps.find(
+    (step) => step.name === 'Gate on the release asset channel contract'
+  )
+  assert.ok(gate, 'release asset channel gate missing')
+  assert.ok(gate.run.includes('-rc\\.('), 'strict rc tag recognition missing')
+  assert.match(gate.run, /installer assets remain stable-channel-only/)
+
   // the sha256 asset is the transport/TOFU contract — and the workflow must
   // not claim more supply-chain proof than exists
   assert.ok(!/cosign/i.test(source), 'workflow must not claim cosign support')
@@ -528,7 +575,7 @@ test('release-images.yml publishes the installer asset contract after the images
   // image verification behavior is preserved: the build still refuses
   // mutable-tag digest re-resolution. In the matrix layout each parallel leg
   // records its own digest evidence as an artifact, and the digests job
-  // assembles the eleven-image record in canonical order.
+  // assembles the twelve-image record in canonical order.
   const imageSteps = doc.jobs.images.steps.map((step) => step.run ?? '').join('\n')
   assert.match(imageSteps, /metadata-file/, 'buildx metadata capture regressed')
   assert.match(imageSteps, /release-digests\//, 'per-leg digest recording missing')

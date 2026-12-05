@@ -126,7 +126,7 @@ services:
   vrt-ingress-loopback:
     <<: *vrt-cell-containers
     profiles: ['containers']
-    image: alpine/socat:1.8.0.3
+    image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
     network_mode: host
     depends_on:
       vrt-host:

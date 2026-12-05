@@ -17,6 +17,11 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
   'vrt-provider',
   'vrt-sql',
   'vrt-sql-follower',
+  // Long-running train members introduced after the original updater service
+  // inventory. They are part of the same release tag and must be pre-pulled /
+  // digest-verified before rollout just like plane and the cell chain.
+  'cell-router',
+  'backup-runner',
   // Present only when the optional gitdeploy profile exists in the target
   // compose file; filtering below makes this a no-op on releases without it.
   'git-runner',

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore } from '../lib/jobs.mjs'
 import { performUpdate } from '../lib/update.mjs'
+import { RELEASE_TRAIN_IMAGE_NAMES } from '../lib/releaseImageDigests.mjs'
 
 const baseServices = [
   'postgres',
@@ -179,21 +180,27 @@ function imageRepositoryForTest(reference) {
 }
 
 function fixtureImage(service, tag) {
-  if (service === 'postgres') return 'postgres:16'
-  if (service === 'redis') return 'redis:7-alpine'
-  if (service === 'traefik') return 'traefik:v3.7.20'
+  if (service === 'postgres')
+    return 'postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a'
+  if (service === 'redis')
+    return 'redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe'
+  if (service === 'traefik')
+    return 'traefik:v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28'
+  if (service === 'init-bundle')
+    return 'alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e'
   const roles = {
     plane: 'plane',
     console: 'console',
     updater: 'updater',
     'cell-init': 'plane',
-    'init-bundle': 'plane',
+    'init-bundle': 'socat',
     'vrt-host': 'host',
     'cell-controller': 'cell-controller',
     'vrt-provider': 'provider',
     'vrt-sql': 'sql',
     'git-runner': 'git-runner',
     'git-builder': 'git-builder',
+    'future-daemon': 'container-agent',
   }
   return `localhost:5555/openflare-${roles[service] ?? 'plane'}:${tag}`
 }
@@ -234,6 +241,34 @@ function fixtureTagFromEnvFile(envFile) {
   }
 }
 
+function releaseDigestFixtureText(tag, { digestOverrides = {} } = {}) {
+  const lines = RELEASE_TRAIN_IMAGE_NAMES.map((name) => {
+    const reference = `localhost:5555/${name}:${tag}`
+    const digest = digestOverrides[name] ?? createHash('sha256').update(reference).digest('hex')
+    return `ghcr.io/becoolme/${name}@sha256:${digest}`
+  })
+  return `# fixture release digest evidence\n${lines.join('\n')}\n`
+}
+
+function releaseDigestFixtureFetch(tag, options = {}) {
+  return async () => ({
+    ok: true,
+    status: 200,
+    text: async () => releaseDigestFixtureText(tag, options),
+  })
+}
+
+async function releaseDigestFixtureFetchForUrl(url) {
+  return {
+    ok: true,
+    status: 200,
+    text: async () =>
+      releaseDigestFixtureText(
+        String(url).match(/\/download\/([^/]+)\/image-digests\.txt/)?.[1] ?? 'v0.8.0'
+      ),
+  }
+}
+
 function makeExecMock(
   repo,
   {
@@ -244,6 +279,7 @@ function makeExecMock(
     target = 'v0.8.0',
     addedInTarget = [],
     removedInTarget = [],
+    targetBaseExtras = [],
     extraExisting = [],
     serviceSetExtras = [],
     // The version the running containers were actually created with — the
@@ -349,11 +385,17 @@ function makeExecMock(
         return { stdout: `${currentExisting.join('\n')}\n`, stderr: '' }
       }
       if (rest[0] === 'config' && rest.includes('--services')) {
-        const services = options.env?.COMPOSE_PROFILES === '' ? baseServices : servicesForCheckout()
+        const services =
+          options.env?.COMPOSE_PROFILES === ''
+            ? [...baseServices, ...targetBaseExtras]
+            : servicesForCheckout()
         return { stdout: `${services.join('\n')}\n`, stderr: '' }
       }
       if (rest[0] === 'config' && rest.includes('--format')) {
-        const services = options.env?.COMPOSE_PROFILES === '' ? baseServices : servicesForCheckout()
+        const services =
+          options.env?.COMPOSE_PROFILES === ''
+            ? [...baseServices, ...targetBaseExtras]
+            : servicesForCheckout()
         const tag = fixtureTagFromEnvFile(options.env?.OPENFLARE_ENV_FILE)
         return { stdout: `${JSON.stringify(fixtureComposeModel(services, tag))}\n`, stderr: '' }
       }
@@ -396,6 +438,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
     configRoot: deployment.configRoot,
     execTextImpl: mock.execTextImpl,
     execToFileImpl: mock.execToFileImpl,
+    fetchImpl: mockOptions.fetchImpl ?? releaseDigestFixtureFetch(target),
     hostname: 'updater-test',
     updateChannel,
     verifyTimeoutMs: 500,
@@ -403,6 +446,74 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
   })
   return { job: await store.get(job.id), mock, state }
 }
+
+test('missing release digest evidence fails preflight before backup, checkout, or env mutation', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
+    fetchImpl: async () => ({ ok: false, status: 404, text: async () => 'not found' }),
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /unable to download release image digest evidence/)
+  assert.match(finished.error, /HTTP 404/)
+  assert.match(finished.error, /no rollback needed/)
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+    0,
+    'release-evidence failure happens before checkout'
+  )
+  assert.equal(
+    mock.calls.filter((call) => call.outputFile?.includes('postgres.sql')).length,
+    0,
+    'release-evidence failure happens before backup'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+})
+
+test('a post-pull release digest mismatch stops before rollout and rolls back checkout/env state', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    fetchImpl: releaseDigestFixtureFetch('v0.8.0', {
+      digestOverrides: { 'openflare-plane': 'f'.repeat(64) },
+    }),
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'pull')
+  assert.match(finished.error, /pulled digest mismatch/)
+  assert.match(finished.error, /release evidence requires sha256:f+/)
+  assert.equal(finished.rollback?.verified, true)
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+  const canonicalRecord = await readFile(join(deployment.configRoot, 'image-digests.txt'), 'utf8')
+  assert.doesNotMatch(canonicalRecord, /openflare-plane:v0\.8\.0/)
+  assert.equal(
+    finished.imageDigests.releaseVerification,
+    undefined,
+    'verification evidence is not recorded as passed on a mismatch'
+  )
+})
+
+test('a target-only first-party service unknown to the static pull inventory is pre-pulled and digest-verified', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
+    addedInTarget: ['future-daemon'],
+    targetBaseExtras: ['future-daemon'],
+    psRows: healthyRows({ extraRows: [containerRow('future-daemon')] }),
+  })
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.ok(
+    finished.result.pulledServices.includes('future-daemon'),
+    'future first-party service is pulled before rollout even though the old updater has no static service name for it'
+  )
+  assert.ok(
+    finished.imageDigests.target.entries.some((entry) =>
+      entry.image.includes('openflare-container-agent:v0.8.0')
+    ),
+    'future service image is part of target digest evidence'
+  )
+})
 
 test('performUpdate uses the external env file, validates requirements, reconciles, then self-refreshes', async () => {
   const deployment = await makeDeployment()
@@ -457,7 +568,10 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   const canonicalRecord = await readFile(join(configRoot, 'image-digests.txt'), 'utf8')
   assert.ok(canonicalRecord.includes(targetPlaneLine))
   assert.ok(canonicalRecord.includes(fixtureImage('updater', 'v0.8.0')))
-  assert.match(canonicalRecord, /^postgres:16 postgres@sha256:[a-f0-9]{64}$/m)
+  assert.match(
+    canonicalRecord,
+    /^postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a postgres@sha256:[a-f0-9]{64}$/m
+  )
   assert.doesNotMatch(canonicalRecord, /openflare-plane:v0\.7\.4/)
   assert.equal((await stat(join(configRoot, 'image-digests.txt'))).mode & 0o777, 0o644)
 
@@ -959,6 +1073,7 @@ test('compose model render failures do not leak interpolated secrets into job st
     configRoot: deployment.configRoot,
     execTextImpl,
     execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
@@ -991,6 +1106,7 @@ test('a failure before checkout performs no rollback writes', async () => {
     configRoot: deployment.configRoot,
     execTextImpl,
     execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
@@ -1204,6 +1320,7 @@ test('a checkout-local .env is rejected as the authoritative file', async () => 
     configRoot: deployment.configRoot,
     execTextImpl: mock.execTextImpl,
     execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
     hostname: 'updater-test',
   })
 
@@ -1374,6 +1491,7 @@ test('a subprocess deadline expiry is a normal step failure and rollback still r
     configRoot: deployment.configRoot,
     execTextImpl,
     execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
@@ -1423,6 +1541,7 @@ test('a rollback cleanup failure does not block restoring the old services', asy
     configRoot: deployment.configRoot,
     execTextImpl,
     execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
@@ -1469,6 +1588,7 @@ test('the self-refresh pending state is durable before the helper container star
     configRoot: deployment.configRoot,
     execTextImpl,
     execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
@@ -1507,6 +1627,7 @@ test('a helper that fails to start is recorded as start-failed without failing t
     configRoot: deployment.configRoot,
     execTextImpl,
     execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
@@ -1539,6 +1660,7 @@ test('without a mounted state volume no unverifiable pending state is recorded',
     configRoot: deployment.configRoot,
     execTextImpl: mock.execTextImpl,
     execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
@@ -1735,6 +1857,7 @@ test('an update to a release without the Containers overlay is refused in prefli
     configRoot: deployment.configRoot,
     execTextImpl,
     execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
@@ -1787,6 +1910,7 @@ test('an update to a release without the Standalone containers overlay is refuse
     configRoot: deployment.configRoot,
     execTextImpl,
     execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
