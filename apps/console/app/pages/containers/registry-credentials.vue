@@ -79,6 +79,10 @@ async function create() {
 
 const rotating = ref<string | null>(null)
 const rotatePassword = ref('')
+function startRotate(c: RegistryCredential) {
+  rotating.value = c.credentialRef
+  rotatePassword.value = ''
+}
 async function rotate(c: RegistryCredential) {
   if (!rotatePassword.value) return
   const done = await action.run(
@@ -255,14 +259,7 @@ function usedLabel(c: RegistryCredential): string {
                 >
               </template>
               <template v-else>
-                <UiButton
-                  variant="secondary"
-                  size="sm"
-                  type="button"
-                  @click="
-                    rotating = c.credentialRef
-                    rotatePassword = ''
-                  "
+                <UiButton variant="secondary" size="sm" type="button" @click="startRotate(c)"
                   >Rotate</UiButton
                 >
                 <UiButton
