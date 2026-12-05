@@ -849,8 +849,9 @@ OPENFLARE_VERSION=vX.Y.Z bash install.sh
 供应链边界必须写清：
 
 - sha256 只能检测下载损坏和与 release asset 不一致，不能证明 release 本身可信；
-- 第一版至少记录实际拉取 image digest；
-- 后续考虑 cosign/signify 和 digest pinning。
+- installer 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
+- 第三方 compose 镜像直接在 compose surface 用 digest pin 固定；实际拉取证据会记录所有 `RepoDigests` alias，而不是只记录第一个；
+- cosign/Sigstore 不能在 installer 内部循环自证。签名验证当前不做半实现，具体端到端设计见 `docs/image-pinning.md` 的 “Signature verification status”。
 
 ### 11.2 安装目录
 
@@ -1487,7 +1488,7 @@ install.sh
 install.sh.sha256
 ```
 
-至少记录每个 image digest。后续再考虑 cosign/signify。
+必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence，而不是只做审计记录。cosign/Sigstore 签名仍按 `docs/image-pinning.md` 的 deferral 设计单独实施，不做半实现。
 
 ### 17.2 image architecture
 

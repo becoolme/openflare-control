@@ -39,7 +39,7 @@ x-vrt-cell: &vrt-cell
 
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     restart: unless-stopped
     environment:
       POSTGRES_USER: vrt
@@ -460,7 +460,7 @@ services:
   # 127.0.0.1:8787 (inside vrt-host's netns) to the plane service.
   plane-loopback:
     <<: *vrt-cell
-    image: alpine/socat:1.8.0.3
+    image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
     network_mode: 'service:vrt-host'
     depends_on:
       vrt-host:
@@ -579,7 +579,7 @@ services:
   # /etc/resolver/<domain> — run `node scripts/all-in-one-local-dns.mjs` once.
   # UDP 15353, NOT 5353: macOS mDNSResponder owns udp/5353 and blackholes it.
   worker-dns:
-    image: coredns/coredns:1.12.2
+    image: coredns/coredns:1.12.2@sha256:af8c8d35a5d184b386c4a6d1a012c8b218d40d1376474c7d071bb6c07201f47d
     restart: unless-stopped
     # No healthcheck, deliberately: the coredns image is distroless — the
     # server binary is the only executable inside, so no probe command could
@@ -599,7 +599,7 @@ services:
     # RESP store backing the KV binding + purge ops (kvrocks-shaped).
     # M10: password-protected — every tenant KV lives here and the data-plane
     # network is reachable by a tenant escaping to the host container.
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     volumes: ['kv-data:/data']
     environment:
@@ -644,7 +644,7 @@ services:
   #      satisfies the cluster-internal-http rule — no TLS inside the
   #      compose net. Swap envs + endpoint for a real S3 in production.
   silo:
-    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
+    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
     restart: unless-stopped
     command: ['server', '/data']
     environment:
@@ -666,7 +666,7 @@ services:
   # silo-init so a leaked binding credential cannot list or delete other
   # tenants' buckets.
   silo-init:
-    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
+    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
     restart: 'no'
     depends_on:
       silo:
@@ -825,7 +825,7 @@ services:
     # v3.7.0 is the first release whose Host() matcher supports the
     # single-level wildcard the tenant router needs; the pin is a
     # verified patch release, never a floating tag.
-    image: ${TRAEFIK_IMAGE:-traefik:v3.7.20}
+    image: ${TRAEFIK_IMAGE:-traefik:v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28}
     restart: unless-stopped
     # No healthcheck, deliberately. The rendered static config enables no
     # ping/health endpoint (adding one is tls-render surface, not a compose

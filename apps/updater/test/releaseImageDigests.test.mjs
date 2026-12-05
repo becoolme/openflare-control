@@ -1,0 +1,184 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import {
+  imageReferenceBasename,
+  parseReleaseImageDigestRecord,
+  releaseImageDigestsUrl,
+  validateComposeImageSupplyChain,
+  verifyReleaseImageDigestEntries,
+  RELEASE_TRAIN_IMAGE_NAMES,
+} from '../lib/releaseImageDigests.mjs'
+
+const hex = (seed) => createHash('sha256').update(seed).digest('hex')
+
+function record({ omit = [], extra = '', mutate = {} } = {}) {
+  const lines = RELEASE_TRAIN_IMAGE_NAMES.filter((name) => !omit.includes(name)).map((name) => {
+    const digest = mutate[name] ?? hex(`localhost:5555/${name}:v1.2.3`)
+    return `ghcr.io/becoolme/${name}@sha256:${digest}`
+  })
+  return `# fixture\n${lines.join('\n')}${extra}\n`
+}
+
+test('release digest evidence parses only the complete exact release train', () => {
+  const entries = parseReleaseImageDigestRecord(record())
+  assert.equal(entries.size, RELEASE_TRAIN_IMAGE_NAMES.length)
+  assert.match(entries.get('openflare-plane'), /^sha256:[a-f0-9]{64}$/)
+
+  assert.throws(() => parseReleaseImageDigestRecord(''), /empty/)
+  // Forward compatibility: a newer release may grow or retire train members.
+  // The old updater must not brick that upgrade by requiring its own exact
+  // inventory; target-driven verification below is the admission boundary.
+  assert.equal(
+    parseReleaseImageDigestRecord(record({ omit: ['openflare-git-builder'] })).size,
+    RELEASE_TRAIN_IMAGE_NAMES.length - 1
+  )
+  assert.equal(
+    parseReleaseImageDigestRecord(
+      record({ extra: `\nghcr.io/becoolme/openflare-future@sha256:${hex('future')}` })
+    ).get('openflare-future'),
+    `sha256:${hex('future')}`
+  )
+  assert.throws(
+    () => parseReleaseImageDigestRecord(record({ extra: '\nnot a digest line' })),
+    /malformed release image digest evidence line/
+  )
+  assert.throws(
+    () =>
+      parseReleaseImageDigestRecord(
+        record({ extra: `\nghcr.io/becoolme/openflare-plane@sha256:${hex('duplicate')}` })
+      ),
+    /repeats openflare-plane/
+  )
+})
+
+test('release digest URLs default to the canonical exact-tag asset and reject unsafe templates', () => {
+  assert.equal(
+    releaseImageDigestsUrl('v1.2.3', undefined),
+    'https://github.com/becoolme/openflare-control/releases/download/v1.2.3/image-digests.txt'
+  )
+  assert.equal(
+    releaseImageDigestsUrl('v1.2.3-rc.4', undefined),
+    'https://github.com/becoolme/openflare-control/releases/download/v1.2.3-rc.4/image-digests.txt'
+  )
+  assert.throws(() => releaseImageDigestsUrl('latest', undefined), /non-release tag/)
+  assert.throws(
+    () => releaseImageDigestsUrl('v1.2.3', 'http://evil.example/{tag}'),
+    /must be HTTPS/
+  )
+  assert.equal(
+    releaseImageDigestsUrl('v1.2.3', 'http://127.0.0.1:9999/{tag}/image-digests.txt'),
+    'http://127.0.0.1:9999/v1.2.3/image-digests.txt'
+  )
+})
+
+test('post-pull verification fails closed on missing, mismatched, and malformed digest evidence', () => {
+  const image = 'localhost:5555/openflare-plane:v1.2.3'
+  const expected = hex(image)
+  const releaseEntries = parseReleaseImageDigestRecord(
+    record({ mutate: { 'openflare-plane': expected } })
+  )
+  const verified = verifyReleaseImageDigestEntries({
+    entries: [
+      {
+        image,
+        repositoryDigest: `localhost:5555/openflare-plane@sha256:${expected}`,
+        repositoryDigests: [`localhost:5555/openflare-plane@sha256:${expected}`],
+      },
+      { image: 'postgres:16', repositoryDigests: [`postgres@sha256:${hex('postgres')}`] },
+    ],
+    releaseEntries,
+  })
+  assert.deepEqual(verified, [{ image, digest: `sha256:${expected}` }])
+
+  const wrong = hex('wrong')
+  assert.throws(
+    () =>
+      verifyReleaseImageDigestEntries({
+        entries: [
+          {
+            image,
+            repositoryDigests: [`localhost:5555/openflare-plane@sha256:${wrong}`],
+          },
+        ],
+        releaseEntries,
+      }),
+    /pulled digest mismatch/
+  )
+  assert.throws(
+    () =>
+      verifyReleaseImageDigestEntries({
+        entries: [{ image, repositoryDigests: [] }],
+        releaseEntries,
+      }),
+    /no repository digest evidence/
+  )
+  assert.throws(
+    () =>
+      verifyReleaseImageDigestEntries({
+        entries: [{ image, repositoryDigests: [`localhost:5555/openflare-plane@sha256:nothex`] }],
+        releaseEntries,
+      }),
+    /malformed repository digest evidence/
+  )
+})
+
+test('a same-name conflicting RepoDigest remains ambiguity even when another alias has the right digest', () => {
+  const image = 'localhost:5555/openflare-plane:v1.2.3'
+  const expected = hex(image)
+  const releaseEntries = parseReleaseImageDigestRecord(
+    record({ mutate: { 'openflare-plane': expected } })
+  )
+  assert.throws(
+    () =>
+      verifyReleaseImageDigestEntries({
+        entries: [
+          {
+            image,
+            repositoryDigests: [
+              `ghcr.io/becoolme/openflare-plane@sha256:${expected}`,
+              `localhost:5555/openflare-plane@sha256:${hex('conflict')}`,
+            ],
+          },
+        ],
+        releaseEntries,
+      }),
+    /pulled digest mismatch/
+  )
+})
+
+test('first-party compose images must be exact target tag references', () => {
+  validateComposeImageSupplyChain(
+    {
+      services: {
+        plane: { image: 'localhost:5555/openflare-plane:v1.2.3' },
+        postgres: { image: `postgres:16@sha256:${hex('postgres')}` },
+      },
+    },
+    'v1.2.3'
+  )
+  assert.throws(
+    () =>
+      validateComposeImageSupplyChain(
+        { services: { plane: { image: 'localhost:5555/openflare-plane:v1.2.2' } } },
+        'v1.2.3'
+      ),
+    /exact release-tag reference/
+  )
+  assert.throws(
+    () =>
+      validateComposeImageSupplyChain(
+        { services: { postgres: { image: 'postgres:16' } } },
+        'v1.2.3'
+      ),
+    /third-party image is not digest-pinned/
+  )
+})
+
+test('imageReferenceBasename handles registry ports, tags, and digests', () => {
+  assert.equal(imageReferenceBasename('localhost:5555/openflare-plane:v1.2.3'), 'openflare-plane')
+  assert.equal(
+    imageReferenceBasename(`ghcr.io/becoolme/openflare-plane@sha256:${hex('x')}`),
+    'openflare-plane'
+  )
+})
