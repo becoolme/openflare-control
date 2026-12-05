@@ -64,10 +64,10 @@ release_install_dir_has_source_layout_evidence() {
 }
 
 # An interrupted clone can leave either a corrupt `.git` or working-tree
-# fragments without `.git`. Never auto-delete a non-empty directory: it may
-# contain operator material, and deletion is the kind of cleanup that must be
-# an explicit human decision. Detection exists only to replace the misleading
-# generic "not a checkout" error with exact safe remediation.
+# fragments without `.git`. The safe recovery primitive is quarantine, not
+# deletion: move the whole directory aside on the same filesystem, preserving
+# any operator material byte-for-byte, then build a fresh checkout. A move is
+# reversible; recursive deletion is not.
 release_install_dir_looks_like_failed_clone() {
   if [[ -e $OPENFLARE_INSTALL_DIR/.git || -L $OPENFLARE_INSTALL_DIR/.git ]]; then
     ! git -C "$OPENFLARE_INSTALL_DIR" rev-parse --show-toplevel >/dev/null 2>&1
@@ -76,13 +76,33 @@ release_install_dir_looks_like_failed_clone() {
   release_install_dir_has_source_layout_evidence
 }
 
-release_fail_if_incomplete_clone_or_die() {
+release_quarantine_incomplete_clone_or_die() {
+  local parent base stamp quarantine serial
   [[ -d $OPENFLARE_INSTALL_DIR ]] || return 0
   checkout_directory_is_empty "$OPENFLARE_INSTALL_DIR" && return 0
   release_install_dir_looks_like_failed_clone || return 0
 
-  die_input 'E_CHECKOUT_INCOMPLETE' \
-    "$OPENFLARE_INSTALL_DIR is non-empty but is not a usable git checkout; its shape is consistent with an interrupted or corrupt clone. The installer will not delete a non-empty directory automatically: inspect it, preserve anything you need, then move/remove the directory yourself (or repair it into a clean checkout of the configured release repository) and rerun the installer"
+  parent=${OPENFLARE_INSTALL_DIR%/*}
+  [[ -n $parent ]] || parent=/
+  base=${OPENFLARE_INSTALL_DIR##*/}
+  stamp=$(date -u +%Y%m%d%H%M%S 2>/dev/null || printf 'unknown-time')
+  quarantine="$parent/.${base}.incomplete-clone.$stamp.$$"
+  serial=0
+  while [[ -e $quarantine || -L $quarantine ]]; do
+    serial=$((serial + 1))
+    quarantine="$parent/.${base}.incomplete-clone.$stamp.$$_$serial"
+  done
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would move interrupted clone $OPENFLARE_INSTALL_DIR aside to $quarantine and clone fresh"
+    return 0
+  fi
+
+  if ! mv -- "$OPENFLARE_INSTALL_DIR" "$quarantine" 2>/dev/null; then
+    die_input 'E_CHECKOUT_INCOMPLETE' \
+      "$OPENFLARE_INSTALL_DIR is non-empty but is not a usable git checkout; its shape is consistent with an interrupted or corrupt clone. Automatic non-destructive quarantine to $quarantine failed (is the directory a mount point or busy?). Inspect it, preserve anything you need, then move/remove the directory yourself and rerun the installer"
+  fi
+  log_warn "moved interrupted/corrupt clone aside: $OPENFLARE_INSTALL_DIR -> $quarantine (contents preserved; inspect and remove the quarantine when no longer needed)"
 }
 
 release_verify_top_level_or_die() {
@@ -175,20 +195,61 @@ release_checkout_exact_tag_or_die() {
     die_unavailable 'E_CHECKOUT' "checkout HEAD does not equal $OPENFLARE_VERSION"
 }
 
+release_remove_clone_staging_or_die() {
+  local staging=$1 parent=$2 base=$3
+  local expected_prefix="$parent/.${base}.clone."
+  [[ -n $staging && $staging == "$expected_prefix"* ]] || \
+    die_unavailable 'E_CHECKOUT' "internal error: refusing to remove unexpected clone staging path: $staging"
+  rm -rf -- "$staging" 2>/dev/null || \
+    die_unavailable 'E_CHECKOUT' "unable to remove failed clone staging directory: $staging"
+}
+
+# Clone into a private sibling first and publish only after git proves the
+# result is a checkout. A network/control-C failure can then never poison the
+# configured install path: the staging path is installer-created, uniquely
+# named, mode 0700, and safe to remove. Power loss may leave that hidden
+# staging directory behind, but it does not occupy or corrupt the install path.
 release_clone_initial_checkout_or_die() {
-  local parent
+  local parent base staging err
   parent=${OPENFLARE_INSTALL_DIR%/*}
   [[ -n $parent ]] || parent=/
+  base=${OPENFLARE_INSTALL_DIR##*/}
   if [[ ! -d $parent ]]; then
     mkdir -p -- "$parent" || die_unavailable 'E_CHECKOUT' "unable to create parent directory: $parent"
   fi
 
-  local err
+  staging=$(mktemp -d "$parent/.${base}.clone.XXXXXX" 2>/dev/null) || \
+    die_unavailable 'E_CHECKOUT' "unable to create private clone staging directory below $parent"
+  chmod 0700 "$staging" 2>/dev/null || true
   err="$INSTALLER_TMPDIR/git-clone.err"
-  if ! git clone --no-checkout --filter=blob:none "$OPENFLARE_REPO_URL" "$OPENFLARE_INSTALL_DIR" \
+  if ! git clone --no-checkout --filter=blob:none "$OPENFLARE_REPO_URL" "$staging" \
     >"$INSTALLER_TMPDIR/git-clone.out" 2>"$err"; then
+    release_remove_clone_staging_or_die "$staging" "$parent" "$base"
     print_file_tail_sanitized "$err" 60 >&2
     die_unavailable 'E_CHECKOUT' "unable to clone release repository into $OPENFLARE_INSTALL_DIR"
+  fi
+  if ! git -C "$staging" rev-parse --show-toplevel >/dev/null 2>&1; then
+    release_remove_clone_staging_or_die "$staging" "$parent" "$base"
+    die_unavailable 'E_CHECKOUT' 'clone exited successfully but did not produce a usable git checkout'
+  fi
+
+  # The target either did not exist or was an empty directory when this flow
+  # started. Recheck before publish: rmdir is safe because it can only remove
+  # a still-empty directory; a racy non-empty target fails instead of being
+  # overwritten. A publish failure removes only our own staging directory.
+  if [[ -e $OPENFLARE_INSTALL_DIR || -L $OPENFLARE_INSTALL_DIR ]]; then
+    if [[ -d $OPENFLARE_INSTALL_DIR && ! -L $OPENFLARE_INSTALL_DIR ]] && \
+       checkout_directory_is_empty "$OPENFLARE_INSTALL_DIR" && \
+       rmdir -- "$OPENFLARE_INSTALL_DIR" 2>/dev/null; then
+      :
+    else
+      release_remove_clone_staging_or_die "$staging" "$parent" "$base"
+      die_input 'E_CHECKOUT_REPO' "$OPENFLARE_INSTALL_DIR changed while the release clone was being prepared; refusing to overwrite it"
+    fi
+  fi
+  if ! mv -- "$staging" "$OPENFLARE_INSTALL_DIR" 2>/dev/null; then
+    release_remove_clone_staging_or_die "$staging" "$parent" "$base"
+    die_unavailable 'E_CHECKOUT' "unable to publish completed clone staging directory to $OPENFLARE_INSTALL_DIR"
   fi
 }
 
@@ -254,7 +315,7 @@ ensure_exact_release_checkout() {
   validate_repo_url_or_die "$OPENFLARE_REPO_URL"
   release_print_plan
 
-  release_fail_if_incomplete_clone_or_die
+  release_quarantine_incomplete_clone_or_die
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     log_info "dry-run: would ensure $OPENFLARE_INSTALL_DIR is exactly $OPENFLARE_VERSION"

@@ -72,6 +72,19 @@ restore.sh 按文件头（`age-encryption.org/v1`）而不是文件名判断是�
 
 restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状态 → 单起 postgres → pg_restore → 重建 bundle/asset 卷 → 起全栈。脚本拒绝覆盖非空安装目录。恢复后需验证：console 登录、cell 重连（签名密钥随备份恢复，cell 无需重新登记）、手动触发一次新备份。
 
+## 数据库卷 / 配置根目录不一致
+
+`state/.env` 中的 `POSTGRES_PASSWORD` 与 postgres 数据卷是同一组状态：postgres 只在**第一次初始化空卷**时读取该密码，之后重装或重启都不会按新密码更新数据库角色。若配置根目录丢失但已初始化的 `openflare-all-in-one_plane-db` 卷仍存在，直接重新安装会生成一个数据库永远不会接受的新密码。安装器会检查 Docker 报告的卷挂载点中的 `PG_VERSION`：可验证为空的首装卷仍允许使用；已初始化卷在写出替代状态前以 `E_POSTGRES_VOLUME_ORPHAN` 失败关闭，无法判断时以 `E_POSTGRES_VOLUME_UNKNOWN` 失败关闭。它不会自动轮换数据库密码，也不会删除数据卷。
+
+推荐顺序：
+
+1. 有备份时使用 `scripts/restore.sh` 恢复；备份同时包含安装器状态、数据库 dump 和 bundle/asset 内容。
+2. 若离线保存了原始 `.env` / `secrets/`，按原绝对路径恢复后再运行安装器。
+3. 若确知数据库密码，手工创建配置根目录和 `.env` 并写入精确的 `POSTGRES_PASSWORD=...` 后再运行安装器。若不知道但数据重要，可参考 `docs/operations.md#disaster-recovery` 的离线 postgres 角色密码重置流程；这属于灾备操作，不会找回其他 installer secret。
+4. 若数据库可丢弃，先停止 `openflare-all-in-one` compose 项目，再显式执行 `docker volume rm openflare-all-in-one_plane-db`。bundle/asset 卷与 postgres 认证无关，除非确实要清空全部数据，否则不要删除。
+
+同时注意：配置根目录必须是专用目录。安装器和 updater reconcile 只对自己新建目录执行 chmod；对已存在目录只验证“真实目录、非 symlink、属主正确、权限精确匹配”，绝不把 `/var/lib`、`/etc` 这类共享系统目录 chmod 成 installer 权限。
+
 ## 关键边界
 
 - **保留裁剪同时删除文件和行**——备份历史 exactly 等于现存恢复点集合

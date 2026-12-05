@@ -70,6 +70,8 @@ function makeFixture({
   const staticConfig = join(configRoot, 'config', 'traefik.yml')
   const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
   mkdirSync(join(configRoot, 'secrets'), { recursive: true })
+  chmodSync(configRoot, 0o700)
+  chmodSync(join(configRoot, 'secrets'), 0o700)
   for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token', 'database_url']) {
     writeFileSync(join(configRoot, 'secrets', name), `${name}-fixture`, { mode: 0o600 })
     chmodSync(join(configRoot, 'secrets', name), 0o600)
@@ -872,6 +874,8 @@ function contractFixture() {
   const dynamicDir = join(configRoot, 'config', 'traefik-dynamic')
   mkdirSync(dynamicDir, { recursive: true })
   mkdirSync(join(configRoot, 'secrets'), { recursive: true })
+  chmodSync(configRoot, 0o700)
+  chmodSync(join(configRoot, 'secrets'), 0o700)
   mkdirSync(dirname(envFile), { recursive: true })
   writeFileSync(staticConfig, 'entryPoints: {}\n')
   for (const name of ['cloudflare_zone_api_token', 'cloudflare_dns_api_token', 'database_url']) {
@@ -1311,6 +1315,19 @@ test('manifest covers exactly the secrets and secret files reconcile requires', 
   writeFileSync(dnsToken, 'dns-token', { mode: 0o600 })
   chmodSync(dnsToken, 0o600)
   ensureRequiredLayout(layoutInput)
+
+  const drifted = makeFixture()
+  chmodSync(drifted.configRoot, 0o755)
+  assert.throws(
+    () =>
+      ensureRequiredLayout({
+        configRoot: drifted.configRoot,
+        staticConfig: drifted.staticConfig,
+        dynamicDir: drifted.dynamicDir,
+      }),
+    /never chmods a pre-existing directory/
+  )
+  assert.equal(statSync(drifted.configRoot).mode & 0o777, 0o755)
 
   for (const path of ['secrets/cloudflare_zone_api_token', 'secrets/cloudflare_dns_api_token']) {
     const entry = manifest.requiredFiles.find((candidate) => candidate.path === path)

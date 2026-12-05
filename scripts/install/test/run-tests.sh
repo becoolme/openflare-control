@@ -367,7 +367,12 @@ test_gitdeploy_input_validation() {
   validate_input_configuration
 
   # Workspace exclusion follows the configured install/config paths, not the
-  # upstream default literals.
+  # upstream default literals. With custom install/config locations, the
+  # upstream-looking default-shaped path is therefore allowed; overlap with the
+  # configured custom paths is still rejected.
+  use_isolated_install_paths workspace-custom
+  OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=/opt/openflare/workspace
+  validate_input_configuration
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$OPENFLARE_INSTALL_DIR/workspace"
   expect_failure_with 'must stay outside the release checkout' validate_input_configuration || return 1
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$OPENFLARE_CONFIG_ROOT/workspace"
@@ -1033,6 +1038,7 @@ run_mocked_release_guard_configure_flow() {
     [[ -z ${RELEASE_GUARD_PREFLIGHT_MARKER:-} ]] || : >"$RELEASE_GUARD_PREFLIGHT_MARKER"
   }
   preflight_all() { :; }
+  postgres_volume_recovery_guard_or_die() { :; }
   installer_updater_exclusion_check() { :; }
   detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
   cloudflare_validate_and_verify() { :; }
@@ -1276,6 +1282,7 @@ run_mocked_legacy_configure_migration() {
     fi
   }
   preflight_all() { :; }
+  postgres_volume_recovery_guard_or_die() { :; }
   installer_updater_exclusion_check() { :; }
   detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
   cloudflare_validate_and_verify() { :; }
@@ -2130,6 +2137,7 @@ test_integration_gap_fails_closed() {
 run_mocked_full_dry_run() {
   preflight_platform_gate() { :; }
   preflight_all() { :; }
+  postgres_volume_recovery_guard_or_die() { :; }
   installer_updater_exclusion_check() { :; }
   detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
   cloudflare_validate_and_verify() { :; }
@@ -3239,6 +3247,7 @@ run_mocked_updater_active_configure_flow() {
   command_exists() { [[ $1 == docker ]]; }
   preflight_platform_gate() { :; }
   preflight_all() { :; }
+  postgres_volume_recovery_guard_or_die() { :; }
   compose_container_for_service() {
     [[ $1 == updater ]] && printf 'updater-ctr\n' || printf '\n'
   }
@@ -3827,24 +3836,192 @@ test_exact_release_checkout() {
   git -C "$http_checkout" remote set-url origin ssh://git@git.example.com/becool/openflare-control.git
   release_verify_remote_or_die
 
-  # A source-shaped non-git directory is treated as interrupted-clone evidence
-  # and gets precise manual remediation; the installer never auto-deletes it.
+  # A source-shaped non-git directory is interrupted-clone evidence. It is
+  # quarantined (never deleted), then a fresh checkout is built at the real
+  # target. Operator material survives in the sibling quarantine directory.
+  OPENFLARE_REPO_URL=$remote
   local partial="$TEST_TMP/partial-clone"
   mkdir -p "$partial/scripts" "$partial/apps"
   printf 'compose\n' >"$partial/docker-compose.all-in-one.yml"
   printf 'operator-data\n' >"$partial/keep-me"
   OPENFLARE_INSTALL_DIR=$partial
-  expect_failure_with 'E_CHECKOUT_INCOMPLETE' ensure_exact_release_checkout || return 1
-  expect_failure_with 'move/remove the directory yourself' ensure_exact_release_checkout || return 1
-  assert_eq operator-data "$(cat "$partial/keep-me")" 'partial clone contents were not mutated' || return 1
+  ensure_exact_release_checkout
+  git -C "$partial" rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
+    test_fail 'interrupted clone was not rebuilt as a usable checkout'; return 1; }
+  local quarantine_count=0 quarantined='' candidate
+  for candidate in "$TEST_TMP/.partial-clone.incomplete-clone."*; do
+    [[ -d $candidate ]] || continue
+    if [[ -f $candidate/keep-me ]]; then
+      quarantined=$candidate
+      quarantine_count=$((quarantine_count + 1))
+    fi
+  done
+  assert_eq 1 "$quarantine_count" 'interrupted clone was quarantined exactly once' || return 1
+  assert_eq operator-data "$(cat "$quarantined/keep-me")" 'partial clone operator contents were preserved' || return 1
 
-  # A corrupt .git is the other interrupted-clone shape and must fail before
-  # any checkout mutation attempt.
+  # A corrupt .git is the other interrupted-clone shape and receives the same
+  # non-destructive quarantine-and-rebuild treatment.
   local corrupt="$TEST_TMP/corrupt-clone"
   mkdir -p "$corrupt/.git"
   printf 'corrupt\n' >"$corrupt/.git/HEAD"
   OPENFLARE_INSTALL_DIR=$corrupt
-  expect_failure_with 'E_CHECKOUT_INCOMPLETE' ensure_exact_release_checkout || return 1
+  ensure_exact_release_checkout
+  git -C "$corrupt" rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
+    test_fail 'corrupt clone was not rebuilt as a usable checkout'; return 1; }
+
+  # A failed initial clone cleans its private staging directory and leaves the
+  # configured target absent, so the retry starts from a publishable path.
+  local failed_target="$TEST_TMP/failed-target"
+  OPENFLARE_REPO_URL="$TEST_TMP/no-such-remote"
+  OPENFLARE_INSTALL_DIR=$failed_target
+  expect_failure_with 'unable to clone release repository' ensure_exact_release_checkout || return 1
+  [[ ! -e $failed_target && ! -L $failed_target ]] || {
+    test_fail 'failed clone poisoned the configured target path'
+    return 1
+  }
+  if compgen -G "$TEST_TMP/.failed-target.clone.*" >/dev/null; then
+    test_fail 'failed clone left private staging debris behind'
+    return 1
+  fi
+}
+
+
+test_config_root_exclusive_dir_contract() {
+  test_begin 'config layout validates existing directory owner/mode and never chmods shared pre-existing directories'
+  set_valid_inputs
+  use_isolated_install_paths config-contract
+  INSTALLER_DRY_RUN=0
+
+  prepare_config_layout
+  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT")" 'fresh config root mode' || return 1
+  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets")" 'fresh secrets directory mode' || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_CONFIG_ROOT/config")" 'fresh generated config directory mode' || return 1
+  assert_eq 700 "$(file_mode "$OPENFLARE_CONFIG_ROOT/acme-ca")" 'fresh ACME CA directory mode' || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_TRAEFIK_DYNAMIC_DIR")" 'fresh Traefik dynamic directory mode' || return 1
+  prepare_config_layout
+
+  use_isolated_install_paths shared-config-root
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  chmod 755 "$OPENFLARE_CONFIG_ROOT"
+  expect_failure_with 'must be mode 0700' prepare_config_layout || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_CONFIG_ROOT")" 'shared config-root mode was not chmodded' || return 1
+
+  use_isolated_install_paths drifted-secret-dir
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
+  chmod 700 "$OPENFLARE_CONFIG_ROOT"
+  chmod 755 "$OPENFLARE_CONFIG_ROOT/secrets"
+  expect_failure_with 'config secrets directory must be mode 0700' prepare_config_layout || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets")" 'drifted secrets directory mode was not chmodded' || return 1
+
+  # Ownership is independent evidence from mode. The mock is subshell-scoped
+  # through expect_failure_with and lets the no-root harness exercise the same
+  # rule production applies for root-owned directories.
+  use_isolated_install_paths owner-contract
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  chmod 700 "$OPENFLARE_CONFIG_ROOT"
+  owner_mismatch_validation() {
+    directory_owner_uid() { printf '999999\n'; }
+    validate_existing_exclusive_dir_or_die "$OPENFLARE_CONFIG_ROOT" 0700 'config root'
+  }
+  expect_failure_with 'E_CONFIG_OWNERSHIP' owner_mismatch_validation || return 1
+  expect_failure_with 'owner uid 999999' owner_mismatch_validation || return 1
+
+  use_isolated_install_paths workspace-contract
+  OPENFLARE_ENABLE_GIT_DEPLOY=1
+  OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE="$TEST_TMP/workspace-contract/workspace"
+  mkdir -p "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
+  chmod 755 "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
+  expect_failure_with 'git runner workspace must be mode 0700' prepare_git_runner_workspace || return 1
+  assert_eq 755 "$(file_mode "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE")" 'pre-existing workspace mode was not chmodded' || return 1
+  chmod 700 "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE"
+  prepare_git_runner_workspace
+  assert_eq 700 "$(file_mode "$OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE")" 'compliant pre-existing workspace accepted unchanged' || return 1
+
+  # Dry-run can inspect an existing path but must not create a missing one.
+  use_isolated_install_paths config-contract-dry
+  INSTALLER_DRY_RUN=1
+  prepare_config_layout
+  [[ ! -e $OPENFLARE_CONFIG_ROOT ]] || {
+    test_fail 'dry-run created config root during exclusive-directory validation'
+    return 1
+  }
+  INSTALLER_DRY_RUN=0
+  set_valid_inputs
+}
+
+postgres_guard_with_mock_volume() {
+  docker() { return 0; }
+  installer_controlled_docker() {
+    if [[ ${1:-} == volume && ${2:-} == ls ]]; then
+      printf 'openflare-all-in-one_plane-db\n'
+      return 0
+    fi
+    if [[ ${1:-} == volume && ${2:-} == inspect && -n ${POSTGRES_GUARD_MOUNTPOINT:-} ]]; then
+      printf '%s\n' "$POSTGRES_GUARD_MOUNTPOINT"
+      return 0
+    fi
+    return 1
+  }
+  postgres_volume_recovery_guard_or_die
+}
+
+test_postgres_volume_recovery_guard() {
+  test_begin 'orphaned postgres volume fails closed unless persisted recovery material exists'
+  set_valid_inputs
+  use_isolated_install_paths postgres-guard
+  INSTALLER_STAGE=install
+  INSTALLER_LEGACY_SECRET_POSTGRES_PASSWORD=''
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  chmod 700 "$OPENFLARE_CONFIG_ROOT"
+  rm -f -- "$OPENFLARE_ENV_FILE"
+  local initialized_volume="$TEST_TMP/postgres-volume-initialized"
+  local empty_volume="$TEST_TMP/postgres-volume-empty"
+  mkdir -p "$initialized_volume" "$empty_volume"
+  printf '16\n' >"$initialized_volume/PG_VERSION"
+  POSTGRES_GUARD_MOUNTPOINT=$initialized_volume
+
+  expect_failure_with 'E_POSTGRES_VOLUME_ORPHAN' postgres_guard_with_mock_volume || return 1
+  expect_failure_with 'docker volume rm openflare-all-in-one_plane-db' postgres_guard_with_mock_volume || return 1
+
+  # A verifiably empty volume is the safe first-install shape: postgres will
+  # initialize it with the password generated by this run.
+  POSTGRES_GUARD_MOUNTPOINT=$empty_volume
+  if ! postgres_guard_with_mock_volume 2>"$TEST_TMP/postgres-guard-empty.err"; then
+    test_fail "verifiably empty postgres volume blocked a fresh install: $(cat "$TEST_TMP/postgres-guard-empty.err")"
+    return 1
+  fi
+
+  # If the mountpoint cannot be inspected, the guard must admit uncertainty
+  # instead of silently treating the volume as safe.
+  POSTGRES_GUARD_MOUNTPOINT="$TEST_TMP/postgres-volume-missing"
+  expect_failure_with 'E_POSTGRES_VOLUME_UNKNOWN' postgres_guard_with_mock_volume || return 1
+  POSTGRES_GUARD_MOUNTPOINT=$initialized_volume
+
+  printf 'POSTGRES_PASSWORD=recovered-password\n' >"$OPENFLARE_ENV_FILE"
+  if ! postgres_guard_with_mock_volume 2>"$TEST_TMP/postgres-guard-env.err"; then
+    test_fail "persisted config-root password did not bypass the orphan guard: $(cat "$TEST_TMP/postgres-guard-env.err")"
+    return 1
+  fi
+
+  rm -f -- "$OPENFLARE_ENV_FILE"
+  INSTALLER_LEGACY_SECRET_POSTGRES_PASSWORD=legacy-password
+  if ! postgres_guard_with_mock_volume 2>"$TEST_TMP/postgres-guard-legacy.err"; then
+    test_fail "legacy recovered password did not bypass the orphan guard: $(cat "$TEST_TMP/postgres-guard-legacy.err")"
+    return 1
+  fi
+  INSTALLER_LEGACY_SECRET_POSTGRES_PASSWORD=''
+
+  # No volume means the first-install shape remains allowed even without an
+  # env password; postgres will initialize the fresh volume with generated state.
+  docker() { return 0; }
+  installer_controlled_docker() { return 1; }
+  if ! postgres_volume_recovery_guard_or_die 2>"$TEST_TMP/postgres-guard-none.err"; then
+    test_fail "absent postgres volume blocked a fresh install: $(cat "$TEST_TMP/postgres-guard-none.err")"
+    return 1
+  fi
+  POSTGRES_GUARD_MOUNTPOINT=''
+  unset -f docker installer_controlled_docker 2>/dev/null || true
+  set_valid_inputs
 }
 
 
@@ -4263,6 +4440,14 @@ test_install_lock_concurrency_and_stale_reclaim() {
   # process is foreign pid reuse rather than contention.
   assert_eq stale "$(installer_lock_pid_state garbage)" 'malformed pid is stale' || return 1
   assert_eq stale "$(installer_lock_pid_state 999999)" 'dead pid is stale' || return 1
+  installer_lock_process_args_are_installer bash scripts/install.sh --yes || {
+    test_fail 'bash scripts/install.sh argv was not recognized as installer'; return 1; }
+  installer_lock_process_args_are_installer /usr/bin/env bash /opt/openflare/scripts/install.sh || {
+    test_fail 'env bash install.sh argv was not recognized as installer'; return 1; }
+  if installer_lock_process_args_are_installer vim install.sh; then
+    test_fail 'editor argv containing install.sh was misclassified as installer'; return 1; fi
+  if installer_lock_process_args_are_installer bash -c install.sh; then
+    test_fail 'bash -c argv was misclassified as installer'; return 1; fi
   if [[ -r /proc/1/cmdline ]]; then
     sleep 20 & local foreign_pid=$!
     assert_eq foreign "$(installer_lock_pid_state "$foreign_pid")" 'sleep process is foreign' || return 1
@@ -4284,6 +4469,18 @@ test_install_lock_concurrency_and_stale_reclaim() {
     "$dir/install.sh" & local holder_pid=$!
     printf '%s\n' "$holder_pid" >"$OPENFLARE_CONFIG_ROOT/.install.lock"
     expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
+    if touch -d '10 minutes ago' "$OPENFLARE_CONFIG_ROOT/.install.lock" 2>/dev/null; then
+      assert_eq reused "$(installer_lock_pid_state "$holder_pid" "$OPENFLARE_CONFIG_ROOT/.install.lock")" 'backdated lock before installer-shaped pid is pid-reuse evidence' || {
+        kill "$holder_pid" 2>/dev/null || true
+        return 1
+      }
+      # Reuse evidence is fail-closed, not an automatic reclaim signal: clock
+      # correction or a copied lock can produce the same shape.
+      expect_failure_with 'predates installer-shaped pid' installer_acquire_install_lock || {
+        kill "$holder_pid" 2>/dev/null || true
+        return 1
+      }
+    fi
     kill "$holder_pid" 2>/dev/null || true
   else
     expect_failure_with 'E_INSTALL_LOCK' installer_acquire_install_lock || return 1
@@ -4378,6 +4575,8 @@ main() {
   test_installer_forces_deterministic_locale
   test_release_checkout_normalizes_permissions
   test_exact_release_checkout
+  test_config_root_exclusive_dir_contract
+  test_postgres_volume_recovery_guard
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
   ((TESTS_FAILED == 0))

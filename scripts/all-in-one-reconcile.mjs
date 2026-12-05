@@ -860,15 +860,50 @@ export function renderTraefikConfigurations({ repo, input }) {
   return { staticRendered, dynamicRendered, webhookRendered }
 }
 
+function validateExistingDirectory(path, mode) {
+  const info = lstatSync(path)
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    fail('E_RECONCILE_FILE', `required directory is not a real directory: ${path}`)
+  }
+  const expectedOwner = typeof process.getuid === 'function' ? process.getuid() : 0
+  if (info.uid !== expectedOwner) {
+    fail(
+      'E_RECONCILE_PATH',
+      `required directory must be owned by uid ${expectedOwner} when reusing an existing directory (owner uid ${info.uid}): ${path}`
+    )
+  }
+  const actualMode = info.mode & 0o777
+  if (actualMode !== mode) {
+    fail(
+      'E_RECONCILE_PATH',
+      `required directory must be mode ${mode.toString(8).padStart(4, '0')} when reusing an existing directory (mode ${actualMode.toString(8)}); fix it yourself — reconcile never chmods a pre-existing directory: ${path}`
+    )
+  }
+}
+
 function ensureDirectory(path, mode) {
   if (existsSync(path)) {
-    const info = lstatSync(path)
-    if (info.isSymbolicLink() || !info.isDirectory()) {
-      fail('E_RECONCILE_FILE', `required directory is not a real directory: ${path}`)
-    }
-  } else {
-    mkdirSync(path, { recursive: true, mode })
+    validateExistingDirectory(path, mode)
+    return
   }
+
+  // mkdir(recursive: true) treats an already-existing target as success, which
+  // would make a creation race indistinguishable from our own fresh mkdir and
+  // could lead to chmodding an operator directory. Create parents recursively,
+  // then use one non-recursive mkdir as the atomic create-or-validate boundary,
+  // mirroring the shell installer contract.
+  mkdirSync(dirname(path), { recursive: true })
+  try {
+    mkdirSync(path, { mode })
+  } catch (error) {
+    if (error && error.code === 'EEXIST') {
+      validateExistingDirectory(path, mode)
+      return
+    }
+    throw error
+  }
+  // mkdir mode is filtered through umask. Tightening a directory we just
+  // created is safe; only pre-existing operator paths are validate-only.
   chmodSync(path, mode)
 }
 

@@ -78,6 +78,114 @@ compose_command() {
   compose_controlled_docker "${cmd[@]}" "$@"
 }
 
+# Compose names the fixed project's database volume
+# openflare-all-in-one_plane-db. Query both the compose labels and the exact
+# fallback name: either one is proof that a pre-existing data volume will be
+# attached to the next postgres container.
+openflare_plane_db_volume_name() {
+  local exact='openflare-all-in-one_plane-db'
+  local names=''
+  command_exists docker || return 1
+  names=$(installer_controlled_docker volume ls \
+    --filter label=com.docker.compose.project=openflare-all-in-one \
+    --filter label=com.docker.compose.volume=plane-db \
+    --format '{{.Names}}' 2>/dev/null || true)
+  # Docker's volume list format uses Name (singular); accept Names as well so
+  # tests and future Docker output shapes do not silently blind the guard.
+  if [[ -z $names ]]; then
+    names=$(installer_controlled_docker volume ls \
+      --filter label=com.docker.compose.project=openflare-all-in-one \
+      --filter label=com.docker.compose.volume=plane-db \
+      --format '{{.Name}}' 2>/dev/null || true)
+  fi
+  if [[ -n $names ]]; then
+    printf '%s\n' "${names%%$'\n'*}"
+    return 0
+  fi
+  if installer_controlled_docker volume inspect "$exact" >/dev/null 2>&1; then
+    printf '%s\n' "$exact"
+    return 0
+  fi
+  return 1
+}
+
+# Return 0 only when the volume definitely contains postgres data (or
+# non-empty content postgres will refuse to initialize), 1 when it is
+# verifiably empty, and 2 when the state cannot honestly be determined.
+postgres_volume_has_initialized_database() {
+  local volume=$1
+  local mountpoint entries
+  mountpoint=$(installer_controlled_docker volume inspect --format '{{.Mountpoint}}' "$volume" 2>/dev/null) || \
+    return 2
+  mountpoint=${mountpoint%%$'\n'*}
+  [[ $mountpoint == /* && -d $mountpoint && ! -L $mountpoint ]] || return 2
+  if [[ -s $mountpoint/PG_VERSION ]]; then
+    return 0
+  fi
+  [[ -r $mountpoint && -x $mountpoint ]] || return 2
+  entries=$(find "$mountpoint" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) || \
+    return 2
+  if [[ -z $entries ]]; then
+    return 1
+  fi
+  # Non-empty without PG_VERSION is not safely initializable either: postgres
+  # initdb itself refuses a non-empty data directory. Treat it as occupied.
+  return 0
+}
+
+postgres_password_recovery_material_present() {
+  local rc
+  [[ -n ${INSTALLER_LEGACY_SECRET_POSTGRES_PASSWORD:-} ]] && return 0
+  [[ -f $OPENFLARE_ENV_FILE ]] || return 1
+  if dotenv_get "$OPENFLARE_ENV_FILE" POSTGRES_PASSWORD; then
+    [[ -n $DOTENV_VALUE ]]
+    return $?
+  else
+    rc=$?
+  fi
+  [[ $rc == 1 ]] || \
+    die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate active POSTGRES_PASSWORD entries"
+  return 1
+}
+
+# PostgreSQL initializes POSTGRES_PASSWORD only once. When the config root is
+# gone but the volume remains, generating a fresh password cannot ever repair
+# authentication: the database keeps the old credential and the entrypoint
+# silently skips initialization. Fail before writing replacement state. The
+# installer deliberately does not rotate the database password or remove the
+# volume; both are operator-visible disaster-recovery decisions.
+postgres_volume_recovery_guard_or_die() {
+  local volume
+  case ${INSTALLER_STAGE:-install} in
+    preflight|configure|install) ;;
+    *) return 0 ;;
+  esac
+  postgres_password_recovery_material_present && return 0
+  volume=$(openflare_plane_db_volume_name 2>/dev/null) || return 0
+  [[ -n $volume ]] || return 0
+
+  local state=2
+  if postgres_volume_has_initialized_database "$volume"; then
+    state=0
+  else
+    state=$?
+  fi
+  case $state in
+    1)
+      # A verifiably empty volume will be initialized with the password this
+      # installer is about to generate, so there is no auth deadlock.
+      return 0
+      ;;
+    2)
+      die_input 'E_POSTGRES_VOLUME_UNKNOWN' \
+        "postgres volume $volume exists, but the installer cannot determine whether it is initialized and no persisted POSTGRES_PASSWORD is available. Refusing to generate a credential that may strand the database. Inspect the volume mountpoint for PG_VERSION; restore/seed the original password, or stop the stack and remove the volume yourself with: docker volume rm $volume. See docs/operations.md#disaster-recovery"
+      ;;
+  esac
+
+  die_input 'E_POSTGRES_VOLUME_ORPHAN' \
+    "postgres volume $volume exists, but no persisted POSTGRES_PASSWORD is available in $OPENFLARE_ENV_FILE or the legacy checkout env. Reinstalling now would generate a new password that the existing database will never accept. Recovery is deliberate: preferred: restore the backup/config root containing the original .env (scripts/restore.sh for a backup archive); if you know or deliberately reset the database password, seed exactly POSTGRES_PASSWORD=<password> in $OPENFLARE_ENV_FILE and rerun; if the database is disposable, stop the OpenFlare containers and remove the volume yourself with: docker volume rm $volume. See docs/operations.md#disaster-recovery. The installer never rotates the database password or deletes the volume automatically"
+}
+
 compose_validate_static_or_die() {
   local out err images image found_plane=0
   out="$INSTALLER_TMPDIR/compose-config.yml"
