@@ -215,7 +215,15 @@ async function runAction(env, action, input) {
     if (action === "screenshot") {
       const options = input.screenshotOptions && typeof input.screenshotOptions === "object" ? input.screenshotOptions : {}
       const format = options.type === "jpeg" || options.format === "jpeg" ? "jpeg" : "png"
-      const params = { format, fromSurface: true, captureBeyondViewport: true }
+      // CDP captureBeyondViewport without an explicit clip captures the FULL
+      // document, not the viewport (this is the lever puppeteer's fullPage
+      // implementation relies on). Passing it unconditionally therefore makes
+      // every default screenshot content-height whenever the document
+      // overflows the viewport — diverging from puppeteer's viewport-clipped
+      // page.screenshot() contract. Reserve it for fullPage, where the
+      // explicit full-document clip (or the no-metrics fallback) needs it.
+      const fullPage = options.fullPage === true
+      const params = { format, fromSurface: true, captureBeyondViewport: fullPage }
       if (format === "jpeg" && options.quality !== undefined) {
         params.quality = Math.min(Math.max(Number(options.quality) || 80, 0), 100)
       }
@@ -226,7 +234,7 @@ async function runAction(env, action, input) {
           sessionId
         )
       }
-      if (options.fullPage === true) {
+      if (fullPage) {
         const metrics = await cdp.send("Page.getLayoutMetrics", {}, sessionId)
         const size = metrics.cssContentSize || metrics.contentSize
         if (size) {
