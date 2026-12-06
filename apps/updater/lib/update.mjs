@@ -34,7 +34,8 @@ import {
   validateComposeImageSupplyChain,
   verifyReleaseImageDigestEntries,
 } from './releaseImageDigests.mjs'
-import { execText, execToFile } from './proc.mjs'
+import { AGE_RECIPIENTS_ENV, parseAgeRecipients } from './ageRecipients.mjs'
+import { execText, execToAgeFile, execToFile } from './proc.mjs'
 import {
   evaluateReleaseRequirements,
   formatRequirementProblems,
@@ -508,6 +509,8 @@ export async function performUpdate(job, store, config) {
     configRoot: configuredConfigRoot,
     execTextImpl = execText,
     execToFileImpl = execToFile,
+    execToAgeFileImpl = execToAgeFile,
+    ageBin = process.env.OPENFLARE_UPDATER_AGE_BIN || 'age',
     fetchImpl = fetch,
     releaseImageDigestsUrlTemplate = process.env.OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE,
     hostname = process.env.HOSTNAME,
@@ -573,6 +576,7 @@ export async function performUpdate(job, store, config) {
   let rollbackState = null
   let pullOnlyImages = []
   let releaseDigestEvidence = null
+  let backupAgeRecipients = []
   const digestEvidence = {}
 
   const persistJobEvidence = async () => {
@@ -731,6 +735,16 @@ export async function performUpdate(job, store, config) {
     await assertExternalConfigLayout({ envFile, configRoot, repoDir: repo })
     validateDeclaredLocations({ envText, envFile, configRoot })
     await log(`preflight: authoritative env file ${envFile}; config root ${configRoot}`)
+
+    // The pre-upgrade dump is sealed to the same age recipients as the
+    // backup-runner's artifacts. A malformed list (or an identity pasted by
+    // mistake) fails here, before any mutation, rather than silently falling
+    // back to a plaintext dump.
+    try {
+      backupAgeRecipients = parseAgeRecipients(readEnvValue(envText, AGE_RECIPIENTS_ENV))
+    } catch (error) {
+      throw new UpdateFailed(step, error instanceof Error ? error.message : String(error))
+    }
 
     overlays = composeOverlaysForEnv(envText)
     const overlayProfiles = composeProfilesForOverlays(overlays)
@@ -986,19 +1000,48 @@ export async function performUpdate(job, store, config) {
 
     step = 'backup'
     await store.transition(job, 'RUNNING', step)
-    const backupFile = join(store.backupsDir, `${job.id}-postgres.sql`)
-    await log(`backup: dumping Postgres to updater volume (${backupFile})`)
-    await execToFileImpl(
-      'docker',
-      composeArgv(['exec', '-T', 'postgres', 'pg_dump', '-U', 'vrt', 'vrt_plane']),
-      backupFile,
-      { env: composeEnv, timeoutMs: PG_DUMP_TIMEOUT_MS }
+    // Automatic rollback never reads this dump (it restores images, the
+    // checkout and the env pin only); it is the manual data-recovery point.
+    // That is what makes it safe to seal it to the offline age identity: the
+    // updater never needs to decrypt it. With recipients configured pg_dump
+    // streams straight into age, so plaintext never lands on the volume.
+    const backupEncrypted = backupAgeRecipients.length > 0
+    const pgDumpArgv = composeArgv(['exec', '-T', 'postgres', 'pg_dump', '-U', 'vrt', 'vrt_plane'])
+    const backupFile = join(
+      store.backupsDir,
+      `${job.id}-postgres.sql${backupEncrypted ? '.age' : ''}`
     )
-    const backupStat = await stat(backupFile)
-    if (backupStat.size < 128) {
+    let dumpBytes
+    if (backupEncrypted) {
+      await log(
+        `backup: dumping Postgres through age (${backupAgeRecipients.length} recipient(s)) to updater volume (${backupFile})`
+      )
+      const result = await execToAgeFileImpl('docker', pgDumpArgv, backupFile, {
+        env: composeEnv,
+        timeoutMs: PG_DUMP_TIMEOUT_MS,
+        recipients: backupAgeRecipients,
+        ageBin,
+      })
+      dumpBytes = result?.bytes ?? 0
+    } else {
+      await log(
+        `backup: WARNING ${AGE_RECIPIENTS_ENV} is not set; writing an unencrypted (0600) dump to updater volume (${backupFile})`
+      )
+      await execToFileImpl('docker', pgDumpArgv, backupFile, {
+        env: composeEnv,
+        timeoutMs: PG_DUMP_TIMEOUT_MS,
+      })
+      dumpBytes = (await stat(backupFile)).size
+    }
+    if (dumpBytes < 128) {
       throw new UpdateFailed(step, 'Postgres backup is unexpectedly small; aborting before update')
     }
-    await log(`backup: wrote ${backupStat.size} bytes`)
+    const backupStat = await stat(backupFile)
+    await log(
+      backupEncrypted
+        ? `backup: wrote ${backupStat.size} encrypted bytes (${dumpBytes} bytes of dump)`
+        : `backup: wrote ${backupStat.size} bytes`
+    )
 
     step = 'checkout'
     await store.transition(job, 'RUNNING', step)
@@ -1221,6 +1264,7 @@ export async function performUpdate(job, store, config) {
     await store.transition(job, 'SUCCEEDED', 'done', {
       result: {
         backupFile,
+        backupEncrypted,
         updatedServices: updateServices,
         pulledServices: pullServices,
         verifiedServices: rollout.verifiedServices,

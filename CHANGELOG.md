@@ -4,6 +4,14 @@
 
 ### Security
 
+- The updater's pre-upgrade Postgres dump is now sealed with age when
+  `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set: `pg_dump` streams straight into
+  `age` and lands as `<job>-postgres.sql.age` (0600) in the updater volume, so
+  no plaintext dump touches disk. Invalid recipients or an age failure stop
+  the upgrade before any mutation instead of falling back to plaintext.
+  Automatic rollback never reads the dump, so the identity stays offline.
+  Without recipients the dump stays plaintext (0600) and the job log warns.
+
 - Meter ingest checks worker ownership: a usage entry is kept only when the
   reporting cell owned the worker for the whole batch window. Ownership comes
   from the new append-only `plane_worker_placements` table, maintained by

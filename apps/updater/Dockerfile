@@ -14,7 +14,9 @@ LABEL org.opencontainers.image.title="openflare-updater" \
       org.opencontainers.image.source="https://github.com/becoolme/openflare-control" \
       openflare.contract_rev="${OPENFLARE_CONTRACT_REV}"
 
-RUN apk add --no-cache git
+# age seals the pre-upgrade pg_dump to OPENFLARE_BACKUP_AGE_RECIPIENTS (public
+# keys only; the identity stays offline and is never needed by the updater).
+RUN apk add --no-cache git age
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 
