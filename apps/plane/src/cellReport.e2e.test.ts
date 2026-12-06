@@ -108,6 +108,36 @@ maybe('cell report e2e', () => {
     const d1Key = Object.keys(report.resources.d1)[0]!
     report.resources.d1[databaseId] = report.resources.d1[d1Key]
     delete report.resources.d1[d1Key]
+    const minute = Math.floor(now / 60_000) * 60_000
+    report.resources.d1[databaseId].queryShapes = {
+      captureEnabled: true,
+      enabledUntilMs: now + 180_000,
+      intervalMs: 60_000,
+      buckets: [
+        {
+          bucketStartMs: minute,
+          complete: false,
+          droppedShapes: 0,
+          shapes: [
+            {
+              shape: 'SELECT * FROM t WHERE id IN (?)',
+              source: 'console',
+              count: 2,
+              errors: 0,
+              rowsRead: 8,
+              rowsWritten: 0,
+              totalSeconds: 0.006,
+              maxSeconds: 0.004,
+              lastSeenMs: now,
+              latencyBuckets: [
+                { le: 0.005, count: 2 },
+                { le: 0.05, count: 2 },
+              ],
+            },
+          ],
+        },
+      ],
+    }
     const queueKey = Object.keys(report.resources.queues)[0]!
     report.resources.queues[queueId] = report.resources.queues[queueKey]
     delete report.resources.queues[queueKey]
@@ -190,6 +220,30 @@ maybe('cell report e2e', () => {
     const d1 = await call('POST', `${base}/d1/databases`, { teamId: team, name: 'main' })
     expect(d1.status).toBe(201)
     databaseId = d1.body.data.database.database_id
+    // Bind the database in the active version so the insights toggle must
+    // propagate through signed desired state (not a side channel).
+    expect(
+      (
+        await call('POST', `${base}/teams/${team}/workers/${worker}/versions`, {
+          versionId: `insights-${suffix}`,
+          bundleSha256: digestA,
+          bundleBytes: bundleA.byteLength,
+          vars: {},
+          bindings: [{ type: 'D1', name: 'DB', resourceId: databaseId }],
+          queueConsumers: [{ queueId, queueName: 'jobs', maxBatchSize: 10 }],
+          exportedClassNames: ['MyDO'],
+        })
+      ).status
+    ).toBe(201)
+    expect(
+      (
+        await call(
+          'POST',
+          `${base}/teams/${team}/workers/${worker}/versions/insights-${suffix}/activate`,
+          {}
+        )
+      ).status
+    ).toBe(200)
     // A pending migration is real control-plane state (not in the report).
     expect(
       (
@@ -264,6 +318,51 @@ maybe('cell report e2e', () => {
     expect(snapshot.rows[0]?.sampled_at.getTime()).toBe(report.resources.sampledAtMs)
     expect(Object.keys(snapshot.rows[0]?.payload.d1)).toEqual([databaseId])
     expect(metricsStore.latestTs('worker', { cell, worker_id: workerId })).toBe(report.sampledAtMs)
+
+    // Query Insights buckets are ingested once and retried upserts do not double-count.
+    const shapeRows = await pool.query(
+      `select count(*)::int as n, max(count)::int as max_count
+         from plane_d1_query_shape_buckets where cell_id=$1 and database_id=$2`,
+      [cell, databaseId]
+    )
+    expect(shapeRows.rows[0]).toMatchObject({ n: 1, max_count: 2 })
+    const beforeToggle = await call('GET', `${base}/d1/databases/${databaseId}/insights?window=1h`)
+    expect(beforeToggle.status).toBe(200)
+    expect(beforeToggle.body.data.enabled).toBe(false)
+    expect(beforeToggle.body.data.queries).toEqual([
+      expect.objectContaining({
+        shape: 'SELECT * FROM t WHERE id IN (?)',
+        source: 'console',
+        count: 2,
+        rowsRead: 8,
+        avgDurationMs: 3,
+        p99Ms: 5,
+      }),
+    ])
+    expect(beforeToggle.body.data.partial).toBe(true)
+    const toggle = await call('PUT', `${base}/d1/databases/${databaseId}/insights/settings`, {
+      enabled: true,
+    })
+    expect(toggle.status).toBe(200)
+    expect(toggle.body.data.enabled).toBe(true)
+    const publication = await pool.query(
+      'select envelope from plane_publications where cell_id=$1 order by revision desc limit 1',
+      [cell]
+    )
+    const payloadText = JSON.stringify(publication.rows[0]?.envelope?.payload ?? {})
+    expect(payloadText).toContain('"queryInsights":true')
+    expect(payloadText).toContain(databaseId)
+    const afterToggle = await call(
+      'GET',
+      `${base}/d1/databases/${databaseId}/insights?window=1h&source=console&sort=rows_read`
+    )
+    expect(afterToggle.body.data.enabled).toBe(true)
+    expect(afterToggle.body.data.queries).toHaveLength(1)
+    const filteredOut = await call(
+      'GET',
+      `${base}/d1/databases/${databaseId}/insights?window=1h&source=worker`
+    )
+    expect(filteredOut.body.data.queries).toEqual([])
 
     // Cell metrics: deltas + CPU + cold starts + latency.
     const metrics = await call('GET', `${base}/metrics`)

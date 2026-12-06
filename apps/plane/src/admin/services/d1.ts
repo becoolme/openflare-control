@@ -18,6 +18,7 @@ import {
 import { filterOpsForApiKey } from '../apiKeys.js'
 import { enqueueOfSqlDrop } from './ofSqlDrop.js'
 import { orderD1MigrationRows } from './d1MigrationOrder.js'
+import { mutateCellAndPublish } from '../../publish.js'
 
 // Submission order is significant: reordering the same migrations is a different op.
 function migrationSetDigest(
@@ -151,6 +152,142 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         { data: { opId: op.opId, seq: op.seq, channel: 'cell', status: 'PURGE_PENDING' } },
         202
       )
+    })
+  })
+
+  app.put('/api/v1/cells/:cellId/d1/databases/:databaseId/insights/settings', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = parse(databaseId, c.req.param('databaseId'))
+    const body = parse(z.object({ enabled: z.boolean() }).strict(), await readJson(c))
+    const { revision } = await mutateCellAndPublish(
+      deps,
+      { cellId: cell, cause: 'CONFIG' },
+      async (client) => {
+        const updated = await client.query(
+          `update plane_d1_databases set query_insights=$3
+            where database_id=$1 and cluster_id=$2 returning database_id`,
+          [id, cell, body.enabled]
+        )
+        if (updated.rowCount === 0) throw new OfControlError(404, 'D1 database not found')
+        return true
+      }
+    )
+    return c.json({
+      data: {
+        enabled: body.enabled,
+        revision,
+        propagation: revision === null ? 'unpublished-signing-unavailable' : 'signed-desired',
+        note: body.enabled
+          ? 'shape capture starts after the cell applies the new desired revision; existing past traffic is never retroactively captured'
+          : 'renewal stops after the cell applies the new desired revision; runtime capture expires within minutes',
+      },
+    })
+  })
+
+  app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/insights', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = parse(databaseId, c.req.param('databaseId'))
+    const query = parse(
+      z
+        .object({
+          window: z.enum(['1h', '24h', '7d']).default('24h'),
+          sort: z.enum(['duration', 'rows_read', 'count', 'rows_written']).default('duration'),
+          limit: z.coerce.number().int().min(1).max(100).default(50),
+          source: z.enum(['worker', 'console', 'migration', 'internal', 'unknown']).optional(),
+        })
+        .strict(),
+      c.req.query()
+    )
+    const [database] = await rows(
+      deps,
+      'select query_insights from plane_d1_databases where database_id=$1 and cluster_id=$2',
+      [id, cell]
+    )
+    if (!database) throw new OfControlError(404, 'D1 database not found')
+    const windowMs = { '1h': 3_600_000, '24h': 86_400_000, '7d': 604_800_000 }[query.window]
+    const since = Date.now() - windowMs
+    const sortSql = {
+      duration: 'total_seconds',
+      rows_read: 'rows_read',
+      count: 'count',
+      rows_written: 'rows_written',
+    }[query.sort]
+    const list = await rows(
+      deps,
+      `select b.query_hash, b.source, s.shape,
+              sum(b.count)::bigint as count, sum(b.errors)::bigint as errors,
+              sum(b.rows_read)::bigint as rows_read, sum(b.rows_written)::bigint as rows_written,
+              sum(b.total_seconds)::double precision as total_seconds,
+              max(b.max_seconds)::double precision as max_seconds,
+              max(b.last_seen_ms)::bigint as last_seen_ms,
+              sum(b.dropped_shapes)::bigint as dropped_shapes,
+              bool_or(not b.complete) as partial,
+              jsonb_agg(b.latency_buckets) as latency_bucket_sets
+         from plane_d1_query_shape_buckets b
+         join plane_d1_query_shapes s on s.database_id=b.database_id and s.query_hash=b.query_hash
+        where b.cell_id=$1 and b.database_id=$2 and b.bucket_start_ms >= $3
+          and ($4::text is null or b.source=$4)
+        group by b.query_hash,b.source,s.shape
+        order by ${sortSql} desc, b.query_hash asc
+        limit $5`,
+      [cell, id, since, query.source ?? null, query.limit]
+    )
+    const insights = list.map((row) => {
+      const totals = new Map<number, number>()
+      for (const setValue of row.latency_bucket_sets as unknown[]) {
+        if (!Array.isArray(setValue)) continue
+        for (const entry of setValue) {
+          if (!entry || typeof entry !== 'object') continue
+          const le = Number((entry as { le?: unknown }).le)
+          const count = Number((entry as { count?: unknown }).count)
+          if (Number.isFinite(le) && Number.isFinite(count)) {
+            totals.set(le, (totals.get(le) ?? 0) + count)
+          }
+        }
+      }
+      const count = Number(row.count)
+      const errors = Number(row.errors)
+      const successCount = Math.max(0, count - errors)
+      const target = Math.ceil(successCount * 0.99)
+      let p99Ms: number | null = null
+      if (target > 0) {
+        for (const le of [...totals.keys()].sort((a, b) => a - b)) {
+          if ((totals.get(le) ?? 0) >= target) {
+            p99Ms = le * 1000
+            break
+          }
+        }
+      }
+      const totalSeconds = Number(row.total_seconds)
+      return {
+        queryHash: String(row.query_hash),
+        source: String(row.source),
+        shape: String(row.shape),
+        count,
+        errors,
+        rowsRead: Number(row.rows_read),
+        rowsWritten: Number(row.rows_written),
+        totalDurationMs: totalSeconds * 1000,
+        // Error observations carry no latency sample (the statement did not
+        // complete), so the mean is over completed statements only. Null is
+        // the honest "no successful samples" value, never a fabricated zero.
+        avgDurationMs: successCount > 0 ? (totalSeconds * 1000) / successCount : null,
+        p99Ms,
+        p99Approximate: true,
+        maxDurationMs: Number(row.max_seconds) * 1000,
+        lastSeenMs: Number(row.last_seen_ms),
+      }
+    })
+    return c.json({
+      data: {
+        enabled: database.query_insights === true,
+        window: query.window,
+        sort: query.sort,
+        approximate: list.some((row) => Number(row.dropped_shapes) > 0),
+        partial: list.some((row) => row.partial === true),
+        droppedStatements: list.reduce((sum, row) => sum + Number(row.dropped_shapes), 0),
+        queries: insights,
+      },
     })
   })
 

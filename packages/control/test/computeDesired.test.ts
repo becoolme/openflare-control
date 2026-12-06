@@ -52,6 +52,26 @@ describe('compute.desired builder', () => {
     expect(tenants[0]!.workers[1]!.bindings).toHaveLength(1)
   })
 
+  it('emits D1 queryInsights only when the control-plane row opted in', () => {
+    const databaseId = 'a'.repeat(26)
+    const base = {
+      name: 'DB',
+      type: 'D1' as const,
+      resourceId: databaseId,
+      permissionRead: true,
+      permissionWrite: true,
+    }
+    const opted = build([view({ bindings: [{ ...base, queryInsights: true }] })])
+    const binding = opted.payload.tenants[0]!.workers[0]!.bindings[0] as Record<string, unknown>
+    expect(binding).toMatchObject({ type: 'd1', databaseId, queryInsights: true })
+    const plain = build([view({ bindings: [base] })])
+    const plainBinding = plain.payload.tenants[0]!.workers[0]!.bindings[0] as Record<
+      string,
+      unknown
+    >
+    expect('queryInsights' in plainBinding).toBe(false)
+  })
+
   it('is byte-stable for the same input (the signer canonicalizes it once)', () => {
     const a = build([view()])
     const b = build([view()])

@@ -117,6 +117,39 @@ const d1QuerySchema = z
   })
   .strict()
 
+const d1QueryShapeSchema = z
+  .object({
+    shape: z.string().min(1).max(256),
+    source: z.enum(['worker', 'console', 'migration', 'internal', 'unknown']),
+    count,
+    errors: count,
+    rowsRead: count,
+    rowsWritten: count,
+    totalSeconds: z.number().min(0),
+    maxSeconds: z.number().min(0),
+    lastSeenMs: count,
+    latencyBuckets: z.array(z.object({ le: z.number().finite(), count }).strict()).max(32),
+  })
+  .strict()
+
+const d1QueryShapeBucketSchema = z
+  .object({
+    bucketStartMs: count,
+    complete: z.boolean(),
+    droppedShapes: count,
+    shapes: z.array(d1QueryShapeSchema).max(512),
+  })
+  .strict()
+
+const d1QueryShapesSchema = z
+  .object({
+    captureEnabled: z.boolean(),
+    enabledUntilMs: count.optional(),
+    intervalMs: count,
+    buckets: z.array(d1QueryShapeBucketSchema).max(4),
+  })
+  .strict()
+
 const d1StatsSchema = z
   .object({
     sizeBytes: count,
@@ -129,6 +162,9 @@ const d1StatsSchema = z
     // Absent on data planes too old to count queries — distinct from
     // present-and-zero, which means observed-but-idle traffic.
     queries: d1QuerySchema.optional(),
+    // Explicitly opted-in literal-free minute buckets. Absent means capture
+    // disabled/not renewed or a pre-insights data plane, never zero traffic.
+    queryShapes: d1QueryShapesSchema.optional(),
   })
   .strict()
 

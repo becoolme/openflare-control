@@ -1771,15 +1771,16 @@ class PlaneCellTx {
         envKeys.set(wid, entry)
       }
     }
-    const d1Writers = new Map<string, { epoch: number; addr: string | null }>()
+    const d1Writers = new Map<string, { epoch: number; addr: string | null; insights: boolean }>()
     const d1Rows = await this.rows(
-      `select database_id, writer_epoch, writer_addr from plane_d1_databases where cluster_id=$1`,
+      `select database_id, writer_epoch, writer_addr, query_insights from plane_d1_databases where cluster_id=$1`,
       [this.clusterId]
     )
     for (const row of d1Rows) {
       d1Writers.set(String(row.database_id), {
         epoch: Number(row.writer_epoch ?? 1),
         addr: row.writer_addr == null ? null : String(row.writer_addr),
+        insights: row.query_insights === true,
       })
     }
     // SERVICE bindings to a same-environment standalone container become
@@ -1830,6 +1831,7 @@ class PlaneCellTx {
           ...binding,
           epoch: writer.epoch,
           ...(writer.addr ? { writerAddr: writer.addr } : {}),
+          ...(writer.insights ? { queryInsights: true } : {}),
         }
       })
     const out: OfCellWorkerView[] = []

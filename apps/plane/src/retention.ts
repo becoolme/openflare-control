@@ -138,6 +138,23 @@ export async function pruneAuditEvents(pool: Pool, days: number): Promise<number
 }
 
 /** Delete rows outside the configured windows. Pending ops are never touched. */
+/** Query Insights is operationally useful for the 7d product window. Keep a
+ * one-day finalization/clock-skew margin, then delete minute rows and orphan
+ * shape text independently of the ops-log retention setting. */
+export async function pruneD1QueryInsights(pool: Pool): Promise<void> {
+  await pool.query(
+    `delete from plane_d1_query_shape_buckets
+      where bucket_start_ms < floor(extract(epoch from now() - interval '8 days') * 1000)::bigint`
+  )
+  await pool.query(
+    `delete from plane_d1_query_shapes s
+      where not exists (
+        select 1 from plane_d1_query_shape_buckets b
+         where b.database_id=s.database_id and b.query_hash=s.query_hash
+      )`
+  )
+}
+
 export async function pruneRetention(
   pool: Pool,
   store: OfControlStore,
@@ -146,6 +163,7 @@ export async function pruneRetention(
   browserArtifacts?: BrowserRunArtifactStore
 ): Promise<RetentionReport> {
   await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
+  await pruneD1QueryInsights(pool)
   // OAuth rows are useful audit state after expiry/revocation, but the sealed
   // delegated management credential is not. Clear it independently of the
   // configured retention windows; grant rows themselves remain inspectable.

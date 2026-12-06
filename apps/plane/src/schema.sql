@@ -774,6 +774,42 @@ alter table plane_d1_databases
   add column if not exists writer_lsn bigint;
 alter table plane_d1_databases
   add column if not exists writer_updated_at timestamptz;
+alter table plane_d1_databases
+  add column if not exists query_insights boolean not null default false;
+
+-- D1 Query Insights. Normalized shape text is literal-free but schema-
+-- revealing, so rows exist only for databases whose operator explicitly
+-- enabled query_insights. Shape text is stored once per database/hash;
+-- minute buckets are idempotently upserted by their runtime bucket start.
+create table if not exists plane_d1_query_shapes (
+  database_id text not null references plane_d1_databases(database_id) on delete cascade,
+  query_hash text not null,
+  shape text not null,
+  first_seen_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  primary key (database_id, query_hash)
+);
+create table if not exists plane_d1_query_shape_buckets (
+  cell_id text not null,
+  database_id text not null,
+  query_hash text not null,
+  source text not null,
+  bucket_start_ms bigint not null,
+  count bigint not null,
+  errors bigint not null,
+  rows_read bigint not null,
+  rows_written bigint not null,
+  total_seconds double precision not null,
+  max_seconds double precision not null,
+  last_seen_ms bigint not null,
+  latency_buckets jsonb not null,
+  complete boolean not null,
+  dropped_shapes bigint not null default 0,
+  updated_at timestamptz not null default now(),
+  primary key (cell_id, database_id, query_hash, source, bucket_start_ms)
+);
+create index if not exists plane_d1_query_shape_buckets_lookup
+  on plane_d1_query_shape_buckets (cell_id, database_id, bucket_start_ms);
 
 -- Latest cell-reported DO alarm index snapshot (console visibility).
 create table if not exists plane_cell_alarm_snapshots (

@@ -1,4 +1,5 @@
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
+import { createHash } from 'node:crypto'
 import { OfControlError } from 'openflare-control'
 import type { CellReport, CellReportResources } from './cellReport.js'
 import { ingestCellReport } from './metrics/ingest.js'
@@ -79,6 +80,66 @@ export function observations(resources: CellReportResources): Observation[] {
   return result.filter((row) => Number.isFinite(new Date(row.ms).getTime()))
 }
 
+function queryHash(shape: string): string {
+  return createHash('sha256').update(shape).digest('hex')
+}
+
+/** Idempotently store the explicit opt-in minute buckets. Runtime buckets are
+ * cumulative within their minute and keyed by UTC bucket start, so retries or
+ * overlapping current-minute samples upsert the newest version of the same
+ * bucket rather than double-counting. */
+async function storeD1QueryShapes(
+  client: PoolClient,
+  cellId: string,
+  resources: CellReportResources
+): Promise<void> {
+  for (const [databaseId, stats] of Object.entries(resources.d1)) {
+    const capture = stats.queryShapes
+    if (!capture?.captureEnabled) continue
+    for (const bucket of capture.buckets) {
+      for (const shape of bucket.shapes) {
+        const hash = queryHash(shape.shape)
+        await client.query(
+          `insert into plane_d1_query_shapes(database_id,query_hash,shape,last_seen_at)
+           values($1,$2,$3,to_timestamp($4::double precision/1000))
+           on conflict(database_id,query_hash) do update set
+             last_seen_at=greatest(plane_d1_query_shapes.last_seen_at,excluded.last_seen_at)`,
+          [databaseId, hash, shape.shape, shape.lastSeenMs]
+        )
+        await client.query(
+          `insert into plane_d1_query_shape_buckets(
+             cell_id,database_id,query_hash,source,bucket_start_ms,count,errors,rows_read,rows_written,
+             total_seconds,max_seconds,last_seen_ms,latency_buckets,complete,dropped_shapes,updated_at)
+           values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now())
+           on conflict(cell_id,database_id,query_hash,source,bucket_start_ms) do update set
+             count=excluded.count, errors=excluded.errors, rows_read=excluded.rows_read,
+             rows_written=excluded.rows_written, total_seconds=excluded.total_seconds,
+             max_seconds=excluded.max_seconds, last_seen_ms=excluded.last_seen_ms,
+             latency_buckets=excluded.latency_buckets, complete=excluded.complete,
+             dropped_shapes=excluded.dropped_shapes, updated_at=now()`,
+          [
+            cellId,
+            databaseId,
+            hash,
+            shape.source,
+            bucket.bucketStartMs,
+            shape.count,
+            shape.errors,
+            shape.rowsRead,
+            shape.rowsWritten,
+            shape.totalSeconds,
+            shape.maxSeconds,
+            shape.lastSeenMs,
+            JSON.stringify(shape.latencyBuckets),
+            bucket.complete,
+            bucket.droppedShapes,
+          ]
+        )
+      }
+    }
+  }
+}
+
 /** Metrics go to the store; Postgres keeps only billing CPU and the latest
  * resource snapshot. Both writes are idempotent and run even for a deduped
  * report, so a retry after a failed Postgres write still lands them. */
@@ -108,6 +169,7 @@ export async function storeCellReport(
           payload=excluded.payload,updated_at=now() where excluded.sampled_at > plane_cell_resources.sampled_at`,
           [report.cellId, resourceAt, resources]
         )
+        await storeD1QueryShapes(connection, report.cellId, resources)
       }
     }
     await connection.query('commit')
