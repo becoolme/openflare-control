@@ -42,13 +42,20 @@ record, or a conflicting digest for the same image name.
 The updater does the same in the steady-state path. It downloads the target
 release's digest record before mutating the checkout, env file, or services,
 then verifies post-pull daemon evidence before the first rollout stage. There
-is no fallback to tag re-resolution and no warning-only mode. Because the
-running updater is necessarily an older release than its target, updater-side
-completeness is target-driven rather than a hard-coded exact inventory: every
-first-party image the target rollout needs must be present and match, while
-newer releases remain free to add or retire train members. The same-tag
-installer and release workflow enforce the exact twelve-image train for the
-release they themselves describe.
+is no fallback to tag re-resolution and no warning-only mode.
+
+Digest evidence is also the update-discovery visibility gate: mutable GHCR tag
+intersection alone is never enough to offer a release. Discovery requires a
+parseable exact-tag asset containing every one of the twelve train images
+known to the running updater. Extra entries are accepted so newer releases can
+grow the train, and post-pull verification remains target-driven rather than an
+exact inventory match. Retiring a current train member is different: an old
+updater cannot distinguish intentional retirement from a truncated asset, so
+retirement is a train-shape migration requiring a deliberately transitioned
+updater. Releases that predate digest evidence are therefore invisible as
+in-panel update targets instead of being trusted under the old mutable-tag
+rule. The same-tag installer and release workflow enforce the exact
+twelve-image train for the release they themselves describe.
 
 Digest evidence files retain **every** valid `RepoDigests` alias Docker
 reports, rather than only index zero. Multiple aliases are normal when an

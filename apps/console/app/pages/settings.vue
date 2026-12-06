@@ -559,7 +559,7 @@ onBeforeUnmount(stopPolling)
     </UiBanner>
     <UiBanner v-else-if="checkError" tone="warn" icon="warn">{{ checkError }}</UiBanner>
     <UiBanner v-else-if="status?.incompleteVersion" tone="info" icon="info">
-      {{ status.incompleteVersion }} exists for some images but not the complete release train, so it is not offered.
+      {{ status.incompleteVersion }} is visible but is not a complete, digest-evidence-backed release train, so it is not offered.
     </UiBanner>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">

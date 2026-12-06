@@ -1,18 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { evaluateTargetAdmission } from '../lib/admission.mjs'
+import { RELEASE_TRAIN_IMAGE_NAMES } from '../lib/releaseImageDigests.mjs'
 
-const TRAIN_IMAGES = [
-  'openflare-plane',
-  'openflare-console',
-  'openflare-host',
-  'openflare-provider',
-  'openflare-sql',
-  'openflare-cell-controller',
-  'openflare-updater',
-  'openflare-git-runner',
-  'openflare-git-builder',
-]
+const TRAIN_IMAGES = RELEASE_TRAIN_IMAGE_NAMES
 
 function tagsByImage(tags, { omit = null } = {}) {
   return Object.fromEntries(

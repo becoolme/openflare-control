@@ -621,6 +621,7 @@ export interface UpdateCheck {
   updateAvailable: boolean
   releaseNotes?: UpdateReleaseNotes | null
   incompleteVersion: string | null
+  evidenceGate?: string
   checkedAt?: string
 }
 

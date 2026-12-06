@@ -1,5 +1,10 @@
 import { readBoundedResponseJson } from './httpResponse.mjs'
 import {
+  fetchReleaseImageDigests,
+  RELEASE_TRAIN_IMAGE_NAMES,
+  validateReleaseImageDigestTrainCompleteness,
+} from './releaseImageDigests.mjs'
+import {
   compareReleaseVersions,
   latestReleaseVersion,
   sortReleaseVersions,
@@ -9,18 +14,16 @@ import {
 // The release train is updated as one unit. `openflare-updater` is part of
 // the published set so a new install can start the in-panel updater. The
 // running updater reconciles the core train first, then refreshes itself only
-// after the job is safely marked complete.
-export const RELEASE_IMAGE_NAMES = Object.freeze([
-  'openflare-plane',
-  'openflare-console',
-  'openflare-host',
-  'openflare-provider',
-  'openflare-sql',
-  'openflare-cell-controller',
-  'openflare-updater',
-  'openflare-git-runner',
-  'openflare-git-builder',
-])
+// after the job is safely marked complete. Keep discovery aligned with the
+// digest-evidence train inventory: optional/profile images are still release
+// train members, and omitting one would make a partially published release
+// look complete to the panel.
+export const RELEASE_IMAGE_NAMES = RELEASE_TRAIN_IMAGE_NAMES
+
+// Cached checks written before digest evidence became a discovery precondition
+// must never become offers after the updater is repaired/refreshed. This value
+// is persisted with each new check; status ignores checks that do not carry it.
+export const RELEASE_EVIDENCE_GATE = 'image-digests-train-v1'
 
 export class UpdateCheckError extends Error {
   constructor(code, message, cause = undefined) {
@@ -181,9 +184,38 @@ function intersect(values) {
   return [...first].filter((value) => rest.every((set) => set.has(value)))
 }
 
-/** Query the published image set and compute the newest tag present on every
- *  image. A tag present on only some images is never offered: installing it
- *  would split the plane/cell release train.
+/** Digest evidence is the release-completeness boundary. A candidate whose
+ *  asset cannot be downloaded, parsed, or validated against the train inventory
+ *  is treated as incomplete rather than as a check error: a half-published newer
+ *  release must not hide the newest older release whose evidence is complete.
+ *  This is deliberately fail-closed for transient download failures too — no
+ *  evidence means no offer. */
+async function hasCompleteReleaseEvidence(
+  tag,
+  { fetchImpl = fetch, releaseImageDigestsUrlTemplate } = {}
+) {
+  try {
+    const evidence = await fetchReleaseImageDigests(tag, {
+      fetchImpl,
+      template: releaseImageDigestsUrlTemplate,
+    })
+    validateReleaseImageDigestTrainCompleteness(evidence.entries)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Query the published image set and compute the newest tag that is both
+ *  present on every release image and backed by complete exact-tag digest
+ *  evidence. A tag present on only some images is never offered: installing it
+ *  would split the plane/cell release train. The mutable-tag intersection is
+ *  only a necessary precondition, though — image tags are visible while the
+ *  release workflow is still assembling/publishing its later evidence asset,
+ *  so a candidate becomes `latestVersion` only after `image-digests.txt`
+ *  exists, parses, and contains the complete train inventory known to this
+ *  updater. Newer candidates are checked first; invalid evidence skips only
+ *  that candidate, preserving the existing fallback to an older complete train.
  *
  *  Channel filtering happens before the intersection. The rc channel can read
  *  both stable and rc coordinates, but discovery still never nominates a
@@ -198,6 +230,7 @@ export async function queryReleaseUpdate({
   channel = 'stable',
   imageNames = RELEASE_IMAGE_NAMES,
   fetchImpl = fetch,
+  releaseImageDigestsUrlTemplate,
 }) {
   const entries = await Promise.all(
     imageNames.map(async (image) => {
@@ -209,8 +242,18 @@ export async function queryReleaseUpdate({
   const tagsByImage = Object.fromEntries(entries)
   const selectedTrack = channel === 'rc' && versionTrack(currentVersion) === 'rc' ? 'rc' : 'stable'
   const inSelectedTrack = (tags) => tags.filter((tag) => versionTrack(tag) === selectedTrack)
-  const common = inSelectedTrack(intersect(entries.map(([, tags]) => tags)))
-  const latestVersion = latestReleaseVersion(common, channel)
+  const common = inSelectedTrack(intersect(entries.map(([, tags]) => tags))).sort((a, b) =>
+    compareReleaseVersions(b, a)
+  )
+  let latestVersion = null
+  for (const candidate of common) {
+    if (
+      await hasCompleteReleaseEvidence(candidate, { fetchImpl, releaseImageDigestsUrlTemplate })
+    ) {
+      latestVersion = candidate
+      break
+    }
+  }
   const everyTag = inSelectedTrack(entries.flatMap(([, tags]) => tags))
   const newestPartial = latestReleaseVersion(everyTag, channel)
   const incompleteVersion = newestPartial && latestVersion !== newestPartial ? newestPartial : null
@@ -229,6 +272,7 @@ export async function queryReleaseUpdate({
   return {
     currentVersion: currentVersion ?? null,
     channel,
+    evidenceGate: RELEASE_EVIDENCE_GATE,
     latestVersion,
     updateAvailable,
     incompleteVersion,
