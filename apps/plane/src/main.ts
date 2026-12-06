@@ -298,6 +298,7 @@ const app = createApp({
   githubWebhookSecret: envSecret('GITHUB_WEBHOOK_SECRET'),
   backupToken: backupToken || undefined,
   backupDir,
+  trustProxy: process.env.PLANE_TRUST_PROXY === '1' || process.env.PLANE_MCP_TRUST_PROXY === '1',
   tlsVerification: {
     probe: probeHostnameTls,
     probeConfig: tlsProbeSettings.probeConfig,
@@ -311,7 +312,8 @@ console.log(`openflare-plane listening on :${port}`)
 console.log(`trustedKeys: keyId=${signing.keyId} publicKey=${signing.publicKey}`)
 console.log(
   `retention: logs=${retention.logRetentionDays}d ops=${retention.opsRetentionDays}d ` +
-    `publications=${retention.keepPerCell}/cell sweep=${retention.sweepMs}ms`
+    `publications=${retention.keepPerCell}/cell audit=${retention.auditRetentionDays}d ` +
+    `sweep=${retention.sweepMs}ms`
 )
 const server = serve({ fetch: app.fetch, port })
 

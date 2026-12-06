@@ -53,7 +53,10 @@ permissions, backups, and log redaction are part of the isolation boundary.
      `/teams/:t/members/:login` grants (a `teams:write` key could otherwise
      promote a member to deployer);
    - `render-inputs`: the cell render inputs, which contain decrypted
-     secrets.
+     secrets;
+   - `audit-events`: the platform audit log (who did what, from where). The
+     route also carries its own master-token gate (`admin/audit.ts`), so no
+     key, member or worker token reads it even if the matrix changes.
 4. Otherwise the last resource segment in the template decides the scope.
    Earlier ones (`cells`, `teams`) are containment.
 5. Templates with no resource segment (API key management, config ops) are
@@ -91,6 +94,10 @@ existed before the table get an open placement with no start bound. Pinned by
 - If the route returns secret material or changes another principal's
   access, add its distinguishing literal segment to `MASTER_ONLY_SEGMENTS`
   and a case to `authz.e2e.test.ts`.
+- Mutations are audited automatically (`auditMiddleware`, see
+  [audit-log.md](audit-log.md)); add an `ACTION_OVERRIDES` entry when the
+  template-derived action name would be vague, and pass ids minted inside the
+  handler through `auditHint`. Never put credential values in audit details.
 - Member and worker-token access is an allow-list in their authorizers. New
   routes are not reachable by those principals unless added there
   explicitly.

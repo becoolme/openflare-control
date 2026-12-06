@@ -1472,18 +1472,79 @@ create table if not exists plane_container_deletions (
   created_at timestamptz not null default now()
 );
 create index if not exists plane_container_deletions_cell on plane_container_deletions(cluster_id, created_at);
--- Minimal audit trail for project/container mutations (no UI this pass).
+-- Platform-wide, append-only audit log (docs/security/audit-log.md). The
+-- actor is a principal kind plus a non-secret id; `details` never carries
+-- secret values (sanitized in src/audit.ts).
 create table if not exists plane_audit_events (
   id bigserial primary key,
-  team_id text not null,
-  actor text not null,
+  occurred_at timestamptz not null default now(),
+  actor_kind text not null default 'system',
+  actor_id text not null default '',
+  team_id text,
   action text not null,
-  target_kind text not null,
-  target_id text not null,
-  detail jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now()
+  resource_kind text not null default '',
+  resource_id text not null default '',
+  outcome text not null default 'success',
+  request_id text,
+  source_ip text,
+  details jsonb not null default '{}'::jsonb
 );
-create index if not exists plane_audit_events_team on plane_audit_events(team_id, created_at desc);
+-- Upgrade the container-operations shape (PR #229) in place.
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = current_schema() and table_name = 'plane_audit_events'
+                and column_name = 'created_at') then
+    alter table plane_audit_events rename column created_at to occurred_at;
+    alter table plane_audit_events rename column target_kind to resource_kind;
+    alter table plane_audit_events rename column target_id to resource_id;
+    alter table plane_audit_events rename column detail to details;
+    alter table plane_audit_events rename column actor to actor_id;
+    alter table plane_audit_events alter column team_id drop not null;
+    alter table plane_audit_events add column actor_kind text not null default 'system';
+    update plane_audit_events set
+      actor_kind = case when actor_id = 'admin' then 'admin'
+                        when actor_id like 'apikey:%' then 'api_key'
+                        else 'member' end,
+      actor_id = case when actor_id like 'apikey:%' then substr(actor_id, 8) else actor_id end;
+  end if;
+end
+$$;
+alter table plane_audit_events add column if not exists outcome text not null default 'success';
+alter table plane_audit_events add column if not exists request_id text;
+alter table plane_audit_events add column if not exists source_ip text;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'plane_audit_events_outcome') then
+    alter table plane_audit_events add constraint plane_audit_events_outcome
+      check (outcome in ('success', 'denied', 'failed'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'plane_audit_events_actor_kind') then
+    alter table plane_audit_events add constraint plane_audit_events_actor_kind
+      check (actor_kind in ('admin', 'api_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system'));
+  end if;
+end
+$$;
+drop index if exists plane_audit_events_team;
+create index if not exists plane_audit_events_time on plane_audit_events(occurred_at desc);
+create index if not exists plane_audit_events_team_time on plane_audit_events(team_id, occurred_at desc);
+create index if not exists plane_audit_events_action_time on plane_audit_events(action, occurred_at desc);
+create index if not exists plane_audit_events_actor on plane_audit_events(actor_kind, actor_id, id desc);
+
+-- Append-only: rows are never updated; deletes are allowed only to the
+-- retention sweep, which sets `openflare.audit_prune` locally.
+create or replace function plane_audit_events_guard() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'DELETE' and coalesce(current_setting('openflare.audit_prune', true), '') = 'on' then
+    return old;
+  end if;
+  raise exception 'plane_audit_events is append-only' using errcode = '42501';
+end
+$$;
+drop trigger if exists plane_audit_events_immutable on plane_audit_events;
+create trigger plane_audit_events_immutable before update or delete on plane_audit_events
+  for each row execute function plane_audit_events_guard();
 
 -- Hostnames route to exactly one worker or one standalone container port.
 alter table plane_hostnames add column if not exists container_id text

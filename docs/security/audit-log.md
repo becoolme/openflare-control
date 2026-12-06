@@ -1,0 +1,132 @@
+# Audit log
+
+The plane keeps one append-only table, `plane_audit_events`, recording every
+security-relevant event on the management API: who acted, what they did, to
+which resource, from where, and whether it worked. Operators read it from the
+console (**Audit log** in the side navigation) or through
+`GET /api/v1/audit-events`.
+
+## Event shape
+
+| Column          | Meaning                                                                                                                 |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `id`            | Monotonic `bigserial`; also the pagination cursor.                                                                      |
+| `occurred_at`   | Server time the event was written.                                                                                      |
+| `actor_kind`    | `admin`, `api_key`, `mcp`, `member`, `worker_token`, `cell`, `git_runner` or `system`.                                  |
+| `actor_id`      | Non-secret identity: `master`, an API key id, a member login, a worker-token id, an MCP client id. Empty when unknown.  |
+| `team_id`       | Team the action touched, when there is one. Kept after the team is deleted.                                             |
+| `action`        | Dotted name, e.g. `worker.deploy`, `api_key.revoke`, `team.member.grant`, `auth.failed`.                                |
+| `resource_kind` | What was acted on (`worker`, `worker.secret`, `api_key`, `member`, …).                                                  |
+| `resource_id`   | The path parameters that name it (`cell/worker/KEY`, a key id, a login), minus the team.                                |
+| `outcome`       | `success`, `denied` (403) or `failed` (401, or a 4xx/5xx on a mutation).                                                |
+| `request_id`    | The inbound `x-request-id` when well-formed, otherwise a generated one; echoed on every `/api/v1` response.             |
+| `source_ip`     | Socket address, or the first `X-Forwarded-For` hop when `PLANE_TRUST_PROXY=1`. For MCP calls, the MCP caller's address. |
+| `details`       | Small sanitized JSON: method, route template, status, error code, and handler context such as scopes or labels.         |
+
+## What is recorded
+
+`auditMiddleware` (`apps/plane/src/audit.ts`) runs before the authorizers on
+`/api/v1/*`, so it sees their verdicts:
+
+- **Every mutation** (POST/PUT/PATCH/DELETE) — success or failure — under an
+  action derived from the route template (`/cells/:c/teams/:t/workers/:n/secrets/:k`
+  with PUT becomes `worker.secret.set`; a trailing verb such as `/deploy` becomes
+  `worker.deploy`). Explicit names cover vaguer routes: `api_key.revoke`,
+  `member.revoke`, `team.member.grant`/`revoke`, `cell.token.rotate`,
+  `worker.hostname.claim`/`release`, `worker.activate`, `retention.prune`.
+  Data-plane traffic (bundle and asset uploads, queue messages, analytics
+  queries, previews) is skipped.
+- **Every 403** as `outcome=denied`, on any method, attributed to the
+  authenticated principal.
+- **Every 401** as `auth.failed`, naming the rejected credential's owner when
+  its hash matches a revoked or expired key, member credential or worker token
+  (`details.reason`: `revoked_or_expired`, `revoked`, `login_mismatch`,
+  `unknown_credential`, `missing_credential`). Capped at 300 events per
+  minute per process; suppressed counts are logged.
+- **Sensitive reads**: backup downloads, and member logins: a successful
+  `GET /api/v1/identity` that carries `x-openflare-audit-login: 1` is recorded
+  as `member.login`.
+- **Git runner** callbacks `git_deploy.deploy` / `complete` / `fail` as
+  `git_runner`.
+- **Audit exports** as `audit.export`, with the filters used.
+
+Handlers that already run in a transaction call `recordAudit(c, event, client)`
+so the event commits or rolls back with the change (containers, registry
+credentials, projects). Handlers that mint ids or know names the middleware
+cannot see call `auditHint(c, …)`: API key create/update, CLI login approve
+and exchange, member create and grants, worker create, hostname claims,
+backups, worker tokens and team creation.
+
+Calls made through the MCP server's `execute` tool are attributed to the MCP
+client (`actor_kind=mcp`, `actor_id=<client id>`) with the delegated
+principal in `details.via` and the MCP caller's address as `source_ip`.
+
+The console reports events that never reach the plane through
+`POST /api/v1/audit-events`, restricted to `console.*` and `update.*`
+actions so it cannot forge plane history.
+
+## Secrets never reach the table
+
+- Request bodies are never read by the middleware.
+- Every `details` object passes `sanitizeDetails`: keys naming credentials
+  (`password`, `token`, `secret`, `apiKey`, `authorization`, `value`, `code`, …)
+  are replaced by `[redacted]` unless they are identifier-shaped (`tokenId`,
+  `secretKeys`); strings shaped like OpenFlare tokens (`ofk_`/`ofm_`/`ofw_`),
+  `Bearer`/`Basic` headers or PEM private keys are redacted wherever they
+  appear; strings are capped at 256 characters and the object at 4 KiB.
+- `audit.e2e.test.ts` writes known secret values (worker secrets, a registry
+  password, minted API keys, member credentials, worker tokens) and asserts
+  none of them appears anywhere in the table.
+
+## Append-only and retention
+
+A trigger (`plane_audit_events_immutable`) rejects every `UPDATE` and every
+`DELETE`. The only sanctioned deleter is the retention sweep, which sets the
+transaction-local setting `openflare.audit_prune=on` and deletes in batches of
+5,000 rows older than `PLANE_AUDIT_RETENTION_DAYS` (default `365`, max
+`3650`, `0` keeps events forever). Deleting a team no longer deletes its audit
+events.
+
+The guard stops application bugs and casual tampering; a database superuser
+can still drop the trigger. Ship exports to external storage when you need
+tamper evidence beyond the database.
+
+## Reading the log
+
+`GET /api/v1/audit-events` requires the master token — no API key (even `*`),
+member or worker token may read it. `audit-events` is a master-only segment
+in the scope matrix and the route has its own token check.
+
+| Parameter   | Meaning                                                       |
+| ----------- | ------------------------------------------------------------- |
+| `since`     | ISO-8601 lower bound (inclusive).                             |
+| `until`     | ISO-8601 upper bound (exclusive).                             |
+| `team`      | Team id.                                                      |
+| `action`    | Exact action, or a prefix ending in `.*` (`api_key.*`).       |
+| `actor`     | `kind:id` (`member:alice`), a kind (`api_key`), or a bare id. |
+| `actorKind` | Actor kind.                                                   |
+| `resource`  | `kind` or `kind:id`.                                          |
+| `outcome`   | `success`, `denied` or `failed`.                              |
+| `limit`     | Page size, default 100, max 1000.                             |
+| `cursor`    | `data.nextCursor` from the previous page.                     |
+| `format`    | `csv` or `json` streams every match (up to 1,000,000 rows).   |
+
+CSV cells starting with `=`, `+`, `-`, `@` or a control character are
+prefixed with `'` so spreadsheets do not evaluate them.
+
+## Source addresses behind a proxy
+
+Set `PLANE_TRUST_PROXY=1` (or the older `PLANE_MCP_TRUST_PROXY=1`) only when
+the plane sits behind a proxy that **overwrites** `X-Forwarded-For`;
+otherwise clients can forge their recorded address. Without it the socket
+address is recorded, which behind the console proxy is the console's own
+address.
+
+## Known gaps
+
+- API keys have no rotate endpoint; key changes are recorded as
+  `api_key.update` (label, scopes, expiry).
+- The plane has no backup restore endpoint, so restores are not audited.
+- The console proxy forwards client `X-Forwarded-For` unchanged and does not
+  yet report its own Basic-auth login failures or in-panel update triggers
+  (`console.login.failed`, `update.*`); the reporting endpoint exists.

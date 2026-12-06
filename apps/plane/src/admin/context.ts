@@ -40,6 +40,10 @@ export interface AdminDeps {
   assetStore?: import('../assetStore.js').AssetStore
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** Honor X-Forwarded-For for audit source addresses (PLANE_TRUST_PROXY=1).
+      Only safe when every request reaches the plane through a proxy that
+      overwrites the header. */
+  trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('../imageResolver.js').ResolveImageDigest

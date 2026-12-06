@@ -3,6 +3,7 @@ import type { Context, Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { z } from 'zod'
 import { type AdminDeps, parse, readJson, rows, sha256, teamId } from './context.js'
+import { auditHint } from '../audit.js'
 
 interface Member {
   login: string
@@ -192,6 +193,12 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       z.object({ login: loginSchema, teamId, role: roleSchema }).strict(),
       await readJson(c)
     )
+    auditHint(c, {
+      teamId: body.teamId,
+      resourceKind: 'member',
+      resourceId: body.login,
+      details: { role: body.role },
+    })
     const credential = newCredential()
     const [created] = await rows(
       deps,
@@ -225,6 +232,11 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
   })
   app.put(grantPath, async (c) => {
     const body = parse(z.object({ role: roleSchema }).strict(), await readJson(c))
+    auditHint(c, {
+      resourceKind: 'member',
+      resourceId: c.req.param('login'),
+      details: { role: body.role },
+    })
     const [grant] = await rows(
       deps,
       `insert into plane_team_members(team_id,login,role)
@@ -236,6 +248,7 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
     return c.json({ data: grant })
   })
   app.delete(grantPath, async (c) => {
+    auditHint(c, { resourceKind: 'member', resourceId: c.req.param('login') })
     await rows(deps, 'delete from plane_team_members where team_id=$1 and login=$2', [
       c.req.param('teamId'),
       c.req.param('login'),

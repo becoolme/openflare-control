@@ -4,6 +4,7 @@ import { matchedRoutes } from 'hono/route'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, rows, type Row } from './context.js'
+import { auditHint } from '../audit.js'
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -239,9 +240,13 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
 
 /** Literal route-template segments that keep a route master-token-only even
  * though an earlier segment names an API-key resource: team membership grants
- * (`/teams/:t/members/:login`) and the cell render inputs, which carry
- * decrypted tenant secrets. */
-const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set(['members', 'render-inputs'])
+ * (`/teams/:t/members/:login`), the cell render inputs, which carry
+ * decrypted tenant secrets, and the audit log. */
+const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
+  'members',
+  'render-inputs',
+  'audit-events',
+])
 
 /** A parameter or wildcard position in a route template. Never compared
  * against a resource name: tenants choose those values (`workers/kv`,
@@ -452,6 +457,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
     [tokenHash(token)]
   )
   if (!key) throw new OfControlError(401, 'Invalid management token')
+  c.set('auditActor', { kind: 'api_key', id: String(key.id) })
   const scopes = Array.isArray(key.scopes) ? (key.scopes as string[]) : []
   const url = new URL(c.req.url)
   const requirement = await scopeRequirement(c.req.method, url.pathname, routeShape(c), deps)
@@ -554,6 +560,10 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
       [id, body.label, tokenHash(token), JSON.stringify(body.scopes), body.expiresAt ?? null]
     )
     const [row] = await rows(deps, 'select * from plane_api_keys where id=$1', [id])
+    auditHint(c, {
+      resourceId: id,
+      details: { label: body.label, scopes: body.scopes, expiresAt: body.expiresAt ?? null },
+    })
     return c.json({ data: { key: { ...mapKey(row!), token } } }, 201)
   })
 
@@ -571,6 +581,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
     if (body.label !== undefined) push('label', body.label)
     if (body.scopes !== undefined) push('scopes', JSON.stringify(body.scopes))
     if (body.expiresAt !== undefined) push('expires_at', body.expiresAt)
+    auditHint(c, { details: { changed: Object.keys(body), scopes: body.scopes } })
     if (sets.length > 0) {
       values.push(id)
       await deps.pool.query(

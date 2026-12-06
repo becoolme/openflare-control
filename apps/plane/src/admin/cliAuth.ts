@@ -3,6 +3,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson } from './context.js'
+import { auditHint } from '../audit.js'
 
 /**
  * Browser login for the `of` CLI (loopback + PKCE, like `wrangler login`).
@@ -74,6 +75,7 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
         where not exists (select 1 from plane_cli_auth_codes where challenge=$2)`,
       [sha256hex(code), body.challenge, body.label, CODE_TTL_SECONDS]
     )
+    auditHint(c, { resourceKind: 'cli_auth', details: { label: body.label } })
     if (!rowCount) {
       throw new OfControlError(
         409,
@@ -108,6 +110,13 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
       'insert into plane_api_keys (id,label,token_hash,scopes,expires_at) values ($1,$2,$3,$4,$5)',
       [id, String(row.label), sha256hex(key), JSON.stringify(['*']), expiresAt]
     )
+    // The CLI is anonymous until this point; the minted key is its identity.
+    auditHint(c, {
+      actor: { kind: 'api_key', id },
+      resourceKind: 'api_key',
+      resourceId: id,
+      details: { label: String(row.label), scopes: ['*'], expiresAt },
+    })
     return c.json({ data: { token: key, keyId: id, expiresAt } })
   })
 }

@@ -1,5 +1,6 @@
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
+import { auditHint } from '../audit.js'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -98,6 +99,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
       kind,
       'pending',
     ])
+    auditHint(c, { resourceId: id, details: { kind } })
     return c.json({ data: { id, kind, status: 'pending' } }, 201)
   })
 

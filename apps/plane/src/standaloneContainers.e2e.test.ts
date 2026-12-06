@@ -172,11 +172,11 @@ maybe('standalone containers e2e', () => {
     const project = await call('GET', `/api/v1/teams/${team}/projects/shop`)
     expect(project.status).toBe(200)
     const audit = await pool.query(
-      `select action, detail from plane_audit_events where team_id=$1 and target_id=$2`,
+      `select action, details from plane_audit_events where team_id=$1 and resource_id=$2`,
       [team, container.containerId]
     )
     expect(audit.rows[0].action).toBe('container.create')
-    expect(JSON.stringify(audit.rows[0].detail)).not.toContain('hunter2')
+    expect(JSON.stringify(audit.rows[0].details)).not.toContain('hunter2')
 
     // Duplicate name → 409.
     expect((await call('POST', base, createBody('shop'))).status).toBe(409)

@@ -10,6 +10,7 @@ describe('retention config', () => {
       assetRetentionDays: 7,
       keepPerCell: 20,
       sweepMs: 21_600_000,
+      auditRetentionDays: 365,
     })
   })
 
@@ -47,6 +48,7 @@ describe('retention config', () => {
         PLANE_METRICS_RETENTION_DAYS: '30',
         PLANE_PUBLICATION_KEEP: '5',
         PLANE_RETENTION_SWEEP_MS: '0',
+        PLANE_AUDIT_RETENTION_DAYS: '90',
       })
     ).toEqual({
       logRetentionDays: 14,
@@ -55,11 +57,14 @@ describe('retention config', () => {
       assetRetentionDays: 7,
       keepPerCell: 5,
       sweepMs: 0,
+      auditRetentionDays: 90,
     })
     expect(() => retentionFromEnv({ PLANE_LOG_RETENTION_DAYS: '366' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_OPS_RETENTION_DAYS: '3651' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_ASSET_RETENTION_DAYS: '3651' })).toThrow()
     expect(() => retentionFromEnv({ PLANE_PUBLICATION_KEEP: '10001' })).toThrow()
+    expect(() => retentionFromEnv({ PLANE_AUDIT_RETENTION_DAYS: '3651' })).toThrow()
+    expect(retentionFromEnv({ PLANE_AUDIT_RETENTION_DAYS: '0' }).auditRetentionDays).toBe(0)
     expect(() => retentionFromEnv({ PLANE_RETENTION_SWEEP_MS: '1000' })).toThrow()
     // Invalid numbers fall back to defaults, never crash the service.
     expect(retentionFromEnv({ PLANE_LOG_RETENTION_DAYS: 'nope' }).logRetentionDays).toBe(7)
