@@ -87,7 +87,11 @@ export function gitInstallationInputFrom(
 }
 
 export interface GitBindingDraft {
+  /** Omitted or 'github' keeps the original GitHub App shape. */
+  provider?: 'github' | 'gitlab' | 'gitea'
   installationId: string
+  /** GitLab/Gitea connection; required when provider is a forge. */
+  connectionId?: string
   repository: string
   branch: string
   rootDirectory: string
@@ -117,6 +121,43 @@ export function isValidGitRepository(value: string): boolean {
     /^[A-Za-z0-9._-]+$/.test(name) &&
     name !== '.' &&
     name !== '..'
+  )
+}
+
+/** One forge namespace/project path segment (mirrors the plane rule). */
+function isValidForgeSegment(segment: string, max: number): boolean {
+  return (
+    segment.length > 0 &&
+    segment.length <= max &&
+    /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(segment) &&
+    !segment.endsWith('.') &&
+    !segment.endsWith('.git') &&
+    !segment.endsWith('.atom')
+  )
+}
+
+/**
+ * Repository path for a provider: GitHub and Gitea are `owner/name`; GitLab
+ * allows nested groups (`group/subgroup/project`).
+ */
+export function isValidProviderRepository(
+  provider: GitBindingDraft['provider'],
+  value: string
+): boolean {
+  if (!provider || provider === 'github') return isValidGitRepository(value)
+  const parts = value.trim().split('/')
+  if (provider === 'gitea') {
+    return (
+      parts.length === 2 &&
+      isValidForgeSegment(parts[0] ?? '', 40) &&
+      isValidForgeSegment(parts[1] ?? '', 100)
+    )
+  }
+  return (
+    parts.length >= 2 &&
+    parts.length <= 21 &&
+    value.trim().length <= 511 &&
+    parts.every((part) => isValidForgeSegment(part, 255))
   )
 }
 
@@ -157,8 +198,11 @@ export function isValidGitRootDirectory(value: string): boolean {
 }
 
 export function validateGitBindingDraft(draft: GitBindingDraft): string | null {
-  if (!draft.installationId) return 'Installation required.'
-  if (!isValidGitRepository(draft.repository)) return 'Invalid repository.'
+  const forge = draft.provider !== undefined && draft.provider !== 'github'
+  if (forge ? !draft.connectionId : !draft.installationId) {
+    return forge ? 'Connection required.' : 'Installation required.'
+  }
+  if (!isValidProviderRepository(draft.provider, draft.repository)) return 'Invalid repository.'
   if (!isValidGitBranchName(draft.branch.trim())) return 'Invalid branch.'
   if (!isValidGitRootDirectory(draft.rootDirectory.trim() || '.')) return 'Invalid root directory.'
   if (draft.installCommand.trim().length > 1024) return 'Install command too long.'
@@ -167,8 +211,12 @@ export function validateGitBindingDraft(draft: GitBindingDraft): string | null {
 }
 
 export function normalizeGitBindingDraft(draft: GitBindingDraft) {
+  const scope =
+    draft.provider && draft.provider !== 'github'
+      ? { provider: draft.provider, connectionId: draft.connectionId ?? '' }
+      : { installationId: draft.installationId }
   return {
-    installationId: draft.installationId,
+    ...scope,
     repository: draft.repository.trim(),
     branch: draft.branch.trim(),
     rootDirectory: draft.rootDirectory.trim() || '.',

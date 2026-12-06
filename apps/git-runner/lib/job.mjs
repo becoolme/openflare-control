@@ -10,7 +10,9 @@ import { hasControlCharacters } from './text.mjs'
  * @property {BuildVariable[]} [buildEnvironment]
  * @property {string} [provider] git provider id; absent means the legacy GitHub shape
  * @property {string} deploymentId
- * @property {string} installationId
+ * @property {string | null} installationId GitHub App installation (GitHub jobs only)
+ * @property {string | null} [connectionId] forge connection (GitLab/Gitea jobs only)
+ * @property {GitJobConnection} [connection] forge access handed out with the claim
  * @property {string} teamId
  * @property {string} cellId
  * @property {string} workerId
@@ -28,6 +30,63 @@ import { hasControlCharacters } from './text.mjs'
  * @property {string | null} runnerId
  * @property {number} attemptCount
  */
+
+/**
+ * Forge access the plane attaches to a claimed GitLab/Gitea job. The token is
+ * memory-only and registered with the redactor before any command runs.
+ *
+ * @typedef {object} GitJobConnection
+ * @property {string} connectionId
+ * @property {string} baseUrl normalized https base URL, no trailing slash
+ * @property {string} token
+ * @property {string | null} tokenUsername
+ */
+
+export const CONNECTION_GIT_PROVIDERS = Object.freeze(['gitlab', 'gitea'])
+
+/**
+ * A forge base URL as the plane stores it: https, no credentials, query,
+ * fragment or trailing slash, and already in canonical form.
+ *
+ * @param {unknown} value
+ */
+export function isValidForgeBaseUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048 || !/^[!-~]+$/.test(value)) return false
+  if (value.endsWith('/') || value.includes('@') || value.includes('\\')) return false
+  let url
+  try {
+    url = new URL(`${value}/`)
+  } catch {
+    return false
+  }
+  return (
+    url.protocol === 'https:' &&
+    url.hostname !== '' &&
+    url.username === '' &&
+    url.password === '' &&
+    url.search === '' &&
+    url.hash === '' &&
+    url.href === `${value}/`
+  )
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} connectionId
+ */
+function validJobConnection(value, connectionId) {
+  const connection = record(value)
+  return (
+    connection !== null &&
+    connection.connectionId === connectionId &&
+    isValidForgeBaseUrl(connection.baseUrl) &&
+    typeof connection.token === 'string' &&
+    /^[!-~]{10,512}$/.test(connection.token) &&
+    (connection.tokenUsername === null ||
+      (typeof connection.tokenUsername === 'string' &&
+        /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(connection.tokenUsername)))
+  )
+}
 
 /** @param {unknown} value */
 export function isValidGitHubOwner(value) {
@@ -108,7 +167,6 @@ export function validateGitDeploymentJob(input) {
   if (!job) throw invalid()
   const requiredStrings = [
     'deploymentId',
-    'installationId',
     'teamId',
     'cellId',
     'workerId',
@@ -131,13 +189,24 @@ export function validateGitDeploymentJob(input) {
   if (job.provider !== undefined && !isValidGitProviderId(job.provider)) throw invalid()
   const provider = job.provider ?? 'github'
   if (provider === 'github') {
-    if (!/^[0-9]{1,39}$/.test(/** @type {string} */ (job.installationId))) throw invalid()
+    if (typeof job.installationId !== 'string' || !/^[0-9]{1,39}$/.test(job.installationId)) {
+      throw invalid()
+    }
+    if (job.connectionId !== undefined && job.connectionId !== null) throw invalid()
     if (
       !isValidGitHubOwner(job.repositoryOwner) ||
       !isValidGitHubRepositoryName(job.repositoryName)
     ) {
       throw invalid()
     }
+  } else if (CONNECTION_GIT_PROVIDERS.includes(/** @type {string} */ (provider))) {
+    // Forge jobs are scoped by a connection and carry its access; a GitHub
+    // installation id on them would mean the plane mixed scopes.
+    if (job.installationId !== null && job.installationId !== undefined) throw invalid()
+    if (typeof job.connectionId !== 'string' || !/^gc[a-z0-9]{24}$/.test(job.connectionId)) {
+      throw invalid()
+    }
+    if (!validJobConnection(job.connection, job.connectionId)) throw invalid()
   }
   if (job.repository !== `${job.repositoryOwner}/${job.repositoryName}`) throw invalid()
   if (!isValidCommitSha(job.commitSha) || !isValidRootDirectory(job.rootDirectory)) throw invalid()

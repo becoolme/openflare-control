@@ -1,17 +1,24 @@
 /** Registry and dispatch for plane-side git providers. */
 import { OfControlError } from 'openflare-control'
 import { gitHubProvider } from './github.js'
+import { giteaProvider } from './gitea.js'
+import { gitLabProvider } from './gitlab.js'
 import {
+  CONNECTION_GIT_PROVIDER_IDS,
   DEFAULT_GIT_PROVIDER,
   GIT_PROVIDER_IDS,
+  type ConnectionGitProviderId,
   type GitProvider,
   type GitProviderId,
 } from './types.js'
 
 export * from './types.js'
+export { validateForgeBaseUrl, isBlockedForgeHost } from './baseUrl.js'
 
 const providers: Readonly<Record<GitProviderId, GitProvider>> = {
   github: gitHubProvider,
+  gitlab: gitLabProvider,
+  gitea: giteaProvider,
 }
 
 export function isGitProviderId(value: unknown): value is GitProviderId {
@@ -33,4 +40,10 @@ export function getGitProvider(id: string | null | undefined): GitProvider {
     throw new OfControlError(400, 'Unsupported git provider', 'OF_GIT_PROVIDER_UNSUPPORTED')
   }
   return providers[resolved]
+}
+
+export function isConnectionGitProviderId(value: unknown): value is ConnectionGitProviderId {
+  return (
+    typeof value === 'string' && (CONNECTION_GIT_PROVIDER_IDS as readonly string[]).includes(value)
+  )
 }
