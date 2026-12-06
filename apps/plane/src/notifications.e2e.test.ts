@@ -237,6 +237,13 @@ maybe('notifications e2e', () => {
       })
       expect(res.status, target).toBe(400)
     }
+    const slack = await call(strictApp, 'POST', teamChannels(TEAM_A), {
+      kind: 'slack',
+      name: 'x',
+      url: 'https://127.0.0.1/services/T/B/secret',
+      events: [],
+    })
+    expect(slack.status).toBe(400)
     const email = await call(strictApp, 'POST', teamChannels(TEAM_A), {
       kind: 'email',
       name: 'oncall',
@@ -288,6 +295,54 @@ maybe('notifications e2e', () => {
       if ((await api('POST', `${globalChannels}/${id}/test`)).status === 429) limited++
     }
     expect(limited).toBeGreaterThan(0)
+  })
+
+  it('manages Slack channels and posts Slack-shaped unsigned messages', async () => {
+    const created = await api('POST', globalChannels, {
+      kind: 'slack',
+      name: 'slack-ops',
+      url: `${base}/services/T000/B000/slack-secret`,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.kind).toBe('slack')
+    expect('secret' in created.body.data).toBe(false)
+    expect(created.body.data.url).toBe(`${base}/…`)
+    expect(JSON.stringify(created.body)).not.toContain('slack-secret')
+    const id = created.body.data.id
+    const stored = await pool.query(
+      'select url_sealed, secret_sealed from plane_notification_channels where channel_id=$1',
+      [id]
+    )
+    expect(stored.rows[0].url_sealed).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].secret_sealed).toBeNull()
+
+    const patched = await api('PATCH', `${globalChannels}/${id}`, {
+      url: `${base}/services/T111/B111/new-slack-secret`,
+    })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.url).toBe(`${base}/…`)
+    expect(JSON.stringify(patched.body)).not.toContain('new-slack-secret')
+    expect((await api('POST', `${globalChannels}/${id}/rotate-secret`)).status).toBe(400)
+
+    const test = await api('POST', `${globalChannels}/${id}/test`)
+    expect(test.body.data).toMatchObject({ ok: true, statusCode: 204 })
+    const got = received[0]!
+    expect(got.path).toBe('/services/T111/B111/new-slack-secret')
+    expect(got.headers[SIGNATURE_HEADER]).toBeUndefined()
+    expect(got.headers[TIMESTAMP_HEADER]).toBeUndefined()
+    const slack = JSON.parse(got.body)
+    expect(slack.text).toContain('OpenFlare test')
+    expect(slack.blocks[0]).toMatchObject({
+      type: 'header',
+      text: { type: 'plain_text', text: 'OpenFlare: Test notification' },
+    })
+    expect(slack.blocks.at(-1)).toMatchObject({ type: 'context' })
+    expect(JSON.stringify(slack)).toContain('installation-wide')
+
+    const listed = await api('GET', globalChannels)
+    expect(JSON.stringify(listed.body)).not.toContain('new-slack-secret')
+    expect(JSON.stringify(listed.body)).not.toContain('slack-secret')
   })
 
   it('fans out by team and subscription, dedupes, retries and terminates', async () => {

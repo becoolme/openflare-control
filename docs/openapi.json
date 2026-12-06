@@ -17426,7 +17426,7 @@
       "post": {
         "operationId": "post_notifications_channels",
         "summary": "Create a global notification channel",
-        "description": "Webhook channels return their signing `secret` once, by this call only.",
+        "description": "Generic webhook channels return their signing `secret` once, by this call only.",
         "tags": [
           "management"
         ],
@@ -17442,6 +17442,42 @@
                       "kind": {
                         "type": "string",
                         "const": "webhook"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2048
+                      },
+                      "events": {
+                        "maxItems": 9,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name",
+                      "url",
+                      "events"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "slack"
                       },
                       "name": {
                         "type": "string",
@@ -17542,6 +17578,7 @@
                           "type": "string",
                           "enum": [
                             "webhook",
+                            "slack",
                             "email"
                           ]
                         },
@@ -18738,7 +18775,7 @@
       "post": {
         "operationId": "post_teams_by_teamId_notifications_channels",
         "summary": "Create a team notification channel",
-        "description": "Webhook channels return their signing `secret` once, by this call only.",
+        "description": "Generic webhook channels return their signing `secret` once, by this call only.",
         "tags": [
           "teams"
         ],
@@ -18764,6 +18801,42 @@
                       "kind": {
                         "type": "string",
                         "const": "webhook"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2048
+                      },
+                      "events": {
+                        "maxItems": 9,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name",
+                      "url",
+                      "events"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "slack"
                       },
                       "name": {
                         "type": "string",
@@ -18864,6 +18937,7 @@
                           "type": "string",
                           "enum": [
                             "webhook",
+                            "slack",
                             "email"
                           ]
                         },
@@ -21835,6 +21909,7 @@
             "type": "string",
             "enum": [
               "webhook",
+              "slack",
               "email"
             ]
           },
