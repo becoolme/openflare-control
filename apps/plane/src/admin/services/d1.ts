@@ -792,9 +792,15 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   // what they receive against what the cell generated.
   app.get('/api/d1-transfer-download/:artifactId', async (c) => {
     {
+      // Every failure in this chain is an AUTHENTICATION failure — the
+      // signature is the only credential this endpoint consults, so a
+      // missing, malformed, expired or wrong signature is uniformly 401
+      // (the release security inventory requires non-public routes to
+      // reject anonymous callers with 401, and a uniform answer leaks
+      // nothing about which check failed).
       const artifactId = c.req.param('artifactId')
       if (!D1_TRANSFER_ARTIFACT_ID_SHAPE.test(artifactId)) {
-        throw new OfControlError(400, 'invalid artifact id')
+        throw new OfControlError(401, 'download URL is invalid or expired')
       }
       const exp = Number(c.req.query('exp') ?? '0')
       const sig = c.req.query('sig') ?? ''
@@ -803,13 +809,13 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         exp <= Math.floor(Date.now() / 1000) ||
         !/^[0-9a-f]{64}$/.test(sig)
       ) {
-        throw new OfControlError(403, 'download URL is invalid or expired')
+        throw new OfControlError(401, 'download URL is invalid or expired')
       }
       const expected = deps.secrets.hmacSha256Hex('d1-transfer-download', `${artifactId}|${exp}`)
       const aBuf = Buffer.from(sig)
       const bBuf = Buffer.from(expected)
       if (aBuf.length !== bBuf.length || !timingSafeEqual(aBuf, bBuf)) {
-        throw new OfControlError(403, 'download URL is invalid or expired')
+        throw new OfControlError(401, 'download URL is invalid or expired')
       }
       const store = deps.d1TransferArtifactStore
       if (!store) {

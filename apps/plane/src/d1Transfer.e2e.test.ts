@@ -270,11 +270,12 @@ maybe('d1 transfer management+internal API', () => {
     expect(dl.headers.get(D1_TRANSFER_SHA256_HEADER)).toBe(digest)
     const bytes = new Uint8Array(await dl.arrayBuffer())
     expect(sha256(bytes)).toBe(digest)
-    // Tampered signature and expiry both fail closed.
+    // Tampered signature and expiry both fail closed — uniformly 401,
+    // since the signature is the only credential this endpoint consults.
     const tampered = path.replace(/sig=[0-9a-f]{2}/, 'sig=00')
-    expect((await app.request(tampered)).status).toBe(403)
+    expect((await app.request(tampered)).status).toBe(401)
     const expired = path.replace(/exp=\d+/, 'exp=1')
-    expect((await app.request(expired)).status).toBe(403)
+    expect((await app.request(expired)).status).toBe(401)
   })
 
   function cellJson() {
@@ -345,7 +346,7 @@ maybe('d1 transfer management+internal API', () => {
         )
       ).status
     ).toBe(401)
-    expect((await app.request(`/api/d1-transfer-download/${'0'.repeat(26)}`)).status).toBe(403)
+    expect((await app.request(`/api/d1-transfer-download/${'0'.repeat(26)}`)).status).toBe(401)
   })
 
   it('prune sweeps orphaned bytes and expires unbound import assets', async () => {
