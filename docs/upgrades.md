@@ -122,7 +122,11 @@ Semantics:
   below `OPENFLARE_CONFIG_ROOT`. A `${KEY}` placeholder is expanded only from
   the authoritative env file, which keeps custom generated-config locations
   deterministic. Secret files must additionally be non-empty. Symlinks are
-  rejected.
+  rejected. For the Cloudflare token files this is only a presence/non-empty
+  check: it does not prove that the tokens still carry the install-time zone
+  permissions (`Zone Read`, `DNS Write/Edit`, `SSL and Certificates Read`,
+  `Zone Settings Read` for every involved zone), and it does not re-check
+  Cloudflare SSL/TLS mode or Universal SSL state.
 - Active profiles come from `COMPOSE_PROFILES` in the authoritative env file,
   plus inference from already-running optional containers for legacy CLI-only
   `--profile` use. Unknown future profiles present in the env file are carried
