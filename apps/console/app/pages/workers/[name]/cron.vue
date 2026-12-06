@@ -188,8 +188,7 @@ async function runAdhoc() {
           <th style="width: 1%"><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
-      <tbody>
-        <template v-for="t in triggers" :key="t.scheduleId">
+      <tbody v-for="t in triggers" :key="t.scheduleId" class="cron-grp">
           <tr>
             <td class="mono sm">{{ t.scheduleId }}</td>
             <td class="mono sm">{{ t.expression }}</td>
@@ -220,7 +219,6 @@ async function runAdhoc() {
               </span>
             </td>
           </tr>
-        </template>
       </tbody>
     </table>
     <div v-if="activeVersion" style="padding: 12px 16px; border-top: 1px solid var(--b1)">
@@ -248,10 +246,19 @@ async function runAdhoc() {
 </template>
 
 <style scoped>
-.cron-run {
-  padding-top: 0;
+/* A trigger and its manual-run status row are one unit: one tbody,
+   one hover band, one divider, a tight gap between the two lines. */
+.cron-grp:not(:last-child) > tr:last-child > td {
+  border-bottom: 1px solid var(--b1);
+}
+.cron-grp:hover > tr > td {
+  background: var(--s2);
 }
 tr:has(+ tr > .cron-run) > td {
+  padding-bottom: 6px;
   border-bottom: none;
+}
+.cron-run {
+  padding-top: 0;
 }
 </style>
