@@ -387,6 +387,14 @@ details.card.pnl[open] > summary {
 .tbl > tbody.tbl-grp > tr.tbl-sub > td {
   padding-top: 0;
 }
+/* A table nested inside a sub-row is boxed so it reads as its own table,
+   and keeps its own surface under the group's hover band. */
+.tbl-nest {
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--s1);
+}
 .card-b {
   padding: 14px 16px;
 }

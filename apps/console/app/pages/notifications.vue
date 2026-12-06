@@ -304,6 +304,7 @@ async function copySecret(secret: string) {
             </tr>
             <tr v-if="openDeliveries === channel.id" class="tbl-sub">
               <td colspan="5">
+                <div class="tbl-nest">
                 <table class="tbl">
                   <thead><tr><th>Event</th><th>Status</th><th>Attempts</th><th>Result</th><th>Created</th></tr></thead>
                   <tbody>
@@ -317,6 +318,7 @@ async function copySecret(secret: string) {
                     </tr>
                   </tbody>
                 </table>
+                </div>
               </td>
             </tr>
           </tbody>
