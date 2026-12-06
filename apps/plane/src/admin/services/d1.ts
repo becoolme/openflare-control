@@ -260,7 +260,9 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (target > 0) {
         for (const le of [...totals.keys()].sort((a, b) => a - b)) {
           if ((totals.get(le) ?? 0) >= target) {
-            p99Ms = le * 1000
+            // Histogram bucket edges are upper bounds. Never display the
+            // approximation as later than the exact observed maximum.
+            p99Ms = Math.min(le * 1000, Number(row.max_seconds) * 1000)
             break
           }
         }
