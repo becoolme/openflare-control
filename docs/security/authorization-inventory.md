@@ -66,14 +66,22 @@ permissions, backups, and log redaction are part of the isolation boundary.
 | 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account. | Scope is derived from the matched route template; parameter positions are opaque. |
 | 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                   | `members` is a master-only segment.                                               |
 | 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                               | `render-inputs` is a master-only segment.                                         |
+| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                 | Entries are checked against the append-only worker placement history (see below). |
 
-## Known follow-ups
+## Cell meter ownership
 
-- The cell meter batch endpoint trusts `workerId` in each sample without
-  checking that the worker belongs to the reporting cell (`routes.ts` meter
-  ingest, `admin/teamUsage.ts`). A compromised cell could inflate or deflate
-  another cell's usage figures. Severity is low (cell tokens are operator
-  infrastructure), but the check belongs in ingest.
+`POST /api/internal/clusters/:clusterId/vrt/meter/batch` keeps an entry only
+when the reporting cell owned `workerId` for the whole batch window (within a
+120 s clock-skew allowance), per `plane_worker_placements`; a window that only
+overlaps a placement is rejected because usage is attributed to its start. That table is written
+only by triggers on `plane_workers` (insert opens a placement, delete or a
+cell/id change closes it), is append-only (a database trigger rejects every
+update except closing an open row, and every delete), and outlives the worker
+row, so late windows for a deleted or moved worker still land with the cell
+that ran it. Dropped entries are counted in the response (`rejected`) and
+logged; the batch is still stored so retries stay deduplicated. Workers that
+existed before the table get an open placement with no start bound. Pinned by
+`meterIngest.e2e.test.ts`.
 
 ## Adding a route
 

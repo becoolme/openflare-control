@@ -55,6 +55,42 @@ const meterBatchSchema = z
   })
   .strict()
 
+/**
+ * Tolerated clock skew between a cell and the plane when matching a meter
+ * window against a worker placement. It bounds how far outside its tenure a
+ * cell can attribute usage to a worker it owned.
+ */
+const METER_PLACEMENT_SKEW_MS = 120_000
+
+/**
+ * Worker ids the cell owned for the whole of [windowStart, windowEnd] (within
+ * the skew allowance), per the append-only plane_worker_placements history.
+ * Usage is attributed to windowStart, so a window that merely overlaps a
+ * placement could backdate usage into a period the cell never owned.
+ */
+async function ownedMeterWorkers(
+  pool: Pool,
+  cellId: string,
+  workerIds: string[],
+  windowStart: Date,
+  windowEnd: Date
+): Promise<Set<string>> {
+  const ids = [...new Set(workerIds)]
+  if (ids.length === 0) return new Set()
+  const { rows } = await pool.query<{ worker_id: string }>(
+    `select distinct worker_id from plane_worker_placements
+      where cell_id=$1 and worker_id=any($2::text[])
+        and placed_at <= $3 and (removed_at is null or removed_at >= $4)`,
+    [
+      cellId,
+      ids,
+      new Date(windowStart.getTime() + METER_PLACEMENT_SKEW_MS),
+      new Date(windowEnd.getTime() - METER_PLACEMENT_SKEW_MS),
+    ]
+  )
+  return new Set(rows.map((r) => r.worker_id))
+}
+
 export interface AppDeps {
   store: VrtControlStore
   pool: Pool
@@ -1321,18 +1357,45 @@ export function createApp(deps: AppDeps): Hono {
       if (!Number.isFinite(windowStart.getTime()) || !Number.isFinite(windowEnd.getTime())) {
         throw new VrtControlError(400, 'Invalid meter batch: windowStart/windowEnd')
       }
+      if (windowEnd.getTime() < windowStart.getTime()) {
+        throw new VrtControlError(400, 'Invalid meter batch: windowEnd precedes windowStart')
+      }
+      const owned = await ownedMeterWorkers(
+        deps.pool,
+        cellId,
+        batch.entries.map((e) => e.workerId),
+        windowStart,
+        windowEnd
+      )
+      const entries = batch.entries.filter((e) => owned.has(e.workerId))
+      const rejected = batch.entries.length - entries.length
+      if (rejected > 0) {
+        console.warn(
+          `[openflare-plane] meter batch from cell ${cellId} dropped ${rejected} entries for workers the cell did not own in the window`
+        )
+      }
       const inserted = await deps.pool.query(
         `insert into plane_meter_batches
            (cell_id, pod_id, boot_id, seq, window_start, window_end, payload)
          values ($1,$2,$3,$4,$5,$6,$7)
          on conflict (cell_id, pod_id, boot_id, seq) do nothing`,
-        [cellId, batch.podId, batch.bootId, batch.seq, windowStart, windowEnd, batch]
+        [
+          cellId,
+          batch.podId,
+          batch.bootId,
+          batch.seq,
+          windowStart,
+          windowEnd,
+          { ...batch, entries },
+        ]
       )
       return c.json({
         data: {
           stored: (inserted.rowCount ?? 0) > 0,
           duplicate: (inserted.rowCount ?? 0) === 0,
           entries: batch.entries.length,
+          accepted: entries.length,
+          rejected,
         },
       })
     } catch (error) {

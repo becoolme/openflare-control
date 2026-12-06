@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- Meter ingest checks worker ownership: a usage entry is kept only when the
+  reporting cell owned the worker for the whole batch window. Ownership comes
+  from the new append-only `plane_worker_placements` table, maintained by
+  triggers on `plane_workers` and kept after a worker is deleted, so late
+  usage for deleted or moved workers stays with the cell that ran it. The
+  batch response adds `accepted` and `rejected` counts. Existing workers are
+  backfilled on schema apply; late batches for workers deleted before the
+  upgrade are dropped.
+
 ## 2026-12-06 — 0.10.2: Containers reconcile and updater repair hotfix
 
 - **Fix Containers-enabled upgrade reconcile.** Intentional escaped shell parameter expansion in the Containers egress-interceptor command is no longer misclassified as unresolved Compose interpolation, allowing forward reconcile and rollback validation to proceed.

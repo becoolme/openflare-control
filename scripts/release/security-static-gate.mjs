@@ -76,6 +76,28 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'apps/plane/src/routes.ts',
+    why: 'cell meter ingest cannot attribute usage to workers outside the reporting cell placement history',
+    tokens: [
+      'plane_worker_placements',
+      'ownedMeterWorkers',
+      'METER_PLACEMENT_SKEW_MS',
+      'accepted: entries.length',
+      'rejected',
+    ],
+  },
+  {
+    file: 'apps/plane/src/schema.sql',
+    why: 'worker placement ownership history is durable, trigger-maintained, and append-only',
+    tokens: [
+      'create table if not exists plane_worker_placements',
+      'plane_worker_placements_track',
+      'plane_worker_placements_guard',
+      'plane_workers_placement_insert',
+      'plane_workers_placement_delete',
+    ],
+  },
+  {
     file: 'apps/plane/src/admin/context.ts',
     why: 'JSON ingress is size-capped while streaming rather than after buffering',
     tokens: ['MAX_JSON', 'readBoundedStream', 'total > max', 'reader.cancel', 'JSON.parse'],
