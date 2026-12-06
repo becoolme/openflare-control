@@ -4,6 +4,33 @@ import { OfControlError } from 'openflare-control'
 import { auditHint } from '../audit.js'
 import { type AdminDeps, mapTeam, parse, readJson, rows, teamId } from './context.js'
 
+export const createTeamInput = z
+  .object({
+    teamId,
+    name: z.string().min(1).max(191),
+    plan: z.string().min(1).max(64).optional(),
+  })
+  .strict()
+
+export const patchTeamInput = z
+  .object({
+    name: z.string().min(1).max(191).optional(),
+    plan: z.string().min(1).max(64).optional(),
+    /** Owner/admin-only: lets `deployer` members write standalone containers. */
+    allowMemberContainerDeploy: z.boolean().optional(),
+    quotas: z
+      .object({
+        requestsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+        cpuMsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+        workersMax: z.number().int().min(0).max(2_147_483_647).optional(),
+        /** Concurrent pull request previews (live preview Workers) per team. */
+        previewsMax: z.number().int().min(0).max(10_000).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+
 export function registerTeams(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/teams', async (c) => {
     const list = await rows(
@@ -17,16 +44,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/teams', async (c) => {
-    const body = parse(
-      z
-        .object({
-          teamId,
-          name: z.string().min(1).max(191),
-          plan: z.string().min(1).max(64).optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createTeamInput, await readJson(c))
     const client = await deps.pool.connect()
     auditHint(c, {
       teamId: body.teamId,
@@ -77,27 +95,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
 
   app.patch('/api/v1/teams/:teamId', async (c) => {
     const id = c.req.param('teamId')
-    const body = parse(
-      z
-        .object({
-          name: z.string().min(1).max(191).optional(),
-          plan: z.string().min(1).max(64).optional(),
-          /** Owner/admin-only: lets `deployer` members write standalone containers. */
-          allowMemberContainerDeploy: z.boolean().optional(),
-          quotas: z
-            .object({
-              requestsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
-              cpuMsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
-              workersMax: z.number().int().min(0).max(2_147_483_647).optional(),
-              /** Concurrent pull request previews (live preview Workers) per team. */
-              previewsMax: z.number().int().min(0).max(10_000).optional(),
-            })
-            .strict()
-            .optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(patchTeamInput, await readJson(c))
     const client = await deps.pool.connect()
     try {
       await client.query('begin')

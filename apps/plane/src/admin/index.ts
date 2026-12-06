@@ -43,6 +43,11 @@ import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
 import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
 import { AUDITED_RUNNER_ROUTES, auditMiddleware } from '../audit.js'
 import { registerAudit } from './audit.js'
+import {
+  OPENAPI_PATH,
+  buildOpenApiDocument,
+  serializeOpenApiDocument,
+} from '../openapi/document.js'
 
 export type { AdminDeps } from './context.js'
 
@@ -136,5 +141,13 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)
   registerAudit(app, normalizedDeps)
+  // Machine-readable description of this surface, behind the same /api/v1
+  // auth as everything it describes (any master, API-key or member
+  // credential may read it). Built lazily from the final route table.
+  let openApi: string | undefined
+  app.get(OPENAPI_PATH, (c) => {
+    openApi ??= serializeOpenApiDocument(buildOpenApiDocument(app))
+    return c.body(openApi, 200, { 'content-type': 'application/json; charset=utf-8' })
+  })
   return app
 }

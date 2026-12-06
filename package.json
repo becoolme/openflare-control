@@ -21,7 +21,10 @@
     "test:e2e:kind": "bash scripts/e2e-kind.sh",
     "test:e2e:fullstack": "node scripts/e2e-fullstack.mjs",
     "sync:version": "node scripts/sync-version.mjs",
-    "check:version": "node scripts/sync-version.mjs --check"
+    "check:version": "node scripts/sync-version.mjs --check",
+    "sync:openapi": "pnpm --filter openflare-plane run openapi:generate",
+    "check:openapi": "pnpm --filter openflare-plane run openapi:check",
+    "check:openapi-breaking": "node scripts/openapi-diff.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.15.0",

@@ -33,6 +33,22 @@ function publicHyperdrive(row: Record<string, unknown>): Record<string, unknown>
 // a bare host/database URL — the cap only exists to keep payloads sane.
 const ORIGIN_MAX_LENGTH = 16384
 
+export const createHyperdriveInput = z
+  .object({
+    teamId,
+    name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+    origin: z.string().min(1).max(ORIGIN_MAX_LENGTH),
+    caching: z.boolean().optional(),
+    credentials: z
+      .object({
+        user: z.string().min(1).max(128),
+        password: z.string().min(1).max(1024),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+
 export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/hyperdrive', async (c) => {
     const team = c.req.query('teamId')
@@ -50,24 +66,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/hyperdrive', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          teamId,
-          name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
-          origin: z.string().min(1).max(ORIGIN_MAX_LENGTH),
-          caching: z.boolean().optional(),
-          credentials: z
-            .object({
-              user: z.string().min(1).max(128),
-              password: z.string().min(1).max(1024),
-            })
-            .strict()
-            .optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createHyperdriveInput, await readJson(c))
     assertOriginNoCredentials(body.origin)
     const originShape = parseTcpOrigin(body.origin)
     if (!originShape.ok) {

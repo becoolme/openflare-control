@@ -36,7 +36,7 @@ const TEST_PER_WINDOW = 5
 const channelName = z.string().trim().min(1).max(80)
 const eventList = z.array(z.string().max(64)).max(NOTIFICATION_EVENT_TYPES.length)
 
-const createSchema = z.discriminatedUnion('kind', [
+export const createNotificationChannelInput = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('webhook'),
     name: channelName,
@@ -53,7 +53,7 @@ const createSchema = z.discriminatedUnion('kind', [
   }),
 ])
 
-const patchSchema = z.strictObject({
+export const patchNotificationChannelInput = z.strictObject({
   name: channelName.optional(),
   enabled: z.boolean().optional(),
   events: eventList.optional(),
@@ -220,7 +220,7 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
 
     app.post(base, async (c) => {
       const team = await resolveTeam(c)
-      const body = parse(createSchema, await readJson(c, 64 * 1024))
+      const body = parse(createNotificationChannelInput, await readJson(c, 64 * 1024))
       const events = assertEvents(team, body.events)
       const [{ count } = { count: 0 }] = await rows(
         deps,
@@ -280,7 +280,7 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
     app.patch(`${base}/:channelId`, async (c) => {
       const team = await resolveTeam(c)
       const current = await loadChannel(deps, team, c.req.param('channelId'))
-      const body = parse(patchSchema, await readJson(c, 64 * 1024))
+      const body = parse(patchNotificationChannelInput, await readJson(c, 64 * 1024))
       const id = String(current.channel_id)
       if (body.url !== undefined && current.kind !== 'webhook') {
         throw new OfControlError(400, 'url applies to webhook channels only')

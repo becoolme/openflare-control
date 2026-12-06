@@ -52,6 +52,21 @@ const isoString = (value: unknown): string | null => {
   return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString()
 }
 
+export const createD1DatabaseInput = z
+  .object({ teamId, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) })
+  .strict()
+
+export const d1QueryInput = z
+  .object({
+    sql: z
+      .string()
+      .min(1)
+      .max(100 * 1024),
+    params: z.array(z.unknown()).max(100).optional(),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
+
 export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/d1/databases', async (c) => {
     const team = c.req.query('teamId')
@@ -67,10 +82,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/d1/databases', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z.object({ teamId, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) }).strict(),
-      await readJson(c)
-    )
+    const body = parse(createD1DatabaseInput, await readJson(c))
     await requireTeam(deps, body.teamId)
     const [existing] = await rows(
       deps,
@@ -158,19 +170,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const id = c.req.param('databaseId')
     parse(databaseId, id)
     await requireDatabase(deps, c.req.param('cellId'), id)
-    const body = parse(
-      z
-        .object({
-          sql: z
-            .string()
-            .min(1)
-            .max(100 * 1024),
-          params: z.array(z.unknown()).max(100).optional(),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(d1QueryInput, await readJson(c))
     const opId = randomUUID()
     await deps.pool.query(
       `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)

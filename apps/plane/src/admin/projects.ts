@@ -237,7 +237,7 @@ export const graphContributors: Array<
   (db: Db, environmentId: string) => Promise<{ nodes: GraphNode[]; edges: GraphEdge[] }>
 > = []
 
-const createProjectInput = z
+export const createProjectInput = z
   .object({
     name: projectName,
     environments: z
@@ -246,11 +246,11 @@ const createProjectInput = z
       .optional(),
   })
   .strict()
-const patchProjectInput = z.object({ name: projectName }).strict()
-const createEnvironmentInput = z
+export const patchProjectInput = z.object({ name: projectName }).strict()
+export const createEnvironmentInput = z
   .object({ name: environmentName, egressMode: egressMode.optional() })
   .strict()
-const patchEnvironmentInput = z
+export const patchEnvironmentInput = z
   .object({ name: environmentName.optional(), egressMode: egressMode.optional() })
   .strict()
 

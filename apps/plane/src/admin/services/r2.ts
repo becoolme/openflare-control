@@ -86,6 +86,14 @@ function r2CellPayload(
   }
 }
 
+export const createR2BucketInput = z
+  .object({
+    teamId,
+    bucketName: z.string().min(3).max(63),
+    backend: r2Backend.optional(),
+  })
+  .strict()
+
 export function registerR2Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/r2/buckets', async (c) => {
     const team = c.req.query('teamId')
@@ -103,16 +111,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/r2/buckets', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          teamId,
-          bucketName: z.string().min(3).max(63),
-          backend: r2Backend.optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createR2BucketInput, await readJson(c))
     if (!validOfBucketName(body.bucketName)) {
       throw new OfControlError(400, 'Invalid bucket name')
     }

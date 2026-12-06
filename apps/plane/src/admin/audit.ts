@@ -21,7 +21,7 @@ const EXPORT_BATCH = 1000
 const EXPORT_MAX_ROWS = 1_000_000
 
 const ident = z.string().min(1).max(300)
-const listQuery = z
+export const auditEventsQuery = z
   .object({
     since: z.string().datetime({ offset: true }).optional(),
     until: z.string().datetime({ offset: true }).optional(),
@@ -48,9 +48,9 @@ const listQuery = z
     format: z.enum(['csv', 'json']).optional(),
   })
   .strict()
-type ListQuery = z.infer<typeof listQuery>
+type ListQuery = z.infer<typeof auditEventsQuery>
 
-const reportInput = z
+export const reportAuditEventInput = z
   .object({
     action: z.string().regex(/^(console|update)\.[a-z0-9_.]{1,100}$/),
     outcome: z.enum(AUDIT_OUTCOMES).default('success'),
@@ -263,7 +263,7 @@ export function registerAudit(app: Hono, deps: AdminDeps): void {
   })
 
   app.get('/api/v1/audit-events', async (c) => {
-    const q = parse(listQuery, c.req.query())
+    const q = parse(auditEventsQuery, c.req.query())
     if (q.format) {
       const { format, cursor, limit, ...filters } = q
       await recordAudit(c, {
@@ -295,7 +295,7 @@ export function registerAudit(app: Hono, deps: AdminDeps): void {
   // failures, in-panel upgrade triggers). Restricted to `console.*` and
   // `update.*` so this cannot be used to forge plane-side history.
   app.post('/api/v1/audit-events', async (c) => {
-    const body = parse(reportInput, await readJson(c))
+    const body = parse(reportAuditEventInput, await readJson(c))
     await recordAudit(c, {
       action: body.action,
       outcome: body.outcome,

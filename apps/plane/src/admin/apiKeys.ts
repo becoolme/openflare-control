@@ -283,7 +283,7 @@ export function routeShape(c: Context): string[] | null {
     .map((s) => (s.startsWith(':') || s.includes('*') ? PARAM : s))
 }
 
-type ScopeRequirement =
+export type ScopeRequirement =
   | { type: 'anyOf'; scopes: readonly string[] }
   | { type: 'deferred'; admission: readonly string[] }
   | { type: 'op-unknown' }
@@ -332,20 +332,18 @@ async function unifiedOpScope(deps: AdminDeps, cell: string, id: string): Promis
   return opScope({ channel: 'cell', kind: String(cellOp.kind), payload: cellOp.payload })
 }
 
-async function scopeRequirement(
+/** Static (DB-free) scope classification of one route template. The unified
+ * `cells/:c/ops/:id` poll is the only route whose scope depends on stored
+ * state; it is reported as `op-lookup` and resolved by `scopeRequirement`.
+ * Exported so the OpenAPI generator documents exactly the rules enforced
+ * here (`x-openflare-scope`). */
+export function staticScopeRequirement(
   method: string,
-  pathname: string,
-  shape: readonly string[] | null,
-  deps: AdminDeps
-): Promise<ScopeRequirement> {
+  shape: readonly string[]
+): ScopeRequirement | { type: 'op-lookup' } {
   // Literal comparisons below run on the route template (`shape`) so a
   // tenant-chosen name in a parameter position can never impersonate a
-  // structural segment; ids are read from the concrete path.
-  // No handler serves this path: fail closed (master-only), exactly as an
-  // unknown surface always has been for keys.
-  if (!shape) return none
-  const values = pathname.split('/').filter(Boolean)
-  if (values.length !== shape.length) return none
+  // structural segment.
   const segments = shape
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
@@ -356,8 +354,7 @@ async function scopeRequirement(
     segments[4] === 'ops' &&
     (method === 'GET' || method === 'HEAD')
   ) {
-    const scope = await unifiedOpScope(deps, values[3]!, values[5]!)
-    return scope ? anyOf([scope]) : { type: 'op-unknown' }
+    return { type: 'op-lookup' }
   }
 
   const resourceOp = resourceOpEndpoint(segments)
@@ -445,8 +442,37 @@ async function scopeRequirement(
   if (cellPath && segments[4] === 'containers' && (method === 'GET' || method === 'HEAD'))
     return anyOf(['containers:read', 'containers:write', 'cells:read'])
 
+  // The machine-readable API description is documentation of the surface,
+  // not a resource: any authenticated key may read it. Exact path only.
+  if (
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 3 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'openapi.json'
+  ) {
+    return { type: 'open' }
+  }
+
   const scope = pathScope(method, segments)
   return scope ? anyOf([scope]) : none
+}
+
+async function scopeRequirement(
+  method: string,
+  pathname: string,
+  shape: readonly string[] | null,
+  deps: AdminDeps
+): Promise<ScopeRequirement> {
+  // No handler serves this path: fail closed (master-only), exactly as an
+  // unknown surface always has been for keys. Ids are read from the concrete path.
+  if (!shape) return none
+  const values = pathname.split('/').filter(Boolean)
+  if (values.length !== shape.length) return none
+  const requirement = staticScopeRequirement(method, shape)
+  if (requirement.type !== 'op-lookup') return requirement
+  const scope = await unifiedOpScope(deps, values[3]!, values[5]!)
+  return scope ? anyOf([scope]) : { type: 'op-unknown' }
 }
 
 export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string): Promise<void> {
@@ -497,14 +523,14 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   })
 }
 
-const createInput = z
+export const createApiKeyInput = z
   .object({
     label: z.string().min(1).max(80),
     scopes: scopeShape,
     expiresAt: z.string().datetime({ offset: true }).optional(),
   })
   .strict()
-const patchInput = z
+export const patchApiKeyInput = z
   .object({
     label: z.string().min(1).max(80).optional(),
     scopes: scopeShape.optional(),
@@ -551,7 +577,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/api-keys', async (c) => {
-    const body = parse(createInput, await readJson(c))
+    const body = parse(createApiKeyInput, await readJson(c))
     const id = randomBytes(8).toString('hex')
     // ofk_ prefix makes keys recognizable in logs and leak scans, same
     // convention as ofw_ worker tokens.
@@ -572,7 +598,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
     const id = c.req.param('id')
     const [existing] = await rows(deps, 'select id from plane_api_keys where id=$1', [id])
     if (!existing) throw new OfControlError(404, 'API key not found', 'OF_API_KEY_NOT_FOUND')
-    const body = parse(patchInput, await readJson(c))
+    const body = parse(patchApiKeyInput, await readJson(c))
     const sets: string[] = []
     const values: unknown[] = []
     const push = (column: string, value: unknown) => {
