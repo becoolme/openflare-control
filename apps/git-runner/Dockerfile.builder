@@ -49,8 +49,11 @@ ENV NODE_ENV=production \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     OF_BUNDLER=/usr/local/bin/of-bundler
 WORKDIR /work/repo
-# Root is deliberate here: the trusted runner bind-mounts per-job workspaces
-# owned by its own root process, and Docker bind mounts cannot remap ownership.
-# Containment is instead read-only rootfs, dropped capabilities, no credentials,
-# no Docker socket, resource limits and a per-job network enforced by the runner.
+# The image keeps root as its default user, but the runner never relies on it:
+# every build container is started with an explicit numeric --user
+# (GIT_BUILDER_USER, default 1000:1000 = the image's `node` user) after the
+# runner chowns the per-job repo/artifact bind mounts to that identity. On top
+# of that: read-only rootfs, --cap-drop=ALL, no-new-privileges, pids/memory/cpu
+# limits, no credentials, no Docker socket and a per-job (default internal)
+# network.
 CMD ["/bin/sh"]

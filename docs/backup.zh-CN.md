@@ -68,6 +68,20 @@ sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity ./
 sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz
 ```
 
+**完整性校验**：backup-runner 为每个归档在旁边写一个 `sha256sum` 格式的 `<归档名>.sha256`（同时上传到每个 S3 目的地，随保留策略一起裁剪），console/API 的 `artifactSha256` 是同一个值。restore.sh 在 root/docker 检查、解密和解包**之前**先校验 sha256：
+
+- 期望值来自 `--sha256 HEX`（例如从 console 复制的 `artifactSha256`），否则来自归档旁的 `<归档>.sha256`；只取摘要，不比对文件名（重命名/下载后的文件仍可校验）
+- 不匹配一律拒绝，`--skip-verify` 也不能绕过
+- 没有任何校验值时默认拒绝；只有在引入校验前产生的旧归档才应使用 `--skip-verify`（或 `OPENFLARE_RESTORE_SKIP_VERIFY=1`），脚本会打印醒目的 WARNING
+- `--verify-only` 只做校验后退出（不需要 root/docker），可用于定期抽查异地副本
+
+```bash
+sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity ./key.agekey   # 自动读取同目录的 .sha256
+./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --verify-only --sha256 <artifactSha256>
+```
+
+校验值和归档存放在同一位置，因此它防的是截断、位腐烂和拿错文件，而不是能同时改写两者的攻击者；对抗篡改依赖 age 加密（AEAD）以及从 console/API 独立获取的 `artifactSha256`。
+
 restore.sh 按文件头（`age-encryption.org/v1`）而不是文件名判断是否加密；解密优先用主机上的 `age`，没有则用一次性的 `alpine` 容器（identity 只读挂载）。口令保护的 identity 需要交互输入，请在主机上安装 `age`；容器回退需要能拉取镜像并 `apk add age`，离线 / 隔离环境的灾备机请预先装好 `age`。解密产物只写进 0700 的临时目录（遵循 `TMPDIR`，大实例请指向有足够空间的磁盘目录）。
 
 restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状态 → 单起 postgres → pg_restore → 重建 bundle/asset 卷 → 起全栈。脚本拒绝覆盖非空安装目录。恢复后需验证：console 登录、cell 重连（签名密钥随备份恢复，cell 无需重新登记）、手动触发一次新备份。

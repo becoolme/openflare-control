@@ -1039,6 +1039,64 @@ test_restore_never_sources_archive_env() {
   fi
 }
 
+test_restore_verifies_archive_checksum() {
+  test_begin 'restore.sh verifies the archive sha256 before decrypting or extracting'
+  local restore="$INSTALLER_ROOT/restore.sh"
+  local dir="$TEST_TMP/restore-checksum"
+  local archive="$dir/openflare-backup-2026-01-01T00-00-00-000Z-manual-aaaaaaaaaaaaaaaaaaaaaaaaaa.tar.gz"
+  local out="$dir/out" digest status
+  mkdir -p "$dir"
+  printf 'not really a tarball\n' >"$archive"
+  if command -v sha256sum >/dev/null 2>&1; then
+    digest=$(sha256sum -- "$archive" | awk '{print $1}')
+  else
+    digest=$(shasum -a 256 -- "$archive" | awk '{print $1}')
+  fi
+
+  # match: sidecar in sha256sum format (as backup-runner writes it)
+  printf '%s  %s\n' "$digest" "$(basename -- "$archive")" >"$archive.sha256"
+  status=0
+  bash "$restore" "$archive" --verify-only >"$out" 2>&1 || status=$?
+  assert_eq 0 "$status" 'matching sidecar verifies' || { cat "$out" >&2; return 1; }
+  grep -Fq "archive sha256 verified ($digest" "$out" || { test_fail 'missing verified line'; return 1; }
+
+  # match via --sha256 (uppercase accepted) even with no sidecar
+  rm -f -- "$archive.sha256"
+  status=0
+  bash "$restore" "$archive" --verify-only --sha256 "$(printf '%s' "$digest" | tr 'a-f' 'A-F')" >"$out" 2>&1 || status=$?
+  assert_eq 0 "$status" '--sha256 verifies' || { cat "$out" >&2; return 1; }
+
+  # mismatch: refuses, and --skip-verify does not override a present checksum
+  printf '%064d  %s\n' 0 "$(basename -- "$archive")" >"$archive.sha256"
+  status=0
+  bash "$restore" "$archive" --verify-only --skip-verify >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'mismatching sidecar refuses' || return 1
+  grep -Fq 'checksum MISMATCH' "$out" || { test_fail 'mismatch must be reported'; return 1; }
+  status=0
+  bash "$restore" "$archive" --verify-only --sha256 "${digest%?}x" >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'malformed --sha256 refuses' || return 1
+
+  # missing: refuses by default, escape hatch warns loudly
+  rm -f -- "$archive.sha256"
+  status=0
+  bash "$restore" "$archive" --verify-only >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'missing checksum refuses' || return 1
+  grep -Fq 'refusing to restore an unverified archive' "$out" || { test_fail 'missing-checksum refusal text'; return 1; }
+  status=0
+  OPENFLARE_RESTORE_SKIP_VERIFY=1 bash "$restore" "$archive" --verify-only >"$out" 2>&1 || status=$?
+  assert_eq 0 "$status" 'OPENFLARE_RESTORE_SKIP_VERIFY=1 allows a legacy archive' || return 1
+  grep -Fq 'NO CHECKSUM VERIFICATION' "$out" || { test_fail 'skip-verify must warn loudly'; return 1; }
+
+  # ordering: the check runs before any decrypt/extract step
+  local verify_line extract_line
+  verify_line=$(grep -n 'ACTUAL_SHA256="$(sha256_of' "$restore" | head -n 1 | cut -d: -f1)
+  extract_line=$(grep -nE '^[^#]*(age --decrypt|tar -xzf)' "$restore" | head -n 1 | cut -d: -f1)
+  [[ -n $verify_line && -n $extract_line && $verify_line -lt $extract_line ]] || {
+    test_fail 'checksum verification must precede decryption and extraction'
+    return 1
+  }
+}
+
 test_atomic_writes() {
   test_begin 'atomic writes enforce modes, replacement, symlink refusal, and directory fsync'
   INSTALLER_DRY_RUN=0
@@ -5077,6 +5135,7 @@ main() {
   test_env_rendering
   test_backup_age_recipients
   test_restore_never_sources_archive_env
+  test_restore_verifies_archive_checksum
   test_atomic_writes
   test_dotenv_secret_preservation
   test_containers_inputs_env_and_compose

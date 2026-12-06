@@ -4,6 +4,10 @@ import { conciseText, RunnerError } from './errors.mjs'
 import { isValidRootDirectory } from './job.mjs'
 import { buildLogTailMetadata, redactedLogTail } from './logTail.mjs'
 import { hasControlCharacters } from './text.mjs'
+import { chownTree } from './workspace.mjs'
+
+/** `uid:gid`, both numeric — never a name the image could resolve to root. */
+const BUILD_USER = /^([0-9]{1,10}):([0-9]{1,10})$/
 
 /**
  * @typedef {object} DockerBuildResources
@@ -13,7 +17,7 @@ import { hasControlCharacters } from './text.mjs'
  * @property {number} timeoutMs
  * @property {number} outputLimitBytes
  * @property {'internal' | 'bridge'} networkEgress
- * @property {string | null} user
+ * @property {string} user numeric `uid:gid`; untrusted builds never run as the image default
  */
 
 /**
@@ -128,7 +132,9 @@ export function createDockerBuildSpec(options, request) {
     !Number.isSafeInteger(resources.timeoutMs) ||
     resources.timeoutMs < 1 ||
     !Number.isSafeInteger(resources.outputLimitBytes) ||
-    resources.outputLimitBytes < 1
+    resources.outputLimitBytes < 1 ||
+    typeof resources.user !== 'string' ||
+    !BUILD_USER.test(resources.user)
   ) {
     throw new RunnerError('BUILD_INPUT_INVALID', 'builder resource constraints are invalid', {
       step: 'build',
@@ -194,6 +200,9 @@ export function assertBuildContainerSpecIsolated(spec) {
   if (spec.env.DOCKER_HOST !== undefined || spec.env.GIT_RUNNER_TOKEN !== undefined) {
     fail('build container must not receive Docker or runner credentials')
   }
+  if (typeof spec.resources?.user !== 'string' || !BUILD_USER.test(spec.resources.user)) {
+    fail('build container must run as an explicit numeric uid:gid')
+  }
 }
 
 /**
@@ -215,20 +224,22 @@ export function dockerRunArguments(spec, mode = {}) {
     'openflare.component=git-build',
     '--label',
     `openflare.deployment=${spec.deploymentId}`,
+    `--user=${spec.resources.user}`,
     '--read-only',
     '--cap-drop=ALL',
     '--security-opt=no-new-privileges',
     `--pids-limit=${spec.resources.pidsLimit}`,
     `--memory=${spec.resources.memory}`,
     `--cpus=${spec.resources.cpus}`,
-    '--tmpfs=/tmp:rw,nosuid,nodev,size=134217728',
+    // HOME=/tmp: world-writable sticky tmpfs so the unprivileged build user
+    // can write caches (corepack, npm, pnpm) despite the read-only rootfs.
+    '--tmpfs=/tmp:rw,nosuid,nodev,size=134217728,mode=1777',
     ...(mode.privateOutput
       ? ['--log-driver=none']
       : ['--log-driver=json-file', '--log-opt=max-size=8m', '--log-opt=max-file=1']),
     ...(mode.hasInput ? ['--interactive'] : []),
     '--stop-timeout=5',
   ]
-  if (spec.resources.user !== null) args.push(`--user=${spec.resources.user}`)
   for (const mount of spec.mounts) {
     args.push(
       `--mount=type=bind,source=${mount.source},target=${mount.target}${mount.readOnly ? ',readonly' : ''}`
@@ -284,10 +295,40 @@ export function dockerHostEnvironment(env = process.env) {
   return result
 }
 
+/**
+ * Give the two bind-mount sources to the build identity before the container
+ * starts. The clone is written by the runner (root), so without this an
+ * unprivileged build could not install dependencies or write /out.
+ *
+ * @param {DockerBuildSpec} spec
+ * @param {(path: string, uid: number, gid: number) => Promise<void>} [chown]
+ */
+export async function prepareBuildMounts(spec, chown = chownTree) {
+  const match = BUILD_USER.exec(spec.resources.user)
+  if (!match) {
+    throw new RunnerError('BUILD_CONTAINER_BOUNDARY_INVALID', 'build user is invalid', {
+      step: 'build',
+    })
+  }
+  const uid = Number(match[1])
+  const gid = Number(match[2])
+  for (const mount of spec.mounts) {
+    try {
+      await chown(mount.source, uid, gid)
+    } catch (cause) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        `build workspace could not be handed to build user ${uid}:${gid} (the runner must run as root, or GIT_BUILDER_USER must match the runner uid)`,
+        { cause, step: 'build' }
+      )
+    }
+  }
+}
+
 /** Real Docker CLI executor. Tests inject a mock process runner; no Docker is required. */
 export class DockerBuildExecutor {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('./process.mjs').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined> }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('./process.mjs').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void> }} options
    */
   constructor(options) {
     this.processRunner = options.processRunner
@@ -296,6 +337,7 @@ export class DockerBuildExecutor {
     this.resources = options.resources
     this.redactor = options.redactor
     this.hostEnv = options.hostEnv
+    this.chown = options.chown ?? chownTree
   }
 
   /**
@@ -367,6 +409,7 @@ export class DockerBuildExecutor {
         { step: 'build' }
       )
     }
+    await prepareBuildMounts(spec, this.chown)
     /** @type {{ stdoutTail: string, stderrTail: string, outputTruncated: boolean } | null} */
     let outcome = null
     /** @type {unknown} */

@@ -10,6 +10,16 @@
 # Usage:
 #   sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz
 #   sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age --identity /path/to/key.txt
+#   ./scripts/restore.sh /path/to/openflare-backup-....tar.gz --verify-only
+#
+# Integrity: before anything is decrypted or extracted, the archive's sha256
+# must match the expected digest. The expected digest comes from --sha256 HEX
+# (the `artifactSha256` the console/API shows for the job) or, by default,
+# from the `<archive>.sha256` sidecar backup-runner writes next to every
+# archive. A mismatch always refuses. A missing digest refuses too, unless
+# --skip-verify (or OPENFLARE_RESTORE_SKIP_VERIFY=1) is given for archives
+# produced before checksums existed — that path prints a loud warning.
+# --verify-only stops after the check (no root or docker needed).
 #
 # Encrypted archives (`.tar.gz.age`, sealed by backup-runner when
 # OPENFLARE_BACKUP_AGE_RECIPIENTS is set) need the matching age identity:
@@ -26,20 +36,80 @@ set -euo pipefail
 die() { echo "restore: error: $*" >&2; exit 1; }
 info() { echo "restore: $*" >&2; }
 
+USAGE="usage: $0 <backup-archive.tar.gz[.age]> [--identity AGE_IDENTITY_FILE] [--sha256 HEX] [--skip-verify] [--verify-only]"
 ARCHIVE=''
 IDENTITY="${OPENFLARE_BACKUP_AGE_IDENTITY:-}"
+EXPECTED_SHA256=''
+SKIP_VERIFY="${OPENFLARE_RESTORE_SKIP_VERIFY:-0}"
+VERIFY_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --identity) shift; [ $# -gt 0 ] || die '--identity requires a file'; IDENTITY="$1" ;;
     --identity=*) IDENTITY="${1#*=}" ;;
-    -h|--help) echo "usage: $0 <backup-archive.tar.gz[.age]> [--identity AGE_IDENTITY_FILE]"; exit 0 ;;
+    --sha256) shift; [ $# -gt 0 ] || die '--sha256 requires a hex digest'; EXPECTED_SHA256="$1" ;;
+    --sha256=*) EXPECTED_SHA256="${1#*=}" ;;
+    --skip-verify) SKIP_VERIFY=1 ;;
+    --verify-only) VERIFY_ONLY=1 ;;
+    -h|--help) echo "$USAGE"; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *) [ -z "$ARCHIVE" ] || die 'only one archive may be given'; ARCHIVE="$1" ;;
   esac
   shift
 done
-[ -n "$ARCHIVE" ] || die "usage: $0 <backup-archive.tar.gz[.age]> [--identity AGE_IDENTITY_FILE]"
+[ -n "$ARCHIVE" ] || die "$USAGE"
 [ -f "$ARCHIVE" ] || die "archive not found: $ARCHIVE"
+
+# ---------- integrity ----------
+# Runs before root/docker checks and before a single byte is decrypted or
+# extracted: a truncated, bit-rotted or swapped archive must never reach
+# age, tar or pg_restore.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -- "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 -- "$1" | awk '{print $1}'
+  else
+    die 'sha256sum (or shasum) is required to verify the archive'
+  fi
+}
+SIDECAR="${ARCHIVE}.sha256"
+CHECKSUM_SOURCE=''
+if [ -n "$EXPECTED_SHA256" ]; then
+  CHECKSUM_SOURCE='--sha256'
+elif [ -f "$SIDECAR" ]; then
+  # sha256sum format: "<hex>  <file name>". Only the digest is used — the
+  # name may legitimately differ after a rename or download.
+  EXPECTED_SHA256="$(head -n 1 -- "$SIDECAR" | awk '{print $1}')"
+  CHECKSUM_SOURCE="$SIDECAR"
+fi
+if [ -n "$CHECKSUM_SOURCE" ]; then
+  EXPECTED_SHA256="$(printf '%s' "$EXPECTED_SHA256" | tr 'A-F' 'a-f')"
+  printf '%s' "$EXPECTED_SHA256" | grep -Eq '^[0-9a-f]{64}$' \
+    || die "expected sha256 from ${CHECKSUM_SOURCE} is not a 64-character hex digest"
+  ACTUAL_SHA256="$(sha256_of "$ARCHIVE")"
+  [ "$ACTUAL_SHA256" = "$EXPECTED_SHA256" ] || die "archive checksum MISMATCH — refusing to restore.
+  expected ${EXPECTED_SHA256} (from ${CHECKSUM_SOURCE})
+  actual   ${ACTUAL_SHA256}
+  The archive is truncated, corrupted or not the backup you think it is."
+  info "archive sha256 verified (${ACTUAL_SHA256}, from ${CHECKSUM_SOURCE})"
+elif [ "$SKIP_VERIFY" = 1 ]; then
+  info '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+  info "WARNING: NO CHECKSUM VERIFICATION — ${SIDECAR} is missing and --skip-verify is set."
+  info '         The archive integrity is UNPROVEN: a truncated or tampered archive'
+  info '         will be decrypted, extracted and restored as root.'
+  info '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+else
+  die "no checksum for ${ARCHIVE} — refusing to restore an unverified archive.
+  Keep the ${SIDECAR} sidecar next to the archive, or pass --sha256 HEX
+  (the artifactSha256 shown for this backup in the console/API).
+  Archives made before checksums existed: re-run with --skip-verify
+  (or OPENFLARE_RESTORE_SKIP_VERIFY=1) after checking the archive by other means."
+fi
+if [ "$VERIFY_ONLY" = 1 ]; then
+  info 'verify-only: archive checksum check finished, nothing restored'
+  exit 0
+fi
+
 [ "$(id -u)" -eq 0 ] || die 'must run as root (writes the config root and drives docker)'
 command -v docker >/dev/null || die 'docker is required'
 docker info >/dev/null 2>&1 || die 'docker daemon is not reachable'

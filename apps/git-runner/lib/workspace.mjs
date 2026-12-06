@@ -1,4 +1,4 @@
-import { chmod, lstat, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { chmod, lchown, lstat, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /**
@@ -67,5 +67,36 @@ export class WorkspaceManager {
       await rm(rootDir, { recursive: true, force: true })
     }
     return { rootDir, repoDir, artifactDir, homeDir, cleanup }
+  }
+}
+
+/**
+ * Hand a per-job bind-mount source to the unprivileged build identity.
+ * Runs on the trusted side before the untrusted container starts, so the
+ * tree cannot change underneath the walk. `lchown` never follows symlinks:
+ * a repository symlink pointing at a host path re-owns the link only, never
+ * its target. The runner (root) keeps full access regardless of ownership.
+ *
+ * @param {string} root absolute path of a job-owned directory
+ * @param {number} uid
+ * @param {number} gid
+ */
+export async function chownTree(root, uid, gid) {
+  const info = await lstat(root)
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new Error('build mount source must be a real directory')
+  }
+  /** @type {string[]} */
+  const pending = [root]
+  await lchown(root, uid, gid)
+  while (pending.length) {
+    const dir = /** @type {string} */ (pending.pop())
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      await lchown(path, uid, gid)
+      // Dirent.isDirectory() is false for a symlink to a directory, so the
+      // walk never leaves the job tree.
+      if (entry.isDirectory()) pending.push(path)
+    }
   }
 }

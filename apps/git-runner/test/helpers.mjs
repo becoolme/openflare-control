@@ -66,7 +66,7 @@ export function testConfig(overrides = {}) {
       timeoutMs: 1000,
       outputLimitBytes: 4096,
       networkEgress: 'internal',
-      user: null,
+      user: '1000:1000',
     },
     ...overrides,
   })

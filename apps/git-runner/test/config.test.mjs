@@ -287,3 +287,15 @@ test('verify probe mode defaults to public, accepts off, and rejects anything el
     )
   }
 })
+
+test('builds run as an unprivileged uid:gid by default and the override is numeric only', () => {
+  assert.equal(loadConfig(baseEnv()).build.user, '1000:1000')
+  assert.equal(loadConfig(baseEnv({ GIT_BUILDER_USER: '' })).build.user, '1000:1000')
+  // A bare uid gets the matching gid instead of Docker's root-group fallback.
+  assert.equal(loadConfig(baseEnv({ GIT_BUILDER_USER: '2000' })).build.user, '2000:2000')
+  assert.equal(loadConfig(baseEnv({ GIT_BUILDER_USER: '2000:3000' })).build.user, '2000:3000')
+  assert.equal(loadConfig(baseEnv({ GIT_BUILDER_USER: '0:0' })).build.user, '0:0')
+  for (const value of ['root', 'node', '1000:node', '-1', '1000:1000:1', '99999999999']) {
+    assert.throws(() => loadConfig(baseEnv({ GIT_BUILDER_USER: value })), /GIT_BUILDER_USER/, value)
+  }
+})
