@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { JobStore } from '../lib/jobs.mjs'
+import { RELEASE_EVIDENCE_GATE } from '../lib/registry.mjs'
 
 const serverPath = fileURLToPath(new URL('../server.mjs', import.meta.url))
 const TOKEN = 'test-token-with-at-least-32-characters'
@@ -398,6 +399,7 @@ test('status exposes persisted release notes for the offered version range', asy
       {
         currentVersion: 'v1.0.0',
         channel: 'stable',
+        evidenceGate: RELEASE_EVIDENCE_GATE,
         latestVersion: 'v1.1.0',
         updateAvailable: true,
         incompleteVersion: null,
@@ -415,4 +417,43 @@ test('status exposes persisted release notes for the offered version range', asy
   assert.equal(status.status, 200)
   assert.equal(status.body.data.updateAvailable, true)
   assert.deepEqual(status.body.data.releaseNotes, releaseNotes)
+})
+
+test('status ignores a legacy mutable-tag-only cached check', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const repoDir = join(state, 'repo')
+  await mkdir(repoDir, { recursive: true })
+  await writeFile(
+    join(repoDir, 'docker-compose.all-in-one.yml'),
+    'image: x:${OPENFLARE_IMAGE_TAG:-v1.0.0}\n'
+  )
+  // This is the pre-fix last-check.json shape: no evidence gate marker. It may
+  // exist on installations that checked while the release was only partially
+  // published; after the updater repair it must not remain an offer.
+  await writeFile(
+    join(state, 'last-check.json'),
+    `${JSON.stringify(
+      {
+        currentVersion: 'v1.0.0',
+        channel: 'stable',
+        latestVersion: 'v1.1.0',
+        updateAvailable: true,
+        incompleteVersion: null,
+        checkedAt: new Date().toISOString(),
+      },
+      null,
+      2
+    )}\n`,
+    { mode: 0o600 }
+  )
+  const { base } = await startServer(t, { stateDir: state, envFile, repoDir })
+
+  const status = await api(base, 'GET', '/v1/status', {})
+  assert.equal(status.status, 200)
+  assert.equal(status.body.data.latestVersion, null)
+  assert.equal(status.body.data.updateAvailable, false)
+  assert.equal(status.body.data.releaseNotes, null)
+  assert.equal(status.body.data.incompleteVersion, null)
 })

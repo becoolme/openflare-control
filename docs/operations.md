@@ -208,13 +208,14 @@ docker compose -f docker-compose.all-in-one.yml up -d
 
 The update boundary is deliberate: the console never mounts
 `/var/run/docker.sock`. It proxies a fixed status/check/start/job API to the
-internal `updater` service with a server-side token. The updater verifies
-that the target tag exists for every release image, requires the operator to
-confirm the exact tag, dumps Postgres into the `updater-state` volume,
-checks out the matching release tag in the deployment checkout, pins
-`OPENFLARE_IMAGE_TAG`, pulls only the OpenFlare release-train images, and
-reconciles the compose services in stages. It never recreates the updater
-service halfway through its own job.
+internal `updater` service with a server-side token. Before offering a
+release, the updater verifies that the target tag exists for every release
+image and that the exact-tag `image-digests.txt` evidence is present,
+parseable, and complete. It requires the operator to confirm the exact tag,
+dumps Postgres into the `updater-state` volume, checks out the matching
+release tag in the deployment checkout, pins `OPENFLARE_IMAGE_TAG`, pulls only
+the OpenFlare release-train images, and reconciles the compose services in
+stages. It never recreates the updater service halfway through its own job.
 
 ### Docker all-in-one tenant scale-to-zero
 

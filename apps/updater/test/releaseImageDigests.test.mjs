@@ -6,6 +6,7 @@ import {
   parseReleaseImageDigestRecord,
   releaseImageDigestsUrl,
   validateComposeImageSupplyChain,
+  validateReleaseImageDigestTrainCompleteness,
   verifyReleaseImageDigestEntries,
   RELEASE_TRAIN_IMAGE_NAMES,
 } from '../lib/releaseImageDigests.mjs'
@@ -20,15 +21,16 @@ function record({ omit = [], extra = '', mutate = {} } = {}) {
   return `# fixture\n${lines.join('\n')}${extra}\n`
 }
 
-test('release digest evidence parses only the complete exact release train', () => {
+test('release digest evidence parses strict lines without hardcoding the future train shape', () => {
   const entries = parseReleaseImageDigestRecord(record())
   assert.equal(entries.size, RELEASE_TRAIN_IMAGE_NAMES.length)
   assert.match(entries.get('openflare-plane'), /^sha256:[a-f0-9]{64}$/)
 
   assert.throws(() => parseReleaseImageDigestRecord(''), /empty/)
-  // Forward compatibility: a newer release may grow or retire train members.
-  // The old updater must not brick that upgrade by requiring its own exact
-  // inventory; target-driven verification below is the admission boundary.
+  // Forward compatibility of the low-level parser: a newer release may grow
+  // or otherwise change the train shape. Discovery applies the stricter
+  // baseline-completeness gate separately; target-driven verification below
+  // remains the post-pull admission boundary.
   assert.equal(
     parseReleaseImageDigestRecord(record({ omit: ['openflare-git-builder'] })).size,
     RELEASE_TRAIN_IMAGE_NAMES.length - 1
@@ -50,6 +52,30 @@ test('release digest evidence parses only the complete exact release train', () 
       ),
     /repeats openflare-plane/
   )
+})
+
+test('discovery completeness requires the current train while allowing train growth', () => {
+  const complete = parseReleaseImageDigestRecord(record())
+  assert.equal(validateReleaseImageDigestTrainCompleteness(complete), complete)
+
+  const grown = parseReleaseImageDigestRecord(
+    record({ extra: `\nghcr.io/becoolme/openflare-future@sha256:${hex('future')}` })
+  )
+  assert.equal(validateReleaseImageDigestTrainCompleteness(grown), grown)
+
+  for (const missingImage of [
+    'openflare-container-agent',
+    'openflare-cell-router',
+    'openflare-backup-runner',
+  ]) {
+    assert.throws(
+      () =>
+        validateReleaseImageDigestTrainCompleteness(
+          parseReleaseImageDigestRecord(record({ omit: [missingImage] }))
+        ),
+      new RegExp(`incomplete; missing .*${missingImage}`)
+    )
+  }
 })
 
 test('release digest URLs default to the canonical exact-tag asset and reject unsafe templates', () => {

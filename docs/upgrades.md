@@ -174,25 +174,50 @@ silently ignored.
 OpenFlare ships as a **release train**: one immutable `vX.Y.Z` tag covers the
 plane, console, updater and every cell image. The wire contract between
 control plane and cells means partial upgrades are never valid, so the
-updater treats "a tag that exists on every release image" as the only thing
-it will ever offer. A tag missing from any single image — a half-failed
-release publish — is reported as incomplete and never installed.
+updater first treats "a tag that exists on every one of the twelve current
+release image repositories" as a necessary candidate condition. A tag missing
+from any single image — a half-failed release publish — is reported as
+incomplete and never installed.
+
+That mutable-tag intersection is **not sufficient** release evidence. Image
+tags become visible while the release workflow is still building later train
+legs, while `image-digests.txt` is published only after every image job and
+digest assembly succeeds. Before a candidate can become the offered
+`latestVersion`, the updater therefore downloads that exact tag's
+`image-digests.txt`, requires the strict line-oriented record to parse, and
+requires entries for every train image known to this updater:
+`openflare-host`, `openflare-provider`, `openflare-sql`,
+`openflare-cell-controller`, `openflare-container-agent`, `openflare-plane`,
+`openflare-console`, `openflare-updater`, `openflare-git-builder`,
+`openflare-git-runner`, `openflare-cell-router` and `openflare-backup-runner`.
+Extra entries are allowed so a newer release can grow the train. Candidates
+are tested newest-first, so a broken newer publish does not hide an older
+release whose evidence is complete.
+
+Missing evidence, a malformed record, a record missing any required train
+member, or even a transient evidence-download failure makes that candidate
+incomplete/invisible rather than installable. This is deliberately
+fail-closed backwards compatibility: releases cut before the digest asset
+existed are not offered by this updater version merely because their mutable
+tags happen to intersect. The newest visible partial or evidence-incomplete
+tag is surfaced as `incompleteVersion`; it is never the offered train.
 
 The update check queries GHCR anonymously, paginating the full tag list of
 every release image (`?n=100` pages, following `rel="next"` Link headers or
 the `last` cursor), filters the selected channel's strict release vocabulary,
-sorts numerically, and intersects across all image repositories. The default
-stable channel accepts only `vX.Y.Z`. The explicit opt-in rc channel also
-accepts immutable `vX.Y.Z-rc.N` tags with numeric prerelease ordering
-(`rc.9` before `rc.10`), but discovery follows the current deployment's
-track: stable current versions are offered stable trains only, and rc current
-versions are offered rc trains only. Stable/rc crossing is never an in-panel
-update path. Pagination
-fails closed: a looping/duplicate page, an off-host continuation link, or
-more than 50 pages errors the check rather than silently truncating it — a
-truncated list would make newer releases permanently invisible. Before a
-mutation starts, the target is re-verified against the registry — a stale UI
-can never start a half-release.
+sorts numerically, and intersects across all image repositories before the
+evidence gate above. The default stable channel accepts only `vX.Y.Z`. The
+explicit opt-in rc channel also accepts immutable `vX.Y.Z-rc.N` tags with
+numeric prerelease ordering (`rc.9` before `rc.10`), but discovery follows
+the current deployment's track: stable current versions are offered stable
+trains only, and rc current versions are offered rc trains only. Stable/rc
+crossing is never an in-panel update path. Pagination fails closed: a
+looping/duplicate page, an off-host continuation link, or more than 50 pages
+errors the check rather than silently truncating it — a truncated list would
+make newer releases permanently invisible. Before a mutation starts, the
+target is re-verified against the registry and evidence — a stale UI can
+never start a half-release. Cached checks written by pre-evidence updater
+versions are ignored for the same reason.
 
 When a newer complete train is found, the updater also fetches the target
 tag's `CHANGELOG.md` from the canonical GitHub repository and extracts every
@@ -275,16 +300,23 @@ than hiding behind a single opaque progress bar.
 The exact release tag is only the update coordinate. Before mutation the
 updater downloads `image-digests.txt` for that exact tag from the canonical
 GitHub release. Stable and strict rc releases both carry the asset; absence or
-malformed/empty content is a preflight failure. The updater deliberately does
-not hard-code its own train inventory as the completeness boundary — that
-would brick forward upgrades when a newer release adds or retires an image.
+malformed/empty content is a preflight failure. Discovery additionally applies
+the twelve-member completeness gate described above. That gate is deliberately
+an updater-version baseline: extra evidence entries are valid so newer releases
+can add train images, but retiring one of the current twelve is a train-shape
+migration that needs a deliberately transitioned updater. An old updater cannot
+distinguish intentional retirement from evidence truncated exactly at a line
+boundary and therefore fails closed.
+
 After the target images are pulled, Docker's local `RepoDigests` must contain
 the digest required by the release record for every first-party image in the
-target pull/evidence set. A missing or conflicting same-name digest stops the job
-before any container is recreated. The target compose model is also checked
-before rollout: first-party images must carry the exact target tag and every
-third-party service image must be digest-pinned. See
-[image-pinning.md](image-pinning.md) for the complete pinning contract.
+target pull/evidence set. This post-pull check remains target-driven rather
+than an exact inventory match, so evidence for newly added train members can be
+consumed by the target release's own compose model. A missing or conflicting
+same-name digest stops the job before any container is recreated. The target
+compose model is also checked before rollout: first-party images must carry
+the exact target tag and every third-party service image must be digest-pinned.
+See [image-pinning.md](image-pinning.md) for the complete pinning contract.
 
 ### Why this stage order
 

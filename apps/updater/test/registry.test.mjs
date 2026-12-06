@@ -1,7 +1,9 @@
 /* global Headers */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
+  RELEASE_EVIDENCE_GATE,
   RELEASE_IMAGE_NAMES,
   UpdateCheckError,
   ghcrRepository,
@@ -9,8 +11,37 @@ import {
   paginationNextLink,
   queryReleaseUpdate,
 } from '../lib/registry.mjs'
+import { RELEASE_TRAIN_IMAGE_NAMES } from '../lib/releaseImageDigests.mjs'
 
-function mockRegistry(tagsByRepo) {
+const hex = (seed) => createHash('sha256').update(seed).digest('hex')
+
+function releaseEvidenceRecord(tag, { omit = [], extra = '' } = {}) {
+  const lines = RELEASE_TRAIN_IMAGE_NAMES.filter((name) => !omit.includes(name)).map(
+    (name) => `ghcr.io/becoolme/${name}@sha256:${hex(`${name}:${tag}`)}`
+  )
+  return `# fixture release evidence\n${lines.join('\n')}${extra}\n`
+}
+
+function releaseEvidenceResponse(tag, evidence = {}) {
+  if (evidence.throw instanceof Error) throw evidence.throw
+  const status = evidence.status ?? 200
+  if (status !== 200) return { ok: false, status, text: async () => '' }
+  return {
+    ok: true,
+    status,
+    text: async () => evidence.text ?? releaseEvidenceRecord(tag, evidence),
+  }
+}
+
+function evidenceTagFromUrl(url) {
+  const match =
+    /^https:\/\/github\.com\/becoolme\/openflare-control\/releases\/download\/([^/]+)\/image-digests\.txt$/.exec(
+      url
+    )
+  return match ? decodeURIComponent(match[1]) : null
+}
+
+function mockRegistry(tagsByRepo, { evidence = {} } = {}) {
   return async (url, options = {}) => {
     if (url.startsWith('https://ghcr.io/token?')) {
       return {
@@ -18,6 +49,10 @@ function mockRegistry(tagsByRepo) {
         status: 200,
         json: async () => ({ token: 'anonymous-token' }),
       }
+    }
+    const evidenceTag = evidenceTagFromUrl(url)
+    if (evidenceTag) {
+      return releaseEvidenceResponse(evidenceTag, evidence[evidenceTag] ?? evidence.default ?? {})
     }
     const parsed = new URL(url)
     const match = /^\/v2\/(.+)\/tags\/list$/.exec(parsed.pathname)
@@ -83,6 +118,18 @@ test('ghcrRepository strips the host and validates the namespace', () => {
   assert.throws(() => ghcrRepository('registry.example.com/x', 'openflare-plane'), UpdateCheckError)
 })
 
+test('release discovery tracks the complete twelve-image train', () => {
+  assert.equal(RELEASE_IMAGE_NAMES.length, 12)
+  assert.deepEqual([...RELEASE_IMAGE_NAMES].sort(), [...RELEASE_TRAIN_IMAGE_NAMES].sort())
+  for (const image of [
+    'openflare-container-agent',
+    'openflare-cell-router',
+    'openflare-backup-runner',
+  ]) {
+    assert.ok(RELEASE_IMAGE_NAMES.includes(image), `${image} is part of release discovery`)
+  }
+})
+
 test('latest update is the newest strict semver tag present on every release image', async () => {
   const fetchImpl = mockRegistry(
     reposFor({ default: ['v0.7.3', 'v0.7.4', 'v0.7.5', 'dev-contract-x', 'latest'] })
@@ -108,6 +155,120 @@ test('a tag missing from any image is never offered as an update', async () => {
   assert.equal(result.latestVersion, 'v0.7.4')
   assert.equal(result.updateAvailable, false)
   assert.equal(result.incompleteVersion, 'v0.7.5')
+})
+
+test('the v0.10.2 partial-publish incident is not offered while container-agent is missing', async () => {
+  // Regression fixture for the release-visibility incident: the mutable tag
+  // exists on the application images the old nine-image intersection knew
+  // about, but the cells leg has not published openflare-container-agent yet.
+  const tags = reposFor({ default: ['v0.10.2'] })
+  tags['becoolme/openflare-container-agent'] = []
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.10.1',
+    // Evidence is complete here on purpose: the missing container-agent tag
+    // alone must make the release incomplete, independently of the asset gate.
+    fetchImpl: mockRegistry(tags),
+  })
+  assert.equal(result.latestVersion, null)
+  assert.equal(result.updateAvailable, false)
+  assert.equal(result.incompleteVersion, 'v0.10.2')
+})
+
+test('an all-image tag intersection is not offered while the digest asset is absent', async () => {
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.10.1',
+    fetchImpl: mockRegistry(reposFor({ default: ['v0.10.1', 'v0.10.2'] }), {
+      evidence: { 'v0.10.2': { status: 404 }, default: {} },
+    }),
+  })
+  assert.equal(result.latestVersion, 'v0.10.1')
+  assert.equal(result.updateAvailable, false)
+  assert.equal(result.incompleteVersion, 'v0.10.2')
+})
+
+test('a broken newer evidence asset does not hide an older complete train', async () => {
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.10.0',
+    fetchImpl: mockRegistry(reposFor({ default: ['v0.10.0', 'v0.10.1', 'v0.10.2'] }), {
+      evidence: { 'v0.10.2': { status: 404 }, default: {} },
+    }),
+  })
+  assert.equal(result.latestVersion, 'v0.10.1')
+  assert.equal(result.updateAvailable, true)
+  assert.equal(result.incompleteVersion, 'v0.10.2')
+})
+
+test('an evidence download failure fails closed without failing the whole check', async () => {
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.10.1',
+    fetchImpl: mockRegistry(reposFor({ default: ['v0.10.1', 'v0.10.2'] }), {
+      evidence: { 'v0.10.2': { throw: new Error('connection reset') }, default: {} },
+    }),
+  })
+  assert.equal(result.latestVersion, 'v0.10.1')
+  assert.equal(result.updateAvailable, false)
+  assert.equal(result.incompleteVersion, 'v0.10.2')
+})
+
+test('a malformed digest asset is not offered as complete', async () => {
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.10.1',
+    fetchImpl: mockRegistry(reposFor({ default: ['v0.10.1', 'v0.10.2'] }), {
+      evidence: { 'v0.10.2': { text: 'not a digest line\n' }, default: {} },
+    }),
+  })
+  assert.equal(result.latestVersion, 'v0.10.1')
+  assert.equal(result.updateAvailable, false)
+  assert.equal(result.incompleteVersion, 'v0.10.2')
+})
+
+test('a digest asset missing a train image is not offered as complete', async () => {
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.10.1',
+    fetchImpl: mockRegistry(reposFor({ default: ['v0.10.1', 'v0.10.2'] }), {
+      evidence: {
+        'v0.10.2': { omit: ['openflare-container-agent'] },
+        default: {},
+      },
+    }),
+  })
+  assert.equal(result.latestVersion, 'v0.10.1')
+  assert.equal(result.updateAvailable, false)
+  assert.equal(result.incompleteVersion, 'v0.10.2')
+})
+
+test('complete twelve-image digest evidence makes the v0.10.2 train available', async () => {
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.10.1',
+    fetchImpl: mockRegistry(reposFor({ default: ['v0.10.1', 'v0.10.2'] })),
+  })
+  assert.equal(result.latestVersion, 'v0.10.2')
+  assert.equal(result.updateAvailable, true)
+  assert.equal(result.incompleteVersion, null)
+  assert.equal(result.evidenceGate, RELEASE_EVIDENCE_GATE)
+})
+
+test('an image-complete release without digest evidence is invisible', async () => {
+  // Backwards-compatibility decision: releases cut before the evidence asset
+  // existed (or whose evidence cannot be downloaded) fail closed. They become
+  // incomplete/invisible rather than weakening the new admission boundary.
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.7.3',
+    fetchImpl: mockRegistry(reposFor({ default: ['v0.7.4'] }), {
+      evidence: { 'v0.7.4': { status: 404 } },
+    }),
+  })
+  assert.equal(result.latestVersion, null)
+  assert.equal(result.updateAvailable, false)
+  assert.equal(result.incompleteVersion, 'v0.7.4')
 })
 
 test('a registry HTTP failure fails closed', async () => {
@@ -275,6 +436,8 @@ test('a release train check discovers the newest version beyond the first page',
     if (url.startsWith('https://ghcr.io/token?')) {
       return { ok: true, status: 200, json: async () => ({ token: 'anonymous-token' }) }
     }
+    const evidenceTag = evidenceTagFromUrl(url)
+    if (evidenceTag) return releaseEvidenceResponse(evidenceTag)
     const parsed = new URL(url)
     const repository = decodeURIComponent(/^\/v2\/(.+)\/tags\/list$/.exec(parsed.pathname)[1])
     return mockPaginatedRegistry(repository, tags)(url, options)
@@ -325,4 +488,18 @@ test('the rc channel never auto-suggests an rc train to a stable current version
   })
   assert.equal(result.latestVersion, 'v0.8.0')
   assert.equal(result.updateAvailable, false)
+})
+
+test('the rc channel applies the same digest evidence gate to rc trains', async () => {
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.8.1-rc.1',
+    channel: 'rc',
+    fetchImpl: mockRegistry(reposFor({ default: ['v0.8.1-rc.1', 'v0.8.1-rc.2'] }), {
+      evidence: { 'v0.8.1-rc.2': { status: 404 }, default: {} },
+    }),
+  })
+  assert.equal(result.latestVersion, 'v0.8.1-rc.1')
+  assert.equal(result.updateAvailable, false)
+  assert.equal(result.incompleteVersion, 'v0.8.1-rc.2')
 })

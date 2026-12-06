@@ -25,9 +25,9 @@ import { compareReleaseVersions, versionTrack } from './semver.mjs'
  *
  *  The contract:
  *
- *  - Normal upgrades: target must be newer than the pin AND be the newest tag
- *    present on every release image (a partially published train can never
- *    be started).
+ *  - Normal upgrades: target must be newer than the pin AND be the newest
+ *    complete digest-evidence-backed release train (a partially published or
+ *    evidence-incomplete train can never be started).
  *  - Stranded evidence + a DIFFERENT newer target: refused with
  *    DESIRED_OBSERVED_VERSION_MISMATCH. Starting a second forward target on
  *    top of an unresolved pinning is how installations become unrecoverable;
@@ -130,7 +130,8 @@ export function evaluateTargetAdmission({
       allowed: false,
       recovery: false,
       code: 'TARGET_NOT_COMPLETE_RELEASE',
-      message: 'targetVersion is not the newest tag present on every OpenFlare release image',
+      message:
+        'targetVersion is not the newest complete, digest-evidence-backed OpenFlare release train',
     }
   }
   return { allowed: true, recovery: false }
