@@ -104,10 +104,21 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/githubWebhook.ts',
-    why: 'public webhook ingress is fixed-path, HMAC-authenticated, and bounded',
+    why: 'public webhook ingress is fixed-path, bounded, and authenticates the raw body before parsing',
     tokens: [
       'MAX_WEBHOOK_BODY',
+      'readBody(c, MAX_WEBHOOK_BODY)',
+      'provider.verifyWebhookSignature(secret, delivery)',
+      '_SIGNATURE_INVALID',
       'isValidGitHubSignature',
+    ],
+  },
+  {
+    file: 'apps/plane/src/gitProviders/github.ts',
+    why: 'GitHub webhooks are HMAC-SHA256 verified over the raw body with a constant-time compare',
+    tokens: [
+      'isValidGitHubSignature',
+      "createHmac('sha256', secret).update(rawBody)",
       'timingSafeEqual',
       'x-hub-signature-256',
     ],
