@@ -474,7 +474,7 @@ watch(
       <p class="muted" style="font-size: 13.5px"
         >No queue named <span class="mono">{{ qname }}</span> on this cell.</p
       >
-      <NuxtLink to="/queues" style="color: var(--link); font-size: 13.5px"
+      <NuxtLink class="lnk" to="/queues" style="font-size: 13.5px"
         >← Back to queues</NuxtLink
       >
     </div>
@@ -1061,7 +1061,10 @@ watch(
   margin: 0;
 }
 .q-link {
-  color: var(--link);
+  color: var(--t1);
+  text-decoration: underline;
+  text-decoration-color: var(--b2);
+  text-underline-offset: 3px;
 }
 .q-sep {
   border-top: 1px solid var(--b1);

@@ -103,9 +103,6 @@ watch(base, () => {
   </details>
 </template>
 <style scoped>
-.gsl {
-  padding: 10px 14px;
-}
 .gsl-body,
 .gsl-out {
   display: flex;

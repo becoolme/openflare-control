@@ -268,13 +268,15 @@ async function copySecret(secret: string) {
         <thead>
           <tr><th>Channel</th><th>Target</th><th>Events</th><th>Last delivery</th><th style="text-align: right"></th></tr>
         </thead>
-        <tbody>
+        <tbody v-if="(pending && !data) || error || channels.length === 0">
           <UiSkeletonRows v-if="pending && !data" :cols="5" />
           <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="channels.length === 0">
             <td colspan="5" class="muted" style="padding: 18px">No channels in this scope yet.</td>
           </tr>
-          <template v-for="channel in channels" v-else :key="channel.id">
+        </tbody>
+        <template v-else>
+          <tbody v-for="channel in channels" :key="channel.id" class="tbl-grp">
             <tr>
               <td>
                 <div class="nm" style="font-weight: 500">{{ channel.name }}</div>
@@ -292,16 +294,17 @@ async function copySecret(secret: string) {
                 </template>
                 <span v-else class="muted">—</span>
               </td>
-              <td style="text-align: right; white-space: nowrap">
+              <td><div class="tbl-acts">
                 <UiButton size="sm" @click="sendTest(channel)">Send test</UiButton>
                 <UiButton size="sm" @click="showDeliveries(channel)">History</UiButton>
                 <UiButton size="sm" @click="toggle(channel)">{{ channel.enabled ? 'Disable' : 'Enable' }}</UiButton>
                 <UiButton v-if="channel.kind === 'webhook'" size="sm" @click="rotate(channel)">Rotate secret</UiButton>
                 <UiButton size="sm" class="danger" @click="remove(channel)">Delete</UiButton>
-              </td>
+              </div></td>
             </tr>
-            <tr v-if="openDeliveries === channel.id">
-              <td colspan="5" style="padding: 0 12px 12px">
+            <tr v-if="openDeliveries === channel.id" class="tbl-sub">
+              <td colspan="5">
+                <div class="tbl-nest">
                 <table class="tbl">
                   <thead><tr><th>Event</th><th>Status</th><th>Attempts</th><th>Result</th><th>Created</th></tr></thead>
                   <tbody>
@@ -315,10 +318,11 @@ async function copySecret(secret: string) {
                     </tr>
                   </tbody>
                 </table>
+                </div>
               </td>
             </tr>
-          </template>
-        </tbody>
+          </tbody>
+        </template>
       </table>
     </section>
   </div>

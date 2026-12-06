@@ -251,6 +251,18 @@ details.card[open] > summary::before {
 details.card[open] > summary {
   margin-bottom: 14px;
 }
+/* Every collapsible card has the same frame, open or closed. A closed
+   .pnl must not keep the flex gap for its hidden content, and an open
+   .pnl already spaces the summary with its gap. */
+details.card {
+  padding: 14px 16px;
+}
+details.card.pnl:not([open]) {
+  gap: 0;
+}
+details.card.pnl[open] > summary {
+  margin-bottom: 0;
+}
 /* Inset form area inside a card: soft background, aligned fields. */
 .pnl-form {
   padding: 12px 14px;
@@ -331,6 +343,57 @@ details.card[open] > summary {
   align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+/* Neutral inline link: body text with a quiet underline (no accent colour). */
+.lnk {
+  color: var(--t1);
+  text-decoration: underline;
+  text-decoration-color: var(--b2);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.lnk:hover {
+  text-decoration-color: currentColor;
+}
+/* Badge + text (or several inline bits) on one vertically centred line. */
+.inline-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+/* Right-aligned action cell in a table row. */
+.tbl-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  white-space: nowrap;
+}
+/* A table row with its own detail/status row(s) underneath:
+     <tbody class="tbl-grp"><tr>…</tr><tr class="tbl-sub"><td colspan>…</td></tr></tbody>
+   One tbody per parent so the pair hovers as one band, shares one divider
+   and keeps a tight, even gap between the lines. */
+.tbl > tbody.tbl-grp:not(:last-child) > tr:last-child > td {
+  border-bottom: 1px solid var(--b1);
+}
+.tbl > tbody.tbl-grp:hover > tr > td {
+  background: var(--s2);
+}
+.tbl > tbody.tbl-grp > tr:has(+ tr.tbl-sub) > td {
+  padding-bottom: 6px;
+  border-bottom: none;
+}
+.tbl > tbody.tbl-grp > tr.tbl-sub > td {
+  padding-top: 0;
+}
+/* A table nested inside a sub-row is boxed so it reads as its own table,
+   and keeps its own surface under the group's hover band. */
+.tbl-nest {
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--s1);
 }
 .card-b {
   padding: 14px 16px;

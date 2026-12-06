@@ -235,7 +235,7 @@ function usedLabel(c: RegistryCredential): string {
             <td class="mono">{{ c.username }}</td>
             <td>{{ c.revision }}</td>
             <td class="muted">{{ usedLabel(c) }}</td>
-            <td style="text-align: right; white-space: nowrap">
+            <td><div class="tbl-acts">
               <template v-if="rotating === c.credentialRef">
                 <input
                   v-model="rotatePassword"
@@ -272,7 +272,7 @@ function usedLabel(c: RegistryCredential): string {
                   >Delete</UiButton
                 >
               </template>
-            </td>
+            </div></td>
           </tr>
         </tbody>
       </table>

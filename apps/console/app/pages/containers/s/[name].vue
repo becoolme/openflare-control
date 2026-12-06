@@ -34,12 +34,12 @@ const { copy } = useCopy()
     <div v-else-if="unsupported" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Standalone containers unavailable</h1>
       <p class="muted" style="font-size: 13.5px">Cell <span class="mono">{{ activeCell }}</span> does not support standalone containers yet.</p>
-      <NuxtLink to="/containers" style="color: var(--link); font-size: 13.5px">← Back to containers</NuxtLink>
+      <NuxtLink class="lnk" to="/containers" style="font-size: 13.5px">← Back to containers</NuxtLink>
     </div>
     <div v-else-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Container not found</h1>
       <p class="muted" style="font-size: 13.5px">No container named <span class="mono">{{ name }}</span> exists on cell <span class="mono">{{ activeCell }}</span>. It may have been deleted.</p>
-      <NuxtLink to="/containers" style="color: var(--link); font-size: 13.5px">← Back to containers</NuxtLink>
+      <NuxtLink class="lnk" to="/containers" style="font-size: 13.5px">← Back to containers</NuxtLink>
     </div>
     <div v-else-if="error" role="alert" style="padding: 30px 0; color: var(--err)">{{ error }}</div>
     <template v-else-if="container">

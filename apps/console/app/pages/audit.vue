@@ -105,13 +105,15 @@ onMounted(() => load())
         <thead>
           <tr><th>Time</th><th>Actor</th><th>Action</th><th>Resource</th><th>Team</th><th>Outcome</th><th>Source</th></tr>
         </thead>
-        <tbody>
+        <tbody v-if="error || events.length === 0">
           <UiSkeletonRows v-if="pending && events.length === 0" :cols="7" />
           <tr v-else-if="error"><td colspan="7" role="alert" style="padding: 18px; color: var(--err)">{{ error }}</td></tr>
           <tr v-else-if="events.length === 0">
             <td colspan="7" class="muted" style="padding: 18px">No audit events match these filters.</td>
           </tr>
-          <template v-for="event in events" v-else :key="event.id">
+        </tbody>
+        <template v-else>
+          <tbody v-for="event in events" :key="event.id" class="tbl-grp">
             <tr class="audit-row" style="cursor: pointer" @click="toggle(event.id)">
               <td class="sm" style="white-space: nowrap">{{ fmtTime(event.occurredAt) }}</td>
               <td class="sm mono">{{ auditActorLabel(event.actor) }}</td>
@@ -121,14 +123,14 @@ onMounted(() => load())
               <td><UiBadge :tone="auditOutcomeTone(event.outcome)" dot>{{ event.outcome }}</UiBadge></td>
               <td class="sm mono">{{ event.sourceIp ?? '—' }}</td>
             </tr>
-            <tr v-if="expanded === event.id" class="audit-detail">
-              <td colspan="7" style="padding: 10px 16px">
+            <tr v-if="expanded === event.id" class="audit-detail tbl-sub">
+              <td colspan="7">
                 <div class="sm muted">request {{ event.requestId ?? '—' }} · event {{ event.id }}</div>
                 <pre class="mono sm" style="margin: 6px 0 0; white-space: pre-wrap; word-break: break-all">{{ JSON.stringify(event.details, null, 2) }}</pre>
               </td>
             </tr>
-          </template>
-        </tbody>
+          </tbody>
+        </template>
       </table>
     </section>
 

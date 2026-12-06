@@ -262,14 +262,14 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
     <div v-if="!activeCell" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">No cell selected</h1>
       <p class="muted" style="font-size: 13.5px">Hyperdrive configs live on a cell — select or add a cell to view <span class="mono">{{ hname }}</span>.</p>
-      <NuxtLink to="/hyperdrive" style="color: var(--link); font-size: 13.5px">← Back to Hyperdrive</NuxtLink>
+      <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">← Back to Hyperdrive</NuxtLink>
     </div>
     <template v-else>
     <p v-if="loadError" role="alert">{{ loadError }} <NuxtLink to="/hyperdrive">Hyperdrive</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Config not found</h1>
       <p class="muted" style="font-size: 13.5px">No Hyperdrive config named <span class="mono">{{ hname }}</span> on this cell.</p>
-      <NuxtLink to="/hyperdrive" style="color: var(--link); font-size: 13.5px">← Back to Hyperdrive</NuxtLink>
+      <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">← Back to Hyperdrive</NuxtLink>
     </div>
     <UiSkeletonPage v-else-if="!hd && !loadError" :tiles="3" :cards="1" />
     <template v-else-if="hd">

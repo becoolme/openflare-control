@@ -134,33 +134,33 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
           <td class="num" style="white-space: normal">
             {{ formatGitTimestamp(installation.updatedAt) }}
           </td>
-          <td style="text-align: right; white-space: nowrap">
-            <UiButton
-              variant="secondary"
-              size="sm"
-              :disabled="pending"
-              @click="emit('edit', installation)"
-              >Edit</UiButton
-            >
-            <UiButton
-              v-if="installation.status === 'ACTIVE'"
-              variant="secondary"
-              size="sm"
-              :disabled="pending"
-              style="margin-left: 6px"
-              @click="emit('transition', installation, 'SUSPENDED')"
-              >Suspend</UiButton
-            >
-            <UiButton
-              v-else-if="installation.status === 'SUSPENDED'"
-              variant="secondary"
-              size="sm"
-              :disabled="pending"
-              style="margin-left: 6px"
-              @click="emit('transition', installation, 'ACTIVE')"
-              >Activate</UiButton
-            >
-          </td>
+          <td
+            ><div class="tbl-acts">
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="pending"
+                @click="emit('edit', installation)"
+                >Edit</UiButton
+              >
+              <UiButton
+                v-if="installation.status === 'ACTIVE'"
+                variant="secondary"
+                size="sm"
+                :disabled="pending"
+                @click="emit('transition', installation, 'SUSPENDED')"
+                >Suspend</UiButton
+              >
+              <UiButton
+                v-else-if="installation.status === 'SUSPENDED'"
+                variant="secondary"
+                size="sm"
+                :disabled="pending"
+                @click="emit('transition', installation, 'ACTIVE')"
+                >Activate</UiButton
+              >
+            </div></td
+          >
         </tr>
       </tbody>
     </table>

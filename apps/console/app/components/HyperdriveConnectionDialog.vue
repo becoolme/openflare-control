@@ -212,7 +212,7 @@ async function submit() {
         </div>
         <p v-if="sslrootcertRaw" class="dlg-hint" style="margin: 0">
           CA certificate: configured — kept on save.
-          <a href="#" style="color: var(--link)" @click.prevent="sslrootcertRaw = null">Remove</a>
+          <a class="lnk" href="#" @click.prevent="sslrootcertRaw = null">Remove</a>
         </p>
         <p class="dlg-hint"
           >Replaces the host, port, database and credentials. The password is stored encrypted and

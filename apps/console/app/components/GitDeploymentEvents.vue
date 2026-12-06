@@ -88,9 +88,6 @@ function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
   <GitStageLogs :job="job" />
 </template>
 <style scoped>
-.gde {
-  padding: 10px 14px;
-}
 .gde-body {
   display: flex;
   flex-direction: column;
