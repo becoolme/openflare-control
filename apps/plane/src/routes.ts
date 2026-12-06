@@ -26,7 +26,12 @@ import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
 import { createMcpApp } from './mcp/server.js'
 import { readBody, withAdvisoryLocks } from './admin/context.js'
-import { registerGitHubWebhook, resolveGitHubWebhookSecret } from './githubWebhook.js'
+import {
+  registerGitConnectionWebhook,
+  registerGitHubWebhook,
+  resolveGitHubWebhookSecret,
+} from './githubWebhook.js'
+import { listGitProviders } from './gitProviders/index.js'
 import { resolveGitRunnerToken } from './gitRunnerAuth.js'
 
 const meterBatchSchema = z
@@ -512,6 +517,14 @@ export function createApp(deps: AppDeps): Hono {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
   })
+  // Self-hosted forges: one route per provider, keyed by connection id. The
+  // edge proxy does not expose these paths yet (see docs); operators must
+  // route them to the plane themselves.
+  for (const provider of listGitProviders()) {
+    if (provider.connectionBased) {
+      registerGitConnectionWebhook(app, provider, { pool: deps.pool, secrets: deps.secrets })
+    }
+  }
 
   app.get('/api/internal/clusters/:clusterId/vrt/desired', async (c) => {
     try {

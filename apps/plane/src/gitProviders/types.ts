@@ -11,10 +11,18 @@
 import type { JsonObject } from '../gitDeployments.js'
 
 /** Providers the plane can dispatch to. Stored in the `provider` columns. */
-export const GIT_PROVIDER_IDS = ['github'] as const
+export const GIT_PROVIDER_IDS = ['github', 'gitlab', 'gitea'] as const
 export type GitProviderId = (typeof GIT_PROVIDER_IDS)[number]
 
 export const DEFAULT_GIT_PROVIDER: GitProviderId = 'github'
+
+/**
+ * Providers whose repositories are reached through an operator-registered
+ * connection (self-hosted base URL plus an encrypted access token) rather
+ * than a GitHub App installation.
+ */
+export const CONNECTION_GIT_PROVIDER_IDS = ['gitlab', 'gitea'] as const
+export type ConnectionGitProviderId = (typeof CONNECTION_GIT_PROVIDER_IDS)[number]
 
 /** Header accessor; names are matched case-insensitively by the caller. */
 export type GitWebhookHeaders = (name: string) => string | undefined
@@ -39,6 +47,8 @@ export interface GitWebhookEvent {
   eventType: string
   /** GitHub App installation that scopes the repository (GitHub only). */
   installationId: string | null
+  /** Connection that received the delivery (GitLab/Gitea only). */
+  connectionId?: string | null
   repositoryOwner: string | null
   repositoryName: string | null
   ref: string | null
@@ -70,10 +80,19 @@ export interface GitProvider {
   readonly id: GitProviderId
   /** Human-readable name used in operator-facing errors. */
   readonly displayName: string
-  /** Fixed public ingress path for this provider's webhooks. */
+  /**
+   * Public ingress path for this provider's webhooks. Connection-based
+   * providers carry a `:connectionId` segment that selects the secret.
+   */
   readonly webhookPath: string
+  /** True when repositories are reached through a registered connection. */
+  readonly connectionBased: boolean
   isValidRepositoryOwner(owner: string): boolean
   isValidRepositoryName(name: string): boolean
+  /**
+   * Must be constant-time and must return false (never throw) for a missing
+   * or malformed header.
+   */
   verifyWebhookSignature(secret: string, delivery: GitWebhookDelivery): boolean
   parseWebhookEvent(delivery: GitWebhookDelivery): GitWebhookEvent
 }

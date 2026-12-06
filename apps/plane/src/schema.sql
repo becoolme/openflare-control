@@ -378,9 +378,9 @@ create table if not exists plane_git_repositories (
     references plane_workers(team_id, cluster_id, name) on delete cascade,
   check (worker_id = team_id || ':' || worker_name)
 );
--- Independent roots can build the same push for different Workers.
-create unique index if not exists plane_git_repositories_repo_root_unique
-  on plane_git_repositories (lower(repo_owner), lower(repo_name), branch, root_directory);
+-- Repository/root uniqueness is the provider-aware
+-- plane_git_repositories_source_root_unique index created after the provider
+-- columns below.
 drop index if exists plane_git_repositories_repo_unique;
 
 -- Immutable deployment-job snapshots. Build inputs are copied from the binding
@@ -566,6 +566,94 @@ begin
       check (provider ~ '^[a-z][a-z0-9-]{1,31}$');
   end if;
 end $$;
+
+-- Self-hosted forge connections (GitLab, Gitea). A connection is the
+-- non-GitHub analogue of a GitHub App installation: a validated https base
+-- URL plus an access token and a webhook secret, both sealed with the plane
+-- secrets cipher (`enc:v1:`). Tokens are never returned by the API and are
+-- only handed to a trusted git-runner inside a claimed job.
+create table if not exists plane_git_connections (
+  connection_id text primary key check (connection_id ~ '^gc[a-z0-9]{24}$'),
+  provider text not null check (provider in ('gitlab','gitea')),
+  display_name text not null check (length(display_name) between 1 and 100),
+  base_url text not null check (
+    length(base_url) between 9 and 2048
+    and base_url ~ '^https://[^/?#@[:space:]]+(/[^?#[:space:]]*)?$'
+    and base_url !~ '/$'
+  ),
+  token_username text check (
+    token_username is null or token_username ~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'
+  ),
+  access_token text not null check (access_token like 'enc:v1:%'),
+  webhook_secret text not null check (webhook_secret like 'enc:v1:%'),
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','SUSPENDED','REMOVED')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Repositories and jobs are scoped either by a GitHub App installation or by
+-- a forge connection, never both. Existing rows are GitHub rows with an
+-- installation, so they already satisfy the scope check.
+alter table plane_git_repositories alter column installation_id drop not null;
+alter table plane_git_repositories add column if not exists connection_id text
+  references plane_git_connections(connection_id);
+alter table plane_git_deployments alter column installation_id drop not null;
+alter table plane_git_deployments add column if not exists connection_id text
+  references plane_git_connections(connection_id);
+alter table plane_git_webhook_deliveries add column if not exists connection_id text;
+-- The original inline owner/name checks are GitHub-shaped; GitLab namespaces
+-- contain `/`. Replace them with provider-aware named checks.
+alter table plane_git_repositories drop constraint if exists plane_git_repositories_repo_owner_check;
+alter table plane_git_repositories drop constraint if exists plane_git_repositories_repo_name_check;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_repositories_scope_check'
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_scope_check
+      check (
+        (provider = 'github' and installation_id is not null and connection_id is null)
+        or (provider <> 'github' and installation_id is null and connection_id is not null)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_deployments_scope_check'
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_scope_check
+      check (
+        (provider = 'github' and installation_id is not null and connection_id is null)
+        or (provider <> 'github' and installation_id is null and connection_id is not null)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_repositories_repo_shape_check'
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_repo_shape_check
+      check (
+        case when provider = 'github' then
+          repo_owner ~ '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
+          and repo_name ~ '^[A-Za-z0-9._-]{1,100}$'
+        else
+          length(repo_owner) between 1 and 255
+          and repo_owner ~ '^[A-Za-z0-9_][A-Za-z0-9_./-]*$'
+          and repo_owner !~ '(^|/)\.\.?(/|$)'
+          and repo_owner !~ '//'
+          and repo_name ~ '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$'
+        end
+      );
+  end if;
+end $$;
+-- Independent roots can build the same push for different Workers; the same
+-- owner/name on two different forges are different repositories.
+drop index if exists plane_git_repositories_repo_root_unique;
+create unique index if not exists plane_git_repositories_source_root_unique
+  on plane_git_repositories (
+    provider, coalesce(connection_id, ''), lower(repo_owner), lower(repo_name), branch,
+    root_directory
+  );
 
 create table if not exists plane_asset_objects (
   team_id text not null,

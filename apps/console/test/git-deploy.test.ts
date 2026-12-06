@@ -6,6 +6,7 @@ import WorkerGitDeploy from '~/components/WorkerGitDeploy.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
 import type {
+  GitConnectionInfo,
   GitDeploymentJobInfo,
   GitInstallationInfo,
   GitRepositoryBindingInfo,
@@ -18,6 +19,7 @@ import {
   isValidGitBranchName,
   isValidGitRepository,
   isValidGitRootDirectory,
+  isValidProviderRepository,
   normalizeGitBindingDraft,
   shortCommitSha,
   validateGitBindingDraft,
@@ -494,5 +496,112 @@ describe('WorkerGitDeploy', () => {
       .trigger('click')
     expect(wrapper.emitted('cancelJob')).toHaveLength(1)
     expect(wrapper.emitted('cancel')).toBeUndefined()
+  })
+})
+
+const gitlabConnection: GitConnectionInfo = {
+  connectionId: 'gc0123456789abcdef01234567',
+  provider: 'gitlab',
+  displayName: 'Corp GitLab',
+  baseUrl: 'https://gitlab.example.test',
+  tokenUsername: null,
+  hasAccessToken: true,
+  status: 'ACTIVE',
+  webhookPath: '/webhooks/gitlab/gc0123456789abcdef01234567',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+}
+
+describe('forge (GitLab/Gitea) bindings', () => {
+  it('validates repository paths per provider', () => {
+    expect(isValidProviderRepository('github', 'owner/repo')).toBe(true)
+    expect(isValidProviderRepository('github', 'group/sub/repo')).toBe(false)
+    expect(isValidProviderRepository('gitlab', 'group/sub/project')).toBe(true)
+    expect(isValidProviderRepository('gitlab', 'project')).toBe(false)
+    expect(isValidProviderRepository('gitlab', 'group/../project')).toBe(false)
+    expect(isValidProviderRepository('gitlab', 'group/project.git')).toBe(false)
+    expect(isValidProviderRepository('gitea', 'team/site')).toBe(true)
+    expect(isValidProviderRepository('gitea', 'team/nested/site')).toBe(false)
+  })
+
+  it('requires a connection and normalizes to the connection scope', () => {
+    const draft = {
+      provider: 'gitlab' as const,
+      installationId: installation.installationId,
+      connectionId: gitlabConnection.connectionId,
+      repository: ' platform/web/site ',
+      branch: 'main',
+      rootDirectory: '.',
+      installCommand: '',
+      buildCommand: '',
+    }
+    expect(validateGitBindingDraft(draft)).toBeNull()
+    const input = normalizeGitBindingDraft(draft)
+    expect(input).toMatchObject({
+      provider: 'gitlab',
+      connectionId: gitlabConnection.connectionId,
+      repository: 'platform/web/site',
+    })
+    expect(input).not.toHaveProperty('installationId')
+    expect(validateGitBindingDraft({ ...draft, connectionId: '' })).toBe('Connection required.')
+  })
+
+  it('offers a provider choice and a connection select when a forge connection exists', () => {
+    const wrapper = mountManager({
+      connections: [gitlabConnection],
+      provider: 'gitlab',
+      connectionId: gitlabConnection.connectionId,
+    })
+    expect(wrapper.text()).toContain('GitLab deployments')
+    expect(wrapper.text()).toContain('Provider')
+    expect(wrapper.text()).toContain('Corp GitLab')
+    expect(wrapper.find('input[placeholder="group/project"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Browse repositories')
+  })
+
+  it('shows the form with only a forge connection and no GitHub installation', () => {
+    const wrapper = mountManager({
+      installations: [],
+      installationId: '',
+      connections: [gitlabConnection],
+      provider: 'gitlab',
+      connectionId: gitlabConnection.connectionId,
+    })
+    expect(wrapper.find('form[aria-label="Repository binding"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('No installations')
+  })
+
+  it('renders a forge binding with its connection and base URL link', () => {
+    const wrapper = mountManager({
+      connections: [gitlabConnection],
+      binding: {
+        ...binding,
+        provider: 'gitlab',
+        installationId: null,
+        connectionId: gitlabConnection.connectionId,
+        repository: 'platform/web/site',
+      },
+    })
+    expect(wrapper.text()).toContain('GitLab deployments')
+    expect(wrapper.text()).toContain('Connection')
+    expect(wrapper.text()).not.toContain('Installation')
+    expect(wrapper.get('a[href="https://gitlab.example.test/platform/web/site"]').exists()).toBe(
+      true
+    )
+  })
+
+  it('blocks lifecycle actions while the forge connection is suspended', () => {
+    const wrapper = mountManager({
+      connections: [{ ...gitlabConnection, status: 'SUSPENDED' }],
+      binding: {
+        ...binding,
+        provider: 'gitlab',
+        installationId: null,
+        connectionId: gitlabConnection.connectionId,
+      },
+    })
+    expect(wrapper.text()).toContain('Git connection is not active.')
+    const disconnect = wrapper.findAll('button').find((b) => b.text() === 'Disconnect')!
+    expect(disconnect.attributes('disabled')).toBeDefined()
   })
 })

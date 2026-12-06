@@ -171,6 +171,7 @@ export const gitHubProvider: GitProvider = {
   id: 'github',
   displayName: 'GitHub',
   webhookPath: '/api/integrations/github/webhook',
+  connectionBased: false,
   isValidRepositoryOwner: isValidGitHubOwner,
   isValidRepositoryName: isValidGitHubRepositoryName,
   verifyWebhookSignature(secret: string, delivery: GitWebhookDelivery): boolean {
