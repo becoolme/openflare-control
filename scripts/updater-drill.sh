@@ -145,6 +145,55 @@ done
 docker pull -q "${REGISTRY}/openflare-plane:v1.0.0" >/dev/null \
   || fail "daemon cannot pull from localhost:${REGISTRY_PORT} — drill cannot run on this host"
 
+# The fixture cosign is static content, created before the first compose
+# render because the drill compose references its sha256 pin. It lives in the
+# same nginx-served fixture root as the digest evidence.
+mkdir -p "$DRILL_CONFIG_ROOT/release-check-www"
+# Fixture cosign binary served through the same nginx fixture. The updater
+# downloads it exactly like the real verifier — through the pinned-download
+# path with sha256 verification before execution — so the drill exercises
+# acquisition, pin enforcement, exact-argv construction and failure
+# classification inside the real updater image.
+cat > "$DRILL_CONFIG_ROOT/release-check-www/fixture-cosign" <<'COSFEOF'
+#!/bin/sh
+[ "$1" = "verify-blob" ] || { echo "fixture cosign: unexpected subcommand $1" >&2; exit 9; }
+[ "$2" = "--bundle" ] || { echo "fixture cosign: unexpected flag $2" >&2; exit 9; }
+bundle="$3"
+[ "$4" = "--certificate-identity" ] || { echo "fixture cosign: missing identity flag" >&2; exit 9; }
+identity="$5"
+[ "$6" = "--certificate-oidc-issuer" ] || { echo "fixture cosign: missing issuer flag" >&2; exit 9; }
+issuer="$7"
+shift 7
+if [ "$1" = "--trusted-root" ]; then shift 2; fi
+artifact="$1"
+[ -n "$artifact" ] || { echo "fixture cosign: missing artifact" >&2; exit 9; }
+[ -s "$bundle" ] || { echo "fixture cosign: missing bundle" >&2; exit 9; }
+[ -f "$artifact" ] || { echo "fixture cosign: missing artifact file" >&2; exit 9; }
+case "$identity" in
+https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/*) ;;
+*) echo "fixture cosign: unexpected identity $identity" >&2; exit 9 ;;
+esac
+[ "$issuer" = "https://token.actions.githubusercontent.com" ] || { echo "fixture cosign: unexpected issuer" >&2; exit 9; }
+if grep -q WRONGIDENTITY "$artifact"; then
+echo "error: no matching CertificateIdentity found" >&2
+exit 1
+fi
+if grep -q TAMPERED "$artifact"; then
+echo "error: invalid signature when validating ASN.1 encoded signature" >&2
+exit 1
+fi
+echo "Verified OK"
+exit 0
+COSFEOF
+chmod 755 "$DRILL_CONFIG_ROOT/release-check-www/fixture-cosign"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  FIXTURE_COSIGN_SHA256=$(sha256sum "$DRILL_CONFIG_ROOT/release-check-www/fixture-cosign" | awk '{print $1}')
+else
+  FIXTURE_COSIGN_SHA256=$(shasum -a 256 "$DRILL_CONFIG_ROOT/release-check-www/fixture-cosign" | awk '{print $1}')
+fi
+[ -n "$FIXTURE_COSIGN_SHA256" ] || fail "cannot hash the drill fixture cosign"
+
 # ---------------------------------------------------------------- drill repo
 say "creating drill git repo with four release tags"
 mkdir -p "$DRILL_ROOT"
@@ -355,6 +404,12 @@ services:
       # to or depending on the real ghcr.io.
       OPENFLARE_REGISTRY: ghcr.io/drill
       OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE: https://ghcr.io/image-digests/{tag}.txt
+      # Signature verification stays fully enabled in the drill: the updater
+      # downloads the fixture cosign through the genuine pinned-download path
+      # (sha256-verified before execution) and runs the real verification
+      # orchestration against the fixture bundle assets.
+      OPENFLARE_COSIGN_URL: https://ghcr.io/fixture-cosign
+      OPENFLARE_COSIGN_SHA256: ${FIXTURE_COSIGN_SHA256}
       NODE_EXTRA_CA_CERTS: \${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}/release-check-tls/ca.crt
       OPENFLARE_REPO_DIR: /openflare
       OPENFLARE_STATE_DIR: /state
@@ -575,19 +630,34 @@ render_release_fixture() {
   # Digest evidence fixture mirroring the release asset contract. The updater
   # must verify post-pull daemon digests against release-published build
   # evidence, so derive these values from the local registry manifests rather
-  # than hand-authoring digests that could drift from what was pushed.
+  # than hand-authoring digests that could drift from what was pushed. Every
+  # record carries the signed commit binding of the matching drill tag —
+  # resolved from the real drill git objects, exactly like the release
+  # workflow binds GITHUB_SHA — because the updater enforces that binding
+  # against the tag resolution in the checked-out repository.
   mkdir -p "$fixture_dir/image-digests"
-  local digest tag_name evidence_image
+  local digest tag_name evidence_image tag_commit
   for tag_name in v1.0.0 v1.1.0 v1.2.0 v1.3.0; do
-    : > "$fixture_dir/image-digests/${tag_name}.txt"
+    tag_commit=$(git -C "$DRILL_ROOT/origin.git" rev-parse "refs/tags/${tag_name}^{commit}") \
+      || fail "cannot resolve drill tag $tag_name for the evidence commit binding"
+    printf '# commit: %s\n' "$tag_commit" > "$fixture_dir/image-digests/${tag_name}.txt"
     for evidence_image in host provider sql cell-controller container-agent plane console updater git-builder git-runner cell-router backup-runner; do
       digest=$(registry_manifest_digest "openflare-${evidence_image}" "$tag_name")
       printf 'ghcr.io/drill/openflare-%s@%s\n' "$evidence_image" "$digest" \
         >> "$fixture_dir/image-digests/${tag_name}.txt"
     done
+    # Sigstore bundle fixture: shape-valid bundle JSON. The drill cannot
+    # produce real keyless signatures (no OIDC), so the cryptographic
+    # boundary is honestly faked at the cosign execution seam below — the
+    # same seam scripts/test/sigstore-verification.test.mjs covers with the
+    # real binary and a real keyless bundle.
+    printf '%s\n' '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{},"dsseEnvelope":{}}' \
+      > "$fixture_dir/image-digests/${tag_name}.txt.sigstore.json"
   done
+
 }
 render_release_fixture v1.1.0
+
 
 # Tiny JSON-over-HTTP client executed inside the updater container. Keeping
 # it as a file avoids brittle nested shell quoting and makes every drill
