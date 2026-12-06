@@ -225,7 +225,8 @@ content-digest `version` so pollers skip unchanged tables. See
 | GET/POST         | `/api/v1/teams`          | list/create teams (default quota row)           |
 | GET/PATCH/DELETE | `/api/v1/teams/{teamId}` | read/update plan+quotas; delete only when empty |
 
-Quota fields: `requestsMonth`, `cpuMsMonth`, `workersMax`.
+Quota fields: `requestsMonth`, `cpuMsMonth`, `workersMax`, `previewsMax`
+(concurrent live pull request previews per team, default 10).
 
 ### Workers and versions
 
@@ -391,6 +392,23 @@ sending logs. An interrupted output-limit capture is marked truncated and its
 partial streams are withheld. Each stage stores up to 4 MiB after redaction.
 `PLANE_LOG_RETENTION_DAYS` controls expiry. Older jobs can have only legacy
 events or build tails. Failed log delivery leaves those channels available.
+
+### Pull request previews
+
+Under `/api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy`:
+
+| Method  | Path                               | Purpose                                                                      |
+| ------- | ---------------------------------- | ---------------------------------------------------------------------------- |
+| GET/PUT | `/preview-settings`                | Opt-in, TTL, approval label, access mode, resource opt-in, preview variables |
+| GET     | `/previews?state=live\|all&limit=` | Previews of this project, newest first                                       |
+| GET     | `/previews/{previewId}`            | One preview                                                                  |
+| POST    | `/previews/{previewId}/approve`    | `{headSha}`: approve a fork head or retry a blocked preview                  |
+| POST    | `/previews/{previewId}/link`       | Share URL carrying the preview access token                                  |
+| DELETE  | `/previews/{previewId}`            | Tear down now                                                                |
+
+Preview Workers (`pr-<n>--<worker>`) are excluded from Worker lists and
+refuse Worker `PATCH`/`DELETE` with `403 OF_PREVIEW_MANAGED`. See
+`docs/previews.md` for the lifecycle and safety model.
 
 ### Secrets Store
 

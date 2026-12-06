@@ -9,6 +9,25 @@
 - The reserved service-entrypoint prefix is now `Of` / `of`, reserved only as a whole word (`OfWaituntilProbe`, `of_x`, bare `Of` are rejected; `offer`, `Office` stay valid). Any tenant entrypoint matching that rule must be renamed.
 - Published `becoolme/workerd` release tags (`vrt-YYYYMMDD-sha`) are immutable and keep their names; new fork releases are tagged `of-YYYYMMDD-sha` from the fork's `of` branch.
 
+### Pull request previews (Workers)
+
+Projects with a git binding can opt in to per-PR preview Workers at
+`pr-<n>--<worker>.<preview zone>` for GitHub and Gitea pull requests and
+GitLab merge requests. Opened, reopened and pushed PRs build the head
+(idempotent per project, PR and head SHA); closed or merged PRs tear the
+preview down while the record stays visible. Previews are off by default,
+expire after a TTL (default 7 days), count against a per-team `previewsMax`
+quota (default 10) and are swept by `PLANE_PREVIEW_SWEEP_INTERVAL_MS`.
+Fork PRs wait for a maintainer to approve the exact head SHA (console, API or
+an approval label). Previews never receive production variables, secrets or
+build secrets, only preview-marked variables; shared resource bindings,
+crons and consumers are refused unless opted in. Preview hosts are token
+gated at the cell router by default, the `pr-<n>--` name and host label are
+reserved, and the runner reports an `openflare/preview` commit status. New
+management routes live under `…/git-deploy/preview-settings` and
+`…/git-deploy/previews`, with a console panel in Worker settings. Set
+`PLANE_PREVIEW_DOMAIN` to choose the zone. See `docs/previews.md`.
+
 ### Security
 
 - The updater's pre-upgrade Postgres dump is now sealed with age when

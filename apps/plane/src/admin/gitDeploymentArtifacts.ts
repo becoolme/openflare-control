@@ -14,6 +14,7 @@ import {
   mapGitDeployment,
   type GitDeploymentStatus,
 } from '../gitDeployments.js'
+import { assertPreviewVersionAllowed, previewForWorker } from '../gitPreviews.js'
 import { createPlaneCellTx } from '../store.js'
 import { publishCellInTransaction } from '../publish.js'
 import {
@@ -858,6 +859,13 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
         `plane-env:${lockedScope.workerId}`,
       ])
       await assertSecretReferencesExist(client, lockedScope.workerId, body.secretBindings)
+      // Preview Workers never get production reach: resource bindings need
+      // the project's opt-in, consumers/crons/containers are refused.
+      assertPreviewVersionAllowed(
+        await previewForWorker(client, lockedScope.workerId),
+        lockedScope.workerId,
+        body.version
+      )
 
       // Version admission and its worker-scoped DO-class alias writes are
       // part of the same transaction as activation/publication/job fencing.

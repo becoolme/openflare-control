@@ -286,4 +286,57 @@ maybe('authorization negative matrix e2e', () => {
       }
     })
   })
+
+  describe('pull request previews: operator-only management surface', () => {
+    const scope = (team: string) => worker(team, 'app') + '/git-deploy'
+    const routes = (team: string): [string, string, unknown?][] => [
+      ['GET', scope(team) + '/preview-settings'],
+      ['PUT', scope(team) + '/preview-settings', { enabled: true }],
+      ['GET', scope(team) + '/previews'],
+      ['GET', scope(team) + '/previews/pv-any'],
+      ['POST', scope(team) + '/previews/pv-any/link', {}],
+      ['POST', scope(team) + '/previews/pv-any/approve', { headSha: 'a'.repeat(40) }],
+      ['DELETE', scope(team) + '/previews/pv-any'],
+    ]
+
+    it('members (any team, any role) and worker tokens cannot reach preview routes', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-previews',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['worker-token-a', workerToken],
+      ] as [string, Headers][]) {
+        for (const [method, path, body] of routes('authz-a')) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${who} ${method} ${path}`).toBe(403)
+        }
+      }
+      // Team quota (previewsMax) is operator configuration too.
+      const quota = await call('PATCH', '/api/v1/teams/authz-b', deployerB, {
+        quotas: { previewsMax: 999 },
+      })
+      expect(quota.status).toBe(403)
+    })
+
+    it('API keys need git-deploy scope; read keys cannot mint links, approve or delete', async () => {
+      for (const scopes of [['workers:write'], ['teams:write'], ['kv:write']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes('authz-a')) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${scopes} ${method} ${path}`).toBe(403)
+        }
+      }
+      const reader = await key(['git-deploy:read'])
+      for (const [method, path, body] of routes('authz-a')) {
+        const res = await call(method, path, reader, body)
+        if (method === 'GET') expect([401, 403], `${method} ${path}`).not.toContain(res.status)
+        else expect(res.status, `read key ${method} ${path}`).toBe(403)
+      }
+    })
+  })
 })

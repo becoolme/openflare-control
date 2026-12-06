@@ -12,6 +12,7 @@ import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
+import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
@@ -277,6 +278,11 @@ const app = createApp({
   // Preserve an explicit empty string as invalid input instead of silently
   // disabling managed ingress; composition-time validation rejects it.
   defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN,
+  // Zone for pull request previews (`pr-<n>--<worker>.<zone>`); defaults to
+  // the worker domain. Previews also need per-project opt-in.
+  ...(process.env.PLANE_PREVIEW_DOMAIN?.trim()
+    ? { previewDomain: process.env.PLANE_PREVIEW_DOMAIN.trim().toLowerCase() }
+    : {}),
   reservedWorkerLabels: parseReservedWorkerLabels(process.env.PLANE_RESERVED_WORKER_LABELS),
   store,
   pool,
@@ -356,6 +362,31 @@ if (retention.sweepMs > 0) {
       console.error('[openflare-plane] retention sweep failed:', error)
     })
   }, retention.sweepMs)
+  timer.unref()
+}
+
+// Pull request previews: expire past-TTL previews, remove previews of
+// projects that disabled them or were unbound, and retry failed teardowns.
+// Terminal rows stay for history.
+const previewSweepMs = Number(process.env.PLANE_PREVIEW_SWEEP_INTERVAL_MS ?? 5 * 60_000)
+if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
+  const timer = setInterval(
+    () => {
+      void sweepPreviews({ pool, signing })
+        .then((report) => {
+          if (report.marked || report.tornDown || report.failed) {
+            console.log(
+              `[openflare-plane] preview sweep: marked=${report.marked} ` +
+                `tornDown=${report.tornDown} failed=${report.failed}`
+            )
+          }
+        })
+        .catch((error) => {
+          console.error('[openflare-plane] preview sweep failed:', error)
+        })
+    },
+    Math.max(previewSweepMs, 10_000)
+  )
   timer.unref()
 }
 

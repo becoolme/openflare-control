@@ -59,6 +59,7 @@ import {
   type OfQuotasRecord,
   type OfCellCapabilities,
 } from 'openflare-control'
+import { isPreviewWorkerName } from '../gitPreviews.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { mapTlsWireFields } from '../tlsVerification.js'
 import { bindingsSchema } from './bindingSchema.js'
@@ -1254,6 +1255,20 @@ async function activateVersionWithVarsAndPublish(
 function assertNotSystemWorker(name: string): void {
   if (name.startsWith('sys-'))
     throw new OfControlError(403, 'This Worker is managed by the platform')
+  assertNotPreviewWorker(name)
+}
+
+/** Preview Workers (`pr-<n>--<worker>`) are owned by the previews lifecycle:
+ * their bindings are gated at git deploy time, so direct uploads, activation,
+ * edits and deletes through the general Worker routes are refused. Use the
+ * previews API to delete one. */
+function assertNotPreviewWorker(name: string): void {
+  if (isPreviewWorkerName(name))
+    throw new OfControlError(
+      403,
+      'This Worker is a pull request preview; manage it through the previews API',
+      'OF_PREVIEW_MANAGED'
+    )
 }
 
 export function registerWorkers(app: Hono, deps: AdminDeps): void {
@@ -1323,6 +1338,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
          left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
         where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
           and w.name not like 'sys-%'
+          and w.name !~ '^pr-[0-9]+--'
         order by w.team_id, w.name`,
       [cell, team ?? null]
     )
@@ -1367,6 +1383,8 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(400, 'KV + D1 Worker names must be at most 60 characters')
     if (body.name.startsWith('sys-'))
       throw new OfControlError(400, 'The sys- name prefix is reserved')
+    if (isPreviewWorkerName(body.name))
+      throw new OfControlError(400, 'The pr-<number>-- name prefix is reserved for previews')
     const mainModule = body.entrypoint ?? (body.template ? 'main.js' : 'src/index.ts')
     const compatibilityDate = body.compatibilityDate ?? '2025-01-01'
     assertWorkerCompatibility(compatibilityDate, [])
@@ -1655,6 +1673,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
 
   app.patch('/api/v1/cells/:cellId/teams/:teamId/workers/:name', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
+    assertNotPreviewWorker(name)
     const id = workerId(team, name)
     const body = parse(
       z
@@ -1813,6 +1832,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/versions', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
+    assertNotPreviewWorker(name)
     const id = workerId(team, name)
     const [worker] = await rows(deps, 'select * from plane_workers where id=$1 and cluster_id=$2', [
       id,
@@ -1927,6 +1947,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
   // `PUT /cells/{cell}/bundles/{sha256}`; this endpoint validates that upload.
   app.post('/api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy', async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
+    assertNotPreviewWorker(name)
     const id = workerId(team, name)
     const [worker] = await rows(
       deps,
@@ -1972,6 +1993,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     '/api/v1/cells/:cellId/teams/:teamId/workers/:name/versions/:versionId/activate',
     async (c) => {
       const { cellId: cell, teamId: team, name, versionId } = c.req.param()
+      assertNotPreviewWorker(name)
       const id = workerId(team, name)
       const [worker] = await rows(
         deps,

@@ -4,7 +4,7 @@ import type { Pool } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { readBody } from './admin/context.js'
 import { envSecret } from './envSecret.js'
-import { processGitWebhook } from './gitDeployments.js'
+import { processGitWebhook, type GitWebhookPreviewHandler } from './gitDeployments.js'
 import { getGitProvider, type GitProvider, type GitWebhookEvent } from './gitProviders/index.js'
 import type { SecretsCipher } from './secretsCipher.js'
 
@@ -12,9 +12,17 @@ export { isValidGitHubSignature } from './gitProviders/github.js'
 
 const MAX_WEBHOOK_BODY = 4 * 1024 * 1024
 
+/** Pull request previews: the in-transaction handler plus post-commit teardown. */
+export interface GitWebhookPreviewDeps {
+  handler: GitWebhookPreviewHandler
+  /** Best effort; the preview sweeper retries anything left pending. */
+  teardown: (previewIds: string[]) => Promise<unknown>
+}
+
 export interface GitHubWebhookDeps {
   pool: Pool
   webhookSecret?: string
+  previews?: GitWebhookPreviewDeps
 }
 
 export interface GitProviderWebhookDeps {
@@ -31,6 +39,7 @@ export interface GitProviderWebhookDeps {
    * example the connection id). Runs after verification, before processing.
    */
   scopeEvent?: (c: Context, event: GitWebhookEvent) => GitWebhookEvent
+  previews?: GitWebhookPreviewDeps
 }
 
 /** Resolve the optional integration secret through the plane's file-first convention. */
@@ -71,8 +80,22 @@ export function registerGitProviderWebhook(
     }
     const parsed = { ...provider.parseWebhookEvent(delivery), provider: provider.id }
     const event = deps.scopeEvent ? deps.scopeEvent(c, parsed) : parsed
-    const result = await processGitWebhook(deps.pool, event)
-    const accepted = result.outcome === 'ENQUEUED' || result.outcome === 'DEDUPLICATED'
+    const result = await processGitWebhook(
+      deps.pool,
+      event,
+      deps.previews ? { previews: deps.previews.handler } : {}
+    )
+    if (deps.previews && result.previewTeardownIds?.length) {
+      // After commit, outside the receipt transaction: a failure leaves the
+      // previews TEARDOWN_PENDING for the sweeper instead of failing delivery.
+      await deps.previews.teardown(result.previewTeardownIds).catch(() => {})
+    }
+    const accepted =
+      result.outcome === 'ENQUEUED' ||
+      result.outcome === 'DEDUPLICATED' ||
+      result.outcome === 'PREVIEW_ENQUEUED' ||
+      result.outcome === 'PREVIEW_DEDUPLICATED' ||
+      result.outcome === 'PREVIEW_CLOSED'
     return c.json(
       {
         data: {
@@ -94,6 +117,7 @@ export function registerGitHubWebhook(app: Hono, deps: GitHubWebhookDeps): void 
   registerGitProviderWebhook(app, getGitProvider('github'), {
     pool: deps.pool,
     resolveSecret: () => deps.webhookSecret,
+    ...(deps.previews ? { previews: deps.previews } : {}),
   })
 }
 
@@ -102,6 +126,7 @@ const CONNECTION_ID = /^gc[a-z0-9]{24}$/
 export interface GitConnectionWebhookDeps {
   pool: Pool
   secrets: SecretsCipher
+  previews?: GitWebhookPreviewDeps
 }
 
 /**
@@ -136,6 +161,7 @@ export function registerGitConnectionWebhook(
   }
   registerGitProviderWebhook(app, provider, {
     pool: deps.pool,
+    ...(deps.previews ? { previews: deps.previews } : {}),
     resolveSecret: async (c) => {
       const result = await deps.pool.query(
         `select webhook_secret from plane_git_connections

@@ -83,6 +83,32 @@ logged; the batch is still stored so retries stay deduplicated. Workers that
 existed before the table get an open placement with no start bound. Pinned by
 `meterIngest.e2e.test.ts`.
 
+## Pull request previews
+
+Preview management lives under
+`/api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/` (`preview-settings`,
+`previews`, `previews/:previewId`, `previews/:previewId/link`,
+`previews/:previewId/approve`). Both literal segments resolve to the
+`git-deploy` API-key resource: `GET` needs `git-deploy:read`; settings, link
+minting, approval and deletion need `git-deploy:write`. Members and worker
+tokens are not on either allow-list, so these routes are operator-only; the
+team quota `previewsMax` is set through master-only `PATCH /api/v1/teams/:teamId`.
+
+- Approving a fork preview (`approve`) pins the exact head SHA the operator
+  reviewed; a stale SHA is refused with `409 OF_PREVIEW_HEAD_CHANGED`.
+- `link` returns a share URL carrying the preview access token. Only its
+  SHA-256 is stored in plain form and published to the edge route index; the
+  token itself is sealed with the secrets cipher and never appears in a
+  preview DTO.
+- Preview Workers (`pr-<n>--<worker>`) are excluded from worker listings and
+  refuse `PATCH`/`DELETE` through the worker routes (`403 OF_PREVIEW_MANAGED`);
+  the `pr-<n>--` prefix is reserved at Worker creation and in custom
+  hostnames under the preview and worker base zones.
+
+Pinned by `authz.e2e.test.ts` (members of any team and role, worker tokens,
+and non-`git-deploy` keys get 403; a read key cannot write) and
+`gitPreviews.e2e.test.ts`.
+
 ## Adding a route
 
 - Put the resource name as a literal segment in the template, e.g.

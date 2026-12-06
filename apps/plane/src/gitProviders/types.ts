@@ -27,13 +27,31 @@ export type ConnectionGitProviderId = (typeof CONNECTION_GIT_PROVIDER_IDS)[numbe
 /** Header accessor; names are matched case-insensitively by the caller. */
 export type GitWebhookHeaders = (name: string) => string | undefined
 
-/** Minimal provider-neutral pull/merge request summary (not yet acted upon). */
+/**
+ * What a pull/merge request event means for a preview deployment:
+ * `upsert` builds the head, `close` tears down, `label` may approve a fork
+ * build, anything else is recorded and ignored.
+ */
+export type GitPullRequestEventKind = 'upsert' | 'close' | 'label' | 'other'
+
+/** Provider-neutral pull/merge request summary. */
 export interface GitPullRequestSummary {
   number: number
   action: string | null
+  kind: GitPullRequestEventKind
   headBranch: string | null
   headCommitSha: string | null
   baseBranch: string | null
+  merged: boolean
+  /**
+   * True when the head lives in another repository. Fails closed: an event
+   * whose head repository cannot be determined is treated as a fork.
+   */
+  isFork: boolean
+  /** Labels currently on the request (bounded). */
+  labels: string[]
+  /** Labels this event added (label events only; bounded). */
+  addedLabels: string[]
 }
 
 /**

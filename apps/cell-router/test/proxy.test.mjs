@@ -2,11 +2,14 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import net from 'node:net'
+import { createHash } from 'node:crypto'
 import {
   createHttpHandler,
   createUpgradeHandler,
   hostKeyOf,
   forwardHeaders,
+  previewAccess,
+  PREVIEW_TOKEN_PARAM,
 } from '../lib/proxy.mjs'
 import { parseRouteIndex, resolveUpstream, parseEndpoint } from '../lib/routeIndex.mjs'
 
@@ -330,4 +333,100 @@ test('unroutable websocket upgrade receives the 503 response bytes, not a bare r
   assert.match(response, /^HTTP\/1\.1 503 Service Unavailable/)
   assert.match(response, /cell-router: no upstream for websocket/)
   await router.close()
+})
+
+const PREVIEW_TOKEN = 'preview-token-abc'
+const PREVIEW_SHA = createHash('sha256').update(PREVIEW_TOKEN).digest('hex')
+
+test('parseRouteIndex carries preview access policies and rejects malformed ones', () => {
+  const wire = (access) => ({
+    data: {
+      version: 'p1',
+      cells: [{ cellId: 'local', endpoints: ['127.0.0.1:8080'] }],
+      routes: [{ hostname: 'pr-1--app.preview.test', cellId: 'local', access }],
+    },
+  })
+  const table = parseRouteIndex(wire({ mode: 'token', tokenSha256: PREVIEW_SHA }))
+  assert.equal(table.access.get('pr-1--app.preview.test'), PREVIEW_SHA)
+  const resolved = resolveUpstream(table, 'pr-1--app.preview.test', 'local')
+  assert.equal(resolved.kind, 'routed')
+  assert.equal(resolved.tokenSha256, PREVIEW_SHA)
+  assert.throws(() => parseRouteIndex(wire({ mode: 'open' })))
+  assert.throws(() => parseRouteIndex(wire({ mode: 'token', tokenSha256: 'nope' })))
+})
+
+test('an unrouted preview host is denied instead of falling back', () => {
+  const table = tableWith({ cells: { local: ['127.0.0.1:1'] }, routes: {} })
+  assert.equal(resolveUpstream(table, 'pr-7--app.preview.test', 'local').kind, 'denied')
+  assert.notEqual(resolveUpstream(table, 'app.preview.test', 'local').kind, 'denied')
+})
+
+test('token-protected previews: 401 without token, redirect+cookie with it, token stripped upstream', async () => {
+  const upstream = await startUpstream((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        cookie: req.headers.cookie ?? null,
+        header: req.headers['x-openflare-preview-token'] ?? null,
+        url: req.url,
+      })
+    )
+  })
+  const table = tableWith({
+    cells: { local: [`127.0.0.1:${upstream.port}`] },
+    routes: { 'pr-1--app.preview.test': 'local', 'open.preview.test': 'local' },
+  })
+  table.access = new Map([['pr-1--app.preview.test', PREVIEW_SHA]])
+  const router = await startRouter(table)
+  const host = 'pr-1--app.preview.test'
+  try {
+    assert.equal((await rawGet(router.port, '/', host)).status, 401)
+    assert.equal(
+      (await rawGet(router.port, '/', host, { cookie: `${PREVIEW_TOKEN_PARAM}=wrong` })).status,
+      401
+    )
+    assert.equal((await rawGet(router.port, `/?${PREVIEW_TOKEN_PARAM}=wrong`, host)).status, 401)
+
+    const redirect = await rawGet(
+      router.port,
+      `/docs?a=1&${PREVIEW_TOKEN_PARAM}=${PREVIEW_TOKEN}`,
+      host
+    )
+    assert.equal(redirect.status, 302)
+    assert.equal(redirect.headers.location, '/docs?a=1')
+    const setCookie = String(redirect.headers['set-cookie'])
+    assert.match(setCookie, /HttpOnly/)
+    assert.match(setCookie, /Secure/)
+
+    const viaCookie = await rawGet(router.port, '/docs', host, {
+      cookie: `theme=dark; ${PREVIEW_TOKEN_PARAM}=${PREVIEW_TOKEN}`,
+    })
+    assert.equal(viaCookie.status, 200)
+    assert.equal(JSON.parse(viaCookie.text).cookie, 'theme=dark')
+
+    const viaHeader = await rawGet(router.port, '/', host, {
+      'x-openflare-preview-token': PREVIEW_TOKEN,
+    })
+    assert.equal(viaHeader.status, 200)
+    assert.equal(JSON.parse(viaHeader.text).header, null)
+
+    // An unprotected route is unaffected.
+    assert.equal((await rawGet(router.port, '/', 'open.preview.test')).status, 200)
+    // A preview host missing from the index never reaches the fallback cell.
+    assert.equal((await rawGet(router.port, '/', 'pr-2--app.preview.test')).status, 404)
+  } finally {
+    await router.close()
+    await upstream.close()
+  }
+})
+
+test('previewAccess denies tokenless upgrade-style requests', () => {
+  assert.notEqual(previewAccess({ url: '/', headers: {} }, PREVIEW_SHA), null)
+  assert.equal(
+    previewAccess(
+      { url: '/', headers: { 'x-openflare-preview-token': PREVIEW_TOKEN } },
+      PREVIEW_SHA
+    ),
+    null
+  )
 })
