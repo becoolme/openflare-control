@@ -422,12 +422,195 @@ installer_updater_exclusion_check() {
   esac
 }
 
+
+repair_env_value_or_die() {
+  local key=$1 default=$2 rc
+  if dotenv_get "$OPENFLARE_ENV_FILE" "$key"; then
+    printf '%s' "$DOTENV_VALUE"
+    return 0
+  else
+    rc=$?
+  fi
+  [[ $rc == 1 ]] || die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate active $key entries"
+  printf '%s' "$default"
+}
+
+repair_truthy() {
+  case ${1:-} in
+    1|true|yes) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+repair_profile_present() {
+  local needle=$1 csv=$2 part
+  local -a repair_profile_parts
+  IFS=',' read -r -a repair_profile_parts <<<"$csv"
+  for part in "${repair_profile_parts[@]}"; do
+    part=${part//[[:space:]]/}
+    [[ $part == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+repair_compose_command() {
+  local target=$1
+  shift
+  local compose_file="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml"
+  local -a cmd=(compose --project-directory "$OPENFLARE_INSTALL_DIR" --env-file "$OPENFLARE_ENV_FILE" -f "$compose_file")
+
+  if [[ $REPAIR_CONTAINERS_ENABLED == 1 ]]; then
+    local overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
+    [[ -f $overlay ]] || \
+      die_input 'E_REPAIR_UPDATER_COMPOSE' "Containers is enabled but the checkout has no containers overlay: $overlay"
+    cmd+=(-f "$overlay")
+    if [[ $REPAIR_STANDALONE_CONTAINERS_ENABLED == 1 ]]; then
+      local standalone_overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
+      [[ -f $standalone_overlay ]] || \
+        die_input 'E_REPAIR_UPDATER_COMPOSE' "Standalone containers is enabled but the checkout has no standalone overlay: $standalone_overlay"
+      cmd+=(-f "$standalone_overlay")
+    fi
+  fi
+  cmd+=(--profile update)
+  if [[ $REPAIR_CONTAINERS_ENABLED == 1 ]]; then
+    cmd+=(--profile containers)
+  fi
+
+  (
+    export OPENFLARE_IMAGE_TAG=$target
+    installer_controlled_environment_exec 'OPENFLARE_IMAGE_TAG' docker "${cmd[@]}" "$@"
+  )
+}
+
+repair_wait_for_updater_or_die() {
+  local container state health attempt
+  for attempt in $(seq 1 30); do
+    container=$(compose_container_for_service updater)
+    if [[ -n $container ]]; then
+      state=$(installer_controlled_docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || printf 'unknown')
+      health=$(installer_controlled_docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" 2>/dev/null || true)
+      if [[ $health == healthy || ( -z $health && $state == running ) ]]; then
+        printf '%s' "$container"
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  die_unavailable 'E_REPAIR_UPDATER_HEALTH' 'recreated updater did not become healthy within 60 seconds'
+}
+
+installer_repair_updater_or_die() {
+  local target embedded profiles updater_enabled containers_flag standalone_flag registry
+  local stored_install_dir stored_config_root stored_env_file container image expected err services
+
+  [[ ${INSTALLER_RECONFIGURE:-0} != 1 ]] || \
+    die_usage 'E_REPAIR_UPDATER_INPUT' '--repair-updater cannot be combined with --reconfigure'
+
+  embedded=${OPENFLARE_INSTALLER_RELEASE_TAG:-dev}
+  if [[ $embedded != dev ]]; then
+    if [[ -n ${OPENFLARE_VERSION:-} && $OPENFLARE_VERSION != "$embedded" ]]; then
+      die_input 'E_REPAIR_UPDATER_TARGET' \
+        "this installer repairs the updater to its embedded release $embedded; refusing mismatched requested target $OPENFLARE_VERSION"
+    fi
+    target=$embedded
+  else
+    target=${OPENFLARE_VERSION:-}
+  fi
+  [[ -n $target && $target != dev ]] || \
+    die_input 'E_REPAIR_UPDATER_TARGET' 'repair target is unknown; use a release-packaged install.sh or pass --release-tag in a development checkout'
+  validate_release_tag_or_die "$target"
+  OPENFLARE_VERSION=$target
+
+  [[ ! -L $OPENFLARE_ENV_FILE ]] || die_input 'E_CONFIG_PATH' "refusing symlink env file: $OPENFLARE_ENV_FILE"
+  [[ -f $OPENFLARE_ENV_FILE && -r $OPENFLARE_ENV_FILE ]] || \
+    die_input 'E_REPAIR_UPDATER_ENV' "existing installation env file is not readable: $OPENFLARE_ENV_FILE"
+
+  stored_install_dir=$(repair_env_value_or_die OPENFLARE_INSTALL_DIR "$OPENFLARE_INSTALL_DIR")
+  stored_config_root=$(repair_env_value_or_die OPENFLARE_CONFIG_ROOT "$OPENFLARE_CONFIG_ROOT")
+  stored_env_file=$(repair_env_value_or_die OPENFLARE_ENV_FILE "$OPENFLARE_ENV_FILE")
+  [[ $stored_env_file == "$OPENFLARE_ENV_FILE" ]] || \
+    die_input 'E_REPAIR_UPDATER_ENV' "env file location mismatch: reading $OPENFLARE_ENV_FILE, but it declares OPENFLARE_ENV_FILE=$stored_env_file"
+  [[ $stored_config_root == "$OPENFLARE_CONFIG_ROOT" ]] || \
+    die_input 'E_REPAIR_UPDATER_ENV' "config root mismatch: using $OPENFLARE_CONFIG_ROOT, but env declares OPENFLARE_CONFIG_ROOT=$stored_config_root"
+  OPENFLARE_INSTALL_DIR=$stored_install_dir
+  [[ $OPENFLARE_INSTALL_DIR == /* && $OPENFLARE_CONFIG_ROOT == /* && $OPENFLARE_ENV_FILE == /* ]] || \
+    die_input 'E_CONFIG_PATH' 'install dir, config root and env file must be absolute paths'
+  [[ -d $OPENFLARE_INSTALL_DIR && ! -L $OPENFLARE_INSTALL_DIR ]] || \
+    die_input 'E_REPAIR_UPDATER_CHECKOUT' "release checkout is not a real directory: $OPENFLARE_INSTALL_DIR"
+  [[ -f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml ]] || \
+    die_input 'E_REPAIR_UPDATER_COMPOSE' "release checkout has no docker-compose.all-in-one.yml: $OPENFLARE_INSTALL_DIR"
+
+  profiles=$(repair_env_value_or_die COMPOSE_PROFILES '')
+  updater_enabled=$(repair_env_value_or_die OPENFLARE_ENABLE_UPDATER '')
+  if ! repair_truthy "$updater_enabled" && ! repair_profile_present update "$profiles"; then
+    die_input 'E_REPAIR_UPDATER_DISABLED' 'this installation does not have the updater enabled; refusing to create it implicitly'
+  fi
+
+  containers_flag=$(repair_env_value_or_die OPENFLARE_ENABLE_CONTAINERS '')
+  standalone_flag=$(repair_env_value_or_die OPENFLARE_ENABLE_STANDALONE_CONTAINERS '')
+  REPAIR_CONTAINERS_ENABLED=0
+  if repair_truthy "$containers_flag" || repair_profile_present containers "$profiles"; then
+    REPAIR_CONTAINERS_ENABLED=1
+  fi
+  REPAIR_STANDALONE_CONTAINERS_ENABLED=0
+  if [[ $REPAIR_CONTAINERS_ENABLED == 1 ]] && repair_truthy "$standalone_flag"; then
+    REPAIR_STANDALONE_CONTAINERS_ENABLED=1
+  fi
+
+  registry=$(repair_env_value_or_die OPENFLARE_REGISTRY 'ghcr.io/becoolme')
+  [[ $registry =~ ^[a-z0-9][a-z0-9./_-]*$ ]] || \
+    die_input 'E_REPAIR_UPDATER_INPUT' "invalid OpenFlare registry in env: $registry"
+  image="$registry/openflare-updater:$target"
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would verify, pull and recreate only the updater as $image"
+    return 0
+  fi
+
+  command_exists docker || die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'docker is required for updater repair'
+  command_exists curl || die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'curl is required to download updater digest evidence'
+
+  installer_updater_exclusion_check
+
+  err="$INSTALLER_TMPDIR/repair-updater-config.err"
+  if ! services=$(repair_compose_command "$target" config --services 2>"$err"); then
+    print_file_tail_sanitized "$err" 60 >&2
+    die_unavailable 'E_REPAIR_UPDATER_COMPOSE' 'unable to validate the updater repair compose model'
+  fi
+  if ! printf '%s\n' "$services" | grep -Fqx updater; then
+    die_input 'E_REPAIR_UPDATER_COMPOSE' 'the updater service is absent from the compose model'
+  fi
+
+  compose_fetch_release_image_digests_or_die
+  expected=$(compose_expected_digest_for_image_or_die "$image" "$INSTALLER_TMPDIR/release-image-digests.txt")
+
+  err="$INSTALLER_TMPDIR/repair-updater-pull.err"
+  if ! repair_compose_command "$target" pull updater >"$INSTALLER_TMPDIR/repair-updater-pull.out" 2>"$err"; then
+    print_file_tail_sanitized "$err" 80 >&2
+    die_unavailable 'E_REPAIR_UPDATER_PULL' "unable to pull $image"
+  fi
+  compose_verify_first_party_image_digest_or_die "$image" "$expected"
+
+  err="$INSTALLER_TMPDIR/repair-updater-up.err"
+  if ! repair_compose_command "$target" up -d --force-recreate --no-deps updater >"$INSTALLER_TMPDIR/repair-updater-up.out" 2>"$err"; then
+    print_file_tail_sanitized "$err" 80 >&2
+    die_unavailable 'E_REPAIR_UPDATER_RECREATE' 'unable to recreate only the updater service'
+  fi
+
+  container=$(repair_wait_for_updater_or_die)
+  log_info "updater repaired as $image in container $container; use the normal updater release train for the rest of the upgrade"
+}
+
 installer_main() {
   installer_init_core
   installer_init_defaults
   installer_parse_args "$@"
   installer_resolve_derived_paths
   installer_acquire_install_lock
+  if [[ ${INSTALLER_REPAIR_UPDATER:-0} == 1 ]]; then
+    installer_repair_updater_or_die
+    exit 0
+  fi
   legacy_checkout_env_migration_hook
   validate_existing_env_keys_or_die
   load_existing_release_version
