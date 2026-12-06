@@ -57,6 +57,9 @@ export interface AdminDeps {
   /** TLS verification lifecycle for custom hostnames. Absent in tests that
       do not exercise it: the on-demand endpoint then fails closed with 503
       and hostnames simply expose no TLS state. */
+  /** Notification transports (SMTP, webhook egress policy). Absent: email
+      channels are rejected and webhooks use the production policy. */
+  notifications?: import('../notifications/outbox.js').NotificationsConfig
   tlsVerification?: {
     probe: import('../tlsProbe.js').TlsProbeFn
     probeConfig: import('../tlsProbe.js').TlsProbeConfig

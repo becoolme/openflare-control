@@ -63,6 +63,18 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
     if (role && (read || role === 'deployer')) return
     throw new OfControlError(403, 'Membership does not grant this operation')
   }
+  // Event catalog is static and secret-free.
+  if (read && url.pathname === '/api/v1/notifications/event-types') return
+  // Team notification channels: any grant reads (masked URLs only), deployers
+  // write. Global channels (/api/v1/notifications/channels) stay master/key only.
+  const notificationPath = url.pathname.match(
+    /^\/api\/v1\/teams\/([a-z0-9-]+)\/notifications(?:\/[^]*)?$/
+  )
+  if (notificationPath) {
+    const role = await teamRole(deps, member.login, notificationPath[1]!)
+    if (role && (read || role === 'deployer')) return
+    throw new OfControlError(403, 'Membership does not grant this operation')
+  }
   // Standalone containers and their team registry credentials: viewers read
   // (never the password); deployers write only when the team owner enabled
   // `allow_member_container_deploy`.

@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import { expireStaleBackupJobs, type BackupExpiryResult } from './backupLeases.js'
 import { expireGitDeploymentLeases } from './gitDeployments.js'
+import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
 
 /**
  * B5 job sweeper: every plane-tracked job reaches a visible terminal state
@@ -9,7 +10,10 @@ import { expireGitDeploymentLeases } from './gitDeployments.js'
  *
  * Before this existed, lease expiry for git deployments ran only inside a
  * later claim/cancel/redeploy, backup jobs had no lease at all, and an
- * unacknowledged publication stayed PENDING forever. The sweeper runs once
+ * unacknowledged publication stayed PENDING forever. Notification deliveries
+ * ride along: a `sending` row whose plane died mid-send is reclaimed, rows
+ * past the 24h delivery deadline are failed and old terminal rows pruned,
+ * even when the delivery loop itself is disabled. The sweeper runs once
  * immediately at plane startup (recovering jobs orphaned by a plane restart)
  * and then periodically. Every step is idempotent and fenced by row state,
  * so overlapping sweeps (several plane replicas, or a sweep racing a claim)
@@ -68,13 +72,15 @@ export interface SweepResult {
   git: Awaited<ReturnType<typeof expireGitDeploymentLeases>>
   backups: BackupExpiryResult
   publications: PublicationExpiryResult
+  notifications: OutboxSweepResult
 }
 
 export async function sweepStuckJobs(pool: Pool): Promise<SweepResult> {
   const git = await expireGitDeploymentLeases(pool)
   const backups = await expireStaleBackupJobs(pool)
   const publications = await expireUnacknowledgedPublications(pool)
-  return { git, backups, publications }
+  const notifications = await sweepNotificationOutbox(pool)
+  return { git, backups, publications, notifications }
 }
 
 export const DEFAULT_JOB_SWEEP_MS = 60_000
@@ -107,13 +113,16 @@ export function startJobSweeper(opts: {
         r.git.canceledDeploymentIds.length +
         r.backups.failedJobIds.length +
         r.publications.expired +
-        r.publications.superseded
+        r.publications.superseded +
+        r.notifications.reclaimed +
+        r.notifications.expired
       if (touched > 0) {
         opts.log(
           `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
             `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length}; ` +
             `backups failed=${r.backups.failedJobIds.length}; ` +
-            `publications expired=${r.publications.expired} superseded=${r.publications.superseded}`
+            `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
+            `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}`
         )
       }
     } catch (err) {

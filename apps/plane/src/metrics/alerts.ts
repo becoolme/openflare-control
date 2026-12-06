@@ -333,7 +333,7 @@ export async function evaluateAlerts(
   state: AlertStateStore,
   cells: () => Promise<string[]>,
   now: number,
-  notify: (e: AlertEvent) => void,
+  notify: (e: AlertEvent) => void | Promise<void>,
   cfg: AlertConfig = DEFAULT_ALERT_CONFIG
 ): Promise<AlertEvent[]> {
   const candidates = [
@@ -346,7 +346,7 @@ export async function evaluateAlerts(
   const changed: AlertEvent[] = []
   const emit = async (event: AlertEvent) => {
     await state.save(event)
-    notify(event)
+    await notify(event)
     changed.push(event)
   }
 

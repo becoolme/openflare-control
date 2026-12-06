@@ -112,6 +112,26 @@ Pinned by `authz.e2e.test.ts` (members of any team and role, worker tokens,
 and non-`git-deploy` keys get 403; a read key cannot write) and
 `gitPreviews.e2e.test.ts`.
 
+## Notification channels
+
+`/api/v1/notifications/channels/...` (installation-wide) and
+`/api/v1/teams/:teamId/notifications/channels/...` (per team) share the
+`notifications` API-key resource: `notifications:read` for GET,
+`notifications:write` for create/update/delete/`rotate-secret`/`test`. Like
+every key, it is installation-wide and is not pinned to a team.
+
+Members reach only their own team's channels: any grant reads them, and
+`deployer` writes them. A channel id is always looked up together with its
+team, so team A's id under team B's URL is a 404. Global channels are never
+member surface, and they are the only ones that receive operator events
+(`backup.failed`, `cell.*`). `GET /api/v1/notifications/event-types` is open
+to every member and every key with `notifications:read`.
+
+Responses never return the webhook signing secret except from create and
+`rotate-secret`, and they mask the stored URL. Delivery egress goes through
+the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
+Pinned by the notification-channel block in `authz.e2e.test.ts`.
+
 ## Adding a route
 
 - Put the resource name as a literal segment in the template, e.g.

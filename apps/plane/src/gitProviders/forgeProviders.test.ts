@@ -326,9 +326,19 @@ describe('forge base URL validation', () => {
   it('classifies IPv6 literals by expanded value', () => {
     expect(isBlockedForgeHost('[0:0:0:0:0:0:0:1]')).toBe(true)
     expect(isBlockedForgeHost('[::ffff:7f00:1]')).toBe(true)
-    expect(isBlockedForgeHost('::1.2.3.4')).toBe(false)
-    expect(isBlockedForgeHost('[2001:db8::1]')).toBe(false)
+    // Shared outboundUrl policy: deprecated IPv4-compatible and documentation
+    // ranges are not dialable destinations either.
+    expect(isBlockedForgeHost('::1.2.3.4')).toBe(true)
+    expect(isBlockedForgeHost('[2001:db8::1]')).toBe(true)
+    expect(isBlockedForgeHost('[2606:4700::1111]')).toBe(false)
+    expect(isBlockedForgeHost('[fd12:3456::1]')).toBe(false)
     expect(isBlockedForgeHost('[ff02::1]')).toBe(true)
+    expect(isBlockedForgeHost('[fe80::1%25eth0]')).toBe(true)
+    expect(isBlockedForgeHost('100.64.1.2')).toBe(false)
+    expect(isBlockedForgeHost('172.16.0.9')).toBe(false)
+    expect(isBlockedForgeHost('192.0.2.10')).toBe(true)
+    expect(isBlockedForgeHost('localhost.')).toBe(true)
+    expect(isBlockedForgeHost('git.corp.internal')).toBe(false)
   })
 })
 

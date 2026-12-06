@@ -81,6 +81,51 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'apps/plane/src/outboundUrl.ts',
+    why: 'single SSRF guard: webhooks/MCP metadata dial only globally routable addresses; forge URLs never reach loopback, link-local or metadata hosts',
+    tokens: [
+      'export function globallyRoutableIp',
+      'export function createPinnedLookup',
+      'export function blockedEgressHost',
+      '(a === 169 && b === 254)',
+      '(a & 0xffc0) === 0xfe80',
+      "literal === '169.254.169.254' || literal === '100.100.100.200'",
+      "'metadata.google.internal'",
+      'internalHostname',
+    ],
+  },
+  {
+    file: 'apps/plane/src/notifications/webhook.ts',
+    why: 'webhook deliveries pin vetted DNS answers, never follow redirects and cap sizes',
+    tokens: [
+      'createPinnedLookup',
+      'globallyRoutableIp',
+      'redirects are not followed',
+      'WEBHOOK_MAX_RESPONSE_BYTES',
+      'timingSafeEqual',
+    ],
+  },
+  {
+    file: 'apps/plane/src/notifications/outbox.ts',
+    why: 'notification payloads are secret-redacted before they are persisted or sent',
+    tokens: ['redactJson(event.data'],
+  },
+  {
+    file: 'apps/plane/src/audit.ts',
+    why: 'audit details share the redaction module and drop credential-shaped strings whole',
+    tokens: ['sanitizeJson(details', 'looksLikeCredential(text) ? REDACTED : text'],
+  },
+  {
+    file: 'apps/plane/src/admin/notifications.ts',
+    why: 'channel targets/secrets are sealed, URLs masked, and lookups stay inside their team',
+    tokens: [
+      'deps.secrets.encrypt(secret)',
+      'maskWebhookUrl',
+      'team_id is not distinct from',
+      'OF_SMTP_NOT_CONFIGURED',
+    ],
+  },
+  {
     file: 'apps/plane/src/admin/members.ts',
     why: 'member credentials stay team-scoped and ambient Basic auth is CSRF-gated',
     tokens: [
@@ -190,9 +235,7 @@ const requiredTokens = [
     tokens: [
       'must use https',
       'must not contain credentials',
-      '169.254.169.254',
-      'metadata.google.internal',
-      'fe80::/10',
+      "blockedEgressHost(hostname, 'private-network')",
     ],
   },
   {

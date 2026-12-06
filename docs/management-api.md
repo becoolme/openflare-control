@@ -102,7 +102,8 @@ token, including for a key with `*` scope. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `hyperdrive`, `workflows`, `durable-objects`, `domains`,
-`cells`, `teams`, `backups`, `edge`, `git-deploy` and `assets`, or `*` for
+`cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets` and
+`notifications`, or `*` for
 full resource access. Write does not imply read.
 
 Ordinary management endpoints are classified by resource path and HTTP method.
@@ -845,6 +846,28 @@ server-side and injected; a client-supplied scope is rejected. `R2_DELETE` takes
 
 The publish route needs a signing key (`PLANE_SIGNING_SECRET`); without one it
 returns `501`.
+
+### Notifications
+
+Webhook (HMAC-SHA256 signed) and email channels for deploy, backup,
+certificate, cell and quota events, either installation-wide or per team:
+
+- `GET /api/v1/notifications/event-types` lists the event catalog and
+  `smtpConfigured`;
+- `GET/POST /api/v1/notifications/channels` and
+  `GET/POST /api/v1/teams/{teamId}/notifications/channels` list and create
+  channels;
+- `GET/PATCH/DELETE .../channels/{channelId}` read, update and delete one;
+- `POST .../{channelId}/rotate-secret` issues a new signing secret, returned
+  once;
+- `POST .../{channelId}/test` sends a synchronous test delivery, at most 5
+  per minute;
+- `GET .../{channelId}/deliveries` returns the last 50 outbox rows.
+
+Scope: `notifications:read` / `notifications:write`. Team members read their
+team's channels and, as `deployer`, manage them. Payload format, signature
+verification, SSRF policy, SMTP settings and retry semantics are covered in
+[notifications.md](notifications.md).
 
 ### Operations
 

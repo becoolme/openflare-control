@@ -32,6 +32,14 @@ import {
   type TlsProbeConfig,
 } from './tlsProbe.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
+import { smtpConfigFromEnv } from './notifications/email.js'
+import {
+  alertNotifier,
+  checkCertificateExpiry,
+  checkQuotaThresholds,
+  DEFAULT_CERT_EXPIRY_WARN_DAYS,
+} from './notifications/evaluators.js'
+import { startNotificationLoop, type NotificationsConfig } from './notifications/outbox.js'
 import { isIP } from 'node:net'
 import { readFileSync } from 'node:fs'
 
@@ -289,6 +297,30 @@ if (secretsKey.length < 32) {
 }
 const metrics = openMetrics(process.env)
 const tlsProbeSettings = parseTlsProbeConfig()
+const secrets = createSecretsCipher(secretsKey)
+
+function intEnv(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name]
+  const value = raw === undefined || raw.trim() === '' ? fallback : Number(raw)
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}`)
+  }
+  return value
+}
+// Notifications: SMTP is optional (email channels are refused without it);
+// plain-http webhook targets are a test/dev escape hatch only.
+const notificationsConfig: NotificationsConfig = {
+  smtp: smtpConfigFromEnv(process.env),
+  network: { allowHttp: process.env.PLANE_NOTIFICATIONS_ALLOW_HTTP?.trim() === '1' },
+}
+const notificationsIntervalMs = intEnv('PLANE_NOTIFICATIONS_INTERVAL_MS', 10_000, 0, 3_600_000)
+const notificationsCheckMs = intEnv('PLANE_NOTIFICATIONS_CHECK_MS', 15 * 60_000, 0, 86_400_000)
+const certExpiryWarnDays = intEnv(
+  'PLANE_CERT_EXPIRY_WARN_DAYS',
+  DEFAULT_CERT_EXPIRY_WARN_DAYS,
+  1,
+  90
+)
 const app = createApp({
   metrics,
   // Preserve an explicit empty string as invalid input instead of silently
@@ -310,7 +342,8 @@ const app = createApp({
   signing,
   // Worker secrets get an independent at-rest key: rotating
   // PLANE_SIGNING_SECRET must never make stored secrets unreadable.
-  secrets: createSecretsCipher(secretsKey),
+  secrets,
+  notifications: notificationsConfig,
   assetStore,
   browserRunArtifactStore,
   browserRunArtifactMaxBytes,
@@ -347,6 +380,7 @@ const metricsMaintainMs = Number(process.env.PLANE_METRICS_MAINTAIN_MS ?? 300_00
 if (!Number.isSafeInteger(metricsMaintainMs) || metricsMaintainMs < 1000) {
   throw new Error('PLANE_METRICS_MAINTAIN_MS must be an integer >= 1000')
 }
+const notifyAlert = alertNotifier(pool)
 const metricsRunner = startMetricsRunner({
   store: metrics,
   pool,
@@ -358,7 +392,10 @@ const metricsRunner = startMetricsRunner({
       async () =>
         (await pool.query('select cell_id from plane_cells')).rows.map((r) => r.cell_id as string),
       Date.now(),
-      logNotify,
+      async (event) => {
+        logNotify(event)
+        await notifyAlert(event)
+      },
       alertConfigFromEnv(process.env)
     )
   },
@@ -492,6 +529,33 @@ const jobSweeper = startJobSweeper({
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
   log: (msg) => console.log(`[openflare-plane] ${msg}`),
 })
+// Notification outbox delivery plus the periodic state checks (certificate
+// expiry, monthly quota thresholds). 0 disables either loop.
+const notificationLoop =
+  notificationsIntervalMs > 0
+    ? startNotificationLoop(
+        { pool, secrets, notifications: notificationsConfig },
+        notificationsIntervalMs
+      )
+    : null
+if (notificationsCheckMs > 0) {
+  const check = async (): Promise<void> => {
+    await checkCertificateExpiry(pool, certExpiryWarnDays).catch((error) => {
+      console.error('[openflare-plane] certificate expiry check failed:', error)
+    })
+    await checkQuotaThresholds(pool).catch((error) => {
+      console.error('[openflare-plane] quota threshold check failed:', error)
+    })
+  }
+  const warmup = setTimeout(() => void check(), 60_000)
+  warmup.unref()
+  const timer = setInterval(() => void check(), notificationsCheckMs)
+  timer.unref()
+}
+console.log(
+  `notifications: delivery=${notificationsIntervalMs}ms checks=${notificationsCheckMs}ms ` +
+    `smtp=${notificationsConfig.smtp ? 'configured' : 'off'}`
+)
 
 let shuttingDown = false
 const shutdown = async (signal: string): Promise<void> => {
@@ -516,6 +580,7 @@ const shutdown = async (signal: string): Promise<void> => {
   hostSampler?.stop()
   jobSweeper.stop()
   await metricsRunner.stop()
+  await notificationLoop?.stop()
   await pool.end()
   metrics.close()
   process.exit(0)

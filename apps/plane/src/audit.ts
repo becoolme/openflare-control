@@ -20,6 +20,7 @@ import { isIP } from 'node:net'
 import type { Context, MiddlewareHandler } from 'hono'
 import { matchedRoutes } from 'hono/route'
 import type { Pool } from 'pg'
+import { looksLikeCredential, REDACTED, sanitizeJson } from './redaction.js'
 
 export const AUDIT_ACTOR_KINDS = [
   'admin',
@@ -92,56 +93,27 @@ interface Queryable {
 
 // ------------------------------------------------------------------ details
 
-const MAX_STRING = 256
-const MAX_DEPTH = 4
-const MAX_ENTRIES = 50
+const AUDIT_LIMITS = { maxString: 256, maxDepth: 4, maxEntries: 50 }
 const MAX_DETAILS_BYTES = 4096
-export const REDACTED = '[redacted]'
+export { REDACTED }
 
-/** Key names whose values are credentials. Identifier-shaped keys
- * (`tokenId`, `secretKeys`, `credentialRef`…) stay: they name, not carry. */
-const SENSITIVE_KEY =
-  /(password|passwd|secret|token|credential|private_?key|authorization|cookie|api_?key|verifier|signature|^value$|^code$)/i
-const IDENTIFIER_KEY = /(id|ids|ref|refs|name|names|keys|kind|count|hash|prefix|label)$/i
-/** Strings that look like credentials whatever key they sit under. */
-const SENSITIVE_VALUE =
-  /(of[kmw]_[0-9a-f]{16,}|\bBearer\s+\S+|\bBasic\s+[A-Za-z0-9+/=]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/
+/** A credential-shaped string (any pattern of the shared redaction layer:
+ * OpenFlare/GitHub tokens, JWTs, Bearer/Basic, URL userinfo, PEM keys, AWS
+ * key ids, `password=` pairs) is dropped whole, not masked in place. */
+const dropCredentialStrings = (text: string): string =>
+  looksLikeCredential(text) ? REDACTED : text
 
-function sanitizeValue(value: unknown, depth: number): unknown {
-  if (value === null || typeof value === 'boolean') return value
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null
-  if (typeof value === 'string') {
-    if (SENSITIVE_VALUE.test(value)) return REDACTED
-    return value.length > MAX_STRING ? value.slice(0, MAX_STRING) + '…' : value
-  }
-  if (typeof value === 'bigint') return value.toString()
-  if (depth >= MAX_DEPTH) return '[truncated]'
-  if (Array.isArray(value))
-    return value.slice(0, MAX_ENTRIES).map((item) => sanitizeValue(item, depth + 1))
-  if (value instanceof Date) return value.toISOString()
-  if (typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(
-      0,
-      MAX_ENTRIES
-    )) {
-      out[key.slice(0, 64)] =
-        SENSITIVE_KEY.test(key) && !IDENTIFIER_KEY.test(key)
-          ? REDACTED
-          : sanitizeValue(item, depth + 1)
-    }
-    return out
-  }
-  return undefined
-}
-
-/** Bounded, secret-free copy of `details`. Keys that name credentials and
- * strings shaped like credentials are replaced by `[redacted]`; strings are
- * truncated, nesting and fan-out are capped and the whole object is limited
- * to 4 KiB (beyond that only `{ truncated: true }` survives). */
+/** Bounded, secret-free copy of `details`, built on the shared walker in
+ * redaction.ts. Keys that name credentials and strings shaped like
+ * credentials are replaced by `[redacted]`; strings are truncated, nesting
+ * and fan-out are capped and the whole object is limited to 4 KiB (beyond
+ * that only `{ truncated: true }` survives). */
 export function sanitizeDetails(details: unknown): Record<string, unknown> {
   if (!details || typeof details !== 'object' || Array.isArray(details)) return {}
-  const clean = sanitizeValue(details, 0) as Record<string, unknown>
+  const clean = sanitizeJson(details, {
+    ...AUDIT_LIMITS,
+    redactString: dropCredentialStrings,
+  }) as Record<string, unknown>
   if (JSON.stringify(clean).length > MAX_DETAILS_BYTES) return { truncated: true }
   return clean
 }

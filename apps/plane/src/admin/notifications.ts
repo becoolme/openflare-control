@@ -1,0 +1,399 @@
+import { randomBytes } from 'node:crypto'
+import type { Context, Hono } from 'hono'
+import { OfControlError } from 'openflare-control'
+import { auditHint } from '../audit.js'
+import { z } from 'zod'
+import {
+  parse,
+  readJson,
+  readJsonOrEmpty,
+  requireTeam,
+  rows,
+  resourceId,
+  teamId,
+  type AdminDeps,
+  type Row,
+} from './context.js'
+import {
+  NOTIFICATION_EVENTS,
+  NOTIFICATION_EVENT_TYPES,
+  subscribableEventTypes,
+  type NotificationEventType,
+} from '../notifications/events.js'
+import { assertRecipients } from '../notifications/email.js'
+import { sendTestNotification } from '../notifications/outbox.js'
+import {
+  assertWebhookUrl,
+  generateWebhookSecret,
+  maskWebhookUrl,
+} from '../notifications/webhook.js'
+
+/** Per-scope channel cap — notifications are a handful of targets, not a fan-out service. */
+export const MAX_CHANNELS_PER_SCOPE = 20
+const TEST_WINDOW_MS = 60_000
+const TEST_PER_WINDOW = 5
+
+const channelName = z.string().trim().min(1).max(80)
+const eventList = z.array(z.string().max(64)).max(NOTIFICATION_EVENT_TYPES.length)
+
+const createSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('webhook'),
+    name: channelName,
+    url: z.string().max(2048),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('email'),
+    name: channelName,
+    recipients: z.array(z.string().max(254)).min(1).max(10),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+])
+
+const patchSchema = z.strictObject({
+  name: channelName.optional(),
+  enabled: z.boolean().optional(),
+  events: eventList.optional(),
+  url: z.string().max(2048).optional(),
+  recipients: z.array(z.string().max(254)).min(1).max(10).optional(),
+})
+
+function assertEvents(team: string | null, events: readonly string[]): NotificationEventType[] {
+  const allowed = new Set<string>(subscribableEventTypes(team))
+  const unique = [...new Set(events)]
+  const bad = unique.find((e) => !allowed.has(e))
+  if (bad !== undefined) {
+    throw new OfControlError(
+      400,
+      team === null || !Object.hasOwn(NOTIFICATION_EVENTS, bad)
+        ? `unknown event type '${bad}'`
+        : `event type '${bad}' is installation-wide; only global channels may subscribe to it`
+    )
+  }
+  return unique as NotificationEventType[]
+}
+
+function smtpConfigured(deps: AdminDeps): boolean {
+  return !!deps.notifications?.smtp
+}
+
+function assertSmtp(deps: AdminDeps): void {
+  if (!smtpConfigured(deps)) {
+    throw new OfControlError(
+      400,
+      'SMTP is not configured on this plane: set PLANE_SMTP_HOST and PLANE_SMTP_FROM (see docs/notifications.md)',
+      'OF_SMTP_NOT_CONFIGURED'
+    )
+  }
+}
+
+function mapChannel(deps: AdminDeps, r: Row) {
+  const base = {
+    id: String(r.channel_id),
+    teamId: r.team_id == null ? null : String(r.team_id),
+    kind: String(r.kind),
+    name: String(r.name),
+    enabled: r.enabled === true,
+    events: ((r.events as string[] | null) ?? []).slice().sort(),
+    createdAt: new Date(String(r.created_at)).toISOString(),
+    updatedAt: new Date(String(r.updated_at)).toISOString(),
+    lastDelivery:
+      r.last_status == null
+        ? null
+        : {
+            status: String(r.last_status),
+            at: new Date(String(r.last_at)).toISOString(),
+            error: r.last_error == null ? null : String(r.last_error),
+          },
+  }
+  if (r.kind === 'webhook') {
+    let url = '***'
+    try {
+      url = maskWebhookUrl(deps.secrets.decrypt(String(r.url_sealed)))
+    } catch {
+      // An undecryptable row (rotated PLANE_SECRETS_KEY) still lists.
+    }
+    return { ...base, url }
+  }
+  return { ...base, recipients: (r.recipients as string[] | null) ?? [] }
+}
+
+const CHANNEL_SELECT = `
+  select c.*,
+    coalesce((select array_agg(s.event_type) from plane_notification_subscriptions s
+               where s.channel_id = c.channel_id), '{}') as events,
+    l.status as last_status, l.updated_at as last_at, l.last_error
+  from plane_notification_channels c
+  left join lateral (
+    select d.status, d.updated_at, d.last_error from plane_notification_deliveries d
+     where d.channel_id = c.channel_id and d.status in ('delivered','failed')
+     order by d.updated_at desc limit 1) l on true`
+
+async function loadChannel(deps: AdminDeps, team: string | null, id: string): Promise<Row> {
+  if (!resourceId.safeParse(id).success) throw new OfControlError(404, 'Channel not found')
+  const [row] = await rows(
+    deps,
+    `${CHANNEL_SELECT} where c.channel_id = $1 and c.team_id is not distinct from $2`,
+    [id, team]
+  )
+  if (!row) throw new OfControlError(404, 'Channel not found')
+  return row
+}
+
+async function replaceSubscriptions(
+  deps: AdminDeps,
+  channelId: string,
+  events: readonly string[]
+): Promise<void> {
+  const client = await deps.pool.connect()
+  try {
+    await client.query('begin')
+    await client.query('delete from plane_notification_subscriptions where channel_id=$1', [
+      channelId,
+    ])
+    if (events.length > 0) {
+      await client.query(
+        `insert into plane_notification_subscriptions(channel_id, event_type)
+         select $1, unnest($2::text[])`,
+        [channelId, events]
+      )
+    }
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+export function registerNotifications(app: Hono, deps: AdminDeps) {
+  const network = () => deps.notifications?.network ?? {}
+  const testBuckets = new Map<string, { count: number; resetAt: number }>()
+  const allowTest = (channelId: string): boolean => {
+    const now = Date.now()
+    for (const [key, bucket] of testBuckets) if (bucket.resetAt <= now) testBuckets.delete(key)
+    const bucket = testBuckets.get(channelId) ?? { count: 0, resetAt: now + TEST_WINDOW_MS }
+    bucket.count += 1
+    testBuckets.set(channelId, bucket)
+    return bucket.count <= TEST_PER_WINDOW
+  }
+
+  app.get('/api/v1/notifications/event-types', (c) =>
+    c.json({
+      data: {
+        smtpConfigured: smtpConfigured(deps),
+        eventTypes: NOTIFICATION_EVENT_TYPES.map((type) => ({
+          type,
+          ...NOTIFICATION_EVENTS[type],
+        })),
+      },
+    })
+  )
+
+  /** Global channels have no team param; team channels are scoped by it. */
+  const scopes: Array<{ base: string; team: (c: Context) => Promise<string | null> }> = [
+    { base: '/api/v1/notifications/channels', team: async () => null },
+    {
+      base: '/api/v1/teams/:teamId/notifications/channels',
+      team: async (c) => {
+        const id = parse(teamId, c.req.param('teamId'))
+        await requireTeam(deps, id)
+        return id
+      },
+    },
+  ]
+
+  for (const { base, team: resolveTeam } of scopes) {
+    app.get(base, async (c) => {
+      const team = await resolveTeam(c)
+      const list = await rows(
+        deps,
+        `${CHANNEL_SELECT} where c.team_id is not distinct from $1 order by c.created_at, c.channel_id`,
+        [team]
+      )
+      return c.json({ data: list.map((r) => mapChannel(deps, r)) })
+    })
+
+    app.post(base, async (c) => {
+      const team = await resolveTeam(c)
+      const body = parse(createSchema, await readJson(c, 64 * 1024))
+      const events = assertEvents(team, body.events)
+      const [{ count } = { count: 0 }] = await rows(
+        deps,
+        'select count(*)::int as count from plane_notification_channels where team_id is not distinct from $1',
+        [team]
+      )
+      if (Number(count) >= MAX_CHANNELS_PER_SCOPE) {
+        throw new OfControlError(
+          409,
+          `at most ${MAX_CHANNELS_PER_SCOPE} notification channels per scope`
+        )
+      }
+      const id = randomBytes(13).toString('hex').slice(0, 26)
+      let secret: string | undefined
+      if (body.kind === 'webhook') {
+        const url = await assertWebhookUrl(body.url, network())
+        secret = generateWebhookSecret()
+        await rows(
+          deps,
+          `insert into plane_notification_channels
+             (channel_id, team_id, kind, name, enabled, url_sealed, secret_sealed)
+           values ($1, $2, 'webhook', $3, $4, $5, $6)`,
+          [
+            id,
+            team,
+            body.name,
+            body.enabled ?? true,
+            deps.secrets.encrypt(url.toString()),
+            deps.secrets.encrypt(secret),
+          ]
+        )
+      } else {
+        assertSmtp(deps)
+        const recipients = assertRecipients(body.recipients)
+        await rows(
+          deps,
+          `insert into plane_notification_channels (channel_id, team_id, kind, name, enabled, recipients)
+           values ($1, $2, 'email', $3, $4, $5)`,
+          [id, team, body.name, body.enabled ?? true, recipients]
+        )
+      }
+      await replaceSubscriptions(deps, id, events)
+      // Audit (via auditMiddleware): never the URL, recipients or secret.
+      auditHint(c, { resourceId: id, details: { kind: body.kind, name: body.name, events } })
+      const channel = mapChannel(deps, await loadChannel(deps, team, id))
+      // The signing secret is returned exactly once; only its sealed form is stored.
+      return c.json({ data: secret ? { ...channel, secret } : channel }, 201)
+    })
+
+    app.get(`${base}/:channelId`, async (c) => {
+      const team = await resolveTeam(c)
+      return c.json({
+        data: mapChannel(deps, await loadChannel(deps, team, c.req.param('channelId'))),
+      })
+    })
+
+    app.patch(`${base}/:channelId`, async (c) => {
+      const team = await resolveTeam(c)
+      const current = await loadChannel(deps, team, c.req.param('channelId'))
+      const body = parse(patchSchema, await readJson(c, 64 * 1024))
+      const id = String(current.channel_id)
+      if (body.url !== undefined && current.kind !== 'webhook') {
+        throw new OfControlError(400, 'url applies to webhook channels only')
+      }
+      if (body.recipients !== undefined && current.kind !== 'email') {
+        throw new OfControlError(400, 'recipients apply to email channels only')
+      }
+      const events = body.events === undefined ? undefined : assertEvents(team, body.events)
+      const urlSealed =
+        body.url === undefined
+          ? null
+          : deps.secrets.encrypt((await assertWebhookUrl(body.url, network())).toString())
+      const recipients = body.recipients === undefined ? null : assertRecipients(body.recipients)
+      await rows(
+        deps,
+        `update plane_notification_channels set
+           name = coalesce($2, name),
+           enabled = coalesce($3, enabled),
+           url_sealed = coalesce($4, url_sealed),
+           recipients = coalesce($5, recipients),
+           updated_at = now()
+         where channel_id = $1`,
+        [id, body.name ?? null, body.enabled ?? null, urlSealed, recipients]
+      )
+      if (events !== undefined) await replaceSubscriptions(deps, id, events)
+      auditHint(c, {
+        details: {
+          kind: String(current.kind),
+          changed: Object.keys(body).filter((key) => body[key as keyof typeof body] !== undefined),
+          ...(events === undefined ? {} : { events }),
+          ...(body.enabled === undefined ? {} : { enabled: body.enabled }),
+        },
+      })
+      return c.json({ data: mapChannel(deps, await loadChannel(deps, team, id)) })
+    })
+
+    app.delete(`${base}/:channelId`, async (c) => {
+      const team = await resolveTeam(c)
+      const current = await loadChannel(deps, team, c.req.param('channelId'))
+      await rows(deps, 'delete from plane_notification_channels where channel_id=$1', [
+        current.channel_id,
+      ])
+      auditHint(c, { details: { kind: String(current.kind), name: String(current.name) } })
+      return c.json({ data: { id: String(current.channel_id), deleted: true } })
+    })
+
+    app.post(`${base}/:channelId/rotate-secret`, async (c) => {
+      const team = await resolveTeam(c)
+      const current = await loadChannel(deps, team, c.req.param('channelId'))
+      if (current.kind !== 'webhook') {
+        throw new OfControlError(400, 'only webhook channels have a signing secret')
+      }
+      const secret = generateWebhookSecret()
+      await rows(
+        deps,
+        'update plane_notification_channels set secret_sealed=$2, updated_at=now() where channel_id=$1',
+        [current.channel_id, deps.secrets.encrypt(secret)]
+      )
+      auditHint(c, { details: { kind: 'webhook' } })
+      return c.json({ data: { id: String(current.channel_id), secret } })
+    })
+
+    app.post(`${base}/:channelId/test`, async (c) => {
+      const team = await resolveTeam(c)
+      const current = await loadChannel(deps, team, c.req.param('channelId'))
+      await readJsonOrEmpty(c, 1024)
+      if (current.kind === 'email') assertSmtp(deps)
+      const id = String(current.channel_id)
+      if (!allowTest(id)) {
+        throw new OfControlError(429, 'too many test notifications for this channel; wait a minute')
+      }
+      const result = await sendTestNotification(
+        { pool: deps.pool, secrets: deps.secrets, notifications: deps.notifications },
+        id,
+        team
+      )
+      return c.json({
+        data: {
+          deliveryId: result.deliveryId,
+          ok: result.ok,
+          statusCode: result.statusCode ?? null,
+          error: result.error ?? null,
+        },
+      })
+    })
+
+    app.get(`${base}/:channelId/deliveries`, async (c) => {
+      const team = await resolveTeam(c)
+      const current = await loadChannel(deps, team, c.req.param('channelId'))
+      const list = await rows(
+        deps,
+        `select id::text as id, event_type, event_id, status, attempts, max_attempts,
+                last_status_code, last_error, next_attempt_at, created_at, delivered_at
+           from plane_notification_deliveries where channel_id=$1
+          order by created_at desc, id desc limit 50`,
+        [current.channel_id]
+      )
+      const iso = (v: unknown) => (v == null ? null : new Date(String(v)).toISOString())
+      return c.json({
+        data: list.map((r) => ({
+          id: `dlv_${String(r.id)}`,
+          eventType: String(r.event_type),
+          eventId: String(r.event_id),
+          status: String(r.status),
+          attempts: Number(r.attempts),
+          maxAttempts: Number(r.max_attempts),
+          lastStatusCode: r.last_status_code == null ? null : Number(r.last_status_code),
+          lastError: r.last_error == null ? null : String(r.last_error),
+          nextAttemptAt: r.status === 'pending' ? iso(r.next_attempt_at) : null,
+          createdAt: iso(r.created_at),
+          deliveredAt: iso(r.delivered_at),
+        })),
+      })
+    })
+  }
+}
