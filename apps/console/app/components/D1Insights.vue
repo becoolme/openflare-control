@@ -3,8 +3,8 @@
  *  aggregation. The pane deliberately distinguishes "disabled", "enabled but
  *  waiting for the signed desired state/data-plane renewal", and "no matching
  *  traffic" — an empty table is never presented as proof that no queries ran. */
-const props = defineProps<{ path: string }>()
-const emit = defineEmits<{ openInConsole: [shape: string] }>()
+const props = defineProps<{ path: string; tables?: string[] }>()
+const emit = defineEmits<{ openInConsole: [shape: string]; openTable: [table: string] }>()
 
 type Source = 'worker' | 'console' | 'migration' | 'internal' | 'unknown'
 interface InsightRow {
@@ -84,6 +84,21 @@ async function setEnabled(enabled: boolean) {
   } finally {
     toggling.value = false
   }
+}
+
+/** Best-effort table extraction for explorer links. Aggregation intentionally
+ * keeps only shape text, so this is a navigation convenience rather than exact
+ * SQL lineage; references that cannot be resolved simply do not render. */
+function touchedTables(shape: string): string[] {
+  const known = new Set(props.tables ?? [])
+  const found = new Set<string>()
+  const pattern =
+    /\b(?:from|join|into|update|table)\s+(?:main\.)?[`"\[]?([A-Za-z_][A-Za-z0-9_$]*)/gi
+  for (const match of shape.matchAll(pattern)) {
+    const name = match[1]
+    if (name && known.has(name)) found.add(name)
+  }
+  return [...found].sort()
 }
 
 const fmtMs = (value: number | null) => {
@@ -199,6 +214,17 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
                   @click="emit('openInConsole', row.shape)"
                   >{{ row.shape }}</button
                 >
+                <span v-if="touchedTables(row.shape).length" class="ins-tables">
+                  <button
+                    v-for="table in touchedTables(row.shape)"
+                    :key="table"
+                    type="button"
+                    class="mono"
+                    :title="`Open ${table} in Table explorer`"
+                    @click="emit('openTable', table)"
+                    >{{ table }}</button
+                  >
+                </span>
               </td>
               <td
                 ><span class="ins-src" :class="`src-${row.source}`">{{ row.source }}</span></td
@@ -280,6 +306,24 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
 }
 .ins-shape:hover {
   text-decoration: underline;
+}
+.ins-tables {
+  display: block;
+  margin-top: 2px;
+}
+.ins-tables button {
+  all: unset;
+  cursor: pointer;
+  color: var(--t3);
+  font-size: 10.5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 5px;
+  margin-right: 4px;
+}
+.ins-tables button:hover {
+  color: var(--link);
+  border-color: var(--link);
 }
 .ins-src {
   font-size: 10.5px;

@@ -478,7 +478,7 @@ async function submitCreate() {
     </div>
 
     <!-- ============ insights ============ -->
-    <D1Insights v-else-if="tab === 'insights'" :key="db.database_id" :path="dbPath" @open-in-console="(shape) => openInConsole(shape, false)" />
+    <D1Insights v-else-if="tab === 'insights'" :key="db.database_id" :path="dbPath" :tables="tables" @open-in-console="(shape) => openInConsole(shape, false)" @open-table="(table) => navigateTo(tabTo('tables', { table }))" />
 
     <!-- ============ migrations ============ -->
     <D1Migrations v-else-if="tab === 'migrations'" :key="db.database_id" :cell="activeCell" :database="db.database_id" />
