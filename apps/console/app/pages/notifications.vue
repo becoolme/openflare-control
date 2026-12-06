@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Notification channels: signed webhooks, Slack, Discord and email, per team or
+/** Notification channels: signed webhooks, Slack, Discord, Gotify and email, per team or
  *  installation-wide. Events fan out through the plane's outbox with retries;
  *  see docs/notifications.md for payloads and signature verification. */
 definePageMeta({
@@ -17,7 +17,7 @@ interface EventType {
 interface Channel {
   id: string
   teamId: string | null
-  kind: 'webhook' | 'slack' | 'discord' | 'email'
+  kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
   name: string
   enabled: boolean
   events: string[]
@@ -200,9 +200,9 @@ async function copySecret(secret: string) {
         </h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
           Send deploy, backup, certificate, cell and quota events to a signed webhook, Slack,
-          Discord or email. Team channels receive that team's events; installation-wide channels also receive
+          Discord, Gotify or email. Team channels receive that team's events; installation-wide channels also receive
           operator events such as backup failures and offline cells. Generic webhook bodies are
-          signed with HMAC-SHA256 and the signing secret is shown only once; Slack and Discord
+          signed with HMAC-SHA256 and the signing secret is shown only once; Slack, Discord and Gotify
           use their secret webhook URLs instead.
         </p>
       </div>
@@ -239,12 +239,13 @@ async function copySecret(secret: string) {
             <option value="webhook">Webhook</option>
             <option value="slack">Slack</option>
             <option value="discord">Discord</option>
+            <option value="gotify">Gotify</option>
             <option value="email" :disabled="!smtpConfigured">Email{{ smtpConfigured ? '' : ' (SMTP not configured)' }}</option>
           </UiSelect>
         </label>
         <label class="control-field">Name<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
         <label v-if="kind !== 'email'" class="control-field span-all">URL (https)
-          <input v-model="url" required type="url" class="inp" :placeholder="kind === 'slack' ? 'https://hooks.slack.com/services/T…/B…/…' : kind === 'discord' ? 'https://discord.com/api/webhooks/…/…' : 'https://hooks.example.com/openflare'">
+          <input v-model="url" required type="url" class="inp" :placeholder="kind === 'slack' ? 'https://hooks.slack.com/services/T…/B…/…' : kind === 'discord' ? 'https://discord.com/api/webhooks/…/…' : kind === 'gotify' ? 'https://gotify.example/message?token=…' : 'https://hooks.example.com/openflare'">
         </label>
         <label v-else class="control-field span-all">Recipients (comma separated)
           <input v-model="recipients" required class="inp" placeholder="oncall@example.com, ops@example.com">

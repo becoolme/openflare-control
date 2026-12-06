@@ -128,7 +128,7 @@ member surface, and they are the only ones that receive operator events
 to every member and every key with `notifications:read`.
 
 Responses never return the generic-webhook signing secret except from create and
-`rotate-secret`, and they mask the stored URL. Slack and Discord webhook URLs are
+`rotate-secret`, and they mask the stored URL. Slack, Discord and Gotify webhook URLs are
 path-masked because the URL itself is the credential. Delivery egress goes through
 the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
 Pinned by the notification-channel block in `authz.e2e.test.ts`.

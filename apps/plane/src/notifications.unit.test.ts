@@ -48,6 +48,7 @@ import {
   maskDiscordWebhookUrl,
   renderDiscordMessage,
 } from './notifications/discord.js'
+import { maskGotifyUrl, renderGotifyMessage } from './notifications/gotify.js'
 import { quotaLevel } from './notifications/evaluators.js'
 
 const publicDns = async () => [{ address: '93.184.215.14', family: 4 }]
@@ -337,6 +338,39 @@ describe('discord rendering', () => {
     expect(message.embeds[0].title.length).toBeLessThanOrEqual(256)
     expect(message.embeds[0].description.length).toBeLessThanOrEqual(3900)
     expect(message.embeds[0].footer.text.length).toBeLessThanOrEqual(300)
+  })
+})
+
+describe('gotify rendering', () => {
+  it('renders bounded plain messages with severity priority and masks the credential URL', () => {
+    const payload = buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: 'Deploy failed',
+      summary: 'Build failed',
+      data: { deploymentId: 'dep_1' },
+    })
+    const message = renderGotifyMessage(payload)
+    expect(message).toMatchObject({ title: 'OpenFlare: Deploy failed', priority: 8 })
+    expect(message.message).toContain('deploymentId')
+    expect(message.message).toContain('team: acme')
+    expect(
+      renderGotifyMessage(buildPayload({ type: 'test', teamId: null, title: 't', summary: 's' }))
+        .priority
+    ).toBe(2)
+    expect(maskGotifyUrl('https://gotify.example/message?token=secret')).toBe(
+      'https://gotify.example/…?…'
+    )
+    const long = renderGotifyMessage(
+      buildPayload({
+        type: 'test',
+        teamId: null,
+        title: 't'.repeat(500),
+        summary: 's'.repeat(9000),
+      })
+    )
+    expect(long.title.length).toBeLessThanOrEqual(200)
+    expect(long.message.length).toBeLessThanOrEqual(7000)
   })
 })
 

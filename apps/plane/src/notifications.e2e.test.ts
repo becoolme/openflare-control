@@ -394,6 +394,35 @@ maybe('notifications e2e', () => {
     expect(JSON.stringify(listed.body)).not.toContain('discord-secret')
   })
 
+  it('manages Gotify channels and posts Gotify-shaped unsigned messages', async () => {
+    const created = await api('POST', globalChannels, {
+      kind: 'gotify',
+      name: 'gotify-ops',
+      url: `${base}/message?token=gotify-secret-token`,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.kind).toBe('gotify')
+    expect('secret' in created.body.data).toBe(false)
+    expect(created.body.data.url).toBe(`${base}/…?…`)
+    expect(JSON.stringify(created.body)).not.toContain('gotify-secret-token')
+    const id = created.body.data.id
+    expect((await api('POST', `${globalChannels}/${id}/rotate-secret`)).status).toBe(400)
+    expect((await api('POST', `${globalChannels}/${id}/test`)).body.data).toMatchObject({
+      ok: true,
+      statusCode: 204,
+    })
+    const got = received[0]!
+    expect(got.path).toBe('/message?token=gotify-secret-token')
+    expect(got.headers[SIGNATURE_HEADER]).toBeUndefined()
+    const body = JSON.parse(got.body)
+    expect(body).toMatchObject({ title: 'OpenFlare: Test notification', priority: 2 })
+    expect(body.message).toContain('installation-wide')
+    expect(JSON.stringify((await api('GET', globalChannels)).body)).not.toContain(
+      'gotify-secret-token'
+    )
+  })
+
   it('fans out by team and subscription, dedupes, retries and terminates', async () => {
     const mk = async (path: string, name: string, events: string[]) =>
       (await api('POST', path, { kind: 'webhook', name, url: `${base}/${name}`, events })).body.data

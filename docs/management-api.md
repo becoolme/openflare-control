@@ -927,7 +927,7 @@ returns `501`.
 
 ### Notifications
 
-Webhook (HMAC-SHA256 signed), Slack, Discord and email channels for deploy, backup,
+Webhook (HMAC-SHA256 signed), Slack, Discord, Gotify and email channels for deploy, backup,
 certificate, cell and quota events, either installation-wide or per team:
 
 - `GET /api/v1/notifications/event-types` lists the event catalog and
@@ -937,7 +937,7 @@ certificate, cell and quota events, either installation-wide or per team:
   channels;
 - `GET/PATCH/DELETE .../channels/{channelId}` read, update and delete one;
 - `POST .../{channelId}/rotate-secret` issues a new generic-webhook signing
-  secret, returned once (Slack and Discord channels are rotated by patching a
+  secret, returned once (Slack, Discord and Gotify channels are rotated by patching a
   replacement webhook URL);
 - `POST .../{channelId}/test` sends a synchronous test delivery, at most 5
   per minute;
@@ -945,7 +945,7 @@ certificate, cell and quota events, either installation-wide or per team:
 
 Scope: `notifications:read` / `notifications:write`. Team members read their
 team's channels and, as `deployer`, manage them. Payload format, signature
-verification, Slack/Discord rendering, SSRF policy, SMTP settings and retry
+verification, Slack/Discord/Gotify rendering, SSRF policy, SMTP settings and retry
 semantics are covered in [notifications.md](notifications.md).
 
 ### Operations

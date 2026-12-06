@@ -331,7 +331,7 @@ export const NotificationChannel = named(
   z.looseObject({
     id: z.string(),
     teamId: z.string().nullable(),
-    kind: z.enum(['webhook', 'slack', 'discord', 'email']),
+    kind: z.enum(['webhook', 'slack', 'discord', 'gotify', 'email']),
     name: z.string(),
     enabled: z.boolean(),
     events: z.array(z.string()),
@@ -340,7 +340,10 @@ export const NotificationChannel = named(
     lastDelivery: z
       .looseObject({ status: z.string(), at: z.string(), error: z.string().nullable() })
       .nullable(),
-    url: z.string().optional().describe('Webhook, Slack and Discord channels only; masked.'),
+    url: z
+      .string()
+      .optional()
+      .describe('Webhook, Slack, Discord and Gotify channels only; masked.'),
     recipients: z.array(z.string()).optional().describe('Email channels only.'),
   }),
   'A notification channel. `teamId` is null for installation-wide channels.'
