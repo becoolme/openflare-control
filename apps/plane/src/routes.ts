@@ -37,6 +37,16 @@ import {
   contentTypeMatchesAction,
 } from './browserRunArtifacts.js'
 import {
+  D1_TRANSFER_ARTIFACT_ID_SHAPE,
+  D1_TRANSFER_BYTES_HEADER,
+  D1_TRANSFER_SHA256_HEADER,
+  DEFAULT_D1_TRANSFER_MAX_BYTES,
+  d1TransferExportRef,
+  mintD1TransferArtifactId,
+} from './d1TransferArtifacts.js'
+
+const digestShape64 = /^[0-9a-f]{64}$/
+import {
   registerGitConnectionWebhook,
   registerGitHubWebhook,
   resolveGitHubWebhookSecret,
@@ -153,6 +163,8 @@ export interface AppDeps {
   backupDir?: string
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
+  d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore
+  d1TransferArtifactMaxBytes?: number
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
   /** Honor X-Forwarded-For for audit source addresses. */
@@ -1288,6 +1300,198 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
+  // D1 transfer EXPORT artifact upload. Same contract shape as the
+  // browser-run channel, but bytes STREAM: artifacts are bounded by the 256
+  // MiB transfer cap and must never be buffered wholesale in the plane.
+  // The digest is verified as the stream lands; a mismatch deletes the
+  // object and fails the upload, so the op can never ack torn bytes.
+  app.put('/api/internal/clusters/:clusterId/of/d1-transfer-artifacts/:opId', async (c) => {
+    try {
+      const cellId = await auth(c, deps)
+      const store = deps.d1TransferArtifactStore
+      if (!store) {
+        throw new OfControlError(501, 'D1 transfer artifact store is not configured')
+      }
+      const opId = c.req.param('opId')
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(opId)) {
+        throw new OfControlError(400, 'Invalid transfer artifact op id')
+      }
+      const maxBytes = deps.d1TransferArtifactMaxBytes ?? DEFAULT_D1_TRANSFER_MAX_BYTES
+      const digest = c.req.header(D1_TRANSFER_SHA256_HEADER) ?? ''
+      const declaredBytesHeader = c.req.header(D1_TRANSFER_BYTES_HEADER) ?? ''
+      const declaredBytes = Number(declaredBytesHeader)
+      if (
+        !digestShape64.test(digest) ||
+        !/^[0-9]+$/.test(declaredBytesHeader) ||
+        !Number.isSafeInteger(declaredBytes) ||
+        declaredBytes <= 0 ||
+        declaredBytes > maxBytes
+      ) {
+        throw new OfControlError(400, 'Invalid transfer artifact metadata')
+      }
+      const declaredLength = Number(c.req.header('content-length') ?? '0')
+      if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+        throw new OfControlError(413, 'Payload too large')
+      }
+      const [op] = (
+        await deps.pool.query(
+          `select o.id, o.kind, o.status, o.expires_at, o.resource_key, d.team_id, d.database_id
+               from plane_cell_ops o
+               join plane_d1_databases d on d.database_id = o.resource_key and d.cluster_id = o.cell_id
+               where o.cell_id=$1 and o.id=$2`,
+          [cellId, opId]
+        )
+      ).rows as {
+        id: string
+        kind: string
+        status: string
+        expires_at: unknown
+        resource_key: string
+        team_id: string
+        database_id: string
+      }[]
+      if (!op || op.kind !== 'EXPORT') {
+        throw new OfControlError(404, 'D1 export op not found', 'OF_OP_NOT_FOUND')
+      }
+      if (op.status !== 'PENDING') {
+        throw new OfControlError(409, 'D1 export op is already terminal')
+      }
+      if (op.expires_at && new Date(String(op.expires_at)).getTime() <= Date.now()) {
+        throw new OfControlError(410, 'D1 export op has expired')
+      }
+      if (!c.req.raw.body) {
+        throw new OfControlError(400, 'Transfer artifact body is empty')
+      }
+
+      // Serialize retries of the same op while bytes stream in: concurrent
+      // replicas cannot interleave a new object with older metadata.
+      const uploaded = await withAdvisoryLocks(
+        deps,
+        [`d1-transfer-artifact:${opId}`],
+        async (client) => {
+          const { Readable } = await import('node:stream')
+          const source = Readable.fromWeb(c.req.raw.body as never)
+          // Mint the artifact id up front: export rows are keyed by their op,
+          // and the id is what every later consumer (signed download URL)
+          // addresses.
+          let artifactId = mintD1TransferArtifactId()
+          let stored: { sha256: string; bytes: number }
+          try {
+            stored = await store.putStream(cellId, artifactId, source, maxBytes)
+          } catch {
+            throw new OfControlError(413, 'Transfer artifact stream failed or exceeds the byte cap')
+          }
+          if (stored.bytes !== declaredBytes) {
+            await store.delete(cellId, artifactId)
+            throw new OfControlError(400, 'Transfer artifact byte count mismatch')
+          }
+          if (stored.sha256 !== digest) {
+            await store.delete(cellId, artifactId)
+            throw new OfControlError(400, 'Transfer artifact digest mismatch')
+          }
+          try {
+            await client.query('begin')
+            const current = await client.query(
+              `select status, expires_at from plane_cell_ops
+                 where cell_id=$1 and id=$2 and kind='EXPORT' for update`,
+              [cellId, opId]
+            )
+            const row = current.rows[0] as { status: string; expires_at: unknown } | undefined
+            if (!row || row.status !== 'PENDING') {
+              throw new OfControlError(409, 'D1 export op is already terminal')
+            }
+            if (row.expires_at && new Date(String(row.expires_at)).getTime() <= Date.now()) {
+              throw new OfControlError(410, 'D1 export op has expired')
+            }
+            // Retry-safe: an earlier attempt that stored bytes but crashed
+            // before commit leaves no row; a committed row with the same
+            // digest is the idempotent replay, anything else is a conflict.
+            const existing = await client.query(
+              `select artifact_id, sha256 from plane_d1_transfer_artifacts where op_id=$1`,
+              [opId]
+            )
+            const prior = existing.rows[0] as { artifact_id: string; sha256: string } | undefined
+            if (prior) {
+              if (prior.sha256 !== digest) {
+                throw new OfControlError(409, 'D1 export op already has a different artifact')
+              }
+              await client.query('commit')
+              // The freshly stored duplicate object is redundant but harmless;
+              // the row keeps pointing at the first artifact id.
+              return { artifactId: prior.artifact_id, bytes: stored.bytes, replay: true }
+            }
+            await client.query(
+              `insert into plane_d1_transfer_artifacts
+                 (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+               values ($1,$2,$3,$4,'export',$5,$6,$7)`,
+              [artifactId, cellId, op.team_id, op.database_id, opId, digest, stored.bytes]
+            )
+            await client.query('commit')
+            return { artifactId, bytes: stored.bytes, replay: false }
+          } catch (error) {
+            await client.query('rollback').catch(() => undefined)
+            if (!(error instanceof OfControlError && error.status === 409)) {
+              // Leave the content-addressed object: it matches the digest and a
+              // retry can only help. Orphaned objects are the prune scan's job.
+            }
+            throw error
+          }
+        }
+      )
+      return c.json({
+        data: { opId, artifactId: uploaded.artifactId, sha256: digest, bytes: uploaded.bytes },
+      })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
+  // D1 transfer IMPORT asset download: the cell fetches the user-uploaded
+  // script bytes to stream them into of-sql. Cell-scoped — an artifact minted
+  // for one cell's database is never readable by another cell, and the row's
+  // digest attestation is echoed in headers so the cell verifies before use.
+  app.get('/api/internal/clusters/:clusterId/of/d1-transfer-artifacts/:artifactId', async (c) => {
+    try {
+      const cellId = await auth(c, deps)
+      const store = deps.d1TransferArtifactStore
+      if (!store) {
+        throw new OfControlError(501, 'D1 transfer artifact store is not configured')
+      }
+      const artifactId = c.req.param('artifactId')
+      if (!D1_TRANSFER_ARTIFACT_ID_SHAPE.test(artifactId)) {
+        throw new OfControlError(400, 'Invalid transfer artifact id')
+      }
+      const [artifact] = (
+        await deps.pool.query(
+          `select sha256, bytes from plane_d1_transfer_artifacts
+               where cell_id=$1 and artifact_id=$2 and direction='import'`,
+          [cellId, artifactId]
+        )
+      ).rows as { sha256: string; bytes: number | string }[]
+      if (!artifact) {
+        throw new OfControlError(404, 'Transfer artifact not found', 'OF_ARTIFACT_NOT_FOUND')
+      }
+      const stat = await store.stat(cellId, artifactId)
+      const stream = store.createReadStream(cellId, artifactId)
+      if (!stat || !stream || stat.bytes !== Number(artifact.bytes)) {
+        throw new OfControlError(410, 'Transfer artifact bytes are no longer available')
+      }
+      const { Readable } = await import('node:stream')
+      const nodeStream = stream as InstanceType<typeof Readable>
+      return new Response(Readable.toWeb(nodeStream) as never, {
+        status: 200,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'cache-control': 'no-store',
+          [D1_TRANSFER_SHA256_HEADER]: artifact.sha256,
+          [D1_TRANSFER_BYTES_HEADER]: String(artifact.bytes),
+        },
+      })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
   app.post('/api/internal/clusters/:clusterId/of/cell-ops/ack', async (c) => {
     try {
       const cellId = await auth(c, deps)
@@ -1350,6 +1554,18 @@ export function createApp(deps: AppDeps): Hono {
           malformed++
           continue
         }
+        // D1 EXPORT: the DONE result is only trustworthy when its compact
+        // reference exactly matches the stored artifact metadata — same
+        // honest-verification rule as the browser-run channel.
+        const transferMaxBytes = deps.d1TransferArtifactMaxBytes ?? DEFAULT_D1_TRANSFER_MAX_BYTES
+        const transferRef =
+          pendingLifecycle?.kind === 'EXPORT' && status === 'DONE'
+            ? d1TransferExportRef(ack.result, pendingLifecycle.id, transferMaxBytes)
+            : 'none'
+        if (transferRef === 'invalid') {
+          malformed++
+          continue
+        }
         const written = await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
           const tx = lockClient
           try {
@@ -1367,6 +1583,23 @@ export function createApp(deps: AppDeps): Hono {
                 artifact.sha256 !== artifactRef.sha256 ||
                 Number(artifact.bytes) !== artifactRef.bytes ||
                 artifact.content_type !== artifactRef.contentType
+              ) {
+                await tx.query('rollback')
+                return -1
+              }
+            }
+            if (transferRef !== 'none') {
+              const [artifact] = (
+                await tx.query(
+                  `select sha256, bytes from plane_d1_transfer_artifacts
+                     where cell_id=$1 and op_id=$2`,
+                  [cellId, pendingLifecycle!.id]
+                )
+              ).rows as { sha256: string; bytes: number | string }[]
+              if (
+                !artifact ||
+                artifact.sha256 !== transferRef.sha256 ||
+                Number(artifact.bytes) !== transferRef.bytes
               ) {
                 await tx.query('rollback')
                 return -1

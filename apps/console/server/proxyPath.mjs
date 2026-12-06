@@ -3,7 +3,14 @@
  * cell channel (`/api/internal/...`) must never be reachable through the
  * console (the proxy injects the admin token).
  */
-export const PROXY_PREFIXES = ['/api/v1/']
+export const PROXY_PREFIXES = [
+  '/api/v1/',
+  // Signed D1 transfer downloads deliberately live outside /api/v1 (the
+  // expiring HMAC signature is the whole credential; the plane endpoint
+  // never consults the bearer token the proxy injects, so forwarding them
+  // authorizes nothing the signature itself does not).
+  '/api/d1-transfer-download/',
+]
 
 /**
  * Normalize a console request URL to the path forwarded to the plane, or
