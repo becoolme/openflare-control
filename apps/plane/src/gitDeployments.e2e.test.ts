@@ -567,6 +567,8 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(binding.body.data.binding.workerId).toBe(workerId)
     expect(binding.body.data.binding.repository).toBe('OpenFlare-Test/repo-one')
     expect(binding.body.data.binding.rootDirectory).toBe('apps/worker')
+    // Omitted provider is the legacy GitHub shape.
+    expect(binding.body.data.binding.provider).toBe('github')
 
     const got = await api('GET', `${scoped}/binding`)
     expect(got.status).toBe(200)
@@ -896,6 +898,12 @@ maybe('GitHub git-deploy plane foundation', () => {
     })
     expect(await jobsFor(fixture.workerId)).toHaveLength(1)
     expect(await receiptOutcome(delivery)).toBe('ENQUEUED')
+    const providers = await pool.query(
+      `select (select provider from plane_git_webhook_deliveries where delivery_id=$1) as receipt,
+              (select provider from plane_git_deployments where deployment_id=$2) as deployment`,
+      [delivery, deploymentId]
+    )
+    expect(providers.rows[0]).toEqual({ receipt: 'github', deployment: 'github' })
 
     const list = await api('GET', `${scopedPath(fixture)}/jobs`)
     expect(list.status).toBe(200)
@@ -904,6 +912,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(detail.status).toBe(200)
     expect(detail.body.data.job).toMatchObject({
       deploymentId,
+      provider: 'github',
       status: 'QUEUED',
       commitSha: sha,
       repository: `${fixture.owner}/${fixture.repo}`,

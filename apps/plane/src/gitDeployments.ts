@@ -1,5 +1,6 @@
 import { readBuildEnvironment, type BuildVariable } from './gitBuildEnvironment.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 /**
  * Durable model and queue semantics for managed GitHub push deployments.
  *
@@ -119,6 +120,7 @@ export interface GitInstallationDto {
 export interface GitRepositoryBindingDto {
   hasBuildEnvironment?: boolean
   bindingId: string
+  provider: GitProviderId
   installationId: string
   teamId: string
   cellId: string
@@ -142,6 +144,7 @@ export interface GitRepositoryBindingDto {
 export interface GitDeploymentDto {
   deploymentId: string
   bindingId: string | null
+  provider: GitProviderId
   deliveryId: string
   installationId: string
   teamId: string
@@ -200,6 +203,10 @@ const timestamp = (value: unknown): string | null => {
   return new Date(String(value)).toISOString()
 }
 
+/** Rows written before the provider column existed are GitHub rows. */
+const providerValue = (value: unknown): GitProviderId =>
+  (value == null ? 'github' : String(value)) as GitProviderId
+
 export function mapGitInstallation(row: SqlRow): GitInstallationDto {
   return {
     installationId: text(row.installation_id),
@@ -221,6 +228,7 @@ export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
   return {
     ...(row.build_environment ? { hasBuildEnvironment: true } : {}),
     bindingId: text(row.binding_id),
+    provider: providerValue(row.provider),
     installationId: text(row.installation_id),
     teamId: text(row.team_id),
     cellId: text(row.cell_id),
@@ -251,6 +259,7 @@ export function mapGitDeployment(row: SqlRow): GitDeploymentDto {
   return {
     deploymentId: text(row.deployment_id),
     bindingId: nullableText(row.binding_id),
+    provider: providerValue(row.provider),
     deliveryId: text(row.delivery_id),
     installationId: text(row.installation_id),
     teamId: text(row.team_id),
@@ -808,21 +817,10 @@ export const GIT_WEBHOOK_OUTCOMES = [
 ] as const
 export type GitWebhookOutcome = (typeof GIT_WEBHOOK_OUTCOMES)[number]
 
-export interface GitHubWebhookInput {
-  deliveryId: string
-  eventType: string
-  installationId: string | null
-  repositoryOwner: string | null
-  repositoryName: string | null
-  ref: string | null
-  branch: string | null
-  commitSha: string | null
-  beforeCommitSha?: string | null
-  actorLogin?: string | null
-  metadata?: JsonObject
-}
+/** @deprecated Use the provider-neutral {@link GitWebhookEvent}. */
+export type GitHubWebhookInput = GitWebhookEvent
 
-export interface GitHubWebhookProcessResult {
+export interface GitWebhookProcessResult {
   duplicate: boolean
   outcome: GitWebhookOutcome
   bindingId: string | null
@@ -831,6 +829,9 @@ export interface GitHubWebhookProcessResult {
   supersededDeploymentIds: string[]
 }
 
+/** @deprecated Use {@link GitWebhookProcessResult}. */
+export type GitHubWebhookProcessResult = GitWebhookProcessResult
+
 const zeroCommit = (sha: string | null): boolean => sha !== null && /^0{40}$/.test(sha)
 
 /**
@@ -838,10 +839,11 @@ const zeroCommit = (sha: string | null): boolean => sha !== null && /^0{40}$/.te
  * supersede markers, job, and queue event commit atomically: a crash cannot
  * both acknowledge GitHub and lose the deployment intent.
  */
-export async function processGitHubWebhook(
+export async function processGitWebhook(
   pool: Pool,
-  input: GitHubWebhookInput
-): Promise<GitHubWebhookProcessResult> {
+  event: GitWebhookEvent
+): Promise<GitWebhookProcessResult> {
+  const input = { ...event, provider: event.provider ?? 'github' }
   const metadata = assertJsonMetadata(input.metadata)
   if (
     input.eventType === 'push' &&
@@ -857,8 +859,8 @@ export async function processGitHubWebhook(
   return inTransaction(pool, async (client) => {
     const inserted = await client.query(
       `insert into plane_git_webhook_deliveries
-         (delivery_id, event_type, installation_id, repo_owner, repo_name, ref, branch, commit_sha, outcome)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,'RECEIVED')
+         (delivery_id, event_type, installation_id, repo_owner, repo_name, ref, branch, commit_sha, outcome, provider)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,'RECEIVED',$9)
        on conflict (delivery_id) do nothing
        returning delivery_id`,
       [
@@ -870,6 +872,7 @@ export async function processGitHubWebhook(
         input.ref ?? null,
         input.branch ?? null,
         input.commitSha ?? null,
+        input.provider,
       ]
     )
     if ((inserted.rowCount ?? 0) === 0) {
@@ -899,7 +902,7 @@ export async function processGitHubWebhook(
       deploymentId: string | null = null,
       supersededDeploymentIds: string[] = [],
       deploymentIds: string[] = []
-    ): Promise<GitHubWebhookProcessResult> => {
+    ): Promise<GitWebhookProcessResult> => {
       await client.query(
         `update plane_git_webhook_deliveries
             set outcome=$2, binding_id=$3, deployment_id=$4, deployment_ids=$5, processed_at=now()
@@ -937,10 +940,11 @@ export async function processGitHubWebhook(
         where b.installation_id=$1
           and lower(b.repo_owner)=lower($2)
           and lower(b.repo_name)=lower($3)
+          and b.provider=$4
           and b.status='ACTIVE'
           and i.status='ACTIVE'
         order by b.worker_id asc`,
-      [input.installationId, repositoryOwner, repositoryName]
+      [input.installationId, repositoryOwner, repositoryName, input.provider]
     )
     if (bindings.rows.length === 0) {
       return finish('IGNORED_REPOSITORY')
@@ -969,6 +973,9 @@ export async function processGitHubWebhook(
     )
   })
 }
+
+/** @deprecated GitHub-era name for {@link processGitWebhook}. */
+export const processGitHubWebhook = processGitWebhook
 
 export interface GitWorkerImport {
   installationId: string
@@ -1029,6 +1036,7 @@ export async function queueWorkerImport(
     binding.rows[0],
     {
       ...source,
+      provider: 'github',
       deliveryId: 'worker-import:' + creationKey,
       eventType: 'worker-import',
       ref: 'refs/heads/' + source.branch,
@@ -1049,7 +1057,7 @@ interface PushJob {
 async function enqueueBoundPush(
   client: PoolClient,
   candidate: SqlRow,
-  input: GitHubWebhookInput,
+  input: GitWebhookEvent,
   metadata: JsonObject
 ): Promise<PushJob | 'IGNORED_REPOSITORY' | 'IGNORED_BRANCH'> {
   // Serialize queue mutation per worker before touching job rows. The
@@ -1073,6 +1081,7 @@ async function enqueueBoundPush(
   const lockedBinding = locked.rows[0] as SqlRow | undefined
   if (
     !lockedBinding ||
+    providerValue(lockedBinding.provider) !== (input.provider ?? 'github') ||
     text(lockedBinding.installation_id) !== input.installationId ||
     text(lockedBinding.repo_owner).toLowerCase() !== input.repositoryOwner?.toLowerCase() ||
     text(lockedBinding.repo_name).toLowerCase() !== input.repositoryName?.toLowerCase()
@@ -1111,8 +1120,8 @@ async function enqueueBoundPush(
           team_id, cell_id, worker_id, worker_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
           root_directory, install_command, build_command,
-          status, metadata, build_environment)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20)
+          status, metadata, build_environment, provider)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21)
        returning *`,
     [
       deploymentId,
@@ -1135,6 +1144,7 @@ async function enqueueBoundPush(
       binding.build_command,
       JSON.stringify(metadata),
       binding.build_environment,
+      providerValue(binding.provider),
     ]
   )
   const deployment = insertedDeployment.rows[0] as SqlRow
@@ -1739,9 +1749,17 @@ export async function redeployGitDeployment(
           and lower(repo_name)=lower($3)
           and branch=$4
           and installation_id=$5
+          and provider=$6
         order by created_at desc, deployment_id desc
         limit 1`,
-      [workerId, binding.repo_owner, binding.repo_name, binding.branch, binding.installation_id]
+      [
+        workerId,
+        binding.repo_owner,
+        binding.repo_name,
+        binding.branch,
+        binding.installation_id,
+        providerValue(binding.provider),
+      ]
     )
     const source = latest.rows[0] as SqlRow | undefined
     if (!source) {
@@ -1781,8 +1799,8 @@ export async function redeployGitDeployment(
           team_id, cell_id, worker_id, worker_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
           root_directory, install_command, build_command,
-          status, metadata, build_environment)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20)
+          status, metadata, build_environment, provider)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21)
        returning *`,
       [
         deploymentId,
@@ -1805,6 +1823,7 @@ export async function redeployGitDeployment(
         binding.build_command,
         JSON.stringify(metadata),
         binding.build_environment,
+        providerValue(binding.provider),
       ]
     )
     if (supersededIds.length > 0) {
