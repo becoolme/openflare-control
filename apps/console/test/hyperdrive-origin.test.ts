@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { parseHyperdriveOrigin } from '../app/utils/hyperdriveOrigin'
+import {
+  buildHyperdriveOrigin,
+  parseHyperdriveOrigin,
+  summarizeHyperdriveOrigin,
+  userinfoEncodingProblem,
+} from '../app/utils/hyperdriveOrigin'
 
 describe('parseHyperdriveOrigin', () => {
   it('splits embedded credentials out of a provider connection string', () => {
@@ -91,5 +96,77 @@ describe('parseHyperdriveOrigin', () => {
     expect(parseHyperdriveOrigin('not a url')).toBeNull()
     expect(parseHyperdriveOrigin('https://u:p@host/db')).toBeNull()
     expect(parseHyperdriveOrigin('')).toBeNull()
+  })
+})
+
+describe('userinfoEncodingProblem', () => {
+  it('explains an unencoded # / ? in the password', () => {
+    expect(userinfoEncodingProblem('postgres://u:pa#ss@host/db')).toContain('#')
+    expect(userinfoEncodingProblem('postgres://u:pa/ss@host/db')).toContain('%2F')
+    expect(userinfoEncodingProblem('postgres://u:p?w@host:5432/db')).toContain('%3F')
+  })
+
+  it('stays quiet for well-formed URLs', () => {
+    expect(userinfoEncodingProblem('postgres://u:pa%23ss@host/db')).toBeNull()
+    expect(userinfoEncodingProblem('postgres://host:5432/db')).toBeNull()
+    expect(userinfoEncodingProblem('postgres://u:p@ss@host/db')).toBeNull()
+    expect(userinfoEncodingProblem('not a url')).toBeNull()
+  })
+})
+
+describe('summarizeHyperdriveOrigin', () => {
+  it('marks a port the origin does not name as the default', () => {
+    const s = summarizeHyperdriveOrigin('postgres://***@db.internal/shop')!
+    expect(s).toMatchObject({
+      host: 'db.internal',
+      port: '',
+      effectivePort: '5432',
+      portIsDefault: true,
+      database: 'shop',
+    })
+  })
+
+  it('surfaces sslmode and a pinned CA without dumping the PEM', () => {
+    const pem = encodeURIComponent(
+      '-----BEGIN CERTIFICATE-----\nMIIB' + 'A'.repeat(2000) + '\n-----END CERTIFICATE-----'
+    )
+    const s = summarizeHyperdriveOrigin(
+      `postgres://db:6543/app?sslmode=verify-full&sslrootcert=${pem}`
+    )!
+    expect(s.sslmode).toBe('verify-full')
+    expect(s.caConfigured).toBe(true)
+    expect(s.port).toBe('6543')
+    expect(s.portIsDefault).toBe(false)
+    expect(s.display).toBe(
+      'postgres://db:6543/app?sslmode=verify-full&sslrootcert=<CA certificate>'
+    )
+    expect(s.sslrootcertRaw).toBe(pem)
+  })
+
+  it('returns null for unparseable origins', () => {
+    expect(summarizeHyperdriveOrigin('***')).toBeNull()
+  })
+})
+
+describe('buildHyperdriveOrigin', () => {
+  it('assembles a credential-less origin and keeps the CA verbatim', () => {
+    expect(
+      buildHyperdriveOrigin({
+        host: 'db',
+        port: '',
+        database: 'my db',
+        sslmode: 'require',
+        sslrootcertRaw: '-----BEGIN%20X',
+      })
+    ).toBe('postgres://db/my%20db?sslmode=require&sslrootcert=-----BEGIN%20X')
+    expect(
+      buildHyperdriveOrigin({ scheme: 'postgresql', host: '::1', port: '6543', database: 'app' })
+    ).toBe('postgresql://[::1]:6543/app')
+  })
+
+  it('round-trips through the summary', () => {
+    const origin = 'postgres://db.internal:6543/shop?sslmode=verify-ca&sslrootcert=abc%2B'
+    const s = summarizeHyperdriveOrigin(origin)!
+    expect(buildHyperdriveOrigin({ ...s, port: s.port })).toBe(origin)
   })
 })

@@ -1,234 +1,894 @@
 <script setup lang="ts">
-/** Real queue detail: live stats from the queue data plane, editable
- *  delivery delay, publish and HTTP pull consumer operations. */
+/** Real queue detail: live stats from the queue data plane, the Workers
+ *  that produce to / consume from it, editable delivery delay, publish and
+ *  HTTP pull consumer operations. */
+import {
+  QUEUE_MESSAGE_MAX_BYTES,
+  intInRange,
+  queueBodyView,
+  secondsHint,
+  sendBodyError,
+  utf8Length,
+} from '~/utils/queueMessage'
+
 definePageMeta({
   nav: 'Queues',
-  crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'queues', to: '/queues' }, { label: decodeURIComponent(String(r.params.name ?? '')) }],
+  crumbs: (r) => [
+    { label: 'storage', to: '/storage' },
+    { label: 'queues', to: '/queues' },
+    { label: decodeURIComponent(String(r.params.name ?? '')) },
+  ],
 })
 const route = useRoute()
+const router = useRouter()
 const qname = computed(() => String((route.params as { name?: string }).name))
 const { activeCell } = useCellSelection()
 const action = useAction()
+const toasts = useToasts()
 
-const queue = ref<QueueInfo | null>(null)
-const stats = ref<QueueStatsInfo | null>(null)
+/* The list endpoint also returns the resolved DLQ id; the shared type
+ * predates it. Stats carry the Worker lists next to the counts. */
+type Queue = QueueInfo & { http_dead_letter_queue_id?: string | null }
+interface WorkerRef {
+  workerId: string
+  teamId: string
+  name: string
+}
+interface ConsumerWorker extends WorkerRef {
+  maxBatchSize: number | null
+  maxBatchTimeoutMs: number | null
+  maxRetries: number | null
+  retryDelaySeconds: number | null
+  maxConcurrency: number | null
+  deadLetterQueueId: string | null
+}
+type QueueStats = QueueStatsInfo & {
+  producerWorkers?: (WorkerRef & { bindings: string[] })[]
+  consumerWorkers?: ConsumerWorker[]
+}
+
+const queue = ref<Queue | null>(null)
+const stats = ref<QueueStats | null>(null)
+const cellQueues = ref<Queue[]>([])
 const notFound = ref(false)
-
 const loadError = ref('')
-const sendStatus = ref('')
+const refreshing = ref(false)
+const QNAME = /^[a-z0-9][a-z0-9-]{0,62}$/
+
+const base = () => '/api/v1/cells/' + encodeURIComponent(activeCell.value) + '/queues'
+const queuePath = (q: { name: string; queue_id: string }) =>
+  `/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`
+
 let loadSeq = 0
-async function load() {
+/** Initial load clears the view (skeleton); a background refresh keeps the
+ *  current queue/stats on screen so saving never flashes the page or drops
+ *  scroll position and in-progress form edits. */
+async function load(background = false) {
   const seq = ++loadSeq
   const cell = activeCell.value
   const name = qname.value
   const id = route.query.id
-  queue.value = null
-  stats.value = null
+  if (!background) {
+    queue.value = null
+    stats.value = null
+    notFound.value = false
+  }
   loadError.value = ''
-  notFound.value = false
   if (!cell) return
   try {
-    const base = '/api/v1/cells/' + encodeURIComponent(cell) + '/queues'
-    const data = await consoleApi<{ queues: QueueInfo[] }>(base)
+    const data = await consoleApi<{ queues: Queue[] }>(base())
     if (seq !== loadSeq) return
-    const matches = data.queues.filter(q => q.name === name && (id === undefined || q.queue_id === id))
-    if (matches.length > 1) { loadError.value = 'Choose the queue from the list to identify its team.'; return }
+    cellQueues.value = data.queues
+    const matches = data.queues.filter(
+      (q) => q.name === name && (id === undefined || q.queue_id === id)
+    )
+    if (matches.length > 1) {
+      loadError.value = 'Choose the queue from the list to identify its team.'
+      return
+    }
     queue.value = matches[0] ?? null
     notFound.value = !queue.value
-    if (queue.value) {
-      const snapshot = await consoleApi<QueueStatsInfo>(base + '/' + encodeURIComponent(queue.value.queue_id) + '/stats')
-      if (seq === loadSeq) stats.value = snapshot
-    }
-  } catch (e) { if (seq === loadSeq) loadError.value = e instanceof Error ? e.message : String(e) }
+    if (queue.value) await loadStats(seq)
+  } catch (e) {
+    if (seq === loadSeq) loadError.value = e instanceof Error ? e.message : String(e)
+  }
 }
-/* delivery delay edit — real PATCH */
+function isCurrent(cell: string, queueId: string) {
+  return activeCell.value === cell && queue.value?.queue_id === queueId
+}
+async function loadStats(seq = loadSeq) {
+  const target = queue.value
+  if (!target) return
+  try {
+    const snapshot = await consoleApi<QueueStats>(
+      base() + '/' + encodeURIComponent(target.queue_id) + '/stats'
+    )
+    if (seq === loadSeq && queue.value?.queue_id === target.queue_id) stats.value = snapshot
+  } catch (e) {
+    if (seq === loadSeq) loadError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+async function refresh() {
+  refreshing.value = true
+  try {
+    await load(true)
+  } finally {
+    refreshing.value = false
+  }
+}
+
+const producerWorkers = computed(() => stats.value?.producerWorkers ?? [])
+const consumerWorkers = computed(() => stats.value?.consumerWorkers ?? [])
+const hasWorkerConsumer = computed(() => (stats.value?.consumers ?? 0) > 0)
+const teamQueues = computed(() =>
+  cellQueues.value.filter(
+    (q) => q.team_id === queue.value?.team_id && q.queue_id !== queue.value?.queue_id
+  )
+)
+function queueById(id: string | null | undefined) {
+  return id ? (cellQueues.value.find((q) => q.queue_id === id) ?? null) : null
+}
+/** DLQ the dead-letter depth refers to: the HTTP pull DLQ, else the Worker consumer's. */
+const deadLetterTarget = computed(() => {
+  const q = queue.value
+  if (!q) return null
+  if (q.http_pull && q.http_dead_letter_queue)
+    return (
+      queueById(q.http_dead_letter_queue_id) ??
+      cellQueues.value.find(
+        (x) => x.team_id === q.team_id && x.name === q.http_dead_letter_queue
+      ) ??
+      null
+    )
+  return queueById(consumerWorkers.value.find((c) => c.deadLetterQueueId)?.deadLetterQueueId)
+})
+
+/* ---- delivery delay ---- */
 const editing = ref(false)
-const delayInput = ref(0)
+const delayInput = ref<number | ''>(0)
+const delayValid = computed(() => intInRange(delayInput.value, 0, 86400))
 function startEdit() {
   delayInput.value = queue.value?.delivery_delay_seconds ?? 0
   editing.value = true
 }
 async function saveDelay() {
-  if (!queue.value) return
+  if (!queue.value || !delayValid.value) return
+  const seconds = delayInput.value as number
   const done = await action.run(
     () =>
-      consoleApi(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/queues/${encodeURIComponent(queue.value!.queue_id)}`, {
+      consoleApi(base() + '/' + encodeURIComponent(queue.value!.queue_id), {
         method: 'PATCH',
-        body: { deliveryDelaySeconds: delayInput.value },
+        body: { deliveryDelaySeconds: seconds },
       }),
-    { success: `delivery delay set to ${delayInput.value}s` }
+    { success: `delivery delay set to ${seconds}s` }
   )
   if (done !== undefined) {
     editing.value = false
-    await load()
+    await load(true)
   }
 }
 
-/* delete */
+/* ---- delete: type the name; the drop is an async PURGE ---- */
 const confirmDelete = ref(false)
-const router = useRouter()
+const deleteConfirmText = ref('')
+function openDelete() {
+  deleteConfirmText.value = ''
+  confirmDelete.value = true
+}
 async function submitDelete() {
-  if (!queue.value) return
-  const done = await action.run(() => apiDeleteQueue(activeCell.value, queue.value!.queue_id), {
-    success: `queue ${queue.value!.name} deleted`,
+  const target = queue.value
+  if (!target || deleteConfirmText.value !== target.name) return
+  const done = await action.run(() => apiDeleteQueue(activeCell.value, target.queue_id), {
+    success: `queue ${target.name} is being deleted — messages are purged in the background`,
   })
   if (done !== undefined) void router.push('/queues')
 }
 
-/* publish — real QUEUE_SEND cell-op through the plane */
+/* ---- send: QUEUE_SEND cell-op through the plane ---- */
 const showSend = ref(false)
 const sendBody = ref('')
 const sendContentType = ref<'text' | 'json' | 'bytes'>('text')
-const sendDelay = ref(0)
-watch([activeCell, qname, () => route.query.id], () => {
-  showSend.value = false; confirmDelete.value = false; editing.value = false; sendStatus.value = ''
-  void load()
-}, { immediate: true })
+const sendDelay = ref<number | ''>(0)
+const sendBytes = computed(() => utf8Length(sendBody.value))
+const sendError = computed(() => sendBodyError(sendBody.value, sendContentType.value))
+const sendDelayValid = computed(
+  () => sendDelay.value === '' || intInRange(sendDelay.value, 0, 86400)
+)
+const canSend = computed(() => !!sendBody.value.trim() && !sendError.value && sendDelayValid.value)
 async function submitSend() {
   const target = queue.value
-  if (!target || !sendBody.value.trim()) return
+  if (!target || !canSend.value) return
   const cell = activeCell.value
-  const seq = loadSeq
-  const done = await action.run(async () => {
-    if (sendContentType.value === 'json') JSON.parse(sendBody.value)
-    const result = await consoleApi<{opId: string}>('/api/v1/cells/' + encodeURIComponent(cell) + '/queues/' + encodeURIComponent(target.queue_id) + '/messages', {
-      method: 'POST', body: { messages: [{ body: sendBody.value, contentType: sendContentType.value, delaySecs: sendDelay.value || 0 }] },
-    })
-    if (seq === loadSeq) {
-      showSend.value = false
-      sendStatus.value = 'PENDING · ' + result.opId
-      sendBody.value = ''
-      sendDelay.value = 0
+  const done = await action.run(
+    async () => {
+      const submitted = await consoleApi<{ opId: string }>(
+        base() + '/' + encodeURIComponent(target.queue_id) + '/messages',
+        {
+          method: 'POST',
+          body: {
+            messages: [
+              {
+                body: sendBody.value,
+                contentType: sendContentType.value,
+                delaySecs: sendDelay.value || 0,
+              },
+            ],
+          },
+        }
+      )
+      const op = await waitForOp(cell, submitted.opId, 8000)
+      if (op.status !== 'DONE' && op.status !== 'PENDING')
+        throw new Error(`Send failed: ${op.error ?? op.status} (op ${op.id})`)
+      return op
+    },
+    {
+      success: (op) =>
+        op.status === 'DONE'
+          ? 'message sent'
+          : `message submitted — waiting for the cell (op ${op.id})`,
     }
-    return waitForOp(cell, result.opId, 5000)
-  })
-  if (seq === loadSeq && done) sendStatus.value = done.status + ' · ' + done.id + (done.error ? ' · ' + done.error : '')
+  )
+  // Refreshes don't matter here; only a switch to another queue/cell does.
+  if (done && isCurrent(cell, target.queue_id)) {
+    showSend.value = false
+    sendBody.value = ''
+    sendDelay.value = 0
+    void loadStats()
+  }
 }
 
-interface PulledMessage { id: string; body: string; lease_id: string; attempts: number; metadata: Record<string, string> }
-const pulled = ref<PulledMessage[]>([])
-const batchSize = ref(5)
-const visibilityTimeout = ref(30000)
-const retryDelay = ref(0)
-const maxRetries = ref(3)
-const deadLetterQueue = ref('')
-watch(queue, value => {maxRetries.value=value?.http_max_retries ?? 3;deadLetterQueue.value=value?.http_dead_letter_queue ?? ''})
-const pullError = ref('')
-async function queueOperation(endpoint: string, body: Record<string, unknown>) {
+/* ---- queue cell-ops: PENDING after the wait means "submitted" ---- */
+interface OpOutcome {
+  status: 'DONE' | 'PENDING'
+  result: unknown
+  opId: string
+}
+async function queueOperation(
+  endpoint: string,
+  body: Record<string, unknown>,
+  waitMs = 12000
+): Promise<OpOutcome> {
   const cell = activeCell.value
   const target = queue.value!
-  const submitted = await consoleApi<{opId: string}>(`/api/v1/cells/${encodeURIComponent(cell)}/queues/${encodeURIComponent(target.queue_id)}/${endpoint}`, {method:'POST',body})
-  const result = await waitForOp(cell,submitted.opId,12000)
-  if (result.status !== 'DONE') throw new Error(result.error ?? `Operation ${submitted.opId} ${result.status}`)
-  return result.result
+  const submitted = await consoleApi<{ opId: string }>(
+    base() + '/' + encodeURIComponent(target.queue_id) + '/' + endpoint,
+    { method: 'POST', body }
+  )
+  const op = await waitForOp(cell, submitted.opId, waitMs)
+  if (op.status === 'DONE' || op.status === 'PENDING')
+    return { status: op.status, result: op.result, opId: submitted.opId }
+  throw new Error(op.error ?? `Operation ${submitted.opId} ${op.status}`)
 }
+
+/* ---- HTTP pull consumer config: one block, edits survive refreshes ---- */
+const maxRetries = ref<number | ''>(3)
+const deadLetterQueue = ref('')
+const configDirty = ref(false)
+watch(queue, (value, old) => {
+  if (configDirty.value && value?.queue_id === old?.queue_id) return
+  maxRetries.value = value?.http_max_retries ?? 3
+  deadLetterQueue.value = value?.http_dead_letter_queue ?? ''
+  configDirty.value = false
+})
+const dlqName = computed(() => deadLetterQueue.value.trim())
+const dlqError = computed(() => {
+  if (!dlqName.value) return ''
+  if (!QNAME.test(dlqName.value)) return 'Lowercase letters, digits and dashes; up to 63 characters'
+  if (dlqName.value === queue.value?.name) return 'Must differ from this queue'
+  return ''
+})
+const dlqExisting = computed(() => teamQueues.value.find((q) => q.name === dlqName.value) ?? null)
+const configValid = computed(() => intInRange(maxRetries.value, 0, 100) && !dlqError.value)
+const pullBlocked = computed(() => !queue.value?.http_pull && hasWorkerConsumer.value)
 async function setPull(enabled: boolean) {
-  await action.run(async () => {
-    await queueOperation('consumer/http',{enabled,max_retries:maxRetries.value,dead_letter_queue:deadLetterQueue.value || null})
-    await load()
-  })
+  if (enabled && (!configValid.value || pullBlocked.value)) return
+  const outcome = await action.run(
+    () =>
+      queueOperation(
+        'consumer/http',
+        enabled
+          ? { enabled, max_retries: maxRetries.value, dead_letter_queue: dlqName.value || null }
+          : { enabled: false }
+      ),
+    {
+      success: (o) =>
+        o.status === 'PENDING'
+          ? 'change submitted — waiting for the cell to apply it'
+          : enabled
+            ? 'HTTP pull consumer saved'
+            : 'HTTP pull consumer disabled',
+    }
+  )
+  if (outcome) configDirty.value = false
+  // The plane commits the config before the cell applies it: always reload.
+  await load(true)
 }
+
+/* ---- pull / ack / retry ---- */
+interface PulledMessage {
+  id: string
+  body: string
+  lease_id: string
+  attempts: number
+  metadata: Record<string, string> | null
+  expiresAt: number
+}
+const pulled = ref<PulledMessage[]>([])
+const batchSize = ref<number | ''>(5)
+const visibilitySeconds = ref<number | ''>(30)
+const retryDelay = ref<number | ''>(0)
+const pullStatus = ref('')
+const expiredNote = ref('')
+const now = ref(Date.now())
+let ticker: ReturnType<typeof setInterval> | undefined
+watch(
+  () => pulled.value.length > 0,
+  (active) => {
+    if (ticker) clearInterval(ticker)
+    ticker = active ? setInterval(tick, 1000) : undefined
+  }
+)
+onBeforeUnmount(() => {
+  if (ticker) clearInterval(ticker)
+})
+function tick() {
+  now.value = Date.now()
+  const expired = pulled.value.filter((m) => m.expiresAt <= now.value)
+  if (!expired.length) return
+  pulled.value = pulled.value.filter((m) => m.expiresAt > now.value)
+  expiredNote.value = `${expired.length} lease${expired.length === 1 ? '' : 's'} expired — ${expired.length === 1 ? 'that message returns' : 'those messages return'} to the queue for redelivery.`
+}
+function leaseLeft(m: PulledMessage) {
+  return Math.max(0, Math.ceil((m.expiresAt - now.value) / 1000))
+}
+const pullValid = computed(
+  () => intInRange(batchSize.value, 1, 100) && intInRange(visibilitySeconds.value, 1, 43200)
+)
+const retryValid = computed(() => intInRange(retryDelay.value, 0, 86400))
 async function pullMessages() {
-  if (pulled.value.length) return
-  const seq = loadSeq
+  if (pulled.value.length || !pullValid.value || !queue.value) return
+  const cell = activeCell.value
+  const queueId = queue.value.queue_id
+  const visibilityMs = (visibilitySeconds.value as number) * 1000
+  pullStatus.value = ''
+  expiredNote.value = ''
   await action.run(async () => {
-    const result = await queueOperation('messages/pull',{batch_size:batchSize.value,visibility_timeout_ms:visibilityTimeout.value}) as {messages:PulledMessage[]}
-    if (seq !== loadSeq) return
-    pulled.value = result.messages
-    pullError.value = result.messages.length ? '' : 'No messages available'
+    const started = Date.now()
+    const outcome = await queueOperation('messages/pull', {
+      batch_size: batchSize.value,
+      visibility_timeout_ms: visibilityMs,
+    })
+    if (outcome.status === 'PENDING')
+      throw new Error(
+        'Pull is still pending on the cell; any leased messages return to the queue after the visibility timeout.'
+      )
+    // Only a navigation to another queue/cell discards the batch: a Refresh
+    // or config save during the wait must not lose messages already leased.
+    if (!isCurrent(cell, queueId)) return
+    const messages =
+      (outcome.result as { messages?: Omit<PulledMessage, 'expiresAt'>[] } | null)?.messages ?? []
+    now.value = Date.now()
+    pulled.value = messages.map((m) => ({ ...m, expiresAt: started + visibilityMs }))
+    pullStatus.value = messages.length ? '' : 'No messages available'
   })
+  void loadStats()
 }
-async function settleMessage(message: PulledMessage, retry = false) {
-  await action.run(async () => {
-    await queueOperation('messages/ack',retry ? {retries:[{lease_id:message.lease_id,delay_seconds:retryDelay.value}]} : {acks:[{lease_id:message.lease_id}]})
-    pulled.value = pulled.value.filter(item => item.lease_id !== message.lease_id)
-  })
+const LEASE_GONE = /lease|expired|not found|unknown/i
+async function settle(messages: PulledMessage[], retry: boolean) {
+  if (!messages.length || (retry && !retryValid.value)) return
+  const leases = new Set(messages.map((m) => m.lease_id))
+  const n = messages.length
+  const noun = n === 1 ? 'message' : `${n} messages`
+  const outcome = await action.run(
+    () =>
+      queueOperation(
+        'messages/ack',
+        retry
+          ? {
+              retries: messages.map((m) => ({
+                lease_id: m.lease_id,
+                delay_seconds: retryDelay.value,
+              })),
+            }
+          : { acks: messages.map((m) => ({ lease_id: m.lease_id })) }
+      ),
+    {
+      success: (o) =>
+        o.status === 'PENDING'
+          ? `${retry ? 'retry' : 'ack'} submitted — waiting for the cell`
+          : `${noun} ${retry ? 'scheduled for retry' : 'acknowledged'}`,
+    }
+  )
+  // A failed settle drops the message only when its lease is gone (expired or
+  // unknown to the cell — it will be redelivered). Network and other errors
+  // keep it so the user can try again; useAction has already toasted.
+  const leaseGone =
+    outcome === undefined &&
+    (LEASE_GONE.test(action.error.value ?? '') ||
+      messages.every((m) => m.expiresAt <= Date.now()))
+  if (outcome !== undefined || leaseGone)
+    pulled.value = pulled.value.filter((m) => !leases.has(m.lease_id))
+  void loadStats()
 }
-watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.value=''})
+function clearPulled() {
+  pulled.value = []
+  expiredNote.value =
+    'Cleared — unacknowledged messages return to the queue when their lease expires.'
+}
+
+/* ---- message body rendering ---- */
+function contentTypeOf(m: PulledMessage) {
+  return m.metadata?.['CF-Content-Type']
+}
+const viewCache = new WeakMap<PulledMessage, ReturnType<typeof queueBodyView>>()
+function bodyView(m: PulledMessage) {
+  let v = viewCache.get(m)
+  if (!v) {
+    v = queueBodyView(m.body, contentTypeOf(m))
+    viewCache.set(m, v)
+  }
+  return v
+}
+async function copyBody(m: PulledMessage) {
+  try {
+    await navigator.clipboard.writeText(m.body)
+    toasts.ok('message body copied')
+  } catch {
+    toasts.err('copy failed — clipboard unavailable')
+  }
+}
+
+watch(
+  [activeCell, qname, () => route.query.id],
+  () => {
+    showSend.value = false
+    confirmDelete.value = false
+    editing.value = false
+    pulled.value = []
+    pullStatus.value = ''
+    expiredNote.value = ''
+    configDirty.value = false
+    void load()
+  },
+  { immediate: true }
+)
 </script>
 
-<template><div class="wrap pg-queue" style="display: flex; flex-direction: column; gap: 18px">
+<template>
+  <div class="wrap pg-queue" style="display: flex; flex-direction: column; gap: 18px">
     <p v-if="loadError" role="alert">{{ loadError }} <NuxtLink to="/queues">Queues</NuxtLink></p>
-    <p v-if="sendStatus" role="status">{{ sendStatus }}</p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Queue not found</h1>
-      <p class="muted" style="font-size: 13.5px">No queue named <span class="mono">{{ qname }}</span> on this cell.</p>
-      <NuxtLink to="/queues" style="color: var(--link); font-size: 13.5px">← Back to queues</NuxtLink>
+      <p class="muted" style="font-size: 13.5px"
+        >No queue named <span class="mono">{{ qname }}</span> on this cell.</p
+      >
+      <NuxtLink to="/queues" style="color: var(--link); font-size: 13.5px"
+        >← Back to queues</NuxtLink
+      >
     </div>
     <template v-else-if="queue">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="q" />Queue</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ queue.name }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px"><span class="mono">{{ queue.queue_id }}</span> · team <span class="mono" style="color: var(--t2)">{{ queue.team_id }}</span></p>
+      <div class="q-head">
+        <div style="min-width: 0">
+          <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"
+            ><ResourceBindingChip kind="q" />Queue</div
+          >
+          <h1
+            style="
+              margin: 0;
+              font-size: 26px;
+              font-weight: 600;
+              letter-spacing: -0.03em;
+              font-family: 'Geist Mono', monospace;
+              overflow-wrap: anywhere;
+            "
+            >{{ queue.name }}</h1
+          >
+          <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; overflow-wrap: anywhere"
+            ><span class="mono">{{ queue.queue_id }}</span> · team
+            <span class="mono" style="color: var(--t2)">{{ queue.team_id }}</span></p
+          >
+        </div>
+        <div class="q-acts">
+          <UiButton variant="secondary" :disabled="refreshing" @click="refresh"
+            ><UiIcon name="redo" :size="13" />{{ refreshing ? 'Refreshing…' : 'Refresh' }}</UiButton
+          >
+          <UiButton variant="primary" @click="showSend = true">Send message</UiButton>
+          <UiButton variant="secondary" style="color: var(--err)" @click="openDelete"
+            ><UiIcon name="trash" :size="13" />Delete queue</UiButton
+          >
+        </div>
       </div>
-      <UiButton variant="secondary" style="color: var(--err)" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />Delete queue</UiButton>
-    </div>
 
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard label="Backlog"><template #value><UiNum :value="stats?.backlog" /></template><UiMetricFoot><UiNum :value="stats?.backlogBytes" kind="bytes" /></UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="In flight"><template #value><UiNum :value="stats?.inFlight" /></template><UiMetricFoot><UiNum :value="stats?.visible" /> visible · <UiNum :value="stats?.delayed" /> delayed</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Oldest message"><template #value><UiNum :value="stats?.oldestMessageAgeMs" kind="duration" /></template><UiMetricFoot>age of the backlog head</UiMetricFoot></UiMetricCard>
-      <UiMetricCard label="Dead letter"><template #value><UiNum :value="stats?.deadLetterDepth" /></template><UiMetricFoot>{{ stats?.note ?? 'live from the cell' }}</UiMetricFoot></UiMetricCard>
-    </div>
-
-    <ResourceMetricHistory kind="queue" :path="`/api/v1/cells/${encodeURIComponent(activeCell)}/queues/${encodeURIComponent(queue.queue_id)}/stats`" />
-    <section class="card" style="padding: 16px">
-      <div class="ch-h"><span class="t">Settings</span></div>
-      <div style="display: flex; gap: 12px; align-items: center; font-size: 13px">
-        <span class="muted">Delivery delay</span>
-        <template v-if="editing">
-          <input v-model.number="delayInput" type="number" min="0" max="86400" style="width: 90px" />
-          <span class="muted">seconds</span>
-          <UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="saveDelay">Save</UiButton>
-          <UiButton variant="secondary" size="sm" @click="editing = false">Cancel</UiButton>
-        </template>
-        <template v-else>
-          <span class="num">{{ queue.delivery_delay_seconds ?? 0 }}s</span>
-          <UiButton variant="secondary" size="sm" @click="startEdit">Edit</UiButton>
-        </template>
+      <div class="q-metrics">
+        <UiMetricCard label="Backlog"
+          ><template #value
+            ><span v-if="stats && stats.backlog == null" class="q-nr">not reported yet</span
+            ><UiNum v-else :value="stats?.backlog" /></template
+          ><UiMetricFoot
+            ><template v-if="stats?.backlogBytes != null"
+              ><UiNum :value="stats.backlogBytes" kind="bytes" /></template
+            ><template v-else>size not reported yet</template></UiMetricFoot
+          ></UiMetricCard
+        >
+        <UiMetricCard label="In flight"
+          ><template #value
+            ><span v-if="stats && stats.inFlight == null" class="q-nr">not reported yet</span
+            ><UiNum v-else :value="stats?.inFlight" /></template
+          ><UiMetricFoot v-if="stats?.visible != null || stats?.delayed != null"
+            ><UiNum :value="stats?.visible" /> visible ·
+            <UiNum :value="stats?.delayed" /> delayed</UiMetricFoot
+          ></UiMetricCard
+        >
+        <UiMetricCard label="Oldest message"
+          ><template #value
+            ><span v-if="stats && stats.oldestMessageAgeMs == null" class="q-nr">{{
+              stats.backlog === 0 ? 'queue empty' : 'not reported yet'
+            }}</span
+            ><UiNum v-else :value="stats?.oldestMessageAgeMs" kind="duration" /></template
+          ><UiMetricFoot>age of the backlog head</UiMetricFoot></UiMetricCard
+        >
+        <UiMetricCard label="Dead letter"
+          ><template #value
+            ><span v-if="stats && stats.deadLetterDepth == null" class="q-nr">not reported yet</span
+            ><UiNum v-else :value="stats?.deadLetterDepth" /></template
+          ><UiMetricFoot
+            ><NuxtLink v-if="deadLetterTarget" :to="queuePath(deadLetterTarget)" class="q-link"
+              >→ {{ deadLetterTarget.name }}</NuxtLink
+            ><template v-else>no dead-letter queue configured</template></UiMetricFoot
+          ></UiMetricCard
+        >
+        <UiMetricCard label="Delivered"
+          ><template #value
+            ><span v-if="stats?.delivered == null" class="q-nr">not reported yet</span
+            ><UiNum v-else :value="stats.delivered" /></template
+          ><UiMetricFoot>{{
+            stats?.sampledAt
+              ? 'sampled ' + new Date(stats.sampledAt).toLocaleTimeString()
+              : 'live from the cell'
+          }}</UiMetricFoot></UiMetricCard
+        >
       </div>
-    </section>
+      <p v-if="stats?.note" class="muted" style="margin: -8px 0 0; font-size: 12px">{{
+        stats.note
+      }}</p>
 
-    <section class="card" style="padding: 16px">
-      <div class="ch-h" style="display: flex; align-items: center"><span class="t">Messages</span><UiButton variant="primary" size="sm" style="margin-left: auto" @click="showSend = true">Send message</UiButton></div>
-      <div class="control-row" style="margin-top: 12px; align-items: center">
-        <span style="font-weight: 500">HTTP pull consumer</span>
-        <span class="muted" style="font-size: 12.5px">{{ queue.http_pull ? 'enabled' : 'disabled' }}</span>
-        <UiButton size="sm" :disabled="action.pending.value" @click="setPull(!queue.http_pull)">{{ queue.http_pull ? 'Disable' : 'Enable' }}</UiButton>
-      </div>
-      <form class="control-row" style="margin-top: 12px" @submit.prevent="setPull(true)">
-        <label class="control-field">Maximum retries <input v-model.number="maxRetries" class="inp" type="number" min="0" max="100" required style="width: 110px" /></label>
-        <label class="control-field">Dead-letter queue <input v-model="deadLetterQueue" class="inp" type="text" pattern="[a-z0-9][a-z0-9-]{0,62}" placeholder="Queue name" style="width: 200px" /></label>
-        <UiButton type="submit" size="sm" :disabled="action.pending.value">{{ queue.http_pull ? 'Save consumer' : 'Enable consumer' }}</UiButton>
-      </form>
-      <template v-if="queue.http_pull">
-        <form class="control-row" style="margin-top: 12px" @submit.prevent="pullMessages">
-          <label class="control-field">Batch size <input v-model.number="batchSize" class="inp" type="number" min="1" max="100" required style="width: 110px" /></label>
-          <label class="control-field">Visibility timeout (ms) <input v-model.number="visibilityTimeout" class="inp" type="number" min="1" max="43200000" required style="width: 160px" /></label>
-          <UiButton type="submit" size="sm" :disabled="action.pending.value || pulled.length > 0">Pull messages</UiButton>
+      <ResourceMetricHistory
+        kind="queue"
+        :path="`/api/v1/cells/${encodeURIComponent(activeCell)}/queues/${encodeURIComponent(queue.queue_id)}/stats`"
+      />
+
+      <section class="card" style="padding: 16px">
+        <div class="ch-h"><span class="t">Settings</span></div>
+        <form class="q-row" style="font-size: 13px" @submit.prevent="saveDelay">
+          <span class="muted">Delivery delay</span>
+          <template v-if="editing">
+            <input
+              v-model.number="delayInput"
+              class="inp"
+              type="number"
+              min="0"
+              max="86400"
+              step="1"
+              required
+              aria-label="Delivery delay (seconds)"
+              style="width: 110px"
+              :aria-invalid="!delayValid"
+            />
+            <span class="muted"
+              >seconds{{
+                delayValid && (delayInput as number) >= 60
+                  ? ' · ' + secondsHint(delayInput as number)
+                  : ''
+              }}</span
+            >
+            <UiButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              :disabled="action.pending.value || !delayValid"
+              >Save</UiButton
+            >
+            <UiButton variant="secondary" size="sm" @click="editing = false">Cancel</UiButton>
+            <span v-if="!delayValid" class="q-err">Whole seconds, 0–86400</span>
+          </template>
+          <template v-else>
+            <span class="num">{{ secondsHint(queue.delivery_delay_seconds ?? 0) }}</span>
+            <UiButton variant="secondary" size="sm" @click="startEdit">Edit</UiButton>
+          </template>
         </form>
-        <p v-if="pullError" role="status" style="margin: 12px 0 0; color: var(--err); font-size: 13px">{{ pullError }}</p>
-        <label v-if="pulled.length" class="control-field" style="margin-top: 12px">Retry delay (seconds) <input v-model.number="retryDelay" class="inp" type="number" min="0" max="86400" style="width: 140px" /></label>
-        <div v-for="message in pulled" :key="message.lease_id" class="card" style="margin-top: 12px; padding: 12px; background: var(--bg)">
-          <div style="font-size: 12.5px"><span class="mono">{{ message.id }}</span> <span class="muted">· {{ message.attempts }} attempts · {{ message.metadata['CF-Content-Type'] }}</span></div>
-          <pre class="mono" style="margin: 8px 0; padding: 10px; background: var(--s1); border: 1px solid var(--b1); border-radius: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto">{{ message.body }}</pre>
-          <div class="control-row">
-            <UiButton size="sm" :disabled="action.pending.value" @click="settleMessage(message)">Acknowledge</UiButton>
-            <UiButton size="sm" :disabled="action.pending.value || !Number.isInteger(retryDelay) || retryDelay < 0 || retryDelay > 86400" @click="settleMessage(message,true)">Retry</UiButton>
+      </section>
+
+      <section class="card" style="padding: 16px">
+        <div class="ch-h"><span class="t">Producers &amp; consumers</span></div>
+        <div class="q-cols">
+          <div>
+            <h3 class="q-h3"
+              >Producers <span class="muted">· {{ producerWorkers.length }}</span></h3
+            >
+            <p v-if="!producerWorkers.length" class="muted q-empty"
+              >No Worker binds this queue on its active version.</p
+            >
+            <ul v-else class="q-list">
+              <li v-for="w in producerWorkers" :key="w.workerId">
+                <NuxtLink :to="workerPath(w, '/bindings')" class="q-link mono">{{
+                  w.name
+                }}</NuxtLink>
+                <span class="muted">
+                  · binding <span class="mono">{{ w.bindings.join(', ') }}</span></span
+                >
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h3 class="q-h3"
+              >Worker consumers <span class="muted">· {{ consumerWorkers.length }}</span></h3
+            >
+            <p v-if="!consumerWorkers.length" class="muted q-empty"
+              >No Worker consumes this queue.
+              {{ queue.http_pull ? 'Messages are delivered through HTTP pull.' : '' }}</p
+            >
+            <div v-for="c in consumerWorkers" :key="c.workerId" class="q-consumer">
+              <div class="q-row"
+                ><NuxtLink :to="workerPath(c)" class="q-link mono">{{ c.name }}</NuxtLink
+                ><span class="muted" style="font-size: 12px"
+                  >settings are part of the Worker version —
+                  <NuxtLink :to="workerPath(c)" class="q-link">edit on the Worker</NuxtLink></span
+                ></div
+              >
+              <dl class="q-dl">
+                <dt>Batch size</dt><dd>{{ c.maxBatchSize ?? 'default' }}</dd> <dt>Batch timeout</dt
+                ><dd>{{
+                  c.maxBatchTimeoutMs != null ? c.maxBatchTimeoutMs / 1000 + ' s' : 'default'
+                }}</dd>
+                <dt>Retries</dt><dd>{{ c.maxRetries ?? 'default' }}</dd> <dt>Retry delay</dt
+                ><dd>{{
+                  c.retryDelaySeconds != null ? secondsHint(c.retryDelaySeconds) : 'default'
+                }}</dd>
+                <dt>Concurrency</dt><dd>{{ c.maxConcurrency ?? 'default' }}</dd>
+                <dt>Dead-letter queue</dt
+                ><dd
+                  ><NuxtLink
+                    v-if="queueById(c.deadLetterQueueId)"
+                    :to="queuePath(queueById(c.deadLetterQueueId)!)"
+                    class="q-link mono"
+                    >{{ queueById(c.deadLetterQueueId)!.name }}</NuxtLink
+                  ><span v-else-if="c.deadLetterQueueId" class="mono">{{
+                    c.deadLetterQueueId
+                  }}</span
+                  ><template v-else>none</template></dd
+                >
+              </dl>
+            </div>
           </div>
         </div>
-      </template>
-    </section>
+      </section>
 
-    <Teleport to="body">
-      <UiDialog :open="showSend" width="480px" @close="showSend = false">
-      <template #title>Send message to {{ queue.name }}</template>
-      <div class="dlg-body">
+      <section class="card" style="padding: 16px">
+        <div class="ch-h" style="display: flex; align-items: center; gap: 10px"
+          ><span class="t">HTTP pull consumer</span
+          ><UiBadge :tone="queue.http_pull ? 'ok' : 'neu'">{{
+            queue.http_pull ? 'enabled' : 'disabled'
+          }}</UiBadge></div
+        >
+        <UiBanner v-if="pullBlocked" tone="info" icon="info" style="margin-top: 12px"
+          >A Worker consumes this queue, so HTTP pull cannot be enabled. Remove the queue consumer
+          from
+          <template v-for="(c, i) in consumerWorkers" :key="c.workerId"
+            ><template v-if="i">, </template
+            ><NuxtLink :to="workerPath(c)" class="q-link mono">{{ c.name }}</NuxtLink></template
+          >
+          first.</UiBanner
+        >
+        <form
+          class="control-row"
+          style="margin-top: 12px; align-items: flex-end"
+          @submit.prevent="setPull(true)"
+          @input="configDirty = true"
+        >
+          <label class="control-field"
+            >Maximum retries
+            <input
+              v-model.number="maxRetries"
+              class="inp"
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              required
+              style="width: 110px"
+              :disabled="pullBlocked"
+          /></label>
+          <label class="control-field"
+            >Dead-letter queue
+            <input
+              v-model="deadLetterQueue"
+              class="inp mono"
+              type="text"
+              list="q-dlq-options"
+              autocomplete="off"
+              placeholder="none"
+              style="width: 220px"
+              :disabled="pullBlocked"
+          /></label>
+          <datalist id="q-dlq-options"
+            ><option v-for="q in teamQueues" :key="q.queue_id" :value="q.name"
+          /></datalist>
+          <UiButton
+            type="submit"
+            size="sm"
+            :variant="queue.http_pull ? 'secondary' : 'primary'"
+            :disabled="action.pending.value || !configValid || pullBlocked"
+            >{{ queue.http_pull ? 'Save consumer' : 'Enable' }}</UiButton
+          >
+          <UiButton
+            v-if="queue.http_pull"
+            size="sm"
+            variant="secondary"
+            :disabled="action.pending.value"
+            @click="setPull(false)"
+            >Disable</UiButton
+          >
+        </form>
+        <p v-if="dlqError" class="q-err" style="margin: 6px 0 0">{{ dlqError }}</p>
+        <p
+          v-else-if="dlqName && !dlqExisting"
+          class="muted"
+          style="margin: 6px 0 0; font-size: 12.5px"
+          >Queue <span class="mono">{{ dlqName }}</span> does not exist yet — it will be created
+          when you save.</p
+        >
+        <p v-else-if="dlqExisting" class="muted" style="margin: 6px 0 0; font-size: 12.5px"
+          >Messages that exhaust their retries move to
+          <NuxtLink :to="queuePath(dlqExisting)" class="q-link mono">{{
+            dlqExisting.name
+          }}</NuxtLink>.</p
+        >
+        <p
+          v-if="!queue.http_pull && queue.http_dead_letter_queue && !configDirty"
+          class="muted"
+          style="margin: 6px 0 0; font-size: 12.5px"
+          >Settings are kept while disabled and apply again when you enable.</p
+        >
+
+        <template v-if="queue.http_pull">
+          <div class="q-sep"></div>
+          <form class="control-row" style="align-items: flex-end" @submit.prevent="pullMessages">
+            <label class="control-field"
+              >Batch size
+              <input
+                v-model.number="batchSize"
+                class="inp"
+                type="number"
+                min="1"
+                max="100"
+                step="1"
+                required
+                style="width: 110px"
+            /></label>
+            <label class="control-field"
+              >Visibility timeout (seconds)
+              <input
+                v-model.number="visibilitySeconds"
+                class="inp"
+                type="number"
+                min="1"
+                max="43200"
+                step="1"
+                required
+                style="width: 150px"
+            /></label>
+            <UiButton
+              type="submit"
+              size="sm"
+              :disabled="action.pending.value || pulled.length > 0 || !pullValid"
+              >Pull messages</UiButton
+            >
+            <UiButton v-if="pulled.length" size="sm" variant="secondary" @click="clearPulled"
+              >Clear</UiButton
+            >
+          </form>
+          <p class="muted" style="margin: 6px 0 0; font-size: 12px"
+            >Pulled messages are leased for the visibility timeout{{
+              intInRange(visibilitySeconds, 1, 43200) && visibilitySeconds >= 60
+                ? ' (' + secondsHint(visibilitySeconds) + ')'
+                : ''
+            }}; unacknowledged ones return to the queue when it expires.</p
+          >
+          <p
+            v-if="pullStatus"
+            role="status"
+            class="muted"
+            style="margin: 12px 0 0; font-size: 13px"
+            >{{ pullStatus }}</p
+          >
+          <p v-if="expiredNote" class="muted" style="margin: 12px 0 0; font-size: 13px">{{
+            expiredNote
+          }}</p>
+          <div
+            v-if="pulled.length"
+            class="control-row"
+            style="margin-top: 12px; align-items: flex-end"
+          >
+            <label class="control-field"
+              >Retry delay (seconds)
+              <input
+                v-model.number="retryDelay"
+                class="inp"
+                type="number"
+                min="0"
+                max="86400"
+                step="1"
+                style="width: 140px"
+            /></label>
+            <UiButton size="sm" :disabled="action.pending.value" @click="settle(pulled, false)"
+              >Ack all ({{ pulled.length }})</UiButton
+            >
+            <UiButton
+              size="sm"
+              :disabled="action.pending.value || !retryValid"
+              @click="settle(pulled, true)"
+              >Retry all ({{ pulled.length }})</UiButton
+            >
+          </div>
+          <div
+            v-for="message in pulled"
+            :key="message.lease_id"
+            class="card"
+            style="margin-top: 12px; padding: 12px; background: var(--bg)"
+          >
+            <div class="q-row" style="font-size: 12.5px">
+              <span class="mono" style="overflow-wrap: anywhere">{{ message.id }}</span>
+              <span class="muted">{{ message.attempts }} attempts</span>
+              <span class="muted">{{ bodyView(message).label }}</span>
+              <span
+                class="muted"
+                :class="{ 'q-warn': leaseLeft(message) <= 10 }"
+                style="margin-left: auto"
+                >lease {{ leaseLeft(message) }} s</span
+              >
+            </div>
+            <pre class="mono q-body">{{ bodyView(message).text }}</pre>
+            <div class="control-row">
+              <UiButton size="sm" :disabled="action.pending.value" @click="settle([message], false)"
+                >Acknowledge</UiButton
+              >
+              <UiButton
+                size="sm"
+                :disabled="action.pending.value || !retryValid"
+                @click="settle([message], true)"
+                >Retry</UiButton
+              >
+              <UiButton size="sm" variant="secondary" @click="copyBody(message)"
+                ><UiIcon name="copy" :size="12" />Copy body</UiButton
+              >
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <Teleport to="body">
+        <UiDialog :open="showSend" width="520px" @close="showSend = false">
+          <template #title>Send message to {{ queue.name }}</template>
+          <form class="dlg-body" @submit.prevent="submitSend">
             <label>
               <span class="muted">Body</span>
-              <textarea v-model="sendBody" rows="5" placeholder="message payload" class="mono"></textarea>
+              <textarea
+                v-model="sendBody"
+                rows="6"
+                placeholder="message payload"
+                class="mono"
+                :aria-invalid="!!sendError"
+              ></textarea>
             </label>
+            <p class="q-hint"
+              ><span :class="{ 'q-err': sendBytes > QUEUE_MESSAGE_MAX_BYTES }"
+                >{{ sendBytes.toLocaleString() }} B</span
+              >
+              of 128 KiB per message<template v-if="sendContentType === 'bytes'">
+                · <b>bytes</b> sends the UTF-8 encoding of the text above</template
+              ></p
+            >
+            <p v-if="sendError" class="q-err" role="alert">{{ sendError }}</p>
             <div class="dlg-row">
               <label class="dlg-field">
                 <span class="muted">Content type</span>
@@ -240,26 +900,171 @@ watch([activeCell,qname,() => route.query.id],() => {pulled.value=[];pullError.v
               </label>
               <label class="dlg-field">
                 <span class="muted">Delay (seconds)</span>
-                <input v-model.number="sendDelay" type="number" min="0" max="86400" />
+                <input v-model.number="sendDelay" type="number" min="0" max="86400" step="1" />
               </label>
             </div>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="showSend = false">Cancel</UiButton>
-              <UiButton variant="primary" :disabled="action.pending.value || !sendBody.trim()" @click="submitSend">Publish</UiButton>
+              <UiButton
+                type="submit"
+                variant="primary"
+                :disabled="action.pending.value || !canSend"
+                >{{ action.pending.value ? 'Publishing…' : 'Publish' }}</UiButton
+              >
             </div>
-          </div>
-    </UiDialog>
-      <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>Delete {{ queue.name }}?</template>
-      <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">Undelivered messages are lost. Producer and consumer bindings break. This cannot be undone.</p>
+          </form>
+        </UiDialog>
+        <UiDialog :open="confirmDelete" width="440px" alert @close="confirmDelete = false">
+          <template #title>Delete {{ queue.name }}?</template>
+          <form class="dlg-body" @submit.prevent="submitDelete">
+            <p class="muted" style="font-size: 13px; margin: 0"
+              >Undelivered messages are purged. This cannot be undone. Deletion is refused while a
+              Worker version binds or consumes the queue, or another queue uses it as its
+              dead-letter queue.</p
+            >
+            <p
+              v-if="producerWorkers.length || consumerWorkers.length"
+              class="q-err"
+              style="margin: 0"
+              >In use by
+              {{
+                [...producerWorkers, ...consumerWorkers]
+                  .map((w) => w.name)
+                  .filter((n, i, a) => a.indexOf(n) === i)
+                  .join(', ')
+              }}.</p
+            >
+            <label>
+              <span class="muted"
+                >Type <span class="mono">{{ queue.name }}</span> to confirm</span
+              >
+              <input
+                v-model="deleteConfirmText"
+                class="inp mono"
+                aria-label="Confirm queue name"
+                autocomplete="off"
+              />
+            </label>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="confirmDelete = false">Cancel</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">Delete queue</UiButton>
+              <UiButton
+                type="submit"
+                variant="primary"
+                style="background: var(--err)"
+                :disabled="action.pending.value || deleteConfirmText !== queue.name"
+                >Delete queue</UiButton
+              >
             </div>
-          </div>
-    </UiDialog>
-    </Teleport>
+          </form>
+        </UiDialog>
+      </Teleport>
     </template>
     <UiSkeletonPage v-else-if="!loadError" :tiles="3" />
-  </div></template>
+  </div>
+</template>
+
+<style scoped>
+.q-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+.q-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.q-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+.q-nr {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--t3, var(--t2));
+}
+.q-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.q-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+.q-h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.q-empty {
+  margin: 0;
+  font-size: 12.5px;
+}
+.q-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.q-consumer {
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.q-dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 8px 0 0;
+  font-size: 12.5px;
+}
+.q-dl dt {
+  color: var(--t2);
+}
+.q-dl dd {
+  margin: 0;
+}
+.q-link {
+  color: var(--link);
+}
+.q-sep {
+  border-top: 1px solid var(--b1);
+  margin: 16px 0 12px;
+}
+.q-body {
+  margin: 8px 0;
+  padding: 10px;
+  background: var(--s1);
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+}
+.q-hint {
+  margin: -4px 0 0;
+  font-size: 12px;
+  color: var(--t2);
+}
+.q-err {
+  color: var(--err);
+  font-size: 12.5px;
+}
+.q-warn {
+  color: var(--warn, var(--err));
+}
+</style>

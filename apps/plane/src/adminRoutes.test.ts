@@ -486,6 +486,13 @@ maybe('management API edges', () => {
     })
     expect(db.status).toBe(201)
     const databaseId = db.body.data.database.database_id as string
+    // Bound-worker listing: empty for an unbound database, 404 for unknown ids.
+    const dbWorkers = await call(app, 'GET', `${base}/d1/databases/${databaseId}/workers`)
+    expect(dbWorkers.status).toBe(200)
+    expect(dbWorkers.body.data.workers).toEqual([])
+    expect((await call(app, 'GET', `${base}/d1/databases/${'a'.repeat(26)}/workers`)).status).toBe(
+      404
+    )
     // expiresAt feeds to_timestamp() — absurd values must be a 400 at the
     // boundary, not a Postgres range-error 500.
     expect(
@@ -1329,8 +1336,14 @@ maybe('management API edges', () => {
       status: 'PENDING',
     })
 
-    // The console treats a missing snapshot as "not reported yet", not an error.
-    expect((await call(app, 'GET', `${pageBase}/do-alarms`)).status).toBe(404)
+    // A known cell without a snapshot answers an empty one; an unknown cell is a 404.
+    const empty = await call(app, 'GET', `${pageBase}/do-alarms`)
+    expect(empty.status).toBe(200)
+    expect(empty.body.data).toEqual({
+      updatedAt: null,
+      snapshot: { entries: [], unknown: [], truncated: [], observed: [] },
+    })
+    expect((await call(app, 'GET', '/api/v1/cells/no-such-cell/do-alarms')).status).toBe(404)
 
     const snapshot = {
       entries: [

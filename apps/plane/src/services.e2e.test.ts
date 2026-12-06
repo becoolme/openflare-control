@@ -1543,6 +1543,16 @@ maybe('service resource API e2e', () => {
     })
     expect(protectedDeploy.status).toBe(201)
     expect((await call('DELETE', `${base}/d1/databases/${protectedDbId}`)).status).toBe(409)
+    const boundToDb = await call('GET', `${base}/d1/databases/${protectedDbId}/workers`)
+    expect(boundToDb.status).toBe(200)
+    expect(boundToDb.body.data.workers).toEqual([
+      expect.objectContaining({
+        name: lifecycleWorker,
+        teamId: lifecycleTeam,
+        active: false, // deployed with activate: false
+        bindingNames: ['DB'],
+      }),
+    ])
     expect((await call('DELETE', `${base}/queues/${protectedQueueId}`)).status).toBe(409)
     expect((await call('DELETE', `${base}/queues/${protectedDlqId}`)).status).toBe(409)
 

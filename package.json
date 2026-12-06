@@ -3,6 +3,7 @@
   "private": true,
   "packageManager": "pnpm@9.15.3",
   "scripts": {
+    "prepare": "husky",
     "build": "pnpm -r run build",
     "typecheck": "pnpm --filter openflare-control build && pnpm -r run typecheck",
     "test": "pnpm -r run test",
@@ -29,6 +30,8 @@
     "eslint": "^9.15.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-prettier": "^5.2.1",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.3",
     "prettier": "^3.3.3",
     "publint": "^0.3.25",
     "smol-toml": "^1.9.1",
@@ -37,6 +40,10 @@
     "yaml": "^2.9.1"
   },
   "type": "module",
+  "lint-staged": {
+    "*.{js,mjs,cjs,ts,mts,cts}": "eslint --fix --no-warn-ignored",
+    "*": "prettier --write --ignore-unknown"
+  },
   "pnpm": {
     "overrides": {
       "cross-spawn": "7.1.1",

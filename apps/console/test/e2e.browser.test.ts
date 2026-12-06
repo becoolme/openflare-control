@@ -842,10 +842,10 @@ maybe('console browser e2e (real chromium clicks)', () => {
     const page = await openPage('/queues/' + name + '?id=' + id)
     try {
       const section = page.getByRole('region', { name: 'Resource history' })
-      await section.getByText(/Last sample.*321/).waitFor()
+      await section.locator('.rh-head').getByText('321', { exact: true }).waitFor()
       await section.getByLabel('History period').selectOption('1h')
       await section.getByLabel('History metric').selectOption('visible')
-      await section.getByText(/Last sample.*UTC · 0$/).waitFor()
+      await section.locator('.rh-head').getByText('0', { exact: true }).waitFor()
       await section.getByText('Samples', { exact: true }).click()
       expect(
         await section.getByRole('cell', { name: 'No sample', exact: true }).count()
@@ -2232,7 +2232,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await new Promise((r) => setTimeout(r, 250))
     }
     expect(submittedPut).toBe(true)
-    await waitText(page, '.toast.err', /write PENDING: op did not complete \(no cell\?\)/i, 20_000)
+    await waitText(page, '.toast', /write submitted — still running on the cell/i, 20_000)
     await page.close()
   }, 60_000)
 

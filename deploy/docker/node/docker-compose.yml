@@ -22,7 +22,7 @@ x-vrt-cell: &vrt-cell
 services:
   vrt-host:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.9.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.10.1}
     entrypoint: ['/usr/local/bin/vrt-host', '--config', '/etc/vrt/vrt-host.toml']
     environment:
       VRT_CACHE_PURGE_TOKEN: ${VRT_CACHE_PURGE_TOKEN:?set VRT_CACHE_PURGE_TOKEN}
@@ -51,7 +51,7 @@ services:
 
   cell-controller:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.9.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.10.1}
     # Shares vrt-host's netns: [[pods]].readyz is loopback-only and the
     # delivery dir is on the shared run volume.
     network_mode: 'service:vrt-host'
@@ -76,7 +76,7 @@ services:
 
   vrt-provider:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.9.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.10.1}
     entrypoint: ['/usr/local/bin/vrt-provider', '--config', '/etc/vrt/vrt-provider.toml']
     network_mode: 'service:vrt-host'
     environment:
@@ -99,7 +99,7 @@ services:
 
   vrt-sql:
     <<: *vrt-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.9.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.10.1}
     entrypoint: ['/usr/local/bin/vrt-sql', '--config', '/etc/vrt/vrt-sql.toml']
     volumes:
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/vrt:ro
