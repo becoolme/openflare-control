@@ -692,6 +692,19 @@ export function serializeBinding(
       // means a corrupted or hand-built record.
       if (resourceId !== 'browser') throw invalid('bindings.browser')
       return { type: 'browser', name }
+    case 'AI': {
+      // CF Workers AI: pure capability — the upstream inference
+      // provider and its credentials are operator-level cell
+      // configuration, so the wire carries name + grant only.
+      // `resourceId` is the constant sentinel minted by the adapter;
+      // anything else means a corrupted or hand-built record.
+      if (resourceId !== 'ai') throw invalid('bindings.ai')
+      return {
+        type: 'ai',
+        name,
+        permissions: { read: binding.permissionRead, write: binding.permissionWrite },
+      }
+    }
     case 'CONTAINER_SERVICE': {
       // Same-tenant / same-network resolution is checked in build() where
       // the tenant's serving containers are known.
