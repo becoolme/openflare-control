@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, resourceId, rows } from './context.js'
 import { lockGitDeploymentForArtifactAccess, type GitDeploymentStatus } from '../gitDeployments.js'
 import { gitWorkerScope } from './gitBuildEnvironment.js'
@@ -52,7 +52,7 @@ export function registerGitStageLogs(app: Hono, deps: AdminDeps) {
       `select 1 from plane_git_deployments where deployment_id=$1 and cell_id=$2 and team_id=$3 and worker_name=$4`,
       [id, params.cellId, params.teamId, params.name]
     )
-    if (!job) throw new VrtControlError(404, 'Git deployment not found')
+    if (!job) throw new OfControlError(404, 'Git deployment not found')
     return id
   }
   app.get(path, async (c) => {
@@ -75,7 +75,7 @@ export function registerGitStageLogs(app: Hono, deps: AdminDeps) {
         parse(stages, c.req.param('stage')),
       ]
     )
-    if (!log) throw new VrtControlError(404, 'Stage log not available')
+    if (!log) throw new OfControlError(404, 'Stage log not available')
     return c.json({ data: { log } })
   })
   app.put('/api/internal/git-deploy/jobs/:jobId/logs/:stage', async (c) => {
@@ -83,9 +83,9 @@ export function registerGitStageLogs(app: Hono, deps: AdminDeps) {
     const stage = parse(stages, c.req.param('stage'))
     const data = parse(bodySchema, await readJson(c, 2 * captureBytes + 16384))
     if (Buffer.byteLength(data.stdout) + Buffer.byteLength(data.stderr) > captureBytes)
-      throw new VrtControlError(413, 'Stage log exceeds 4 MiB')
+      throw new OfControlError(413, 'Stage log exceeds 4 MiB')
     if (data.stdout.includes('\0') || data.stderr.includes('\0'))
-      throw new VrtControlError(400, 'Invalid log text')
+      throw new OfControlError(400, 'Invalid log text')
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
@@ -94,7 +94,7 @@ export function registerGitStageLogs(app: Hono, deps: AdminDeps) {
         action: 'record logs for',
       })
       if (Number(job.attempt_count) !== data.attempt)
-        throw new VrtControlError(409, 'Stale runner attempt')
+        throw new OfControlError(409, 'Stale runner attempt')
       const written = await client.query(
         `insert into plane_git_stage_logs(deployment_id,attempt,stage,stdout,stderr,truncated)
         values ($1,$2,$3,$4,$5,$6) on conflict(deployment_id,attempt,stage) do nothing returning stage`,
@@ -105,7 +105,7 @@ export function registerGitStageLogs(app: Hono, deps: AdminDeps) {
           'select 1 from plane_git_stage_logs where deployment_id=$1 and attempt=$2 and stage=$3 and stdout=$4 and stderr=$5 and truncated=$6',
           [id, data.attempt, stage, data.stdout, data.stderr, data.truncated]
         )
-        if (!same.rowCount) throw new VrtControlError(409, 'Stage output already recorded')
+        if (!same.rowCount) throw new OfControlError(409, 'Stage output already recorded')
       }
       await client.query('commit')
       return c.json({ data: { stage, attempt: data.attempt } })

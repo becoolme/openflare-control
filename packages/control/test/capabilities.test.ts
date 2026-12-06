@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   missingCapabilities,
   requiredCapabilities,
-  VRT_CELL_CAPABILITY_KEYS,
-  type VrtCapabilityNeeds,
+  OF_CELL_CAPABILITY_KEYS,
+  type OfCapabilityNeeds,
 } from '../src/index.js'
 
-const needs = (over: Partial<VrtCapabilityNeeds> = {}): VrtCapabilityNeeds => ({
+const needs = (over: Partial<OfCapabilityNeeds> = {}): OfCapabilityNeeds => ({
   cronCount: 0,
   bindingTypes: [],
   queueConsumerCount: 0,
@@ -52,11 +52,11 @@ describe('capability requirements', () => {
   })
 
   it('keeps the ACK/derived key list as the single source', () => {
-    expect(VRT_CELL_CAPABILITY_KEYS).toContain('serviceProps')
-    expect(VRT_CELL_CAPABILITY_KEYS).toContain('queueDeliveryDelay')
-    expect(VRT_CELL_CAPABILITY_KEYS).toContain('workerLoader')
-    expect(VRT_CELL_CAPABILITY_KEYS).toContain('quotas')
-    expect(VRT_CELL_CAPABILITY_KEYS).toContain('quotasOutboundConnections')
+    expect(OF_CELL_CAPABILITY_KEYS).toContain('serviceProps')
+    expect(OF_CELL_CAPABILITY_KEYS).toContain('queueDeliveryDelay')
+    expect(OF_CELL_CAPABILITY_KEYS).toContain('workerLoader')
+    expect(OF_CELL_CAPABILITY_KEYS).toContain('quotas')
+    expect(OF_CELL_CAPABILITY_KEYS).toContain('quotasOutboundConnections')
     // Newer runtime bits are accepted so an older control plane never
     // rejects a healthy cell's ACK.
     for (const key of [
@@ -78,7 +78,7 @@ describe('capability requirements', () => {
       'containerMaxInstances',
       'containerRegistryCredentials',
     ]) {
-      expect(VRT_CELL_CAPABILITY_KEYS).toContain(key)
+      expect(OF_CELL_CAPABILITY_KEYS).toContain(key)
     }
   })
 

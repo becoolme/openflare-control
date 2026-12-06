@@ -1,6 +1,7 @@
 import { loadConfig } from './lib/config.mjs'
 import {
   ARTIFACT_JOB_ID,
+  checksumSidecarName,
   checkAgeRecipients,
   executeBackup,
   sweepRetention,
@@ -81,17 +82,25 @@ async function executeOne(job) {
       uploads = await Promise.all(
         destinations.map(async (dest) => {
           try {
+            const s3Target = {
+              endpoint: dest.endpoint,
+              bucket: dest.bucket,
+              accessKey: dest.accessKey,
+              secretKey: dest.secretKey,
+              region: dest.region,
+              prefix: dest.prefix,
+            }
             const uploaded = await uploadToS3(
-              {
-                endpoint: dest.endpoint,
-                bucket: dest.bucket,
-                accessKey: dest.accessKey,
-                secretKey: dest.secretKey,
-                region: dest.region,
-                prefix: dest.prefix,
-              },
+              s3Target,
               `${config.backupDir}/${artifact.file}`,
               artifact.file
+            )
+            // The checksum sidecar travels with the offsite copy so a restore
+            // from the bucket can verify the archive before decrypting it.
+            await uploadToS3(
+              s3Target,
+              `${config.backupDir}/${checksumSidecarName(artifact.file)}`,
+              checksumSidecarName(artifact.file)
             )
             console.log(
               `[backup-runner] job ${job.id}: uploaded to '${dest.name}' s3://${dest.bucket}/${uploaded.key}`

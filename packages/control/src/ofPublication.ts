@@ -6,7 +6,7 @@
  * Cell byte budget (T11/F1): the whole cell shares one
  * `SNAPSHOT_MAX_BYTES` envelope. A mutation that would overflow it must
  * not kill every tenant — on REQUEST paths the offending request is
- * rejected (413 VRT_CELL_BUDGET_EXCEEDED, whole tx rolls back including
+ * rejected (413 OF_CELL_BUDGET_EXCEEDED, whole tx rolls back including
  * the reserved revision); on system paths (renewal/republish) the most
  * recently changed tenants are evicted deterministically until the
  * envelope fits. Each tenant also has a share cap (budget/divisor) so a
@@ -14,29 +14,29 @@
  * rejected; on system paths the over-cap tenant is evicted.
  */
 import { canonicalControlPlaneSnapshotV2 } from './canonicalSnapshot.js'
-import { VrtControlError } from './errors.js'
+import { OfControlError } from './errors.js'
 import { noopControlLogger, type ControlLogger } from './logging.js'
 import {
   buildComputeDesiredPayload,
   computeDesiredKind,
   computeDesiredScope,
-  type VrtCellWorkerView,
+  type OfCellWorkerView,
 } from './computeDesired.js'
 import {
   signSnapshotProtocolEnvelope,
   SNAPSHOT_MAX_BYTES,
   type SnapshotSigningContext,
 } from './snapshotSigner.js'
-import { vrtPublicationNeedsRenewal } from './vrtRenewalDue.js'
-import type { VrtStandaloneState } from './domainTypes.js'
-import type { VrtCellTx, VrtStorePublication, VrtStorePublicationDetail } from './vrtStorePort.js'
+import { ofPublicationNeedsRenewal } from './ofRenewalDue.js'
+import type { OfStandaloneState } from './domainTypes.js'
+import type { OfCellTx, OfStorePublication, OfStorePublicationDetail } from './ofStorePort.js'
 
 /** Default tenant share: one team may occupy at most 1/8 of the cell
- * envelope budget. Overridable via `vrt_runtime.tenantShareDivisor`. */
-export const VRT_DEFAULT_TENANT_SHARE_DIVISOR = 8
+ * envelope budget. Overridable via `of_runtime.tenantShareDivisor`. */
+export const OF_DEFAULT_TENANT_SHARE_DIVISOR = 8
 
 export interface CellPublicationResult {
-  readonly publication: VrtStorePublication
+  readonly publication: OfStorePublication
   /** Workers excluded from the payload (poisoned state, capacity tail, or
    * tenant-level budget eviction). Callers log + count these; if the
    * request's target worker appears here the request itself must fail. */
@@ -59,19 +59,19 @@ export interface CellPublicationResult {
  * calls this — it exists to refresh `expiresAt`.
  */
 export async function publicationCoversDesired(
-  tx: VrtCellTx,
+  tx: OfCellTx,
   previous: Pick<
-    VrtStorePublicationDetail,
+    OfStorePublicationDetail,
     'revision' | 'envelope' | 'ackStatus' | 'issuedAt' | 'expiresAt'
   >,
   now: Date
 ): Promise<boolean> {
   if (!['PENDING', 'ACKED', 'APPLIED'].includes(previous.ackStatus)) return false
-  if (vrtPublicationNeedsRenewal(previous, now)) return false
+  if (ofPublicationNeedsRenewal(previous, now)) return false
   const stored = (previous.envelope as { payload?: unknown } | null)?.payload
   if (stored === undefined || stored === null) return false
   try {
-    const view = (await tx.cellView()) as readonly VrtCellWorkerView[]
+    const view = (await tx.cellView()) as readonly OfCellWorkerView[]
     const deletions = await tx.pendingDoTombstones(now)
     const flagshipApps = await tx.flagshipApps()
     const standalone = await tx.standaloneState?.(now)
@@ -108,7 +108,7 @@ function tenantShareBytes(
 
 /** Deterministic eviction order for a tenant: most recent change wins
  * exclusion; ties break on the larger share, then tenantId desc. */
-function tenantRecency(workers: readonly VrtCellWorkerView[], tenantId: string): number {
+function tenantRecency(workers: readonly OfCellWorkerView[], tenantId: string): number {
   return Math.max(
     0,
     ...workers
@@ -125,7 +125,7 @@ function tenantRecency(workers: readonly VrtCellWorkerView[], tenantId: string):
  */
 export function tenantsOverShareCap(
   cellId: string,
-  view: readonly VrtCellWorkerView[],
+  view: readonly OfCellWorkerView[],
   tenantShareDivisor: number,
   flagshipApps: readonly { tenantId: string; appId: string; config: string }[] = []
 ): string[] {
@@ -145,10 +145,7 @@ export function tenantsOverShareCap(
 
 /** Drop evicted tenants' standalone state (tombstones are kept: they only
  * ever release resources and must keep riding until they age out). */
-function withoutTenants(
-  state: VrtStandaloneState,
-  evicted: ReadonlySet<string>
-): VrtStandaloneState {
+function withoutTenants(state: OfStandaloneState, evicted: ReadonlySet<string>): OfStandaloneState {
   if (evicted.size === 0) return state
   const networkIds = new Set(
     state.networks.filter((n) => evicted.has(n.tenantId)).map((n) => n.networkId)
@@ -164,7 +161,7 @@ function withoutTenants(
 }
 
 export async function signAndRecordCellPublication(
-  tx: VrtCellTx,
+  tx: OfCellTx,
   args: {
     revision: number
     cause: string
@@ -186,10 +183,10 @@ export async function signAndRecordCellPublication(
 ): Promise<CellPublicationResult> {
   const log = args.logger ?? noopControlLogger
   const shareCap = Math.floor(
-    SNAPSHOT_MAX_BYTES / Math.max(2, args.tenantShareDivisor ?? VRT_DEFAULT_TENANT_SHARE_DIVISOR)
+    SNAPSHOT_MAX_BYTES / Math.max(2, args.tenantShareDivisor ?? OF_DEFAULT_TENANT_SHARE_DIVISOR)
   )
   const evicted = new Set<string>()
-  let view = (await tx.cellView()) as readonly VrtCellWorkerView[]
+  let view = (await tx.cellView()) as readonly OfCellWorkerView[]
   // RV-R53.1: signed DO deletion tombstones ride EVERY publication
   // until they age out — fetched once (they are constant across the
   // eviction rebuild loop, which only shrinks `view`). Expiry inside
@@ -237,10 +234,10 @@ export async function signAndRecordCellPublication(
       const overCap = [...shares.entries()].filter(([, b]) => b > shareCap).map(([t]) => t)
       if (overCap.length > 0) {
         if (args.requestTeamId && overCap.includes(args.requestTeamId)) {
-          throw new VrtControlError(
+          throw new OfControlError(
             413,
             `team share of the cell envelope exceeds the ${shareCap}-byte tenant cap`,
-            'VRT_CELL_BUDGET_EXCEEDED'
+            'OF_CELL_BUDGET_EXCEEDED'
           )
         }
         for (const t of overCap) evicted.add(t)
@@ -294,10 +291,10 @@ export async function signAndRecordCellPublication(
         })
       const victim = candidates[0]
       if (victim === undefined) {
-        throw new VrtControlError(
+        throw new OfControlError(
           413,
           'cell envelope exceeds the 512 KiB snapshot budget',
-          'VRT_CELL_BUDGET_EXCEEDED'
+          'OF_CELL_BUDGET_EXCEEDED'
         )
       }
       evicted.add(victim)

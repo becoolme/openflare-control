@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { validRuntimeModuleName } from './gitDeploymentArtifacts'
 
-// Mirrors vrt-config valid_module_name (openflare shared/vrt-bundle-boundary-vectors.json).
+// Mirrors of-config valid_module_name (openflare shared/of-bundle-boundary-vectors.json).
 describe('validRuntimeModuleName', () => {
   it('accepts dots inside a segment (Nuxt catch-all route chunks)', () => {
     for (const ok of [

@@ -1,5 +1,5 @@
 import type { Hono } from 'hono'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, rows } from './context.js'
 
 export function registerDoAlarmService(app: Hono, deps: AdminDeps): void {
@@ -14,7 +14,7 @@ export function registerDoAlarmService(app: Hono, deps: AdminDeps): void {
       // A known cell that has not pushed a snapshot yet answers an empty one
       // (`updatedAt: null`); only an unknown cell is a 404.
       const [known] = await rows(deps, 'select 1 from plane_cells where cell_id=$1', [cell])
-      if (!known) throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
+      if (!known) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
       return c.json({
         data: {
           updatedAt: null,

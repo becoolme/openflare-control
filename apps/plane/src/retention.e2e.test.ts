@@ -75,7 +75,7 @@ maybe('retention e2e', () => {
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
     // Logs (old + fresh).
     for (const seq of [1, 2]) {
-      await call('POST', `/api/internal/clusters/${cell}/vrt/logs`, {
+      await call('POST', `/api/internal/clusters/${cell}/of/logs`, {
         podId: 'p',
         bootId: 'b',
         records: [
@@ -103,7 +103,7 @@ maybe('retention e2e', () => {
       seq: number
     }[]
     // Mark the first DONE; leave the second PENDING; third fresh.
-    await call('POST', `/api/internal/clusters/${cell}/vrt/d1-ops/ack`, {
+    await call('POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
       acks: [{ seq: ops[0]!.seq, status: 'DONE' }],
     })
     // One expired PENDING D1 op and one expired PENDING cell op: they can

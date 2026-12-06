@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdir, readdir, stat, writeFile, rm, unlink } from 'node:fs/promises'
+import { mkdir, readdir, rename, stat, writeFile, rm, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -40,6 +40,14 @@ export function artifactName(kind, jobId, now = new Date(), { encrypted = false 
   const ts = now.toISOString().replace(/[:.]/g, '-')
   return `openflare-backup-${ts}-${kind}-${jobId}.tar.gz${encrypted ? '.age' : ''}`
 }
+
+/**
+ * Integrity sidecar written next to every artifact: `<artifact>.sha256` in
+ * `sha256sum` format, so `sha256sum -c` works from the backup dir and
+ * scripts/restore.sh refuses a mismatching archive before decrypting it.
+ */
+export const checksumSidecarName = (file) => `${file}.sha256`
+export const checksumSidecarContent = (file, sha256) => `${sha256}  ${file}\n`
 
 /** Every artifact the runner may have written, encrypted or not. */
 export const ARTIFACT_FILE = /^openflare-backup-.*\.tar\.gz(?:\.age)?$/
@@ -141,6 +149,7 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
   await mkdir(work, { recursive: true, mode: 0o700 })
   const started = new Date()
   let tmpPath = null
+  let sidecarPath = null
   try {
     // 1. database dump — custom format, the restore-flexible one. pg_dump
     //    connects over TCP with the same credentials the plane uses; the
@@ -213,7 +222,13 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     }
     const bytes = (await stat(tmpPath)).size
     const sha256 = await sha256File(tmpPath)
+    // Sidecar lands before the artifact (tmp + rename, like the artifact):
+    // a visible artifact always has its checksum next to it.
+    sidecarPath = join(config.backupDir, checksumSidecarName(file))
+    await writeFile(`${sidecarPath}.tmp`, checksumSidecarContent(file, sha256), { mode: 0o600 })
+    await rename(`${sidecarPath}.tmp`, sidecarPath)
     await run('mv', [tmpPath, finalPath])
+    sidecarPath = null
     await rm(work, { recursive: true, force: true })
     logger.log(
       `[backup-runner] job ${jobId}: artifact ${file} (${bytes} bytes${encrypted ? ', age-encrypted' : ', NOT encrypted'})`
@@ -224,6 +239,11 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     // A half-written <artifact>.tmp is invisible to retention (ARTIFACT_FILE
     // never matches it) and, unencrypted, holds every secret: drop it.
     if (tmpPath) await rm(tmpPath, { force: true }).catch(() => {})
+    // A sidecar whose artifact never landed describes nothing.
+    if (sidecarPath) {
+      await rm(sidecarPath, { force: true }).catch(() => {})
+      await rm(`${sidecarPath}.tmp`, { force: true }).catch(() => {})
+    }
     throw error
   }
 }
@@ -248,6 +268,7 @@ export async function sweepRetention({ backupDir, retentionCount, logger = conso
   const pruned = []
   for (const victim of artifacts.slice(retentionCount)) {
     await unlink(join(backupDir, victim.name))
+    await rm(join(backupDir, checksumSidecarName(victim.name)), { force: true })
     pruned.push(victim.name)
     logger.log(`[backup-runner] retention pruned ${victim.name}`)
   }
@@ -260,12 +281,19 @@ export async function sweepRetention({ backupDir, retentionCount, logger = conso
  * run. They are never valid artifacts and the staging dir holds plaintext
  * state (secrets), so this runs at startup as well as after every job —
  * a runner that keeps failing must not keep a plaintext copy around.
+ * Checksum sidecars whose artifact is gone (crash between the two renames)
+ * are dropped too.
  * Only safe while no job runs (the runner executes one job at a time).
  */
 export async function sweepStale({ backupDir, entries }) {
   for (const name of entries ?? (await readdir(backupDir))) {
     if (name.endsWith('.tmp') || name.startsWith('.work-')) {
       await rm(join(backupDir, name), { recursive: true, force: true }).catch(() => {})
+    } else if (name.endsWith('.sha256') && ARTIFACT_FILE.test(name.slice(0, -'.sha256'.length))) {
+      const artifact = await stat(join(backupDir, name.slice(0, -'.sha256'.length))).catch(
+        () => null
+      )
+      if (!artifact) await rm(join(backupDir, name), { force: true }).catch(() => {})
     }
   }
 }

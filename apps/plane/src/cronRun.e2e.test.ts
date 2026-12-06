@@ -167,7 +167,7 @@ maybe('cron run (manual trigger) API e2e', () => {
     expect(res.status).toBe(202)
     const opId = res.body.data.opId as string
 
-    const pull = await app.request(`/api/internal/clusters/${cell}/vrt/cell-ops`, {
+    const pull = await app.request(`/api/internal/clusters/${cell}/of/cell-ops`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
     expect(pull.status).toBe(200)
@@ -183,7 +183,7 @@ maybe('cron run (manual trigger) API e2e', () => {
     expect(typeof wire!.expiresAt).toBe('number')
 
     // the cell reports the terminal outcome; the unified op lookup surfaces it
-    const ack = await app.request(`/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const ack = await app.request(`/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       method: 'POST',
       headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
       body: JSON.stringify({

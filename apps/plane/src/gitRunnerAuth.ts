@@ -1,7 +1,7 @@
 /** Scoped bearer authentication for the trusted git-runner queue API. */
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Context } from 'hono'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { envSecret } from './envSecret.js'
 
 export interface GitRunnerAuthConfig {
@@ -52,5 +52,5 @@ export function requireGitRunner(c: Context, config: GitRunnerAuthConfig): GitRu
   } else if (config.adminToken && tokenEquals(got, config.adminToken)) {
     return 'ADMIN_FALLBACK'
   }
-  throw new VrtControlError(401, 'Invalid git runner token', 'VRT_GIT_RUNNER_UNAUTHORIZED')
+  throw new OfControlError(401, 'Invalid git runner token', 'OF_GIT_RUNNER_UNAUTHORIZED')
 }

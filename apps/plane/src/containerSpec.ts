@@ -11,14 +11,14 @@ import {
   CONTAINER_ENV_NAME_RE,
   CONTAINER_NAME_RE,
   CONTAINER_PORT_NAME_RE,
-  VRT_MAX_CONTAINER_ARGV,
-  VRT_MAX_CONTAINER_ARG_BYTES,
-  VRT_MAX_CONTAINER_ENV,
-  VRT_MAX_CONTAINER_ENV_VALUE_BYTES,
-  VRT_MAX_CONTAINER_PORTS,
-  VRT_MAX_CONTAINER_REPLICAS,
-  VRT_MAX_CONTAINER_VOLUMES,
-  VrtControlError,
+  OF_MAX_CONTAINER_ARGV,
+  OF_MAX_CONTAINER_ARG_BYTES,
+  OF_MAX_CONTAINER_ENV,
+  OF_MAX_CONTAINER_ENV_VALUE_BYTES,
+  OF_MAX_CONTAINER_PORTS,
+  OF_MAX_CONTAINER_REPLICAS,
+  OF_MAX_CONTAINER_VOLUMES,
+  OfControlError,
   validContainerImageDigestRef,
   validContainerInstanceSize,
   validContainerMountPath,
@@ -88,8 +88,8 @@ export interface ContainerSpec {
 }
 
 const argv = z
-  .array(z.string().max(VRT_MAX_CONTAINER_ARG_BYTES))
-  .max(VRT_MAX_CONTAINER_ARGV)
+  .array(z.string().max(OF_MAX_CONTAINER_ARG_BYTES))
+  .max(OF_MAX_CONTAINER_ARGV)
   .refine((items) => items.every((item) => !item.includes('\u0000')), 'NUL in argument')
 
 export const containerName = z.string().regex(CONTAINER_NAME_RE)
@@ -97,7 +97,7 @@ const portName = z.string().regex(CONTAINER_PORT_NAME_RE)
 export const envName = z.string().regex(CONTAINER_ENV_NAME_RE)
 export const envValue = z
   .string()
-  .refine((v) => Buffer.byteLength(v) <= VRT_MAX_CONTAINER_ENV_VALUE_BYTES, 'value too large')
+  .refine((v) => Buffer.byteLength(v) <= OF_MAX_CONTAINER_ENV_VALUE_BYTES, 'value too large')
 
 const imageRef = z
   .string()
@@ -171,12 +171,12 @@ const specFields = {
   imageCredentialRef: credentialRef.nullable().optional(),
   command: argv.nullable().optional(),
   args: argv.nullable().optional(),
-  env: z.array(envEntry).max(VRT_MAX_CONTAINER_ENV).optional(),
-  ports: z.array(port).min(1).max(VRT_MAX_CONTAINER_PORTS),
+  env: z.array(envEntry).max(OF_MAX_CONTAINER_ENV).optional(),
+  ports: z.array(port).min(1).max(OF_MAX_CONTAINER_PORTS),
   instance,
-  replicas: z.number().int().min(1).max(VRT_MAX_CONTAINER_REPLICAS).optional(),
+  replicas: z.number().int().min(1).max(OF_MAX_CONTAINER_REPLICAS).optional(),
   healthCheck: healthCheck.nullable().optional(),
-  volumes: z.array(volume).max(VRT_MAX_CONTAINER_VOLUMES).optional(),
+  volumes: z.array(volume).max(OF_MAX_CONTAINER_VOLUMES).optional(),
   restartPolicy: z.enum(['always', 'onFailure']).optional(),
   readonlyRootfs: z.boolean().optional(),
 }
@@ -193,7 +193,7 @@ export const createContainerInput = z
       .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
       .optional(),
     ...specFields,
-    secrets: z.array(secretEntry).max(VRT_MAX_CONTAINER_ENV).optional(),
+    secrets: z.array(secretEntry).max(OF_MAX_CONTAINER_ENV).optional(),
     domains: z.array(domainEntry).max(32).optional(),
     autoDomain: z.boolean().optional(),
   })
@@ -220,7 +220,7 @@ export const patchContainerInput = z
 export type PatchContainerInput = z.infer<typeof patchContainerInput>
 
 const invalid = (message: string): never => {
-  throw new VrtControlError(400, `Invalid request: ${message}`)
+  throw new OfControlError(400, `Invalid request: ${message}`)
 }
 
 export function resolveInstance(value: string | InstanceSize): {
@@ -261,7 +261,7 @@ export function assertContainerSpec(spec: SpecDraft, secretNames: Iterable<strin
     env.add(e.name)
   }
   for (const name of secretNames) if (env.has(name)) invalid(`'${name}' is both a var and a secret`)
-  if (env.size + [...secretNames].length > VRT_MAX_CONTAINER_ENV) invalid('too many env entries')
+  if (env.size + [...secretNames].length > OF_MAX_CONTAINER_ENV) invalid('too many env entries')
   const volumes = new Set<string>()
   const mounts = new Set<string>()
   for (const v of spec.volumes) {

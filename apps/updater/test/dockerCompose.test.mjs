@@ -55,18 +55,18 @@ test('the containers overlay implies the containers profile for compose validity
 
 test('active optional profiles are preserved', () => {
   assert.deepEqual(profilesForExistingServices(['updater', 'traefik', 'plane']), ['update', 'tls'])
-  assert.deepEqual(profilesForExistingServices(['updater', 'vrt-sql-follower']), [
+  assert.deepEqual(profilesForExistingServices(['updater', 'of-sql-follower']), [
     'update',
     'failover',
   ])
   assert.deepEqual(profilesForExistingServices(['git-runner']), ['gitdeploy'])
-  assert.deepEqual(profilesForExistingServices(['vrt-container-agent']), ['containers'])
+  assert.deepEqual(profilesForExistingServices(['of-container-agent']), ['containers'])
 })
 
 test('update services include base and existing optional services, never updater', () => {
   const selected = selectUpdateServices({
     baseServices: ['postgres', 'plane', 'console'],
-    targetServices: ['postgres', 'plane', 'console', 'updater', 'traefik', 'vrt-sql-follower'],
+    targetServices: ['postgres', 'plane', 'console', 'updater', 'traefik', 'of-sql-follower'],
     existingServices: ['updater', 'traefik'],
   })
   assert.deepEqual(selected, ['postgres', 'plane', 'console', 'traefik'])
@@ -74,8 +74,8 @@ test('update services include base and existing optional services, never updater
 
 test('pull services are only the OpenFlare release-train services being updated', () => {
   assert.deepEqual(
-    selectPullServices(['postgres', 'plane', 'console', 'vrt-host', 'redis', 'updater']),
-    ['plane', 'console', 'vrt-host']
+    selectPullServices(['postgres', 'plane', 'console', 'of-host', 'redis', 'updater']),
+    ['plane', 'console', 'of-host']
   )
 })
 
@@ -104,9 +104,9 @@ test('convergence requires running and healthy required services', () => {
 test('convergence treats only zero-exit one-shot init services as complete', () => {
   const rows = [
     { Service: 'cell-init', State: 'exited', Health: '', ExitCode: 0 },
-    { Service: 'vrt-host', State: 'running', Health: 'healthy' },
+    { Service: 'of-host', State: 'running', Health: 'healthy' },
   ]
-  const converged = convergenceState(rows, ['cell-init', 'vrt-host'], {
+  const converged = convergenceState(rows, ['cell-init', 'of-host'], {
     oneShotServices: ['cell-init'],
   })
   assert.equal(converged.done, true)
@@ -193,14 +193,14 @@ test('no-restart services complete on clean exit but still fail on non-zero exit
   )
   assert.deepEqual(restartable.failed, ['silo-init'])
 
-  // A no-restart long-running service (vrt-sql-follower shape) still
+  // A no-restart long-running service (of-sql-follower shape) still
   // converges primarily through running.
   assert.equal(
     convergenceState(
-      [{ Service: 'vrt-sql-follower', State: 'running', Health: '' }],
-      ['vrt-sql-follower'],
+      [{ Service: 'of-sql-follower', State: 'running', Health: '' }],
+      ['of-sql-follower'],
       {
-        noRestartServices: ['vrt-sql-follower'],
+        noRestartServices: ['of-sql-follower'],
       }
     ).done,
     true
@@ -234,21 +234,21 @@ test('compose model helpers extract images and completion dependency one-shots',
   const model = {
     services: {
       'cell-init': { image: 'example/openflare-plane:v1' },
-      'vrt-host': {
+      'of-host': {
         image: 'example/openflare-host:v1',
         depends_on: {
           'cell-init': { condition: 'service_completed_successfully', required: true },
         },
       },
-      'vrt-sql-follower': { image: 'example/openflare-sql:v1', restart: 'no' },
+      'of-sql-follower': { image: 'example/openflare-sql:v1', restart: 'no' },
     },
   }
-  assert.deepEqual(imagesForComposeServices(model, ['cell-init', 'vrt-host', 'cell-init']), [
+  assert.deepEqual(imagesForComposeServices(model, ['cell-init', 'of-host', 'cell-init']), [
     'example/openflare-plane:v1',
     'example/openflare-host:v1',
   ])
   assert.deepEqual(
-    oneShotServicesFromComposeModel(model, ['cell-init', 'vrt-host', 'vrt-sql-follower']),
+    oneShotServicesFromComposeModel(model, ['cell-init', 'of-host', 'of-sql-follower']),
     ['cell-init'],
     'restart=no alone does not make a long-running service a one-shot'
   )
@@ -293,7 +293,7 @@ test('imageTagFromReference extracts tags and ignores registry ports and digest 
 
 test('observeRunningVersions reports converged, mixed, unreadable and absent states honestly', async () => {
   const { observeRunningVersions } = await import('../lib/dockerCompose.mjs')
-  const trainServices = ['plane', 'console', 'vrt-host']
+  const trainServices = ['plane', 'console', 'of-host']
   const rowsFor = (services) =>
     JSON.stringify(
       services.map((service) => ({
@@ -313,10 +313,10 @@ test('observeRunningVersions reports converged, mixed, unreadable and absent sta
   }
 
   const converged = await observeRunningVersions({
-    ...harness(['plane', 'console', 'vrt-host'], {
+    ...harness(['plane', 'console', 'of-host'], {
       'id-plane': 'ghcr.io/becoolme/openflare-plane:v0.7.4',
       'id-console': 'ghcr.io/becoolme/openflare-console:v0.7.4',
-      'id-vrt-host': 'ghcr.io/becoolme/openflare-host:v0.7.4',
+      'id-of-host': 'ghcr.io/becoolme/openflare-host:v0.7.4',
     }),
     trainServices,
     timeoutMs: 1000,

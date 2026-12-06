@@ -29,7 +29,7 @@
     },
     {
       "key": "OPENFLARE_ACME_EMAIL",
-      "aliases": ["VRT_TLS_EMAIL"]
+      "aliases": ["OF_TLS_EMAIL"]
     },
     {
       "key": "OPENFLARE_ACME_CA_SERVER"
@@ -110,23 +110,23 @@
       "secret": true
     },
     {
-      "key": "VRT_CACHE_PURGE_TOKEN",
+      "key": "OF_CACHE_PURGE_TOKEN",
       "secret": true
     },
     {
-      "key": "VRT_R2_ACCESS_KEY",
+      "key": "OF_R2_ACCESS_KEY",
       "secret": true
     },
     {
-      "key": "VRT_R2_SECRET_KEY",
+      "key": "OF_R2_SECRET_KEY",
       "secret": true
     },
     {
-      "key": "VRT_R2_BINDING_ACCESS_KEY",
+      "key": "OF_R2_BINDING_ACCESS_KEY",
       "secret": true
     },
     {
-      "key": "VRT_R2_BINDING_SECRET_KEY",
+      "key": "OF_R2_BINDING_SECRET_KEY",
       "secret": true
     },
     {

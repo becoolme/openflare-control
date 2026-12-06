@@ -78,10 +78,10 @@ test('performScaleZeroSwitch persists intent, reconciles and recreates the cell 
   assert.notEqual(initIndex, -1)
   const chainIndex = executions.findIndex(
     (line) =>
-      line.includes('vrt-host') &&
+      line.includes('of-host') &&
       line.includes('cell-controller') &&
       line.includes('plane-loopback') &&
-      line.includes('vrt-provider')
+      line.includes('of-provider')
   )
   assert.notEqual(chainIndex, -1)
   assert.ok(initIndex < chainIndex)

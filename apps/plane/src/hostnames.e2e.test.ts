@@ -114,7 +114,7 @@ maybe('hostname API correctness', () => {
 
     const reserved = await createWorker(teamA, 'console')
     expect(reserved.status).toBe(400)
-    expect(reserved.body.error.code).toBe('VRT_WORKER_LABEL_RESERVED')
+    expect(reserved.body.error.code).toBe('OF_WORKER_LABEL_RESERVED')
     const orphan = await pool.query('select 1 from plane_workers where id=$1', [`${teamA}:console`])
     expect(orphan.rows).toEqual([])
 
@@ -122,7 +122,7 @@ maybe('hostname API correctness', () => {
       hostname: 'Console.Example.COM.',
     })
     expect(customReserved.status).toBe(400)
-    expect(customReserved.body.error.code).toBe('VRT_WORKER_LABEL_RESERVED')
+    expect(customReserved.body.error.code).toBe('OF_WORKER_LABEL_RESERVED')
   })
 
   it('allows only one concurrent same-name worker to claim the managed hostname', async () => {
@@ -130,7 +130,7 @@ maybe('hostname API correctness', () => {
     const results = await Promise.all([createWorker(teamA, name), createWorker(teamB, name)])
     expect(results.map((r) => r.status).sort()).toEqual([201, 409])
     const conflict = results.find((r) => r.status === 409)
-    expect(conflict?.body.error.code).toBe('VRT_HOSTNAME_TAKEN')
+    expect(conflict?.body.error.code).toBe('OF_HOSTNAME_TAKEN')
 
     const workers = await pool.query('select id from plane_workers where name=$1', [name])
     expect(workers.rows).toHaveLength(1)
@@ -160,7 +160,7 @@ maybe('hostname API correctness', () => {
     expect(results.map((r) => r.status).sort()).toEqual([201, 409])
     const created = results.find((r) => r.status === 201)
     expect(created?.body.data.hostname).toBe(canonical)
-    expect(results.find((r) => r.status === 409)?.body.error.code).toBe('VRT_HOSTNAME_TAKEN')
+    expect(results.find((r) => r.status === 409)?.body.error.code).toBe('OF_HOSTNAME_TAKEN')
     const rows = await pool.query('select hostname from plane_hostnames where hostname=$1', [
       canonical,
     ])

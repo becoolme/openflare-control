@@ -16,7 +16,7 @@
  */
 import { request as httpsRequest } from 'node:https'
 import { lookup as dnsLookup } from 'node:dns/promises'
-import { VrtControlError, validContainerImageDigestRef } from 'openflare-control'
+import { OfControlError, validContainerImageDigestRef } from 'openflare-control'
 import { createCimdPinnedLookup, type McpDnsLookup } from './mcp/oauth.js'
 
 /** A decrypted team registry credential (plane_registry_credentials). */
@@ -44,7 +44,7 @@ const DOCKER_HUB = 'registry-1.docker.io'
 
 export function parseImageReference(image: string): ParsedImage {
   const bad = () =>
-    new VrtControlError(422, `Invalid image reference '${image}'`, 'VRT_IMAGE_INVALID')
+    new OfControlError(422, `Invalid image reference '${image}'`, 'OF_IMAGE_INVALID')
   if (!image || image.length > 512 || /[\s"\\]/.test(image) || image.includes('://')) throw bad()
   let rest = image
   let reference = 'latest'
@@ -109,10 +109,10 @@ export function assertCredentialScope(image: string, credential: RegistryCredent
     identity.registry !== credential.registry ||
     !identity.repository.startsWith(credential.repositoryPrefix)
   )
-    throw new VrtControlError(
+    throw new OfControlError(
       422,
       `Image '${image}' is outside the registry credential's scope (${credential.registry}/${credential.repositoryPrefix})`,
-      'VRT_REGISTRY_CREDENTIAL_SCOPE'
+      'OF_REGISTRY_CREDENTIAL_SCOPE'
     )
 }
 
@@ -202,10 +202,10 @@ export function createImageDigestResolver(
         Buffer.from(`${credential.username}:${credential.password}`, 'utf8').toString('base64')
       : undefined
     const failure = (why: string) =>
-      new VrtControlError(
+      new OfControlError(
         422,
         `Could not resolve image '${image}' to a digest (${why}); pass an @sha256: digest`,
-        'VRT_IMAGE_UNRESOLVED'
+        'OF_IMAGE_UNRESOLVED'
       )
     const manifestUrl = new URL(
       `https://${parsed.registry}/v2/${parsed.repository}/manifests/${parsed.reference}`
@@ -268,7 +268,7 @@ export function createImageDigestResolver(
       if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw failure('registry returned no digest')
       return digestRef(image, digest)
     } catch (error) {
-      if (error instanceof VrtControlError) throw error
+      if (error instanceof OfControlError) throw error
       throw failure(error instanceof Error ? error.message : 'network error')
     }
   }

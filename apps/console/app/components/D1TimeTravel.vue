@@ -230,7 +230,7 @@ async function runTimeTravel(payload: TimeTravelPayload, timeoutMs: number): Pro
   return { phase: 'failed', error: op.error ?? `op ${op.status}` }
 }
 
-/** 409 VRT_D1_OPS_PENDING raced the gate: surface the same explanation the
+/** 409 OF_D1_OPS_PENDING raced the gate: surface the same explanation the
  *  gate shows instead of the raw plane code. */
 function opsPendingError(e: unknown): string {
   if (e instanceof ConsoleApiError && e.status === 409) {

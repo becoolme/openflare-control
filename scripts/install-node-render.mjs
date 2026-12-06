@@ -8,11 +8,11 @@
 //
 // Inputs arrive as environment variables (validated by install-node.sh
 // before this runs — fail-fast here is defense in depth, not the contract):
-//   VRT_CELL_ID VRT_SIGNING_KEY_ID VRT_SIGNING_PUBLIC_KEY
+//   OF_CELL_ID OF_SIGNING_KEY_ID OF_SIGNING_PUBLIC_KEY
 //   NODE_PLANE_URL            — https URL of the plane's internal API
 //   NODE_TRUSTED_CIDRS        — comma-separated proxy trust list
 //   OPENFLARE_CLOUDFLARE_EDGE_MODE / OPENFLARE_TRAEFIK_TRUSTED_IPS
-//   VRT_R2_BUCKET             — optional, default vrt-r2
+//   OF_R2_BUCKET             — optional, default of-r2
 //   NODE_TEMPLATE_DIR NODE_OUT_DIR
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
@@ -27,14 +27,14 @@ const env = (name, fallback) => {
   return value
 }
 
-const CELL = env('VRT_CELL_ID')
-const KEY_ID = env('VRT_SIGNING_KEY_ID')
-const PUBKEY = env('VRT_SIGNING_PUBLIC_KEY')
+const CELL = env('OF_CELL_ID')
+const KEY_ID = env('OF_SIGNING_KEY_ID')
+const PUBKEY = env('OF_SIGNING_PUBLIC_KEY')
 const PLANE_URL = env('NODE_PLANE_URL').replace(/\/+$/, '')
 const TRUSTED_CIDRS = env('NODE_TRUSTED_CIDRS')
 const EDGE_MODE = process.env.OPENFLARE_CLOUDFLARE_EDGE_MODE ?? 'dns-only'
 const CF_CIDRS = process.env.OPENFLARE_TRAEFIK_TRUSTED_IPS ?? ''
-const R2_BUCKET = process.env.VRT_R2_BUCKET ?? 'vrt-r2'
+const R2_BUCKET = process.env.OF_R2_BUCKET ?? 'of-r2'
 const TEMPLATE_DIR = env('NODE_TEMPLATE_DIR')
 const OUT_DIR = env('NODE_OUT_DIR')
 
@@ -49,9 +49,9 @@ if (!PLANE_URL.startsWith('https://')) {
 
 await mkdir(OUT_DIR, { recursive: true })
 
-for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
+for (const name of ['of-host', 'of-provider', 'of-sql', 'cell-controller']) {
   let t = await readFile(`${TEMPLATE_DIR}/${name}.toml`, 'utf8')
-  if (name === 'vrt-host') {
+  if (name === 'of-host') {
     t = renderClientIpTemplate(t, {
       edgeMode: EDGE_MODE,
       trustedProxyCidr: TRUSTED_CIDRS,

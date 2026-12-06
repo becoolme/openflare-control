@@ -188,7 +188,7 @@ async function submitToggleDrain() {
           >
             <p class="dlg-hint">
               One <span class="mono">host:port</span> per line — the addresses the edge router dials
-              for tenant traffic (this node's vrt-host ingress). Bracketed IPv6 is allowed.
+              for tenant traffic (this node's of-host ingress). Bracketed IPv6 is allowed.
               Clear all lines to take the cell out of the edge.
             </p>
             <textarea

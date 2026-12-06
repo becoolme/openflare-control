@@ -1,8 +1,8 @@
 /**
  * Standalone container runtime status (containers-unified-design §4.7).
  *
- * The cell's `vrt-container-runner` writes `status.json`; cell-controller
- * relays it to `POST /api/internal/clusters/:clusterId/vrt/containers/status`
+ * The cell's `of-container-runner` writes `status.json`; cell-controller
+ * relays it to `POST /api/internal/clusters/:clusterId/of/containers/status`
  * whenever it changes (plus a heartbeat). Each push is the runner's FULL view
  * of the cell, so ingest replaces per-cell state: a container or instance that
  * is absent from the push no longer runs there.

@@ -616,7 +616,7 @@ test('resolve plane errors propagate typed when not cancellation-caused', async 
   try {
     const fixture = await writeArtifactFixture(dirs.artifactDir)
     const planeError = new PlaneApiError(409, 'plane request rejected: secret does not exist', {
-      planeCode: 'VRT_GIT_DEPLOYMENT_SECRET_MISSING',
+      planeCode: 'OF_GIT_DEPLOYMENT_SECRET_MISSING',
       step: 'resolve',
     })
     const plane = planePipelineMock({ resolveError: planeError })
@@ -982,7 +982,7 @@ test('platform error markers are definitive proof of non-reachability and fail h
       count += 1
       return new Response('upstream dns error', {
         status: 502,
-        headers: { 'x-vrt-error': 'worker_hostname_unavailable' },
+        headers: { 'x-of-error': 'worker_hostname_unavailable' },
       })
     },
     probeWindowMs: 5,

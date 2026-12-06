@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
 
 const name = z
@@ -37,12 +37,12 @@ export function resolveBuildEnvironment(
           ? previous.find((old) => old.name === entry.name && old.secret)?.value
           : undefined)
       if (value === undefined)
-        throw new VrtControlError(400, 'A value is required for each new build variable')
+        throw new OfControlError(400, 'A value is required for each new build variable')
       return { name: entry.name, secret: entry.secret, value }
     })
     .sort((a, b) => (a.name < b.name ? -1 : 1))
   if (Buffer.byteLength(JSON.stringify(items)) > 64 * 1024)
-    throw new VrtControlError(400, 'Build environment exceeds 64 KiB')
+    throw new OfControlError(400, 'Build environment exceeds 64 KiB')
   return items
 }
 

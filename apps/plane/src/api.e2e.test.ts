@@ -133,7 +133,7 @@ maybe('management API e2e', () => {
     expect(temp.payload.writeTest).toBe(true)
     expect(JSON.stringify(temp.payload)).not.toContain(credentials.secretAccessKey)
     expect((await call('GET', root + '?teamId=' + owner)).body.data.buckets).toHaveLength(0)
-    await call('POST', '/api/internal/clusters/' + cell + '/vrt/cell-ops/ack', {
+    await call('POST', '/api/internal/clusters/' + cell + '/of/cell-ops/ack', {
       acks: [
         {
           seq: Number(temp.seq),
@@ -155,7 +155,7 @@ maybe('management API e2e', () => {
     expect((await create(name + '-b', { ...backend, prefix: backend.prefix + 'b/' })).status).toBe(
       409
     )
-    const path = '/api/internal/clusters/' + cell + '/vrt/r2-mounts/'
+    const path = '/api/internal/clusters/' + cell + '/of/r2-mounts/'
     const resolve = (key: string, team = owner) => call('GET', path + key + '?team=' + team)
     expect((await resolve(id)).status).toBe(404)
     expect(
@@ -176,7 +176,7 @@ maybe('management API e2e', () => {
       credentials.secretAccessKey
     )
     const ack = async (seq: string, reachable: boolean) =>
-      call('POST', '/api/internal/clusters/' + cell + '/vrt/cell-ops/ack', {
+      call('POST', '/api/internal/clusters/' + cell + '/of/cell-ops/ack', {
         acks: [
           {
             seq: Number(seq),
@@ -220,7 +220,7 @@ maybe('management API e2e', () => {
         rows: [op],
       } = await pool.query('select seq from plane_cell_ops where id=$1', [request.body.data.opId])
       expect((await resolve(id)).status).toBe(404)
-      await call('POST', '/api/internal/clusters/' + cell + '/vrt/cell-ops/ack', {
+      await call('POST', '/api/internal/clusters/' + cell + '/of/cell-ops/ack', {
         acks: [{ seq: Number(op.seq), status: 'DONE', result: { emptyUploads } }],
       })
     }
@@ -271,7 +271,7 @@ maybe('management API e2e', () => {
     const workerId = team + ':commit-order'
     const blocker = await pool.connect()
     const push = (seq: number) =>
-      call('POST', '/api/internal/clusters/' + cell + '/vrt/logs', {
+      call('POST', '/api/internal/clusters/' + cell + '/of/logs', {
         records: [{ workerId, seq, tsMs: 42 }],
       })
     const timeline = '/api/v1/cells/' + cell + '/logs?workerId=' + workerId
@@ -324,7 +324,7 @@ maybe('management API e2e', () => {
         tsMs: 9000 - seq,
         message: podId + '-' + seq,
       }))
-      return call('POST', '/api/internal/clusters/' + cell + '/vrt/logs', {
+      return call('POST', '/api/internal/clusters/' + cell + '/of/logs', {
         podId,
         bootId: podId,
         records: [null, ...records],
@@ -471,7 +471,7 @@ maybe('management API e2e', () => {
     const published = await call('POST', `${base}/publish`, { cause: 'E2E' })
     expect(published.status).toBe(201)
     const revision = published.body.data.revision as number
-    const desired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     expect(desired.status).toBe(200)
@@ -490,7 +490,7 @@ maybe('management API e2e', () => {
     }
     expect(envelope.payload.tenants[0]!.tenantId).toBe(team)
     expect(envelope.payload.tenants[0]!.workers[0]!.workerId).toBe(`${team}:${worker}`)
-    const render = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    const render = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: auth,
     })
     const inputs = (await render.json()) as {
@@ -514,7 +514,7 @@ maybe('management API e2e', () => {
     }
     const ack = await call(
       'POST',
-      `/api/internal/clusters/${cell}/vrt/desired/ack`,
+      `/api/internal/clusters/${cell}/of/desired/ack`,
       {
         revision,
         payloadDigest: publication.payloadDigest,
@@ -546,14 +546,14 @@ maybe('management API e2e', () => {
       payload: { sql: 'create table if not exists t(v int)' },
     })
     expect(d1.status).toBe(201)
-    const pulled = await app.request(`/api/internal/clusters/${cell}/vrt/d1-ops`, {
+    const pulled = await app.request(`/api/internal/clusters/${cell}/of/d1-ops`, {
       headers: auth,
     })
     const ops = (await pulled.json()) as { data: { ops: { seq: number; databaseId: string }[] } }
     expect(ops.data.ops[0]!.databaseId).toBe(databaseId)
     const ackD1 = await call(
       'POST',
-      `/api/internal/clusters/${cell}/vrt/d1-ops/ack`,
+      `/api/internal/clusters/${cell}/of/d1-ops/ack`,
       { acks: [{ seq: ops.data.ops[0]!.seq, status: 'DONE', result: { ok: true } }] },
       json
     )
@@ -567,7 +567,7 @@ maybe('management API e2e', () => {
       payload: { workflow: 'wf', instanceId: 'i-1' },
     })
     expect(cellOp.status).toBe(201)
-    const cellPulled = await app.request(`/api/internal/clusters/${cell}/vrt/cell-ops`, {
+    const cellPulled = await app.request(`/api/internal/clusters/${cell}/of/cell-ops`, {
       headers: auth,
     })
     const cellOps = (await cellPulled.json()) as {
@@ -578,7 +578,7 @@ maybe('management API e2e', () => {
       (
         await call(
           'POST',
-          `/api/internal/clusters/${cell}/vrt/cell-ops/ack`,
+          `/api/internal/clusters/${cell}/of/cell-ops/ack`,
           { acks: [{ seq: cellOps.data.ops[0]!.seq, status: 'DONE' }] },
           json
         )
@@ -588,7 +588,7 @@ maybe('management API e2e', () => {
     // log ingest + query
     const logs = await call(
       'POST',
-      `/api/internal/clusters/${cell}/vrt/logs`,
+      `/api/internal/clusters/${cell}/of/logs`,
       {
         podId: 'pod-1',
         bootId: 'boot-1',

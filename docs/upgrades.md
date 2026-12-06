@@ -263,31 +263,31 @@ The fixed sequence is:
    file;
 3. run `scripts/all-in-one-reconcile.mjs` for the same release;
 4. run one-shot `cell-init` in the foreground, which re-renders
-   `vrt-host.toml` from `OPENFLARE_SCALE_TO_ZERO` and
+   `of-host.toml` from `OPENFLARE_SCALE_TO_ZERO` and
    `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` and fails the job before any runtime
    restart if rendering fails;
-5. recreate `vrt-host`, `cell-controller`, `vrt-provider` and, outside the
+5. recreate `of-host`, `cell-controller`, `of-provider` and, outside the
    Containers host-network overlay, `plane-loopback`.
 
 The last step is a tenant-traffic interruption window. If the job fails after
 the env write, the job record is authoritative about the incomplete
 convergence: the stored intent may differ from the still-running runtime until
 the operator repairs and retries. Remote worker nodes are outside this v1
-control boundary because their `vrt-host.toml` is node-local.
+control boundary because their `of-host.toml` is node-local.
 
 ## The upgrade state machine
 
 | step        | what happens                                                                                                                                                                                                                                                                                         | service impact                                                              |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `preflight` | docker-in-docker path translation, external env/config validation, git cleanliness, tag fetch, active profile detection, target manifest preflight, target release digest-evidence download, rollback digest evidence (pulling a missing pull-only evidence image such as git-builder when required) | none                                                                        |
-| `backup`    | `pg_dump` of the plane database into the `updater-state` volume                                                                                                                                                                                                                                      | none                                                                        |
+| `backup`    | `pg_dump` of the plane database into the `updater-state` volume, streamed through age when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set                                                                                                                                                                  | none                                                                        |
 | `checkout`  | git checkout of the target release tag — compose file, templates and manifest move together                                                                                                                                                                                                          | none                                                                        |
 | `env`       | only `OPENFLARE_IMAGE_TAG` pinned in the external env file atomically                                                                                                                                                                                                                                | none                                                                        |
 | `reconcile` | release reconcile hook runs when present; env tag and required config are revalidated                                                                                                                                                                                                                | none                                                                        |
 | `plan`      | compute the reconciliation set: base + already-active optional services, never the updater itself                                                                                                                                                                                                    | none                                                                        |
 | `pull`      | pull only the OpenFlare release-train images, then fail closed unless post-pull digests match the target release asset (third-party images are never blindly upgraded)                                                                                                                               | none                                                                        |
 | `control`   | recreate **plane alone**, gate on healthy                                                                                                                                                                                                                                                            | management API only — **tenants unaffected**                                |
-| `runtime`   | recreate the vrt-* chain, gate on healthy                                                                                                                                                                                                                                                            | **tenant traffic interruption window** (seconds — images are already local) |
+| `runtime`   | recreate the of-* chain, gate on healthy                                                                                                                                                                                                                                                             | **tenant traffic interruption window** (seconds — images are already local) |
 | `console`   | recreate console, gate on healthy                                                                                                                                                                                                                                                                    | management UI only                                                          |
 | `verify`    | confirm configured version                                                                                                                                                                                                                                                                           | none                                                                        |
 | —           | updater self-refresh via a detached helper container                                                                                                                                                                                                                                                 | updater only                                                                |
@@ -566,12 +566,12 @@ path rather than copying commands blindly.
 
 Updaters before `v0.10.1` could not upgrade a Containers-enabled all-in-one:
 their first service-discovery Compose query cleared `COMPOSE_PROFILES`, while
-`docker-compose.all-in-one.containers.yml` makes the always-active `vrt-host`
-depend on the profile-gated `vrt-container-agent`. Compose therefore failed
+`docker-compose.all-in-one.containers.yml` makes the always-active `of-host`
+depend on the profile-gated `of-container-agent`. Compose therefore failed
 before discovery with:
 
 ```text
-service "vrt-host" depends on undefined service "vrt-container-agent": invalid compose project
+service "of-host" depends on undefined service "of-container-agent": invalid compose project
 ```
 
 That failure happens before backup, checkout, env mutation, pull or recreate,
@@ -781,8 +781,19 @@ docker compose \
 ```
 
 The database backup lives in the `updater-state` volume as
-`<job-id>-postgres.sql`; restore it only into a consistent database of the
-matching version.
+`<job-id>-postgres.sql.age` when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set
+(the same public recipients that seal backup-runner artifacts), or as a
+plaintext `<job-id>-postgres.sql` (mode 0600) when it is not. Restore it only
+into a consistent database of the matching version. An encrypted dump needs
+the offline identity:
+
+```sh
+age -d -i openflare-backup.agekey <job-id>-postgres.sql.age \
+  | docker compose ... exec -T postgres psql -U of of_plane
+```
+
+The updater never needs that identity: automatic rollback restores images,
+the checkout and the env pin, and never reads the dump.
 
 **Manual update without the panel** (or for unsupported deployments):
 fetch tags, inspect the target release's
@@ -811,7 +822,7 @@ real Docker — no mocks for the machinery under test:
   version, exact external env pinning, unrelated env preservation, mode
   `0600`, no checkout `.env`, the pg_dump marker row, and updater
   self-refresh;
-- scenario 2 upgrades to `v1.2.0` whose vrt-host image crashes on boot, and
+- scenario 2 upgrades to `v1.2.0` whose of-host image crashes on boot, and
   asserts: job `FAILED` at runtime, automatic rollback restoring `v1.1.0`
   content/health/env pin, and rollback reconcile restoring generated state;
 - scenario 3 makes `v1.3.0` declare a missing required env key and config

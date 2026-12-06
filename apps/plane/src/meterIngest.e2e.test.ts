@@ -64,7 +64,7 @@ maybe('meter ingest e2e', () => {
   const suffix = RUN
   const cell = `meter-${suffix}`
   const json = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
-  const path = `/api/internal/clusters/${cell}/vrt/meter/batch`
+  const path = `/api/internal/clusters/${cell}/of/meter/batch`
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
@@ -244,7 +244,7 @@ maybe('meter ingest e2e', () => {
         requests,
         subrequests: { kv: 3, d1: 2 },
       })
-      const res = await app.request(`/api/internal/clusters/${where}/vrt/meter/batch`, {
+      const res = await app.request(`/api/internal/clusters/${where}/of/meter/batch`, {
         method: 'POST',
         headers: json,
         body: JSON.stringify(b),
@@ -295,7 +295,7 @@ maybe('meter ingest e2e', () => {
       ],
     }
     const pushCpu = async () => {
-      const r = await app.request(`/api/internal/clusters/${cell}/vrt/metrics`, {
+      const r = await app.request(`/api/internal/clusters/${cell}/of/metrics`, {
         method: 'POST',
         headers: json,
         body: JSON.stringify(cpuReport),
@@ -409,7 +409,7 @@ maybe('meter ingest e2e', () => {
       b.windowStart = new Date(ms).toISOString()
       b.windowEnd = new Date(ms + lengthMs).toISOString()
       b.entries = workers.map((workerId) => ({ ...batch(0).entries[0]!, workerId, requests: 7 }))
-      const res = await app.request(`/api/internal/clusters/${where}/vrt/meter/batch`, {
+      const res = await app.request(`/api/internal/clusters/${where}/of/meter/batch`, {
         method: 'POST',
         headers: { ...json, authorization: 'Bearer ' + token },
         body: JSON.stringify(b),
@@ -436,7 +436,7 @@ maybe('meter ingest e2e', () => {
       rejected: 1,
     })
     // A cell token never vouches for another cell: the URL decides the cell.
-    const crossToken = await app.request(`/api/internal/clusters/${owner}/vrt/meter/batch`, {
+    const crossToken = await app.request(`/api/internal/clusters/${owner}/of/meter/batch`, {
       method: 'POST',
       headers: { ...json, authorization: 'Bearer ' + INTRUDER_TOKEN },
       body: JSON.stringify(batch(++seq)),

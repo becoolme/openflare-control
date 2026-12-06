@@ -134,7 +134,7 @@ maybe('cache purge', () => {
         .rows
       expect(row.payload).toEqual({ tenantId: team, ...want })
       // Ack the op so the next case starts from a clean queue.
-      const ack = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+      const ack = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
         acks: [{ seq: op.seq, status: 'DONE', result: { purged: 3, pods: 2 } }],
       })
       expect(ack.body.data.acked).toBe(1)

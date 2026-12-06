@@ -1,5 +1,5 @@
 /**
- * BundleStore port — content-addressed object storage for VRT version
+ * BundleStore port — content-addressed object storage for OF version
  * bundles and asset objects.
  *
  * Portable: implementations live on the consumer side (S3 on the
@@ -8,13 +8,13 @@
  * re-verifies content before use and fails closed at the edge.
  */
 
-/** Object key prefix for VRT bundles — the full key is
+/** Object key prefix for OF bundles — the full key is
  * `bundleKeyFor(digest)`; only this route family may read by key. */
-export const VRT_BUNDLE_KEY_PREFIX = 'workers/v1/bundles/'
+export const OF_BUNDLE_KEY_PREFIX = 'workers/v1/bundles/'
 
 /** Bundle object key for a manifest digest (strict 64-hex caller). */
 export function bundleKeyFor(digest: string): string {
-  return `${VRT_BUNDLE_KEY_PREFIX}${digest}`
+  return `${OF_BUNDLE_KEY_PREFIX}${digest}`
 }
 
 /** Streamed bundle object returned by `BundleStore.get`. */

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, rows, workerId } from './context.js'
 
 declare module 'hono' {
@@ -37,7 +37,7 @@ export async function authorizeWorkerToken(
       where t.token_hash=$1 and t.revoked_at is null and t.expires_at>now()`,
     [tokenHash(token)]
   )
-  if (!grant) throw new VrtControlError(401, 'Invalid management token')
+  if (!grant) throw new OfControlError(401, 'Invalid management token')
   const url = new URL(c.req.url)
   const cell = '/api/v1/cells/' + grant.cell_id
   const worker = cell + '/teams/' + grant.team_id + '/workers/' + grant.name
@@ -54,7 +54,7 @@ export async function authorizeWorkerToken(
     if (path === worker + '/deployment-state') scope = 'code:deploy'
   } else if (c.req.method === 'POST' && path === worker + '/deploy-source') scope = 'code:deploy'
   if (!scope || !grant.scopes.includes(scope))
-    throw new VrtControlError(403, 'Worker token does not grant this operation')
+    throw new OfControlError(403, 'Worker token does not grant this operation')
   c.set('workerToken', { id: grant.id, workerId: grant.worker_id })
 }
 
@@ -68,7 +68,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
       'select active_version_id from plane_workers where id=$1 and cluster_id=$2',
       [id, cell]
     )
-    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    if (!worker) throw new OfControlError(404, 'Worker not found')
     return { cell, id, activeVersionId: worker.active_version_id }
   }
   app.get(base + '/deployment-state', async (c) => {
@@ -81,7 +81,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
         'select ack_status as "ackStatus", published_by_id as "publishedById" from plane_publications where cell_id=$1 and worker_id=$2 and revision=$3',
         [cell, id, rev]
       )
-      if (!row) throw new VrtControlError(404, 'Worker publication not found')
+      if (!row) throw new OfControlError(404, 'Worker publication not found')
       publication = { revision: rev, ...row }
     }
     return c.json({ data: { workerId: id, activeVersionId, publication } })
@@ -108,7 +108,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     if (Date.parse(body.expiresAt) <= Date.now())
-      throw new VrtControlError(400, 'Expiry must be in the future')
+      throw new OfControlError(400, 'Expiry must be in the future')
     const token = 'ofw_' + randomBytes(32).toString('hex')
     const [record] = await rows(
       deps,
@@ -116,7 +116,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
       select id,$2,$3,$4,$5,cluster_id from plane_workers where id=$1 and cluster_id=$6 returning ${publicColumns}`,
       [id, body.label, [...new Set(body.scopes)], tokenHash(token), body.expiresAt, cell]
     )
-    if (!record) throw new VrtControlError(404, 'Worker not found')
+    if (!record) throw new OfControlError(404, 'Worker not found')
     return c.json({ data: { token, record } }, 201)
   })
   app.delete(base + '/api-tokens/:tokenId', async (c) => {
@@ -127,7 +127,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
       `update plane_worker_tokens set revoked_at=coalesce(revoked_at,now()) where worker_id=$1 and id=$2 returning ${publicColumns}`,
       [id, tokenId]
     )
-    if (!record) throw new VrtControlError(404, 'Token not found')
+    if (!record) throw new OfControlError(404, 'Token not found')
     return c.json({ data: { record } })
   })
 }

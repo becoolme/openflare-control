@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { parse } from 'smol-toml'
 
-const script = new URL('../vrt-k8s-check.mjs', import.meta.url).pathname
+const script = new URL('../of-k8s-check.mjs', import.meta.url).pathname
 const overlay = 'deploy/k8s/overlays/example'
 
 function run(args) {
@@ -42,8 +42,8 @@ test('a missing overlay fails closed', { skip: !hasOpenflare && 'OPENFLARE_DIR u
 })
 
 const hostConfigs = [
-  'deploy/k8s/base/config/vrt-host.toml',
-  'deploy/k8s/overlays/example/config/vrt-host.toml',
+  'deploy/k8s/base/config/of-host.toml',
+  'deploy/k8s/overlays/example/config/of-host.toml',
 ]
 
 test('shipped cells enable scale-to-zero with detached WebSocket sessions', () => {

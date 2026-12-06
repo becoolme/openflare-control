@@ -160,7 +160,7 @@ export function parseEndpoint(endpoint) {
  *   (multi-endpoint failover is a documented later milestone);
  * - exact route hit but the cell has no registered endpoints -> 'unwired',
  *   a distinct 503: the worker exists but cannot be reached at all;
- * - no route -> the fallback cell, so vrt-host itself produces the correct
+ * - no route -> the fallback cell, so of-host itself produces the correct
  *   unknown/expired-worker answer instead of the edge inventing one.
  */
 /**

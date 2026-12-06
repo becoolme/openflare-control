@@ -30,7 +30,7 @@ test('CLI build stage fetches exactly the pinned commit and proves the artifact 
   assert.match(buildOf, /does not match pin/)
   assert.match(buildOf, /cargo build --release --locked --manifest-path of-bundler\/Cargo\.toml/)
   assert.match(buildOf, /OF_EMBED_BUNDLER=/)
-  assert.match(buildOf, /cargo build --release --locked -p vrt-local --bin of/)
+  assert.match(buildOf, /cargo build --release --locked -p of-local --bin of/)
   assert.match(buildOf, /of build[\\\s]+--format openflare-artifact/)
   assert.match(buildOf, /of artifact verify --json --/)
   assert.doesNotMatch(buildOf, /latest|download\.github|releases\/download/)

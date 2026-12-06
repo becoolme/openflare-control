@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { domainToASCII } from 'node:url'
 import type { PoolClient } from 'pg'
-import { VrtControlError, type VrtStoreHostname } from 'openflare-control'
+import { SNAPSHOT_MAX_TTL_MS, OfControlError, type OfStoreHostname } from 'openflare-control'
 import { formatHostnameMigrationIssues, inspectHostnameMigration } from './hostnameMigration.js'
 
 /** Infrastructure labels reserved by default under the worker base domain. */
@@ -30,8 +30,8 @@ export const DEFAULT_RESERVED_WORKER_LABELS = [
   'hooks',
 ] as const
 
-function invalidHostname(message: string, errorCode = 'VRT_HOSTNAME_INVALID'): never {
-  throw new VrtControlError(400, message, errorCode)
+function invalidHostname(message: string, errorCode = 'OF_HOSTNAME_INVALID'): never {
+  throw new OfControlError(400, message, errorCode)
 }
 
 function normalizeDnsName(value: string, subject: string): string {
@@ -127,7 +127,7 @@ export function normalizeReservedWorkerLabels(labels: Iterable<string>): readonl
     if (label.includes('.')) {
       invalidHostname(
         'reserved worker labels must be single DNS labels',
-        'VRT_RESERVED_WORKER_LABEL_INVALID'
+        'OF_RESERVED_WORKER_LABEL_INVALID'
       )
     }
     if (!seen.has(label)) {
@@ -149,7 +149,7 @@ export function parseReservedWorkerLabels(value: string | undefined): readonly s
   if (parts.length === 0 || parts.some((part) => part.length === 0)) {
     invalidHostname(
       'PLANE_RESERVED_WORKER_LABELS must be a comma-separated list of DNS labels',
-      'VRT_RESERVED_WORKER_LABEL_INVALID'
+      'OF_RESERVED_WORKER_LABEL_INVALID'
     )
   }
   return normalizeReservedWorkerLabels(parts)
@@ -166,10 +166,10 @@ export function assertNotReservedLabel(
   }
   const reserved = new Set(normalizeReservedWorkerLabels(reservedLabels))
   if (reserved.has(normalized)) {
-    throw new VrtControlError(
+    throw new OfControlError(
       400,
       `worker label "${normalized}" is reserved`,
-      'VRT_WORKER_LABEL_RESERVED'
+      'OF_WORKER_LABEL_RESERVED'
     )
   }
 }
@@ -241,16 +241,60 @@ export interface ClaimHostnameInput {
   /** Port name a container hostname routes to. */
   readonly containerPort?: string
   readonly hostname: string
-  readonly kind?: VrtStoreHostname['kind']
-  readonly status?: VrtStoreHostname['status']
+  readonly kind?: OfStoreHostname['kind']
+  readonly status?: OfStoreHostname['status']
 }
 
-export interface HostnameClaim extends VrtStoreHostname {
+export interface HostnameClaim extends OfStoreHostname {
   readonly created: boolean
 }
 
-const hostnameTaken = (): VrtControlError =>
-  new VrtControlError(409, 'Hostname already claimed', 'VRT_HOSTNAME_TAKEN')
+const hostnameTaken = (): OfControlError =>
+  new OfControlError(409, 'Hostname already claimed', 'OF_HOSTNAME_TAKEN')
+
+/**
+ * How long a released routable hostname stays reserved for the team that
+ * released it. It equals the signed-snapshot protocol maximum: a cell that
+ * never pulls the publication removing the route still stops serving it once
+ * its last snapshot expires, so after this window no cell can route the name
+ * to the old owner. See docs/security/domain-lifecycle.md.
+ */
+export const HOSTNAME_RELEASE_COOLDOWN_MS = SNAPSHOT_MAX_TTL_MS
+
+const hostnameCoolingDown = (): OfControlError =>
+  new OfControlError(
+    409,
+    'Hostname was recently released by another team and is reserved until every cell has dropped the old route',
+    'OF_HOSTNAME_COOLDOWN'
+  )
+
+/**
+ * Refuse a directly-routable claim of a hostname another team released
+ * within the cooldown. The releasing team may reclaim at once — unless the
+ * claimant's team row was created after the release, i.e. a deleted team id
+ * was recreated, which is a different tenant under the same id.
+ */
+async function assertReleaseCooldownClear(
+  client: PoolClient,
+  hostname: string,
+  claimantTeam: string | null
+): Promise<void> {
+  const release = (
+    await client.query(
+      `select r.team_id,
+              (t.team_id is not null and t.created_at > r.released_at) as team_recreated
+         from plane_hostname_releases r
+         left join plane_teams t on t.team_id = r.team_id
+        where r.hostname = $1
+          and r.released_at > now() - make_interval(secs => $2)`,
+      [hostname, HOSTNAME_RELEASE_COOLDOWN_MS / 1000]
+    )
+  ).rows[0] as { team_id: string | null; team_recreated: boolean } | undefined
+  if (!release) return
+  const sameTeam =
+    claimantTeam !== null && release.team_id === claimantTeam && !release.team_recreated
+  if (!sameTeam) throw hostnameCoolingDown()
+}
 
 /**
  * Fail-closed write gate for hostname uniqueness migration state.
@@ -291,12 +335,12 @@ export async function assertHostnameWritesSafe(client: PoolClient): Promise<void
     plan.invalidRows.length === 0 &&
     plan.updates.length === 0
   if (!clean) {
-    throw new VrtControlError(
+    throw new OfControlError(
       503,
       `hostname writes are disabled until the hostname uniqueness migration completes: ` +
         `${formatHostnameMigrationIssues(plan)}; ` +
         'run `node dist/migrateHostnames.js --apply` after resolving duplicates/invalid rows',
-      'VRT_HOSTNAME_MIGRATION_REQUIRED'
+      'OF_HOSTNAME_MIGRATION_REQUIRED'
     )
   }
   hostnameWritesVerifiedClean = true
@@ -353,8 +397,8 @@ export async function claimHostname(
     container_id: string | null
     container_port: string | null
     expired?: boolean
-    status: VrtStoreHostname['status']
-    kind: VrtStoreHostname['kind']
+    status: OfStoreHostname['status']
+    kind: OfStoreHostname['kind']
   }[]
 
   const expired = claims.filter((row) => row.expired)
@@ -389,8 +433,8 @@ export async function claimHostname(
         | {
             id: string
             hostname: string
-            status: VrtStoreHostname['status']
-            kind: VrtStoreHostname['kind']
+            status: OfStoreHostname['status']
+            kind: OfStoreHostname['kind']
           }
         | undefined
       if (updated) return { ...updated, created: false }
@@ -404,21 +448,48 @@ export async function claimHostname(
     }
   }
 
+  // The owning team is resolved inside the claiming transaction (a worker
+  // created in the same transaction is visible) and stored on the row, so the
+  // release trigger still knows it after an ON DELETE CASCADE.
+  const claimantTeam =
+    ((
+      await client.query(
+        `select coalesce(
+           (select team_id from plane_workers where id=$1),
+           (select team_id from plane_containers where container_id=$2)
+         ) as team_id`,
+        [ownerWorker, ownerContainer]
+      )
+    ).rows[0]?.team_id as string | null | undefined) ?? null
+  // A claim that routes without a DNS proof must not take over a name another
+  // team released while some cell may still serve the old snapshot. A
+  // PENDING custom claim is fine: it routes only after TXT verification.
+  if (status === 'VERIFIED') await assertReleaseCooldownClear(client, hostname, claimantTeam)
+
   const id = randomUUID()
   try {
     const inserted = (
       await client.query(
         `insert into plane_hostnames
-           (id, hostname, worker_id, container_id, container_port, status, kind)
-         values ($1,$2,$3,$4,$5,$6,$7)
+           (id, hostname, worker_id, container_id, container_port, status, kind, team_id)
+         values ($1,$2,$3,$4,$5,$6,$7,$8)
          returning id, hostname, status, kind`,
-        [id, hostname, ownerWorker, ownerContainer, input.containerPort ?? null, status, kind]
+        [
+          id,
+          hostname,
+          ownerWorker,
+          ownerContainer,
+          input.containerPort ?? null,
+          status,
+          kind,
+          claimantTeam,
+        ]
       )
     ).rows[0] as {
       id: string
       hostname: string
-      status: VrtStoreHostname['status']
-      kind: VrtStoreHostname['kind']
+      status: OfStoreHostname['status']
+      kind: OfStoreHostname['kind']
     }
     return { ...inserted, created: true }
   } catch (error) {

@@ -23,45 +23,46 @@ import {
   parseHyperdriveResourceId,
 } from './hyperdriveCodec.js'
 import { WORKER_DO_CLASS_NAME_MAX_LEN } from './bindingName.js'
+import { OF_PG_RESOURCE_PREFIX } from './pgBindingConstants.js'
 import { assertWorkerCompatibility } from './workerCompatibility.js'
-import type { VrtStandaloneState } from './domainTypes.js'
+import type { OfStandaloneState } from './domainTypes.js'
 import {
   CONTAINER_PORT_NAME_RE,
   type ContainerDeletionDesired,
   type NetworkDesired,
   prepareStandaloneState,
   serializeStandaloneContainer,
-  VRT_MAX_STANDALONE_CONTAINERS_PER_TENANT,
+  OF_MAX_STANDALONE_CONTAINERS_PER_TENANT,
 } from './standaloneDesired.js'
 import {
   isLowerHex,
-  validVrtBindingName,
-  validVrtBucketName,
-  validVrtCronExpression,
-  validVrtHostname,
-  validVrtEmailAddress,
-  validVrtIdentifier,
-  validVrtServiceEntrypoint,
-  validVrtWorkerName,
-  VRT_MAX_BINDINGS_PER_WORKER,
+  validOfBindingName,
+  validOfBucketName,
+  validOfCronExpression,
+  validOfHostname,
+  validOfEmailAddress,
+  validOfIdentifier,
+  validOfServiceEntrypoint,
+  validOfWorkerName,
+  OF_MAX_BINDINGS_PER_WORKER,
   assertSecretsStoreBindings,
-  VRT_MAX_CRONS_PER_WORKER,
-  VRT_MAX_IDENTIFIER_LEN,
-  VRT_MAX_JSON_BINDING_BYTES,
-  VRT_MAX_OUTBOUND_CONNECTIONS,
-  VRT_MAX_REF_LEN,
-  VRT_MAX_ROUTES_PER_WORKER,
-  VRT_MAX_CPU_MS,
-  VRT_MAX_MEMORY_MB,
-  VRT_DEFAULT_CELL_MEMORY_BUDGET_MB,
-  VRT_MAX_CELL_MEMORY_BUDGET_MB,
-  VRT_TENANT_MAX_COMMIT_MB,
-  VRT_MAX_SUBREQUESTS,
-  VRT_MAX_TENANTS,
-  VRT_MAX_WORKERS_PER_TENANT,
-  VRT_MIN_CPU_MS,
-  VRT_MIN_MEMORY_MB,
-} from './vrtValidation.js'
+  OF_MAX_CRONS_PER_WORKER,
+  OF_MAX_IDENTIFIER_LEN,
+  OF_MAX_JSON_BINDING_BYTES,
+  OF_MAX_OUTBOUND_CONNECTIONS,
+  OF_MAX_REF_LEN,
+  OF_MAX_ROUTES_PER_WORKER,
+  OF_MAX_CPU_MS,
+  OF_MAX_MEMORY_MB,
+  OF_DEFAULT_CELL_MEMORY_BUDGET_MB,
+  OF_MAX_CELL_MEMORY_BUDGET_MB,
+  OF_TENANT_MAX_COMMIT_MB,
+  OF_MAX_SUBREQUESTS,
+  OF_MAX_TENANTS,
+  OF_MAX_WORKERS_PER_TENANT,
+  OF_MIN_CPU_MS,
+  OF_MIN_MEMORY_MB,
+} from './ofValidation.js'
 
 export const COMPUTE_DESIRED_SCHEMA_VERSION = 1
 export const computeDesiredKind = 'compute.desired' as const
@@ -69,10 +70,10 @@ export const computeDesiredScope = (cellId: string) => `cell:${cellId}`
 
 /** Cloudflare `services[].props` bound (Rust `MAX_SERVICE_PROPS_BYTES`) —
  * same 16 KiB cap as a `{"type":"json"}` literal binding. */
-export const VRT_MAX_SERVICE_PROPS_BYTES = 16 * 1024
+export const OF_MAX_SERVICE_PROPS_BYTES = 16 * 1024
 /** Cloudflare queue-level `delivery_delay` bound (Rust
  * `MAX_QUEUE_DELIVERY_DELAY_SECS`). */
-export const VRT_MAX_QUEUE_DELIVERY_DELAY_SECONDS = 86_400
+export const OF_MAX_QUEUE_DELIVERY_DELAY_SECONDS = 86_400
 
 import {
   MAX_WORKFLOWS_PER_WORKER,
@@ -81,30 +82,30 @@ import {
   WORKFLOW_NAME_RE,
 } from './workflowConstants.js'
 import {
-  VRT_DO_TOMBSTONE_MAX,
-  VRT_MAX_QUEUE_CONSUMERS_PER_WORKER,
-  type VrtBindingRecord,
-  type VrtCacheDesired,
-  type VrtCellWorkerView,
-  type VrtCronRecord,
-  type VrtDoClassView,
-  type VrtContainerView,
-  type VrtQueueConsumerView,
-  type VrtQuotasRecord,
-  type VrtWorkflowView,
+  OF_DO_TOMBSTONE_MAX,
+  OF_MAX_QUEUE_CONSUMERS_PER_WORKER,
+  type OfBindingRecord,
+  type OfCacheDesired,
+  type OfCellWorkerView,
+  type OfCronRecord,
+  type OfDoClassView,
+  type OfContainerView,
+  type OfQueueConsumerView,
+  type OfQuotasRecord,
+  type OfWorkflowView,
 } from './domainTypes.js'
 import { flagshipConfigIsValid } from './flagshipConfig.js'
 
 export type {
-  VrtBindingRecord,
-  VrtCellWorkerView,
-  VrtCronRecord,
-  VrtDoClassView,
-  VrtQueueConsumerView,
-  VrtQuotasRecord,
-  VrtWorkflowView,
+  OfBindingRecord,
+  OfCellWorkerView,
+  OfCronRecord,
+  OfDoClassView,
+  OfQueueConsumerView,
+  OfQuotasRecord,
+  OfWorkflowView,
 }
-export { VRT_MAX_QUEUE_CONSUMERS_PER_WORKER }
+export { OF_MAX_QUEUE_CONSUMERS_PER_WORKER }
 
 export interface ComputeDesiredPayload {
   readonly schemaVersion: 1
@@ -177,8 +178,8 @@ export interface WorkerDesired {
   }
   readonly bindings: readonly Record<string, unknown>[]
   readonly routes: readonly { readonly hostname: string }[]
-  readonly crons: readonly VrtCronRecord[]
-  readonly quotas: VrtQuotasRecord
+  readonly crons: readonly OfCronRecord[]
+  readonly quotas: OfQuotasRecord
   /** T37b: queue consumers (wire unit for timeouts is whole seconds —
    * see QueueConsumerDesired in snapshot-protocol). Empty for workers
    * that consume nothing. */
@@ -202,7 +203,7 @@ export interface WorkerDesired {
   readonly durableObjectClasses?: readonly Record<string, unknown>[]
   /** M2.2: container-enabled DO classes. Omitted when empty so old cells
    * keep accepting non-container snapshots. */
-  readonly containers?: readonly VrtContainerView[]
+  readonly containers?: readonly OfContainerView[]
   /** W2: declared workflows → engine-DO binding + durableObject
    * namespace in capnp. Optional: omitted when empty so old cells
    * (deny_unknown_fields) keep accepting non-workflow snapshots —
@@ -316,11 +317,11 @@ function invalid(detail: string): Error {
 /** M2.2: validate + canonicalize container declarations, mirroring the Rust
  * validator. Shared by deploy-time admission (plane) and publication. Each
  * container's `className` must name a declared SQLite-backed DO class. */
-export function normalizeVrtContainers(
-  input: readonly VrtContainerView[] | null | undefined,
+export function normalizeOfContainers(
+  input: readonly OfContainerView[] | null | undefined,
   declaredClassRows: ReadonlyMap<string, { readonly enableSql: boolean }>,
   fail: (detail: string) => Error = invalid
-): VrtContainerView[] {
+): OfContainerView[] {
   // M2.2: containers — same invariants as the Rust validator. The
   // signed wire carries immutable digest references only and never
   // carries Docker privileges, rollout policy, or sizing fields.
@@ -356,7 +357,7 @@ export function normalizeVrtContainers(
         if (
           c.imageCredentialRef !== undefined &&
           (typeof c.imageCredentialRef !== 'string' ||
-            !validVrtIdentifier(c.imageCredentialRef, 128))
+            !validOfIdentifier(c.imageCredentialRef, 128))
         ) {
           throw fail('containers.imageCredentialRef')
         }
@@ -412,7 +413,7 @@ export function normalizeVrtContainers(
           if (
             image.credentialRef !== undefined &&
             (typeof image.credentialRef !== 'string' ||
-              !validVrtIdentifier(image.credentialRef, 128))
+              !validOfIdentifier(image.credentialRef, 128))
           ) {
             throw fail('containers.namedImages.credentialRef')
           }
@@ -433,12 +434,12 @@ export function normalizeVrtContainers(
       }
     })
   if (containers.length > 32) throw fail('containers capacity')
-  return containers as VrtContainerView[]
+  return containers as OfContainerView[]
 }
 
 /** Exported for unit tests (binding → snapshot wire record). */
 export function serializeBinding(
-  binding: VrtBindingRecord,
+  binding: OfBindingRecord,
   selfWorkerId: string,
   assetsRouting: 'ASSETS_FIRST' | 'WORKER_FIRST' | null,
   assetsRunWorkerFirst: readonly string[],
@@ -447,13 +448,13 @@ export function serializeBinding(
   const { name, type, resourceId } = binding
   switch (type) {
     case 'VAR':
-      if (!validVrtIdentifier(resourceId, VRT_MAX_REF_LEN)) throw invalid('bindings.varRef')
+      if (!validOfIdentifier(resourceId, OF_MAX_REF_LEN)) throw invalid('bindings.varRef')
       return { type: 'var', name, varRef: resourceId }
     case 'SECRET':
-      if (!validVrtIdentifier(resourceId, VRT_MAX_REF_LEN)) throw invalid('bindings.secretRef')
+      if (!validOfIdentifier(resourceId, OF_MAX_REF_LEN)) throw invalid('bindings.secretRef')
       return { type: 'secret', name, secretRef: resourceId }
     case 'KV':
-      if (!validVrtIdentifier(resourceId)) throw invalid('bindings.namespaceId')
+      if (!validOfIdentifier(resourceId)) throw invalid('bindings.namespaceId')
       return {
         type: 'kv',
         name,
@@ -461,7 +462,7 @@ export function serializeBinding(
         permissions: { read: binding.permissionRead, write: binding.permissionWrite },
       }
     case 'R2':
-      if (!validVrtBucketName(resourceId)) throw invalid('bindings.bucket')
+      if (!validOfBucketName(resourceId)) throw invalid('bindings.bucket')
       return {
         type: 'r2',
         name,
@@ -520,7 +521,7 @@ export function serializeBinding(
           if (
             !Number.isInteger(binding.deliveryDelaySeconds) ||
             binding.deliveryDelaySeconds < 0 ||
-            binding.deliveryDelaySeconds > VRT_MAX_QUEUE_DELIVERY_DELAY_SECONDS
+            binding.deliveryDelaySeconds > OF_MAX_QUEUE_DELIVERY_DELAY_SECONDS
           ) {
             throw invalid('bindings.deliveryDelaySeconds')
           }
@@ -530,22 +531,24 @@ export function serializeBinding(
         return out
       }
     case 'PG': {
-      // P1: `vrtpg:<databaseTenantId>` — slug/endpoint/token arrive via
+      // P1: `ofpg:<databaseTenantId>` — slug/endpoint/token arrive via
       // render-inputs under `credentialRef`; desired carries references
       // only. New `credentialRef` field makes OLD cells fail closed
       // (deny_unknown_fields in snapshot-protocol).
-      const tenantId = resourceId.startsWith('vrtpg:') ? resourceId.slice(6) : ''
-      if (!validVrtIdentifier(tenantId)) throw invalid('bindings.databaseId')
+      const tenantId = resourceId.startsWith(OF_PG_RESOURCE_PREFIX)
+        ? resourceId.slice(OF_PG_RESOURCE_PREFIX.length)
+        : ''
+      if (!validOfIdentifier(tenantId)) throw invalid('bindings.databaseId')
       return {
         type: 'pg',
         name,
         databaseId: resourceId,
-        credentialRef: `vrtpgcred:${tenantId}`,
+        credentialRef: `ofpgcred:${tenantId}`,
         permissions: { read: binding.permissionRead, write: binding.permissionWrite },
       }
     }
     case 'HYPERDRIVE': {
-      // MIG-15: `vrthd:<databaseTenantId>` — credentials (incl. the TCP
+      // MIG-15: `ofhd:<databaseTenantId>` — credentials (incl. the TCP
       // login role) arrive via render-inputs under `credentialRef`;
       // desired carries references only. `syntheticHost` is the
       // platform-minted unresolvable name the worker-visible
@@ -553,9 +556,9 @@ export function serializeBinding(
       // the internal TCP target provider, so tenants can never supply
       // or select another binding's identity.
       const ref = parseHyperdriveResourceId(resourceId)
-      if (!ref || !validVrtIdentifier(ref.targetId)) throw invalid('bindings.databaseId')
+      if (!ref || !validOfIdentifier(ref.targetId)) throw invalid('bindings.databaseId')
       const bindingId = hyperdriveBindingId(ref.kind, ref.targetId, name)
-      const syntheticHost = `hd${createHash('sha256').update(bindingId).digest('hex').slice(0, 24)}.hyperdrive.vrt.internal`
+      const syntheticHost = `hd${createHash('sha256').update(bindingId).digest('hex').slice(0, 24)}.hyperdrive.of.internal`
       return {
         type: 'hyperdrive',
         name,
@@ -627,9 +630,7 @@ export function serializeBinding(
         ...allowedDest,
         ...(binding.allowedSenderAddresses ?? []),
       ]
-      if (
-        addresses.some((address) => typeof address !== 'string' || !validVrtEmailAddress(address))
-      )
+      if (addresses.some((address) => typeof address !== 'string' || !validOfEmailAddress(address)))
         throw invalid('bindings.address')
       return {
         type: 'sendEmail',
@@ -672,10 +673,10 @@ export function serializeBinding(
     case 'SECRETS_STORE': {
       const storeId = binding.storeId
       const secretName = binding.secretName
-      if (!storeId || !validVrtIdentifier(storeId)) throw invalid('bindings.storeId')
-      if (!secretName || !validVrtIdentifier(secretName)) throw invalid('bindings.secretName')
+      if (!storeId || !validOfIdentifier(storeId)) throw invalid('bindings.storeId')
+      if (!secretName || !validOfIdentifier(secretName)) throw invalid('bindings.secretName')
       const secretRef = `secrets-store:${storeId}:${secretName}`
-      if (!validVrtIdentifier(secretRef, VRT_MAX_REF_LEN)) throw invalid('bindings.secretRef')
+      if (!validOfIdentifier(secretRef, OF_MAX_REF_LEN)) throw invalid('bindings.secretRef')
       return { type: 'secretsStore', name, storeId, secretName, secretRef }
     }
     case 'IMAGES':
@@ -693,7 +694,7 @@ export function serializeBinding(
     case 'CONTAINER_SERVICE': {
       // Same-tenant / same-network resolution is checked in build() where
       // the tenant's serving containers are known.
-      if (!validVrtIdentifier(resourceId)) throw invalid('bindings.containerId')
+      if (!validOfIdentifier(resourceId)) throw invalid('bindings.containerId')
       if (binding.portName !== undefined && !CONTAINER_PORT_NAME_RE.test(binding.portName)) {
         throw invalid('bindings.portName')
       }
@@ -710,13 +711,13 @@ export function serializeBinding(
       // so default-export bindings keep their exact signed bytes.
       const out: Record<string, unknown> = { type: 'service', name, workerId: resourceId }
       if (binding.entrypoint != null) {
-        if (!validVrtServiceEntrypoint(binding.entrypoint)) throw invalid('bindings.entrypoint')
+        if (!validOfServiceEntrypoint(binding.entrypoint)) throw invalid('bindings.entrypoint')
         out.entrypoint = binding.entrypoint
       }
       if (binding.props != null) {
         // Canonical JSON text — re-validated at this trust boundary so a
         // corrupted row can never sign a non-object `ctx.props`.
-        if (Buffer.byteLength(binding.props) > VRT_MAX_SERVICE_PROPS_BYTES) {
+        if (Buffer.byteLength(binding.props) > OF_MAX_SERVICE_PROPS_BYTES) {
           throw invalid('bindings.props')
         }
         let parsed: unknown
@@ -738,7 +739,7 @@ export function serializeBinding(
       const sep = resourceId.lastIndexOf(':')
       const declaringId = sep === -1 ? '' : resourceId.slice(0, sep)
       const className = sep === -1 ? '' : resourceId.slice(sep + 1)
-      if (!validVrtIdentifier(declaringId) || !validDoClassName(className)) {
+      if (!validOfIdentifier(declaringId) || !validDoClassName(className)) {
         throw invalid('bindings.durableObject')
       }
       const out: Record<string, unknown> = { type: 'durableObject', name, className }
@@ -828,7 +829,7 @@ export function doBindingDeclaringWorkerId(resourceId: string): string | null {
 /** Workers Cache wire shape. Rust `CacheDesired` always serializes
  * `crossVersionCache` and omits an empty/absent `key`, so the TS emitter
  * must do the same to keep canonical bytes identical. */
-function serializeCacheDesired(cache: VrtCacheDesired): Record<string, unknown> {
+function serializeCacheDesired(cache: OfCacheDesired): Record<string, unknown> {
   const key = cache.key
   let emittedKey: Record<string, unknown> | undefined
   if (key != null) {
@@ -864,7 +865,7 @@ function normalizeCacheKeyList(raw: readonly string[] | null | undefined, field:
 }
 
 /** Stored-view adapter (bindings use the stored enum, resourceId = target). */
-export function crossWorkerEdgesOfView(worker: VrtCellWorkerView): CrossWorkerEdge[] {
+export function crossWorkerEdgesOfView(worker: OfCellWorkerView): CrossWorkerEdge[] {
   const service: string[] = []
   const durableObject: string[] = []
   for (const binding of worker.bindings) {
@@ -950,16 +951,16 @@ function serviceCycleMembers(workers: readonly WorkerDesired[]): Set<string> {
  * `valid_identifier`; DO className = binding-name rule). Throws the same
  * typed `invalid()` the per-worker catch converts into an exclusion. */
 function assertBindingWireShape(b: Record<string, unknown>): void {
-  if (typeof b.name !== 'string' || !validVrtBindingName(b.name)) throw invalid('bindings.name')
+  if (typeof b.name !== 'string' || !validOfBindingName(b.name)) throw invalid('bindings.name')
   if (b.type === 'queue') {
-    if (!validVrtIdentifier(String(b.queueName))) throw invalid('bindings.queueName')
+    if (!validOfIdentifier(String(b.queueName))) throw invalid('bindings.queueName')
     if (b.deliveryDelaySeconds !== undefined) {
       const d = b.deliveryDelaySeconds
       if (
         typeof d !== 'number' ||
         !Number.isInteger(d) ||
         d < 0 ||
-        d > VRT_MAX_QUEUE_DELIVERY_DELAY_SECONDS
+        d > OF_MAX_QUEUE_DELIVERY_DELAY_SECONDS
       ) {
         throw invalid('bindings.deliveryDelaySeconds')
       }
@@ -967,7 +968,7 @@ function assertBindingWireShape(b: Record<string, unknown>): void {
   }
   if (b.type === 'service' && b.props !== undefined) {
     const text = b.props
-    if (typeof text !== 'string' || Buffer.byteLength(text) > VRT_MAX_SERVICE_PROPS_BYTES) {
+    if (typeof text !== 'string' || Buffer.byteLength(text) > OF_MAX_SERVICE_PROPS_BYTES) {
       throw invalid('bindings.props')
     }
     let parsed: unknown
@@ -984,7 +985,7 @@ function assertBindingWireShape(b: Record<string, unknown>): void {
     if (typeof b.className !== 'string' || !validDoClassName(b.className)) {
       throw invalid('bindings.className')
     }
-    if (b.serviceWorkerId !== undefined && !validVrtIdentifier(String(b.serviceWorkerId))) {
+    if (b.serviceWorkerId !== undefined && !validOfIdentifier(String(b.serviceWorkerId))) {
       throw invalid('bindings.serviceWorkerId')
     }
   }
@@ -1003,7 +1004,7 @@ export function validDoClassName(name: string): boolean {
 /** T22/G3 + RV-R138: same cycle detection over the stored cell view
  * (used by deploy/rollback inside the cell transaction). */
 export function serviceCycleMemberIds(
-  workers: readonly VrtCellWorkerView[],
+  workers: readonly OfCellWorkerView[],
   teamId: string
 ): Set<string> {
   const team = workers.filter((w) => w.teamId === teamId)
@@ -1017,18 +1018,14 @@ export function serviceCycleMemberIds(
  * the Rust verifier bound (snapshot-protocol MAX_DELETIONS). */
 
 /** RV-R55: cell capacity parameters supplied by the cell/cluster config. */
-export interface VrtCellCapacity {
+export interface OfCellCapacity {
   readonly memoryBudgetMb?: number
 }
 
-export function resolveCellMemoryBudgetMb(capacity?: VrtCellCapacity): number {
+export function resolveCellMemoryBudgetMb(capacity?: OfCellCapacity): number {
   const v = capacity?.memoryBudgetMb
-  if (v === undefined) return VRT_DEFAULT_CELL_MEMORY_BUDGET_MB
-  if (
-    !Number.isSafeInteger(v) ||
-    v < VRT_TENANT_MAX_COMMIT_MB ||
-    v > VRT_MAX_CELL_MEMORY_BUDGET_MB
-  ) {
+  if (v === undefined) return OF_DEFAULT_CELL_MEMORY_BUDGET_MB
+  if (!Number.isSafeInteger(v) || v < OF_TENANT_MAX_COMMIT_MB || v > OF_MAX_CELL_MEMORY_BUDGET_MB) {
     throw invalid('capacity.memoryBudgetMb')
   }
   return v
@@ -1037,23 +1034,23 @@ export function resolveCellMemoryBudgetMb(capacity?: VrtCellCapacity): number {
 /** A tenant's effective committed memory: summed worker quotas, capped by
  * the single-process RSS ceiling. Unparseable quotas count at the ceiling
  * (fail closed — the per-worker validator excludes them later anyway). */
-function tenantCommitMb(workers: readonly VrtCellWorkerView[]): number {
+function tenantCommitMb(workers: readonly OfCellWorkerView[]): number {
   let sum = 0
   for (const w of workers) {
     const m = w.quotas?.memoryMb
-    sum += Number.isFinite(m) && m >= VRT_MIN_MEMORY_MB ? m : VRT_TENANT_MAX_COMMIT_MB
+    sum += Number.isFinite(m) && m >= OF_MIN_MEMORY_MB ? m : OF_TENANT_MAX_COMMIT_MB
   }
-  return Math.min(sum, VRT_TENANT_MAX_COMMIT_MB)
+  return Math.min(sum, OF_TENANT_MAX_COMMIT_MB)
 }
 
 /** Build + validate the compute.desired payload for one cell revision. */
 export function buildComputeDesiredPayload(input: {
   cellId: string
   revision: number
-  workers: readonly VrtCellWorkerView[]
-  /** RV-R53.1: signed tombstone rows from `vrt_do_tombstones` (already
+  workers: readonly OfCellWorkerView[]
+  /** RV-R53.1: signed tombstone rows from `of_do_tombstones` (already
    * retention-filtered + bounded by the caller — the store fetches at
-   * most VRT_DO_TOMBSTONE_MAX). Re-validated here (defense in depth):
+   * most OF_DO_TOMBSTONE_MAX). Re-validated here (defense in depth):
    * a malformed row fails the whole publication rather than leaking a
    * bad deletion into a signed document. */
   deletions?: readonly {
@@ -1063,8 +1060,8 @@ export function buildComputeDesiredPayload(input: {
     revision: number
   }[]
   /** RV-R55: typed cell capacity (committed-memory budget, MB). Absent ⇒
-   * VRT_DEFAULT_CELL_MEMORY_BUDGET_MB; present-but-invalid fails closed. */
-  capacity?: VrtCellCapacity
+   * OF_DEFAULT_CELL_MEMORY_BUDGET_MB; present-but-invalid fails closed. */
+  capacity?: OfCellCapacity
   /** CF Flagship: every team's flag apps (`{tenantId, appId, config}`).
    * Tenant-level: a flag edit republishes without a redeploy. Absent ⇒
    * no tenant carries `flagshipApps`. */
@@ -1072,18 +1069,18 @@ export function buildComputeDesiredPayload(input: {
   /** Standalone containers, networks, worker network membership and
    * container tombstones. Absent ⇒ none (legacy snapshots unchanged). The
    * caller has already checked the cell's `standaloneContainers` capability. */
-  standalone?: VrtStandaloneState
+  standalone?: OfStandaloneState
 }): ComputeDesiredBuild {
   const { cellId, revision } = input
   const memoryBudgetMb = resolveCellMemoryBudgetMb(input.capacity)
-  if (!validVrtIdentifier(cellId)) throw invalid('cellId')
+  if (!validOfIdentifier(cellId)) throw invalid('cellId')
   if (!Number.isSafeInteger(revision) || revision < 1) throw invalid('revision')
 
   const deletions: DeletionDesired[] = []
   const seenDeletions = new Set<string>()
   for (const d of input.deletions ?? []) {
-    if (!validVrtIdentifier(d.tenantId)) throw invalid('deletions.tenantId')
-    if (d.workerId !== null && !validVrtIdentifier(d.workerId)) {
+    if (!validOfIdentifier(d.tenantId)) throw invalid('deletions.tenantId')
+    if (d.workerId !== null && !validOfIdentifier(d.workerId)) {
       throw invalid('deletions.workerId')
     }
     if (d.classKey !== null && !/^[0-9a-f]{64}$/.test(d.classKey)) {
@@ -1103,12 +1100,12 @@ export function buildComputeDesiredPayload(input: {
       revision: d.revision,
     })
   }
-  if (deletions.length > VRT_DO_TOMBSTONE_MAX) throw invalid('deletions')
+  if (deletions.length > OF_DO_TOMBSTONE_MAX) throw invalid('deletions')
 
   const standalone = prepareStandaloneState(input.standalone)
-  const tenants = new Map<string, VrtCellWorkerView[]>()
+  const tenants = new Map<string, OfCellWorkerView[]>()
   for (const worker of input.workers) {
-    if (!validVrtIdentifier(worker.teamId)) throw invalid('tenantId')
+    if (!validOfIdentifier(worker.teamId)) throw invalid('tenantId')
     const list = tenants.get(worker.teamId) ?? []
     list.push(worker)
     tenants.set(worker.teamId, list)
@@ -1126,7 +1123,7 @@ export function buildComputeDesiredPayload(input: {
   // the most-recently-changed tenants first (stable tenants keep serving)
   // deterministically: recency desc, then tenantId desc.
   let tenantIds = [...tenants.keys()]
-  if (tenantIds.length > VRT_MAX_TENANTS) {
+  if (tenantIds.length > OF_MAX_TENANTS) {
     const recency = (tenantId: string) =>
       Math.max(
         0,
@@ -1135,7 +1132,7 @@ export function buildComputeDesiredPayload(input: {
     const ranked = tenantIds
       .map((t) => ({ t, r: recency(t) }))
       .sort((a, b) => (a.r !== b.r ? b.r - a.r : a.t < b.t ? 1 : -1))
-    for (const { t } of ranked.slice(VRT_MAX_TENANTS)) {
+    for (const { t } of ranked.slice(OF_MAX_TENANTS)) {
       for (const w of tenants.get(t)!) {
         excluded.push({ workerId: w.workerId, reason: 'tenant evicted: cell tenant capacity' })
       }
@@ -1187,7 +1184,7 @@ export function buildComputeDesiredPayload(input: {
   const flagshipAppsByTenant = new Map<string, { appId: string; config: string }[]>()
   const flagshipAppIdsByTenant = new Map<string, Set<string>>()
   for (const app of input.flagshipApps ?? []) {
-    if (!validVrtIdentifier(app.tenantId)) throw invalid('flagshipApps.tenantId')
+    if (!validOfIdentifier(app.tenantId)) throw invalid('flagshipApps.tenantId')
     if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(app.appId)) throw invalid('flagshipApps.appId')
     if (!flagshipConfigIsValid(app.config)) throw invalid('flagshipApps.config')
     const ids = flagshipAppIdsByTenant.get(app.tenantId) ?? new Set<string>()
@@ -1212,11 +1209,11 @@ export function buildComputeDesiredPayload(input: {
     // excluded, not a cell failure. Deploy-time admission checks are the
     // primary guard; this only trips for pre-existing rows after a limit
     // is tightened.
-    if (list.length > VRT_MAX_WORKERS_PER_TENANT) {
-      for (const w of list.slice(VRT_MAX_WORKERS_PER_TENANT)) {
+    if (list.length > OF_MAX_WORKERS_PER_TENANT) {
+      for (const w of list.slice(OF_MAX_WORKERS_PER_TENANT)) {
         excluded.push({ workerId: w.workerId, reason: 'tenant worker capacity exceeded' })
       }
-      list.length = VRT_MAX_WORKERS_PER_TENANT
+      list.length = OF_MAX_WORKERS_PER_TENANT
     }
     const workerNames = new Set<string>()
     /** Every worker id of this tenant — tail consumers must resolve here. */
@@ -1229,18 +1226,18 @@ export function buildComputeDesiredPayload(input: {
     const tenantNetworkIds = new Set(tenantNetworks.map((n) => n.networkId))
     for (const worker of list) {
       try {
-        if (!validVrtIdentifier(worker.workerId)) throw invalid('workerId')
+        if (!validOfIdentifier(worker.workerId)) throw invalid('workerId')
         if (workerIds.has(worker.workerId) || candidateIds.has(worker.workerId)) {
           throw invalid('duplicate workerId')
         }
-        if (!validVrtWorkerName(worker.name)) throw invalid('worker name')
+        if (!validOfWorkerName(worker.name)) throw invalid('worker name')
         if (workerNames.has(worker.name)) throw invalid('duplicate workerName')
 
-        if (!validVrtIdentifier(worker.versionId)) throw invalid('activeVersion.versionId')
+        if (!validOfIdentifier(worker.versionId)) throw invalid('activeVersion.versionId')
         if (!isLowerHex(worker.artifactDigest)) throw invalid('activeVersion.artifactDigest')
         assertWorkerCompatibility(worker.compatibilityDate, worker.compatibilityFlags)
 
-        if (worker.bindings.length > VRT_MAX_BINDINGS_PER_WORKER) throw invalid('bindings capacity')
+        if (worker.bindings.length > OF_MAX_BINDINGS_PER_WORKER) throw invalid('bindings capacity')
         assertSecretsStoreBindings(worker.bindings)
         const bindingNames = new Set<string>()
         const bindings = [...worker.bindings]
@@ -1248,7 +1245,7 @@ export function buildComputeDesiredPayload(input: {
           .map((binding) => {
             if (bindingNames.has(binding.name)) throw invalid('duplicate bindingName')
             bindingNames.add(binding.name)
-            if (!validVrtBindingName(binding.name)) throw invalid('binding name')
+            if (!validOfBindingName(binding.name)) throw invalid('binding name')
             const serialized = serializeBinding(
               binding,
               worker.workerId,
@@ -1272,12 +1269,12 @@ export function buildComputeDesiredPayload(input: {
 
         // The cell renders the metadata binding from immutable activeVersion fields.
         if (worker.versionMetadata != null) {
-          if (Buffer.byteLength(worker.tag ?? '', 'utf8') > VRT_MAX_IDENTIFIER_LEN)
+          if (Buffer.byteLength(worker.tag ?? '', 'utf8') > OF_MAX_IDENTIFIER_LEN)
             throw invalid('activeVersion.tag')
           if (bindingNames.has(worker.versionMetadata)) {
             throw invalid('versionMetadata.binding')
           }
-          if (!validVrtBindingName(worker.versionMetadata)) {
+          if (!validOfBindingName(worker.versionMetadata)) {
             throw invalid('versionMetadata.binding')
           }
           bindingNames.add(worker.versionMetadata)
@@ -1289,47 +1286,44 @@ export function buildComputeDesiredPayload(input: {
         // rollback restores the served version's own values.
         for (const [name, raw] of Object.entries(worker.jsonVars ?? {})) {
           if (bindingNames.has(name)) throw invalid('vars')
-          if (!validVrtBindingName(name)) throw invalid('vars')
+          if (!validOfBindingName(name)) throw invalid('vars')
           const value = JSON.stringify(raw)
-          if (
-            value === undefined ||
-            Buffer.byteLength(value, 'utf8') > VRT_MAX_JSON_BINDING_BYTES
-          ) {
+          if (value === undefined || Buffer.byteLength(value, 'utf8') > OF_MAX_JSON_BINDING_BYTES) {
             throw invalid('vars')
           }
           bindingNames.add(name)
           bindings.push({ type: 'json', name, value })
         }
 
-        if (worker.hostnames.length > VRT_MAX_ROUTES_PER_WORKER) throw invalid('routes capacity')
+        if (worker.hostnames.length > OF_MAX_ROUTES_PER_WORKER) throw invalid('routes capacity')
         // Hostname claims commit only when the whole worker validates —
         // an excluded worker must not keep squatting on its routes.
         const routes = [...worker.hostnames]
           .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
           .map((hostname) => {
-            if (!validVrtHostname(hostname)) throw invalid('routes.hostname')
+            if (!validOfHostname(hostname)) throw invalid('routes.hostname')
             if (hostnames.has(hostname)) throw invalid('duplicate hostname')
             return { hostname }
           })
 
-        if (worker.crons.length > VRT_MAX_CRONS_PER_WORKER) throw invalid('crons capacity')
+        if (worker.crons.length > OF_MAX_CRONS_PER_WORKER) throw invalid('crons capacity')
         const crons = [...worker.crons]
           .sort((a, b) => (a.scheduleId < b.scheduleId ? -1 : a.scheduleId > b.scheduleId ? 1 : 0))
           .map((cron) => {
-            if (!validVrtIdentifier(cron.scheduleId)) throw invalid('crons.scheduleId')
-            if (!validVrtCronExpression(cron.expression)) throw invalid('crons.expression')
+            if (!validOfIdentifier(cron.scheduleId)) throw invalid('crons.scheduleId')
+            if (!validOfCronExpression(cron.expression)) throw invalid('crons.expression')
             return cron
           })
 
         const quotas = worker.quotas
-        if (!(quotas.cpuMs >= VRT_MIN_CPU_MS && quotas.cpuMs <= VRT_MAX_CPU_MS)) {
+        if (!(quotas.cpuMs >= OF_MIN_CPU_MS && quotas.cpuMs <= OF_MAX_CPU_MS)) {
           throw invalid('quotas.cpuMs')
         }
-        if (!(quotas.memoryMb >= VRT_MIN_MEMORY_MB && quotas.memoryMb <= VRT_MAX_MEMORY_MB)) {
+        if (!(quotas.memoryMb >= OF_MIN_MEMORY_MB && quotas.memoryMb <= OF_MAX_MEMORY_MB)) {
           throw invalid('quotas.memoryMb')
         }
-        if (quotas.subrequests > VRT_MAX_SUBREQUESTS) throw invalid('quotas.subrequests')
-        if (quotas.outboundConnections > VRT_MAX_OUTBOUND_CONNECTIONS) {
+        if (quotas.subrequests > OF_MAX_SUBREQUESTS) throw invalid('quotas.subrequests')
+        if (quotas.outboundConnections > OF_MAX_OUTBOUND_CONNECTIONS) {
           throw invalid('quotas.outboundConnections')
         }
 
@@ -1369,7 +1363,7 @@ export function buildComputeDesiredPayload(input: {
             maxConcurrency: bounded(c.maxConcurrency, 1, 1000, 'maxConcurrency'),
           }
         })
-        if (queueConsumers.length > VRT_MAX_QUEUE_CONSUMERS_PER_WORKER) {
+        if (queueConsumers.length > OF_MAX_QUEUE_CONSUMERS_PER_WORKER) {
           throw invalid('queueConsumers capacity')
         }
         const seenConsumerQueues = new Set<string>()
@@ -1386,7 +1380,7 @@ export function buildComputeDesiredPayload(input: {
         // dedupe — a duplicated id would emit a duplicate tail service.
         const seenTailConsumers = new Set<string>()
         const tailConsumers = (worker.tailConsumers ?? []).map((workerId) => {
-          if (!validVrtIdentifier(workerId) || !allWorkerIds.has(workerId)) {
+          if (!validOfIdentifier(workerId) || !allWorkerIds.has(workerId)) {
             throw invalid('tailConsumers.workerId')
           }
           if (seenTailConsumers.has(workerId)) throw invalid('tailConsumers.workerId')
@@ -1398,7 +1392,7 @@ export function buildComputeDesiredPayload(input: {
         // `tailConsumers`, emitted as `streamingTails` designators.
         const seenStreamingTailConsumers = new Set<string>()
         const streamingTailConsumers = (worker.streamingTailConsumers ?? []).map((workerId) => {
-          if (!validVrtIdentifier(workerId) || !allWorkerIds.has(workerId)) {
+          if (!validOfIdentifier(workerId) || !allWorkerIds.has(workerId)) {
             throw invalid('streamingTailConsumers.workerId')
           }
           if (seenStreamingTailConsumers.has(workerId)) {
@@ -1425,7 +1419,7 @@ export function buildComputeDesiredPayload(input: {
             // (same name the Rust validator uses).
             if (
               c.transferFromWorkerId != null &&
-              !validVrtIdentifier(c.transferFromWorkerId, VRT_MAX_IDENTIFIER_LEN)
+              !validOfIdentifier(c.transferFromWorkerId, OF_MAX_IDENTIFIER_LEN)
             ) {
               throw invalid('durableObjectClasses.fromWorkerId')
             }
@@ -1440,7 +1434,7 @@ export function buildComputeDesiredPayload(input: {
           })
         if (durableObjectClasses.length > 64) throw invalid('durableObjectClasses capacity')
 
-        const containers = normalizeVrtContainers(
+        const containers = normalizeOfContainers(
           worker.containers,
           new Map((worker.durableObjectClasses ?? []).map((c) => [c.className, c] as const))
         )
@@ -1524,7 +1518,7 @@ export function buildComputeDesiredPayload(input: {
         // cell rejects whole.
         for (const b of bindings) assertBindingWireShape(b as unknown as Record<string, unknown>)
         for (const c of queueConsumers) {
-          if (!validVrtIdentifier(c.queueName)) throw invalid('queueConsumers.queueName')
+          if (!validOfIdentifier(c.queueName)) throw invalid('queueConsumers.queueName')
         }
 
         const networkId = standalone.workerNetworks.get(worker.workerId)
@@ -1599,7 +1593,7 @@ export function buildComputeDesiredPayload(input: {
         // publication (T9/M5): exclude it — equivalent to "this worker is
         // not serving" — and report it in the diagnostic list.
         excludedHere.push({
-          workerId: validVrtIdentifier(worker.workerId) ? worker.workerId : '<invalid>',
+          workerId: validOfIdentifier(worker.workerId) ? worker.workerId : '<invalid>',
           reason: error instanceof Error ? error.message.slice(0, 160) : 'invalid worker state',
         })
       }
@@ -1614,7 +1608,7 @@ export function buildComputeDesiredPayload(input: {
       const list = standalone.containersByTenant.get(tenantId) ?? []
       for (const [i, container] of list.entries()) {
         try {
-          if (i >= VRT_MAX_STANDALONE_CONTAINERS_PER_TENANT) {
+          if (i >= OF_MAX_STANDALONE_CONTAINERS_PER_TENANT) {
             throw invalid('tenant standalone container capacity exceeded')
           }
           if (workerIds.has(container.containerId)) throw invalid('duplicate containerId')
@@ -1629,7 +1623,7 @@ export function buildComputeDesiredPayload(input: {
           }
         } catch (error) {
           excludedHere.push({
-            workerId: validVrtIdentifier(container.containerId)
+            workerId: validOfIdentifier(container.containerId)
               ? container.containerId
               : '<invalid>',
             reason:
@@ -1672,7 +1666,7 @@ export function buildComputeDesiredPayload(input: {
           if (binding.type === 'service') {
             return (
               typeof binding.workerId !== 'string' ||
-              !validVrtIdentifier(binding.workerId, VRT_MAX_IDENTIFIER_LEN) ||
+              !validOfIdentifier(binding.workerId, OF_MAX_IDENTIFIER_LEN) ||
               !serving.has(binding.workerId)
             )
           }

@@ -4,12 +4,12 @@ import {
   latestDesiredEnvelope,
   recordDesiredAck,
   signFenceAttestation,
-  vrtAckDiagnostics,
-  VrtControlError,
-  type VrtCellApplyFailedMark,
+  ofAckDiagnostics,
+  OfControlError,
+  type OfCellApplyFailedMark,
   type SnapshotSigningContext,
-  type VrtControlStore,
-  type VrtStorePublicationDetail,
+  type OfControlStore,
+  type OfStorePublicationDetail,
 } from '../src/index.js'
 
 function fenceSigning(): SnapshotSigningContext {
@@ -24,7 +24,7 @@ function fenceSigning(): SnapshotSigningContext {
 
 const envelope = { schemaVersion: 1, cellId: 'c1', revision: 1, tenants: [] }
 
-function publication(over: Partial<VrtStorePublicationDetail> = {}): VrtStorePublicationDetail {
+function publication(over: Partial<OfStorePublicationDetail> = {}): OfStorePublicationDetail {
   return {
     id: 'p1',
     cellId: 'c1',
@@ -50,7 +50,7 @@ function publication(over: Partial<VrtStorePublicationDetail> = {}): VrtStorePub
   }
 }
 
-const store = (over: Partial<VrtControlStore>): VrtControlStore =>
+const store = (over: Partial<OfControlStore>): OfControlStore =>
   ({
     latestPublication: async () => null,
     findPublication: async () => null,
@@ -62,7 +62,7 @@ const store = (over: Partial<VrtControlStore>): VrtControlStore =>
     recoverCellDeployFailures: async () => [],
     workerCellApplyRecoveredAtRevision: async () => false,
     ...over,
-  }) as unknown as VrtControlStore
+  }) as unknown as OfControlStore
 
 describe('latestDesiredEnvelope', () => {
   it('serves the stored signed envelope verbatim', async () => {
@@ -87,7 +87,7 @@ describe('latestDesiredEnvelope', () => {
     const disabled = await latestDesiredEnvelope(store({}), 'c1', {
       bootstrap: async () => 'disabled',
     }).catch((error) => error)
-    expect(disabled).toBeInstanceOf(VrtControlError)
+    expect(disabled).toBeInstanceOf(OfControlError)
     expect(disabled.status).toBe(404)
   })
 
@@ -96,7 +96,7 @@ describe('latestDesiredEnvelope', () => {
       store({ latestPublication: async () => publication({ envelope: null }) }),
       'c1'
     ).catch((e) => e)
-    expect(error).toBeInstanceOf(VrtControlError)
+    expect(error).toBeInstanceOf(OfControlError)
     expect(error.status).toBe(500)
   })
 })
@@ -141,7 +141,7 @@ describe('recordDesiredAck side effects', () => {
       envelope: workerEnvelope('v1'),
       ackStatus: 'APPLIED',
     })
-    let marks: readonly VrtCellApplyFailedMark[] = []
+    let marks: readonly OfCellApplyFailedMark[] = []
     const base = store({
       findPublication: async () => current,
       latestAppliedPublicationBelow: async () => baseline,
@@ -177,8 +177,8 @@ describe('recordDesiredAck side effects', () => {
   })
 
   it('counts PARTIAL acks that stay stuck past the threshold', async () => {
-    process.env.VRT_PARTIAL_STUCK_MS = '1'
-    const before = vrtAckDiagnostics.stuckPartialAcks
+    process.env.OF_PARTIAL_STUCK_MS = '1'
+    const before = ofAckDiagnostics.stuckPartialAcks
     const base = store({
       findPublication: async () =>
         publication({
@@ -194,8 +194,8 @@ describe('recordDesiredAck side effects', () => {
       status: 'PARTIAL',
       reason: 'pods-not-applied:p0',
     })
-    expect(vrtAckDiagnostics.stuckPartialAcks).toBe(before + 1)
-    delete process.env.VRT_PARTIAL_STUCK_MS
+    expect(ofAckDiagnostics.stuckPartialAcks).toBe(before + 1)
+    delete process.env.OF_PARTIAL_STUCK_MS
   })
 })
 
@@ -210,25 +210,25 @@ describe('recordDesiredAck', () => {
 
   it('rejects an unknown revision', async () => {
     const error = await recordDesiredAck(store({}), 'c1', input).catch((e) => e)
-    expect(error).toBeInstanceOf(VrtControlError)
+    expect(error).toBeInstanceOf(OfControlError)
     expect(error.status).toBe(404)
-    expect(error.errorCode).toBe('VRT_ACK_UNKNOWN_REVISION')
+    expect(error.errorCode).toBe('OF_ACK_UNKNOWN_REVISION')
   })
 
   it('binds both digests to the stored publication', async () => {
-    const pub = (over: Partial<VrtStorePublicationDetail>) =>
+    const pub = (over: Partial<OfStorePublicationDetail>) =>
       store({ findPublication: async () => publication(over) })
     const payload = await recordDesiredAck(
       pub({ payloadDigest: 'c'.repeat(64) }),
       'c1',
       input
     ).catch((e) => e)
-    expect(payload.errorCode).toBe('VRT_ACK_DIGEST_MISMATCH')
+    expect(payload.errorCode).toBe('OF_ACK_DIGEST_MISMATCH')
     expect(payload.status).toBe(409)
     const env = await recordDesiredAck(pub({ envelopeDigest: 'd'.repeat(64) }), 'c1', input).catch(
       (e) => e
     )
-    expect(env.errorCode).toBe('VRT_ACK_DIGEST_MISMATCH')
+    expect(env.errorCode).toBe('OF_ACK_DIGEST_MISMATCH')
     expect(env.status).toBe(409)
   })
 
@@ -250,8 +250,8 @@ describe('recordDesiredAck', () => {
       recordPublicationAck: async () => 'terminal',
     })
     const error = await recordDesiredAck(terminal, 'c1', input).catch((e) => e)
-    expect(error).toBeInstanceOf(VrtControlError)
-    expect(error.errorCode).toBe('VRT_ACK_TERMINAL')
+    expect(error).toBeInstanceOf(OfControlError)
+    expect(error.errorCode).toBe('OF_ACK_TERMINAL')
     expect(error.status).toBe(409)
   })
 })
@@ -292,7 +292,7 @@ describe('recordDesiredAck fence proof (#63)', () => {
       },
       recordPublicationAck: async () => 'written',
     })
-    const before = vrtAckDiagnostics.fenceProofAccepted
+    const before = ofAckDiagnostics.fenceProofAccepted
     await recordDesiredAck(
       base,
       'c1',
@@ -300,7 +300,7 @@ describe('recordDesiredAck fence proof (#63)', () => {
       verifier
     )
     expect(called).toEqual({ proven: true })
-    expect(vrtAckDiagnostics.fenceProofAccepted).toBe(before + 1)
+    expect(ofAckDiagnostics.fenceProofAccepted).toBe(before + 1)
   })
 
   it('rejects an invalid proof before any write (fail closed)', async () => {
@@ -328,8 +328,8 @@ describe('recordDesiredAck fence proof (#63)', () => {
       },
       verifier
     ).catch((e) => e)
-    expect(error).toBeInstanceOf(VrtControlError)
-    expect(error.errorCode).toBe('VRT_FENCE_PROOF_INVALID')
+    expect(error).toBeInstanceOf(OfControlError)
+    expect(error.errorCode).toBe('OF_FENCE_PROOF_INVALID')
     expect(raised).toBe(false)
     expect(acked).toBe(false)
   })
@@ -342,7 +342,7 @@ describe('recordDesiredAck fence proof (#63)', () => {
       { ...baseInput, fenceRevision: 5000, fenceProof: proofFor(4999) },
       verifier
     ).catch((e) => e)
-    expect(error.errorCode).toBe('VRT_FENCE_PROOF_INVALID')
+    expect(error.errorCode).toBe('OF_FENCE_PROOF_INVALID')
   })
 
   it('requires a verifier: a proof without signing fails closed', async () => {
@@ -352,7 +352,7 @@ describe('recordDesiredAck fence proof (#63)', () => {
       fenceRevision: 5000,
       fenceProof: proofFor(5000),
     }).catch((e) => e)
-    expect(error.errorCode).toBe('VRT_FENCE_PROOF_INVALID')
+    expect(error.errorCode).toBe('OF_FENCE_PROOF_INVALID')
   })
 
   it('legacy bounded raises stay capped but are counted', async () => {
@@ -361,9 +361,9 @@ describe('recordDesiredAck fence proof (#63)', () => {
       raiseCellRevisionFloor: async () => 'rejected',
       recordPublicationAck: async () => 'written',
     })
-    const before = vrtAckDiagnostics.fenceRaiseRejected
+    const before = ofAckDiagnostics.fenceRaiseRejected
     const updated = await recordDesiredAck(base, 'c1', { ...baseInput, fenceRevision: 5000 })
     expect(updated).toBeDefined()
-    expect(vrtAckDiagnostics.fenceRaiseRejected).toBe(before + 1)
+    expect(ofAckDiagnostics.fenceRaiseRejected).toBe(before + 1)
   })
 })

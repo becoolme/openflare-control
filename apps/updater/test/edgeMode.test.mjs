@@ -143,7 +143,7 @@ test('switch to dns-only converges infrastructure before flipping DNS', async ()
   assert.match(envAfter, /OPENFLARE_TRAEFIK_TRUSTED_IPS=\n/)
 })
 
-test('switch restarts traefik, cell-init and the vrt-host chain', async () => {
+test('switch restarts traefik, cell-init and the of-host chain', async () => {
   const { calls, job } = await runSwitch('proxied', 'dns-only')
   assert.equal(job.status, 'SUCCEEDED')
   const composeCalls = calls.filter((c) => c.startsWith('exec:docker'))
@@ -156,12 +156,12 @@ test('switch restarts traefik, cell-init and the vrt-host chain', async () => {
     composeCalls.some(
       (c) =>
         c.includes('--force-recreate') &&
-        c.includes('vrt-host') &&
+        c.includes('of-host') &&
         c.includes('cell-controller') &&
         c.includes('plane-loopback') &&
-        c.includes('vrt-provider')
+        c.includes('of-provider')
     ),
-    'the vrt-host netns chain must be recreated together'
+    'the of-host netns chain must be recreated together'
   )
   assert.ok(
     composeCalls.every((c) => !c.includes(' up ') || c.includes('--no-deps')),
@@ -182,7 +182,7 @@ test('with Containers enabled the chain keeps the overlay and leaves plane-loopb
   }
   assert.ok(
     ups.some(
-      (c) => c.includes('vrt-host') && c.includes('cell-controller') && c.includes('vrt-provider')
+      (c) => c.includes('of-host') && c.includes('cell-controller') && c.includes('of-provider')
     )
   )
 })

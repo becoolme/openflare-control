@@ -120,7 +120,7 @@ API and marks each surface `LIVE`, `MISSING` or `ERROR`.
 
 - Teams + quotas (`/teams`).
 - Hyperdrive metadata + binding identity (`/hyperdrive`).
-- Runtime cell report ingest (`POST /api/internal/.../vrt/metrics`) carrying
+- Runtime cell report ingest (`POST /api/internal/.../of/metrics`) carrying
   request/error/latency/CPU/cold-start deltas, D1/queue stats and
   Workflow/DO instance files. Replays are idempotent per `(cell, sampledAt)`.
 - D1/R2/queue/workflow/DO stats endpoints — real data-plane values from the

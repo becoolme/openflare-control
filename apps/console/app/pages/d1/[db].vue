@@ -134,8 +134,8 @@ async function loadSchema() {
   const op = await query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream%' ORDER BY name;")
   if (op.status === 'DONE') {
     const [first] = unwrapD1Statements(op.result)
-    // runtime-internal bookkeeping tables (e.g. _vrt_dedup) are not user-queryable
-    tables.value = (first?.rows ?? []).map((r) => r.name as string).filter((n) => !n.startsWith('_vrt_') && !n.startsWith('_cf_'))
+    // runtime-internal bookkeeping tables (e.g. _of_dedup) are not user-queryable
+    tables.value = (first?.rows ?? []).map((r) => r.name as string).filter((n) => !n.startsWith('_of_') && !n.startsWith('_cf_'))
   }
   tablesLoaded.value = true
 }

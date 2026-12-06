@@ -8,6 +8,7 @@ import { hasControlCharacters } from './text.mjs'
 /**
  * @typedef {object} GitDeploymentJob
  * @property {BuildVariable[]} [buildEnvironment]
+ * @property {string} [provider] git provider id; absent means the legacy GitHub shape
  * @property {string} deploymentId
  * @property {string} installationId
  * @property {string} teamId
@@ -47,6 +48,11 @@ export function isValidGitHubRepositoryName(value) {
     value !== '.' &&
     value !== '..'
   )
+}
+
+/** @param {unknown} value */
+export function isValidGitProviderId(value) {
+  return typeof value === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(value)
 }
 
 /** @param {unknown} value */
@@ -120,12 +126,18 @@ export function validateGitDeploymentJob(input) {
     if (typeof job[key] !== 'string' || job[key] === '') throw invalid()
   }
   if (!/^[a-z0-9]{26}$/.test(/** @type {string} */ (job.deploymentId))) throw invalid()
-  if (!/^[0-9]{1,39}$/.test(/** @type {string} */ (job.installationId))) throw invalid()
-  if (
-    !isValidGitHubOwner(job.repositoryOwner) ||
-    !isValidGitHubRepositoryName(job.repositoryName)
-  ) {
-    throw invalid()
+  // Provider-specific owner/name/credential-reference shapes are checked by
+  // the provider registry (`GitProviderRegistry.forJob`) before any use.
+  if (job.provider !== undefined && !isValidGitProviderId(job.provider)) throw invalid()
+  const provider = job.provider ?? 'github'
+  if (provider === 'github') {
+    if (!/^[0-9]{1,39}$/.test(/** @type {string} */ (job.installationId))) throw invalid()
+    if (
+      !isValidGitHubOwner(job.repositoryOwner) ||
+      !isValidGitHubRepositoryName(job.repositoryName)
+    ) {
+      throw invalid()
+    }
   }
   if (job.repository !== `${job.repositoryOwner}/${job.repositoryName}`) throw invalid()
   if (!isValidCommitSha(job.commitSha) || !isValidRootDirectory(job.rootDirectory)) throw invalid()

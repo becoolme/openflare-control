@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import {
-  VrtControlError,
+  OfControlError,
   bundleKeyFor,
   canonicalJson,
   verifyRuntimeBundle,
@@ -40,7 +40,7 @@ import { activateVersionInTransaction, createVersion, versionBody } from './work
 
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
 
-// vrt-config's runtime bundle bounds. These are enforced again at deploy time
+// of-config's runtime bundle bounds. These are enforced again at deploy time
 // because `verifyRuntimeBundle` intentionally proves digest integrity, not the
 // full artifact acceptance policy.
 const RUNTIME_MAX_MODULE_NAME_BYTES = 512
@@ -185,16 +185,16 @@ function artifactRunnerId(c: { req: { header: (name: string) => string | undefin
 async function readStoredBundle(deps: AdminDeps, bundleDigest: string): Promise<Uint8Array> {
   const object = await deps.bundleStore.get(bundleKeyFor(bundleDigest))
   if (!object) {
-    throw new VrtControlError(409, 'Bundle content is missing', 'VRT_BUNDLE_NOT_UPLOADED')
+    throw new OfControlError(409, 'Bundle content is missing', 'OF_BUNDLE_NOT_UPLOADED')
   }
   const max = deps.maxBundleBytes ?? 128 * 1024 * 1024
   if (object.bytes !== null && object.bytes > max) {
-    throw new VrtControlError(409, 'Stored bundle exceeds the bundle size limit')
+    throw new OfControlError(409, 'Stored bundle exceeds the bundle size limit')
   }
   return readBoundedStream(
     object.stream,
     max,
-    new VrtControlError(409, 'Stored bundle exceeds the bundle size limit')
+    new OfControlError(409, 'Stored bundle exceeds the bundle size limit')
   )
 }
 
@@ -253,11 +253,11 @@ function sameModuleTable(
 }
 
 function inconsistent(message: string): never {
-  throw new VrtControlError(400, message, 'VRT_GIT_ARTIFACT_INCONSISTENT')
+  throw new OfControlError(400, message, 'OF_GIT_ARTIFACT_INCONSISTENT')
 }
 
 function invalidStoredBundle(message = 'Stored bundle is not a valid runtime bundle'): never {
-  throw new VrtControlError(409, message, 'VRT_GIT_ARTIFACT_BUNDLE_INVALID')
+  throw new OfControlError(409, message, 'OF_GIT_ARTIFACT_BUNDLE_INVALID')
 }
 
 function exactKeys(value: object, keys: readonly string[]): boolean {
@@ -372,7 +372,7 @@ function validateStoredRuntimeBundleSemantics(bytes: Uint8Array, stored: unknown
         try {
           if (canonicalJson(JSON.parse(module.text)) !== module.text) invalidStoredBundle()
         } catch (error) {
-          if (error instanceof VrtControlError) throw error
+          if (error instanceof OfControlError) throw error
           invalidStoredBundle()
         }
       }
@@ -428,7 +428,7 @@ function validateArtifactDeploymentRules(version: z.output<typeof artifactVersio
         inconsistent(`service binding props must be a JSON object: ${binding.name}`)
       }
     } catch (error) {
-      if (error instanceof VrtControlError) throw error
+      if (error instanceof OfControlError) throw error
       inconsistent(`service binding props must be valid JSON: ${binding.name}`)
     }
   }
@@ -507,7 +507,7 @@ function parseCanonicalArtifactAssetManifest(
   status: 400 | 409
 ): ReturnType<typeof parsePlaneAssetManifest> {
   const invalid = (message: string): never => {
-    throw new VrtControlError(status, message, 'VRT_GIT_ARTIFACT_ASSET_MANIFEST_INVALID')
+    throw new OfControlError(status, message, 'OF_GIT_ARTIFACT_ASSET_MANIFEST_INVALID')
   }
   try {
     const raw: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'))
@@ -515,7 +515,7 @@ function parseCanonicalArtifactAssetManifest(
       invalid('Asset manifest is not canonical JSON')
     }
   } catch (error) {
-    if (error instanceof VrtControlError) throw error
+    if (error instanceof OfControlError) throw error
     invalid('Asset manifest is not canonical JSON')
   }
   const manifest = ((): ReturnType<typeof parsePlaneAssetManifest> => {
@@ -561,24 +561,24 @@ async function validateAssetsConsistency(
   if (binding.resourceId !== assets.manifestDigest) {
     inconsistent('ASSETS binding resourceId does not match assets.manifestDigest')
   }
-  if (!deps.assetStore) throw new VrtControlError(501, 'Asset store is not configured')
+  if (!deps.assetStore) throw new OfControlError(501, 'Asset store is not configured')
 
   const manifestBytes = await deps.assetStore.getManifest(teamId, assets.manifestDigest)
   if (
     !manifestBytes ||
     !(await deps.store.isAssetsManifestClaimed(assets.manifestDigest, teamId))
   ) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'Asset manifest is not uploaded',
-      'VRT_GIT_ARTIFACT_ASSET_MANIFEST_NOT_UPLOADED'
+      'OF_GIT_ARTIFACT_ASSET_MANIFEST_NOT_UPLOADED'
     )
   }
   if (sha256(manifestBytes) !== assets.manifestDigest) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'Stored asset manifest digest does not verify',
-      'VRT_GIT_ARTIFACT_ASSET_MANIFEST_INVALID'
+      'OF_GIT_ARTIFACT_ASSET_MANIFEST_INVALID'
     )
   }
   const manifest = parseCanonicalArtifactAssetManifest(manifestBytes, 409)
@@ -611,17 +611,17 @@ async function validateAssetsConsistency(
   for (const object of assets.objects) {
     const expectedBytes = manifestObjects.get(object.digest)!
     if (registeredSizes.get(object.digest) !== expectedBytes) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `Asset object is not registered: ${object.digest}`,
-        'VRT_GIT_ARTIFACT_ASSET_OBJECT_NOT_UPLOADED'
+        'OF_GIT_ARTIFACT_ASSET_OBJECT_NOT_UPLOADED'
       )
     }
     if ((await deps.assetStore.statObject(teamId, object.digest)) !== expectedBytes) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `Asset object bytes are missing or inconsistent: ${object.digest}`,
-        'VRT_GIT_ARTIFACT_ASSET_OBJECT_NOT_UPLOADED'
+        'OF_GIT_ARTIFACT_ASSET_OBJECT_NOT_UPLOADED'
       )
     }
   }
@@ -649,10 +649,10 @@ async function assertSecretReferencesExist(
   const existing = new Set((found.rows as { key: string }[]).map((row) => String(row.key)))
   const missing = refs.filter((ref) => !existing.has(ref))
   if (missing.length > 0) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       `secret binding references no existing worker secret: ${missing[0]}`,
-      'VRT_GIT_ARTIFACT_SECRET_MISSING'
+      'OF_GIT_ARTIFACT_SECRET_MISSING'
     )
   }
 }
@@ -726,10 +726,10 @@ async function assertArtifactBindingResourcesExist(
     }
   }
   if (missing.length > 0) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       `activation input references missing resource${missing.length === 1 ? '' : 's'}: ${missing.join('; ')}`,
-      'VRT_GIT_ARTIFACT_RESOURCE_MISSING'
+      'OF_GIT_ARTIFACT_RESOURCE_MISSING'
     )
   }
 }
@@ -758,11 +758,8 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
     try {
       parseAndValidateRuntimeBundle(d, bytes)
     } catch (error) {
-      if (
-        error instanceof VrtControlError &&
-        error.errorCode === 'VRT_GIT_ARTIFACT_BUNDLE_INVALID'
-      ) {
-        throw new VrtControlError(400, error.message, error.errorCode)
+      if (error instanceof OfControlError && error.errorCode === 'OF_GIT_ARTIFACT_BUNDLE_INVALID') {
+        throw new OfControlError(400, error.message, error.errorCode)
       }
       throw error
     }
@@ -815,7 +812,7 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
   app.post('/api/internal/git-deploy/jobs/:jobId/deploy', async (c) => {
     const jobId = parse(resourceId, c.req.param('jobId'))
     const body = parse(deployBody, await readJson(c, 2 * 1024 * 1024))
-    if (!deps.signing) throw new VrtControlError(501, 'Signing is not configured')
+    if (!deps.signing) throw new OfControlError(501, 'Signing is not configured')
 
     const deployStatuses = ['DEPLOYING'] as const
     const scope = await assertArtifactJobAccess(
@@ -845,10 +842,10 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
         lockedScope.teamId !== scope.teamId ||
         lockedScope.workerId !== scope.workerId
       ) {
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'deployment worker scope changed while deploying',
-          'VRT_GIT_DEPLOYMENT_INVALID_STATE'
+          'OF_GIT_DEPLOYMENT_INVALID_STATE'
         )
       }
 
@@ -875,10 +872,10 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
         })
       } catch (error) {
         if (isUniqueViolation(error)) {
-          throw new VrtControlError(
+          throw new OfControlError(
             409,
             'versionId is already used by different version content',
-            'VRT_VERSION_ID_CONFLICT'
+            'OF_VERSION_ID_CONFLICT'
           )
         }
         throw error
@@ -900,10 +897,10 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
       const baselineActiveVersionId =
         row.baseline_active_version_id == null ? null : String(row.baseline_active_version_id)
       if (currentActiveVersionId !== baselineActiveVersionId) {
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'worker active version changed while the git deployment was in flight; redeploy to retry',
-          'VRT_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED'
+          'OF_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED'
         )
       }
       await activateVersionInTransaction(tx, lockedScope.teamId, lockedScope.workerId, version)
@@ -938,10 +935,10 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
       if (updated.rowCount !== 1) {
         // The row lock makes cancellation/state mutation impossible inside
         // this transaction; the only remaining race is time itself.
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'deployment runner lease expired before activation committed',
-          'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED'
+          'OF_GIT_DEPLOYMENT_LEASE_EXPIRED'
         )
       }
       await appendGitDeploymentEvent(client, jobId, {

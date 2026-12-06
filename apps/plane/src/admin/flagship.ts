@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { FlagshipConfigError, VrtControlError, validateFlagshipConfig } from 'openflare-control'
+import { FlagshipConfigError, OfControlError, validateFlagshipConfig } from 'openflare-control'
 import { type AdminDeps, parse, readJson, rows } from './context.js'
 
 const appId = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/)
@@ -35,13 +35,13 @@ export function registerFlagship(app: Hono, deps: AdminDeps): void {
       'select 1 from plane_workers where cluster_id=$1 and team_id=$2 limit 1',
       [c.req.param('cellId'), team]
     )
-    if (!worker) throw new VrtControlError(404, 'Team has no worker on this cell')
+    if (!worker) throw new OfControlError(404, 'Team has no worker on this cell')
     const capabilities = await deps.store.cellCapabilities(c.req.param('cellId'))
     if (capabilities?.flagship !== true) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'Cell does not support flagship bindings',
-        'VRT_CELL_CAPABILITY_MISSING'
+        'OF_CELL_CAPABILITY_MISSING'
       )
     }
     let config: string
@@ -49,7 +49,7 @@ export function registerFlagship(app: Hono, deps: AdminDeps): void {
       config = validateFlagshipConfig(id, body.config)
     } catch (error) {
       if (error instanceof FlagshipConfigError) {
-        throw new VrtControlError(400, `Invalid Flagship config: ${error.message}`)
+        throw new OfControlError(400, `Invalid Flagship config: ${error.message}`)
       }
       throw error
     }
@@ -59,13 +59,13 @@ export function registerFlagship(app: Hono, deps: AdminDeps): void {
       [team, id]
     )
     if (existing.length >= 64) {
-      throw new VrtControlError(409, 'Too many Flagship apps for this team')
+      throw new OfControlError(409, 'Too many Flagship apps for this team')
     }
     const totalBytes =
       existing.reduce((sum, row) => sum + Buffer.byteLength(String(row.config), 'utf8'), 0) +
       Buffer.byteLength(config, 'utf8')
     if (totalBytes > 32 * 1024) {
-      throw new VrtControlError(409, 'Flagship apps exceed the team byte budget')
+      throw new OfControlError(409, 'Flagship apps exceed the team byte budget')
     }
     await deps.pool.query(
       `insert into plane_flagship_apps (team_id, app_id, config, updated_at)
@@ -93,12 +93,12 @@ export function registerFlagship(app: Hono, deps: AdminDeps): void {
         limit 1`,
       [team, id]
     )
-    if (referenced) throw new VrtControlError(409, 'Flagship app is referenced by a version')
+    if (referenced) throw new OfControlError(409, 'Flagship app is referenced by a version')
     const deleted = await deps.pool.query(
       'delete from plane_flagship_apps where team_id=$1 and app_id=$2',
       [team, id]
     )
-    if (deleted.rowCount === 0) throw new VrtControlError(404, 'Flagship app not found')
+    if (deleted.rowCount === 0) throw new OfControlError(404, 'Flagship app not found')
     return c.json({ data: { deleted: true } })
   })
 }

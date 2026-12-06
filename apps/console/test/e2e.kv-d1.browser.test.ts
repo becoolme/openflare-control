@@ -192,7 +192,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       status: 'DONE',
       result: { epoch: 5, lsn: 11, writerAddr: 'https://w2.example.com' },
     }),
-    /* Fake Time Travel, modeled on vrt-sql semantics: the database head starts
+    /* Fake Time Travel, modeled on of-sql semantics: the database head starts
        at epoch 2 / lsn 96; commits are one minute apart on a fixed timeline
        (`ttTime`). A dry run only resolves and reports — its previousBookmark is
        the current head. A real restore republishes the target image as a NEW
@@ -1193,7 +1193,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     const card = (label: string) => page.locator('.card.met', { hasText: label })
     expect((await card('Writer epoch').locator('.val').textContent())!.trim()).toBe('1')
     expect(await card('Writer epoch').textContent()).toContain(target!.database_id)
-    expect(await card('Writer address').textContent()).toContain('static [vrtSql].addr')
+    expect(await card('Writer address').textContent()).toContain('static [ofSql].addr')
 
     // a promotion runs on the cell; Refresh reflects it
     const promote = await api(

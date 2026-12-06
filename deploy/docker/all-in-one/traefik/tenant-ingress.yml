@@ -18,4 +18,4 @@ http:
     tenant-ingress:
       loadBalancer:
         servers:
-          - url: 'http://vrt-host:8080'
+          - url: 'http://of-host:8080'

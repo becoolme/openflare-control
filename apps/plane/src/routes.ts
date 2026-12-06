@@ -5,16 +5,16 @@ import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
-  VrtControlError,
+  OfControlError,
   bundleKeyFor,
   computeDesiredScope,
   fenceAttestationForEnvelope,
   latestDesiredEnvelope,
   recordDesiredAck,
   signAndRecordCellPublication,
-  vrtDesiredAckSchema,
+  ofDesiredAckSchema,
   type BundleStore,
-  type VrtControlStore,
+  type OfControlStore,
 } from 'openflare-control'
 import { collectRenderInputs } from './renderInputs.js'
 import { cellReportSchema } from './cellReport.js'
@@ -92,7 +92,7 @@ async function ownedMeterWorkers(
 }
 
 export interface AppDeps {
-  store: VrtControlStore
+  store: OfControlStore
   pool: Pool
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
@@ -195,7 +195,7 @@ async function auth(c: Context, deps: AppDeps): Promise<string> {
   const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   const cellId = c.req.param('clusterId')!
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(cellId) || !got) {
-    throw new VrtControlError(401, 'Invalid cell controller token')
+    throw new OfControlError(401, 'Invalid cell controller token')
   }
   const { rows } = await deps.pool.query(
     'select token_hash from plane_cell_tokens where cell_id=$1',
@@ -205,7 +205,7 @@ async function auth(c: Context, deps: AppDeps): Promise<string> {
   const a = Buffer.from(createHash('sha256').update(got).digest('hex'))
   const b = Buffer.from(expected)
   if (a.length !== b.length || !timingSafeEqual(a, b)) {
-    throw new VrtControlError(401, 'Invalid cell controller token')
+    throw new OfControlError(401, 'Invalid cell controller token')
   }
   return cellId
 }
@@ -245,7 +245,7 @@ function parsePromotionResult(
 }
 
 function errorResponse(c: Context, error: unknown): Response {
-  if (error instanceof VrtControlError) {
+  if (error instanceof OfControlError) {
     return c.json(
       {
         data: null,
@@ -265,7 +265,7 @@ async function readJson(c: Context, maxBytes: number): Promise<unknown> {
   try {
     return JSON.parse(raw.toString('utf8'))
   } catch {
-    throw new VrtControlError(400, 'Invalid JSON')
+    throw new OfControlError(400, 'Invalid JSON')
   }
 }
 
@@ -295,14 +295,14 @@ export function createApp(deps: AppDeps): Hono {
     c.header('Cache-Control', 'no-store')
     const header = c.req.header('authorization') ?? ''
     const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    if (!got) throw new VrtControlError(401, 'Invalid edge token', 'VRT_EDGE_UNAUTHORIZED')
+    if (!got) throw new OfControlError(401, 'Invalid edge token', 'OF_EDGE_UNAUTHORIZED')
     const hash = createHash('sha256').update(got).digest('hex')
     const { rows: found } = await deps.pool.query(
       'select 1 from plane_edge_tokens where token_hash=$1',
       [hash]
     )
     if (found.length === 0) {
-      throw new VrtControlError(401, 'Invalid edge token', 'VRT_EDGE_UNAUTHORIZED')
+      throw new OfControlError(401, 'Invalid edge token', 'OF_EDGE_UNAUTHORIZED')
     }
     await next()
   })
@@ -321,19 +321,19 @@ export function createApp(deps: AppDeps): Hono {
     const a = Buffer.from(createHash('sha256').update(got).digest('hex'))
     const b = Buffer.from(createHash('sha256').update(expectedToken).digest('hex'))
     if (got.length === 0 || expectedToken.length === 0 || !timingSafeEqual(a, b)) {
-      throw new VrtControlError(401, 'Invalid backup token', 'VRT_BACKUP_UNAUTHORIZED')
+      throw new OfControlError(401, 'Invalid backup token', 'OF_BACKUP_UNAUTHORIZED')
     }
     await next()
   })
 
   app.post('/api/internal/backup/jobs', async (c) => {
     const body = backupJobCreateSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
-    if (!body.success) throw new VrtControlError(400, 'Invalid backup job request')
+    if (!body.success) throw new OfControlError(400, 'Invalid backup job request')
     const busy = await deps.pool.query(
       "select id from plane_backup_jobs where status in ('pending','running') limit 1"
     )
     if (busy.rows.length > 0) {
-      throw new VrtControlError(409, 'A backup job is already active', 'VRT_BACKUP_BUSY')
+      throw new OfControlError(409, 'A backup job is already active', 'OF_BACKUP_BUSY')
     }
     const id = randomBytes(13).toString('hex')
     await deps.pool.query('insert into plane_backup_jobs (id, kind, status) values ($1,$2,$3)', [
@@ -389,13 +389,13 @@ export function createApp(deps: AppDeps): Hono {
 
   app.post('/api/internal/backup/jobs/:id/complete', async (c) => {
     const parsed = backupJobCompleteSchema.safeParse(await readJson(c, MAX_BODY))
-    if (!parsed.success) throw new VrtControlError(400, 'Invalid backup completion report')
+    if (!parsed.success) throw new OfControlError(400, 'Invalid backup completion report')
     const report = parsed.data
     if (report.outcome === 'done' && !report.artifact) {
-      throw new VrtControlError(400, 'A done report requires artifact metadata')
+      throw new OfControlError(400, 'A done report requires artifact metadata')
     }
     if (report.artifact && !/^[0-9a-f]{64}$/.test(report.artifact.sha256)) {
-      throw new VrtControlError(400, 'artifact sha256 must be 64 lowercase hex chars')
+      throw new OfControlError(400, 'artifact sha256 must be 64 lowercase hex chars')
     }
     // Runner error text can quote a request URL or a credential back (an
     // undici URL error echoes userinfo verbatim). Backup history is an
@@ -431,10 +431,10 @@ export function createApp(deps: AppDeps): Hono {
       ]
     )
     if ((updated.rowCount ?? 0) === 0) {
-      throw new VrtControlError(
+      throw new OfControlError(
         404,
         'Backup job not found or not running',
-        'VRT_BACKUP_JOB_NOT_RUNNING'
+        'OF_BACKUP_JOB_NOT_RUNNING'
       )
     }
     return c.json({ data: { completed: true } })
@@ -452,11 +452,14 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   // The route index the cell-router fleet polls: worker hostname → cell →
-  // upstream endpoint. Rows are the exact plane_hostnames binding set joined
-  // to placement; the version is a content digest so a poller can skip
-  // re-applying an unchanged index. Cells without registered endpoints stay
-  // visible — the router needs to tell "worker exists but its cell is not
-  // wired into the edge" apart from "no such worker".
+  // upstream endpoint. Rows are exactly the hostnames the owning cell's
+  // signed snapshot routes (VERIFIED and route-enabled — a PENDING custom
+  // claim or a disabled managed route must not steer edge traffic), joined
+  // to the live placement of a cell that still exists. The version is a
+  // content digest so a poller can skip re-applying an unchanged index.
+  // Cells without registered endpoints stay visible — the router needs to
+  // tell "worker exists but its cell is not wired into the edge" apart from
+  // "no such worker".
   app.get('/api/internal/edge/route-index', async (c) => {
     const [cellsResult, routesResult] = await Promise.all([
       deps.pool.query(
@@ -468,7 +471,9 @@ export function createApp(deps: AppDeps): Hono {
            from plane_hostnames h
            left join plane_workers w on w.id=h.worker_id
            left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
-          where w.id is not null or ct.container_id is not null
+           join plane_cells c on c.cell_id=coalesce(w.cluster_id, ct.cluster_id)
+          where (w.id is not null or ct.container_id is not null)
+            and h.status='VERIFIED' and h.route_enabled
           order by h.hostname`
       ),
     ])
@@ -508,7 +513,7 @@ export function createApp(deps: AppDeps): Hono {
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
   })
 
-  app.get('/api/internal/clusters/:clusterId/vrt/desired', async (c) => {
+  app.get('/api/internal/clusters/:clusterId/of/desired', async (c) => {
     try {
       const cellId = await auth(c, deps)
       // CELL_BOOTSTRAP: capabilities reach the control plane only inside a
@@ -562,8 +567,8 @@ export function createApp(deps: AppDeps): Hono {
           deps.signing
         )
         if (attestation) {
-          headers['x-vrt-fence-attestation'] = attestation.attestation
-          headers['x-vrt-fence-revision'] = String(attestation.revision)
+          headers['x-of-fence-attestation'] = attestation.attestation
+          headers['x-of-fence-revision'] = String(attestation.revision)
         }
       }
       return c.body(JSON.stringify(envelope), 200, headers)
@@ -572,17 +577,17 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.post('/api/internal/clusters/:clusterId/vrt/desired/ack', async (c) => {
+  app.post('/api/internal/clusters/:clusterId/of/desired/ack', async (c) => {
     try {
       const cellId = await auth(c, deps)
-      const parsed = vrtDesiredAckSchema.safeParse(await readJson(c, MAX_BODY))
-      if (!parsed.success) throw new VrtControlError(400, 'Invalid ack payload')
+      const parsed = ofDesiredAckSchema.safeParse(await readJson(c, MAX_BODY))
+      if (!parsed.success) throw new OfControlError(400, 'Invalid ack payload')
       // The echoed cell id is untrusted; a mismatch is a cross-cell attempt.
       if (parsed.data.cellId !== undefined && parsed.data.cellId !== cellId) {
-        throw new VrtControlError(
+        throw new OfControlError(
           403,
           'ack cellId does not match the authenticated cell',
-          'VRT_CELL_MISMATCH'
+          'OF_CELL_MISMATCH'
         )
       }
       const updated = await recordDesiredAck(
@@ -614,7 +619,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.get('/api/internal/clusters/:clusterId/vrt/r2-mounts/:id', async (c) => {
+  app.get('/api/internal/clusters/:clusterId/of/r2-mounts/:id', async (c) => {
     try {
       const cell = await auth(c, deps)
       const mount = await resolveMount(
@@ -631,7 +636,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.get('/api/internal/clusters/:clusterId/vrt/render-inputs', async (c) => {
+  app.get('/api/internal/clusters/:clusterId/of/render-inputs', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const inputs = await collectRenderInputs(deps.pool, cellId, deps.secrets)
@@ -641,11 +646,11 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.get('/api/internal/clusters/:clusterId/vrt/bundles/:digest', async (c) => {
+  app.get('/api/internal/clusters/:clusterId/of/bundles/:digest', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const digest = c.req.param('digest')
-      if (!/^[0-9a-f]{64}$/.test(digest)) throw new VrtControlError(404, 'Not found')
+      if (!/^[0-9a-f]{64}$/.test(digest)) throw new OfControlError(404, 'Not found')
       // A cell may only fetch digests its own publications reference — but
       // the check must cover EVERY retained publication, not a recent slice:
       // a digest that fell outside the old 200-row window 404'd a bundle a
@@ -684,16 +689,16 @@ export function createApp(deps: AppDeps): Hono {
           limit 1`,
         [cellId, digest]
       )
-      if ((rowCount ?? 0) === 0) throw new VrtControlError(404, 'Not found')
+      if ((rowCount ?? 0) === 0) throw new OfControlError(404, 'Not found')
       const object = await deps.bundleStore.get(bundleKeyFor(digest))
-      if (!object) throw new VrtControlError(404, 'Not found')
+      if (!object) throw new OfControlError(404, 'Not found')
       const maxBytes = deps.maxBundleBytes ?? 128 * 1024 * 1024
       if (object.bytes !== null && object.bytes > maxBytes) {
-        throw new VrtControlError(413, 'Bundle exceeds the configured size limit')
+        throw new OfControlError(413, 'Bundle exceeds the configured size limit')
       }
       const bytes = new Uint8Array(await new Response(object.stream).arrayBuffer())
       if (bytes.byteLength > maxBytes) {
-        throw new VrtControlError(413, 'Bundle exceeds the configured size limit')
+        throw new OfControlError(413, 'Bundle exceeds the configured size limit')
       }
       return c.body(bytes, 200, { 'Content-Type': 'application/octet-stream' })
     } catch (error) {
@@ -701,13 +706,13 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.get('/api/internal/clusters/:clusterId/vrt/assets/manifests/:digest', async (c) => {
+  app.get('/api/internal/clusters/:clusterId/of/assets/manifests/:digest', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const digest = c.req.param('digest')!
-      if (!/^[0-9a-f]{64}$/.test(digest)) throw new VrtControlError(404, 'Not found')
+      if (!/^[0-9a-f]{64}$/.test(digest)) throw new OfControlError(404, 'Not found')
       const store = deps.assetStore
-      if (!store) throw new VrtControlError(501, 'Asset store is not configured')
+      if (!store) throw new OfControlError(501, 'Asset store is not configured')
       const { rows } = await deps.pool.query(
         `select tenant->>'tenantId' as team_id
            from plane_publications p,
@@ -729,22 +734,22 @@ export function createApp(deps: AppDeps): Hono {
         [cellId, digest]
       )
       const team = (rows[0] as { team_id?: string } | undefined)?.team_id
-      if (!team) throw new VrtControlError(404, 'Not found')
+      if (!team) throw new OfControlError(404, 'Not found')
       const bytes = await store.getManifest(team, digest)
-      if (!bytes) throw new VrtControlError(404, 'Not found')
+      if (!bytes) throw new OfControlError(404, 'Not found')
       return c.body(new Uint8Array(bytes).buffer, 200, { 'Content-Type': 'application/json' })
     } catch (error) {
       return errorResponse(c, error)
     }
   })
 
-  app.get('/api/internal/clusters/:clusterId/vrt/assets/objects/:digest', async (c) => {
+  app.get('/api/internal/clusters/:clusterId/of/assets/objects/:digest', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const digest = c.req.param('digest')!
-      if (!/^[0-9a-f]{64}$/.test(digest)) throw new VrtControlError(404, 'Not found')
+      if (!/^[0-9a-f]{64}$/.test(digest)) throw new OfControlError(404, 'Not found')
       const store = deps.assetStore
-      if (!store) throw new VrtControlError(501, 'Asset store is not configured')
+      if (!store) throw new OfControlError(501, 'Asset store is not configured')
       const { rows } = await deps.pool.query(
         `select distinct tenant->>'tenantId' as team_id, binding->>'manifestDigest' as manifest
            from plane_publications p,
@@ -786,7 +791,7 @@ export function createApp(deps: AppDeps): Hono {
           }
         }
       }
-      throw new VrtControlError(404, 'Not found')
+      throw new OfControlError(404, 'Not found')
     } catch (error) {
       return errorResponse(c, error)
     }
@@ -794,7 +799,7 @@ export function createApp(deps: AppDeps): Hono {
 
   // D1 ops: PENDING, unexpired rows in SERIAL order. The cell dedupes by id;
   // the ACK moves the row terminal.
-  app.get('/api/internal/clusters/:clusterId/vrt/d1-ops', async (c) => {
+  app.get('/api/internal/clusters/:clusterId/of/d1-ops', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const { rows } = await deps.pool.query(
@@ -822,7 +827,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.post('/api/internal/clusters/:clusterId/vrt/d1-ops/ack', async (c) => {
+  app.post('/api/internal/clusters/:clusterId/of/d1-ops/ack', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const body = (await readJson(c, 2 * 1024 * 1024)) as { acks?: unknown }
@@ -896,7 +901,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.post('/api/internal/clusters/:clusterId/vrt/alarms', async (c) => {
+  app.post('/api/internal/clusters/:clusterId/of/alarms', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const body = (await readJson(c, 2 * 1024 * 1024)) as Record<string, unknown>
@@ -911,7 +916,7 @@ export function createApp(deps: AppDeps): Hono {
         truncated.length > 10_000 ||
         observed.length > 10_000
       ) {
-        throw new VrtControlError(400, 'alarm snapshot is not a bounded array shape')
+        throw new OfControlError(400, 'alarm snapshot is not a bounded array shape')
       }
       await deps.pool.query(
         `insert into plane_cell_alarm_snapshots (cell_id, updated_at, payload)
@@ -925,7 +930,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.post('/api/internal/clusters/:clusterId/vrt/d1-writer', async (c) => {
+  app.post('/api/internal/clusters/:clusterId/of/d1-writer', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const body = (await readJson(c, 4096)) as {
@@ -937,17 +942,17 @@ export function createApp(deps: AppDeps): Hono {
       }
       const databaseId = body.databaseId
       if (typeof databaseId !== 'string' || !/^[a-z0-9]{26}$/.test(databaseId)) {
-        throw new VrtControlError(400, 'databaseId must be 26 lowercase alphanumerics')
+        throw new OfControlError(400, 'databaseId must be 26 lowercase alphanumerics')
       }
       const epoch = Number(body.epoch)
       if (!Number.isSafeInteger(epoch) || epoch < 1) {
-        throw new VrtControlError(400, 'epoch must be a positive integer')
+        throw new OfControlError(400, 'epoch must be a positive integer')
       }
       let lsn: number | null = null
       if (body.lsn !== undefined && body.lsn !== null) {
         lsn = Number(body.lsn)
         if (!Number.isSafeInteger(lsn) || lsn < 0) {
-          throw new VrtControlError(400, 'lsn must be a non-negative integer')
+          throw new OfControlError(400, 'lsn must be a non-negative integer')
         }
       }
       let writerAddr: string | null = null
@@ -961,14 +966,14 @@ export function createApp(deps: AppDeps): Hono {
           /\s/.test(addr) ||
           !/^https?:\/\//.test(addr)
         ) {
-          throw new VrtControlError(
+          throw new OfControlError(
             400,
             'writerAddr must be an http(s) URL without a trailing slash'
           )
         }
         writerAddr = addr
       }
-      if (!deps.signing) throw new VrtControlError(501, 'Signing is not configured')
+      if (!deps.signing) throw new OfControlError(501, 'Signing is not configured')
       const cause =
         typeof body.cause === 'string' && body.cause.length > 0 && body.cause.length <= 64
           ? body.cause
@@ -976,7 +981,7 @@ export function createApp(deps: AppDeps): Hono {
       const result = await deps.store.runCellTransaction(cellId, async (tx) => {
         const applied = await tx.applyD1Writer({ databaseId, epoch, writerAddr, lsn })
         if (!applied) return { applied: false, published: false, revision: null }
-        if (!(await tx.lockCell())) throw new VrtControlError(409, 'Cell has no state row')
+        if (!(await tx.lockCell())) throw new OfControlError(409, 'Cell has no state row')
         const revision = await tx.allocateRevision()
         await signAndRecordCellPublication(tx, {
           revision,
@@ -1000,7 +1005,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.get('/api/internal/clusters/:clusterId/vrt/cell-ops', async (c) => {
+  app.get('/api/internal/clusters/:clusterId/of/cell-ops', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const { rows } = await deps.pool.query(
@@ -1030,7 +1035,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.post('/api/internal/clusters/:clusterId/vrt/cell-ops/ack', async (c) => {
+  app.post('/api/internal/clusters/:clusterId/of/cell-ops/ack', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const body = (await readJson(c, 16 * 1024 * 1024)) as { acks?: unknown }
@@ -1154,7 +1159,7 @@ export function createApp(deps: AppDeps): Hono {
               const p = done.payload as Record<string, unknown> | null
               const result = (ack.result ?? {}) as Record<string, unknown>
               // DONE is a cell claim, not proof of storage deletion. Only a
-              // successful vrt-sql drop result may retire the catalog row; a
+              // successful of-sql drop result may retire the catalog row; a
               // contradictory DONE+failure ack leaves the row in place so a
               // later DELETE can submit a fresh purge op.
               if (
@@ -1230,7 +1235,7 @@ export function createApp(deps: AppDeps): Hono {
 
   // Log ingest: dedupe by (cell, worker, boot, seq), never fail the cell's
   // push because of one malformed record.
-  app.post('/api/internal/clusters/:clusterId/vrt/logs', async (c) => {
+  app.post('/api/internal/clusters/:clusterId/of/logs', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const body = (await readJson(c, 2 * 1024 * 1024)) as {
@@ -1290,25 +1295,25 @@ export function createApp(deps: AppDeps): Hono {
 
   // Periodic cell report: pod metrics deltas + data-plane resource stats +
   // Workflow/DO instance listings. Strict schema; unknown fields fail closed.
-  app.post('/api/internal/clusters/:clusterId/vrt/metrics', async (c) => {
+  app.post('/api/internal/clusters/:clusterId/of/metrics', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const parsed = cellReportSchema.safeParse(await readJson(c, 8 * 1024 * 1024))
       if (!parsed.success) {
         const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
-        throw new VrtControlError(400, `Invalid cell report: ${path}`)
+        throw new OfControlError(400, `Invalid cell report: ${path}`)
       }
       const report = parsed.data
       if (report.cellId !== cellId) {
-        throw new VrtControlError(
+        throw new OfControlError(
           403,
           'report cellId does not match the authenticated cell',
-          'VRT_CELL_MISMATCH'
+          'OF_CELL_MISMATCH'
         )
       }
       const sampledAt = new Date(report.sampledAtMs)
       if (!Number.isFinite(sampledAt.getTime())) {
-        throw new VrtControlError(400, 'Invalid cell report: sampledAtMs')
+        throw new OfControlError(400, 'Invalid cell report: sampledAtMs')
       }
       const stored = await storeCellReport(deps.pool, deps.metrics, report, sampledAt)
       return c.json({
@@ -1326,13 +1331,13 @@ export function createApp(deps: AppDeps): Hono {
   // Standalone container runtime status (design §4.7): the runner's full
   // view of the cell, relayed by cell-controller. Replaces per-cell state;
   // an older push than the stored one is acknowledged but ignored.
-  app.post('/api/internal/clusters/:clusterId/vrt/containers/status', async (c) => {
+  app.post('/api/internal/clusters/:clusterId/of/containers/status', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const parsed = containerStatusPushSchema.safeParse(await readJson(c, 4 * 1024 * 1024))
       if (!parsed.success) {
         const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
-        throw new VrtControlError(400, `Invalid container status: ${path}`)
+        throw new OfControlError(400, `Invalid container status: ${path}`)
       }
       const result = await withAdvisoryLocks(deps, ['container-status:' + cellId], (client) =>
         storeContainerStatus(client, cellId, parsed.data)
@@ -1343,22 +1348,22 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
-  app.post('/api/internal/clusters/:clusterId/vrt/meter/batch', async (c) => {
+  app.post('/api/internal/clusters/:clusterId/of/meter/batch', async (c) => {
     try {
       const cellId = await auth(c, deps)
       const parsed = meterBatchSchema.safeParse(await readJson(c, 4 * 1024 * 1024))
       if (!parsed.success) {
         const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
-        throw new VrtControlError(400, `Invalid meter batch: ${path}`)
+        throw new OfControlError(400, `Invalid meter batch: ${path}`)
       }
       const batch = parsed.data
       const windowStart = new Date(batch.windowStart)
       const windowEnd = new Date(batch.windowEnd)
       if (!Number.isFinite(windowStart.getTime()) || !Number.isFinite(windowEnd.getTime())) {
-        throw new VrtControlError(400, 'Invalid meter batch: windowStart/windowEnd')
+        throw new OfControlError(400, 'Invalid meter batch: windowStart/windowEnd')
       }
       if (windowEnd.getTime() < windowStart.getTime()) {
-        throw new VrtControlError(400, 'Invalid meter batch: windowEnd precedes windowStart')
+        throw new OfControlError(400, 'Invalid meter batch: windowEnd precedes windowStart')
       }
       const owned = await ownedMeterWorkers(
         deps.pool,

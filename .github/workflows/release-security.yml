@@ -67,17 +67,17 @@ jobs:
       postgres:
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
         env:
-          POSTGRES_USER: vrt
-          POSTGRES_PASSWORD: vrt
+          POSTGRES_USER: of
+          POSTGRES_PASSWORD: of
           POSTGRES_DB: openflare_plane_test
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U vrt"
+          --health-cmd "pg_isready -U of"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://vrt:vrt@127.0.0.1:5432/openflare_plane_test
+      DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v5

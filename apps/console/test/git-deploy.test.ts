@@ -417,9 +417,9 @@ describe('WorkerGitDeploy', () => {
     )
     const coded = mountManager({
       error: 'repository branch is already bound to a worker',
-      errorCode: 'VRT_GIT_REPOSITORY_BOUND',
+      errorCode: 'OF_GIT_REPOSITORY_BOUND',
     })
-    expect(coded.get('[role="alert"] span.mono').text()).toBe('VRT_GIT_REPOSITORY_BOUND')
+    expect(coded.get('[role="alert"] span.mono').text()).toBe('OF_GIT_REPOSITORY_BOUND')
   })
 
   it('links into installation settings when binding has nothing to select', () => {

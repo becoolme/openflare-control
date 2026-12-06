@@ -36,28 +36,28 @@ import {
   workerCompatibilityPolicy,
   buildRuntimeBundle,
   verifyRuntimeBundle,
-  VRT_DEFAULT_QUOTAS,
-  VRT_MAX_JSON_BINDING_BYTES,
-  VRT_MAX_IDENTIFIER_LEN,
-  VRT_MAX_WORKER_ENV_ENTRIES,
-  VRT_MAX_WORKER_ENV_VALUE_BYTES,
-  VrtControlError,
+  OF_DEFAULT_QUOTAS,
+  OF_MAX_JSON_BINDING_BYTES,
+  OF_MAX_IDENTIFIER_LEN,
+  OF_MAX_WORKER_ENV_ENTRIES,
+  OF_MAX_WORKER_ENV_VALUE_BYTES,
+  OfControlError,
   missingCapabilities,
   serializeBinding,
   validAssetsBasePath,
-  validVrtCronExpression,
+  validOfCronExpression,
   validRunWorkerFirstRules,
   requiredCapabilities,
   containerCapabilityNeeds,
-  normalizeVrtContainers,
+  normalizeOfContainers,
   workerDoClassNameSchema,
   bundleKeyFor,
-  type VrtBindingRecord,
-  type VrtCellTx,
-  type VrtCreateVersionInput,
-  type VrtQueueConsumerDraft,
-  type VrtQuotasRecord,
-  type VrtCellCapabilities,
+  type OfBindingRecord,
+  type OfCellTx,
+  type OfCreateVersionInput,
+  type OfQueueConsumerDraft,
+  type OfQuotasRecord,
+  type OfCellCapabilities,
 } from 'openflare-control'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { mapTlsWireFields } from '../tlsVerification.js'
@@ -108,8 +108,8 @@ export const versionBody = z
           z
             .string()
             .refine(
-              (value) => Buffer.byteLength(value, 'utf8') <= VRT_MAX_WORKER_ENV_VALUE_BYTES,
-              `value exceeds ${VRT_MAX_WORKER_ENV_VALUE_BYTES} UTF-8 bytes`
+              (value) => Buffer.byteLength(value, 'utf8') <= OF_MAX_WORKER_ENV_VALUE_BYTES,
+              `value exceeds ${OF_MAX_WORKER_ENV_VALUE_BYTES} UTF-8 bytes`
             ),
           z.number().finite(),
           z.boolean(),
@@ -306,7 +306,7 @@ const jsonVariableMap = z
           ctx.addIssue({ code: 'custom', path: [name], message: 'JSON numbers must be finite' })
         return item
       })
-      if (Buffer.byteLength(encoded, 'utf8') > VRT_MAX_JSON_BINDING_BYTES)
+      if (Buffer.byteLength(encoded, 'utf8') > OF_MAX_JSON_BINDING_BYTES)
         ctx.addIssue({ code: 'custom', path: [name], message: 'JSON value exceeds 16 KiB' })
     }
   })
@@ -336,7 +336,7 @@ export type VersionBody = z.output<typeof versionBody>
 type CreateVersionResult = Awaited<ReturnType<AdminDeps['store']['createVersionWithBindings']>>
 
 /** The reference store accepts an optional transaction client on these
- * methods. Keep the structural widening local: VrtControlStore is the
+ * methods. Keep the structural widening local: OfControlStore is the
  * portable port, while version creation here is backed by the plane schema. */
 type TransactionalVersionStore = {
   registerBundleObject(
@@ -344,7 +344,7 @@ type TransactionalVersionStore = {
     client?: PoolClient
   ): Promise<void>
   createVersionWithBindings(
-    input: VrtCreateVersionInput,
+    input: OfCreateVersionInput,
     client?: PoolClient
   ): Promise<CreateVersionResult>
   cellCapabilities(
@@ -473,7 +473,7 @@ async function assertAssetBindingsInTransaction(
   for (const binding of bindings) {
     if (binding.type !== 'ASSETS' || typeof binding.resourceId !== 'string') continue
     if (!deps.assetStore) {
-      throw new VrtControlError(409, 'Asset store is not configured')
+      throw new OfControlError(409, 'Asset store is not configured')
     }
     const claimed = await client.query(
       'select 1 from plane_asset_manifests where team_id=$1 and digest=$2 limit 1',
@@ -483,7 +483,7 @@ async function assertAssetBindingsInTransaction(
       claimed.rows.length === 0 ||
       !(await deps.assetStore.hasManifest(teamIdValue, binding.resourceId))
     ) {
-      throw new VrtControlError(409, 'Asset manifest is no longer uploaded')
+      throw new OfControlError(409, 'Asset manifest is no longer uploaded')
     }
   }
 }
@@ -520,18 +520,18 @@ export async function createVersionInTransaction(
     body.bundleSha256,
   ])
   if (!bundle) {
-    throw new VrtControlError(409, 'Bundle not uploaded', 'VRT_BUNDLE_NOT_UPLOADED')
+    throw new OfControlError(409, 'Bundle not uploaded', 'OF_BUNDLE_NOT_UPLOADED')
   }
   const actualBytes = Number(bundle.bytes)
   if (body.bundleBytes !== undefined && body.bundleBytes !== actualBytes) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'bundleBytes does not match the uploaded bundle',
-      'VRT_BUNDLE_SIZE_MISMATCH'
+      'OF_BUNDLE_SIZE_MISMATCH'
     )
   }
   if (deps.bundleStore.has && !(await deps.bundleStore.has(bundleKeyFor(body.bundleSha256)))) {
-    throw new VrtControlError(409, 'Bundle content is missing', 'VRT_BUNDLE_NOT_UPLOADED')
+    throw new OfControlError(409, 'Bundle content is missing', 'OF_BUNDLE_NOT_UPLOADED')
   }
   await store.registerBundleObject(
     {
@@ -552,8 +552,8 @@ export async function createVersionInTransaction(
       continue
     }
     const encoded = JSON.stringify(value)
-    if (encoded === undefined || Buffer.byteLength(encoded, 'utf8') > VRT_MAX_JSON_BINDING_BYTES) {
-      throw new VrtControlError(400, `vars.${name} exceeds the JSON binding limit`)
+    if (encoded === undefined || Buffer.byteLength(encoded, 'utf8') > OF_MAX_JSON_BINDING_BYTES) {
+      throw new OfControlError(400, `vars.${name} exceeds the JSON binding limit`)
     }
     jsonVars[name] = value
   }
@@ -561,7 +561,7 @@ export async function createVersionInTransaction(
   const [owner] = (await qrows('select team_id, cluster_id from plane_workers where id=$1', [
     workerId,
   ])) as { team_id: string; cluster_id: string }[]
-  if (!owner) throw new VrtControlError(404, 'Worker not found')
+  if (!owner) throw new OfControlError(404, 'Worker not found')
   const kvIds = body.bindings.filter((b) => b.type === 'KV').map((b) => b.resourceId)
   if (
     kvIds.length &&
@@ -572,7 +572,7 @@ export async function createVersionInTransaction(
       )
     ).length
   )
-    throw new VrtControlError(409, 'KV namespace no longer exists')
+    throw new OfControlError(409, 'KV namespace no longer exists')
 
   for (const binding of body.bindings) {
     if (binding.type !== 'K2' || typeof binding.resourceId !== 'string') continue
@@ -581,7 +581,7 @@ export async function createVersionInTransaction(
         where stream_id=$1 and team_id=$2 and cluster_id=$3`,
       [binding.resourceId, owner.team_id, owner.cluster_id]
     )
-    if (!stream) throw new VrtControlError(400, 'K2 stream is not declared')
+    if (!stream) throw new OfControlError(400, 'K2 stream is not declared')
     const [deleting] = await qrows(
       `select 1 from plane_cell_ops
         where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
@@ -589,7 +589,7 @@ export async function createVersionInTransaction(
         limit 1`,
       [owner.cluster_id, binding.resourceId]
     )
-    if (deleting) throw new VrtControlError(400, 'K2 stream deletion is pending')
+    if (deleting) throw new OfControlError(400, 'K2 stream deletion is pending')
   }
 
   const assertNoPendingDrop = async (
@@ -604,7 +604,7 @@ export async function createVersionInTransaction(
         limit 1`,
       [owner.cluster_id, resourceId, kind]
     )
-    if (deleting) throw new VrtControlError(400, `${label} deletion is pending`)
+    if (deleting) throw new OfControlError(400, `${label} deletion is pending`)
   }
 
   for (const binding of body.bindings) {
@@ -614,7 +614,7 @@ export async function createVersionInTransaction(
         where database_id=$1 and team_id=$2 and cluster_id=$3`,
       [binding.resourceId, owner.team_id, owner.cluster_id]
     )
-    if (!database) throw new VrtControlError(400, 'D1 database is not declared')
+    if (!database) throw new OfControlError(400, 'D1 database is not declared')
     await assertNoPendingDrop('d1', binding.resourceId, 'D1 database')
   }
 
@@ -625,48 +625,45 @@ export async function createVersionInTransaction(
         where queue_id=$1 and team_id=$2 and cluster_id=$3`,
       [binding.resourceId, owner.team_id, owner.cluster_id]
     )
-    if (!queue) throw new VrtControlError(400, 'Queue is not declared')
+    if (!queue) throw new OfControlError(400, 'Queue is not declared')
     await assertNoPendingDrop('queue', binding.resourceId, 'Queue')
   }
 
   for (const binding of body.bindings) {
     if (binding.type !== 'HYPERDRIVE' || typeof binding.resourceId !== 'string') continue
-    const targetId = binding.resourceId.startsWith('vrtdb:')
-      ? binding.resourceId.slice('vrtdb:'.length)
+    const targetId = binding.resourceId.startsWith('ofdb:')
+      ? binding.resourceId.slice('ofdb:'.length)
       : ''
     if (!/^[0-9a-f]{26}$/.test(targetId)) {
-      throw new VrtControlError(
-        400,
-        'Hyperdrive binding must reference a plane hyperdrive resource'
-      )
+      throw new OfControlError(400, 'Hyperdrive binding must reference a plane hyperdrive resource')
     }
     const [hyperdrive] = await qrows(
       `select credential_user, credential_password from plane_hyperdrives
         where hyperdrive_id=$1 and team_id=$2 and cluster_id=$3`,
       [targetId, owner.team_id, owner.cluster_id]
     )
-    if (!hyperdrive) throw new VrtControlError(400, 'Hyperdrive resource is not declared')
+    if (!hyperdrive) throw new OfControlError(400, 'Hyperdrive resource is not declared')
     if (!hyperdrive.credential_user || !hyperdrive.credential_password) {
-      throw new VrtControlError(400, 'Hyperdrive credential is not configured')
+      throw new OfControlError(400, 'Hyperdrive credential is not configured')
     }
   }
 
   for (const binding of body.bindings) {
     if (binding.type !== 'PG' || typeof binding.resourceId !== 'string') continue
-    const targetId = binding.resourceId.startsWith('vrtpg:')
-      ? binding.resourceId.slice('vrtpg:'.length)
+    const targetId = binding.resourceId.startsWith('ofpg:')
+      ? binding.resourceId.slice('ofpg:'.length)
       : ''
     if (!/^[0-9a-f]{26}$/.test(targetId)) {
-      throw new VrtControlError(400, 'PG binding must reference a plane PG tenant resource')
+      throw new OfControlError(400, 'PG binding must reference a plane PG tenant resource')
     }
     const [tenant] = await qrows(
       `select credential_token from plane_pg_tenants
         where pg_id=$1 and team_id=$2 and cluster_id=$3`,
       [targetId, owner.team_id, owner.cluster_id]
     )
-    if (!tenant) throw new VrtControlError(400, 'PG tenant resource is not declared')
+    if (!tenant) throw new OfControlError(400, 'PG tenant resource is not declared')
     if (!tenant.credential_token) {
-      throw new VrtControlError(400, 'PG tenant credential is not configured')
+      throw new OfControlError(400, 'PG tenant credential is not configured')
     }
   }
 
@@ -688,9 +685,9 @@ export async function createVersionInTransaction(
       'select name from plane_queues where queue_id=$1 and team_id=$2 and cluster_id=$3',
       [consumer.queueId, owner.team_id, owner.cluster_id]
     )
-    if (!queue) throw new VrtControlError(400, 'Queue consumer target not found')
+    if (!queue) throw new OfControlError(400, 'Queue consumer target not found')
     if (String(queue.name) !== consumer.queueName) {
-      throw new VrtControlError(400, 'Queue consumer name does not match the target queue')
+      throw new OfControlError(400, 'Queue consumer name does not match the target queue')
     }
     await assertNoPendingDrop('queue', consumer.queueId, 'Queue')
     if (consumer.deadLetterQueueId !== null) {
@@ -698,7 +695,7 @@ export async function createVersionInTransaction(
         'select 1 from plane_queues where queue_id=$1 and team_id=$2 and cluster_id=$3',
         [consumer.deadLetterQueueId, owner.team_id, owner.cluster_id]
       )
-      if (!dlq) throw new VrtControlError(400, 'Dead-letter queue not found')
+      if (!dlq) throw new OfControlError(400, 'Dead-letter queue not found')
       await assertNoPendingDrop('queue', consumer.deadLetterQueueId, 'Dead-letter queue')
     }
   }
@@ -707,20 +704,20 @@ export async function createVersionInTransaction(
   const streamingTailConsumers = body.streamingTailConsumers ?? []
   const tailIds = [...tailConsumers, ...streamingTailConsumers]
   if (new Set(tailIds).size !== tailIds.length) {
-    throw new VrtControlError(400, 'tail consumers must be unique across both channels')
+    throw new OfControlError(400, 'tail consumers must be unique across both channels')
   }
   if (tailIds.includes(workerId)) {
-    throw new VrtControlError(400, 'a worker cannot tail itself')
+    throw new OfControlError(400, 'a worker cannot tail itself')
   }
   if (tailIds.length > 0) {
     const found = await qrows(
       `select id from plane_workers
         where id = any($1::text[]) and team_id=$2 and cluster_id=$3
-          and runtime='VRT' and status='ACTIVE' and active_version_id is not null`,
+          and runtime='OF' and status='ACTIVE' and active_version_id is not null`,
       [tailIds, owner.team_id, owner.cluster_id]
     )
     if (found.length !== tailIds.length) {
-      throw new VrtControlError(
+      throw new OfControlError(
         400,
         'tail consumers must be existing workers of the same team and cell'
       )
@@ -729,12 +726,12 @@ export async function createVersionInTransaction(
 
   const declaredDoClasses = body.durableObjectClasses ?? []
   if (new Set(declaredDoClasses.map((row) => row.className)).size !== declaredDoClasses.length) {
-    throw new VrtControlError(400, 'Durable Object class is declared more than once')
+    throw new OfControlError(400, 'Durable Object class is declared more than once')
   }
   const declaredMode = new Map(declaredDoClasses.map((row) => [row.className, row.enableSql]))
   for (const className of body.exportedClassNames ?? []) {
     if (declaredMode.get(className) === false) {
-      throw new VrtControlError(
+      throw new OfControlError(
         400,
         `Durable Object class storage mode is contradictory: ${className}`
       )
@@ -756,10 +753,10 @@ export async function createVersionInTransaction(
       [workerId, declaration.className]
     )
     if (!stored) {
-      throw new VrtControlError(500, 'Durable Object class declaration was not persisted')
+      throw new OfControlError(500, 'Durable Object class declaration was not persisted')
     }
     if ((stored.enable_sql === true) !== declaration.enableSql) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `Durable Object class storage mode does not match the declared class: ${declaration.className}`
       )
@@ -783,7 +780,7 @@ export async function createVersionInTransaction(
   // publication normalizer now so a bad declaration is a 400 at deploy, not
   // a failed publication later.
   const containers = body.containers?.length
-    ? normalizeVrtContainers(
+    ? normalizeOfContainers(
         body.containers,
         new Map(
           (
@@ -793,7 +790,7 @@ export async function createVersionInTransaction(
           ).map((row) => [String(row.class_name), { enableSql: row.enable_sql === true }] as const)
         ),
         (detail) =>
-          new VrtControlError(
+          new OfControlError(
             400,
             `Invalid container declaration: ${detail.replace(/^containers\.?/, '') || 'containers'}`
           )
@@ -811,20 +808,20 @@ export async function createVersionInTransaction(
       [declaringId, owner.team_id, owner.cluster_id]
     )
     if (!declaringWorker) {
-      throw new VrtControlError(400, 'DO binding declaring worker is not in this team/cell')
+      throw new OfControlError(400, 'DO binding declaring worker is not in this team/cell')
     }
     if (
       declaringId !== workerId &&
       (declaringWorker.status !== 'ACTIVE' || declaringWorker.active_version_id == null)
     ) {
-      throw new VrtControlError(400, 'DO binding target worker is not active')
+      throw new OfControlError(400, 'DO binding target worker is not active')
     }
     const [declared] = await qrows(
       'select 1 from plane_do_classes where worker_id=$1 and class_name=$2',
       [declaringId, className]
     )
     if (!declared) {
-      throw new VrtControlError(400, `Durable Object class is not declared: ${className}`)
+      throw new OfControlError(400, `Durable Object class is not declared: ${className}`)
     }
   }
 
@@ -835,7 +832,7 @@ export async function createVersionInTransaction(
       [owner.team_id, binding.resourceId]
     )
     if (!flagshipApp) {
-      throw new VrtControlError(400, `Flagship app is not declared: ${binding.resourceId}`)
+      throw new OfControlError(400, `Flagship app is not declared: ${binding.resourceId}`)
     }
   }
 
@@ -846,13 +843,13 @@ export async function createVersionInTransaction(
         where index_id=$1 and team_id=$2 and cluster_id=$3`,
       [binding.resourceId, owner.team_id, owner.cluster_id]
     )
-    if (!index) throw new VrtControlError(400, 'Vectorize index is not declared')
+    if (!index) throw new OfControlError(400, 'Vectorize index is not declared')
     if (
       index.name !== binding.indexName ||
       Number(index.dimensions) !== binding.dimensions ||
       index.metric !== binding.metric
     ) {
-      throw new VrtControlError(400, 'Vectorize binding does not match the declared index')
+      throw new OfControlError(400, 'Vectorize binding does not match the declared index')
     }
     const [purging] = await qrows(
       `select 1 from plane_cell_ops
@@ -861,7 +858,7 @@ export async function createVersionInTransaction(
         limit 1`,
       [owner.cluster_id, binding.resourceId]
     )
-    if (purging) throw new VrtControlError(400, 'Vectorize index deletion is pending')
+    if (purging) throw new OfControlError(400, 'Vectorize index deletion is pending')
   }
 
   for (const binding of body.bindings) {
@@ -875,14 +872,14 @@ export async function createVersionInTransaction(
       !/^[A-Za-z0-9_.-]{1,100}$/.test(secretName) ||
       `secrets-store:${storeId}:${secretName}`.length > 256
     ) {
-      throw new VrtControlError(400, 'Invalid Secrets Store binding')
+      throw new OfControlError(400, 'Invalid Secrets Store binding')
     }
     const [secret] = await qrows(
       `select 1 from plane_secrets_store
         where team_id=$1 and store_id=$2 and secret_name=$3`,
       [owner.team_id, storeId, secretName]
     )
-    if (!secret) throw new VrtControlError(400, 'Secrets Store secret is not declared')
+    if (!secret) throw new OfControlError(400, 'Secrets Store secret is not declared')
   }
 
   const assetsBasePath = (body.assetsBasePath ?? '/') === '/' ? null : (body.assetsBasePath ?? null)
@@ -890,14 +887,14 @@ export async function createVersionInTransaction(
   for (const binding of body.bindings) {
     try {
       serializeBinding(
-        binding as unknown as VrtBindingRecord,
+        binding as unknown as OfBindingRecord,
         workerId,
         body.assetsRouting ?? null,
         body.assetsRunWorkerFirst ?? [],
         assetsBasePath
       )
     } catch (error) {
-      throw new VrtControlError(
+      throw new OfControlError(
         400,
         `Invalid binding ${String(binding.name)}: ${
           error instanceof Error ? error.message : 'invalid'
@@ -909,19 +906,19 @@ export async function createVersionInTransaction(
   for (const binding of body.bindings) {
     if (binding.type !== 'ASSETS' || typeof binding.resourceId !== 'string') continue
     if (!deps.assetStore) {
-      throw new VrtControlError(409, 'Asset store is not configured')
+      throw new OfControlError(409, 'Asset store is not configured')
     }
     const [claimed] = await qrows(
       'select 1 from plane_asset_manifests where team_id=$1 and digest=$2 limit 1',
       [owner.team_id, binding.resourceId]
     )
     if (!claimed || !(await deps.assetStore.hasManifest(owner.team_id, binding.resourceId))) {
-      throw new VrtControlError(400, 'Asset manifest is not uploaded')
+      throw new OfControlError(400, 'Asset manifest is not uploaded')
     }
   }
 
-  if (body.versionMetadata && Buffer.byteLength(body.tag ?? '', 'utf8') > VRT_MAX_IDENTIFIER_LEN)
-    throw new VrtControlError(400, 'Version metadata tag exceeds 128 UTF-8 bytes')
+  if (body.versionMetadata && Buffer.byteLength(body.tag ?? '', 'utf8') > OF_MAX_IDENTIFIER_LEN)
+    throw new OfControlError(400, 'Version metadata tag exceeds 128 UTF-8 bytes')
   const capabilities = await store.cellCapabilities(owner.cluster_id, client)
   if (capabilities !== null) {
     const required = requiredCapabilities({
@@ -952,10 +949,10 @@ export async function createVersionInTransaction(
     })
     const missing = missingCapabilities(required, capabilities)
     if (missing.length > 0) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `Cell lacks capabilities: ${missing.join(', ')}`,
-        'VRT_CELL_CAPABILITY_MISSING'
+        'OF_CELL_CAPABILITY_MISSING'
       )
     }
   }
@@ -963,7 +960,7 @@ export async function createVersionInTransaction(
   const envNames = new Set<string>()
   const claimEnvName = (name: string, source: string): void => {
     if (envNames.has(name)) {
-      throw new VrtControlError(400, `${source} name "${name}" collides with another env name`)
+      throw new OfControlError(400, `${source} name "${name}" collides with another env name`)
     }
     envNames.add(name)
   }
@@ -982,11 +979,11 @@ export async function createVersionInTransaction(
   // Version activation replaces the worker text-var table wholesale. Validate
   // the version's complete env namespace up front: text vars + JSON vars +
   // persistent worker secrets share the same Cloudflare-compatible budget.
-  if (Object.keys(body.vars).length + existingSecrets.length > VRT_MAX_WORKER_ENV_ENTRIES) {
-    throw new VrtControlError(
+  if (Object.keys(body.vars).length + existingSecrets.length > OF_MAX_WORKER_ENV_ENTRIES) {
+    throw new OfControlError(
       409,
-      `Worker environment exceeds ${VRT_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
-      'VRT_WORKER_ENV_LIMIT'
+      `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
+      'OF_WORKER_ENV_LIMIT'
     )
   }
   for (const workflow of await qrows(
@@ -997,28 +994,28 @@ export async function createVersionInTransaction(
   }
 
   if (assetsBasePath !== null && body.assetsRouting == null) {
-    throw new VrtControlError(400, 'assetsBasePath requires assets routing')
+    throw new OfControlError(400, 'assetsBasePath requires assets routing')
   }
   const assetsBindingCount = body.bindings.filter((binding) => binding.type === 'ASSETS').length
   const assetsRunWorkerFirst = body.assetsRunWorkerFirst ?? []
   if (body.assetsRouting != null && assetsBindingCount !== 1) {
-    throw new VrtControlError(400, 'assets routing requires exactly one ASSETS binding')
+    throw new OfControlError(400, 'assets routing requires exactly one ASSETS binding')
   }
   if (assetsRunWorkerFirst.length > 0 && body.assetsRouting == null) {
-    throw new VrtControlError(400, 'assetsRunWorkerFirst requires assets routing')
+    throw new OfControlError(400, 'assetsRunWorkerFirst requires assets routing')
   }
   if (body.assetsRouting === 'WORKER_FIRST' && assetsRunWorkerFirst.length > 0) {
-    throw new VrtControlError(400, 'WORKER_FIRST assets routing cannot carry rule lists')
+    throw new OfControlError(400, 'WORKER_FIRST assets routing cannot carry rule lists')
   }
   if (assetsRunWorkerFirst.length > 0 && !validRunWorkerFirstRules(assetsRunWorkerFirst)) {
-    throw new VrtControlError(400, 'Invalid assetsRunWorkerFirst rules')
+    throw new OfControlError(400, 'Invalid assetsRunWorkerFirst rules')
   }
   // Cloudflare models Browser Rendering as one `[browser]` binding per
   // Worker. Binding-name collision validation alone would permit BROWSER and
   // BROWSER_ALT side by side, which has no CF semantics and would make the
   // runner/session contract ambiguous.
   if (body.bindings.filter((binding) => binding.type === 'BROWSER').length > 1) {
-    throw new VrtControlError(400, 'Only one BROWSER binding is allowed per Worker')
+    throw new OfControlError(400, 'Only one BROWSER binding is allowed per Worker')
   }
 
   const fp = sha256(
@@ -1048,8 +1045,8 @@ export async function createVersionInTransaction(
       ...(containers.length ? { containers } : {}),
     })
   )
-  const effectiveQuotas = body.quotas ?? VRT_DEFAULT_QUOTAS
-  const input: VrtCreateVersionInput = {
+  const effectiveQuotas = body.quotas ?? OF_DEFAULT_QUOTAS
+  const input: OfCreateVersionInput = {
     workerId,
     versionId: body.versionId,
     bundleSha256: body.bundleSha256,
@@ -1067,7 +1064,7 @@ export async function createVersionInTransaction(
     bindingsFingerprint: body.changeNote ? sha256(JSON.stringify([fp, body.changeNote])) : fp,
     runtimeConfigDigest: fp,
     changeNote: body.changeNote,
-    bindings: body.bindings as unknown as readonly VrtBindingRecord[],
+    bindings: body.bindings as unknown as readonly OfBindingRecord[],
     queueConsumers,
     tailConsumers: tailConsumers.length > 0 ? tailConsumers : undefined,
     streamingTailConsumers: streamingTailConsumers.length > 0 ? streamingTailConsumers : undefined,
@@ -1145,11 +1142,11 @@ async function isActiveTailTarget(
 
 /** Activate a version and replace its render-input vars atomically. The
  * reference plane's `PlaneCellTx` exposes `applyVersionVars`; keep this cast
- * local so the portable VrtCellTx interface stays unchanged. */
+ * local so the portable OfCellTx interface stays unchanged. */
 export interface ActivatableVersion {
   readonly compatibilityDate: string
   readonly compatibilityFlags: readonly string[]
-  readonly quotas?: VrtQuotasRecord | null
+  readonly quotas?: OfQuotasRecord | null
   readonly versionId: string
   readonly varValues: Readonly<Record<string, string>>
   readonly bindings?: readonly {
@@ -1159,7 +1156,7 @@ export interface ActivatableVersion {
   }[]
   readonly jsonVars?: Readonly<Record<string, unknown>> | null
   readonly versionMetadata?: string | null
-  readonly queueConsumers?: readonly VrtQueueConsumerDraft[] | null
+  readonly queueConsumers?: readonly OfQueueConsumerDraft[] | null
   readonly tailConsumers?: readonly string[] | null
   readonly streamingTailConsumers?: readonly string[] | null
 }
@@ -1174,7 +1171,7 @@ type DeployMutationResult = VersionCreationResult & { activated: boolean }
  * fencing in one transaction without copying the validation semantics.
  */
 export async function activateVersionInTransaction(
-  tx: VrtCellTx,
+  tx: OfCellTx,
   teamIdValue: string,
   workerIdToActivate: string,
   version: ActivatableVersion,
@@ -1198,10 +1195,10 @@ export async function activateVersionInTransaction(
   if (publish) await tx.assertServiceTargetsInTx(workerIdToActivate, version.versionId)
   await tx.activateVersion(workerIdToActivate, version.versionId)
   if (typeof referenceTx.applyVersionVars !== 'function') {
-    throw new VrtControlError(501, 'store does not support version vars')
+    throw new OfControlError(501, 'store does not support version vars')
   }
   if (typeof referenceTx.workerSecretCount !== 'function') {
-    throw new VrtControlError(501, 'store does not support worker env budgets')
+    throw new OfControlError(501, 'store does not support worker env budgets')
   }
   // Secrets can be created after a candidate version was saved, and legacy
   // versions can predate this budget. Re-validate at activation time because
@@ -1210,11 +1207,11 @@ export async function activateVersionInTransaction(
     Object.keys(version.varValues ?? {}).length +
     Object.keys(version.jsonVars ?? {}).length +
     (await referenceTx.workerSecretCount(workerIdToActivate))
-  if (activationEnvEntries > VRT_MAX_WORKER_ENV_ENTRIES) {
-    throw new VrtControlError(
+  if (activationEnvEntries > OF_MAX_WORKER_ENV_ENTRIES) {
+    throw new OfControlError(
       409,
-      `Worker environment exceeds ${VRT_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
-      'VRT_WORKER_ENV_LIMIT'
+      `Worker environment exceeds ${OF_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
+      'OF_WORKER_ENV_LIMIT'
     )
   }
   await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
@@ -1256,7 +1253,7 @@ async function activateVersionWithVarsAndPublish(
  * feature they implement, so the mutation endpoints reject them. */
 function assertNotSystemWorker(name: string): void {
   if (name.startsWith('sys-'))
-    throw new VrtControlError(403, 'This Worker is managed by the platform')
+    throw new OfControlError(403, 'This Worker is managed by the platform')
 }
 
 export function registerWorkers(app: Hono, deps: AdminDeps): void {
@@ -1273,15 +1270,15 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
        where w.id=$1 and w.team_id=$2 and w.cluster_id=$3`,
       [workerId(teamId, name), teamId, cellId]
     )
-    if (!row) throw new VrtControlError(404, 'Worker not found')
+    if (!row) throw new OfControlError(404, 'Worker not found')
     return c.json({
       data: {
         activeVersionId: row.active_version_id,
         workerStatus: row.status,
         publication: row.publication,
         limits: describeLimits(
-          row.quotas as VrtQuotasRecord | null,
-          row.capabilities as VrtCellCapabilities | null
+          row.quotas as OfQuotasRecord | null,
+          row.capabilities as OfCellCapabilities | null
         ),
       },
     })
@@ -1305,14 +1302,14 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       from plane_workers w where w.id=$1 and w.team_id=$2 and w.cluster_id=$3`,
       [id, teamId, cellId]
     )
-    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    if (!worker) throw new OfControlError(404, 'Worker not found')
     return c.json({ data: { workerId: id, dependencies: worker.dependencies } })
   })
 
   app.get('/api/v1/worker-compatibility', (c) => c.json({ data: workerCompatibilityPolicy }))
 
   app.get('/api/v1/cron/preview', (c) => {
-    const expression = parse(z.string().refine(validVrtCronExpression), c.req.query('expression'))
+    const expression = parse(z.string().refine(validOfCronExpression), c.req.query('expression'))
     return c.json({ data: { times: nextCronTimes(expression, Date.now()) } })
   })
 
@@ -1365,11 +1362,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     if (body.template && (!body.creationKey || body.git))
-      throw new VrtControlError(400, 'A template requires a creation key and a single source')
+      throw new OfControlError(400, 'A template requires a creation key and a single source')
     if (body.template === 'kv-d1' && body.name.length > 60)
-      throw new VrtControlError(400, 'KV + D1 Worker names must be at most 60 characters')
+      throw new OfControlError(400, 'KV + D1 Worker names must be at most 60 characters')
     if (body.name.startsWith('sys-'))
-      throw new VrtControlError(400, 'The sys- name prefix is reserved')
+      throw new OfControlError(400, 'The sys- name prefix is reserved')
     const mainModule = body.entrypoint ?? (body.template ? 'main.js' : 'src/index.ts')
     const compatibilityDate = body.compatibilityDate ?? '2025-01-01'
     assertWorkerCompatibility(compatibilityDate, [])
@@ -1383,14 +1380,14 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       const missing =
         caps === null ? [] : missingCapabilities(templateRequiredCapabilities(template), caps)
       if (missing.length > 0)
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           `Cell lacks capabilities: ${missing.join(', ')}`,
-          'VRT_CELL_CAPABILITY_MISSING'
+          'OF_CELL_CAPABILITY_MISSING'
         )
     }
     if (body.git && !body.creationKey)
-      throw new VrtControlError(400, 'A creation key is required for Git import')
+      throw new OfControlError(400, 'A creation key is required for Git import')
     const buildEnvironment = resolveBuildEnvironment(body.git?.buildEnvironment ?? [])
     const importDigest = body.git
       ? sha256(JSON.stringify({ ...body.git, buildEnvironment: undefined }))
@@ -1406,10 +1403,10 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     // weight and needs no row lock.
     const [cellRow] = await rows(deps, 'select status from plane_cells where cell_id=$1', [cell])
     if (cellRow && String(cellRow.status) === 'DRAINING') {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'Cell is draining: new worker placement is refused until it is activated again',
-        'VRT_CELL_DRAINING'
+        'OF_CELL_DRAINING'
       )
     }
     // Validate before inserting the worker: a reserved label, an invalid base
@@ -1450,10 +1447,10 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         ])
         const existingCell = existing.rows[0]?.cluster_id
         if (existingCell !== undefined && existingCell !== cell) {
-          throw new VrtControlError(
+          throw new OfControlError(
             409,
             'Worker already exists in another cell',
-            'VRT_WORKER_CONFLICT'
+            'OF_WORKER_CONFLICT'
           )
         }
         if (body.creationKey && existing.rows[0]?.creation_key === body.creationKey) {
@@ -1467,7 +1464,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
               readBuildEnvironment(deps.secrets, first.rows[0]?.build_environment ?? null)
             ) !== JSON.stringify(buildEnvironment)
           ) {
-            throw new VrtControlError(409, 'Creation key was used with a different Git source')
+            throw new OfControlError(409, 'Creation key was used with a different Git source')
           }
           const previous = existing.rows[0]
           // An older console had only the creation key. The owner can explicitly
@@ -1497,7 +1494,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
               ((body.entrypoint && priorPlan.mainModule !== body.entrypoint) ||
                 (body.compatibilityDate && priorPlan.compatibilityDate !== body.compatibilityDate)))
           ) {
-            throw new VrtControlError(409, 'Creation key was used with different template settings')
+            throw new OfControlError(409, 'Creation key was used with different template settings')
           }
           await client.query('commit')
           return c.json({
@@ -1508,7 +1505,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
             },
           })
         }
-        throw new VrtControlError(409, 'Worker already exists', 'VRT_WORKER_CONFLICT')
+        throw new OfControlError(409, 'Worker already exists', 'OF_WORKER_CONFLICT')
       }
       // The worker insert and hostname claim are one transaction. If another
       // worker owns the name, this worker creation rolls back instead of
@@ -1549,7 +1546,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       id,
       cell,
     ])
-    if (!worker) throw new VrtControlError(404, 'Worker not found', 'VRT_WORKER_NOT_FOUND')
+    if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
     const activeVersionId = (worker.active_version_id as string | null) ?? null
     const versions = await deps.store.listVersions(id, {
       limit: 50,
@@ -1632,7 +1629,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       'select active_version_id from plane_workers where id=$1 and cluster_id=$2',
       [id, cell]
     )
-    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    if (!worker) throw new OfControlError(404, 'Worker not found')
     const versionId = worker.active_version_id as string | null
     const version = versionId ? await deps.store.getVersionByVersionId(id, versionId) : null
     const classes = await rows(
@@ -1686,20 +1683,20 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           'select id from plane_workers where id=$1 and cluster_id=$2 for update',
           [id, cell]
         )
-        if (locked.rows.length === 0) throw new VrtControlError(404, 'Worker not found')
+        if (locked.rows.length === 0) throw new OfControlError(404, 'Worker not found')
         if (body.status !== undefined && body.status !== 'ACTIVE') {
           // The worker row lock is the serialization point with activation:
           // once it is acquired, either a referencing activation is already
           // visible here or a later activation blocks and then fails its own
           // target-state revalidation.
           if (await tx.countServiceDependents(id)) {
-            throw new VrtControlError(409, 'Worker is referenced by a selected service binding')
+            throw new OfControlError(409, 'Worker is referenced by a selected service binding')
           }
           if (await isActiveTailTarget(client, cell, id)) {
-            throw new VrtControlError(409, 'Worker is an active tail consumer')
+            throw new OfControlError(409, 'Worker is an active tail consumer')
           }
           if (await isWorkflowTarget(client, cell, id)) {
-            throw new VrtControlError(409, 'Worker is the target of a workflow binding')
+            throw new OfControlError(409, 'Worker is the target of a workflow binding')
           }
         }
         const updated = await client.query(
@@ -1738,19 +1735,19 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           'select id from plane_workers where id=$1 and cluster_id=$2 for update',
           [id, cell]
         )
-        if (locked.rows.length === 0) throw new VrtControlError(404, 'Worker not found')
+        if (locked.rows.length === 0) throw new OfControlError(404, 'Worker not found')
         if (await isActiveTailTarget(client, cell, id)) {
-          throw new VrtControlError(409, 'Worker is an active tail consumer')
+          throw new OfControlError(409, 'Worker is an active tail consumer')
         }
         if (await isWorkflowTarget(client, cell, id)) {
-          throw new VrtControlError(409, 'Worker is the target of a workflow binding')
+          throw new OfControlError(409, 'Worker is the target of a workflow binding')
         }
         const transferSource = await client.query(
           'select 1 from plane_do_classes where transfer_from_worker_id=$1 limit 1',
           [id]
         )
         if (transferSource.rows.length > 0) {
-          throw new VrtControlError(409, 'Worker is a DO class transfer source')
+          throw new OfControlError(409, 'Worker is a DO class transfer source')
         }
         if (publicationRevision === null) {
           throw new Error('worker deletion requires a publication revision')
@@ -1774,21 +1771,21 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       join plane_workers w on w.id=v.worker_id where w.cluster_id=$1 and w.id=$2 and v.version_id=$3`,
         [cellId, workerId(teamId, name), versionId]
       )
-      if (!version) throw new VrtControlError(404, 'Version not found')
+      if (!version) throw new OfControlError(404, 'Version not found')
       const digest = String(version.bundle_sha256)
       const object = await deps.bundleStore.get(bundleKeyFor(digest))
-      if (!object) throw new VrtControlError(404, 'Bundle not found')
+      if (!object) throw new OfControlError(404, 'Bundle not found')
       if (object.bytes !== null && object.bytes > editorLimit) {
         await object.stream.cancel()
-        throw new VrtControlError(413, 'Bundle exceeds the 10 MiB editor limit')
+        throw new OfControlError(413, 'Bundle exceeds the 10 MiB editor limit')
       }
       const bytes = await readBoundedStream(
         object.stream,
         editorLimit,
-        new VrtControlError(413, 'Bundle exceeds the 10 MiB editor limit')
+        new OfControlError(413, 'Bundle exceeds the 10 MiB editor limit')
       )
       if (!verifyRuntimeBundle(digest, bytes))
-        throw new VrtControlError(422, 'Bundle has no editable module sources')
+        throw new OfControlError(422, 'Bundle has no editable module sources')
       const bundle = JSON.parse(new TextDecoder().decode(bytes))
       const row = version.row as Record<string, unknown>
       const config = Object.fromEntries(configFields.map((field) => [field, row[field]]))
@@ -1809,7 +1806,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       id,
       cell,
     ])
-    if (!worker) throw new VrtControlError(404, 'Worker not found', 'VRT_WORKER_NOT_FOUND')
+    if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
     const versions = await deps.store.listVersions(id, { limit: 100 })
     return c.json({ data: { versions } })
   })
@@ -1821,7 +1818,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       id,
       cell,
     ])
-    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    if (!worker) throw new OfControlError(404, 'Worker not found')
     const body = parse(versionBody, await readJson(c))
     const { version, created } = await createVersion(deps, id, body)
     return c.json({ data: { version, created } }, created ? 201 : 200)
@@ -1848,9 +1845,9 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
        on v.worker_id=w.id and v.version_id=w.active_version_id where w.cluster_id=$1 and w.id=$2`,
       [cell, id]
     )
-    if (!base) throw new VrtControlError(404, 'Worker not found')
+    if (!base) throw new OfControlError(404, 'Worker not found')
     if (base.active_version_id !== request.baseVersionId || !base.row)
-      throw new VrtControlError(409, 'Active version changed. Reload JSON variables.')
+      throw new OfControlError(409, 'Active version changed. Reload JSON variables.')
     const version = base.row as Record<string, unknown>
     const inherited = Object.fromEntries(
       configFields.filter((k) => version[k] != null).map((k) => [k, version[k]])
@@ -1864,7 +1861,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       modules: version.modules,
     })
     if (request.activate && !deps.signing)
-      throw new VrtControlError(501, 'Signing is not configured')
+      throw new OfControlError(501, 'Signing is not configured')
     const mutation = await mutateCellAndPublish<CreateVersionResult>(
       deps,
       {
@@ -1884,15 +1881,15 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           [id, cell]
         )
         if (current.rows[0]?.active_version_id !== request.baseVersionId)
-          throw new VrtControlError(409, 'Active version changed. Reload JSON variables.')
+          throw new OfControlError(409, 'Active version changed. Reload JSON variables.')
         if (request.activate && current.rows[0].status !== 'ACTIVE')
-          throw new VrtControlError(409, 'Worker must be active to publish JSON variables')
+          throw new OfControlError(409, 'Worker must be active to publish JSON variables')
         const text = await client.query(
           'select key,value from plane_vars where worker_id=$1 order by key',
           [id]
         )
         if (text.rows.some((r) => Object.hasOwn(request.jsonVars, r.key)))
-          throw new VrtControlError(409, 'JSON variable conflicts with a text variable')
+          throw new OfControlError(409, 'JSON variable conflicts with a text variable')
         body.vars = {
           ...request.jsonVars,
           ...Object.fromEntries(text.rows.map((r) => [r.key, r.value])),
@@ -1905,7 +1902,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           [id, request.baseVersionId, result.version.versionId]
         )
         if (routes.rowCount)
-          throw new VrtControlError(
+          throw new OfControlError(
             409,
             'Storage binding target changed. Review bindings before deploying.'
           )
@@ -1936,11 +1933,11 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       'select id from plane_workers where id=$1 and cluster_id=$2',
       [id, cell]
     )
-    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    if (!worker) throw new OfControlError(404, 'Worker not found')
     const body = parse(deployBody, await readJson(c))
     const admissionKeys = versionAdmissionLockKeys(id, body)
     if (body.publish && !deps.signing) {
-      throw new VrtControlError(501, 'Signing is not configured')
+      throw new OfControlError(501, 'Signing is not configured')
     }
     const mutation = await mutateCellAndPublish<DeployMutationResult>(
       deps,
@@ -1981,9 +1978,9 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         'select id from plane_workers where id=$1 and cluster_id=$2',
         [id, cell]
       )
-      if (!worker) throw new VrtControlError(404, 'Worker not found')
+      if (!worker) throw new OfControlError(404, 'Worker not found')
       const version = await deps.store.getVersionByVersionId(id, versionId)
-      if (!version) throw new VrtControlError(404, 'Version not found')
+      if (!version) throw new OfControlError(404, 'Version not found')
       const revision = await activateVersionWithVarsAndPublish(deps, cell, team, id, version)
       return c.json({ data: { workerId: id, versionId, activated: true, revision } })
     }
@@ -2011,14 +2008,14 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       'select id,creation_template from plane_workers where id=$1 and cluster_id=$2',
       [id, cell]
     )
-    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    if (!worker) throw new OfControlError(404, 'Worker not found')
     const input = await readJson(c, fromTemplate ? 1024 : editorLimit)
     let template: WorkerTemplatePlan | undefined
     if (fromTemplate) {
       const { attemptId } = parse(z.object({ attemptId: z.string().uuid() }).strict(), input)
       const plan = worker.creation_template as WorkerTemplatePlan | null
       if (!plan || plan.attemptId !== attemptId)
-        throw new VrtControlError(409, 'Template attempt no longer matches this Worker')
+        throw new OfControlError(409, 'Template attempt no longer matches this Worker')
       if (plan.receipt) return c.json({ data: plan.receipt })
       template = plan
     }
@@ -2053,7 +2050,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         !Object.hasOwn(raw, 'baseVersionId') ||
         Object.keys(raw).some((k) => !allowed.includes(k))
       ) {
-        throw new VrtControlError(
+        throw new OfControlError(
           403,
           'Code deployment requires baseVersionId and preserves Worker configuration'
         )
@@ -2063,7 +2060,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const baseId = baseVersionId === undefined ? undefined : parse(baseVersionSchema, baseVersionId)
     const clientSentVars = Object.hasOwn(request, 'vars')
     if (jsonPatch !== undefined && (baseId === undefined || clientSentVars)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         400,
         'jsonVars requires baseVersionId and cannot be combined with vars'
       )
@@ -2076,7 +2073,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         'select row from plane_versions where worker_id=$1 and version_id=$2',
         [id, baseId]
       )
-      if (!base) throw new VrtControlError(409, 'Base version no longer exists')
+      if (!base) throw new OfControlError(409, 'Base version no longer exists')
       const previous = base.row as Record<string, unknown>
       for (const field of configFields)
         if (previous[field] != null) defaults[field] = previous[field]
@@ -2090,7 +2087,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     assertWorkerCompatibility(body.compatibilityDate, body.compatibilityFlags)
     assertSecretsStoreBindings(body.bindings)
     if (body.publish && !deps.signing) {
-      throw new VrtControlError(501, 'Signing is not configured')
+      throw new OfControlError(501, 'Signing is not configured')
     }
     const moduleNames = body.modules.map((m) => m.name)
     const mainModule =
@@ -2109,7 +2106,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         compatibilityFlags: body.compatibilityFlags,
       })
     } catch (error) {
-      throw new VrtControlError(
+      throw new OfControlError(
         400,
         `Cannot build a runnable bundle: ${error instanceof Error ? error.message : String(error)}`
       )
@@ -2158,7 +2155,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
             'select 1 from plane_worker_tokens where id=$1 and worker_id=$2 and cell_id=$3 and revoked_at is null and expires_at>clock_timestamp() for share',
             [tokenId, id, cell]
           )
-          if (!grant.rowCount) throw new VrtControlError(401, 'Worker token expired or revoked')
+          if (!grant.rowCount) throw new OfControlError(401, 'Worker token expired or revoked')
         }
         if (member) {
           const grant = await client.query(
@@ -2167,7 +2164,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
                and t.team_id=$3 and t.role='deployer' for share of m,t`,
             [member.login, member.credentialHash, team]
           )
-          if (!grant.rowCount) throw new VrtControlError(403, 'Deployment permission changed')
+          if (!grant.rowCount) throw new OfControlError(403, 'Deployment permission changed')
         }
         const versionInput = { ...baseVersionInput }
         if (baseId !== undefined) {
@@ -2178,13 +2175,13 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           if (template) {
             const saved = current.rows[0]?.creation_template as WorkerTemplatePlan | null
             if (saved?.attemptId !== template.attemptId)
-              throw new VrtControlError(409, 'Template attempt no longer matches this Worker')
+              throw new OfControlError(409, 'Template attempt no longer matches this Worker')
             if (saved.receipt) throw new TemplateReplay(saved.receipt)
             if (current.rows[0]?.status !== 'ACTIVE')
-              throw new VrtControlError(409, 'Worker must be active to deploy the template')
+              throw new OfControlError(409, 'Worker must be active to deploy the template')
           }
           if (!current.rowCount || current.rows[0].active_version_id !== baseId) {
-            throw new VrtControlError(
+            throw new OfControlError(
               409,
               'Active version changed. Reopen the editor to load the current version.'
             )
@@ -2197,7 +2194,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           )
           const strings = Object.fromEntries(current.rows.map((row) => [row.key, row.value]))
           if (Object.keys(jsonVars).some((key) => Object.hasOwn(strings, key))) {
-            throw new VrtControlError(409, 'JSON variable conflicts with a string variable')
+            throw new OfControlError(409, 'JSON variable conflicts with a string variable')
           }
           versionInput.vars = { ...jsonVars, ...strings } as VersionBody['vars']
         }

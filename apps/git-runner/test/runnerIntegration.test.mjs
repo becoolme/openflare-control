@@ -133,7 +133,7 @@ function planeHttpDouble(options = {}) {
           {
             data: null,
             error: {
-              code: 'VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED',
+              code: 'OF_GIT_DEPLOYMENT_CANCEL_REQUESTED',
               message: 'deployment cancellation was requested before activation',
             },
           },
@@ -151,7 +151,7 @@ function planeHttpDouble(options = {}) {
           {
             data: null,
             error: {
-              code: 'VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED',
+              code: 'OF_GIT_DEPLOYMENT_CANCEL_REQUESTED',
               message: 'deployment cancellation was requested before activation',
             },
           },
@@ -410,7 +410,7 @@ test('full real-pipeline execution: exact API sequence, exact bytes, honest comp
     assert.equal(verification.probe, 'reachable')
     assert.equal(verification.reachable, true)
     assert.equal(verification.hostname, 'demo-worker.workers.example.test')
-    assert.equal(verification.contract, 'vrt-platform-error-marker-absence-v1')
+    assert.equal(verification.contract, 'of-platform-error-marker-absence-v1')
 
     // The bounded build log tail crosses into completion metadata in its
     // honest tail-only shape — never presented as a complete log.
@@ -535,7 +535,7 @@ test('unreachable worker after activation fails verification honestly with activ
   const harness = await integrationFixture({
     plane: {
       claimJob: testJob(),
-      probeHeaders: { 'x-vrt-error': 'worker_hostname_unavailable' },
+      probeHeaders: { 'x-of-error': 'worker_hostname_unavailable' },
       probeStatus: 502,
     },
   })

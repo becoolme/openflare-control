@@ -6,8 +6,8 @@ import {
   PINNED_WORKERD_VERSION,
   WORKERD_MAX_COMPAT_DATE,
 } from './compatFlags.js'
-import { VrtControlError } from './errors.js'
-import { validVrtCompatDate, validVrtCompatFlag, VRT_MAX_COMPAT_FLAGS } from './vrtValidation.js'
+import { OfControlError } from './errors.js'
+import { validOfCompatDate, validOfCompatFlag, OF_MAX_COMPAT_FLAGS } from './ofValidation.js'
 
 // The upstream export enumerates paired flags. These stable flags have no
 // public partner. The catalog test checks completeness against the generated
@@ -31,7 +31,7 @@ const unpaired = [
 export const workerCompatibilityPolicy = {
   workerdVersion: PINNED_WORKERD_VERSION,
   maxDate: WORKERD_MAX_COMPAT_DATE,
-  maxFlags: VRT_MAX_COMPAT_FLAGS,
+  maxFlags: OF_MAX_COMPAT_FLAGS,
   flags: [...new Set([...COMPAT_FLAG_CONFLICT_PAIRS.flat(), ...unpaired])]
     .filter(isTenantAllowedCompatFlag)
     .sort(),
@@ -39,30 +39,30 @@ export const workerCompatibilityPolicy = {
 } as const
 
 export function assertWorkerCompatibility(date: string, flags: readonly string[]): void {
-  if (!validVrtCompatDate(date) || date > WORKERD_MAX_COMPAT_DATE)
-    throw new VrtControlError(
+  if (!validOfCompatDate(date) || date > WORKERD_MAX_COMPAT_DATE)
+    throw new OfControlError(
       422,
       `Use a calendar date no later than ${WORKERD_MAX_COMPAT_DATE}`,
-      'VRT_COMPATIBILITY_DATE_INVALID'
+      'OF_COMPATIBILITY_DATE_INVALID'
     )
   if (!Array.isArray(flags))
-    throw new VrtControlError(
+    throw new OfControlError(
       422,
       'Expected a list of compatibility flags',
-      'VRT_COMPATIBILITY_FLAG_UNSUPPORTED'
+      'OF_COMPATIBILITY_FLAG_UNSUPPORTED'
     )
-  if (flags.length > VRT_MAX_COMPAT_FLAGS)
-    throw new VrtControlError(
+  if (flags.length > OF_MAX_COMPAT_FLAGS)
+    throw new OfControlError(
       422,
-      `Maximum ${VRT_MAX_COMPAT_FLAGS} compatibility flags`,
-      'VRT_COMPATIBILITY_FLAGS_LIMIT'
+      `Maximum ${OF_MAX_COMPAT_FLAGS} compatibility flags`,
+      'OF_COMPATIBILITY_FLAGS_LIMIT'
     )
   for (const flag of flags) {
-    if (typeof flag !== 'string' || !validVrtCompatFlag(flag) || !isTenantAllowedCompatFlag(flag))
-      throw new VrtControlError(
+    if (typeof flag !== 'string' || !validOfCompatFlag(flag) || !isTenantAllowedCompatFlag(flag))
+      throw new OfControlError(
         422,
         `${isExperimentalCompatFlag(flag) ? 'Experimental' : 'Unknown'} compatibility flag: ${flag}`,
-        'VRT_COMPATIBILITY_FLAG_UNSUPPORTED'
+        'OF_COMPATIBILITY_FLAG_UNSUPPORTED'
       )
   }
   assertNoCompatFlagConflict(flags)

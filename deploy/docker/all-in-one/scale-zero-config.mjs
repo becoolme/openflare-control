@@ -1,6 +1,6 @@
 // Scale-to-zero rendering for the all-in-one cell. The installer and the
 // updater persist operator intent in OPENFLARE_SCALE_TO_ZERO*; cell-init is
-// the single writer of the vrt-host TOML contract and must fail closed before
+// the single writer of the of-host TOML contract and must fail closed before
 // rendering a value the runtime would reject or silently misinterpret.
 
 function fail(message) {

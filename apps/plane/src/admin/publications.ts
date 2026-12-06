@@ -1,13 +1,13 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { publishCell } from '../publish.js'
 import { type AdminDeps, parse, readJsonOrEmpty, rows } from './context.js'
 
 export function registerPublications(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/publish', async (c) => {
     const cell = c.req.param('cellId')
-    if (!deps.signing) throw new VrtControlError(501, 'Signing is not configured')
+    if (!deps.signing) throw new OfControlError(501, 'Signing is not configured')
     const body = parse(
       z
         .object({
@@ -73,10 +73,10 @@ export function registerPublications(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/publications/:revision', async (c) => {
     const revision = Number(c.req.param('revision'))
     if (!Number.isSafeInteger(revision) || revision < 0) {
-      throw new VrtControlError(400, 'Invalid revision')
+      throw new OfControlError(400, 'Invalid revision')
     }
     const pub = await deps.store.findPublication(c.req.param('cellId'), revision)
-    if (!pub) throw new VrtControlError(404, 'Publication not found')
+    if (!pub) throw new OfControlError(404, 'Publication not found')
     return c.json({ data: { publication: pub } })
   })
 }

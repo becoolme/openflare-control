@@ -1,18 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import { VrtControlError, type VrtCellCapabilities } from 'openflare-control'
+import { OfControlError, type OfCellCapabilities } from 'openflare-control'
 import { type AdminDeps, rows } from '../context.js'
 
-export type VrtSqlDropKind = 'd1' | 'queue' | 'k2'
+export type OfSqlDropKind = 'd1' | 'queue' | 'k2'
 
-/** Enqueue (or reuse) a kind-scoped vrt-sql DROP op. The caller must already
+/** Enqueue (or reuse) a kind-scoped of-sql DROP op. The caller must already
  * hold the resource's advisory lock and must have proven that no version
  * references the resource. Catalog rows are retired only by the DROP ack path
  * after a successful storage result. */
-export async function enqueueVrtSqlDrop(
+export async function enqueueOfSqlDrop(
   deps: AdminDeps,
   cell: string,
-  resource: { kind: VrtSqlDropKind; id: string; tenantId: string },
+  resource: { kind: OfSqlDropKind; id: string; tenantId: string },
   client?: PoolClient
 ): Promise<{ opId: string; seq: number }> {
   const runner = client ?? deps
@@ -21,9 +21,9 @@ export async function enqueueVrtSqlDrop(
     'select capabilities from plane_cells where cluster_id=$1',
     [cell]
   )
-  const caps = (capabilityRow?.capabilities as VrtCellCapabilities | null) ?? null
+  const caps = (capabilityRow?.capabilities as OfCellCapabilities | null) ?? null
   if (!caps?.d1 || !caps.d1CellOps) {
-    throw new VrtControlError(409, `Cell does not support ${resource.kind} storage purge`)
+    throw new OfControlError(409, `Cell does not support ${resource.kind} storage purge`)
   }
   const [pending] = await rows(
     runner,

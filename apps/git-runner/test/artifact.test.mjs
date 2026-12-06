@@ -28,7 +28,7 @@ export function validManifest(overrides = {}) {
     compatibility: { date: '2026-01-01', flags: ['nodejs_compat'] },
     mainModule: 'index.js',
     bundle: {
-      format: 'vrt-version-bundle',
+      format: 'of-version-bundle',
       schemaVersion: 1,
       digest: hex('b'),
       path: `bundle/${hex('b')}`,

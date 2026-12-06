@@ -86,7 +86,7 @@ maybe('d1 migrations ledger e2e', () => {
     call('POST', `${base}/d1/databases/${databaseId}/migrations`, { migrations })
 
   const ackSeq = async (seq: number, status: 'DONE' | 'FAILED', result: unknown) => {
-    const ack = await call('POST', `/api/internal/clusters/${cell}/vrt/d1-ops/ack`, {
+    const ack = await call('POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
       acks: [{ seq, status, result }],
     })
     expect(ack.status).toBe(200)
@@ -162,7 +162,7 @@ maybe('d1 migrations ledger e2e', () => {
     ])
     expect(partial.status).toBe(202)
     let pulled = (await (
-      await app.request(`/api/internal/clusters/${cell}/vrt/d1-ops`, { headers: auth })
+      await app.request(`/api/internal/clusters/${cell}/of/d1-ops`, { headers: auth })
     ).json()) as any
     let migrationOp = pulled.data.ops.find((op: any) => op.id === partial.body.data.opId)
     expect(migrationOp.payload.migrations.map((m: any) => m.name)).toEqual([
@@ -180,7 +180,7 @@ maybe('d1 migrations ledger e2e', () => {
     expect(suffixOnly.status).toBe(202)
     expect(suffixOnly.body.data.alreadyApplied).toEqual(['0001_init', '0002_seed', '0003_partial'])
     pulled = (await (
-      await app.request(`/api/internal/clusters/${cell}/vrt/d1-ops`, { headers: auth })
+      await app.request(`/api/internal/clusters/${cell}/of/d1-ops`, { headers: auth })
     ).json()) as any
     migrationOp = pulled.data.ops.find((op: any) => op.id === suffixOnly.body.data.opId)
     expect(migrationOp.payload.migrations.map((m: any) => m.name)).toEqual(['0004_rest'])

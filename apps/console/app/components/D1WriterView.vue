@@ -81,7 +81,7 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
         <UiMetricCard label="Writer address">
           <template #value>
             <span class="mono" style="font-size: 13px">
-              {{ props.detail.writer.addr || 'static [vrtSql].addr' }}
+              {{ props.detail.writer.addr || 'static [ofSql].addr' }}
             </span>
           </template>
         </UiMetricCard>

@@ -1,5 +1,5 @@
 // Client-IP trust rendering for the all-in-one cell. This module is shared
-// by init-cell and its tests; it must mirror vrt-host's
+// by init-cell and its tests; it must mirror of-host's
 // [ingress.clientIp] contract exactly because a wrong value silently
 // misattributes tenant client IPs.
 
@@ -42,7 +42,7 @@ function validateCidr(cidr, key, { minV4Prefix = 1, minV6Prefix = 1 } = {}) {
 }
 
 /**
- * Resolve the vrt-host client-IP template values from the persisted edge
+ * Resolve the of-host client-IP template values from the persisted edge
  * contract. OPENFLARE_TRAEFIK_TRUSTED_IPS is the Cloudflare edge CIDR list
  * in proxied/mixed mode (the same list rendered into Traefik trustedIPs);
  * it must be empty in dns-only mode.
@@ -54,15 +54,15 @@ export function clientIpTemplateValues({ edgeMode, trustedProxyCidr, cloudflareC
       `OPENFLARE_CLOUDFLARE_EDGE_MODE must be dns-only, proxied, or mixed for cell client-IP rendering (got ${modeInput || '(empty)'})`
     )
   }
-  const trusted = parseCidrList(trustedProxyCidr, 'VRT_TRUSTED_CIDR')
-  if (trusted.length === 0) fail('VRT_TRUSTED_CIDR must contain at least one CIDR')
+  const trusted = parseCidrList(trustedProxyCidr, 'OF_TRUSTED_CIDR')
+  if (trusted.length === 0) fail('OF_TRUSTED_CIDR must contain at least one CIDR')
   for (const cidr of trusted) {
-    validateCidr(cidr, 'VRT_TRUSTED_CIDR')
+    validateCidr(cidr, 'OF_TRUSTED_CIDR')
   }
 
   const cloudflare = parseCidrList(cloudflareCidrs ?? '', 'OPENFLARE_TRAEFIK_TRUSTED_IPS')
   for (const cidr of cloudflare) {
-    // vrt-host validates these same floors at startup; catching them here
+    // of-host validates these same floors at startup; catching them here
     // keeps cell-init fail-closed before writing an unbootable config.
     validateCidr(cidr, 'OPENFLARE_TRAEFIK_TRUSTED_IPS', {
       minV4Prefix: 8,
@@ -96,10 +96,10 @@ export function clientIpTemplateValues({ edgeMode, trustedProxyCidr, cloudflareC
  * one string and opens the next inside the existing template quotes.
  */
 function trustedCidrTomlListBody(value) {
-  return parseCidrList(value, 'VRT_TRUSTED_CIDR').join('", "')
+  return parseCidrList(value, 'OF_TRUSTED_CIDR').join('", "')
 }
 
-/** Render the security-sensitive client-IP placeholders in vrt-host.toml.
+/** Render the security-sensitive client-IP placeholders in of-host.toml.
  * The runtime keys are camelCase by contract: mode, trustedCidrs and
  * cloudflareCidrs under [ingress.clientIp]. */
 export function renderClientIpTemplate(template, input) {
@@ -109,7 +109,7 @@ export function renderClientIpTemplate(template, input) {
     '__CLOUDFLARE_CIDRS_TOML__',
   ]) {
     if (!template.includes(placeholder)) {
-      fail(`vrt-host template is missing required client-IP placeholder ${placeholder}`)
+      fail(`of-host template is missing required client-IP placeholder ${placeholder}`)
     }
   }
   const values = clientIpTemplateValues(input)
@@ -122,7 +122,7 @@ export function renderClientIpTemplate(template, input) {
     rendered.includes('__TRUSTED_CIDR__') ||
     rendered.includes('__CLOUDFLARE_CIDRS_TOML__')
   ) {
-    fail('vrt-host template client-IP rendering left an unresolved placeholder')
+    fail('of-host template client-IP rendering left an unresolved placeholder')
   }
   return rendered
 }

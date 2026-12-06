@@ -2,7 +2,7 @@
   "name": "openflare-plane",
   "version": "0.1.0",
   "private": true,
-  "description": "Reference control plane for the VRT Workers runtime (Postgres, single owner)",
+  "description": "Reference control plane for the OF Workers runtime (Postgres, single owner)",
   "license": "MIT",
   "type": "module",
   "scripts": {

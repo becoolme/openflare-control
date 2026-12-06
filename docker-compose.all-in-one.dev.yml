@@ -8,8 +8,8 @@
 # and use plain compose / the e2e scripts unchanged.
 #
 # Cell images build from the sibling openflare checkout (OPENFLARE_DIR);
-# vrt-host needs the pinned workerd binary fetched there first:
-#   node scripts/vrt-fetch-workerd.mjs --arch linux-x64   # or linux-arm64
+# of-host needs the pinned workerd binary fetched there first:
+#   node scripts/of-fetch-workerd.mjs --arch linux-x64   # or linux-arm64
 #
 # CI exercises THIS path so a source build can never rot while users ride
 # the prebuilt one.
@@ -60,17 +60,17 @@ services:
     build: { context: ., dockerfile: apps/plane/Dockerfile }
     pull_policy: never
 
-  vrt-host:
+  of-host:
     image: openflare-cell-host:local
     build:
       context: ${OPENFLARE_DIR:-../openflare}
       dockerfile: deploy/docker/Dockerfile.cells
-      target: vrt-host
+      target: of-host
       args:
         WORKERD_SOURCE: ${WORKERD_SOURCE:-file}
         WORKERD_SHA256: ${WORKERD_SHA256:-}
-        VRT_UID: ${VRT_UID:-10001}
-        VRT_GID: ${VRT_GID:-10001}
+        OF_UID: ${OF_UID:-10001}
+        OF_GID: ${OF_GID:-10001}
     pull_policy: never
 
   cell-controller:
@@ -81,23 +81,23 @@ services:
       target: cell-controller
     pull_policy: never
 
-  vrt-provider:
+  of-provider:
     image: openflare-cell-provider:local
     build:
       context: ${OPENFLARE_DIR:-../openflare}
       dockerfile: deploy/docker/Dockerfile.cells
-      target: vrt-provider
+      target: of-provider
     pull_policy: never
 
-  vrt-sql:
+  of-sql:
     image: openflare-cell-sql:local
     build:
       context: ${OPENFLARE_DIR:-../openflare}
       dockerfile: deploy/docker/Dockerfile.cells
-      target: vrt-sql
+      target: of-sql
     pull_policy: never
 
-  vrt-sql-follower:
+  of-sql-follower:
     image: openflare-cell-sql:local
     pull_policy: never
 
@@ -166,15 +166,15 @@ services:
   # Opt-in Containers supervisor (docker-compose.all-in-one.containers.yml).
   # Profile-gated so this source overlay alone never starts it; the
   # containers overlay supplies the command, socket and capabilities.
-  vrt-container-agent:
+  of-container-agent:
     profiles: ['containers']
     image: openflare-container-agent:local
     build:
       context: ${OPENFLARE_DIR:-../openflare}
-      dockerfile: deploy/docker/Dockerfile.vrt-local
+      dockerfile: deploy/docker/Dockerfile.of-local
       target: runtime
       args:
         WORKERD_SOURCE: none
-        VRT_UID: ${VRT_UID:-10001}
-        VRT_GID: ${VRT_GID:-10001}
+        OF_UID: ${OF_UID:-10001}
+        OF_GID: ${OF_GID:-10001}
     pull_policy: never

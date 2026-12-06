@@ -1,4 +1,4 @@
-# vrt-sql — D1 data plane (DO-backed SQLite). Deployment (not
+# of-sql — D1 data plane (DO-backed SQLite). Deployment (not
 # StatefulSet): DO state lives on the PVC keyed by cell, and the
 # control plane re-delivers pending ops via seq cursor — a pod name
 # change does not affect correctness. 1 replica: D1 correctness is
@@ -6,10 +6,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: vrt-sql
+  name: of-sql
   namespace: openflare-system
   labels:
-    app.kubernetes.io/name: vrt-sql
+    app.kubernetes.io/name: of-sql
     app.kubernetes.io/part-of: openflare-control
 spec:
   replicas: 1
@@ -19,27 +19,27 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      app.kubernetes.io/name: vrt-sql
+      app.kubernetes.io/name: of-sql
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: vrt-sql
+        app.kubernetes.io/name: of-sql
         app.kubernetes.io/part-of: openflare-control
-        openflare.io/component: vrt-sql
+        openflare.io/component: of-sql
       annotations:
-        # RV-R55: bump to force a Recreate after rotating `vrt-secrets`.
+        # RV-R55: bump to force a Recreate after rotating `of-secrets`.
         openflare.io/secret-generation: '1'
     spec:
       # RV-R191: drain(30 s) + lease release(5 s) + 10 s margin = 45 s; 50 s.
       terminationGracePeriodSeconds: 50
-      serviceAccountName: vrt-host
+      serviceAccountName: of-host
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
-        # Bug 1: see vrt-host.yaml - skip kubelet's per-start recursive chmod.
+        # Bug 1: see of-host.yaml - skip kubelet's per-start recursive chmod.
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
@@ -47,8 +47,8 @@ spec:
         # Same 0600 normalization as the host pod — K8s Secret mounts
         # cannot express 0600, and ServiceConfig validates
         # bookmarkSecretFile/authSecretFile modes fail-closed.
-        - name: vrt-init
-          image: REPLACE_ME_REGISTRY/openflare-sql:VRT_IMAGE_TAG
+        - name: of-init
+          image: REPLACE_ME_REGISTRY/openflare-sql:OF_IMAGE_TAG
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -68,14 +68,14 @@ spec:
               # chmod'd: warn, never mask — securefs still fails closed.
               for r in /data; do
                 find "$r" -xdev -mindepth 1 -name lost+found -prune -o \( -type d -o -type f -o -type s \) -perm /2070 \
-                  -exec chmod g-rwxs {} + || echo "vrt-init: WARN pv-heal-incomplete root=$r" >&2
+                  -exec chmod g-rwxs {} + || echo "of-init: WARN pv-heal-incomplete root=$r" >&2
               done
-              mkdir -p /run/vrt/secrets
-              chmod 0700 /run/vrt/secrets
-              chmod g-s /run/vrt/secrets
-              for k in vrt-sql-auth-secret vrt-sql-bookmark-secret s3-access-key s3-secret-key; do
-                src="/var/run/secrets/vrt/$k"
-                dst="/run/vrt/secrets/$k"
+              mkdir -p /run/of/secrets
+              chmod 0700 /run/of/secrets
+              chmod g-s /run/of/secrets
+              for k in of-sql-auth-secret of-sql-bookmark-secret s3-access-key s3-secret-key; do
+                src="/var/run/secrets/of/$k"
+                dst="/run/of/secrets/$k"
                 if [ -f "$src" ]; then cp "$src" "$dst"; else : > "$dst"; fi
                 chmod 0600 "$dst"
               done
@@ -99,16 +99,16 @@ spec:
           volumeMounts:
             - name: state
               mountPath: /data
-            - name: run-vrt
-              mountPath: /run/vrt
+            - name: run-of
+              mountPath: /run/of
             - name: secrets-raw
-              mountPath: /var/run/secrets/vrt
+              mountPath: /var/run/secrets/of
               readOnly: true
       containers:
-        - name: vrt-sql
-          image: REPLACE_ME_REGISTRY/openflare-sql:VRT_IMAGE_TAG
+        - name: of-sql
+          image: REPLACE_ME_REGISTRY/openflare-sql:OF_IMAGE_TAG
           imagePullPolicy: IfNotPresent
-          args: ['/usr/local/bin/vrt-sql', '/etc/vrt/vrt-sql.toml']
+          args: ['/usr/local/bin/of-sql', '/etc/of/of-sql.toml']
           env:
             - name: RUST_LOG
               value: info
@@ -141,7 +141,7 @@ spec:
           # CrashLoop whenever budget > failureThreshold*period.
           # 10s*15 = 150s covers the 60s budget plus cold start; raising
           # selfCheckBudgetMs requires raising failureThreshold too
-          # (vrt-k8s-check enforces the lower bound).
+          # (of-k8s-check enforces the lower bound).
           startupProbe:
             httpGet:
               path: /healthz
@@ -164,29 +164,29 @@ spec:
             - name: state
               mountPath: /data
             - name: config
-              mountPath: /etc/vrt
+              mountPath: /etc/of
               readOnly: true
-            - name: run-vrt
-              mountPath: /run/vrt
+            - name: run-of
+              mountPath: /run/of
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: state
           persistentVolumeClaim:
-            claimName: vrt-sql-state
+            claimName: of-sql-state
         - name: config
           configMap:
-            name: vrt-sql
-        - name: run-vrt
+            name: of-sql
+        - name: run-of
           emptyDir:
             sizeLimit: 64Mi
         - name: secrets-raw
           secret:
-            secretName: vrt-secrets
+            secretName: of-secrets
             defaultMode: 0400
             items:
-              - { key: vrt-sql-auth-secret, path: vrt-sql-auth-secret }
-              - { key: vrt-sql-bookmark-secret, path: vrt-sql-bookmark-secret }
+              - { key: of-sql-auth-secret, path: of-sql-auth-secret }
+              - { key: of-sql-bookmark-secret, path: of-sql-bookmark-secret }
               # [persistence.s3] accessKeyFile/secretKeyFile.
               - { key: s3-access-key, path: s3-access-key }
               - { key: s3-secret-key, path: s3-secret-key }
@@ -197,13 +197,13 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: vrt-sql
+  name: of-sql
   namespace: openflare-system
   labels:
-    app.kubernetes.io/name: vrt-sql
+    app.kubernetes.io/name: of-sql
 spec:
   selector:
-    app.kubernetes.io/name: vrt-sql
+    app.kubernetes.io/name: of-sql
   ports:
     - { name: data, port: 8082, targetPort: data }
     - { name: metrics, port: 9492, targetPort: metrics }
@@ -211,7 +211,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: vrt-sql-state
+  name: of-sql-state
   namespace: openflare-system
 spec:
   accessModes: ['ReadWriteOnce']

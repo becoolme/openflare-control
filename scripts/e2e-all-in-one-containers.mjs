@@ -7,9 +7,9 @@
 //   1. the cell reports the `containers` capability (cell-controller
 //      rendered `containers = true`),
 //   2. the Container template deploys and its Durable Object starts the
-//      digest-pinned nginx container through vrt-container-agent, and the
+//      digest-pinned nginx container through of-container-agent, and the
 //      Worker answers through the cell ingress with nginx's body,
-//   3. only vrt-container-agent holds NET_ADMIN; Docker socket access is
+//   3. only of-container-agent holds NET_ADMIN; Docker socket access is
 //      limited to the agent and the existing control-plane roles that need it
 //      (git-runner for builds, updater for reconcile when those profiles are on).
 import assert from 'node:assert/strict'
@@ -28,7 +28,7 @@ const composeArgs = composeFiles.flatMap((f) => ['-f', f])
 const PLANE = 'http://127.0.0.1:8787'
 const INGRESS = new URL(process.env.OPENFLARE_E2E_INGRESS ?? 'http://127.0.0.1:8080')
 const ADMIN = process.env.PLANE_ADMIN_TOKEN
-const CELL = process.env.VRT_CELL_ID ?? 'local'
+const CELL = process.env.OF_CELL_ID ?? 'local'
 const suffix = Math.random().toString(36).slice(2, 6)
 const team = `ctr-${suffix}`
 const name = `ctr-${suffix}`
@@ -97,16 +97,16 @@ const inspected = JSON.parse(
   execFileSync('docker', ['inspect', ...containerIds], { encoding: 'utf8' })
 )
 const serviceOf = (c) => c.Config.Labels['com.docker.compose.service']
-const agent = inspected.find((c) => serviceOf(c) === 'vrt-container-agent')
-assert.ok(agent, 'vrt-container-agent is running')
+const agent = inspected.find((c) => serviceOf(c) === 'of-container-agent')
+assert.ok(agent, 'of-container-agent is running')
 assert.equal(agent.HostConfig.NetworkMode, 'host')
 assert.ok(
   (agent.HostConfig.CapAdd ?? []).some((cap) => cap === 'NET_ADMIN' || cap === 'CAP_NET_ADMIN'),
-  'vrt-container-agent must hold NET_ADMIN'
+  'of-container-agent must hold NET_ADMIN'
 )
 for (const c of inspected) {
   const service = serviceOf(c)
-  if (service === 'vrt-container-agent') continue
+  if (service === 'of-container-agent') continue
   const socket = (c.Mounts ?? []).some((m) => m.Source === '/var/run/docker.sock')
   const netAdmin = (c.HostConfig.CapAdd ?? []).some(
     (cap) => cap === 'NET_ADMIN' || cap === 'CAP_NET_ADMIN'
@@ -123,12 +123,12 @@ for (const c of inspected) {
   assert.equal(socket, false, `${service} must not mount the Docker socket`)
   assert.equal(netAdmin, false, `${service} must not hold NET_ADMIN`)
 }
-for (const service of ['vrt-host', 'cell-controller', 'vrt-provider']) {
+for (const service of ['of-host', 'cell-controller', 'of-provider']) {
   const c = inspected.find((x) => serviceOf(x) === service)
   assert.equal(c?.HostConfig.NetworkMode, 'host', `${service} runs in the host netns`)
 }
 console.log(
-  'ok isolation: NET_ADMIN is limited to vrt-container-agent; docker.sock is limited to approved control services'
+  'ok isolation: NET_ADMIN is limited to of-container-agent; docker.sock is limited to approved control services'
 )
 
 // ---- capability --------------------------------------------------------------
@@ -189,14 +189,14 @@ console.log('ok container: nginx answered through the cell ingress')
 const tenantContainers = execFileSync('docker', ['ps', '--format', '{{.Image}} {{.Names}}'], {
   encoding: 'utf8',
 })
-assert.match(tenantContainers, /workerd-vrt-/, tenantContainers)
+assert.match(tenantContainers, /workerd-of-/, tenantContainers)
 const tenantNames = execFileSync('docker', ['ps', '--format', '{{.Names}}'], {
   encoding: 'utf8',
 })
   .trim()
   .split('\n')
-  .filter((name) => name.startsWith('workerd-vrt-'))
-assert.ok(tenantNames.length > 0, 'expected at least one workerd-vrt tenant container')
+  .filter((name) => name.startsWith('workerd-of-'))
+assert.ok(tenantNames.length > 0, 'expected at least one workerd-of tenant container')
 for (const name of tenantNames) {
   const runtime = execFileSync('docker', ['inspect', '--format', '{{.HostConfig.Runtime}}', name], {
     encoding: 'utf8',

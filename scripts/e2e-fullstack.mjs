@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Full-stack e2e: management API → plane → real cell-controller → real
- * vrt-host → real workerd → ingress.
+ * of-host → real workerd → ingress.
  *
  *   DATABASE_URL=... RUNTIME_DIR=../openflare \
  *   WORKERD_BIN=../openflare/.ci/workerd/workerd \
@@ -14,7 +14,7 @@
  * until the ingress serves `v2`.
  *
  * Local stub mode (no real workerd):
- *   FULLSTACK_STUB=1 VRT_HOST_BIN=... STUB_BIN=... node scripts/e2e-fullstack.mjs
+ *   FULLSTACK_STUB=1 OF_HOST_BIN=... STUB_BIN=... node scripts/e2e-fullstack.mjs
  * The stub path proves the API/cell-controller/bundle/ACK wiring but not code
  * execution (the stub answers `stub ok`).
  */
@@ -42,13 +42,12 @@ const SIGNING_SECRET =
 const SECRETS_KEY = process.env.PLANE_SECRETS_KEY ?? 'fullstack-secrets-key-0123456789abcdef'
 const DATABASE_URL = process.env.DATABASE_URL
 if (!DATABASE_URL) throw new Error('DATABASE_URL is required')
-const VRT_HOST_BIN = process.env.VRT_HOST_BIN ?? join(RUNTIME_DIR, 'target/debug/vrt-host')
+const OF_HOST_BIN = process.env.OF_HOST_BIN ?? join(RUNTIME_DIR, 'target/debug/of-host')
 const CELL_CONTROLLER_BIN =
   process.env.CELL_CONTROLLER_BIN ?? join(RUNTIME_DIR, 'target/debug/cell-controller')
-const VRT_PROVIDER_BIN =
-  process.env.VRT_PROVIDER_BIN ?? join(RUNTIME_DIR, 'target/debug/vrt-provider')
+const OF_PROVIDER_BIN = process.env.OF_PROVIDER_BIN ?? join(RUNTIME_DIR, 'target/debug/of-provider')
 const WORKERD_BIN = process.env.WORKERD_BIN ?? join(RUNTIME_DIR, '.ci/workerd/workerd')
-const STUB_BIN = process.env.STUB_BIN ?? join(RUNTIME_DIR, 'target/debug/vrt-stub-workerd')
+const STUB_BIN = process.env.STUB_BIN ?? join(RUNTIME_DIR, 'target/debug/of-stub-workerd')
 const FACADE_DIR = process.env.FACADE_DIR ?? join(RUNTIME_DIR, 'facade')
 const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
 const cell = `fullstack-${suffix}`
@@ -273,7 +272,7 @@ async function deploy(bundleValue, versionId, bindings = []) {
 }
 
 async function main() {
-  assert.ok(existsSync(VRT_HOST_BIN), `vrt-host binary missing: ${VRT_HOST_BIN}`)
+  assert.ok(existsSync(OF_HOST_BIN), `of-host binary missing: ${OF_HOST_BIN}`)
   assert.ok(
     existsSync(CELL_CONTROLLER_BIN),
     `cell-controller binary missing: ${CELL_CONTROLLER_BIN}`
@@ -281,7 +280,7 @@ async function main() {
   if (STUB) assert.ok(existsSync(STUB_BIN), `stub binary missing: ${STUB_BIN}`)
   else assert.ok(existsSync(WORKERD_BIN), `workerd binary missing: ${WORKERD_BIN}`)
   if (!STUB)
-    assert.ok(existsSync(VRT_PROVIDER_BIN), `vrt-provider binary missing: ${VRT_PROVIDER_BIN}`)
+    assert.ok(existsSync(OF_PROVIDER_BIN), `of-provider binary missing: ${OF_PROVIDER_BIN}`)
   assert.ok(existsSync(join(FACADE_DIR, 'manifest.json')), `facade manifest missing: ${FACADE_DIR}`)
 
   const root = await mkdtemp(join(tmpdir(), 'ofs-'))
@@ -417,8 +416,8 @@ async function main() {
     ]
   }
 
-  const vrtHostConfigPath = join(root, 'vrt-host.toml')
-  const vrtProviderConfigPath = join(root, 'vrt-provider.toml')
+  const ofHostConfigPath = join(root, 'of-host.toml')
+  const ofProviderConfigPath = join(root, 'of-provider.toml')
   const cellControllerConfigPath = join(root, 'cell-controller.toml')
   const render = STUB
     ? `[render]
@@ -434,7 +433,7 @@ systemCompatFlags = []
 quotas = true
 `
   await writeFile(
-    vrtProviderConfigPath,
+    ofProviderConfigPath,
     `cellId = ${q(cell)}
 listenerDir = ${q(listenersDir)}
 operationTimeoutMs = 30000
@@ -453,7 +452,7 @@ dir = ${q(assetDir)}
     { mode: 0o600 }
   )
   await writeFile(
-    vrtHostConfigPath,
+    ofHostConfigPath,
     `cellId = ${q(cell)}
 workerdBinary = ${q(STUB ? STUB_BIN : WORKERD_BIN)}
 workDir = ${q(workDir)}
@@ -533,7 +532,7 @@ enabled = false
   )
 
   // v1: upload + deploy/publish, then start the cell controller. The
-  // controller writes the envelope/assignment; vrt-host starts once both exist.
+  // controller writes the envelope/assignment; of-host starts once both exist.
   const v1 = bundle('v1')
   await uploadBundle(v1)
   const rev1 = await deploy(v1, `v1-${suffix}`, assetsBinding)
@@ -549,10 +548,10 @@ enabled = false
     200
   )
   if (!STUB) {
-    start('vrt-provider', VRT_PROVIDER_BIN, ['--config', vrtProviderConfigPath], {
+    start('of-provider', OF_PROVIDER_BIN, ['--config', ofProviderConfigPath], {
       env: {
         RUST_LOG: 'info',
-        VRT_CURSOR_SECRET: 'fullstack-cursor-secret-0123456789abcdef',
+        OF_CURSOR_SECRET: 'fullstack-cursor-secret-0123456789abcdef',
       },
     })
     await waitFor(
@@ -563,13 +562,13 @@ enabled = false
           return false
         }
       },
-      'vrt-provider listeners',
+      'of-provider listeners',
       30_000,
       200
     )
   }
-  start('vrt-host', VRT_HOST_BIN, ['--config', vrtHostConfigPath], { env: { RUST_LOG: 'info' } })
-  await waitHealth(`http://127.0.0.1:${controlPort}/readyz`, 'vrt-host readyz', 60_000)
+  start('of-host', OF_HOST_BIN, ['--config', ofHostConfigPath], { env: { RUST_LOG: 'info' } })
+  await waitHealth(`http://127.0.0.1:${controlPort}/readyz`, 'of-host readyz', 60_000)
   try {
     await waitPublication(rev1)
   } catch (error) {

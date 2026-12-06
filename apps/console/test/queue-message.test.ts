@@ -4,6 +4,7 @@ import {
   queueBodyView,
   secondsHint,
   sendBodyError,
+  sendPayloadBytes,
   utf8Length,
 } from '../app/utils/queueMessage'
 
@@ -49,6 +50,21 @@ describe('send dialog validation', () => {
     expect(intInRange('', 0, 86400)).toBe(false)
     expect(intInRange(1.5, 0, 86400)).toBe(false)
     expect(intInRange(86401, 0, 86400)).toBe(false)
+  })
+})
+
+describe('send dialog base64 input', () => {
+  it('validates base64 and only for bytes', () => {
+    expect(sendBodyError('AAH+/w==', 'bytes', 'base64')).toBe('')
+    expect(sendBodyError('AAH+\n/w==', 'bytes', 'base64')).toBe('')
+    expect(sendBodyError('not base64!', 'bytes', 'base64')).toBe('Invalid base64')
+    expect(sendBodyError('AAE', 'bytes', 'base64')).toBe('Invalid base64')
+    expect(sendBodyError('AAE=', 'text', 'base64')).toMatch(/only for bytes/)
+  })
+  it('counts decoded bytes for base64 and UTF-8 bytes otherwise', () => {
+    expect(sendPayloadBytes('AAH+/w==', 'base64')).toBe(4)
+    expect(sendPayloadBytes('é')).toBe(2)
+    expect(sendPayloadBytes('!!', 'base64')).toBe(0)
   })
 })
 

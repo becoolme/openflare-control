@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildComputeDesiredPayload,
-  type VrtCellWorkerView,
-  type VrtStandaloneContainerView,
-  type VrtStandaloneState,
+  type OfCellWorkerView,
+  type OfStandaloneContainerView,
+  type OfStandaloneState,
 } from '../src/index.js'
 
 const DIGEST = 'ghcr.io/acme/api@sha256:' + 'b'.repeat(64)
 
-const worker = (over: Partial<VrtCellWorkerView> = {}): VrtCellWorkerView => ({
+const worker = (over: Partial<OfCellWorkerView> = {}): OfCellWorkerView => ({
   workerId: 't1:web',
   teamId: 't1',
   name: 'web',
@@ -23,7 +23,7 @@ const worker = (over: Partial<VrtCellWorkerView> = {}): VrtCellWorkerView => ({
   ...over,
 })
 
-const container = (over: Partial<VrtStandaloneContainerView> = {}): VrtStandaloneContainerView => ({
+const container = (over: Partial<OfStandaloneContainerView> = {}): OfStandaloneContainerView => ({
   tenantId: 't1',
   containerId: 'ctr_api',
   name: 'api',
@@ -43,7 +43,7 @@ const container = (over: Partial<VrtStandaloneContainerView> = {}): VrtStandalon
   ...over,
 })
 
-const state = (over: Partial<VrtStandaloneState> = {}): VrtStandaloneState => ({
+const state = (over: Partial<OfStandaloneState> = {}): OfStandaloneState => ({
   networks: [{ tenantId: 't1', networkId: 'env_a', egress: 'internet' }],
   workerNetworks: { 't1:web': 'env_a' },
   containers: [container()],
@@ -51,7 +51,7 @@ const state = (over: Partial<VrtStandaloneState> = {}): VrtStandaloneState => ({
   ...over,
 })
 
-const build = (workers: VrtCellWorkerView[], standalone?: VrtStandaloneState) =>
+const build = (workers: OfCellWorkerView[], standalone?: OfStandaloneState) =>
   buildComputeDesiredPayload({ cellId: 'c1', revision: 7, workers, standalone })
 
 const svc = (resourceId: string, portName?: string) => ({

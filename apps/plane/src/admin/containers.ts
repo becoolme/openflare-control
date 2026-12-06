@@ -1,12 +1,12 @@
 import type { Hono } from 'hono'
-import type { VrtContainerView } from 'openflare-control'
-import { VrtControlError } from 'openflare-control'
+import type { OfContainerView } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, rows } from './context.js'
 import { containerRuntimeOf } from '../containerStatus.js'
 
 /** Public projection of a container declaration. Registry credential refs are
  * names of plane-held secrets: only their presence is exposed. */
-function view(container: VrtContainerView) {
+function view(container: OfContainerView) {
   return {
     className: container.className,
     schedulingPolicy: container.schedulingPolicy,
@@ -35,7 +35,7 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
     const team = c.req.query('teamId') ?? null
     const kind = c.req.query('kind') ?? null
     if (kind !== null && kind !== 'worker' && kind !== 'standalone')
-      throw new VrtControlError(400, 'Invalid request: kind')
+      throw new OfControlError(400, 'Invalid request: kind')
     const list =
       kind === 'standalone'
         ? []
@@ -54,7 +54,7 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
             [cell, team]
           )
     const workerBacked = list.flatMap((worker) =>
-      ((worker.containers as VrtContainerView[] | null) ?? []).map((container) => ({
+      ((worker.containers as OfContainerView[] | null) ?? []).map((container) => ({
         kind: 'worker' as const,
         name: container.className,
         status: 'ACTIVE',
@@ -136,9 +136,9 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
         order by w.id`,
       [cell, className, workerId]
     )
-    if (matches.length === 0) throw new VrtControlError(404, 'Container not found')
+    if (matches.length === 0) throw new OfControlError(404, 'Container not found')
     if (matches.length > 1)
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `Container class ${className} is declared by several workers; pass ?workerId=`
       )
@@ -159,7 +159,7 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
     return c.json({
       data: {
         container: {
-          ...view(worker.container as VrtContainerView),
+          ...view(worker.container as OfContainerView),
           workerId: String(worker.id),
           workerName: String(worker.name),
           teamId: String(worker.team_id),
@@ -176,7 +176,7 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
           status: String(version.status),
           active: version.version_id === worker.active_version_id,
           createdAt: iso(version.created_at),
-          container: version.container ? view(version.container as VrtContainerView) : null,
+          container: version.container ? view(version.container as OfContainerView) : null,
         })),
       },
     })

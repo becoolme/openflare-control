@@ -105,7 +105,7 @@ services:
       # DNS-01 needs no A record, but this default also keeps any incidental
       # validation lookup inside the hermetic network.
       - '-defaultIPv4'
-      - '${VRT_TRAEFIK_IP:-172.31.42.250}'
+      - '${OF_TRAEFIK_IP:-172.31.42.250}'
       # Pebble's VA queries :8053; the plane's TLS probe resolver (like every
       # stub resolver) is fixed to :53. Bind both inside the container —
       # test-only, harmless, and confined to the hermetic network.

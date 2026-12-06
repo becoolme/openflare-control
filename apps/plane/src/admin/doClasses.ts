@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError, workerDoClassNameSchema } from 'openflare-control'
+import { OfControlError, workerDoClassNameSchema } from 'openflare-control'
 import {
   type AdminDeps,
   doClassLockKey,
@@ -50,7 +50,7 @@ const assertTransferNotActivelyReferenced = async (
     [cell, sourceWorkerId, sourceClassName]
   )
   if (result.rows.length > 0) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'Durable Object class is referenced by an active version; deploy referrers without the binding before transfer'
     )
@@ -64,14 +64,14 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const team = c.req.param('teamId')
     const name = c.req.param('name')
-    if (!cell || !team || !name) throw new VrtControlError(400, 'Missing worker scope')
+    if (!cell || !team || !name) throw new OfControlError(400, 'Missing worker scope')
     const id = workerId(team, name)
     const [worker] = await rows(
       deps,
       'select id from plane_workers where id=$1 and team_id=$2 and cluster_id=$3',
       [id, team, cell]
     )
-    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    if (!worker) throw new OfControlError(404, 'Worker not found')
     return { id, cell, team }
   }
 
@@ -122,7 +122,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
     const stored = await withAdvisoryLocks(deps, lockKeys, async (lockClient) => {
       if (transferSource) {
         if (transferSource === id) {
-          throw new VrtControlError(400, 'A class cannot transfer from its own worker')
+          throw new OfControlError(400, 'A class cannot transfer from its own worker')
         }
         const [source] = await rows(
           lockClient,
@@ -130,7 +130,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
           [transferSource, cell, team]
         )
         if (!source) {
-          throw new VrtControlError(400, 'Transfer source worker not found in this team/cell')
+          throw new OfControlError(400, 'Transfer source worker not found in this team/cell')
         }
         const [existingTarget] = await rows(
           lockClient,
@@ -140,13 +140,13 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
         )
         if (existingTarget) {
           if (existingTarget.transfer_from_worker_id !== transferSource) {
-            throw new VrtControlError(409, `Durable Object class already exists: ${body.className}`)
+            throw new OfControlError(409, `Durable Object class already exists: ${body.className}`)
           }
           if (
             body.enableSql !== undefined &&
             (existingTarget.enable_sql === true) !== body.enableSql
           ) {
-            throw new VrtControlError(
+            throw new OfControlError(
               409,
               `Durable Object class storage mode is immutable: ${body.className}`
             )
@@ -160,13 +160,13 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
           [transferSource, body.className]
         )
         if (!sourceClass) {
-          throw new VrtControlError(400, 'Transfer source does not declare this class')
+          throw new OfControlError(400, 'Transfer source does not declare this class')
         }
         if (sourceClass.transfer_from_worker_id) {
-          throw new VrtControlError(409, 'Durable Object class already has transfer lineage')
+          throw new OfControlError(409, 'Durable Object class already has transfer lineage')
         }
         if (body.enableSql !== undefined && (sourceClass.enable_sql === true) !== body.enableSql) {
-          throw new VrtControlError(
+          throw new OfControlError(
             409,
             `Durable Object class storage mode is immutable: ${body.className}`
           )
@@ -179,7 +179,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
           [transferSource, body.className, id]
         )
         if (moved.rowCount === 0) {
-          throw new VrtControlError(404, 'Durable Object class not found')
+          throw new OfControlError(404, 'Durable Object class not found')
         }
         const [row] = await rows(
           lockClient,
@@ -197,7 +197,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
         [id, body.className]
       )
       if (existing && (existing.enable_sql === true) !== (body.enableSql ?? true)) {
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           `Durable Object class storage mode is immutable: ${body.className}`
         )
@@ -248,7 +248,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
               [id, className]
             )
             if (existing.rows.length === 0) {
-              throw new VrtControlError(404, 'Durable Object class not found')
+              throw new OfControlError(404, 'Durable Object class not found')
             }
             await tx.applyDoClasses(
               id,
@@ -324,7 +324,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
       (body.renamedClasses?.length ?? 0) +
       (body.deletedClasses?.length ?? 0)
     if (transfers.length > 0 && nonTransferCount > 0) {
-      throw new VrtControlError(
+      throw new OfControlError(
         400,
         'transferredClasses must be applied in a dedicated durable-object migration'
       )
@@ -334,12 +334,12 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
     for (const transfer of transfers) {
       const sourceId = workerId(team, transfer.fromScript)
       if (sourceId === id) {
-        throw new VrtControlError(400, 'A class cannot transfer from its own worker')
+        throw new OfControlError(400, 'A class cannot transfer from its own worker')
       }
       const sourceKey = `${sourceId}:${transfer.from}`
       const targetKey = `${id}:${transfer.to}`
       if (sourceKeys.has(sourceKey) || targetKeys.has(targetKey)) {
-        throw new VrtControlError(400, 'transferredClasses entries must be unique')
+        throw new OfControlError(400, 'transferredClasses entries must be unique')
       }
       sourceKeys.add(sourceKey)
       targetKeys.add(targetKey)
@@ -413,7 +413,7 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
             throw new Error('publication revision was not allocated')
           }
           if (expected !== undefined && expected !== fingerprint(await catalog(client))) {
-            throw new VrtControlError(
+            throw new OfControlError(
               409,
               'Class declarations changed. Preview the migration again.'
             )

@@ -8,7 +8,7 @@ worker's actual response.
 management API
   → Postgres / plane (signed compute.desired)
   → real cell-controller (bundle fetch + verification, ACK)
-  → real vrt-host (supervisor)
+  → real of-host (supervisor)
   → real workerd
   → ingress request
 ```
@@ -24,7 +24,7 @@ management API
    `PUT /cells/{cell}/bundles/{digest}`, and calls
    `POST /workers/{name}/deploy` with `activate + publish`.
 4. Starts the cell-controller and waits for `envelope.json`/`assignment.json`,
-   then starts vrt-host with the pinned real `workerd`.
+   then starts of-host with the pinned real `workerd`.
 5. Polls the publication until the cell ACKs `APPLIED`, requests the ingress
    with `Host: <hostname>`, and asserts the body is `v1`.
 6. Uploads a second bundle whose code returns `v2`, deploys it, waits for the
@@ -50,12 +50,12 @@ The static assets check uploads two manifests and verifies their file bodies at 
 
 ## Run locally
 
-Requires the runtime checkout, a built `cell-controller`/`vrt-host`, the pinned
+Requires the runtime checkout, a built `cell-controller`/`of-host`, the pinned
 workerd binary, and the facade dist:
 
 ```sh
 # build once
-cargo build --locked -p cell-controller -p vrt-host --bins   # in ../openflare
+cargo build --locked -p cell-controller -p of-host --bins   # in ../openflare
 ../openflare/scripts/fetch-workerd.sh --out ../openflare/.ci/workerd --platform linux-x64
 
 DATABASE_URL=postgresql://postgres@127.0.0.1:5432/openflare_fullstack \
@@ -69,7 +69,7 @@ node scripts/e2e-fullstack.mjs
 
 `FULLSTACK_STUB=1` starts the dev-stub workerd instead (no code execution; it
 proves the API/cell/bundle/ACK wiring and answers `stub ok`). It needs
-`VRT_HOST_BIN` built with `--features dev-stub` and `STUB_BIN`.
+`OF_HOST_BIN` built with `--features dev-stub` and `STUB_BIN`.
 
 ## Bundle format
 
@@ -83,4 +83,4 @@ upload guard.
 
 The `e2e-fullstack` job checks out the runtime at `OPENFLARE_CONTRACT_REV`,
 builds the two bins, fetches the pinned workerd, and runs the script against a
-Postgres service. Failure prints the plane/cell-controller/vrt-host logs.
+Postgres service. Failure prints the plane/cell-controller/of-host logs.

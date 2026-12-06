@@ -1,13 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cacheUpperFailures } from '../vrt-k8s-check.mjs'
+import { cacheUpperFailures } from '../of-k8s-check.mjs'
 
 const cm = (toml) => `---
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: cell-config}
 data:
-  vrt-host.toml: |
+  of-host.toml: |
 ${toml
   .split('\n')
   .map((l) => `    ${l}`)
@@ -16,12 +16,12 @@ ${toml
 const dep = (env = []) => `---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: vrt-host}
+metadata: {name: of-host}
 spec:
   template:
     spec:
       containers:
-        - name: vrt-host
+        - name: of-host
           image: x
           env: ${JSON.stringify(env)}
 `
@@ -29,7 +29,7 @@ const CU = '[cache]\nmaxEntryBytes = 1\n[cacheUpper]\ntimeoutMs = 500'
 
 test('cacheUpper: enabled + literal URL passes', () => {
   assert.deepEqual(
-    cacheUpperFailures(dep([{ name: 'VRT_CACHE_UPPER_URL', value: 'redis://r:6379/0' }]) + cm(CU)),
+    cacheUpperFailures(dep([{ name: 'OF_CACHE_UPPER_URL', value: 'redis://r:6379/0' }]) + cm(CU)),
     []
   )
 })
@@ -39,7 +39,7 @@ test('cacheUpper: enabled + secret ref passes', () => {
     cacheUpperFailures(
       dep([
         {
-          name: 'VRT_CACHE_UPPER_URL',
+          name: 'OF_CACHE_UPPER_URL',
           valueFrom: { secretKeyRef: { name: 's', key: 'u' } },
         },
       ]) + cm(CU)
@@ -49,12 +49,12 @@ test('cacheUpper: enabled + secret ref passes', () => {
 })
 
 test('cacheUpper: enabled without env fails', () => {
-  assert.match(cacheUpperFailures(dep([]) + cm(CU)).join('\n'), /no env VRT_CACHE_UPPER_URL/)
+  assert.match(cacheUpperFailures(dep([]) + cm(CU)).join('\n'), /no env OF_CACHE_UPPER_URL/)
 })
 
 test('cacheUpper: enabled with empty literal fails', () => {
   assert.match(
-    cacheUpperFailures(dep([{ name: 'VRT_CACHE_UPPER_URL', value: '' }]) + cm(CU)).join('\n'),
+    cacheUpperFailures(dep([{ name: 'OF_CACHE_UPPER_URL', value: '' }]) + cm(CU)).join('\n'),
     /non-empty URL literal/
   )
 })
@@ -66,7 +66,7 @@ test('cacheUpper: custom urlEnv is honored', () => {
     []
   )
   assert.match(
-    cacheUpperFailures(dep([{ name: 'VRT_CACHE_UPPER_URL', value: 'redis://x' }]) + cm(toml)).join(
+    cacheUpperFailures(dep([{ name: 'OF_CACHE_UPPER_URL', value: 'redis://x' }]) + cm(toml)).join(
       '\n'
     ),
     /no env MY_CACHE_URL/
@@ -76,7 +76,7 @@ test('cacheUpper: custom urlEnv is honored', () => {
 test('cacheUpper: non-empty env without the section is inert', () => {
   assert.match(
     cacheUpperFailures(
-      dep([{ name: 'VRT_CACHE_UPPER_URL', value: 'redis://x' }]) + cm('[assets]\ndir = "/d"')
+      dep([{ name: 'OF_CACHE_UPPER_URL', value: 'redis://x' }]) + cm('[assets]\ndir = "/d"')
     ).join('\n'),
     /inert/
   )
@@ -85,7 +85,7 @@ test('cacheUpper: non-empty env without the section is inert', () => {
 test('cacheUpper: empty env without the section passes', () => {
   assert.deepEqual(
     cacheUpperFailures(
-      dep([{ name: 'VRT_CACHE_UPPER_URL', value: '' }]) + cm('[assets]\ndir = "/d"')
+      dep([{ name: 'OF_CACHE_UPPER_URL', value: '' }]) + cm('[assets]\ndir = "/d"')
     ),
     []
   )

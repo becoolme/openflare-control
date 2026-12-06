@@ -4,7 +4,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: vrt-cron-lease
+  name: of-cron-lease
   namespace: openflare-system
 rules:
   - apiGroups: ['coordination.k8s.io']
@@ -13,7 +13,7 @@ rules:
     # resourceNames narrows to the single Lease object we use.
     # NOTE: `create` cannot be constrained by resourceNames (name is
     # not yet bound) — k8s RBAC ignores resourceNames on create.
-    resourceNames: ['vrt-cron-leader']
+    resourceNames: ['of-cron-leader']
   - apiGroups: ['coordination.k8s.io']
     resources: ['leases']
     verbs: ['create']
@@ -21,13 +21,13 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: vrt-cron-lease
+  name: of-cron-lease
   namespace: openflare-system
 subjects:
   - kind: ServiceAccount
-    name: vrt-cell-controller
+    name: of-cell-controller
     namespace: openflare-system
 roleRef:
   kind: Role
-  name: vrt-cron-lease
+  name: of-cron-lease
   apiGroup: rbac.authorization.k8s.io

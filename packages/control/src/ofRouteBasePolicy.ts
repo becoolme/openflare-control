@@ -1,12 +1,12 @@
 /**
- * Typed route-base label policy for `vrt_runtime.routeBaseDomains`.
+ * Typed route-base label policy for `of_runtime.routeBaseDomains`.
  *
  * A route base is either a plain FQDN string (legacy form, any single label
  * is claimable) or `{ domain, labelPrefix }` where only single labels that
  * start with `labelPrefix` (e.g. `w-`) are claimable.  The prefixed form lets
  * the platform share an apex with application hostnames (`*.example.app`)
  * without ever colliding: application hostname creation rejects the prefix
- * space (see `isVrtPrefixedHostname`), and VRT claims accept only it.
+ * space (see `isOfPrefixedHostname`), and OF claims accept only it.
  *
  * Pure module: no I/O, safe to import from the application domain services.
  */
@@ -18,7 +18,7 @@ export interface RouteBasePolicy {
   readonly labelPrefix?: string
 }
 
-/** `w-`, `vrt-` ... : starts with a letter, <=16 chars, ends with `-`. */
+/** `w-`, `of-` ... : starts with a letter, <=16 chars, ends with `-`. */
 export const ROUTE_LABEL_PREFIX_RE = /^[a-z][a-z0-9-]{0,14}-$/
 const MAX_LABEL = 63
 
@@ -76,8 +76,8 @@ export function matchPrefixedRouteBase(
 }
 
 /** Reverse guard predicate: application hostnames must stay out of every
- * configured vrt prefix namespace. */
-export function isVrtPrefixedHostname(
+ * configured of prefix namespace. */
+export function isOfPrefixedHostname(
   hostname: string,
   policies: readonly RouteBasePolicy[]
 ): boolean {
@@ -86,7 +86,7 @@ export function isVrtPrefixedHostname(
 
 /** Wildcard guard: a wildcard base domain `d` (covering `*.d`) must not be a
  * configured prefixed base domain nor sit above one. */
-export function wildcardOverlapsVrtPrefix(
+export function wildcardOverlapsOfPrefix(
   baseDomain: string,
   policies: readonly RouteBasePolicy[]
 ): boolean {

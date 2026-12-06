@@ -4,7 +4,7 @@
  * product-brand references may leak into `deploy/`.
  *
  * Allowed on purpose: the k3s default pod/service CIDRs (10.42.0.0/16,
- * 10.43.0.0/16) and the `vrt-*` namespace names the manifests ship with.
+ * 10.43.0.0/16) and the `of-*` namespace names the manifests ship with.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'

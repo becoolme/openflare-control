@@ -152,7 +152,7 @@ maybe('vectorize', () => {
     }
     const op = await findOp()
     expect(op).toBeTruthy()
-    const firstAck = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const firstAck = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [{ seq: op!.seq, status: 'DONE', result: { complete: false, deletedKeys: 1 } }],
     })
     expect(firstAck.body.data.acked).toBe(1)
@@ -169,7 +169,7 @@ maybe('vectorize', () => {
         candidate.seq !== op!.seq
     )
     expect(next).toBeTruthy()
-    const finalAck = await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const finalAck = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [{ seq: next!.seq, status: 'DONE', result: { complete: true, deletedKeys: 1 } }],
     })
     expect(finalAck.body.data.acked).toBe(1)
@@ -211,7 +211,7 @@ maybe('vectorize', () => {
       ).status
     ).toBe(200)
     expect((await call('POST', `${base}/publish`, { cause: 'VECTORIZE' })).status).toBe(201)
-    const desired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     const envelope = (await desired.json()) as any

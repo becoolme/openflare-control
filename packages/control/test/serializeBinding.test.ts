@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { serializeBinding, type VrtBindingRecord } from '../src/index.js'
+import { serializeBinding, type OfBindingRecord } from '../src/index.js'
 
-const binding = (over: Partial<VrtBindingRecord> & { type: VrtBindingRecord['type'] }) =>
+const binding = (over: Partial<OfBindingRecord> & { type: OfBindingRecord['type'] }) =>
   serializeBinding(
     {
       name: 'B',
@@ -9,7 +9,7 @@ const binding = (over: Partial<VrtBindingRecord> & { type: VrtBindingRecord['typ
       permissionRead: true,
       permissionWrite: false,
       ...over,
-    } as VrtBindingRecord,
+    } as OfBindingRecord,
     'self',
     null,
     []
@@ -72,12 +72,12 @@ describe('serializeBinding', () => {
         type: 'D1',
         resourceId: 'a'.repeat(26),
         epoch: 3,
-        writerAddr: 'http://vrt-sql-writer-1:8082',
+        writerAddr: 'http://of-sql-writer-1:8082',
       })
     ).toMatchObject({
       type: 'd1',
       epoch: 3,
-      writerAddr: 'http://vrt-sql-writer-1:8082',
+      writerAddr: 'http://of-sql-writer-1:8082',
     })
     expect(() => binding({ type: 'D1', resourceId: 'a'.repeat(26), epoch: 0 })).toThrow(/epoch/)
     expect(() =>
@@ -92,18 +92,18 @@ describe('serializeBinding', () => {
   })
 
   it('PG and HYPERDRIVE emit references only', () => {
-    expect(binding({ type: 'PG', resourceId: 'vrtpg:t1' })).toMatchObject({
+    expect(binding({ type: 'PG', resourceId: 'ofpg:t1' })).toMatchObject({
       type: 'pg',
-      databaseId: 'vrtpg:t1',
-      credentialRef: 'vrtpgcred:t1',
+      databaseId: 'ofpg:t1',
+      credentialRef: 'ofpgcred:t1',
     })
-    const hd = binding({ type: 'HYPERDRIVE', resourceId: 'vrtdb:db1' })
+    const hd = binding({ type: 'HYPERDRIVE', resourceId: 'ofdb:db1' })
     expect(hd).toMatchObject({
       type: 'hyperdrive',
-      bindingId: 'vrthdb:db1:B',
-      credentialRef: 'vrtdbcred:db1',
+      bindingId: 'ofhdb:db1:B',
+      credentialRef: 'ofdbcred:db1',
     })
-    expect(hd.syntheticHost).toMatch(/^hd[0-9a-f]{24}\.hyperdrive\.vrt\.internal$/)
+    expect(hd.syntheticHost).toMatch(/^hd[0-9a-f]{24}\.hyperdrive\.of\.internal$/)
     expect(() => binding({ type: 'PG', resourceId: 'pg:1' })).toThrow(/databaseId/)
     expect(() => binding({ type: 'HYPERDRIVE', resourceId: 'other:1' })).toThrow(/databaseId/)
   })
@@ -130,7 +130,7 @@ describe('serializeBinding', () => {
     expect(binding({ type: 'SERVICE', resourceId: 'w2', entrypoint: 'MyEntry' })).toMatchObject({
       entrypoint: 'MyEntry',
     })
-    expect(() => binding({ type: 'SERVICE', resourceId: 'w2', entrypoint: 'vrtInternal' })).toThrow(
+    expect(() => binding({ type: 'SERVICE', resourceId: 'w2', entrypoint: 'ofInternal' })).toThrow(
       /entrypoint/
     )
   })

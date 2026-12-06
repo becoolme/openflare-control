@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   type AdminDeps,
   mapOp,
@@ -18,7 +18,7 @@ import {
 // ingress may serve a worker from any pod), so minting the op here is the
 // whole control-plane side — polling uses the generic cell-ops endpoints.
 //
-// Payload shape is the vrt-host `wc_admin` wire contract byte-for-byte —
+// Payload shape is the of-host `wc_admin` wire contract byte-for-byte —
 // the cell re-validates before any IO, but this boundary is where malformed
 // purges SHOULD die: an op the cell FAILs costs a pointless round trip.
 // `tenantId` is server-injected from the verified team, never caller input
@@ -63,7 +63,7 @@ export function registerCacheService(app: Hono, deps: AdminDeps): void {
       body.all === true,
     ].filter(Boolean).length
     if (modes !== 1) {
-      throw new VrtControlError(400, 'exactly one of workerName/tags/pathPrefix/all')
+      throw new OfControlError(400, 'exactly one of workerName/tags/pathPrefix/all')
     }
     await requireTeam(deps, team)
 
@@ -72,7 +72,7 @@ export function registerCacheService(app: Hono, deps: AdminDeps): void {
     // report it instead of enqueueing an op nothing can ack.
     const caps = await deps.store.cellCapabilities(cell)
     if (!caps?.cachePurge) {
-      throw new VrtControlError(409, 'Cell does not support cache purge')
+      throw new OfControlError(409, 'Cell does not support cache purge')
     }
 
     const payload: Record<string, unknown> = { tenantId: team }

@@ -1,5 +1,6 @@
 import { readBuildEnvironment, type BuildVariable } from './gitBuildEnvironment.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 /**
  * Durable model and queue semantics for managed GitHub push deployments.
  *
@@ -9,7 +10,7 @@ import type { SecretsCipher } from './secretsCipher.js'
  */
 import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 
 export const GIT_DEPLOYMENT_STATUSES = [
   'QUEUED',
@@ -119,6 +120,7 @@ export interface GitInstallationDto {
 export interface GitRepositoryBindingDto {
   hasBuildEnvironment?: boolean
   bindingId: string
+  provider: GitProviderId
   installationId: string
   teamId: string
   cellId: string
@@ -142,6 +144,7 @@ export interface GitRepositoryBindingDto {
 export interface GitDeploymentDto {
   deploymentId: string
   bindingId: string | null
+  provider: GitProviderId
   deliveryId: string
   installationId: string
   teamId: string
@@ -200,6 +203,10 @@ const timestamp = (value: unknown): string | null => {
   return new Date(String(value)).toISOString()
 }
 
+/** Rows written before the provider column existed are GitHub rows. */
+const providerValue = (value: unknown): GitProviderId =>
+  (value == null ? 'github' : String(value)) as GitProviderId
+
 export function mapGitInstallation(row: SqlRow): GitInstallationDto {
   return {
     installationId: text(row.installation_id),
@@ -221,6 +228,7 @@ export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
   return {
     ...(row.build_environment ? { hasBuildEnvironment: true } : {}),
     bindingId: text(row.binding_id),
+    provider: providerValue(row.provider),
     installationId: text(row.installation_id),
     teamId: text(row.team_id),
     cellId: text(row.cell_id),
@@ -251,6 +259,7 @@ export function mapGitDeployment(row: SqlRow): GitDeploymentDto {
   return {
     deploymentId: text(row.deployment_id),
     bindingId: nullableText(row.binding_id),
+    provider: providerValue(row.provider),
     deliveryId: text(row.delivery_id),
     installationId: text(row.installation_id),
     teamId: text(row.team_id),
@@ -365,7 +374,7 @@ export function isValidRootDirectory(value: string): boolean {
 
 export function normalizeRootDirectory(value: string): string {
   if (!isValidRootDirectory(value)) {
-    throw new VrtControlError(400, 'rootDirectory must be a relative POSIX directory')
+    throw new OfControlError(400, 'rootDirectory must be a relative POSIX directory')
   }
   return value
 }
@@ -376,10 +385,10 @@ export function assertJsonMetadata(metadata: JsonObject | undefined): JsonObject
   try {
     encoded = JSON.stringify(metadata)
   } catch {
-    throw new VrtControlError(400, 'metadata must be JSON-serializable')
+    throw new OfControlError(400, 'metadata must be JSON-serializable')
   }
   if (encoded === undefined || Buffer.byteLength(encoded, 'utf8') > 16 * 1024) {
-    throw new VrtControlError(400, 'metadata exceeds the 16 KiB limit')
+    throw new OfControlError(400, 'metadata exceeds the 16 KiB limit')
   }
   return metadata
 }
@@ -471,10 +480,10 @@ export async function upsertGitInstallation(
       if ((conflict.rowCount ?? 0) > 0) {
         // Secret refs are pointers rather than secret material, but the error
         // still does not echo them: the stable code carries the precise cause.
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'GitHub App credential tuple conflicts with another active installation',
-          'VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT'
+          'OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT'
         )
       }
     }
@@ -779,19 +788,19 @@ export async function lockGitDeploymentForArtifactAccess(
   const row = await deploymentForUpdate(client, deploymentId)
   const current = text(row.status) as GitDeploymentStatus
   if (!options.statuses.includes(current)) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       `cannot ${options.action} deployment in ${current}`,
-      'VRT_GIT_DEPLOYMENT_INVALID_STATE'
+      'OF_GIT_DEPLOYMENT_INVALID_STATE'
     )
   }
   assertRunner(row, runnerId)
   assertLeaseActive(row)
   if (options.rejectCancelRequested && row.cancel_requested_at != null) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'deployment cancellation was requested before activation',
-      'VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED'
+      'OF_GIT_DEPLOYMENT_CANCEL_REQUESTED'
     )
   }
   return row
@@ -808,21 +817,10 @@ export const GIT_WEBHOOK_OUTCOMES = [
 ] as const
 export type GitWebhookOutcome = (typeof GIT_WEBHOOK_OUTCOMES)[number]
 
-export interface GitHubWebhookInput {
-  deliveryId: string
-  eventType: string
-  installationId: string | null
-  repositoryOwner: string | null
-  repositoryName: string | null
-  ref: string | null
-  branch: string | null
-  commitSha: string | null
-  beforeCommitSha?: string | null
-  actorLogin?: string | null
-  metadata?: JsonObject
-}
+/** @deprecated Use the provider-neutral {@link GitWebhookEvent}. */
+export type GitHubWebhookInput = GitWebhookEvent
 
-export interface GitHubWebhookProcessResult {
+export interface GitWebhookProcessResult {
   duplicate: boolean
   outcome: GitWebhookOutcome
   bindingId: string | null
@@ -831,6 +829,9 @@ export interface GitHubWebhookProcessResult {
   supersededDeploymentIds: string[]
 }
 
+/** @deprecated Use {@link GitWebhookProcessResult}. */
+export type GitHubWebhookProcessResult = GitWebhookProcessResult
+
 const zeroCommit = (sha: string | null): boolean => sha !== null && /^0{40}$/.test(sha)
 
 /**
@@ -838,10 +839,11 @@ const zeroCommit = (sha: string | null): boolean => sha !== null && /^0{40}$/.te
  * supersede markers, job, and queue event commit atomically: a crash cannot
  * both acknowledge GitHub and lose the deployment intent.
  */
-export async function processGitHubWebhook(
+export async function processGitWebhook(
   pool: Pool,
-  input: GitHubWebhookInput
-): Promise<GitHubWebhookProcessResult> {
+  event: GitWebhookEvent
+): Promise<GitWebhookProcessResult> {
+  const input = { ...event, provider: event.provider ?? 'github' }
   const metadata = assertJsonMetadata(input.metadata)
   if (
     input.eventType === 'push' &&
@@ -851,14 +853,14 @@ export async function processGitHubWebhook(
       !input.ref ||
       !input.commitSha)
   ) {
-    throw new VrtControlError(400, 'Invalid GitHub push webhook payload')
+    throw new OfControlError(400, 'Invalid GitHub push webhook payload')
   }
 
   return inTransaction(pool, async (client) => {
     const inserted = await client.query(
       `insert into plane_git_webhook_deliveries
-         (delivery_id, event_type, installation_id, repo_owner, repo_name, ref, branch, commit_sha, outcome)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,'RECEIVED')
+         (delivery_id, event_type, installation_id, repo_owner, repo_name, ref, branch, commit_sha, outcome, provider)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,'RECEIVED',$9)
        on conflict (delivery_id) do nothing
        returning delivery_id`,
       [
@@ -870,6 +872,7 @@ export async function processGitHubWebhook(
         input.ref ?? null,
         input.branch ?? null,
         input.commitSha ?? null,
+        input.provider,
       ]
     )
     if ((inserted.rowCount ?? 0) === 0) {
@@ -899,7 +902,7 @@ export async function processGitHubWebhook(
       deploymentId: string | null = null,
       supersededDeploymentIds: string[] = [],
       deploymentIds: string[] = []
-    ): Promise<GitHubWebhookProcessResult> => {
+    ): Promise<GitWebhookProcessResult> => {
       await client.query(
         `update plane_git_webhook_deliveries
             set outcome=$2, binding_id=$3, deployment_id=$4, deployment_ids=$5, processed_at=now()
@@ -937,10 +940,11 @@ export async function processGitHubWebhook(
         where b.installation_id=$1
           and lower(b.repo_owner)=lower($2)
           and lower(b.repo_name)=lower($3)
+          and b.provider=$4
           and b.status='ACTIVE'
           and i.status='ACTIVE'
         order by b.worker_id asc`,
-      [input.installationId, repositoryOwner, repositoryName]
+      [input.installationId, repositoryOwner, repositoryName, input.provider]
     )
     if (bindings.rows.length === 0) {
       return finish('IGNORED_REPOSITORY')
@@ -970,6 +974,9 @@ export async function processGitHubWebhook(
   })
 }
 
+/** @deprecated GitHub-era name for {@link processGitWebhook}. */
+export const processGitHubWebhook = processGitWebhook
+
 export interface GitWorkerImport {
   installationId: string
   repositoryOwner: string
@@ -994,9 +1001,9 @@ export async function queueWorkerImport(
     'select status from plane_github_installations where installation_id=$1 for share',
     [source.installationId]
   )
-  if (!installation.rows.length) throw new VrtControlError(404, 'GitHub installation not found')
+  if (!installation.rows.length) throw new OfControlError(404, 'GitHub installation not found')
   if (installation.rows[0].status !== 'ACTIVE')
-    throw new VrtControlError(409, 'GitHub installation is not active')
+    throw new OfControlError(409, 'GitHub installation is not active')
   const binding = await client.query(
     `insert into plane_git_repositories
        (binding_id,installation_id,team_id,cell_id,worker_id,worker_name,repo_owner,repo_name,branch,root_directory,install_command,build_command,status,build_environment)
@@ -1019,23 +1026,24 @@ export async function queueWorkerImport(
     ]
   )
   if (!binding.rows.length)
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'Repository branch is already bound at this root directory',
-      'VRT_GIT_BINDING_CONFLICT'
+      'OF_GIT_BINDING_CONFLICT'
     )
   const job = await enqueueBoundPush(
     client,
     binding.rows[0],
     {
       ...source,
+      provider: 'github',
       deliveryId: 'worker-import:' + creationKey,
       eventType: 'worker-import',
       ref: 'refs/heads/' + source.branch,
     },
     { trigger: 'WORKER_IMPORT', importDigest }
   )
-  if (typeof job === 'string') throw new VrtControlError(409, 'Git binding changed during import')
+  if (typeof job === 'string') throw new OfControlError(409, 'Git binding changed during import')
   return job.deploymentId
 }
 
@@ -1049,7 +1057,7 @@ interface PushJob {
 async function enqueueBoundPush(
   client: PoolClient,
   candidate: SqlRow,
-  input: GitHubWebhookInput,
+  input: GitWebhookEvent,
   metadata: JsonObject
 ): Promise<PushJob | 'IGNORED_REPOSITORY' | 'IGNORED_BRANCH'> {
   // Serialize queue mutation per worker before touching job rows. The
@@ -1073,6 +1081,7 @@ async function enqueueBoundPush(
   const lockedBinding = locked.rows[0] as SqlRow | undefined
   if (
     !lockedBinding ||
+    providerValue(lockedBinding.provider) !== (input.provider ?? 'github') ||
     text(lockedBinding.installation_id) !== input.installationId ||
     text(lockedBinding.repo_owner).toLowerCase() !== input.repositoryOwner?.toLowerCase() ||
     text(lockedBinding.repo_name).toLowerCase() !== input.repositoryName?.toLowerCase()
@@ -1111,8 +1120,8 @@ async function enqueueBoundPush(
           team_id, cell_id, worker_id, worker_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
           root_directory, install_command, build_command,
-          status, metadata, build_environment)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20)
+          status, metadata, build_environment, provider)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21)
        returning *`,
     [
       deploymentId,
@@ -1135,6 +1144,7 @@ async function enqueueBoundPush(
       binding.build_command,
       JSON.stringify(metadata),
       binding.build_environment,
+      providerValue(binding.provider),
     ]
   )
   const deployment = insertedDeployment.rows[0] as SqlRow
@@ -1253,27 +1263,27 @@ export interface GitDeploymentEventPatch {
 function assertRunner(row: SqlRow, runnerId: string | undefined): void {
   const expected = nullableText(row.runner_id)
   if (!expected) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'deployment is not claimed by a runner',
-      'VRT_GIT_DEPLOYMENT_NOT_CLAIMED'
+      'OF_GIT_DEPLOYMENT_NOT_CLAIMED'
     )
   }
   if (runnerId !== expected) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'deployment is owned by a different runner',
-      'VRT_GIT_DEPLOYMENT_RUNNER_MISMATCH'
+      'OF_GIT_DEPLOYMENT_RUNNER_MISMATCH'
     )
   }
 }
 
 function assertLeaseActive(row: SqlRow): void {
   if (row.lease_expired === true) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'deployment runner lease has expired',
-      'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED'
+      'OF_GIT_DEPLOYMENT_LEASE_EXPIRED'
     )
   }
 }
@@ -1288,24 +1298,24 @@ async function deploymentForUpdate(client: PoolClient, deploymentId: string): Pr
   )
   const row = result.rows[0] as SqlRow | undefined
   if (!row) {
-    throw new VrtControlError(404, 'Git deployment not found', 'VRT_GIT_DEPLOYMENT_NOT_FOUND')
+    throw new OfControlError(404, 'Git deployment not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
   }
   return row
 }
 
 function assertEventPatch(input: GitDeploymentEventPatch): JsonObject {
   if (input.step !== undefined && (input.step.length > 64 || hasControlCharacters(input.step))) {
-    throw new VrtControlError(400, 'step must be at most 64 printable characters')
+    throw new OfControlError(400, 'step must be at most 64 printable characters')
   }
   if (input.message !== undefined && input.message !== null && input.message.length > 2048) {
-    throw new VrtControlError(400, 'message must be at most 2048 characters')
+    throw new OfControlError(400, 'message must be at most 2048 characters')
   }
   if (
     input.logRef !== undefined &&
     input.logRef !== null &&
     (input.logRef.length > 1024 || hasControlCharacters(input.logRef))
   ) {
-    throw new VrtControlError(400, 'logRef must be at most 1024 printable characters')
+    throw new OfControlError(400, 'logRef must be at most 1024 printable characters')
   }
   return assertJsonMetadata(input.metadata)
 }
@@ -1330,10 +1340,10 @@ export async function heartbeatGitDeployment(
     const row = await deploymentForUpdate(client, deploymentId)
     const current = text(row.status) as GitDeploymentStatus
     if (!(EXECUTING_GIT_DEPLOYMENT_STATUSES as readonly string[]).includes(current)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `cannot heartbeat deployment in ${current}`,
-        'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION'
+        'OF_GIT_DEPLOYMENT_INVALID_TRANSITION'
       )
     }
     assertRunner(row, input.runnerId)
@@ -1368,10 +1378,10 @@ export async function transitionGitDeployment(
     const row = await deploymentForUpdate(client, deploymentId)
     const current = text(row.status) as GitDeploymentStatus
     if (!canTransitionGitDeployment(current, target)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `cannot transition deployment from ${current} to ${target}`,
-        'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION'
+        'OF_GIT_DEPLOYMENT_INVALID_TRANSITION'
       )
     }
     assertRunner(row, input.runnerId)
@@ -1438,10 +1448,10 @@ export async function completeGitDeployment(
     const row = await deploymentForUpdate(client, deploymentId)
     const current = text(row.status) as GitDeploymentStatus
     if (!canTransitionGitDeployment(current, 'SUCCEEDED')) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `cannot transition deployment from ${current} to SUCCEEDED`,
-        'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION'
+        'OF_GIT_DEPLOYMENT_INVALID_TRANSITION'
       )
     }
     assertRunner(row, input.runnerId)
@@ -1452,31 +1462,31 @@ export async function completeGitDeployment(
     // pre-existing coordinates; if they are absent the job never activated
     // and the caller is attempting to fabricate a deployment result.
     if (row.version_id == null || row.artifact_digest == null || row.plane_revision == null) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'deployment has no activated coordinates; completion without the artifact deploy fence is not possible',
-        'VRT_GIT_DEPLOYMENT_NOT_DEPLOYED'
+        'OF_GIT_DEPLOYMENT_NOT_DEPLOYED'
       )
     }
     if (text(row.version_id) !== input.versionId) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'completion versionId does not match the deployed job result',
-        'VRT_GIT_DEPLOYMENT_RESULT_MISMATCH'
+        'OF_GIT_DEPLOYMENT_RESULT_MISMATCH'
       )
     }
     if (text(row.artifact_digest) !== input.artifactDigest) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'completion artifactDigest does not match the deployed job result',
-        'VRT_GIT_DEPLOYMENT_RESULT_MISMATCH'
+        'OF_GIT_DEPLOYMENT_RESULT_MISMATCH'
       )
     }
     if (numberValue(row.plane_revision) !== input.planeRevision) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'completion planeRevision does not match the deployed job result',
-        'VRT_GIT_DEPLOYMENT_RESULT_MISMATCH'
+        'OF_GIT_DEPLOYMENT_RESULT_MISMATCH'
       )
     }
     const updated = await client.query(
@@ -1525,23 +1535,23 @@ export async function failGitDeployment(
 ): Promise<GitDeploymentDto> {
   const metadata = assertEventPatch(input)
   if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(input.errorCode)) {
-    throw new VrtControlError(400, 'errorCode must be an upper-snake machine code')
+    throw new OfControlError(400, 'errorCode must be an upper-snake machine code')
   }
   if (
     input.errorMessage !== undefined &&
     input.errorMessage !== null &&
     input.errorMessage.length > 2048
   ) {
-    throw new VrtControlError(400, 'errorMessage must be at most 2048 characters')
+    throw new OfControlError(400, 'errorMessage must be at most 2048 characters')
   }
   return inTransaction(pool, async (client) => {
     const row = await deploymentForUpdate(client, deploymentId)
     const current = text(row.status) as GitDeploymentStatus
     if (isTerminalGitDeploymentStatus(current)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `cannot transition deployment from ${current} to FAILED`,
-        'VRT_GIT_DEPLOYMENT_INVALID_TRANSITION'
+        'OF_GIT_DEPLOYMENT_INVALID_TRANSITION'
       )
     }
     assertRunner(row, input.runnerId)
@@ -1552,17 +1562,17 @@ export async function failGitDeployment(
       // the deployment is already live and an exact pre-activation outcome no
       // longer exists. The honest outcome is a manual-review failure code
       // that retains the activation truth.
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'deployment already activated; exact cancellation is impossible after activation',
-        'VRT_GIT_DEPLOYMENT_ACTIVATION_COMMITTED'
+        'OF_GIT_DEPLOYMENT_ACTIVATION_COMMITTED'
       )
     }
     if (cancellationAcknowledged && row.cancel_requested_at == null) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'deployment cancellation was not requested',
-        'VRT_GIT_DEPLOYMENT_CANCEL_NOT_REQUESTED'
+        'OF_GIT_DEPLOYMENT_CANCEL_NOT_REQUESTED'
       )
     }
     const terminalStatus: GitDeploymentStatus = cancellationAcknowledged ? 'CANCELED' : 'FAILED'
@@ -1623,16 +1633,16 @@ export async function cancelGitDeployment(
     )
     const scopeRow = scope.rows[0] as SqlRow | undefined
     if (!scopeRow) {
-      throw new VrtControlError(404, 'Git deployment not found', 'VRT_GIT_DEPLOYMENT_NOT_FOUND')
+      throw new OfControlError(404, 'Git deployment not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
     }
     await expireGitDeploymentLeasesWithClient(client, { workerId: text(scopeRow.worker_id) })
     const row = await deploymentForUpdate(client, deploymentId)
     const current = text(row.status) as GitDeploymentStatus
     if (isTerminalGitDeploymentStatus(current)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `cannot cancel deployment in terminal state ${current}`,
-        'VRT_GIT_DEPLOYMENT_TERMINAL'
+        'OF_GIT_DEPLOYMENT_TERMINAL'
       )
     }
 
@@ -1710,24 +1720,16 @@ export async function redeployGitDeployment(
     )
     const binding = bindingResult.rows[0] as SqlRow | undefined
     if (!binding) {
-      throw new VrtControlError(
-        404,
-        'Git repository binding not found',
-        'VRT_GIT_BINDING_NOT_FOUND'
-      )
+      throw new OfControlError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
     }
     if (text(binding.status) !== 'ACTIVE') {
-      throw new VrtControlError(
-        409,
-        'Git repository binding is disabled',
-        'VRT_GIT_BINDING_DISABLED'
-      )
+      throw new OfControlError(409, 'Git repository binding is disabled', 'OF_GIT_BINDING_DISABLED')
     }
     if (text(binding.installation_status) !== 'ACTIVE') {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'GitHub installation is not active',
-        'VRT_GITHUB_INSTALLATION_INACTIVE'
+        'OF_GITHUB_INSTALLATION_INACTIVE'
       )
     }
 
@@ -1739,16 +1741,24 @@ export async function redeployGitDeployment(
           and lower(repo_name)=lower($3)
           and branch=$4
           and installation_id=$5
+          and provider=$6
         order by created_at desc, deployment_id desc
         limit 1`,
-      [workerId, binding.repo_owner, binding.repo_name, binding.branch, binding.installation_id]
+      [
+        workerId,
+        binding.repo_owner,
+        binding.repo_name,
+        binding.branch,
+        binding.installation_id,
+        providerValue(binding.provider),
+      ]
     )
     const source = latest.rows[0] as SqlRow | undefined
     if (!source) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'No known commit is available for the current git binding',
-        'VRT_GIT_REDEPLOY_COMMIT_UNKNOWN'
+        'OF_GIT_REDEPLOY_COMMIT_UNKNOWN'
       )
     }
 
@@ -1781,8 +1791,8 @@ export async function redeployGitDeployment(
           team_id, cell_id, worker_id, worker_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
           root_directory, install_command, build_command,
-          status, metadata, build_environment)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20)
+          status, metadata, build_environment, provider)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21)
        returning *`,
       [
         deploymentId,
@@ -1805,6 +1815,7 @@ export async function redeployGitDeployment(
         binding.build_command,
         JSON.stringify(metadata),
         binding.build_environment,
+        providerValue(binding.provider),
       ]
     )
     if (supersededIds.length > 0) {

@@ -6,7 +6,7 @@ export const QUEUE_MESSAGE_MAX_BYTES = 128 * 1024
 
 export type QueueBodyView = { kind: 'json' | 'text' | 'binary'; label: string; text: string }
 
-function base64ToBytes(value: string): Uint8Array | null {
+export function base64ToBytes(value: string): Uint8Array | null {
   const clean = value.replace(/\s+/g, '')
   if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) return null
   try {
@@ -61,10 +61,30 @@ export function utf8Length(value: string): number {
   return new TextEncoder().encode(value).length
 }
 
+export type QueueSendContentType = 'text' | 'json' | 'bytes'
+/** How the send-dialog body is typed: UTF-8 text, or base64 (bytes only). */
+export type QueueSendEncoding = 'utf8' | 'base64'
+
+/** Payload size of the send-dialog body in bytes as the queue will store it. */
+export function sendPayloadBytes(body: string, encoding: QueueSendEncoding = 'utf8'): number {
+  if (encoding === 'base64') return base64ToBytes(body)?.length ?? 0
+  return utf8Length(body)
+}
+
 /** Inline validation for the send dialog; '' means valid. */
-export function sendBodyError(body: string, contentType: 'text' | 'json' | 'bytes'): string {
+export function sendBodyError(
+  body: string,
+  contentType: QueueSendContentType,
+  encoding: QueueSendEncoding = 'utf8'
+): string {
   if (!body.trim()) return ''
+  // The plane caps the wire string at 128 KiB; base64 is ASCII so this is its length.
   if (utf8Length(body) > QUEUE_MESSAGE_MAX_BYTES) return 'Body exceeds the 128 KiB message limit'
+  if (encoding === 'base64') {
+    if (contentType !== 'bytes') return 'Base64 input is only for bytes messages'
+    if (!base64ToBytes(body)) return 'Invalid base64'
+    return ''
+  }
   if (contentType === 'json') {
     try {
       JSON.parse(body)

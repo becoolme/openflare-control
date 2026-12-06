@@ -532,12 +532,12 @@ maybe('management API edges', () => {
     })
     expect(op.status).toBe(201)
     const pulled = (await (
-      await app.request(`/api/internal/clusters/${cell}/vrt/d1-ops`, { headers: auth })
+      await app.request(`/api/internal/clusters/${cell}/of/d1-ops`, { headers: auth })
     ).json()) as { data: { ops: { seq: number }[] } }
     const ack = await call(
       app,
       'POST',
-      `/api/internal/clusters/${cell}/vrt/d1-ops/ack`,
+      `/api/internal/clusters/${cell}/of/d1-ops/ack`,
       {
         acks: [
           { seq: 'bad', status: 'X' },
@@ -559,12 +559,12 @@ maybe('management API edges', () => {
       ).status
     ).toBe(201)
     const cellOps = (await (
-      await app.request(`/api/internal/clusters/${cell}/vrt/cell-ops`, { headers: auth })
+      await app.request(`/api/internal/clusters/${cell}/of/cell-ops`, { headers: auth })
     ).json()) as { data: { ops: { seq: number }[] } }
     const cellAck = await call(
       app,
       'POST',
-      `/api/internal/clusters/${cell}/vrt/cell-ops/ack`,
+      `/api/internal/clusters/${cell}/of/cell-ops/ack`,
       {
         acks: [
           { seq: 'bad', status: 'NOPE' },
@@ -578,7 +578,7 @@ maybe('management API edges', () => {
     const log = await call(
       app,
       'POST',
-      `/api/internal/clusters/${cell}/vrt/logs`,
+      `/api/internal/clusters/${cell}/of/logs`,
       {
         podId: 'p',
         bootId: 'b',
@@ -628,14 +628,14 @@ maybe('management API edges', () => {
     expect((await app.request('/api/v1/cells', { headers: cellAuth })).status).toBe(401)
     expect(
       (
-        await app.request(`/api/internal/clusters/${tokenCell}/vrt/desired`, {
+        await app.request(`/api/internal/clusters/${tokenCell}/of/desired`, {
           headers: auth,
         })
       ).status
     ).toBe(401)
     expect(
       (
-        await app.request(`/api/internal/clusters/${tokenCell}/vrt/desired`, {
+        await app.request(`/api/internal/clusters/${tokenCell}/of/desired`, {
           headers: cellAuth,
         })
       ).status
@@ -643,7 +643,7 @@ maybe('management API edges', () => {
     // A cell token is scoped to its own cell id.
     expect(
       (
-        await app.request(`/api/internal/clusters/${otherCell}/vrt/desired`, {
+        await app.request(`/api/internal/clusters/${otherCell}/of/desired`, {
           headers: cellAuth,
         })
       ).status
@@ -656,14 +656,14 @@ maybe('management API edges', () => {
     expect(nextToken).not.toBe(token)
     expect(
       (
-        await app.request(`/api/internal/clusters/${tokenCell}/vrt/desired`, {
+        await app.request(`/api/internal/clusters/${tokenCell}/of/desired`, {
           headers: cellAuth,
         })
       ).status
     ).toBe(401)
     expect(
       (
-        await app.request(`/api/internal/clusters/${tokenCell}/vrt/desired`, {
+        await app.request(`/api/internal/clusters/${tokenCell}/of/desired`, {
           headers: { authorization: `Bearer ${nextToken}` },
         })
       ).status
@@ -822,7 +822,7 @@ maybe('management API edges', () => {
     expect((await call(app, 'PUT', `${envBase}/secrets/S1`, { value: 'x' })).status).toBe(200)
     const extra = await call(app, 'PUT', `${envBase}/vars/EXTRA`, { value: 'x' })
     expect(extra.status).toBe(409)
-    expect(extra.body.error.code).toBe('VRT_WORKER_ENV_LIMIT')
+    expect(extra.body.error.code).toBe('OF_WORKER_ENV_LIMIT')
 
     const source = { modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }] }
     const vars = Object.fromEntries(Array.from({ length: 128 }, (_, i) => [`D${i}`, 'x']))
@@ -833,7 +833,7 @@ maybe('management API edges', () => {
       publish: false,
     })
     expect(tooMany.status).toBe(409)
-    expect(tooMany.body.error.code).toBe('VRT_WORKER_ENV_LIMIT')
+    expect(tooMany.body.error.code).toBe('OF_WORKER_ENV_LIMIT')
     const oversizedDeployVar = await call(app, 'POST', `${envBase}/deploy-source`, {
       ...source,
       vars: { BIG: 'x'.repeat(5121) },
@@ -860,7 +860,7 @@ maybe('management API edges', () => {
     ])
     const activation = await call(app, 'POST', `${envBase}/versions/${candidate}/activate`, {})
     expect(activation.status).toBe(409)
-    expect(activation.body.error.code).toBe('VRT_WORKER_ENV_LIMIT')
+    expect(activation.body.error.code).toBe('OF_WORKER_ENV_LIMIT')
   })
 
   it('pins worker-scoped routes to the :cellId in the path', async () => {
@@ -1010,12 +1010,12 @@ maybe('management API edges', () => {
 
     const pendingSeq = async () => {
       const pulled = (await (
-        await app.request(`/api/internal/clusters/${cell}/vrt/d1-ops`, { headers: auth })
+        await app.request(`/api/internal/clusters/${cell}/of/d1-ops`, { headers: auth })
       ).json()) as { data: { ops: { seq: number; kind: string }[] } }
       return pulled.data.ops.find((o) => o.kind === 'PROMOTE')!.seq
     }
     const ackSeq = (seq: number, result: unknown, target = app) =>
-      call(target, 'POST', `/api/internal/clusters/${cell}/vrt/d1-ops/ack`, {
+      call(target, 'POST', `/api/internal/clusters/${cell}/of/d1-ops/ack`, {
         acks: [{ seq, status: 'DONE', result }],
       })
 
@@ -1062,7 +1062,7 @@ maybe('management API edges', () => {
     expect(writer).toMatchObject({ writer_epoch: 8, writer_addr: 'https://w8.example.com' })
 
     // The cell's automatic-failover report validates its inputs.
-    const writerUrl = `/api/internal/clusters/${cell}/vrt/d1-writer`
+    const writerUrl = `/api/internal/clusters/${cell}/of/d1-writer`
     for (const body of [
       {},
       { databaseId: 'short', epoch: 9 },
@@ -1127,7 +1127,7 @@ maybe('management API edges', () => {
     // a recreated same-named database/namespace would otherwise inherit
     // the dead team's queued and resulted ops.
     const doomedDbId = doomedDb.body.data.database.database_id as string
-    // KV ops key on physical_id (`vrtkv_…`), not namespace_id.
+    // KV ops key on physical_id (`ofkv_…`), not namespace_id.
     const doomedPhysical = doomedNs.body.data.namespace.physical_id as string
     await pool.query(
       `insert into plane_d1_ops (id, cell_id, database_id, kind, payload)
@@ -1244,7 +1244,7 @@ maybe('management API edges', () => {
       )
     ).rows
     expect(dropOp).toBeTruthy()
-    const ack = await call(app, 'POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const ack = await call(app, 'POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [{ seq: Number(dropOp.seq), status: 'DONE', result: { success: true, dropped: true } }],
     })
     expect(ack.status).toBe(200)
@@ -1360,12 +1360,7 @@ maybe('management API edges', () => {
       truncated: [],
       observed: [{ tenantId: 't1', workerId: 'w1', classKey: 'a'.repeat(64) }],
     }
-    const pushed = await call(
-      app,
-      'POST',
-      `/api/internal/clusters/${pageCell}/vrt/alarms`,
-      snapshot
-    )
+    const pushed = await call(app, 'POST', `/api/internal/clusters/${pageCell}/of/alarms`, snapshot)
     expect(pushed.status).toBe(200)
 
     const alarms = await call(app, 'GET', `${pageBase}/do-alarms`)

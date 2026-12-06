@@ -1,6 +1,6 @@
 /**
  * Wire contract for the runtime's periodic cell report (`cell-controller`
- * `report.rs` → `POST /api/internal/clusters/{cell}/vrt/metrics`).
+ * `report.rs` → `POST /api/internal/clusters/{cell}/of/metrics`).
  *
  * The runtime owns the shape; this module validates it strictly (unknown
  * fields fail closed, every count is bounded) and aggregates the deltas into
@@ -244,7 +244,7 @@ export interface MetricsAggregate {
   responseBytes: number
   inflight: number
   cpuMs: number | null
-  /** Scale-to-zero wakes (`vrt_host_wake_total{outcome="ok"}`), not deploy
+  /** Scale-to-zero wakes (`of_host_wake_total{outcome="ok"}`), not deploy
    * launches. Generation launches are reported separately. */
   coldStarts: number | null
   /** Tenants currently hibernated, counted over each pod's newest report.

@@ -31,10 +31,10 @@ until it expires (24 h maximum).
 
 ## Naming
 
-`VRT` is the internal codename of the self-developed workerd runtime (as
+`OF` is the internal codename of the self-developed workerd runtime (as
 opposed to the legacy managed `WDL` runtime). User-facing components are named
-`openflare-*`; the `vrt-*` prefix survives in binary and configuration names
-(`vrt-host`, `vrt-provider`, `vrt-sql`, `vrt-cell-controller`, `VRT_*` env
+`openflare-*`; the `of-*` prefix survives in binary and configuration names
+(`of-host`, `of-provider`, `of-sql`, `of-cell-controller`, `OF_*` env
 vars) for compatibility with existing cells and must not be renamed casually.
 
 ## Repository layout
@@ -45,7 +45,7 @@ vars) for compatibility with existing cells and must not be renamed casually.
 | `apps/plane`       | Reference plane: Hono service, Postgres store, filesystem bundle store, migrate/seed/maintain CLI                        |
 | `apps/console`     | Web console: generated Nuxt SPA + same-origin API proxy service ([docs/console.md](docs/console.md))                     |
 | `deploy/k8s`       | Kustomize base, components and an example overlay for one cell                                                           |
-| `scripts`          | Render/invariant gate (`vrt-k8s-check`), image build, pinned workerd fetch, sanitization and sync gates                  |
+| `scripts`          | Render/invariant gate (`of-k8s-check`), image build, pinned workerd fetch, sanitization and sync gates                   |
 | `docs`             | Architecture, Kubernetes, API, operations, conformance and migration notes                                               |
 
 ## Try it: the whole platform in one command
@@ -94,7 +94,7 @@ worker response: hello from openflare: one click works
 
 Invoke it yourself — the ingress routes on the Host header. With the local
 resolver installed, use the printed hostname directly. The default ingress
-port is `8080`; if `.env` sets `VRT_PORT`, use that port instead:
+port is `8080`; if `.env` sets `OF_PORT`, use that port instead:
 
 ```sh
 curl http://<hostname-printed-by-hello>:8080/
@@ -137,7 +137,7 @@ linux/amd64 …` first, then compose uses the local images) or build for
 - **Building from source** instead of pulling: layer the dev override —
   `docker compose -f docker-compose.all-in-one.yml -f docker-compose.all-in-one.dev.yml up -d --build`
   — which needs the sibling openflare checkout (`OPENFLARE_DIR`) and the
-  pinned workerd binary (`node scripts/vrt-fetch-workerd.mjs --arch linux-x64`).
+  pinned workerd binary (`node scripts/of-fetch-workerd.mjs --arch linux-x64`).
   CI exercises that path on every PR so it cannot rot.
 - The **plane-only** compose (`docker-compose.yml`) is a control-plane
   smoke test without a cell — snapshots are signed but nothing executes
@@ -159,19 +159,19 @@ export PLANE_BUNDLE_DIR=/var/lib/openflare/bundles
 pnpm --filter openflare-plane start        # prints keyId + publicKey
 
 # 2. build and push the cell images (plus the opt-in container-agent) from the pinned workerd fork
-VRT_REGISTRY=ghcr.io/your-org \
-WORKERD_SHA256=$(node scripts/vrt-fetch-workerd.mjs --arch linux-x64 | sed -n 's/^WORKERD_SHA256=//p') \
-  ./scripts/vrt-build-images.sh --push --tag openflare-$(date +%Y%m%d)
+OF_REGISTRY=ghcr.io/your-org \
+WORKERD_SHA256=$(node scripts/of-fetch-workerd.mjs --arch linux-x64 | sed -n 's/^WORKERD_SHA256=//p') \
+  ./scripts/of-build-images.sh --push --tag openflare-$(date +%Y%m%d)
 
 # 3. fill the overlay and apply
 $EDITOR deploy/k8s/overlays/example       # every REPLACE_ME_* plus image digests
-OPENFLARE_DIR=../openflare node scripts/vrt-k8s-check.mjs deploy/k8s/overlays/example
+OPENFLARE_DIR=../openflare node scripts/of-k8s-check.mjs deploy/k8s/overlays/example
 kubectl apply -k deploy/k8s/overlays/example
 ```
 
 The overlay documents every placeholder: control-plane URL, trusted key, cell
 id, wildcard TLS secret, storage class, S3/Kvrocks endpoints and the
-`vrt-secrets` keys. The render gate fails on residual placeholders, tag-only
+`of-secrets` keys. The render gate fails on residual placeholders, tag-only
 images, or an ingress exposing anything but `:8080`.
 
 See [docs/kubernetes.md](docs/kubernetes.md) for networking, image publishing
@@ -182,17 +182,17 @@ and rollout/rollback.
 The runtime cache is off until a version opts in; the **shared upper tier**
 (A4) is the same two-part switch in both install forms:
 
-|         | Docker Compose (all-in-one)                     | Kubernetes                                            |
-| ------- | ----------------------------------------------- | ----------------------------------------------------- |
-| config  | `deploy/docker/all-in-one/config/vrt-host.toml` | `deploy/k8s/base/config/vrt-host.toml` (and overlays) |
-| env     | `VRT_CACHE_UPPER_URL` on the `vrt-host` service | `VRT_CACHE_UPPER_URL` on the `vrt-host` container     |
-| backend | the compose `redis` service                     | any Redis/Kvrocks the pod can reach                   |
+|         | Docker Compose (all-in-one)                    | Kubernetes                                           |
+| ------- | ---------------------------------------------- | ---------------------------------------------------- |
+| config  | `deploy/docker/all-in-one/config/of-host.toml` | `deploy/k8s/base/config/of-host.toml` (and overlays) |
+| env     | `OF_CACHE_UPPER_URL` on the `of-host` service  | `OF_CACHE_UPPER_URL` on the `of-host` container      |
+| backend | the compose `redis` service                    | any Redis/Kvrocks the pod can reach                  |
 
-Enable by uncommenting `[cacheUpper]` **and** setting `VRT_CACHE_UPPER_URL`
+Enable by uncommenting `[cacheUpper]` **and** setting `OF_CACHE_UPPER_URL`
 (use a Secret `valueFrom` when the URL carries credentials). A missing,
 unreachable or slow backend degrades to local-only — never a fake hit. The
-purge channel (`[cache_purge]` + `VRT_CACHE_PURGE_TOKEN`) is separate and is
-already wired in both forms. `scripts/vrt-k8s-check.mjs`
+purge channel (`[cache_purge]` + `OF_CACHE_PURGE_TOKEN`) is separate and is
+already wired in both forms. `scripts/of-k8s-check.mjs`
 (`cacheUpperFailures`) fails the Kubernetes render when the pair is
 half-wired; the all-in-one e2e opts in for the source build.
 
@@ -208,7 +208,7 @@ pnpm --filter openflare-plane exec tsx src/seed.ts \
   --hostname hello.workers.example.com
 ```
 
-The cell pulls `GET /api/internal/clusters/<cell>/vrt/desired`, fetches the
+The cell pulls `GET /api/internal/clusters/<cell>/of/desired`, fetches the
 bundle by digest, and reports `POST .../desired/ack`. Vars and secret values
 are only served through the authenticated `render-inputs` endpoint. The full
 cell API is in [docs/api.md](docs/api.md).
@@ -249,7 +249,7 @@ Rotating the signing key, retention, backups and failure modes:
 ## Store contract and conformance
 
 `openflare-control` exports `storeConformanceCases`, a framework-free suite
-every `VrtControlStore` implementation must pass. Other stores (for example a Prisma-backed one) run it too; `apps/plane` runs the same cases against Postgres:
+every `OfControlStore` implementation must pass. Other stores (for example a Prisma-backed one) run it too; `apps/plane` runs the same cases against Postgres:
 
 ```sh
 DATABASE_URL=postgresql://.../openflare_plane_test pnpm --filter openflare-plane test
@@ -275,7 +275,7 @@ PLANE_ADMIN_TOKEN=... PLANE_SIGNING_SECRET=... PLANE_SECRETS_KEY=... \
 # real kind cluster + Postgres (requires kind/kubectl):
 PLANE_ADMIN_TOKEN=... PLANE_SIGNING_SECRET=... PLANE_SECRETS_KEY=... \
   CONSOLE_AUTH_PASSWORD=... pnpm test:e2e:kind
-OPENFLARE_DIR=../openflare node scripts/vrt-k8s-check.mjs --template deploy/k8s/overlays/example
+OPENFLARE_DIR=../openflare node scripts/of-k8s-check.mjs --template deploy/k8s/overlays/example
 ```
 
 CI runs the same gates plus coverage thresholds (currently 79% statements in

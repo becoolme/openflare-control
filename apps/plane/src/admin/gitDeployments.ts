@@ -4,7 +4,7 @@ import { registerGitCatalog } from './gitCatalog.js'
 import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   GIT_DEPLOYMENT_PROGRESS_STATUSES,
   GIT_DEPLOYMENT_STATUSES,
@@ -15,8 +15,6 @@ import {
   failGitDeployment,
   heartbeatGitDeployment,
   isValidGitBranch,
-  isValidGitHubOwner,
-  isValidGitHubRepositoryName,
   isValidRootDirectory,
   isValidSecretReference,
   mapGitDeployment,
@@ -29,6 +27,7 @@ import {
   upsertGitInstallation,
 } from '../gitDeployments.js'
 import { requireGitRunner } from '../gitRunnerAuth.js'
+import { GIT_PROVIDER_IDS, getGitProvider } from '../gitProviders/index.js'
 import { registerGitDeploymentArtifacts } from './gitDeploymentArtifacts.js'
 import { registerGitDeploymentResources } from './gitDeploymentResources.js'
 import {
@@ -46,8 +45,6 @@ import {
 } from './context.js'
 
 const installationId = z.string().regex(/^[0-9]{1,39}$/)
-const githubOwner = z.string().refine(isValidGitHubOwner)
-const githubRepositoryName = z.string().refine(isValidGitHubRepositoryName)
 const secretReference = z.string().refine(isValidSecretReference)
 const branch = z.string().refine(isValidGitBranch)
 const rootDirectory = z.string().refine(isValidRootDirectory).default('.')
@@ -71,12 +68,15 @@ const installationBody = z
 
 const bindingBody = z
   .object({
+    // Omitted means GitHub, the only provider that existed before dispatch.
+    provider: z.enum(GIT_PROVIDER_IDS).default('github'),
     installationId,
     // Console-facing form (`owner/repo`). Owner/name remain accepted as a
     // precise API form; supplying both shapes is rejected as ambiguous.
+    // Shapes are checked by the selected provider (superRefine / bindingRepository).
     repository: z.string().min(3).max(141).optional(),
-    repositoryOwner: githubOwner.optional(),
-    repositoryName: githubRepositoryName.optional(),
+    repositoryOwner: z.string().min(1).max(255).optional(),
+    repositoryName: z.string().min(1).max(255).optional(),
     branch,
     rootDirectory,
     installCommand: nullableCommand,
@@ -88,6 +88,21 @@ const bindingBody = z
     const full = value.repository !== undefined
     const anyPart = value.repositoryOwner !== undefined || value.repositoryName !== undefined
     const bothParts = value.repositoryOwner !== undefined && value.repositoryName !== undefined
+    // Owner/name shapes are provider-specific; check them here so an invalid
+    // part is still rejected before any installation lookup.
+    const provider = getGitProvider(value.provider)
+    if (
+      value.repositoryOwner !== undefined &&
+      !provider.isValidRepositoryOwner(value.repositoryOwner)
+    ) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['repositoryOwner'], message: 'invalid' })
+    }
+    if (
+      value.repositoryName !== undefined &&
+      !provider.isValidRepositoryName(value.repositoryName)
+    ) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['repositoryName'], message: 'invalid' })
+    }
     if ((full && anyPart) || (!full && !bothParts)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -98,6 +113,7 @@ const bindingBody = z
   })
 
 function bindingRepository(body: z.output<typeof bindingBody>): { owner: string; name: string } {
+  const provider = getGitProvider(body.provider)
   if (body.repository !== undefined) {
     const parts = body.repository.split('/')
     const [owner, name] = parts
@@ -105,10 +121,10 @@ function bindingRepository(body: z.output<typeof bindingBody>): { owner: string;
       parts.length !== 2 ||
       owner === undefined ||
       name === undefined ||
-      !isValidGitHubOwner(owner) ||
-      !isValidGitHubRepositoryName(name)
+      !provider.isValidRepositoryOwner(owner) ||
+      !provider.isValidRepositoryName(name)
     ) {
-      throw new VrtControlError(400, 'Invalid request: repository')
+      throw new OfControlError(400, 'Invalid request: repository')
     }
     return { owner, name }
   }
@@ -183,7 +199,7 @@ async function scopedWorkerId(
     'select id from plane_workers where cluster_id=$1 and team_id=$2 and name=$3',
     [cell, team, worker]
   )
-  if (!row) throw new VrtControlError(404, 'Worker not found', 'VRT_WORKER_NOT_FOUND')
+  if (!row) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
   return String(row.id)
 }
 
@@ -212,6 +228,7 @@ const bindingSelect = `
       select d.deployment_id, d.commit_sha
         from plane_git_deployments d
        where d.worker_id=b.worker_id
+         and d.provider=b.provider
          and d.installation_id=b.installation_id
          and lower(d.repo_owner)=lower(b.repo_owner)
          and lower(d.repo_name)=lower(b.repo_name)
@@ -269,10 +286,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       [id]
     )
     if (!row) {
-      throw new VrtControlError(
+      throw new OfControlError(
         404,
         'GitHub installation not found',
-        'VRT_GITHUB_INSTALLATION_NOT_FOUND'
+        'OF_GITHUB_INSTALLATION_NOT_FOUND'
       )
     }
     return c.json({ data: { installation: mapGitInstallation(row) } })
@@ -305,10 +322,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       [body.installationId]
     )
     if (!installation) {
-      throw new VrtControlError(
+      throw new OfControlError(
         404,
         'GitHub installation not found',
-        'VRT_GITHUB_INSTALLATION_NOT_FOUND'
+        'OF_GITHUB_INSTALLATION_NOT_FOUND'
       )
     }
     // Disabling a binding is the disconnect path and touches no GitHub
@@ -316,10 +333,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     // after the installation is suspended/removed; every other mutation still
     // requires an ACTIVE installation.
     if (installation.status !== 'ACTIVE' && body.status !== 'DISABLED') {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'GitHub installation is not active',
-        'VRT_GITHUB_INSTALLATION_INACTIVE'
+        'OF_GITHUB_INSTALLATION_INACTIVE'
       )
     }
     const repository = bindingRepository(body)
@@ -333,14 +350,15 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
         `insert into plane_git_repositories
            (binding_id, installation_id, team_id, cell_id, worker_id, worker_name,
             repo_owner, repo_name, branch, root_directory,
-            install_command, build_command, status)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+            install_command, build_command, status, provider)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
          on conflict (worker_id) do update set
            build_environment=case when
-             (plane_git_repositories.installation_id,lower(plane_git_repositories.repo_owner),lower(plane_git_repositories.repo_name),plane_git_repositories.branch,plane_git_repositories.root_directory)
-             = (excluded.installation_id,lower(excluded.repo_owner),lower(excluded.repo_name),excluded.branch,excluded.root_directory)
+             (plane_git_repositories.provider,plane_git_repositories.installation_id,lower(plane_git_repositories.repo_owner),lower(plane_git_repositories.repo_name),plane_git_repositories.branch,plane_git_repositories.root_directory)
+             = (excluded.provider,excluded.installation_id,lower(excluded.repo_owner),lower(excluded.repo_name),excluded.branch,excluded.root_directory)
              then plane_git_repositories.build_environment end,
            build_env_revision=excluded.binding_id,
+           provider=excluded.provider,
            installation_id=excluded.installation_id,
            repo_owner=excluded.repo_owner,
            repo_name=excluded.repo_name,
@@ -365,6 +383,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
           body.installCommand ?? null,
           body.buildCommand ?? null,
           body.status,
+          body.provider,
         ]
       )
       const bindingId = String(result.rows[0]?.binding_id ?? '')
@@ -375,10 +394,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       )
     } catch (error) {
       if (isUniqueViolation(error)) {
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'repository branch is already bound to a worker at this root directory',
-          'VRT_GIT_BINDING_CONFLICT'
+          'OF_GIT_BINDING_CONFLICT'
         )
       }
       throw error
@@ -390,11 +409,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
     const [row] = await rows(deps, `${bindingSelect} where b.worker_id=$1`, [workerIdValue])
     if (!row) {
-      throw new VrtControlError(
-        404,
-        'Git repository binding not found',
-        'VRT_GIT_BINDING_NOT_FOUND'
-      )
+      throw new OfControlError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
     }
     return c.json({ data: { binding: mapGitRepositoryBinding(row) } })
   })
@@ -440,7 +455,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       [jobId, workerIdValue]
     )
     if (!job) {
-      throw new VrtControlError(404, 'Git deployment not found', 'VRT_GIT_DEPLOYMENT_NOT_FOUND')
+      throw new OfControlError(404, 'Git deployment not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
     }
     const events = await rows(
       deps,
@@ -472,7 +487,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       [jobId, workerIdValue]
     )
     if (!scopedJob) {
-      throw new VrtControlError(404, 'Git deployment not found', 'VRT_GIT_DEPLOYMENT_NOT_FOUND')
+      throw new OfControlError(404, 'Git deployment not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
     }
     const result = await cancelGitDeployment(deps.pool, jobId)
     return c.json({ data: result }, result.outcome === 'CANCELED' ? 200 : 202)

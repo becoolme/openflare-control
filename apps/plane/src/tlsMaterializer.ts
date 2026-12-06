@@ -37,6 +37,31 @@ export interface TlsMaterializerConfig {
   token: string
   cellId: string
   dynamicDir: string
+  /**
+   * Health marker path. Written when a convergence pass fails to render
+   * routes and removed after the next successful pass, so the container
+   * healthcheck (`test ! -e <marker>`) turns unhealthy instead of a failed
+   * Traefik render looking like success.
+   */
+  failureMarker?: string
+}
+
+export const DEFAULT_FAILURE_MARKER = '/tmp/openflare-tls-materializer.failed'
+
+function recordConvergenceFailure(marker: string | undefined, message: string): void {
+  if (!marker) return
+  try {
+    writeFileSync(marker, `${new Date().toISOString()} convergence failed: ${message}\n`)
+  } catch (error) {
+    console.error(
+      'tls-materializer: could not write failure marker:',
+      error instanceof Error ? error.message : error
+    )
+  }
+}
+
+function clearConvergenceFailure(marker: string | undefined): void {
+  if (marker) rmSync(marker, { force: true })
 }
 
 function env(name: string, fallback?: string): string {
@@ -154,7 +179,9 @@ function converge(hostnames: string[], dynamicDir: string): { written: number; r
 /**
  * One poll+convergence pass. Returns null when the pass fails. An inventory
  * poll failure happens before any filesystem write, so the previous routes
- * deliberately stay untouched. Exported for focused unit tests — production
+ * deliberately stay untouched and the health state is left as it was. A
+ * convergence (render) failure is recorded in `failureMarker` so it surfaces
+ * as an unhealthy container rather than a silent success. Exported for focused unit tests — production
  * execution remains the direct-entrypoint poller below.
  */
 export async function materializeOnce(
@@ -177,12 +204,12 @@ export async function materializeOnce(
       console.log(
         `tls-materializer: converged ${hostnames.length} hostnames (+${written} -${removed})`
       )
+    clearConvergenceFailure(config.failureMarker)
     return { written, removed }
   } catch (error) {
-    console.error(
-      'tls-materializer: convergence failed:',
-      error instanceof Error ? error.message : error
-    )
+    const message = error instanceof Error ? error.message : String(error)
+    console.error('tls-materializer: convergence failed:', message)
+    recordConvergenceFailure(config.failureMarker, message)
     return null
   }
 }
@@ -200,12 +227,13 @@ function isDirectRun(): boolean {
 function start(): void {
   const planeUrl = env('PLANE_URL', 'http://plane:8787').replace(/\/$/, '')
   const token = secretEnv('PLANE_ADMIN_TOKEN')
-  const cellId = env('VRT_CELL_ID', 'local')
+  const cellId = env('OF_CELL_ID', 'local')
   const dynamicDir = env('TRAEFIK_DYNAMIC_DIR')
   const pollMs = Number(
     process.env.TLA_MATERIALIZER_POLL_MS ?? process.env.POLL_INTERVAL_MS ?? 30_000
   )
-  const config = { planeUrl, token, cellId, dynamicDir }
+  const failureMarker = env('TLS_MATERIALIZER_FAILURE_FILE', DEFAULT_FAILURE_MARKER)
+  const config = { planeUrl, token, cellId, dynamicDir, failureMarker }
 
   mkdirSync(dynamicDir, { recursive: true })
   console.log(

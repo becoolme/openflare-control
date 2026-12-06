@@ -21,7 +21,7 @@ export function gitBaseEnvironment(homeDir, env = process.env) {
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_SYSTEM: '/dev/null',
-    // Defence in depth: the remote is always https://github.com, so no other
+    // Defence in depth: every provider remote is https, so no other
     // transport (ext::, file://, ssh) may ever be reached, even via a
     // redirect or a future code path.
     GIT_ALLOW_PROTOCOL: 'https',
@@ -98,6 +98,60 @@ function validTokenShape(value) {
   )
 }
 
+/**
+ * A provider-described remote must be plain https with no embedded
+ * credentials, query or fragment; authentication only ever travels in the
+ * fetch child's environment.
+ *
+ * @param {unknown} remote
+ */
+export function isSafeCloneRemote(remote) {
+  if (typeof remote !== 'string' || remote.length > 2048 || !/^[!-~]+$/.test(remote)) return false
+  let url
+  try {
+    url = new URL(remote)
+  } catch {
+    return false
+  }
+  return (
+    url.protocol === 'https:' &&
+    url.username === '' &&
+    url.password === '' &&
+    url.search === '' &&
+    url.hash === '' &&
+    url.hostname !== '' &&
+    !remote.includes('@') &&
+    url.href === remote
+  )
+}
+
+/** @param {unknown} env */
+function validAuthEnvironment(env) {
+  if (env === null || typeof env !== 'object' || Array.isArray(env)) return false
+  return Object.entries(env).every(
+    ([key, value]) =>
+      /^GIT_CONFIG_(COUNT|KEY_[0-9]+|VALUE_[0-9]+)$/.test(key) && typeof value === 'string'
+  )
+}
+
+/**
+ * GitHub's clone source: the public github.com remote plus the basic
+ * `x-access-token` extraheader, which must never reach `.git/config`.
+ *
+ * @param {string} owner
+ * @param {string} repo
+ * @param {string} installationToken
+ * @returns {import('./providers/index.mjs').GitCloneSource}
+ */
+export function gitHubCloneSource(owner, repo, installationToken) {
+  return {
+    remote: `https://github.com/${owner}/${repo}.git`,
+    authEnv: gitHubAuthEnvironment(installationToken),
+    secrets: [installationToken, gitHubBasicCredential(installationToken)],
+    forbiddenConfigMarkers: ['x-access-token:'],
+  }
+}
+
 /** Clone exact commits with shell-free git invocations. */
 export class GitCloner {
   /**
@@ -166,25 +220,41 @@ export class GitCloner {
    * itself is credential-free HTTPS; authentication exists only in the fetch
    * child process environment.
    *
-   * @param {{ owner: string, repo: string, commitSha: string, destination: string, homeDir: string, installationToken: string, hostEnv?: Record<string, string | undefined>, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput }} input
+   * `source` is the provider-described remote. Without it the input is the
+   * original GitHub shape (owner/repo/installationToken) and the GitHub
+   * source is derived exactly as before.
+   *
+   * @param {{ owner: string, repo: string, commitSha: string, destination: string, homeDir: string, installationToken: string, source?: import('./providers/index.mjs').GitCloneSource, hostEnv?: Record<string, string | undefined>, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput }} input
    * @returns {Promise<void>}
    */
   async cloneExactCommit(input) {
-    if (
-      !isValidGitHubOwner(input.owner) ||
-      !isValidGitHubRepositoryName(input.repo) ||
-      !isValidCommitSha(input.commitSha) ||
-      !validTokenShape(input.installationToken)
-    ) {
-      throw new RunnerError('GIT_CLONE_INPUT_INVALID', 'git clone input has an invalid shape', {
+    const invalid = () =>
+      new RunnerError('GIT_CLONE_INPUT_INVALID', 'git clone input has an invalid shape', {
         step: 'clone',
       })
+    if (!isValidCommitSha(input.commitSha) || !validTokenShape(input.installationToken)) {
+      throw invalid()
     }
-    this.redactor?.add(input.installationToken)
-    this.redactor?.add(gitHubBasicCredential(input.installationToken))
-    const remote = `https://github.com/${input.owner}/${input.repo}.git`
+    let source = input.source
+    if (source === undefined) {
+      if (!isValidGitHubOwner(input.owner) || !isValidGitHubRepositoryName(input.repo)) {
+        throw invalid()
+      }
+      source = gitHubCloneSource(input.owner, input.repo, input.installationToken)
+    }
+    if (
+      !isSafeCloneRemote(source.remote) ||
+      !validAuthEnvironment(source.authEnv) ||
+      !Array.isArray(source.secrets) ||
+      !source.secrets.every((secret) => typeof secret === 'string' && secret.length > 0) ||
+      !Array.isArray(source.forbiddenConfigMarkers)
+    ) {
+      throw invalid()
+    }
+    for (const secret of [input.installationToken, ...source.secrets]) this.redactor?.add(secret)
+    const remote = source.remote
     const baseEnv = gitBaseEnvironment(input.homeDir, input.hostEnv)
-    const authEnv = { ...baseEnv, ...gitHubAuthEnvironment(input.installationToken) }
+    const authEnv = { ...baseEnv, ...source.authEnv }
     const step = 'clone'
 
     await this.runGit(
@@ -246,11 +316,8 @@ export class GitCloner {
         step,
       })
     }
-    if (
-      gitConfig.includes(input.installationToken) ||
-      gitConfig.includes('x-access-token:') ||
-      /extraheader/i.test(gitConfig)
-    ) {
+    const persisted = [input.installationToken, ...source.secrets, ...source.forbiddenConfigMarkers]
+    if (persisted.some((marker) => gitConfig.includes(marker)) || /extraheader/i.test(gitConfig)) {
       throw new RunnerError(
         'GIT_CREDENTIAL_PERSISTED',
         'git credential material persisted in clone config',

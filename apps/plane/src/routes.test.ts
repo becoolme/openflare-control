@@ -8,7 +8,7 @@ import {
   verifyFenceAttestation,
   type BundleStore,
   type SnapshotSigningContext,
-  type VrtControlStore,
+  type OfControlStore,
 } from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
@@ -48,7 +48,7 @@ class MemoryBundles implements BundleStore {
 
 maybe('reference plane routes', () => {
   let pool: Pool
-  let store: VrtControlStore
+  let store: OfControlStore
   let signing: SnapshotSigningContext
   let bundles: MemoryBundles
   let app: ReturnType<typeof createApp>
@@ -130,13 +130,13 @@ maybe('reference plane routes', () => {
 
   it('healthz is open; every cell endpoint requires the bearer token', async () => {
     expect((await app.request('/healthz')).status).toBe(200)
-    for (const path of ['vrt/desired', 'vrt/render-inputs', 'vrt/d1-ops', 'vrt/cell-ops']) {
+    for (const path of ['of/desired', 'of/render-inputs', 'of/d1-ops', 'of/cell-ops']) {
       const res = await app.request(`/api/internal/clusters/${cluster}/${path}`)
       expect(res.status).toBe(401)
     }
     expect(
       (
-        await app.request(`/api/internal/clusters/${cluster}/vrt/desired`, {
+        await app.request(`/api/internal/clusters/${cluster}/of/desired`, {
           headers: { authorization: 'Bearer wrong' },
         })
       ).status
@@ -150,7 +150,7 @@ maybe('reference plane routes', () => {
     const { workerId, versionId } = await seedWorker('hello', digest, { GREETING: 'hi' })
     await publishCell(store, { cellId: cluster, signing, workerId, versionId })
 
-    const desired = await app.request(`/api/internal/clusters/${cluster}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cluster}/of/desired`, {
       headers: auth,
     })
     expect(desired.status).toBe(200)
@@ -171,8 +171,8 @@ maybe('reference plane routes', () => {
     // Issue #63: the compact fence attestation rides an out-of-band header (so
     // the signed envelope and its digest are unchanged) and verifies against
     // the plane key for this revision/digests.
-    const fenceAttestation = desired.headers.get('x-vrt-fence-attestation')
-    expect(desired.headers.get('x-vrt-fence-revision')).toBe(String(envelope.revision))
+    const fenceAttestation = desired.headers.get('x-of-fence-attestation')
+    expect(desired.headers.get('x-of-fence-revision')).toBe(String(envelope.revision))
     expect(fenceAttestation).toBeTruthy()
     expect(
       verifyFenceAttestation({
@@ -185,7 +185,7 @@ maybe('reference plane routes', () => {
       })
     ).toBe(true)
 
-    const inputs = await app.request(`/api/internal/clusters/${cluster}/vrt/render-inputs`, {
+    const inputs = await app.request(`/api/internal/clusters/${cluster}/of/render-inputs`, {
       headers: auth,
     })
     expect(inputs.status).toBe(200)
@@ -197,7 +197,7 @@ maybe('reference plane routes', () => {
     )!.bindings.find((b) => b.name === 'GREETING')
     expect(render.tenants[team]!.vars[binding!.varRef!]).toBe('hi')
 
-    const bundle = await app.request(`/api/internal/clusters/${cluster}/vrt/bundles/${digest}`, {
+    const bundle = await app.request(`/api/internal/clusters/${cluster}/of/bundles/${digest}`, {
       headers: auth,
     })
     expect(bundle.status).toBe(200)
@@ -205,7 +205,7 @@ maybe('reference plane routes', () => {
 
     // An unreferenced digest is indistinguishable from absent.
     const missing = await app.request(
-      `/api/internal/clusters/${cluster}/vrt/bundles/${'b'.repeat(64)}`,
+      `/api/internal/clusters/${cluster}/of/bundles/${'b'.repeat(64)}`,
       { headers: auth }
     )
     expect(missing.status).toBe(404)
@@ -223,13 +223,13 @@ maybe('reference plane routes', () => {
     )
     await publishCell(store, { cellId: cluster, signing, workerId, versionId })
 
-    const desired = await app.request(`/api/internal/clusters/${cluster}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cluster}/of/desired`, {
       headers: auth,
     })
     const text = await desired.text()
     expect(text).not.toContain('s3cr3t-value')
 
-    const inputs = await app.request(`/api/internal/clusters/${cluster}/vrt/render-inputs`, {
+    const inputs = await app.request(`/api/internal/clusters/${cluster}/of/render-inputs`, {
       headers: auth,
     })
     expect(await inputs.text()).toContain('s3cr3t-value')
@@ -255,19 +255,19 @@ maybe('reference plane routes', () => {
     const otherCell = `other-${Date.now()}`
     const otherToken = 'other-cell-token-0123456789abcdef'
     // Unauthenticated/unknown cells and a different cell's token both fail 401.
-    const foreign = await app.request(`/api/internal/clusters/${otherCell}/vrt/bundles/${digest}`, {
+    const foreign = await app.request(`/api/internal/clusters/${otherCell}/of/bundles/${digest}`, {
       headers: auth,
     })
     expect(foreign.status).toBe(401)
     await provisionCellToken(otherCell, otherToken)
     const crossCell = await app.request(
-      `/api/internal/clusters/${otherCell}/vrt/bundles/${digest}`,
+      `/api/internal/clusters/${otherCell}/of/bundles/${digest}`,
       { headers: auth }
     )
     expect(crossCell.status).toBe(401)
     // The other cell's own token authenticates but its publication set does
     // not reference this digest.
-    const other = await app.request(`/api/internal/clusters/${otherCell}/vrt/bundles/${digest}`, {
+    const other = await app.request(`/api/internal/clusters/${otherCell}/of/bundles/${digest}`, {
       headers: { authorization: `Bearer ${otherToken}` },
     })
     expect(other.status).toBe(404)
@@ -295,7 +295,7 @@ maybe('reference plane routes', () => {
         )
       }
       const res = await app.request(
-        `/api/internal/clusters/${cluster}/vrt/bundles/${'a'.repeat(64)}`,
+        `/api/internal/clusters/${cluster}/of/bundles/${'a'.repeat(64)}`,
         { headers: auth }
       )
       expect(res.status).toBe(404)
@@ -308,14 +308,14 @@ maybe('reference plane routes', () => {
   })
 
   it('rejects an ack that echoes a different cell id', async () => {
-    const desired = await app.request(`/api/internal/clusters/${cluster}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cluster}/of/desired`, {
       headers: auth,
     })
     const envelope = (await desired.json()) as Record<string, unknown> & {
       revision: number
       payloadDigest: string
     }
-    const res = await app.request(`/api/internal/clusters/${cluster}/vrt/desired/ack`, {
+    const res = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -331,7 +331,7 @@ maybe('reference plane routes', () => {
   })
 
   it('acks a matching revision and rejects digest mismatches', async () => {
-    const desired = await app.request(`/api/internal/clusters/${cluster}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cluster}/of/desired`, {
       headers: auth,
     })
     const envelope = (await desired.json()) as Record<string, unknown> & {
@@ -347,14 +347,14 @@ maybe('reference plane routes', () => {
       status: 'APPLIED',
     }
 
-    const mismatch = await app.request(`/api/internal/clusters/${cluster}/vrt/desired/ack`, {
+    const mismatch = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ ...base, envelopeDigest: 'c'.repeat(64) }),
     })
     expect(mismatch.status).toBe(409)
 
-    const ok = await app.request(`/api/internal/clusters/${cluster}/vrt/desired/ack`, {
+    const ok = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify(base),
@@ -363,7 +363,7 @@ maybe('reference plane routes', () => {
     const body = (await ok.json()) as { data: { ackStatus: string } }
     expect(body.data.ackStatus).toBe('APPLIED')
 
-    const replay = await app.request(`/api/internal/clusters/${cluster}/vrt/desired/ack`, {
+    const replay = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify(base),
@@ -372,13 +372,13 @@ maybe('reference plane routes', () => {
   })
 
   it('answers malformed bodies with 400, never 500', async () => {
-    const invalid = await app.request(`/api/internal/clusters/${cluster}/vrt/desired/ack`, {
+    const invalid = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json' },
       body: '{not json',
     })
     expect(invalid.status).toBe(400)
-    const schema = await app.request(`/api/internal/clusters/${cluster}/vrt/desired/ack`, {
+    const schema = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ revision: 0 }),
@@ -400,12 +400,12 @@ maybe('reference plane routes', () => {
     await bundles.put(bundleKeyFor(digest), bytes)
     const { workerId, versionId } = await seedWorker(`big-${Date.now()}`, digest)
     await publishCell(store, { cellId: cluster, signing, workerId, versionId })
-    const bundle = await tiny.request(`/api/internal/clusters/${cluster}/vrt/bundles/${digest}`, {
+    const bundle = await tiny.request(`/api/internal/clusters/${cluster}/of/bundles/${digest}`, {
       headers: auth,
     })
     expect(bundle.status).toBe(413)
 
-    const tooBig = await app.request(`/api/internal/clusters/${cluster}/vrt/desired/ack`, {
+    const tooBig = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json', 'content-length': '999999' },
       body: '{}',
@@ -414,7 +414,7 @@ maybe('reference plane routes', () => {
 
     // No content-length at all: the cap must stop the stream mid-read, not
     // after the whole body has been buffered.
-    const streamed = await app.request(`/api/internal/clusters/${cluster}/vrt/desired/ack`, {
+    const streamed = await app.request(`/api/internal/clusters/${cluster}/of/desired/ack`, {
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json' },
       body: new ReadableStream({
@@ -430,12 +430,12 @@ maybe('reference plane routes', () => {
   })
 
   it('answers unimplemented channels with empty shapes, not false success', async () => {
-    for (const path of ['vrt/d1-ops', 'vrt/cell-ops']) {
+    for (const path of ['of/d1-ops', 'of/cell-ops']) {
       const res = await app.request(`/api/internal/clusters/${cluster}/${path}`, { headers: auth })
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ data: { ops: [] } })
     }
-    const logs = await app.request(`/api/internal/clusters/${cluster}/vrt/logs`, {
+    const logs = await app.request(`/api/internal/clusters/${cluster}/of/logs`, {
       method: 'POST',
       headers: auth,
       body: '{}',

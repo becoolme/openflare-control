@@ -684,8 +684,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
   const q1 = `orders-${sfx}`
   const q2 = `emails-${sfx}`
   it('/queues list: create, filter, open, delete', async () => {
-    // queue deletion enqueues a vrt-sql DROP, which the plane only allows on
-    // cells that advertise D1 cell-op support (vrtSqlDrop.ts)
+    // queue deletion enqueues a of-sql DROP, which the plane only allows on
+    // cells that advertise D1 cell-op support (ofSqlDrop.ts)
     await h.pool.query(
       "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
       [JSON.stringify({ d1: true, d1CellOps: true }), cellId]
@@ -904,9 +904,22 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       )
       .toBe(5)
 
-    // ---- pull two messages with explicit batch/visibility parameters
-    await consumer.getByLabel('Batch size').fill('2')
-    await consumer.getByLabel('Visibility timeout (seconds)').fill('45')
+    // ---- pull two messages with explicit batch/visibility parameters.
+    // Let the save (and its background refresh) settle first, and confirm both
+    // inputs hold the typed values before submitting: a fill racing that
+    // re-render occasionally left visibility at its 30 s default (flaky CI).
+    await expect
+      .poll(() => consumer.getByRole('button', { name: 'Save consumer' }).isEnabled())
+      .toBe(true)
+    const batchInput = consumer.getByLabel('Batch size')
+    const visibilityInput = consumer.getByLabel('Visibility timeout (seconds)')
+    await expect
+      .poll(async () => {
+        if ((await batchInput.inputValue()) !== '2') await batchInput.fill('2')
+        if ((await visibilityInput.inputValue()) !== '45') await visibilityInput.fill('45')
+        return [await batchInput.inputValue(), await visibilityInput.inputValue()]
+      })
+      .toEqual(['2', '45'])
     await consumer.getByRole('button', { name: 'Pull messages' }).click()
     const pullOp = await cell.waitFor((o) => o.kind === 'QUEUE_PULL')
     expect(pullOp.payload).toMatchObject({
@@ -1075,7 +1088,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     )
     const hdId = left[0]!.hyperdrive_id as string
     expect(bound.bindings).toContainEqual(
-      expect.objectContaining({ type: 'HYPERDRIVE', resourceId: `vrtdb:${hdId}` })
+      expect.objectContaining({ type: 'HYPERDRIVE', resourceId: `ofdb:${hdId}` })
     )
     await detail.context().close()
     await page.context().close()

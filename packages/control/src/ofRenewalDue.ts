@@ -5,7 +5,7 @@
  */
 
 /** A publication is due when less than two-thirds of its TTL remains. */
-export function vrtPublicationNeedsRenewal(
+export function ofPublicationNeedsRenewal(
   pub: { issuedAt: Date; expiresAt: Date },
   now: Date
 ): boolean {

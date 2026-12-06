@@ -51,7 +51,7 @@ describe('hostname normalization', () => {
     } catch (caught) {
       error = caught
     }
-    expect(error).toMatchObject({ status: 400, errorCode: 'VRT_HOSTNAME_INVALID' })
+    expect(error).toMatchObject({ status: 400, errorCode: 'OF_HOSTNAME_INVALID' })
   })
 
   it('normalizes base domains with the same canonical rules', () => {
@@ -92,7 +92,7 @@ describe('managed hostname invariant and reserved labels', () => {
     } catch (caught) {
       error = caught
     }
-    expect(error).toMatchObject({ status: 400, errorCode: 'VRT_WORKER_LABEL_RESERVED' })
+    expect(error).toMatchObject({ status: 400, errorCode: 'OF_WORKER_LABEL_RESERVED' })
     expect(() => assertNotReservedLabel('hooks')).toThrowError()
     expect(() => assertNotReservedLabel('hello')).not.toThrowError()
   })
@@ -141,8 +141,10 @@ describe('claimHostname', () => {
     const query = vi.fn()
     gateClean(query)
     query
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] }) // advisory lock
+      .mockResolvedValueOnce({ rows: [] }) // existing claims
+      .mockResolvedValueOnce({ rows: [{ team_id: 'team' }] }) // claimant team
+      .mockResolvedValueOnce({ rows: [] }) // release cooldown
       .mockRejectedValueOnce(unique)
     const client = { query } as unknown as PoolClient
 
@@ -150,7 +152,7 @@ describe('claimHostname', () => {
       claimHostname(client, { workerId: 'team:w', hostname: 'TAKEN.example.com' })
     ).rejects.toMatchObject({
       status: 409,
-      errorCode: 'VRT_HOSTNAME_TAKEN',
+      errorCode: 'OF_HOSTNAME_TAKEN',
     })
   })
 
@@ -158,8 +160,10 @@ describe('claimHostname', () => {
     const query = vi.fn()
     gateClean(query)
     query
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] }) // advisory lock
+      .mockResolvedValueOnce({ rows: [] }) // existing claims
+      .mockResolvedValueOnce({ rows: [{ team_id: 'team' }] }) // claimant team
+      .mockResolvedValueOnce({ rows: [] }) // release cooldown
       .mockResolvedValueOnce({
         rows: [{ id: 'h', hostname: 'bücher.example', status: 'VERIFIED', kind: 'CUSTOM' }],
       })
@@ -171,7 +175,10 @@ describe('claimHostname', () => {
     })
     expect(claim.created).toBe(true)
     expect(query.mock.calls[2]?.[1]).toEqual(['plane-hostname:xn--bcher-kva.example'])
-    expect(query.mock.calls[4]?.[1]?.[1]).toBe('xn--bcher-kva.example')
+    // The release cooldown is checked against the canonical name, too.
+    expect(query.mock.calls[5]?.[1]?.[0]).toBe('xn--bcher-kva.example')
+    expect(query.mock.calls[6]?.[1]?.[1]).toBe('xn--bcher-kva.example')
+    expect(query.mock.calls[6]?.[1]?.[7]).toBe('team')
   })
 
   it('fails closed with a typed 503 while the migration state is dirty', async () => {
@@ -188,7 +195,7 @@ describe('claimHostname', () => {
       claimHostname(client, { workerId: 'team:w', hostname: 'fresh.example.com' })
     ).rejects.toMatchObject({
       status: 503,
-      errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+      errorCode: 'OF_HOSTNAME_MIGRATION_REQUIRED',
     })
     // The claim must fail before taking the advisory lock or writing.
     expect(query).toHaveBeenCalledTimes(2)

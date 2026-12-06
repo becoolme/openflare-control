@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
  * Hyperdrive data-plane proof against a REAL PostgreSQL upstream. Before this
  * lane the pgProxy listener had never served a single query in a Docker
  * deployment: the whole chain — tenant worker connect() to the synthetic
- * host → egress internalTcpTargets → vrt-provider pgProxy → SCRAM login with
+ * host → egress internalTcpTargets → of-provider pgProxy → SCRAM login with
  * provider-held credentials → upstream Postgres — was only covered by
  * control-plane/state-level tests.
  *
@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process'
  *  - HD_PLAIN (no sslmode → libpq `prefer` default): query succeeds AND
  *    `pg_stat_ssl` reports ssl=true — the server offers TLS, so prefer must
  *    upgrade. `current_user` is the provider-held credential user `hde2e`,
- *    never the isolate-visible placeholder `vrt-hd` (which does not even
+ *    never the isolate-visible placeholder `of-hd` (which does not even
  *    exist upstream).
  *  - HD_DISABLE (sslmode=disable): succeeds with ssl=false. Distinguishing:
  *    a silently dropped sslmode would fall back to `prefer` and report
@@ -265,7 +265,7 @@ export async function verifyHyperdrive({ api, waitFor, ingress, composeArgs, cel
     bindings: Object.entries(ids).map(([binding, hyperdriveId]) => ({
       name: binding,
       type: 'HYPERDRIVE',
-      resourceId: 'vrtdb:' + hyperdriveId,
+      resourceId: 'ofdb:' + hyperdriveId,
       permissionRead: true,
       permissionWrite: true,
     })),
@@ -309,7 +309,7 @@ export async function verifyHyperdrive({ api, waitFor, ingress, composeArgs, cel
 
   // HD_PLAIN — absent sslmode defaults to libpq `prefer`: the fixture server
   // offers TLS, so the session must be encrypted. The upstream identity is
-  // the provider-held credential; the isolate placeholder `vrt-hd` has no
+  // the provider-held credential; the isolate placeholder `of-hd` has no
   // upstream login at all, so `current_user` cannot be faked by a proxy
   // that skips real authentication.
   assert.equal(converged[0][0], FIXTURE_USER)

@@ -8,7 +8,7 @@
 #               release-train admission, external env pinning, required-config
 #               manifest preflight, reconcile hook, staged rollout, backup,
 #               self-refresh helper, content verification)
-#   scenario 2: runtime crash upgrade v1.1.0 -> v1.2.0 (vrt-host image exits
+#   scenario 2: runtime crash upgrade v1.1.0 -> v1.2.0 (of-host image exits
 #               immediately) expecting FAILED job + automatic rollback to
 #               v1.1.0 with services, env pin and generated config reconciled
 #   scenario 3: v1.3.0 declares a new required env key and config file that are
@@ -167,11 +167,11 @@ services:
   postgres:
     image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     environment:
-      POSTGRES_USER: vrt
-      POSTGRES_DB: vrt_plane
+      POSTGRES_USER: of
+      POSTGRES_DB: of_plane
       POSTGRES_PASSWORD: \${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U vrt -d vrt_plane']
+      test: ['CMD-SHELL', 'pg_isready -U of -d of_plane']
       interval: 2s
       timeout: 2s
       retries: 15
@@ -238,7 +238,7 @@ services:
     entrypoint: ['sh', '-c']
     command: ['wget -q -O /dev/null http://plane/']
 
-  vrt-sql:
+  of-sql:
     image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/openflare-sql:\${OPENFLARE_IMAGE_TAG:-${version}}
     depends_on:
       cell-init:
@@ -249,12 +249,12 @@ services:
       timeout: 2s
       retries: 10
 
-  vrt-host:
+  of-host:
     image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/openflare-host:\${OPENFLARE_IMAGE_TAG:-${version}}
     depends_on:
       cell-init:
         condition: service_completed_successfully
-      vrt-sql:
+      of-sql:
         condition: service_started
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
@@ -262,12 +262,12 @@ services:
       timeout: 2s
       retries: 10
 
-  vrt-provider:
+  of-provider:
     image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/openflare-provider:\${OPENFLARE_IMAGE_TAG:-${version}}
     depends_on:
       cell-init:
         condition: service_completed_successfully
-      vrt-host:
+      of-host:
         condition: service_started
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
@@ -277,20 +277,20 @@ services:
 
   cell-controller:
     image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/openflare-cell-controller:\${OPENFLARE_IMAGE_TAG:-${version}}
-    depends_on: [vrt-host]
+    depends_on: [of-host]
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
       interval: 2s
       timeout: 2s
       retries: 10
 
-  # Production shares vrt-host's network namespace for this forwarder. The
+  # Production shares of-host's network namespace for this forwarder. The
   # drill only needs the inventory/convergence shape, so the stub is an
   # independent nginx container with the same service name and no healthcheck.
   plane-loopback:
     image: \${OPENFLARE_REGISTRY:-${REGISTRY}}/drill-infra:stable@${DRILL_INFRA_DIGEST}
     depends_on:
-      vrt-host:
+      of-host:
         condition: service_healthy
 
   cell-router:
@@ -339,7 +339,7 @@ services:
     depends_on:
       console:
         condition: service_started
-      vrt-host:
+      of-host:
         condition: service_started
 
   updater:
@@ -452,7 +452,7 @@ render_compose v1.2.0
 render_reconcile_script
 render_requirements present
 git add -A
-git commit -qm "drill release v1.2.0 (broken vrt-host)"
+git commit -qm "drill release v1.2.0 (broken of-host)"
 git tag v1.2.0
 render_compose v1.3.0
 render_reconcile_script
@@ -627,7 +627,7 @@ version_of() {
 # healthy end state on all Compose versions, so use it only as a fast path and
 # then wait for the production-shaped baseline inventory explicitly.
 wait_initial_inventory() {
-  local healthy_services='postgres plane console redis silo vrt-sql vrt-host vrt-provider cell-controller cell-router backup-runner tls-materializer updater'
+  local healthy_services='postgres plane console redis silo of-sql of-host of-provider cell-controller cell-router backup-runner tls-materializer updater'
   local running_services='worker-dns plane-loopback traefik'
   local oneshot_services='cell-init silo-init'
   local service state bad
@@ -653,8 +653,8 @@ wait_initial_inventory() {
 }
 wait_initial_inventory || { docker ps -a --filter name=updater-drill >&2; fail "baseline service inventory did not converge"; }
 [ "$(version_of plane)" = "v1.0.0" ] || fail "baseline plane is not v1.0.0 (got $(version_of plane))"
-[ "$(version_of vrt-host)" = "v1.0.0" ] || fail "baseline vrt-host is not v1.0.0"
-echo "baseline ok: plane=$(version_of plane) vrt-host=$(version_of vrt-host); production-shaped inventory converged"
+[ "$(version_of of-host)" = "v1.0.0" ] || fail "baseline of-host is not v1.0.0"
+echo "baseline ok: plane=$(version_of plane) of-host=$(version_of of-host); production-shaped inventory converged"
 
 # The updater writes jobs, backups, the env file and generated config as
 # root-owned mode 600/700 inside the bind mounts (production hardening). On
@@ -754,10 +754,10 @@ echo "updater HTTP API and ghcr release-check fixture ok"
 
 # marker row that must land in the pre-upgrade pg_dump backup
 for i in $(seq 1 30); do
-  docker exec updater-drill-postgres-1 pg_isready -U vrt -d vrt_plane >/dev/null 2>&1 && break
+  docker exec updater-drill-postgres-1 pg_isready -U of -d of_plane >/dev/null 2>&1 && break
   sleep 1
 done
-docker exec updater-drill-postgres-1 psql -U vrt -d vrt_plane -q \
+docker exec updater-drill-postgres-1 psql -U of -d of_plane -q \
   -c 'create table if not exists drill_marker(id int); insert into drill_marker values (42);' >/dev/null
 
 assert_file_mode_600() {
@@ -828,7 +828,7 @@ JOBJSON="$DRILL_ROOT/jobcopy-${JOB}.json"
 cexec cat "/state/jobs/${JOB}.json" > "$JOBJSON" || fail "cannot read job state for $JOB"
 STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','utf8')).status)")
 [ "$STATUS" = "SUCCEEDED" ] || { node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log(j.error);console.log((j.log||[]).join('\n'))"; fail "scenario 1 job status $STATUS"; }
-node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const required=['plane','console','postgres','redis','silo','silo-init','worker-dns','cell-init','vrt-sql','vrt-host','vrt-provider','cell-controller','plane-loopback','cell-router','backup-runner','tls-materializer','traefik'];const verified=new Set(j.result?.verifiedServices??[]);const missing=required.filter(s=>!verified.has(s));if(missing.length){console.error('missing verified services:',missing.join(','));process.exit(1)}" \
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const required=['plane','console','postgres','redis','silo','silo-init','worker-dns','cell-init','of-sql','of-host','of-provider','cell-controller','plane-loopback','cell-router','backup-runner','tls-materializer','traefik'];const verified=new Set(j.result?.verifiedServices??[]);const missing=required.filter(s=>!verified.has(s));if(missing.length){console.error('missing verified services:',missing.join(','));process.exit(1)}" \
   || fail "scenario 1 did not convergence-gate the production-shaped service inventory"
 echo "production-shaped service inventory convergence ok"
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const v=j.imageDigests?.releaseVerification;if(!v||v.version!=='v1.1.0'||v.verifiedImages<1||!String(v.url).includes('/image-digests/v1.1.0.txt')){console.error('missing release digest verification evidence',v);process.exit(1)}" \
@@ -858,9 +858,9 @@ echo "updater self-refresh ok: ${UPDATER_BEFORE:0:12} -> ${UPDATER_AFTER:0:12}"
 # content proves the rollout actually happened
 sleep 5
 [ "$(version_of plane)" = "v1.1.0" ] || fail "plane did not roll to v1.1.0 (got $(version_of plane))"
-[ "$(version_of vrt-host)" = "v1.1.0" ] || fail "vrt-host did not roll to v1.1.0"
+[ "$(version_of of-host)" = "v1.1.0" ] || fail "of-host did not roll to v1.1.0"
 [ "$(version_of console)" = "v1.1.0" ] || fail "console did not roll to v1.1.0"
-echo "content ok: plane=$(version_of plane) vrt-host=$(version_of vrt-host) console=$(version_of console)"
+echo "content ok: plane=$(version_of plane) of-host=$(version_of of-host) console=$(version_of console)"
 [ "$(docker inspect -f '{{.State.ExitCode}}' updater-drill-cell-init-1 2>/dev/null)" = "0" ] \
   || fail "cell-init did not complete successfully after the upgrade"
 
@@ -918,14 +918,14 @@ STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$JOBJSON','
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));console.log('job error:',j.error)"
 node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(!/rollback to v1\.1\.0 verified healthy/.test(j.error))process.exit(1)" \
   || fail "job error does not report a health-verified rollback to v1.1.0"
-node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const required=['plane','console','postgres','redis','silo','silo-init','worker-dns','cell-init','vrt-sql','vrt-host','vrt-provider','cell-controller','plane-loopback','cell-router','backup-runner','tls-materializer','traefik'];const verified=new Set(j.rollback?.verifiedServices??[]);const missing=required.filter(s=>!verified.has(s));if(j.rollback?.verified!==true||missing.length){console.error('missing rollback verified services:',missing.join(','));process.exit(1)}" \
+node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const required=['plane','console','postgres','redis','silo','silo-init','worker-dns','cell-init','of-sql','of-host','of-provider','cell-controller','plane-loopback','cell-router','backup-runner','tls-materializer','traefik'];const verified=new Set(j.rollback?.verifiedServices??[]);const missing=required.filter(s=>!verified.has(s));if(j.rollback?.verified!==true||missing.length){console.error('missing rollback verified services:',missing.join(','));process.exit(1)}" \
   || fail "job state does not record verified rollback convergence across the production-shaped inventory"
 
 # rollback restored the previous release content, health, env pin and
 # generated configuration. The last point matters: generated config is outside
 # git, so the rollback path must re-run the checked-out release reconcile hook.
 sleep 8
-[ "$(version_of vrt-host)" = "v1.1.0" ] || fail "rollback did not restore vrt-host v1.1.0 (got $(version_of vrt-host))"
+[ "$(version_of of-host)" = "v1.1.0" ] || fail "rollback did not restore of-host v1.1.0 (got $(version_of of-host))"
 [ "$(version_of plane)" = "v1.1.0" ] || fail "rollback did not restore plane v1.1.0"
 cexec grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not rolled back to v1.1.0"
 [ "$(cexec cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "rollback reconcile hook did not restore v1.1.0 generated state"
@@ -936,7 +936,7 @@ cexec grep -q "openflare-plane:v1\.1\.0 .*@sha256:[a-f0-9]\{64\}" "$DRILL_CONFIG
 if cexec grep -q 'openflare-plane:v1\.2\.0' "$DRILL_CONFIG_ROOT/image-digests.txt"; then
   fail "rollback digest record contains the failed v1.2.0 plane image"
 fi
-echo "rollback ok: vrt-host=$(version_of vrt-host) plane=$(version_of plane), env/generated config/digests reverted"
+echo "rollback ok: of-host=$(version_of of-host) plane=$(version_of plane), env/generated config/digests reverted"
 
 # ============================================================ scenario 3
 say "scenario 3: missing required env/config in v1.3.0 fails closed before mutation"

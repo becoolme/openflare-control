@@ -15,10 +15,10 @@ import {
   cellIngressEndpoint,
   containersSettings,
   renderContainersCellController,
-  renderContainersVrtHost,
+  renderContainersOfHost,
   renderStandaloneCellController,
   standaloneSettings,
-  renderStandaloneVrtHost,
+  renderStandaloneOfHost,
 } from './containers-config.mjs'
 
 const PLANE_URL = process.env.PLANE_URL ?? 'http://plane:8787'
@@ -33,18 +33,18 @@ const secret = (name) => {
   return process.env[name]
 }
 const ADMIN = secret('PLANE_ADMIN_TOKEN')
-const CELL = process.env.VRT_CELL_ID ?? 'local'
-const R2_BUCKET = process.env.VRT_R2_BUCKET ?? 'vrt-r2'
-const CIDR = process.env.VRT_TRUSTED_CIDR ?? '172.31.42.250/32'
+const CELL = process.env.OF_CELL_ID ?? 'local'
+const R2_BUCKET = process.env.OF_R2_BUCKET ?? 'of-r2'
+const CIDR = process.env.OF_TRUSTED_CIDR ?? '172.31.42.250/32'
 const EDGE_MODE = process.env.OPENFLARE_CLOUDFLARE_EDGE_MODE ?? 'dns-only'
 const CLOUDFLARE_EDGE_CIDRS = process.env.OPENFLARE_TRAEFIK_TRUSTED_IPS ?? ''
 const SCALE_TO_ZERO = process.env.OPENFLARE_SCALE_TO_ZERO ?? ''
 const SCALE_TO_ZERO_IDLE_MS = process.env.OPENFLARE_SCALE_TO_ZERO_IDLE_MS ?? ''
-const VRT_UID = 10001
-const VRT_GID = 10001
-const RUN = '/run/vrt'
+const OF_UID = 10001
+const OF_GID = 10001
+const RUN = '/run/of'
 const CONF_IN = '/init/config'
-const CONF_OUT = '/etc/vrt'
+const CONF_OUT = '/etc/of'
 if (!ADMIN) throw new Error('PLANE_ADMIN_TOKEN is required')
 // Opt-in Containers (docker-compose.all-in-one.containers.yml). Validated
 // before any plane call so a bad interceptor reference fails cell-init
@@ -93,10 +93,10 @@ const key = resolvePlaneSigningKey(secret('PLANE_SIGNING_SECRET'))
 // Render the four configs: cell id + signing key + trusted proxy CIDR. The
 // ingress client-IP mode is derived from the installer-persisted edge mode
 // before the generic substitutions; corrupt combinations fail cell-init
-// before an unbootable or silently wrong vrt-host config is written.
-for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
+// before an unbootable or silently wrong of-host config is written.
+for (const name of ['of-host', 'of-provider', 'of-sql', 'cell-controller']) {
   let t = await readFile(`${CONF_IN}/${name}.toml`, 'utf8')
-  if (name === 'vrt-host') {
+  if (name === 'of-host') {
     t = renderClientIpTemplate(t, {
       edgeMode: EDGE_MODE,
       trustedProxyCidr: CIDR,
@@ -106,8 +106,8 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
       enabled: SCALE_TO_ZERO,
       idleMs: SCALE_TO_ZERO_IDLE_MS,
     })
-    t = renderContainersVrtHost(t, CONTAINERS)
-    t = renderStandaloneVrtHost(t, STANDALONE)
+    t = renderContainersOfHost(t, CONTAINERS)
+    t = renderStandaloneOfHost(t, STANDALONE)
   }
   if (name === 'cell-controller') {
     t = renderContainersCellController(t, CONTAINERS)
@@ -123,7 +123,7 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
     .replaceAll('__R2_BUCKET__', R2_BUCKET)
   // Atomic like the secrets below: an interrupted re-run (upgrade path,
   // services already up) must never expose a half-rendered config.
-  // Root-owned 0644 matches the previous plain write — the vrt-* services
+  // Root-owned 0644 matches the previous plain write — the of-* services
   // read these as uid 10001.
   await writeFileAtomic(`${CONF_OUT}/${name}.toml`, t, { mode: 0o644 })
 }
@@ -132,30 +132,30 @@ for (const name of ['vrt-host', 'vrt-provider', 'vrt-sql', 'cell-controller']) {
 // "nothing yet" — the controller's first pull overwrites them).
 for (const d of ['secrets', 'pod-delivery', 'render-inputs', 'listeners']) {
   await mkdir(`${RUN}/${d}`, { recursive: true, mode: 0o700 })
-  await chown(`${RUN}/${d}`, VRT_UID, VRT_GID)
+  await chown(`${RUN}/${d}`, OF_UID, OF_GID)
 }
-// Container-agent handoff dirs, shared by vrt-host and the supervisor (both
+// Container-agent handoff dirs, shared by of-host and the supervisor (both
 // uid 10001) on the cell-container-agent volume. The supervisor requires
 // them to exist and be private; it never creates them itself.
 if (CONTAINERS.enabled) {
   for (const d of Object.values(CONTAINER_AGENT_DIRS)) {
     await mkdir(d, { recursive: true, mode: 0o700 })
-    await chown(d, VRT_UID, VRT_GID)
+    await chown(d, OF_UID, OF_GID)
   }
 }
-// Standalone runner dirs (uid 10001 for cell-controller, runner and vrt-host
+// Standalone runner dirs (uid 10001 for cell-controller, runner and of-host
 // alike). Delivery dir: assignment.json/status.json, private. Runtime dir:
-// the runner's per-tenant socket tree, traversable by vrt-host's group.
+// the runner's per-tenant socket tree, traversable by of-host's group.
 if (STANDALONE.enabled) {
   await mkdir(STANDALONE.deliveryDir, { recursive: true, mode: 0o700 })
-  await chown(STANDALONE.deliveryDir, VRT_UID, VRT_GID)
+  await chown(STANDALONE.deliveryDir, OF_UID, OF_GID)
   await mkdir(STANDALONE.runtimeDir, { recursive: true, mode: 0o750 })
-  await chown(STANDALONE.runtimeDir, VRT_UID, VRT_GID)
+  await chown(STANDALONE.runtimeDir, OF_UID, OF_GID)
   // Gateway map (runner writes, gateway reads) and per-network ingress
-  // sockets (vrt-host binds, gateway connects): same uid/gid, group-only.
+  // sockets (of-host binds, gateway connects): same uid/gid, group-only.
   for (const d of [STANDALONE.gatewayMapDir, STANDALONE.networkIngressDir]) {
     await mkdir(d, { recursive: true, mode: 0o750 })
-    await chown(d, VRT_UID, VRT_GID)
+    await chown(d, OF_UID, OF_GID)
   }
 }
 // Plane cell tokens are randomBytes(32) hex (64 chars) plus this file's
@@ -173,18 +173,18 @@ if (!(await fileUsable(cellTokenPath, CELL_TOKEN_MIN_BYTES))) {
   }
   await writeFileAtomic(cellTokenPath, `${r.body.data.token}\n`, {
     mode: 0o600,
-    uid: VRT_UID,
-    gid: VRT_GID,
+    uid: OF_UID,
+    gid: OF_GID,
   })
 }
-for (const s of ['vrt-sql-auth-secret', 'vrt-sql-bookmark-secret', 'cursor-secret']) {
+for (const s of ['of-sql-auth-secret', 'of-sql-bookmark-secret', 'cursor-secret']) {
   // 64 hex chars + newline = 65 bytes; the writeOnce default floor is the
   // content's exact length, so truncated files are rewritten and complete
   // ones are never rotated.
   await writeOnce(`${RUN}/secrets/${s}`, `${randomBytes(32).toString('hex')}\n`, {
     mode: 0o600,
-    uid: VRT_UID,
-    gid: VRT_GID,
+    uid: OF_UID,
+    gid: OF_GID,
   })
 }
 for (const f of ['render-inputs.json', 'pg-credentials.json']) {
@@ -194,14 +194,14 @@ for (const f of ['render-inputs.json', 'pg-credentials.json']) {
   // crash artifact that no valid controller content could ever produce.
   await writeOnce(`${RUN}/render-inputs/${f}`, '{"vars":{},"secrets":{}}', {
     mode: 0o600,
-    uid: VRT_UID,
-    gid: VRT_GID,
+    uid: OF_UID,
+    gid: OF_GID,
     minBytes: 1,
   })
 }
 
 // ---- multi-server edge wiring -------------------------------------------
-// The tenant wildcard no longer terminates on vrt-host directly: Traefik
+// The tenant wildcard no longer terminates on of-host directly: Traefik
 // forwards to the cell-router, which resolves worker hostname -> cell ->
 // endpoint through the plane's route index. That makes single-node and
 // multi-node the same topology, so this bootstrap must (a) publish the

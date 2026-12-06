@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, iso, parse, rows, s } from './context.js'
 
 const tokenHashParam = z.string().regex(/^[0-9a-f]{64}$/)
@@ -21,11 +21,7 @@ export function registerEdge(app: Hono, deps: AdminDeps): void {
   // unauthenticated would leak upgrade timing.
   app.get('/api/v1/enrollment-info', (c) => {
     if (!deps.signing) {
-      throw new VrtControlError(
-        503,
-        'plane signing key is not configured',
-        'VRT_SIGNING_UNAVAILABLE'
-      )
+      throw new OfControlError(503, 'plane signing key is not configured', 'OF_SIGNING_UNAVAILABLE')
     }
     return c.json({
       data: { signingKeyId: deps.signing.keyId, signingPublicKey: deps.signing.publicKey },
@@ -69,7 +65,7 @@ export function registerEdge(app: Hono, deps: AdminDeps): void {
       hash,
     ])
     if ((deleted.rowCount ?? 0) === 0) {
-      throw new VrtControlError(404, 'Edge token not found', 'VRT_EDGE_TOKEN_NOT_FOUND')
+      throw new OfControlError(404, 'Edge token not found', 'OF_EDGE_TOKEN_NOT_FOUND')
     }
     return c.json({ data: { deleted: true } })
   })
