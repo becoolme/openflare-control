@@ -332,72 +332,6 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
 </template>
 
 <style>
-.csf {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.csf-sec {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-}
-.csf-f {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  font-size: 13px;
-}
-.csf-row {
-  display: flex;
-  gap: 12px;
-  align-items: flex-end;
-  flex-wrap: wrap;
-}
-/* Rows whose fields carry hints: align on the labels, not the bottoms. */
-.csf-row-top {
-  align-items: flex-start;
-}
-.csf-link {
-  color: var(--t1) !important;
-  text-decoration: underline !important;
-  text-decoration-color: var(--b2) !important;
-  text-underline-offset: 2px;
-}
-.csf-link:hover {
-  text-decoration-color: currentColor !important;
-}
-.csf-check-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.csf-check-t {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-}
-.csf-proto {
-  padding-bottom: 8px;
-}
-.csf-hint {
-  margin: 0;
-  color: var(--t3);
-  font-size: 12px;
-}
-.csf-check {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  font-size: 13px;
-}
-.csf-check input {
-  margin-top: 3px;
-}
 .csf-presets {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -430,13 +364,5 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
   color: var(--t3);
   font-size: 11.5px;
   line-height: 1.45;
-}
-.nc-errs {
-  margin: 0;
-  padding: 10px 14px 10px 30px;
-  border: 1px solid var(--err);
-  border-radius: 8px;
-  color: var(--err);
-  font-size: 12.5px;
 }
 </style>
