@@ -93,6 +93,26 @@ maybe('queue publish e2e', () => {
     expect(row.status).toBe('PENDING')
   })
 
+  it('decodes base64 bodies for bytes messages and rejects bad base64', async () => {
+    const raw = Buffer.from([0, 1, 2, 0xfe, 0xff])
+    const res = await publish({
+      messages: [{ body: raw.toString('base64'), contentType: 'bytes', encoding: 'base64' }],
+    })
+    expect(res.status).toBe(202)
+    const { data } = await res.json()
+    const op = await pool.query('select payload from plane_cell_ops where id=$1', [data.opId])
+    expect(op.rows[0].payload.messages[0].body).toBe(raw.toString('hex'))
+    expect(op.rows[0].payload.messages[0].contentType).toBe('bytes')
+    await pool.query('delete from plane_cell_ops where id=$1', [data.opId])
+
+    const bad = [
+      { body: 'not base64!', contentType: 'bytes', encoding: 'base64' },
+      { body: 'AAE=', contentType: 'text', encoding: 'base64' },
+      { body: 'AAE', contentType: 'bytes', encoding: 'base64' },
+    ]
+    for (const m of bad) expect((await publish({ messages: [m] })).status).toBe(400)
+  })
+
   it('rejects invalid shapes fail-closed', async () => {
     expect((await publish({ messages: [] })).status).toBe(400)
     expect((await publish({ messages: [{ body: '' }] })).status).toBe(400)

@@ -540,7 +540,7 @@ export async function waitForOp(cellId: string, opId: string, timeoutMs = 15_000
   const started = Date.now()
   for (;;) {
     const found = await consoleApi<{ channel: string; op: OpInfo }>(
-      `/api/v1/cells/${cellId}/ops/${opId}?waitMs=500`
+      `/api/v1/cells/${encodeURIComponent(cellId)}/ops/${encodeURIComponent(opId)}?waitMs=500`
     )
     if (found.op.status !== 'PENDING') return found.op
     if (Date.now() - started > timeoutMs) return found.op

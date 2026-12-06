@@ -112,9 +112,18 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
                 .object({
                   body: z.string().min(1).max(131072),
                   contentType: z.enum(['text', 'json', 'bytes']).optional(),
+                  /** How `body` is encoded on the wire: UTF-8 text (default) or
+                   *  base64 for arbitrary binary payloads (`bytes` only). */
+                  encoding: z.enum(['utf8', 'base64']).optional(),
                   delaySecs: z.number().int().min(0).max(86400).optional(),
                 })
                 .strict()
+                .refine((m) => m.encoding !== 'base64' || m.contentType === 'bytes', {
+                  message: 'base64 encoding requires contentType "bytes"',
+                })
+                .refine((m) => m.encoding !== 'base64' || isStrictBase64(m.body), {
+                  message: 'body is not valid base64',
+                })
             )
             .min(1)
             .max(100),
@@ -124,10 +133,16 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
       await readJson(c, 2 * 1024 * 1024)
     )
     const messages = body.messages.map((m) => ({
-      body: Buffer.from(m.body, 'utf8').toString('hex'),
+      body: Buffer.from(
+        m.encoding === 'base64' ? m.body.replace(/\s+/g, '') : m.body,
+        m.encoding === 'base64' ? 'base64' : 'utf8'
+      ).toString('hex'),
       contentType: m.contentType ?? 'text',
       delaySecs: m.delaySecs ?? 0,
     }))
+    if (messages.some((m) => m.body.length / 2 > 128 * 1024)) {
+      throw new VrtControlError(400, 'Message body exceeds 128 KiB')
+    }
     const totalBytes = messages.reduce((n, m) => n + m.body.length / 2, 0)
     if (totalBytes > 256 * 1024) {
       throw new OfControlError(400, 'Aggregate payload exceeds 256 KiB')
@@ -387,4 +402,11 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
       )
     })
   })
+}
+
+/** Canonical base64 (whitespace ignored): Node's decoder silently skips junk,
+ *  so validate the alphabet and padding before trusting it with a payload. */
+function isStrictBase64(value: string): boolean {
+  const clean = value.replace(/\s+/g, '')
+  return clean.length > 0 && clean.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(clean)
 }
