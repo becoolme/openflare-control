@@ -274,6 +274,8 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         errors,
         rowsRead: Number(row.rows_read),
         rowsWritten: Number(row.rows_written),
+        avgRowsRead: count > 0 ? Number(row.rows_read) / count : 0,
+        avgRowsWritten: count > 0 ? Number(row.rows_written) / count : 0,
         totalDurationMs: totalSeconds * 1000,
         // Error observations carry no latency sample (the statement did not
         // complete), so the mean is over completed statements only. Null is

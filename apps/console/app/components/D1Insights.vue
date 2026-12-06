@@ -15,6 +15,8 @@ interface InsightRow {
   errors: number
   rowsRead: number
   rowsWritten: number
+  avgRowsRead: number
+  avgRowsWritten: number
   totalDurationMs: number
   avgDurationMs: number | null
   p99Ms: number | null
@@ -181,7 +183,8 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
           <thead
             ><tr>
               <th>Query shape</th><th>Source</th><th class="num">Count</th
-              ><th class="num">Rows read</th><th class="num">Rows written</th>
+              ><th class="num">Rows read<br /><span class="dim">total / avg</span></th
+              ><th class="num">Rows written<br /><span class="dim">total / avg</span></th>
               <th class="num">Total time</th><th class="num">Avg</th><th class="num">p99</th
               ><th class="num">Max</th><th>Last seen</th>
             </tr></thead
@@ -204,8 +207,14 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
                 >{{ num(row.count)
                 }}<span v-if="row.errors" class="dim"> / {{ num(row.errors) }} err</span></td
               >
-              <td class="mono num">{{ num(row.rowsRead) }}</td>
-              <td class="mono num">{{ num(row.rowsWritten) }}</td>
+              <td class="mono num"
+                >{{ num(row.rowsRead)
+                }}<span class="dim"> / {{ row.avgRowsRead.toFixed(1) }}</span></td
+              >
+              <td class="mono num"
+                >{{ num(row.rowsWritten)
+                }}<span class="dim"> / {{ row.avgRowsWritten.toFixed(1) }}</span></td
+              >
               <td class="mono num">{{ fmtMs(row.totalDurationMs) }}</td>
               <td class="mono num">{{ fmtMs(row.avgDurationMs) }}</td>
               <td class="mono num">{{ fmtMs(row.p99Ms) }}</td>
