@@ -43,6 +43,7 @@ describe('capability bits', () => {
       workflowsOps: false,
       workflowsCrossWorker: false,
       d1CellOps: false,
+      d1Transfer: false,
       storagePurge: false,
       vectorizePurge: false,
       kv: false,
