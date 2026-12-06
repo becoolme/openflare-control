@@ -232,6 +232,13 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         limit $5`,
       [cell, id, since, query.source ?? null, query.limit]
     )
+    const [freshness] = await rows(
+      deps,
+      `select max(updated_at) as last_ingested_at
+         from plane_d1_query_shape_buckets
+        where cell_id=$1 and database_id=$2 and bucket_start_ms >= $3`,
+      [cell, id, since]
+    )
     const insights = list.map((row) => {
       const totals = new Map<number, number>()
       for (const setValue of row.latency_bucket_sets as unknown[]) {
@@ -286,6 +293,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         approximate: list.some((row) => Number(row.dropped_shapes) > 0),
         partial: list.some((row) => row.partial === true),
         droppedStatements: list.reduce((sum, row) => sum + Number(row.dropped_shapes), 0),
+        lastIngestedAt: freshness?.last_ingested_at ?? null,
         queries: insights,
       },
     })

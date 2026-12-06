@@ -29,6 +29,7 @@ interface InsightsResponse {
   approximate: boolean
   partial: boolean
   droppedStatements: number
+  lastIngestedAt?: string | null
   queries: InsightRow[]
 }
 

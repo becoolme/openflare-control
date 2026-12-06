@@ -791,7 +791,7 @@ create table if not exists plane_d1_query_shapes (
 );
 create table if not exists plane_d1_query_shape_buckets (
   cell_id text not null,
-  database_id text not null,
+  database_id text not null references plane_d1_databases(database_id) on delete cascade,
   query_hash text not null,
   source text not null,
   bucket_start_ms bigint not null,
