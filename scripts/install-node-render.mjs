@@ -65,6 +65,8 @@ for (const name of ['of-host', 'of-provider', 'of-sql', 'cell-controller']) {
     .replaceAll('__KEY_ID__', KEY_ID)
     .replaceAll('__PUBKEY__', PUBKEY)
     .replaceAll('__R2_BUCKET__', R2_BUCKET)
+    .replaceAll('__SCALE_TO_ZERO_ENABLED__', process.env.OPENFLARE_SCALE_TO_ZERO ?? '')
+    .replaceAll('__SCALE_TO_ZERO_IDLE_MS__', process.env.OPENFLARE_SCALE_TO_ZERO_IDLE_MS ?? '')
   const leftovers = t.match(/__[A-Z0-9_]+__/g)
   if (leftovers) {
     throw new Error(
