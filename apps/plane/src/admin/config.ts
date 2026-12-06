@@ -307,6 +307,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     const normalized = validateCustomHostname(body.hostname, {
       workerBaseDomain: deps.defaultWorkerDomain,
       reservedWorkerLabels: deps.reservedWorkerLabels,
+      previewDomain: deps.previewDomain,
     })
     const mutation = await mutateCellAndPublish(
       deps,

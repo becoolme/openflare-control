@@ -206,7 +206,12 @@ export function validateManagedHostname(
 export interface CustomHostnameValidationOptions {
   readonly workerBaseDomain?: string | undefined
   readonly reservedWorkerLabels?: Iterable<string> | undefined
+  /** Zone serving pull request previews (defaults to the worker base domain). */
+  readonly previewDomain?: string | undefined
 }
+
+/** `pr-<n>--` labels belong to the previews lifecycle (see gitPreviews.ts). */
+const PREVIEW_HOST_LABEL = /^pr-[0-9]+--/
 
 /**
  * Validate a custom hostname with the same canonical DNS rules as a managed
@@ -218,6 +223,17 @@ export function validateCustomHostname(
   opts: CustomHostnameValidationOptions = {}
 ): string {
   const hostname = normalizeHostname(value)
+  // Never let a user claim a name the previews lifecycle would mint, in the
+  // preview zone or in the worker base domain.
+  for (const zone of [opts.previewDomain, opts.workerBaseDomain]) {
+    if (!zone) continue
+    const suffix = `.${normalizeBaseDomain(zone)}`
+    if (!hostname.endsWith(suffix)) continue
+    const label = hostname.slice(0, -suffix.length)
+    if (PREVIEW_HOST_LABEL.test(label) && !label.includes('.')) {
+      invalidHostname('pr-<number>-- hostnames are reserved for pull request previews')
+    }
+  }
   if (opts.workerBaseDomain !== undefined) {
     const base = normalizeBaseDomain(opts.workerBaseDomain)
     const suffix = `.${base}`

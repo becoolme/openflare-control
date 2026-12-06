@@ -100,6 +100,49 @@ function parsePush(deliveryId: string, payload: unknown): GitWebhookEvent {
   }
 }
 
+function giteaPullRequest(
+  eventType: string,
+  payload: Record<string, unknown>,
+  pr: Record<string, unknown>
+) {
+  const action = typeof payload.action === 'string' ? payload.action : null
+  const head = objectOrNull(pr.head)
+  const base = objectOrNull(pr.base)
+  const headRepo = objectOrNull(head?.repo)
+  const baseRepo = objectOrNull(base?.repo)
+  // Gitea sends label changes as `X-Gitea-Event: pull_request` with action
+  // `label_updated` (older releases used a `pull_request_label` event name).
+  const isLabel = action === 'label_updated'
+  return summarizePullRequest({
+    number: payload.number ?? pr.number,
+    action,
+    kind: isLabel
+      ? 'label'
+      : eventType !== 'pull_request'
+        ? 'other'
+        : action === 'opened' || action === 'reopened' || action === 'synchronized'
+          ? 'upsert'
+          : action === 'closed'
+            ? 'close'
+            : 'other',
+    headBranch: head?.ref,
+    headCommitSha: head?.sha,
+    baseBranch: base?.ref,
+    merged: pr.merged,
+    // Same repository id on both sides means a same-repository branch; any
+    // missing id fails closed as a fork.
+    isFork: !(
+      typeof headRepo?.id === 'number' &&
+      typeof baseRepo?.id === 'number' &&
+      headRepo.id === baseRepo.id
+    ),
+    labels: pr.labels,
+    // Gitea's label event does not say which label changed; every current
+    // label counts as just applied.
+    addedLabels: isLabel ? pr.labels : [],
+  })
+}
+
 function parseLenient(
   deliveryId: string,
   eventType: string,
@@ -109,14 +152,8 @@ function parseLenient(
   const split = splitFullName(typeof repository?.full_name === 'string' ? repository.full_name : '')
   const pr = objectOrNull(payload.pull_request)
   const pullRequest =
-    eventType === 'pull_request' && pr
-      ? summarizePullRequest({
-          number: payload.number ?? pr.number,
-          action: payload.action,
-          headBranch: objectOrNull(pr.head)?.ref,
-          headCommitSha: objectOrNull(pr.head)?.sha,
-          baseBranch: objectOrNull(pr.base)?.ref,
-        })
+    (eventType === 'pull_request' || eventType === 'pull_request_label') && pr
+      ? giteaPullRequest(eventType, payload, pr)
       : undefined
   const sender = objectOrNull(payload.sender)
   return {

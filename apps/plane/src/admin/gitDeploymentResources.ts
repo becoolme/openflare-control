@@ -61,6 +61,7 @@ import {
   lockGitDeploymentForArtifactAccess,
   type GitDeploymentStatus,
 } from '../gitDeployments.js'
+import { assertPreviewResolveAllowed, previewForWorker } from '../gitPreviews.js'
 import { type AdminDeps, generatedId, parse, readJson, resourceId } from './context.js'
 
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
@@ -959,6 +960,9 @@ export function registerGitDeploymentResources(app: Hono, deps: AdminDeps): void
         workerId: String(row.worker_id),
         workerName: String(row.worker_name),
       }
+      // Refuse before any named resource is looked up or created on behalf
+      // of a preview Worker.
+      assertPreviewResolveAllowed(await previewForWorker(client, scope.workerId), body)
 
       const resolution = new ResourceResolution()
       const memoize = (

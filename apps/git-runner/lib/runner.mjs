@@ -1,11 +1,39 @@
 import { stageCapture } from './stageLogs.mjs'
 import { join } from 'node:path'
+import { isPreviewFetchRef } from './gitClone.mjs'
 import { conciseText, failurePayloadForError, PlaneApiError, RunnerError } from './errors.mjs'
 import { validateArtifactDeploymentResult, validateGitDeploymentJob } from './job.mjs'
 import { buildLogTailMetadata } from './logTail.mjs'
 import { GitHubProvider } from './providers/github.mjs'
 import { GitProviderRegistry } from './providers/index.mjs'
 import { CANCELED_ERROR_CODE, LeaseSupervisor, systemClock } from './supervision.mjs'
+
+/**
+ * Preview coordinates the plane attached to a pull request preview job, or
+ * null for a regular branch deployment. Only an https URL is used as a commit
+ * status link.
+ *
+ * @param {{ ref?: unknown, metadata?: unknown }} job
+ * @returns {{ fetchRef: string, url: string | null } | null}
+ */
+export function previewOfJob(job) {
+  const metadata = job.metadata
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null
+  const preview = /** @type {Record<string, unknown>} */ (metadata).preview
+  if (!preview || typeof preview !== 'object' || Array.isArray(preview)) return null
+  if (!isPreviewFetchRef(job.ref)) return null
+  const rawUrl = /** @type {Record<string, unknown>} */ (preview).url
+  let url = null
+  if (typeof rawUrl === 'string' && rawUrl.length <= 300) {
+    try {
+      const parsed = new URL(rawUrl)
+      if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) url = parsed.href
+    } catch {
+      url = null
+    }
+  }
+  return { fetchRef: job.ref, url }
+}
 
 /** @param {number} ms */
 export function defaultSleep(ms) {
@@ -122,14 +150,20 @@ export class GitRunnerService {
    */
   async reportCommitStatus(job, provider, credential, state, description) {
     if (!this.config.commitStatusEnabled || !provider || !credential) return
+    // Previews report under their own context so a PR shows the preview
+    // result next to (not instead of) any production deployment status.
+    const preview = previewOfJob(/** @type {{ ref?: unknown, metadata?: unknown }} */ (job))
     try {
       await provider.reportCommitStatus(job, credential, {
         state,
-        context: 'openflare/git-deploy',
+        context: preview ? 'openflare/preview' : 'openflare/git-deploy',
         description,
-        targetUrl: this.config.consoleBaseUrl
-          ? `${this.config.consoleBaseUrl}/workers/${encodeURIComponent(job.workerName)}`
-          : null,
+        targetUrl:
+          preview && state === 'success' && preview.url
+            ? preview.url
+            : this.config.consoleBaseUrl
+              ? `${this.config.consoleBaseUrl}/workers/${encodeURIComponent(job.workerName)}`
+              : null,
       })
     } catch (error) {
       this.logger.warn(
@@ -381,6 +415,9 @@ export class GitRunnerService {
       }
 
       supervisor.assertActive('clone')
+      const previewFetchRef = previewOfJob(
+        /** @type {{ ref?: unknown, metadata?: unknown }} */ (job)
+      )?.fetchRef
       await this.cloner.cloneExactCommit({
         owner: job.repositoryOwner,
         repo: job.repositoryName,
@@ -390,6 +427,7 @@ export class GitRunnerService {
         homeDir: workspace.homeDir,
         installationToken: credential.token,
         source: provider.cloneSource(job, credential),
+        ...(previewFetchRef ? { fetchRef: previewFetchRef } : {}),
         signal: abortController.signal,
       })
 

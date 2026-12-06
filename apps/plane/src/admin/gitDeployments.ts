@@ -29,6 +29,7 @@ import {
 import { requireGitRunner } from '../gitRunnerAuth.js'
 import { GIT_PROVIDER_IDS, getGitProvider, isGitProviderId } from '../gitProviders/index.js'
 import { registerGitConnections } from './gitConnections.js'
+import { registerGitPreviews } from './gitPreviews.js'
 import { registerGitDeploymentArtifacts } from './gitDeploymentArtifacts.js'
 import { registerGitDeploymentResources } from './gitDeploymentResources.js'
 import {
@@ -383,6 +384,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   const scoped = gitWorkerScope
 
   registerGitBuildEnvironment(app, deps)
+  registerGitPreviews(app, deps)
 
   app.put(`${scoped}/binding`, async (c) => {
     const params = scopedParams(c)

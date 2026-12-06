@@ -92,7 +92,7 @@ export class RouteIndexPoller {
 }
 
 function emptyTable() {
-  return { version: null, loadedAt: null, cells: new Map(), routes: new Map() }
+  return { version: null, loadedAt: null, cells: new Map(), routes: new Map(), access: new Map() }
 }
 
 /**
@@ -104,7 +104,7 @@ function emptyTable() {
 /**
  * @param {unknown} body wire payload
  * @param {string | null} [incumbentVersion] version of the table currently served
- * @returns {{ version: string, loadedAt: string | null, cells: Map<string, string[]>, routes: Map<string, string> } | null}
+ * @returns {{ version: string, loadedAt: string | null, cells: Map<string, string[]>, routes: Map<string, string>, access: Map<string, string> } | null}
  */
 export function parseRouteIndex(body, incumbentVersion = null) {
   const data = body?.data
@@ -129,19 +129,36 @@ export function parseRouteIndex(body, incumbentVersion = null) {
     cells.set(cell.cellId, endpoints)
   }
   const routes = new Map()
+  const access = new Map()
   for (const route of data.routes) {
     if (typeof route?.hostname !== 'string' || typeof route?.cellId !== 'string') {
       throw new Error('route-index route row is malformed')
     }
     routes.set(route.hostname, route.cellId)
+    if (route.access !== undefined) {
+      // A protected route whose policy cannot be read must not be served
+      // openly: reject the whole table and keep the previous one.
+      if (
+        route.access?.mode !== 'token' ||
+        typeof route.access.tokenSha256 !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(route.access.tokenSha256)
+      ) {
+        throw new Error('route-index route access policy is malformed')
+      }
+      access.set(route.hostname, route.access.tokenSha256)
+    }
   }
   return {
     version: data.version,
     loadedAt: typeof data.generatedAt === 'string' ? data.generatedAt : null,
     cells,
     routes,
+    access,
   }
 }
+
+/** Preview hostnames (`pr-<n>--<worker>.<zone>`) are never served by fallback. */
+export const PREVIEW_HOST = /^pr-[0-9]+--[a-z0-9-]+\./
 
 /** Split a validated `host:port` endpoint into connect parameters. Bracketed IPv6 is unbracketed. */
 /** @param {string} endpoint @returns {{ host: string, port: number }} */
@@ -161,21 +178,33 @@ export function parseEndpoint(endpoint) {
  * - exact route hit but the cell has no registered endpoints -> 'unwired',
  *   a distinct 503: the worker exists but cannot be reached at all;
  * - no route -> the fallback cell, so vrt-host itself produces the correct
- *   unknown/expired-worker answer instead of the edge inventing one.
+ *   unknown/expired-worker answer instead of the edge inventing one;
+ * - no route for a preview host (`pr-<n>--...`) -> 'denied': a preview that
+ *   is not (or no longer) in the index is never handed to the fallback cell,
+ *   which may still hold a stale snapshot of an unprotected route.
+ * A routed host carrying a token policy reports `tokenSha256` so the proxy
+ * can gate it.
  */
 /**
- * @param {{ cells: Map<string, string[]>, routes: Map<string, string> }} table
+ * @param {{ cells: Map<string, string[]>, routes: Map<string, string>, access?: Map<string, string> }} table
  * @param {string} host
  * @param {string} fallbackCell
- * @returns {{ kind: 'routed' | 'fallback', cellId: string, endpoint: { host: string, port: number } } | { kind: 'unwired', cellId: string } | { kind: 'no-fallback' }}
+ * @returns {{ kind: 'routed' | 'fallback', cellId: string, endpoint: { host: string, port: number }, tokenSha256?: string } | { kind: 'unwired', cellId: string } | { kind: 'no-fallback' } | { kind: 'denied' }}
  */
 export function resolveUpstream(table, host, fallbackCell) {
   const cellId = table.routes.get(host)
   if (cellId !== undefined) {
     const endpoints = table.cells.get(cellId) ?? []
     if (endpoints.length === 0) return { kind: 'unwired', cellId }
-    return { kind: 'routed', cellId, endpoint: parseEndpoint(endpoints[0]) }
+    const tokenSha256 = table.access?.get(host)
+    return {
+      kind: 'routed',
+      cellId,
+      endpoint: parseEndpoint(endpoints[0]),
+      ...(tokenSha256 ? { tokenSha256 } : {}),
+    }
   }
+  if (PREVIEW_HOST.test(host)) return { kind: 'denied' }
   const fallback = table.cells.get(fallbackCell) ?? []
   if (fallback.length === 0) return { kind: 'no-fallback' }
   return { kind: 'fallback', cellId: fallbackCell, endpoint: parseEndpoint(fallback[0]) }

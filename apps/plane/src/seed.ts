@@ -114,6 +114,7 @@ try {
         const hostname = validateCustomHostname(input, {
           workerBaseDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN,
           reservedWorkerLabels,
+          previewDomain: process.env.PLANE_PREVIEW_DOMAIN,
         })
         await claimHostname(client, {
           workerId: worker!.id,

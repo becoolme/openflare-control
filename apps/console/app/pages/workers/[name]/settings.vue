@@ -237,6 +237,7 @@ const gitInlineError = computed(
       @cancel-job="cancelGitJob"
     />
     <GitBuildSettings @saved="git.refresh" v-if="worker && activeCell && git.binding.value" :key="'build:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
+    <GitPreviews v-if="worker && activeCell && git.binding.value" :key="'previews:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
     <section v-if="detail?.activeCompatibility" class="card pnl" aria-label="Active compatibility">
       <div class="pnl-h"><h2 class="pnl-t">Active compatibility</h2></div>
       <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">

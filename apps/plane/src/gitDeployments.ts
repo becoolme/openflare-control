@@ -402,6 +402,9 @@ export function assertJsonMetadata(metadata: JsonObject | undefined): JsonObject
 const newResourceId = (prefix: string): string =>
   `${prefix}${randomBytes(16).toString('hex')}`.slice(0, 26)
 
+/** 26-character resource id with a two-letter prefix (shared id shape). */
+export const newGitResourceId = newResourceId
+
 async function inTransaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect()
   try {
@@ -820,6 +823,12 @@ export const GIT_WEBHOOK_OUTCOMES = [
   'IGNORED_DELETION',
   'IGNORED_REPOSITORY',
   'IGNORED_BRANCH',
+  'PREVIEW_ENQUEUED',
+  'PREVIEW_DEDUPLICATED',
+  'PREVIEW_AWAITING_APPROVAL',
+  'PREVIEW_BLOCKED',
+  'PREVIEW_CLOSED',
+  'PREVIEW_IGNORED',
 ] as const
 export type GitWebhookOutcome = (typeof GIT_WEBHOOK_OUTCOMES)[number]
 
@@ -833,6 +842,29 @@ export interface GitWebhookProcessResult {
   deploymentId: string | null
   deploymentIds: string[]
   supersededDeploymentIds: string[]
+  /** Previews moved to TEARDOWN_PENDING; the caller tears them down after commit. */
+  previewTeardownIds?: string[]
+}
+
+/**
+ * Pull/merge request handling hook. Absent means previews are not configured
+ * on this plane and every pull request event is recorded as IGNORED_EVENT.
+ */
+export interface GitWebhookPreviewHandler {
+  handlePullRequest(
+    client: PoolClient,
+    event: GitWebhookEvent & { provider: GitProviderId; connectionId: string | null }
+  ): Promise<{
+    outcome: GitWebhookOutcome
+    bindingId: string | null
+    deploymentIds: string[]
+    supersededDeploymentIds: string[]
+    teardownIds: string[]
+  } | null>
+}
+
+export interface GitWebhookProcessOptions {
+  previews?: GitWebhookPreviewHandler
 }
 
 /** @deprecated Use {@link GitWebhookProcessResult}. */
@@ -847,7 +879,8 @@ const zeroCommit = (sha: string | null): boolean => sha !== null && /^0{40}$/.te
  */
 export async function processGitWebhook(
   pool: Pool,
-  event: GitWebhookEvent
+  event: GitWebhookEvent,
+  options: GitWebhookProcessOptions = {}
 ): Promise<GitWebhookProcessResult> {
   const provider = event.provider ?? 'github'
   // A delivery is scoped by exactly one of a GitHub App installation or a
@@ -936,6 +969,19 @@ export async function processGitWebhook(
     }
 
     if (input.eventType !== 'push') {
+      if (input.pullRequest && options.previews) {
+        const handled = await options.previews.handlePullRequest(client, input)
+        if (handled) {
+          const result = await finish(
+            handled.outcome,
+            handled.bindingId,
+            handled.deploymentIds[0] ?? null,
+            handled.supersededDeploymentIds,
+            handled.deploymentIds
+          )
+          return { ...result, previewTeardownIds: handled.teardownIds }
+        }
+      }
       return finish('IGNORED_EVENT')
     }
     if (!input.branch) {
@@ -1065,7 +1111,7 @@ export async function queueWorkerImport(
   return job.deploymentId
 }
 
-interface PushJob {
+export interface PushJob {
   outcome: 'ENQUEUED' | 'DEDUPLICATED'
   bindingId: string
   deploymentId: string
@@ -1113,15 +1159,61 @@ async function enqueueBoundPush(
   if (text(lockedBinding.branch) !== input.branch) {
     return 'IGNORED_BRANCH'
   }
-  const binding = lockedBinding
+  return enqueueWorkerDeployment(client, {
+    binding: lockedBinding,
+    workerId: text(lockedBinding.worker_id),
+    workerName: text(lockedBinding.worker_name),
+    branch: text(lockedBinding.branch),
+    deliveryId: input.deliveryId,
+    ref: text(input.ref),
+    commitSha: text(input.commitSha),
+    beforeCommitSha: input.beforeCommitSha ?? null,
+    actorLogin: input.actorLogin ?? null,
+    metadata,
+    buildEnvironment: nullableText(lockedBinding.build_environment),
+    queueLocked: true,
+  })
+}
 
+/** One queued deployment for an exact worker and commit. */
+export interface WorkerDeploymentIntent {
+  /** Repository binding row supplying source scope and build commands. */
+  binding: SqlRow
+  workerId: string
+  workerName: string
+  branch: string
+  deliveryId: string
+  ref: string
+  commitSha: string
+  beforeCommitSha?: string | null
+  actorLogin?: string | null
+  metadata: JsonObject
+  /** Sealed build environment, or null for none (previews never inherit one). */
+  buildEnvironment: string | null
+  /** True when the caller already holds the worker queue advisory lock. */
+  queueLocked?: boolean
+  supersedeMessage?: string
+}
+
+/**
+ * Queue a deployment for one worker inside the caller's transaction: dedupe
+ * against a QUEUED job for the same commit, insert the job and its queue
+ * event, then supersede every other QUEUED job for that worker.
+ */
+export async function enqueueWorkerDeployment(
+  client: PoolClient,
+  intent: WorkerDeploymentIntent
+): Promise<PushJob> {
+  const binding = intent.binding
+  if (!intent.queueLocked) await lockWorkerDeploymentQueue(client, intent.workerId)
+  const metadata = assertJsonMetadata(intent.metadata)
   const existingQueued = await client.query(
     `select deployment_id, binding_id
          from plane_git_deployments
         where worker_id=$1 and commit_sha=$2 and status='QUEUED'
         order by created_at asc limit 1
         for update`,
-    [binding.worker_id, input.commitSha]
+    [intent.workerId, intent.commitSha]
   )
   const queued = existingQueued.rows[0] as SqlRow | undefined
   if (queued) {
@@ -1146,24 +1238,24 @@ async function enqueueBoundPush(
     [
       deploymentId,
       binding.binding_id,
-      input.deliveryId,
+      intent.deliveryId,
       binding.installation_id,
       binding.team_id,
       binding.cell_id,
-      binding.worker_id,
-      binding.worker_name,
+      intent.workerId,
+      intent.workerName,
       binding.repo_owner,
       binding.repo_name,
-      binding.branch,
-      input.ref,
-      input.commitSha,
-      input.beforeCommitSha ?? null,
-      input.actorLogin ?? null,
+      intent.branch,
+      intent.ref,
+      intent.commitSha,
+      intent.beforeCommitSha ?? null,
+      intent.actorLogin ?? null,
       binding.root_directory,
       binding.install_command,
       binding.build_command,
       JSON.stringify(metadata),
-      binding.build_environment,
+      intent.buildEnvironment,
       providerValue(binding.provider),
       binding.connection_id ?? null,
     ]
@@ -1173,7 +1265,7 @@ async function enqueueBoundPush(
     state: 'QUEUED',
     step: 'queue',
     message: 'deployment queued',
-    metadata: { deliveryId: input.deliveryId },
+    metadata: { deliveryId: intent.deliveryId },
   })
 
   // Only QUEUED jobs are superseded. A job that already entered CLONING or a
@@ -1188,14 +1280,14 @@ async function enqueueBoundPush(
               updated_at=now()
         where worker_id=$1 and status='QUEUED' and deployment_id<>$2
         returning deployment_id`,
-    [binding.worker_id, deploymentId]
+    [intent.workerId, deploymentId]
   )
   const supersededIds = (superseded.rows as SqlRow[]).map((row) => text(row.deployment_id))
   for (const supersededId of supersededIds) {
     await insertDeploymentEvent(client, supersededId, {
       state: 'SUPERSEDED',
       step: 'queue',
-      message: 'superseded by a newer push',
+      message: intent.supersedeMessage ?? 'superseded by a newer push',
       metadata: { supersededByDeploymentId: deploymentId },
     })
   }

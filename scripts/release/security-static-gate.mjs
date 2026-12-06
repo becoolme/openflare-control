@@ -39,6 +39,37 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'apps/plane/src/gitPreviews.ts',
+    why: 'fork PR previews build only an approved head SHA, never receive production secrets and cannot bind shared resources unless opted in',
+    tokens: [
+      'pr.isFork && approvedSha !== pr.headSha',
+      'buildEnvironment: null',
+      'PREVIEW_SAFE_BINDING_TYPES',
+      'VRT_PREVIEW_HEAD_CHANGED',
+      'VRT_PREVIEW_BINDING_DENIED',
+    ],
+  },
+  {
+    file: 'apps/plane/src/gitProviders/shared.ts',
+    why: 'pull request fork detection fails closed when the head repository is unknown',
+    tokens: ['isFork: input.isFork ?? true'],
+  },
+  {
+    file: 'apps/plane/src/admin/gitDeploymentArtifacts.ts',
+    why: 'git-built versions of preview Workers pass the preview binding gate',
+    tokens: ['assertPreviewVersionAllowed'],
+  },
+  {
+    file: 'apps/plane/src/admin/workers.ts',
+    why: 'preview Workers are plane-owned and their name prefix is reserved',
+    tokens: ['assertNotPreviewWorker', 'VRT_PREVIEW_MANAGED', 'reserved for previews'],
+  },
+  {
+    file: 'apps/git-runner/lib/gitClone.mjs',
+    why: 'preview clones fetch only provider PR head refs and still verify the exact commit',
+    tokens: ['isPreviewFetchRef(input.fetchRef)', 'GIT_COMMIT_MISMATCH'],
+  },
+  {
     file: 'apps/plane/src/admin/apiKeys.ts',
     why: 'API keys are scoped by matched route template and cannot mint themselves',
     tokens: [

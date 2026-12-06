@@ -330,6 +330,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     validateCustomHostname(hostname, {
       workerBaseDomain: deps.defaultWorkerDomain,
       reservedWorkerLabels: deps.reservedWorkerLabels,
+      previewDomain: deps.previewDomain,
     })
 
   /**

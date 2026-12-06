@@ -1,0 +1,326 @@
+import type { Hono } from 'hono'
+import { z } from 'zod'
+import { VrtControlError } from 'openflare-control'
+import {
+  buildEnvironmentDraft,
+  readBuildEnvironment,
+  resolveBuildEnvironment,
+  sealBuildEnvironment,
+} from '../gitBuildEnvironment.js'
+import {
+  DEFAULT_PREVIEW_TTL_SECONDS,
+  PREVIEW_LIVE_SQL,
+  PREVIEW_TOKEN_PARAM,
+  approvePreview,
+  mapPreview,
+  teardownPreviews,
+  type PreviewDeps,
+} from '../gitPreviews.js'
+import { gitWorkerScope } from './gitBuildEnvironment.js'
+import {
+  type AdminDeps,
+  cellId,
+  parse,
+  readJson,
+  readJsonOrEmpty,
+  resourceId,
+  rows,
+  teamId,
+  workerName,
+} from './context.js'
+import { actorOf } from './standaloneContainers.js'
+
+const settingsBody = z
+  .object({
+    enabled: z.boolean().optional(),
+    ttlSeconds: z.number().int().min(3600).max(7_776_000).optional(),
+    approvalLabel: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .refine(
+        (v) =>
+          ![...v].some((ch) => {
+            const code = ch.charCodeAt(0)
+            return code < 32 || code === 127
+          }),
+        'Invalid label'
+      )
+      .nullable()
+      .optional(),
+    accessMode: z.enum(['TOKEN', 'PUBLIC']).optional(),
+    allowResourceBindings: z.boolean().optional(),
+    /** Preview-only runtime variables; secret values may be omitted to keep them. */
+    environment: buildEnvironmentDraft.optional(),
+  })
+  .strict()
+
+const listQuery = z
+  .object({
+    state: z.enum(['live', 'all']).optional(),
+    limit: z
+      .string()
+      .regex(/^[0-9]{1,3}$/)
+      .optional(),
+  })
+  .strict()
+
+const approveBody = z.object({ headSha: z.string().regex(/^[0-9a-f]{40}$/) }).strict()
+const emptyBody = z.object({}).strict()
+
+function scope(c: { req: { param: (name: string) => string | undefined } }) {
+  return {
+    cell: parse(cellId, c.req.param('cellId')),
+    team: parse(teamId, c.req.param('teamId')),
+    worker: parse(workerName, c.req.param('name')),
+  }
+}
+
+/** The production Worker's git binding; previews hang off it. */
+async function bindingFor(
+  deps: AdminDeps,
+  params: { cell: string; team: string; worker: string }
+): Promise<string> {
+  const [row] = await rows(
+    deps,
+    `select b.binding_id from plane_git_repositories b
+       join plane_workers w on w.id=b.worker_id
+      where w.cluster_id=$1 and w.team_id=$2 and w.name=$3`,
+    [params.cell, params.team, params.worker]
+  )
+  if (!row) {
+    throw new VrtControlError(404, 'Git repository binding not found', 'VRT_GIT_BINDING_NOT_FOUND')
+  }
+  return String(row.binding_id)
+}
+
+function previewDepsOf(deps: AdminDeps): PreviewDeps {
+  const previewDomain = deps.previewDomain ?? deps.defaultWorkerDomain
+  return {
+    ...(previewDomain ? { previewDomain } : {}),
+    ...(deps.reservedWorkerLabels ? { reservedWorkerLabels: deps.reservedWorkerLabels } : {}),
+    secrets: deps.secrets,
+  }
+}
+
+function mapSettings(deps: AdminDeps, row: Record<string, unknown> | undefined) {
+  const environment = readBuildEnvironment(
+    deps.secrets,
+    row?.environment == null ? null : String(row.environment)
+  )
+  const previewDomain = deps.previewDomain ?? deps.defaultWorkerDomain ?? null
+  return {
+    enabled: row?.enabled === true,
+    ttlSeconds: row?.ttl_seconds == null ? DEFAULT_PREVIEW_TTL_SECONDS : Number(row.ttl_seconds),
+    approvalLabel: row?.approval_label == null ? null : String(row.approval_label),
+    accessMode: row?.access_mode === 'PUBLIC' ? 'PUBLIC' : 'TOKEN',
+    allowResourceBindings: row?.allow_resource_bindings === true,
+    environment: environment.map((i) => (i.secret ? { name: i.name, secret: true } : i)),
+    previewDomain,
+  }
+}
+
+/**
+ * Pull request preview management for one project (production Worker with a
+ * git binding). Authorization follows the surrounding `git-deploy` scope:
+ * reads need `git-deploy:read`, every mutation `git-deploy:write`.
+ */
+export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
+  const base = gitWorkerScope
+
+  app.get(`${base}/preview-settings`, async (c) => {
+    const bindingId = await bindingFor(deps, scope(c))
+    const [row] = await rows(deps, 'select * from plane_git_preview_settings where binding_id=$1', [
+      bindingId,
+    ])
+    c.header('Cache-Control', 'no-store')
+    return c.json({ data: { settings: mapSettings(deps, row) } })
+  })
+
+  app.put(`${base}/preview-settings`, async (c) => {
+    const bindingId = await bindingFor(deps, scope(c))
+    const body = parse(settingsBody, await readJson(c, 128 * 1024))
+    let teardownIds: string[] = []
+    let saved: Record<string, unknown> | undefined
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      await client.query(
+        'insert into plane_git_preview_settings (binding_id) values ($1) on conflict do nothing',
+        [bindingId]
+      )
+      const current = (
+        await client.query(
+          'select * from plane_git_preview_settings where binding_id=$1 for update',
+          [bindingId]
+        )
+      ).rows[0] as Record<string, unknown>
+      let environment = current.environment == null ? null : String(current.environment)
+      if (body.environment) {
+        const previous = readBuildEnvironment(deps.secrets, environment)
+        environment = sealBuildEnvironment(
+          deps.secrets,
+          resolveBuildEnvironment(body.environment, previous)
+        )
+      }
+      saved = (
+        await client.query(
+          `update plane_git_preview_settings
+              set enabled=coalesce($2, enabled),
+                  ttl_seconds=coalesce($3, ttl_seconds),
+                  approval_label=case when $4::boolean then $5 else approval_label end,
+                  access_mode=coalesce($6, access_mode),
+                  allow_resource_bindings=coalesce($7, allow_resource_bindings),
+                  environment=$8,
+                  updated_at=now()
+            where binding_id=$1
+            returning *`,
+          [
+            bindingId,
+            body.enabled ?? null,
+            body.ttlSeconds ?? null,
+            body.approvalLabel !== undefined,
+            body.approvalLabel ?? null,
+            body.accessMode ?? null,
+            body.allowResourceBindings ?? null,
+            environment,
+          ]
+        )
+      ).rows[0] as Record<string, unknown>
+      if (saved.enabled !== true) {
+        // Turning previews off removes every live preview of the project.
+        const marked = await client.query(
+          `update plane_git_previews
+              set status='TEARDOWN_PENDING', teardown_status='DELETED', updated_at=now()
+            where binding_id=$1 and status in ${PREVIEW_LIVE_SQL} and status<>'TEARDOWN_PENDING'
+            returning preview_id`,
+          [bindingId]
+        )
+        teardownIds = marked.rows.map((r) => String(r.preview_id))
+      }
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
+    if (teardownIds.length) await teardownPreviews(deps, teardownIds)
+    c.header('Cache-Control', 'no-store')
+    return c.json({ data: { settings: mapSettings(deps, saved), tornDown: teardownIds.length } })
+  })
+
+  app.get(`${base}/previews`, async (c) => {
+    const bindingId = await bindingFor(deps, scope(c))
+    const query = parse(listQuery, c.req.query())
+    const limit = Math.min(Math.max(Number(query.limit ?? '50'), 1), 200)
+    const list = await rows(
+      deps,
+      `select * from plane_git_previews
+        where binding_id=$1 ${query.state === 'live' ? `and status in ${PREVIEW_LIVE_SQL}` : ''}
+        order by (status in ${PREVIEW_LIVE_SQL}) desc, updated_at desc, preview_id desc
+        limit $2`,
+      [bindingId, limit]
+    )
+    return c.json({ data: { previews: list.map(mapPreview) } })
+  })
+
+  app.get(`${base}/previews/:previewId`, async (c) => {
+    const bindingId = await bindingFor(deps, scope(c))
+    const previewId = parse(resourceId, c.req.param('previewId'))
+    const [row] = await rows(
+      deps,
+      'select * from plane_git_previews where preview_id=$1 and binding_id=$2',
+      [previewId, bindingId]
+    )
+    if (!row) throw new VrtControlError(404, 'Preview not found', 'VRT_PREVIEW_NOT_FOUND')
+    return c.json({ data: { preview: mapPreview(row) } })
+  })
+
+  /**
+   * Shareable link for a protected preview. It carries the preview token (the
+   * edge exchanges it for an HttpOnly cookie and strips it before the Worker
+   * sees the request), so it is a write-scoped POST rather than part of the
+   * read surface.
+   */
+  app.post(`${base}/previews/:previewId/link`, async (c) => {
+    const bindingId = await bindingFor(deps, scope(c))
+    const previewId = parse(resourceId, c.req.param('previewId'))
+    parse(emptyBody, await readJsonOrEmpty(c, 1024))
+    const [row] = await rows(
+      deps,
+      'select * from plane_git_previews where preview_id=$1 and binding_id=$2',
+      [previewId, bindingId]
+    )
+    if (!row) throw new VrtControlError(404, 'Preview not found', 'VRT_PREVIEW_NOT_FOUND')
+    const preview = mapPreview(row)
+    let accessUrl: string | null = null
+    if (preview.status === 'ACTIVE') {
+      if (preview.accessMode === 'PUBLIC') accessUrl = preview.url
+      else if (row.access_token != null) {
+        const token = deps.secrets.decrypt(String(row.access_token))
+        accessUrl = `${preview.url}?${PREVIEW_TOKEN_PARAM}=${encodeURIComponent(token)}`
+      }
+    }
+    c.header('Cache-Control', 'no-store')
+    return c.json({ data: { preview, accessUrl } })
+  })
+
+  app.post(`${base}/previews/:previewId/approve`, async (c) => {
+    const bindingId = await bindingFor(deps, scope(c))
+    const previewId = parse(resourceId, c.req.param('previewId'))
+    const body = parse(approveBody, await readJson(c, 1024))
+    const client = await deps.pool.connect()
+    let step: Awaited<ReturnType<typeof approvePreview>>
+    try {
+      await client.query('begin')
+      step = await approvePreview(client, previewDepsOf(deps), {
+        bindingId,
+        previewId,
+        headSha: body.headSha,
+        actor: actorOf(c),
+      })
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
+    const [row] = await rows(deps, 'select * from plane_git_previews where preview_id=$1', [
+      previewId,
+    ])
+    return c.json({
+      data: {
+        outcome: step.outcome,
+        deploymentId: step.deploymentId,
+        preview: row ? mapPreview(row) : null,
+      },
+    })
+  })
+
+  app.delete(`${base}/previews/:previewId`, async (c) => {
+    const bindingId = await bindingFor(deps, scope(c))
+    const previewId = parse(resourceId, c.req.param('previewId'))
+    parse(emptyBody, await readJsonOrEmpty(c, 1024))
+    const [existing] = await rows(
+      deps,
+      'select status from plane_git_previews where preview_id=$1 and binding_id=$2',
+      [previewId, bindingId]
+    )
+    if (!existing) throw new VrtControlError(404, 'Preview not found', 'VRT_PREVIEW_NOT_FOUND')
+    await deps.pool.query(
+      `update plane_git_previews
+          set status='TEARDOWN_PENDING', teardown_status='DELETED', updated_at=now()
+        where preview_id=$1 and status in ${PREVIEW_LIVE_SQL} and status<>'TEARDOWN_PENDING'`,
+      [previewId]
+    )
+    // Retries a pending teardown too; a terminal preview is a no-op.
+    await teardownPreviews(deps, [previewId])
+    const [row] = await rows(deps, 'select * from plane_git_previews where preview_id=$1', [
+      previewId,
+    ])
+    return c.json({ data: { preview: row ? mapPreview(row) : null } })
+  })
+}

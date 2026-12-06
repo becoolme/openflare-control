@@ -17,6 +17,7 @@ import {
   parseJsonObject,
   printableHeader,
   shaHex,
+  labelNames,
   summarizePullRequest,
 } from './shared.js'
 import type { GitProvider, GitWebhookDelivery, GitWebhookEvent } from './types.js'
@@ -85,6 +86,37 @@ function parsePush(deliveryId: string, payload: unknown): GitWebhookEvent {
   }
 }
 
+function gitLabMergeRequest(payload: Record<string, unknown>, attributes: Record<string, unknown>) {
+  const action = typeof attributes.action === 'string' ? attributes.action : null
+  // An `update` carrying `oldrev` is a new push to the source branch; any
+  // other update (title, labels, assignees) is not a rebuild trigger.
+  const pushed = action === 'update' && typeof attributes.oldrev === 'string'
+  const labelChange = objectOrNull(objectOrNull(payload.changes)?.labels)
+  const previous = new Set(labelNames(labelChange?.previous))
+  const current = labelNames(labelChange?.current)
+  const source = attributes.source_project_id
+  const target = attributes.target_project_id
+  return summarizePullRequest({
+    number: attributes.iid,
+    action,
+    kind:
+      action === 'open' || action === 'reopen' || pushed
+        ? 'upsert'
+        : action === 'close' || action === 'merge'
+          ? 'close'
+          : action === 'update' && labelChange
+            ? 'label'
+            : 'other',
+    headBranch: attributes.source_branch,
+    headCommitSha: objectOrNull(attributes.last_commit)?.id,
+    baseBranch: attributes.target_branch,
+    merged: action === 'merge' || attributes.state === 'merged',
+    isFork: !(typeof source === 'number' && typeof target === 'number' && source === target),
+    labels: payload.labels ?? attributes.labels,
+    addedLabels: current.filter((name) => !previous.has(name)),
+  })
+}
+
 function parseLenient(
   deliveryId: string,
   eventType: string,
@@ -97,13 +129,7 @@ function parseLenient(
   const user = objectOrNull(payload.user)
   const pullRequest =
     eventType === 'merge_request' && attributes
-      ? summarizePullRequest({
-          number: attributes.iid,
-          action: attributes.action,
-          headBranch: attributes.source_branch,
-          headCommitSha: objectOrNull(attributes.last_commit)?.id,
-          baseBranch: attributes.target_branch,
-        })
+      ? gitLabMergeRequest(payload, attributes)
       : undefined
   return {
     provider: 'gitlab',

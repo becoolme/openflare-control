@@ -1,6 +1,6 @@
 /** Small helpers shared by every plane-side git provider implementation. */
 import { VrtControlError } from 'openflare-control'
-import type { GitPullRequestSummary } from './types.js'
+import type { GitPullRequestEventKind, GitPullRequestSummary } from './types.js'
 
 export const shaHex = /^[0-9a-f]{40}$/
 
@@ -32,6 +32,21 @@ export function parseJsonObject(rawBody: Uint8Array): Record<string, unknown> {
 const boundedString = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.length > 0 && value.length <= max ? value : null
 
+const MAX_LABELS = 50
+
+/** Bounded list of label names from `[{name}]` or `[string]` payload shapes. */
+export function labelNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const names: string[] = []
+  for (const item of value.slice(0, MAX_LABELS)) {
+    const raw =
+      typeof item === 'string' ? item : (objectOrNull(item)?.name ?? objectOrNull(item)?.title)
+    const name = boundedString(raw, 100)
+    if (name) names.push(name)
+  }
+  return names
+}
+
 /** Normalize loosely-typed pull/merge request fields into bounded values. */
 export function summarizePullRequest(input: {
   number: unknown
@@ -39,6 +54,11 @@ export function summarizePullRequest(input: {
   headBranch: unknown
   headCommitSha: unknown
   baseBranch: unknown
+  kind?: GitPullRequestEventKind
+  merged?: unknown
+  isFork?: boolean
+  labels?: unknown
+  addedLabels?: unknown
 }): GitPullRequestSummary | undefined {
   const number =
     typeof input.number === 'number' && Number.isSafeInteger(input.number) && input.number > 0
@@ -52,8 +72,13 @@ export function summarizePullRequest(input: {
   return {
     number,
     action: boundedString(input.action, 64),
+    kind: input.kind ?? 'other',
     headBranch: boundedString(input.headBranch, 255),
     headCommitSha,
     baseBranch: boundedString(input.baseBranch, 255),
+    merged: input.merged === true,
+    isFork: input.isFork ?? true,
+    labels: labelNames(input.labels),
+    addedLabels: labelNames(input.addedLabels),
   }
 }
