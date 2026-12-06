@@ -1372,6 +1372,46 @@ do $$ begin
   end if;
 end $$;
 create index if not exists plane_hostnames_container on plane_hostnames(container_id) where container_id is not null;
+
+-- Hostname release tombstones (docs/security/domain-lifecycle.md). A cell
+-- keeps serving its last accepted snapshot until it pulls the next one or
+-- the snapshot expires (24 h protocol maximum), so deleting a hostname row
+-- does not instantly remove the route everywhere. Every release of a
+-- VERIFIED (routable) claim — explicit detach, worker/container/team/cell
+-- deletion through ON DELETE CASCADE alike — is recorded here by trigger,
+-- and claimHostname refuses a directly-routable re-claim by a different team
+-- until the cooldown has passed. Claims that must prove DNS control first
+-- (CUSTOM/PENDING) are not held back. `team_id` on the claim row is the
+-- owning team at claim time; it is what survives a cascade, when the owner
+-- row itself is already gone.
+alter table plane_hostnames add column if not exists team_id text;
+update plane_hostnames h set team_id = w.team_id
+  from plane_workers w
+ where h.team_id is null and h.worker_id = w.id;
+update plane_hostnames h set team_id = ct.team_id
+  from plane_containers ct
+ where h.team_id is null and h.container_id = ct.container_id;
+create table if not exists plane_hostname_releases (
+  hostname text primary key,
+  team_id text,
+  kind text not null,
+  released_at timestamptz not null default now()
+);
+create or replace function plane_hostnames_record_release() returns trigger
+language plpgsql as $$
+begin
+  if old.status = 'VERIFIED' then
+    insert into plane_hostname_releases (hostname, team_id, kind, released_at)
+    values (old.hostname, old.team_id, old.kind, now())
+    on conflict (hostname) do update
+      set team_id = excluded.team_id, kind = excluded.kind, released_at = excluded.released_at;
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists plane_hostnames_release on plane_hostnames;
+create trigger plane_hostnames_release after delete on plane_hostnames
+  for each row execute function plane_hostnames_record_release();
 -- Private registry pull credentials (containers-unified-design §7). Team
 -- owned; `credential_ref` (`rc_<24 hex>`) is the cell-global key render-inputs
 -- publishes under `containerRegistry`, and the value containers name in

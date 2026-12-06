@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { domainToASCII } from 'node:url'
 import type { PoolClient } from 'pg'
-import { VrtControlError, type VrtStoreHostname } from 'openflare-control'
+import { SNAPSHOT_MAX_TTL_MS, VrtControlError, type VrtStoreHostname } from 'openflare-control'
 import { formatHostnameMigrationIssues, inspectHostnameMigration } from './hostnameMigration.js'
 
 /** Infrastructure labels reserved by default under the worker base domain. */
@@ -253,6 +253,50 @@ const hostnameTaken = (): VrtControlError =>
   new VrtControlError(409, 'Hostname already claimed', 'VRT_HOSTNAME_TAKEN')
 
 /**
+ * How long a released routable hostname stays reserved for the team that
+ * released it. It equals the signed-snapshot protocol maximum: a cell that
+ * never pulls the publication removing the route still stops serving it once
+ * its last snapshot expires, so after this window no cell can route the name
+ * to the old owner. See docs/security/domain-lifecycle.md.
+ */
+export const HOSTNAME_RELEASE_COOLDOWN_MS = SNAPSHOT_MAX_TTL_MS
+
+const hostnameCoolingDown = (): VrtControlError =>
+  new VrtControlError(
+    409,
+    'Hostname was recently released by another team and is reserved until every cell has dropped the old route',
+    'VRT_HOSTNAME_COOLDOWN'
+  )
+
+/**
+ * Refuse a directly-routable claim of a hostname another team released
+ * within the cooldown. The releasing team may reclaim at once — unless the
+ * claimant's team row was created after the release, i.e. a deleted team id
+ * was recreated, which is a different tenant under the same id.
+ */
+async function assertReleaseCooldownClear(
+  client: PoolClient,
+  hostname: string,
+  claimantTeam: string | null
+): Promise<void> {
+  const release = (
+    await client.query(
+      `select r.team_id,
+              (t.team_id is not null and t.created_at > r.released_at) as team_recreated
+         from plane_hostname_releases r
+         left join plane_teams t on t.team_id = r.team_id
+        where r.hostname = $1
+          and r.released_at > now() - make_interval(secs => $2)`,
+      [hostname, HOSTNAME_RELEASE_COOLDOWN_MS / 1000]
+    )
+  ).rows[0] as { team_id: string | null; team_recreated: boolean } | undefined
+  if (!release) return
+  const sameTeam =
+    claimantTeam !== null && release.team_id === claimantTeam && !release.team_recreated
+  if (!sameTeam) throw hostnameCoolingDown()
+}
+
+/**
  * Fail-closed write gate for hostname uniqueness migration state.
  *
  * The exact-match claim SELECT and the claim advisory lock only see canonical
@@ -404,15 +448,42 @@ export async function claimHostname(
     }
   }
 
+  // The owning team is resolved inside the claiming transaction (a worker
+  // created in the same transaction is visible) and stored on the row, so the
+  // release trigger still knows it after an ON DELETE CASCADE.
+  const claimantTeam =
+    ((
+      await client.query(
+        `select coalesce(
+           (select team_id from plane_workers where id=$1),
+           (select team_id from plane_containers where container_id=$2)
+         ) as team_id`,
+        [ownerWorker, ownerContainer]
+      )
+    ).rows[0]?.team_id as string | null | undefined) ?? null
+  // A claim that routes without a DNS proof must not take over a name another
+  // team released while some cell may still serve the old snapshot. A
+  // PENDING custom claim is fine: it routes only after TXT verification.
+  if (status === 'VERIFIED') await assertReleaseCooldownClear(client, hostname, claimantTeam)
+
   const id = randomUUID()
   try {
     const inserted = (
       await client.query(
         `insert into plane_hostnames
-           (id, hostname, worker_id, container_id, container_port, status, kind)
-         values ($1,$2,$3,$4,$5,$6,$7)
+           (id, hostname, worker_id, container_id, container_port, status, kind, team_id)
+         values ($1,$2,$3,$4,$5,$6,$7,$8)
          returning id, hostname, status, kind`,
-        [id, hostname, ownerWorker, ownerContainer, input.containerPort ?? null, status, kind]
+        [
+          id,
+          hostname,
+          ownerWorker,
+          ownerContainer,
+          input.containerPort ?? null,
+          status,
+          kind,
+          claimantTeam,
+        ]
       )
     ).rows[0] as {
       id: string

@@ -456,6 +456,13 @@ test(
     assert.deepEqual(materializer.profiles, ['tls'])
     assert.equal(materializer.environment?.VRT_CELL_ID, 'fixture-cell')
     assert.equal(materializer.environment?.TRAEFIK_DYNAMIC_DIR, '/dynamic-out')
+    // A failed route render must surface as unhealthy, not pass silently.
+    const marker = materializer.environment?.TLS_MATERIALIZER_FAILURE_FILE
+    assert.equal(marker, '/tmp/openflare-tls-materializer.failed')
+    assert.ok(
+      materializer.healthcheck?.test?.join(' ').includes(`test ! -e ${marker}`),
+      'tls-materializer healthcheck must fail while the render-failure marker exists'
+    )
   }
 )
 
