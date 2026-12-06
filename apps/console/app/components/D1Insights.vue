@@ -217,7 +217,8 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
     </template>
     <div v-else-if="meta" class="ins-empty">
       Query Insights is disabled for this database. Enabling it authorizes literal-free shape
-      capture through signed desired state; it never captures past traffic.
+      capture through signed desired state; it never captures past traffic. Shapes can still reveal
+      table and column names and are stored in the control plane for up to 8 days.
     </div>
   </section>
 </template>
