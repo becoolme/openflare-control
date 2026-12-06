@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — 0.10.2: Containers reconcile and updater repair hotfix
+
+- **Fix Containers-enabled upgrade reconcile.** Intentional escaped shell parameter expansion in the Containers egress-interceptor command is no longer misclassified as unresolved Compose interpolation, allowing forward reconcile and rollback validation to proceed.
+- **Add `install.sh --repair-updater`.** The release-packaged installer can now repair only the updater container from outside a broken updater: it reads the existing installation env, preserves Containers/Standalone overlay selection, refuses active updater jobs, verifies the updater image against release digest evidence, recreates only updater, and waits for health without editing the checkout or authoritative image pin.
+
 ## 2026-12-05 — 0.10.1: Containers updater bootstrap hotfix
 
 - **Fix the Containers overlay updater bootstrap deadlock.** Updaters now activate overlay-implied Compose profiles during service discovery and profile-independent compose queries, so Containers-enabled all-in-one installations pass preflight instead of failing with `vrt-host` depending on an undefined `vrt-container-agent`. Scale-to-zero and edge-mode compose operations use the same overlay-aware profile set.
