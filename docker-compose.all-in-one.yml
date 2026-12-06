@@ -86,6 +86,7 @@ services:
       # charset is RFC 3986 unreserved, so it embeds without percent-encoding.
       DATABASE_URL: 'postgresql://of:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/of_plane'
       PLANE_ASSET_DIR: /data/assets
+      PLANE_BROWSER_ARTIFACT_DIR: /data/browser-artifacts
       # SQLite metrics store. Deliberately not part of the backup set: it is
       # derived, high-churn telemetry (backup-runner mounts only bundles and
       # assets), and it rebuilds from fresh cell reports after a restore.
@@ -130,6 +131,7 @@ services:
       # node-writable. Without it the default ./data/assets resolves under
       # root-owned /app and every asset upload fails with EACCES.
       - 'plane-assets:/data/assets'
+      - 'plane-browser-artifacts:/data/browser-artifacts'
       - 'plane-metrics:/var/lib/openflare/plane-metrics'
       # Backup artifacts are written by backup-runner; the plane only streams
       # them for GET /api/v1/backups/:id/download, so it reads the same volume
@@ -982,6 +984,7 @@ volumes:
   plane-db:
   plane-bundles:
   plane-assets:
+  plane-browser-artifacts:
   plane-metrics:
   cell-run:
   cell-config:

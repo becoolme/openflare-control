@@ -8,6 +8,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { renewCellPublicationIfDue } from 'openflare-control'
 import { DirAssetStore } from './assetStore.js'
+import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
@@ -267,6 +268,21 @@ if (
   throw new Error('PLANE_GIT_RUNNER_LEASE_MS must be an integer between 30000 and 21600000')
 }
 const assetStore = new DirAssetStore(env('PLANE_ASSET_DIR', './data/assets'))
+const browserRunArtifactStore = new DirBrowserRunArtifactStore(
+  env('PLANE_BROWSER_ARTIFACT_DIR', './data/browser-artifacts')
+)
+const browserRunArtifactMaxBytes = Number(
+  process.env.PLANE_BROWSER_ARTIFACT_MAX_BYTES ?? 8 * 1024 * 1024
+)
+if (
+  !Number.isSafeInteger(browserRunArtifactMaxBytes) ||
+  browserRunArtifactMaxBytes < 1024 * 1024 ||
+  browserRunArtifactMaxBytes > 16 * 1024 * 1024
+) {
+  throw new Error(
+    'PLANE_BROWSER_ARTIFACT_MAX_BYTES must be an integer between 1048576 and 16777216'
+  )
+}
 const secretsKey = requireEnvSecret('PLANE_SECRETS_KEY')
 if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
@@ -296,6 +312,8 @@ const app = createApp({
   // PLANE_SIGNING_SECRET must never make stored secrets unreadable.
   secrets: createSecretsCipher(secretsKey),
   assetStore,
+  browserRunArtifactStore,
+  browserRunArtifactMaxBytes,
   maxBundleBytes,
   retention,
   // Optional integration: GITHUB_WEBHOOK_SECRET_FILE is preferred by
@@ -360,9 +378,11 @@ const hostSampler =
 
 if (retention.sweepMs > 0) {
   const timer = setInterval(() => {
-    void pruneRetention(pool, store, retention, assetStore).catch((error) => {
-      console.error('[openflare-plane] retention sweep failed:', error)
-    })
+    void pruneRetention(pool, store, retention, assetStore, browserRunArtifactStore).catch(
+      (error) => {
+        console.error('[openflare-plane] retention sweep failed:', error)
+      }
+    )
   }, retention.sweepMs)
   timer.unref()
 }

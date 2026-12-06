@@ -742,6 +742,21 @@ create table if not exists plane_cell_ops (
 );
 create index if not exists plane_cell_ops_status_created on plane_cell_ops (status, created_at);
 
+-- Browser Run quick-action output bytes live outside result jsonb. Metadata
+-- is op-scoped and cascades with the op row; the byte object lifecycle is the
+-- artifact store's prune scan, keyed by (cell, op, sha256).
+create table if not exists plane_browser_run_artifacts (
+  op_id text primary key references plane_cell_ops(id) on delete cascade,
+  cell_id text not null,
+  worker_id text not null,
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  bytes bigint not null check (bytes >= 0),
+  content_type text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_browser_run_artifacts_cell
+  on plane_browser_run_artifacts (cell_id, created_at);
+
 create table if not exists plane_d1_databases (
   database_id text primary key,
   team_id text not null,

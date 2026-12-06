@@ -15,6 +15,7 @@ import type { Pool } from 'pg'
 import type { OfControlStore } from 'openflare-control'
 import type { AssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
+import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
 
 export interface RetentionConfig {
   logRetentionDays: number
@@ -81,6 +82,7 @@ export interface RetentionReport {
   metricsDeleted: number
   assetManifestsDeleted: number
   assetObjectsDeleted: number
+  browserArtifactsDeleted: number
   publicationsDeleted: number
   publicationsTruncated: boolean
   auditEventsDeleted: number
@@ -140,7 +142,8 @@ export async function pruneRetention(
   pool: Pool,
   store: OfControlStore,
   cfg: RetentionConfig,
-  assets?: AssetStore
+  assets?: AssetStore,
+  browserArtifacts?: BrowserRunArtifactStore
 ): Promise<RetentionReport> {
   await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
   // OAuth rows are useful audit state after expiry/revocation, but the sealed
@@ -236,6 +239,9 @@ export async function pruneRetention(
   const assetsResult = assets
     ? await pruneAssets(pool, assets, cfg.assetRetentionDays)
     : { manifestsDeleted: 0, objectsDeleted: 0 }
+  const browserArtifactsDeleted = browserArtifacts
+    ? await pruneBrowserRunArtifacts(pool, browserArtifacts)
+    : 0
   return {
     logsDeleted,
     gitStageLogsDeleted,
@@ -248,6 +254,7 @@ export async function pruneRetention(
     resourceHistoryDeleted: 0,
     assetManifestsDeleted: assetsResult.manifestsDeleted,
     assetObjectsDeleted: assetsResult.objectsDeleted,
+    browserArtifactsDeleted,
     publicationsDeleted: publications.deletedRows,
     publicationsTruncated: publications.truncated,
     auditEventsDeleted,

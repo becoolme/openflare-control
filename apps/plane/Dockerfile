@@ -35,10 +35,11 @@ COPY --from=build /deploy/node_modules ./node_modules
 # dist is gitignored so `pnpm deploy` will not copy it — take it from the
 # build stage (schema.sql is already inside via the package build script).
 COPY --from=build /src/apps/plane/dist ./dist
-# The default bundle volume is initialized from this directory; root-owned
-# `/data` would make every bundle PUT fail with EACCES for the `node` user.
-# Same for the sqlite metrics volume (PLANE_METRICS_DIR default).
-RUN mkdir -p /data/bundles /data/assets /var/lib/openflare/plane-metrics \
+# The default bundle/asset/browser-artifact volumes are initialized from these
+# directories; a missing image-side mount point would be created root-owned and
+# writes would fail with EACCES for the `node` user. Same for the sqlite
+# metrics volume (PLANE_METRICS_DIR default).
+RUN mkdir -p /data/bundles /data/assets /data/browser-artifacts /var/lib/openflare/plane-metrics \
   && chown -R node:node /data /var/lib/openflare
 USER node
 EXPOSE 8787

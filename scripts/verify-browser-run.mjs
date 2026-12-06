@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
 
 /**
@@ -141,6 +142,27 @@ function pixel(png, x, y) {
     png.pixels[at + 1],
     png.pixels[at + 2],
     png.channels === 4 ? png.pixels[at + 3] : 255,
+  ]
+}
+
+function xorshiftSequence(index) {
+  let state = 0x6d2b79f5
+  for (let i = 0; i <= index; i++) {
+    state ^= state << 13
+    state ^= state >>> 17
+    state ^= state << 5
+    state >>>= 0
+  }
+  return state
+}
+
+function expectedNoisePixel(x, y) {
+  const at = (y * 768 + x) * 3
+  return [
+    xorshiftSequence(at) & 0xff,
+    xorshiftSequence(at + 1) & 0xff,
+    xorshiftSequence(at + 2) & 0xff,
+    255,
   ]
 }
 
@@ -325,6 +347,56 @@ export async function verifyBrowserRun({ api, waitFor, ingress, cell, team, name
   assert.deepEqual(pixel(png, 320, 240), [0, 0, 255, 255], 'blue rectangle pixel')
   assert.deepEqual(pixel(png, 112, 24), [0, 0, 0, 255], 'black background pixel')
 
+  // Large-result proof: a 768x768 canvas of deterministic high-entropy pixels
+  // cannot compress below the inline journal budget, while remaining below the
+  // artifact cap. The op result must therefore be a truthful reference, and
+  // the authorized artifact endpoint must return exactly the digest-identified
+  // PNG bytes. Pixel samples still prove real rasterization; byte identity is
+  // proven by sha256 rather than by trusting the reference metadata.
+  const noiseScript =
+    'const c=document.createElement("canvas");c.width=c.height=768;' +
+    'document.body.appendChild(c);const g=c.getContext("2d");' +
+    'const im=g.createImageData(768,768);let s=0x6d2b79f5;' +
+    'for(let i=0;i<im.data.length;i+=4){' +
+    'for(let j=0;j<3;j++){s^=s<<13;s^=s>>>17;s^=s<<5;s>>>=0;im.data[i+j]=s&255}' +
+    'im.data[i+3]=255}g.putImageData(im,0,0)'
+  const largeHtml = htmlDocument('<script>' + noiseScript + '</script>')
+  const largeRun = await quickAction('screenshot', {
+    html: largeHtml,
+    viewport: { width: 768, height: 768 },
+    timeout: 25000,
+    screenshotOptions: { type: 'png' },
+  })
+  const large = largeRun.result
+  assert.equal(large.contentType, 'image/png')
+  assert.equal(large.encoding, 'artifact')
+  assert.equal(large.body, undefined, 'large output must not be journaled inline')
+  assert.equal(large.bodyRef?.kind, 'plane-browser-run-artifact')
+  assert.equal(large.bodyRef?.opId, largeRun.opId)
+  assert.ok(large.bodyBytes > 1024 * 1024, 'noise PNG must exceed the inline budget')
+  assert.match(large.bodySha256 ?? '', /^[0-9a-f]{64}$/)
+  const artifactResponse = await api(
+    'GET',
+    browserRun + '/runs/' + largeRun.opId + '/artifact',
+    undefined,
+    true
+  )
+  assert.equal(artifactResponse.status, 200)
+  const artifactBytes = Buffer.from(artifactResponse.rawBytes ?? artifactResponse.body)
+  assert.equal(artifactBytes.length, large.bodyBytes)
+  assert.equal(createHash('sha256').update(artifactBytes).digest('hex'), large.bodySha256)
+  const largePng = decodePng(artifactBytes)
+  assert.equal(largePng.width, 768)
+  assert.equal(largePng.height, 768)
+  for (const [x, y] of [
+    [0, 0],
+    [17, 19],
+    [383, 384],
+    [767, 767],
+  ]) {
+    assert.deepEqual(pixel(largePng, x, y), expectedNoisePixel(x, y), `noise pixel ${x},${y}`)
+  }
+
   // The management inventory intentionally summarizes rather than exfiltrates
   // bodies. Check the same terminal rows through that surface too: this is
   // what the console renders after the quick action completes.
@@ -333,6 +405,7 @@ export async function verifyBrowserRun({ api, waitFor, ingress, cell, team, name
   for (const expected of [
     { opId: contentRun.opId, action: 'content', encoding: 'utf8' },
     { opId: screenshotRun.opId, action: 'screenshot', encoding: 'base64' },
+    { opId: largeRun.opId, action: 'screenshot', encoding: 'artifact' },
   ]) {
     const run = inventory.runs.find((candidate) => candidate.id === expected.opId)
     assert.ok(run, expected.action + ' run missing from inventory')

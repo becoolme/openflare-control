@@ -53,9 +53,11 @@ const api = async (method, path, body, raw = false) => {
     headers,
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   })
-  const text = await res.text()
+  const rawBytes = Buffer.from(await res.arrayBuffer())
+  const text = rawBytes.toString()
   return {
     status: res.status,
+    rawBytes,
     body: (res.headers.get('content-type') ?? '').includes('json')
       ? JSON.parse(text || 'null')
       : text,

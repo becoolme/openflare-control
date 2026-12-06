@@ -324,6 +324,7 @@ async function main() {
     PLANE_SECRETS_KEY: SECRETS_KEY,
     PLANE_BUNDLE_DIR: bundleDir,
     PLANE_ASSET_DIR: assetDir,
+    PLANE_BROWSER_ARTIFACT_DIR: join(root, 'browser-artifacts'),
     // The default (/var/lib/openflare/plane-metrics) only exists in the image.
     PLANE_METRICS_DIR: join(root, 'plane-metrics'),
     PLANE_DEFAULT_WORKER_DOMAIN: workerDomain,

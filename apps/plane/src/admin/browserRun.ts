@@ -10,6 +10,10 @@ import {
 } from './browserRunner.js'
 import { requireApiKeyOp } from './apiKeys.js'
 import {
+  browserRunArtifactRef,
+  DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES,
+} from '../browserRunArtifacts.js'
+import {
   type AdminDeps,
   claimHostname,
   key,
@@ -469,6 +473,9 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
             contentType?: string
             encoding?: string
             body?: string
+            bodyBytes?: number
+            bodySha256?: string
+            bodyRef?: unknown
           } | null
           return {
             id: String(row.id),
@@ -486,7 +493,15 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
                   contentType: result.contentType ?? null,
                   encoding: result.encoding ?? null,
                   bytes:
-                    typeof result.body === 'string' ? Buffer.byteLength(result.body, 'utf8') : 0,
+                    typeof result.bodyBytes === 'number'
+                      ? result.bodyBytes
+                      : typeof result.body === 'string'
+                        ? result.encoding === 'base64'
+                          ? Buffer.from(result.body, 'base64').byteLength
+                          : Buffer.byteLength(result.body, 'utf8')
+                        : 0,
+                  sha256: typeof result.bodySha256 === 'string' ? result.bodySha256 : null,
+                  artifact: Boolean(result.bodyRef),
                 }
               : null,
             error: row.error ?? null,
@@ -494,6 +509,77 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
             expiresAt: row.expires_at,
           }
         }),
+      },
+    })
+  })
+
+  /** Explicitly resolve a digest-checked artifact reference. Inline results
+   * remain in the op JSON; this endpoint is only for the side-channel form.
+   * Responses are attachments so captured HTML can never execute as same-origin
+   * management-console content. */
+  app.get('/api/v1/cells/:cellId/teams/:teamId/browser-run/runs/:opId/artifact', async (c) => {
+    const cell = c.req.param('cellId')
+    const team = parse(teamId, c.req.param('teamId'))
+    const opId = parse(z.string().uuid(), c.req.param('opId'))
+    await requireTeam(deps, team)
+    const store = deps.browserRunArtifactStore
+    if (!store) {
+      throw new OfControlError(503, 'Browser Run artifact store is not configured')
+    }
+    const id = workerId(team, BROWSER_RUN_RUNNER_NAME)
+    const [row] = await rows(
+      deps,
+      `select o.status, o.payload, o.result, a.sha256, a.bytes, a.content_type
+           from plane_cell_ops o
+           left join plane_browser_run_artifacts a on a.op_id=o.id
+          where o.cell_id=$1 and o.id=$2 and o.worker_id=$3 and o.kind='BROWSER_RUN'`,
+      [cell, opId, id]
+    )
+    if (!row) throw new OfControlError(404, 'Browser Run op not found', 'OF_OP_NOT_FOUND')
+    if (row.status !== 'DONE') {
+      throw new OfControlError(409, 'Browser Run op is not complete')
+    }
+    const ref = browserRunArtifactRef(
+      row.result,
+      opId,
+      (row.payload as { action?: unknown } | null)?.action,
+      deps.browserRunArtifactMaxBytes ?? DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES
+    )
+    if (ref === 'none') {
+      throw new OfControlError(409, 'Browser Run result is inline, not an artifact')
+    }
+    if (
+      ref === 'invalid' ||
+      !row.sha256 ||
+      row.sha256 !== ref.sha256 ||
+      Number(row.bytes) !== ref.bytes ||
+      row.content_type !== ref.contentType
+    ) {
+      throw new OfControlError(409, 'Browser Run artifact metadata is inconsistent')
+    }
+    const bytes = await store.get(cell, opId, ref.sha256)
+    if (!bytes || bytes.byteLength !== ref.bytes || sha256(bytes) !== ref.sha256) {
+      throw new OfControlError(
+        410,
+        'Browser Run artifact bytes are missing or corrupt',
+        'OF_BROWSER_ARTIFACT_MISSING'
+      )
+    }
+    const ext =
+      ref.contentType === 'application/pdf'
+        ? 'pdf'
+        : ref.contentType === 'image/jpeg'
+          ? 'jpg'
+          : ref.contentType === 'image/png'
+            ? 'png'
+            : 'html'
+    return new Response(Buffer.from(bytes), {
+      headers: {
+        'content-type': ref.contentType,
+        'content-length': String(ref.bytes),
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-disposition': `attachment; filename="browser-run-${opId}.${ext}"`,
       },
     })
   })

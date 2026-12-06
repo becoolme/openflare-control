@@ -332,7 +332,13 @@ export interface BrowserRunListItem {
   runner: string
   host: string | null
   input: { type: 'url'; url: string } | { type: 'html'; bytes: number } | null
-  result: { contentType: string | null; encoding: string | null; bytes: number } | null
+  result: {
+    contentType: string | null
+    encoding: string | null
+    bytes: number
+    sha256?: string | null
+    artifact?: boolean
+  } | null
   error: string | null
   createdAt: string
   expiresAt: string | null
@@ -344,6 +350,9 @@ export interface BrowserRunQuickActionResult {
   contentType?: string
   encoding?: string
   body?: string
+  bodyBytes?: number
+  bodySha256?: string
+  bodyRef?: { kind?: string; opId?: string }
 }
 
 export interface WorkerMetricsInfo {
@@ -928,6 +937,17 @@ export function apiProvisionBrowserRunRunner(cell: string, teamId: string) {
 export function apiListBrowserRuns(cell: string, teamId: string) {
   return consoleApi<{ scope: string; runs: BrowserRunListItem[] }>(
     `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/browser-run/runs`
+  )
+}
+
+export async function apiDownloadBrowserRunArtifact(
+  cell: string,
+  teamId: string,
+  opId: string
+): Promise<Blob> {
+  return await $fetch<Blob>(
+    `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/browser-run/runs/${enc(opId)}/artifact`,
+    { responseType: 'blob' }
   )
 }
 

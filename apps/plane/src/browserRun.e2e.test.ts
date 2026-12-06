@@ -14,6 +14,12 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import {
+  BROWSER_RUN_ARTIFACT_BYTES_HEADER,
+  BROWSER_RUN_ARTIFACT_CONTENT_TYPE_HEADER,
+  BROWSER_RUN_ARTIFACT_SHA256_HEADER,
+  MemoryBrowserRunArtifactStore,
+} from './browserRunArtifacts.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -48,6 +54,7 @@ maybe('browser-run management API', () => {
   let pool: Pool
   let store: ReturnType<typeof createPlaneStore>
   let app: ReturnType<typeof createApp>
+  let artifactStore: MemoryBrowserRunArtifactStore
   const suffix = Math.random().toString(16).slice(2, 10)
   const cell = `br-${suffix}`
   const team = `team-${suffix}`
@@ -60,6 +67,7 @@ maybe('browser-run management API', () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     store = createPlaneStore(pool)
+    artifactStore = new MemoryBrowserRunArtifactStore()
     app = createApp({
       metrics: testMetricsStore(),
       store,
@@ -68,6 +76,7 @@ maybe('browser-run management API', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('browser-run-signing-secret-0123456789abcdef'),
       secrets: createSecretsCipher('browser-run-secrets-key-0001'),
+      browserRunArtifactStore: artifactStore,
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
@@ -280,6 +289,103 @@ maybe('browser-run management API', () => {
       result: { contentType: 'text/html', encoding: 'utf8' },
     })
     expect(JSON.stringify(runs.body.data.runs[0])).not.toContain('<h1>Hello</h1>')
+  })
+
+  it('stores large outputs as digest-checked artifacts and serves only authorized references', async () => {
+    const keyCreated = await call('POST', '/api/v1/api-keys', {
+      label: 'browser artifact writer',
+      scopes: ['browser-run:write'],
+    })
+    const readKeyCreated = await call('POST', '/api/v1/api-keys', {
+      label: 'browser artifact reader',
+      scopes: ['browser-run:read'],
+    })
+    expect(keyCreated.status).toBe(201)
+    expect(readKeyCreated.status).toBe(201)
+    const scoped = {
+      authorization: `Bearer ${keyCreated.body.data.key.token}`,
+      'content-type': 'application/json',
+    }
+    const readScoped = {
+      authorization: `Bearer ${readKeyCreated.body.data.key.token}`,
+      'content-type': 'application/json',
+    }
+    const started = await call(
+      'POST',
+      `${base}/teams/${team}/browser-run/quick-actions/screenshot`,
+      { input: { html: '<h1>large</h1>' } },
+      scoped
+    )
+    expect(started.status, JSON.stringify(started.body)).toBe(202)
+    const opId = started.body.data.opId
+    const [op] = await pool
+      .query('select * from plane_cell_ops where id=$1', [opId])
+      .then((r) => r.rows)
+    const bytes = Uint8Array.from({ length: 4096 }, (_, i) => (i * 31) % 251)
+    const digest = sha256(bytes)
+    const uploadHeaders = {
+      authorization: `Bearer ${TOKEN}`,
+      [BROWSER_RUN_ARTIFACT_SHA256_HEADER]: digest,
+      [BROWSER_RUN_ARTIFACT_BYTES_HEADER]: String(bytes.byteLength),
+      [BROWSER_RUN_ARTIFACT_CONTENT_TYPE_HEADER]: 'image/png',
+    }
+    const upload = await app.request(
+      `/api/internal/clusters/${cell}/of/browser-run-artifacts/${opId}`,
+      { method: 'PUT', headers: uploadHeaders, body: bytes }
+    )
+    expect(upload.status, await upload.text()).toBe(200)
+
+    const badDigestUpload = await app.request(
+      `/api/internal/clusters/${cell}/of/browser-run-artifacts/${opId}`,
+      {
+        method: 'PUT',
+        headers: { ...uploadHeaders, [BROWSER_RUN_ARTIFACT_SHA256_HEADER]: '0'.repeat(64) },
+        body: bytes,
+      }
+    )
+    expect(badDigestUpload.status).toBe(400)
+
+    const reference = {
+      ok: true,
+      action: 'screenshot',
+      contentType: 'image/png',
+      encoding: 'artifact',
+      bodyBytes: bytes.byteLength,
+      bodySha256: digest,
+      bodyRef: { kind: 'plane-browser-run-artifact', opId },
+    }
+    const ack = await app.request(`/api/internal/clusters/${cell}/of/cell-ops/ack`, {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ acks: [{ seq: Number(op.seq), status: 'DONE', result: reference }] }),
+    })
+    expect(ack.status).toBe(200)
+    const [stored] = await pool
+      .query('select result from plane_cell_ops where id=$1', [opId])
+      .then((r) => r.rows)
+    expect(stored.result).toMatchObject({ encoding: 'artifact', bodyBytes: bytes.byteLength })
+    expect(stored.result.body).toBeUndefined()
+
+    const downloaded = await app.request(
+      `${base}/teams/${team}/browser-run/runs/${opId}/artifact`,
+      { headers: readScoped }
+    )
+    expect(downloaded.status).toBe(200)
+    expect(downloaded.headers.get('content-type')).toBe('image/png')
+    expect(downloaded.headers.get('cache-control')).toBe('no-store')
+    expect(downloaded.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(downloaded.headers.get('content-disposition')).toContain('attachment')
+    expect(new Uint8Array(await downloaded.arrayBuffer())).toEqual(bytes)
+
+    const runs = await call('GET', `${base}/teams/${team}/browser-run/runs`)
+    const item = runs.body.data.runs.find((run: any) => run.id === opId)
+    expect(item.result).toMatchObject({
+      encoding: 'artifact',
+      bytes: bytes.byteLength,
+      sha256: digest,
+      artifact: true,
+    })
+    expect(JSON.stringify(item)).not.toContain(Buffer.from(bytes).toString('base64'))
   })
 
   it('rejects multiple browser bindings and fails closed without the browser capability', async () => {

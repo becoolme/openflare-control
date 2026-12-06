@@ -43,6 +43,10 @@ export interface AdminDeps {
   assetStore?: import('../assetStore.js').AssetStore
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** Plane-private quick-action artifact bytes (large browser-run results). */
+  browserRunArtifactStore?: import('../browserRunArtifacts.js').BrowserRunArtifactStore
+  /** Decoded-byte cap for one browser-run artifact. */
+  browserRunArtifactMaxBytes?: number
   /** Honor X-Forwarded-For for audit source addresses (PLANE_TRUST_PROXY=1).
       Only safe when every request reaches the plane through a proxy that
       overwrites the header. */

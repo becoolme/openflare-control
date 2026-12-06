@@ -14,11 +14,13 @@ import { quickActionErrorGuidance } from '~/utils/browserRun'
 const provisionRunner = vi.fn()
 const runQuickAction = vi.fn()
 const waitForOp = vi.fn()
+const downloadArtifact = vi.fn()
 
 beforeEach(() => {
   provisionRunner.mockReset()
   runQuickAction.mockReset()
   waitForOp.mockReset()
+  downloadArtifact.mockReset()
   for (const [name, value] of Object.entries({
     ref,
     useAction,
@@ -26,6 +28,7 @@ beforeEach(() => {
     ConsoleApiError,
     apiProvisionBrowserRunRunner: provisionRunner,
     apiRunBrowserQuickAction: runQuickAction,
+    apiDownloadBrowserRunArtifact: downloadArtifact,
     waitForOp,
   }))
     vi.stubGlobal(name, value)
@@ -222,6 +225,36 @@ describe('BrowserRunQuickActions results', () => {
     expect(html).toContain('chl-string')
     /* The textual content survives intact inside the highlighted output. */
     expect(code.text()).toContain('<html><body><h1 class="t">Hello</h1></body></html>')
+  })
+
+  it('downloads an artifact screenshot and renders it through the existing image path', async () => {
+    downloadArtifact.mockResolvedValue(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }))
+    runQuickAction.mockResolvedValue({ opId: 'op-artifact', channel: 'cell', action: 'screenshot' })
+    waitForOp.mockResolvedValue({
+      id: 'op-artifact',
+      status: 'DONE',
+      result: {
+        ok: true,
+        action: 'screenshot',
+        contentType: 'image/png',
+        encoding: 'artifact',
+        bodyBytes: 3,
+        bodySha256: 'a'.repeat(64),
+        bodyRef: { kind: 'plane-browser-run-artifact', opId: 'op-artifact' },
+      },
+    })
+    const w = mountSection({ supported: true, runnerReady: true })
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    // FileReader completion is task-based rather than promise-based in some
+    // DOM implementations; wait for the rehydrated render instead of timing it.
+    await vi.waitFor(() => {
+      expect(w.find('img[alt="Browser Run screenshot"]').exists()).toBe(true)
+    })
+    expect(downloadArtifact).toHaveBeenCalledWith('cell-1', 'team-1', 'op-artifact')
+    const img = w.find('img[alt="Browser Run screenshot"]')
+    expect(img.attributes('src')).toBe('data:image/png;base64,AQID')
+    expect(w.text()).not.toContain('artifact decode failed')
   })
 
   it('surfaces runner op failures with their own error text', async () => {
