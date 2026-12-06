@@ -646,6 +646,43 @@ test('release-images.yml publishes the installer asset contract after the images
   )
 })
 
+test('release publication is blocked by release-quality checks and green main CI', () => {
+  const security = parseYaml(
+    readFileSync(join(root, '.github', 'workflows', 'release-security.yml'), 'utf8')
+  )
+  const quality = security.jobs.quality
+  assert.ok(quality, 'release security workflow must include the quality gate')
+  const qualitySteps = quality.steps.map((step) => step.run ?? '').join('\n')
+  for (const command of [
+    'pnpm lint',
+    'pnpm format:check',
+    'pnpm check:version',
+    'pnpm run typecheck',
+    'pnpm run check:package',
+    'pnpm run check:sanitized',
+  ]) {
+    assert.ok(qualitySteps.includes(command), `release quality gate is missing ${command}`)
+  }
+
+  const images = parseYaml(
+    readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  )
+  assert.equal(images.jobs.security.uses, './.github/workflows/release-security.yml')
+  assert.equal(
+    images.jobs.prepare.needs,
+    'security',
+    'release coordinate resolution must wait for quality/security'
+  )
+
+  const cutRelease = readFileSync(join(root, 'scripts', 'cut-release.mjs'), 'utf8')
+  assert.match(cutRelease, /--workflow[\s\S]*ci\.yml/, 'cut-release must query the CI workflow')
+  assert.match(
+    cutRelease,
+    /completed successful CI push run/,
+    'cut-release must refuse to tag before the exact main commit is CI-green'
+  )
+})
+
 test('ci still runs the script test suite that includes this file', () => {
   const ci = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8')
   assert.match(ci, /node --test scripts\/test\/\*\.test\.mjs/)

@@ -150,12 +150,15 @@ deadline-passed ops that can never be dispatched) so the action is observable.
    node scripts/cut-release.mjs vX.Y.Z --verify # after the publish workflow finishes
    ```
 
-   The script refuses to tag unless main is clean and synced, the tag is a
-   strict newer semver, the control version and CHANGELOG document it, and
-   every compose service defaults to it. It also refuses when the installer
+   The script refuses to tag unless main is clean and synced, the exact HEAD
+   commit already has a completed successful main-branch CI push run, the tag
+   is a strict newer semver, the control version and CHANGELOG document it,
+   and every compose service defaults to it. It also refuses when the installer
    cannot be packaged for the tag or when the release workflow no longer
    publishes installer assets. The pushed tag triggers
-   `Release images`, publishing every `openflare-*` release-train image
+   `Release images`, whose reusable security workflow first reruns the
+   release-quality checks and the security matrix before release coordinates
+   are resolved, then publishes every `openflare-*` release-train image
    under that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
    Once the images are out, the workflow's `release-assets` job publishes the
    self-contained `install.sh`, `install.sh.sha256` and `image-digests.txt`

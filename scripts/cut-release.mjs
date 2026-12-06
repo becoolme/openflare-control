@@ -44,6 +44,7 @@ const fail = (msg) => {
 }
 const ok = (msg) => console.log(`release: ok — ${msg}`)
 const git = (args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
+const gh = (args) => execFileSync('gh', args, { encoding: 'utf8' }).trim()
 
 const args = process.argv.slice(2)
 const tag = args.find((a) => a.startsWith('v'))
@@ -148,6 +149,49 @@ const [ahead, behind] = git(['rev-list', '--left-right', '--count', 'origin/main
   .map(Number)
 if (ahead || behind) fail(`main is not in sync with origin/main (${ahead} ahead, ${behind} behind)`)
 ok('on main, clean, in sync with origin')
+
+// The release workflow has its own quality gate, but tagging must never race
+// or bypass the main-branch validation of the exact commit being released.
+// Require a completed successful push run of the whole CI workflow for HEAD;
+// quality is part of that workflow, so this covers lint/format/typecheck plus
+// the downstream control/plane/image/e2e lanes rather than trusting procedure.
+const headSha = git(['rev-parse', 'HEAD'])
+let ciRuns
+try {
+  ciRuns = JSON.parse(
+    gh([
+      'run',
+      'list',
+      '--workflow',
+      'ci.yml',
+      '--branch',
+      'main',
+      '--commit',
+      headSha,
+      '--limit',
+      '10',
+      '--json',
+      'databaseId,event,status,conclusion,headSha',
+    ]) || '[]'
+  )
+} catch (error) {
+  fail(
+    `cannot verify main CI for ${headSha}: ${error instanceof Error ? error.message : String(error)}; authenticate gh and retry — refusing to tag`
+  )
+}
+const greenCi = ciRuns.find(
+  (run) =>
+    run.event === 'push' &&
+    run.status === 'completed' &&
+    run.conclusion === 'success' &&
+    run.headSha === headSha
+)
+if (!greenCi) {
+  fail(
+    `main commit ${headSha} has no completed successful CI push run — wait for CI or fix it before tagging`
+  )
+}
+ok(`main commit CI is green (run ${greenCi.databaseId})`)
 
 if (git(['tag', '-l', tag])) fail(`tag ${tag} already exists locally`)
 if (git(['ls-remote', '--tags', 'origin', tag])) fail(`tag ${tag} already exists on origin`)
