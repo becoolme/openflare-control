@@ -568,9 +568,40 @@ test('release-images.yml publishes the installer asset contract after the images
   assert.ok(gate.run.includes('-rc\\.('), 'strict rc tag recognition missing')
   assert.match(gate.run, /installer assets remain stable-channel-only/)
 
-  // the sha256 asset is the transport/TOFU contract — and the workflow must
-  // not claim more supply-chain proof than exists
-  assert.ok(!/cosign/i.test(source), 'workflow must not claim cosign support')
+  // The sigstore signature contract: both evidence assets are keyless-signed
+  // with the release workflow's GitHub Actions OIDC identity before
+  // publication, and the bundles are mandatory release assets. The installer
+  // and updater verify exact identity + issuer + content fail-closed; this
+  // workflow is the only legitimate signer.
+  assert.equal(
+    doc.jobs['release-assets'].permissions?.['id-token'],
+    'write',
+    'keyless signing requires the OIDC token permission on the release-assets job'
+  )
+  const assetSteps = assets.steps.map((step) => step.run ?? '').join('\n')
+  assert.match(assetSteps, /install-cosign\.sh/, 'pinned cosign installation missing')
+  assert.match(
+    assetSteps,
+    /sign-blob --yes \\\n\s+--bundle image-digests\.txt\.sigstore\.json/,
+    'digest evidence sign-blob step missing'
+  )
+  assert.match(assetSteps, /install\.sh\.sigstore\.json/, 'installer bundle asset missing')
+  assert.match(stablePublish.run, /install\.sh\.sigstore\.json image-digests\.txt\.sigstore\.json/)
+  assert.match(rcPublish.run, /image-digests\.txt\.sigstore\.json/)
+  assert.match(
+    assetSteps,
+    /required='image-digests\.txt image-digests\.txt\.sigstore\.json'/,
+    'post-upload asset assertion must require the sigstore bundle'
+  )
+  // image signing is defense-in-depth per pushed digest
+  assert.match(imageSteps, /cosign sign --yes/, 'per-image keyless signing missing')
+  assert.equal(
+    doc.jobs.images.permissions?.['id-token'],
+    'write',
+    'image signing requires the OIDC token permission on the images job'
+  )
+  // the digest record carries the signed commit binding anti-clobber line
+  assert.match(digestSteps, /# commit: \$\{GITHUB_SHA\}/, 'signed commit binding line missing')
 
   // image verification behavior is preserved: the build still refuses
   // mutable-tag digest re-resolution. In the matrix layout each parallel leg

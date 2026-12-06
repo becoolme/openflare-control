@@ -6,6 +6,7 @@ import { access, mkdtemp, mkdir, readdir, readFile, stat, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore } from '../lib/jobs.mjs'
+import { execText as realExecText } from '../lib/proc.mjs'
 import { performUpdate } from '../lib/update.mjs'
 import { RELEASE_TRAIN_IMAGE_NAMES } from '../lib/releaseImageDigests.mjs'
 
@@ -253,24 +254,126 @@ function composeActionArgs(args) {
   return args.slice(index)
 }
 
-function releaseDigestFixtureText(tag, { digestOverrides = {} } = {}) {
+// The commit the fake git rev-parse resolves every release tag to. The
+// fixture digest evidence binds exactly this commit so the commit-binding
+// verification passes in the happy path and can be broken deliberately.
+// Git commit SHAs are SHA-1: exactly 40 lowercase hex, matching the
+// installer-side and updater-side commit-binding validation.
+const FIXTURE_TAG_COMMIT = createHash('sha256')
+  .update('fixture-tag-commit')
+  .digest('hex')
+  .slice(0, 40)
+
+function releaseDigestFixtureText(
+  tag,
+  { digestOverrides = {}, commit = FIXTURE_TAG_COMMIT, contentMarker = '' } = {}
+) {
   const lines = RELEASE_TRAIN_IMAGE_NAMES.map((name) => {
     const reference = `localhost:5555/${name}:${tag}`
     const digest = digestOverrides[name] ?? createHash('sha256').update(reference).digest('hex')
     return `ghcr.io/becoolme/${name}@sha256:${digest}`
   })
-  return `# fixture release digest evidence\n${lines.join('\n')}\n`
+  const commitLine = commit === null ? '' : `# commit: ${commit}\n`
+  return `# fixture release digest evidence${contentMarker}\n${commitLine}${lines.join('\n')}\n`
+}
+
+// Shape-valid sigstore bundle fixture. Discovery and the update flow validate
+// bundle shape; the cryptographic verification itself is faked at the cosign
+// execution boundary by the fixture cosign below, which is the honest seam:
+// the tests exercise the updater's wiring, not sigstore cryptography (that is
+// covered end-to-end by scripts/test/sigstore-verification.test.mjs with the
+// real cosign binary and a real keyless bundle).
+const FIXTURE_BUNDLE_JSON = JSON.stringify({
+  mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json',
+  verificationMaterial: {},
+  dsseEnvelope: {},
+})
+
+function releaseBundleFixtureFetch({ bundleStatus = 200, bundleText = FIXTURE_BUNDLE_JSON } = {}) {
+  return {
+    ok: bundleStatus === 200,
+    status: bundleStatus,
+    text: async () => (bundleStatus === 200 ? bundleText : ''),
+  }
+}
+
+/** Write the fixture cosign executable into `dir` and return the sigstore
+ *  config object performUpdate consumes. The fixture is a shell script that
+ *  validates the exact verify-blob argv shape and fails with cosign's real
+ *  error strings when the artifact carries a negative-test content marker,
+ *  so integration tests drive the genuine classification logic. Its sha256
+ *  is computed honestly and pinned through the same code path as the real
+ *  verifier, including the pin-verification of the "embedded" binary. */
+async function writeFixtureCosign(dir) {
+  const script = `#!/bin/sh
+# fixture cosign: positional verify-blob argv contract
+[ "$1" = "verify-blob" ] || { echo "fixture cosign: unexpected subcommand $1" >&2; exit 9; }
+[ "$2" = "--bundle" ] || { echo "fixture cosign: unexpected flag $2" >&2; exit 9; }
+bundle="$3"
+[ "$4" = "--certificate-identity" ] || { echo "fixture cosign: missing identity flag" >&2; exit 9; }
+identity="$5"
+[ "$6" = "--certificate-oidc-issuer" ] || { echo "fixture cosign: missing issuer flag" >&2; exit 9; }
+issuer="$7"
+shift 7
+if [ "$1" = "--trusted-root" ]; then shift 2; fi
+artifact="$1"
+[ -n "$artifact" ] || { echo "fixture cosign: missing artifact" >&2; exit 9; }
+[ -s "$bundle" ] || { echo "fixture cosign: missing bundle" >&2; exit 9; }
+[ -f "$artifact" ] || { echo "fixture cosign: missing artifact file" >&2; exit 9; }
+case "$identity" in
+  https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/*) ;;
+  *) echo "fixture cosign: unexpected identity $identity" >&2; exit 9 ;;
+esac
+[ "$issuer" = "https://token.actions.githubusercontent.com" ] || { echo "fixture cosign: unexpected issuer" >&2; exit 9; }
+if grep -q WRONGIDENTITY "$artifact"; then
+  echo "error: no matching CertificateIdentity found" >&2
+  exit 1
+fi
+if grep -q TAMPERED "$artifact"; then
+  echo "error: invalid signature when validating ASN.1 encoded signature" >&2
+  exit 1
+fi
+echo "Verified OK"
+exit 0
+`
+  const binPath = join(dir, 'fixture-cosign')
+  await writeFile(binPath, script, { mode: 0o755 })
+  const sha256 = createHash('sha256').update(script).digest('hex')
+  return {
+    allowUnsignedReleaseAssets: false,
+    trustedRoot: null,
+    cosignBin: binPath,
+    cosignUrl: null,
+    cosignSha256: sha256,
+    binPath,
+  }
+}
+
+let sharedCosignPromise = null
+/** One lazily-created fixture cosign shared by the direct performUpdate call
+ *  sites; runUpdate creates its own per-run copy through mockOptions. */
+function sharedFixtureCosign() {
+  sharedCosignPromise ??= (async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'openflare-fixture-cosign-'))
+    return writeFixtureCosign(dir)
+  })()
+  return sharedCosignPromise
 }
 
 function releaseDigestFixtureFetch(tag, options = {}) {
-  return async () => ({
-    ok: true,
-    status: 200,
-    text: async () => releaseDigestFixtureText(tag, options),
-  })
+  return async (url) => {
+    if (String(url).endsWith('.sigstore.json'))
+      return releaseBundleFixtureFetch(options.bundle ?? {})
+    return {
+      ok: true,
+      status: 200,
+      text: async () => releaseDigestFixtureText(tag, options),
+    }
+  }
 }
 
 async function releaseDigestFixtureFetchForUrl(url) {
+  if (String(url).endsWith('.sigstore.json')) return releaseBundleFixtureFetch()
   return {
     ok: true,
     status: 200,
@@ -328,6 +431,12 @@ function makeExecMock(
       : [...targetServices, ...serviceSetExtras, ...removedInTarget]
   const execTextImpl = async (cmd, args, options = {}) => {
     calls.push({ cmd, args, env: options.env ?? {}, timeoutMs: options.timeoutMs })
+    if (cmd.includes('openflare-sigstore-') && cmd.endsWith('/cosign')) {
+      // The fixture cosign is a real executable and really runs: pin
+      // verification, argv construction and failure classification all
+      // exercise the production code path against genuine process behavior.
+      return realExecText(cmd, args, options)
+    }
     if (cmd === 'node') {
       return { stdout: 'reconcile fixture ok\n', stderr: '' }
     }
@@ -388,6 +497,9 @@ function makeExecMock(
       if (args.includes('rev-parse') && args.includes('--is-inside-work-tree')) {
         return { stdout: 'true\n', stderr: '' }
       }
+      if (args.includes('rev-parse') && args.some((arg) => arg.includes('^{commit}'))) {
+        return { stdout: `${FIXTURE_TAG_COMMIT}\n`, stderr: '' }
+      }
       if (args.includes('status')) return { stdout: '', stderr: '' }
       return { stdout: '', stderr: '' }
     }
@@ -444,6 +556,7 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
     ...execMockOptions,
   })
 
+  const sigstore = mockOptions.sigstore ?? (await writeFixtureCosign(state))
   await performUpdate(job, store, {
     repoDir: deployment.repo,
     envFile: deployment.envFile,
@@ -453,10 +566,11 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
     fetchImpl: mockOptions.fetchImpl ?? releaseDigestFixtureFetch(target),
     hostname: 'updater-test',
     updateChannel,
+    sigstore,
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
   })
-  return { job: await store.get(job.id), mock, state }
+  return { job: await store.get(job.id), mock, state, sigstore }
 }
 
 test('missing release digest evidence fails preflight before backup, checkout, or env mutation', async () => {
@@ -1082,6 +1196,7 @@ test('compose model render failures do not leak interpolated secrets into job st
   }
 
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -1115,6 +1230,7 @@ test('a failure before checkout performs no rollback writes', async () => {
   }
 
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -1158,6 +1274,7 @@ async function runUpdateWithAge(deployment, { execToAgeFileImpl } = {}) {
   })
   const ageCalls = []
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -1470,6 +1587,7 @@ test('a checkout-local .env is rejected as the authoritative file', async () => 
   const mock = makeExecMock(deployment.repo, { requirements: deployment.requirements })
 
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: legacyEnv,
     configRoot: deployment.configRoot,
@@ -1644,6 +1762,7 @@ test('a subprocess deadline expiry is a normal step failure and rollback still r
   }
 
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -1694,6 +1813,7 @@ test('a rollback cleanup failure does not block restoring the old services', asy
   }
 
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -1741,6 +1861,7 @@ test('the self-refresh pending state is durable before the helper container star
   }
 
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -1780,6 +1901,7 @@ test('a helper that fails to start is recorded as start-failed without failing t
   }
 
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -1813,6 +1935,7 @@ test('without a mounted state volume no unverifiable pending state is recorded',
   const mock = makeExecMock(deployment.repo, { requirements: deployment.requirements })
 
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -2048,6 +2171,7 @@ test('an update to a release without the Containers overlay is refused in prefli
     return mock.execTextImpl(cmd, args, options)
   }
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
@@ -2101,6 +2225,7 @@ test('an update to a release without the Standalone containers overlay is refuse
     return mock.execTextImpl(cmd, args, options)
   }
   await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
     repoDir: deployment.repo,
     envFile: deployment.envFile,
     configRoot: deployment.configRoot,
