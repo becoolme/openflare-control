@@ -17,6 +17,8 @@ import { verifyDurableObjects } from './verify-durable-objects.mjs'
 import { verifyCronWebSocket } from './verify-cron-websocket.mjs'
 import { verifyBackupDrill } from './verify-backup-drill.mjs'
 import { verifyD1Insights } from './verify-d1-insights.mjs'
+import { verifyD1Metrics } from './verify-d1-metrics.mjs'
+import { verifyD1TimeTravelMigrations } from './verify-d1-time-travel-migrations.mjs'
 import { verifyMultiCellRouting } from './verify-multi-cell-routing.mjs'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 
@@ -624,9 +626,18 @@ await verifyCronWebSocket({
   name: worker,
 })
 await verifyD1Insights({ api, waitFor, ingress, cell: CELL, team, name: 'in-' + suffix })
+await verifyD1Metrics({ api, waitFor, ingress, cell: CELL, team, name: 'dm-' + suffix })
+await verifyD1TimeTravelMigrations({
+  api,
+  waitFor,
+  ingress,
+  cell: CELL,
+  team,
+  name: 'dtt-' + suffix,
+})
 await verifyMultiCellRouting({ api, waitFor, throughCellRouter, team, name: 'ms-' + suffix })
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + cron firing + websocket roundtrip + d1 query insights + multi-cell routing + backup drill OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + cron firing + websocket roundtrip + d1 query insights + d1 query metrics exactness + d1 migrations ledger + d1 time travel + multi-cell routing + backup drill OK'
 )
