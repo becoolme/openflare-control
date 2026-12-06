@@ -1,4 +1,5 @@
 import { workerLatencySeries } from '../workerLatency.js'
+import { d1QuerySeries, d1QueryTotals } from '../d1QueryMetrics.js'
 import { resourceHistory } from '../resourceHistory.js'
 import { randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
@@ -9,6 +10,13 @@ import { type AdminDeps, rows, workerId } from './context.js'
 
 /** Reuse a bucket scan for a minute; a refresh (or a stale result) rescans. */
 const R2_STATS_TTL_MS = 60_000
+
+/** Query-metrics chart windows, the same periods resource history offers. */
+const queryPeriods = new Map([
+  ['1h', { window: 3_600_000, step: 300_000 }],
+  ['24h', { window: 24 * 3_600_000, step: 3_600_000 }],
+  ['7d', { window: 168 * 3_600_000, step: 6 * 3_600_000 }],
+])
 
 interface R2Aggregate {
   objects: number
@@ -243,6 +251,13 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
           c.req.query('history')!
         ),
       })
+    if (c.req.query('queryHistory') !== undefined) {
+      const range = queryPeriods.get(c.req.query('queryHistory')!)
+      if (!range) throw new VrtControlError(400, 'queryHistory must be 1h, 24h or 7d')
+      return c.json({
+        data: d1QuerySeries(deps.metrics, cell, id, range.window, range.step),
+      })
+    }
     const [ops] = await rows(
       deps,
       `select count(*)::int as total,
@@ -258,6 +273,9 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     )
     const snapshot = await loadResources(cell)
     const stats = snapshot?.resources.d1[id]
+    // Whole-window query totals for the overview cards; null when the runtime
+    // is too old to count queries or none were observed in the window.
+    const queries24h = d1QueryTotals(deps.metrics, cell, id, 24 * 3_600_000)
     return c.json({
       data: {
         databaseId: id,
@@ -273,9 +291,10 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         tables: stats?.tables ?? null,
         indexCount: stats?.indexCount ?? null,
         userVersion: stats?.userVersion ?? null,
+        queries24h,
         sampledAt: stats ? snapshot?.sampledAt : null,
         note: stats
-          ? 'size/tables from the D1 data plane; op counts from the control-plane ledger'
+          ? 'size/tables from the D1 data plane; op counts from the control-plane ledger; query counters measure statements executed on the cell (reads are SQLite readonly-verdict statements, rows read are result rows not rows examined)'
           : 'the runtime has not reported D1 stats yet (it reports every collection interval)',
       },
     })

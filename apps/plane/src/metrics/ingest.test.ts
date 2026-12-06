@@ -356,6 +356,77 @@ describe('reportToPoints', () => {
     const res = bucket(out, 'resource')
     expect(new Set(res.map((p) => p.ts))).toEqual(new Set([TS - 42]))
   })
+
+  it('writes d1 query counters and the latency histogram into the resource bucket', () => {
+    const d1stats = {
+      sizeBytes: 16384,
+      pageCount: 4,
+      pageSize: 4096,
+      tableCount: 1,
+      tables: ['t'],
+      indexCount: 0,
+      userVersion: 0,
+    }
+    const out = reportToPoints(
+      report({
+        resources: {
+          sampledAtMs: TS,
+          d1: {
+            '01jqqm3b4y6zq8f0v2w5x7k9ae': {
+              ...d1stats,
+              queries: {
+                reads: 7,
+                writes: 3,
+                rowsRead: 20,
+                rowsWritten: 4,
+                errors: { constraint: 1, syntax: 2, timeout: 0, busy: 0, other: 0 },
+                latency: hist(10, [
+                  [0.01, 8],
+                  [0.05, 10],
+                ]),
+              },
+            },
+            // A database the runtime does not count queries for contributes
+            // nothing — the series must not even exist.
+            '02jqqm3b4y6zq8f0v2w5x7k9ae': d1stats,
+          },
+          queues: {},
+          workflows: {},
+          durableObjects: {},
+          errors: [],
+        },
+      })
+    )
+    const res = bucket(out, 'resource')
+    const d1 = { cell: 'c1', kind: 'd1', id: '01jqqm3b4y6zq8f0v2w5x7k9ae' }
+    const other = { cell: 'c1', kind: 'd1', id: '02jqqm3b4y6zq8f0v2w5x7k9ae' }
+    expect(find(res, 'queryReads', d1)).toMatchObject([{ kind: 'counter', value: 7 }])
+    expect(find(res, 'queryWrites', d1)).toMatchObject([{ kind: 'counter', value: 3 }])
+    expect(find(res, 'rowsRead', d1)).toMatchObject([{ kind: 'counter', value: 20 }])
+    expect(find(res, 'rowsWritten', d1)).toMatchObject([{ kind: 'counter', value: 4 }])
+    expect(find(res, 'queryErrors', { ...d1, class: 'constraint' })).toMatchObject([
+      { kind: 'counter', value: 1 },
+    ])
+    expect(find(res, 'queryErrors', { ...d1, class: 'syntax' })).toMatchObject([
+      { kind: 'counter', value: 2 },
+    ])
+    expect(find(res, 'queryLatency_count', d1)).toMatchObject([{ kind: 'counter', value: 10 }])
+    expect(find(res, 'queryLatency_bucket', { ...d1, le: '0.01' })).toMatchObject([
+      { kind: 'counter', value: 8 },
+    ])
+    expect(find(res, 'queryLatency_bucket', { ...d1, le: '+Inf' })).toMatchObject([
+      { kind: 'counter', value: 10 },
+    ])
+    // The implicit +Inf is the histogram count, and zero-count error classes
+    // still write a point so a class that stops happening reads as zero.
+    expect(find(res, 'queryErrors', { ...d1, class: 'busy' })).toMatchObject([
+      { kind: 'counter', value: 0 },
+    ])
+    expect(find(res, 'queryReads', other)).toHaveLength(0)
+    expect(find(res, 'queryLatency_count', other)).toHaveLength(0)
+    // Same write batch as the resource gauges — one dedupe key per report.
+    expect(res.every((p) => p.ts === TS)).toBe(true)
+  })
 })
 
 describe('cellReportSchema host/containers', () => {
