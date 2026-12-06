@@ -2,6 +2,9 @@
 /**
  * Line chart over plane metric series. Missing points (`null`) break the line:
  * they are never drawn as zero. A sample with no sampled neighbour is a dot.
+ * The time axis starts at the first sample, so a host that began reporting an
+ * hour ago fills the chart instead of hugging the right edge of a 24h window.
+ * Hovering shows a crosshair and every series' value at the nearest bucket.
  * Plain SVG, no chart library.
  */
 interface ChartPoint {
@@ -22,8 +25,8 @@ const props = defineProps<{
 }>()
 
 const W = 600
-const H = 150
-const PAD = { l: 8, r: 8, t: 8, b: 8 }
+const H = 120
+const PAD = { l: 4, r: 4, t: 6, b: 6 }
 const COLORS = [
   'var(--accent)',
   'var(--vio, #8b5cf6)',
@@ -34,17 +37,28 @@ const fmt = (v: number) => (props.format ? props.format(v) : v.toLocaleString())
 
 const sampled = computed(() => props.series.flatMap((s) => s.points.filter((p) => p.v !== null)))
 const hasData = computed(() => sampled.value.length > 0)
+/** Every bucket timestamp, ascending, deduplicated. */
+const times = computed(() =>
+  [...new Set(props.series.flatMap((s) => s.points.map((p) => p.t)))].sort((a, b) => a - b)
+)
 const domain = computed(() => {
-  const ts = props.series.flatMap((s) => s.points.map((p) => p.t))
-  const t0 = Math.min(...ts)
-  const t1 = Math.max(...ts)
+  const ts = times.value
+  const firstSample = Math.min(...sampled.value.map((p) => p.t))
+  const start = ts[0] ?? 0
+  const t0 = hasData.value ? Math.max(start, firstSample) : start
+  const t1 = ts[ts.length - 1] ?? t0
   const top = props.max ?? Math.max(0, ...sampled.value.map((p) => p.v as number))
-  return { t0, span: Math.max(1, t1 - t0), top: top > 0 ? top : 1 }
+  // A single bucket gets a span of one step either side so it sits mid-chart.
+  const step = ts.length > 1 ? ts[1]! - ts[0]! : 60_000
+  const lo = t1 > t0 ? t0 : t0 - step
+  const hi = t1 > t0 ? t1 : t1 + step
+  return { t0: lo, t1: hi, span: hi - lo, top: top > 0 ? top : 1, cropped: t0 > start }
 })
 const x = (t: number) => PAD.l + ((t - domain.value.t0) / domain.value.span) * (W - PAD.l - PAD.r)
 const y = (v: number) =>
   PAD.t + (1 - Math.min(v, domain.value.top) / domain.value.top) * (H - PAD.t - PAD.b)
 const num = (n: number) => Math.round(n * 10) / 10
+const visible = (p: ChartPoint) => p.t >= domain.value.t0
 
 /** Runs of consecutive non-null points. */
 function runs(points: ChartPoint[]): ChartPoint[][] {
@@ -61,11 +75,12 @@ function runs(points: ChartPoint[]): ChartPoint[][] {
 }
 const shaped = computed(() =>
   props.series.map((s, i) => {
-    const r = runs(s.points)
+    const r = runs(s.points.filter(visible))
     return {
       label: s.label,
       dashed: s.dashed === true,
       color: COLORS[i % COLORS.length]!,
+      points: s.points,
       d: r
         .filter((run) => run.length > 1)
         .map((run) =>
@@ -77,6 +92,46 @@ const shaped = computed(() =>
     }
   })
 )
+
+/** Date + time once the window spans more than a day, otherwise time only. */
+function when(t: number): string {
+  const opts: Intl.DateTimeFormatOptions =
+    domain.value.span > 86_400_000
+      ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
+      : { hour: '2-digit', minute: '2-digit' }
+  return new Date(t).toLocaleString(undefined, opts)
+}
+
+// ---- hover ----
+const plot = ref<HTMLElement | null>(null)
+const hoverT = ref<number | null>(null)
+function onMove(e: PointerEvent) {
+  const box = plot.value?.getBoundingClientRect()
+  if (!box || box.width <= 0) return
+  const frac = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width))
+  const t = domain.value.t0 + ((frac * W - PAD.l) / (W - PAD.l - PAD.r)) * domain.value.span
+  let best: number | null = null
+  for (const c of times.value) {
+    if (c < domain.value.t0) continue
+    if (best === null || Math.abs(c - t) < Math.abs(best - t)) best = c
+  }
+  hoverT.value = best
+}
+function onLeave() {
+  hoverT.value = null
+}
+const hover = computed(() => {
+  const t = hoverT.value
+  if (t === null) return null
+  const rows = shaped.value.map((s) => ({
+    label: s.label,
+    color: s.color,
+    dashed: s.dashed,
+    v: s.points.find((p) => p.t === t)?.v ?? null,
+  }))
+  const pct = (x(t) / W) * 100
+  return { t, rows, pct, flip: pct > 60 }
+})
 </script>
 
 <template>
@@ -91,53 +146,190 @@ const shaped = computed(() =>
       </ul>
     </header>
     <p v-if="!hasData" class="pnl-empty">No samples in this period</p>
-    <svg
+    <div
       v-else
-      :viewBox="`0 0 ${W} ${H}`"
-      preserveAspectRatio="none"
-      class="mc-svg"
-      role="img"
-      :aria-label="title"
+      ref="plot"
+      class="mc-plot"
+      data-plot
+      @pointermove="onMove"
+      @pointerdown="onMove"
+      @pointerleave="onLeave"
     >
-      <line :x1="PAD.l" :x2="W - PAD.r" :y1="H - PAD.b" :y2="H - PAD.b" class="mc-axis" />
-      <template v-for="s in shaped" :key="s.label">
-        <path
-          v-if="s.d"
-          data-series
-          :d="s.d"
-          fill="none"
-          :stroke="s.color"
-          stroke-width="1.6"
+      <span class="mc-top mono">{{ fmt(domain.top) }}</span>
+      <svg
+        :viewBox="`0 0 ${W} ${H}`"
+        preserveAspectRatio="none"
+        class="mc-svg"
+        role="img"
+        :aria-label="title"
+      >
+        <line :x1="0" :x2="W" :y1="PAD.t" :y2="PAD.t" class="mc-grid" />
+        <line :x1="0" :x2="W" :y1="H / 2" :y2="H / 2" class="mc-grid" />
+        <line :x1="0" :x2="W" :y1="H - PAD.b" :y2="H - PAD.b" class="mc-axis" />
+        <template v-for="s in shaped" :key="s.label">
+          <path
+            v-if="s.d"
+            data-series
+            :d="s.d"
+            fill="none"
+            :stroke="s.color"
+            stroke-width="1.6"
+            vector-effect="non-scaling-stroke"
+            :stroke-dasharray="s.dashed ? '5 4' : undefined"
+          />
+          <circle
+            v-for="p in s.dots"
+            :key="p.t"
+            data-dot
+            :cx="x(p.t)"
+            :cy="y(p.v as number)"
+            r="2"
+            :fill="s.color"
+          />
+        </template>
+        <line
+          v-if="hover"
+          data-crosshair
+          :x1="x(hover.t)"
+          :x2="x(hover.t)"
+          :y1="PAD.t"
+          :y2="H - PAD.b"
+          class="mc-cross"
           vector-effect="non-scaling-stroke"
-          :stroke-dasharray="s.dashed ? '5 4' : undefined"
         />
-        <circle
-          v-for="p in s.dots"
-          :key="p.t"
-          data-dot
-          :cx="x(p.t)"
-          :cy="y(p.v as number)"
-          r="2"
-          :fill="s.color"
+      </svg>
+      <template v-if="hover">
+        <i
+          v-for="r in hover.rows.filter((r) => r.v !== null)"
+          :key="r.label"
+          class="mc-pt"
+          :style="{
+            left: `${hover.pct}%`,
+            top: `${(y(r.v as number) / H) * 100}%`,
+            background: r.color,
+          }"
         />
+        <div
+          class="mc-tip"
+          role="tooltip"
+          data-tooltip
+          :class="{ flip: hover.flip }"
+          :style="{ left: `${hover.pct}%` }"
+        >
+          <div class="mc-tip-t mono">{{ when(hover.t) }}</div>
+          <div v-for="r in hover.rows" :key="r.label" class="mc-tip-r">
+            <i :style="{ background: r.color }" :class="{ dashed: r.dashed }" />
+            <span class="mc-tip-l">{{ r.label }}</span>
+            <span class="mono">{{ r.v === null ? '—' : fmt(r.v) }}</span>
+          </div>
+        </div>
       </template>
-    </svg>
-    <p v-if="hasData" class="pnl-note mc-scale">0 – {{ fmt(domain.top) }}</p>
+    </div>
+    <footer v-if="hasData" class="mc-foot mono">
+      <span data-since>{{ domain.cropped ? `since ${when(domain.t0)}` : when(domain.t0) }}</span>
+      <span>{{ when(domain.t1) }}</span>
+    </footer>
   </section>
 </template>
 
 <style scoped>
 .mc {
   min-width: 0;
+  gap: 10px;
+}
+.mc-plot {
+  position: relative;
+  touch-action: pan-y;
+  cursor: crosshair;
 }
 .mc-svg {
   width: 100%;
-  height: 150px;
+  height: 120px;
   display: block;
+  overflow: visible;
 }
 .mc-axis {
   stroke: var(--b1);
   stroke-width: 1;
+}
+.mc-grid {
+  stroke: var(--b1);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+  opacity: 0.7;
+}
+.mc-cross {
+  stroke: var(--t3);
+  stroke-width: 1;
+}
+.mc-top {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  padding-right: 4px;
+  background: var(--s1, #fff);
+  color: var(--t3);
+  font-size: 11px;
+  line-height: 1;
+  pointer-events: none;
+}
+.mc-pt {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border: 1.5px solid var(--s1, #fff);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.mc-tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  min-width: 140px;
+  margin-left: 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s1, #fff);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.08);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.mc-tip.flip {
+  margin-left: 0;
+  transform: translateX(calc(-100% - 10px));
+}
+.mc-tip-t {
+  margin-bottom: 4px;
+  color: var(--t3);
+  font-size: 11px;
+}
+.mc-tip-r {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t2);
+}
+.mc-tip-r .mono {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--t1);
+}
+.mc-tip-r i,
+.mc-legend i {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+.mc-tip-r i.dashed,
+.mc-legend i.dashed {
+  background: transparent !important;
+  border-top: 2px dashed var(--t3);
+  height: 0;
 }
 .mc-legend {
   display: flex;
@@ -150,23 +342,17 @@ const shaped = computed(() =>
   color: var(--t2);
 }
 .mc-legend i {
-  display: inline-block;
-  width: 14px;
-  height: 3px;
   margin-right: 6px;
   vertical-align: middle;
-  border-radius: 2px;
-}
-.mc-legend i.dashed {
-  background: transparent !important;
-  border-top: 2px dashed var(--t3);
-  height: 0;
 }
 .mc-last {
   margin-left: 4px;
   color: var(--t1);
 }
-.mc-scale {
-  margin: 0;
+.mc-foot {
+  display: flex;
+  justify-content: space-between;
+  color: var(--t3);
+  font-size: 11px;
 }
 </style>
