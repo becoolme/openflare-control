@@ -228,7 +228,6 @@ const quickResultLang = computed(() =>
         variant="primary"
         :loading="provisioning"
         :disabled="action.pending.value || provisioning"
-        data-test="enable-runner"
         @click="provisionRunner"
       >
         <UiIcon name="zap" />{{ provisioning ? 'Enabling runner…' : 'Enable runner' }}
