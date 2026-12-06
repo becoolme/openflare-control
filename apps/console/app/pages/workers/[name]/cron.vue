@@ -188,7 +188,7 @@ async function runAdhoc() {
           <th style="width: 1%"><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
-      <tbody v-for="t in triggers" :key="t.scheduleId" class="cron-grp">
+      <tbody v-for="t in triggers" :key="t.scheduleId" class="tbl-grp">
           <tr>
             <td class="mono sm">{{ t.scheduleId }}</td>
             <td class="mono sm">{{ t.expression }}</td>
@@ -210,8 +210,8 @@ async function runAdhoc() {
               <UiButton variant="secondary" size="sm" :to="logsLink(t.expression)">View runs →</UiButton>
             </div></td>
           </tr>
-          <tr v-if="runs[t.scheduleId]">
-            <td colspan="5" class="sm cron-run">
+          <tr v-if="runs[t.scheduleId]" class="tbl-sub">
+            <td colspan="5" class="sm">
               <span class="inline-row">
                 <UiBadge :tone="runs[t.scheduleId]!.tone" dot>{{ runs[t.scheduleId]!.phase }}</UiBadge>
                 <span class="muted">{{ runs[t.scheduleId]!.message }}</span>
@@ -245,20 +245,3 @@ async function runAdhoc() {
   </section>
 </template>
 
-<style scoped>
-/* A trigger and its manual-run status row are one unit: one tbody,
-   one hover band, one divider, a tight gap between the two lines. */
-.cron-grp:not(:last-child) > tr:last-child > td {
-  border-bottom: 1px solid var(--b1);
-}
-.cron-grp:hover > tr > td {
-  background: var(--s2);
-}
-tr:has(+ tr > .cron-run) > td {
-  padding-bottom: 6px;
-  border-bottom: none;
-}
-.cron-run {
-  padding-top: 0;
-}
-</style>

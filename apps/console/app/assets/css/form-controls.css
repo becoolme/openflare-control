@@ -370,6 +370,23 @@ details.card.pnl[open] > summary {
   gap: 8px;
   white-space: nowrap;
 }
+/* A table row with its own detail/status row(s) underneath:
+     <tbody class="tbl-grp"><tr>…</tr><tr class="tbl-sub"><td colspan>…</td></tr></tbody>
+   One tbody per parent so the pair hovers as one band, shares one divider
+   and keeps a tight, even gap between the lines. */
+.tbl > tbody.tbl-grp:not(:last-child) > tr:last-child > td {
+  border-bottom: 1px solid var(--b1);
+}
+.tbl > tbody.tbl-grp:hover > tr > td {
+  background: var(--s2);
+}
+.tbl > tbody.tbl-grp > tr:has(+ tr.tbl-sub) > td {
+  padding-bottom: 6px;
+  border-bottom: none;
+}
+.tbl > tbody.tbl-grp > tr.tbl-sub > td {
+  padding-top: 0;
+}
 .card-b {
   padding: 14px 16px;
 }

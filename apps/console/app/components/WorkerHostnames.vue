@@ -60,7 +60,9 @@ function tlsView(h: WorkerHostname) {
             >No hostnames — the worker is unreachable from the ingress.</td
           >
         </tr>
-        <tr v-for="h in hostnames" :key="h.hostname">
+      </tbody>
+      <tbody v-for="h in hostnames" :key="h.hostname" class="tbl-grp">
+        <tr>
           <td class="mono">
             <div style="display: flex; align-items: center; gap: 6px">
               <span v-if="!isRoutedHostname(h)">{{ h.hostname }}</span>
@@ -139,11 +141,8 @@ function tlsView(h: WorkerHostname) {
             >
           </td>
         </tr>
-        <tr
-          v-for="h in hostnames.filter((x) => x.kind === 'CUSTOM' && x.verificationToken)"
-          :key="`dns-${h.hostname}`"
-        >
-          <td colspan="4" style="padding: 0 16px 14px">
+        <tr v-if="h.kind === 'CUSTOM' && h.verificationToken" class="tbl-sub">
+          <td colspan="4">
             <div class="dns-box">
               <div class="dns-head">
                 <strong>Connect {{ h.hostname }}</strong>
@@ -253,6 +252,8 @@ function tlsView(h: WorkerHostname) {
             </div>
           </td>
         </tr>
+      </tbody>
+      <tbody>
         <tr v-if="defaultHostname && !hostnames.some((h) => h.hostname === defaultHostname)">
           <td class="mono">{{ defaultHostname }}</td><td><UiBadge tone="neu">MANAGED</UiBadge></td
           ><td><UiBadge tone="neu" dot>Not attached</UiBadge></td>
