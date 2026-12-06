@@ -97,6 +97,8 @@ async function provisionRunner() {
   }
 }
 
+const running = ref(false)
+
 async function runQuickAction() {
   quickError.value = null
   quickStatus.value = null
@@ -109,41 +111,46 @@ async function runQuickAction() {
   const input: Record<string, unknown> = html
     ? { html }
     : { url: quickUrl.value.trim() || 'https://example.com' }
-  const started = await action.run(async () => {
-    try {
-      return await apiRunBrowserQuickAction(props.cell, props.team, quickAction.value, input)
-    } catch (e) {
-      if (e instanceof ConsoleApiError && e.status === 409) {
-        /* The runner state changed underneath a session that still shows the
-         * form (deprovisioned elsewhere, degraded binding/token/host). Pull
-         * the overview so the section re-renders honestly, and rewrite the
-         * raw server string into guidance that names the fixing control. */
-        emit('refresh-overview')
-        throw new Error(quickActionErrorGuidance(e.status, e.message))
-      }
-      throw e
-    }
-  })
-  if (started === undefined) {
-    /* action.run already toasted the failure; echo it inline as well because
-     * a toast is easy to miss while the operator is reading the form. */
-    quickError.value = action.error.value
-    return
-  }
-  quickStatus.value = 'PENDING'
+  running.value = true
   try {
-    const op = await waitForOp(props.cell, started.opId, 30_000)
-    quickStatus.value = op.status
-    if (op.status === 'DONE') {
-      quickResult.value = (op.result ?? {}) as BrowserRunQuickActionResult
-    } else {
-      quickError.value = op.error || `Browser Run action ended as ${op.status}`
+    const started = await action.run(async () => {
+      try {
+        return await apiRunBrowserQuickAction(props.cell, props.team, quickAction.value, input)
+      } catch (e) {
+        if (e instanceof ConsoleApiError && e.status === 409) {
+          /* The runner state changed underneath a session that still shows the
+           * form (deprovisioned elsewhere, degraded binding/token/host). Pull
+           * the overview so the section re-renders honestly, and rewrite the
+           * raw server string into guidance that names the fixing control. */
+          emit('refresh-overview')
+          throw new Error(quickActionErrorGuidance(e.status, e.message))
+        }
+        throw e
+      }
+    })
+    if (started === undefined) {
+      /* action.run already toasted the failure; echo it inline as well because
+       * a toast is easy to miss while the operator is reading the form. */
+      quickError.value = action.error.value
+      return
     }
-  } catch (e) {
-    quickStatus.value = null
-    quickError.value = e instanceof Error ? e.message : String(e)
+    quickStatus.value = 'PENDING'
+    try {
+      const op = await waitForOp(props.cell, started.opId, 30_000)
+      quickStatus.value = op.status
+      if (op.status === 'DONE') {
+        quickResult.value = (op.result ?? {}) as BrowserRunQuickActionResult
+      } else {
+        quickError.value = op.error || `Browser Run action ended as ${op.status}`
+      }
+    } catch (e) {
+      quickStatus.value = null
+      quickError.value = e instanceof Error ? e.message : String(e)
+    }
+    emit('refresh-runs')
+  } finally {
+    running.value = false
   }
-  emit('refresh-runs')
 }
 
 const quickResultDataUrl = computed(() => {
@@ -281,8 +288,8 @@ const quickResultLang = computed(() =>
           :disabled="Boolean(quickHtml.trim())"
         />
       </label>
-      <UiButton variant="primary" type="submit" :disabled="action.pending.value">
-        <UiIcon name="zap" />{{ action.pending.value ? 'Running…' : 'Run action' }}
+      <UiButton variant="primary" type="submit" :disabled="running">
+        <UiIcon name="zap" />{{ running ? 'Running…' : 'Run action' }}
       </UiButton>
       <label
         style="
