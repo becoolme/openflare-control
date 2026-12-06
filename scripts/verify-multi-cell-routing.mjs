@@ -24,13 +24,7 @@ import assert from 'node:assert/strict'
  * local cell) plus the node-install path, which only a two-machine drill
  * exercises honestly — documented in docs/multi-server.zh-CN.md.
  */
-export async function verifyMultiCellRouting({
-  api,
-  waitFor,
-  throughCellRouter,
-  team,
-  name,
-}) {
+export async function verifyMultiCellRouting({ api, waitFor, throughCellRouter, team, name }) {
   const cellB = 'msb-' + name
   const rootB = '/api/v1/cells/' + cellB
 
