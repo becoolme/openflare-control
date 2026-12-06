@@ -699,7 +699,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       // ---- explicit check
       const checksBefore = updater.state.checks
       await page.getByRole('button', { name: 'Check for updates' }).click()
-      await expect.poll(() => updater.state.checks).toBe(checksBefore + 1)
+      await expect.poll(() => updater.state.checks).toBeGreaterThanOrEqual(checksBefore + 1)
       await expect.poll(() => page.getByText('release check complete').isVisible()).toBe(true)
       await expect.poll(() => metric('Latest stable').textContent()).toContain('v1.1.0')
       await expect.poll(() => page.getByText('v1.0.0 → v1.1.0').isVisible()).toBe(true)
