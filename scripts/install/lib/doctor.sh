@@ -1,0 +1,787 @@
+# shellcheck shell=bash
+# Post-install health report: `install.sh --doctor` (alias: `install.sh doctor`).
+#
+# Read-only by contract. Doctor never writes the env file, never takes the
+# install lock, never creates plane resources, never restarts or recreates a
+# container and never tests destination credentials itself. It reads the
+# authoritative env file, asks Docker, the local edge listener, the loopback
+# plane admin API and public DNS, and prints one PASS/WARN/FAIL line per
+# finding. Every WARN and FAIL line is followed by a remediation hint. Any
+# FAIL makes the command exit 1 so it can gate cron jobs or monitoring.
+#
+# Every value in the env file whose key names a secret is registered for
+# redaction before the first line is printed, and every line goes through
+# redact_text.
+
+if [[ -n ${OPENFLARE_INSTALL_DOCTOR_SH:-} ]]; then
+  return 0
+fi
+OPENFLARE_INSTALL_DOCTOR_SH=1
+
+DOCTOR_PASS=0
+DOCTOR_WARN=0
+DOCTOR_FAIL=0
+# Traefik renews ACME certificates 30 days before expiry. Fewer than 14 days
+# left therefore means renewal has already been failing for two weeks.
+DOCTOR_CERT_MIN_SECONDS=1209600
+DOCTOR_CLOCK_WARN_SECONDS=30
+# Same bound the installer preflight enforces.
+DOCTOR_CLOCK_FAIL_SECONDS=300
+# The plane re-signs every cell well inside this window, so a newest
+# publication left unacknowledged for this long means the cell is not pulling.
+DOCTOR_CELL_ACK_FAIL_SECONDS=600
+DOCTOR_BACKUP_PENDING_FAIL_SECONDS=1800
+DOCTOR_MEMINFO_FILE=/proc/meminfo
+# A fixed label under the worker wildcard. Unclaimed, it exercises the
+# wildcard DNS record, the wildcard certificate and the edge -> cell route.
+DOCTOR_PROBE_LABEL=openflare-doctor-probe
+DOCTOR_PLANE_HEALTH_SCRIPT="fetch('http://plane:8787/healthz',{signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok){console.error('HTTP '+r.status);process.exit(1)}}).catch(e=>{console.error(String((e.cause&&e.cause.code)||e.message));process.exit(1)})"
+
+doctor_report() {
+  local level=$1
+  local check=$2
+  local detail=$3
+  local hint=${4:-}
+
+  case $level in
+    PASS) DOCTOR_PASS=$((DOCTOR_PASS + 1)) ;;
+    WARN) DOCTOR_WARN=$((DOCTOR_WARN + 1)) ;;
+    FAIL) DOCTOR_FAIL=$((DOCTOR_FAIL + 1)) ;;
+  esac
+  detail=${detail//$'\n'/ }
+  detail=${detail//$'\r'/ }
+  redact_text "$(printf '%-4s  %-16s %s' "$level" "$check" "$detail")"
+  if [[ $level != PASS && -n $hint ]]; then
+    hint=${hint//$'\n'/ }
+    redact_text "$(printf '%-4s  %-16s -> %s' '' '' "$hint")"
+  fi
+}
+
+# Indirections keep every host probe mockable in the installer unit tests.
+doctor_now_epoch() {
+  date -u +%s
+}
+
+doctor_have_dig() {
+  command_exists dig
+}
+
+doctor_dig() {
+  dig "$@"
+}
+
+doctor_getent() {
+  getent "$@"
+}
+
+doctor_df_free_kib() {
+  local parent
+  parent=$(preflight_existing_parent "$1")
+  df -Pk "$parent" 2>/dev/null | awk 'NR==2 {print $4; exit}'
+}
+
+doctor_http_date_epoch() {
+  local value=$1
+  date -u -d "$value" +%s 2>/dev/null && return 0
+  date -u -j -f '%a, %d %b %Y %H:%M:%S GMT' "$value" +%s 2>/dev/null
+}
+
+doctor_iso_epoch() {
+  local value=${1%%.*}
+  value=${value%Z}
+  [[ $value =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$ ]] || return 1
+  date -u -d "${value/T/ } UTC" +%s 2>/dev/null && return 0
+  date -u -j -f '%Y-%m-%dT%H:%M:%S' "$value" +%s 2>/dev/null
+}
+
+doctor_age_text() {
+  local seconds=$1
+  if ((seconds >= 172800)); then
+    printf '%dd' $((seconds / 86400))
+  elif ((seconds >= 7200)); then
+    printf '%dh' $((seconds / 3600))
+  elif ((seconds >= 120)); then
+    printf '%dm' $((seconds / 60))
+  else
+    printf '%ds' "$seconds"
+  fi
+}
+
+doctor_env() {
+  local key=$1
+  local default=${2:-}
+  if dotenv_get "$OPENFLARE_ENV_FILE" "$key"; then
+    printf '%s' "$DOTENV_VALUE"
+  else
+    printf '%s' "$default"
+  fi
+}
+
+doctor_register_env_secrets() {
+  local line key value
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+    key=${BASH_REMATCH[2]}
+    value=${BASH_REMATCH[3]}
+    case $key in
+      *_FILE) continue ;;
+      *TOKEN*|*PASSWORD*|*SECRET*|*PRIVATE*|*_KEY|*_KEY_*|*CREDENTIAL*|*DATABASE_URL*) ;;
+      *) continue ;;
+    esac
+    register_secret_value "$value"
+    if [[ ${#value} -ge 2 && ( ${value:0:1} == '"' || ${value:0:1} == "'" ) ]]; then
+      register_secret_value "${value:1:${#value}-2}"
+    fi
+  done <"$OPENFLARE_ENV_FILE"
+}
+
+doctor_load_config() {
+  local trusted cidr
+  local -a parts=()
+
+  if [[ ! -f $OPENFLARE_ENV_FILE || ! -r $OPENFLARE_ENV_FILE ]]; then
+    doctor_report FAIL config "env file is not readable: $OPENFLARE_ENV_FILE" \
+      'run doctor as root on the installed host, or pass --config-root / --env-file for a non-default layout'
+    return 1
+  fi
+  doctor_register_env_secrets
+
+  DOCTOR_CONSOLE_HOST=$(doctor_env OPENFLARE_CONSOLE_HOST)
+  DOCTOR_API_HOST=$(doctor_env OPENFLARE_API_HOST)
+  DOCTOR_WEBHOOK_HOST=$(doctor_env OPENFLARE_GITHUB_WEBHOOK_HOST)
+  DOCTOR_WORKER_BASE=$(doctor_env OPENFLARE_WORKER_BASE_DOMAIN "$(doctor_env WORKERS_DOMAIN)")
+  DOCTOR_PUBLIC_IPV4=$(doctor_env OPENFLARE_PUBLIC_IPV4)
+  DOCTOR_EDGE_MODE=$(doctor_env OPENFLARE_CLOUDFLARE_EDGE_MODE mixed)
+  DOCTOR_PROFILES=$(doctor_env COMPOSE_PROFILES)
+  DOCTOR_CELL_ID=$(doctor_env VRT_CELL_ID local)
+  DOCTOR_BACKUP_HOURS=$(doctor_env OPENFLARE_BACKUP_SCHEDULE_HOURS 24)
+  DOCTOR_AGE_RECIPIENTS=$(doctor_env OPENFLARE_BACKUP_AGE_RECIPIENTS)
+  DOCTOR_INSTALL_DIR=$(doctor_env OPENFLARE_INSTALL_DIR "$OPENFLARE_INSTALL_DIR")
+  if [[ -z ${SECRET_PLANE_ADMIN_TOKEN:-} ]]; then
+    SECRET_PLANE_ADMIN_TOKEN=$(doctor_env PLANE_ADMIN_TOKEN)
+  fi
+  register_secret_value "${SECRET_PLANE_ADMIN_TOKEN:-}"
+
+  INSTALLER_TRAEFIK_TRUSTED_IPS=()
+  trusted=$(doctor_env OPENFLARE_TRAEFIK_TRUSTED_IPS)
+  IFS=',' read -r -a parts <<<"$trusted"
+  for cidr in "${parts[@]}"; do
+    cidr=${cidr//[[:space:]]/}
+    [[ -n $cidr ]] && INSTALLER_TRAEFIK_TRUSTED_IPS+=("$cidr")
+  done
+
+  if [[ -z $DOCTOR_CONSOLE_HOST || -z $DOCTOR_WORKER_BASE ]]; then
+    doctor_report FAIL config "env file lacks OPENFLARE_CONSOLE_HOST or OPENFLARE_WORKER_BASE_DOMAIN: $OPENFLARE_ENV_FILE" \
+      'this does not look like a one-click installation env file; rerun the installer with --reconfigure to restore it'
+    return 1
+  fi
+  if [[ ! $DOCTOR_BACKUP_HOURS =~ ^[0-9]+$ ]]; then
+    DOCTOR_BACKUP_HOURS=24
+  fi
+  doctor_report PASS config "env file $OPENFLARE_ENV_FILE (edge mode ${DOCTOR_EDGE_MODE}, profiles ${DOCTOR_PROFILES:-none})"
+  return 0
+}
+
+doctor_prepare_ca() {
+  INSTALLER_CURL_CA_ARGS=()
+  INSTALLER_OPENSSL_CA_ARGS=()
+  if (installer_prepare_tls_ca_bundle_or_die) >/dev/null 2>&1; then
+    installer_prepare_tls_ca_bundle_or_die
+    return 0
+  fi
+  doctor_report WARN tls-trust 'system CA bundle not found; TLS checks use the tool defaults' \
+    'install the ca-certificates package'
+}
+
+doctor_profile_enabled() {
+  repair_profile_present "$1" "$DOCTOR_PROFILES"
+}
+
+# ---------------------------------------------------------------- containers
+
+DOCTOR_CONTAINERS=''
+
+doctor_container_for() {
+  local service=$1 line
+  while IFS= read -r line; do
+    [[ ${line%%|*} == "$service" ]] || continue
+    line=${line#*|}
+    printf '%s' "${line%%|*}"
+    return 0
+  done <<<"$DOCTOR_CONTAINERS"
+  return 1
+}
+
+doctor_check_containers() {
+  local out service name state status line problems=0 total=0 required
+  local -a required_services=(postgres plane console vrt-host cell-controller plane-loopback cell-router backup-runner traefik)
+
+  DOCTOR_DOCKER_OK=0
+  DOCTOR_CONTAINERS=''
+  if ! out=$(installer_controlled_docker ps -a \
+      --filter label=com.docker.compose.project=openflare-all-in-one \
+      --format '{{.Label "com.docker.compose.service"}}|{{.Names}}|{{.State}}|{{.Status}}' 2>&1); then
+    doctor_report FAIL containers "docker is not reachable: ${out:0:160}" \
+      'start the Docker daemon (systemctl start docker) and run doctor as root'
+    return 0
+  fi
+  DOCTOR_DOCKER_OK=1
+  DOCTOR_CONTAINERS=$out
+
+  doctor_profile_enabled gitdeploy && required_services+=(git-runner)
+  doctor_profile_enabled update && required_services+=(updater)
+  for required in "${required_services[@]}"; do
+    if ! doctor_container_for "$required" >/dev/null; then
+      problems=$((problems + 1))
+      doctor_report FAIL containers "$required: container does not exist" \
+        "recreate it: docker compose --project-directory $DOCTOR_INSTALL_DIR --env-file $OPENFLARE_ENV_FILE -f $DOCTOR_INSTALL_DIR/docker-compose.all-in-one.yml up -d $required"
+    fi
+  done
+
+  while IFS='|' read -r service name state status; do
+    [[ -n $service ]] || continue
+    total=$((total + 1))
+    case $service in
+      cell-init|silo-init)
+        # One-shot initializers: a clean exit is their healthy end state.
+        if [[ $state == exited && $status == 'Exited (0)'* ]]; then
+          continue
+        fi
+        if [[ $state == exited ]]; then
+          problems=$((problems + 1))
+          doctor_report FAIL containers "$service ($name): $status" "inspect: docker logs --tail 100 $name"
+        fi
+        continue
+        ;;
+    esac
+    case $state in
+      running)
+        if [[ $status == *'(unhealthy)'* ]]; then
+          problems=$((problems + 1))
+          doctor_report FAIL containers "$service ($name): unhealthy" "inspect: docker logs --tail 100 $name"
+        elif [[ $status == *'(health: starting)'* ]]; then
+          problems=$((problems + 1))
+          doctor_report WARN containers "$service ($name): health check still starting" \
+            "re-run doctor in a minute; if it persists: docker logs --tail 100 $name"
+        fi
+        ;;
+      *)
+        problems=$((problems + 1))
+        doctor_report FAIL containers "$service ($name): $state, $status" \
+          "inspect: docker logs --tail 100 $name; then start it again with docker compose ... up -d $service"
+        ;;
+    esac
+  done <<<"$out"
+
+  if ((problems == 0)); then
+    doctor_report PASS containers "$total containers running or healthy"
+  fi
+}
+
+# ---------------------------------------------------------- disk and memory
+
+doctor_check_host_resources() {
+  local mem_total='' mem_avail='' path label free root seen=$'\n'
+  local -a targets=()
+
+  if [[ -r $DOCTOR_MEMINFO_FILE ]]; then
+    mem_total=$(awk '/^MemTotal:/ {print $2; exit}' "$DOCTOR_MEMINFO_FILE" 2>/dev/null || true)
+    mem_avail=$(awk '/^MemAvailable:/ {print $2; exit}' "$DOCTOR_MEMINFO_FILE" 2>/dev/null || true)
+  fi
+  if [[ ! $mem_total =~ ^[0-9]+$ ]]; then
+    doctor_report WARN memory "unable to read $DOCTOR_MEMINFO_FILE" 'doctor reads Linux /proc/meminfo; check memory manually with free -m'
+  elif ((mem_total < 1048576)); then
+    doctor_report FAIL memory "total memory $((mem_total / 1024)) MiB is below the 1 GiB minimum" 'move to a host with at least 2 GiB of memory'
+  elif [[ $mem_avail =~ ^[0-9]+$ ]] && ((mem_avail < 262144)); then
+    doctor_report FAIL memory "only $((mem_avail / 1024)) MiB of $((mem_total / 1024)) MiB available" \
+      'find the largest consumers with docker stats --no-stream; add memory or swap'
+  elif ((mem_total < 2097152)); then
+    doctor_report WARN memory "total memory $((mem_total / 1024)) MiB is below the recommended 2 GiB" 'add memory or swap before adding more workers'
+  else
+    doctor_report PASS memory "total $((mem_total / 1024)) MiB, available $((${mem_avail:-0} / 1024)) MiB"
+  fi
+
+  targets=("config root|$OPENFLARE_CONFIG_ROOT" "install dir|$DOCTOR_INSTALL_DIR")
+  if ((DOCTOR_DOCKER_OK)); then
+    root=$(installer_controlled_docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)
+    [[ $root == /* ]] && targets+=("docker root|$root")
+  fi
+  for path in "${targets[@]}"; do
+    label=${path%%|*}
+    path=${path#*|}
+    [[ $seen == *$'\n'"$path"$'\n'* ]] && continue
+    seen+="$path"$'\n'
+    free=$(doctor_df_free_kib "$path" || true)
+    if [[ ! $free =~ ^[0-9]+$ ]]; then
+      doctor_report WARN disk "$label $path: unable to determine free space" "check manually with df -h $path"
+    elif ((free < 2097152)); then
+      doctor_report FAIL disk "$label $path: only $((free / 1024)) MiB free" \
+        'free space now: docker image prune -a removes images of old releases; lower OPENFLARE_BACKUP_RETENTION_COUNT for backups'
+    elif ((free < 10485760)); then
+      doctor_report WARN disk "$label $path: $((free / 1048576)) GiB free, below the 10 GiB the installer requires" \
+        'docker image prune -a removes images of old releases; upgrades need room for a database dump and new images'
+    else
+      doctor_report PASS disk "$label $path: $((free / 1048576)) GiB free"
+    fi
+  done
+}
+
+# -------------------------------------------------------------------- clock
+
+doctor_check_clock() {
+  local headers http_date remote local_now diff
+  if ! headers=$(edge_curl -sS -I --connect-timeout 5 --max-time 10 "${INSTALLER_CURL_CA_ARGS[@]}" \
+      'https://github.com/' 2>/dev/null); then
+    doctor_report WARN clock 'unable to fetch an HTTPS Date header from github.com' \
+      'check outbound HTTPS from this host; verify NTP with timedatectl status'
+    return 0
+  fi
+  http_date=$(printf '%s\n' "$headers" | tr -d '\r' | awk 'tolower($1)=="date:" && !found {sub(/^[^:]*:[[:space:]]*/,""); print; found=1}')
+  if [[ -z $http_date ]] || ! remote=$(doctor_http_date_epoch "$http_date"); then
+    doctor_report WARN clock 'github.com response carried no parseable Date header' 'verify NTP with timedatectl status'
+    return 0
+  fi
+  local_now=$(doctor_now_epoch)
+  diff=$((local_now - remote))
+  ((diff < 0)) && diff=$((-diff))
+  if ((diff > DOCTOR_CLOCK_FAIL_SECONDS)); then
+    doctor_report FAIL clock "system clock is off by ${diff}s against an HTTPS Date header" \
+      'enable NTP (timedatectl set-ntp true) — TLS, ACME and signed cell envelopes all depend on the clock'
+  elif ((diff > DOCTOR_CLOCK_WARN_SECONDS)); then
+    doctor_report WARN clock "system clock is off by ${diff}s against an HTTPS Date header" 'enable NTP: timedatectl set-ntp true'
+  else
+    doctor_report PASS clock "clock skew ${diff}s against an HTTPS Date header"
+  fi
+}
+
+# ---------------------------------------------------------------------- DNS
+
+doctor_hostnames() {
+  printf 'console|%s\n' "$DOCTOR_CONSOLE_HOST"
+  [[ -n $DOCTOR_API_HOST ]] && printf 'api|%s\n' "$DOCTOR_API_HOST"
+  [[ -n $DOCTOR_WEBHOOK_HOST ]] && printf 'webhook|%s\n' "$DOCTOR_WEBHOOK_HOST"
+  printf 'worker wildcard|%s.%s\n' "$DOCTOR_PROBE_LABEL" "$DOCTOR_WORKER_BASE"
+}
+
+# Prints the IPv4 A answers for a name, one per line. Returns 2 when no
+# resolver tool is available.
+doctor_resolve_a() {
+  local name=$1 out line
+  if doctor_have_dig; then
+    out=$(doctor_dig +short +time=3 +tries=2 A "$name" 2>/dev/null || true)
+  elif command_exists getent; then
+    out=$(doctor_getent ahostsv4 "$name" 2>/dev/null | awk '{print $1}' | sort -u || true)
+  else
+    return 2
+  fi
+  while IFS= read -r line; do
+    line=${line//[[:space:]]/}
+    ipv4_syntax_valid "$line" && printf '%s\n' "$line"
+  done <<<"$out"
+  return 0
+}
+
+doctor_check_dns() {
+  local entry label host answers ip origin=0 edge=0 other=0 shown rc
+  local fix="point an A record for the name at ${DOCTOR_PUBLIC_IPV4:-the public IPv4 of this host} (or rerun the installer with --reconfigure --create-dns)"
+
+  while IFS= read -r entry; do
+    label=${entry%%|*}
+    host=${entry#*|}
+    origin=0 edge=0 other=0
+    if answers=$(doctor_resolve_a "$host"); then rc=0; else rc=$?; fi
+    if ((rc == 2)); then
+      doctor_report WARN dns "$label $host: neither dig nor getent is installed" 'install dnsutils (Debian/Ubuntu) to let doctor check DNS'
+      continue
+    fi
+    if [[ -z $answers ]]; then
+      doctor_report FAIL dns "$label $host: no A record resolves" "$fix"
+      continue
+    fi
+    while IFS= read -r ip; do
+      [[ -n $ip ]] || continue
+      if [[ -n $DOCTOR_PUBLIC_IPV4 && $ip == "$DOCTOR_PUBLIC_IPV4" ]]; then
+        origin=1
+      elif ((${#INSTALLER_TRAEFIK_TRUSTED_IPS[@]} > 0)) && cloudflare_ipv4_in_edge_ranges "$ip"; then
+        edge=1
+      else
+        other=1
+      fi
+    done <<<"$answers"
+    shown=$(printf '%s' "$answers" | tr '\n' ',' )
+    shown=${shown%,}
+    if ((other)); then
+      doctor_report FAIL dns "$label $host resolves to $shown, not to this host" "$fix"
+    elif ((origin && edge)); then
+      doctor_report WARN dns "$label $host resolves to both the origin and Cloudflare ($shown)" 'remove the stale record so only one A record remains'
+    elif ((origin)); then
+      if [[ $DOCTOR_EDGE_MODE == proxied ]]; then
+        doctor_report WARN dns "$label $host resolves to the origin $shown although edge mode is proxied" \
+          'turn the Cloudflare proxy (orange cloud) back on for this record, or rerun the installer with --reconfigure --edge-mode dns-only'
+      else
+        doctor_report PASS dns "$label $host -> $shown (this host)"
+      fi
+    else
+      if [[ $DOCTOR_EDGE_MODE == dns-only ]]; then
+        doctor_report FAIL dns "$label $host resolves to Cloudflare ($shown) although edge mode is dns-only" \
+          'turn the Cloudflare proxy off for this record, or rerun the installer with --reconfigure --edge-mode proxied'
+      else
+        doctor_report PASS dns "$label $host -> $shown (Cloudflare edge)"
+      fi
+    fi
+  done < <(doctor_hostnames)
+}
+
+# ---------------------------------------------------------------------- TLS
+
+doctor_check_tls() {
+  local entry label host scan err xerr enddate first
+  scan="$INSTALLER_TMPDIR/doctor-cert.pem"
+  err="$INSTALLER_TMPDIR/doctor-cert.err"
+  xerr="$INSTALLER_TMPDIR/doctor-x509.err"
+
+  while IFS= read -r entry; do
+    label=${entry%%|*}
+    host=${entry#*|}
+    : >"$scan"
+    : >"$err"
+    # The origin certificate is the one doctor can act on, so connect to the
+    # local listener with the real SNI, independent of DNS and Cloudflare.
+    if ! edge_openssl s_client -connect 127.0.0.1:443 -servername "$host" -verify_return_error \
+        -verify_hostname "$host" "${INSTALLER_OPENSSL_CA_ARGS[@]}" </dev/null >"$scan" 2>"$err"; then
+      first=$(grep -m 1 -iE 'verify error|error|refused|unable' "$err" 2>/dev/null || head -n 1 "$err" 2>/dev/null || true)
+      doctor_report FAIL tls "$label $host: TLS handshake or verification failed on 127.0.0.1:443 (${first:0:140})" \
+        'check ACME errors with docker logs --tail 200 on the traefik container; DNS and ports 80/443 must reach this host, and the Cloudflare DNS token must still be valid'
+      continue
+    fi
+    enddate=$(edge_openssl x509 -noout -enddate <"$scan" 2>"$xerr" || true)
+    enddate=${enddate#notAfter=}
+    if ! edge_openssl x509 -noout -checkend 0 <"$scan" >/dev/null 2>"$xerr"; then
+      doctor_report FAIL tls "$label $host: certificate expired (${enddate:-unknown})" \
+        'check ACME errors with docker logs --tail 200 on the traefik container'
+    elif ! edge_openssl x509 -noout -checkend "$DOCTOR_CERT_MIN_SECONDS" <"$scan" >/dev/null 2>"$xerr"; then
+      doctor_report FAIL tls "$label $host: certificate expires within 14 days (${enddate:-unknown})" \
+        'Traefik renews 30 days ahead, so renewal is failing: check docker logs on the traefik container and the Cloudflare DNS token'
+    else
+      doctor_report PASS tls "$label $host: valid until ${enddate:-unknown}"
+    fi
+  done < <(doctor_hostnames)
+}
+
+# ------------------------------------------------------------- edge -> cell
+
+doctor_check_edge_to_cell() {
+  local host body_file err_file body
+  host="$DOCTOR_PROBE_LABEL.$DOCTOR_WORKER_BASE"
+  body_file="$INSTALLER_TMPDIR/doctor-edge-body"
+  err_file="$INSTALLER_TMPDIR/doctor-edge.err"
+
+  edge_https_request "$host" '/' '127.0.0.1' "$body_file" "$err_file" || true
+  if [[ $EDGE_HTTPS_RC != 0 ]]; then
+    doctor_report FAIL edge-cell "HTTPS request through the local edge failed: $(edge_https_error_summary)" \
+      'traefik must be running and listening on :443; check its container status and logs'
+    return 0
+  fi
+  body=$(head -c 200 "$body_file" 2>/dev/null | tr '\n' ' ' || true)
+  body=${body% }
+  if [[ $EDGE_HTTPS_STATUS == 5* && $body == cell-router:* ]]; then
+    doctor_report FAIL edge-cell "cell-router answered HTTP $EDGE_HTTPS_STATUS: $body" \
+      'cell-router cannot reach the cell: check vrt-host and cell-controller health and the cell endpoints in GET /api/v1/cells'
+  elif [[ $EDGE_HTTPS_STATUS == 5* && ( $body == 'Bad Gateway' || $body == 'Service Unavailable' || $body == 'Gateway Timeout' ) ]]; then
+    doctor_report FAIL edge-cell "Traefik answered HTTP $EDGE_HTTPS_STATUS: cell-router is unreachable from the edge" \
+      'check the cell-router container status and logs'
+  else
+    doctor_report PASS edge-cell "$host routed edge -> cell-router -> cell (HTTP $EDGE_HTTPS_STATUS from the cell)"
+  fi
+}
+
+# --------------------------------------------------------------- plane API
+
+DOCTOR_PLANE_OK=0
+DOCTOR_FLAT=''
+
+# GETs a plane admin path and flattens the JSON body into $DOCTOR_FLAT.
+doctor_plane_get() {
+  local path=$1 raw
+  raw="$INSTALLER_TMPDIR/doctor-plane.json"
+  DOCTOR_FLAT="$INSTALLER_TMPDIR/doctor-plane.flat"
+  : >"$DOCTOR_FLAT"
+  edge_plane_api_request GET "$path" || true
+  [[ $EDGE_PLANE_RC == 0 && $EDGE_PLANE_STATUS == 200 ]] || return 1
+  printf '%s' "$EDGE_PLANE_BODY" >"$raw"
+  json_flatten_file "$raw" "$DOCTOR_FLAT" 2>/dev/null || return 1
+}
+
+doctor_json() {
+  json_path_value "$DOCTOR_FLAT" "$1" 2>/dev/null || true
+}
+
+doctor_check_plane_api() {
+  local base=${INSTALLER_PLANE_API_BASE:-http://127.0.0.1:8787}
+  DOCTOR_PLANE_OK=0
+  if ! (edge_plane_api_base_validate_or_die "$base") >/dev/null 2>&1; then
+    doctor_report FAIL plane-api "INSTALLER_PLANE_API_BASE is not a loopback http URL: $base" 'unset it or point it at http://127.0.0.1:8787'
+    return 0
+  fi
+  if [[ -z ${SECRET_PLANE_ADMIN_TOKEN:-} ]]; then
+    doctor_report FAIL plane-api 'PLANE_ADMIN_TOKEN is missing from the env file' \
+      'the env file is incomplete; restore it from backup or rerun the installer with --reconfigure'
+    return 0
+  fi
+  if doctor_plane_get '/api/v1/cells'; then
+    DOCTOR_PLANE_OK=1
+    doctor_report PASS plane-api "admin API answered at $base"
+  elif [[ $EDGE_PLANE_STATUS == 401 || $EDGE_PLANE_STATUS == 403 ]]; then
+    doctor_report FAIL plane-api "admin API rejected PLANE_ADMIN_TOKEN (HTTP $EDGE_PLANE_STATUS)" \
+      'the env file token and the running plane disagree; recreate plane with the current env file'
+  else
+    doctor_report FAIL plane-api "admin API unreachable at $base: $(edge_plane_failure_detail)" \
+      'plane must be healthy and published on PLANE_BIND (default 127.0.0.1:8787); check the plane container logs'
+  fi
+}
+
+doctor_skip_without_plane() {
+  local check=$1
+  doctor_report WARN "$check" 'skipped: the plane admin API is unavailable' 'fix the plane-api finding first'
+}
+
+# ------------------------------------------------------------ cell -> plane
+
+doctor_check_cell_to_plane() {
+  local status revision issued issued_epoch age
+  if ((DOCTOR_PLANE_OK == 0)); then
+    doctor_skip_without_plane cell-plane
+    return 0
+  fi
+  # System renewals are included on purpose: the plane re-signs every cell
+  # periodically, so the newest row is a recent heartbeat even when nobody
+  # deployed anything.
+  if ! doctor_plane_get "/api/v1/cells/$DOCTOR_CELL_ID/publications?includeSystem=true&limit=1"; then
+    doctor_report FAIL cell-plane "cannot read publications for cell $DOCTOR_CELL_ID: $(edge_plane_failure_detail)" \
+      'check the plane container logs'
+    return 0
+  fi
+  status=$(doctor_json /data/publications/0/ackStatus)
+  revision=$(doctor_json /data/publications/0/revision)
+  issued=$(doctor_json /data/publications/0/issuedAt)
+  if [[ -z $status ]]; then
+    doctor_report WARN cell-plane "cell $DOCTOR_CELL_ID has no publication yet" \
+      'deploy a worker, or check cell-init and cell-controller logs if this is not a fresh install'
+    return 0
+  fi
+  age=0
+  if issued_epoch=$(doctor_iso_epoch "$issued"); then
+    age=$(($(doctor_now_epoch) - issued_epoch))
+    ((age < 0)) && age=0
+  fi
+  case $status in
+    ACKED|APPLIED)
+      doctor_report PASS cell-plane "cell $DOCTOR_CELL_ID acknowledged revision $revision ($status)"
+      ;;
+    PARTIAL|REJECTED)
+      doctor_report WARN cell-plane "cell $DOCTOR_CELL_ID reached the plane but answered $status for revision $revision" \
+        'see the failing tenants in the console publication history and the cell-controller logs'
+      ;;
+    PENDING)
+      if ((age > DOCTOR_CELL_ACK_FAIL_SECONDS)); then
+        doctor_report FAIL cell-plane "cell $DOCTOR_CELL_ID has not acknowledged revision $revision for $(doctor_age_text "$age")" \
+          'the cell cannot pull from the plane: check the plane-loopback and cell-controller containers and their logs'
+      else
+        doctor_report PASS cell-plane "cell $DOCTOR_CELL_ID has revision $revision pending for $(doctor_age_text "$age")"
+      fi
+      ;;
+    *)
+      doctor_report FAIL cell-plane "newest publication for cell $DOCTOR_CELL_ID is $status (revision $revision)" \
+        'the cell stopped acknowledging: check the plane-loopback and cell-controller containers and their logs'
+      ;;
+  esac
+}
+
+# --------------------------------------------------------- runners -> plane
+
+doctor_exec_plane_probe() {
+  local service=$1 container out
+  container=$(doctor_container_for "$service" || true)
+  if [[ -z $container ]]; then
+    doctor_report FAIL runner-plane "$service: no container to probe from" "start it: docker compose ... up -d $service"
+    return 1
+  fi
+  if out=$(installer_controlled_docker exec "$container" node -e "$DOCTOR_PLANE_HEALTH_SCRIPT" 2>&1); then
+    doctor_report PASS runner-plane "$service reaches http://plane:8787/healthz"
+    return 0
+  fi
+  doctor_report FAIL runner-plane "$service cannot reach http://plane:8787/healthz: ${out:0:140}" \
+    "check that $service and plane share a compose network and that plane is healthy; docker logs --tail 100 $container"
+  return 1
+}
+
+doctor_check_runners_to_plane() {
+  local status requested requested_epoch finished finished_epoch error index max_age now count
+
+  if ((DOCTOR_DOCKER_OK)); then
+    doctor_exec_plane_probe backup-runner || true
+    if doctor_profile_enabled gitdeploy; then
+      doctor_exec_plane_probe git-runner || true
+    fi
+  fi
+
+  if ((DOCTOR_PLANE_OK == 0)); then
+    doctor_skip_without_plane backup-jobs
+    return 0
+  fi
+  if ! doctor_plane_get '/api/v1/backups'; then
+    doctor_report FAIL backup-jobs "cannot read backup history: $(edge_plane_failure_detail)" 'check the plane container logs'
+    return 0
+  fi
+  DOCTOR_BACKUPS_FLAT="$INSTALLER_TMPDIR/doctor-backups.flat"
+  cp "$DOCTOR_FLAT" "$DOCTOR_BACKUPS_FLAT"
+  count=$(json_array_count "$DOCTOR_FLAT" /data/backups)
+  if ((count == 0)); then
+    doctor_report WARN backup-jobs 'no backup job has run yet' \
+      'trigger one from the console Backups page (or POST /api/v1/backups) and re-run doctor'
+    return 0
+  fi
+  now=$(doctor_now_epoch)
+  status=$(doctor_json /data/backups/0/status)
+  requested=$(doctor_json /data/backups/0/requestedAt)
+  if [[ $status == pending ]] && requested_epoch=$(doctor_iso_epoch "$requested") && \
+     ((now - requested_epoch > DOCTOR_BACKUP_PENDING_FAIL_SECONDS)); then
+    doctor_report FAIL backup-jobs "backup job pending for $(doctor_age_text $((now - requested_epoch))); backup-runner is not claiming jobs" \
+      'check the backup-runner logs and that its plane_backup_token secret matches the plane'
+    return 0
+  fi
+  if [[ $status == failed ]]; then
+    error=$(doctor_json /data/backups/0/error)
+    doctor_report FAIL backup-jobs "latest backup job failed: ${error:0:160}" 'check the backup-runner container logs, fix the cause and trigger a manual backup'
+    return 0
+  fi
+
+  for ((index = 0; index < count; index++)); do
+    [[ $(doctor_json "/data/backups/$index/status") == done ]] || continue
+    finished=$(doctor_json "/data/backups/$index/finishedAt")
+    if finished_epoch=$(doctor_iso_epoch "$finished"); then
+      max_age=$((DOCTOR_BACKUP_HOURS * 2 * 3600))
+      if ((DOCTOR_BACKUP_HOURS > 0 && now - finished_epoch > max_age)); then
+        doctor_report WARN backup-jobs "last successful backup finished $(doctor_age_text $((now - finished_epoch))) ago (schedule every ${DOCTOR_BACKUP_HOURS}h)" \
+          'backup-runner may be stuck: check its logs and trigger a manual backup'
+      else
+        doctor_report PASS backup-jobs "last successful backup finished $(doctor_age_text $((now - finished_epoch))) ago (latest job: $status)"
+      fi
+      return 0
+    fi
+  done
+  doctor_report WARN backup-jobs "no successful backup yet (latest job: $status)" 'wait for the running job, or check the backup-runner logs'
+}
+
+# ------------------------------------------------------- backup destination
+
+doctor_check_backup_destinations() {
+  local container out count index id name enabled bucket hit job upload status error any=0
+
+  if ((DOCTOR_DOCKER_OK)); then
+    container=$(doctor_container_for backup-runner || true)
+    if [[ -n $container ]]; then
+      if out=$(installer_controlled_docker exec "$container" sh -c 'test -d /backups && test -w /backups' 2>&1); then
+        doctor_report PASS backup-dest 'local backup volume /backups is writable by backup-runner'
+      else
+        doctor_report FAIL backup-dest "local backup volume /backups is not writable by backup-runner ${out:0:120}" \
+          'check the backup-data volume and free disk space under the docker root'
+      fi
+    fi
+  fi
+
+  if [[ -z $DOCTOR_AGE_RECIPIENTS ]]; then
+    doctor_report WARN backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS is empty: backups are written unencrypted' \
+      'set an age public key (age1...) in the env file and recreate backup-runner; see docs/backup.zh-CN.md'
+  fi
+
+  if ((DOCTOR_PLANE_OK == 0)); then
+    doctor_skip_without_plane backup-dest
+    return 0
+  fi
+  if ! doctor_plane_get '/api/v1/backup-destinations'; then
+    doctor_report FAIL backup-dest "cannot read backup destinations: $(edge_plane_failure_detail)" 'check the plane container logs'
+    return 0
+  fi
+  cp "$DOCTOR_FLAT" "$INSTALLER_TMPDIR/doctor-destinations.flat"
+  count=$(json_array_count "$DOCTOR_FLAT" /data/destinations)
+  for ((index = 0; index < count; index++)); do
+    DOCTOR_FLAT="$INSTALLER_TMPDIR/doctor-destinations.flat"
+    id=$(doctor_json "/data/destinations/$index/id")
+    name=$(doctor_json "/data/destinations/$index/name")
+    enabled=$(doctor_json "/data/destinations/$index/enabled")
+    bucket=$(doctor_json "/data/destinations/$index/bucket")
+    [[ $enabled == true ]] || continue
+    any=1
+    # Doctor never holds destination credentials. The evidence that a
+    # destination is writable is the runner's own newest upload report.
+    hit=''
+    if [[ -s ${DOCTOR_BACKUPS_FLAT:-} ]]; then
+      hit=$(awk -F '\t' -v id="$id" '
+        $1 ~ /^\/data\/backups\/[0-9]+\/uploads\/[0-9]+\/destinationId$/ && $3 == id {
+          split($1, p, "/"); print p[4] " " p[6]; exit
+        }' "$DOCTOR_BACKUPS_FLAT")
+    fi
+    if [[ -z $hit ]]; then
+      doctor_report WARN backup-dest "offsite $name (bucket $bucket): no upload recorded yet" \
+        'trigger a manual backup to prove the destination is writable'
+      continue
+    fi
+    job=${hit%% *}
+    upload=${hit#* }
+    DOCTOR_FLAT=$DOCTOR_BACKUPS_FLAT
+    status=$(doctor_json "/data/backups/$job/uploads/$upload/status")
+    error=$(doctor_json "/data/backups/$job/uploads/$upload/error")
+    if [[ $status == done ]]; then
+      doctor_report PASS backup-dest "offsite $name (bucket $bucket): last upload succeeded"
+    else
+      doctor_report FAIL backup-dest "offsite $name (bucket $bucket): last upload failed: ${error:0:160}" \
+        'check the endpoint, bucket and credentials of this destination in the console, then trigger a manual backup'
+    fi
+  done
+  if ((any == 0)); then
+    doctor_report WARN backup-dest 'no enabled offsite destination: backups exist only on this host' \
+      'add an S3-compatible destination in the console Backups page'
+  fi
+}
+
+# --------------------------------------------------------------------- main
+
+installer_doctor_run() {
+  DOCTOR_PASS=0
+  DOCTOR_WARN=0
+  DOCTOR_FAIL=0
+  DOCTOR_DOCKER_OK=0
+  DOCTOR_PLANE_OK=0
+  DOCTOR_BACKUPS_FLAT=''
+
+  printf 'OpenFlare doctor\n'
+  if doctor_load_config; then
+    doctor_prepare_ca
+    doctor_check_containers
+    doctor_check_host_resources
+    doctor_check_clock
+    doctor_check_dns
+    doctor_check_tls
+    doctor_check_edge_to_cell
+    doctor_check_plane_api
+    doctor_check_cell_to_plane
+    doctor_check_runners_to_plane
+    doctor_check_backup_destinations
+  fi
+  printf '\n%d passed, %d warnings, %d failed\n' "$DOCTOR_PASS" "$DOCTOR_WARN" "$DOCTOR_FAIL"
+  ((DOCTOR_FAIL == 0))
+}
+
+installer_doctor_or_exit() {
+  if [[ ${INSTALLER_REPAIR_UPDATER:-0} == 1 || ${INSTALLER_RECONFIGURE:-0} == 1 ]]; then
+    die_usage 'E_DOCTOR_INPUT' '--doctor cannot be combined with --repair-updater or --reconfigure'
+  fi
+  # Called in a condition context on purpose: doctor must report every
+  # finding, so one failing probe may not abort the run through errexit.
+  if installer_doctor_run; then
+    exit 0
+  fi
+  exit 1
+}

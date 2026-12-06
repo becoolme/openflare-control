@@ -15,6 +15,7 @@ installer_usage() {
   cat <<'USAGE'
 Usage: install.sh --release-tag vX.Y.Z --base-domain example.com --acme-email admin@example.com [options]
        install.sh --repair-updater [--install-dir PATH] [--config-root PATH] [--env-file PATH]
+       install.sh doctor [--install-dir PATH] [--config-root PATH] [--env-file PATH]
 
 Required unless supplied by environment:
   --release-tag TAG             exact release tag (env OPENFLARE_VERSION)
@@ -51,6 +52,9 @@ Common options:
                                 requested release must equal the stored release
   --repair-updater              repair only the updater container using this
                                 installer's embedded release tag, then exit
+  --doctor | doctor             read-only post-install health report (DNS,
+                                TLS, edge/cell/plane links, backups, clock,
+                                disk, memory, containers); exits 1 on FAIL
   --skip-dns-check              mark result DNS_CHECK_SKIPPED
   --skip-cloudflare-ssl-check   operator attestation for reconfigure/recovery
                                 when the token cannot read Cloudflare SSL state
@@ -147,6 +151,7 @@ installer_init_defaults() {
   INSTALLER_NON_INTERACTIVE=${OPENFLARE_INSTALLER_NON_INTERACTIVE:-0}
   INSTALLER_RECONFIGURE=${OPENFLARE_RECONFIGURE:-0}
   INSTALLER_REPAIR_UPDATER=${OPENFLARE_REPAIR_UPDATER:-0}
+  INSTALLER_DOCTOR=${OPENFLARE_DOCTOR:-0}
   INSTALLER_STAGE=${OPENFLARE_INSTALLER_STAGE:-install}
   INSTALLER_SKIP_DNS_CHECK=${OPENFLARE_SKIP_DNS_CHECK:-0}
   INSTALLER_SKIP_CLOUDFLARE_SSL_CHECK=${OPENFLARE_SKIP_CLOUDFLARE_SSL_CHECK:-0}
@@ -644,6 +649,9 @@ installer_parse_args() {
         ;;
       --repair-updater)
         INSTALLER_REPAIR_UPDATER=1
+        ;;
+      --doctor|doctor)
+        INSTALLER_DOCTOR=1
         ;;
       --skip-dns-check)
         INSTALLER_SKIP_DNS_CHECK=1

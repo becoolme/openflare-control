@@ -9,7 +9,7 @@ umask 077
 TEST_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)
 INSTALLER_ROOT=$(cd -- "$TEST_DIR/../.." >/dev/null 2>&1 && pwd -P)
 # shellcheck source=/dev/null
-for module in core args validation preflight network cloudflare release config renderer compose flow; do
+for module in core args validation preflight network cloudflare release config renderer compose doctor flow; do
   . "$INSTALLER_ROOT/install/lib/$module.sh"
 done
 
@@ -5070,6 +5070,281 @@ EOF_DIGESTS
   }
 }
 
+DOCTOR_TEST_TOKEN='doctor-admin-token-5f2c9e1a7b'
+DOCTOR_TEST_DB_PASSWORD='doctor-db-password-81d0c3'
+# Sat, 05 Dec 2026 12:00:00 GMT
+DOCTOR_TEST_NOW=1796472000
+
+doctor_test_fixture() {
+  local name=$1
+  use_isolated_install_paths "$name"
+  INSTALLER_TMPDIR="$TEST_TMP/$name/work"
+  mkdir -p "$INSTALLER_TMPDIR" "$OPENFLARE_INSTALL_DIR" "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_ENV_FILE" <<EOF_DOCTOR
+OPENFLARE_INSTALL_DIR=$OPENFLARE_INSTALL_DIR
+OPENFLARE_CONSOLE_HOST=console.example.com
+OPENFLARE_API_HOST=api.example.com
+OPENFLARE_WORKER_BASE_DOMAIN=example.com
+OPENFLARE_PUBLIC_IPV4=203.0.113.10
+OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only
+OPENFLARE_TRAEFIK_TRUSTED_IPS=
+COMPOSE_PROFILES=tls,gitdeploy
+PLANE_ADMIN_TOKEN=$DOCTOR_TEST_TOKEN
+POSTGRES_PASSWORD="$DOCTOR_TEST_DB_PASSWORD"
+OPENFLARE_BACKUP_AGE_RECIPIENTS="age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq"
+EOF_DOCTOR
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  DOCTOR_TEST_MEMINFO="$TEST_TMP/$name/meminfo"
+  printf 'MemTotal:        4028248 kB\nMemFree:          512000 kB\nMemAvailable:    2048000 kB\n' >"$DOCTOR_TEST_MEMINFO"
+
+  DOCTOR_TEST_PS='postgres|oa-postgres-1|running|Up 2 hours (healthy)
+plane|oa-plane-1|running|Up 2 hours (healthy)
+console|oa-console-1|running|Up 2 hours (healthy)
+vrt-host|oa-vrt-host-1|running|Up 2 hours (healthy)
+cell-controller|oa-cell-controller-1|running|Up 2 hours
+plane-loopback|oa-plane-loopback-1|running|Up 2 hours
+cell-router|oa-cell-router-1|running|Up 2 hours (healthy)
+backup-runner|oa-backup-runner-1|running|Up 2 hours
+git-runner|oa-git-runner-1|running|Up 2 hours
+traefik|oa-traefik-1|running|Up 2 hours (healthy)
+cell-init|oa-cell-init-1|exited|Exited (0) 2 hours ago'
+  DOCTOR_TEST_DNS=203.0.113.10
+  DOCTOR_TEST_CERT_SOON=0
+  DOCTOR_TEST_PUBLICATIONS='{"data":{"publications":[{"revision":42,"ackStatus":"ACKED","issuedAt":"2026-12-05T11:55:00.000Z"}]}}'
+  DOCTOR_TEST_BACKUPS='{"data":{"backups":[{"id":"b2","kind":"scheduled","status":"done","requestedAt":"2026-12-05T06:00:00.000Z","finishedAt":"2026-12-05T06:01:00.000Z","uploads":[{"destinationId":"d1","name":"r2","status":"done"}]},{"id":"b1","status":"done","requestedAt":"2026-12-04T06:00:00.000Z","finishedAt":"2026-12-04T06:01:00.000Z","uploads":[]}]}}'
+  DOCTOR_TEST_DESTINATIONS='{"data":{"destinations":[{"id":"d1","name":"r2","type":"s3","endpoint":"https://***@r2.example.com","bucket":"of-backups","accessKey":"AKIAEXAMPLE","enabled":true}]}}'
+  DOCTOR_TEST_PLANE_PROBE_RC=0
+}
+
+# Runs doctor against the fixture with every host probe mocked. Prints the
+# report to $DOCTOR_TEST_OUT and sets DOCTOR_TEST_RC.
+doctor_test_run() {
+  DOCTOR_TEST_OUT="$INSTALLER_TMPDIR/../doctor.out"
+  DOCTOR_TEST_CALLS="$INSTALLER_TMPDIR/../doctor.calls"
+  : >"$DOCTOR_TEST_CALLS"
+  if (
+    SECRET_PLANE_ADMIN_TOKEN=''
+    SECRET_REDACTION_VALUES=()
+    DOCTOR_MEMINFO_FILE=$DOCTOR_TEST_MEMINFO
+    installer_prepare_tls_ca_bundle_or_die() {
+      INSTALLER_CURL_CA_ARGS=()
+      INSTALLER_OPENSSL_CA_ARGS=()
+    }
+    installer_controlled_docker() {
+      local IFS=' '
+      printf 'docker %s\n' "$*" >>"$DOCTOR_TEST_CALLS"
+      case $1 in
+        ps) printf '%s\n' "$DOCTOR_TEST_PS" ;;
+        info) printf '/var/lib/docker\n' ;;
+        exec)
+          case "$*" in
+            *'test -w /backups'*) return 0 ;;
+            *node*) [[ $DOCTOR_TEST_PLANE_PROBE_RC == 0 ]] || { printf 'ECONNREFUSED\n' >&2; return 1; } ;;
+          esac
+          ;;
+      esac
+    }
+    edge_curl() {
+      local out='' url='' head=0
+      while (($#)); do
+        case $1 in
+          -o) out=$2; shift ;;
+          -I) head=1 ;;
+          *) url=$1 ;;
+        esac
+        shift
+      done
+      printf 'curl %s\n' "$url" >>"$DOCTOR_TEST_CALLS"
+      if ((head)); then
+        printf 'HTTP/2 200\r\ndate: Sat, 05 Dec 2026 12:00:04 GMT\r\n\r\n'
+        return 0
+      fi
+      case $url in
+        https://openflare-doctor-probe.example.com/) printf '404 page not found\n' >"$out"; printf 404 ;;
+        */api/v1/cells/local/publications*) printf '%s' "$DOCTOR_TEST_PUBLICATIONS" >"$out"; printf 200 ;;
+        */api/v1/cells) printf '{"data":{"cells":[{"cellId":"local","status":"ACTIVE"}]}}' >"$out"; printf 200 ;;
+        */api/v1/backups) printf '%s' "$DOCTOR_TEST_BACKUPS" >"$out"; printf 200 ;;
+        */api/v1/backup-destinations) printf '%s' "$DOCTOR_TEST_DESTINATIONS" >"$out"; printf 200 ;;
+        *) printf 'unexpected url %s\n' "$url" >&2; return 7 ;;
+      esac
+    }
+    edge_openssl() {
+      local IFS=' '
+      case $1 in
+        s_client) printf -- '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n' ;;
+        x509)
+          case "$*" in
+            *-enddate*) printf 'notAfter=Feb 20 12:00:00 2027 GMT\n' ;;
+            *'-checkend 0'*) return 0 ;;
+            *-checkend*) [[ $DOCTOR_TEST_CERT_SOON == 0 ]] ;;
+          esac
+          ;;
+      esac
+    }
+    doctor_have_dig() { return 0; }
+    doctor_dig() {
+      local name=${*: -1}
+      printf 'dig %s\n' "$name" >>"$DOCTOR_TEST_CALLS"
+      printf '%s\n' "$DOCTOR_TEST_DNS"
+    }
+    doctor_now_epoch() { printf '%s\n' "$DOCTOR_TEST_NOW"; }
+    doctor_df_free_kib() { printf '52428800\n'; }
+    installer_doctor_run
+  ) >"$DOCTOR_TEST_OUT" 2>&1; then
+    DOCTOR_TEST_RC=0
+  else
+    DOCTOR_TEST_RC=$?
+  fi
+}
+
+doctor_test_expect_line() {
+  local pattern=$1
+  if ! grep -Eq -- "$pattern" "$DOCTOR_TEST_OUT"; then
+    test_fail "doctor report lacks /$pattern/: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+}
+
+doctor_test_assert_no_secrets() {
+  if grep -Fq -- "$DOCTOR_TEST_TOKEN" "$DOCTOR_TEST_OUT" || grep -Fq -- "$DOCTOR_TEST_DB_PASSWORD" "$DOCTOR_TEST_OUT"; then
+    test_fail "doctor printed a secret: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+}
+
+test_doctor_cli_parsing() {
+  test_begin 'doctor is selected by --doctor or the doctor subcommand and refuses mutating modes'
+  installer_init_defaults
+  installer_parse_args --doctor --config-root "$TEST_TMP/doctor-cli"
+  assert_eq 1 "$INSTALLER_DOCTOR" '--doctor parsing' || return 1
+  installer_init_defaults
+  installer_parse_args doctor
+  assert_eq 1 "$INSTALLER_DOCTOR" 'doctor subcommand parsing' || return 1
+  installer_init_defaults
+  assert_eq 0 "$INSTALLER_DOCTOR" 'doctor default' || return 1
+  installer_usage | grep -Fq 'install.sh doctor' || {
+    test_fail 'usage does not mention install.sh doctor'
+    return 1
+  }
+  INSTALLER_DOCTOR=1
+  INSTALLER_REPAIR_UPDATER=1
+  expect_failure_with '--doctor cannot be combined' installer_doctor_or_exit || return 1
+  INSTALLER_REPAIR_UPDATER=0
+  INSTALLER_RECONFIGURE=1
+  expect_failure_with '--doctor cannot be combined' installer_doctor_or_exit || return 1
+  INSTALLER_RECONFIGURE=0
+  INSTALLER_DOCTOR=0
+}
+
+test_doctor_healthy_install_passes() {
+  test_begin 'doctor reports PASS on a healthy install, exits 0 and never prints secrets'
+  doctor_test_fixture doctor-healthy
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "healthy doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  containers +11 containers running or healthy' || return 1
+  doctor_test_expect_line '^PASS  memory ' || return 1
+  doctor_test_expect_line '^PASS  disk ' || return 1
+  doctor_test_expect_line '^PASS  clock +clock skew 4s' || return 1
+  doctor_test_expect_line '^PASS  dns +console console.example.com -> 203.0.113.10 \(this host\)' || return 1
+  doctor_test_expect_line '^PASS  dns +worker wildcard openflare-doctor-probe.example.com' || return 1
+  doctor_test_expect_line '^PASS  tls +api api.example.com: valid until' || return 1
+  doctor_test_expect_line '^PASS  edge-cell ' || return 1
+  doctor_test_expect_line '^PASS  plane-api ' || return 1
+  doctor_test_expect_line '^PASS  cell-plane +cell local acknowledged revision 42' || return 1
+  doctor_test_expect_line '^PASS  runner-plane +backup-runner reaches' || return 1
+  doctor_test_expect_line '^PASS  runner-plane +git-runner reaches' || return 1
+  doctor_test_expect_line '^PASS  backup-jobs +last successful backup finished 5h ago' || return 1
+  doctor_test_expect_line '^PASS  backup-dest +offsite r2 \(bucket of-backups\): last upload succeeded' || return 1
+  doctor_test_expect_line ' 0 failed$' || return 1
+  if grep -Eq '^(WARN|FAIL)' "$DOCTOR_TEST_OUT"; then
+    test_fail "healthy install produced findings: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+  doctor_test_assert_no_secrets || return 1
+  # Read-only: doctor never mutates through the plane API or compose.
+  if grep -Eq 'docker (compose|rm|restart|start|stop|run)' "$DOCTOR_TEST_CALLS"; then
+    test_fail "doctor issued a mutating docker command: $(cat "$DOCTOR_TEST_CALLS")"
+    return 1
+  fi
+  if grep -Fq 'POST' "$DOCTOR_TEST_CALLS"; then
+    test_fail 'doctor issued a POST'
+    return 1
+  fi
+}
+
+test_doctor_failures_exit_nonzero() {
+  test_begin 'doctor FAILs with a hint and exits nonzero for broken containers, DNS, certificates and backups'
+
+  doctor_test_fixture doctor-unhealthy
+  DOCTOR_TEST_PS=${DOCTOR_TEST_PS/'oa-plane-1|running|Up 2 hours (healthy)'/'oa-plane-1|running|Up 2 hours (unhealthy)'}
+  DOCTOR_TEST_PS=${DOCTOR_TEST_PS/$'\ngit-runner|oa-git-runner-1|running|Up 2 hours'/}
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'unhealthy container exit code' || return 1
+  doctor_test_expect_line '^FAIL  containers +plane \(oa-plane-1\): unhealthy' || return 1
+  doctor_test_expect_line '^FAIL  containers +git-runner: container does not exist' || return 1
+  doctor_test_expect_line '^ +-> inspect: docker logs --tail 100 oa-plane-1' || return 1
+  doctor_test_expect_line '^FAIL  runner-plane +git-runner: no container' || return 1
+
+  doctor_test_fixture doctor-dns
+  DOCTOR_TEST_DNS=198.51.100.7
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'DNS mismatch exit code' || return 1
+  doctor_test_expect_line '^FAIL  dns +console console.example.com resolves to 198.51.100.7, not to this host' || return 1
+  doctor_test_expect_line '-> point an A record for the name at 203.0.113.10' || return 1
+
+  doctor_test_fixture doctor-cert
+  DOCTOR_TEST_CERT_SOON=1
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'expiring certificate exit code' || return 1
+  doctor_test_expect_line '^FAIL  tls +console console.example.com: certificate expires within 14 days' || return 1
+
+  doctor_test_fixture doctor-backup-stuck
+  DOCTOR_TEST_BACKUPS='{"data":{"backups":[{"id":"b3","status":"pending","requestedAt":"2026-12-05T10:00:00.000Z","uploads":[]}]}}'
+  DOCTOR_TEST_PUBLICATIONS='{"data":{"publications":[{"revision":43,"ackStatus":"PENDING","issuedAt":"2026-12-05T11:00:00.000Z"}]}}'
+  DOCTOR_TEST_PLANE_PROBE_RC=1
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'stuck backup exit code' || return 1
+  doctor_test_expect_line '^FAIL  backup-jobs +backup job pending for 2h; backup-runner is not claiming jobs' || return 1
+  doctor_test_expect_line '^FAIL  cell-plane +cell local has not acknowledged revision 43 for 60m' || return 1
+  doctor_test_expect_line '^FAIL  runner-plane +backup-runner cannot reach http://plane:8787/healthz: ECONNREFUSED' || return 1
+  doctor_test_expect_line '^WARN  backup-dest +offsite r2 \(bucket of-backups\): no upload recorded yet' || return 1
+
+  doctor_test_fixture doctor-upload-failed
+  DOCTOR_TEST_BACKUPS="{\"data\":{\"backups\":[{\"id\":\"b2\",\"status\":\"done\",\"finishedAt\":\"2026-12-05T06:01:00.000Z\",\"uploads\":[{\"destinationId\":\"d1\",\"status\":\"failed\",\"error\":\"AccessDenied for $DOCTOR_TEST_TOKEN\"}]}]}}"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'failed upload exit code' || return 1
+  doctor_test_expect_line '^FAIL  backup-dest +offsite r2 \(bucket of-backups\): last upload failed: AccessDenied for \[redacted\]' || return 1
+  doctor_test_assert_no_secrets || return 1
+}
+
+test_doctor_warnings_and_missing_env() {
+  test_begin 'doctor WARNs without failing on soft findings and FAILs on an unreadable env file'
+
+  doctor_test_fixture doctor-warn
+  sed -i.bak -e 's/^OPENFLARE_BACKUP_AGE_RECIPIENTS=.*/OPENFLARE_BACKUP_AGE_RECIPIENTS=/' \
+    -e 's/^OPENFLARE_CLOUDFLARE_EDGE_MODE=.*/OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied/' \
+    -e 's#^OPENFLARE_TRAEFIK_TRUSTED_IPS=.*#OPENFLARE_TRAEFIK_TRUSTED_IPS=104.16.0.0/13,172.64.0.0/13#' "$OPENFLARE_ENV_FILE"
+  DOCTOR_TEST_DNS=104.16.1.1
+  DOCTOR_TEST_DESTINATIONS='{"data":{"destinations":[]}}'
+  printf 'MemTotal:        1536000 kB\nMemAvailable:     900000 kB\n' >"$DOCTOR_TEST_MEMINFO"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "warnings alone keep exit 0 ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  dns +console console.example.com -> 104.16.1.1 \(Cloudflare edge\)' || return 1
+  doctor_test_expect_line '^WARN  memory +total memory 1500 MiB is below the recommended 2 GiB' || return 1
+  doctor_test_expect_line '^WARN  backup-dest +OPENFLARE_BACKUP_AGE_RECIPIENTS is empty' || return 1
+  doctor_test_expect_line '^WARN  backup-dest +no enabled offsite destination' || return 1
+
+  doctor_test_fixture doctor-noenv
+  rm -f -- "$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'missing env exit code' || return 1
+  doctor_test_expect_line '^FAIL  config +env file is not readable' || return 1
+  if grep -Fq 'docker ps' "$DOCTOR_TEST_CALLS"; then
+    test_fail 'doctor probed docker without a config'
+    return 1
+  fi
+}
+
 main() {
   test_cli_precedence
   test_validation_and_normalization
@@ -5133,6 +5408,10 @@ main() {
   test_install_lock_concurrency_and_stale_reclaim
   test_updater_exclusion_active_interrupted_and_unknown
   test_repair_updater
+  test_doctor_cli_parsing
+  test_doctor_healthy_install_passes
+  test_doctor_failures_exit_nonzero
+  test_doctor_warnings_and_missing_env
   test_compose_wait_state_machine
   test_compose_feature_removal_and_traefik_recreate
   test_dry_run_never_chowns_secret_files

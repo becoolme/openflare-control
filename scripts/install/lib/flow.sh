@@ -606,6 +606,10 @@ installer_main() {
   installer_init_defaults
   installer_parse_args "$@"
   installer_resolve_derived_paths
+  # Doctor is read-only, so it runs before (and without) the install lock.
+  if [[ ${INSTALLER_DOCTOR:-0} == 1 ]]; then
+    installer_doctor_or_exit
+  fi
   installer_acquire_install_lock
   if [[ ${INSTALLER_REPAIR_UPDATER:-0} == 1 ]]; then
     installer_repair_updater_or_die
