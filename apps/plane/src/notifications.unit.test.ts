@@ -1,0 +1,396 @@
+import { createServer, type IncomingMessage, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import {
+  blockedEgressHost,
+  globallyRoutableIp,
+  internalHostname,
+  resolvesGloballyRoutable,
+} from './outboundUrl.js'
+import { REDACTED, looksLikeCredential, redactJson, redactText } from './redaction.js'
+import { sanitizeDetails } from './audit.js'
+import {
+  NOTIFICATION_EVENTS,
+  isNotificationEventType,
+  subscribableEventTypes,
+} from './notifications/events.js'
+import {
+  DELIVERY_HEADER,
+  EVENT_HEADER,
+  SIGNATURE_HEADER,
+  TIMESTAMP_HEADER,
+  assertWebhookUrl,
+  generateWebhookSecret,
+  maskWebhookUrl,
+  sendWebhook,
+  signWebhook,
+  verifyWebhookSignature,
+} from './notifications/webhook.js'
+import {
+  assertRecipients,
+  renderEmail,
+  sendEmail,
+  smtpConfigFromEnv,
+} from './notifications/email.js'
+import { backoffSeconds, buildPayload } from './notifications/outbox.js'
+import { quotaLevel } from './notifications/evaluators.js'
+
+const publicDns = async () => [{ address: '93.184.215.14', family: 4 }]
+const privateDns = async () => [
+  { address: '93.184.215.14', family: 4 },
+  { address: '10.0.0.5', family: 4 },
+]
+
+describe('outbound address policy', () => {
+  it('blocks private, loopback, link-local, CGNAT and metadata ranges', () => {
+    for (const ip of [
+      '127.0.0.1',
+      '10.1.2.3',
+      '172.16.0.1',
+      '192.168.1.1',
+      '169.254.169.254',
+      '100.64.0.1',
+      '0.0.0.0',
+      '::1',
+      'fe80::1',
+      'fd00::1',
+      '::ffff:127.0.0.1',
+      'fd00:ec2::254',
+    ]) {
+      expect(globallyRoutableIp(ip), ip).toBe(false)
+    }
+    expect(globallyRoutableIp('1.1.1.1')).toBe(true)
+    expect(globallyRoutableIp('2606:4700:4700::1111')).toBe(true)
+  })
+
+  it('treats internal names as internal and checks every resolved address', async () => {
+    expect(internalHostname('localhost')).toBe(true)
+    expect(internalHostname('metadata.google.internal')).toBe(true)
+    expect(await resolvesGloballyRoutable('example.com', publicDns)).toBe(true)
+    expect(await resolvesGloballyRoutable('example.com', privateDns)).toBe(false)
+    expect(internalHostname('LOCALHOST.')).toBe(true)
+    expect(internalHostname('instance-data')).toBe(true)
+  })
+
+  it('applies one shared module with a public and a private-network policy', () => {
+    // Webhooks (public): private networks and internal names are refused.
+    expect(blockedEgressHost('10.0.0.5', 'public')).toBe(true)
+    expect(blockedEgressHost('git.corp.internal', 'public')).toBe(true)
+    expect(blockedEgressHost('hooks.example.com', 'public')).toBe(false)
+    // Forges (private-network): RFC 1918 / CGNAT / ULA allowed, metadata never.
+    expect(blockedEgressHost('10.0.0.5', 'private-network')).toBe(false)
+    expect(blockedEgressHost('[fd12::5]', 'private-network')).toBe(false)
+    expect(blockedEgressHost('git.corp.internal', 'private-network')).toBe(false)
+    for (const host of [
+      '169.254.169.254',
+      '100.100.100.200',
+      '[fd00:ec2::254]',
+      'metadata.google.internal',
+      '127.0.0.1',
+      '[::ffff:10.0.0.5]',
+      '198.51.100.7',
+      '[fe80::1%25en0]',
+    ]) {
+      expect(blockedEgressHost(host, 'private-network'), host).toBe(true)
+      expect(blockedEgressHost(host, 'public'), host).toBe(true)
+    }
+  })
+})
+
+describe('redaction', () => {
+  it('backs the audit-log sanitizer with the same credential patterns', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLXZhbHVl'
+    expect(looksLikeCredential(jwt)).toBe(true)
+    expect(looksLikeCredential('Basic authentication is disabled')).toBe(false)
+    const out = sanitizeDetails({
+      note: `got ${jwt}`,
+      remote: 'https://user:pw123@git.example.com/repo',
+      gh: 'ghp_' + 'x'.repeat(30),
+      plain: 'deploy finished',
+    })
+    expect(out).toEqual({
+      note: REDACTED,
+      remote: REDACTED,
+      gh: REDACTED,
+      plain: 'deploy finished',
+    })
+  })
+
+  it('removes known secrets in raw and encoded forms plus credential patterns', () => {
+    const secret = 'sup3r-s3cret-value'
+    const text = [
+      `raw ${secret}`,
+      `url ${encodeURIComponent(secret + '/x')}`,
+      `b64 ${Buffer.from(secret).toString('base64')}`,
+      'https://user:hunter2@example.com/path',
+      'Authorization: Bearer abcdef0123456789abcdef',
+      `token ofk_${'a'.repeat(32)}`,
+      'aws AKIAABCDEFGHIJKLMNOP',
+      'password=letmein123',
+    ].join('\n')
+    const out = redactText(text, [secret])
+    expect(out).not.toContain(secret)
+    expect(out).not.toContain(Buffer.from(secret).toString('base64'))
+    expect(out).not.toContain('hunter2')
+    expect(out).not.toContain('abcdef0123456789abcdef')
+    expect(out).not.toContain('a'.repeat(32))
+    expect(out).not.toContain('AKIAABCDEFGHIJKLMNOP')
+    expect(out).not.toContain('letmein123')
+    expect(out).toContain(REDACTED)
+  })
+
+  it('sanitizes nested details by key name and bounds the size', () => {
+    const out = redactJson(
+      {
+        worker: 'app',
+        apiToken: 'anything',
+        nested: { password: 'x', note: 'contains k3y-material-123', list: ['a', 'b'] },
+        big: 'x'.repeat(10_000),
+      },
+      ['k3y-material-123']
+    ) as { worker: string; apiToken: string; nested: { password: string; note: string } }
+    expect(out.worker).toBe('app')
+    expect(out.apiToken).toBe(REDACTED)
+    expect(out.nested.password).toBe(REDACTED)
+    expect(out.nested.note).not.toContain('k3y-material-123')
+    expect(JSON.stringify(out).length).toBeLessThan(17 * 1024)
+  })
+
+  it('redacts payload title, summary and data with event secrets', () => {
+    const payload = buildPayload({
+      type: 'backup.failed',
+      teamId: null,
+      title: 'upload failed for AKIA-like key s3-secret-xyz',
+      summary: 'PUT https://key:s3-secret-xyz@bucket.example/obj failed',
+      data: { error: 's3-secret-xyz rejected' },
+      secrets: ['s3-secret-xyz'],
+    })
+    expect(JSON.stringify(payload)).not.toContain('s3-secret-xyz')
+    expect(payload.severity).toBe('error')
+    expect(payload.id).toMatch(/^evt_/)
+  })
+})
+
+describe('event catalog', () => {
+  it('limits team channels to team-scoped events', () => {
+    const team = subscribableEventTypes('acme')
+    expect(team).toContain('deploy.failed')
+    expect(team).not.toContain('backup.failed')
+    expect(team).not.toContain('cell.offline')
+    expect(subscribableEventTypes(null)).toHaveLength(Object.keys(NOTIFICATION_EVENTS).length)
+    expect(isNotificationEventType('toString')).toBe(false)
+    expect(isNotificationEventType('deploy.failed')).toBe(true)
+  })
+})
+
+describe('webhook signing', () => {
+  it('verifies its own signatures, rejects tampering and stale timestamps', () => {
+    const secret = generateWebhookSecret()
+    expect(secret).toMatch(/^whsec_[A-Za-z0-9_-]{43}$/)
+    const now = 1_800_000_000
+    const body = '{"a":1}'
+    const sig = signWebhook(secret, now, body)
+    expect(sig).toMatch(/^v1=[0-9a-f]{64}$/)
+    expect(verifyWebhookSignature(secret, sig, String(now), body, now)).toBe(true)
+    expect(verifyWebhookSignature(secret, `v1=bogus, ${sig}`, String(now), body, now)).toBe(true)
+    expect(verifyWebhookSignature(secret, sig, String(now), '{"a":2}', now)).toBe(false)
+    expect(verifyWebhookSignature('whsec_other', sig, String(now), body, now)).toBe(false)
+    expect(verifyWebhookSignature(secret, sig, String(now), body, now + 301)).toBe(false)
+  })
+
+  it('validates and masks webhook URLs', async () => {
+    const policy = { dnsLookup: publicDns }
+    await expect(assertWebhookUrl('http://example.com/x', policy)).rejects.toThrow(/https/)
+    await expect(assertWebhookUrl('https://u:p@example.com/x', policy)).rejects.toThrow(
+      /credentials/
+    )
+    await expect(assertWebhookUrl('https://localhost/x', policy)).rejects.toThrow(/public host/)
+    await expect(assertWebhookUrl('https://169.254.169.254/x', policy)).rejects.toThrow(/public/)
+    await expect(assertWebhookUrl('https://[::1]/x', policy)).rejects.toThrow(/public/)
+    await expect(
+      assertWebhookUrl('https://rebind.example/x', { dnsLookup: privateDns })
+    ).rejects.toThrow(/public addresses/)
+    expect((await assertWebhookUrl('https://example.com/x', policy)).hostname).toBe('example.com')
+    expect(maskWebhookUrl('https://hooks.example.com/services/T0/B0?token=abc')).toBe(
+      'https://hooks.example.com/services/T0/B0?…'
+    )
+  })
+})
+
+describe('webhook transport', () => {
+  let server: Server
+  let port = 0
+  let mode: 'ok' | 'redirect' | 'error' | 'bad' | 'slow' | 'huge' = 'ok'
+  const received: Array<{ headers: IncomingMessage['headers']; body: string }> = []
+  const loopbackDns = async () => [{ address: '127.0.0.1', family: 4 }]
+  const policy = {
+    allowHttp: true,
+    dnsLookup: loopbackDns,
+    addressGuard: () => true,
+    timeoutMs: 500,
+  }
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        received.push({ headers: req.headers, body: Buffer.concat(chunks).toString('utf8') })
+        if (mode === 'ok') res.writeHead(204).end()
+        else if (mode === 'redirect')
+          res.writeHead(302, { location: 'http://169.254.169.254/' }).end()
+        else if (mode === 'error') res.writeHead(503).end('busy')
+        else if (mode === 'bad') res.writeHead(400).end('nope')
+        else if (mode === 'huge') res.writeHead(200).end('x'.repeat(200 * 1024))
+        // slow: never answer
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    port = (server.address() as AddressInfo).port
+  })
+  afterAll(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  const send = (overrides: Partial<typeof policy> = {}) =>
+    sendWebhook(
+      {
+        url: `http://hook.test:${port}/in`,
+        secret: 'whsec_test',
+        body: '{"hello":"world"}',
+        eventType: 'deploy.failed',
+        deliveryId: 'dlv_1',
+      },
+      { ...policy, ...overrides }
+    )
+
+  it('delivers a signed request a receiver can verify', async () => {
+    mode = 'ok'
+    received.length = 0
+    expect(await send()).toEqual({ ok: true, statusCode: 204 })
+    const got = received[0]!
+    expect(got.headers[EVENT_HEADER]).toBe('deploy.failed')
+    expect(got.headers[DELIVERY_HEADER]).toBe('dlv_1')
+    expect(
+      verifyWebhookSignature(
+        'whsec_test',
+        String(got.headers[SIGNATURE_HEADER]),
+        String(got.headers[TIMESTAMP_HEADER]),
+        got.body
+      )
+    ).toBe(true)
+  })
+
+  it('never follows redirects and classifies statuses', async () => {
+    mode = 'redirect'
+    expect(await send()).toMatchObject({ ok: false, statusCode: 302, permanent: true })
+    mode = 'error'
+    expect(await send()).toMatchObject({ ok: false, statusCode: 503, permanent: false })
+    mode = 'bad'
+    expect(await send()).toMatchObject({ ok: false, statusCode: 400, permanent: true })
+    mode = 'huge'
+    expect(await send()).toMatchObject({ ok: true, statusCode: 200 })
+  })
+
+  it('times out', async () => {
+    mode = 'slow'
+    const result = await send({ timeoutMs: 100 })
+    expect(result.ok).toBe(false)
+    expect(result.error).toMatch(/timed out/)
+  })
+
+  it('refuses non-public targets at connect time with the production guard', async () => {
+    mode = 'ok'
+    received.length = 0
+    const blocked = await sendWebhook(
+      {
+        url: `http://hook.test:${port}/in`,
+        secret: 's',
+        body: '{}',
+        eventType: 'test',
+        deliveryId: 'dlv_2',
+      },
+      { allowHttp: true, dnsLookup: loopbackDns }
+    )
+    expect(blocked).toMatchObject({ ok: false, permanent: true })
+    const literal = await sendWebhook(
+      {
+        url: `http://127.0.0.1:${port}/in`,
+        secret: 's',
+        body: '{}',
+        eventType: 'test',
+        deliveryId: 'd',
+      },
+      { allowHttp: true }
+    )
+    expect(literal).toMatchObject({ ok: false, permanent: true })
+    const scheme = await sendWebhook(
+      { url: `http://example.com/in`, secret: 's', body: '{}', eventType: 'test', deliveryId: 'd' },
+      {}
+    )
+    expect(scheme).toMatchObject({ ok: false, permanent: true })
+    expect(received).toHaveLength(0)
+  })
+})
+
+describe('email', () => {
+  it('reads SMTP config from env and requires a sender', () => {
+    expect(smtpConfigFromEnv({})).toBeNull()
+    expect(() => smtpConfigFromEnv({ PLANE_SMTP_HOST: 'smtp.example.com' })).toThrow(/FROM/)
+    const cfg = smtpConfigFromEnv({
+      PLANE_SMTP_HOST: 'smtp.example.com',
+      PLANE_SMTP_FROM: 'OpenFlare <ops@example.com>',
+      PLANE_SMTP_USER: 'ops',
+      PLANE_SMTP_PASS: 'pw',
+    })
+    expect(cfg).toMatchObject({ port: 587, secure: false, requireTls: true, user: 'ops' })
+    expect(
+      smtpConfigFromEnv({
+        PLANE_SMTP_HOST: 'smtp.example.com',
+        PLANE_SMTP_FROM: 'ops@example.com',
+        PLANE_SMTP_SECURE: 'true',
+      })?.port
+    ).toBe(465)
+  })
+
+  it('validates recipients and renders a message', async () => {
+    expect(assertRecipients(['A@Example.com', 'a@example.com'])).toEqual(['a@example.com'])
+    expect(() => assertRecipients(['not-an-email'])).toThrow()
+    expect(() => assertRecipients(Array.from({ length: 11 }, (_, i) => `u${i}@x.io`))).toThrow()
+    const payload = buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: 'Deploy\r\nBcc: evil@example.com',
+      summary: 'failed',
+    })
+    const { subject, text } = renderEmail(payload)
+    expect(subject).not.toMatch(/[\r\n]/)
+    expect(text).toContain('Team: acme')
+    expect((await sendEmail(null, ['a@x.io'], payload)).permanent).toBe(true)
+    const sent: unknown[] = []
+    const cfg = { host: 'h', port: 587, secure: false, requireTls: true, from: 'f@x.io' }
+    expect(await sendEmail(cfg, ['a@x.io'], payload, async (_c, m) => void sent.push(m))).toEqual({
+      ok: true,
+    })
+    const rejected = await sendEmail(cfg, ['a@x.io'], payload, async () => {
+      throw Object.assign(new Error('mailbox unavailable'), { responseCode: 550 })
+    })
+    expect(rejected).toMatchObject({ ok: false, permanent: true })
+  })
+})
+
+describe('outbox and evaluators', () => {
+  it('backs off exponentially with a cap', () => {
+    expect(backoffSeconds(1)).toBe(30)
+    expect(backoffSeconds(2)).toBe(60)
+    expect(backoffSeconds(20)).toBe(3600)
+  })
+
+  it('computes quota levels with integer math', () => {
+    expect(quotaLevel(79n, 100n)).toBeNull()
+    expect(quotaLevel(80n, 100n)).toBe(80)
+    expect(quotaLevel(100n, 100n)).toBe(100)
+    expect(quotaLevel(2n ** 60n, 2n ** 60n + 1n)).toBe(80)
+  })
+})

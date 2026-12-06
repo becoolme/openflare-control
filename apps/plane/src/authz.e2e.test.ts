@@ -262,6 +262,85 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('notification channels: team-scoped, global is master/key only', () => {
+    const teamA = '/api/v1/teams/authz-a/notifications/channels'
+    const teamB = '/api/v1/teams/authz-b/notifications/channels'
+    const global = '/api/v1/notifications/channels'
+    const hook = { kind: 'webhook', name: 'ops', url: 'https://1.1.1.1/hook', events: [] }
+
+    it('members of another team, viewers and narrow keys cannot reach team A channels', async () => {
+      const created = await ok('POST', teamA, { ...hook, events: ['deploy.failed'] })
+      const channel = `${teamA}/${created.data.id}`
+      const globalChannel = await ok('POST', global, { ...hook, events: ['backup.failed'] })
+      const g = `${global}/${globalChannel.data.id}`
+
+      for (const [method, path, body] of [
+        ['GET', teamA],
+        ['GET', channel],
+        ['GET', channel + '/deliveries'],
+        ['POST', teamA, hook],
+        ['PATCH', channel, { enabled: false }],
+        ['POST', channel + '/rotate-secret'],
+        ['POST', channel + '/test'],
+        ['DELETE', channel],
+        // A's channel id under B's URL must not resolve either.
+        ['GET', `${teamB}/${created.data.id}`],
+        ['DELETE', `${teamB}/${created.data.id}`],
+        // Installation-wide channels are not member surface at all.
+        ['GET', global],
+        ['GET', g],
+        ['POST', global, hook],
+      ] as [string, string, unknown?][]) {
+        const res = await call(method, path, deployerB, body)
+        expect([403, 404], `deployerB ${method} ${path} -> ${res.status}`).toContain(res.status)
+      }
+
+      // Viewer of A reads (masked URL, no secret) but never writes.
+      const listed = await call('GET', teamA, viewerA)
+      expect(listed.status).toBe(200)
+      expect(JSON.stringify(listed.body)).not.toContain('whsec_')
+      for (const [method, path, body] of [
+        ['POST', teamA, hook],
+        ['PATCH', channel, { enabled: false }],
+        ['POST', channel + '/rotate-secret'],
+        ['POST', channel + '/test'],
+        ['DELETE', channel],
+        ['GET', global],
+      ] as [string, string, unknown?][]) {
+        const res = await call(method, path, viewerA, body)
+        expect(res.status, `viewerA ${method} ${path}`).toBe(403)
+      }
+
+      // API keys: notifications:read reads, never writes; other scopes get nothing.
+      const reader = await key(['notifications:read'])
+      expect((await call('GET', channel, reader)).status).toBe(200)
+      expect((await call('GET', g, reader)).status).toBe(200)
+      for (const [method, path, body] of [
+        ['PATCH', channel, { enabled: false }],
+        ['POST', channel + '/test'],
+        ['POST', g + '/rotate-secret'],
+        ['DELETE', g],
+      ] as [string, string, unknown?][]) {
+        expect((await call(method, path, reader, body)).status, `${method} ${path}`).toBe(403)
+      }
+      const unrelated = await key(['workers:write', 'teams:write', 'backups:write'])
+      for (const [method, path] of [
+        ['GET', channel],
+        ['DELETE', channel],
+        ['GET', g],
+        ['GET', '/api/v1/notifications/event-types'],
+      ]) {
+        expect((await call(method!, path!, unrelated)).status, `${method} ${path}`).toBe(403)
+      }
+
+      // The channels survived every denied call.
+      expect((await call('GET', channel, admin)).status).toBe(200)
+      expect((await call('GET', g, admin)).status).toBe(200)
+      await ok('DELETE', channel)
+      await ok('DELETE', g)
+    })
+  })
+
   describe('worker tokens: pinned to one worker and its scopes', () => {
     it('cannot cross to a sibling worker or reach non-granted operations', async () => {
       const own = worker('authz-a', 'app')

@@ -19,7 +19,7 @@ interface ApiKey {
 // full-access credential — it still cannot manage keys.
 const RESOURCES = [
   'workers', 'kv', 'd1', 'r2', 'queues', 'hyperdrive', 'workflows',
-  'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers', 'browser-run',
+  'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers', 'browser-run', 'notifications',
 ] as const
 
 const action = useAction()

@@ -8,6 +8,7 @@ export const LOCAL_NAV_ICONS = {
     '<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 11h6M10 15h6M10 19h3"/><path d="M4 7v14"/>',
   Hosts:
     '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4M7 12l3-3 2 2 4-4"/>',
+  Notifications: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
 } as const
 
 /** Generated design icons plus the hand-maintained ones. */

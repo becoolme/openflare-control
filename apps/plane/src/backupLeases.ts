@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg'
+import { enqueueNotification } from './notifications/outbox.js'
 
 /**
  * Backup job leases (B5). A claimed backup is owned by exactly one runner
@@ -42,7 +43,7 @@ export async function expireStaleBackupJobs(db: Pool | PoolClient): Promise<Back
              and coalesce(lease_expires_at, started_at + make_interval(secs => $3::double precision / 1000)) <= now())
          or (status='pending'
              and requested_at + make_interval(secs => $4::double precision / 1000) <= now())
-      returning id`,
+      returning id, error`,
     [
       BACKUP_LEASE_EXPIRED_ERROR,
       BACKUP_UNCLAIMED_ERROR,
@@ -50,5 +51,25 @@ export async function expireStaleBackupJobs(db: Pool | PoolClient): Promise<Back
       BACKUP_PENDING_TIMEOUT_MS,
     ]
   )
-  return { failedJobIds: res.rows.map((r) => String(r.id)) }
+  const failed = res.rows as { id: unknown; error: unknown }[]
+  // A reaped job is a failed backup like any other: tell backup.failed
+  // subscribers. Same dedupe key as the runner-reported failure, so a job
+  // is announced once whichever path fails it.
+  for (const row of failed) {
+    const jobId = String(row.id)
+    const error = String(row.error ?? '')
+    await enqueueNotification(
+      db,
+      {
+        type: 'backup.failed',
+        teamId: null,
+        title: `Backup ${jobId} failed`,
+        summary: error,
+        data: { jobId, outcome: 'expired', error },
+        dedupeKey: `backup:${jobId}`,
+      },
+      { inTransaction: 'release' in db }
+    )
+  }
+  return { failedJobIds: failed.map((r) => String(r.id)) }
 }

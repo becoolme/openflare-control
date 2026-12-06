@@ -11,6 +11,7 @@ import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
+import { enqueueNotification } from './notifications/outbox.js'
 
 export const GIT_DEPLOYMENT_STATUSES = [
   'QUEUED',
@@ -577,6 +578,46 @@ interface LeaseExpiryScope {
  * FAILED with RUNNER_LEASE_EXPIRED because re-execution could duplicate an
  * externally visible upload/deploy. Nothing here ever fabricates success.
  */
+/** Enqueue deploy.succeeded / deploy.failed inside the transition's
+ * transaction, so the notification commits (or rolls back) with the state. */
+async function notifyDeploymentOutcome(
+  client: PoolClient,
+  row: SqlRow,
+  outcome: 'SUCCEEDED' | 'FAILED',
+  errorCode: string | null,
+  errorMessage: string | null
+): Promise<void> {
+  const deploymentId = text(row.deployment_id)
+  const worker = text(row.worker_name)
+  const repo = `${text(row.repo_owner)}/${text(row.repo_name)}`
+  const commit = text(row.commit_sha).slice(0, 12)
+  const failed = outcome === 'FAILED'
+  await enqueueNotification(
+    client,
+    {
+      type: failed ? 'deploy.failed' : 'deploy.succeeded',
+      teamId: text(row.team_id),
+      title: failed
+        ? `Deployment of ${worker} failed (${errorCode ?? 'UNKNOWN'})`
+        : `Deployed ${worker} from ${repo}@${commit}`,
+      summary: failed
+        ? `Git deployment ${deploymentId} of ${worker} (${repo} ${text(row.branch)}@${commit}) failed: ${errorMessage ?? errorCode ?? 'no error message'}`
+        : `Git deployment ${deploymentId} of ${worker} (${repo} ${text(row.branch)}@${commit}) succeeded.`,
+      data: {
+        deploymentId,
+        worker,
+        cell: text(row.cell_id),
+        repository: repo,
+        branch: text(row.branch),
+        commitSha: text(row.commit_sha),
+        ...(failed ? { errorCode, errorMessage } : { versionId: nullableText(row.version_id) }),
+      },
+      dedupeKey: `deploy:${deploymentId}:${outcome}`,
+    },
+    { inTransaction: true }
+  )
+}
+
 async function expireGitDeploymentLeasesWithClient(
   client: PoolClient,
   scope: LeaseExpiryScope = {}
@@ -709,6 +750,7 @@ async function expireGitDeploymentLeasesWithClient(
         where deployment_id=$1`,
       [deploymentId, errorMessage]
     )
+    await notifyDeploymentOutcome(client, row, 'FAILED', 'RUNNER_LEASE_EXPIRED', errorMessage)
     await insertDeploymentEvent(client, deploymentId, {
       state: 'FAILED',
       step: 'lease-expired',
@@ -1679,6 +1721,7 @@ export async function completeGitDeployment(
         JSON.stringify(metadata),
       ]
     )
+    await notifyDeploymentOutcome(client, updated.rows[0] as SqlRow, 'SUCCEEDED', null, null)
     await insertDeploymentEvent(client, deploymentId, {
       state: 'SUCCEEDED',
       step: input.step,
@@ -1767,6 +1810,15 @@ export async function failGitDeployment(
         JSON.stringify(metadata),
       ]
     )
+    if (terminalStatus === 'FAILED') {
+      await notifyDeploymentOutcome(
+        client,
+        updated.rows[0] as SqlRow,
+        'FAILED',
+        input.errorCode,
+        errorMessage
+      )
+    }
     await insertDeploymentEvent(client, deploymentId, {
       state: terminalStatus,
       step: input.step,

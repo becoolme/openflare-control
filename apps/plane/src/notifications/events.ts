@@ -1,0 +1,118 @@
+/**
+ * Notification event catalog. `scope` decides who may subscribe:
+ *  - `team`: about one team's resources; delivered to that team's channels
+ *    and to global (operator) channels;
+ *  - `global`: about the installation itself; only global channels.
+ * `emitted: false` marks a type that is reserved in the API but has no
+ * producer yet (see docs/notifications.md) — subscribing is allowed so the
+ * configuration survives the day the producer lands.
+ */
+export const NOTIFICATION_EVENTS = {
+  'deploy.succeeded': {
+    scope: 'team',
+    severity: 'info',
+    emitted: true,
+    description: 'A git deployment finished and the new version is live.',
+  },
+  'deploy.failed': {
+    scope: 'team',
+    severity: 'error',
+    emitted: true,
+    description: 'A git deployment failed (build error, runner error or lease expiry).',
+  },
+  'backup.failed': {
+    scope: 'global',
+    severity: 'error',
+    emitted: true,
+    description: 'A backup job finished with an error.',
+  },
+  'upgrade.failed': {
+    scope: 'global',
+    severity: 'error',
+    emitted: false,
+    description:
+      'An installation upgrade failed. Reserved: the updater does not report to the plane yet.',
+  },
+  'cert.expiring': {
+    scope: 'team',
+    severity: 'warning',
+    emitted: true,
+    description: 'A custom hostname certificate expires soon.',
+  },
+  'cert.failed': {
+    scope: 'team',
+    severity: 'error',
+    emitted: true,
+    description: 'TLS verification of a custom hostname started failing.',
+  },
+  'cell.offline': {
+    scope: 'global',
+    severity: 'error',
+    emitted: true,
+    description: 'A cell stopped reporting metrics.',
+  },
+  'cell.recovered': {
+    scope: 'global',
+    severity: 'info',
+    emitted: true,
+    description: 'A previously silent cell is reporting again.',
+  },
+  'quota.threshold': {
+    scope: 'team',
+    severity: 'warning',
+    emitted: true,
+    description: 'Team usage crossed 80% or 100% of a monthly quota.',
+  },
+} as const satisfies Record<
+  string,
+  {
+    scope: 'team' | 'global'
+    severity: 'info' | 'warning' | 'error'
+    emitted: boolean
+    description: string
+  }
+>
+
+export type NotificationEventType = keyof typeof NOTIFICATION_EVENTS
+/** `test` is only produced by the "send test" endpoint and is never subscribable. */
+export type DeliverableEventType = NotificationEventType | 'test'
+export type Severity = 'info' | 'warning' | 'error'
+
+export const NOTIFICATION_EVENT_TYPES = Object.keys(NOTIFICATION_EVENTS) as NotificationEventType[]
+
+export function isNotificationEventType(value: string): value is NotificationEventType {
+  return Object.hasOwn(NOTIFICATION_EVENTS, value)
+}
+
+/** Event types a channel owned by `teamId` (null = global) may subscribe to. */
+export function subscribableEventTypes(teamId: string | null): NotificationEventType[] {
+  return NOTIFICATION_EVENT_TYPES.filter(
+    (type) => teamId === null || NOTIFICATION_EVENTS[type].scope === 'team'
+  )
+}
+
+export interface NotificationEventInput {
+  type: DeliverableEventType
+  /** Owning team for team-scoped events; null for installation events. */
+  teamId: string | null
+  title: string
+  summary: string
+  /** Structured context. Sanitized (redacted + bounded) before it is stored. */
+  data?: Record<string, unknown>
+  /** Stable key: the same logical event enqueued twice is delivered once per channel. */
+  dedupeKey?: string
+  /** Exact secrets known to the emitter that must never appear in the payload. */
+  secrets?: readonly (string | null | undefined)[]
+  severity?: Severity
+}
+
+export interface NotificationPayload {
+  id: string
+  type: DeliverableEventType
+  severity: Severity
+  createdAt: string
+  teamId: string | null
+  title: string
+  summary: string
+  data: Record<string, unknown>
+}

@@ -39,6 +39,7 @@ import {
   BACKUP_LEGACY_LEASE_MS,
   expireStaleBackupJobs,
 } from './backupLeases.js'
+import { enqueueNotification } from './notifications/outbox.js'
 
 const meterBatchSchema = z
   .object({
@@ -149,6 +150,7 @@ export interface AppDeps {
   /** TLS verification lifecycle for custom hostnames — probe binding,
       timing configuration and the sweep cadence read paths use for
       staleness derivation. */
+  notifications?: import('./notifications/outbox.js').NotificationsConfig
   tlsVerification?: {
     probe: import('./tlsProbe.js').TlsProbeFn
     probeConfig: import('./tlsProbe.js').TlsProbeConfig
@@ -505,6 +507,32 @@ export function createApp(deps: AppDeps): Hono {
         'Backup job not found or not running',
         'OF_BACKUP_JOB_NOT_RUNNING'
       )
+    }
+    const failedUploads = uploads.filter((u) => u.error !== undefined)
+    if (report.outcome !== 'done' || failedUploads.length > 0) {
+      const jobId = c.req.param('id')
+      const error = report.error === undefined ? null : scrub(report.error)
+      await enqueueNotification(deps.pool, {
+        type: 'backup.failed',
+        teamId: null,
+        title:
+          report.outcome === 'done'
+            ? `Backup ${jobId} completed but ${failedUploads.length} upload(s) failed`
+            : `Backup ${jobId} failed`,
+        summary:
+          error ||
+          failedUploads.map((u) => `${u.name}: ${u.error}`).join('; ') ||
+          'The backup runner reported a failure without an error message.',
+        data: {
+          jobId,
+          outcome: report.outcome,
+          error,
+          failedUploads: failedUploads.slice(0, 10),
+        },
+        // Destination credentials are scrubbed again by the outbox redactor.
+        secrets,
+        dedupeKey: `backup:${jobId}`,
+      })
     }
     return c.json({ data: { completed: true } })
   })

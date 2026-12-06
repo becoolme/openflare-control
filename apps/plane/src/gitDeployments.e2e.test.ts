@@ -458,6 +458,29 @@ maybe('GitHub git-deploy plane foundation', () => {
     )
   }
 
+  /** Subscribe a global channel so deploy outcomes land in the outbox. */
+  async function subscribeDeployNotifications(): Promise<void> {
+    await pool.query(
+      `insert into plane_notification_channels (channel_id, team_id, kind, name, url_sealed, secret_sealed)
+       values ('gitdeploynotify00000000000', null, 'webhook', 'gd', 'enc:v1:x', 'enc:v1:x')
+       on conflict (channel_id) do nothing`
+    )
+    await pool.query(
+      `insert into plane_notification_subscriptions (channel_id, event_type)
+       values ('gitdeploynotify00000000000','deploy.succeeded'),('gitdeploynotify00000000000','deploy.failed')
+       on conflict do nothing`
+    )
+  }
+
+  async function notificationsFor(deploymentId: string): Promise<any[]> {
+    const result = await pool.query(
+      `select event_type, team_id, payload from plane_notification_deliveries
+        where dedupe_key like $1 order by id`,
+      [`deploy:${deploymentId}:%`]
+    )
+    return result.rows
+  }
+
   async function eventsFor(deploymentId: string): Promise<any[]> {
     const result = await pool.query(
       'select * from plane_git_deployment_events where deployment_id=$1 order by event_id asc',
@@ -1129,6 +1152,7 @@ maybe('GitHub git-deploy plane foundation', () => {
   })
 
   it('enforces state ordering, runner ownership, completion references, events, and terminal immutability', async () => {
+    await subscribeDeployNotifications()
     const fixture = await createFixture()
     const sha = commitSha()
     const enqueued = await webhook(payloadFor(fixture, sha))
@@ -1260,6 +1284,9 @@ maybe('GitHub git-deploy plane foundation', () => {
       'SUCCEEDED',
     ])
     expect(detail.body.data.events.at(-1).metadata.probe).toBe('https://worker.example.test')
+    const notified = await notificationsFor(deploymentId)
+    expect(notified.map((n) => n.event_type)).toEqual(['deploy.succeeded'])
+    expect(notified[0].payload.data).toMatchObject({ deploymentId, versionId: 'version-1' })
 
     const afterTerminal = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/fail`, {
       runnerId: 'runner-a',
@@ -1436,6 +1463,7 @@ maybe('GitHub git-deploy plane foundation', () => {
   })
 
   it('fails expired externally visible attempts instead of re-executing them', async () => {
+    await subscribeDeployNotifications()
     const fixture = await createFixture()
     const enqueued = await webhook(payloadFor(fixture, commitSha()))
     const deploymentId = enqueued.body.data.deploymentId
@@ -1485,6 +1513,9 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(row.finished_at).not.toBeNull()
     const events = await eventsFor(deploymentId)
     expect(events.at(-1)).toMatchObject({ state: 'FAILED', step: 'lease-expired' })
+    const notified = await notificationsFor(deploymentId)
+    expect(notified.map((n) => n.event_type)).toEqual(['deploy.failed'])
+    expect(notified[0].payload.data.errorCode).toBe('RUNNER_LEASE_EXPIRED')
   })
 
   it('stops reclaiming local-phase attempts at the bounded retry count', async () => {

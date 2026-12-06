@@ -63,6 +63,7 @@ export const API_KEY_RESOURCES = [
   'projects',
   'containers',
   'browser-run',
+  'notifications',
 ] as const
 
 const scopeShape = z

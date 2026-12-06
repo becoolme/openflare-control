@@ -28,6 +28,50 @@ management routes live under `…/git-deploy/preview-settings` and
 `…/git-deploy/previews`, with a console panel in Worker settings. Set
 `PLANE_PREVIEW_DOMAIN` to choose the zone. See `docs/previews.md`.
 
+### Notifications
+
+- **Add notification channels (webhook and email).** Operators and teams can
+  subscribe to these events:
+  - `deploy.succeeded` and `deploy.failed`;
+  - `backup.failed`;
+  - `cert.expiring` and `cert.failed`;
+  - `cell.offline` and `cell.recovered`;
+  - `quota.threshold` at 80% and 100% of a monthly quota.
+
+  Channels and how they behave:
+  - Channels live per team, or installation-wide for operator events. You
+    manage them from the console's new Notifications page or through
+    `/api/v1/notifications/...` and
+    `/api/v1/teams/{teamId}/notifications/...`. API keys use the new
+    `notifications` scope; team deployers manage their own team's channels.
+  - Events go through a Postgres outbox (`plane_notification_deliveries`)
+    with leased claims, exponential backoff, and terminal
+    `delivered`/`failed` states. Delivery is retried for up to 8 attempts or
+    24 h, and terminal rows are pruned after 45 days.
+  - Payloads are secret-redacted before they are stored, using the same
+    redaction module as the audit log.
+  - The B5 job sweeper also resolves stuck outbox rows, and a backup job it
+    reaps emits `backup.failed`.
+  - Channel mutations are recorded in the audit log as
+    `notification.channel.*`, without URLs, recipients or secrets.
+
+  Webhooks:
+  - Each body is signed with `x-openflare-signature:
+v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
+  - The secret and URL are sealed with `PLANE_SECRETS_KEY`.
+  - Requests go only to globally routable addresses, through the plane's
+    single SSRF guard (`outboundUrl.ts`). Self-hosted GitLab/Gitea base URL
+    checks now use the same module, which additionally refuses documentation,
+    benchmarking, transition-range and IPv4-mapped/compatible literals there.
+  - DNS is resolved and pinned, redirects are refused, and requests use a
+    10 s timeout and 64 KiB caps.
+
+  Email uses `PLANE_SMTP_*`. Without SMTP, email channels are refused with
+  `OF_SMTP_NOT_CONFIGURED`.
+
+  `upgrade.failed` is reserved but not emitted yet, because the updater does
+  not report to the plane. See `docs/notifications.md`.
+
 ### Security
 
 - The updater's pre-upgrade Postgres dump is now sealed with age when

@@ -35,6 +35,7 @@
  * observed truth, so the sweep deliberately takes no advisory lock.
  */
 import type { Pool } from 'pg'
+import { enqueueNotification } from './notifications/outbox.js'
 import {
   probeHostnameTls,
   type TlsProbeConfig,
@@ -136,12 +137,32 @@ export async function probeAndPersistTlsState(
     now,
     pendingWindowMs: deps.pendingWindowMs,
   })
-  await deps.pool.query(
-    `update plane_hostnames set
+  const updated = await deps.pool.query<{ team_id: string | null; worker_name: string | null }>(
+    `update plane_hostnames h set
        tls_status=$2, tls_error=$3, tls_error_kind=$4, tls_checked_at=$5, cert_expires_at=$6
-     where id=$1`,
+     from plane_workers w
+     where h.id=$1 and w.id=h.worker_id
+     returning w.team_id, w.name as worker_name`,
     [row.id, verdict.status, verdict.error, verdict.errorKind, now, verdict.certExpiresAt]
   )
+  // Notify on the transition into FAILED only — a hostname that stays broken
+  // is re-probed every sweep and must not page on every pass.
+  const teamId = updated.rows[0]?.team_id
+  if (verdict.status === 'FAILED' && row.tls_status !== 'FAILED' && teamId) {
+    await enqueueNotification(deps.pool, {
+      type: 'cert.failed',
+      teamId,
+      title: `TLS check failing for ${row.hostname}`,
+      summary: `Custom hostname ${row.hostname} failed TLS verification: ${verdict.error ?? 'unknown error'}`,
+      data: {
+        hostname: row.hostname,
+        worker: updated.rows[0]?.worker_name ?? null,
+        errorKind: verdict.errorKind,
+        error: verdict.error,
+        previousStatus: row.tls_status,
+      },
+    })
+  }
   return {
     hostname: row.hostname,
     status: verdict.status,

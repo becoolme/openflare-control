@@ -1752,3 +1752,59 @@ begin
       ));
   end if;
 end $$;
+
+-- Notifications (B1). A channel is a delivery target owned by one team or,
+-- with team_id null, by the operator (global). Webhook URL and signing secret
+-- are sealed with the plane secrets cipher (`enc:v1:`) like worker secrets.
+create table if not exists plane_notification_channels (
+  channel_id text primary key,
+  team_id text references plane_teams(team_id) on delete cascade,
+  kind text not null check (kind in ('webhook','email')),
+  name text not null,
+  enabled boolean not null default true,
+  url_sealed text,
+  secret_sealed text,
+  recipients text[] not null default '{}',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check ((kind = 'webhook' and url_sealed is not null and secret_sealed is not null)
+      or (kind = 'email' and cardinality(recipients) > 0))
+);
+create index if not exists plane_notification_channels_team
+  on plane_notification_channels(team_id);
+create table if not exists plane_notification_subscriptions (
+  channel_id text not null references plane_notification_channels(channel_id) on delete cascade,
+  event_type text not null,
+  primary key (channel_id, event_type)
+);
+create index if not exists plane_notification_subscriptions_event
+  on plane_notification_subscriptions(event_type);
+-- Delivery outbox. Every row reaches a terminal state (delivered|failed):
+-- attempts are bounded, an expired send lease is reclaimed, and a row that
+-- cannot be delivered before its deadline is failed by the sweeper.
+create table if not exists plane_notification_deliveries (
+  id bigserial primary key,
+  channel_id text not null references plane_notification_channels(channel_id) on delete cascade,
+  team_id text,
+  event_type text not null,
+  event_id text not null,
+  dedupe_key text,
+  payload jsonb not null,
+  status text not null default 'pending'
+    check (status in ('pending','sending','delivered','failed')),
+  attempts integer not null default 0,
+  max_attempts integer not null default 8,
+  next_attempt_at timestamptz not null default now(),
+  lease_expires_at timestamptz,
+  last_error text,
+  last_status_code integer,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  delivered_at timestamptz
+);
+create unique index if not exists plane_notification_deliveries_dedupe
+  on plane_notification_deliveries(channel_id, dedupe_key) where dedupe_key is not null;
+create index if not exists plane_notification_deliveries_due
+  on plane_notification_deliveries(status, next_attempt_at);
+create index if not exists plane_notification_deliveries_channel
+  on plane_notification_deliveries(channel_id, created_at desc);
