@@ -169,6 +169,37 @@ function resourcePoints(report: CellReport): Point[] {
   return points
 }
 
+/** D1 query counters. Same `{cell, kind, id}` label shape as the resource
+ * gauges so a cell delete clears them and the history read matches one
+ * series set. Values are window deltas the cell already differenced — the
+ * store accumulates them into per-slot counts, so a runtime restart can
+ * never produce a negative rate. The latency histogram mirrors the worker
+ * `request_duration` pattern: `_sum`/`_count` plus cumulative `le` buckets
+ * and the implicit `+Inf` total. */
+function d1QueryPoints(report: CellReport): Point[] {
+  if (!report.resources) return []
+  const out = new Points(report.resources.sampledAtMs)
+  for (const [id, stats] of Object.entries(report.resources.d1)) {
+    const q = stats.queries
+    if (!q) continue
+    const labels = { cell: report.cellId, kind: 'd1', id }
+    out.add('queryReads', 'counter', labels, q.reads)
+    out.add('queryWrites', 'counter', labels, q.writes)
+    out.add('rowsRead', 'counter', labels, q.rowsRead)
+    out.add('rowsWritten', 'counter', labels, q.rowsWritten)
+    for (const [cls, n] of Object.entries(q.errors)) {
+      out.add('queryErrors', 'counter', { ...labels, class: cls }, n)
+    }
+    out.add('queryLatency_sum', 'counter', labels, q.latency.sumSeconds)
+    out.add('queryLatency_count', 'counter', labels, q.latency.count)
+    for (const b of q.latency.buckets) {
+      out.add('queryLatency_bucket', 'counter', { ...labels, le: String(b.le) }, b.count)
+    }
+    out.add('queryLatency_bucket', 'counter', { ...labels, le: '+Inf' }, q.latency.count)
+  }
+  return out.points
+}
+
 /** Host and container series carry `cell` so a cell delete clears them and two
  * cells reporting the same node name stay apart. */
 function hostPoints(report: CellReport, now: number): Point[] {
@@ -215,7 +246,9 @@ export function reportToPoints(report: CellReport, now = Date.now()): BucketPoin
     { bucket: 'worker', points: workerPoints(report) },
     { bucket: 'tenant', points: tenantPoints(report) },
     { bucket: 'cell', points: cellPoints(report) },
-    { bucket: 'resource', points: resourcePoints(report) },
+    // One write per bucket per report (the dedupe key is per write), so the
+    // query counters fold into the resource bucket's single point list.
+    { bucket: 'resource', points: [...resourcePoints(report), ...d1QueryPoints(report)] },
     { bucket: 'host', points: hostPoints(report, now) },
     { bucket: 'container', points: containerPoints(report, now) },
   ]

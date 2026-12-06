@@ -84,7 +84,22 @@ interface D1Stats {
   failedOps: number
   lastOpAt: string | null
   sampledAt: string | null
+  /** Whole-window query totals; null when the runtime is too old to count
+   *  queries or none were observed in the window. */
+  queries24h: {
+    reads: number
+    writes: number
+    rowsRead: number
+    rowsWritten: number
+    errors: Record<string, number>
+    latencyCount: number
+    meanMs: number | null
+    p50Ms: number | null
+    p99Ms: number | null
+  } | null
 }
+const errorTotal = (q: D1Stats['queries24h']) =>
+  q ? Object.values(q.errors).reduce((a, b) => a + b, 0) : 0
 const stats = ref<D1Stats | null>(null)
 async function loadStats() {
   try {
@@ -322,6 +337,30 @@ async function submitCreate() {
           <template #value><span :style="stats?.failedOps ? 'color: var(--err)' : ''">{{ stats?.failedOps ?? '—' }}</span><small> / {{ stats?.pendingOps ?? '—' }}</small></template>
           <UiMetricFoot>control-plane op ledger</UiMetricFoot>
         </UiMetricCard>
+        <UiMetricCard label="Reads / writes (24h)">
+          <template #value>
+            <template v-if="stats?.queries24h">
+              <UiNum :value="stats.queries24h.reads" /><small> / </small><UiNum :value="stats.queries24h.writes" />
+            </template>
+            <template v-else>—</template>
+          </template>
+          <UiMetricFoot>
+            <template v-if="stats?.queries24h">
+              <UiNum :value="stats.queries24h.rowsRead" /> rows read · <UiNum :value="stats.queries24h.rowsWritten" /> written<template v-if="errorTotal(stats.queries24h)">
+                · <span style="color: var(--err)"><UiNum :value="errorTotal(stats.queries24h)" /> errors</span></template>
+            </template>
+            <template v-else>not reported yet</template>
+          </UiMetricFoot>
+        </UiMetricCard>
+        <UiMetricCard label="Query latency (24h)">
+          <template #value><UiNum :value="stats?.queries24h?.p50Ms ?? null" kind="duration" /><small> p50</small></template>
+          <UiMetricFoot>
+            <template v-if="stats?.queries24h">
+              p99 <UiNum :value="stats.queries24h.p99Ms" kind="duration" /> · bucket upper bound
+            </template>
+            <template v-else>not reported yet</template>
+          </UiMetricFoot>
+        </UiMetricCard>
       </div>
       <div class="d1-2col">
         <section class="card d1-panel">
@@ -432,7 +471,10 @@ async function submitCreate() {
     </section>
 
     <!-- ============ metrics ============ -->
-    <ResourceMetricHistory v-else-if="tab === 'metrics'" kind="d1" :path="`${dbPath}/stats`" />
+    <div v-else-if="tab === 'metrics'" class="d1-metrics">
+      <D1QueryMetrics :path="`${dbPath}/stats`" />
+      <ResourceMetricHistory kind="d1" :path="`${dbPath}/stats`" />
+    </div>
 
     <!-- ============ migrations ============ -->
     <D1Migrations v-else-if="tab === 'migrations'" :key="db.database_id" :cell="activeCell" :database="db.database_id" />
@@ -503,6 +545,12 @@ async function submitCreate() {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+}
+.d1-metrics {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  align-items: start;
 }
 .d1-2col {
   display: grid;
