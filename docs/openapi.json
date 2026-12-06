@@ -2152,6 +2152,108 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights": {
+      "get": {
+        "operationId": "get_cells_by_cellId_d1_databases_by_databaseId_insights",
+        "summary": "List insights",
+        "tags": [
+          "cells",
+          "d1"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "databaseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "d1:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "d1:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
+    "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings": {
+      "put": {
+        "operationId": "put_cells_by_cellId_d1_databases_by_databaseId_insights_settings",
+        "summary": "Put settings",
+        "tags": [
+          "cells",
+          "d1"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "databaseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "d1:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "d1:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": false
+      }
+    },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations": {
       "get": {
         "operationId": "get_cells_by_cellId_d1_databases_by_databaseId_migrations",
