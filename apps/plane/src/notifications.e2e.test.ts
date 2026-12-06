@@ -345,6 +345,55 @@ maybe('notifications e2e', () => {
     expect(JSON.stringify(listed.body)).not.toContain('slack-secret')
   })
 
+  it('manages Discord channels and posts mention-safe unsigned embeds', async () => {
+    const created = await api('POST', globalChannels, {
+      kind: 'discord',
+      name: 'discord-ops',
+      url: `${base}/api/webhooks/123/discord-secret`,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.kind).toBe('discord')
+    expect('secret' in created.body.data).toBe(false)
+    expect(created.body.data.url).toBe(`${base}/…`)
+    expect(JSON.stringify(created.body)).not.toContain('discord-secret')
+    const id = created.body.data.id
+    const stored = await pool.query(
+      'select url_sealed, secret_sealed from plane_notification_channels where channel_id=$1',
+      [id]
+    )
+    expect(stored.rows[0].url_sealed).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].secret_sealed).toBeNull()
+
+    const patched = await api('PATCH', `${globalChannels}/${id}`, {
+      url: `${base}/api/webhooks/456/new-discord-secret`,
+    })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.url).toBe(`${base}/…`)
+    expect(JSON.stringify(patched.body)).not.toContain('new-discord-secret')
+    expect((await api('POST', `${globalChannels}/${id}/rotate-secret`)).status).toBe(400)
+
+    const test = await api('POST', `${globalChannels}/${id}/test`)
+    expect(test.body.data).toMatchObject({ ok: true, statusCode: 204 })
+    const got = received[0]!
+    expect(got.path).toBe('/api/webhooks/456/new-discord-secret?wait=true')
+    expect(got.headers[SIGNATURE_HEADER]).toBeUndefined()
+    expect(got.headers[TIMESTAMP_HEADER]).toBeUndefined()
+    const discord = JSON.parse(got.body)
+    expect(discord.username).toBe('OpenFlare')
+    expect(discord.allowed_mentions).toEqual({ parse: [] })
+    expect(discord.content).toContain('OpenFlare test')
+    expect(discord.embeds[0]).toMatchObject({
+      title: 'OpenFlare: Test notification',
+      color: 0x2563eb,
+    })
+    expect(JSON.stringify(discord)).toContain('installation-wide')
+
+    const listed = await api('GET', globalChannels)
+    expect(JSON.stringify(listed.body)).not.toContain('new-discord-secret')
+    expect(JSON.stringify(listed.body)).not.toContain('discord-secret')
+  })
+
   it('fans out by team and subscription, dedupes, retries and terminates', async () => {
     const mk = async (path: string, name: string, events: string[]) =>
       (await api('POST', path, { kind: 'webhook', name, url: `${base}/${name}`, events })).body.data
