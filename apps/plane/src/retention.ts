@@ -16,6 +16,7 @@ import type { OfControlStore } from 'openflare-control'
 import type { AssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
 import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
+import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1TransferArtifacts.js'
 
 export interface RetentionConfig {
   logRetentionDays: number
@@ -83,6 +84,7 @@ export interface RetentionReport {
   assetManifestsDeleted: number
   assetObjectsDeleted: number
   browserArtifactsDeleted: number
+  d1TransferArtifactsDeleted: number
   publicationsDeleted: number
   publicationsTruncated: boolean
   auditEventsDeleted: number
@@ -160,7 +162,8 @@ export async function pruneRetention(
   store: OfControlStore,
   cfg: RetentionConfig,
   assets?: AssetStore,
-  browserArtifacts?: BrowserRunArtifactStore
+  browserArtifacts?: BrowserRunArtifactStore,
+  d1TransferArtifacts?: D1TransferArtifactStore
 ): Promise<RetentionReport> {
   await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
   await pruneD1QueryInsights(pool)
@@ -260,6 +263,9 @@ export async function pruneRetention(
   const browserArtifactsDeleted = browserArtifacts
     ? await pruneBrowserRunArtifacts(pool, browserArtifacts)
     : 0
+  const d1TransferArtifactsDeleted = d1TransferArtifacts
+    ? await pruneD1TransferArtifacts(pool, d1TransferArtifacts)
+    : 0
   return {
     logsDeleted,
     gitStageLogsDeleted,
@@ -273,6 +279,7 @@ export async function pruneRetention(
     assetManifestsDeleted: assetsResult.manifestsDeleted,
     assetObjectsDeleted: assetsResult.objectsDeleted,
     browserArtifactsDeleted,
+    d1TransferArtifactsDeleted,
     publicationsDeleted: publications.deletedRows,
     publicationsTruncated: publications.truncated,
     auditEventsDeleted,

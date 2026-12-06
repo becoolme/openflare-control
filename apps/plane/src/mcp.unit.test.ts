@@ -211,6 +211,7 @@ describe('OAuth client ID metadata documents', () => {
     encrypt: (value: string) => value,
     decrypt: (value: string) => value,
     isEncrypted: () => false,
+    hmacSha256Hex: () => '0'.repeat(64),
   }
   const config = {
     enabled: true,

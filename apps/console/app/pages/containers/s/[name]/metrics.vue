@@ -94,11 +94,11 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
       >{{ error }}</section
     >
     <UiSkeletonPage v-else-if="pending && !data" label="Loading container metrics…" />
-    <template v-else-if="data">
+    <div v-else-if="data" class="mc-grid-wrap">
       <MetricChart data-chart="cpu" title="CPU" :series="cpu" :format="cores" />
       <MetricChart data-chart="memory" title="Memory" :series="memory" :format="formatBytes" />
       <MetricChart data-chart="network" title="Network" :series="network" :format="perInterval" />
       <MetricChart data-chart="blockio" title="Block I/O" :series="blockIo" :format="perInterval" />
-    </template>
+    </div>
   </div>
 </template>

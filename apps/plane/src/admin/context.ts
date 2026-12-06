@@ -45,6 +45,9 @@ export interface AdminDeps {
   backupDir?: string
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('../browserRunArtifacts.js').BrowserRunArtifactStore
+  /** Plane-private D1 transfer artifact bytes (export dumps / import scripts). */
+  d1TransferArtifactStore?: import('../d1TransferArtifacts.js').D1TransferArtifactStore
+  d1TransferArtifactMaxBytes?: number
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
   /** Honor X-Forwarded-For for audit source addresses (PLANE_TRUST_PROXY=1).
