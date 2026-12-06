@@ -124,6 +124,56 @@ const requiredTokens = [
     ],
   },
   {
+    file: 'apps/plane/src/githubWebhook.ts',
+    why: 'forge connection webhooks share the bounded ingress and answer unknown or removed connections like a bad signature',
+    tokens: [
+      'registerGitConnectionWebhook',
+      "status <> 'REMOVED'",
+      'if (!row) throw unauthorized()',
+      'deps.secrets.decrypt(row.webhook_secret)',
+    ],
+  },
+  {
+    file: 'apps/plane/src/gitProviders/forge.ts',
+    why: 'forge shared-token webhook secrets are compared in constant time without leaking length',
+    tokens: ['constantTimeEqual', "createHash('sha256')", 'timingSafeEqual(left, right)'],
+  },
+  {
+    file: 'apps/plane/src/gitProviders/gitlab.ts',
+    why: 'GitLab webhooks authenticate X-Gitlab-Token with a bounded, constant-time compare',
+    tokens: ['x-gitlab-token', 'token.length > 1024', 'constantTimeEqual(token, secret)'],
+  },
+  {
+    file: 'apps/plane/src/gitProviders/gitea.ts',
+    why: 'Gitea webhooks are HMAC-SHA256 verified over the raw body with a constant-time compare',
+    tokens: [
+      'isValidGiteaSignature',
+      "createHmac('sha256', secret).update(rawBody)",
+      'timingSafeEqual',
+      'x-gitea-signature',
+    ],
+  },
+  {
+    file: 'apps/plane/src/gitProviders/baseUrl.ts',
+    why: 'forge base URLs that receive stored tokens are https-only and cannot target loopback, link-local or metadata hosts',
+    tokens: [
+      'must use https',
+      'must not contain credentials',
+      '169.254.169.254',
+      'metadata.google.internal',
+      'fe80::/10',
+    ],
+  },
+  {
+    file: 'apps/plane/src/admin/gitConnections.ts',
+    why: 'forge connection tokens and webhook secrets are sealed at rest and never returned',
+    tokens: [
+      'deps.secrets.encrypt(body.accessToken)',
+      'deps.secrets.encrypt(secret)',
+      'hasAccessToken: true',
+    ],
+  },
+  {
     file: 'apps/plane/src/admin/config.ts',
     why: 'worker env writes cannot amplify render-inputs or database memory without a namespace budget',
     tokens: [
