@@ -30,7 +30,7 @@ import {
 } from './context.js'
 import { actorOf } from './standaloneContainers.js'
 
-const settingsBody = z
+export const previewSettingsInput = z
   .object({
     enabled: z.boolean().optional(),
     ttlSeconds: z.number().int().min(3600).max(7_776_000).optional(),
@@ -56,7 +56,7 @@ const settingsBody = z
   })
   .strict()
 
-const listQuery = z
+export const previewListQuery = z
   .object({
     state: z.enum(['live', 'all']).optional(),
     limit: z
@@ -66,7 +66,9 @@ const listQuery = z
   })
   .strict()
 
-const approveBody = z.object({ headSha: z.string().regex(/^[0-9a-f]{40}$/) }).strict()
+export const approvePreviewInput = z
+  .object({ headSha: z.string().regex(/^[0-9a-f]{40}$/) })
+  .strict()
 const emptyBody = z.object({}).strict()
 
 function scope(c: { req: { param: (name: string) => string | undefined } }) {
@@ -140,7 +142,7 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
 
   app.put(`${base}/preview-settings`, async (c) => {
     const bindingId = await bindingFor(deps, scope(c))
-    const body = parse(settingsBody, await readJson(c, 128 * 1024))
+    const body = parse(previewSettingsInput, await readJson(c, 128 * 1024))
     let teardownIds: string[] = []
     let saved: Record<string, unknown> | undefined
     const client = await deps.pool.connect()
@@ -213,7 +215,7 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
 
   app.get(`${base}/previews`, async (c) => {
     const bindingId = await bindingFor(deps, scope(c))
-    const query = parse(listQuery, c.req.query())
+    const query = parse(previewListQuery, c.req.query())
     const limit = Math.min(Math.max(Number(query.limit ?? '50'), 1), 200)
     const list = await rows(
       deps,
@@ -270,7 +272,7 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
   app.post(`${base}/previews/:previewId/approve`, async (c) => {
     const bindingId = await bindingFor(deps, scope(c))
     const previewId = parse(resourceId, c.req.param('previewId'))
-    const body = parse(approveBody, await readJson(c, 1024))
+    const body = parse(approvePreviewInput, await readJson(c, 1024))
     const client = await deps.pool.connect()
     let step: Awaited<ReturnType<typeof approvePreview>>
     try {

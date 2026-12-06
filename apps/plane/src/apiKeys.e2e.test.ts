@@ -628,4 +628,35 @@ maybe('api keys e2e', () => {
       ).toBe(401)
     })
   })
+
+  describe('openapi document', () => {
+    it('is readable by the master token, any API key and members, but not anonymously', async () => {
+      const master = await app.request('/api/v1/openapi.json', {
+        headers: { authorization: `Bearer ${ADMIN}` },
+      })
+      expect(master.status).toBe(200)
+      expect(master.headers.get('content-type')).toContain('application/json')
+      const doc = (await master.json()) as any
+      expect(doc.openapi).toBe('3.1.0')
+      expect(doc.paths['/api/v1/teams'].post['x-openflare-scope']).toEqual(['teams:write'])
+
+      // The narrowest possible key still reads the whole description.
+      const narrow = await mintKey('openapi reader', ['kv:read'])
+      expect((await call('GET', '/api/v1/openapi.json', undefined, narrow)).status).toBe(200)
+      expect((await call('POST', '/api/v1/openapi.json', {}, narrow)).status).toBe(403)
+
+      const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+      const team = `oas-${suffix}`
+      const login = `oas${suffix.slice(-8)}`.replace(/[^a-z0-9]/g, 'x')
+      await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'oas'])
+      const member = await call('POST', '/api/v1/members', { login, teamId: team, role: 'viewer' })
+      expect(member.status).toBe(201)
+      const asMember = await call('GET', '/api/v1/openapi.json', undefined, {
+        authorization: `Bearer ${member.body.data.credential}`,
+      })
+      expect(asMember.status).toBe(200)
+
+      expect((await call('GET', '/api/v1/openapi.json', undefined, {})).status).toBe(401)
+    })
+  })
 })

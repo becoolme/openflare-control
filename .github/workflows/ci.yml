@@ -22,6 +22,18 @@ jobs:
       - run: pnpm format:check
       - run: pnpm check:version
       - run: pnpm run typecheck
+      # docs/openapi.json must match the registered /api/v1 routes (typecheck
+      # above has built openflare-control, which the generator imports).
+      - run: pnpm check:openapi
+      # Management API compatibility against the PR base's committed spec.
+      # Intentional breaks are shipped with the `api-breaking` label.
+      - name: OpenAPI breaking-change check
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'api-breaking')
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}"
+          node scripts/openapi-diff.mjs --base-ref FETCH_HEAD
       - run: pnpm --filter openflare-updater test
       - run: pnpm --filter openflare-git-runner test
       - run: pnpm --filter openflare-cell-router test

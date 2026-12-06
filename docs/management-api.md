@@ -27,6 +27,83 @@ state can be produced and inspected over HTTP.
 For MCP clients, the plane also exposes an OAuth-protected two-tool
 (`search`/`execute`) endpoint at `/mcp`; see [mcp.md](mcp.md).
 
+## OpenAPI document
+
+[`docs/openapi.json`](openapi.json) is an OpenAPI 3.1 description of every
+stable `/api/v1` operation. The running plane serves the same bytes at
+`GET /api/v1/openapi.json`.
+
+- **Source.** It is generated from the live Hono route table, so a registered
+  route cannot be missing from it. The request bodies of the typed operations
+  (`x-openflare-typed: true`) are the zod validators that the handlers run.
+  Their response schemas sit in `apps/plane/src/openapi/registry.ts`, next to
+  the route modules' mappers. The other operations document only their path,
+  parameters, auth and scope, with a generic `{data}` envelope. Text in this
+  file stays the reference for behaviour.
+- **Scope.** The scope comes from `staticScopeRequirement`, the classifier
+  that `authorizeApiKey` enforces. Two extensions carry it:
+  - `x-openflare-scope` lists the alternative API-key scopes for the
+    operation.
+  - `x-openflare-scope-check` says how they apply: `scope`, `deferred`,
+    `op-kind` (see the operation table below), `any-key` or `master-only`.
+
+  The `master-only` operations, mainly `/api/v1/api-keys*` and cell/node
+  administration, also carry `x-openflare-master-only: true`. Their `security`
+  lists only the `adminToken` scheme. Other operations accept `adminToken` or
+  `apiKey` (`ofk_…`).
+
+- **Exclusions.** Only `/api/v1` is described, so `/api/internal/*` is out:
+  that covers the cell API ([api.md](api.md)) and the git-runner queue
+  (`/api/internal/git-deploy/*`), as are the forge webhook receivers under
+  `/api/integrations/*`. Two `/api/v1` routes are also left out, each
+  listed in `OPENAPI_EXCLUSIONS` with its reason:
+  - `/api/v1/cli-auth/*` (the `of login` handshake)
+  - `GET /api/v1/cells/{cellId}/render-inputs` (the cell-controller's
+    decrypted inputs)
+
+  `apps/plane/src/openapi.unit.test.ts` fails when an `/api/v1` route is in
+  neither the document nor the exclusion list.
+
+- **Auth decision.** `GET /api/v1/openapi.json` sits behind the normal
+  `/api/v1` authentication rather than being public, the same as the surface
+  it describes. The master token, a console member credential and any valid
+  API key can read it, however narrow the key's scopes (as with
+  `/api/v1/identity`). Per-worker `ofw_` tokens cannot. The document holds no
+  tenant data. It is still gated because it maps the whole admin surface of a
+  deployment, including operator-only routes, and an anonymous caller has no
+  use for that.
+- **Checks.**
+  - `pnpm sync:openapi` regenerates the file.
+  - `pnpm check:openapi` (CI quality lane) fails when the committed file has
+    drifted from the routes.
+  - On pull requests, `scripts/openapi-diff.mjs` compares the head file with
+    the base branch's committed copy. It fails on:
+    - removed operations or 2xx responses
+    - removed response fields, or fields that are no longer required
+    - newly required request fields, parameters or bodies
+    - fields dropped from a request schema that rejects unknown fields
+
+    Additions pass. To ship an intentional break, label the PR `api-breaking`.
+    Run the check locally with `pnpm check:openapi-breaking --base-ref
+origin/main`.
+
+The spec can feed other consumers:
+
+- **`of` CLI (Rust, `becool/openflare`).** It can fetch
+  `GET /api/v1/openapi.json` with its stored credential, or vendor the file at
+  a pinned plane revision. With the file it can do three things:
+  - generate request and response types, for example with `progenitor` or
+    `openapi-generator`'s Rust client
+  - check that a command's route still exists before calling it
+  - explain a 403 by showing the operation's `x-openflare-scope` next to
+    `GET /api/v1/identity`'s `key.scopes`
+- **MCP.** The `/mcp` `search` catalog is still built from the same route
+  table (`apps/plane/src/mcp/catalog.ts` and `operationId`/`tags` share code
+  with the document). It can embed the OpenAPI `requestBody`/`responses` for
+  the typed operations and `x-openflare-scope`, so `execute` code can build
+  valid bodies and skip calls its delegated key would be refused. Any
+  external MCP or agent client can load the served document directly.
+
 ## Resources
 
 ### Resume a template deployment
@@ -102,9 +179,10 @@ token, including for a key with `*` scope. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `hyperdrive`, `workflows`, `durable-objects`, `domains`,
-`cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets` and
-`notifications`, or `*` for
-full resource access. Write does not imply read.
+`cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
+`containers`, `browser-run` and `notifications`, or `*` for full resource
+access. The scope each operation needs is published per operation in the
+[OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
 
 Ordinary management endpoints are classified by resource path and HTTP method.
 Asynchronous data operations are different because submission is always POST

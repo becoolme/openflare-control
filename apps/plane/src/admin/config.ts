@@ -41,6 +41,10 @@ const workerEnvValue = z.string().superRefine((value, ctx) => {
   }
 })
 
+export const workerEnvValueInput = z.object({ value: workerEnvValue }).strict()
+export const addHostnameInput = z.object({ hostname }).strict()
+export const defaultHostnameInput = z.object({ hostname, enabled: z.boolean() }).strict()
+
 /** Render inputs are a per-cell fanout of every worker environment. Individual
  * request bodies are already byte-capped, but without a per-worker cardinality
  * cap thousands of small keys would still amplify database reads and cell
@@ -157,7 +161,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
-    const body = parse(z.object({ value: workerEnvValue }).strict(), await readJson(c))
+    const body = parse(workerEnvValueInput, await readJson(c))
     const mutation = await mutateCellAndPublish(
       deps,
       {
@@ -212,7 +216,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     await assertWorkerOnCell(c)
     const k = c.req.param('key')
     parse(key, k)
-    const body = parse(z.object({ value: workerEnvValue }).strict(), await readJson(c))
+    const body = parse(workerEnvValueInput, await readJson(c))
     const mutation = await mutateCellAndPublish(
       deps,
       {
@@ -304,7 +308,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       cell,
     ])
     if (!row) throw new OfControlError(404, 'Worker not found')
-    const body = parse(z.object({ hostname }).strict(), await readJson(c))
+    const body = parse(addHostnameInput, await readJson(c))
     auditHint(c, { details: { hostname: body.hostname } })
     const normalized = validateCustomHostname(body.hostname, {
       workerBaseDomain: deps.defaultWorkerDomain,
@@ -481,7 +485,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/cells/:cellId/teams/:teamId/workers/:name/default-hostname', async (c) => {
     const { cellId, teamId, name } = c.req.param()
     const id = worker(c)
-    const body = parse(z.object({ hostname, enabled: z.boolean() }).strict(), await readJson(c))
+    const body = parse(defaultHostnameInput, await readJson(c))
     const host = normalizeHostname(body.hostname)
     const data = await runPlaneCellClientTransaction(
       deps.pool,

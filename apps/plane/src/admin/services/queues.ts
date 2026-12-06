@@ -16,6 +16,45 @@ import {
 } from '../context.js'
 import { enqueueOfSqlDrop } from './ofSqlDrop.js'
 
+export const createQueueInput = z
+  .object({
+    teamId,
+    name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+    deliveryDelaySeconds: z.number().int().min(0).max(86_400).optional(),
+  })
+  .strict()
+
+export const patchQueueInput = z
+  .object({ deliveryDelaySeconds: z.number().int().min(0).max(86_400) })
+  .strict()
+
+export const sendQueueMessagesInput = z
+  .object({
+    messages: z
+      .array(
+        z
+          .object({
+            body: z.string().min(1).max(131072),
+            contentType: z.enum(['text', 'json', 'bytes']).optional(),
+            /** How `body` is encoded on the wire: UTF-8 text (default) or
+             *  base64 for arbitrary binary payloads (`bytes` only). */
+            encoding: z.enum(['utf8', 'base64']).optional(),
+            delaySecs: z.number().int().min(0).max(86400).optional(),
+          })
+          .strict()
+          .refine((m) => m.encoding !== 'base64' || m.contentType === 'bytes', {
+            message: 'base64 encoding requires contentType "bytes"',
+          })
+          .refine((m) => m.encoding !== 'base64' || isStrictBase64(m.body), {
+            message: 'body is not valid base64',
+          })
+      )
+      .min(1)
+      .max(100),
+    expiresAt: opExpiresAt,
+  })
+  .strict()
+
 export function registerQueueService(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/queues', async (c) => {
     const team = c.req.query('teamId')
@@ -31,16 +70,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/queues', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          teamId,
-          name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
-          deliveryDelaySeconds: z.number().int().min(0).max(86_400).optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createQueueInput, await readJson(c))
     await requireTeam(deps, body.teamId)
     const [existing] = await rows(
       deps,
@@ -73,10 +103,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
   })
 
   app.patch('/api/v1/cells/:cellId/queues/:queueId', async (c) => {
-    const body = parse(
-      z.object({ deliveryDelaySeconds: z.number().int().min(0).max(86_400) }).strict(),
-      await readJson(c)
-    )
+    const body = parse(patchQueueInput, await readJson(c))
     const [queue] = await rows(
       deps,
       `update plane_queues set delivery_delay_seconds=$3
@@ -103,35 +130,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
       [id, cell]
     )
     if (!queue) throw new OfControlError(404, 'Queue not found')
-    const body = parse(
-      z
-        .object({
-          messages: z
-            .array(
-              z
-                .object({
-                  body: z.string().min(1).max(131072),
-                  contentType: z.enum(['text', 'json', 'bytes']).optional(),
-                  /** How `body` is encoded on the wire: UTF-8 text (default) or
-                   *  base64 for arbitrary binary payloads (`bytes` only). */
-                  encoding: z.enum(['utf8', 'base64']).optional(),
-                  delaySecs: z.number().int().min(0).max(86400).optional(),
-                })
-                .strict()
-                .refine((m) => m.encoding !== 'base64' || m.contentType === 'bytes', {
-                  message: 'base64 encoding requires contentType "bytes"',
-                })
-                .refine((m) => m.encoding !== 'base64' || isStrictBase64(m.body), {
-                  message: 'body is not valid base64',
-                })
-            )
-            .min(1)
-            .max(100),
-          expiresAt: opExpiresAt,
-        })
-        .strict(),
-      await readJson(c, 2 * 1024 * 1024)
-    )
+    const body = parse(sendQueueMessagesInput, await readJson(c, 2 * 1024 * 1024))
     const messages = body.messages.map((m) => ({
       body: Buffer.from(
         m.encoding === 'base64' ? m.body.replace(/\s+/g, '') : m.body,
