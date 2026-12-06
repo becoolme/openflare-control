@@ -859,14 +859,8 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await shown(workers.getByText('No Worker binds this database.'))
 
     // promotion is refused while any op is pending: let the page's schema query settle
-    await expect
-      .poll(
-        async () =>
-          (await api(h.consolePort, 'GET', `${base}/d1/databases/${id}/stats`)).body.data
-            ?.pendingOps,
-        { timeout: 10_000 }
-      )
-      .toBe(0)
+    // (settleOps first waits for the schema op to provably exist — see its comment)
+    await settleOps(id)
 
     // writer state + promote through the dialog
     const writer = page.getByRole('region', { name: 'Writer' })
@@ -973,8 +967,19 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
   /* ---------- Time Travel ---------- */
 
   /** the detail page fires a schema EXECUTE on load; time travel is refused
-   *  while ANY op is pending, so tests must let it settle first */
-  async function settleOps(id: string) {
+   *  while ANY op is pending, so tests must let it settle first. The settle
+   *  is only sound once that op provably EXISTS in the plane ledger — a bare
+   *  "no pending ops" poll can pass while the submission is still in flight
+   *  (the op INSERT is a write racing the poll reads, and writes lose those
+   *  races under CI load). The fake cell's ledger is the proof of existence:
+   *  the cell pulls ops out of the plane's ledger, so a seen op is an
+   *  inserted op. `minExec` counts the page's schema reloads (a restore
+   *  re-fires the introspection), letting later phases wait for the Nth
+   *  submission rather than the first. */
+  const execSeen = (id: string) =>
+    cell.seen.filter((op) => op.kind === 'EXECUTE' && op.databaseId === id).length
+  async function settleOps(id: string, minExec = 1) {
+    await expect.poll(() => execSeen(id), { timeout: 10_000 }).toBeGreaterThanOrEqual(minExec)
     await expect
       .poll(
         async () =>
@@ -1085,6 +1090,11 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     const page = await openPage(`/d1/tt-db-${suffix}?id=${id}&tab=time-travel`)
     await shown(page.getByRole('region', { name: 'Current bookmark' }))
     await settleOps(id)
+    // a completed restore re-fires the page's schema introspection (@restored
+    // → loadSchema), so each restore re-arms the same pending-op window:
+    // count the introspection ops and wait out the Nth one before the next
+    // time-travel submission (see settleOps)
+    const execBaseline = execSeen(id)
 
     /* ---- current bookmark: explicit read shows the signed head position ---- */
     const bmCard = page.getByRole('region', { name: 'Current bookmark' })
@@ -1157,6 +1167,9 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     expect(restoreOps[0]!.payload).toEqual({ atMs: ttTime(40) })
 
     /* ---- undo round-trip: restoring to the undo bookmark targets it exactly ---- */
+    // the restore above re-armed the schema introspection op; a dry run
+    // submitted while it is still pending would hit the plane's honest 409
+    await settleOps(id, execBaseline + 1)
     await page.getByRole('radio', { name: 'Bookmark' }).check()
     await page.getByLabel('Target bookmark').fill(headBookmark)
     await page.getByRole('button', { name: 'Preview restore' }).click()
