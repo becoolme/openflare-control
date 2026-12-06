@@ -451,7 +451,7 @@ jobs:
       OPENFLARE_ACME_CA_SERVER_NAME: pebble
       TRAEFIK_LOG_LEVEL: INFO
       OF_TLS_BIND: 127.0.0.1
-      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:docker-compose.all-in-one.tls-e2e.yml
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:docker-compose.all-in-one.tls-e2e.yml:.github/docker-compose.build-cache.yml
       COMPOSE_PROFILES: tls
       PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
       PEBBLE_CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3@sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c
@@ -507,6 +507,12 @@ jobs:
             sleep 1
           done
           test "$ready" = 1
+      # buildx docker-container builder + the Actions runtime env, so the
+      # compose builds read/write the type=gha layer cache wired up in
+      # .github/docker-compose.build-cache.yml. The tls-e2e overlay changes no
+      # build inputs, so this lane shares the all-in-one cache scopes.
+      - uses: docker/setup-buildx-action@v4
+      - uses: crazy-max/ghaction-github-runtime@v4
       - name: Build and start the TLS edge stack
         run: docker compose up -d --build
       - run: node scripts/e2e-tls-edge.mjs
