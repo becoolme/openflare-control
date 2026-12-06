@@ -1,3 +1,4 @@
+import { auditHint } from '../audit.js'
 import {
   buildEnvironmentDraft,
   resolveBuildEnvironment,
@@ -1361,6 +1362,12 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
+    auditHint(c, {
+      teamId: body.teamId,
+      resourceKind: 'worker',
+      resourceId: `${cell}/${body.name}`,
+      details: { template: body.template ?? null, git: Boolean(body.git) },
+    })
     if (body.template && (!body.creationKey || body.git))
       throw new OfControlError(400, 'A template requires a creation key and a single source')
     if (body.template === 'kv-d1' && body.name.length > 60)

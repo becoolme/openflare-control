@@ -68,5 +68,6 @@ export const NAV_FOOTER: readonly NavItem[] = [
   { key: 'Hosts', label: 'Hosts', to: '/hosts' },
   { key: 'Backups', label: 'Backups', to: '/backups' },
   { key: 'API Keys', label: 'API Keys', to: '/api-keys' },
+  { key: 'Audit', label: 'Audit log', to: '/audit' },
   { key: 'Settings', label: 'Settings', to: '/settings' },
 ]

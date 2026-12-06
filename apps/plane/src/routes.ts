@@ -127,6 +127,8 @@ export interface AppDeps {
   backupToken?: string
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** Honor X-Forwarded-For for audit source addresses. */
+  trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('./imageResolver.js').ResolveImageDigest

@@ -40,6 +40,8 @@ import { registerBackups } from './backups.js'
 import { registerBrowserRun } from './browserRun.js'
 import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
 import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
+import { AUDITED_RUNNER_ROUTES, auditMiddleware } from '../audit.js'
+import { registerAudit } from './audit.js'
 
 export type { AdminDeps } from './context.js'
 
@@ -69,13 +71,28 @@ export function createAdminApp(deps: AdminDeps): Hono {
   // PLANE_ADMIN_TOKEN, so an absent adminToken means a test wired the app
   // directly — fail closed rather than widen the management surface.
   const expected = normalizedDeps.adminToken ?? ''
+  // Audit first, so it observes the authorizers' 401/403 verdicts too.
+  app.use(
+    '/api/v1/*',
+    auditMiddleware({ pool: normalizedDeps.pool, trustProxy: normalizedDeps.trustProxy })
+  )
+  app.use(
+    '/api/internal/git-deploy/*',
+    auditMiddleware({
+      pool: normalizedDeps.pool,
+      trustProxy: normalizedDeps.trustProxy,
+      actor: { kind: 'git_runner', id: 'runner' },
+      only: AUDITED_RUNNER_ROUTES,
+    })
+  )
   app.use('/api/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     // Login-code exchange is authenticated by the PKCE verifier, not a bearer.
     if (c.req.method === 'POST' && c.req.path === CLI_AUTH_EXCHANGE_PATH) return next()
     const header = c.req.header('authorization') ?? ''
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    if (!isAdminToken(token, expected)) {
+    if (isAdminToken(token, expected)) c.set('auditActor', { kind: 'admin', id: 'master' })
+    else {
       if (!expected) throw new OfControlError(401, 'Invalid management token')
       if (/^ofk_[0-9a-f]{48}$/.test(token)) await authorizeApiKey(c, normalizedDeps, token)
       else if (/^ofw_[0-9a-f]{64}$/.test(token))
@@ -116,5 +133,6 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerBackups(app, normalizedDeps)
   registerApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)
+  registerAudit(app, normalizedDeps)
   return app
 }

@@ -162,6 +162,7 @@ window (set these in the plane's Deployment/env):
 | `PLANE_METRICS_RETENTION_DAYS` | `14`            | DEPRECATED, ignored (warns at startup). Metrics live in the SQLite store under `PLANE_METRICS_DIR`; tune `PLANE_METRICS_<BUCKET>_{RAW_HOURS,5M_DAYS,1H_DAYS,MAX_SERIES}` |
 | `PLANE_ASSET_RETENTION_DAYS`   | `7`             | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                          |
 | `PLANE_PUBLICATION_KEEP`       | `20`            | terminal-acked publications per cell                                                                                                                                     |
+| `PLANE_AUDIT_RETENTION_DAYS`   | `365`           | audit log events (`plane_audit_events`, see [security/audit-log.md](security/audit-log.md)); max `3650`, `0` keeps them forever                                          |
 | `PLANE_RETENTION_SWEEP_MS`     | `21600000` (6h) | background sweep interval; `0` disables it                                                                                                                               |
 
 The plane runs the sweep in-process (unref'd timer). The same policy is

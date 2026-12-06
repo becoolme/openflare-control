@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
+import { auditHint } from '../audit.js'
 import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
@@ -304,6 +305,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     ])
     if (!row) throw new OfControlError(404, 'Worker not found')
     const body = parse(z.object({ hostname }).strict(), await readJson(c))
+    auditHint(c, { details: { hostname: body.hostname } })
     const normalized = validateCustomHostname(body.hostname, {
       workerBaseDomain: deps.defaultWorkerDomain,
       reservedWorkerLabels: deps.reservedWorkerLabels,

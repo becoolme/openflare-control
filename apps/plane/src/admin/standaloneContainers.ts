@@ -9,6 +9,7 @@
  * the request instead of silently not running.
  */
 import type { Context, Hono } from 'hono'
+import { recordAudit } from '../audit.js'
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import type { PoolClient } from 'pg'
@@ -107,18 +108,17 @@ export async function writeAudit(
     detail?: Record<string, unknown>
   }
 ): Promise<void> {
-  await rows(
-    db,
-    `insert into plane_audit_events (team_id, actor, action, target_kind, target_id, detail)
-     values ($1,$2,$3,$4,$5,$6)`,
-    [
-      event.teamId,
-      actorOf(c),
-      event.action,
-      event.targetKind,
-      event.targetId,
-      JSON.stringify(event.detail ?? {}),
-    ]
+  // Same transaction as the mutation when `db` is a client.
+  await recordAudit(
+    c,
+    {
+      action: event.action,
+      teamId: event.teamId,
+      resourceKind: event.targetKind,
+      resourceId: event.targetId,
+      details: event.detail,
+    },
+    'pool' in db ? db.pool : db
   )
 }
 
