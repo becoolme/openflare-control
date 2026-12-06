@@ -12,6 +12,51 @@ The plane is not on the tenant request path. If it is down, cells keep serving
 their last accepted snapshot until its 24 h expiry, then fail closed (they
 refuse new work rather than serving an unverified document).
 
+### Post-install doctor (Docker all-in-one)
+
+The release installer has a read-only health report for a one-click install:
+
+```sh
+sudo bash install.sh doctor        # same as: install.sh --doctor
+sudo bash install.sh doctor --config-root /srv/openflare   # non-default layout
+```
+
+It reads the authoritative env file (`<config-root>/.env`, or `--env-file`)
+and prints one line per finding, `PASS`, `WARN` or `FAIL`. Every `WARN` and
+`FAIL` line is followed by a `->` remediation hint. The command exits `1` when
+any check fails and `0` otherwise (warnings alone keep `0`), so it can gate a
+cron job or a monitoring probe. With `--repair-updater` or `--reconfigure` it
+is a usage error (exit 64).
+
+| Check          | What it verifies                                                                                                                                                                                                                                                                                                  |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`       | The env file is readable and is a one-click env file.                                                                                                                                                                                                                                                             |
+| `containers`   | Every expected compose service exists and is running. `(unhealthy)`, `restarting` and `exited` fail; `(health: starting)` warns. `git-runner` and `updater` are expected only when their profile is on; `cell-init`/`silo-init` may be `Exited (0)`.                                                              |
+| `memory`       | `MemTotal` below 1 GiB or `MemAvailable` below 256 MiB fails; below 2 GiB total warns.                                                                                                                                                                                                                            |
+| `disk`         | Free space under the config root, install dir and Docker root: below 2 GiB fails, below 10 GiB warns.                                                                                                                                                                                                             |
+| `clock`        | Skew against the `Date` header of `https://github.com/`: over 300 s fails (the installer preflight bound), over 30 s warns.                                                                                                                                                                                       |
+| `dns`          | Console, API and webhook hosts and a fixed probe name under the worker wildcard (`openflare-doctor-probe.<worker base>`) resolve to this host: `OPENFLARE_PUBLIC_IPV4` in `dns-only` mode, the Cloudflare ranges in `OPENFLARE_TRAEFIK_TRUSTED_IPS` in `proxied` mode, either in `mixed`. Any other answer fails. |
+| `tls`          | The certificate Traefik serves on `127.0.0.1:443` for each of those names verifies for the name, and does not expire within 14 days. Traefik renews 30 days ahead, so 14 days left means renewal has failed for two weeks.                                                                                        |
+| `edge-cell`    | An HTTPS request for the wildcard probe name through the local edge reaches the cell. A `cell-router:` 5xx body (router cannot reach the cell) or a bare Traefik 5xx (edge cannot reach cell-router) fails.                                                                                                       |
+| `plane-api`    | The loopback admin API answers with `PLANE_ADMIN_TOKEN`.                                                                                                                                                                                                                                                          |
+| `cell-plane`   | The newest publication of `VRT_CELL_ID` (system renewals included, so it doubles as a heartbeat) is `ACKED`/`APPLIED`. `PENDING` for more than 10 minutes or `EXPIRED` fails; `PARTIAL`/`REJECTED` warns.                                                                                                         |
+| `runner-plane` | `backup-runner` (and `git-runner` with `gitdeploy`) reach `http://plane:8787/healthz` from inside their containers.                                                                                                                                                                                               |
+| `backup-jobs`  | The newest backup job is not `pending` for more than 30 minutes (runner not claiming jobs) and not `failed`; the last successful backup is younger than twice `OPENFLARE_BACKUP_SCHEDULE_HOURS`.                                                                                                                  |
+| `backup-dest`  | `/backups` is writable inside `backup-runner`; `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set; every enabled offsite destination's newest upload report is `done`.                                                                                                                                                      |
+
+Doctor is read-only. It takes no install lock, writes nothing, never creates
+plane resources and never starts, stops or recreates a container. It does not
+hold destination credentials and does not test them itself: the evidence that
+a destination is writable is the backup-runner's newest upload report. A
+destination with no upload yet warns until a manual backup runs. Every env
+value whose key names a secret (`*TOKEN*`, `*PASSWORD*`, `*SECRET*`,
+`*_KEY`, …) is registered for redaction before the first line is printed, and
+the report never shows destination endpoints or access keys.
+
+DNS checks need `dig` (package `dnsutils`) or `getent`; without either they
+warn. Memory is read from `/proc/meminfo`, so the memory check warns on
+non-Linux hosts.
+
 ## Transport security (TLS)
 
 The plane and console speak plain HTTP. Everything on the wire is sensitive:

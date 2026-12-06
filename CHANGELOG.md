@@ -21,6 +21,16 @@
   backfilled on schema apply; late batches for workers deleted before the
   upgrade are dropped.
 
+### Operations
+
+- **Add `install.sh doctor` (alias `--doctor`).** A read-only post-install
+  health report for Docker all-in-one installs. It checks DNS, origin TLS
+  certificates (FAIL within 14 days of expiry), edge → cell, cell → plane and
+  runner → plane connectivity, backup job recency and offsite upload results,
+  clock skew, disk, memory and container health. It prints PASS/WARN/FAIL lines
+  with remediation hints, masks secrets, takes no install lock and exits 1 on
+  any FAIL. See `docs/operations.md`.
+
 ## 2026-12-06 — 0.10.2: Containers reconcile and updater repair hotfix
 
 - **Fix Containers-enabled upgrade reconcile.** Intentional escaped shell parameter expansion in the Containers egress-interceptor command is no longer misclassified as unresolved Compose interpolation, allowing forward reconcile and rollback validation to proceed.

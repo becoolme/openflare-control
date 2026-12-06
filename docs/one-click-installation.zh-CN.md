@@ -1039,6 +1039,24 @@ Worker base: *.example.com
 
 如果 DNS 或证书还未就绪，明确输出状态和下一步，不得打印“安装成功”。
 
+### 11.8 安装后自检：`install.sh doctor`
+
+安装完成后，可随时运行只读自检（`--doctor` 为等价写法）：
+
+```sh
+sudo bash install.sh doctor
+```
+
+它读取权威 env 文件，逐项输出 `PASS` / `WARN` / `FAIL`，每个 `WARN` / `FAIL` 后附一行 `->` 修复提示。检查项：
+
+- DNS：console / api / webhook 主机名和 worker 泛域名探测名解析到本机。
+- TLS：证书有效，且距到期不少于 14 天。
+- 链路：edge → cell、cell → plane（publication ACK）、backup-runner / git-runner → plane。
+- 备份：备份任务近况、`/backups` 可写、offsite 目标最近一次上传结果。
+- 主机：时钟偏差（对比 HTTPS `Date` 头）、磁盘、内存、容器健康状态。
+
+任何 `FAIL` 都会让退出码为 1，可直接用于 cron 或监控。doctor 不加安装锁，不写任何文件，不创建 plane 资源，也不重启容器；输出中的密钥值一律打码。各项阈值详见 [operations.md](operations.md#post-install-doctor-docker-all-in-one)。
+
 ## 12. plane 改动
 
 ### 12.1 默认 worker hostname
