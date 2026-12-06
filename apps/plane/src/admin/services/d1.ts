@@ -554,11 +554,24 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/ops', async (c) => {
     const list = await rows(
       deps,
-      `select id, seq, database_id, kind, status, result, error, expires_at, created_at
+      `select id, seq, database_id, kind, status, result, error, payload, expires_at, created_at
          from plane_d1_ops where cell_id=$1 and database_id=$2 order by seq desc limit 100`,
       [c.req.param('cellId'), parse(databaseId, c.req.param('databaseId'))]
     )
-    return c.json({ data: { ops: filterOpsForApiKey(c, 'd1', list).map(mapOp) } })
+    return c.json({
+      data: {
+        ops: filterOpsForApiKey(c, 'd1', list).map((op) => {
+          const mapped = mapOp(op)
+          // TIME_TRAVEL payloads are server-validated target metadata (zod-strict
+          // `atMs`/`bookmark`/`dryRun` at enqueue — never user data), and the target
+          // is what makes the restore history legible for pending/failed ops that
+          // have no outcome yet. Other kinds stay server-side: EXECUTE and
+          // MIGRATIONS_APPLY payloads carry user SQL.
+          if (op.kind === 'TIME_TRAVEL') return { ...mapped, payload: op.payload ?? null }
+          return mapped
+        }),
+      },
+    })
   })
 }
 
