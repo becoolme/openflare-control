@@ -49,8 +49,9 @@ it must fail if any boundary below is widened.
 ## Cell meter ownership
 
 `POST /api/internal/clusters/:clusterId/vrt/meter/batch` keeps an entry only
-when the reporting cell owned `workerId` during the batch window (plus a 120 s
-clock-skew allowance), per `plane_worker_placements`. That table is written
+when the reporting cell owned `workerId` for the whole batch window (within a
+120 s clock-skew allowance), per `plane_worker_placements`; a window that only
+overlaps a placement is rejected because usage is attributed to its start. That table is written
 only by triggers on `plane_workers` (insert opens a placement, delete or a
 cell/id change closes it), is append-only (a database trigger rejects every
 update except closing an open row, and every delete), and outlives the worker

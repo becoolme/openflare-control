@@ -2,7 +2,7 @@
  * Meter batch ingestion e2e: the runtime's per-worker usage batches land in
  * plane_meter_batches over the internal channel. Dedupe on the sender tuple
  * (podId, bootId, seq) — retried pushes must not double-count a window. An
- * entry is kept only when the reporting cell owned the worker during the
+ * entry is kept only when the reporting cell owned the worker for the whole
  * window (plane_worker_placements).
  */
 import { createHash } from 'node:crypto'
@@ -398,10 +398,16 @@ maybe('meter ingest e2e', () => {
     expect(await admin('POST', `cells/${owner}/workers`, { teamId: team, name: 'api' })).toBe(201)
 
     let seq = 0
-    const send = async (where: string, token: string, ms: number, workers: string[]) => {
+    const send = async (
+      where: string,
+      token: string,
+      ms: number,
+      workers: string[],
+      lengthMs = 30_000
+    ) => {
       const b = batch(++seq)
       b.windowStart = new Date(ms).toISOString()
-      b.windowEnd = new Date(ms + 30_000).toISOString()
+      b.windowEnd = new Date(ms + lengthMs).toISOString()
       b.entries = workers.map((workerId) => ({ ...batch(0).entries[0]!, workerId, requests: 7 }))
       const res = await app.request(`/api/internal/clusters/${where}/vrt/meter/batch`, {
         method: 'POST',
@@ -443,6 +449,11 @@ maybe('meter ingest e2e', () => {
     })
     // Windows before the worker existed in the cell are not attributable.
     expect(await send(owner, TOKEN, now - 3_600_000, [id])).toMatchObject({ rejected: 1 })
+    // Nor is a long window that starts before the placement and ends inside
+    // it: usage is attributed to windowStart, so it would be backdated.
+    expect(await send(owner, TOKEN, now - 3_600_000, [id], 3_600_000)).toMatchObject({
+      rejected: 1,
+    })
     const usage = await app.request(`/api/v1/cells/${intruder}/usage`, { headers: json })
     expect((await usage.json()).data.workers).toEqual([])
 

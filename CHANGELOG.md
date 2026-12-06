@@ -5,7 +5,7 @@
 ### Security
 
 - Meter ingest checks worker ownership: a usage entry is kept only when the
-  reporting cell owned the worker during the batch window. Ownership comes
+  reporting cell owned the worker for the whole batch window. Ownership comes
   from the new append-only `plane_worker_placements` table, maintained by
   triggers on `plane_workers` and kept after a worker is deleted, so late
   usage for deleted or moved workers stays with the cell that ran it. The

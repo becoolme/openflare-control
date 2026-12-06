@@ -58,13 +58,15 @@ const meterBatchSchema = z
 /**
  * Tolerated clock skew between a cell and the plane when matching a meter
  * window against a worker placement. It bounds how far outside its tenure a
- * cell can attribute usage to a worker it once owned.
+ * cell can attribute usage to a worker it owned.
  */
 const METER_PLACEMENT_SKEW_MS = 120_000
 
 /**
- * Worker ids the cell owned at some point during [windowStart, windowEnd],
- * per the append-only plane_worker_placements history.
+ * Worker ids the cell owned for the whole of [windowStart, windowEnd] (within
+ * the skew allowance), per the append-only plane_worker_placements history.
+ * Usage is attributed to windowStart, so a window that merely overlaps a
+ * placement could backdate usage into a period the cell never owned.
  */
 async function ownedMeterWorkers(
   pool: Pool,
@@ -78,12 +80,12 @@ async function ownedMeterWorkers(
   const { rows } = await pool.query<{ worker_id: string }>(
     `select distinct worker_id from plane_worker_placements
       where cell_id=$1 and worker_id=any($2::text[])
-        and placed_at <= $4 and (removed_at is null or removed_at >= $3)`,
+        and placed_at <= $3 and (removed_at is null or removed_at >= $4)`,
     [
       cellId,
       ids,
-      new Date(windowStart.getTime() - METER_PLACEMENT_SKEW_MS),
-      new Date(windowEnd.getTime() + METER_PLACEMENT_SKEW_MS),
+      new Date(windowStart.getTime() + METER_PLACEMENT_SKEW_MS),
+      new Date(windowEnd.getTime() - METER_PLACEMENT_SKEW_MS),
     ]
   )
   return new Set(rows.map((r) => r.worker_id))
