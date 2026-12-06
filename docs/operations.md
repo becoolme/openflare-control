@@ -57,6 +57,14 @@ DNS checks need `dig` (package `dnsutils`) or `getent`; without either they
 warn. Memory is read from `/proc/meminfo`, so the memory check warns on
 non-Linux hosts.
 
+The DNS check is post-install evidence, not a remediation path. It assumes the
+management DNS required by the one-click installer already exists: operator-created
+exact records for the console host, the API host when configured, and the webhook
+host when gitdeploy is enabled, or deliberate worker-wildcard coverage for a
+first-level management name. In a proxied deployment those management records
+must be `proxied=true`; doctor reports the resulting DNS/TLS state but never
+creates records or changes Cloudflare proxy/SSL settings.
+
 ## Transport security (TLS)
 
 The plane and console speak plain HTTP. Everything on the wire is sensitive:

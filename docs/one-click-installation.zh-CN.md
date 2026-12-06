@@ -34,7 +34,7 @@
 
 用户在一台 Linux VPS 上：
 
-1. 在 Cloudflare 配置一条 wildcard DNS 记录，或显式允许 installer 创建；
+1. 在 Cloudflare 准备 worker wildcard DNS 记录（或显式允许 installer 创建）以及 console/api/webhook 等管理面 exact 记录；
 2. 运行一条安装命令；
 3. installer 自动完成 Docker/compose、release checkout、secrets、Traefik、证书申请和服务启动；
 4. 浏览器通过 HTTPS 打开 console；
@@ -44,6 +44,23 @@
 8. 后续可以继续使用 updater 做 release train 升级；
 9. DNS、证书、Cloudflare 代理、端口冲突等失败路径都有明确状态和下一步；
 10. 可选启用 GitHub push 自动构建和部署 worker（Docker 单机模式）。
+
+### 2.1 安装前检查清单
+
+运行 installer 前，先完成以下 Cloudflare 准备。installer 会 fail closed，但不会替 operator 修正这些前提；`--create-dns` 的唯一例外是 worker wildcard `A` 记录。
+
+1. **DNS 记录**：
+   - worker zone 中 `*.<worker-base-domain>` 必须最终恰好有一条指向服务器公网 IPv4 的 `A` 记录；可以预先创建，也可以显式传 `--create-dns` 授权 installer 创建/修正这一条记录。
+   - 为已启用的管理 host 准备 exact `A` 记录：`OPENFLARE_CONSOLE_HOST`（默认 `console.<base-domain>`）、`OPENFLARE_API_HOST`（如设置）、`OPENFLARE_GITHUB_WEBHOOK_HOST`（如启用 gitdeploy，默认 `hooks.<base-domain>`）。这些记录的值必须也是服务器公网 IPv4。即使传入 `--create-dns`，installer 也不会创建或修改非 wildcard exact record；对 console/API host，当 host 不在 worker wildcard coverage 内且记录缺失时，preflight 以 `E_CLOUDFLARE_DNS` 失败（例如 `error[E_CLOUDFLARE_DNS]: missing required A record for dash.example.com; exact management records are not created automatically`）。webhook host 同样必须在启用 gitdeploy 前准备好，否则 webhook route 没有公共 DNS 入口。如果某个管理 host 故意配置为 worker base domain 下的一级名称，worker wildcard 可以覆盖它；base domain 与 worker base domain 分属两个 zone 时没有这种覆盖，exact records 必须事先存在。
+   - proxied edge mode 下，上述 wildcard 和管理 host 记录都必须 `proxied=true`（橙色云）。一部分记录 proxied、一部分 DNS only 会被识别为 mixed mode，而不是“proxied mode 的例外”。
+   - 删除这些名称上的 `AAAA` 记录；第一版 IPv4-only。wildcard/console/api 上的 `AAAA` 会以 `E_IPV6_UNSUPPORTED` fail closed；webhook 上的 `AAAA` 同样会把 IPv6 客户端导向安装无法服务的地址族。
+2. **Cloudflare API token**：`OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN` 与 `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN` 可以是同一个 token。若拆成两个 token，zone token 至少承担 zone lookup 所需的 `Zone → Zone → Read`，DNS token 至少承担记录读取/写入所需的 `Zone → DNS → Write`（Cloudflare 部分 UI 称为 `Edit`）；其余 SSL 读取权限可以分布在任一侧，但两个 token 合起来必须对**每个相关 zone**（base domain zone，以及不同的 worker base domain zone）覆盖全部四项：
+   - `Zone → Zone → Read`
+   - `Zone → DNS → Write` / `Edit`
+   - `Zone → SSL and Certificates → Read`
+   - `Zone → Zone Settings → Read`
+3. **SSL/TLS mode**：每个承载 proxied record 的 zone 都必须设置为 `Full (strict)`；base/management zone 与 worker zone 分开时两者都要检查。新加入 Cloudflare 的 zone 常见默认值只是 `Full`，不要假设已经满足。只能在 Cloudflare dashboard 手工设置：`SSL/TLS → Overview → Full (strict)`。installer 所需权限不包括 `Zone Settings Write`，installer 也不提供修改该设置的入口。不要使用 `Full` 或 `Flexible`。
+4. **Universal SSL**：刚加入 Cloudflare 的新 zone 的 Universal SSL edge certificate 可能需要数分钟才会变为 active。只要 zone 承载 proxied record，installer 就会检查 Universal SSL enabled 且 universal certificate pack active；pending 时等待 issuance 完成后重跑 installer，不要改用 `Flexible` 绕过。
 
 ## 3. 非目标
 
@@ -259,11 +276,21 @@ assertNotReservedLabel()
 
 ### 7.1 用户需要配置的记录
 
-最低要求：
+worker wildcard 的最低要求：
 
 | 类型 | 名称 | 值          | 代理状态            |
 | ---- | ---- | ----------- | ------------------- |
 | `A`  | `*`  | 服务器 IPv4 | Proxied 或 DNS only |
+
+管理面 exact host 也需要按启用功能准备：
+
+- `OPENFLARE_CONSOLE_HOST`：总是需要；
+- `OPENFLARE_API_HOST`：仅在设置时需要；
+- `OPENFLARE_GITHUB_WEBHOOK_HOST`：仅在启用 gitdeploy 时需要。
+
+每个管理 host 要么已经有一条指向服务器公网 IPv4 的 exact `A` 记录，要么作为 worker base domain 下的一级名称明确由 worker wildcard 覆盖。installer 只 reconcile worker wildcard；即使传入 `--create-dns`，也不会创建或修改非 wildcard exact record。base domain 和 worker base domain 分属两个 Cloudflare zone 时，`console.example.com`、`hooks.example.com` 这类 base/management 名称不在 `*.<worker-base-domain>` coverage 内，exact `A` 记录必须事先存在。console/API 记录缺失时 preflight 以 `E_CLOUDFLARE_DNS` 失败，典型错误是 `error[E_CLOUDFLARE_DNS]: missing required A record for <host>; exact management records are not created automatically`；webhook 记录也必须由 operator 准备，否则启用 gitdeploy 后 webhook route 没有公共 DNS 入口。
+
+proxied edge mode 下，worker wildcard 和上述管理 host 记录都必须是 `proxied=true`。console/API exact record 已存在时 installer 保留并验证其 proxied 状态，不会替 operator 翻转橙色云；webhook exact record 也不会由 installer 创建或翻转，operator 必须提前把它设为 `proxied=true`。一部分 proxied、一部分 DNS only 构成 mixed mode，而不是 proxied mode 的例外。
 
 第一版明确只支持 IPv4：
 
@@ -304,12 +331,18 @@ browser → Cloudflare edge → server → Traefik → of-host
 要求：
 
 - Cloudflare zone 必须是 full setup；
-- SSL/TLS mode 必须是 `Full (strict)`；
-- Universal SSL 必须 active；
+- 每个承载 proxied record 的 zone 的 SSL/TLS mode 必须是 `Full (strict)`；worker zone 和 base/management zone 分开时，两者都必须检查；
+- 每个承载 proxied record 的 zone 必须启用 Universal SSL，且 universal certificate pack 已 active；
 - 源站防火墙/安全组必须允许 Cloudflare IP 段访问 80/443；
 - 不能使用 Flexible；
 - 源站证书必须通过 DNS-01 签发；
 - Traefik/of-host 必须正确还原客户端 IP：proxied/mixed 模式下 of-host 使用 `cloudflare` client-IP policy，只在相邻 XFF hop 属于已渲染 Cloudflare edge CIDR 时信任 `cf-connecting-ip`；直连流量回退到 XFF 推导。
+
+`Full (strict)` 是手工前提，不是 installer 可以代为修改的 DNS 状态：在 Cloudflare dashboard 的 `SSL/TLS → Overview` 中对每个相关 zone 选择 `Full (strict)`。新加入 Cloudflare 的 zone 常见默认值只是 `Full`，不是 strict；不要根据“刚创建的 zone 没有改过设置”推断它已经满足。installer 只读取 zone SSL mode，不会也不应修改它；完成该设置不需要也不应给 installer token 增加 Zone Settings Write。
+
+不能把 `Full` 当作可接受 fallback。proxied 模式下 Cloudflare edge 终止浏览器 TLS，然后向源站发起另一条 TLS 连接；`Full` 只加密这条回源连接，不校验源站证书链或 hostname，因此路径上的 MITM 可以用自签证书冒充源站。`Full (strict)` 同时校验证书链和 hostname；本设计的源站持有 DNS-01 签发的真实公开可信证书，所以 strict 既可行也是必须。
+
+刚加入 Cloudflare 的 zone 的 Universal SSL edge certificate issuance 可能需要数分钟。installer 对承载 proxied record 的 zone 检查 enabled 状态和 certificate pack active 状态；pending 时的修复是等待 issuance 完成后重跑 installer，不是降低 SSL/TLS mode。
 
 proxied 模式下，外部 `curl https://console.example.com` 只能证明 Cloudflare edge 正常，不能证明源站证书正常。post-check 必须分别检查边缘和源站。
 
@@ -321,17 +354,18 @@ installer 需要校验：
 - wildcard record 存在且内容正确；
 - `proxied` 状态；
 - Universal SSL status；
-- SSL/TLS mode 是 `Full (strict)`，如果记录为 proxied。
+- SSL/TLS mode 是 `Full (strict)`。只要 zone 承载 proxied record，这就是外部正确性要求；当前 installer 对每个已配置 base/worker zone 都执行该检查，包括暂时 DNS-only 的安装，使之后切到 proxied 不需要再改 zone 设置。
 
-这要求 token 至少具有：
+这要求 `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN` 与 `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN` 合起来，对每个相关 zone 都具有：
 
 ```text
-Zone.Zone Read
-Zone.DNS Edit
-Zone.SSL and Certificates Read（或等效 Zone Settings Read）
+Zone.Zone Read                         # Zone → Zone → Read
+Zone.DNS Edit                          # Zone → DNS → Write/Edit
+Zone.SSL and Certificates Read         # Zone → SSL and Certificates → Read
+Zone.Zone Settings Read                # Zone → Zone Settings → Read
 ```
 
-如果不想扩大 token 权限，installer 不能假装已验证 SSL mode，必须在结果中明确输出“需要人工确认 Full (strict)”。
+权限范围必须覆盖 base domain zone；worker base domain 不同时，也必须覆盖第二个 zone。`SSL and Certificates Read` 不是 `Zone Settings Read` 的替代品：`/ssl/universal/settings` 和 `/ssl/certificate_packs` 使用前者，`/settings/ssl` 使用后者。Cloudflare 的错误文案可能写成 “Zone Settings Read or SSL and Certificates Read”，但实测中前两个 endpoint 已返回 200 时，`/settings/ssl` 仍会在缺少 `Zone Settings Read` 时返回 403。缺失权限在 preflight 以 `E_CLOUDFLARE_PERMISSION` fail closed，Cloudflare 常见错误码是 9109；installer 不会把未验证的 SSL mode 当成成功。
 
 ### 7.5 Cloudflare token 方案
 
@@ -339,14 +373,16 @@ lego 需要把域名解析到 zone ID。支持两种方案。
 
 #### 方案 A：单 token
 
-一个 token 同时拥有：
+一个 token 对每个相关 zone 同时拥有：
 
 ```text
 Zone.Zone Read
 Zone.DNS Edit
+Zone.SSL and Certificates Read
+Zone.Zone Settings Read
 ```
 
-但 zone 查找可能要求 token 能列出目标 zone。按 lego 文档，某些 scoped-token 组合需要把 Zone Read 范围放宽到所有 zone。installer 必须实测目标 token，而不是只检查 HTTP 200。
+把同一个值同时提供给 `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN` 和 `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN` 即可。zone 查找可能要求 token 能列出目标 zone。按 lego 文档，某些 scoped-token 组合需要把 Zone Read 范围放宽到所有 zone。installer 必须实测目标 token，而不是只检查 HTTP 200。
 
 #### 方案 B：双 token，推荐
 
@@ -354,6 +390,8 @@ Zone.DNS Edit
 CF_ZONE_API_TOKEN  # Zone.Zone Read，用于 zone lookup
 CF_DNS_API_TOKEN   # Zone.DNS Edit，限定目标 zone，用于 TXT record
 ```
+
+这两行是 role minimum，不是完整权限清单。`Zone.SSL and Certificates Read` 与 `Zone.Zone Settings Read` 也必须覆盖每个相关 zone，但可以集中在这两个 token 中的任一个上：installer 读取 SSL 状态时先尝试 zone token，401/403 时再尝试 DNS token。无论怎样拆分，两个 token 合起来必须具备 §7.4 列出的全部四项；如果拆错，preflight 会在 ACME issuance、checkout 或镜像拉取之前失败。
 
 这两个变量都支持 `_FILE` 形式。第一版优先使用：
 
@@ -405,6 +443,8 @@ installer 可以创建或更新目标 `*` 记录。边界必须固定：
 - 修改前打印 diff；
 - TTY 下要求确认，非交互模式需要显式 `--yes`；
 - 操作写入安装日志，但不得记录 token。
+
+因此 `--create-dns` 不是“补齐全部 DNS”的模式：它最多创建/更新 `*.<worker-base-domain>` 这一条承载 worker 流量的记录。console、api、webhook 等管理面 exact host 仍必须由 operator 预先创建，或明确落在该 wildcard coverage 内；否则会出现 `missing required A record for <host>; exact management records are not created automatically` 或后续公共入口不可达。
 
 wildcard 变更分两段执行。第一段只做 read-only desired-state planning：读取记录、计算 create/update/noop、确定 renderer 应使用的 proxied 状态。真正承载流量的 A 记录 mutation 不在此时执行，而是推迟到 exact release checkout、配置渲染、`docker compose config` 静态验证以及全部镜像 pull 都成功之后；这样既让 ACME 所需的 DNS 变更尽量早完成，又确保 tag 不存在、模板不可渲染、compose 模型无效或镜像不可拉取时不会改变运营商可见 DNS。mutation 前必须重新读取 wildcard：若 proxied 状态在验证窗口内被并发改变，installer fail closed 并要求重跑，绝不用过期 plan 覆盖并发状态。
 
@@ -737,6 +777,8 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 # OPENFLARE_ACME_CA_SERVER_NAME=pebble
 ```
 
+`OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN` 与 `OPENFLARE_CLOUDFLARE_DNS_API_TOKEN` 可以填同一个 token；拆分时也必须合起来覆盖 §7.4 列出的四项 zone 权限。两个 token 都只写入服务器本地 secret 文件，不进入日志或浏览器。
+
 当前实现状态：compose/installer 已接入 `git-runner` 与 `openflare-git-builder` 镜像，artifact-capable `of` 的上游 pin 已合入 upstream main 并标记为 `upstream-fetchable`（见 §16.12）。供应链门禁仍然成立：release workflow、`cut-release --check` 和镜像拉取都要求 pin 保持 exact-commit 且公开可获取，任何回退到 pending 或不可获取状态都会 fail closed。
 
 `OPENFLARE_ACME_CA_CERTIFICATES` 是逗号分隔的**宿主机 PEM 路径**（对应 `--acme-ca-certificates`）。installer 不假定这些路径在容器内可见：
@@ -949,12 +991,13 @@ NAT/split-horizon 环境必须允许手动指定。
 
 - token 有效；
 - zone active；
+- 两个 token 合起来对每个相关 zone 具备 §7.4 的四项权限：`Zone Read`、`DNS Write/Edit`、`SSL and Certificates Read`、`Zone Settings Read`；
 - 用一次性随机 TXT create+delete probe 实证 DNS Write 权限，而不是只看 token policy 名称或等到 ACME；
 - wildcard 记录；
-- console/api 精确记录（如适用）；
+- console/api 精确记录（如适用）；启用 gitdeploy 时 webhook host 也必须已有 operator 准备的 exact `A` 记录或明确由 worker wildcard 覆盖，`--create-dns` 不会创建它；
 - CAA；
-- Universal SSL；
-- proxied 时 SSL/TLS mode；
+- Universal SSL enabled 且 certificate pack active（限承载 proxied record 的 zone）；新 zone 的 Universal SSL issuance 可能需要数分钟；
+- SSL/TLS mode 为 `Full (strict)`（当前对每个已配置 base/worker zone 检查，见 §7.4）；
 - API rate limit/429 需要退避重试。
 
 #### DNS 检查
@@ -1253,7 +1296,7 @@ hooks.example.com  ──exact route──▶ plane webhook endpoint
 hooks.example.com
 ```
 
-它仍是一级子域名，因此一条 `*.example.com` DNS 记录和现有证书模型可以覆盖；第一版按 console/api 一样使用 exact certificate。启用 GitHub ingress preparation 时，installer 在 Traefik dynamic directory 中单独生成 `github-webhook.yml`：
+它在默认同 zone 布局下仍是一级子域名，因此一条 `*.example.com` DNS 记录和现有证书模型可以覆盖；base domain 与 worker base domain 拆成两个 zone 时没有这种覆盖，`hooks.<base-domain>` 必须按 §7.1 预先准备 exact `A` 记录。第一版按 console/api 一样使用 exact certificate。启用 GitHub ingress preparation 时，installer 在 Traefik dynamic directory 中单独生成 `github-webhook.yml`：
 
 ```yaml
 rule: 'Host(`hooks.example.com`) && Path(`/api/integrations/github/webhook`) && Method(`POST`)'
@@ -1644,34 +1687,36 @@ CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 
 ## 20. 负路径设计
 
-| 场景                                   | 行为                                                                                                   |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| wildcard DNS 不存在                    | 安装器停止，打印需要添加的 `A` 记录                                                                    |
-| wildcard/精确 host 存在 `AAAA` 记录    | `E_IPV6_UNSUPPORTED` 明确失败，提示先删除记录（第一版 IPv4-only）                                      |
-| DNS 指向错误 IP                        | 安装器停止或等待，不启动假成功状态                                                                     |
-| Cloudflare token 无权限                | fail fast，说明需要的最小权限                                                                          |
-| Cloudflare API 429/5xx/网络失败        | GET 有界指数退避；歧义变更先重读记录状态再决定安全重试，耗尽后给出明确错误                             |
-| Proxied 但 SSL mode 不是 Full (strict) | fail closed 或要求人工确认，不得默认成功                                                               |
-| partial/CNAME setup                    | 明确不支持 proxied wildcard                                                                            |
-| CAA 不允许 Let’s Encrypt               | 安装前提示/失败                                                                                        |
-| 80/443 被占用                          | 安装前失败，显示占用进程；重复安装时端口若已被 openflare-all-in-one compose project 自己占用则不算冲突 |
-| worker 名称是保留 label                | plane 返回 400/409，不创建 worker                                                                      |
-| worker hostname 冲突                   | plane 返回 409，不覆盖已有 hostname                                                                    |
-| ACME 失败                              | Traefik 日志可见，安装器不宣称 HTTPS ready                                                             |
-| unknown worker host                    | 返回 404/502，不签发新证书                                                                             |
-| `.env` 已存在                          | 不覆盖 secrets，除非显式 reconfigure                                                                   |
-| checkout 有 tracked modifications      | installer/updater 拒绝自动操作，提示人工处理                                                           |
-| updater reconcile 缺新必填 env         | 升级前 fail closed                                                                                     |
-| probe worker 删除失败                  | 安装结果明确提示残留资源                                                                               |
-| GitHub webhook secret 错误             | endpoint 返回 401/403，不入队                                                                          |
-| GitHub delivery 重放                   | 幂等返回，不重复 deployment                                                                            |
-| 非绑定 branch push                     | 记录/忽略，不触发 build                                                                                |
-| build container 逃逸性输入或恶意命令   | 只影响 ephemeral workspace，不接触 plane/GitHub 凭据                                                   |
-| build 超时/超限                        | job 标记 `FAILED`，container 强制删除                                                                  |
-| artifact digest/schema 不匹配          | runner 拒绝上传，job 标记 `FAILED`                                                                     |
-| plane deploy 失败                      | job 标记 `FAILED` 并回写 GitHub status                                                                 |
-| git-runner 重启                        | non-terminal job 恢复或标记 interrupted，不得静默重复部署                                              |
-| hairpin NAT 不可用                     | 源站内部 post-check 使用直连/IP 方式，不依赖公网 hairpin                                               |
+| 场景                                      | 行为                                                                                                           |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| wildcard DNS 不存在                       | 安装器停止，打印需要添加的 `A` 记录；只有显式 `--create-dns` 时才 reconcile 这一条 wildcard                    |
+| 管理面 exact host DNS 不存在              | console/API preflight 以 `E_CLOUDFLARE_DNS` 失败；`--create-dns` 不创建非 wildcard exact record                |
+| wildcard/精确 host 存在 `AAAA` 记录       | `E_IPV6_UNSUPPORTED` 明确失败，提示先删除记录（第一版 IPv4-only）                                              |
+| DNS 指向错误 IP                           | 安装器停止或等待，不启动假成功状态                                                                             |
+| Cloudflare token 无权限                   | preflight fail fast，报 `E_CLOUDFLARE_PERMISSION`（常见 Cloudflare 错误码 9109），并指出失败 endpoint 所需权限 |
+| Cloudflare API 429/5xx/网络失败           | GET 有界指数退避；歧义变更先重读记录状态再决定安全重试，耗尽后给出明确错误                                     |
+| SSL/TLS mode 不是 Full (strict)           | `E_CLOUDFLARE_SSL` fail closed；operator 在 dashboard 手工改为 `Full (strict)` 后重跑                          |
+| Universal SSL 未启用或证书 pack 未 active | 承载 proxied record 的 zone fail closed；新 zone 等待 issuance 完成后重跑                                      |
+| partial/CNAME setup                       | 明确不支持 proxied wildcard                                                                                    |
+| CAA 不允许 Let’s Encrypt                  | 安装前提示/失败                                                                                                |
+| 80/443 被占用                             | 安装前失败，显示占用进程；重复安装时端口若已被 openflare-all-in-one compose project 自己占用则不算冲突         |
+| worker 名称是保留 label                   | plane 返回 400/409，不创建 worker                                                                              |
+| worker hostname 冲突                      | plane 返回 409，不覆盖已有 hostname                                                                            |
+| ACME 失败                                 | Traefik 日志可见，安装器不宣称 HTTPS ready                                                                     |
+| unknown worker host                       | 返回 404/502，不签发新证书                                                                                     |
+| `.env` 已存在                             | 不覆盖 secrets，除非显式 reconfigure                                                                           |
+| checkout 有 tracked modifications         | installer/updater 拒绝自动操作，提示人工处理                                                                   |
+| updater reconcile 缺新必填 env            | 升级前 fail closed                                                                                             |
+| probe worker 删除失败                     | 安装结果明确提示残留资源                                                                                       |
+| GitHub webhook secret 错误                | endpoint 返回 401/403，不入队                                                                                  |
+| GitHub delivery 重放                      | 幂等返回，不重复 deployment                                                                                    |
+| 非绑定 branch push                        | 记录/忽略，不触发 build                                                                                        |
+| build container 逃逸性输入或恶意命令      | 只影响 ephemeral workspace，不接触 plane/GitHub 凭据                                                           |
+| build 超时/超限                           | job 标记 `FAILED`，container 强制删除                                                                          |
+| artifact digest/schema 不匹配             | runner 拒绝上传，job 标记 `FAILED`                                                                             |
+| plane deploy 失败                         | job 标记 `FAILED` 并回写 GitHub status                                                                         |
+| git-runner 重启                           | non-terminal job 恢复或标记 interrupted，不得静默重复部署                                                      |
+| hairpin NAT 不可用                        | 源站内部 post-check 使用直连/IP 方式，不依赖公网 hairpin                                                       |
 
 ## 21. 里程碑
 
@@ -1770,7 +1815,7 @@ installer 入口。在此之前 installer 对版本变更保持 fail-closed（�
 8. console/api 是否在后续版本复用 wildcard certificate；
 9. 不可信多租户是否强制拆 worker 根域；
 10. 第一版是否支持 IPv6-only / 动态公网 IP（已决定：不支持——第一版 IPv4-only，已有 `AAAA` 记录按 §7.1 fail closed，双栈留待后续单独设计）；
-11. 是否允许 installer 自动修改 Cloudflare SSL/TLS mode；
+11. 是否允许 installer 自动修改 Cloudflare SSL/TLS mode（已决定：不允许；operator 在 dashboard 手工设置 `Full (strict)`，installer 只读校验）；
 12. 是否使用 Cloudflare Origin CA 作为 proxied-only 替代路径；
 13. 是否需要保留 hello worker，还是完全改用随机 probe worker；
 14. GitHub auto-deploy 是否默认随 installer 关闭（建议关闭）；
