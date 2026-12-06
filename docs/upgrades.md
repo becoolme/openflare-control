@@ -255,7 +255,7 @@ control boundary because their `vrt-host.toml` is node-local.
 | step        | what happens                                                                                                                                                                                                                                                                                         | service impact                                                              |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `preflight` | docker-in-docker path translation, external env/config validation, git cleanliness, tag fetch, active profile detection, target manifest preflight, target release digest-evidence download, rollback digest evidence (pulling a missing pull-only evidence image such as git-builder when required) | none                                                                        |
-| `backup`    | `pg_dump` of the plane database into the `updater-state` volume                                                                                                                                                                                                                                      | none                                                                        |
+| `backup`    | `pg_dump` of the plane database into the `updater-state` volume, streamed through age when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set                                                                                                                                                                  | none                                                                        |
 | `checkout`  | git checkout of the target release tag — compose file, templates and manifest move together                                                                                                                                                                                                          | none                                                                        |
 | `env`       | only `OPENFLARE_IMAGE_TAG` pinned in the external env file atomically                                                                                                                                                                                                                                | none                                                                        |
 | `reconcile` | release reconcile hook runs when present; env tag and required config are revalidated                                                                                                                                                                                                                | none                                                                        |
@@ -749,8 +749,19 @@ docker compose \
 ```
 
 The database backup lives in the `updater-state` volume as
-`<job-id>-postgres.sql`; restore it only into a consistent database of the
-matching version.
+`<job-id>-postgres.sql.age` when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set
+(the same public recipients that seal backup-runner artifacts), or as a
+plaintext `<job-id>-postgres.sql` (mode 0600) when it is not. Restore it only
+into a consistent database of the matching version. An encrypted dump needs
+the offline identity:
+
+```sh
+age -d -i openflare-backup.agekey <job-id>-postgres.sql.age \
+  | docker compose ... exec -T postgres psql -U vrt vrt_plane
+```
+
+The updater never needs that identity: automatic rollback restores images,
+the checkout and the env pin, and never reads the dump.
 
 **Manual update without the panel** (or for unsupported deployments):
 fetch tags, inspect the target release's

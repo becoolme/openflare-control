@@ -1137,6 +1137,147 @@ test('a failure before checkout performs no rollback writes', async () => {
   assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
 })
 
+const AGE_RECIPIENT_A = 'age1' + 'q'.repeat(58)
+const AGE_RECIPIENT_B = 'age1' + 'p'.repeat(58)
+
+async function withEnvLine(deployment, line) {
+  const text = await readFile(deployment.envFile, 'utf8')
+  await writeFile(deployment.envFile, `${text}${line}\n`, { mode: 0o600 })
+}
+
+async function runUpdateWithAge(deployment, { execToAgeFileImpl } = {}) {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(deployment.repo, {
+    requirements: deployment.requirements,
+    target: 'v0.8.0',
+    stateDir: state,
+  })
+  const ageCalls = []
+  await performUpdate(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl: mock.execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    execToAgeFileImpl:
+      execToAgeFileImpl ??
+      (async (cmd, args, file, options = {}) => {
+        ageCalls.push({ cmd, args, file, ...options })
+        mock.calls.push({ cmd, args, env: options.env ?? {}, timeoutMs: options.timeoutMs })
+        await writeFile(file, 'age-encryption.org/v1\n' + 'c'.repeat(400), { mode: 0o600 })
+        return { bytes: 4096, stderr: '' }
+      }),
+    fetchImpl: releaseDigestFixtureFetch('v0.8.0'),
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+  return { job: await store.get(job.id), mock, ageCalls, store }
+}
+
+test('pre-upgrade pg_dump streams through age when backup recipients are configured', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(
+    deployment,
+    `OPENFLARE_BACKUP_AGE_RECIPIENTS='${AGE_RECIPIENT_A}, ${AGE_RECIPIENT_B}'`
+  )
+  const { job: finished, mock, ageCalls, store } = await runUpdateWithAge(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  assert.equal(ageCalls.length, 1, 'the dump went through the age pipeline')
+  assert.deepEqual(ageCalls[0].recipients, [AGE_RECIPIENT_A, AGE_RECIPIENT_B])
+  assert.ok(ageCalls[0].args.includes('pg_dump'))
+  assert.equal(ageCalls[0].timeoutMs, 120_000, 'the encrypted dump keeps the pg_dump deadline')
+  assert.match(ageCalls[0].file, /-postgres\.sql\.age$/)
+  assert.equal(
+    mock.calls.filter((call) => call.outputFile !== undefined).length,
+    0,
+    'no plaintext execToFile dump is written when recipients are configured'
+  )
+  assert.equal(finished.result.backupEncrypted, true)
+  assert.equal(finished.result.backupFile, ageCalls[0].file)
+  const backups = await readdir(store.backupsDir)
+  assert.deepEqual(
+    backups.filter((name) => name.endsWith('.sql')),
+    [],
+    'no plaintext dump exists on the updater volume'
+  )
+  assert.ok(finished.log.some((line) => /dumping Postgres through age \(2 recipient/.test(line)))
+})
+
+test('pre-upgrade dump without recipients stays plaintext 0600 and is flagged', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished, ageCalls } = await runUpdateWithAge(deployment)
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  assert.equal(ageCalls.length, 0)
+  assert.equal(finished.result.backupEncrypted, false)
+  assert.match(finished.result.backupFile, /-postgres\.sql$/)
+  assert.equal((await stat(finished.result.backupFile)).mode & 0o777, 0o600)
+  assert.ok(finished.log.some((line) => /OPENFLARE_BACKUP_AGE_RECIPIENTS is not set/.test(line)))
+})
+
+test('an age pipeline failure fails the backup step before checkout', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, `OPENFLARE_BACKUP_AGE_RECIPIENTS=${AGE_RECIPIENT_A}`)
+  const { job: finished, mock } = await runUpdateWithAge(deployment, {
+    execToAgeFileImpl: async () => {
+      throw new Error('age: executable file not found')
+    },
+  })
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'backup')
+  assert.match(finished.error, /no rollback needed/)
+  assert.equal(
+    mock.calls.filter((call) => call.outputFile !== undefined).length,
+    0,
+    'an age failure never falls back to a plaintext dump'
+  )
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+    0
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+})
+
+test('a suspiciously small encrypted dump is rejected by plaintext byte count', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, `OPENFLARE_BACKUP_AGE_RECIPIENTS=${AGE_RECIPIENT_A}`)
+  const { job: finished } = await runUpdateWithAge(deployment, {
+    execToAgeFileImpl: async (_cmd, _args, file) => {
+      // age output is always >128 bytes (header + stanzas) even for an empty
+      // input, so the guard must look at the plaintext stream size.
+      await writeFile(file, 'age-encryption.org/v1\n' + 'c'.repeat(400), { mode: 0o600 })
+      return { bytes: 0, stderr: '' }
+    },
+  })
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'backup')
+  assert.match(finished.error, /unexpectedly small/)
+})
+
+test('invalid or secret age recipients fail preflight without echoing the identity', async () => {
+  for (const [value, pattern] of [
+    ['not-a-recipient', /not an age recipient/],
+    [
+      'AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ',
+      /holds an age identity/,
+    ],
+  ]) {
+    const deployment = await makeDeployment()
+    await withEnvLine(deployment, `OPENFLARE_BACKUP_AGE_RECIPIENTS=${value}`)
+    const { job: finished, mock, ageCalls } = await runUpdateWithAge(deployment)
+    assert.equal(finished.status, 'FAILED')
+    assert.equal(finished.step, 'preflight')
+    assert.match(finished.error, pattern)
+    assert.equal(JSON.stringify(finished).includes('AGE-SECRET-KEY-1QQQ'), false)
+    assert.equal(ageCalls.length, 0)
+    assert.equal(mock.calls.filter((call) => call.args.includes?.('pg_dump')).length, 0)
+  }
+})
+
 test('missing target-required env and config fail closed before backup or checkout', async () => {
   const requirements = requirementsText({
     extraEnv: [{ key: 'NEW_REQUIRED_ENV' }],

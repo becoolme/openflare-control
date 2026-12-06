@@ -57,7 +57,7 @@ sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
 - 安装器拒绝把 identity（`AGE-SECRET-KEY-...`）写进配置；也不要把 identity 放进 `state/`——它本身就在备份里
 - 建议至少两个收件人（例如一把日常 key + 一把锁在保险柜里的 break-glass key），丢失全部 identity 意味着加密备份无法恢复
 - 开启前产生的旧备份仍是明文（console 会提示数量），按保留策略自然淘汰，或在 Backups 页手动删除；已上传到 S3 的旧明文对象需在桶里自行删除
-- **不覆盖** updater 升级前的数据库快照：升级流程会在 updater 卷写一份明文 `pg_dump`（`<job>-postgres.sql`，按数量轮转），它不含 `state/.env` 但含全部密文数据，请按数据库同等级别保护该卷
+- **同样覆盖** updater 升级前的数据库快照：配置了 `OPENFLARE_BACKUP_AGE_RECIPIENTS` 时，updater 把 `pg_dump` 直接流式送进 `age`（`pg_dump | age -r … -o <job>-postgres.sql.age.partial`，成功后原子改名并设为 0600），updater 卷上从不出现明文 dump；收件人无效、identity 被误填或 age 失败时升级在 preflight / backup 阶段（任何变更之前）失败，绝不回退到明文。自动回滚只回退镜像、checkout 和 `.env` 版本钉，从不读取这份 dump，所以 updater 不需要也不持有 identity。未配置收件人时仍写明文 `<job>-postgres.sql`（0600，目录 0700，job 日志给出 WARNING）；明文与加密 dump 共用一个保留数（最近 5 份），开启加密前的明文 dump 会随后续升级轮转掉，也可手动删除。恢复：`age -d -i openflare-backup.agekey <job>-postgres.sql.age | docker compose exec -T postgres psql -U vrt vrt_plane`（只恢复到同版本、一致的数据库）
 
 ## 恢复
 

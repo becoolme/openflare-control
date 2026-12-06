@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execText, execToFile, ExecTimeoutError } from '../lib/proc.mjs'
+import { execText, execToAgeFile, execToFile, ExecTimeoutError } from '../lib/proc.mjs'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -151,4 +151,110 @@ test('execToFile rejects as a typed timeout when the child never exits', async (
     }
   )
   assert.ok(Date.now() - started < 5_000)
+})
+
+// A stand-in for age: honours `--output <file>` and copies stdin to it behind
+// a fake header, or fails on demand. Real age is not a CI dependency; its
+// argv contract (--encrypt, --recipient, --output) is what is pinned here.
+async function fakeAge(dir, { fail = false } = {}) {
+  const bin = join(dir, fail ? 'age-fail' : 'age')
+  const script = fail
+    ? `process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write('age: bad recipient');process.exit(1)})`
+    : `const fs=require('fs');const a=process.argv.slice(2);const o=a[a.indexOf('--output')+1];` +
+      `fs.writeFileSync(o+'.argv',JSON.stringify(a));const out=fs.createWriteStream(o);` +
+      `out.write('age-encryption.org/v1\\n');process.stdin.pipe(out)`
+  await writeFile(bin, `#!${process.execPath}\n${script}\n`, { mode: 0o755 })
+  return bin
+}
+
+test('execToAgeFile streams stdout into age and atomically publishes a 0600 file', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-age-'))
+  const ageBin = await fakeAge(dir)
+  const file = join(dir, 'job-postgres.sql.age')
+  const result = await execToAgeFile(
+    process.execPath,
+    ['-e', 'process.stdout.write("x".repeat(5000))'],
+    file,
+    { recipients: ['age1aaa', 'age1bbb'], ageBin, timeoutMs: 5_000 }
+  )
+  assert.equal(result.bytes, 5000, 'plaintext bytes are counted in the pipe')
+  const content = await readFile(file, 'utf8')
+  assert.ok(content.startsWith('age-encryption.org/v1\n'))
+  assert.equal((await stat(file)).mode & 0o777, 0o600)
+  const argv = JSON.parse(await readFile(`${file}.partial.argv`, 'utf8'))
+  assert.deepEqual(argv.slice(0, 5), [
+    '--encrypt',
+    '--recipient',
+    'age1aaa',
+    '--recipient',
+    'age1bbb',
+  ])
+  const names = await readdir(dir)
+  assert.equal(names.includes('job-postgres.sql.age.partial'), false)
+})
+
+test('execToAgeFile rejects and leaves no file when the producer fails', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-age-'))
+  const ageBin = await fakeAge(dir)
+  const file = join(dir, 'job-postgres.sql.age')
+  await assert.rejects(
+    execToAgeFile(
+      process.execPath,
+      [
+        '-e',
+        'process.stdout.write("partial");process.stderr.write("pg_dump: boom");process.exit(3)',
+      ],
+      file,
+      { recipients: ['age1aaa'], ageBin, timeoutMs: 5_000 }
+    ),
+    /exit 3.*pg_dump: boom/
+  )
+  const names = await readdir(dir)
+  assert.equal(names.includes('job-postgres.sql.age'), false)
+  assert.equal(names.includes('job-postgres.sql.age.partial'), false)
+})
+
+test('execToAgeFile rejects when age fails or is missing', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-age-'))
+  const file = join(dir, 'job-postgres.sql.age')
+  await assert.rejects(
+    execToAgeFile(process.execPath, ['-e', 'process.stdout.write("x".repeat(500))'], file, {
+      recipients: ['age1aaa'],
+      ageBin: await fakeAge(dir, { fail: true }),
+      timeoutMs: 5_000,
+    }),
+    /age-fail failed \(exit 1\): age: bad recipient/
+  )
+  await assert.rejects(
+    execToAgeFile(process.execPath, ['-e', 'process.stdout.write("x")'], file, {
+      recipients: ['age1aaa'],
+      ageBin: join(dir, 'does-not-exist'),
+      timeoutMs: 5_000,
+    }),
+    /does-not-exist/
+  )
+  await assert.rejects(
+    execToAgeFile('true', [], file, { recipients: [] }),
+    /at least one age recipient/
+  )
+  assert.equal(
+    (await readdir(dir)).some((name) => name.startsWith('job-postgres')),
+    false
+  )
+})
+
+test('execToAgeFile enforces the deadline on the whole pipeline', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-age-'))
+  const ageBin = await fakeAge(dir)
+  const file = join(dir, 'job-postgres.sql.age')
+  await assert.rejects(
+    execToAgeFile(process.execPath, ['-e', 'setInterval(()=>{},1000)'], file, {
+      recipients: ['age1aaa'],
+      ageBin,
+      timeoutMs: 200,
+      killGraceMs: 100,
+    }),
+    (error) => error instanceof ExecTimeoutError
+  )
+  assert.equal((await readdir(dir)).includes('job-postgres.sql.age'), false)
 })
