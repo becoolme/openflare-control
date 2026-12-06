@@ -253,7 +253,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       })
     if (c.req.query('queryHistory') !== undefined) {
       const range = queryPeriods.get(c.req.query('queryHistory')!)
-      if (!range) throw new VrtControlError(400, 'queryHistory must be 1h, 24h or 7d')
+      if (!range) throw new OfControlError(400, 'queryHistory must be 1h, 24h or 7d')
       return c.json({
         data: d1QuerySeries(deps.metrics, cell, id, range.window, range.step),
       })

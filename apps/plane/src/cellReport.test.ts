@@ -221,11 +221,10 @@ describe('vendored cell-report wire fixture', () => {
 })
 
 describe('d1 query counters wire field', () => {
-  // The vendored fixture tracks the pinned runtime, which does not emit
-  // `queries` yet — so the additive section is validated here instead of
-  // through the fixture. The section arrives once the pin crosses the
-  // runtime query-metrics merge; reports without it must keep validating
-  // unchanged (older runtimes).
+  // The vendored fixture carries the section, but the additive contract is
+  // pinned explicitly here: a well-formed `queries` block parses and a
+  // malformed one is rejected. Reports without it (older runtimes) validate
+  // unchanged — every other report in this file parses without the section.
   const withQueries = (queries: unknown) => ({
     ...report(),
     resources: {
