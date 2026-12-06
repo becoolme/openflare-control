@@ -948,6 +948,46 @@ team's channels and, as `deployer`, manage them. Payload format, signature
 verification, Slack rendering, SSRF policy, SMTP settings and retry semantics are covered in
 [notifications.md](notifications.md).
 
+### D1 query insights
+
+Query Insights is an **opt-in per-database** aggregation of literal-free
+normalized query shapes. It answers "which query shapes cost time/rows" for
+one database over a 1h/24h/7d window.
+
+| Method | Path                                                                           | Purpose                                                                                     |
+| ------ | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells/{cell}/d1/databases/{id}/insights?window=&sort=&limit=&source=` | aggregated shape rows, freshness and approximation metadata                                 |
+| PUT    | `/api/v1/cells/{cell}/d1/databases/{id}/insights/settings`                     | `{enabled}` — flip the opt-in and publish a signed desired revision in the same transaction |
+
+Exact semantics:
+
+- Capture starts only after `enabled: true` propagates through signed desired
+  state (`queryInsights` on the database's active worker bindings) and the
+  cell renews it inside a report tick. It is never retroactive. Because the
+  renewal rides bindings, a database with no ACTIVE worker binding is never
+  captured — console-op-only databases included.
+- Statement literals and bound parameters are replaced by `?` in the data
+  plane before anything leaves it, and simple `IN (?, ...)` lists are
+  collapsed. Shape text can still reveal schema identifiers (table and column
+  names), which is why capture is opt-in rather than ambient.
+- Disabling stops renewal; runtime capture expires within minutes and the
+  retained shape text is deleted data-plane-side. Already-stored control-plane
+  rows age out after a fixed 8-day retention (7d product window plus a
+  finalization margin), independent of the ops-log retention settings.
+- Rows aggregate per UTC minute and are keyed by `(shape hash, source)`;
+  `source` is one of `worker` (binding traffic), `console` (the query op
+  channel), `migration`, `internal`, `unknown`. Minute buckets are upserted
+  idempotently, so report retries never double-count.
+- Response metadata is honest about quality: `partial` is true while any
+  minute bucket in the window can still change (the live minute);
+  `approximate`/`droppedStatements` report high-cardinality overflow (statements
+  whose shape was not retained because a minute's bounded shape table was
+  full); `p99Ms` is a fixed-bucket histogram approximation capped by the
+  observed maximum, and both it and `avgDurationMs` are null when every
+  observation errored (errored statements carry no latency sample).
+- Insights rows are keyed by the reporting cell. A database failed over to
+  another cell starts a fresh series there.
+
 ### Operations
 
 | Method   | Path                                         | Purpose                                                                                                                            |

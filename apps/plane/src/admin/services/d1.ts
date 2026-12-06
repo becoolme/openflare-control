@@ -75,6 +75,17 @@ export const d1QueryInput = z
   })
   .strict()
 
+export const d1InsightsSettingsInput = z.object({ enabled: z.boolean() }).strict()
+
+export const d1InsightsQuery = z
+  .object({
+    window: z.enum(['1h', '24h', '7d']).default('24h'),
+    sort: z.enum(['duration', 'rows_read', 'count', 'rows_written']).default('duration'),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    source: z.enum(['worker', 'console', 'migration', 'internal', 'unknown']).optional(),
+  })
+  .strict()
+
 export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/d1/databases', async (c) => {
     const team = c.req.query('teamId')
@@ -177,7 +188,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.put('/api/v1/cells/:cellId/d1/databases/:databaseId/insights/settings', async (c) => {
     const cell = c.req.param('cellId')
     const id = parse(databaseId, c.req.param('databaseId'))
-    const body = parse(z.object({ enabled: z.boolean() }).strict(), await readJson(c))
+    const body = parse(d1InsightsSettingsInput, await readJson(c))
     const { revision } = await mutateCellAndPublish(
       deps,
       { cellId: cell, cause: 'CONFIG' },
@@ -206,17 +217,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/insights', async (c) => {
     const cell = c.req.param('cellId')
     const id = parse(databaseId, c.req.param('databaseId'))
-    const query = parse(
-      z
-        .object({
-          window: z.enum(['1h', '24h', '7d']).default('24h'),
-          sort: z.enum(['duration', 'rows_read', 'count', 'rows_written']).default('duration'),
-          limit: z.coerce.number().int().min(1).max(100).default(50),
-          source: z.enum(['worker', 'console', 'migration', 'internal', 'unknown']).optional(),
-        })
-        .strict(),
-      c.req.query()
-    )
+    const query = parse(d1InsightsQuery, c.req.query())
     const [database] = await rows(
       deps,
       'select query_insights from plane_d1_databases where database_id=$1 and cluster_id=$2',

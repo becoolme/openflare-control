@@ -2367,7 +2367,8 @@
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights": {
       "get": {
         "operationId": "get_cells_by_cellId_d1_databases_by_databaseId_insights",
-        "summary": "List insights",
+        "summary": "List D1 query insights",
+        "description": "Operator-opted-in, literal-free query shape aggregation. Rows appear only after capture is enabled and the signed desired revision reaches the cell; traffic before enabling is never backfilled. `droppedStatements` counts high-cardinality overflow once per minute bucket and is never source-attributed.",
         "tags": [
           "cells",
           "d1"
@@ -2388,11 +2389,136 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "24h",
+              "type": "string",
+              "enum": [
+                "1h",
+                "24h",
+                "7d"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "duration",
+              "type": "string",
+              "enum": [
+                "duration",
+                "rows_read",
+                "count",
+                "rows_written"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "worker",
+                "console",
+                "migration",
+                "internal",
+                "unknown"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "window": {
+                          "type": "string",
+                          "enum": [
+                            "1h",
+                            "24h",
+                            "7d"
+                          ]
+                        },
+                        "sort": {
+                          "type": "string",
+                          "enum": [
+                            "duration",
+                            "rows_read",
+                            "count",
+                            "rows_written"
+                          ]
+                        },
+                        "approximate": {
+                          "type": "boolean"
+                        },
+                        "partial": {
+                          "type": "boolean"
+                        },
+                        "droppedStatements": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "lastIngestedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "queries": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/D1Insight"
+                          }
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "window",
+                        "sort",
+                        "approximate",
+                        "partial",
+                        "droppedStatements",
+                        "lastIngestedAt",
+                        "queries"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2412,13 +2538,14 @@
           "d1:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings": {
       "put": {
         "operationId": "put_cells_by_cellId_d1_databases_by_databaseId_insights_settings",
-        "summary": "Put settings",
+        "summary": "Enable or disable D1 query insights",
+        "description": "Flips the per-database opt-in and publishes a signed desired-state revision in the same transaction. Capture starts only after the cell applies the revision and is never retroactive; disabling stops renewal and runtime capture expires within minutes. Stored rows age out after 8 days.",
         "tags": [
           "cells",
           "d1"
@@ -2441,9 +2568,76 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "propagation": {
+                          "type": "string",
+                          "enum": [
+                            "signed-desired",
+                            "unpublished-signing-unavailable"
+                          ]
+                        },
+                        "note": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "revision",
+                        "propagation",
+                        "note"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2463,7 +2657,7 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations": {
@@ -21633,6 +21827,98 @@
           "name",
           "created_at"
         ]
+      },
+      "D1Insight": {
+        "type": "object",
+        "properties": {
+          "queryHash": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "worker",
+              "console",
+              "migration",
+              "internal",
+              "unknown"
+            ]
+          },
+          "shape": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "errors": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "rowsRead": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "rowsWritten": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "avgRowsRead": {
+            "type": "number"
+          },
+          "avgRowsWritten": {
+            "type": "number"
+          },
+          "totalDurationMs": {
+            "type": "number"
+          },
+          "avgDurationMs": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "p99Ms": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "p99Approximate": {
+            "type": "boolean",
+            "const": true
+          },
+          "maxDurationMs": {
+            "type": "number"
+          },
+          "lastSeenMs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "queryHash",
+          "source",
+          "shape",
+          "count",
+          "errors",
+          "rowsRead",
+          "rowsWritten",
+          "avgRowsRead",
+          "avgRowsWritten",
+          "totalDurationMs",
+          "avgDurationMs",
+          "p99Ms",
+          "p99Approximate",
+          "maxDurationMs",
+          "lastSeenMs"
+        ],
+        "description": "One normalized query shape aggregated over the requested window."
       },
       "Environment": {
         "type": "object",
