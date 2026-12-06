@@ -4925,6 +4925,151 @@ test_release_image_digest_enforcement() {
     "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION mirror.local/openflare-plane@sha256:$digest_a" || return 1
 }
 
+
+test_repair_updater() {
+  test_begin 'repair-updater validates the existing install and recreates only updater'
+
+  use_isolated_install_paths repair-updater
+  INSTALLER_TMPDIR="$TEST_TMP/repair-installer-work"
+  mkdir -p "$INSTALLER_TMPDIR" "$OPENFLARE_INSTALL_DIR" "$OPENFLARE_CONFIG_ROOT"
+  : >"$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml"
+  : >"$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
+  : >"$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
+  cat >"$OPENFLARE_ENV_FILE" <<EOF_REPAIR
+OPENFLARE_INSTALL_DIR=$OPENFLARE_INSTALL_DIR
+OPENFLARE_CONFIG_ROOT=$OPENFLARE_CONFIG_ROOT
+OPENFLARE_ENV_FILE=$OPENFLARE_ENV_FILE
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_ENABLE_UPDATER=1
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OPENFLARE_REGISTRY=ghcr.io/becoolme
+COMPOSE_PROFILES=tls,update,containers
+EOF_REPAIR
+  chmod 600 "$OPENFLARE_ENV_FILE"
+
+  local log="$TEST_TMP/repair-compose.log"
+  : >"$log"
+  if ! (
+    REPAIR_CONTAINERS_ENABLED=1
+    REPAIR_STANDALONE_CONTAINERS_ENABLED=1
+    installer_controlled_environment_exec() {
+      printf 'keys=%s\n' "$1" >>"$log"
+      printf '%s\n' "$@" >>"$log"
+      printf 'OPENFLARE_IMAGE_TAG=%s\n' "${OPENFLARE_IMAGE_TAG:-missing}" >>"$log"
+    }
+    repair_compose_command v1.2.4 config --services
+  ); then
+    test_fail 'repair compose command construction failed'
+    return 1
+  fi
+  grep -Fqx -- "$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml" "$log" || {
+    test_fail "repair compose omitted the containers overlay: $(cat "$log")"
+    return 1
+  }
+  grep -Fqx -- "$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml" "$log" || {
+    test_fail "repair compose omitted the standalone overlay: $(cat "$log")"
+    return 1
+  }
+  grep -Fqx -- 'update' "$log" && grep -Fqx -- 'containers' "$log" || {
+    test_fail "repair compose did not enable exactly the updater and containers profiles: $(cat "$log")"
+    return 1
+  }
+  grep -Fq 'keys=OPENFLARE_IMAGE_TAG' "$log" || {
+    test_fail "repair compose did not deliberately pass the target tag override: $(cat "$log")"
+    return 1
+  }
+  grep -Fq 'OPENFLARE_IMAGE_TAG=v1.2.4' "$log" || {
+    test_fail "repair compose target override missing: $(cat "$log")"
+    return 1
+  }
+
+  local repair_log="$TEST_TMP/repair-flow.log"
+  : >"$repair_log"
+  if ! (
+    INSTALLER_RECONFIGURE=0
+    INSTALLER_DRY_RUN=0
+    OPENFLARE_INSTALLER_RELEASE_TAG=dev
+    OPENFLARE_VERSION=v1.2.4
+    command_exists() { [[ $1 == docker || $1 == curl ]]; }
+    installer_updater_exclusion_check() { printf 'exclusion\n' >>"$repair_log"; }
+    repair_compose_command() {
+      local target=$1
+      shift
+      printf 'target=%s\n' "$target" >>"$repair_log"
+      printf '%s\n' "$@" >>"$repair_log"
+      if [[ ${1:-} == config ]]; then
+        printf '%s\n' updater
+      fi
+    }
+    compose_fetch_release_image_digests_or_die() {
+      cat >"$INSTALLER_TMPDIR/release-image-digests.txt" <<'EOF_DIGESTS'
+ghcr.io/becoolme/openflare-host@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ghcr.io/becoolme/openflare-provider@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ghcr.io/becoolme/openflare-sql@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ghcr.io/becoolme/openflare-cell-controller@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+ghcr.io/becoolme/openflare-container-agent@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+ghcr.io/becoolme/openflare-plane@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+ghcr.io/becoolme/openflare-console@sha256:1111111111111111111111111111111111111111111111111111111111111111
+ghcr.io/becoolme/openflare-updater@sha256:2222222222222222222222222222222222222222222222222222222222222222
+ghcr.io/becoolme/openflare-git-builder@sha256:3333333333333333333333333333333333333333333333333333333333333333
+ghcr.io/becoolme/openflare-git-runner@sha256:4444444444444444444444444444444444444444444444444444444444444444
+ghcr.io/becoolme/openflare-cell-router@sha256:5555555555555555555555555555555555555555555555555555555555555555
+ghcr.io/becoolme/openflare-backup-runner@sha256:6666666666666666666666666666666666666666666666666666666666666666
+EOF_DIGESTS
+    }
+    compose_verify_first_party_image_digest_or_die() {
+      printf 'verify-image=%s digest=%s\n' "$1" "$2" >>"$repair_log"
+    }
+    repair_wait_for_updater_or_die() { printf '%s\n' updater-ctr; }
+    installer_repair_updater_or_die
+  ) 2>"$TEST_TMP/repair-success.err"; then
+    test_fail "repair success path failed: $(cat "$TEST_TMP/repair-success.err")"
+    return 1
+  fi
+  grep -Fq 'exclusion' "$repair_log" || {
+    test_fail "repair did not check updater job exclusion: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fqx 'config' "$repair_log" || {
+    test_fail "repair did not validate the compose model first: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fqx 'pull' "$repair_log" || {
+    test_fail "repair did not pull only updater: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fq 'verify-image=ghcr.io/becoolme/openflare-updater:v1.2.4 digest=sha256:2222222222222222222222222222222222222222222222222222222222222222' "$repair_log" || {
+    test_fail "repair did not verify the updater digest: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fqx -- '--no-deps' "$repair_log" || {
+    test_fail "repair did not recreate only updater: $(cat "$repair_log")"
+    return 1
+  }
+
+  if (
+    INSTALLER_RECONFIGURE=0
+    INSTALLER_DRY_RUN=0
+    OPENFLARE_INSTALLER_RELEASE_TAG=dev
+    OPENFLARE_VERSION=v1.2.4
+    command_exists() { [[ $1 == docker || $1 == curl ]]; }
+    installer_updater_exclusion_check() { :; }
+    sed -e '/^OPENFLARE_ENABLE_UPDATER=/d' \
+      -e 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,containers/' \
+      "$OPENFLARE_ENV_FILE" >"$TEST_TMP/repair-disabled.env"
+    cat "$TEST_TMP/repair-disabled.env" >"$OPENFLARE_ENV_FILE"
+    installer_repair_updater_or_die
+  ) 2>"$TEST_TMP/repair-disabled.err"; then
+    test_fail 'repair implicitly enabled a disabled updater'
+    return 1
+  fi
+  grep -Fq 'E_REPAIR_UPDATER_DISABLED' "$TEST_TMP/repair-disabled.err" || {
+    test_fail "disabled updater did not fail closed: $(cat "$TEST_TMP/repair-disabled.err")"
+    return 1
+  }
+}
+
 main() {
   test_cli_precedence
   test_validation_and_normalization
@@ -4987,6 +5132,7 @@ main() {
   test_dry_run_install_lock_is_read_only
   test_install_lock_concurrency_and_stale_reclaim
   test_updater_exclusion_active_interrupted_and_unknown
+  test_repair_updater
   test_compose_wait_state_machine
   test_compose_feature_removal_and_traefik_recreate
   test_dry_run_never_chowns_secret_files

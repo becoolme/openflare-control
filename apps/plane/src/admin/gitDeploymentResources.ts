@@ -69,7 +69,7 @@ const resolveBody = z
   .object({
     runnerId,
     /** Exact artifact `deployment.bindings` object (may be empty). */
-    bindings: z.record(z.unknown()),
+    bindings: z.record(z.string(), z.unknown()),
     /** Exact artifact `deployment.queueConsumers` array (may be empty). */
     queueConsumers: z.array(z.unknown()).max(100),
     /** Exact artifact `deployment.tailConsumers` array (may be empty). */

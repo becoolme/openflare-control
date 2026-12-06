@@ -638,7 +638,7 @@ test(
 
     const runner = model.services['git-runner']
     assert.ok(runner, 'git-runner missing from gitdeploy render')
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.10.1')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.10.2')
     assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
     assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
     assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
@@ -650,7 +650,7 @@ test(
     assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(
       runner.environment?.GIT_BUILDER_IMAGE,
-      'ghcr.io/becoolme/openflare-git-builder:v0.10.1'
+      'ghcr.io/becoolme/openflare-git-builder:v0.10.2'
     )
     assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
     assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')

@@ -1,3 +1,4 @@
+import { readBoundedResponseJson } from './httpResponse.mjs'
 import {
   compareReleaseVersions,
   latestReleaseVersion,
@@ -49,7 +50,7 @@ async function readJson(response, what) {
     throw new UpdateCheckError('REGISTRY_HTTP', `${what}: HTTP ${response.status}`)
   }
   try {
-    return await response.json()
+    return await readBoundedResponseJson(response, 2 * 1024 * 1024, what)
   } catch (error) {
     throw new UpdateCheckError('REGISTRY_RESPONSE', `${what}: invalid JSON`, error)
   }

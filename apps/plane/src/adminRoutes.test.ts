@@ -486,6 +486,13 @@ maybe('management API edges', () => {
     })
     expect(db.status).toBe(201)
     const databaseId = db.body.data.database.database_id as string
+    // Bound-worker listing: empty for an unbound database, 404 for unknown ids.
+    const dbWorkers = await call(app, 'GET', `${base}/d1/databases/${databaseId}/workers`)
+    expect(dbWorkers.status).toBe(200)
+    expect(dbWorkers.body.data.workers).toEqual([])
+    expect((await call(app, 'GET', `${base}/d1/databases/${'a'.repeat(26)}/workers`)).status).toBe(
+      404
+    )
     // expiresAt feeds to_timestamp() — absurd values must be a 400 at the
     // boundary, not a Postgres range-error 500.
     expect(
@@ -761,6 +768,99 @@ maybe('management API edges', () => {
     expect(detail.body.data.latestPublication).toBeNull()
     const cells = await call(app, 'GET', '/api/v1/cells')
     expect(cells.body.data.cells.some((row: { cellId: string }) => row.cellId === cell)).toBe(true)
+  })
+
+  it('pages the external hostname inventory with a stable cursor', async () => {
+    const pageWorker = 'hostpage'
+    expect(
+      (await call(app, 'POST', `${base}/workers`, { teamId: team, name: pageWorker })).status
+    ).toBe(201)
+    for (const host of ['a.example.com', 'b.example.com', 'c.example.com']) {
+      await pool.query(
+        `insert into plane_hostnames (id,hostname,worker_id,status,kind,route_enabled)
+         values ($1,$2,$3,'VERIFIED','CUSTOM',true)`,
+        [`hp-${host}-${suffix}`, host, `${team}:${pageWorker}`]
+      )
+    }
+    const first = await call(app, 'GET', `${base}/hostnames/external?limit=2`)
+    expect(first.status).toBe(200)
+    expect(first.body.data.hostnames).toEqual(['a.example.com', 'b.example.com'])
+    expect(first.body.data.nextCursor).toBe('b.example.com')
+    const second = await call(
+      app,
+      'GET',
+      `${base}/hostnames/external?limit=2&cursor=${encodeURIComponent(first.body.data.nextCursor)}`
+    )
+    expect(second.body.data.hostnames).toEqual(['c.example.com'])
+    expect(second.body.data.nextCursor).toBeNull()
+    const unpaged = await call(app, 'GET', `${base}/hostnames/external`)
+    expect(unpaged.body.data.hostnames).toEqual(['a.example.com', 'b.example.com', 'c.example.com'])
+    expect(unpaged.body.data).not.toHaveProperty('nextCursor')
+  })
+
+  it('enforces byte and cardinality budgets for worker vars and secrets', async () => {
+    const envWorker = 'envcap'
+    expect(
+      (await call(app, 'POST', `${base}/workers`, { teamId: team, name: envWorker })).status
+    ).toBe(201)
+    const envBase = `${base}/teams/${team}/workers/${envWorker}`
+    expect(
+      (await call(app, 'PUT', `${envBase}/vars/TOO_BIG`, { value: 'x'.repeat(5121) })).status
+    ).toBe(400)
+    expect(
+      (await call(app, 'PUT', `${envBase}/secrets/TOO_BIG`, { value: 'x'.repeat(5121) })).status
+    ).toBe(400)
+
+    // Seed 126 small vars directly; the API write below must count the whole
+    // namespace rather than relying on the size of any one request body.
+    await pool.query(
+      `insert into plane_vars (worker_id,key,value)
+       select $1,'V'||g,'x' from generate_series(1,126) g`,
+      [`${team}:${envWorker}`]
+    )
+    expect((await call(app, 'PUT', `${envBase}/vars/V127`, { value: 'x' })).status).toBe(200)
+    expect((await call(app, 'PUT', `${envBase}/secrets/S1`, { value: 'x' })).status).toBe(200)
+    const extra = await call(app, 'PUT', `${envBase}/vars/EXTRA`, { value: 'x' })
+    expect(extra.status).toBe(409)
+    expect(extra.body.error.code).toBe('VRT_WORKER_ENV_LIMIT')
+
+    const source = { modules: [{ name: 'main.js', type: 'esModule', text: 'export default {}' }] }
+    const vars = Object.fromEntries(Array.from({ length: 128 }, (_, i) => [`D${i}`, 'x']))
+    const tooMany = await call(app, 'POST', `${envBase}/deploy-source`, {
+      ...source,
+      vars,
+      activate: false,
+      publish: false,
+    })
+    expect(tooMany.status).toBe(409)
+    expect(tooMany.body.error.code).toBe('VRT_WORKER_ENV_LIMIT')
+    const oversizedDeployVar = await call(app, 'POST', `${envBase}/deploy-source`, {
+      ...source,
+      vars: { BIG: 'x'.repeat(5121) },
+      activate: false,
+      publish: false,
+    })
+    expect(oversizedDeployVar.status).toBe(400)
+
+    const atBudget = await call(app, 'POST', `${envBase}/deploy-source`, {
+      ...source,
+      vars: Object.fromEntries(Array.from({ length: 127 }, (_, i) => [`E${i}`, 'x'])),
+      activate: false,
+      publish: false,
+    })
+    expect(atBudget.status).toBe(201)
+
+    // Activation revalidates the budget because secrets may have been added
+    // after the candidate was created (and legacy versions predate the rule).
+    const candidate = atBudget.body.data.version.versionId
+    await pool.query('insert into plane_secrets (worker_id,key,value) values ($1,$2,$3)', [
+      `${team}:${envWorker}`,
+      'S2',
+      TEST_SECRETS_CIPHER.encrypt('x'),
+    ])
+    const activation = await call(app, 'POST', `${envBase}/versions/${candidate}/activate`, {})
+    expect(activation.status).toBe(409)
+    expect(activation.body.error.code).toBe('VRT_WORKER_ENV_LIMIT')
   })
 
   it('pins worker-scoped routes to the :cellId in the path', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Hono } from 'hono'
+import { z } from 'zod'
 import { readBody, readJson } from './admin/context.js'
 
 /** readBody must enforce the cap while streaming: a body with no honest
@@ -74,5 +75,15 @@ describe('readBody', () => {
     expect(await ok.json()).toEqual({ data: { a: 1 } })
     const bad = await app.request('/json', { method: 'POST', body: '{nope' })
     expect(bad.status).toBe(400)
+  })
+
+  it('rejects an oversized bounded array before per-element issue allocation', () => {
+    // GHSA-mrhx-c7xc-m3w5: byte caps are necessary but not sufficient when a
+    // validator materializes one issue object per invalid element. zod >=4.6.6
+    // checks the explicit container bound before walking the elements.
+    const result = z.array(z.string().uuid()).max(100).safeParse(Array(1000).fill(0))
+    expect(result.success).toBe(false)
+    expect(result.error?.issues).toHaveLength(1)
+    expect(result.error?.issues[0]?.code).toBe('too_big')
   })
 })

@@ -148,7 +148,7 @@ function rewriteFixtureEnv(fixture, replacements) {
   chmodSync(fixture.envFile, 0o600)
 }
 
-function composeSpawn(calls, { failOnCall = null, stderr = '' } = {}) {
+function composeSpawn(calls, { failOnCall = null, stderr = '', stdout = null } = {}) {
   return (cmd, args, options) => {
     calls.push({ cmd, args, options })
     const call = calls.length
@@ -157,7 +157,9 @@ function composeSpawn(calls, { failOnCall = null, stderr = '' } = {}) {
     }
     return {
       status: 0,
-      stdout: `name: openflare-all-in-one\nservices:\n  plane:\n    image: ghcr.io/becoolme/openflare-plane:${TARGET}\n`,
+      stdout:
+        stdout ??
+        `name: openflare-all-in-one\nservices:\n  plane:\n    image: ghcr.io/becoolme/openflare-plane:${TARGET}\n`,
       stderr: '',
     }
   }
@@ -307,6 +309,13 @@ test('reconcile renders Traefik config, validates compose, and preserves the env
   assert.equal(fileMode(fixture.envFile), '600')
   assert.equal(fileMode(fixture.staticConfig), '644')
   assert.equal(fileMode(join(fixture.dynamicDir, 'edge-routes.yml')), '644')
+})
+
+test('escaped shell parameter expansion in compose output is accepted', () => {
+  const fixture = makeFixture()
+  const stdout = `name: openflare-all-in-one\nservices:\n  plane:\n    image: ghcr.io/becoolme/openflare-plane:${TARGET}\n  vrt-container-agent:\n    command:\n      - --platform-allowed-digest "$\${VRT_CONTAINER_INTERCEPTOR_IMAGE##*@}"\n`
+  const { result } = runFixture(fixture, { stdout })
+  assert.equal(result.input.imageTag, TARGET)
 })
 
 test('proxied trusted CIDR state is rendered from the external env file', () => {

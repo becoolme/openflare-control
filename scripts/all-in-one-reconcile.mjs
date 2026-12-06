@@ -980,7 +980,6 @@ export function validateComposeConfiguration({ repo, input, secrets, spawnImpl =
 
   const rendered = result.stdout ?? ''
   const forbidden = [
-    [/\$\{/, 'an unresolved compose interpolation'],
     [/<cloudflare-ip-range>|REPLACE_ME|\.invalid/, 'an unresolved placeholder'],
     [/--providers\.docker/, 'the legacy Traefik Docker provider'],
     [/PathPrefix\(`?\/`?\)/, 'a PathPrefix tenant catch-all'],

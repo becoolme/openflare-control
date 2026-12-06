@@ -1,4 +1,5 @@
 import { conciseText, PlaneApiError } from './errors.mjs'
+import { HttpResponseTooLargeError, readBoundedResponseJson } from './httpResponse.mjs'
 
 /**
  * Decode the plane error envelope out of a non-ok JSON response without ever
@@ -127,7 +128,7 @@ export class PlaneClient {
 
     let payload = null
     try {
-      payload = await response.json()
+      payload = await readBoundedResponseJson(response, 4 * 1024 * 1024, 'plane response')
     } catch (cause) {
       if (externallyAborted) {
         cleanup()
@@ -136,6 +137,10 @@ export class PlaneClient {
       if (timedOut) {
         cleanup()
         throw new PlaneApiError(0, 'plane request timed out', { cause, step })
+      }
+      if (cause instanceof HttpResponseTooLargeError) {
+        cleanup()
+        throw new PlaneApiError(response.status, cause.message, { cause, step })
       }
       payload = null
     } finally {

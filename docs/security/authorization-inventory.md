@@ -17,6 +17,28 @@ it must fail if any boundary below is widened.
 | Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                          | `routes.ts` internal routes                       | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                 |
 | Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback) | `gitRunnerAuth.ts`                                | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                         |
 
+## Tenancy boundary
+
+Scoped API keys and MCP OAuth tokens are **operator automation credentials**:
+they are resource-scoped, not team-scoped. A `workers:read` key can read
+plaintext vars for workers in any team (secret values remain write-only), and
+a `workers:write` key can mutate any team's worker environment. They must not
+be issued to tenant end users. Tenant users authenticate as team members or
+single-worker CI tokens; both are pinned to their team/worker in the negative
+matrix.
+
+Member credentials intentionally do not currently include worker vars/secrets
+routes. That is fail-closed rather than a tenant escape, but tenant
+self-service environment editing requires an explicit role design before any
+route is added to the member allow-list.
+
+Cell render inputs necessarily carry decrypted secret material for every
+tenant on that cell. The management route is master-only and the runtime pull
+requires the per-cell token; therefore a cell controller/runtime host is part
+of the trusted computing base for all tenants placed on that cell. Tenant
+placement, runtime sandboxing (`runsc` by default), render-input file
+permissions, backups, and log redaction are part of the isolation boundary.
+
 ## API key scope resolution
 
 1. Hono resolves the handler first (`routeShape` → `matchedRoutes`). If no

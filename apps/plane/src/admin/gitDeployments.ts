@@ -53,7 +53,7 @@ const branch = z.string().refine(isValidGitBranch)
 const rootDirectory = z.string().refine(isValidRootDirectory).default('.')
 const nullableCommand = z.string().min(1).max(1024).nullable().optional()
 const metadata = z
-  .record(z.unknown())
+  .record(z.string(), z.unknown())
   .refine((value) => !Array.isArray(value))
   .optional()
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
