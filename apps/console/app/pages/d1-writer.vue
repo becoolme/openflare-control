@@ -25,7 +25,8 @@ interface WriterDetail {
 }
 
 const { activeCell } = useCellSelection()
-const selected = ref('')
+// ?db= preselects a database (linked from the D1 detail settings tab)
+const selected = ref(String(useRoute().query.db ?? ''))
 const { data: databases } = useLazyAsyncData(
   () => `d1-writer:dbs:${activeCell.value}`,
   () =>

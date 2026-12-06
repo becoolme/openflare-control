@@ -1,24 +1,25 @@
 <script setup lang="ts">
+import { formatBytes, formatCount, formatDuration } from '~/utils/format'
 const metrics = {
   d1: {
-    sizeBytes: 'Size (bytes)',
+    sizeBytes: 'Size',
     tableCount: 'Tables',
     indexCount: 'Indexes',
     pageCount: 'Pages',
-    pageSize: 'Page size (bytes)',
+    pageSize: 'Page size',
   },
   queue: {
     backlog: 'Backlog',
-    backlogBytes: 'Backlog (bytes)',
+    backlogBytes: 'Backlog size',
     visible: 'Visible',
     inFlight: 'In flight',
     delayed: 'Delayed',
     deadLetterDepth: 'Dead letters',
-    oldestMessageAgeMs: 'Oldest message age (ms)',
+    oldestMessageAgeMs: 'Oldest message age',
   },
-  r2: { objects: 'Objects', sizeBytes: 'Size (bytes)' },
-  do: { instances: 'Instances', storageBytes: 'Storage (bytes)' },
-  workflow: { instances: 'Instances', storageBytes: 'Storage (bytes)' },
+  r2: { objects: 'Objects', sizeBytes: 'Size' },
+  do: { instances: 'Instances', storageBytes: 'Storage' },
+  workflow: { instances: 'Instances', storageBytes: 'Storage' },
 }
 interface Point {
   startMs: number
@@ -50,14 +51,90 @@ const latest = computed(() =>
     .find((p) => p.sampledAtMs !== null)
 )
 const value = (p: Point) => p.values?.[selected.value] ?? null
-const maximum = computed(() => Math.max(1, ...points.value.map((p) => value(p) ?? 0)))
+const kindOf = (key: string) =>
+  /bytes$/i.test(key) || key === 'pageSize' ? 'bytes' : /Ms$/.test(key) ? 'duration' : 'count'
+const fmt = (v: number) => {
+  const k = kindOf(selected.value)
+  return k === 'bytes' ? formatBytes(v) : k === 'duration' ? formatDuration(v) : formatCount(v)
+}
 const utc = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
+const tick = (ms: number) => {
+  const iso = new Date(ms).toISOString()
+  return period.value === '7d' ? iso.slice(5, 10) + ' ' + iso.slice(11, 16) : iso.slice(11, 16)
+}
 const label = (p: Point) =>
   p.values === null
     ? 'No sample'
     : value(p) === null
       ? 'Unavailable'
-      : value(p)!.toLocaleString() + (p.partial ? ' · partial' : '')
+      : fmt(value(p)!) + (p.partial ? ' · partial' : '')
+
+/* ---- chart geometry: plain SVG, stretched horizontally (non-scaling strokes) ---- */
+const W = 600
+const H = 120
+const PAD_T = 6
+const PAD_B = 2
+/** A rounded ceiling (1, 2, 2.5, 5 × 10^n) so the top gridline has a clean label. */
+function niceCeil(v: number): number {
+  if (v <= 0) return 1
+  const exp = Math.pow(10, Math.floor(Math.log10(v)))
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * exp >= v) return m * exp
+  return 10 * exp
+}
+const top = computed(() => niceCeil(Math.max(0, ...points.value.map((p) => value(p) ?? 0)) * 1.15))
+const t0 = computed(() => points.value[0]?.startMs ?? 0)
+const span = computed(() => Math.max(1, (points.value.at(-1)?.startMs ?? 0) - t0.value))
+const x = (t: number) => ((t - t0.value) / span.value) * W
+const y = (v: number) => PAD_T + (1 - Math.min(v, top.value) / top.value) * (H - PAD_T - PAD_B)
+const r1 = (n: number) => Math.round(n * 10) / 10
+/** Runs of consecutive sampled points; gaps break the line and are never drawn as zero. */
+const runs = computed(() => {
+  const out: Point[][] = []
+  let run: Point[] = []
+  for (const p of points.value) {
+    if (value(p) === null) {
+      if (run.length) out.push(run)
+      run = []
+    } else run.push(p)
+  }
+  if (run.length) out.push(run)
+  return out
+})
+const linePath = computed(() =>
+  runs.value
+    .filter((r) => r.length > 1)
+    .map((r) =>
+      r.map((p, i) => `${i ? 'L' : 'M'}${r1(x(p.startMs))} ${r1(y(value(p)!))}`).join(' ')
+    )
+    .join(' ')
+)
+const areaPath = computed(() =>
+  runs.value
+    .filter((r) => r.length > 1)
+    .map(
+      (r) =>
+        r.map((p, i) => `${i ? 'L' : 'M'}${r1(x(p.startMs))} ${r1(y(value(p)!))}`).join(' ') +
+        ` L${r1(x(r.at(-1)!.startMs))} ${H} L${r1(x(r[0]!.startMs))} ${H} Z`
+    )
+    .join(' ')
+)
+const dots = computed(() => runs.value.filter((r) => r.length === 1).map((r) => r[0]!))
+
+/* hover: nearest interval to the pointer */
+const plot = ref<HTMLElement | null>(null)
+const hover = ref<number | null>(null)
+function onMove(e: PointerEvent) {
+  const el = plot.value
+  if (!el || points.value.length === 0) return
+  const box = el.getBoundingClientRect()
+  const t = t0.value + ((e.clientX - box.left) / box.width) * span.value
+  let best = 0
+  for (let i = 1; i < points.value.length; i++)
+    if (Math.abs(points.value[i]!.startMs - t) < Math.abs(points.value[best]!.startMs - t)) best = i
+  hover.value = best
+}
+const hovered = computed(() => (hover.value === null ? null : (points.value[hover.value] ?? null)))
+const pct = (t: number) => (100 * x(t)) / W + '%'
 </script>
 
 <template>
@@ -83,15 +160,78 @@ const label = (p: Point) =>
     <p v-else-if="error" role="alert">{{ error.message }}</p>
     <p v-else-if="!latest" class="pnl-empty">No samples in this period</p>
     <template v-else>
-      <p class="pnl-note">Last sample · {{ utc(latest.sampledAtMs!) }} UTC · {{ label(latest) }}</p>
-      <div class="rh-bars" aria-hidden="true">
-        <span
-          v-for="p in points"
-          :key="p.startMs"
-          :class="{ 'rh-missing': value(p) === null }"
-          :style="{ height: Math.max(3, (100 * (value(p) ?? 0)) / maximum) + '%' }"
-          :title="utc(p.startMs) + ' UTC · ' + label(p)"
-        />
+      <div class="rh-head"
+        ><span class="rh-val mono">{{ label(latest) }}</span
+        ><span class="rh-sub">Last sample · {{ utc(latest.sampledAtMs!) }} UTC</span></div
+      >
+      <div class="rh-chart">
+        <div ref="plot" class="rh-plot" @pointermove="onMove" @pointerleave="hover = null">
+          <svg
+            :viewBox="`0 0 ${W} ${H}`"
+            preserveAspectRatio="none"
+            class="rh-svg"
+            role="img"
+            :aria-label="`${options.find(([k]) => k === selected)?.[1]} history`"
+          >
+            <line
+              v-for="g in [0, 0.5, 1]"
+              :key="g"
+              x1="0"
+              :x2="W"
+              :y1="y(top * g)"
+              :y2="y(top * g)"
+              class="rh-grid"
+              :class="{ base: g === 0 }"
+              vector-effect="non-scaling-stroke"
+            />
+            <path v-if="areaPath" :d="areaPath" class="rh-area" />
+            <path
+              v-if="linePath"
+              :d="linePath"
+              class="rh-line"
+              vector-effect="non-scaling-stroke"
+            />
+            <line
+              v-if="hovered"
+              :x1="x(hovered.startMs)"
+              :x2="x(hovered.startMs)"
+              y1="0"
+              :y2="H"
+              class="rh-cross"
+              vector-effect="non-scaling-stroke"
+            />
+          </svg>
+          <i
+            v-for="p in dots"
+            :key="p.startMs"
+            class="rh-dot"
+            :style="{ left: pct(p.startMs), top: (100 * y(value(p)!)) / H + '%' }"
+          />
+          <i
+            v-if="hovered && value(hovered) !== null"
+            class="rh-dot on"
+            :style="{ left: pct(hovered.startMs), top: (100 * y(value(hovered)!)) / H + '%' }"
+          />
+          <div
+            v-if="hovered"
+            class="rh-tip"
+            :class="{ flip: x(hovered.startMs) > W * 0.7 }"
+            :style="{ left: pct(hovered.startMs) }"
+          >
+            <span class="mono">{{ label(hovered) }}</span>
+            <span class="dim">{{ utc(hovered.startMs) }} UTC</span>
+          </div>
+        </div>
+        <div class="rh-yax mono"
+          ><span>{{ fmt(top) }}</span
+          ><span>{{ fmt(top / 2) }}</span
+          ><span>0</span></div
+        >
+        <div class="rh-xax mono"
+          ><span>{{ tick(t0) }}</span
+          ><span>{{ tick(t0 + span / 2) }}</span
+          ><span>{{ tick(t0 + span) }} UTC</span></div
+        >
       </div>
       <details class="rh-samples"
         ><summary>Samples</summary>
@@ -123,20 +263,109 @@ const label = (p: Point) =>
   margin-bottom: 10px;
   font-size: 12.5px;
 }
-.rh-bars {
+.rh-head {
   display: flex;
-  align-items: end;
-  gap: 3px;
-  height: 54px;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
 }
-.rh-bars span {
-  flex: 1;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
-  min-height: 2px;
+.rh-val {
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--t1);
 }
-.rh-bars .rh-missing {
-  background: transparent;
-  border-top: 1px dashed var(--t3);
+.rh-sub {
+  font-size: 12px;
+  color: var(--t3);
+}
+.rh-chart {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+}
+.rh-plot {
+  position: relative;
+  height: 120px;
+  cursor: crosshair;
+}
+.rh-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.rh-grid {
+  stroke: var(--b1);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.rh-grid.base {
+  stroke-dasharray: none;
+}
+.rh-area {
+  fill: color-mix(in srgb, var(--link, var(--accent)) 10%, transparent);
+}
+.rh-line {
+  fill: none;
+  stroke: var(--link, var(--accent));
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.rh-cross {
+  stroke: var(--t3);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+.rh-dot {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+  background: var(--link, var(--accent));
+  pointer-events: none;
+}
+.rh-dot.on {
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  box-shadow: 0 0 0 2px var(--s1, #fff);
+}
+.rh-tip {
+  position: absolute;
+  top: -4px;
+  transform: translate(8px, -100%);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 8px;
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  background: var(--s1, #fff);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 1;
+}
+.rh-tip.flip {
+  transform: translate(calc(-100% - 8px), -100%);
+}
+.rh-yax {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--t3);
+  text-align: right;
+  margin: -2px 0 -6px;
+}
+.rh-xax {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 11px;
+  color: var(--t3);
 }
 </style>
