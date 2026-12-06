@@ -742,6 +742,7 @@ const KNOWN_FAMILIES = new Set([
   'unsafeEvals',
   'images',
   'browser',
+  'ai',
   'versionMetadata',
   'secretsStore',
   ...Object.keys(UNSUPPORTED_FAMILIES),
@@ -804,6 +805,7 @@ async function translateBindings(
   translateCapabilityArray(bindings.unsafeEvals, 'unsafeEvals', 'UNSAFE_EVAL', 'unsafe-eval', push)
   translateCapabilityArray(bindings.images, 'images', 'IMAGES', 'images', push)
   translateCapabilityArray(bindings.browser, 'browser', 'BROWSER', 'browser', push)
+  translateCapabilityArray(bindings.ai, 'ai', 'AI', 'ai', push)
 
   if (out.length > 64) {
     invalid('control-plane deploy accepts at most 64 resource bindings')

@@ -33,6 +33,7 @@ export interface OfBindingRecord {
     | 'VECTORIZE'
     | 'SECRETS_STORE'
     | 'BROWSER'
+    | 'AI'
     | 'CONTAINER_SERVICE'
   readonly resourceId: string
   readonly permissionRead: boolean
