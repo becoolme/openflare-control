@@ -5460,6 +5460,158 @@ test_doctor_warnings_and_missing_env() {
   fi
 }
 
+
+test_sigstore_verification() {
+  test_begin 'sigstore verification: commit bindings, bundle shape, fake-cosign classification, pin enforcement, hatch'
+  local work="$TEST_TMP/sigstore"
+  mkdir -p "$work"
+  INSTALLER_TMPDIR="$work/tmp"
+  mkdir -p "$INSTALLER_TMPDIR"
+  OPENFLARE_VERSION=v9.9.9
+
+  # --- commit binding extraction: positive, absent, duplicated, malformed
+  local commit40
+  commit40=$(printf 'a%.0s' $(seq 1 40))
+  printf '# commit: %s\nghcr.io/becoolme/openflare-plane@sha256:%s\n' "$commit40" "$(printf 'b%.0s' $(seq 1 64))" >"$work/bound.txt"
+  local extracted
+  extracted=$(sigstore_extract_record_commit_or_die "$work/bound.txt") || {
+    test_fail 'well-formed commit binding was rejected'
+    return 1
+  }
+  assert_eq "$commit40" "$extracted" 'commit binding extraction' || return 1
+  printf 'no binding here\n' >"$work/unbound.txt"
+  expect_failure_with 'exactly one is required'     sigstore_extract_record_commit_or_die "$work/unbound.txt" || return 1
+  printf '# commit: %s\n# commit: %s\n' "$commit40" "$commit40" >"$work/dupe.txt"
+  expect_failure_with 'exactly one is required'     sigstore_extract_record_commit_or_die "$work/dupe.txt" || return 1
+  printf '# commit: zzz\n' >"$work/malformed.txt"
+  expect_failure_with 'malformed'     sigstore_extract_record_commit_or_die "$work/malformed.txt" || return 1
+
+  # --- bundle shape gate: positive, unparseable, wrong media type
+  printf '%s\n' '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{}}' >"$work/bundle.json"
+  sigstore_validate_bundle_shape_or_die "$work/bundle.json" 'test evidence' || {
+    test_fail 'shape-valid bundle was rejected'
+    return 1
+  }
+  printf 'not json at all' >"$work/junk.json"
+  expect_failure_with 'E_RELEASE_SIGNATURE_ASSET'     sigstore_validate_bundle_shape_or_die "$work/junk.json" 'test evidence' || return 1
+  printf '%s\n' '{"mediaType":"application/json"}' >"$work/wrongmedia.json"
+  expect_failure_with 'unexpected media type'     sigstore_validate_bundle_shape_or_die "$work/wrongmedia.json" 'test evidence' || return 1
+
+  # --- fake cosign: real executable, honestly sha256-pinned through the same
+  # acquisition path as the real verifier. Classification uses cosign's real
+  # error strings (mirrored by scripts/test/sigstore-verification.test.mjs
+  # against the genuine binary).
+  cat >"$work/fake-cosign" <<'EOF_FAKE_COSIGN'
+#!/bin/sh
+[ "$1" = "verify-blob" ] || { echo "unexpected subcommand" >&2; exit 9; }
+bundle="$3"
+identity="$5"
+issuer="$7"
+shift 7
+if [ "$1" = "--trusted-root" ]; then shift 2; fi
+artifact="$1"
+case "$identity" in
+  https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/*) ;;
+  *) echo "unexpected identity $identity" >&2; exit 9 ;;
+esac
+[ "$issuer" = "https://token.actions.githubusercontent.com" ] || { echo "unexpected issuer" >&2; exit 9; }
+[ -s "$bundle" ] || { echo "missing bundle" >&2; exit 9; }
+if grep -q WRONGIDENTITY "$artifact" 2>/dev/null; then
+  echo "error: no matching CertificateIdentity found" >&2
+  exit 1
+fi
+if grep -q TAMPERED "$artifact" 2>/dev/null; then
+  echo "error: invalid signature when validating ASN.1 encoded signature" >&2
+  exit 1
+fi
+if grep -q TRUSTFAIL "$artifact" 2>/dev/null; then
+  echo "error: some other verification failure" >&2
+  exit 1
+fi
+echo "Verified OK"
+exit 0
+EOF_FAKE_COSIGN
+  chmod 755 "$work/fake-cosign"
+  local fake_sha
+  fake_sha=$(sigstore_sha256_of "$work/fake-cosign")
+
+  # pin mismatch on the pre-staged binary is fatal before any execution
+  OPENFLARE_COSIGN_BIN="$work/fake-cosign"
+  OPENFLARE_COSIGN_SHA256=$(printf '0%.0s' $(seq 1 64))
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  expect_failure_with 'E_COSIGN_PIN_MISMATCH'     sigstore_acquire_cosign_or_die || return 1
+
+  # correct pin acquires successfully
+  OPENFLARE_COSIGN_SHA256=$fake_sha
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  sigstore_acquire_cosign_or_die || {
+    test_fail 'pin-correct pre-staged cosign was rejected'
+    return 1
+  }
+
+  # positive verification passes and logs the exact identity
+  printf 'clean evidence\n' >"$work/clean.txt"
+  sigstore_verify_blob_or_die "$work/clean.txt" "$work/bundle.json" v9.9.9 'test evidence' || {
+    test_fail 'clean evidence was rejected by the fake cosign path'
+    return 1
+  }
+
+  # wrong signer identity, content tampering and other failures classify distinctly
+  printf 'WRONGIDENTITY\n' >"$work/wrongid.txt"
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  expect_failure_with 'E_RELEASE_SIGNATURE_IDENTITY'     sigstore_verify_blob_or_die "$work/wrongid.txt" "$work/bundle.json" v9.9.9 'test evidence' || return 1
+  printf 'TAMPERED\n' >"$work/tampered.txt"
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  expect_failure_with 'E_RELEASE_SIGNATURE_CONTENT'     sigstore_verify_blob_or_die "$work/tampered.txt" "$work/bundle.json" v9.9.9 'test evidence' || return 1
+  printf 'TRUSTFAIL\n' >"$work/trustfail.txt"
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  expect_failure_with 'E_RELEASE_SIGNATURE_VERIFY'     sigstore_verify_blob_or_die "$work/trustfail.txt" "$work/bundle.json" v9.9.9 'test evidence' || return 1
+  # a missing bundle never reaches cosign at all
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  expect_failure_with 'E_RELEASE_SIGNATURE_ASSET'     sigstore_verify_blob_or_die "$work/clean.txt" "$work/absent-bundle.json" v9.9.9 'test evidence' || return 1
+
+  # --- checkout commit binding: match passes, mismatch dies with the typed error
+  local repodir="$work/repo"
+  mkdir -p "$repodir"
+  git -C "$repodir" init -q
+  git -C "$repodir" config user.email test@example.com
+  git -C "$repodir" config user.name test
+  printf 'x\n' >"$repodir/f"
+  git -C "$repodir" add f
+  git -C "$repodir" commit -qm init
+  git -C "$repodir" tag v9.9.9
+  local actual_commit
+  actual_commit=$(git -C "$repodir" rev-parse 'refs/tags/v9.9.9^{commit}')
+  printf '# commit: %s\n' "$actual_commit" >"$work/bound-checkout.txt"
+  OPENFLARE_INSTALL_DIR="$repodir"
+  sigstore_verify_checkout_commit_binding_or_die "$work/bound-checkout.txt" || {
+    test_fail 'matching checkout commit binding was rejected'
+    return 1
+  }
+  printf '# commit: %s\n' "$commit40" >"$work/mismatched-checkout.txt"
+  expect_failure_with 'E_RELEASE_COMMIT_MISMATCH'     sigstore_verify_checkout_commit_binding_or_die "$work/mismatched-checkout.txt" || return 1
+
+  # --- hatch: verification skips with a warning and never requires the bundle
+  local hatchout
+  hatchout=$(
+    OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 sigstore_verify_release_digest_evidence_or_die 2>&1
+  ) || {
+    test_fail 'hatch path failed'
+    return 1
+  }
+  case $hatchout in
+    *'OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1'*) ;;
+    *)
+      test_fail "hatch path did not log the loud warning: $hatchout"
+      return 1
+      ;;
+  esac
+
+  unset OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_SHA256 OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
+  SIGSTORE_COSIGN_BIN_RESOLVED=''
+  return 0
+}
+
 main() {
   test_cli_precedence
   test_validation_and_normalization
@@ -5539,6 +5691,7 @@ main() {
   test_config_root_exclusive_dir_contract
   test_postgres_volume_recovery_guard
   test_release_image_digest_enforcement
+  test_sigstore_verification
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
   ((TESTS_FAILED == 0))

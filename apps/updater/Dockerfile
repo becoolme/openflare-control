@@ -16,7 +16,9 @@ LABEL org.opencontainers.image.title="openflare-updater" \
 
 # age seals the pre-upgrade pg_dump to OPENFLARE_BACKUP_AGE_RECIPIENTS (public
 # keys only; the identity stays offline and is never needed by the updater).
-RUN apk add --no-cache git age
+# ca-certificates is explicit because the cosign download below is a TLS
+# fetch whose trust must not depend on transitive apk dependencies.
+RUN apk add --no-cache git age ca-certificates
 
 # Pinned cosign verifier for release-evidence sigstore verification. The pin
 # is byte-identical to scripts/release/cosign-pin.env and the updater's

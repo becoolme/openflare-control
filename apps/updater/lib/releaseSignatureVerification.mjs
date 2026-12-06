@@ -369,7 +369,11 @@ export function sigstoreConfigFromEnv(env = process.env) {
     throw new Error('OPENFLARE_COSIGN_BIN must be an absolute path')
   }
   const cosignUrl = env.OPENFLARE_COSIGN_URL ?? ''
-  if (cosignUrl && !/^https:\/\/\S+$/.test(cosignUrl) && !/^http:\/\/(localhost|127\.0\.0\.1|::1|\[::1\])(:\d+)?\/\S*$/.test(cosignUrl)) {
+  if (
+    cosignUrl &&
+    !/^https:\/\/\S+$/.test(cosignUrl) &&
+    !/^http:\/\/(localhost|127\.0\.0\.1|::1|\[::1\])(:\d+)?\/\S*$/.test(cosignUrl)
+  ) {
     throw new Error(
       'OPENFLARE_COSIGN_URL must be HTTPS (or loopback HTTP for drills) without whitespace'
     )
