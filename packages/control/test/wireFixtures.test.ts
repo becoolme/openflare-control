@@ -1,7 +1,7 @@
 /**
  * Cross-language contract: the desired/ack JSON that OpenFlare's cell
  * controller emits must validate under the same schema the plane uses.
- * The fixtures are copies of OpenFlare's `fixtures/vrt-wire/*` (MIT).
+ * The fixtures are copies of OpenFlare's `fixtures/of-wire/*` (MIT).
  *
  * The vendored set is discovered from disk instead of hard-coded here, so a
  * fixture added by `pnpm run sync:openflare-contract` is validated immediately
