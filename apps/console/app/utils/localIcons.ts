@@ -4,6 +4,8 @@ import { NAV_ICONS } from './icons'
 
 export const LOCAL_NAV_ICONS = {
   BrowserRun: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M8 8l-3 4 3 4M16 8l3 4-3 4"/>',
+  Audit:
+    '<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 11h6M10 15h6M10 19h3"/><path d="M4 7v14"/>',
   Hosts:
     '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4M7 12l3-3 2 2 4-4"/>',
 } as const

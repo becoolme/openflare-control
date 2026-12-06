@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
+import type { AuditVia } from '../audit.js'
 import type { ManagementCatalog } from './catalog.js'
 import {
   bearerChallenge,
@@ -448,7 +449,7 @@ function decodeResponseBody(bytes: Buffer, contentType: string): unknown {
   }
 }
 
-function makeManagementRequester(adminApp: Hono, credential: string) {
+function makeManagementRequester(adminApp: Hono, credential: string, via: AuditVia) {
   let requestCount = 0
   return async (request: ManagementApiRequest): Promise<unknown> => {
     requestCount += 1
@@ -492,7 +493,11 @@ function makeManagementRequester(adminApp: Hono, credential: string) {
         headers,
         body,
         signal: AbortSignal.timeout(EXECUTE_TIMEOUT_MS),
-      })
+      }),
+      undefined,
+      // Audit attribution: the event names the MCP client and the principal
+      // it acts for, and the caller's address rather than the in-process hop.
+      { auditVia: via }
     )
     const bytes = await readLimitedBody(response, MAX_RESPONSE_BYTES)
     const responseHeaders: Record<string, string> = {}
@@ -541,7 +546,8 @@ async function callTool(
   catalogJson: string,
   token: OAuthTokenRecord,
   deps: McpPrincipalDeps,
-  runSandbox: <T>(operation: () => Promise<T>) => Promise<T>
+  runSandbox: <T>(operation: () => Promise<T>) => Promise<T>,
+  callerIp: string | null = null
 ): Promise<unknown> {
   if (name === 'search') {
     const parsed = validateCodeInput(input)
@@ -568,7 +574,12 @@ async function callTool(
     const value = await runSandbox(() =>
       runInQuickJsSandbox({
         code: parsed.code,
-        openflareRequest: makeManagementRequester(adminApp, credential),
+        openflareRequest: makeManagementRequester(adminApp, credential, {
+          kind: 'mcp',
+          clientId: token.clientId,
+          principal: `${token.principalType}:${token.principalId}`,
+          ...(callerIp ? { ip: callerIp } : {}),
+        }),
         globals: {
           ...(typeof input.cell_id === 'string' ? { cell_id: input.cell_id } : {}),
           ...(typeof input.team_id === 'string' ? { team_id: input.team_id } : {}),
@@ -758,7 +769,8 @@ export function createMcpApp(
               catalogJson,
               token,
               deps,
-              (operation) => runSandbox(token, operation)
+              (operation) => runSandbox(token, operation),
+              clientIp(c, config)
             )
           )
         )

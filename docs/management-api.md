@@ -190,6 +190,10 @@ keys hold no team memberships, so a key broad enough to pass its
 
 `POST /api/v1/cli-auth/approve {challenge, label}` (master token only) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds; a challenge can be approved only once (a second approve returns 409 `OF_CLI_AUTH_USED`). `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.
 
+### Audit log
+
+`GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
+
 ### Cells
 
 | Method | Path                                   | Purpose                                                                                               |

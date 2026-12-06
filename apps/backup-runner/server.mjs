@@ -9,6 +9,7 @@ import {
 } from './lib/backup.mjs'
 import { scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
 import { mkdir } from 'node:fs/promises'
+import { startJobHeartbeat } from './lib/heartbeat.mjs'
 
 /**
  * backup-runner composition. Pull model like every OpenFlare integration:
@@ -67,6 +68,7 @@ let executing = false
 
 async function executeOne(job) {
   executing = true
+  const heartbeat = startJobHeartbeat({ api, job })
   try {
     const artifact = await executeBackup({ config, kind: job.kind, jobId: job.id })
     // Offsite copies are dynamic: the destination set is pulled fresh for
@@ -143,6 +145,7 @@ async function executeOne(job) {
       )
     })
   } finally {
+    heartbeat.stop()
     executing = false
   }
   // Retention follows every attempt: artifact files pruned here, rows dropped
@@ -167,7 +170,7 @@ async function pollOnce() {
   if (executing) return
   let claimed
   try {
-    claimed = await api('POST', '/api/internal/backup/jobs/claim')
+    claimed = await api('POST', '/api/internal/backup/jobs/claim', { heartbeat: true })
   } catch (error) {
     console.error(`[backup-runner] claim poll failed: ${error.message}`)
     return

@@ -193,6 +193,16 @@ maybe('authorization negative matrix e2e', () => {
       }
       expect((await call('GET', path, admin)).status).toBe(200)
     })
+
+    it('the audit log is master-only for every non-master principal', async () => {
+      const path = '/api/v1/audit-events'
+      for (const auth of [await key(['*']), await key(['teams:read']), viewerA, deployerB]) {
+        expect((await call('GET', path, auth)).status).toBe(403)
+        expect((await call('GET', `${path}?format=csv`, auth)).status).toBe(403)
+        expect((await call('POST', path, auth, { action: 'console.forged' })).status).toBe(403)
+      }
+      expect((await call('GET', path, admin)).status).toBe(200)
+    })
   })
 
   describe('members: no cross-team reach', () => {

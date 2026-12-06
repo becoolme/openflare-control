@@ -8,6 +8,7 @@
  *   PLANE_METRICS_RETENTION_DAYS=14  # DEPRECATED, ignored: see PLANE_METRICS_<BUCKET>_* in metrics/config.ts
  *   PLANE_ASSET_RETENTION_DAYS=7     # unreferenced asset manifests/objects
  *   PLANE_PUBLICATION_KEEP=20        # rows per cell (existing prune semantics)
+ *   PLANE_AUDIT_RETENTION_DAYS=365   # audit log (plane_audit_events); 0 = keep forever
  *   PLANE_RETENTION_SWEEP_MS=21600000
  */
 import type { Pool } from 'pg'
@@ -23,7 +24,11 @@ export interface RetentionConfig {
   assetRetentionDays: number
   keepPerCell: number
   sweepMs: number
+  /** Audit-log window in days; 0 keeps events forever. Undefined = 365. */
+  auditRetentionDays?: number
 }
+
+export const DEFAULT_AUDIT_RETENTION_DAYS = 365
 
 const int = (value: string | undefined, fallback: number): number => {
   if (value === undefined || value === '') return fallback
@@ -45,9 +50,11 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
   const assetRetentionDays = int(env.PLANE_ASSET_RETENTION_DAYS, 7)
   const keepPerCell = int(env.PLANE_PUBLICATION_KEEP, 20)
   const sweepMs = int(env.PLANE_RETENTION_SWEEP_MS, 6 * 60 * 60 * 1000)
+  const auditRetentionDays = int(env.PLANE_AUDIT_RETENTION_DAYS, DEFAULT_AUDIT_RETENTION_DAYS)
   if (logRetentionDays > 365) throw new Error('PLANE_LOG_RETENTION_DAYS must be <= 365')
   if (opsRetentionDays > 3650) throw new Error('PLANE_OPS_RETENTION_DAYS must be <= 3650')
   if (assetRetentionDays > 3650) throw new Error('PLANE_ASSET_RETENTION_DAYS must be <= 3650')
+  if (auditRetentionDays > 3650) throw new Error('PLANE_AUDIT_RETENTION_DAYS must be <= 3650')
   if (keepPerCell > 10_000) throw new Error('PLANE_PUBLICATION_KEEP must be <= 10000')
   if (sweepMs !== 0 && sweepMs < 60_000) {
     throw new Error('PLANE_RETENTION_SWEEP_MS must be 0 or >= 60000')
@@ -59,6 +66,7 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
     assetRetentionDays,
     keepPerCell,
     sweepMs,
+    auditRetentionDays,
   }
 }
 
@@ -77,6 +85,7 @@ export interface RetentionReport {
   browserArtifactsDeleted: number
   publicationsDeleted: number
   publicationsTruncated: boolean
+  auditEventsDeleted: number
 }
 
 async function deleteBatched(
@@ -89,6 +98,41 @@ async function deleteBatched(
     const res = await pool.query(q.text, q.values)
     deleted += res.rowCount ?? 0
     if ((res.rowCount ?? 0) < 5_000) break
+  }
+  return deleted
+}
+
+/**
+ * Audit events are append-only (a trigger rejects UPDATE/DELETE); the sweep is
+ * the one sanctioned deleter and unlocks it per transaction via a local GUC.
+ */
+export async function pruneAuditEvents(pool: Pool, days: number): Promise<number> {
+  if (days <= 0) return 0
+  let deleted = 0
+  for (let round = 0; round < 20; round++) {
+    const client = await pool.connect()
+    let count = 0
+    try {
+      await client.query('begin')
+      await client.query("select set_config('openflare.audit_prune', 'on', true)")
+      const res = await client.query(
+        `delete from plane_audit_events where id in (
+           select id from plane_audit_events
+            where occurred_at < now() - ($1::int * interval '1 day')
+            order by id limit 5000
+         )`,
+        [days]
+      )
+      await client.query('commit')
+      count = res.rowCount ?? 0
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
+    deleted += count
+    if (count < 5_000) break
   }
   return deleted
 }
@@ -188,6 +232,10 @@ export async function pruneRetention(
     maxRows: 5_000,
     deadlineMs: 30_000,
   })
+  const auditEventsDeleted = await pruneAuditEvents(
+    pool,
+    cfg.auditRetentionDays ?? DEFAULT_AUDIT_RETENTION_DAYS
+  )
   const assetsResult = assets
     ? await pruneAssets(pool, assets, cfg.assetRetentionDays)
     : { manifestsDeleted: 0, objectsDeleted: 0 }
@@ -209,5 +257,6 @@ export async function pruneRetention(
     browserArtifactsDeleted,
     publicationsDeleted: publications.deletedRows,
     publicationsTruncated: publications.truncated,
+    auditEventsDeleted,
   }
 }

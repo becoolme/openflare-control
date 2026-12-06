@@ -19,6 +19,7 @@ vi.mock('~/composables/useConsoleApi', () => {
   return {
     ConsoleApiError,
     apiGitBinding: vi.fn(),
+    apiGitConnections: vi.fn(async () => ({ connections: [] })),
     apiGitDeploymentJobs: vi.fn(),
     apiGitInstallations: vi.fn(),
   }

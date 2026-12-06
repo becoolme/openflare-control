@@ -19,7 +19,11 @@ onMounted(() => void refresh())
 const worker = computed(() => detail.value?.worker ?? null)
 const git = useWorkerGitDeploy(worker)
 const gitUnavailable = computed(
-  () => git.unavailable.value || (!git.error.value && git.installations.value.length === 0)
+  () =>
+    git.unavailable.value ||
+    (!git.error.value &&
+      git.installations.value.length === 0 &&
+      git.connections.value.length === 0)
 )
 const gitAction = useAction()
 async function cancelGitJob() {

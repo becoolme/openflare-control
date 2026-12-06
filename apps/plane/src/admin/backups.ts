@@ -1,5 +1,6 @@
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
+import { auditHint } from '../audit.js'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -7,6 +8,7 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, iso, parse, readJson, rows, s } from './context.js'
 import { Readable } from 'node:stream'
+import { expireStaleBackupJobs } from '../backupLeases.js'
 
 const backupKind = z.enum(['manual', 'scheduled', 'pre-upgrade'])
 const jobId = z.string().regex(/^[0-9a-z]+$/)
@@ -77,6 +79,8 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
       z.object({ kind: backupKind.optional() }).strict(),
       await readJson(c).catch(() => ({}))
     )
+    // A dead runner's job must not hold the serialization slot forever.
+    await expireStaleBackupJobs(deps.pool)
     const [busy] = await rows(
       deps,
       "select id from plane_backup_jobs where status in ('pending','running') limit 1"
@@ -95,6 +99,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
       kind,
       'pending',
     ])
+    auditHint(c, { resourceId: id, details: { kind } })
     return c.json({ data: { id, kind, status: 'pending' } }, 201)
   })
 

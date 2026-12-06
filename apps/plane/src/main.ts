@@ -1,3 +1,4 @@
+import { DEFAULT_JOB_SWEEP_MS, startJobSweeper } from './jobSweeper.js'
 import { serve } from '@hono/node-server'
 import { Pool } from 'pg'
 import { createPlaneStore } from './store.js'
@@ -315,6 +316,7 @@ const app = createApp({
   githubWebhookSecret: envSecret('GITHUB_WEBHOOK_SECRET'),
   backupToken: backupToken || undefined,
   backupDir,
+  trustProxy: process.env.PLANE_TRUST_PROXY === '1' || process.env.PLANE_MCP_TRUST_PROXY === '1',
   tlsVerification: {
     probe: probeHostnameTls,
     probeConfig: tlsProbeSettings.probeConfig,
@@ -328,7 +330,8 @@ console.log(`openflare-plane listening on :${port}`)
 console.log(`trustedKeys: keyId=${signing.keyId} publicKey=${signing.publicKey}`)
 console.log(
   `retention: logs=${retention.logRetentionDays}d ops=${retention.opsRetentionDays}d ` +
-    `publications=${retention.keepPerCell}/cell sweep=${retention.sweepMs}ms`
+    `publications=${retention.keepPerCell}/cell audit=${retention.auditRetentionDays}d ` +
+    `sweep=${retention.sweepMs}ms`
 )
 const server = serve({ fetch: app.fetch, port })
 
@@ -447,6 +450,18 @@ if (heartbeatMs > 0) {
   beat.unref()
 }
 
+// B5 job sweeper: resolve jobs whose owner disappeared — expired git runner
+// leases, backup jobs whose runner stopped heartbeating, publications a cell
+// never acknowledged. The first pass runs immediately so jobs orphaned by a
+// plane restart are recovered on startup, not only when the next runner
+// happens to poll. PLANE_JOB_SWEEP_MS=0 keeps only the startup pass.
+const jobSweepMs = Number(process.env.PLANE_JOB_SWEEP_MS ?? DEFAULT_JOB_SWEEP_MS)
+const jobSweeper = startJobSweeper({
+  pool,
+  intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
+  log: (msg) => console.log(`[openflare-plane] ${msg}`),
+})
+
 let shuttingDown = false
 const shutdown = async (signal: string): Promise<void> => {
   if (shuttingDown) return
@@ -468,6 +483,7 @@ const shutdown = async (signal: string): Promise<void> => {
   })
   // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
+  jobSweeper.stop()
   await metricsRunner.stop()
   await pool.end()
   metrics.close()

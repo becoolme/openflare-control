@@ -121,7 +121,10 @@ export interface GitRepositoryBindingDto {
   hasBuildEnvironment?: boolean
   bindingId: string
   provider: GitProviderId
-  installationId: string
+  /** GitHub App installation (GitHub rows only). */
+  installationId: string | null
+  /** Forge connection (GitLab/Gitea rows only). */
+  connectionId: string | null
   teamId: string
   cellId: string
   workerId: string
@@ -146,7 +149,8 @@ export interface GitDeploymentDto {
   bindingId: string | null
   provider: GitProviderId
   deliveryId: string
-  installationId: string
+  installationId: string | null
+  connectionId: string | null
   teamId: string
   cellId: string
   workerId: string
@@ -229,7 +233,8 @@ export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
     ...(row.build_environment ? { hasBuildEnvironment: true } : {}),
     bindingId: text(row.binding_id),
     provider: providerValue(row.provider),
-    installationId: text(row.installation_id),
+    installationId: nullableText(row.installation_id),
+    connectionId: nullableText(row.connection_id),
     teamId: text(row.team_id),
     cellId: text(row.cell_id),
     workerId: text(row.worker_id),
@@ -261,7 +266,8 @@ export function mapGitDeployment(row: SqlRow): GitDeploymentDto {
     bindingId: nullableText(row.binding_id),
     provider: providerValue(row.provider),
     deliveryId: text(row.delivery_id),
-    installationId: text(row.installation_id),
+    installationId: nullableText(row.installation_id),
+    connectionId: nullableText(row.connection_id),
     teamId: text(row.team_id),
     cellId: text(row.cell_id),
     workerId: text(row.worker_id),
@@ -843,24 +849,33 @@ export async function processGitWebhook(
   pool: Pool,
   event: GitWebhookEvent
 ): Promise<GitWebhookProcessResult> {
-  const input = { ...event, provider: event.provider ?? 'github' }
+  const provider = event.provider ?? 'github'
+  // A delivery is scoped by exactly one of a GitHub App installation or a
+  // forge connection; the other scope is forced to null so a forged payload
+  // field can never widen the binding match.
+  const input = {
+    ...event,
+    provider,
+    installationId: provider === 'github' ? (event.installationId ?? null) : null,
+    connectionId: provider === 'github' ? null : (event.connectionId ?? null),
+  }
   const metadata = assertJsonMetadata(input.metadata)
   if (
     input.eventType === 'push' &&
-    (!input.installationId ||
+    (!(provider === 'github' ? input.installationId : input.connectionId) ||
       !input.repositoryOwner ||
       !input.repositoryName ||
       !input.ref ||
       !input.commitSha)
   ) {
-    throw new OfControlError(400, 'Invalid GitHub push webhook payload')
+    throw new OfControlError(400, `Invalid ${provider} push webhook payload`)
   }
 
   return inTransaction(pool, async (client) => {
     const inserted = await client.query(
       `insert into plane_git_webhook_deliveries
-         (delivery_id, event_type, installation_id, repo_owner, repo_name, ref, branch, commit_sha, outcome, provider)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,'RECEIVED',$9)
+         (delivery_id, event_type, installation_id, repo_owner, repo_name, ref, branch, commit_sha, outcome, provider, connection_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,'RECEIVED',$9,$10)
        on conflict (delivery_id) do nothing
        returning delivery_id`,
       [
@@ -873,6 +888,7 @@ export async function processGitWebhook(
         input.branch ?? null,
         input.commitSha ?? null,
         input.provider,
+        input.connectionId,
       ]
     )
     if ((inserted.rowCount ?? 0) === 0) {
@@ -936,15 +952,17 @@ export async function processGitWebhook(
     const bindings = await client.query(
       `select b.*
          from plane_git_repositories b
-         join plane_github_installations i using (installation_id)
-        where b.installation_id=$1
+         left join plane_github_installations i on i.installation_id=b.installation_id
+         left join plane_git_connections gc on gc.connection_id=b.connection_id
+        where b.installation_id is not distinct from $1
+          and b.connection_id is not distinct from $5
           and lower(b.repo_owner)=lower($2)
           and lower(b.repo_name)=lower($3)
           and b.provider=$4
           and b.status='ACTIVE'
-          and i.status='ACTIVE'
+          and coalesce(i.status, gc.status)='ACTIVE'
         order by b.worker_id asc`,
-      [input.installationId, repositoryOwner, repositoryName, input.provider]
+      [input.installationId, repositoryOwner, repositoryName, input.provider, input.connectionId]
     )
     if (bindings.rows.length === 0) {
       return finish('IGNORED_REPOSITORY')
@@ -1071,10 +1089,11 @@ async function enqueueBoundPush(
   const locked = await client.query(
     `select b.*
          from plane_git_repositories b
-         join plane_github_installations i using (installation_id)
+         left join plane_github_installations i on i.installation_id=b.installation_id
+         left join plane_git_connections gc on gc.connection_id=b.connection_id
         where b.binding_id=$1
           and b.status='ACTIVE'
-          and i.status='ACTIVE'
+          and coalesce(i.status, gc.status)='ACTIVE'
         for update of b`,
     [candidate.binding_id]
   )
@@ -1082,7 +1101,8 @@ async function enqueueBoundPush(
   if (
     !lockedBinding ||
     providerValue(lockedBinding.provider) !== (input.provider ?? 'github') ||
-    text(lockedBinding.installation_id) !== input.installationId ||
+    nullableText(lockedBinding.installation_id) !== (input.installationId ?? null) ||
+    nullableText(lockedBinding.connection_id) !== (input.connectionId ?? null) ||
     text(lockedBinding.repo_owner).toLowerCase() !== input.repositoryOwner?.toLowerCase() ||
     text(lockedBinding.repo_name).toLowerCase() !== input.repositoryName?.toLowerCase()
   ) {
@@ -1120,8 +1140,8 @@ async function enqueueBoundPush(
           team_id, cell_id, worker_id, worker_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
           root_directory, install_command, build_command,
-          status, metadata, build_environment, provider)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21)
+          status, metadata, build_environment, provider, connection_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21,$22)
        returning *`,
     [
       deploymentId,
@@ -1145,6 +1165,7 @@ async function enqueueBoundPush(
       JSON.stringify(metadata),
       binding.build_environment,
       providerValue(binding.provider),
+      binding.connection_id ?? null,
     ]
   )
   const deployment = insertedDeployment.rows[0] as SqlRow
@@ -1195,15 +1216,37 @@ async function enqueueBoundPush(
 export async function claimNextGitDeployment(
   pool: Pool,
   runnerId: string,
-  options: GitDeploymentExecutionOptions & { buildCipher?: SecretsCipher } = {}
-): Promise<(GitDeploymentDto & { buildEnvironment?: BuildVariable[] }) | null> {
+  options: GitDeploymentExecutionOptions & {
+    buildCipher?: SecretsCipher
+    /**
+     * Providers the claiming runner advertises. GitHub is always claimable
+     * (legacy runners advertise nothing); connection-based providers are
+     * claimable only when advertised AND `connectionCipher` is supplied.
+     */
+    providers?: readonly string[]
+    /** Decrypts forge connection tokens handed to the runner in the job. */
+    connectionCipher?: SecretsCipher
+  } = {}
+): Promise<
+  (GitDeploymentDto & { buildEnvironment?: BuildVariable[]; connection?: GitJobConnection }) | null
+> {
   const leaseMs = normalizeGitDeploymentLeaseMs(options.leaseMs)
+  const forgeProviders = options.connectionCipher
+    ? (options.providers ?? []).filter((p) => p !== 'github')
+    : []
   return inTransaction(pool, async (client) => {
     await expireGitDeploymentLeasesWithClient(client)
+    // Jobs whose connection is no longer ACTIVE stay queued (like a paused
+    // source) until the connection is reactivated or the job is superseded.
     const selected = await client.query(
       `select d.*
          from plane_git_deployments d
+         left join plane_git_connections gc on gc.connection_id=d.connection_id
         where d.status='QUEUED' and (d.build_environment is null or $1::boolean)
+          and (
+            (d.provider='github' and d.connection_id is null)
+            or (d.provider = any($2::text[]) and gc.status='ACTIVE' and gc.provider=d.provider)
+          )
           and not exists (
             select 1
               from plane_git_deployments active
@@ -1212,8 +1255,8 @@ export async function claimNextGitDeployment(
           )
         order by d.created_at asc, d.deployment_id asc
         limit 1
-        for update skip locked`,
-      [Boolean(options.buildCipher)]
+        for update of d skip locked`,
+      [Boolean(options.buildCipher), forgeProviders]
     )
     const row = selected.rows[0] as SqlRow | undefined
     if (!row) return null
@@ -1240,16 +1283,53 @@ export async function claimNextGitDeployment(
       metadata: { runnerId, leaseExpiresAt: timestamp(claimed.lease_expires_at) },
     })
     const job = mapGitDeployment(claimed)
+    const connection =
+      claimed.connection_id && options.connectionCipher
+        ? await readJobConnection(client, options.connectionCipher, String(claimed.connection_id))
+        : undefined
+    const withConnection = connection ? { ...job, connection } : job
     return claimed.build_environment && options.buildCipher
       ? {
-          ...job,
+          ...withConnection,
           buildEnvironment: readBuildEnvironment(
             options.buildCipher,
             String(claimed.build_environment)
           ),
         }
-      : job
+      : withConnection
   })
+}
+
+/**
+ * Forge access handed to a trusted runner with a claimed GitLab/Gitea job.
+ * Only the claim response carries the decrypted token; it is never stored on
+ * the job row or returned by any operator API.
+ */
+export interface GitJobConnection {
+  connectionId: string
+  baseUrl: string
+  token: string
+  tokenUsername: string | null
+}
+
+async function readJobConnection(
+  client: PoolClient,
+  cipher: SecretsCipher,
+  connectionId: string
+): Promise<GitJobConnection> {
+  const result = await client.query(
+    `select connection_id, base_url, token_username, access_token
+       from plane_git_connections where connection_id=$1`,
+    [connectionId]
+  )
+  const row = result.rows[0] as SqlRow | undefined
+  if (!row) throw new OfControlError(409, 'Git connection not found', 'OF_GIT_CONNECTION_NOT_FOUND')
+  return {
+    connectionId: text(row.connection_id),
+    baseUrl: text(row.base_url),
+    token: cipher.decrypt(text(row.access_token)),
+    tokenUsername: nullableText(row.token_username),
+  }
 }
 
 export interface GitDeploymentEventPatch {
@@ -1711,9 +1791,10 @@ export async function redeployGitDeployment(
     await expireGitDeploymentLeasesWithClient(client, { workerId })
     await lockWorkerDeploymentQueue(client, workerId)
     const bindingResult = await client.query(
-      `select b.*, i.status as installation_status
+      `select b.*, coalesce(i.status, gc.status) as installation_status
          from plane_git_repositories b
-         join plane_github_installations i using (installation_id)
+         left join plane_github_installations i on i.installation_id=b.installation_id
+         left join plane_git_connections gc on gc.connection_id=b.connection_id
         where b.worker_id=$1
         for update of b`,
       [workerId]
@@ -1726,11 +1807,13 @@ export async function redeployGitDeployment(
       throw new OfControlError(409, 'Git repository binding is disabled', 'OF_GIT_BINDING_DISABLED')
     }
     if (text(binding.installation_status) !== 'ACTIVE') {
-      throw new OfControlError(
-        409,
-        'GitHub installation is not active',
-        'OF_GITHUB_INSTALLATION_INACTIVE'
-      )
+      throw binding.connection_id
+        ? new OfControlError(409, 'Git connection is not active', 'OF_GIT_CONNECTION_INACTIVE')
+        : new OfControlError(
+            409,
+            'GitHub installation is not active',
+            'OF_GITHUB_INSTALLATION_INACTIVE'
+          )
     }
 
     const latest = await client.query(
@@ -1740,8 +1823,9 @@ export async function redeployGitDeployment(
           and lower(repo_owner)=lower($2)
           and lower(repo_name)=lower($3)
           and branch=$4
-          and installation_id=$5
+          and installation_id is not distinct from $5
           and provider=$6
+          and connection_id is not distinct from $7
         order by created_at desc, deployment_id desc
         limit 1`,
       [
@@ -1751,6 +1835,7 @@ export async function redeployGitDeployment(
         binding.branch,
         binding.installation_id,
         providerValue(binding.provider),
+        binding.connection_id ?? null,
       ]
     )
     const source = latest.rows[0] as SqlRow | undefined
@@ -1791,8 +1876,8 @@ export async function redeployGitDeployment(
           team_id, cell_id, worker_id, worker_name,
           repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
           root_directory, install_command, build_command,
-          status, metadata, build_environment, provider)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21)
+          status, metadata, build_environment, provider, connection_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21,$22)
        returning *`,
       [
         deploymentId,
@@ -1816,6 +1901,7 @@ export async function redeployGitDeployment(
         JSON.stringify(metadata),
         binding.build_environment,
         providerValue(binding.provider),
+        binding.connection_id ?? null,
       ]
     )
     if (supersededIds.length > 0) {

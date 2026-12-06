@@ -116,6 +116,10 @@ create table if not exists plane_backup_jobs (
   error text
 );
 alter table plane_backup_jobs add column if not exists uploads jsonb not null default '[]'::jsonb;
+-- B5: backup jobs carry a runner lease so a crashed runner's job is failed
+-- by the job sweeper instead of staying 'running' (and blocking enqueue).
+alter table plane_backup_jobs add column if not exists lease_expires_at timestamptz;
+alter table plane_backup_jobs add column if not exists heartbeat_at timestamptz;
 
 create table if not exists plane_edge_tokens (
   token_hash text primary key,
@@ -378,9 +382,9 @@ create table if not exists plane_git_repositories (
     references plane_workers(team_id, cluster_id, name) on delete cascade,
   check (worker_id = team_id || ':' || worker_name)
 );
--- Independent roots can build the same push for different Workers.
-create unique index if not exists plane_git_repositories_repo_root_unique
-  on plane_git_repositories (lower(repo_owner), lower(repo_name), branch, root_directory);
+-- Repository/root uniqueness is the provider-aware
+-- plane_git_repositories_source_root_unique index created after the provider
+-- columns below.
 drop index if exists plane_git_repositories_repo_unique;
 
 -- Immutable deployment-job snapshots. Build inputs are copied from the binding
@@ -566,6 +570,94 @@ begin
       check (provider ~ '^[a-z][a-z0-9-]{1,31}$');
   end if;
 end $$;
+
+-- Self-hosted forge connections (GitLab, Gitea). A connection is the
+-- non-GitHub analogue of a GitHub App installation: a validated https base
+-- URL plus an access token and a webhook secret, both sealed with the plane
+-- secrets cipher (`enc:v1:`). Tokens are never returned by the API and are
+-- only handed to a trusted git-runner inside a claimed job.
+create table if not exists plane_git_connections (
+  connection_id text primary key check (connection_id ~ '^gc[a-z0-9]{24}$'),
+  provider text not null check (provider in ('gitlab','gitea')),
+  display_name text not null check (length(display_name) between 1 and 100),
+  base_url text not null check (
+    length(base_url) between 9 and 2048
+    and base_url ~ '^https://[^/?#@[:space:]]+(/[^?#[:space:]]*)?$'
+    and base_url !~ '/$'
+  ),
+  token_username text check (
+    token_username is null or token_username ~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'
+  ),
+  access_token text not null check (access_token like 'enc:v1:%'),
+  webhook_secret text not null check (webhook_secret like 'enc:v1:%'),
+  status text not null default 'ACTIVE' check (status in ('ACTIVE','SUSPENDED','REMOVED')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Repositories and jobs are scoped either by a GitHub App installation or by
+-- a forge connection, never both. Existing rows are GitHub rows with an
+-- installation, so they already satisfy the scope check.
+alter table plane_git_repositories alter column installation_id drop not null;
+alter table plane_git_repositories add column if not exists connection_id text
+  references plane_git_connections(connection_id);
+alter table plane_git_deployments alter column installation_id drop not null;
+alter table plane_git_deployments add column if not exists connection_id text
+  references plane_git_connections(connection_id);
+alter table plane_git_webhook_deliveries add column if not exists connection_id text;
+-- The original inline owner/name checks are GitHub-shaped; GitLab namespaces
+-- contain `/`. Replace them with provider-aware named checks.
+alter table plane_git_repositories drop constraint if exists plane_git_repositories_repo_owner_check;
+alter table plane_git_repositories drop constraint if exists plane_git_repositories_repo_name_check;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_repositories_scope_check'
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_scope_check
+      check (
+        (provider = 'github' and installation_id is not null and connection_id is null)
+        or (provider <> 'github' and installation_id is null and connection_id is not null)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_deployments_scope_check'
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_scope_check
+      check (
+        (provider = 'github' and installation_id is not null and connection_id is null)
+        or (provider <> 'github' and installation_id is null and connection_id is not null)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_repositories_repo_shape_check'
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_repo_shape_check
+      check (
+        case when provider = 'github' then
+          repo_owner ~ '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
+          and repo_name ~ '^[A-Za-z0-9._-]{1,100}$'
+        else
+          length(repo_owner) between 1 and 255
+          and repo_owner ~ '^[A-Za-z0-9_][A-Za-z0-9_./-]*$'
+          and repo_owner !~ '(^|/)\.\.?(/|$)'
+          and repo_owner !~ '//'
+          and repo_name ~ '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$'
+        end
+      );
+  end if;
+end $$;
+-- Independent roots can build the same push for different Workers; the same
+-- owner/name on two different forges are different repositories.
+drop index if exists plane_git_repositories_repo_root_unique;
+create unique index if not exists plane_git_repositories_source_root_unique
+  on plane_git_repositories (
+    provider, coalesce(connection_id, ''), lower(repo_owner), lower(repo_name), branch,
+    root_directory
+  );
 
 create table if not exists plane_asset_objects (
   team_id text not null,
@@ -1395,18 +1487,79 @@ create table if not exists plane_container_deletions (
   created_at timestamptz not null default now()
 );
 create index if not exists plane_container_deletions_cell on plane_container_deletions(cluster_id, created_at);
--- Minimal audit trail for project/container mutations (no UI this pass).
+-- Platform-wide, append-only audit log (docs/security/audit-log.md). The
+-- actor is a principal kind plus a non-secret id; `details` never carries
+-- secret values (sanitized in src/audit.ts).
 create table if not exists plane_audit_events (
   id bigserial primary key,
-  team_id text not null,
-  actor text not null,
+  occurred_at timestamptz not null default now(),
+  actor_kind text not null default 'system',
+  actor_id text not null default '',
+  team_id text,
   action text not null,
-  target_kind text not null,
-  target_id text not null,
-  detail jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now()
+  resource_kind text not null default '',
+  resource_id text not null default '',
+  outcome text not null default 'success',
+  request_id text,
+  source_ip text,
+  details jsonb not null default '{}'::jsonb
 );
-create index if not exists plane_audit_events_team on plane_audit_events(team_id, created_at desc);
+-- Upgrade the container-operations shape (PR #229) in place.
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = current_schema() and table_name = 'plane_audit_events'
+                and column_name = 'created_at') then
+    alter table plane_audit_events rename column created_at to occurred_at;
+    alter table plane_audit_events rename column target_kind to resource_kind;
+    alter table plane_audit_events rename column target_id to resource_id;
+    alter table plane_audit_events rename column detail to details;
+    alter table plane_audit_events rename column actor to actor_id;
+    alter table plane_audit_events alter column team_id drop not null;
+    alter table plane_audit_events add column actor_kind text not null default 'system';
+    update plane_audit_events set
+      actor_kind = case when actor_id = 'admin' then 'admin'
+                        when actor_id like 'apikey:%' then 'api_key'
+                        else 'member' end,
+      actor_id = case when actor_id like 'apikey:%' then substr(actor_id, 8) else actor_id end;
+  end if;
+end
+$$;
+alter table plane_audit_events add column if not exists outcome text not null default 'success';
+alter table plane_audit_events add column if not exists request_id text;
+alter table plane_audit_events add column if not exists source_ip text;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'plane_audit_events_outcome') then
+    alter table plane_audit_events add constraint plane_audit_events_outcome
+      check (outcome in ('success', 'denied', 'failed'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'plane_audit_events_actor_kind') then
+    alter table plane_audit_events add constraint plane_audit_events_actor_kind
+      check (actor_kind in ('admin', 'api_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system'));
+  end if;
+end
+$$;
+drop index if exists plane_audit_events_team;
+create index if not exists plane_audit_events_time on plane_audit_events(occurred_at desc);
+create index if not exists plane_audit_events_team_time on plane_audit_events(team_id, occurred_at desc);
+create index if not exists plane_audit_events_action_time on plane_audit_events(action, occurred_at desc);
+create index if not exists plane_audit_events_actor on plane_audit_events(actor_kind, actor_id, id desc);
+
+-- Append-only: rows are never updated; deletes are allowed only to the
+-- retention sweep, which sets `openflare.audit_prune` locally.
+create or replace function plane_audit_events_guard() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'DELETE' and coalesce(current_setting('openflare.audit_prune', true), '') = 'on' then
+    return old;
+  end if;
+  raise exception 'plane_audit_events is append-only' using errcode = '42501';
+end
+$$;
+drop trigger if exists plane_audit_events_immutable on plane_audit_events;
+create trigger plane_audit_events_immutable before update or delete on plane_audit_events
+  for each row execute function plane_audit_events_guard();
 
 -- Hostnames route to exactly one worker or one standalone container port.
 alter table plane_hostnames add column if not exists container_id text

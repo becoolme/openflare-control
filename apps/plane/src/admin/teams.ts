@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
+import { auditHint } from '../audit.js'
 import { type AdminDeps, mapTeam, parse, readJson, rows, teamId } from './context.js'
 
 export function registerTeams(app: Hono, deps: AdminDeps): void {
@@ -27,6 +28,11 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     const client = await deps.pool.connect()
+    auditHint(c, {
+      teamId: body.teamId,
+      resourceId: body.teamId,
+      details: { plan: body.plan ?? null },
+    })
     try {
       await client.query('begin')
       await client.query(
@@ -220,7 +226,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         [id]
       )
       await client.query('delete from plane_containers where team_id=$1', [id])
-      await client.query('delete from plane_audit_events where team_id=$1', [id])
+      // Audit events are append-only and outlive the team (retention prunes them).
       await client.query('delete from plane_projects where team_id=$1', [id])
       const deleted = await client.query('delete from plane_teams where team_id=$1', [id])
       if (deleted.rowCount === 0) throw new OfControlError(404, 'Team not found')

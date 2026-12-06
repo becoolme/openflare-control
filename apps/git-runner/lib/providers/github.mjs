@@ -22,6 +22,7 @@ export class GitHubProvider {
   /** @param {import('../job.mjs').GitDeploymentJob} job */
   isValidRepository(job) {
     return (
+      typeof job.installationId === 'string' &&
       /^[0-9]{1,39}$/.test(job.installationId) &&
       isValidGitHubOwner(job.repositoryOwner) &&
       isValidGitHubRepositoryName(job.repositoryName)
@@ -35,7 +36,8 @@ export class GitHubProvider {
    * @returns {Promise<import('./index.mjs').GitCloneCredential>}
    */
   async createCloneCredential(job) {
-    const { token } = await this.client.createInstallationToken(job.installationId)
+    // `forJob` has already checked the installation id shape.
+    const { token } = await this.client.createInstallationToken(String(job.installationId))
     return { token, secrets: [token, gitHubBasicCredential(token)] }
   }
 

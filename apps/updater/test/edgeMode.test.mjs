@@ -243,3 +243,62 @@ test('rejects an invalid target mode', async () => {
   assert.equal(fx.job.status, 'FAILED')
   assert.match(fx.job.error ?? '', /proxied or dns-only/)
 })
+
+// B5 fault injection: an edge render failure must end the job in a visible
+// FAILED state at the step that failed, with the cause, never left RUNNING.
+async function runSwitchWithFailingExec(failWhen) {
+  const { envFile, configRoot } = await makeDeployment()
+  await writeFile(
+    envFile,
+    'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only\nOPENFLARE_TRAEFIK_TRUSTED_IPS=\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\n'
+  )
+  const fx = fixtures()
+  const baseExec = fx.execTextImpl
+  fx.execTextImpl = async (cmd, args, opts) => {
+    const failure = failWhen(cmd, args)
+    if (failure) {
+      fx.calls.push(`exec-failed:${cmd} ${args.join(' ')}`)
+      throw new Error(failure)
+    }
+    return baseExec(cmd, args, opts)
+  }
+  await performEdgeModeSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot,
+    targetMode: 'proxied',
+    fetchImpl: fx.fetchImpl,
+    execTextImpl: fx.execTextImpl,
+  })
+  return fx
+}
+
+test('edge render failure in reconcile fails the job at the reconcile step with the cause', async () => {
+  const fx = await runSwitchWithFailingExec((cmd, args) =>
+    cmd === 'node' && args.some((a) => a.endsWith('all-in-one-reconcile.mjs'))
+      ? 'reconcile exited 1: traefik dynamic config render failed'
+      : null
+  )
+  assert.equal(fx.job.status, 'FAILED')
+  assert.equal(fx.job.step, 'reconcile')
+  assert.match(fx.job.error ?? '', /render failed/)
+  assert.ok(fx.job.log.some((l) => /error: .*render failed/.test(l)))
+  assert.ok(
+    !fx.calls.some((c) => c.includes('--force-recreate')),
+    'no container is recreated against a half-rendered configuration'
+  )
+})
+
+test('cell-init client-IP render failure fails the job at the restart step', async () => {
+  const fx = await runSwitchWithFailingExec((cmd, args) =>
+    cmd === 'docker' && args.includes('cell-init') ? 'cell-init exited 1: render failed' : null
+  )
+  assert.equal(fx.job.status, 'FAILED')
+  assert.equal(fx.job.step, 'restart')
+  assert.match(fx.job.error ?? '', /cell-init exited 1/)
+  assert.ok(
+    !fx.calls.some((c) => c.startsWith('exec:docker') && c.includes('of-host')),
+    'the of-host chain is not recreated after a failed render'
+  )
+})

@@ -2,10 +2,12 @@ import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue'
 import {
   ConsoleApiError,
   apiGitBinding,
+  apiGitConnections,
   apiGitDeploymentJobs,
   apiGitInstallations,
 } from '~/composables/useConsoleApi'
 import type {
+  GitConnectionInfo,
   GitDeploymentJobInfo,
   GitInstallationInfo,
   GitRepositoryBindingInfo,
@@ -38,6 +40,7 @@ const transportUnavailable = (error: unknown): boolean =>
 export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
   const { activeCell } = useCellSelection()
   const installations = ref<GitInstallationInfo[]>([])
+  const connections = ref<GitConnectionInfo[]>([])
   const binding = ref<GitRepositoryBindingInfo | null>(null)
   const jobs = ref<GitDeploymentJobInfo[]>([])
   const latestJob = computed(() => jobs.value[0] ?? null)
@@ -112,6 +115,7 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
     stopPolling()
     consecutiveRefreshErrors = 0
     installations.value = []
+    connections.value = []
     binding.value = null
     jobs.value = []
     pending.value = false
@@ -143,12 +147,16 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
     error.value = null
 
     try {
-      const data = await apiGitInstallations()
+      // Forge connections are optional: a plane without them (404) or a
+      // failed read simply offers GitHub only.
+      const [data, forges] = await Promise.all([apiGitInstallations(), settle(apiGitConnections())])
       if (disposed || seq !== refreshSeq) return
       installations.value = data.installations
+      connections.value = forges.value?.connections ?? []
     } catch (installationsError) {
       if (disposed || seq !== refreshSeq) return
       installations.value = []
+      connections.value = []
       binding.value = null
       jobs.value = []
       if (installationsError instanceof ConsoleApiError && installationsError.status === 404) {
@@ -236,9 +244,15 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
     installations.value.filter((installation) => installation.status === 'ACTIVE')
   )
 
+  const activeConnections = computed(() =>
+    connections.value.filter((connection) => connection.status === 'ACTIVE')
+  )
+
   return {
     installations,
     activeInstallations,
+    connections,
+    activeConnections,
     binding,
     jobs,
     latestJob,

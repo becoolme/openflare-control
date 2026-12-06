@@ -24,6 +24,7 @@ const PAGE_FOR: Record<string, string> = {
   '/hosts': 'hosts.vue',
   '/backups': 'backups.vue',
   '/api-keys': 'api-keys.vue',
+  '/audit': 'audit.vue',
   '/settings': 'settings.vue',
   '/binding-resources': 'binding-resources.vue',
   '/browser-run': 'browser-run.vue',

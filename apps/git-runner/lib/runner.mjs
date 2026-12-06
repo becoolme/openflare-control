@@ -590,7 +590,7 @@ export class GitRunnerService {
    * @returns {Promise<{ claimed: boolean, outcome?: 'succeeded' | 'failed', deploymentId?: string, errorCode?: string, failureReported?: boolean }>}
    */
   async runOnce() {
-    const claimed = await this.planeClient.claimJob(this.config.runnerId)
+    const claimed = await this.planeClient.claimJob(this.config.runnerId, this.providers.ids())
     if (!claimed) return { claimed: false }
     try {
       return await this.executeJob(claimed)

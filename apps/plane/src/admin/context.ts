@@ -44,6 +44,10 @@ export interface AdminDeps {
   browserRunArtifactStore?: import('../browserRunArtifacts.js').BrowserRunArtifactStore
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Honor X-Forwarded-For for audit source addresses (PLANE_TRUST_PROXY=1).
+      Only safe when every request reaches the plane through a proxy that
+      overwrites the header. */
+  trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('../imageResolver.js').ResolveImageDigest

@@ -5,7 +5,8 @@ import { OfControlError } from 'openflare-control'
 import { readBody } from './admin/context.js'
 import { envSecret } from './envSecret.js'
 import { processGitWebhook } from './gitDeployments.js'
-import { getGitProvider, type GitProvider } from './gitProviders/index.js'
+import { getGitProvider, type GitProvider, type GitWebhookEvent } from './gitProviders/index.js'
+import type { SecretsCipher } from './secretsCipher.js'
 
 export { isValidGitHubSignature } from './gitProviders/github.js'
 
@@ -25,6 +26,11 @@ export interface GitProviderWebhookDeps {
   resolveSecret: (c: Context) => Promise<string | undefined> | string | undefined
   /** Optional route path override (providers with per-connection paths). */
   path?: string
+  /**
+   * Bind a verified, parsed event to the scope the route resolved (for
+   * example the connection id). Runs after verification, before processing.
+   */
+  scopeEvent?: (c: Context, event: GitWebhookEvent) => GitWebhookEvent
 }
 
 /** Resolve the optional integration secret through the plane's file-first convention. */
@@ -63,8 +69,9 @@ export function registerGitProviderWebhook(
         `${codePrefix(provider)}_SIGNATURE_INVALID`
       )
     }
-    const event = provider.parseWebhookEvent(delivery)
-    const result = await processGitWebhook(deps.pool, { ...event, provider: provider.id })
+    const parsed = { ...provider.parseWebhookEvent(delivery), provider: provider.id }
+    const event = deps.scopeEvent ? deps.scopeEvent(c, parsed) : parsed
+    const result = await processGitWebhook(deps.pool, event)
     const accepted = result.outcome === 'ENQUEUED' || result.outcome === 'DEDUPLICATED'
     return c.json(
       {
@@ -87,5 +94,66 @@ export function registerGitHubWebhook(app: Hono, deps: GitHubWebhookDeps): void 
   registerGitProviderWebhook(app, getGitProvider('github'), {
     pool: deps.pool,
     resolveSecret: () => deps.webhookSecret,
+  })
+}
+
+const CONNECTION_ID = /^gc[a-z0-9]{24}$/
+
+export interface GitConnectionWebhookDeps {
+  pool: Pool
+  secrets: SecretsCipher
+}
+
+/**
+ * Register a connection-based provider's webhook (`.../webhook/:connectionId`).
+ * The connection id in the path selects which encrypted webhook secret to
+ * verify against; the verified event is then scoped to that connection, and
+ * its delivery id is namespaced so two forges can never collide with each
+ * other or with GitHub delivery ids. Unknown or removed connections are
+ * refused with 401 before the body is read. Suspended connections still verify and record a
+ * receipt, but match no ACTIVE binding.
+ */
+export function registerGitConnectionWebhook(
+  app: Hono,
+  provider: GitProvider,
+  deps: GitConnectionWebhookDeps
+): void {
+  if (!provider.connectionBased) {
+    throw new Error(`${provider.id} is not a connection-based git provider`)
+  }
+  // Unknown, malformed and removed connections get the same 401 as a bad
+  // signature so the public endpoint cannot enumerate connection ids.
+  const unauthorized = () =>
+    new OfControlError(
+      401,
+      `Invalid ${provider.displayName} webhook signature`,
+      `${codePrefix(provider)}_SIGNATURE_INVALID`
+    )
+  const connectionIdOf = (c: Context): string => {
+    const id = c.req.param('connectionId') ?? ''
+    if (!CONNECTION_ID.test(id)) throw unauthorized()
+    return id
+  }
+  registerGitProviderWebhook(app, provider, {
+    pool: deps.pool,
+    resolveSecret: async (c) => {
+      const result = await deps.pool.query(
+        `select webhook_secret from plane_git_connections
+          where connection_id=$1 and provider=$2 and status <> 'REMOVED'`,
+        [connectionIdOf(c), provider.id]
+      )
+      const row = result.rows[0] as { webhook_secret: string } | undefined
+      if (!row) throw unauthorized()
+      return deps.secrets.decrypt(row.webhook_secret)
+    },
+    scopeEvent: (c, event) => {
+      const connectionId = connectionIdOf(c)
+      return {
+        ...event,
+        installationId: null,
+        connectionId,
+        deliveryId: `${provider.id}:${connectionId}:${event.deliveryId}`,
+      }
+    },
   })
 }

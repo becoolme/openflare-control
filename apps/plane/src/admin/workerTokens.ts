@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
+import { auditHint } from '../audit.js'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, rows, workerId } from './context.js'
@@ -38,6 +39,7 @@ export async function authorizeWorkerToken(
     [tokenHash(token)]
   )
   if (!grant) throw new OfControlError(401, 'Invalid management token')
+  c.set('auditActor', { kind: 'worker_token', id: String(grant.id) })
   const url = new URL(c.req.url)
   const cell = '/api/v1/cells/' + grant.cell_id
   const worker = cell + '/teams/' + grant.team_id + '/workers/' + grant.name
@@ -117,6 +119,11 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
       [id, body.label, [...new Set(body.scopes)], tokenHash(token), body.expiresAt, cell]
     )
     if (!record) throw new OfControlError(404, 'Worker not found')
+    auditHint(c, {
+      resourceKind: 'worker_token',
+      resourceId: String((record as { id?: unknown } | undefined)?.id ?? ''),
+      details: { worker: id, scopes: [...new Set(body.scopes)] },
+    })
     return c.json({ data: { token, record } }, 201)
   })
   app.delete(base + '/api-tokens/:tokenId', async (c) => {

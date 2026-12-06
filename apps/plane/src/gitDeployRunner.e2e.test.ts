@@ -472,7 +472,8 @@ maybe('git push to deployment: real runner against real plane', () => {
     fixtureOptions?: Record<string, unknown>
     buildGate?: { promise: Promise<unknown> } | null
     verifyGate?: { promise: Promise<unknown> } | null
-    probe?: 'ok' | 'hang' | { status: number; headers?: Record<string, string> }
+    probe?: 'ok' | 'hang' | 'refused' | { status: number; headers?: Record<string, string> }
+    probeWindowMs?: number
     cloneError?: Error | null
     tamperBundle?: boolean
     runnerId?: string
@@ -513,11 +514,17 @@ maybe('git push to deployment: real runner against real plane', () => {
       verifyTimeoutMs: 10_000,
       workerBaseDomain: 'workers.example.test',
       probeTimeoutMs: 2_000,
-      probeWindowMs: 5_000,
+      probeWindowMs: options.probeWindowMs ?? 5_000,
       fetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
         const target =
           typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
         probeCalls.push(target)
+        if (options.probe === 'refused') {
+          // The cell serving the worker is offline: TCP connect is refused.
+          throw new TypeError('fetch failed', {
+            cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+          })
+        }
         if (options.probe === 'hang') {
           return await new Promise<Response>((_resolve, reject) => {
             const signal = init?.signal
@@ -1027,6 +1034,24 @@ maybe('git push to deployment: real runner against real plane', () => {
         ])
       ).rows[0].n
     ).toBe(0)
+  })
+
+  it('cell offline during deploy: verification exhausts its window and the job ends FAILED with a reason', async () => {
+    const fixture = await createFixture()
+    const { deploymentId } = await pushWebhook(fixture)
+    const harness = await makeRunner({ probe: 'refused', probeWindowMs: 1_500 })
+    const result = await harness.service.runOnce()
+    expect(result.outcome).toBe('failed')
+    expect(result.errorCode).toBe('DEPLOY_VERIFICATION_FAILED')
+    const row = await jobRow(deploymentId)
+    // Terminal and visible: never left VERIFYING, never fabricated success.
+    expect(row.status).toBe('FAILED')
+    expect(row.error_code).toBe('DEPLOY_VERIFICATION_FAILED')
+    expect(row.error_message).toMatch(/not reachable/)
+    expect(row.finished_at).not.toBeNull()
+    expect(harness.probeCalls.length).toBeGreaterThan(0)
+    const events = await jobEvents(deploymentId)
+    expect(events.at(-1)).toMatchObject({ state: 'FAILED' })
   })
 
   it('operator redeploy after failure: fresh queued deployment succeeds with exact coordinates', async () => {

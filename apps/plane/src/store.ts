@@ -536,11 +536,14 @@ export class PlaneStore {
   ): Promise<OfAckWriteResult> {
     // Conditional UPDATE so two conflicting acks can never both win: the
     // terminal verdict is the one that flipped the row out of PENDING/PARTIAL.
+    // EXPIRED/SUPERSEDED are plane-side timeouts written by the job sweeper
+    // (B5), not cell verdicts: a genuine late ack still replaces them.
     const updated = await this.pool.query(
       `update plane_publications set
          ack_status=$3, acked_at=$4, ack_revision=$2, ack_envelope_digest=$5, ack_reason=$6,
          ack_tenant_failures = case when $7::jsonb is null then ack_tenant_failures else $7::jsonb end
-       where cell_id=$1 and revision=$2 and ack_status in ('PENDING','PARTIAL')`,
+       where cell_id=$1 and revision=$2
+         and ack_status in ('PENDING','PARTIAL','EXPIRED','SUPERSEDED')`,
       [
         cellId,
         revision,

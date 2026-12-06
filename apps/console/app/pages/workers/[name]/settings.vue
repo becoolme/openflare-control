@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type {
   GitBindingInput,
+  GitProviderId,
   GitRepositoryBindingInfo,
 } from '~/composables/useConsoleApi'
 import type { ActionErrorInfo } from '~/composables/useAction'
@@ -21,14 +22,16 @@ onMounted(() => void refresh())
 
 const worker = computed(() => detail.value?.worker ?? null)
 
-/* GitHub deployment binding. The plane has no delete endpoint yet; disconnect
+/* Git deployment binding (GitHub, or a GitLab/Gitea connection). The plane has no delete endpoint yet; disconnect
  * writes the binding's DISABLED state through the existing PUT endpoint. */
 const git = useWorkerGitDeploy(worker)
 const gitEditing = ref(false)
 const gitError = ref<string | null>(null)
 const gitActionError = ref<ActionErrorInfo | null>(null)
 const gitForm = reactive({
+  provider: 'github' as GitProviderId,
   installationId: '',
+  connectionId: '',
   repository: '',
   branch: 'main',
   rootDirectory: '.',
@@ -37,8 +40,20 @@ const gitForm = reactive({
 })
 
 function fillGitForm(binding: GitRepositoryBindingInfo | null = git.binding.value) {
+  // Without a binding, default to GitHub when an installation exists and to
+  // the first active forge connection otherwise.
+  const firstConnection = git.activeConnections.value[0]
+  gitForm.provider =
+    binding?.provider ??
+    (binding || git.activeInstallations.value.length || !firstConnection
+      ? 'github'
+      : firstConnection.provider)
   gitForm.installationId =
     binding?.installationId ?? git.activeInstallations.value[0]?.installationId ?? ''
+  gitForm.connectionId =
+    binding?.connectionId ??
+    git.activeConnections.value.find((c) => c.provider === gitForm.provider)?.connectionId ??
+    ''
   gitForm.repository = binding?.repository ?? ''
   gitForm.branch = binding?.branch ?? 'main'
   gitForm.rootDirectory = binding?.rootDirectory ?? '.'
@@ -53,9 +68,9 @@ watch(
   }
 )
 watch(
-  () => git.activeInstallations.value,
+  () => [git.activeInstallations.value, git.activeConnections.value],
   () => {
-    if (!gitForm.installationId) fillGitForm(git.binding.value)
+    if (!gitForm.installationId && !gitForm.connectionId) fillGitForm(git.binding.value)
   }
 )
 
@@ -72,12 +87,22 @@ function cancelGitEdit() {
   gitEditing.value = false
 }
 
+const GIT_PROVIDER_NAMES: Record<GitProviderId, string> = {
+  github: 'GitHub',
+  gitlab: 'GitLab',
+  gitea: 'Gitea',
+}
+
 function bindingInputFrom(
   binding: GitRepositoryBindingInfo,
   status: 'ACTIVE' | 'DISABLED'
 ): GitBindingInput {
+  const scope =
+    binding.provider && binding.provider !== 'github'
+      ? { provider: binding.provider, connectionId: binding.connectionId ?? null }
+      : { installationId: binding.installationId }
   return {
-    installationId: binding.installationId,
+    ...scope,
     repository: binding.repository,
     branch: binding.branch,
     rootDirectory: binding.rootDirectory,
@@ -97,7 +122,11 @@ async function saveGitBinding() {
   const input: GitBindingInput = normalizeGitBindingDraft(gitForm)
   const done = await action.run(
     () => apiPutGitBinding(activeCell.value, current.teamId, current.name, input),
-    { success: hadBinding ? 'GitHub binding updated' : 'GitHub repository connected' }
+    {
+      success: hadBinding
+        ? `${GIT_PROVIDER_NAMES[gitForm.provider]} binding updated`
+        : `${GIT_PROVIDER_NAMES[gitForm.provider]} repository connected`,
+    }
   )
   if (done !== undefined) {
     gitEditing.value = false
@@ -121,7 +150,11 @@ async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
         current.name,
         bindingInputFrom(binding, status)
       ),
-    { success: status === 'ACTIVE' ? 'GitHub repository connected' : 'GitHub repository disconnected' }
+    {
+      success: `${GIT_PROVIDER_NAMES[binding.provider ?? 'github']} repository ${
+        status === 'ACTIVE' ? 'connected' : 'disconnected'
+      }`,
+    }
   )
   if (done !== undefined) {
     gitEditing.value = false
@@ -176,13 +209,16 @@ const gitInlineError = computed(
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
 
     <WorkerGitDeploy
+      v-model:provider="gitForm.provider"
       v-model:installation-id="gitForm.installationId"
+      v-model:connection-id="gitForm.connectionId"
       v-model:repository="gitForm.repository"
       v-model:branch="gitForm.branch"
       v-model:root-directory="gitForm.rootDirectory"
       v-model:install-command="gitForm.installCommand"
       v-model:build-command="gitForm.buildCommand"
       :installations="git.installations.value"
+      :connections="git.connections.value"
       :binding="git.binding.value"
       :jobs="git.jobs.value"
       :latest-job="git.latestJob.value"

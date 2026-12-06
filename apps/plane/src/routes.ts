@@ -35,8 +35,18 @@ import {
   browserRunArtifactRef,
   contentTypeMatchesAction,
 } from './browserRunArtifacts.js'
-import { registerGitHubWebhook, resolveGitHubWebhookSecret } from './githubWebhook.js'
+import {
+  registerGitConnectionWebhook,
+  registerGitHubWebhook,
+  resolveGitHubWebhookSecret,
+} from './githubWebhook.js'
+import { listGitProviders } from './gitProviders/index.js'
 import { resolveGitRunnerToken } from './gitRunnerAuth.js'
+import {
+  BACKUP_HEARTBEAT_LEASE_MS,
+  BACKUP_LEGACY_LEASE_MS,
+  expireStaleBackupJobs,
+} from './backupLeases.js'
 
 const meterBatchSchema = z
   .object({
@@ -140,6 +150,8 @@ export interface AppDeps {
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Honor X-Forwarded-For for audit source addresses. */
+  trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('./imageResolver.js').ResolveImageDigest
@@ -181,6 +193,14 @@ const backupJobCompleteSchema = z
     // done/failed; uploads are best-effort copies honestly reported per
     // destination so one flaky target neither blocks nor hides the others.
     uploads: z.array(backupUploadReport).max(50).optional(),
+  })
+  .strict()
+
+const backupJobClaimSchema = z
+  .object({
+    // B5: a runner that heartbeats asks for the short lease; a legacy runner
+    // (empty body) keeps the long compatibility lease.
+    heartbeat: z.boolean().optional(),
   })
   .strict()
 
@@ -342,6 +362,8 @@ export function createApp(deps: AppDeps): Hono {
   app.post('/api/internal/backup/jobs', async (c) => {
     const body = backupJobCreateSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
     if (!body.success) throw new OfControlError(400, 'Invalid backup job request')
+    // A dead runner's job must not hold the serialization slot forever.
+    await expireStaleBackupJobs(deps.pool)
     const busy = await deps.pool.query(
       "select id from plane_backup_jobs where status in ('pending','running') limit 1"
     )
@@ -360,17 +382,57 @@ export function createApp(deps: AppDeps): Hono {
   app.post('/api/internal/backup/jobs/claim', async (c) => {
     // Single-statement atomic claim: the subselect locks one pending row
     // (skip locked so concurrent runners never block), the update flips it
-    // to running in the same statement.
+    // to running in the same statement, with a runner lease (B5).
+    const body = backupJobClaimSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
+    if (!body.success) throw new OfControlError(400, 'Invalid backup claim request')
+    await expireStaleBackupJobs(deps.pool)
+    const leaseMs = body.data.heartbeat ? BACKUP_HEARTBEAT_LEASE_MS : BACKUP_LEGACY_LEASE_MS
     const claimed = await deps.pool.query(
-      `update plane_backup_jobs set status='running', started_at=now()
+      `update plane_backup_jobs set status='running', started_at=now(), heartbeat_at=now(),
+              lease_expires_at=now() + make_interval(secs => $1::double precision / 1000)
         where id = (
           select id from plane_backup_jobs where status='pending'
           order by requested_at limit 1 for update skip locked
         )
-        returning id, kind`
+        returning id, kind, lease_expires_at`,
+      [leaseMs]
     )
-    const job = claimed.rows[0] as { id: string; kind: string } | undefined
-    return c.json({ data: { job: job ? { id: job.id, kind: job.kind } : null } })
+    const job = claimed.rows[0] as { id: string; kind: string; lease_expires_at: Date } | undefined
+    return c.json({
+      data: {
+        job: job
+          ? {
+              id: job.id,
+              kind: job.kind,
+              leaseExpiresAt: new Date(job.lease_expires_at).toISOString(),
+              heartbeatIntervalMs: Math.floor(BACKUP_HEARTBEAT_LEASE_MS / 5),
+            }
+          : null,
+      },
+    })
+  })
+
+  // B5: extend the lease of a running job. 404 once the job is no longer
+  // running (reaped after a missed lease, or already completed) — the runner
+  // treats that as "this job is no longer yours".
+  app.post('/api/internal/backup/jobs/:id/heartbeat', async (c) => {
+    const beat = await deps.pool.query(
+      `update plane_backup_jobs set heartbeat_at=now(),
+              lease_expires_at=now() + make_interval(secs => $2::double precision / 1000)
+        where id=$1 and status='running' and lease_expires_at > now()
+        returning lease_expires_at`,
+      [c.req.param('id'), BACKUP_HEARTBEAT_LEASE_MS]
+    )
+    const row = beat.rows[0] as { lease_expires_at: Date } | undefined
+    if (!row) {
+      await expireStaleBackupJobs(deps.pool)
+      throw new OfControlError(
+        404,
+        'Backup job not found or not running',
+        'OF_BACKUP_JOB_NOT_RUNNING'
+      )
+    }
+    return c.json({ data: { leaseExpiresAt: new Date(row.lease_expires_at).toISOString() } })
   })
 
   // The runner pulls its upload targets fresh at execution time — that is
@@ -429,6 +491,9 @@ export function createApp(deps: AppDeps): Hono {
     const uploads = (report.uploads ?? []).map((u) =>
       u.error === undefined ? u : { ...u, error: scrub(u.error) }
     )
+    // Fence: a report from a runner whose lease already lapsed is refused
+    // even if no sweep has reaped the row yet — reap it first.
+    await expireStaleBackupJobs(deps.pool)
     const updated = await deps.pool.query(
       `update plane_backup_jobs set status=$2, finished_at=now(),
          artifact_file=$3, artifact_bytes=$4, artifact_sha256=$5, error=$6, uploads=$7
@@ -525,6 +590,14 @@ export function createApp(deps: AppDeps): Hono {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
   })
+  // Self-hosted forges: one route per provider, keyed by connection id. The
+  // edge proxy does not expose these paths yet (see docs); operators must
+  // route them to the plane themselves.
+  for (const provider of listGitProviders()) {
+    if (provider.connectionBased) {
+      registerGitConnectionWebhook(app, provider, { pool: deps.pool, secrets: deps.secrets })
+    }
+  }
 
   app.get('/api/internal/clusters/:clusterId/of/desired', async (c) => {
     try {
