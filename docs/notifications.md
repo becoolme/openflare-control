@@ -8,6 +8,7 @@ deploys, backups, certificates, cells and quotas. Events go to **channels**:
   Slack Block Kit;
 - **discord**: an HTTPS `POST` to a Discord webhook URL, rendered as a
   mention-safe embed;
+- **gotify**: an HTTPS `POST` to a Gotify message URL, rendered with Gotify severity priorities;
 - **email**: a plain-text message sent through an SMTP relay that you
   configure.
 
@@ -59,7 +60,7 @@ The key names the condition, for example:
 ## Payload
 
 This JSON object is the generic webhook body and the content of the email.
-Slack and Discord channels render the same redacted fields into their own
+Slack, Discord and Gotify channels render the same redacted fields into their own
 message formats instead.
 
 ```json
@@ -132,7 +133,7 @@ To verify a signature:
 
 ### Outbound network policy
 
-A webhook, Slack or Discord URL is chosen by a tenant or an operator. The plane
+A webhook, Slack, Discord or Gotify URL is chosen by a tenant or an operator. The plane
 therefore treats every webhook request as untrusted egress, through the plane's single SSRF
 guard `apps/plane/src/outboundUrl.ts`. MCP client metadata fetches use the
 same `public` policy; self-hosted GitLab/Gitea base URLs use its
@@ -242,6 +243,16 @@ included as bounded, already-redacted JSON in the embed description:
 }
 ```
 
+## Gotify delivery
+
+Gotify channels use a Gotify message URL, normally `/message?token=…`. The token
+makes the URL a credential, so it is sealed, whole-path/query masked and rotated by
+`PATCH`ing a replacement URL. Gotify deliveries are not OpenFlare-HMAC-signed; they
+use the same egress, retry and delivery-log lifecycle. The body is Gotify JSON:
+bounded plain `title`/`message` plus severity priority (`info` 2, `warning` 5,
+`error` 8). Details are included as bounded, already-redacted JSON in the plain
+message.
+
 ## Email
 
 Email channels need SMTP. Without `PLANE_SMTP_HOST`, the API refuses to
@@ -324,6 +335,7 @@ These are the create bodies:
 { "kind": "webhook", "name": "ops", "url": "https://hooks.example.com/x", "events": ["deploy.failed"] }
 { "kind": "slack", "name": "slack-ops", "url": "https://hooks.slack.com/services/T…/B…/…", "events": ["deploy.failed"] }
 { "kind": "discord", "name": "discord-ops", "url": "https://discord.com/api/webhooks/…/…", "events": ["deploy.failed"] }
+{ "kind": "gotify", "name": "gotify-ops", "url": "https://gotify.example/message?token=…", "events": ["deploy.failed"] }
 { "kind": "email", "name": "oncall", "recipients": ["oncall@example.com"], "events": ["backup.failed"] }
 ```
 

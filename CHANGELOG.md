@@ -30,7 +30,7 @@ management routes live under `…/git-deploy/preview-settings` and
 
 ### Notifications
 
-- **Add notification channels (generic webhook, Slack, Discord and email).** Operators and teams can
+- **Add notification channels (generic webhook, Slack, Discord, Gotify and email).** Operators and teams can
   subscribe to these events:
   - `deploy.succeeded` and `deploy.failed`;
   - `backup.failed`;
@@ -66,9 +66,9 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
   - DNS is resolved and pinned, redirects are refused, and requests use a
     10 s timeout and 64 KiB caps.
 
-  Slack and Discord channels:
+  Slack, Discord and Gotify channels:
   - Render the same redacted event into Slack Block Kit `plain_text` blocks
-    or a mention-safe Discord embed and post it to the provider's webhook URL.
+    a mention-safe Discord embed, or Gotify priority message and post it to the provider's webhook URL.
   - Treat the URL itself as the credential: it is sealed, path-masked in API
     and console responses, and rotated by patching in a replacement URL rather
     than by OpenFlare HMAC secret rotation.

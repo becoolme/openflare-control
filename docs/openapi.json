@@ -17743,6 +17743,42 @@
                     "properties": {
                       "kind": {
                         "type": "string",
+                        "const": "gotify"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2048
+                      },
+                      "events": {
+                        "maxItems": 9,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name",
+                      "url",
+                      "events"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
                         "const": "email"
                       },
                       "name": {
@@ -17810,6 +17846,7 @@
                             "webhook",
                             "slack",
                             "discord",
+                            "gotify",
                             "email"
                           ]
                         },
@@ -19139,6 +19176,42 @@
                     "properties": {
                       "kind": {
                         "type": "string",
+                        "const": "gotify"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2048
+                      },
+                      "events": {
+                        "maxItems": 9,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64
+                        }
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "name",
+                      "url",
+                      "events"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
                         "const": "email"
                       },
                       "name": {
@@ -19206,6 +19279,7 @@
                             "webhook",
                             "slack",
                             "discord",
+                            "gotify",
                             "email"
                           ]
                         },
@@ -22271,6 +22345,7 @@
               "webhook",
               "slack",
               "discord",
+              "gotify",
               "email"
             ]
           },

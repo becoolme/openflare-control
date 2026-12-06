@@ -9,6 +9,7 @@ import {
   type Severity,
 } from './events.js'
 import { sendEmail, type EmailSender, type SmtpConfig } from './email.js'
+import { renderGotifyMessage } from './gotify.js'
 import { discordWebhookDeliveryUrl, renderDiscordMessage } from './discord.js'
 import { renderSlackMessage } from './slack.js'
 import {
@@ -180,7 +181,7 @@ interface ClaimedRow {
 
 interface ChannelRow {
   channel_id: string
-  kind: 'webhook' | 'slack' | 'discord' | 'email'
+  kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
   enabled: boolean
   url_sealed: string | null
   secret_sealed: string | null
@@ -205,7 +206,12 @@ export async function deliver(
   const config = deps.notifications ?? {}
   if (!channel.enabled) return { ok: false, permanent: true, error: 'channel is disabled' }
   try {
-    if (channel.kind === 'webhook' || channel.kind === 'slack' || channel.kind === 'discord') {
+    if (
+      channel.kind === 'webhook' ||
+      channel.kind === 'slack' ||
+      channel.kind === 'discord' ||
+      channel.kind === 'gotify'
+    ) {
       const url = deps.secrets.decrypt(channel.url_sealed ?? '')
       const secret =
         channel.kind === 'webhook' ? deps.secrets.decrypt(channel.secret_sealed ?? '') : undefined
@@ -226,7 +232,9 @@ export async function deliver(
               ? renderSlackMessage(payload)
               : channel.kind === 'discord'
                 ? renderDiscordMessage(payload)
-                : payload
+                : channel.kind === 'gotify'
+                  ? renderGotifyMessage(payload)
+                  : payload
           ),
           eventType: row.event_type,
           deliveryId: `dlv_${row.id}`,
