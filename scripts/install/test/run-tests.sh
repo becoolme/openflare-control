@@ -5503,6 +5503,10 @@ test_sigstore_verification() {
   # against the genuine binary).
   cat >"$work/fake-cosign" <<'EOF_FAKE_COSIGN'
 #!/bin/sh
+if [ "$1" = "version" ]; then
+  echo "fixture cosign v0.0.0"
+  exit 0
+fi
 [ "$1" = "verify-blob" ] || { echo "unexpected subcommand" >&2; exit 9; }
 bundle="$3"
 identity="$5"

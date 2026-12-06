@@ -156,6 +156,10 @@ mkdir -p "$DRILL_CONFIG_ROOT/release-check-www"
 # classification inside the real updater image.
 cat > "$DRILL_CONFIG_ROOT/release-check-www/fixture-cosign" <<'COSFEOF'
 #!/bin/sh
+if [ "$1" = "version" ]; then
+  echo "fixture cosign v0.0.0"
+  exit 0
+fi
 [ "$1" = "verify-blob" ] || { echo "fixture cosign: unexpected subcommand $1" >&2; exit 9; }
 [ "$2" = "--bundle" ] || { echo "fixture cosign: unexpected flag $2" >&2; exit 9; }
 bundle="$3"

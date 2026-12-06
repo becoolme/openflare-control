@@ -307,6 +307,10 @@ function releaseBundleFixtureFetch({ bundleStatus = 200, bundleText = FIXTURE_BU
 async function writeFixtureCosign(dir) {
   const script = `#!/bin/sh
 # fixture cosign: positional verify-blob argv contract
+if [ "$1" = "version" ]; then
+  echo "fixture cosign v0.0.0"
+  exit 0
+fi
 [ "$1" = "verify-blob" ] || { echo "fixture cosign: unexpected subcommand $1" >&2; exit 9; }
 [ "$2" = "--bundle" ] || { echo "fixture cosign: unexpected flag $2" >&2; exit 9; }
 bundle="$3"
