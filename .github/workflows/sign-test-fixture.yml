@@ -12,6 +12,11 @@ name: Sign sigstore test fixture
 
 on:
   workflow_dispatch:
+  # BOOTSTRAP-ONLY trigger: lets the fixture bundle be generated before this
+  # workflow exists on the default branch (workflow_dispatch is only
+  # registered from the default branch). Removed before merge.
+  push:
+    branches: [sigstore-release-verification-178]
 
 permissions:
   contents: read
