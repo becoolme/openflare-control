@@ -51,7 +51,7 @@ async function echoOnce({ cellRouter, host, pathname, message }) {
 
 /**
  * Cover the two always-on runtime event paths with one worker deployment:
- * tenant HTTP upgrade -> vrt-host websocket proxy -> cell-router byte tunnel,
+ * tenant HTTP upgrade -> of-host websocket proxy -> cell-router byte tunnel,
  * and controller cron leadership -> host cron facade -> real scheduled().
  * The all-in-one lane reuses its primary worker deliberately: every earlier
  * mutation of that worker is complete when this helper runs, and this final
@@ -85,7 +85,7 @@ export async function verifyCronWebSocket({
 
   // Cron and KV are wired capabilities of the all-in-one cell. Check them
   // before deployment so a regression reports the missing bit rather than an
-  // opaque VRT_CELL_CAPABILITY_MISSING deploy rejection.
+  // opaque OF_CELL_CAPABILITY_MISSING deploy rejection.
   const cellInfo = await data('GET', root)
   for (const capability of ['cron', 'kv']) {
     assert.equal(

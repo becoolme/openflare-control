@@ -9,18 +9,18 @@
  *   to the stored publication's digests; ack state transitions are
  *   enforced atomically by the store.
  *
- * Errors are `VrtControlError`; progress/diagnostics go through the
+ * Errors are `OfControlError`; progress/diagnostics go through the
  * injected `ControlLogger` (no-op by default).
  */
-import type { VrtControlStore, VrtStorePublicationDetail } from './vrtStorePort.js'
+import type { OfControlStore, OfStorePublicationDetail } from './ofStorePort.js'
 import {
   partialStuckMs,
-  vrtAckDiagnostics,
+  ofAckDiagnostics,
   desiredWorkerVersions,
-  type VrtDesiredAckInput,
-  type VrtCellApplyFailedMark,
+  type OfDesiredAckInput,
+  type OfCellApplyFailedMark,
 } from './cellContract.js'
-import { VrtControlError } from './errors.js'
+import { OfControlError } from './errors.js'
 import { computeDesiredScope } from './computeDesired.js'
 import { verifyFenceAttestation } from './snapshotSigner.js'
 import { noopControlLogger, type ControlLogger } from './logging.js'
@@ -28,7 +28,7 @@ import { noopControlLogger, type ControlLogger } from './logging.js'
 export * from './cellContract.js'
 
 export async function latestDesiredEnvelope(
-  store: VrtControlStore,
+  store: OfControlStore,
   cellId: string,
   opts: { bootstrap?: () => Promise<'published' | 'exists' | 'disabled'> } = {}
 ): Promise<Record<string, unknown>> {
@@ -38,12 +38,12 @@ export async function latestDesiredEnvelope(
     if (outcome !== 'disabled') publication = await store.latestPublication(cellId)
   }
   if (!publication) {
-    throw new VrtControlError(404, 'No desired publication for this cell', 'VRT_DESIRED_NOT_FOUND')
+    throw new OfControlError(404, 'No desired publication for this cell', 'OF_DESIRED_NOT_FOUND')
   }
   if (!publication.envelope || typeof publication.envelope !== 'object') {
     // A publication without stored bytes is a control-plane data error —
     // fail closed rather than serving a truncated document.
-    throw new VrtControlError(500, 'Desired publication is missing its envelope')
+    throw new OfControlError(500, 'Desired publication is missing its envelope')
   }
   return publication.envelope as Record<string, unknown>
 }
@@ -59,20 +59,20 @@ export async function latestDesiredEnvelope(
  *   PENDING → any status; PARTIAL → any status;
  *   APPLIED / REJECTED are terminal — a same-status replay is an
  *   idempotent 200, a different-status attempt is a 409
- *   `VRT_ACK_TERMINAL`. Concurrent conflicting acks race on the
+ *   `OF_ACK_TERMINAL`. Concurrent conflicting acks race on the
  *   conditional UPDATE: exactly one wins; the loser gets `terminal`. */
 
 export async function recordDesiredAck(
-  store: VrtControlStore,
+  store: OfControlStore,
   cellId: string,
-  input: VrtDesiredAckInput,
+  input: OfDesiredAckInput,
   opts: {
     /** MIG-5: invoked once per ack with the workers this ack newly
      * marked apply-failed (the exact rows `markWorkersDeployFailed`
      * wrote). Runs AFTER the mark committed — implementions must be
      * bounded and must not throw (errors are their own problem; the
      * ack verdict already persisted). */
-    onCellApplyFailed?: (marks: readonly VrtCellApplyFailedMark[]) => Promise<void>
+    onCellApplyFailed?: (marks: readonly OfCellApplyFailedMark[]) => Promise<void>
     /** Optional platform logger; tests/CLI default to a no-op. */
     logger?: ControlLogger
     /** Issue #63: the control plane's trusted public key (base64 SPKI) used
@@ -80,31 +80,27 @@ export async function recordDesiredAck(
      * rejected (fail closed); the legacy bounded path still works. */
     signing?: { publicKey: string }
   } = {}
-): Promise<VrtStorePublicationDetail> {
+): Promise<OfStorePublicationDetail> {
   const log = opts.logger ?? noopControlLogger
   const publication = await store.findPublication(cellId, input.revision)
   if (!publication) {
     // The revision does not exist for this cell — the claimed document
     // cannot be bound to anything we published.
-    throw new VrtControlError(
-      404,
-      'Unknown desired publication revision',
-      'VRT_ACK_UNKNOWN_REVISION'
-    )
+    throw new OfControlError(404, 'Unknown desired publication revision', 'OF_ACK_UNKNOWN_REVISION')
   }
   if (publication.payloadDigest !== input.payloadDigest) {
     // Binding failure: the acked document is not the one we published.
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'payloadDigest does not match the publication',
-      'VRT_ACK_DIGEST_MISMATCH'
+      'OF_ACK_DIGEST_MISMATCH'
     )
   }
   if (publication.envelopeDigest !== input.envelopeDigest) {
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       'envelopeDigest does not match the publication',
-      'VRT_ACK_DIGEST_MISMATCH'
+      'OF_ACK_DIGEST_MISMATCH'
     )
   }
   // F5 + issue #63: the cell's persisted fence is the floor the control plane
@@ -127,14 +123,14 @@ export async function recordDesiredAck(
         publicKey: opts.signing.publicKey,
       })
     if (!valid) {
-      vrtAckDiagnostics.fenceProofRejected++
+      ofAckDiagnostics.fenceProofRejected++
       log.warn(
         { cellId, revision: input.revision, fenceRevision: input.fenceRevision },
         '[Workers] fence proof did not verify — ack rejected'
       )
-      throw new VrtControlError(400, 'Fence proof did not verify', 'VRT_FENCE_PROOF_INVALID')
+      throw new OfControlError(400, 'Fence proof did not verify', 'OF_FENCE_PROOF_INVALID')
     }
-    vrtAckDiagnostics.fenceProofAccepted++
+    ofAckDiagnostics.fenceProofAccepted++
     proven = true
   }
   const floor = await store.raiseCellRevisionFloor(
@@ -143,7 +139,7 @@ export async function recordDesiredAck(
     proven ? { proven: true } : undefined
   )
   if (floor === 'rejected') {
-    vrtAckDiagnostics.fenceRaiseRejected++
+    ofAckDiagnostics.fenceRaiseRejected++
     log.warn(
       { cellId, revision: input.revision, fenceRevision: input.fenceRevision },
       '[Workers] cell-reported fenceRevision rejected by the bounded revision floor'
@@ -168,12 +164,12 @@ export async function recordDesiredAck(
   if (outcome === 'terminal') {
     // The row already carries a DIFFERENT terminal verdict — a late or
     // conflicting ack must not downgrade it.
-    throw new VrtControlError(409, 'ack status is terminal for this revision', 'VRT_ACK_TERMINAL')
+    throw new OfControlError(409, 'ack status is terminal for this revision', 'OF_ACK_TERMINAL')
   }
   if (input.status === 'PARTIAL') {
     const stuckMs = now.getTime() - publication.issuedAt.getTime()
     if (stuckMs > partialStuckMs()) {
-      vrtAckDiagnostics.stuckPartialAcks++
+      ofAckDiagnostics.stuckPartialAcks++
       log.warn(
         { cellId, revision: input.revision, stuckMs, reason: input.reason },
         '[Workers] compute.desired publication still PARTIAL past stuck threshold'
@@ -191,11 +187,7 @@ export async function recordDesiredAck(
   if (outcome === 'missing') {
     // findPublication succeeded moments ago — disappearance means the
     // row was deleted between the two reads; treat as unknown.
-    throw new VrtControlError(
-      404,
-      'Unknown desired publication revision',
-      'VRT_ACK_UNKNOWN_REVISION'
-    )
+    throw new OfControlError(404, 'Unknown desired publication revision', 'OF_ACK_UNKNOWN_REVISION')
   }
   // MIG-1b: a tenant-level failure is the deploy verdict for the
   // workers whose DESIRED content actually changed at this revision —
@@ -332,7 +324,7 @@ export async function recordDesiredAck(
               priorApplied.revision
             ))
           }
-          const marks: VrtCellApplyFailedMark[] = []
+          const marks: OfCellApplyFailedMark[] = []
           for (const workerId of marked) {
             const prev = prevVersions.get(workerId)
             const baselineRejected =

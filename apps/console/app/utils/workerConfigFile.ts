@@ -1,6 +1,6 @@
 /** Read-only effective configuration shown in the Files tab.
  *
- * The original `wrangler.toml` / `vrt.toml` is intentionally not part of the
+ * The original `wrangler.toml` / `of.toml` is intentionally not part of the
  * immutable runtime bundle. This view is therefore generated from the serving
  * version's control-plane record instead of pretending to be the source file.
  */

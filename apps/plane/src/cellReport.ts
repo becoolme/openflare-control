@@ -1,6 +1,6 @@
 /**
  * Wire contract for the runtime's periodic cell report (`cell-controller`
- * `report.rs` → `POST /api/internal/clusters/{cell}/vrt/metrics`).
+ * `report.rs` → `POST /api/internal/clusters/{cell}/of/metrics`).
  *
  * The runtime owns the shape; this module validates it strictly (unknown
  * fields fail closed, every count is bounded) and aggregates the deltas into
@@ -92,6 +92,31 @@ const instanceSetSchema = z
   })
   .strict()
 
+/** Per-window D1 query counters. Already differenced by the cell (never
+ * cumulative, never negative): reads/writes split by SQLite's own readonly
+ * verdict, rows read (result rows, not rows examined) and written
+ * (`total_changes` delta), errors by primary result-code class. Latency
+ * covers completed statements only — an errored statement records no
+ * duration, since it did not finish. */
+const d1QuerySchema = z
+  .object({
+    reads: count,
+    writes: count,
+    rowsRead: count,
+    rowsWritten: count,
+    errors: z
+      .object({
+        constraint: count,
+        syntax: count,
+        timeout: count,
+        busy: count,
+        other: count,
+      })
+      .strict(),
+    latency: histogramSchema,
+  })
+  .strict()
+
 const d1StatsSchema = z
   .object({
     sizeBytes: count,
@@ -101,6 +126,9 @@ const d1StatsSchema = z
     tables: z.array(z.string().max(256)).max(5000),
     indexCount: count,
     userVersion: count,
+    // Absent on data planes too old to count queries — distinct from
+    // present-and-zero, which means observed-but-idle traffic.
+    queries: d1QuerySchema.optional(),
   })
   .strict()
 
@@ -216,7 +244,7 @@ export interface MetricsAggregate {
   responseBytes: number
   inflight: number
   cpuMs: number | null
-  /** Scale-to-zero wakes (`vrt_host_wake_total{outcome="ok"}`), not deploy
+  /** Scale-to-zero wakes (`of_host_wake_total{outcome="ok"}`), not deploy
    * launches. Generation launches are reported separately. */
   coldStarts: number | null
   /** Tenants currently hibernated, counted over each pod's newest report.

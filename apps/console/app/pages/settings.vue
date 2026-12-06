@@ -293,7 +293,7 @@ const edgeModeLabel = computed(() => {
 /* ---------- tenant scale-to-zero ----------
  * This is cell-local host runtime policy for the all-in-one deployment. The
  * updater persists it in the installation env file, cell-init re-renders
- * vrt-host.toml, and the runtime chain is recreated. */
+ * of-host.toml, and the runtime chain is recreated. */
 const scaleZero = computed(() => status.value?.scaleZero ?? null)
 const scaleZeroJob = computed(() => (job.value?.kind === 'scale-zero' ? job.value : null))
 const scaleSwitchOpen = ref(false)
@@ -559,7 +559,7 @@ onBeforeUnmount(stopPolling)
     </UiBanner>
     <UiBanner v-else-if="checkError" tone="warn" icon="warn">{{ checkError }}</UiBanner>
     <UiBanner v-else-if="status?.incompleteVersion" tone="info" icon="info">
-      {{ status.incompleteVersion }} exists for some images but not the complete release train, so it is not offered.
+      {{ status.incompleteVersion }} is visible but is not a complete, digest-evidence-backed release train, so it is not offered.
     </UiBanner>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
@@ -871,7 +871,7 @@ onBeforeUnmount(stopPolling)
           </div>
           <form class="dlg-body" @submit.prevent="submitScaleSwitch">
             <p class="muted" style="font-size: 13px; margin: 0">
-              This updates host runtime policy for the local all-in-one cell. The updater rewrites the installation environment, re-renders <span class="mono">vrt-host.toml</span>, and recreates the worker runtime chain. Tenant traffic sees a brief interruption while the runtime restarts.
+              This updates host runtime policy for the local all-in-one cell. The updater rewrites the installation environment, re-renders <span class="mono">of-host.toml</span>, and recreates the worker runtime chain. Tenant traffic sees a brief interruption while the runtime restarts.
             </p>
             <p v-if="scaleZeroTarget" class="muted" style="font-size: 13px; margin: 0">
               After enabling, tenants idle for <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span> hibernate and wake on demand. Durable Objects only sleep when their alarm gate is safe; workflows never sleep.

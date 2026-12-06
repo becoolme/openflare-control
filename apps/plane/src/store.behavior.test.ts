@@ -6,7 +6,7 @@
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import { VrtControlError, type VrtControlStore } from 'openflare-control'
+import { OfControlError, type OfControlStore } from 'openflare-control'
 import { createPlaneStore } from './store.js'
 
 const url = process.env.DATABASE_URL
@@ -14,7 +14,7 @@ const maybe = url ? describe : describe.skip
 
 maybe('reference store behaviour', () => {
   let pool: Pool
-  let store: VrtControlStore
+  let store: OfControlStore
   const cluster = `beh-${Date.now()}`
 
   beforeAll(async () => {
@@ -127,7 +127,7 @@ maybe('reference store behaviour', () => {
     const error = await store
       .runCellTransaction(cluster, (tx) => tx.activateVersion(workerId, 'missing-version'))
       .catch((e: unknown) => e)
-    expect(error).toMatchObject({ status: 404, errorCode: 'VRT_VERSION_NOT_FOUND' })
+    expect(error).toMatchObject({ status: 404, errorCode: 'OF_VERSION_NOT_FOUND' })
     expect(
       (await pool.query('select active_version_id from plane_workers where id=$1', [workerId]))
         .rows[0]?.active_version_id
@@ -138,7 +138,7 @@ maybe('reference store behaviour', () => {
     const error = await (store as unknown as { definitelyUnimplemented: () => Promise<void> })
       .definitelyUnimplemented()
       .catch((e) => e)
-    expect(error).toBeInstanceOf(VrtControlError)
+    expect(error).toBeInstanceOf(OfControlError)
     expect(error.status).toBe(501)
     expect(error.message).toMatch(/not implemented|does not implement/)
   })
@@ -150,7 +150,7 @@ maybe('reference store behaviour', () => {
 
 maybe('reference store revisions and versions', () => {
   let pool: Pool
-  let store: VrtControlStore
+  let store: OfControlStore
   const cluster = `rev-${Date.now()}`
 
   beforeAll(async () => {

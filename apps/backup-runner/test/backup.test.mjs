@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, mkdir, readdir, rm, readFile, chmod } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -14,6 +15,8 @@ import {
   ARTIFACT_JOB_ID,
   artifactName,
   checkAgeRecipients,
+  checksumSidecarContent,
+  checksumSidecarName,
   packEncrypted,
   sweepRetention,
   sweepStale,
@@ -266,6 +269,51 @@ test('startup sweep drops plaintext staging dirs and tmp artifacts only', async 
     await writeFile(join(dir, 'openflare-backup-x-manual-a.tar.gz.age'), 'keep')
     await sweepStale({ backupDir: dir })
     assert.deepEqual(await readdir(dir), ['openflare-backup-x-manual-a.tar.gz.age'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('checksum sidecar is sha256sum-compatible and follows its artifact through retention', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-sidecar-'))
+  try {
+    const { utimes } = await import('node:fs/promises')
+    const names = []
+    for (let i = 0; i < 3; i++) {
+      const name = `openflare-backup-2026-01-0${i + 1}T00-00-00-000Z-manual-${'b'.repeat(26)}.tar.gz`
+      const path = join(dir, name)
+      await writeFile(path, `artifact-${i}`)
+      const digest = createHash('sha256').update(`artifact-${i}`).digest('hex')
+      assert.equal(checksumSidecarName(name), `${name}.sha256`)
+      await writeFile(join(dir, checksumSidecarName(name)), checksumSidecarContent(name, digest))
+      const when = new Date(Date.UTC(2026, 0, i + 1))
+      await utimes(path, when, when)
+      names.push(name)
+    }
+    // "<hex>  <name>\n" — the exact line `sha256sum -c` and restore.sh read.
+    const line = await readFile(join(dir, checksumSidecarName(names[2])), 'utf8')
+    assert.match(line, /^[0-9a-f]{64} {2}openflare-backup-[^/\s]+\.tar\.gz\n$/)
+    // A sidecar never counts as an artifact itself.
+    assert.equal(ARTIFACT_FILE.test(checksumSidecarName(names[0])), false)
+
+    const pruned = await sweepRetention({ backupDir: dir, retentionCount: 1, logger: { log() {} } })
+    assert.deepEqual(pruned.sort(), [names[0], names[1]].sort())
+    assert.deepEqual((await readdir(dir)).sort(), [names[2], checksumSidecarName(names[2])].sort())
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('stale sweep drops checksum sidecars whose artifact never landed', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-orphan-'))
+  try {
+    const kept = 'openflare-backup-x-manual-a.tar.gz.age'
+    await writeFile(join(dir, kept), 'keep')
+    await writeFile(join(dir, `${kept}.sha256`), 'keep')
+    await writeFile(join(dir, 'openflare-backup-y-manual-b.tar.gz.sha256'), 'orphan')
+    await writeFile(join(dir, 'unrelated.sha256'), 'not ours')
+    await sweepStale({ backupDir: dir })
+    assert.deepEqual((await readdir(dir)).sort(), [kept, `${kept}.sha256`, 'unrelated.sha256'])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

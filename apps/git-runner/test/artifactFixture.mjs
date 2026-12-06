@@ -10,7 +10,7 @@ function hex(bytes) {
 /**
  * Canonical JSON (openflare-canonical-json-v1): UTF-8 JSON with no
  * insignificant whitespace and object keys sorted in UTF-16 code-unit order.
- * This is the same rule `vrt-config/src/canonical.rs` and the control-plane
+ * This is the same rule `of-config/src/canonical.rs` and the control-plane
  * `canonicalJson` implement; the fixture re-implements it deliberately so the
  * plane's real validator remains an independent oracle in integration tests.
  *
@@ -54,7 +54,7 @@ function moduleContent(module) {
 }
 
 /**
- * Build a real vrt-version-bundle stored document exactly the way
+ * Build a real of-version-bundle stored document exactly the way
  * `VersionBundle::from_pack` (and the control-plane mirror) does: module
  * content digests in the canonical manifest, the digest of that manifest as
  * the bundle digest, and the canonical stored document as the payload bytes.
@@ -150,7 +150,7 @@ export function computeArtifactDigest(manifest, payloads) {
 
 /**
  * Write a structurally exact, fully self-consistent artifact tree to disk:
- * a real canonical vrt-version-bundle, real content digests/sizes for every
+ * a real canonical of-version-bundle, real content digests/sizes for every
  * payload, a real canonical plane-format asset manifest (when assets are
  * enabled), and the real schema-v1 integrity digest over the exact byte set.
  * This is a faithful re-implementation of what `of build --format
@@ -247,7 +247,7 @@ export async function writeArtifactFixture(dir, options = {}) {
     compatibility: { date: '2026-01-01', flags: ['nodejs_compat'] },
     mainModule: 'index.js',
     bundle: {
-      format: 'vrt-version-bundle',
+      format: 'of-version-bundle',
       schemaVersion: 1,
       digest: bundleDigest,
       path: `bundle/${bundleDigest}`,

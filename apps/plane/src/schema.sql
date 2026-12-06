@@ -33,7 +33,7 @@ begin
   end if;
 end $$;
 
--- Edge-registry of where a cell's vrt-host ingress is reachable
+-- Edge-registry of where a cell's of-host ingress is reachable
 -- ("host:port" entries, overlay or private-network addresses). The plane
 -- never dials these itself — the sync model is strictly cell-pull — so this
 -- table exists purely to serve the edge route-index. Write access is the
@@ -189,7 +189,7 @@ create table if not exists plane_workers (
   team_id text not null,
   cluster_id text not null,
   name text not null,
-  runtime text not null default 'VRT',
+  runtime text not null default 'OF',
   status text not null default 'ACTIVE',
   active_version_id text,
   entrypoint text not null default 'src/index.ts',
@@ -533,6 +533,39 @@ create table if not exists plane_git_webhook_deliveries (
 -- Receipt snapshot includes jobs reused from an earlier delivery. Legacy
 -- receipts have NULL here and callers fall back to their single deployment_id.
 alter table plane_git_webhook_deliveries add column if not exists deployment_ids text[];
+
+-- Git provider dispatch. Every row written before this column existed is a
+-- GitHub row, so the additive default keeps existing bindings, queued jobs and
+-- receipts working unchanged. The database only pins the id shape; the set of
+-- supported providers is the plane's provider registry (gitProviders/), so a
+-- new provider never needs a constraint rewrite.
+alter table plane_git_repositories add column if not exists provider text not null default 'github';
+alter table plane_git_deployments add column if not exists provider text not null default 'github';
+alter table plane_git_webhook_deliveries add column if not exists provider text not null default 'github';
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_repositories_provider_check'
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_provider_check
+      check (provider ~ '^[a-z][a-z0-9-]{1,31}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_deployments_provider_check'
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_provider_check
+      check (provider ~ '^[a-z][a-z0-9-]{1,31}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_webhook_deliveries_provider_check'
+  ) then
+    alter table plane_git_webhook_deliveries
+      add constraint plane_git_webhook_deliveries_provider_check
+      check (provider ~ '^[a-z][a-z0-9-]{1,31}$');
+  end if;
+end $$;
 
 create table if not exists plane_asset_objects (
   team_id text not null,
@@ -976,6 +1009,79 @@ create index if not exists plane_meter_batches_cell_window on plane_meter_batche
 create index if not exists plane_meter_batches_usage_time on plane_meter_batches(window_start);
 create index if not exists plane_meter_batches_cell_created on plane_meter_batches (cell_id, created_at desc);
 
+-- Worker placement history: which cell owned a worker id, and when. Meter
+-- ingest accepts a usage entry only when the reporting cell owned the worker
+-- during the batch window, so a cell cannot claim another cell's worker and
+-- late windows for a deleted or re-created worker still land in the cell
+-- that actually ran it. Rows are written only by the plane_workers triggers
+-- below (cells have no write path); history is append-only and outlives the
+-- worker row so historical accounting keeps its owner.
+create table if not exists plane_worker_placements (
+  id bigserial primary key,
+  worker_id text not null,
+  cell_id text not null,
+  placed_at timestamptz not null default now(),
+  removed_at timestamptz,
+  check (removed_at is null or removed_at >= placed_at)
+);
+create unique index if not exists plane_worker_placements_open
+  on plane_worker_placements (worker_id) where removed_at is null;
+create index if not exists plane_worker_placements_cell_worker
+  on plane_worker_placements (cell_id, worker_id);
+
+-- Workers that predate the history table have an unknown start: their open
+-- placement covers all past windows. A worker that already has history but no
+-- open row is only covered from now on.
+insert into plane_worker_placements (worker_id, cell_id, placed_at)
+select w.id, w.cluster_id,
+  case when exists (select 1 from plane_worker_placements p where p.worker_id = w.id)
+    then now() else '-infinity'::timestamptz end
+from plane_workers w
+where not exists (
+  select 1 from plane_worker_placements p where p.worker_id = w.id and p.removed_at is null
+);
+
+create or replace function plane_worker_placements_track() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    update plane_worker_placements set removed_at = now()
+     where worker_id = old.id and cell_id = old.cluster_id and removed_at is null;
+  end if;
+  if tg_op in ('INSERT', 'UPDATE') then
+    insert into plane_worker_placements (worker_id, cell_id, placed_at)
+    values (new.id, new.cluster_id, now());
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists plane_workers_placement_insert on plane_workers;
+create trigger plane_workers_placement_insert after insert on plane_workers
+  for each row execute function plane_worker_placements_track();
+drop trigger if exists plane_workers_placement_move on plane_workers;
+create trigger plane_workers_placement_move after update of id, cluster_id on plane_workers
+  for each row when (old.id is distinct from new.id or old.cluster_id is distinct from new.cluster_id)
+  execute function plane_worker_placements_track();
+drop trigger if exists plane_workers_placement_delete on plane_workers;
+create trigger plane_workers_placement_delete after delete on plane_workers
+  for each row execute function plane_worker_placements_track();
+
+-- The only permitted change to a placement is closing an open one.
+create or replace function plane_worker_placements_guard() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'UPDATE' and old.removed_at is null and new.removed_at is not null
+     and new.id = old.id and new.worker_id = old.worker_id and new.cell_id = old.cell_id
+     and new.placed_at = old.placed_at then
+    return new;
+  end if;
+  raise exception 'plane_worker_placements is append-only' using errcode = '42501';
+end
+$$;
+drop trigger if exists plane_worker_placements_immutable on plane_worker_placements;
+create trigger plane_worker_placements_immutable before update or delete on plane_worker_placements
+  for each row execute function plane_worker_placements_guard();
+
 create table if not exists plane_cell_resources (
   cell_id text primary key,
   sampled_at timestamptz not null,
@@ -1314,6 +1420,46 @@ do $$ begin
   end if;
 end $$;
 create index if not exists plane_hostnames_container on plane_hostnames(container_id) where container_id is not null;
+
+-- Hostname release tombstones (docs/security/domain-lifecycle.md). A cell
+-- keeps serving its last accepted snapshot until it pulls the next one or
+-- the snapshot expires (24 h protocol maximum), so deleting a hostname row
+-- does not instantly remove the route everywhere. Every release of a
+-- VERIFIED (routable) claim — explicit detach, worker/container/team/cell
+-- deletion through ON DELETE CASCADE alike — is recorded here by trigger,
+-- and claimHostname refuses a directly-routable re-claim by a different team
+-- until the cooldown has passed. Claims that must prove DNS control first
+-- (CUSTOM/PENDING) are not held back. `team_id` on the claim row is the
+-- owning team at claim time; it is what survives a cascade, when the owner
+-- row itself is already gone.
+alter table plane_hostnames add column if not exists team_id text;
+update plane_hostnames h set team_id = w.team_id
+  from plane_workers w
+ where h.team_id is null and h.worker_id = w.id;
+update plane_hostnames h set team_id = ct.team_id
+  from plane_containers ct
+ where h.team_id is null and h.container_id = ct.container_id;
+create table if not exists plane_hostname_releases (
+  hostname text primary key,
+  team_id text,
+  kind text not null,
+  released_at timestamptz not null default now()
+);
+create or replace function plane_hostnames_record_release() returns trigger
+language plpgsql as $$
+begin
+  if old.status = 'VERIFIED' then
+    insert into plane_hostname_releases (hostname, team_id, kind, released_at)
+    values (old.hostname, old.team_id, old.kind, now())
+    on conflict (hostname) do update
+      set team_id = excluded.team_id, kind = excluded.kind, released_at = excluded.released_at;
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists plane_hostnames_release on plane_hostnames;
+create trigger plane_hostnames_release after delete on plane_hostnames
+  for each row execute function plane_hostnames_record_release();
 -- Private registry pull credentials (containers-unified-design §7). Team
 -- owned; `credential_ref` (`rc_<24 hex>`) is the cell-global key render-inputs
 -- publishes under `containerRegistry`, and the value containers name in
@@ -1334,9 +1480,9 @@ create table if not exists plane_registry_credentials (
   unique (team_id, name)
 );
 
--- Standalone container runtime state as the cell's vrt-container-runner
+-- Standalone container runtime state as the cell's of-container-runner
 -- reports it (design §4.7: runner status.json -> cell-controller ->
--- POST /api/internal/clusters/:id/vrt/containers/status). Observational only:
+-- POST /api/internal/clusters/:id/of/containers/status). Observational only:
 -- every push is a full snapshot of the cell, so rows absent from the latest
 -- push are dropped. `observed_at` orders pushes (an older one is ignored).
 create table if not exists plane_cell_container_status (

@@ -7,7 +7,7 @@
  * fall back to lexicographic comparison of the complete segment, numbered
  * segments sort before unnumbered ones, and parent paths sort before their
  * children. Keep this in lockstep with `compare_migration_paths` in the
- * runtime (`vrt-local/src/project_cfg.rs`).
+ * runtime (`of-local/src/project_cfg.rs`).
  */
 
 type LeadingMigrationNumber = {

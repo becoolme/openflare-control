@@ -186,7 +186,7 @@ describe('apiPutGitInstallation', () => {
     fetchMock.mockRejectedValue({
       statusCode: 400,
       data: {
-        error: { message: 'Invalid request: privateKeySecretRef', code: 'VRT_BAD_REQUEST' },
+        error: { message: 'Invalid request: privateKeySecretRef', code: 'OF_BAD_REQUEST' },
       },
     })
     await expect(
@@ -194,7 +194,7 @@ describe('apiPutGitInstallation', () => {
     ).rejects.toMatchObject({
       status: 400,
       message: 'Invalid request: privateKeySecretRef',
-      code: 'VRT_BAD_REQUEST',
+      code: 'OF_BAD_REQUEST',
     })
   })
 })
@@ -256,10 +256,10 @@ describe('GitInstallations', () => {
     expect(errored.get('[role="alert"]').text()).toBe('database unavailable')
     const coded = mountManager({
       error: 'database unavailable',
-      errorCode: 'VRT_GITHUB_INSTALLATION_INACTIVE',
+      errorCode: 'OF_GITHUB_INSTALLATION_INACTIVE',
     })
     expect(coded.get('[role="alert"]').text()).toContain('database unavailable')
-    expect(coded.get('[role="alert"] span.mono').text()).toBe('VRT_GITHUB_INSTALLATION_INACTIVE')
+    expect(coded.get('[role="alert"] span.mono').text()).toBe('OF_GITHUB_INSTALLATION_INACTIVE')
   })
 
   it('renders the registration form with external references only and emits input/save/cancel', async () => {
@@ -316,9 +316,9 @@ describe('GitInstallations', () => {
     const coded = mountManager({
       dialogOpen: true,
       formError: 'Invalid request: appId',
-      formErrorCode: 'VRT_BAD_REQUEST',
+      formErrorCode: 'OF_BAD_REQUEST',
     })
-    expect(coded.get('form [role="alert"] span.mono').text()).toBe('VRT_BAD_REQUEST')
+    expect(coded.get('form [role="alert"] span.mono').text()).toBe('OF_BAD_REQUEST')
   })
 })
 

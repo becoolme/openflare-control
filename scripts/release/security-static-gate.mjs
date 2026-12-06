@@ -46,7 +46,7 @@ const requiredTokens = [
       'MASTER_ONLY_SEGMENTS',
       'revoked_at is null',
       'expires_at>now()',
-      'VRT_API_KEY_MASTER_ONLY',
+      'OF_API_KEY_MASTER_ONLY',
     ],
   },
   {
@@ -71,8 +71,30 @@ const requiredTokens = [
       'plane_cell_tokens',
       'plane_edge_tokens',
       'Invalid backup token',
-      'VRT_CELL_MISMATCH',
+      'OF_CELL_MISMATCH',
       'timingSafeEqual',
+    ],
+  },
+  {
+    file: 'apps/plane/src/routes.ts',
+    why: 'cell meter ingest cannot attribute usage to workers outside the reporting cell placement history',
+    tokens: [
+      'plane_worker_placements',
+      'ownedMeterWorkers',
+      'METER_PLACEMENT_SKEW_MS',
+      'accepted: entries.length',
+      'rejected',
+    ],
+  },
+  {
+    file: 'apps/plane/src/schema.sql',
+    why: 'worker placement ownership history is durable, trigger-maintained, and append-only',
+    tokens: [
+      'create table if not exists plane_worker_placements',
+      'plane_worker_placements_track',
+      'plane_worker_placements_guard',
+      'plane_workers_placement_insert',
+      'plane_workers_placement_delete',
     ],
   },
   {
@@ -82,10 +104,21 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/githubWebhook.ts',
-    why: 'public webhook ingress is fixed-path, HMAC-authenticated, and bounded',
+    why: 'public webhook ingress is fixed-path, bounded, and authenticates the raw body before parsing',
     tokens: [
       'MAX_WEBHOOK_BODY',
+      'readBody(c, MAX_WEBHOOK_BODY)',
+      'provider.verifyWebhookSignature(secret, delivery)',
+      '_SIGNATURE_INVALID',
       'isValidGitHubSignature',
+    ],
+  },
+  {
+    file: 'apps/plane/src/gitProviders/github.ts',
+    why: 'GitHub webhooks are HMAC-SHA256 verified over the raw body with a constant-time compare',
+    tokens: [
+      'isValidGitHubSignature',
+      "createHmac('sha256', secret).update(rawBody)",
       'timingSafeEqual',
       'x-hub-signature-256',
     ],
@@ -93,20 +126,12 @@ const requiredTokens = [
   {
     file: 'apps/plane/src/admin/config.ts',
     why: 'worker env writes cannot amplify render-inputs or database memory without a namespace budget',
-    tokens: [
-      'VRT_MAX_WORKER_ENV_ENTRIES',
-      'VRT_MAX_WORKER_ENV_VALUE_BYTES',
-      'assertWorkerEnvBudget',
-    ],
+    tokens: ['OF_MAX_WORKER_ENV_ENTRIES', 'OF_MAX_WORKER_ENV_VALUE_BYTES', 'assertWorkerEnvBudget'],
   },
   {
     file: 'apps/plane/src/admin/workers.ts',
     why: 'version deployment validates the complete worker env namespace before activation',
-    tokens: [
-      'VRT_MAX_WORKER_ENV_ENTRIES',
-      'VRT_MAX_WORKER_ENV_VALUE_BYTES',
-      'VRT_WORKER_ENV_LIMIT',
-    ],
+    tokens: ['OF_MAX_WORKER_ENV_ENTRIES', 'OF_MAX_WORKER_ENV_VALUE_BYTES', 'OF_WORKER_ENV_LIMIT'],
   },
   {
     file: 'apps/plane/src/mcp/server.ts',

@@ -100,7 +100,7 @@ describe('useWorkerGitDeploy availability handling', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     installations.mockResolvedValue({ installations: [] })
-    binding.mockRejectedValue(new ApiError(404, 'missing', 'VRT_GIT_BINDING_NOT_FOUND'))
+    binding.mockRejectedValue(new ApiError(404, 'missing', 'OF_GIT_BINDING_NOT_FOUND'))
     jobs.mockResolvedValue({ jobs: [] })
   })
 
@@ -145,7 +145,7 @@ describe('useWorkerGitDeploy polling', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     installations.mockResolvedValue({ installations: [] })
-    binding.mockRejectedValue(new ApiError(404, 'missing', 'VRT_GIT_BINDING_NOT_FOUND'))
+    binding.mockRejectedValue(new ApiError(404, 'missing', 'OF_GIT_BINDING_NOT_FOUND'))
     jobs.mockResolvedValue({ jobs: [] })
   })
 

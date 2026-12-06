@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   type AdminDeps,
   databaseId,
@@ -16,7 +16,7 @@ import {
   withAdvisoryLocks,
 } from '../context.js'
 import { filterOpsForApiKey } from '../apiKeys.js'
-import { enqueueVrtSqlDrop } from './vrtSqlDrop.js'
+import { enqueueOfSqlDrop } from './ofSqlDrop.js'
 import { orderD1MigrationRows } from './d1MigrationOrder.js'
 
 // Submission order is significant: reordering the same migrations is a different op.
@@ -98,7 +98,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         where team_id=$1 and cluster_id=$2 and name=$3`,
       [body.teamId, cell, body.name]
     )
-    if (!raced) throw new VrtControlError(409, 'D1 database id collision; retry create')
+    if (!raced) throw new OfControlError(409, 'D1 database id collision; retry create')
     return c.json({ data: { database: raced } }, 200)
   })
 
@@ -108,7 +108,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       'select * from plane_d1_databases where database_id=$1 and cluster_id=$2',
       [parse(databaseId, c.req.param('databaseId')), c.req.param('cellId')]
     )
-    if (!database) throw new VrtControlError(404, 'D1 database not found')
+    if (!database) throw new OfControlError(404, 'D1 database not found')
     return c.json({ data: { database } })
   })
 
@@ -121,7 +121,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
         [id, cell]
       )
-      if (!database) throw new VrtControlError(404, 'D1 database not found')
+      if (!database) throw new OfControlError(404, 'D1 database not found')
       const [referenced] = await rows(
         lockClient,
         `select 1
@@ -136,8 +136,8 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         limit 1`,
         [cell, id]
       )
-      if (referenced) throw new VrtControlError(409, 'D1 database is referenced by a version')
-      const op = await enqueueVrtSqlDrop(
+      if (referenced) throw new OfControlError(409, 'D1 database is referenced by a version')
+      const op = await enqueueOfSqlDrop(
         deps,
         cell,
         {
@@ -209,7 +209,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const names = new Set<string>()
     for (const migration of body.migrations) {
       if (names.has(migration.name)) {
-        throw new VrtControlError(400, `duplicate migration name '${migration.name}'`)
+        throw new OfControlError(400, `duplicate migration name '${migration.name}'`)
       }
       names.add(migration.name)
     }
@@ -232,7 +232,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
           where database_id=$1 and cluster_id=$2 for update`,
         [id, cellId]
       )
-      if (database.rowCount === 0) throw new VrtControlError(404, 'D1 database not found')
+      if (database.rowCount === 0) throw new OfControlError(404, 'D1 database not found')
       const requestedNames = body.migrations.map((migration) => migration.name)
       const appliedRows = await client.query(
         `select name from plane_d1_migrations
@@ -260,7 +260,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         if (existing) {
           const same = migrationSetDigest(id, migrationsPayload(existing.payload)) === digest
           if (!same) {
-            throw new VrtControlError(
+            throw new OfControlError(
               409,
               'another migration set is already being applied to this database'
             )
@@ -303,7 +303,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         200
       )
     }
-    if (!outcome) throw new VrtControlError(500, 'D1 migration dispatch missing')
+    if (!outcome) throw new OfControlError(500, 'D1 migration dispatch missing')
     return c.json(
       {
         data: {
@@ -437,7 +437,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
          from plane_d1_databases where database_id=$1 and cluster_id=$2`,
       [id, cell]
     )
-    if (!database) throw new VrtControlError(404, 'D1 database not found')
+    if (!database) throw new OfControlError(404, 'D1 database not found')
     const promotions = await rows(
       deps,
       `select id, seq, database_id, kind, status, result, error, created_at
@@ -487,7 +487,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     if ((body.expectedEpoch === undefined) !== (body.expectedLsn === undefined)) {
-      throw new VrtControlError(400, 'expectedEpoch and expectedLsn must be supplied together')
+      throw new OfControlError(400, 'expectedEpoch and expectedLsn must be supplied together')
     }
     const [pending] = await rows(
       deps,
@@ -495,7 +495,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         where cell_id=$1 and database_id=$2 and status='PENDING' limit 1`,
       [c.req.param('cellId'), id]
     )
-    if (pending) throw new VrtControlError(409, 'VRT_D1_OPS_PENDING')
+    if (pending) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
     const opId = randomUUID()
     const payload: Record<string, unknown> = {}
     if (body.expectedEpoch !== undefined) payload.expectedEpoch = body.expectedEpoch
@@ -527,7 +527,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     if ((body.atMs === undefined) === (body.bookmark === undefined)) {
-      throw new VrtControlError(400, 'provide exactly one of atMs or bookmark')
+      throw new OfControlError(400, 'provide exactly one of atMs or bookmark')
     }
     // A restore discards every commit after the target: never let it race other pending
     // work on the database (migrations in flight would be silently undone or half-applied).
@@ -537,7 +537,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         where cell_id=$1 and database_id=$2 and status='PENDING' limit 1`,
       [c.req.param('cellId'), id]
     )
-    if (pending) throw new VrtControlError(409, 'VRT_D1_OPS_PENDING')
+    if (pending) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
     const opId = randomUUID()
     const payload: Record<string, unknown> = {}
     if (body.atMs !== undefined) payload.atMs = body.atMs
@@ -554,11 +554,24 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/ops', async (c) => {
     const list = await rows(
       deps,
-      `select id, seq, database_id, kind, status, result, error, expires_at, created_at
+      `select id, seq, database_id, kind, status, result, error, payload, expires_at, created_at
          from plane_d1_ops where cell_id=$1 and database_id=$2 order by seq desc limit 100`,
       [c.req.param('cellId'), parse(databaseId, c.req.param('databaseId'))]
     )
-    return c.json({ data: { ops: filterOpsForApiKey(c, 'd1', list).map(mapOp) } })
+    return c.json({
+      data: {
+        ops: filterOpsForApiKey(c, 'd1', list).map((op) => {
+          const mapped = mapOp(op)
+          // TIME_TRAVEL payloads are server-validated target metadata (zod-strict
+          // `atMs`/`bookmark`/`dryRun` at enqueue — never user data), and the target
+          // is what makes the restore history legible for pending/failed ops that
+          // have no outcome yet. Other kinds stay server-side: EXECUTE and
+          // MIGRATIONS_APPLY payloads carry user SQL.
+          if (op.kind === 'TIME_TRAVEL') return { ...mapped, payload: op.payload ?? null }
+          return mapped
+        }),
+      },
+    })
   })
 }
 
@@ -568,5 +581,5 @@ async function requireDatabase(deps: AdminDeps, cell: string, id: string): Promi
     'select 1 from plane_d1_databases where database_id=$1 and cluster_id=$2',
     [id, cell]
   )
-  if (!row) throw new VrtControlError(404, 'D1 database not found')
+  if (!row) throw new OfControlError(404, 'D1 database not found')
 }

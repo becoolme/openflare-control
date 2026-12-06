@@ -567,6 +567,8 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(binding.body.data.binding.workerId).toBe(workerId)
     expect(binding.body.data.binding.repository).toBe('OpenFlare-Test/repo-one')
     expect(binding.body.data.binding.rootDirectory).toBe('apps/worker')
+    // Omitted provider is the legacy GitHub shape.
+    expect(binding.body.data.binding.provider).toBe('github')
 
     const got = await api('GET', `${scoped}/binding`)
     expect(got.status).toBe(200)
@@ -667,7 +669,7 @@ maybe('GitHub git-deploy plane foundation', () => {
         ...override,
       })
       expect(rejected.status).toBe(409)
-      expect(rejected.body.error.code).toBe('VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
+      expect(rejected.body.error.code).toBe('OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
       expect(rejected.body.error.message).toBe(
         'GitHub App credential tuple conflicts with another active installation'
       )
@@ -715,7 +717,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       status: 'ACTIVE',
     })
     expect(reactivated.status).toBe(409)
-    expect(reactivated.body.error.code).toBe('VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
+    expect(reactivated.body.error.code).toBe('OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
     const unchanged = await api('GET', `/api/v1/git-deploy/installations/${second}`)
     expect(unchanged.body.data.installation.status).toBe('REMOVED')
 
@@ -755,7 +757,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     // back would split the fleet and is rejected.
     const diverged = await api('PUT', `/api/v1/git-deploy/installations/${first}`, base)
     expect(diverged.status).toBe(409)
-    expect(diverged.body.error.code).toBe('VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
+    expect(diverged.body.error.code).toBe('OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
   })
 
   it('serializes concurrent conflicting activations to exactly one winner', async () => {
@@ -776,7 +778,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     ])
     expect([a.status, b.status].sort((x, y) => x - y)).toEqual([201, 409])
     const loser = a.status === 409 ? a : b
-    expect(loser.body.error.code).toBe('VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
+    expect(loser.body.error.code).toBe('OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
 
     const listed = await api('GET', '/api/v1/git-deploy/installations')
     expect(listed.body.data.installations).toHaveLength(1)
@@ -812,7 +814,7 @@ maybe('GitHub git-deploy plane foundation', () => {
 
       const rejected = await activation
       expect(rejected.status).toBe(409)
-      expect(rejected.body.error.code).toBe('VRT_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
+      expect(rejected.body.error.code).toBe('OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT')
     } finally {
       seed.release()
     }
@@ -849,7 +851,7 @@ maybe('GitHub git-deploy plane foundation', () => {
 
     const disabled = await webhook(payload, { target: noWebhookSecretApp })
     expect(disabled.status).toBe(503)
-    expect(disabled.body.error.code).toBe('VRT_GITHUB_WEBHOOK_NOT_CONFIGURED')
+    expect(disabled.body.error.code).toBe('OF_GITHUB_WEBHOOK_NOT_CONFIGURED')
   })
 
   it('enqueues a bound push and returns replayed delivery ids idempotently', async () => {
@@ -896,6 +898,12 @@ maybe('GitHub git-deploy plane foundation', () => {
     })
     expect(await jobsFor(fixture.workerId)).toHaveLength(1)
     expect(await receiptOutcome(delivery)).toBe('ENQUEUED')
+    const providers = await pool.query(
+      `select (select provider from plane_git_webhook_deliveries where delivery_id=$1) as receipt,
+              (select provider from plane_git_deployments where deployment_id=$2) as deployment`,
+      [delivery, deploymentId]
+    )
+    expect(providers.rows[0]).toEqual({ receipt: 'github', deployment: 'github' })
 
     const list = await api('GET', `${scopedPath(fixture)}/jobs`)
     expect(list.status).toBe(200)
@@ -904,6 +912,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(detail.status).toBe(200)
     expect(detail.body.data.job).toMatchObject({
       deploymentId,
+      provider: 'github',
       status: 'QUEUED',
       commitSha: sha,
       repository: `${fixture.owner}/${fixture.repo}`,
@@ -1186,7 +1195,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       state: 'VERIFYING',
     })
     expect(fenceBypass.status).toBe(409)
-    expect(fenceBypass.body.error.code).toBe('VRT_GIT_DEPLOYMENT_INVALID_TRANSITION')
+    expect(fenceBypass.body.error.code).toBe('OF_GIT_DEPLOYMENT_INVALID_TRANSITION')
 
     // Completion is impossible before VERIFYING at all.
     const digest = artifactDigest()
@@ -1197,7 +1206,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       planeRevision: 1,
     })
     expect(unfenced.status).toBe(409)
-    expect(unfenced.body.error.code).toBe('VRT_GIT_DEPLOYMENT_INVALID_TRANSITION')
+    expect(unfenced.body.error.code).toBe('OF_GIT_DEPLOYMENT_INVALID_TRANSITION')
 
     // Defense in depth: even if a row ever reached VERIFYING without
     // coordinates, completion must not fabricate them.
@@ -1210,7 +1219,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       { runnerId: 'runner-a', versionId: 'fabricated', artifactDigest: digest, planeRevision: 1 }
     )
     expect(coordinateless.status).toBe(409)
-    expect(coordinateless.body.error.code).toBe('VRT_GIT_DEPLOYMENT_NOT_DEPLOYED')
+    expect(coordinateless.body.error.code).toBe('OF_GIT_DEPLOYMENT_NOT_DEPLOYED')
     await pool.query(`update plane_git_deployments set status='DEPLOYING' where deployment_id=$1`, [
       deploymentId,
     ])
@@ -1373,13 +1382,13 @@ maybe('GitHub git-deploy plane foundation', () => {
       { runnerId: 'runner-a' }
     )
     expect(expiredHeartbeat.status).toBe(409)
-    expect(expiredHeartbeat.body.error.code).toBe('VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+    expect(expiredHeartbeat.body.error.code).toBe('OF_GIT_DEPLOYMENT_LEASE_EXPIRED')
     const expiredState = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/state`, {
       runnerId: 'runner-a',
       state: 'UPLOADING',
     })
     expect(expiredState.status).toBe(409)
-    expect(expiredState.body.error.code).toBe('VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+    expect(expiredState.body.error.code).toBe('OF_GIT_DEPLOYMENT_LEASE_EXPIRED')
   })
 
   it('reclaims an expired local-phase lease exactly once under concurrent claims', async () => {
@@ -1423,7 +1432,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       state: 'BUILDING',
     })
     expect(staleOwner.status).toBe(409)
-    expect(staleOwner.body.error.code).toBe('VRT_GIT_DEPLOYMENT_RUNNER_MISMATCH')
+    expect(staleOwner.body.error.code).toBe('OF_GIT_DEPLOYMENT_RUNNER_MISMATCH')
   })
 
   it('fails expired externally visible attempts instead of re-executing them', async () => {
@@ -1458,7 +1467,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       }
     )
     expect(lateComplete.status).toBe(409)
-    expect(lateComplete.body.error.code).toBe('VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+    expect(lateComplete.body.error.code).toBe('OF_GIT_DEPLOYMENT_LEASE_EXPIRED')
 
     const claim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
       runnerId: 'runner-b',
@@ -1540,7 +1549,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     const fixture = await createFixture()
     const missing = await api('POST', `${scopedPath(fixture)}/redeploy`)
     expect(missing.status).toBe(409)
-    expect(missing.body.error.code).toBe('VRT_GIT_REDEPLOY_COMMIT_UNKNOWN')
+    expect(missing.body.error.code).toBe('OF_GIT_REDEPLOY_COMMIT_UNKNOWN')
     const emptyBinding = await api('GET', `${scopedPath(fixture)}/binding`)
     expect(emptyBinding.body.data.binding.latestDeploymentId).toBeNull()
     expect(emptyBinding.body.data.binding.latestCommitSha).toBeNull()
@@ -1611,7 +1620,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(disabled.status).toBe(200)
     const disabledRedeploy = await api('POST', `${scopedPath(fixture)}/redeploy`)
     expect(disabledRedeploy.status).toBe(409)
-    expect(disabledRedeploy.body.error.code).toBe('VRT_GIT_BINDING_DISABLED')
+    expect(disabledRedeploy.body.error.code).toBe('OF_GIT_BINDING_DISABLED')
 
     const moved = await api('PUT', `${scopedPath(fixture)}/binding`, {
       installationId: fixture.installationId,
@@ -1622,7 +1631,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(moved.status).toBe(200)
     const unknown = await api('POST', `${scopedPath(fixture)}/redeploy`)
     expect(unknown.status).toBe(409)
-    expect(unknown.body.error.code).toBe('VRT_GIT_REDEPLOY_COMMIT_UNKNOWN')
+    expect(unknown.body.error.code).toBe('OF_GIT_REDEPLOY_COMMIT_UNKNOWN')
   })
 
   it('allows disconnect while the installation is suspended but rejects other mutations', async () => {
@@ -1659,7 +1668,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       status: 'ACTIVE',
     })
     expect(reactivatedBinding.status).toBe(409)
-    expect(reactivatedBinding.body.error.code).toBe('VRT_GITHUB_INSTALLATION_INACTIVE')
+    expect(reactivatedBinding.body.error.code).toBe('OF_GITHUB_INSTALLATION_INACTIVE')
 
     const mutated = await api('PUT', `${scopedPath(fixture)}/binding`, {
       installationId: fixture.installationId,
@@ -1668,7 +1677,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       rootDirectory: 'apps/other',
     })
     expect(mutated.status).toBe(409)
-    expect(mutated.body.error.code).toBe('VRT_GITHUB_INSTALLATION_INACTIVE')
+    expect(mutated.body.error.code).toBe('OF_GITHUB_INSTALLATION_INACTIVE')
   })
 
   it('serializes concurrent operator redeploys to one queued winner', async () => {
@@ -1716,7 +1725,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(claim.body.data.job).toBeNull()
     const repeated = await api('POST', `${scopedPath(fixture)}/jobs/${deploymentId}/cancel`)
     expect(repeated.status).toBe(409)
-    expect(repeated.body.error.code).toBe('VRT_GIT_DEPLOYMENT_TERMINAL')
+    expect(repeated.body.error.code).toBe('OF_GIT_DEPLOYMENT_TERMINAL')
     const failed = await api('POST', `/api/internal/git-deploy/jobs/${deploymentId}/fail`, {
       runnerId: 'runner-a',
       errorCode: 'TOO_LATE',
@@ -1772,7 +1781,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       errorCode: 'CANCELED',
     })
     expect(unrequested.status).toBe(409)
-    expect(unrequested.body.error.code).toBe('VRT_GIT_DEPLOYMENT_CANCEL_NOT_REQUESTED')
+    expect(unrequested.body.error.code).toBe('OF_GIT_DEPLOYMENT_CANCEL_NOT_REQUESTED')
     const failed = await api('POST', `/api/internal/git-deploy/jobs/${otherId}/fail`, {
       runnerId: 'runner-b',
       errorCode: 'BUILD_FAILED',
@@ -1851,7 +1860,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       { authorization: 'Bearer wrong', 'content-type': 'application/json' }
     )
     expect(wrong.status).toBe(401)
-    expect(wrong.body.error.code).toBe('VRT_GIT_RUNNER_UNAUTHORIZED')
+    expect(wrong.body.error.code).toBe('OF_GIT_RUNNER_UNAUTHORIZED')
 
     // The scoped credential reaches only the runner queue, never management APIs.
     const runnerClaim = await api('POST', '/api/internal/git-deploy/jobs/claim', {
@@ -1877,7 +1886,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       json
     )
     expect(adminAsRunner.status).toBe(401)
-    expect(adminAsRunner.body.error.code).toBe('VRT_GIT_RUNNER_UNAUTHORIZED')
+    expect(adminAsRunner.body.error.code).toBe('OF_GIT_RUNNER_UNAUTHORIZED')
     const adminManagement = await api('GET', '/api/v1/git-deploy/installations')
     expect(adminManagement.status).toBe(200)
 

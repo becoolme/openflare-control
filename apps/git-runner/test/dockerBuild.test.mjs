@@ -55,6 +55,7 @@ test('docker run construction enforces isolation, network, resource, log, and mo
     '--log-opt=max-size=8m',
     '--log-opt=max-file=1',
     '--stop-timeout=5',
+    '--user=1000:1000',
     `--network=${spec.networkName}`,
     '--entrypoint=/bin/sh',
   ]) {
@@ -92,6 +93,142 @@ test('docker run construction enforces isolation, network, resource, log, and mo
   assert.equal(networkArgs.includes('--internal'), true)
   assert.equal(networkArgs.at(-1), spec.networkName)
   assert.equal(networkArgs.join(' ').includes('compose'), false)
+})
+
+test('build container always runs as an explicit unprivileged uid:gid with no privilege escalation', () => {
+  const args = dockerRunArguments(specFixture())
+  const image = args.indexOf('openflare-git-builder:test')
+  assert.ok(image > 0)
+  const dockerFlags = args.slice(0, image)
+  // Exactly one --user, before the image so Docker (not the build shell) applies it.
+  assert.deepEqual(
+    dockerFlags.filter((arg) => arg.startsWith('--user')),
+    ['--user=1000:1000']
+  )
+  for (const flag of ['--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only']) {
+    assert.equal(dockerFlags.includes(flag), true, `missing ${flag}`)
+  }
+  assert.equal(
+    dockerFlags.some((arg) => /^--pids-limit=[1-9][0-9]*$/.test(arg)),
+    true
+  )
+  assert.equal(
+    dockerFlags.some((arg) => arg === '--privileged' || arg.startsWith('--cap-add')),
+    false
+  )
+  // HOME=/tmp must stay writable for a non-root uid on the read-only rootfs.
+  assert.equal(
+    dockerFlags.some((arg) => arg.startsWith('--tmpfs=/tmp:') && arg.includes('mode=1777')),
+    true
+  )
+
+  for (const user of [null, undefined, '', 'root', '1000', 'node:node', '0:0:0', '-1:0', '1000:']) {
+    assert.throws(
+      () =>
+        createDockerBuildSpec(
+          {
+            image: 'openflare-git-builder:test',
+            resources: { ...resources, user: /** @type {string} */ (user) },
+          },
+          {
+            job: testJob(),
+            repoDir: '/tmp/ofgit-job/repo',
+            artifactDir: '/tmp/ofgit-job/artifact',
+          }
+        ),
+      /resource constraints are invalid/,
+      `user ${String(user)} must be rejected`
+    )
+  }
+  const regressed = specFixture()
+  regressed.resources = { ...regressed.resources, user: /** @type {any} */ (null) }
+  assert.throws(() => dockerRunArguments(regressed), /explicit numeric uid:gid/)
+})
+
+test('untrusted job values reach docker only as discrete argv entries, never as flags', () => {
+  const hostile = testJob({
+    installCommand: '--privileged --user=0 $(id) ; `id`',
+    buildCommand: "--cap-add=ALL' --network=host",
+  })
+  const spec = createDockerBuildSpec(
+    { image: 'openflare-git-builder:test', resources },
+    { job: hostile, repoDir: '/tmp/ofgit-job/repo', artifactDir: '/tmp/ofgit-job/artifact' }
+  )
+  const args = dockerRunArguments(spec)
+  const image = args.indexOf('openflare-git-builder:test')
+  // Everything the repository binding controls sits in the single script
+  // argument after `-lc`; nothing before the image comes from the job.
+  assert.deepEqual(args.slice(image + 1, image + 2), ['-lc'])
+  assert.equal(args.length, image + 3)
+  assert.equal(args.at(-1), spec.script)
+  assert.match(spec.script, /--privileged --user=0/)
+  const dockerFlags = args.slice(0, image)
+  assert.equal(
+    dockerFlags.some(
+      (arg) =>
+        arg.includes('--privileged') ||
+        arg.includes('--cap-add') ||
+        arg.includes('network=host') ||
+        arg.includes('$(id)')
+    ),
+    false
+  )
+  assert.deepEqual(
+    dockerFlags.filter((arg) => arg.startsWith('--user')),
+    ['--user=1000:1000']
+  )
+})
+
+test('executor hands both bind-mount sources to the build uid before docker run', async () => {
+  /** @type {string[]} */
+  const order = []
+  const runner = fakeDockerRunner({ onRun: () => order.push('run') })
+  const executor = new DockerBuildExecutor({
+    processRunner: runner,
+    image: 'openflare-git-builder:test',
+    resources: { ...resources, user: '1234:5678' },
+    redactor: new Redactor(),
+    chown: async (path, uid, gid) => {
+      order.push(`chown ${path} ${uid}:${gid}`)
+    },
+  })
+  await executor.execute({
+    job: testJob(),
+    repoDir: '/tmp/ofgit-job/repo',
+    artifactDir: '/tmp/ofgit-job/artifact',
+  })
+  assert.deepEqual(order, [
+    'chown /tmp/ofgit-job/repo 1234:5678',
+    'chown /tmp/ofgit-job/artifact 1234:5678',
+    'run',
+  ])
+  const runCall = runner.calls.find((call) => call.args[0] === 'run')
+  assert.ok(runCall?.args.includes('--user=1234:5678'))
+})
+
+test('a workspace that cannot be handed to the build uid fails before any container starts', async () => {
+  const runner = fakeDockerRunner()
+  const executor = new DockerBuildExecutor({
+    processRunner: runner,
+    image: 'openflare-git-builder:test',
+    resources,
+    redactor: new Redactor(),
+    chown: async () => {
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+    },
+  })
+  await assert.rejects(
+    executor.execute({
+      job: testJob(),
+      repoDir: '/tmp/ofgit-job/repo',
+      artifactDir: '/tmp/ofgit-job/artifact',
+    }),
+    (error) =>
+      error instanceof Error &&
+      /** @type {any} */ (error).code === 'BUILD_INFRASTRUCTURE_FAILED' &&
+      /GIT_BUILDER_USER/.test(error.message)
+  )
+  assert.equal(runner.calls.length, 0)
 })
 
 test('boundary assertion rejects credential env and forbidden trusted-host mounts', () => {
@@ -155,6 +292,7 @@ function executorWith(processRunner, redactor = new Redactor()) {
     resources,
     redactor,
     hostEnv: { PATH: '/usr/bin', PLANE_ADMIN_TOKEN: 'must-not-inherit' },
+    chown: async () => {},
   })
 }
 

@@ -229,7 +229,7 @@ async function getOptions(kind: CatalogType): Promise<BindingOption[]> {
       .filter(
         (w) =>
           w.workerId !== props.workerId &&
-          w.runtime === 'VRT' &&
+          w.runtime === 'OF' &&
           w.status === 'ACTIVE' &&
           w.activeVersionId
       )

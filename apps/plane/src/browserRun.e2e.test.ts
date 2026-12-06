@@ -251,7 +251,7 @@ maybe('browser-run management API', () => {
     })
     expect(String(op.payload.token).length).toBeGreaterThanOrEqual(32)
 
-    const ack = await app.request(`/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const ack = await app.request(`/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       method: 'POST',
       headers: json,
       body: JSON.stringify({
@@ -330,13 +330,13 @@ maybe('browser-run management API', () => {
       [BROWSER_RUN_ARTIFACT_CONTENT_TYPE_HEADER]: 'image/png',
     }
     const upload = await app.request(
-      `/api/internal/clusters/${cell}/vrt/browser-run-artifacts/${opId}`,
+      `/api/internal/clusters/${cell}/of/browser-run-artifacts/${opId}`,
       { method: 'PUT', headers: uploadHeaders, body: bytes }
     )
     expect(upload.status, await upload.text()).toBe(200)
 
     const badDigestUpload = await app.request(
-      `/api/internal/clusters/${cell}/vrt/browser-run-artifacts/${opId}`,
+      `/api/internal/clusters/${cell}/of/browser-run-artifacts/${opId}`,
       {
         method: 'PUT',
         headers: { ...uploadHeaders, [BROWSER_RUN_ARTIFACT_SHA256_HEADER]: '0'.repeat(64) },
@@ -354,7 +354,7 @@ maybe('browser-run management API', () => {
       bodySha256: digest,
       bodyRef: { kind: 'plane-browser-run-artifact', opId },
     }
-    const ack = await app.request(`/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const ack = await app.request(`/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       method: 'POST',
       headers: json,
       body: JSON.stringify({ acks: [{ seq: Number(op.seq), status: 'DONE', result: reference }] }),

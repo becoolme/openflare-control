@@ -3,9 +3,9 @@
 ## Layers
 
 ```
-tenant request ─▶ Traefik ─▶ vrt-host (per cell pod)
+tenant request ─▶ Traefik ─▶ of-host (per cell pod)
                                 │  workerd processes, one per tenant
-                                │  vrt-provider sidecar (KV/R2/queues/rate limits)
+                                │  of-provider sidecar (KV/R2/queues/rate limits)
                                 └─ cell-controller: pulls signed desired, ACKs
                                         ▲
                                         │ HTTPS + scoped bearer token
@@ -27,7 +27,7 @@ accepted snapshot until it expires (24 h protocol maximum).
   machine (`recordDesiredAck`, `latestDesiredEnvelope`), diagnostics.
 - `computeDesired` / `snapshotSigner` / `canonicalSnapshot`: the desired
   document and the exact bytes a cell verifies.
-- `vrtStorePort` / `bundleStorePort` / `domainTypes`: the persistence and
+- `ofStorePort` / `bundleStorePort` / `domainTypes`: the persistence and
   object-store contracts.
 - `storeConformance`: the cases any store must pass.
 

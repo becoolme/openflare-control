@@ -17,7 +17,7 @@ import { evaluateTargetAdmission } from './lib/admission.mjs'
 import { edgeModeState, normalizeEdgeMode, performEdgeModeSwitch } from './lib/edgeMode.mjs'
 import { performScaleZeroSwitch, scaleZeroState } from './lib/scaleZero.mjs'
 import { JobStore, jobSummary, serializeJob } from './lib/jobs.mjs'
-import { queryReleaseUpdate, UpdateCheckError } from './lib/registry.mjs'
+import { queryReleaseUpdate, RELEASE_EVIDENCE_GATE, UpdateCheckError } from './lib/registry.mjs'
 import { releaseNotesForUpdate } from './lib/releaseNotes.mjs'
 import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
 import { compareReleaseVersions, isVersionInChannel, versionTrack } from './lib/semver.mjs'
@@ -128,6 +128,16 @@ async function readLastCheck() {
   }
 }
 
+/** Only checks produced by the digest-evidence-gated discovery algorithm may
+ *  become offers. In particular, a last-check.json written by an older updater
+ *  during the mutable-tag-only window must disappear after the updater is
+ *  repaired/refreshed instead of continuing to offer a half-published release. */
+function usableLastCheck(storedCheck, channel) {
+  if (storedCheck?.evidenceGate !== RELEASE_EVIDENCE_GATE) return null
+  if ((storedCheck?.channel ?? 'stable') !== channel) return null
+  return storedCheck
+}
+
 async function writeLastCheck(check) {
   const tmp = `${lastCheckFile}.${process.pid}.tmp`
   const stored = { ...check, checkedAt: new Date().toISOString() }
@@ -231,10 +241,12 @@ async function statusPayload() {
   const channelState = await updateChannelState()
   const versionInfo = await currentVersionInfo(channelState.channel)
   const storedCheck = await readLastCheck()
-  // A check performed under another channel is stale discovery truth, not an
-  // offer. In particular a pre-switch stable check must never become an rc
-  // suggestion merely because the operator enabled the rc channel.
-  const lastCheck = (storedCheck?.channel ?? 'stable') === channelState.channel ? storedCheck : null
+  // A check performed under another channel or by pre-evidence discovery is
+  // stale discovery truth, not an offer. In particular a pre-switch stable
+  // check must never become an rc suggestion merely because the operator
+  // enabled the rc channel, and a legacy mutable-tag-only check must never
+  // survive the updater refresh that closes the release-visibility race.
+  const lastCheck = usableLastCheck(storedCheck, channelState.channel)
   const active = await store.active()
   const job = active ?? (await store.latest())
   let updateAvailable = false
@@ -545,7 +557,7 @@ const server = createServer(async (req, res) => {
       starting = true
       try {
         let target = typeof body.targetVersion === 'string' ? body.targetVersion : null
-        const previousCheck = await readLastCheck()
+        const previousCheck = usableLastCheck(await readLastCheck(), channelState.channel)
         if (!target) {
           target = previousCheck?.latestVersion ?? null
         }
@@ -566,10 +578,11 @@ const server = createServer(async (req, res) => {
         }
 
         // Do not trust a stale UI check for a mutating operation. Re-query the
-        // registry now: a normal upgrade may only start the newest complete
-        // release-train tag, and even the recovery resume (same-target retry
-        // of an interrupted convergence) still requires the target to be
-        // present on every published OpenFlare image.
+        // registry and release evidence now: a normal upgrade may only start
+        // the newest complete digest-backed release-train tag, and even the
+        // recovery resume (same-target retry of an interrupted convergence)
+        // still requires the target to be present on every published OpenFlare
+        // image.
         let queried
         try {
           queried = await queryReleaseUpdate({

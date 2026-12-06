@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { VrtControlError, type VrtCellCapabilities } from 'openflare-control'
+import { OfControlError, type OfCellCapabilities } from 'openflare-control'
 import { listLogs, logQuery } from './logs.js'
 import {
   type AdminDeps,
@@ -86,7 +86,7 @@ const newContainerId = () => 'ctr_' + randomBytes(10).toString('hex')
 const newDeploymentId = () => 'dep_' + randomBytes(10).toString('hex')
 const newVolumeId = () => 'vol_' + randomBytes(10).toString('hex')
 
-const notFound = () => new VrtControlError(404, 'Container not found', 'VRT_CONTAINER_NOT_FOUND')
+const notFound = () => new OfControlError(404, 'Container not found', 'OF_CONTAINER_NOT_FOUND')
 
 export function actorOf(c: Context): string {
   const member = c.get('member') as { login?: string } | undefined
@@ -127,8 +127,8 @@ export async function writeAudit(
  * without signing never publish, so the API enforces it directly. */
 async function assertCapability(db: Db, cell: string): Promise<void> {
   const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
-  if ((row?.capabilities as VrtCellCapabilities | null)?.standaloneContainers !== true)
-    throw new VrtControlError(
+  if ((row?.capabilities as OfCellCapabilities | null)?.standaloneContainers !== true)
+    throw new OfControlError(
       409,
       'Cell lacks capability: standaloneContainers',
       'standalone_containers_unsupported'
@@ -278,10 +278,10 @@ async function assertRoutedPortsKept(
   )
   const orphan = used.find((h) => !names.has(s(h.container_port)))
   if (orphan)
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       `Port '${s(orphan.container_port)}' is routed by ${s(orphan.hostname)}; remove the domain first`,
-      'VRT_CONTAINER_PORT_IN_USE'
+      'OF_CONTAINER_PORT_IN_USE'
     )
 }
 
@@ -417,19 +417,19 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const secrets = body.secrets ?? []
     const secretNames = secrets.map((x) => x.name)
     if (new Set(secretNames).size !== secretNames.length)
-      throw new VrtControlError(400, 'Invalid request: duplicate secret')
+      throw new OfControlError(400, 'Invalid request: duplicate secret')
     assertContainerSpec(spec, secretNames)
     const portNames = new Set(spec.ports.map((p) => p.name))
     const domains = (body.domains ?? []).map((d) => {
       if (!portNames.has(d.portName))
-        throw new VrtControlError(400, `Invalid request: domains.portName '${d.portName}'`)
+        throw new OfControlError(400, `Invalid request: domains.portName '${d.portName}'`)
       return { hostname: customHost(d.hostname), portName: d.portName }
     })
     let managed: string | null = null
     if (body.autoDomain === true) {
       managed = defaultHostnameFor(deps, body.name)
       if (!managed)
-        throw new VrtControlError(
+        throw new OfControlError(
           400,
           'autoDomain requires a configured default domain and a non-reserved name'
         )
@@ -455,10 +455,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             [workerId(team, body.name), cell]
           )
           if (worker)
-            throw new VrtControlError(
+            throw new OfControlError(
               409,
               `A worker named '${body.name}' already exists on this cell`,
-              'VRT_CONTAINER_EXISTS'
+              'OF_CONTAINER_EXISTS'
             )
           const env = await ensureEnvironment(client, team, project, environment)
           await assertEnvironmentNameFree(client, env.environmentId, body.name)
@@ -473,10 +473,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           } catch (error) {
             if (!isUniqueViolation(error)) throw error
             await client.query('rollback to savepoint ctr_insert')
-            throw new VrtControlError(
+            throw new OfControlError(
               409,
               `Container '${body.name}' already exists`,
-              'VRT_CONTAINER_EXISTS'
+              'OF_CONTAINER_EXISTS'
             )
           }
           for (const v of spec.volumes)
@@ -657,7 +657,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           [body.deploymentId, row.container_id]
         )
         if (!target)
-          throw new VrtControlError(404, 'Deployment not found', 'VRT_DEPLOYMENT_NOT_FOUND')
+          throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
         return target.spec as ContainerSpec
       },
       { action: 'container.rollback', detail: () => ({ from: body.deploymentId }) }
@@ -799,7 +799,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       const id = s(row.container_id)
       const spec = row.spec as ContainerSpec
       if (!spec.ports.some((p) => p.name === body.portName))
-        throw new VrtControlError(400, `Invalid request: portName '${body.portName}'`)
+        throw new OfControlError(400, `Invalid request: portName '${body.portName}'`)
       const claim = await claimHostname(client, {
         containerId: id,
         containerPort: body.portName,
@@ -844,7 +844,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       [row.container_id, host]
     )
     if (!challenge?.verification_token)
-      throw new VrtControlError(409, 'Attach this hostname to request a current TXT record')
+      throw new OfControlError(409, 'Attach this hostname to request a current TXT record')
     let records: string[][]
     try {
       const txtName = `_openflare.${host}`
@@ -852,10 +852,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         ? await deps.resolveHostnameTxt(txtName)
         : await new Resolver({ timeout: 2000, tries: 2 }).resolveTxt(txtName)
     } catch {
-      throw new VrtControlError(409, 'TXT record unavailable. Check DNS and retry.')
+      throw new OfControlError(409, 'TXT record unavailable. Check DNS and retry.')
     }
     if (!records.some((r) => r.join('') === challenge.verification_token))
-      throw new VrtControlError(409, 'TXT record does not match')
+      throw new OfControlError(409, 'TXT record does not match')
     const mutation = await mutateContainer(c, 'CONFIG', async (client, locked) => {
       const updated = await client.query(
         `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
@@ -865,7 +865,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         [challenge.id, locked.container_id, challenge.verification_token]
       )
       if (!updated.rowCount)
-        throw new VrtControlError(409, 'Verification changed. Refresh the hostname.')
+        throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
     })
     return c.json({ data: { hostname: host, status: 'VERIFIED', revision: mutation.revision } })
   })
@@ -879,7 +879,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         [row.container_id, host]
       )
       if (!deleted.rowCount)
-        throw new VrtControlError(404, 'Hostname not found', 'VRT_HOSTNAME_NOT_FOUND')
+        throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
       await writeAudit(client, c, {
         teamId: team,
         action: 'container.domain.unbind',
@@ -929,9 +929,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const q = parse(metricsQuery, c.req.query())
     const to = q.to ?? Date.now()
     const from = q.from ?? to - DAY_MS
-    if (from >= to) throw new VrtControlError(400, 'Invalid request: from must be before to')
+    if (from >= to) throw new OfControlError(400, 'Invalid request: from must be before to')
     if (to - from > MAX_METRICS_SPAN_MS) {
-      throw new VrtControlError(400, 'Invalid request: time range is limited to 365 days')
+      throw new OfControlError(400, 'Invalid request: time range is limited to 365 days')
     }
     const containerId = s(row.container_id)
     // Cell-scoped like the route: while a container moves between cells both
@@ -1002,10 +1002,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           [team, row.cluster_id, workerId(team, name)]
         )
         if (ref)
-          throw new VrtControlError(
+          throw new OfControlError(
             409,
             `Container is bound by worker '${s(ref.name)}'; remove the service binding first`,
-            'VRT_CONTAINER_REFERENCED'
+            'OF_CONTAINER_REFERENCED'
           )
         await client.query(
           `update plane_containers set deleted_at=now(), status='DELETED', updated_at=now()

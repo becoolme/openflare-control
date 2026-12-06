@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, rows } from './context.js'
 import { readBoundedResponseJson } from '../httpResponse.js'
 
@@ -28,7 +28,7 @@ const installation = z.object({
 
 async function fetchCatalog(deps: AdminDeps, query: URLSearchParams, schema: z.ZodTypeAny) {
   if (!deps.gitCatalogUrl || !deps.gitRunnerToken)
-    throw new VrtControlError(503, 'GitHub catalog is not configured')
+    throw new OfControlError(503, 'GitHub catalog is not configured')
   const bearer = createHmac('sha256', deps.gitRunnerToken)
     .update('openflare/git-catalog/v1')
     .digest('hex')
@@ -40,16 +40,16 @@ async function fetchCatalog(deps: AdminDeps, query: URLSearchParams, schema: z.Z
       signal: AbortSignal.timeout(32_000),
       redirect: 'error',
     })
-    if (result.status === 429) throw new VrtControlError(429, 'GitHub catalog rate limit exceeded')
+    if (result.status === 429) throw new OfControlError(429, 'GitHub catalog rate limit exceeded')
     if ([403, 404, 422].includes(result.status))
-      throw new VrtControlError(422, 'GitHub App cannot access this installation or repository')
-    if (!result.ok) throw new VrtControlError(503, 'GitHub catalog unavailable')
+      throw new OfControlError(422, 'GitHub App cannot access this installation or repository')
+    if (!result.ok) throw new OfControlError(503, 'GitHub catalog unavailable')
     return schema.parse(
       await readBoundedResponseJson(result, 1024 * 1024, 'GitHub catalog response')
     )
   } catch (error) {
-    if (error instanceof VrtControlError) throw error
-    throw new VrtControlError(503, 'GitHub catalog unavailable')
+    if (error instanceof OfControlError) throw error
+    throw new OfControlError(503, 'GitHub catalog unavailable')
   }
 }
 
@@ -81,9 +81,9 @@ export function registerGitCatalog(app: Hono, deps: AdminDeps): void {
       'select app_id,status from plane_github_installations where installation_id=$1',
       [installationId]
     )
-    if (!install) throw new VrtControlError(404, 'GitHub installation not found')
+    if (!install) throw new OfControlError(404, 'GitHub installation not found')
     if (install.status !== 'ACTIVE')
-      throw new VrtControlError(409, 'GitHub installation is not active')
+      throw new OfControlError(409, 'GitHub installation is not active')
     const query = new URLSearchParams({
       appId: String(install.app_id),
       installationId,

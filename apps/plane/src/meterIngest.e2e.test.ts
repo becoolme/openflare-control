@@ -1,7 +1,9 @@
 /**
  * Meter batch ingestion e2e: the runtime's per-worker usage batches land in
  * plane_meter_batches over the internal channel. Dedupe on the sender tuple
- * (podId, bootId, seq) — retried pushes must not double-count a window.
+ * (podId, bootId, seq) — retried pushes must not double-count a window. An
+ * entry is kept only when the reporting cell owned the worker for the whole
+ * window (plane_worker_placements).
  */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -17,6 +19,12 @@ import { testMetricsStore } from './metrics/testing.js'
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'meter-ingest-token'
+const INTRUDER_TOKEN = 'meter-ingest-intruder-token'
+const RUN = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+const TEAM = `team-${RUN}`
+const OTHER = `other-${RUN}`
+const WORKER = `${TEAM}:w`
+const OTHER_WORKER = `${OTHER}:x`
 const TEST_SECRETS_CIPHER = createSecretsCipher('test-secrets-cipher-key-0002')
 
 class NoBundles implements BundleStore {
@@ -39,7 +47,7 @@ const batch = (seq: number) => ({
   windowEnd: timestamp(30000),
   entries: [
     {
-      workerId: 'team:w',
+      workerId: WORKER,
       requests: 42,
       requestBytes: 1024,
       responseBytes: 4096,
@@ -53,10 +61,10 @@ const batch = (seq: number) => ({
 maybe('meter ingest e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
-  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+  const suffix = RUN
   const cell = `meter-${suffix}`
   const json = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
-  const path = `/api/internal/clusters/${cell}/vrt/meter/batch`
+  const path = `/api/internal/clusters/${cell}/of/meter/batch`
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
@@ -79,10 +87,29 @@ maybe('meter ingest e2e', () => {
          on conflict (cell_id) do update set token_hash=excluded.token_hash`,
       [cell, createHash('sha256').update(TOKEN).digest('hex')]
     )
+    await place(WORKER, cell)
+    await place(OTHER_WORKER, cell)
   })
   afterAll(async () => {
     await pool.end()
   })
+
+  // Seed placement history directly for windows that predate the test run.
+  const place = (
+    workerId: string,
+    cellId: string,
+    placedAt: string | number = '-infinity',
+    removedAt: string | number | null = null
+  ) =>
+    pool.query(
+      'insert into plane_worker_placements (worker_id, cell_id, placed_at, removed_at) values ($1,$2,$3,$4)',
+      [
+        workerId,
+        cellId,
+        typeof placedAt === 'number' ? new Date(placedAt) : placedAt,
+        typeof removedAt === 'number' ? new Date(removedAt) : removedAt,
+      ]
+    )
 
   const post = async (body: unknown, headers: Record<string, string> = json) => {
     const res = await app.request(path, { method: 'POST', headers, body: JSON.stringify(body) })
@@ -138,7 +165,7 @@ maybe('meter ingest e2e', () => {
       windowEnd: timestamp(150000),
       entries: [
         {
-          workerId: 'other:x',
+          workerId: OTHER_WORKER,
           requests: 5,
           requestBytes: 10,
           responseBytes: 20,
@@ -153,30 +180,28 @@ maybe('meter ingest e2e', () => {
     })
     expect(res.status).toBe(200)
     const body = await res.json()
-    const mine = body.data.workers.find((w: { workerId: string }) => w.workerId === 'team:w')
+    const mine = body.data.workers.find((w: { workerId: string }) => w.workerId === WORKER)
     expect(mine.requests).toBe(126)
     expect(mine.errors).toBe(3)
     expect(mine.responseBytes).toBe(12288)
     expect(mine.subrequests.kv).toBe(9)
-    const other = body.data.workers.find((w: { workerId: string }) => w.workerId === 'other:x')
+    const other = body.data.workers.find((w: { workerId: string }) => w.workerId === OTHER_WORKER)
     expect(other.cronInvocations).toBe(2)
     const series = await app.request(
-      `/api/v1/cells/${cell}/teams/team/workers/w/usage/series?windowMs=604800000`,
+      `/api/v1/cells/${cell}/teams/${TEAM}/workers/w/usage/series?windowMs=604800000`,
       { headers: json }
     )
     expect((await series.json()).data.points).toEqual([
       { startMs: anchor, requests: 126, errors: 3, responseBytes: 12288, cronInvocations: 0 },
     ])
     const filtered = await app.request(
-      `/api/v1/cells/${cell}/usage?windowMs=604800000&teamId=team`,
+      `/api/v1/cells/${cell}/usage?windowMs=604800000&teamId=${TEAM}`,
       {
         headers: { authorization: `Bearer ${TOKEN}` },
       }
     )
     const filteredBody = await filtered.json()
-    expect(filteredBody.data.workers.map((w: { workerId: string }) => w.workerId)).toEqual([
-      'team:w',
-    ])
+    expect(filteredBody.data.workers.map((w: { workerId: string }) => w.workerId)).toEqual([WORKER])
   })
   it('reports exact UTC team-period totals across cells and preserves CPU through pruning and replay', async () => {
     const team = 'usage-' + suffix
@@ -219,7 +244,7 @@ maybe('meter ingest e2e', () => {
         requests,
         subrequests: { kv: 3, d1: 2 },
       })
-      const res = await app.request(`/api/internal/clusters/${where}/vrt/meter/batch`, {
+      const res = await app.request(`/api/internal/clusters/${where}/of/meter/batch`, {
         method: 'POST',
         headers: json,
         body: JSON.stringify(b),
@@ -232,6 +257,10 @@ maybe('meter ingest e2e', () => {
       'insert into plane_cell_tokens(cell_id,token_hash) select $2,token_hash from plane_cell_tokens where cell_id=$1',
       [cell, otherCell]
     )
+    // team:app ran in `cell` until the month start, then moved to otherCell.
+    await place(team + ':app', cell, '-infinity', start + 1000)
+    await place(team + ':app', otherCell, start)
+    await place(other + ':app', cell)
     await meter(70, start - 1, 9007199254740991, team)
     await meter(71, start - 1, 11, team)
     await meter(72, start, 30, team)
@@ -266,7 +295,7 @@ maybe('meter ingest e2e', () => {
       ],
     }
     const pushCpu = async () => {
-      const r = await app.request(`/api/internal/clusters/${cell}/vrt/metrics`, {
+      const r = await app.request(`/api/internal/clusters/${cell}/of/metrics`, {
         method: 'POST',
         headers: json,
         body: JSON.stringify(cpuReport),
@@ -340,5 +369,128 @@ maybe('meter ingest e2e', () => {
       entries: 20001,
       workers: [{ requests: 20001, responseBytes: 40002, subrequests: { kv: 20001 } }],
     })
+  })
+
+  it('drops usage a cell forges for a worker it does not own, across moves and deletes', async () => {
+    const team = 'own-' + suffix
+    const owner = cell + '-own'
+    const intruder = cell + '-evil'
+    const id = team + ':api'
+    const admin = async (method: string, path: string, body?: unknown) => {
+      const res = await app.request('/api/v1/' + path, {
+        method,
+        headers: json,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      return res.status
+    }
+    for (const [cellId, token] of [
+      [owner, TOKEN],
+      [intruder, INTRUDER_TOKEN],
+    ] as const) {
+      await pool.query('insert into plane_cells(cell_id,cluster_id) values($1,$1)', [cellId])
+      await pool.query('insert into plane_cell_tokens(cell_id,token_hash) values($1,$2)', [
+        cellId,
+        createHash('sha256').update(token).digest('hex'),
+      ])
+    }
+    expect(await admin('POST', 'teams', { teamId: team, name: team })).toBe(201)
+    expect(await admin('POST', `cells/${owner}/workers`, { teamId: team, name: 'api' })).toBe(201)
+
+    let seq = 0
+    const send = async (
+      where: string,
+      token: string,
+      ms: number,
+      workers: string[],
+      lengthMs = 30_000
+    ) => {
+      const b = batch(++seq)
+      b.windowStart = new Date(ms).toISOString()
+      b.windowEnd = new Date(ms + lengthMs).toISOString()
+      b.entries = workers.map((workerId) => ({ ...batch(0).entries[0]!, workerId, requests: 7 }))
+      const res = await app.request(`/api/internal/clusters/${where}/of/meter/batch`, {
+        method: 'POST',
+        headers: { ...json, authorization: 'Bearer ' + token },
+        body: JSON.stringify(b),
+      })
+      expect(res.status).toBe(200)
+      return (await res.json()).data as { stored: boolean; accepted: number; rejected: number }
+    }
+    const stored = async (where: string) =>
+      (
+        await pool.query(
+          `select coalesce(sum((e->>'requests')::int),0)::int as n from plane_meter_batches b
+             cross join lateral jsonb_array_elements(b.payload->'entries') e
+            where b.cell_id=$1 and e->>'workerId'=$2`,
+          [where, id]
+        )
+      ).rows[0].n
+
+    const now = Date.now()
+    // The intruder never owned the worker: its forged usage is dropped, the
+    // batch itself is still recorded so a retry stays idempotent.
+    expect(await send(intruder, INTRUDER_TOKEN, now, [id])).toMatchObject({
+      stored: true,
+      accepted: 0,
+      rejected: 1,
+    })
+    // A cell token never vouches for another cell: the URL decides the cell.
+    const crossToken = await app.request(`/api/internal/clusters/${owner}/of/meter/batch`, {
+      method: 'POST',
+      headers: { ...json, authorization: 'Bearer ' + INTRUDER_TOKEN },
+      body: JSON.stringify(batch(++seq)),
+    })
+    expect(crossToken.status).toBe(401)
+    // The owner's own entry is kept; a foreign entry in the same batch is not.
+    expect(await send(owner, TOKEN, now, [id, OTHER_WORKER])).toMatchObject({
+      accepted: 1,
+      rejected: 1,
+    })
+    // Windows before the worker existed in the cell are not attributable.
+    expect(await send(owner, TOKEN, now - 3_600_000, [id])).toMatchObject({ rejected: 1 })
+    // Nor is a long window that starts before the placement and ends inside
+    // it: usage is attributed to windowStart, so it would be backdated.
+    expect(await send(owner, TOKEN, now - 3_600_000, [id], 3_600_000)).toMatchObject({
+      rejected: 1,
+    })
+    const usage = await app.request(`/api/v1/cells/${intruder}/usage`, { headers: json })
+    expect((await usage.json()).data.workers).toEqual([])
+
+    // Move: delete in the owner cell, re-create in the other cell.
+    expect(await admin('DELETE', `cells/${owner}/teams/${team}/workers/api`)).toBe(200)
+    expect(await admin('POST', `cells/${intruder}/workers`, { teamId: team, name: 'api' })).toBe(
+      201
+    )
+    // A late batch for the old tenure still belongs to the old owner...
+    expect(await send(owner, TOKEN, now, [id])).toMatchObject({ accepted: 1 })
+    // ...but the old owner cannot claim windows after the move.
+    expect(await send(owner, TOKEN, Date.now() + 600_000, [id])).toMatchObject({ rejected: 1 })
+    expect(await send(intruder, INTRUDER_TOKEN, Date.now(), [id])).toMatchObject({ accepted: 1 })
+    expect(await stored(owner)).toBe(14)
+    expect(await stored(intruder)).toBe(7)
+
+    // History survives the worker row and is append-only.
+    const history = await pool.query(
+      'select cell_id, removed_at from plane_worker_placements where worker_id=$1 order by id',
+      [id]
+    )
+    expect(history.rows.map((r) => [r.cell_id, r.removed_at !== null])).toEqual([
+      [owner, true],
+      [intruder, false],
+    ])
+    const forbidden = { code: '42501' }
+    await expect(
+      pool.query('update plane_worker_placements set cell_id=$1 where worker_id=$2', [owner, id])
+    ).rejects.toMatchObject(forbidden)
+    await expect(
+      pool.query(
+        'update plane_worker_placements set removed_at=null where worker_id=$1 and cell_id=$2',
+        [id, owner]
+      )
+    ).rejects.toMatchObject(forbidden)
+    await expect(
+      pool.query('delete from plane_worker_placements where worker_id=$1', [id])
+    ).rejects.toMatchObject(forbidden)
   })
 })

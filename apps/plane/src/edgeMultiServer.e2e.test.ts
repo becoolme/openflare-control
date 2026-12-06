@@ -133,7 +133,7 @@ maybe('multi-server management e2e', () => {
     expect(drain.status).toBe(200)
     const refused = await create()
     expect(refused.status).toBe(409)
-    expect(refused.body.error.code).toBe('VRT_CELL_DRAINING')
+    expect(refused.body.error.code).toBe('OF_CELL_DRAINING')
 
     const activate = await call('PUT', `/api/v1/cells/${cell}/status`, { status: 'ACTIVE' })
     expect(activate.status).toBe(200)
@@ -234,6 +234,14 @@ maybe('multi-server management e2e', () => {
       { hostname: host }
     )
     expect(bind.status).toBe(201)
+    expect(bind.body.data.status).toBe('PENDING')
+
+    // An unverified custom claim is not served by any cell, so it must not
+    // steer edge traffic either: the index is unchanged until verification.
+    const pending = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
+    expect(pending.body.data.routes.some((r: any) => r.hostname === host)).toBe(false)
+    expect(pending.body.data.version).toBe(first.body.data.version)
+    await pool.query("update plane_hostnames set status='VERIFIED' where hostname=$1", [host])
 
     const second = await call('GET', '/api/internal/edge/route-index', undefined, edgeAuth)
     const route = second.body.data.routes.find((r: any) => r.hostname === host)

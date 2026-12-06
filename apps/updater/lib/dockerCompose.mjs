@@ -12,11 +12,11 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
   'plane',
   'console',
   'cell-init',
-  'vrt-host',
+  'of-host',
   'cell-controller',
-  'vrt-provider',
-  'vrt-sql',
-  'vrt-sql-follower',
+  'of-provider',
+  'of-sql',
+  'of-sql-follower',
   // Long-running train members introduced after the original updater service
   // inventory. They are part of the same release tag and must be pre-pulled /
   // digest-verified before rollout just like plane and the cell chain.
@@ -26,17 +26,17 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
   // compose file; filtering below makes this a no-op on releases without it.
   'git-runner',
   // Present only with the opt-in Containers overlay (OPENFLARE_ENABLE_CONTAINERS).
-  'vrt-container-agent',
+  'of-container-agent',
   // Present only with the opt-in Standalone containers overlay
   // (OPENFLARE_ENABLE_STANDALONE_CONTAINERS).
-  'vrt-container-runner',
-  'vrt-container-gateway',
+  'of-container-runner',
+  'of-container-gateway',
 ])
 
 // Opt-in overlays layered over the base compose file. The env file is the
 // authoritative record: an install made with `--enable-containers` carries
 // OPENFLARE_ENABLE_CONTAINERS=1 and every compose call must include the
-// containers overlay, or compose would move vrt-host back onto the bridge.
+// containers overlay, or compose would move of-host back onto the bridge.
 export const CONTAINERS_OVERLAY = 'docker-compose.all-in-one.containers.yml'
 // Layered after the containers overlay (never on its own) when the install
 // also carries OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1.
@@ -64,7 +64,7 @@ export function composeOverlaysForEnv(envText) {
 }
 
 /** Profiles implied by the selected overlays. The containers overlay patches
- *  the always-active vrt-host service to depend on vrt-container-agent, while
+ *  the always-active of-host service to depend on of-container-agent, while
  *  the agent itself is behind the containers profile. Compose validates that
  *  dependency even for read-only ps/config queries, so every invocation that
  *  includes the overlay must activate the profile — including the updater's
@@ -141,9 +141,9 @@ export function profilesForExistingServices(existingServices) {
   const profiles = []
   if (existing.has(UPDATER_SERVICE)) profiles.push('update')
   if (existing.has('traefik') || existing.has('docker-socket-proxy')) profiles.push('tls')
-  if (existing.has('vrt-sql-follower')) profiles.push('failover')
+  if (existing.has('of-sql-follower')) profiles.push('failover')
   if (existing.has('git-runner')) profiles.push('gitdeploy')
-  if (existing.has('vrt-container-agent')) profiles.push('containers')
+  if (existing.has('of-container-agent')) profiles.push('containers')
   return [...new Set(profiles)]
 }
 
@@ -336,7 +336,7 @@ export function oneShotServicesFromComposeModel(model, services) {
  *  restart policy (unless-stopped/always/on-failure) never rest in 'exited'
  *  unless deliberately stopped, so they keep the strict long-running
  *  convergence semantics. Note this is deliberately NOT a one-shot
- *  classification: a no-restart daemon like vrt-sql-follower still converges
+ *  classification: a no-restart daemon like of-sql-follower still converges
  *  primarily by staying running — the exited-0 acceptance only keeps a
  *  finished task container from being misread as a crashed daemon. */
 export function noRestartServicesFromComposeModel(model, services) {

@@ -114,7 +114,7 @@ function makeFixture({
     )
   }
   lines.push(
-    'VRT_TLS_EMAIL=admin@example.com',
+    'OF_TLS_EMAIL=admin@example.com',
     'PLANE_RESERVED_WORKER_LABELS=console,api,www',
     `COMPOSE_PROFILES=tls${gitDeploy ? ',gitdeploy' : ''}`,
     'CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token',
@@ -126,11 +126,11 @@ function makeFixture({
     `POSTGRES_PASSWORD=${DB_PASSWORD}`,
     'REDIS_PASSWORD=redis-password-0123456789abcdef',
     'OPENFLARE_UPDATER_TOKEN=updater-token-0123456789abcdef00',
-    'VRT_CACHE_PURGE_TOKEN=cache-purge-token-0123456789abcdef',
-    'VRT_R2_ACCESS_KEY=r2-access-key-fixture',
-    'VRT_R2_SECRET_KEY=r2-secret-key-fixture',
-    'VRT_R2_BINDING_ACCESS_KEY=r2-binding-access-fixture',
-    'VRT_R2_BINDING_SECRET_KEY=r2-binding-secret-fixture',
+    'OF_CACHE_PURGE_TOKEN=cache-purge-token-0123456789abcdef',
+    'OF_R2_ACCESS_KEY=r2-access-key-fixture',
+    'OF_R2_SECRET_KEY=r2-secret-key-fixture',
+    'OF_R2_BINDING_ACCESS_KEY=r2-binding-access-fixture',
+    'OF_R2_BINDING_SECRET_KEY=r2-binding-secret-fixture',
     ''
   )
   writeFileSync(envFile, lines.join('\n'), { mode: 0o600 })
@@ -313,7 +313,7 @@ test('reconcile renders Traefik config, validates compose, and preserves the env
 
 test('escaped shell parameter expansion in compose output is accepted', () => {
   const fixture = makeFixture()
-  const stdout = `name: openflare-all-in-one\nservices:\n  plane:\n    image: ghcr.io/becoolme/openflare-plane:${TARGET}\n  vrt-container-agent:\n    command:\n      - --platform-allowed-digest "$\${VRT_CONTAINER_INTERCEPTOR_IMAGE##*@}"\n`
+  const stdout = `name: openflare-all-in-one\nservices:\n  plane:\n    image: ghcr.io/becoolme/openflare-plane:${TARGET}\n  of-container-agent:\n    command:\n      - --platform-allowed-digest "$\${OF_CONTAINER_INTERCEPTOR_IMAGE##*@}"\n`
   const { result } = runFixture(fixture, { stdout })
   assert.equal(result.input.imageTag, TARGET)
 })
@@ -903,7 +903,7 @@ function contractFixture() {
     ['OPENFLARE_CONSOLE_HOST', 'console.example.com'],
     ['CONSOLE_HOST', 'console.example.com'],
     ['OPENFLARE_ACME_EMAIL', 'admin@example.com'],
-    ['VRT_TLS_EMAIL', 'admin@example.com'],
+    ['OF_TLS_EMAIL', 'admin@example.com'],
     ['OPENFLARE_ACME_CA_SERVER', 'https://acme-v02.api.letsencrypt.org/directory'],
     ['TRAEFIK_LOG_LEVEL', 'WARN'],
     ['PLANE_RESERVED_WORKER_LABELS', 'console,api,www'],
@@ -918,11 +918,11 @@ function contractFixture() {
     ['POSTGRES_PASSWORD', 'postgres-password-fixture'],
     ['REDIS_PASSWORD', 'redis-password-fixture'],
     ['OPENFLARE_UPDATER_TOKEN', 'updater-token-fixture'],
-    ['VRT_CACHE_PURGE_TOKEN', 'cache-purge-token-fixture'],
-    ['VRT_R2_ACCESS_KEY', 'r2-access-key-fixture'],
-    ['VRT_R2_SECRET_KEY', 'r2-secret-key-fixture'],
-    ['VRT_R2_BINDING_ACCESS_KEY', 'r2-binding-access-fixture'],
-    ['VRT_R2_BINDING_SECRET_KEY', 'r2-binding-secret-fixture'],
+    ['OF_CACHE_PURGE_TOKEN', 'cache-purge-token-fixture'],
+    ['OF_R2_ACCESS_KEY', 'r2-access-key-fixture'],
+    ['OF_R2_SECRET_KEY', 'r2-secret-key-fixture'],
+    ['OF_R2_BINDING_ACCESS_KEY', 'r2-binding-access-fixture'],
+    ['OF_R2_BINDING_SECRET_KEY', 'r2-binding-secret-fixture'],
   ]
   const envText = `${pairs.map(([key, value]) => `${key}=${value}`).join('\n')}\n`
   writeFileSync(envFile, envText, { mode: 0o600 })

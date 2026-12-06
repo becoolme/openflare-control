@@ -98,10 +98,9 @@ async function removeBinding(worker: BrowserRunWorkerInfo) {
   if (done !== undefined) await refresh()
 }
 
-/* Control-plane Quick Actions MVP. Execution is truthful end-to-end: plane
- * enqueues BROWSER_RUN, cell-controller enters tenant ingress, and the
- * managed runner uses the tenant's own BROWSER binding. */
-const quickAction = ref<'content' | 'screenshot' | 'pdf'>('content')
+/* Control-plane Quick Actions live in the dedicated section component; the
+ * page supplies the overview-derived capability/provisioning signals and
+ * refreshes overview + runs when the component reports mutations. */
 const browserRuns = ref<BrowserRunListItem[]>([])
 async function refreshRuns() {
   if (!activeCell.value || !activeTeam.value) return
@@ -112,89 +111,10 @@ async function refreshRuns() {
   }
 }
 watch([activeCell, activeTeam], () => void refreshRuns(), { immediate: true })
-const quickUrl = ref('https://example.com')
-const quickHtml = ref('')
-const quickError = ref<string | null>(null)
-const quickStatus = ref<string | null>(null)
-const quickResult = ref<BrowserRunQuickActionResult | null>(null)
 const quickSupported = computed(() => overview.value?.support.quickActions.status === 'supported')
 const runnerReady = computed(() =>
   browserWorkers.value.some((worker) => worker.name === overview.value?.runnerName && worker.teamId === activeTeam.value)
 )
-async function provisionRunner() {
-  quickError.value = null
-  if (!activeCell.value || !activeTeam.value) {
-    quickError.value = 'No cell or team selected.'
-    return
-  }
-  const done = await action.run(() => apiProvisionBrowserRunRunner(activeCell.value, activeTeam.value), {
-    success: 'Browser Run runner deployed',
-  })
-  if (done !== undefined) await refresh()
-}
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = () => reject(reader.error ?? new Error('artifact decode failed'))
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : ''
-      resolve(dataUrl.slice(dataUrl.indexOf(',') + 1))
-    }
-    reader.readAsDataURL(blob)
-  })
-}
-
-async function runQuickAction() {
-  quickError.value = null
-  quickStatus.value = null
-  quickResult.value = null
-  if (!activeCell.value || !activeTeam.value) {
-    quickError.value = 'No cell or team selected.'
-    return
-  }
-  const html = quickHtml.value.trim()
-  const input: Record<string, unknown> = html
-    ? { html }
-    : { url: quickUrl.value.trim() || 'https://example.com' }
-  const started = await action.run(
-    () => apiRunBrowserQuickAction(activeCell.value, activeTeam.value, quickAction.value, input),
-  )
-  if (started === undefined) return
-  quickStatus.value = 'PENDING'
-  try {
-    const op = await waitForOp(activeCell.value, started.opId, 30_000)
-    quickStatus.value = op.status
-    if (op.status === 'DONE') {
-      const result = (op.result ?? {}) as BrowserRunQuickActionResult
-      if (!result.body && result.bodyRef?.opId && result.contentType) {
-        const blob = await apiDownloadBrowserRunArtifact(
-          activeCell.value,
-          activeTeam.value,
-          result.bodyRef.opId
-        )
-        if (result.contentType === 'text/html') {
-          result.body = await blob.text()
-          result.encoding = 'utf8'
-        } else {
-          result.body = await blobToBase64(blob)
-          result.encoding = 'base64'
-        }
-      }
-      quickResult.value = result
-    } else {
-      quickError.value = op.error || `Browser Run action ended as ${op.status}`
-    }
-  } catch (e) {
-    quickStatus.value = null
-    quickError.value = e instanceof Error ? e.message : String(e)
-  }
-  await refreshRuns()
-}
-const quickResultDataUrl = computed(() => {
-  const result = quickResult.value
-  if (!result?.body || result.encoding !== 'base64' || !result.contentType) return null
-  return `data:${result.contentType};base64,${result.body}`
-})
 
 const supportRows = computed(() => {
   const support = overview.value?.support
@@ -283,57 +203,15 @@ const restSnippet = `# OpenFlare control-plane binding record
       </UiMetricCard>
     </div>
 
-    <section class="card" style="padding: 0">
-      <div style="padding: 14px 16px; border-bottom: 1px solid var(--b1); display: flex; justify-content: space-between; gap: 12px; align-items: center">
-        <div>
-          <span class="t" style="font-weight: 600">Quick Actions</span>
-          <div class="muted" style="font-size: 12.5px; margin-top: 2px">
-            MVP control-plane execution through the tenant-local runner bridge. Actions: <span class="mono">content</span>, <span class="mono">screenshot</span>, <span class="mono">pdf</span>.
-          </div>
-        </div>
-        <UiButton variant="secondary" :disabled="action.pending.value || !overview?.capability" @click="provisionRunner">
-          <UiIcon name="zap" />{{ runnerReady ? 'Redeploy runner' : 'Enable runner' }}
-        </UiButton>
-      </div>
-      <div v-if="!quickSupported" class="muted" style="padding: 12px 16px; font-size: 12.5px; border-bottom: 1px solid var(--b1)">
-        This cell has not reported <span class="mono">browserRun</span> yet. Deploy the new cell image before executing control-plane actions; older cells fail closed.
-      </div>
-      <form style="display: grid; grid-template-columns: 170px minmax(220px, 1fr) auto; gap: 10px; padding: 14px 16px; align-items: end" @submit.prevent="runQuickAction">
-        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-          <span class="muted">Action</span>
-          <select v-model="quickAction" class="inp" style="padding: 8px 10px; background: var(--s1); color: inherit; font: inherit; border: none; outline: none">
-            <option value="content">content</option>
-            <option value="screenshot">screenshot</option>
-            <option value="pdf">pdf</option>
-          </select>
-        </label>
-        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-          <span class="muted">URL</span>
-          <input v-model="quickUrl" class="inp" style="padding: 8px 10px; background: none; border: none; outline: none; color: inherit; font: inherit" placeholder="https://example.com" :disabled="Boolean(quickHtml.trim())" />
-        </label>
-        <UiButton variant="primary" type="submit" :disabled="action.pending.value || !quickSupported">
-          <UiIcon name="zap" />{{ action.pending.value ? 'Running…' : 'Run action' }}
-        </UiButton>
-        <label style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-          <span class="muted">Optional HTML input — when present it replaces URL</span>
-          <textarea v-model="quickHtml" rows="3" class="inp" style="padding: 8px 10px; background: var(--s1); color: inherit; font: inherit; border: none; outline: none; resize: vertical" placeholder="<h1>Hello Browser Run</h1>"></textarea>
-        </label>
-        <div class="muted" style="grid-column: 1 / -1; font-size: 12.5px">
-          <span v-if="quickStatus">Op status: <span class="mono">{{ quickStatus }}</span></span>
-          <span v-else-if="runnerReady">Runner is provisioned for team <span class="mono">{{ activeTeam }}</span>.</span>
-          <span v-else>Enable the runner once per team before executing actions.</span>
-        </div>
-        <p v-if="quickError" style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0">{{ quickError }}</p>
-      </form>
-      <div v-if="quickResult" style="border-top: 1px solid var(--b1); padding: 14px 16px">
-        <div class="muted" style="font-size: 12.5px; margin-bottom: 8px">
-          Result · <span class="mono">{{ quickResult.contentType }}</span> · <span class="mono">{{ quickResult.encoding }}</span>
-        </div>
-        <img v-if="quickResult.contentType?.startsWith('image/') && quickResultDataUrl" :src="quickResultDataUrl" alt="Browser Run screenshot" style="max-width: 100%; border: 1px solid var(--b1); border-radius: 8px" />
-        <a v-else-if="quickResult.contentType === 'application/pdf' && quickResultDataUrl" :href="quickResultDataUrl" download="browser-run.pdf">Download generated PDF</a>
-        <pre v-else class="mono" style="white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; background: var(--s1); padding: 12px; border-radius: 8px">{{ quickResult.body }}</pre>
-      </div>
-    </section>
+    <BrowserRunQuickActions
+      :cell="activeCell"
+      :team="activeTeam"
+      :supported="quickSupported"
+      :runner-ready="runnerReady"
+      :loading="pending && !overview"
+      @refresh-overview="refresh"
+      @refresh-runs="refreshRuns"
+    />
 
     <section class="card" style="padding: 0">
       <div style="padding: 14px 16px; border-bottom: 1px solid var(--b1); display: flex; justify-content: space-between; align-items: center">

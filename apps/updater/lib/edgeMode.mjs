@@ -1,6 +1,6 @@
 // Edge-mode switching: flip the Cloudflare wildcard record's proxied state
 // and converge the cell's client-IP trust chain to match. The two must never
-// drift apart — in proxied mode traefik/vrt-host trust the Cloudflare edge
+// drift apart — in proxied mode traefik/of-host trust the Cloudflare edge
 // ranges so tenant client IPs survive the proxy hop; in dns-only mode they
 // trust nothing, because internet-supplied forwarding headers would then be
 // spoofable.
@@ -221,11 +221,11 @@ export async function performEdgeModeSwitch(job, store, options) {
       // compose model cannot see — so recreation is mandatory, not optional.
       await compose(['up', '-d', '--force-recreate', '--no-deps', 'traefik'])
       await log('restart: traefik recreated with re-rendered trusted-proxy configuration')
-      // cell-init re-renders the vrt-host client-IP contract from the updated
+      // cell-init re-renders the of-host client-IP contract from the updated
       // env values; it is a one-shot service, so recreate forces a fresh run.
       await compose(['up', '-d', '--force-recreate', '--no-deps', 'cell-init'])
       await log('restart: cell-init re-ran the client-IP config render')
-      // vrt-host reads the rendered config from its config volume. The
+      // of-host reads the rendered config from its config volume. The
       // companions share its network namespace, and a plain restart of the
       // owner leaves them attached to a dead namespace — recreate the chain
       // in one compose operation so dependency ordering applies. Tenant
@@ -234,10 +234,10 @@ export async function performEdgeModeSwitch(job, store, options) {
       // retired: naming it would re-activate its profile and bind
       // 127.0.0.1:8787 on the host, colliding with the plane's own port.
       const chain = overlays.length
-        ? ['vrt-host', 'cell-controller', 'vrt-provider']
-        : ['vrt-host', 'cell-controller', 'plane-loopback', 'vrt-provider']
+        ? ['of-host', 'cell-controller', 'of-provider']
+        : ['of-host', 'cell-controller', 'plane-loopback', 'of-provider']
       await compose(['up', '-d', '--force-recreate', '--no-deps', ...chain])
-      await log('restart: vrt-host chain recreated; client-IP trust now matches the edge mode')
+      await log('restart: of-host chain recreated; client-IP trust now matches the edge mode')
     }
 
     // Fail-closed ordering: the spoof-risky half of the transition never

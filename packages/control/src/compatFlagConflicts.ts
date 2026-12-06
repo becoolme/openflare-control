@@ -8,7 +8,7 @@
  * time (422 COMPAT_FLAG_CONFLICT) and excludes any pre-existing conflicting
  * version per worker in compute.desired instead of failing the cell.
  */
-import { VrtControlError } from './errors.js'
+import { OfControlError } from './errors.js'
 import { COMPAT_FLAG_CONFLICT_PAIRS } from './compatFlags.js'
 
 export const COMPAT_FLAG_CONFLICT_CODE = 'COMPAT_FLAG_CONFLICT'
@@ -42,7 +42,7 @@ export function describeCompatFlagConflict(conflict: CompatFlagConflict): string
     : `compatibility flags "${conflict.flags[0]}" and "${conflict.flags[1]}" contradict each other`
 }
 
-export class CompatFlagConflictError extends VrtControlError {
+export class CompatFlagConflictError extends OfControlError {
   constructor(conflict: CompatFlagConflict) {
     super(422, describeCompatFlagConflict(conflict), COMPAT_FLAG_CONFLICT_CODE)
   }

@@ -9,7 +9,7 @@ umask 077
 TEST_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)
 INSTALLER_ROOT=$(cd -- "$TEST_DIR/../.." >/dev/null 2>&1 && pwd -P)
 # shellcheck source=/dev/null
-for module in core args validation preflight network cloudflare release config renderer compose flow; do
+for module in core args validation preflight network cloudflare release config renderer compose doctor flow; do
   . "$INSTALLER_ROOT/install/lib/$module.sh"
 done
 
@@ -101,7 +101,7 @@ reset_tracked_input_marks() {
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
-    VRT_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
+    OF_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -151,7 +151,7 @@ set_valid_inputs() {
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=128
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=600000
   OPENFLARE_GIT_VERIFY_PROBE=public
-  VRT_PORT=8080
+  OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OPENFLARE_SCALE_TO_ZERO=1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
@@ -264,11 +264,11 @@ test_validation_and_normalization() {
   expect_failure_with 'E_CONFIG_PATH' validate_input_configuration || return 1
 
   set_valid_inputs
-  VRT_PORT=0
+  OF_PORT=0
   expect_failure_with 'E_PORT_INPUT' validate_input_configuration || return 1
 
   set_valid_inputs
-  VRT_PORT=8787
+  OF_PORT=8787
   expect_failure_with 'collides with a fixed OpenFlare host port' validate_input_configuration || return 1
 
   set_valid_inputs
@@ -276,7 +276,7 @@ test_validation_and_normalization() {
   expect_failure_with 'E_PORT_INPUT' validate_input_configuration || return 1
 
   set_valid_inputs
-  WORKERS_DNS_PORT=$VRT_PORT
+  WORKERS_DNS_PORT=$OF_PORT
   expect_failure_with 'must be different host ports' validate_input_configuration || return 1
 
   set_valid_inputs
@@ -293,10 +293,10 @@ test_validation_and_normalization() {
   assert_eq 600000 "$OPENFLARE_SCALE_TO_ZERO_IDLE_MS" 'scale-zero idle milliseconds normalized' || return 1
 
   set_valid_inputs
-  VRT_PORT=18080
+  OF_PORT=18080
   WORKERS_DNS_PORT=15354
   validate_input_configuration
-  assert_eq 18080 "$VRT_PORT" 'custom vrt port accepted' || return 1
+  assert_eq 18080 "$OF_PORT" 'custom of port accepted' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'custom worker-dns port accepted' || return 1
 
   set_valid_inputs
@@ -445,7 +445,7 @@ test_containers_inputs_env_and_compose() {
   collect_or_generate_secrets
   local content
   content=$(render_env_content)
-  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_CONTAINERS|VRT_CONTAINER_|VRT_DOCKER_SOCKET_GID)'; then
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_CONTAINERS|OF_CONTAINER_|OF_DOCKER_SOCKET_GID)'; then
     test_fail 'containers keys rendered while the feature is disabled'
     return 1
   fi
@@ -474,10 +474,10 @@ test_containers_inputs_env_and_compose() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" 'OPENFLARE_ENABLE_CONTAINERS=1' || return 1
-  assert_content_line "$content" "VRT_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" || return 1
-  assert_content_line "$content" 'VRT_CONTAINER_RUNTIME=runsc' || return 1
-  assert_content_line "$content" 'VRT_CONTAINER_ALLOW_RUNC_DEV=0' || return 1
-  assert_content_line "$content" 'VRT_DOCKER_SOCKET_GID=998' || return 1
+  assert_content_line "$content" "OF_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" || return 1
+  assert_content_line "$content" 'OF_CONTAINER_RUNTIME=runsc' || return 1
+  assert_content_line "$content" 'OF_CONTAINER_ALLOW_RUNC_DEV=0' || return 1
+  assert_content_line "$content" 'OF_DOCKER_SOCKET_GID=998' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
 
   # compose_command layers the overlay + profile only when enabled, and
@@ -514,7 +514,7 @@ test_containers_inputs_env_and_compose() {
       if [[ ${1:-} == config && ${2:-} == --images ]]; then
         printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION"
       else
-        printf '%s\n' 'command: "$${VRT_CONTAINER_INTERCEPTOR_IMAGE##*@}"'
+        printf '%s\n' 'command: "$${OF_CONTAINER_INTERCEPTOR_IMAGE##*@}"'
       fi
     }
     INSTALLER_DRY_RUN=0
@@ -551,9 +551,9 @@ test_containers_inputs_env_and_compose() {
     test_fail 'containers removal errored'
     return 1
   fi
-  grep -Fq 'rm -f -- ctr-vrt-container-agent' "$log" && grep -Fq 'rm -f -- ctr-vrt-ingress-loopback' "$log" &&
-    grep -Fq 'rm -f -- ctr-vrt-container-runner' "$log" &&
-    grep -Fq 'rm -f -- ctr-vrt-container-gateway' "$log" || {
+  grep -Fq 'rm -f -- ctr-of-container-agent' "$log" && grep -Fq 'rm -f -- ctr-of-ingress-loopback' "$log" &&
+    grep -Fq 'rm -f -- ctr-of-container-runner' "$log" &&
+    grep -Fq 'rm -f -- ctr-of-container-gateway' "$log" || {
     test_fail "disabled containers services were not removed: $(cat "$log")"
     return 1
   }
@@ -582,7 +582,7 @@ test_containers_inputs_env_and_compose() {
     test_fail 'enabling containers errored while retiring plane-loopback'
     return 1
   fi
-  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-vrt-container-runner \nrm -f -- ctr-vrt-container-gateway ' "$(cat "$log")" \
+  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-of-container-runner \nrm -f -- ctr-of-container-gateway ' "$(cat "$log")" \
     'enable removes only plane-loopback (and the runner + gateway while Standalone is off)' || return 1
   set_valid_inputs
 }
@@ -617,7 +617,7 @@ test_containers_enable_on_existing_install() {
   removed=$(comm -23 <(printf '%s\n' "$before" | sort) <(printf '%s\n' "$after" | sort))
   added=$(comm -13 <(printf '%s\n' "$before" | sort) <(printf '%s\n' "$after" | sort))
   assert_eq 'COMPOSE_PROFILES=tls' "$removed" 'only the profile line changes' || return 1
-  if printf '%s\n' "$added" | grep -Ev '^(COMPOSE_PROFILES=tls,containers|OPENFLARE_ENABLE_CONTAINERS=1|VRT_CONTAINER_[A-Z_]+=.*|VRT_DOCKER_SOCKET_GID=998)$' | grep -q .; then
+  if printf '%s\n' "$added" | grep -Ev '^(COMPOSE_PROFILES=tls,containers|OPENFLARE_ENABLE_CONTAINERS=1|OF_CONTAINER_[A-Z_]+=.*|OF_DOCKER_SOCKET_GID=998)$' | grep -q .; then
     test_fail "enabling containers added unexpected env lines: $added"
     return 1
   fi
@@ -637,7 +637,7 @@ test_containers_enable_on_existing_install() {
       installer_controlled_docker() {
         case "$1" in
           info) printf '{"runc":{},"runsc":{"runtimeArgs":["--network=host"]}}\n' ;;
-          ps) [[ "$*" == *service=vrt-host* ]] && printf 'abc\n' ;;
+          ps) [[ "$*" == *service=of-host* ]] && printf 'abc\n' ;;
         esac
         return 0
       }
@@ -771,11 +771,11 @@ test_standalone_containers_inputs_env_and_compose() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1' || return 1
-  assert_content_line "$content" 'VRT_STANDALONE_RUNTIME=runc' || return 1
+  assert_content_line "$content" 'OF_STANDALONE_RUNTIME=runc' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
   content=$(render_env_content)
-  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_STANDALONE_CONTAINERS|VRT_STANDALONE_)'; then
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_STANDALONE_CONTAINERS|OF_STANDALONE_)'; then
     test_fail 'standalone keys rendered while the feature is disabled'
     return 1
   fi
@@ -912,8 +912,8 @@ test_env_rendering() {
   assert_content_line "$content" 'WORKERS_DOMAIN=example.com' || return 1
   assert_content_line "$content" 'CONSOLE_HOST=console.example.com' || return 1
   assert_content_line "$content" 'PLANE_API_HOST=api.example.com' || return 1
-  assert_content_line "$content" 'VRT_TLS_EMAIL=admin@example.com' || return 1
-  assert_content_line "$content" 'VRT_PORT=8080' || return 1
+  assert_content_line "$content" 'OF_TLS_EMAIL=admin@example.com' || return 1
+  assert_content_line "$content" 'OF_PORT=8080' || return 1
   assert_content_line "$content" 'WORKERS_DNS_PORT=15353' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls' || return 1
   assert_content_line "$content" 'OPENFLARE_UPDATE_CHANNEL=stable' || return 1
@@ -948,12 +948,12 @@ test_env_rendering() {
   # Compose-supported port overrides are persisted into the env file: the
   # controlled Docker environment intentionally strips caller interpolation,
   # so rendering is the only way preflight and compose can agree on them.
-  VRT_PORT=18080
+  OF_PORT=18080
   WORKERS_DNS_PORT=15354
   validate_input_configuration
   collect_or_generate_secrets
   content=$(render_env_content)
-  assert_content_line "$content" 'VRT_PORT=18080' || return 1
+  assert_content_line "$content" 'OF_PORT=18080' || return 1
   assert_content_line "$content" 'WORKERS_DNS_PORT=15354' || return 1
 
   # The cell runtime derives its client-IP policy from these exact persisted
@@ -1039,6 +1039,64 @@ test_restore_never_sources_archive_env() {
   fi
 }
 
+test_restore_verifies_archive_checksum() {
+  test_begin 'restore.sh verifies the archive sha256 before decrypting or extracting'
+  local restore="$INSTALLER_ROOT/restore.sh"
+  local dir="$TEST_TMP/restore-checksum"
+  local archive="$dir/openflare-backup-2026-01-01T00-00-00-000Z-manual-aaaaaaaaaaaaaaaaaaaaaaaaaa.tar.gz"
+  local out="$dir/out" digest status
+  mkdir -p "$dir"
+  printf 'not really a tarball\n' >"$archive"
+  if command -v sha256sum >/dev/null 2>&1; then
+    digest=$(sha256sum -- "$archive" | awk '{print $1}')
+  else
+    digest=$(shasum -a 256 -- "$archive" | awk '{print $1}')
+  fi
+
+  # match: sidecar in sha256sum format (as backup-runner writes it)
+  printf '%s  %s\n' "$digest" "$(basename -- "$archive")" >"$archive.sha256"
+  status=0
+  bash "$restore" "$archive" --verify-only >"$out" 2>&1 || status=$?
+  assert_eq 0 "$status" 'matching sidecar verifies' || { cat "$out" >&2; return 1; }
+  grep -Fq "archive sha256 verified ($digest" "$out" || { test_fail 'missing verified line'; return 1; }
+
+  # match via --sha256 (uppercase accepted) even with no sidecar
+  rm -f -- "$archive.sha256"
+  status=0
+  bash "$restore" "$archive" --verify-only --sha256 "$(printf '%s' "$digest" | tr 'a-f' 'A-F')" >"$out" 2>&1 || status=$?
+  assert_eq 0 "$status" '--sha256 verifies' || { cat "$out" >&2; return 1; }
+
+  # mismatch: refuses, and --skip-verify does not override a present checksum
+  printf '%064d  %s\n' 0 "$(basename -- "$archive")" >"$archive.sha256"
+  status=0
+  bash "$restore" "$archive" --verify-only --skip-verify >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'mismatching sidecar refuses' || return 1
+  grep -Fq 'checksum MISMATCH' "$out" || { test_fail 'mismatch must be reported'; return 1; }
+  status=0
+  bash "$restore" "$archive" --verify-only --sha256 "${digest%?}x" >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'malformed --sha256 refuses' || return 1
+
+  # missing: refuses by default, escape hatch warns loudly
+  rm -f -- "$archive.sha256"
+  status=0
+  bash "$restore" "$archive" --verify-only >"$out" 2>&1 || status=$?
+  assert_eq 1 "$status" 'missing checksum refuses' || return 1
+  grep -Fq 'refusing to restore an unverified archive' "$out" || { test_fail 'missing-checksum refusal text'; return 1; }
+  status=0
+  OPENFLARE_RESTORE_SKIP_VERIFY=1 bash "$restore" "$archive" --verify-only >"$out" 2>&1 || status=$?
+  assert_eq 0 "$status" 'OPENFLARE_RESTORE_SKIP_VERIFY=1 allows a legacy archive' || return 1
+  grep -Fq 'NO CHECKSUM VERIFICATION' "$out" || { test_fail 'skip-verify must warn loudly'; return 1; }
+
+  # ordering: the check runs before any decrypt/extract step
+  local verify_line extract_line
+  verify_line=$(grep -n 'ACTUAL_SHA256="$(sha256_of' "$restore" | head -n 1 | cut -d: -f1)
+  extract_line=$(grep -nE '^[^#]*(age --decrypt|tar -xzf)' "$restore" | head -n 1 | cut -d: -f1)
+  [[ -n $verify_line && -n $extract_line && $verify_line -lt $extract_line ]] || {
+    test_fail 'checksum verification must precede decryption and extraction'
+    return 1
+  }
+}
+
 test_atomic_writes() {
   test_begin 'atomic writes enforce modes, replacement, symlink refusal, and directory fsync'
   INSTALLER_DRY_RUN=0
@@ -1110,7 +1168,7 @@ GIT_RUNNER_ID=stored-runner
 GIT_RUNNER_COMMIT_STATUS=false
 PLANE_RESERVED_WORKER_LABELS=console,api,hooks
 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
-VRT_PORT=18080
+OF_PORT=18080
 WORKERS_DNS_PORT=15354
 OPENFLARE_SCALE_TO_ZERO=0
 OPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000
@@ -1129,7 +1187,7 @@ EOF
   assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'stored commit status' || return 1
   assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
   assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
-  assert_eq 18080 "$VRT_PORT" 'stored vrt port override' || return 1
+  assert_eq 18080 "$OF_PORT" 'stored of port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
   assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
   assert_eq 300000 "$OPENFLARE_SCALE_TO_ZERO_IDLE_MS" 'stored scale-to-zero idle timeout' || return 1
@@ -1253,7 +1311,7 @@ OPENFLARE_IMAGE_TAG=v1.2.3
 WORKERS_DOMAIN=workers.legacy.example
 CONSOLE_HOST=console.legacy.example
 PLANE_API_HOST="api.legacy.example" # quoted compose value
-VRT_TLS_EMAIL=admin@legacy.example # unquoted inline comment
+OF_TLS_EMAIL=admin@legacy.example # unquoted inline comment
 OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror
 OPENFLARE_UPDATER_URL=https://updater.internal:8790
 GIT_RUNNER_ID=legacy-runner
@@ -1287,7 +1345,7 @@ EOF
   assert_eq workers.legacy.example "$OPENFLARE_WORKER_BASE_DOMAIN" 'legacy WORKERS_DOMAIN imported' || return 1
   assert_eq console.legacy.example "$OPENFLARE_CONSOLE_HOST" 'legacy CONSOLE_HOST imported' || return 1
   assert_eq api.legacy.example "$OPENFLARE_API_HOST" 'legacy PLANE_API_HOST imported' || return 1
-  assert_eq admin@legacy.example "$OPENFLARE_ACME_EMAIL" 'legacy VRT_TLS_EMAIL imported' || return 1
+  assert_eq admin@legacy.example "$OPENFLARE_ACME_EMAIL" 'legacy OF_TLS_EMAIL imported' || return 1
   assert_eq registry.example.com:5000/openflare-mirror "$OPENFLARE_REGISTRY" 'legacy registry mirror imported' || return 1
   assert_eq https://updater.internal:8790 "$OPENFLARE_UPDATER_URL" 'legacy updater URL imported' || return 1
   assert_eq legacy-runner "$OPENFLARE_GIT_RUNNER_ID" 'legacy runner id imported' || return 1
@@ -1319,7 +1377,7 @@ EOF
   assert_file_line "$OPENFLARE_ENV_FILE" 'CONSOLE_HOST=console.legacy.example' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_API_HOST=api.legacy.example' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_API_HOST=api.legacy.example' || return 1
-  assert_file_line "$OPENFLARE_ENV_FILE" 'VRT_TLS_EMAIL=admin@legacy.example' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OF_TLS_EMAIL=admin@legacy.example' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_UPDATER_URL=https://updater.internal:8790' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'COMPOSE_PROFILES=tls,update' || return 1
@@ -1349,7 +1407,7 @@ test_legacy_checkout_env_migration_precedence() {
 OPENFLARE_IMAGE_TAG=v0.7.4
 WORKERS_DOMAIN=legacy-workers.example
 CONSOLE_HOST=console.legacy.example
-VRT_TLS_EMAIL=legacy@example.com
+OF_TLS_EMAIL=legacy@example.com
 COMPOSE_PROFILES=update
 EOF
   cat >"$OPENFLARE_ENV_FILE" <<'EOF'
@@ -1411,7 +1469,7 @@ test_legacy_checkout_env_migration_feeds_missing_inputs_before_prompt() {
 OPENFLARE_IMAGE_TAG=v1.2.3
 WORKERS_DOMAIN=workers.legacy.example
 CONSOLE_HOST=console.legacy.example
-VRT_TLS_EMAIL=admin@legacy.example
+OF_TLS_EMAIL=admin@legacy.example
 EOF
   unset OPENFLARE_VERSION OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_CONSOLE_HOST OPENFLARE_ACME_EMAIL
 
@@ -1473,9 +1531,9 @@ test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state()
 
   cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
 PLANE_ADMIN_TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-VRT_BIND=0.0.0.0
+OF_BIND=0.0.0.0
 EOF
-  expect_failure_with 'unsupported active key VRT_BIND' legacy_checkout_env_migration_hook || return 1
+  expect_failure_with 'unsupported active key OF_BIND' legacy_checkout_env_migration_hook || return 1
   [[ ! -e $OPENFLARE_ENV_FILE ]] || { test_fail 'unknown-key migration created the external env'; return 1; }
 
   cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
@@ -1527,7 +1585,7 @@ EOF
 
   rm -f "$OPENFLARE_INSTALL_DIR/.env"
   cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
-VRT_BIND=0.0.0.0
+OF_BIND=0.0.0.0
 EOF
   LEGACY_TEST_MUTATION_MARKER="$TEST_TMP/legacy-preflight-called"
   if ( run_mocked_legacy_configure_migration ) >"$TEST_TMP/legacy-negative-flow.out" \
@@ -1535,7 +1593,7 @@ EOF
     test_fail 'unsupported legacy override unexpectedly passed the mocked installer flow'
     return 1
   fi
-  if ! grep -Fq 'unsupported active key VRT_BIND' "$TEST_TMP/legacy-negative-flow.err"; then
+  if ! grep -Fq 'unsupported active key OF_BIND' "$TEST_TMP/legacy-negative-flow.err"; then
     test_fail "mocked installer flow did not fail with the legacy override error: $(cat "$TEST_TMP/legacy-negative-flow.err")"
     return 1
   fi
@@ -1596,7 +1654,7 @@ test_database_url_secret_file() {
   local env_password
   env_password=$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)
   [[ -n $env_password ]] || { test_fail 'POSTGRES_PASSWORD missing from env file'; return 1; }
-  local expected="postgresql://vrt:$env_password@postgres:5432/vrt_plane"
+  local expected="postgresql://of:$env_password@postgres:5432/of_plane"
   assert_eq "$expected" "$(cat "$db_file")" 'database_url derives from the persisted POSTGRES_PASSWORD' || return 1
 
   # Repeat write: byte-identical — the password is re-read from the persisted
@@ -1615,7 +1673,7 @@ test_database_url_secret_file() {
   assert_eq "$expected" "$(database_url_secret_content)" 'database_url re-derives from the persisted password' || return 1
 
   # A hand-edited/rotated file fails closed instead of being overwritten.
-  printf '%s' 'postgresql://vrt:tampered-password@postgres:5432/vrt_plane' >"$db_file"
+  printf '%s' 'postgresql://of:tampered-password@postgres:5432/of_plane' >"$db_file"
   expect_failure_with 'E_SECRET_ROTATION' write_database_url_secret_file || return 1
   set_valid_inputs
 }
@@ -1948,11 +2006,11 @@ test_preflight_ports_repeat_install_idempotency() {
 
   # Same-project ownership tolerates a plain repeat install across the full
   # published set. The worker-dns container port is 5353 even though its host
-  # port is 15353, and custom VRT/WORKERS_DNS ports are honored.
+  # port is 15353, and custom OF/WORKERS_DNS ports are honored.
   : >"$port_log"
   if ! (
     INSTALLER_RECONFIGURE=0
-    VRT_PORT=18080
+    OF_PORT=18080
     WORKERS_DNS_PORT=15354
     port_in_use() {
       printf '%s/%s\n' "$2" "$1" >>"$port_log"
@@ -2033,7 +2091,7 @@ test_preflight_ports_repeat_install_idempotency() {
 
   # Free ports pass regardless of Docker state.
   if ! (
-    VRT_PORT=8080
+    OF_PORT=8080
     WORKERS_DNS_PORT=15353
     port_in_use() { return 1; }
     preflight_ports
@@ -2138,7 +2196,7 @@ EOF
     export OPENFLARE_REGISTRY=evil.invalid/registry
     export OPENFLARE_IMAGE_TAG=evil-tag
     export WORKERS_DOMAIN=evil.invalid
-    export VRT_TLS_EMAIL=evil@example.invalid
+    export OF_TLS_EMAIL=evil@example.invalid
     export POSTGRES_PASSWORD=wrongsecret
     export PLANE_ADMIN_TOKEN=stale-caller-secret
     unset SECRET_PLANE_ADMIN_TOKEN
@@ -2152,7 +2210,7 @@ EOF
     test_fail 'controlled docker child did not preserve PATH'; return 1; }
   grep -Fqx 'POSTGRES_PASSWORD=correctsecret' "$env_log" || {
     test_fail 'deliberate compose secret missing or polluted in controlled docker child'; return 1; }
-  if grep -Eq '^(DOCKER_HOST|DOCKER_CONTEXT|COMPOSE_PROJECT_NAME|OPENFLARE_REGISTRY|OPENFLARE_IMAGE_TAG|WORKERS_DOMAIN|VRT_TLS_EMAIL|PLANE_ADMIN_TOKEN|SECRET_POSTGRES_PASSWORD)=' "$env_log"; then
+  if grep -Eq '^(DOCKER_HOST|DOCKER_CONTEXT|COMPOSE_PROJECT_NAME|OPENFLARE_REGISTRY|OPENFLARE_IMAGE_TAG|WORKERS_DOMAIN|OF_TLS_EMAIL|PLANE_ADMIN_TOKEN|SECRET_POSTGRES_PASSWORD)=' "$env_log"; then
     test_fail 'caller-controlled docker/compose interpolation variable leaked into controlled docker child'
     return 1
   fi
@@ -3787,7 +3845,7 @@ test_compose_feature_removal_and_traefik_recreate() {
   fi
   # With containers on, the only removals are the retired plane-loopback and
   # the Standalone runner and gateway (Standalone stays off).
-  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-vrt-container-runner\nrm -f -- ctr-vrt-container-gateway' ]] || {
+  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-of-container-runner\nrm -f -- ctr-of-container-gateway' ]] || {
     test_fail "enabled feature containers were touched: $(cat "$log")"
     return 1
   }
@@ -3858,7 +3916,7 @@ test_dry_run_never_chowns_secret_files() {
 
   # Existing-credential rehearsal: a pre-seeded file must keep its metadata
   # untouched through the dry run.
-  printf 'postgresql://vrt:dry-run-password@postgres:5432/vrt_plane' >"$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+  printf 'postgresql://of:dry-run-password@postgres:5432/of_plane' >"$OPENFLARE_CONFIG_ROOT/secrets/database_url"
   chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
   local before after
   before=$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets/database_url")
@@ -5070,6 +5128,281 @@ EOF_DIGESTS
   }
 }
 
+DOCTOR_TEST_TOKEN='doctor-admin-token-5f2c9e1a7b'
+DOCTOR_TEST_DB_PASSWORD='doctor-db-password-81d0c3'
+# Sat, 05 Dec 2026 12:00:00 GMT
+DOCTOR_TEST_NOW=1796472000
+
+doctor_test_fixture() {
+  local name=$1
+  use_isolated_install_paths "$name"
+  INSTALLER_TMPDIR="$TEST_TMP/$name/work"
+  mkdir -p "$INSTALLER_TMPDIR" "$OPENFLARE_INSTALL_DIR" "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_ENV_FILE" <<EOF_DOCTOR
+OPENFLARE_INSTALL_DIR=$OPENFLARE_INSTALL_DIR
+OPENFLARE_CONSOLE_HOST=console.example.com
+OPENFLARE_API_HOST=api.example.com
+OPENFLARE_WORKER_BASE_DOMAIN=example.com
+OPENFLARE_PUBLIC_IPV4=203.0.113.10
+OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only
+OPENFLARE_TRAEFIK_TRUSTED_IPS=
+COMPOSE_PROFILES=tls,gitdeploy
+PLANE_ADMIN_TOKEN=$DOCTOR_TEST_TOKEN
+POSTGRES_PASSWORD="$DOCTOR_TEST_DB_PASSWORD"
+OPENFLARE_BACKUP_AGE_RECIPIENTS="age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq"
+EOF_DOCTOR
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  DOCTOR_TEST_MEMINFO="$TEST_TMP/$name/meminfo"
+  printf 'MemTotal:        4028248 kB\nMemFree:          512000 kB\nMemAvailable:    2048000 kB\n' >"$DOCTOR_TEST_MEMINFO"
+
+  DOCTOR_TEST_PS='postgres|oa-postgres-1|running|Up 2 hours (healthy)
+plane|oa-plane-1|running|Up 2 hours (healthy)
+console|oa-console-1|running|Up 2 hours (healthy)
+of-host|oa-of-host-1|running|Up 2 hours (healthy)
+cell-controller|oa-cell-controller-1|running|Up 2 hours
+plane-loopback|oa-plane-loopback-1|running|Up 2 hours
+cell-router|oa-cell-router-1|running|Up 2 hours (healthy)
+backup-runner|oa-backup-runner-1|running|Up 2 hours
+git-runner|oa-git-runner-1|running|Up 2 hours
+traefik|oa-traefik-1|running|Up 2 hours (healthy)
+cell-init|oa-cell-init-1|exited|Exited (0) 2 hours ago'
+  DOCTOR_TEST_DNS=203.0.113.10
+  DOCTOR_TEST_CERT_SOON=0
+  DOCTOR_TEST_PUBLICATIONS='{"data":{"publications":[{"revision":42,"ackStatus":"ACKED","issuedAt":"2026-12-05T11:55:00.000Z"}]}}'
+  DOCTOR_TEST_BACKUPS='{"data":{"backups":[{"id":"b2","kind":"scheduled","status":"done","requestedAt":"2026-12-05T06:00:00.000Z","finishedAt":"2026-12-05T06:01:00.000Z","uploads":[{"destinationId":"d1","name":"r2","status":"done"}]},{"id":"b1","status":"done","requestedAt":"2026-12-04T06:00:00.000Z","finishedAt":"2026-12-04T06:01:00.000Z","uploads":[]}]}}'
+  DOCTOR_TEST_DESTINATIONS='{"data":{"destinations":[{"id":"d1","name":"r2","type":"s3","endpoint":"https://***@r2.example.com","bucket":"of-backups","accessKey":"AKIAEXAMPLE","enabled":true}]}}'
+  DOCTOR_TEST_PLANE_PROBE_RC=0
+}
+
+# Runs doctor against the fixture with every host probe mocked. Prints the
+# report to $DOCTOR_TEST_OUT and sets DOCTOR_TEST_RC.
+doctor_test_run() {
+  DOCTOR_TEST_OUT="$INSTALLER_TMPDIR/../doctor.out"
+  DOCTOR_TEST_CALLS="$INSTALLER_TMPDIR/../doctor.calls"
+  : >"$DOCTOR_TEST_CALLS"
+  if (
+    SECRET_PLANE_ADMIN_TOKEN=''
+    SECRET_REDACTION_VALUES=()
+    DOCTOR_MEMINFO_FILE=$DOCTOR_TEST_MEMINFO
+    installer_prepare_tls_ca_bundle_or_die() {
+      INSTALLER_CURL_CA_ARGS=()
+      INSTALLER_OPENSSL_CA_ARGS=()
+    }
+    installer_controlled_docker() {
+      local IFS=' '
+      printf 'docker %s\n' "$*" >>"$DOCTOR_TEST_CALLS"
+      case $1 in
+        ps) printf '%s\n' "$DOCTOR_TEST_PS" ;;
+        info) printf '/var/lib/docker\n' ;;
+        exec)
+          case "$*" in
+            *'test -w /backups'*) return 0 ;;
+            *node*) [[ $DOCTOR_TEST_PLANE_PROBE_RC == 0 ]] || { printf 'ECONNREFUSED\n' >&2; return 1; } ;;
+          esac
+          ;;
+      esac
+    }
+    edge_curl() {
+      local out='' url='' head=0
+      while (($#)); do
+        case $1 in
+          -o) out=$2; shift ;;
+          -I) head=1 ;;
+          *) url=$1 ;;
+        esac
+        shift
+      done
+      printf 'curl %s\n' "$url" >>"$DOCTOR_TEST_CALLS"
+      if ((head)); then
+        printf 'HTTP/2 200\r\ndate: Sat, 05 Dec 2026 12:00:04 GMT\r\n\r\n'
+        return 0
+      fi
+      case $url in
+        https://openflare-doctor-probe.example.com/) printf '404 page not found\n' >"$out"; printf 404 ;;
+        */api/v1/cells/local/publications*) printf '%s' "$DOCTOR_TEST_PUBLICATIONS" >"$out"; printf 200 ;;
+        */api/v1/cells) printf '{"data":{"cells":[{"cellId":"local","status":"ACTIVE"}]}}' >"$out"; printf 200 ;;
+        */api/v1/backups) printf '%s' "$DOCTOR_TEST_BACKUPS" >"$out"; printf 200 ;;
+        */api/v1/backup-destinations) printf '%s' "$DOCTOR_TEST_DESTINATIONS" >"$out"; printf 200 ;;
+        *) printf 'unexpected url %s\n' "$url" >&2; return 7 ;;
+      esac
+    }
+    edge_openssl() {
+      local IFS=' '
+      case $1 in
+        s_client) printf -- '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n' ;;
+        x509)
+          case "$*" in
+            *-enddate*) printf 'notAfter=Feb 20 12:00:00 2027 GMT\n' ;;
+            *'-checkend 0'*) return 0 ;;
+            *-checkend*) [[ $DOCTOR_TEST_CERT_SOON == 0 ]] ;;
+          esac
+          ;;
+      esac
+    }
+    doctor_have_dig() { return 0; }
+    doctor_dig() {
+      local name=${*: -1}
+      printf 'dig %s\n' "$name" >>"$DOCTOR_TEST_CALLS"
+      printf '%s\n' "$DOCTOR_TEST_DNS"
+    }
+    doctor_now_epoch() { printf '%s\n' "$DOCTOR_TEST_NOW"; }
+    doctor_df_free_kib() { printf '52428800\n'; }
+    installer_doctor_run
+  ) >"$DOCTOR_TEST_OUT" 2>&1; then
+    DOCTOR_TEST_RC=0
+  else
+    DOCTOR_TEST_RC=$?
+  fi
+}
+
+doctor_test_expect_line() {
+  local pattern=$1
+  if ! grep -Eq -- "$pattern" "$DOCTOR_TEST_OUT"; then
+    test_fail "doctor report lacks /$pattern/: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+}
+
+doctor_test_assert_no_secrets() {
+  if grep -Fq -- "$DOCTOR_TEST_TOKEN" "$DOCTOR_TEST_OUT" || grep -Fq -- "$DOCTOR_TEST_DB_PASSWORD" "$DOCTOR_TEST_OUT"; then
+    test_fail "doctor printed a secret: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+}
+
+test_doctor_cli_parsing() {
+  test_begin 'doctor is selected by --doctor or the doctor subcommand and refuses mutating modes'
+  installer_init_defaults
+  installer_parse_args --doctor --config-root "$TEST_TMP/doctor-cli"
+  assert_eq 1 "$INSTALLER_DOCTOR" '--doctor parsing' || return 1
+  installer_init_defaults
+  installer_parse_args doctor
+  assert_eq 1 "$INSTALLER_DOCTOR" 'doctor subcommand parsing' || return 1
+  installer_init_defaults
+  assert_eq 0 "$INSTALLER_DOCTOR" 'doctor default' || return 1
+  installer_usage | grep -Fq 'install.sh doctor' || {
+    test_fail 'usage does not mention install.sh doctor'
+    return 1
+  }
+  INSTALLER_DOCTOR=1
+  INSTALLER_REPAIR_UPDATER=1
+  expect_failure_with '--doctor cannot be combined' installer_doctor_or_exit || return 1
+  INSTALLER_REPAIR_UPDATER=0
+  INSTALLER_RECONFIGURE=1
+  expect_failure_with '--doctor cannot be combined' installer_doctor_or_exit || return 1
+  INSTALLER_RECONFIGURE=0
+  INSTALLER_DOCTOR=0
+}
+
+test_doctor_healthy_install_passes() {
+  test_begin 'doctor reports PASS on a healthy install, exits 0 and never prints secrets'
+  doctor_test_fixture doctor-healthy
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "healthy doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  containers +11 containers running or healthy' || return 1
+  doctor_test_expect_line '^PASS  memory ' || return 1
+  doctor_test_expect_line '^PASS  disk ' || return 1
+  doctor_test_expect_line '^PASS  clock +clock skew 4s' || return 1
+  doctor_test_expect_line '^PASS  dns +console console.example.com -> 203.0.113.10 \(this host\)' || return 1
+  doctor_test_expect_line '^PASS  dns +worker wildcard openflare-doctor-probe.example.com' || return 1
+  doctor_test_expect_line '^PASS  tls +api api.example.com: valid until' || return 1
+  doctor_test_expect_line '^PASS  edge-cell ' || return 1
+  doctor_test_expect_line '^PASS  plane-api ' || return 1
+  doctor_test_expect_line '^PASS  cell-plane +cell local acknowledged revision 42' || return 1
+  doctor_test_expect_line '^PASS  runner-plane +backup-runner reaches' || return 1
+  doctor_test_expect_line '^PASS  runner-plane +git-runner reaches' || return 1
+  doctor_test_expect_line '^PASS  backup-jobs +last successful backup finished 5h ago' || return 1
+  doctor_test_expect_line '^PASS  backup-dest +offsite r2 \(bucket of-backups\): last upload succeeded' || return 1
+  doctor_test_expect_line ' 0 failed$' || return 1
+  if grep -Eq '^(WARN|FAIL)' "$DOCTOR_TEST_OUT"; then
+    test_fail "healthy install produced findings: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+  doctor_test_assert_no_secrets || return 1
+  # Read-only: doctor never mutates through the plane API or compose.
+  if grep -Eq 'docker (compose|rm|restart|start|stop|run)' "$DOCTOR_TEST_CALLS"; then
+    test_fail "doctor issued a mutating docker command: $(cat "$DOCTOR_TEST_CALLS")"
+    return 1
+  fi
+  if grep -Fq 'POST' "$DOCTOR_TEST_CALLS"; then
+    test_fail 'doctor issued a POST'
+    return 1
+  fi
+}
+
+test_doctor_failures_exit_nonzero() {
+  test_begin 'doctor FAILs with a hint and exits nonzero for broken containers, DNS, certificates and backups'
+
+  doctor_test_fixture doctor-unhealthy
+  DOCTOR_TEST_PS=${DOCTOR_TEST_PS/'oa-plane-1|running|Up 2 hours (healthy)'/'oa-plane-1|running|Up 2 hours (unhealthy)'}
+  DOCTOR_TEST_PS=${DOCTOR_TEST_PS/$'\ngit-runner|oa-git-runner-1|running|Up 2 hours'/}
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'unhealthy container exit code' || return 1
+  doctor_test_expect_line '^FAIL  containers +plane \(oa-plane-1\): unhealthy' || return 1
+  doctor_test_expect_line '^FAIL  containers +git-runner: container does not exist' || return 1
+  doctor_test_expect_line '^ +-> inspect: docker logs --tail 100 oa-plane-1' || return 1
+  doctor_test_expect_line '^FAIL  runner-plane +git-runner: no container' || return 1
+
+  doctor_test_fixture doctor-dns
+  DOCTOR_TEST_DNS=198.51.100.7
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'DNS mismatch exit code' || return 1
+  doctor_test_expect_line '^FAIL  dns +console console.example.com resolves to 198.51.100.7, not to this host' || return 1
+  doctor_test_expect_line '-> point an A record for the name at 203.0.113.10' || return 1
+
+  doctor_test_fixture doctor-cert
+  DOCTOR_TEST_CERT_SOON=1
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'expiring certificate exit code' || return 1
+  doctor_test_expect_line '^FAIL  tls +console console.example.com: certificate expires within 14 days' || return 1
+
+  doctor_test_fixture doctor-backup-stuck
+  DOCTOR_TEST_BACKUPS='{"data":{"backups":[{"id":"b3","status":"pending","requestedAt":"2026-12-05T10:00:00.000Z","uploads":[]}]}}'
+  DOCTOR_TEST_PUBLICATIONS='{"data":{"publications":[{"revision":43,"ackStatus":"PENDING","issuedAt":"2026-12-05T11:00:00.000Z"}]}}'
+  DOCTOR_TEST_PLANE_PROBE_RC=1
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'stuck backup exit code' || return 1
+  doctor_test_expect_line '^FAIL  backup-jobs +backup job pending for 2h; backup-runner is not claiming jobs' || return 1
+  doctor_test_expect_line '^FAIL  cell-plane +cell local has not acknowledged revision 43 for 60m' || return 1
+  doctor_test_expect_line '^FAIL  runner-plane +backup-runner cannot reach http://plane:8787/healthz: ECONNREFUSED' || return 1
+  doctor_test_expect_line '^WARN  backup-dest +offsite r2 \(bucket of-backups\): no upload recorded yet' || return 1
+
+  doctor_test_fixture doctor-upload-failed
+  DOCTOR_TEST_BACKUPS="{\"data\":{\"backups\":[{\"id\":\"b2\",\"status\":\"done\",\"finishedAt\":\"2026-12-05T06:01:00.000Z\",\"uploads\":[{\"destinationId\":\"d1\",\"status\":\"failed\",\"error\":\"AccessDenied for $DOCTOR_TEST_TOKEN\"}]}]}}"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'failed upload exit code' || return 1
+  doctor_test_expect_line '^FAIL  backup-dest +offsite r2 \(bucket of-backups\): last upload failed: AccessDenied for \[redacted\]' || return 1
+  doctor_test_assert_no_secrets || return 1
+}
+
+test_doctor_warnings_and_missing_env() {
+  test_begin 'doctor WARNs without failing on soft findings and FAILs on an unreadable env file'
+
+  doctor_test_fixture doctor-warn
+  sed -i.bak -e 's/^OPENFLARE_BACKUP_AGE_RECIPIENTS=.*/OPENFLARE_BACKUP_AGE_RECIPIENTS=/' \
+    -e 's/^OPENFLARE_CLOUDFLARE_EDGE_MODE=.*/OPENFLARE_CLOUDFLARE_EDGE_MODE=proxied/' \
+    -e 's#^OPENFLARE_TRAEFIK_TRUSTED_IPS=.*#OPENFLARE_TRAEFIK_TRUSTED_IPS=104.16.0.0/13,172.64.0.0/13#' "$OPENFLARE_ENV_FILE"
+  DOCTOR_TEST_DNS=104.16.1.1
+  DOCTOR_TEST_DESTINATIONS='{"data":{"destinations":[]}}'
+  printf 'MemTotal:        1536000 kB\nMemAvailable:     900000 kB\n' >"$DOCTOR_TEST_MEMINFO"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "warnings alone keep exit 0 ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  dns +console console.example.com -> 104.16.1.1 \(Cloudflare edge\)' || return 1
+  doctor_test_expect_line '^WARN  memory +total memory 1500 MiB is below the recommended 2 GiB' || return 1
+  doctor_test_expect_line '^WARN  backup-dest +OPENFLARE_BACKUP_AGE_RECIPIENTS is empty' || return 1
+  doctor_test_expect_line '^WARN  backup-dest +no enabled offsite destination' || return 1
+
+  doctor_test_fixture doctor-noenv
+  rm -f -- "$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'missing env exit code' || return 1
+  doctor_test_expect_line '^FAIL  config +env file is not readable' || return 1
+  if grep -Fq 'docker ps' "$DOCTOR_TEST_CALLS"; then
+    test_fail 'doctor probed docker without a config'
+    return 1
+  fi
+}
+
 main() {
   test_cli_precedence
   test_validation_and_normalization
@@ -5077,6 +5410,7 @@ main() {
   test_env_rendering
   test_backup_age_recipients
   test_restore_never_sources_archive_env
+  test_restore_verifies_archive_checksum
   test_atomic_writes
   test_dotenv_secret_preservation
   test_containers_inputs_env_and_compose
@@ -5133,6 +5467,10 @@ main() {
   test_install_lock_concurrency_and_stale_reclaim
   test_updater_exclusion_active_interrupted_and_unknown
   test_repair_updater
+  test_doctor_cli_parsing
+  test_doctor_healthy_install_passes
+  test_doctor_failures_exit_nonzero
+  test_doctor_warnings_and_missing_env
   test_compose_wait_state_machine
   test_compose_feature_removal_and_traefik_recreate
   test_dry_run_never_chowns_secret_files

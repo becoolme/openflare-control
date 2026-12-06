@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createWriteStream } from 'node:fs'
+import { chmod, rename, rm } from 'node:fs/promises'
 
 function cappedAppend(current, chunk, limit) {
   if (current.length >= limit) return current
@@ -205,4 +206,127 @@ export function execToFile(
       })
     })
   })
+}
+
+/** Run a command whose stdout is sealed with age before it touches disk:
+ *  `command args | age --encrypt -r … -o <file>.partial`, then an atomic
+ *  rename to `file`. No shell is involved and the plaintext only ever exists
+ *  as a pipe between the two children — the updater volume never holds a
+ *  plaintext dump, not even transiently. Both exit codes must be zero: a
+ *  producer that dies mid-stream would otherwise leave age sealing a
+ *  truncated (but well-formed) ciphertext that passes as a good backup.
+ *  Resolves with the number of plaintext bytes that went through the pipe so
+ *  the caller can still apply its "dump is suspiciously small" guard. The
+ *  deadline covers the whole pipeline and kills both process groups. */
+export function execToAgeFile(
+  command,
+  args,
+  file,
+  {
+    recipients,
+    ageBin = 'age',
+    cwd,
+    env,
+    limit = 64 * 1024,
+    timeoutMs,
+    killGraceMs = KILL_GRACE_MS,
+  } = {}
+) {
+  if (!Array.isArray(recipients) || recipients.length === 0) {
+    return Promise.reject(new Error('execToAgeFile requires at least one age recipient'))
+  }
+  const partial = `${file}.partial`
+  const run = new Promise((resolve, reject) => {
+    const detached = deadlineSpawnOptions(timeoutMs)
+    const producer = spawn(command, args, {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached,
+    })
+    const age = spawn(
+      ageBin,
+      ['--encrypt', ...recipients.flatMap((r) => ['--recipient', r]), '--output', partial],
+      { stdio: ['pipe', 'ignore', 'pipe'], detached }
+    )
+    const stderr = { producer: '', age: '' }
+    let bytes = 0
+    let settled = false
+    const settle = (fn, value) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      fn(value)
+    }
+    const timer = armDeadline(producer, command, args, {
+      timeoutMs,
+      killGraceMs,
+      captured: () => ({ stderr: stderr.producer }),
+      reject: (error) => {
+        terminateProcessGroup(age, killGraceMs)
+        settle(reject, error)
+      },
+      isSettled: () => settled,
+    })
+    producer.stdout.on('data', (chunk) => {
+      bytes += chunk.length
+    })
+    producer.stdout.pipe(age.stdin)
+    // age dying first makes the pipe write fail; its exit code says why.
+    age.stdin.on('error', () => {})
+    producer.stderr.on('data', (chunk) => {
+      stderr.producer = cappedAppend(stderr.producer, chunk, limit)
+    })
+    age.stderr.on('data', (chunk) => {
+      stderr.age = cappedAppend(stderr.age, chunk, limit)
+    })
+    let pending = 2
+    let failure = null
+    const done = (name, error) => {
+      if (error && !failure) failure = error
+      if (error && name === 'age') signalProcessGroup(producer, 'SIGTERM')
+      // A producer that failed to spawn never ends its stdout; close the pipe
+      // so age exits instead of waiting on stdin forever.
+      if (error && name === 'producer') age.stdin.end()
+      if (--pending > 0) return
+      if (failure) {
+        failure.stderr = stderr.producer
+        settle(reject, failure)
+      } else {
+        settle(resolve, { stderr: stderr.producer, bytes })
+      }
+    }
+    for (const [name, child, label] of [
+      ['producer', producer, `${command} ${args.join(' ')}`],
+      ['age', age, ageBin],
+    ]) {
+      let finished = false
+      const finish = (error) => {
+        if (finished) return
+        finished = true
+        done(name, error)
+      }
+      child.on('error', (error) => finish(new Error(`${label}: ${error.message}`)))
+      child.on('close', (code, signal) =>
+        finish(
+          code === 0
+            ? null
+            : new Error(
+                `${label} failed (${signal ?? `exit ${code}`}): ${stderr[name].trim() || 'no output'}`
+              )
+        )
+      )
+    }
+  })
+  return run.then(
+    async (result) => {
+      await chmod(partial, 0o600)
+      await rename(partial, file)
+      return result
+    },
+    async (error) => {
+      await rm(partial, { force: true }).catch(() => {})
+      throw error
+    }
+  )
 }

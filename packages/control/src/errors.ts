@@ -5,13 +5,13 @@
  * plane maps it directly. Keeping the status/errorCode fields on the error
  * means callers and tests can assert the same shape on both sides.
  */
-export class VrtControlError extends Error {
+export class OfControlError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly errorCode?: string
   ) {
     super(message)
-    this.name = 'VrtControlError'
+    this.name = 'OfControlError'
   }
 }

@@ -192,10 +192,69 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       status: 'DONE',
       result: { epoch: 5, lsn: 11, writerAddr: 'https://w2.example.com' },
     }),
+    /* Fake Time Travel, modeled on of-sql semantics: the database head starts
+       at epoch 2 / lsn 96; commits are one minute apart on a fixed timeline
+       (`ttTime`). A dry run only resolves and reports — its previousBookmark is
+       the current head. A real restore republishes the target image as a NEW
+       commit (head lsn + 1) under a fresh epoch and mints both bookmarks. */
+    TIME_TRAVEL: (op) => {
+      const p = op.payload as { atMs?: number; bookmark?: string; dryRun?: boolean }
+      const st = ttState(op.databaseId!)
+      let resolved: { epoch: number; lsn: number } | null = null
+      let failure: string | null = null
+      if (p.bookmark !== undefined) {
+        const m = /^([0-9a-f]{16})-([0-9a-f]{16})-[0-9a-f]{16}$/.exec(p.bookmark)
+        const epoch = m ? parseInt(m[1]!, 16) : 0
+        const lsn = m ? parseInt(m[2]!, 16) : 0
+        if (!m || lsn < 1 || lsn > st.lsn) failure = 'bookmark invalid'
+        else resolved = { epoch, lsn }
+      } else if (p.atMs !== undefined) {
+        const lsn = Math.min(Math.floor((p.atMs - TT_T0) / 60_000), st.lsn)
+        if (lsn < 1) failure = 'no indexed commit at or before the target time'
+        else resolved = { epoch: 1, lsn }
+      }
+      if (failure || !resolved) return { status: 'FAILED', error: failure ?? 'no target' }
+      const outcome = {
+        databaseId: op.databaseId,
+        targetMs: p.atMs ?? null,
+        resolvedEpoch: resolved.epoch,
+        resolvedLsn: resolved.lsn,
+        resolvedAtMs: ttTime(resolved.lsn),
+        snapshotLsn: Math.max(0, resolved.lsn - 10),
+        segmentsReplayed: 10,
+        previousEpoch: st.epoch,
+        previousLsn: st.lsn,
+        newEpoch: p.dryRun ? st.epoch : st.epoch + 1,
+        newLsn: p.dryRun ? st.lsn : st.lsn + 1,
+        previousBookmark: ttBookmark(st.epoch, st.lsn),
+        newBookmark: p.dryRun ? null : ttBookmark(st.epoch + 1, st.lsn + 1),
+        dryRun: p.dryRun === true,
+      }
+      if (!p.dryRun) {
+        st.epoch += 1
+        st.lsn += 1
+      }
+      return { status: 'DONE', result: outcome }
+    },
   }
   const holdMigrationsFor = new Set<string>()
+  /* per-database head position for the fake Time Travel implementation */
+  const ttStates = new Map<string, { epoch: number; lsn: number }>()
+  const ttState = (db: string) => {
+    if (!ttStates.has(db)) ttStates.set(db, { epoch: 2, lsn: 96 })
+    return ttStates.get(db)!
+  }
+  /** commit timeline of the fake: lsn N committed one minute after lsn N-1 */
+  const TT_T0 = 1_700_000_040_000 // minute-aligned: playwright fills datetime-local at minute precision
+  const ttTime = (lsn: number) => TT_T0 + lsn * 60_000
+  /** same shape as the runtime: `{epoch:016x}-{lsn:016x}-{hmac16hex}` */
+  const ttBookmark = (epoch: number, lsn: number) =>
+    `${epoch.toString(16).padStart(16, '0')}-${lsn.toString(16).padStart(16, '0')}-deadbeefcafe0000`
   const d1Handlers: Record<string, OpHandler> = Object.fromEntries(
-    ['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE'].map((k) => [k, (op: CellOp) => d1[k]?.(op)])
+    ['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE', 'TIME_TRAVEL'].map((k) => [
+      k,
+      (op: CellOp) => d1[k]?.(op),
+    ])
   )
 
   /* ---------------- helpers ---------------- */
@@ -911,6 +970,217 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     expect(data.failed.map((f) => f.id)).toEqual([op2.id])
   }, 60_000)
 
+  /* ---------- Time Travel ---------- */
+
+  /** the detail page fires a schema EXECUTE on load; time travel is refused
+   *  while ANY op is pending, so tests must let it settle first */
+  async function settleOps(id: string) {
+    await expect
+      .poll(
+        async () =>
+          (await api(h.consolePort, 'GET', `${base}/d1/databases/${id}/stats`)).body.data
+            ?.pendingOps,
+        { timeout: 10_000 }
+      )
+      .toBe(0)
+  }
+  /** lsn N of the fake timeline as a UTC datetime-local input value */
+  const ttInputTime = (lsn: number) => new Date(ttTime(lsn)).toISOString().slice(0, 16)
+  const ttUtc = (ms: number) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
+  /** textContent keeps the template's raw line breaks; collapse before matching */
+  const squash = (s: string | null) => (s ?? '').replace(/\s+/g, ' ')
+
+  it('D1 time travel: bookmark read, timestamp dry run → restore, undo round-trip, history', async () => {
+    const db = await createD1(`tt-db-${suffix}`)
+    const id = db.database_id!
+    const page = await openPage(`/d1/tt-db-${suffix}?id=${id}&tab=time-travel`)
+    await shown(page.getByRole('region', { name: 'Current bookmark' }))
+    await settleOps(id)
+
+    /* ---- current bookmark: explicit read shows the signed head position ---- */
+    const bmCard = page.getByRole('region', { name: 'Current bookmark' })
+    await bmCard.getByRole('button', { name: 'Read current bookmark' }).click()
+    const headBookmark = ttBookmark(2, 96)
+    await shown(bmCard.locator('[data-test=tt-current-bookmark]'))
+    expect(await bmCard.locator('[data-test=tt-current-bookmark]').textContent()).toBe(headBookmark)
+    // the read went through a metadata-only dry-run op aimed at "now"
+    const readOp = opsOf(
+      'TIME_TRAVEL',
+      (op) => op.databaseId === id && op.payload.dryRun === true
+    )[0]
+    expect(readOp).toBeTruthy()
+    expect(typeof readOp!.payload.atMs).toBe('number')
+    // copy puts the full bookmark on the clipboard
+    await bmCard.getByRole('button', { name: 'Copy current bookmark' }).click()
+    await shown(toast(page, 'bookmark copied'))
+    expect(await clipboard(page)).toBe(headBookmark)
+
+    /* ---- timestamp mode: dry run resolves the commit and the discard count ---- */
+    const target = ttInputTime(40) // lsn 40 + 30s → resolves to lsn 40
+    await page.getByLabel('Target time (UTC)').fill(target)
+    await page.getByRole('button', { name: 'Preview restore' }).click()
+    const preview = page.locator('[data-test=tt-preview-result]')
+    await shown(preview.getByText('dry run'))
+    await shown(preview.getByText('nothing was changed'))
+    expect(squash(await preview.textContent())).toContain(ttUtc(ttTime(40)))
+    expect(squash(await preview.textContent())).toContain('commit lsn 40')
+    // head at lsn 96 − target lsn 40 = 56 commits would be discarded
+    expect(squash(await preview.textContent())).toContain('56 commits written after that point')
+    // the payload that reached the cell is the UTC-pinned timestamp + dryRun
+    const dryOp = opsOf(
+      'TIME_TRAVEL',
+      (op) => op.databaseId === id && op.payload.dryRun === true && op.payload.atMs !== undefined
+    ).at(-1)
+    expect(dryOp!.payload).toEqual({ atMs: ttTime(40), dryRun: true })
+
+    /* ---- confirm dialog: consequences + typed db name ---- */
+    await page.getByRole('button', { name: 'Restore to this point…' }).click()
+    const confirm = page.getByRole('alertdialog', { name: 'Restore database' })
+    await shown(confirm.getByText(`Restore tt-db-${suffix}?`))
+    expect(squash(await confirm.textContent())).toContain(
+      '56 commits written after that point discarded'
+    )
+    expect(squash(await confirm.textContent())).toContain('cannot be undone')
+    const submit = confirm.getByRole('button', { name: 'Restore database' })
+    expect(await submit.isDisabled()).toBe(true)
+    await confirm.getByRole('textbox').fill('wrong-name')
+    expect(await submit.isDisabled()).toBe(true)
+    await confirm.getByRole('textbox').fill(`tt-db-${suffix}`)
+    await submit.click()
+    await shown(toast(page, `database tt-db-${suffix} restored`))
+    await gone(confirm)
+
+    /* ---- result: the undo bookmark is the pre-restore head, copied in full ---- */
+    const result = page.locator('[data-test=tt-restore-result]')
+    await shown(result.getByText('restored'))
+    expect(await result.textContent()).toContain(ttUtc(ttTime(40)))
+    const undo = result.locator('[data-test=tt-undo-bookmark]')
+    expect(await undo.textContent()).toBe(headBookmark) // pre-restore head was epoch2/lsn96
+    await result.getByRole('button', { name: 'Copy undo bookmark' }).click()
+    await shown(toast(page, 'undo bookmark copied'))
+    expect(await clipboard(page)).toBe(headBookmark)
+    // the real restore op carries no dryRun — and republished the head at lsn 97
+    const restoreOps = opsOf(
+      'TIME_TRAVEL',
+      (op) => op.databaseId === id && op.payload.dryRun === undefined
+    )
+    expect(restoreOps).toHaveLength(1)
+    expect(restoreOps[0]!.payload).toEqual({ atMs: ttTime(40) })
+
+    /* ---- undo round-trip: restoring to the undo bookmark targets it exactly ---- */
+    await page.getByRole('radio', { name: 'Bookmark' }).check()
+    await page.getByLabel('Target bookmark').fill(headBookmark)
+    await page.getByRole('button', { name: 'Preview restore' }).click()
+    await shown(preview.getByText('dry run'))
+    // head is now lsn 97, the undo target is lsn 96 → exactly 1 commit discarded
+    expect(squash(await preview.textContent())).toContain('1 commit written after that point')
+    await page.getByRole('button', { name: 'Restore to this point…' }).click()
+    await confirm.getByRole('textbox').fill(`tt-db-${suffix}`)
+    await submit.click()
+    // the dialog closes when the restore acks DONE — not just any toast (the
+    // first restore's toast can still be visible)
+    await gone(confirm)
+    const undoRestore = await cell.waitFor(
+      (op) =>
+        op.kind === 'TIME_TRAVEL' &&
+        op.databaseId === id &&
+        op.payload.bookmark === headBookmark &&
+        op.payload.dryRun === undefined
+    )
+    expect(undoRestore.payload).toEqual({ bookmark: headBookmark })
+    // the round trip landed on the pre-restore position
+    expect(squash(await result.textContent())).toContain(ttUtc(ttTime(96)))
+
+    /* ---- history: every op listed with mode, status and the undo bookmark ---- */
+    const history = page.locator('[data-test=tt-history]')
+    await shown(history)
+    const rows = history.locator('tbody tr')
+    expect(await rows.count()).toBeGreaterThanOrEqual(4) // read + dry + restore + undo dry/restore
+    const texts = await rows.allTextContents()
+    expect(texts.some((t) => t.includes('dry run') && t.includes('DONE'))).toBe(true)
+    expect(texts.some((t) => t.includes('restore') && t.includes('DONE'))).toBe(true)
+    expect(texts.some((t) => squash(t).includes('discarded 56 commits'))).toBe(true)
+    // rows carry the truncated undo bookmark with a copy button
+    expect(texts.some((t) => t.includes('undo'))).toBe(true)
+  }, 90_000)
+
+  it('D1 time travel: failure surfaces, gate while ops pending, 409 race, validation', async () => {
+    const db = await createD1(`ttf-db-${suffix}`)
+    const id = db.database_id!
+    const page = await openPage(`/d1/ttf-db-${suffix}?id=${id}&tab=time-travel`)
+    await shown(page.getByRole('region', { name: 'Current bookmark' }))
+    await settleOps(id)
+
+    /* ---- empty history on a fresh database ---- */
+    await shown(page.getByText('No restores yet'))
+
+    /* ---- future timestamp validation: no op is submitted ---- */
+    await page.getByLabel('Target time (UTC)').fill('2099-01-01T00:00')
+    await shown(page.getByText('the target is in the future'))
+    expect(await page.getByRole('button', { name: 'Preview restore' }).isDisabled()).toBe(true)
+
+    /* ---- failed dry run (unresolvable target): error, no restore button ---- */
+    await page.getByLabel('Target time (UTC)').fill('2020-01-01T00:00')
+    await page.getByRole('button', { name: 'Preview restore' }).click()
+    const preview = page.locator('[data-test=tt-preview-result]')
+    await shown(preview.getByText('Dry run failed: no indexed commit at or before the target time'))
+    expect(await page.getByRole('button', { name: 'Restore to this point…' }).count()).toBe(0)
+    // the failure is in the history with its error, honestly terminal
+    const history = page.locator('[data-test=tt-history]')
+    await shown(history.locator('tr', { hasText: 'FAILED' }))
+    expect(await history.textContent()).toContain('no indexed commit')
+
+    /* ---- malformed bookmark: the cell rejects it, the error is shown ---- */
+    await page.getByRole('radio', { name: 'Bookmark' }).check()
+    await page.getByLabel('Target bookmark').fill('not-a-bookmark')
+    await page.getByRole('button', { name: 'Preview restore' }).click()
+    await shown(preview.getByText('Dry run failed: bookmark invalid'))
+
+    /* ---- 409 race: an op becomes pending after the page loaded ---- */
+    holdMigrationsFor.add(id)
+    const mig = await api(h.consolePort, 'POST', `${base}/d1/databases/${id}/migrations`, {
+      migrations: [{ name: '0001_hold.sql', sql: 'create table t(x);' }],
+    })
+    expect(mig.status).toBe(202)
+    await cell.waitFor((op) => op.kind === 'MIGRATIONS_APPLY' && op.databaseId === id)
+    // the form does not know yet — submission hits the plane's 409 honestly
+    await page.getByLabel('Target bookmark').fill(ttBookmark(2, 90))
+    await page.getByRole('button', { name: 'Preview restore' }).click()
+    await shown(
+      preview.getByText(
+        'Dry run failed: another operation is pending on this database — time travel is refused until it finishes'
+      )
+    )
+    // the ops reload after the 409 brings up the gate with the migrations link
+    const gate = page.locator('[data-test=tt-gate]')
+    await shown(gate)
+    expect(squash(await gate.textContent())).toContain('pending on this database')
+    await gate.getByRole('link', { name: 'migrations tab' }).click()
+    await page.waitForURL(/[?&]tab=migrations/)
+    // back on the time-travel tab the gate still disables the form
+    await page.locator('.sub').getByRole('link', { name: 'Time Travel', exact: true }).click()
+    await page.waitForURL(/[?&]tab=time-travel/)
+    await shown(gate)
+    expect(
+      await page
+        .getByRole('region', { name: 'Current bookmark' })
+        .getByRole('button', { name: 'Read current bookmark' })
+        .isDisabled()
+    ).toBe(true)
+
+    /* ---- the gate lifts once the pending op finishes ---- */
+    holdMigrationsFor.delete(id)
+    await settleOps(id)
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await gone(gate)
+    // (tab switches remount the component — the target input needs filling again)
+    await page.getByLabel('Target time (UTC)').fill(ttInputTime(40))
+    expect(await page.getByRole('button', { name: 'Preview restore' }).isDisabled()).toBe(false)
+    // and a dry run goes through to the cell again
+    await page.getByRole('button', { name: 'Preview restore' }).click()
+    await shown(preview.getByText('dry run'))
+  }, 90_000)
+
   it('/d1-writer: select a database, Refresh shows a promotion and the new writer', async () => {
     const dbs = await listD1()
     const target = dbs.find((d) => d.name === `alpha-db-${suffix}`)
@@ -923,7 +1193,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     const card = (label: string) => page.locator('.card.met', { hasText: label })
     expect((await card('Writer epoch').locator('.val').textContent())!.trim()).toBe('1')
     expect(await card('Writer epoch').textContent()).toContain(target!.database_id)
-    expect(await card('Writer address').textContent()).toContain('static [vrtSql].addr')
+    expect(await card('Writer address').textContent()).toContain('static [ofSql].addr')
 
     // a promotion runs on the cell; Refresh reflects it
     const promote = await api(

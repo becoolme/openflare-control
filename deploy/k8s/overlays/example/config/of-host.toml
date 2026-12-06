@@ -1,0 +1,159 @@
+# of-host — tenant supervisor + ingress.
+# Keys map 1:1 onto of-host::config::HostConfig
+# (rename_all="camelCase" + deny_unknown_fields — a wrong key fails
+# startup, it is never silently ignored).
+#
+# `OF_CELL_ID` env (the shared of-cell ConfigMap) overrides cellId
+# at load — the ONE manifest source for cell identity.
+cellId = "prod-cell-1"
+workerdBinary = "/opt/of/workerd"
+workDir = "/data/work"
+cacheDir = "/data/cache"
+listenAddr = "0.0.0.0:8080"
+# Loopback-only by construction (validate rejects a non-loopback
+# bind). Kubelet probes cannot reach it — it is the pod-internal
+# readyz/healthz surface the cell-controller's [[pods]].readyz and
+# wf-delete loopback shim use.
+controlListen = "127.0.0.1:9091"
+metricsListen = "0.0.0.0:9494"
+# DO storage root — PVC-backed (durable). Tenants declaring
+# durableObjectClasses fail closed at assemble if this is unset.
+doStorageDir = "/data/do"
+# RV-R66: DO/workflow state is SINGLE-COPY here (no [placement] s3).
+# Explicit dev/internal-test waiver; a deployable overlay must set an s3
+# [placement] instead (of-k8s-check forbids this flag there).
+allowLocalDurability = true
+
+# Object store for DO placement (`do/` prefix) and Analytics Engine
+# parquet (`ae/` prefix; ae_sync uploads every 60s). fs keeps it on the
+# `state` PVC — still single-copy, so allowLocalDurability stays. A
+# deployable overlay switches this to backend = "s3". cell-controller
+# [objstore] MUST name the SAME store (AE_QUERY reads it back);
+# of-k8s-check enforces the lockstep.
+[placement]
+backend = "fs"
+leaseMs = 30000
+clockSkewMarginMs = 5000
+
+[placement.fs]
+root = "/data/objstore"
+
+[desired]
+# Written by the cell-controller's FileEnvelopePodChannel into the
+# pod-shared emptyDir — the controller runs in the SAME pod (its
+# [[pods]] dirs are local 0700 paths and readyz is loopback-only;
+# cross-pod delivery is impossible by design).
+path = "/run/of/pod-delivery/envelope.json"
+assignmentFile = "/run/of/pod-delivery/assignment.json"
+podId = "pod-0"
+reloadMs = 1000
+graceVersions = 1
+trustedKeys = [
+  { keyId = "prod-2026-10", publicKey = "MCowBQYDK2VwAyEAO4cbNjsO7FQzisOvZshKKMa67lIim3ikig7RdntOAZM=" },
+]
+
+[render]
+mode = "capnp"
+# facade manifest baked into the image — params derive from it.
+facadeManifest = "/opt/of/facade/manifest.json"
+# H5-r1: the provider's listenerDir — every tenant's binding-backend
+# --external-addr is derived per tenant as
+# /run/of/listeners/<seg(tenant)>.sock, byte-identical to the socket
+# the provider binds (of_securefs::socket_path, one derivation).
+# Verbatim `bindingBackendSocket` is forbidden here: assignment mode
+# is the multi-tenant contract and a static socket would route every
+# tenant through ONE tenant's listener (cross-tenant authorization).
+bindingBackendDir = "/run/of/listeners"
+systemCompatDate = "2024-09-01"
+systemCompatFlags = []
+# Combined {vars,secrets} written 0600 by the cell-controller's
+# render-inputs pull (initContainer seeds an empty one so startup
+# precedes the first pull).
+renderInputsFile = "/run/of/render-inputs/render-inputs.json"
+extraArgs = []
+
+[bundles]
+# Control-plane bundle pull — the URL is the cluster-scoped API base
+# (`{base}/of/bundles/{digest}`), token is the scoped cell token.
+baseUrl = "https://api.control.example.com/api/internal/clusters/prod-cell-1"
+tokenFile = "/run/of/secrets/cell-token"
+
+[assets]
+dir = "/data/assets"
+baseUrl = "https://api.control.example.com/api/internal/clusters/prod-cell-1"
+tokenFile = "/run/of/secrets/cell-token"
+
+# Tenant scale-to-zero. Enabled here so idle tenants (including D1/DO
+# tenants whose alarm gate says no alarm is due) release their workerd
+# process; HTTP, cron, queue, workflow, alarm and WebSocket frames all
+# wake them. Idle/residency defaults are conservative; tune per cell.
+[scaleToZero]
+enabled = true
+idleMs = 600000
+minResidencyMs = 120000
+# How long an alarm wake keeps the tenant resident after Ready. Must
+# cover workerd boot + the overdue alarm handler; the cell alarm gate
+# replaces it on the next authoritative scan.
+alarmWakeGraceMs = 60000
+
+[ingress]
+# MIG-7: workerd derives `request.url`'s scheme from the
+# `x-forwarded-proto` header of-host writes (worker socket
+# `forwardedProtoHeader`); inbound client values are always stripped.
+# Traefik (websecure only) terminates TLS and writes X-Forwarded-Proto;
+# honored only from the pod CIDR — the same source range the
+# NetworkPolicy of-host :8080 `from:` rule admits (Traefik pod IPs).
+# The NetworkPolicy is authoritative on disagreement; keep this list
+# aligned with whatever `from:` admits. See k8s/base/config/
+# of-host.toml for the full rationale and the `fixed-https`
+# alternative.
+forwardedProto = "trusted-proxy-header"
+forwardedProtoTrusted = ["10.42.0.0/16"]
+
+# MIG-9: `[ingress.clientIp]` typed client-IP trust — "none" (default,
+# inject nothing), "trusted-xff" (peer in trustedCidrs → rightmost
+# non-trusted XFF hop), or "cloudflare" (peer trusted AND adjacent XFF
+# hop inside cloudflareCidrs → honor cf-connecting-ip). trustedCidrs
+# must cover exactly the sources the NetworkPolicy :8080 `from:` rule
+# admits — including /32 ipBlock node-IPs/gateways for hostNetwork
+# proxies (see base/networkpolicy.yaml + of-k8s-check).
+[ingress.clientIp]
+mode = "none"
+
+# Hold upgraded client sessions across tenant hibernation: the ingress
+# detaches the upstream, keeps the client socket, and replays the next
+# bounded frame window to the woken generation. Metric:
+# of_host_ws_session_end_total{reason="detached"|"reattached"|...}.
+[ingress.websocket]
+hibernation = true
+hibernationReplayBytes = 65536
+
+[limits]
+maxRssBytes = 536870912
+maxFds = 4096
+
+[cache]
+# Per-tenant Cache API sockets under <workDir>/cache/. Every bound
+# is required >0 and entry <= tenant <= global.
+maxEntryBytes = 1048576
+tenantBytes = 16777216
+globalBytes = 134217728
+globalInflightBytes = 33554432
+tenantInflightBytes = 4194304
+# Shared upper cache tier (A4). OFF by default. Uncomment AND set
+# OF_CACHE_UPPER_URL (e.g. redis://redis:6379/0) on the host to reuse
+# entries across pods. A missing env, an unreachable backend or a timeout
+# logs and keeps the host local-only — never a fake hit.
+# [cacheUpper]
+# urlEnv = "OF_CACHE_UPPER_URL"
+# timeoutMs = 500
+
+# [isolation] is intentionally ABSENT: the pod runs uid 10001
+# (runAsNonRoot) and per-tenant setuid needs euid 0 — the binary
+# refuses to start otherwise. Deployments that can give the host
+# container euid 0 may enable it with matching base/span on BOTH
+# of-host and of-provider (see workers-runtime-deploy.md).
+
+# [scaleToZero] is ENABLED above. The remaining knobs use runtime
+# defaults: maxConcurrentWakes=4, maxWakeQueue=256, drainTimeoutMs=30000,
+# wakeDeadlineMs=30000. See openflare of-host config for ranges.

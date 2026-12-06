@@ -58,7 +58,7 @@ jobs:
       cli_commit: ${{ steps.cli.outputs.commit }}
       cli_repository: ${{ steps.cli.outputs.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Resolve release coordinates
         id: coords
         env:
@@ -118,16 +118,16 @@ jobs:
           - { leg: cell-router }
           - { leg: backup-runner }
     env:
-      VRT_REGISTRY: ${{ needs.prepare.outputs.registry }}
-      VRT_IMAGE_TAG: ${{ needs.prepare.outputs.tag }}
-      VRT_PLATFORM: ${{ needs.prepare.outputs.platform }}
-      VRT_RUST_IMAGE: ${{ needs.prepare.outputs.rust_image }}
-      VRT_DEBIAN_IMAGE: ${{ needs.prepare.outputs.debian_image }}
+      OF_REGISTRY: ${{ needs.prepare.outputs.registry }}
+      OF_IMAGE_TAG: ${{ needs.prepare.outputs.tag }}
+      OF_PLATFORM: ${{ needs.prepare.outputs.platform }}
+      OF_RUST_IMAGE: ${{ needs.prepare.outputs.rust_image }}
+      OF_DEBIAN_IMAGE: ${{ needs.prepare.outputs.debian_image }}
       CONTRACT_REV: ${{ needs.prepare.outputs.contract_rev }}
       CACHE_REF: ${{ needs.prepare.outputs.registry }}/openflare-buildcache
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         if: matrix.leg == 'cells'
         with:
           repository: becoolme/openflare
@@ -136,8 +136,8 @@ jobs:
           # happens to be — image contents must match the control plane's
           # vendored wire contract byte for byte.
           ref: ${{ needs.prepare.outputs.contract_rev }}
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -148,8 +148,8 @@ jobs:
           OPENFLARE_DIR: openflare
         run: |
           ARCH=linux-x64
-          if [ "$VRT_PLATFORM" = "linux/arm64" ]; then ARCH=linux-arm64; fi
-          node scripts/vrt-fetch-workerd.mjs --arch "$ARCH" | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+          if [ "$OF_PLATFORM" = "linux/arm64" ]; then ARCH=linux-arm64; fi
+          node scripts/of-fetch-workerd.mjs --arch "$ARCH" | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - name: Build and push the cell images (four cell + container-agent)
         if: matrix.leg == 'cells'
         env:
@@ -157,11 +157,11 @@ jobs:
           # One bake invocation, one rust compile; registry-scoped layer cache
           # shared by the four targets. mode=max exports the cargo-chef
           # dependency layers — the expensive part — not just final layers.
-          VRT_CACHE_FROM: type=registry,ref=${{ needs.prepare.outputs.registry }}/openflare-buildcache:cells
-          VRT_CACHE_TO: type=registry,ref=${{ needs.prepare.outputs.registry }}/openflare-buildcache:cells,mode=max
+          OF_CACHE_FROM: type=registry,ref=${{ needs.prepare.outputs.registry }}/openflare-buildcache:cells
+          OF_CACHE_TO: type=registry,ref=${{ needs.prepare.outputs.registry }}/openflare-buildcache:cells,mode=max
         run: |
           mkdir -p release-digests
-          ./scripts/vrt-build-images.sh --push --tag "$VRT_IMAGE_TAG" 2>&1 | tee /tmp/cell-images.log
+          ./scripts/of-build-images.sh --push --tag "$OF_IMAGE_TAG" 2>&1 | tee /tmp/cell-images.log
           grep '^IMAGE ' /tmp/cell-images.log > release-digests/cells.txt
           if [ "$(wc -l < release-digests/cells.txt | tr -d ' ')" != 5 ]; then
             echo "FATAL: expected 5 cell image digests in the build output, found $(wc -l < release-digests/cells.txt | tr -d ' ')" >&2
@@ -176,29 +176,29 @@ jobs:
           dockerfile="$DOCKERFILE"
           if [ "${{ matrix.leg }}" = "git-builder" ]; then dockerfile=apps/git-runner/Dockerfile.builder; fi
           args=(
-            --platform "$VRT_PLATFORM"
+            --platform "$OF_PLATFORM"
             -f "$dockerfile"
-            --build-arg "OPENFLARE_VERSION=${VRT_IMAGE_TAG}"
+            --build-arg "OPENFLARE_VERSION=${OF_IMAGE_TAG}"
             --build-arg "OPENFLARE_REVISION=${GITHUB_SHA}"
             --build-arg "OPENFLARE_CONTRACT_REV=${CONTRACT_REV}"
             --cache-from "type=registry,ref=${CACHE_REF}:${{ matrix.leg }}"
             --cache-to "type=registry,ref=${CACHE_REF}:${{ matrix.leg }},mode=max"
-            -t "${VRT_REGISTRY}/openflare-${{ matrix.leg }}:${VRT_IMAGE_TAG}"
+            -t "${OF_REGISTRY}/openflare-${{ matrix.leg }}:${OF_IMAGE_TAG}"
             --push --metadata-file /tmp/meta.json
           )
           case "${{ matrix.leg }}" in
             git-builder|git-runner)
               args+=(
-                --build-arg "RUST_IMAGE=${VRT_RUST_IMAGE}"
+                --build-arg "RUST_IMAGE=${OF_RUST_IMAGE}"
                 --build-arg "OPENFLARE_CLI_COMMIT=${{ needs.prepare.outputs.cli_commit }}"
                 --build-arg "OPENFLARE_CLI_REPOSITORY=${{ needs.prepare.outputs.cli_repository }}"
               )
               ;;
           esac
           docker buildx build "${args[@]}" .
-          node -e 'const m=require("/tmp/meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-${{ matrix.leg }}@${m["containerimage.digest"]}\n`)' > release-digests/${{ matrix.leg }}.txt
+          node -e 'const m=require("/tmp/meta.json");process.stdout.write(`IMAGE ${process.env.OF_REGISTRY}/openflare-${{ matrix.leg }}@${m["containerimage.digest"]}\n`)' > release-digests/${{ matrix.leg }}.txt
       - name: Upload the digest evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digests-${{ matrix.leg }}
           path: release-digests/
@@ -212,7 +212,7 @@ jobs:
     outputs:
       record: ${{ steps.assemble.outputs.record }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: digests-*
           path: digest-parts
@@ -272,7 +272,7 @@ jobs:
     # clobber it.
     if: github.ref_type == 'tag' && needs.prepare.outputs.tag == github.ref_name && needs.prepare.outputs.platform == 'linux/amd64' && needs.prepare.outputs.registry == 'ghcr.io/becoolme'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Gate on the release asset channel contract
         id: gate
         env:

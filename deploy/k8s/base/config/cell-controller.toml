@@ -2,18 +2,18 @@
 # render-inputs materialization, cron leadership. Keys are ProdConfig
 # serde field names verbatim (snake_case — deny_unknown_fields).
 #
-# `VRT_CELL_ID` env (shared vrt-cell ConfigMap) overrides cell_id at
+# `OF_CELL_ID` env (shared of-cell ConfigMap) overrides cell_id at
 # load — the ONE manifest source for cell identity.
 cell_id = "REPLACE_ME_CELL_ID"
 control_plane_url = "https://REPLACE_ME_CP_HOST"
 # Render-inputs channel → vars/secrets (0600) + pg-credentials.json
 # for the host and provider in this pod.
-render_inputs_dir = "/run/vrt/render-inputs"
-token_file = "/run/vrt/secrets/cell-token"
+render_inputs_dir = "/run/of/render-inputs"
+token_file = "/run/of/secrets/cell-token"
 health_listen = "0.0.0.0:9090"
 metrics_listen = "0.0.0.0:9495"
 poll_interval_secs = 10
-cron_holder = "vrt-cell-controller"
+cron_holder = "of-cell-controller"
 fence_file = "/cell-data/fence.json"
 cron_state_dir = "/cell-data"
 replicas = 1
@@ -27,64 +27,64 @@ trusted_keys = [
   { keyId = "REPLACE_ME_KEY_ID", publicKey = "REPLACE_ME_PUBLIC_KEY" },
 ]
 
-# Bug 2: vrt-sql is a SEPARATE Pod (Service vrt-sql:8082), so D1/queue
+# Bug 2: of-sql is a SEPARATE Pod (Service of-sql:8082), so D1/queue
 # capability needs the in-cluster endpoint. The controller accepts only
 # loopback or `<svc>.<ns>.svc[.cluster.local]` (http, explicit port, no
 # userinfo/path/query; never a public host - d1ops::validate_data_plane_endpoint)
-# and every request is HMAC-signed with the shared secret that vrt-init
-# copied (0600) into /run/vrt/secrets. NetworkPolicy vrt-host-egress /
-# vrt-sql-ingress already admit exactly this edge. Absent => d1/queue
-# capability false and queue-bound deploys fail VRT_CAPABILITY_UNSUPPORTED.
+# and every request is HMAC-signed with the shared secret that of-init
+# copied (0600) into /run/of/secrets. NetworkPolicy of-host-egress /
+# of-sql-ingress already admit exactly this edge. Absent => d1/queue
+# capability false and queue-bound deploys fail OF_CAPABILITY_UNSUPPORTED.
 [d1sql]
-endpoint = "http://vrt-sql.openflare-system.svc:8082"
-auth_secret_file = "/run/vrt/secrets/vrt-sql-auth-secret"
+endpoint = "http://of-sql.openflare-system.svc:8082"
+auth_secret_file = "/run/of/secrets/of-sql-auth-secret"
 timeout_secs = 5
 
-# KV1: storage backends — the SAME Kvrocks as vrt-provider.toml [kvrocks]
-# (both read VRT_KVROCKS_URL; vrt-k8s-check asserts the configs stay in
+# KV1: storage backends — the SAME Kvrocks as of-provider.toml [kvrocks]
+# (both read OF_KVROCKS_URL; of-k8s-check asserts the configs stay in
 # lockstep). Wires STORAGE_PURGE for KV namespaces AND the KV data
 # cell-ops executor; on a connect failure at startup the executor stays
 # absent and the cell reports kv=false (fail closed, structured error).
 [storage_purge.kvrocks]
-urlEnv = "VRT_KVROCKS_URL"
+urlEnv = "OF_KVROCKS_URL"
 timeoutMs = 5000
 connectTimeoutMs = 5000
 
 # FileEnvelopePodChannel — pods MUST be in this pod's filesystem:
 # `dir` must be absolute, existing, 0700, owned by our uid; `readyz`
-# must be loopback HTTP. The vrt-host in the same pod is the only
+# must be loopback HTTP. The of-host in the same pod is the only
 # delivery target possible under this contract.
 
-# R2: the SAME object store as vrt-provider.toml [s3] (every key must
-# match — vrt-k8s-check asserts lockstep). Wires STORAGE_PURGE for R2
+# R2: the SAME object store as of-provider.toml [s3] (every key must
+# match — of-k8s-check asserts lockstep). Wires STORAGE_PURGE for R2
 # buckets and the R2 data cell-ops; absent => r2 capability false.
 [storage_purge.s3]
 endpoint = "https://REPLACE_ME_S3_ENDPOINT"
 region = "REPLACE_ME_S3_REGION"
 bucket = "REPLACE_ME_S3_BUCKET"
-accessKeyEnv = "VRT_R2_BINDING_ACCESS_KEY"
-secretKeyEnv = "VRT_R2_BINDING_SECRET_KEY"
+accessKeyEnv = "OF_R2_BINDING_ACCESS_KEY"
+secretKeyEnv = "OF_R2_BINDING_SECRET_KEY"
 multipartTtlMs = 604800000
 conditionalWrites = true
 
 
 # Workers Cache invalidation — the CACHE_PURGE fan-out executor. The
-# token is the SAME secret vrt-host reads (VRT_CACHE_PURGE_TOKEN env in
+# token is the SAME secret of-host reads (OF_CACHE_PURGE_TOKEN env in
 # BOTH containers of this pod): the host mounts POST
 # /internal/cache/purge on its loopback control listener only when it
 # is set, and the controller reports cachePurge=true only when it can
-# sign with the same value — one vrt-secrets key (cache-purge-token)
+# sign with the same value — one of-secrets key (cache-purge-token)
 # serves both sides, never a half-wired purge path. Absent key => the
 # host mounts no route and the controller wires no executor, so the
 # capability simply stays off. Requires a cell image carrying
 # openflare#170: ProdConfig is deny_unknown_fields, an older binary
 # refuses this section at load (config and image advance together).
 [cache_purge]
-tokenEnv = "VRT_CACHE_PURGE_TOKEN"
+tokenEnv = "OF_CACHE_PURGE_TOKEN"
 timeoutMs = 5000
 
 # Analytics Engine query store (AE_QUERY ops). MUST be the same store as
-# vrt-host [placement]: the fs root below is vrt-host's /data/objstore,
+# of-host [placement]: the fs root below is of-host's /data/objstore,
 # seen through the read-only /host-data mount of the same volume. With
 # an s3 [placement], use the same endpoint/region/bucket/prefix:
 #   [objstore]
@@ -94,8 +94,8 @@ timeoutMs = 5000
 #   region = "<same as placement>"
 #   bucket = "<same as placement>"
 #   prefix = "<same as placement>"
-#   access_key_file = "/run/vrt/secrets/s3-access-key"
-#   secret_key_file = "/run/vrt/secrets/s3-secret-key"
+#   access_key_file = "/run/of/secrets/s3-access-key"
+#   secret_key_file = "/run/of/secrets/s3-secret-key"
 #   conditional_writes = true
 [objstore]
 backend = "fs"
@@ -116,5 +116,5 @@ maxResultBytes = 1048576
 
 [[pods]]
 id = "pod-0"
-dir = "/run/vrt/pod-delivery"
+dir = "/run/of/pod-delivery"
 readyz = "http://127.0.0.1:9091"

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { z } from 'zod'
 import { type AdminDeps, parse, readJson, rows, sha256, teamId } from './context.js'
 
@@ -30,14 +30,14 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
         .toString('utf8')
         .match(/^(?<login>[a-z][a-z0-9_-]{0,62}):(?<token>ofm_[0-9a-f]{64})$/)?.groups
     : header.match(/^Bearer (?<token>ofm_[0-9a-f]{64})$/)?.groups
-  if (!credentials) throw new VrtControlError(401, 'Invalid management token')
+  if (!credentials) throw new OfControlError(401, 'Invalid management token')
   // Basic is also accepted directly by the plane. Protect the ambient credential here.
   if (
     basic &&
     !['GET', 'HEAD'].includes(c.req.method) &&
     c.req.header('x-openflare-console-request') !== '1'
   )
-    throw new VrtControlError(403, 'Missing console request header')
+    throw new OfControlError(403, 'Missing console request header')
   const credentialHash = sha256(credentials.token!)
   const [account] = await rows(
     deps,
@@ -45,7 +45,7 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
     [credentialHash]
   )
   if (!account || (basic && credentials.login !== account.login))
-    throw new VrtControlError(401, 'Invalid management token')
+    throw new OfControlError(401, 'Invalid management token')
   const member: Member = { login: String(account.login), credentialHash }
   c.set('member', member)
   const url = new URL(c.req.url)
@@ -60,7 +60,7 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
   if (projectPath) {
     const role = await teamRole(deps, member.login, projectPath[1]!)
     if (role && (read || role === 'deployer')) return
-    throw new VrtControlError(403, 'Membership does not grant this operation')
+    throw new OfControlError(403, 'Membership does not grant this operation')
   }
   // Standalone containers and their team registry credentials: viewers read
   // (never the password); deployers write only when the team owner enabled
@@ -78,7 +78,7 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
       [member.login, containerPath[1]!]
     )
     if (grant && (read || (grant.role === 'deployer' && grant.allowed === true))) return
-    throw new VrtControlError(403, 'Membership does not grant this operation')
+    throw new OfControlError(403, 'Membership does not grant this operation')
   }
   let cell: string | undefined
   let worker: string | undefined
@@ -115,7 +115,7 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
       return
     }
   }
-  throw new VrtControlError(403, 'Membership does not grant this operation')
+  throw new OfControlError(403, 'Membership does not grant this operation')
 }
 
 export async function teamRole(
@@ -201,7 +201,7 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       insert into plane_team_members(login,team_id,role) select login,$3,$4 from account returning login`,
       [body.login, sha256(credential), body.teamId, body.role]
     )
-    if (!created) throw new VrtControlError(409, 'Login already exists or team no longer exists')
+    if (!created) throw new OfControlError(409, 'Login already exists or team no longer exists')
     return c.json({ data: { login: body.login, credential } }, 201)
   })
   app.post(base + '/:login/rotate', async (c) => {
@@ -211,7 +211,7 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       'update plane_members set credential_hash=$2 where login=$1 and revoked_at is null returning login',
       [c.req.param('login'), sha256(credential)]
     )
-    if (!account) throw new VrtControlError(404, 'Active member not found')
+    if (!account) throw new OfControlError(404, 'Active member not found')
     return c.json({ data: { login: account.login, credential } })
   })
   app.delete(base + '/:login', async (c) => {
@@ -220,7 +220,7 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       'update plane_members set revoked_at=coalesce(revoked_at,now()) where login=$1 returning login',
       [c.req.param('login')]
     )
-    if (!account) throw new VrtControlError(404, 'Member not found')
+    if (!account) throw new OfControlError(404, 'Member not found')
     return c.json({ data: { login: account.login } })
   })
   app.put(grantPath, async (c) => {
@@ -232,7 +232,7 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       on conflict(login,team_id) do update set role=excluded.role returning role`,
       [c.req.param('teamId'), c.req.param('login'), body.role]
     )
-    if (!grant) throw new VrtControlError(404, 'Team or active member not found')
+    if (!grant) throw new OfControlError(404, 'Team or active member not found')
     return c.json({ data: grant })
   })
   app.delete(grantPath, async (c) => {

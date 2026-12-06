@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { conciseText, failurePayloadForError, PlaneApiError, RunnerError } from './errors.mjs'
 import { validateArtifactDeploymentResult, validateGitDeploymentJob } from './job.mjs'
 import { buildLogTailMetadata } from './logTail.mjs'
+import { GitHubProvider } from './providers/github.mjs'
+import { GitProviderRegistry } from './providers/index.mjs'
 import { CANCELED_ERROR_CODE, LeaseSupervisor, systemClock } from './supervision.mjs'
 
 /** @param {number} ms */
@@ -34,7 +36,7 @@ function redactedJsonObject(value, redactor) {
 /**
  * Walk the error cause chain for a plane cancellation fencing rejection. The
  * plane artifact endpoints reject every job-scoped mutation with the exact
- * code VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED before applying any effect when
+ * code OF_GIT_DEPLOYMENT_CANCEL_REQUESTED before applying any effect when
  * cancellation is recorded, so this evidence is definitive proof — unlike a
  * timeout or network failure — that the rejected mutation (including the
  * activation deploy) never happened.
@@ -48,7 +50,7 @@ function hasPlaneCancellationFencingEvidence(error) {
   for (let depth = 0; depth < 8 && current instanceof Error; depth += 1) {
     if (
       current instanceof PlaneApiError &&
-      current.planeCode === 'VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED'
+      current.planeCode === 'OF_GIT_DEPLOYMENT_CANCEL_REQUESTED'
     ) {
       return true
     }
@@ -64,6 +66,7 @@ export class GitRunnerService {
    *   config: import('./config.mjs').GitRunnerConfig,
    *   planeClient: import('./planeClient.mjs').PlaneClient,
    *   githubClient: import('./githubApp.mjs').GitHubAppClient,
+   *   providers?: import('./providers/index.mjs').GitProviderRegistry,
    *   cloner: { cloneExactCommit(input: object): Promise<void> },
    *   buildExecutor: { execute(input: object): Promise<object> },
    *   artifactPipeline: {
@@ -83,6 +86,9 @@ export class GitRunnerService {
     this.config = options.config
     this.planeClient = options.planeClient
     this.githubClient = options.githubClient
+    // Without an explicit registry the runner is GitHub-only, as before.
+    this.providers =
+      options.providers ?? new GitProviderRegistry([new GitHubProvider(options.githubClient)])
     this.cloner = options.cloner
     this.buildExecutor = options.buildExecutor
     this.artifactPipeline = options.artifactPipeline
@@ -105,22 +111,19 @@ export class GitRunnerService {
   }
 
   /**
-   * Commit status is advisory. A missing GitHub permission or transient API
+   * Commit status is advisory. A missing forge permission or transient API
    * failure is logged but never changes the authoritative plane job result.
    *
    * @param {import('./job.mjs').GitDeploymentJob} job
-   * @param {string | null} token
-   * @param {'pending' | 'success' | 'failure' | 'error'} state
+   * @param {import('./providers/index.mjs').GitProvider | null} provider
+   * @param {import('./providers/index.mjs').GitCloneCredential | null} credential
+   * @param {import('./providers/index.mjs').CommitStatusState} state
    * @param {string} description
    */
-  async reportCommitStatus(job, token, state, description) {
-    if (!this.config.commitStatusEnabled || !token) return
+  async reportCommitStatus(job, provider, credential, state, description) {
+    if (!this.config.commitStatusEnabled || !provider || !credential) return
     try {
-      await this.githubClient.createCommitStatus({
-        token,
-        owner: job.repositoryOwner,
-        repo: job.repositoryName,
-        sha: job.commitSha,
+      await provider.reportCommitStatus(job, credential, {
         state,
         context: 'openflare/git-deploy',
         description,
@@ -129,7 +132,9 @@ export class GitRunnerService {
           : null,
       })
     } catch (error) {
-      this.logger.warn(`GitHub commit status update failed: ${this.formatErrorForLog(error)}`)
+      this.logger.warn(
+        `${provider.displayName} commit status update failed: ${this.formatErrorForLog(error)}`
+      )
     }
   }
 
@@ -334,8 +339,10 @@ export class GitRunnerService {
     supervisor.observe(job)
     /** @type {{ rootDir: string, repoDir: string, artifactDir: string, homeDir: string, cleanup(): Promise<void> } | null} */
     let workspace = null
-    /** @type {string | null} */
-    let installationToken = null
+    /** @type {import('./providers/index.mjs').GitProvider | null} */
+    let provider = null
+    /** @type {import('./providers/index.mjs').GitCloneCredential | null} */
+    let credential = null
     let deployStarted = false
     /** @type {{ versionId: string, artifactDigest: string, planeRevision: number, metadata?: Record<string, unknown>, verification?: unknown } | null} */
     let deployed = null
@@ -348,10 +355,10 @@ export class GitRunnerService {
       supervisor.start()
       workspace = await this.workspaceManager.create(job.deploymentId)
 
-      const token = await this.githubClient.createInstallationToken(job.installationId)
-      installationToken = token.token
-      this.redactor.add(installationToken)
-      await this.reportCommitStatus(job, installationToken, 'pending', 'deployment started')
+      provider = this.providers.forJob(job)
+      credential = await provider.createCloneCredential(job)
+      for (const secret of credential.secrets) this.redactor.add(secret)
+      await this.reportCommitStatus(job, provider, credential, 'pending', 'deployment started')
 
       /**
        * Transition responses carry the same lease/cancellation fields as
@@ -381,7 +388,8 @@ export class GitRunnerService {
         recordOutput,
         destination: workspace.repoDir,
         homeDir: workspace.homeDir,
-        installationToken,
+        installationToken: credential.token,
+        source: provider.cloneSource(job, credential),
         signal: abortController.signal,
       })
 
@@ -528,7 +536,7 @@ export class GitRunnerService {
         message: 'deployment succeeded',
         metadata,
       })
-      await this.reportCommitStatus(job, installationToken, 'success', 'deployment succeeded')
+      await this.reportCommitStatus(job, provider, credential, 'success', 'deployment succeeded')
       this.logger.info(`deployment ${job.deploymentId} succeeded`)
       return { claimed: true, outcome: 'succeeded', deploymentId: job.deploymentId }
     } catch (error) {
@@ -548,7 +556,8 @@ export class GitRunnerService {
       const failureReported = await this.reportJobFailure(job, failure)
       await this.reportCommitStatus(
         job,
-        installationToken,
+        provider,
+        credential,
         failure.errorCode === 'RUNNER_INTERNAL_ERROR' ? 'error' : 'failure',
         `deployment failed: ${failure.errorCode}`
       )

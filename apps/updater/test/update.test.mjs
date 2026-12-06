@@ -15,10 +15,10 @@ const baseServices = [
   'init-bundle',
   'plane',
   'cell-init',
-  'vrt-host',
+  'of-host',
   'cell-controller',
-  'vrt-provider',
-  'vrt-sql',
+  'of-provider',
+  'of-sql',
   'console',
 ]
 const targetServices = [...baseServices, 'updater']
@@ -26,10 +26,10 @@ const existingServices = [
   'postgres',
   'redis',
   'plane',
-  'vrt-host',
+  'of-host',
   'cell-controller',
-  'vrt-provider',
-  'vrt-sql',
+  'of-provider',
+  'of-sql',
   'console',
   'updater',
 ]
@@ -40,10 +40,10 @@ function healthyRows({ failed = [], extraRows = [] } = {}) {
     'redis',
     'plane',
     'console',
-    'vrt-host',
+    'of-host',
     'cell-controller',
-    'vrt-provider',
-    'vrt-sql',
+    'of-provider',
+    'of-sql',
   ].map((service) => ({
     ID: `id-${service}`,
     Name: `openflare-all-in-one-${service}-1`,
@@ -120,11 +120,11 @@ function deploymentEnv(configRoot, envFile, { pinTag = 'v0.7.4' } = {}) {
     `OPENFLARE_ENV_FILE=${envFile}`,
     'POSTGRES_PASSWORD=postgres-secret',
     'REDIS_PASSWORD=redis-secret',
-    'VRT_CACHE_PURGE_TOKEN=purge-token-secret',
-    'VRT_R2_ACCESS_KEY=r2-access-key',
-    'VRT_R2_SECRET_KEY=r2-secret-key',
-    'VRT_R2_BINDING_ACCESS_KEY=r2-binding-access',
-    'VRT_R2_BINDING_SECRET_KEY=r2-binding-secret',
+    'OF_CACHE_PURGE_TOKEN=purge-token-secret',
+    'OF_R2_ACCESS_KEY=r2-access-key',
+    'OF_R2_SECRET_KEY=r2-secret-key',
+    'OF_R2_BINDING_ACCESS_KEY=r2-binding-access',
+    'OF_R2_BINDING_SECRET_KEY=r2-binding-secret',
     'PLANE_ADMIN_TOKEN=plane-admin-secret',
     'PLANE_SIGNING_SECRET=plane-signing-secret',
     'PLANE_SECRETS_KEY=plane-secrets-key',
@@ -194,22 +194,22 @@ function fixtureImage(service, tag) {
     updater: 'updater',
     'cell-init': 'plane',
     'init-bundle': 'socat',
-    'vrt-host': 'host',
+    'of-host': 'host',
     'cell-controller': 'cell-controller',
-    'vrt-provider': 'provider',
-    'vrt-sql': 'sql',
+    'of-provider': 'provider',
+    'of-sql': 'sql',
     'git-runner': 'git-runner',
     'git-builder': 'git-builder',
-    'vrt-container-agent': 'container-agent',
-    'vrt-container-runner': 'container-agent',
-    'vrt-container-gateway': 'container-agent',
+    'of-container-agent': 'container-agent',
+    'of-container-runner': 'container-agent',
+    'of-container-gateway': 'container-agent',
     'future-daemon': 'container-agent',
   }
   return `localhost:5555/openflare-${roles[service] ?? 'plane'}:${tag}`
 }
 
 function fixtureComposeModel(services, tag) {
-  const completionDependent = new Set(['vrt-host', 'vrt-provider', 'vrt-sql'])
+  const completionDependent = new Set(['of-host', 'of-provider', 'of-sql'])
   // Honest restart-policy shape mirroring the real compose file: long-running
   // services restart unless-stopped; one-shot init tasks never restart.
   const noRestart = new Set(['cell-init', 'init-bundle'])
@@ -545,10 +545,10 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     'plane',
     'console',
     'cell-init',
-    'vrt-host',
+    'of-host',
     'cell-controller',
-    'vrt-provider',
-    'vrt-sql',
+    'of-provider',
+    'of-sql',
     'updater',
   ])
   assert.ok(finished.result.verifiedServices.includes('cell-init'))
@@ -661,9 +661,9 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   const ups = composeCalls.filter((args) => args[0] === 'up')
   // Staged rollout: control plane alone first, runtime chain second, console
   // last — never one big-bang recreate, and never the updater.
-  const controlUp = ups.find((args) => args.includes('plane') && !args.includes('vrt-host'))
-  const runtimeUp = ups.find((args) => args.includes('vrt-host'))
-  const consoleUp = ups.find((args) => args.includes('console') && !args.includes('vrt-host'))
+  const controlUp = ups.find((args) => args.includes('plane') && !args.includes('of-host'))
+  const runtimeUp = ups.find((args) => args.includes('of-host'))
+  const consoleUp = ups.find((args) => args.includes('console') && !args.includes('of-host'))
   assert.ok(controlUp, 'expected a control-plane-only up stage')
   assert.ok(runtimeUp, 'expected a runtime up stage')
   assert.ok(consoleUp, 'expected a console up stage')
@@ -891,14 +891,14 @@ test('a runtime health failure rolls back env, checkout, reconcile state and ver
             call.args.at(-1) === 'refs/tags/v0.7.4'
         )
           ? []
-          : ['vrt-host'],
+          : ['of-host'],
       }),
   })
   const { calls } = mock
 
   assert.equal(finished.status, 'FAILED')
   assert.equal(finished.step, 'runtime')
-  assert.match(finished.error, /vrt-host/)
+  assert.match(finished.error, /of-host/)
   assert.match(finished.error, /rollback to v0\.7\.4 verified healthy/)
   assert.equal(finished.rollback.verified, true)
   assert.equal(finished.rollback.targetVersion, 'v0.7.4')
@@ -938,7 +938,7 @@ test('a runtime health failure rolls back env, checkout, reconcile state and ver
     ['up', 'plane']
   )
   assert.ok(rollbackUps[1].includes('cell-init'))
-  assert.ok(rollbackUps[1].includes('vrt-host'))
+  assert.ok(rollbackUps[1].includes('of-host'))
   assert.deepEqual(
     rollbackUps[2].filter((arg) => !arg.startsWith('-')),
     ['up', 'console']
@@ -1000,7 +1000,7 @@ test('a crash-looping edge service fails the rollout and triggers rollback — n
     .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
     .map((call) => composeActionArgs(call.args))
     .filter((args) => args[0] === 'up')
-  const runtimeUp = composeUps.find((args) => args.includes('vrt-host'))
+  const runtimeUp = composeUps.find((args) => args.includes('of-host'))
   assert.ok(
     runtimeUp.includes('traefik'),
     'the edge service is recreated — and gated — inside the runtime stage'
@@ -1035,17 +1035,17 @@ test('a crash-looping infrastructure service without a healthcheck fails the rol
 test('a rollback convergence failure is explicit in job state and error', async () => {
   const deployment = await makeDeployment()
   const { job: finished } = await runUpdate(deployment, 'v0.8.0', {
-    psRows: healthyRows({ failed: ['vrt-host'] }),
+    psRows: healthyRows({ failed: ['of-host'] }),
   })
 
   assert.equal(finished.status, 'FAILED')
   assert.equal(finished.step, 'runtime')
   assert.match(finished.error, /ROLLBACK FAILED/)
   assert.match(finished.error, /rollback verification did not complete/)
-  assert.match(finished.error, /rollback runtime: services failed convergence: vrt-host/)
+  assert.match(finished.error, /rollback runtime: services failed convergence: of-host/)
   assert.equal(finished.rollback.verified, false)
   assert.equal(finished.rollback.targetVersion, 'v0.7.4')
-  assert.match(finished.rollback.error, /rollback runtime: services failed convergence: vrt-host/)
+  assert.match(finished.rollback.error, /rollback runtime: services failed convergence: of-host/)
   assert.equal(
     finished.imageDigests.rollback,
     undefined,
@@ -1137,6 +1137,147 @@ test('a failure before checkout performs no rollback writes', async () => {
   assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
 })
 
+const AGE_RECIPIENT_A = 'age1' + 'q'.repeat(58)
+const AGE_RECIPIENT_B = 'age1' + 'p'.repeat(58)
+
+async function withEnvLine(deployment, line) {
+  const text = await readFile(deployment.envFile, 'utf8')
+  await writeFile(deployment.envFile, `${text}${line}\n`, { mode: 0o600 })
+}
+
+async function runUpdateWithAge(deployment, { execToAgeFileImpl } = {}) {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(deployment.repo, {
+    requirements: deployment.requirements,
+    target: 'v0.8.0',
+    stateDir: state,
+  })
+  const ageCalls = []
+  await performUpdate(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl: mock.execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    execToAgeFileImpl:
+      execToAgeFileImpl ??
+      (async (cmd, args, file, options = {}) => {
+        ageCalls.push({ cmd, args, file, ...options })
+        mock.calls.push({ cmd, args, env: options.env ?? {}, timeoutMs: options.timeoutMs })
+        await writeFile(file, 'age-encryption.org/v1\n' + 'c'.repeat(400), { mode: 0o600 })
+        return { bytes: 4096, stderr: '' }
+      }),
+    fetchImpl: releaseDigestFixtureFetch('v0.8.0'),
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+  return { job: await store.get(job.id), mock, ageCalls, store }
+}
+
+test('pre-upgrade pg_dump streams through age when backup recipients are configured', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(
+    deployment,
+    `OPENFLARE_BACKUP_AGE_RECIPIENTS='${AGE_RECIPIENT_A}, ${AGE_RECIPIENT_B}'`
+  )
+  const { job: finished, mock, ageCalls, store } = await runUpdateWithAge(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  assert.equal(ageCalls.length, 1, 'the dump went through the age pipeline')
+  assert.deepEqual(ageCalls[0].recipients, [AGE_RECIPIENT_A, AGE_RECIPIENT_B])
+  assert.ok(ageCalls[0].args.includes('pg_dump'))
+  assert.equal(ageCalls[0].timeoutMs, 120_000, 'the encrypted dump keeps the pg_dump deadline')
+  assert.match(ageCalls[0].file, /-postgres\.sql\.age$/)
+  assert.equal(
+    mock.calls.filter((call) => call.outputFile !== undefined).length,
+    0,
+    'no plaintext execToFile dump is written when recipients are configured'
+  )
+  assert.equal(finished.result.backupEncrypted, true)
+  assert.equal(finished.result.backupFile, ageCalls[0].file)
+  const backups = await readdir(store.backupsDir)
+  assert.deepEqual(
+    backups.filter((name) => name.endsWith('.sql')),
+    [],
+    'no plaintext dump exists on the updater volume'
+  )
+  assert.ok(finished.log.some((line) => /dumping Postgres through age \(2 recipient/.test(line)))
+})
+
+test('pre-upgrade dump without recipients stays plaintext 0600 and is flagged', async () => {
+  const deployment = await makeDeployment()
+  const { job: finished, ageCalls } = await runUpdateWithAge(deployment)
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  assert.equal(ageCalls.length, 0)
+  assert.equal(finished.result.backupEncrypted, false)
+  assert.match(finished.result.backupFile, /-postgres\.sql$/)
+  assert.equal((await stat(finished.result.backupFile)).mode & 0o777, 0o600)
+  assert.ok(finished.log.some((line) => /OPENFLARE_BACKUP_AGE_RECIPIENTS is not set/.test(line)))
+})
+
+test('an age pipeline failure fails the backup step before checkout', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, `OPENFLARE_BACKUP_AGE_RECIPIENTS=${AGE_RECIPIENT_A}`)
+  const { job: finished, mock } = await runUpdateWithAge(deployment, {
+    execToAgeFileImpl: async () => {
+      throw new Error('age: executable file not found')
+    },
+  })
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'backup')
+  assert.match(finished.error, /no rollback needed/)
+  assert.equal(
+    mock.calls.filter((call) => call.outputFile !== undefined).length,
+    0,
+    'an age failure never falls back to a plaintext dump'
+  )
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+    0
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+})
+
+test('a suspiciously small encrypted dump is rejected by plaintext byte count', async () => {
+  const deployment = await makeDeployment()
+  await withEnvLine(deployment, `OPENFLARE_BACKUP_AGE_RECIPIENTS=${AGE_RECIPIENT_A}`)
+  const { job: finished } = await runUpdateWithAge(deployment, {
+    execToAgeFileImpl: async (_cmd, _args, file) => {
+      // age output is always >128 bytes (header + stanzas) even for an empty
+      // input, so the guard must look at the plaintext stream size.
+      await writeFile(file, 'age-encryption.org/v1\n' + 'c'.repeat(400), { mode: 0o600 })
+      return { bytes: 0, stderr: '' }
+    },
+  })
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'backup')
+  assert.match(finished.error, /unexpectedly small/)
+})
+
+test('invalid or secret age recipients fail preflight without echoing the identity', async () => {
+  for (const [value, pattern] of [
+    ['not-a-recipient', /not an age recipient/],
+    [
+      'AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ',
+      /holds an age identity/,
+    ],
+  ]) {
+    const deployment = await makeDeployment()
+    await withEnvLine(deployment, `OPENFLARE_BACKUP_AGE_RECIPIENTS=${value}`)
+    const { job: finished, mock, ageCalls } = await runUpdateWithAge(deployment)
+    assert.equal(finished.status, 'FAILED')
+    assert.equal(finished.step, 'preflight')
+    assert.match(finished.error, pattern)
+    assert.equal(JSON.stringify(finished).includes('AGE-SECRET-KEY-1QQQ'), false)
+    assert.equal(ageCalls.length, 0)
+    assert.equal(mock.calls.filter((call) => call.args.includes?.('pg_dump')).length, 0)
+  }
+})
+
 test('missing target-required env and config fail closed before backup or checkout', async () => {
   const requirements = requirementsText({
     extraEnv: [{ key: 'NEW_REQUIRED_ENV' }],
@@ -1184,7 +1325,7 @@ function contractEnv(configRoot, envFile) {
     'OPENFLARE_CONSOLE_HOST=console.example.com',
     'CONSOLE_HOST=console.example.com',
     'OPENFLARE_ACME_EMAIL=admin@example.com',
-    'VRT_TLS_EMAIL=admin@example.com',
+    'OF_TLS_EMAIL=admin@example.com',
     'OPENFLARE_ACME_CA_SERVER=https://acme-v02.api.letsencrypt.org/directory',
     'TRAEFIK_LOG_LEVEL=WARN',
     'PLANE_RESERVED_WORKER_LABELS=console,api,www',
@@ -1193,11 +1334,11 @@ function contractEnv(configRoot, envFile) {
     'OPENFLARE_TRAEFIK_TRUSTED_IPS=',
     'POSTGRES_PASSWORD=postgres-secret',
     'REDIS_PASSWORD=redis-secret',
-    'VRT_CACHE_PURGE_TOKEN=purge-token-secret',
-    'VRT_R2_ACCESS_KEY=r2-access-key',
-    'VRT_R2_SECRET_KEY=r2-secret-key',
-    'VRT_R2_BINDING_ACCESS_KEY=r2-binding-access',
-    'VRT_R2_BINDING_SECRET_KEY=r2-binding-secret',
+    'OF_CACHE_PURGE_TOKEN=purge-token-secret',
+    'OF_R2_ACCESS_KEY=r2-access-key',
+    'OF_R2_SECRET_KEY=r2-secret-key',
+    'OF_R2_BINDING_ACCESS_KEY=r2-binding-access',
+    'OF_R2_BINDING_SECRET_KEY=r2-binding-secret',
     'PLANE_ADMIN_TOKEN=plane-admin-secret',
     'PLANE_SIGNING_SECRET=plane-signing-secret',
     'PLANE_SECRETS_KEY=plane-secrets-key',
@@ -1408,7 +1549,7 @@ test('a target-only service container is stopped and removed during rollback', a
             call.args.at(-1) === 'refs/tags/v0.7.4'
         )
           ? []
-          : ['vrt-host'],
+          : ['of-host'],
         extraRows: [containerRow('new-daemon')],
       }),
   })
@@ -1491,7 +1632,7 @@ test('a subprocess deadline expiry is a normal step failure and rollback still r
       cmd === 'docker' &&
       args[0] === 'compose' &&
       composeActionArgs(args)[0] === 'up' &&
-      args.includes('vrt-host')
+      args.includes('of-host')
     ) {
       const error = new Error(`docker ${args.join(' ')} timed out after 300000ms`)
       error.code = 'EXEC_TIMEOUT'
@@ -1540,7 +1681,7 @@ test('a rollback cleanup failure does not block restoring the old services', asy
             call.args.at(-1) === 'refs/tags/v0.7.4'
         )
           ? []
-          : ['vrt-host'],
+          : ['of-host'],
         extraRows: [containerRow('new-daemon')],
       }),
   })
@@ -1743,7 +1884,7 @@ test('rollback uses the observed running version, not the stale pin', async () =
             call.args.at(-1) === 'refs/tags/v0.7.4'
         )
           ? []
-          : ['vrt-host'],
+          : ['of-host'],
       }),
   })
   const { calls } = mock
@@ -1785,7 +1926,7 @@ test('mixed observed versions across services fail preflight with a typed error 
   assert.equal(finished.step, 'preflight')
   assert.match(finished.error, /OBSERVED_VERSION_MIXED/)
   assert.match(finished.error, /plane=v0\.8\.0/)
-  assert.match(finished.error, /vrt-host=v0\.7\.4/)
+  assert.match(finished.error, /of-host=v0\.7\.4/)
   assert.match(finished.error, /no honest rollback point/)
   assert.match(finished.error, /no rollback needed/)
   assert.equal(
@@ -1849,9 +1990,9 @@ test('the Containers overlay activates its profile during initial service discov
   await writeFile(deployment.envFile, `${env}OPENFLARE_ENABLE_CONTAINERS=1\n`, { mode: 0o600 })
 
   const { job: finished, mock } = await runUpdate(deployment, 'v0.8.0', {
-    extraExisting: ['vrt-container-agent'],
-    serviceSetExtras: ['vrt-container-agent'],
-    psRows: healthyRows({ extraRows: [containerRow('vrt-container-agent')] }),
+    extraExisting: ['of-container-agent'],
+    serviceSetExtras: ['of-container-agent'],
+    psRows: healthyRows({ extraRows: [containerRow('of-container-agent')] }),
   })
 
   assert.equal(finished.status, 'SUCCEEDED')

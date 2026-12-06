@@ -50,11 +50,11 @@ import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import {
-  VrtControlError,
+  OfControlError,
   canonicalJson,
-  validVrtBucketName,
-  validVrtEmailAddress,
-  validVrtServiceEntrypoint,
+  validOfBucketName,
+  validOfEmailAddress,
+  validOfServiceEntrypoint,
 } from 'openflare-control'
 import {
   appendGitDeploymentEvent,
@@ -80,15 +80,15 @@ const resolveBody = z
   .strict()
 
 function invalid(message: string): never {
-  throw new VrtControlError(400, message, 'VRT_GIT_RESOURCE_RESOLUTION_INVALID')
+  throw new OfControlError(400, message, 'OF_GIT_RESOURCE_RESOLUTION_INVALID')
 }
 
 function notFound(message: string): never {
-  throw new VrtControlError(409, message, 'VRT_GIT_RESOURCE_NOT_FOUND')
+  throw new OfControlError(409, message, 'OF_GIT_RESOURCE_NOT_FOUND')
 }
 
 function conflict(message: string): never {
-  throw new VrtControlError(409, message, 'VRT_GIT_RESOURCE_CONFLICT')
+  throw new OfControlError(409, message, 'OF_GIT_RESOURCE_CONFLICT')
 }
 
 const BINDING_NAME = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/
@@ -292,7 +292,7 @@ function kvSpec(client: PoolClient, scope: Scope): NamedResourceSpec {
       await client.query(
         `insert into plane_kv_namespaces (namespace_id, physical_id, team_id, cluster_id, title, shared_storage)
          values ($1,$2,$3,$4,$5,true) on conflict do nothing`,
-        [id, `vrtkv_${id}`, scope.teamId, scope.cellId, value]
+        [id, `ofkv_${id}`, scope.teamId, scope.cellId, value]
       )
     },
   }
@@ -349,7 +349,7 @@ async function resolveR2(
   scope: Scope,
   value: string
 ): Promise<ResolutionOutcome> {
-  if (!validVrtBucketName(value)) {
+  if (!validOfBucketName(value)) {
     invalid(`R2 bucket name is invalid: ${value}`)
   }
   const existing = await client.query(
@@ -363,7 +363,7 @@ async function resolveR2(
     }
     return { resourceId: value, name: value, created: false }
   }
-  const physical = `vrt-${generatedId(randomUUID())}`
+  const physical = `of-${generatedId(randomUUID())}`
   await client.query(
     `insert into plane_r2_buckets (bucket_name, bucket_id, team_id, cluster_id, shared_storage)
      values ($1,$2,$3,$4,true) on conflict (bucket_name) do nothing`,
@@ -538,7 +538,7 @@ async function translateServiceFamily(
     if (!PLANE_WORKER_NAME.test(service)) {
       invalid(`bindings.service.${name} target is not a valid control-plane worker name`)
     }
-    if (entrypoint !== undefined && !validVrtServiceEntrypoint(entrypoint)) {
+    if (entrypoint !== undefined && !validOfServiceEntrypoint(entrypoint)) {
       invalid(`bindings.service.${name}.entrypoint is invalid`)
     }
     if (!(await workerExists(ctx.client, ctx.scope, service))) {
@@ -636,7 +636,7 @@ function translateSendEmailFamily(
       )
     }
     for (const address of [destination, ...allowedDestinations, ...allowedSenders]) {
-      if (address !== undefined && !validVrtEmailAddress(address)) {
+      if (address !== undefined && !validOfEmailAddress(address)) {
         invalid(`bindings.sendEmail.${name} has an invalid email address`)
       }
     }
@@ -917,7 +917,7 @@ async function translateTailConsumers(
     const found = await ctx.client.query(
       `select 1 from plane_workers
         where id=$1 and team_id=$2 and cluster_id=$3
-          and runtime='VRT' and status='ACTIVE' and active_version_id is not null`,
+          and runtime='OF' and status='ACTIVE' and active_version_id is not null`,
       [id, ctx.scope.teamId, ctx.scope.cellId]
     )
     if ((found.rowCount ?? 0) === 0) {
@@ -1027,10 +1027,10 @@ export function registerGitDeploymentResources(app: Hono, deps: AdminDeps): void
         [jobId, body.runnerId]
       )
       if (leaseFence.rowCount !== 1) {
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'deployment runner lease expired before resource resolution committed',
-          'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED'
+          'OF_GIT_DEPLOYMENT_LEASE_EXPIRED'
         )
       }
       await client.query('commit')

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson } from './context.js'
 import {
   buildEnvironmentDraft,
@@ -26,12 +26,12 @@ export function registerGitBuildEnvironment(app: Hono, deps: AdminDeps) {
           [cellId, teamId, name]
         )
       ).rows[0]
-      if (!row) throw new VrtControlError(404, 'Git repository binding not found')
+      if (!row) throw new OfControlError(404, 'Git repository binding not found')
       let revision = row.build_env_revision ?? row.binding_id
       let items = readBuildEnvironment(deps.secrets, row.build_environment)
       if (draft) {
         if (c.req.header('if-match') !== '"' + revision + '"')
-          throw new VrtControlError(412, 'Git build settings changed. Reload before saving.')
+          throw new OfControlError(412, 'Git build settings changed. Reload before saving.')
         items = resolveBuildEnvironment(draft, items)
         revision = randomUUID()
         await client.query(

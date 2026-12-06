@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+### Breaking: `vrt` naming retired in favor of `of`
+
+- **Every remaining `vrt` / `Vrt` / `VRT` identifier is renamed to `of` / `Of` / `OF`, with no compatibility fallback.** This covers environment variables (`VRT_*` → `OF_*`), HTTP headers (`x-vrt-*` → `x-of-*`), error codes, config files (`vrt-host.toml` → `of-host.toml`, `vrt.toml` → `of.toml`), Postgres tables and roles, the Kubernetes namespace, metric names, the `.vrt` state directory, and image/binary names. Operators must rename their env vars and config files before upgrading.
+- **Data identities change too.** Resource-ID derivations (`of-d1:`, `of-q:`, `of-do:`, `of-wf:`, `of-k2:`, `of-vx:`), the workflow coordination key, the of-sql segment magic (`OFSEG001`) and KV/R2 cursor/upload hash domains now use `of`. Existing cells cannot read data written under the old identities; treat this release as a fresh install or migrate data out and back in.
+- The reserved service-entrypoint prefix is now `Of` / `of`, reserved only as a whole word (`OfWaituntilProbe`, `of_x`, bare `Of` are rejected; `offer`, `Office` stay valid). Any tenant entrypoint matching that rule must be renamed.
+- Published `becoolme/workerd` release tags (`vrt-YYYYMMDD-sha`) are immutable and keep their names; new fork releases are tagged `of-YYYYMMDD-sha` from the fork's `of` branch.
+
+### Security
+
+- The updater's pre-upgrade Postgres dump is now sealed with age when
+  `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set: `pg_dump` streams straight into
+  `age` and lands as `<job>-postgres.sql.age` (0600) in the updater volume, so
+  no plaintext dump touches disk. Invalid recipients or an age failure stop
+  the upgrade before any mutation instead of falling back to plaintext.
+  Automatic rollback never reads the dump, so the identity stays offline.
+  Without recipients the dump stays plaintext (0600) and the job log warns.
+
+- Meter ingest checks worker ownership: a usage entry is kept only when the
+  reporting cell owned the worker for the whole batch window. Ownership comes
+  from the new append-only `plane_worker_placements` table, maintained by
+  triggers on `plane_workers` and kept after a worker is deleted, so late
+  usage for deleted or moved workers stays with the cell that ran it. The
+  batch response adds `accepted` and `rejected` counts. Existing workers are
+  backfilled on schema apply; late batches for workers deleted before the
+  upgrade are dropped.
+
+### Operations
+
+- **Add `install.sh doctor` (alias `--doctor`).** A read-only post-install
+  health report for Docker all-in-one installs. It checks DNS, origin TLS
+  certificates (FAIL within 14 days of expiry), edge → cell, cell → plane and
+  runner → plane connectivity, backup job recency and offsite upload results,
+  clock skew, disk, memory and container health. It prints PASS/WARN/FAIL lines
+  with remediation hints, masks secrets, takes no install lock and exits 1 on
+  any FAIL. See `docs/operations.md`.
+
 ## 2026-12-06 — 0.10.2: Containers reconcile and updater repair hotfix
 
 - **Fix Containers-enabled upgrade reconcile.** Intentional escaped shell parameter expansion in the Containers egress-interceptor command is no longer misclassified as unresolved Compose interpolation, allowing forward reconcile and rollback validation to proceed.

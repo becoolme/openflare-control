@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, rows, withAdvisoryLocks, workerId } from './context.js'
 import {
   assertEnvironmentNameFree,
@@ -31,7 +31,7 @@ export function registerEnvironments(app: Hono, deps: AdminDeps) {
         where w.id=$1 and w.cluster_id=$2`,
       [workerId(teamId, name), cellId]
     )
-    if (!current) throw new VrtControlError(404, 'Worker not found')
+    if (!current) throw new OfControlError(404, 'Worker not found')
     if (!current.project_id)
       return c.json({ data: { project: null, environment: null, members: [] } })
     const members = await rows(
@@ -65,7 +65,7 @@ export function registerEnvironments(app: Hono, deps: AdminDeps) {
         'select id from plane_workers where id=$1 and cluster_id=$2',
         [id, cellId]
       )
-      if (!worker) throw new VrtControlError(404, 'Worker not found')
+      if (!worker) throw new OfControlError(404, 'Worker not found')
       await client.query('begin')
       try {
         const env = await ensureEnvironment(client, teamId, project, environment)
@@ -79,7 +79,7 @@ export function registerEnvironments(app: Hono, deps: AdminDeps) {
       } catch (e) {
         await client.query('rollback').catch(() => {})
         if ((e as { code?: string }).code === '23505')
-          throw new VrtControlError(409, 'Environment already contains a resource with this name')
+          throw new OfControlError(409, 'Environment already contains a resource with this name')
         throw e
       }
     })
@@ -92,7 +92,7 @@ export function registerEnvironments(app: Hono, deps: AdminDeps) {
         where id=$1 and cluster_id=$2`,
       [workerId(teamId, name), cellId]
     )
-    if (!result.rowCount) throw new VrtControlError(404, 'Worker not found')
+    if (!result.rowCount) throw new OfControlError(404, 'Worker not found')
     return c.json({ data: { removed: true } })
   })
 }

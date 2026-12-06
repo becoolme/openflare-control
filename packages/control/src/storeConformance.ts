@@ -8,10 +8,10 @@
  * purpose: it throws plain errors so each side can wrap it in vitest (or
  * any other runner) without this module depending on a test framework.
  */
-import type { VrtControlStore, VrtCreateVersionInput, VrtStoreWorker } from './vrtStorePort.js'
+import type { OfControlStore, OfCreateVersionInput, OfStoreWorker } from './ofStorePort.js'
 
 export interface StoreConformanceHarness {
-  readonly store: VrtControlStore
+  readonly store: OfControlStore
   readonly clusterId: string
   readonly cellId: string
   /** Real team ids: the suite must not invent FKs (the Prisma store is
@@ -20,8 +20,8 @@ export interface StoreConformanceHarness {
   readonly otherTeamId: string
   /** `createdById` value the store accepts for rows the suite creates. */
   readonly createdById: string
-  /** Create (or plant) a VRT worker in `clusterId` and return the row. */
-  seedWorker(input: { teamId: string; name: string }): Promise<VrtStoreWorker>
+  /** Create (or plant) an OF worker in `clusterId` and return the row. */
+  seedWorker(input: { teamId: string; name: string }): Promise<OfStoreWorker>
 }
 
 export interface StoreConformanceCase {
@@ -36,17 +36,17 @@ function assert(condition: unknown, message: string): asserts condition {
 const uniq = (): string => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
 function versionInput(
-  worker: VrtStoreWorker,
+  worker: OfStoreWorker,
   createdById: string,
-  overrides: Partial<VrtCreateVersionInput> = {}
-): VrtCreateVersionInput {
+  overrides: Partial<OfCreateVersionInput> = {}
+): OfCreateVersionInput {
   const tag = uniq()
   const digest = `${'a'.repeat(8)}${tag.replace(/-/g, '0').padEnd(56, '0')}`.slice(0, 64)
   return {
     workerId: worker.id,
     versionId: `conf-ver-${tag}`,
     bundleSha256: digest,
-    bundleKey: `vrt-bundles/${digest}`,
+    bundleKey: `of-bundles/${digest}`,
     bundleBytes: 8,
     mainModule: 'index.js',
     modules: [{ name: 'index.js', digest }],
@@ -234,7 +234,7 @@ export const storeConformanceCases: readonly StoreConformanceCase[] = [
       )
       assert(
         (await h.store.raiseCellRevisionFloor(h.clusterId, revision + 1_000_000)) === 'rejected',
-        'a jump beyond VRT_FENCE_RAISE_MAX_DELTA must be rejected'
+        'a jump beyond OF_FENCE_RAISE_MAX_DELTA must be rejected'
       )
       assert(
         (await h.store.raiseCellRevisionFloor(h.clusterId, revision + 1_000_000, {

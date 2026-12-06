@@ -87,7 +87,7 @@ maybe('cli browser login e2e', () => {
       label: 'of on laptop',
     })
     expect(reopened.status).toBe(409)
-    expect(reopened.body.error.code).toBe('VRT_CLI_AUTH_USED')
+    expect(reopened.body.error.code).toBe('OF_CLI_AUTH_USED')
 
     // a fresh `of login` run brings a fresh challenge
     const ok2 = await call('POST', '/api/v1/cli-auth/approve', {

@@ -134,7 +134,7 @@ export default {
       120000
     )
 
-  // Producer binding: workerd -> facade-queue -> vrt-provider -> vrt-sql,
+  // Producer binding: workerd -> facade-queue -> of-provider -> of-sql,
   // then dispatcher -> facade-qconsumer -> the same worker's queue handler.
   const workerBody = 'worker-produced-' + name
   const produced = await ingress(host, '/produce/' + encodeURIComponent(workerBody))
@@ -142,7 +142,7 @@ export default {
   assert.equal(produced.body, 'sent:' + workerBody)
   await expectConsumed(workerBody)
 
-  // Admin publication: plane row -> QUEUE_SEND op -> cell executor -> vrt-sql,
+  // Admin publication: plane row -> QUEUE_SEND op -> cell executor -> of-sql,
   // consumed by the same live worker. Deterministic op/message ids make this
   // safe if the op channel re-delivers.
   const adminBody = 'admin-produced-' + name

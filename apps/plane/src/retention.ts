@@ -11,7 +11,7 @@
  *   PLANE_RETENTION_SWEEP_MS=21600000
  */
 import type { Pool } from 'pg'
-import type { VrtControlStore } from 'openflare-control'
+import type { OfControlStore } from 'openflare-control'
 import type { AssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
 import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
@@ -96,7 +96,7 @@ async function deleteBatched(
 /** Delete rows outside the configured windows. Pending ops are never touched. */
 export async function pruneRetention(
   pool: Pool,
-  store: VrtControlStore,
+  store: OfControlStore,
   cfg: RetentionConfig,
   assets?: AssetStore,
   browserArtifacts?: BrowserRunArtifactStore

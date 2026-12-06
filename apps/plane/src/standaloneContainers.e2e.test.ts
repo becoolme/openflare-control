@@ -55,7 +55,7 @@ maybe('standalone containers e2e', () => {
   }
 
   async function desired(): Promise<any> {
-    const res = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const res = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
     expect(res.status).toBe(200)
@@ -271,7 +271,7 @@ maybe('standalone containers e2e', () => {
     // Container stdout/stderr arrives through the normal log ingest under
     // `ctr:<containerId>`; the route only shows this container's records.
     const shopId = (await call('GET', `${base}/shop`)).body.data.container.containerId
-    const ingest = await call('POST', `/api/internal/clusters/${cell}/vrt/logs`, {
+    const ingest = await call('POST', `/api/internal/clusters/${cell}/of/logs`, {
       podId: 'standalone',
       bootId: 'ofc-shop-a',
       records: [
@@ -335,7 +335,7 @@ maybe('standalone containers e2e', () => {
   it('ingests runner status as a full per-cell snapshot', async () => {
     const shop = (await call('GET', `${base}/shop`)).body.data.container
     expect(shop.runtime).toBeNull()
-    const path = `/api/internal/clusters/${cell}/vrt/containers/status`
+    const path = `/api/internal/clusters/${cell}/of/containers/status`
     const entry = (extra: Record<string, unknown> = {}) => ({
       tenantId: team,
       containerId: shop.containerId,
@@ -525,7 +525,7 @@ maybe('standalone containers e2e', () => {
       createBody('borrow', { imageCredentialRef: ref })
     )
     expect(borrow.status).toBe(422)
-    expect(borrow.body.error?.code ?? borrow.body.code).toBe('VRT_REGISTRY_CREDENTIAL_NOT_FOUND')
+    expect(borrow.body.error?.code ?? borrow.body.code).toBe('OF_REGISTRY_CREDENTIAL_NOT_FOUND')
     expect(
       (await call('POST', base, createBody('ghost', { imageCredentialRef: 'ghcr-pull' }))).status
     ).toBe(422)
@@ -542,7 +542,7 @@ maybe('standalone containers e2e', () => {
 
     const before = await collectRenderInputs(pool, cell, cipher)
     expect(before.containerRegistry?.[ref]).toEqual({
-      schema: 'vrt-container-registry-credential/v1',
+      schema: 'of-container-registry-credential/v1',
       registry: 'ghcr.io',
       username: 'bot',
       password: 'pat-1',

@@ -3,20 +3,20 @@
 // the default install's rendered configs stay byte-identical.
 //
 // Contract (openflare runtime, pinned by OPENFLARE_CONTRACT_REV):
-//   - vrt-host [render] needs containerAgentDir / containerAgentDescriptorDir /
+//   - of-host [render] needs containerAgentDir / containerAgentDescriptorDir /
 //     containerAgentSecretDir (absolute, distinct) and a digest-pinned
-//     containerEgressInterceptorImage. vrt-host refuses anything else.
+//     containerEgressInterceptorImage. of-host refuses anything else.
 //   - cell-controller reports the `containers` capability only with the
 //     top-level `containers = true`; the control plane gates the Container
 //     template on that capability.
 //   - workerd dials the agent-published sidecar port as 127.0.0.1:<port>, so
-//     vrt-host must run in the Docker host network namespace. Its ingress then
+//     of-host must run in the Docker host network namespace. Its ingress then
 //     binds the compose bridge gateway (reachable by cell-router) instead of
 //     0.0.0.0 inside a private netns.
 
 import { isIP } from 'node:net'
 
-export const CONTAINER_AGENT_ROOT = '/run/vrt-container-agent'
+export const CONTAINER_AGENT_ROOT = '/run/of-container-agent'
 export const CONTAINER_AGENT_DIRS = Object.freeze({
   sockets: `${CONTAINER_AGENT_ROOT}/sockets`,
   descriptors: `${CONTAINER_AGENT_ROOT}/descriptors`,
@@ -25,8 +25,8 @@ export const CONTAINER_AGENT_DIRS = Object.freeze({
 })
 
 const DEFAULT_LISTEN = 'listenAddr = "0.0.0.0:8080"'
-// The compose bridge (VRT_NET_SUBNET default); Docker gives its gateway the
-// first host address, which is where vrt-host's ingress binds.
+// The compose bridge (OF_NET_SUBNET default); Docker gives its gateway the
+// first host address, which is where of-host's ingress binds.
 export const DEFAULT_CONTAINERS_SUBNET = '172.31.42.0/24'
 const DEFAULT_HOST_ADDR = DEFAULT_CONTAINERS_SUBNET.replace(/\.0\/24$/, '.1')
 
@@ -34,8 +34,8 @@ function fail(message) {
   throw new Error(message)
 }
 
-// Mirrors vrt_config::valid_digest_image_reference — the supervisor's
-// platform allowlist and vrt-host's render both derive from this one value.
+// Mirrors of_config::valid_digest_image_reference — the supervisor's
+// platform allowlist and of-host's render both derive from this one value.
 export function validDigestImageReference(value) {
   if (typeof value !== 'string' || value.length === 0 || value.length > 512) return false
   // Control characters are exactly what this guard rejects.
@@ -65,31 +65,31 @@ function parsePort(value, key) {
 // returns { enabled: false } and ignores every other key.
 export function containersSettings(env = process.env) {
   if (!parseEnabled(env.OPENFLARE_ENABLE_CONTAINERS)) return { enabled: false }
-  const image = env.VRT_CONTAINER_INTERCEPTOR_IMAGE ?? ''
+  const image = env.OF_CONTAINER_INTERCEPTOR_IMAGE ?? ''
   if (!validDigestImageReference(image)) {
     fail(
-      `VRT_CONTAINER_INTERCEPTOR_IMAGE must be a digest-pinned image reference (repo@sha256:<64 hex>), got: ${image || '<empty>'}`
+      `OF_CONTAINER_INTERCEPTOR_IMAGE must be a digest-pinned image reference (repo@sha256:<64 hex>), got: ${image || '<empty>'}`
     )
   }
-  const hostAddr = env.VRT_CONTAINERS_HOST_ADDR ?? DEFAULT_HOST_ADDR
+  const hostAddr = env.OF_CONTAINERS_HOST_ADDR ?? DEFAULT_HOST_ADDR
   if (isIP(hostAddr) !== 4)
-    fail(`VRT_CONTAINERS_HOST_ADDR must be an IPv4 address, got: ${hostAddr}`)
+    fail(`OF_CONTAINERS_HOST_ADDR must be an IPv4 address, got: ${hostAddr}`)
   if (hostAddr === '0.0.0.0' || hostAddr.startsWith('127.')) {
     fail(
-      `VRT_CONTAINERS_HOST_ADDR must be the compose bridge gateway, not ${hostAddr}: cell-router reaches vrt-host through it`
+      `OF_CONTAINERS_HOST_ADDR must be the compose bridge gateway, not ${hostAddr}: cell-router reaches of-host through it`
     )
   }
-  const ingressPort = parsePort(env.VRT_CONTAINERS_HOST_PORT ?? '18080', 'VRT_CONTAINERS_HOST_PORT')
+  const ingressPort = parsePort(env.OF_CONTAINERS_HOST_PORT ?? '18080', 'OF_CONTAINERS_HOST_PORT')
   return { enabled: true, image, hostAddr, ingressPort }
 }
 
-export function renderContainersVrtHost(template, settings) {
+export function renderContainersOfHost(template, settings) {
   if (!settings.enabled) return template
   if (template.split(DEFAULT_LISTEN).length !== 2) {
-    fail(`vrt-host.toml template must contain exactly one ${DEFAULT_LISTEN}`)
+    fail(`of-host.toml template must contain exactly one ${DEFAULT_LISTEN}`)
   }
   if (template.split('\n[render]\n').length !== 2) {
-    fail('vrt-host.toml template must contain exactly one [render] table')
+    fail('of-host.toml template must contain exactly one [render] table')
   }
   const keys = [
     `containerAgentDir = "${CONTAINER_AGENT_DIRS.sockets}"`,
@@ -112,7 +112,7 @@ export function renderContainersCellController(template, settings) {
 
 // The endpoint cell-router dials for this cell. Unchanged when disabled.
 export function cellIngressEndpoint(settings, env = process.env) {
-  if (!settings.enabled) return `vrt-host:${env.VRT_HOST_INGRESS_PORT ?? '8080'}`
+  if (!settings.enabled) return `of-host:${env.OF_HOST_INGRESS_PORT ?? '8080'}`
   return `${settings.hostAddr}:${settings.ingressPort}`
 }
 
@@ -122,11 +122,11 @@ export function cellIngressEndpoint(settings, env = process.env) {
 // `[standalone]` table whose `dir` is the runner delivery dir; it writes
 // assignment.json there and the runner writes status.json beside it. The
 // runner's per-port sockets live under STANDALONE_RUNTIME_DIR, which is also
-// vrt-host's default runtime_dir.
+// of-host's default runtime_dir.
 //
 // Project gateway (container -> Worker, `<name>.internal` DNS): the runner
-// writes map.json into STANDALONE_GATEWAY_MAP_DIR, vrt-container-gateway
-// reads it; vrt-host binds one socket per tenant network under
+// writes map.json into STANDALONE_GATEWAY_MAP_DIR, of-container-gateway
+// reads it; of-host binds one socket per tenant network under
 // STANDALONE_NETWORK_INGRESS_DIR (render.networkIngressDir) and the gateway
 // relays to it.
 export const STANDALONE_DELIVERY_DIR = '/run/openflare/standalone'
@@ -157,15 +157,15 @@ export function standaloneSettings(env = process.env, containers = containersSet
   }
 }
 
-// vrt-host: per-network internal ingress for container -> Worker calls.
-// Runs after renderContainersVrtHost, so exactly one [render] table exists.
-export function renderStandaloneVrtHost(template, settings) {
+// of-host: per-network internal ingress for container -> Worker calls.
+// Runs after renderContainersOfHost, so exactly one [render] table exists.
+export function renderStandaloneOfHost(template, settings) {
   if (!settings.enabled) return template
   if (template.split('\n[render]\n').length !== 2) {
-    fail('vrt-host.toml template must contain exactly one [render] table')
+    fail('of-host.toml template must contain exactly one [render] table')
   }
   if (/^networkIngressDir\s*=/m.test(template)) {
-    fail('vrt-host.toml template already sets networkIngressDir')
+    fail('of-host.toml template already sets networkIngressDir')
   }
   return template.replace(
     '\n[render]\n',

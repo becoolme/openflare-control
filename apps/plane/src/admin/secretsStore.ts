@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, rows, teamId, withAdvisoryLocks } from './context.js'
 
 const identifier = z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/)
@@ -16,13 +16,13 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
       'select 1 from plane_workers where cluster_id=$1 and team_id=$2 limit 1',
       [cell, team]
     )
-    if (!worker) throw new VrtControlError(404, 'Team has no worker on this cell')
+    if (!worker) throw new OfControlError(404, 'Team has no worker on this cell')
     const caps = await deps.store.cellCapabilities(cell)
     if (caps?.secretsStore !== true) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'Cell does not support Secrets Store',
-        'VRT_CELL_CAPABILITY_MISSING'
+        'OF_CELL_CAPABILITY_MISSING'
       )
     }
   }
@@ -64,7 +64,7 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
       from plane_secrets_store s where s.team_id=$1 and s.store_id=$2 and s.secret_name=$3`,
       [team, store, secret]
     )
-    if (!entry) throw new VrtControlError(404, 'Secret not found')
+    if (!entry) throw new OfControlError(404, 'Secret not found')
     return c.json({ data: entry })
   })
 
@@ -86,9 +86,9 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
           'select config_etag from plane_secrets_store where team_id=$1 and store_id=$2 and secret_name=$3',
           [team, store, secret]
         )
-        if (createOnly && existing) throw new VrtControlError(412, 'Secret already exists')
+        if (createOnly && existing) throw new OfControlError(412, 'Secret already exists')
         if (expected !== undefined && (!existing || expected !== '"' + existing.config_etag + '"'))
-          throw new VrtControlError(412, 'Secret changed. Reload before rotating.')
+          throw new OfControlError(412, 'Secret changed. Reload before rotating.')
         const result = await client.query(
           `insert into plane_secrets_store (team_id, store_id, secret_name, value, updated_at)
          values ($1,$2,$3,$4,now())
@@ -121,7 +121,7 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
             [team, store, secret]
           )
           if (!current || expected !== '"' + current.config_etag + '"')
-            throw new VrtControlError(412, 'Secret changed. Reload before deleting.')
+            throw new OfControlError(412, 'Secret changed. Reload before deleting.')
         }
         const [referenced] = await rows(
           lockClient,
@@ -138,13 +138,13 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
           [team, store, secret]
         )
         if (referenced) {
-          throw new VrtControlError(409, 'Secrets Store secret is referenced by a version')
+          throw new OfControlError(409, 'Secrets Store secret is referenced by a version')
         }
         const deleted = await lockClient.query(
           'delete from plane_secrets_store where team_id=$1 and store_id=$2 and secret_name=$3',
           [team, store, secret]
         )
-        if (deleted.rowCount === 0) throw new VrtControlError(404, 'Secret not found')
+        if (deleted.rowCount === 0) throw new OfControlError(404, 'Secret not found')
       }
     )
     return c.json({ data: { deleted: true } })

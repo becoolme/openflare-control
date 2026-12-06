@@ -126,7 +126,7 @@ async function main() {
   assert.equal(r.status, 201, JSON.stringify(r.body))
   const revision = r.body.data.revision
 
-  r = await request('GET', `/api/internal/clusters/${cell}/vrt/desired`, undefined, auth)
+  r = await request('GET', `/api/internal/clusters/${cell}/of/desired`, undefined, auth)
   assert.equal(r.status, 200)
   const envelope = r.body
   assert.equal(envelope.payload.tenants[0].tenantId, team)
@@ -136,7 +136,7 @@ async function main() {
   const pub = r.body.data.publication
   r = await request(
     'POST',
-    `/api/internal/clusters/${cell}/vrt/desired/ack`,
+    `/api/internal/clusters/${cell}/of/desired/ack`,
     {
       revision,
       payloadDigest: pub.payloadDigest,
@@ -165,11 +165,11 @@ async function main() {
   })
   assert.equal(r.status, 201, JSON.stringify(r.body))
   const d1OpId = r.body.data.id
-  r = await request('GET', `/api/internal/clusters/${cell}/vrt/d1-ops`, undefined, auth)
+  r = await request('GET', `/api/internal/clusters/${cell}/of/d1-ops`, undefined, auth)
   const d1Op = r.body.data.ops[0]
   r = await request(
     'POST',
-    `/api/internal/clusters/${cell}/vrt/d1-ops/ack`,
+    `/api/internal/clusters/${cell}/of/d1-ops/ack`,
     { acks: [{ seq: d1Op.seq, status: 'DONE', result: { ok: true } }] },
     json
   )
@@ -179,7 +179,7 @@ async function main() {
 
   r = await request(
     'POST',
-    `/api/internal/clusters/${cell}/vrt/logs`,
+    `/api/internal/clusters/${cell}/of/logs`,
     {
       podId: 'pod-1',
       bootId: 'boot-1',
@@ -290,7 +290,7 @@ async function main() {
       errors: [],
     },
   }
-  r = await request('POST', `/api/internal/clusters/${cell}/vrt/metrics`, report, json)
+  r = await request('POST', `/api/internal/clusters/${cell}/of/metrics`, report, json)
   assert.equal(r.status, 200, JSON.stringify(r.body))
   assert.equal(r.body.data.stored, true)
   r = await request('GET', `/api/v1/cells/${cell}/metrics`)

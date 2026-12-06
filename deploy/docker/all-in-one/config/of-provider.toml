@@ -1,0 +1,52 @@
+# of-provider — binding-backend sidecar (all-in-one docker variant).
+# NOTE: the provider does NOT honor OF_CELL_ID — cellId is rendered.
+cellId = "__CELL_ID__"
+listenerDir = "/run/of/listeners"
+metricsListen = "127.0.0.1:9493"
+cursorSecretFile = "/run/of/secrets/cursor-secret"
+operationTimeoutMs = 30000
+tenantConcurrency = 64
+globalConcurrency = 512
+bodyReadTimeoutMs = 30000
+drainTimeoutMs = 30000
+
+[desired]
+path = "/run/of/pod-delivery/envelope.json"
+reloadMs = 1000
+graceVersions = 1
+trustedKeys = [
+  { keyId = "__KEY_ID__", publicKey = "__PUBKEY__" },
+]
+
+# KV: RESP-compatible store in this stack (redis service). The env is
+# set on the provider container; absent => kv capability false.
+[kvrocks]
+urlEnv = "OF_KVROCKS_URL"
+timeoutMs = 5000
+connectTimeoutMs = 5000
+
+# R2: bundled Silo — the .svc alias makes plain http legal
+# (cluster-internal rule); for a real S3 swap endpoint/region and the
+# OF_R2_* envs, and keep cell-controller.toml [storage_purge.s3]
+# in lockstep (purge ops + capability are derived from it).
+[s3]
+endpoint = "http://silo.openflare.svc:9000"
+region = "us-east-1"
+bucket = "__R2_BUCKET__"
+accessKeyEnv = "OF_R2_BINDING_ACCESS_KEY"
+secretKeyEnv = "OF_R2_BINDING_SECRET_KEY"
+multipartTtlMs = 604800000
+conditionalWrites = true
+
+[ofSql]
+addr = "http://of-sql:8082"
+authSecretFile = "/run/of/secrets/of-sql-auth-secret"
+
+[assets]
+dir = "/data/assets"
+
+[pg]
+credentialsFile = "/run/of/render-inputs/pg-credentials.json"
+
+[pgProxy]
+listen = "127.0.0.1:19543"

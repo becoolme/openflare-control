@@ -1,6 +1,6 @@
 /**
  * CF Flagship flag-model proof — the portable half of the platform's
- * `vrtFlagship.ts` (which owns the `VrtFlagshipApp` rows).
+ * `ofFlagship.ts` (which owns the `OfFlagshipApp` rows).
  *
  * The model is proven twice: at write time by the control plane, and again
  * at the `compute.desired` trust boundary (`flagshipConfigIsValid`) so a

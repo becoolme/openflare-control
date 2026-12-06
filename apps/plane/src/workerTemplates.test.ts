@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeVrtContainers } from 'openflare-control'
+import { normalizeOfContainers } from 'openflare-control'
 import {
   templateNames,
   planTemplate,
@@ -75,7 +75,7 @@ describe('worker templates', () => {
       ])
       const containers = templateContainers(plan)
       const classes = new Map(templateDurableObjects(plan).map((d) => [d.className, d]))
-      expect(normalizeVrtContainers(containers, classes)).toEqual(containers)
+      expect(normalizeOfContainers(containers, classes)).toEqual(containers)
       expect(plan.source).toContain('export class Sandbox')
       expect(plan.source).toContain('env.SANDBOX')
     }

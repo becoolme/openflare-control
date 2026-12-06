@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, databaseId, mapOp, opExpiresAt, parse, readJson, rows } from './context.js'
 import { filterOpsForApiKey, requireApiKeyOp } from './apiKeys.js'
 
@@ -91,7 +91,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
       'select 1 from plane_d1_databases where database_id=$1 and cluster_id=$2',
       [body.databaseId, cell]
     )
-    if (!db) throw new VrtControlError(404, 'D1 database not found')
+    if (!db) throw new OfControlError(404, 'D1 database not found')
     const id = randomUUID()
     await deps.pool.query(
       `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
@@ -131,7 +131,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     for (const key of SCOPE_PAYLOAD_KEYS) {
       if (key in body.payload) {
-        throw new VrtControlError(400, `payload.${key} is server-managed — use the scoped endpoint`)
+        throw new OfControlError(400, `payload.${key} is server-managed — use the scoped endpoint`)
       }
     }
     if (body.workerId !== undefined) {
@@ -140,7 +140,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
         'select 1 from plane_workers where id=$1 and cluster_id=$2',
         [body.workerId, cell]
       )
-      if (!worker) throw new VrtControlError(404, 'Worker not found')
+      if (!worker) throw new OfControlError(404, 'Worker not found')
     }
     const id = randomUUID()
     await deps.pool.query(
@@ -182,7 +182,7 @@ export function registerOps(app: Hono, deps: AdminDeps): void {
     const deadline = Date.now() + waitMs
     for (;;) {
       const found = await findOp(deps, cell, id)
-      if (!found) throw new VrtControlError(404, 'Op not found')
+      if (!found) throw new OfControlError(404, 'Op not found')
       if (found.op.status !== 'PENDING' || Date.now() >= deadline) {
         return c.json({ data: found })
       }

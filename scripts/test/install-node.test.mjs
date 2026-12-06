@@ -79,8 +79,8 @@ test('OPENFLARE_NODE_ROOT and the ingress bind/port persist into .env for operat
   // tree while containers mount the DEFAULT /var/lib/openflare-node paths —
   // the node then boots an empty unprovisioned tree with no error.
   assert.match(script, /persist_env OPENFLARE_NODE_ROOT "\$CONFIG_ROOT"/)
-  assert.match(script, /persist_env VRT_BIND "\$VRT_BIND"/)
-  assert.match(script, /persist_env VRT_PORT "\$VRT_PORT"/)
+  assert.match(script, /persist_env OF_BIND "\$OF_BIND"/)
+  assert.match(script, /persist_env OF_PORT "\$OF_PORT"/)
   const compose = readFileSync(join(root, 'deploy/docker/node/docker-compose.yml'), 'utf8')
   assert.match(compose, /\$\{OPENFLARE_NODE_ROOT:-\/var\/lib\/openflare-node\}/)
 })

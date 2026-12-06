@@ -18,6 +18,7 @@ declare const process: {
   exitCode: number | undefined
   cwd(): string
   getuid?(): number
+  getgid?(): number
   on(signal: string, listener: () => void): void
 }
 
@@ -41,6 +42,11 @@ declare module 'node:fs/promises' {
   ): Promise<unknown>
   export function mkdtemp(prefix: string): Promise<string>
   export function readdir(path: string): Promise<string[]>
+  export function readdir(
+    path: string,
+    options: { withFileTypes: true }
+  ): Promise<{ name: string; isDirectory(): boolean; isSymbolicLink(): boolean }[]>
+  export function lchown(path: string, uid: number, gid: number): Promise<void>
   export function readFile(path: string, encoding: 'utf8'): Promise<string>
   export function readFile(path: string): Promise<Buffer>
   export function rm(
@@ -54,7 +60,7 @@ declare module 'node:fs/promises' {
   ): Promise<void>
   export function stat(
     path: string
-  ): Promise<{ isDirectory(): boolean; isFile(): boolean; mode: number; size: number }>
+  ): Promise<{ isDirectory(): boolean; isFile(): boolean; mode: number; size: number; uid: number }>
   export function symlink(target: string, path: string, type?: string): Promise<void>
 }
 
@@ -154,7 +160,11 @@ declare module 'node:assert/strict' {
     ok(value: unknown, message?: string): asserts value
     match(value: string, pattern: RegExp, message?: string): void
     doesNotMatch(value: string, pattern: RegExp, message?: string): void
-    throws(body: () => unknown, pattern?: RegExp | ((error: unknown) => boolean)): void
+    throws(
+      body: () => unknown,
+      pattern?: RegExp | ((error: unknown) => boolean),
+      message?: string
+    ): void
     rejects(
       body: Promise<unknown> | (() => Promise<unknown>),
       pattern?: RegExp | ((error: unknown) => boolean)

@@ -56,8 +56,8 @@ export class JobStore {
    * terminal artifacts. Best-effort: pruning failure must not fail updates.
    */
   async pruneArtifacts({ keepBackups = 5, keepJobs = 50 } = {}) {
-    const prune = async (dir, suffix, keep) => {
-      const names = (await readdir(dir)).filter((name) => name.endsWith(suffix)).sort()
+    const prune = async (dir, match, keep) => {
+      const names = (await readdir(dir)).filter((name) => match.test(name)).sort()
       // Names are prefixed with creation order (job ids embed timestamps),
       // so lexicographic order is oldest-first. Remove the oldest excess.
       const excess = names.length - keep
@@ -70,9 +70,18 @@ export class JobStore {
       return removed
     }
     try {
-      await prune(this.backupsDir, '-postgres.sql', keepBackups)
-      // Job files for terminal jobs only: active jobs must never be pruned.
       const active = await this.active()
+      // Plaintext (`.sql`, recipients not configured) and age-sealed
+      // (`.sql.age`) dumps share one retention budget. Abandoned `.partial`
+      // files from a killed encryption pipeline are not dumps and are left
+      // to the cleanup below.
+      await prune(this.backupsDir, /-postgres\.sql(?:\.age)?$/, keepBackups)
+      for (const name of await readdir(this.backupsDir)) {
+        if (!name.endsWith('.partial')) continue
+        if (active && name.startsWith(`${active.id}-`)) continue
+        await rm(join(this.backupsDir, name), { force: true })
+      }
+      // Job files for terminal jobs only: active jobs must never be pruned.
       const names = (await readdir(this.jobsDir)).filter((name) => name.endsWith('.json')).sort()
       const excess = names.length - keepJobs
       if (excess > 0) {

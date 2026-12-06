@@ -177,7 +177,7 @@ export function useWorkerGitDeploy(worker: Ref<WorkerInfo | null>) {
     } else if (
       bindingResult.error instanceof ConsoleApiError &&
       bindingResult.error.status === 404 &&
-      bindingResult.error.code === 'VRT_GIT_BINDING_NOT_FOUND'
+      bindingResult.error.code === 'OF_GIT_BINDING_NOT_FOUND'
     ) {
       binding.value = null
     } else if (

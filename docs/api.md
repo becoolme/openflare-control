@@ -4,13 +4,13 @@ This is the scoped cell channel. For operator/product CRUD (cells, workers,
 versions, vars/secrets/hostnames, bundles, publish, ops, logs) see
 [management-api.md](management-api.md).
 
-All routes are under `/api/internal/clusters/<cellId>/vrt` and require
+All routes are under `/api/internal/clusters/<cellId>/of` and require
 `Authorization: Bearer <cell-token>` — the per-cell credential issued by
 `POST /api/v1/cells/:cellId/token` (admin-only, returned once, only its
 sha256 is stored). Responses are
 `Cache-Control: no-store`. Typed errors use
 `{"data":null,"error":{"code":"...","message":"..."}}`.
-`<cellId>` must equal the cell id configured on the cell (`VRT_CELL_ID`); it is
+`<cellId>` must equal the cell id configured on the cell (`OF_CELL_ID`); it is
 never taken from a request body.
 
 | Method | Path                | Purpose                                                             |
@@ -29,7 +29,7 @@ never taken from a request body.
 ## `GET /desired`
 
 Returns the stored signed envelope verbatim (the cell verifies these exact
-bytes). `404 VRT_DESIRED_NOT_FOUND` when the cell has never been published to.
+bytes). `404 OF_DESIRED_NOT_FOUND` when the cell has never been published to.
 
 ```json
 {
@@ -66,10 +66,10 @@ Body (`.strict()`, unknown fields are a malformed ack):
 ```
 
 - `payloadDigest`/`envelopeDigest` must match the stored publication →
-  otherwise `409 VRT_ACK_DIGEST_MISMATCH`.
-- Unknown revision → `404 VRT_ACK_UNKNOWN_REVISION`.
+  otherwise `409 OF_ACK_DIGEST_MISMATCH`.
+- Unknown revision → `404 OF_ACK_UNKNOWN_REVISION`.
 - Terminal revisions accept an identical replay (`200`) and refuse a different
-  verdict (`409 VRT_ACK_TERMINAL`).
+  verdict (`409 OF_ACK_TERMINAL`).
 - `capabilities` replaces the stored set (absent leaves it untouched).
 - `tenantFailures` are diagnostics, bounded and sanitized; they never carry
   authority by themselves.
@@ -85,7 +85,7 @@ Response: `{"data":{"revision":42,"ackStatus":"APPLIED","ackedAt":"..."}}`.
 }
 ```
 
-Only tenants with a serving VRT worker on this cell appear. Values leave the
+Only tenants with a serving OF worker on this cell appear. Values leave the
 plane only over the authenticated channel; they are never part of `desired`.
 
 ## `GET /bundles/{sha256}`

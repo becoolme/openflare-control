@@ -124,7 +124,7 @@ maybe('analytics query e2e', () => {
     const opId = res.body.data.opId as string
     // Simulate the cell acking DONE with the inline query result.
     const seq = (await pool.query('select seq from plane_cell_ops where id=$1', [opId])).rows[0].seq
-    const ack = await app.request(`/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+    const ack = await app.request(`/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       method: 'POST',
       headers: json,
       body: JSON.stringify({

@@ -18,9 +18,9 @@ import {
   cellIngressEndpoint,
   containersSettings,
   renderContainersCellController,
-  renderContainersVrtHost,
+  renderContainersOfHost,
   renderStandaloneCellController,
-  renderStandaloneVrtHost,
+  renderStandaloneOfHost,
   STANDALONE_DELIVERY_DIR,
   STANDALONE_GATEWAY_MAP_DIR,
   STANDALONE_NETWORK_INGRESS_DIR,
@@ -31,14 +31,14 @@ import {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const configDir = join(root, 'deploy', 'docker', 'all-in-one', 'config')
-const vrtHostTemplate = readFileSync(join(configDir, 'vrt-host.toml'), 'utf8')
+const ofHostTemplate = readFileSync(join(configDir, 'of-host.toml'), 'utf8')
 const cellControllerTemplate = readFileSync(join(configDir, 'cell-controller.toml'), 'utf8')
 
 const INTERCEPTOR =
   'cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608'
 const enabledEnv = {
   OPENFLARE_ENABLE_CONTAINERS: '1',
-  VRT_CONTAINER_INTERCEPTOR_IMAGE: INTERCEPTOR,
+  OF_CONTAINER_INTERCEPTOR_IMAGE: INTERCEPTOR,
 }
 
 // Placeholder substitution as init-cell does it, so smol-toml can parse.
@@ -59,18 +59,18 @@ test('disabled Containers renders byte-identical configs and endpoint', () => {
     { OPENFLARE_ENABLE_CONTAINERS: 'false' },
   ]) {
     // Other keys are ignored while the feature is off, even invalid ones.
-    const settings = containersSettings({ ...env, VRT_CONTAINER_INTERCEPTOR_IMAGE: 'nope:latest' })
+    const settings = containersSettings({ ...env, OF_CONTAINER_INTERCEPTOR_IMAGE: 'nope:latest' })
     assert.deepEqual(settings, { enabled: false })
-    assert.equal(renderContainersVrtHost(vrtHostTemplate, settings), vrtHostTemplate)
+    assert.equal(renderContainersOfHost(ofHostTemplate, settings), ofHostTemplate)
     assert.equal(
       renderContainersCellController(cellControllerTemplate, settings),
       cellControllerTemplate
     )
-    assert.equal(cellIngressEndpoint(settings, {}), 'vrt-host:8080')
+    assert.equal(cellIngressEndpoint(settings, {}), 'of-host:8080')
   }
 })
 
-test('enabled Containers renders the vrt-host agent keys and gateway ingress', () => {
+test('enabled Containers renders the of-host agent keys and gateway ingress', () => {
   const settings = containersSettings(enabledEnv)
   assert.deepEqual(settings, {
     enabled: true,
@@ -78,7 +78,7 @@ test('enabled Containers renders the vrt-host agent keys and gateway ingress', (
     hostAddr: '172.31.42.1',
     ingressPort: 18080,
   })
-  const rendered = parseToml(fillPlaceholders(renderContainersVrtHost(vrtHostTemplate, settings)))
+  const rendered = parseToml(fillPlaceholders(renderContainersOfHost(ofHostTemplate, settings)))
   assert.equal(rendered.listenAddr, '172.31.42.1:18080')
   assert.equal(rendered.render.containerAgentDir, CONTAINER_AGENT_DIRS.sockets)
   assert.equal(rendered.render.containerAgentDescriptorDir, CONTAINER_AGENT_DIRS.descriptors)
@@ -102,12 +102,12 @@ test('enabled Containers renders the vrt-host agent keys and gateway ingress', (
 test('enabled Containers honours a custom gateway and ingress port', () => {
   const settings = containersSettings({
     ...enabledEnv,
-    VRT_CONTAINERS_HOST_ADDR: '10.77.0.1',
-    VRT_CONTAINERS_HOST_PORT: '28080',
+    OF_CONTAINERS_HOST_ADDR: '10.77.0.1',
+    OF_CONTAINERS_HOST_PORT: '28080',
   })
   assert.equal(cellIngressEndpoint(settings), '10.77.0.1:28080')
   assert.match(
-    renderContainersVrtHost(vrtHostTemplate, settings),
+    renderContainersOfHost(ofHostTemplate, settings),
     /^listenAddr = "10\.77\.0\.1:28080"$/m
   )
 })
@@ -115,16 +115,16 @@ test('enabled Containers honours a custom gateway and ingress port', () => {
 test('enabled Containers fails closed on bad input', () => {
   const bad = [
     [{ OPENFLARE_ENABLE_CONTAINERS: 'yes' }, /0\/1\/true\/false/],
-    [{ ...enabledEnv, VRT_CONTAINER_INTERCEPTOR_IMAGE: '' }, /digest-pinned/],
+    [{ ...enabledEnv, OF_CONTAINER_INTERCEPTOR_IMAGE: '' }, /digest-pinned/],
     [
-      { ...enabledEnv, VRT_CONTAINER_INTERCEPTOR_IMAGE: 'cloudflare/proxy-everything:latest' },
+      { ...enabledEnv, OF_CONTAINER_INTERCEPTOR_IMAGE: 'cloudflare/proxy-everything:latest' },
       /digest-pinned/,
     ],
-    [{ ...enabledEnv, VRT_CONTAINERS_HOST_ADDR: '127.0.0.1' }, /bridge gateway/],
-    [{ ...enabledEnv, VRT_CONTAINERS_HOST_ADDR: '0.0.0.0' }, /bridge gateway/],
-    [{ ...enabledEnv, VRT_CONTAINERS_HOST_ADDR: 'vrt-host' }, /IPv4/],
-    [{ ...enabledEnv, VRT_CONTAINERS_HOST_PORT: '0' }, /TCP port/],
-    [{ ...enabledEnv, VRT_CONTAINERS_HOST_PORT: '70000' }, /TCP port/],
+    [{ ...enabledEnv, OF_CONTAINERS_HOST_ADDR: '127.0.0.1' }, /bridge gateway/],
+    [{ ...enabledEnv, OF_CONTAINERS_HOST_ADDR: '0.0.0.0' }, /bridge gateway/],
+    [{ ...enabledEnv, OF_CONTAINERS_HOST_ADDR: 'of-host' }, /IPv4/],
+    [{ ...enabledEnv, OF_CONTAINERS_HOST_PORT: '0' }, /TCP port/],
+    [{ ...enabledEnv, OF_CONTAINERS_HOST_PORT: '70000' }, /TCP port/],
   ]
   for (const [env, message] of bad) {
     assert.throws(() => containersSettings(env), message, JSON.stringify(env))
@@ -160,9 +160,9 @@ test('digest validation mirrors the runtime contract', () => {
 
 test('rendering refuses templates it cannot place keys into', () => {
   const settings = containersSettings(enabledEnv)
-  assert.throws(() => renderContainersVrtHost('[render]\n', settings), /listenAddr/)
+  assert.throws(() => renderContainersOfHost('[render]\n', settings), /listenAddr/)
   assert.throws(
-    () => renderContainersVrtHost('listenAddr = "0.0.0.0:8080"\n', settings),
+    () => renderContainersOfHost('listenAddr = "0.0.0.0:8080"\n', settings),
     /\[render\]/
   )
   assert.throws(() => renderContainersCellController('[x]\n', settings), /cell_id/)
@@ -194,11 +194,11 @@ function writeEnv(extra = []) {
       'CONSOLE_AUTH_PASSWORD=fixture-console-password',
       'POSTGRES_PASSWORD=fixture-postgres-password',
       'REDIS_PASSWORD=fixture-redis-password',
-      'VRT_CACHE_PURGE_TOKEN=fixture-purge-token',
-      'VRT_R2_ACCESS_KEY=fixture-r2-access',
-      'VRT_R2_SECRET_KEY=fixture-r2-secret',
-      'VRT_R2_BINDING_ACCESS_KEY=fixture-r2-binding-access',
-      'VRT_R2_BINDING_SECRET_KEY=fixture-r2-binding-secret',
+      'OF_CACHE_PURGE_TOKEN=fixture-purge-token',
+      'OF_R2_ACCESS_KEY=fixture-r2-access',
+      'OF_R2_SECRET_KEY=fixture-r2-secret',
+      'OF_R2_BINDING_ACCESS_KEY=fixture-r2-binding-access',
+      'OF_R2_BINDING_SECRET_KEY=fixture-r2-binding-secret',
       'OPENFLARE_UPDATER_TOKEN=fixture-updater-token-0123456789ab',
       `OPENFLARE_CONFIG_ROOT=${configRoot}`,
       `OPENFLARE_ENV_FILE=${envFile}`,
@@ -206,7 +206,7 @@ function writeEnv(extra = []) {
       `OPENFLARE_TRAEFIK_DYNAMIC_DIR=${dynamicDir}`,
       'WORKERS_DOMAIN=example.com',
       'CONSOLE_HOST=console.example.com',
-      'VRT_TLS_EMAIL=admin@example.com',
+      'OF_TLS_EMAIL=admin@example.com',
       `CF_ZONE_API_TOKEN_SOURCE=${join(configRoot, 'secrets', 'cloudflare_zone_api_token')}`,
       `CF_DNS_API_TOKEN_SOURCE=${join(configRoot, 'secrets', 'cloudflare_dns_api_token')}`,
       `DATABASE_URL_SOURCE=${join(configRoot, 'secrets', 'database_url')}`,
@@ -231,9 +231,9 @@ test('default compose model has no Containers services', { skip: skipCompose }, 
   const result = composeConfig(writeEnv(), [BASE], ['tls', 'containers'])
   assert.equal(result.status, 0, result.stderr)
   const model = JSON.parse(result.stdout)
-  assert.equal(model.services['vrt-container-agent'], undefined)
-  assert.equal(model.services['vrt-ingress-loopback'], undefined)
-  assert.notEqual(model.services['vrt-host'].network_mode, 'host')
+  assert.equal(model.services['of-container-agent'], undefined)
+  assert.equal(model.services['of-ingress-loopback'], undefined)
+  assert.notEqual(model.services['of-host'].network_mode, 'host')
   for (const service of Object.values(model.services)) {
     for (const volume of service.volumes ?? []) {
       assert.notEqual(volume.source, '/var/run/docker.sock', 'no docker.sock by default')
@@ -247,7 +247,7 @@ test(
   () => {
     const result = composeConfig(writeEnv(), [BASE, OVERLAY], ['tls', 'containers'])
     assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /VRT_CONTAINER_INTERCEPTOR_IMAGE|VRT_DOCKER_SOCKET_GID/)
+    assert.match(result.stderr, /OF_CONTAINER_INTERCEPTOR_IMAGE|OF_DOCKER_SOCKET_GID/)
   }
 )
 
@@ -257,41 +257,41 @@ test(
   () => {
     const envFile = writeEnv([
       'OPENFLARE_ENABLE_CONTAINERS=1',
-      `VRT_CONTAINER_INTERCEPTOR_IMAGE=${INTERCEPTOR}`,
-      'VRT_DOCKER_SOCKET_GID=998',
+      `OF_CONTAINER_INTERCEPTOR_IMAGE=${INTERCEPTOR}`,
+      'OF_DOCKER_SOCKET_GID=998',
     ])
     const result = composeConfig(envFile, [BASE, OVERLAY], ['tls', 'containers'])
     assert.equal(result.status, 0, result.stderr)
     const model = JSON.parse(result.stdout)
-    const agent = model.services['vrt-container-agent']
+    const agent = model.services['of-container-agent']
     assert.ok(agent, 'supervisor service present')
     assert.equal(agent.network_mode, 'host')
     assert.deepEqual(agent.cap_add, ['NET_ADMIN'])
     assert.deepEqual(agent.group_add, ['998'])
     assert.equal(agent.read_only, true)
-    assert.equal(agent.environment.VRT_CONTAINER_RUNTIME, 'runsc')
-    assert.equal(agent.environment.VRT_CONTAINER_INTERCEPTOR_IMAGE, INTERCEPTOR)
+    assert.equal(agent.environment.OF_CONTAINER_RUNTIME, 'runsc')
+    assert.equal(agent.environment.OF_CONTAINER_INTERCEPTOR_IMAGE, INTERCEPTOR)
     const script = agent.command.join('\n')
-    assert.match(script, /--policy-runtime "\$\$VRT_CONTAINER_RUNTIME"/)
-    assert.match(script, /--platform-allowed-digest "\$\$\{VRT_CONTAINER_INTERCEPTOR_IMAGE##\*@\}"/)
+    assert.match(script, /--policy-runtime "\$\$OF_CONTAINER_RUNTIME"/)
+    assert.match(script, /--platform-allowed-digest "\$\$\{OF_CONTAINER_INTERCEPTOR_IMAGE##\*@\}"/)
 
     for (const [name, service] of Object.entries(model.services)) {
       const hasSocket = (service.volumes ?? []).some((v) => v.source === '/var/run/docker.sock')
       const hasNetAdmin = (service.cap_add ?? []).includes('NET_ADMIN')
-      if (name === 'vrt-container-agent') continue
+      if (name === 'of-container-agent') continue
       // updater/git-runner own their own documented socket mounts behind their
       // profiles; neither is enabled here.
       assert.equal(hasSocket, false, `${name} must not mount the docker socket`)
       assert.equal(hasNetAdmin, false, `${name} must not hold NET_ADMIN`)
     }
 
-    for (const name of ['vrt-host', 'cell-controller', 'vrt-provider']) {
+    for (const name of ['of-host', 'cell-controller', 'of-provider']) {
       assert.equal(model.services[name].network_mode, 'host', `${name} joins the host netns`)
     }
-    assert.deepEqual(model.services['vrt-host'].ports ?? [], [])
+    assert.deepEqual(model.services['of-host'].ports ?? [], [])
     assert.equal(model.services['plane-loopback'], undefined, 'plane-loopback is retired')
     assert.equal(model.services['cell-init'].environment.OPENFLARE_ENABLE_CONTAINERS, '1')
-    assert.equal(model.services['vrt-ingress-loopback'].network_mode, 'host')
+    assert.equal(model.services['of-ingress-loopback'].network_mode, 'host')
   }
 )
 
@@ -308,7 +308,7 @@ test('disabled Standalone leaves cell-controller.toml byte-identical', () => {
       renderStandaloneCellController(cellControllerTemplate, settings),
       cellControllerTemplate
     )
-    assert.equal(renderStandaloneVrtHost(vrtHostTemplate, settings), vrtHostTemplate)
+    assert.equal(renderStandaloneOfHost(ofHostTemplate, settings), ofHostTemplate)
   }
 })
 
@@ -341,13 +341,13 @@ test('enabled Standalone renders the [standalone] delivery dir', () => {
   )
 })
 
-test('enabled Standalone renders vrt-host networkIngressDir', () => {
+test('enabled Standalone renders of-host networkIngressDir', () => {
   const settings = standaloneSettings({
     ...enabledEnv,
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1',
   })
-  const containers = renderContainersVrtHost(vrtHostTemplate, containersSettings(enabledEnv))
-  const text = renderStandaloneVrtHost(containers, settings)
+  const containers = renderContainersOfHost(ofHostTemplate, containersSettings(enabledEnv))
+  const text = renderStandaloneOfHost(containers, settings)
   const rendered = parseToml(fillPlaceholders(text))
   assert.equal(rendered.render.networkIngressDir, '/run/openflare/network-ingress')
   const before = parseToml(fillPlaceholders(containers))
@@ -358,7 +358,7 @@ test('enabled Standalone renders vrt-host networkIngressDir', () => {
   for (const key of Object.keys(before)) {
     if (key !== 'render') assert.deepEqual(rendered[key], before[key], key)
   }
-  assert.throws(() => renderStandaloneVrtHost(text, settings), /already sets networkIngressDir/)
+  assert.throws(() => renderStandaloneOfHost(text, settings), /already sets networkIngressDir/)
 })
 
 test('Standalone requires Containers and a boolean flag', () => {
@@ -376,8 +376,8 @@ function standaloneEnv(extra = []) {
   return writeEnv([
     'OPENFLARE_ENABLE_CONTAINERS=1',
     'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1',
-    `VRT_CONTAINER_INTERCEPTOR_IMAGE=${INTERCEPTOR}`,
-    'VRT_DOCKER_SOCKET_GID=998',
+    `OF_CONTAINER_INTERCEPTOR_IMAGE=${INTERCEPTOR}`,
+    'OF_DOCKER_SOCKET_GID=998',
     ...extra,
   ])
 }
@@ -393,11 +393,11 @@ test(
     )
     assert.equal(result.status, 0, result.stderr)
     const model = JSON.parse(result.stdout)
-    const runner = model.services['vrt-container-runner']
+    const runner = model.services['of-container-runner']
     assert.ok(runner, 'runner service present')
     assert.equal(
       runner.image,
-      model.services['vrt-container-agent'].image,
+      model.services['of-container-agent'].image,
       'ships in the agent image'
     )
     assert.equal(runner.network_mode, 'host')
@@ -406,12 +406,12 @@ test(
     assert.equal(runner.read_only, true)
     assert.equal(runner.user, '10001:10001')
     assert.deepEqual(runner.ports ?? [], [], 'runner publishes no host port')
-    assert.equal(runner.environment.VRT_STANDALONE_RUNTIME, 'runsc')
+    assert.equal(runner.environment.OF_STANDALONE_RUNTIME, 'runsc')
     const script = runner.command.join('\n')
-    assert.match(script, /exec \/usr\/local\/bin\/vrt-container-runner/)
+    assert.match(script, /exec \/usr\/local\/bin\/of-container-runner/)
     assert.match(script, /--assignment-dir \/run\/openflare\/standalone/)
     assert.match(script, /--runtime-dir \/run\/openflare\/containers/)
-    assert.match(script, /--render-inputs-dir \/run\/vrt\/render-inputs/)
+    assert.match(script, /--render-inputs-dir \/run\/of\/render-inputs/)
     assert.match(script, /runc\) set -- --allow-runc-single-owner/)
 
     const mounts = (name) =>
@@ -421,7 +421,7 @@ test(
           { source: v.source, ro: !!v.read_only },
         ])
       )
-    const runnerMounts = mounts('vrt-container-runner')
+    const runnerMounts = mounts('of-container-runner')
     assert.deepEqual(runnerMounts['/run/openflare/standalone'], {
       source: 'cell-standalone',
       ro: false,
@@ -431,11 +431,11 @@ test(
       ro: false,
     })
     assert.deepEqual(
-      runnerMounts['/run/vrt'],
+      runnerMounts['/run/of'],
       { source: 'cell-run', ro: true },
       'render-inputs read-only'
     )
-    assert.deepEqual(mounts('vrt-host')['/run/openflare/containers'], {
+    assert.deepEqual(mounts('of-host')['/run/openflare/containers'], {
       source: 'cell-standalone-sockets',
       ro: true,
     })
@@ -452,14 +452,14 @@ test(
       source: 'cell-standalone-gateway',
       ro: false,
     })
-    assert.deepEqual(mounts('vrt-host')['/run/openflare/network-ingress'], {
+    assert.deepEqual(mounts('of-host')['/run/openflare/network-ingress'], {
       source: 'cell-standalone-network-ingress',
       ro: false,
     })
 
     // Project gateway: host netns, only NET_BIND_SERVICE, read-only views of
     // the map and the ingress sockets, no Docker socket.
-    const gateway = model.services['vrt-container-gateway']
+    const gateway = model.services['of-container-gateway']
     assert.ok(gateway, 'gateway service present')
     assert.equal(gateway.image, runner.image, 'ships in the agent image')
     assert.equal(gateway.network_mode, 'host')
@@ -474,13 +474,13 @@ test(
       'no-new-privileges would disable the binary file capability'
     )
     assert.deepEqual(gateway.entrypoint, [
-      '/usr/local/bin/vrt-container-gateway',
+      '/usr/local/bin/of-container-gateway',
       '--map-dir',
       '/run/openflare/gateway',
       '--ingress-dir',
       '/run/openflare/network-ingress',
     ])
-    assert.deepEqual(mounts('vrt-container-gateway'), {
+    assert.deepEqual(mounts('of-container-gateway'), {
       '/run/openflare/gateway': { source: 'cell-standalone-gateway', ro: true },
       '/run/openflare/network-ingress': {
         source: 'cell-standalone-network-ingress',
@@ -489,7 +489,7 @@ test(
     })
 
     for (const [name, service] of Object.entries(model.services)) {
-      if (name === 'vrt-container-agent' || name === 'vrt-container-runner') continue
+      if (name === 'of-container-agent' || name === 'of-container-runner') continue
       const hasSocket = (service.volumes ?? []).some((v) => v.source === '/var/run/docker.sock')
       assert.equal(hasSocket, false, `${name} must not mount the docker socket`)
       assert.equal(
@@ -497,7 +497,7 @@ test(
         false,
         `${name} must not hold NET_ADMIN`
       )
-      if (name !== 'vrt-container-runner') {
+      if (name !== 'of-container-runner') {
         const sockets = (service.volumes ?? []).find((v) => v.source === 'cell-standalone-sockets')
         if (sockets && name !== 'cell-init')
           assert.equal(sockets.read_only, true, `${name} sockets ro`)
@@ -508,20 +508,20 @@ test(
 
 test('Standalone overlay honours the single-owner runc opt-in', { skip: skipCompose }, () => {
   const result = composeConfig(
-    standaloneEnv(['VRT_STANDALONE_RUNTIME=runc']),
+    standaloneEnv(['OF_STANDALONE_RUNTIME=runc']),
     [BASE, OVERLAY, STANDALONE_OVERLAY],
     ['tls', 'containers']
   )
   assert.equal(result.status, 0, result.stderr)
   const model = JSON.parse(result.stdout)
-  assert.equal(model.services['vrt-container-runner'].environment.VRT_STANDALONE_RUNTIME, 'runc')
+  assert.equal(model.services['of-container-runner'].environment.OF_STANDALONE_RUNTIME, 'runc')
 })
 
 test('Containers overlay alone has no standalone runner', { skip: skipCompose }, () => {
   const result = composeConfig(standaloneEnv(), [BASE, OVERLAY], ['tls', 'containers'])
   assert.equal(result.status, 0, result.stderr)
   const model = JSON.parse(result.stdout)
-  assert.equal(model.services['vrt-container-runner'], undefined)
-  assert.equal(model.services['vrt-container-gateway'], undefined)
+  assert.equal(model.services['of-container-runner'], undefined)
+  assert.equal(model.services['of-container-gateway'], undefined)
   assert.equal(model.volumes?.['cell-standalone'], undefined)
 })

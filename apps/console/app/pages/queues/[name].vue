@@ -8,7 +8,9 @@ import {
   queueBodyView,
   secondsHint,
   sendBodyError,
+  sendPayloadBytes,
   utf8Length,
+  type QueueSendEncoding,
 } from '~/utils/queueMessage'
 
 definePageMeta({
@@ -188,9 +190,17 @@ async function submitDelete() {
 const showSend = ref(false)
 const sendBody = ref('')
 const sendContentType = ref<'text' | 'json' | 'bytes'>('text')
+const sendEncoding = ref<QueueSendEncoding>('utf8')
 const sendDelay = ref<number | ''>(0)
-const sendBytes = computed(() => utf8Length(sendBody.value))
-const sendError = computed(() => sendBodyError(sendBody.value, sendContentType.value))
+// Base64 input only applies to bytes; switching away resets it to text.
+watch(sendContentType, (t) => {
+  if (t !== 'bytes') sendEncoding.value = 'utf8'
+})
+const sendWireBytes = computed(() => utf8Length(sendBody.value))
+const sendBytes = computed(() => sendPayloadBytes(sendBody.value, sendEncoding.value))
+const sendError = computed(() =>
+  sendBodyError(sendBody.value, sendContentType.value, sendEncoding.value)
+)
 const sendDelayValid = computed(
   () => sendDelay.value === '' || intInRange(sendDelay.value, 0, 86400)
 )
@@ -210,6 +220,7 @@ async function submitSend() {
               {
                 body: sendBody.value,
                 contentType: sendContentType.value,
+                ...(sendEncoding.value === 'base64' ? { encoding: 'base64' } : {}),
                 delaySecs: sendDelay.value || 0,
               },
             ],
@@ -233,6 +244,7 @@ async function submitSend() {
     showSend.value = false
     sendBody.value = ''
     sendDelay.value = 0
+    sendEncoding.value = 'utf8'
     void loadStats()
   }
 }
@@ -881,11 +893,16 @@ watch(
               ></textarea>
             </label>
             <p class="q-hint"
-              ><span :class="{ 'q-err': sendBytes > QUEUE_MESSAGE_MAX_BYTES }"
+              ><span :class="{ 'q-err': sendWireBytes > QUEUE_MESSAGE_MAX_BYTES }"
                 >{{ sendBytes.toLocaleString() }} B</span
               >
               of 128 KiB per message<template v-if="sendContentType === 'bytes'">
-                · <b>bytes</b> sends the UTF-8 encoding of the text above</template
+                ·
+                <template v-if="sendEncoding === 'base64'"
+                  >the base64 above is decoded and sent as raw bytes</template
+                ><template v-else
+                  ><b>bytes</b> sends the UTF-8 encoding of the text above</template
+                ></template
               ></p
             >
             <p v-if="sendError" class="q-err" role="alert">{{ sendError }}</p>
@@ -896,6 +913,13 @@ watch(
                   <option value="text">text</option>
                   <option value="json">json</option>
                   <option value="bytes">bytes</option>
+                </UiSelect>
+              </label>
+              <label v-if="sendContentType === 'bytes'" class="dlg-field">
+                <span class="muted">Body input</span>
+                <UiSelect v-model="sendEncoding" data-testid="send-encoding">
+                  <option value="utf8">UTF-8 text</option>
+                  <option value="base64">Base64</option>
                 </UiSelect>
               </label>
               <label class="dlg-field">

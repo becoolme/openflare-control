@@ -2,7 +2,7 @@
 # the production cell overlay: it proves the plane image, k8s Service/Deployment,
 # Secret wiring and port-forward path, not a full workerd cell.
 #
-# TEST-ONLY (L14): committed `vrt/vrt` Postgres, no securityContext, resource
+# TEST-ONLY (L14): committed `of/of` Postgres, no securityContext, resource
 # limits or NetworkPolicy. Never deploy this outside the kind e2e.
 apiVersion: v1
 kind: Namespace
@@ -33,12 +33,12 @@ spec:
         - name: postgres
           image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
           env:
-            - { name: POSTGRES_USER, value: vrt }
-            - { name: POSTGRES_PASSWORD, value: vrt }
-            - { name: POSTGRES_DB, value: vrt_plane }
+            - { name: POSTGRES_USER, value: of }
+            - { name: POSTGRES_PASSWORD, value: of }
+            - { name: POSTGRES_DB, value: of_plane }
           ports: [{ containerPort: 5432 }]
           readinessProbe:
-            exec: { command: ['pg_isready', '-U', 'vrt', '-d', 'vrt_plane'] }
+            exec: { command: ['pg_isready', '-U', 'of', '-d', 'of_plane'] }
             initialDelaySeconds: 2
             periodSeconds: 2
 ---

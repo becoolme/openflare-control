@@ -5,11 +5,11 @@ import {
   requiredCapabilities,
   serializeBinding,
   validateFlagshipConfig,
-  type VrtBindingRecord,
-  type VrtCellWorkerView,
+  type OfBindingRecord,
+  type OfCellWorkerView,
 } from '../src/index.js'
 
-const binding = (over: Partial<VrtBindingRecord> & { type: VrtBindingRecord['type'] }) =>
+const binding = (over: Partial<OfBindingRecord> & { type: OfBindingRecord['type'] }) =>
   serializeBinding(
     {
       name: 'B',
@@ -17,13 +17,13 @@ const binding = (over: Partial<VrtBindingRecord> & { type: VrtBindingRecord['typ
       permissionRead: true,
       permissionWrite: false,
       ...over,
-    } as VrtBindingRecord,
+    } as OfBindingRecord,
     'self',
     null,
     []
   )
 
-const worker = (over: Partial<VrtCellWorkerView> = {}): VrtCellWorkerView => ({
+const worker = (over: Partial<OfCellWorkerView> = {}): OfCellWorkerView => ({
   workerId: 'w-1',
   teamId: 'team-1',
   name: 'api',
@@ -38,7 +38,7 @@ const worker = (over: Partial<VrtCellWorkerView> = {}): VrtCellWorkerView => ({
   ...over,
 })
 
-const build = (w: VrtCellWorkerView, extra: Record<string, unknown> = {}) =>
+const build = (w: OfCellWorkerView, extra: Record<string, unknown> = {}) =>
   buildComputeDesiredPayload({ cellId: 'cell-01', revision: 7, workers: [w], ...extra })
 
 describe('new binding kinds (control-plane parity)', () => {

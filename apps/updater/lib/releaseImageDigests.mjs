@@ -8,12 +8,14 @@ const RELEASE_REPO = 'openflare-control'
 const RELEASE_FETCH_TIMEOUT_MS = 15_000
 const RELEASE_RECORD_MAX_BYTES = 64 * 1024
 
-// The release train as this updater version knows it. The parser deliberately
-// does not require exactly this set: the updater must remain able to update
-// onto a newer release whose train grows or retires a member. Admission is
-// target-driven instead — every first-party image in the target pull/evidence
-// set must be present and match. The release workflow and same-tag installer
-// still enforce the exact twelve-image train for their own release.
+// The release train as this updater version knows it. The parser and target
+// post-pull admission deliberately do not require exactly this set: a newer
+// release may grow the train, and every first-party image in the target
+// pull/evidence set must simply be present and match. Discovery is stricter
+// (see validateReleaseImageDigestTrainCompleteness below) because a missing
+// current member is indistinguishable from truncated evidence. The release
+// workflow and same-tag installer still enforce the exact twelve-image train
+// for their own release.
 export const RELEASE_TRAIN_IMAGE_NAMES = Object.freeze([
   'openflare-host',
   'openflare-provider',
@@ -74,6 +76,26 @@ export function parseReleaseImageDigestRecord(text) {
   }
   if (entries.size === 0) {
     throw new Error('release image digest evidence records no images')
+  }
+  return entries
+}
+
+/** Discovery-time completeness gate for the release train as this updater
+ *  knows it. This is deliberately separate from the forward-compatible parser
+ *  above: a record that omits a current train member is indistinguishable from
+ *  an asset truncated exactly at a line boundary, so update discovery must
+ *  fail closed. Extra entries remain valid so a newer release can grow the
+ *  train; target-driven post-pull verification then decides which of those
+ *  entries the target rollout actually needs. Retiring a current member is a
+ *  train-shape migration and requires a deliberately transitioned updater —
+ *  an old updater cannot prove that the absence is intentional. */
+export function validateReleaseImageDigestTrainCompleteness(
+  entries,
+  requiredImageNames = RELEASE_TRAIN_IMAGE_NAMES
+) {
+  const missing = requiredImageNames.filter((name) => !entries.has(name))
+  if (missing.length > 0) {
+    throw new Error(`release image digest evidence is incomplete; missing ${missing.join(', ')}`)
   }
   return entries
 }

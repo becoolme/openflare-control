@@ -646,7 +646,7 @@ test('lease-expired heartbeat rejection aborts the build and reports RUNNER_LEAS
   fixture.plane.state.heartbeatError = new PlaneApiError(
     409,
     'plane request rejected: deployment runner lease has expired',
-    { planeCode: 'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED', step: 'heartbeat' }
+    { planeCode: 'OF_GIT_DEPLOYMENT_LEASE_EXPIRED', step: 'heartbeat' }
   )
   fixture.clock.advance(1000)
   await flushAsync()
@@ -674,7 +674,7 @@ test('wrong-ownership heartbeat rejection fences the runner immediately', async 
   fixture.plane.state.heartbeatError = new PlaneApiError(
     409,
     'plane request rejected: deployment is owned by a different runner',
-    { planeCode: 'VRT_GIT_DEPLOYMENT_RUNNER_MISMATCH', step: 'heartbeat' }
+    { planeCode: 'OF_GIT_DEPLOYMENT_RUNNER_MISMATCH', step: 'heartbeat' }
   )
   fixture.clock.advance(1000)
   await flushAsync()
@@ -754,7 +754,7 @@ test('lease loss after deploy started is additionally marked for manual review',
   fixture.plane.state.heartbeatError = new PlaneApiError(
     409,
     'plane request rejected: deployment runner lease has expired',
-    { planeCode: 'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED', step: 'heartbeat' }
+    { planeCode: 'OF_GIT_DEPLOYMENT_LEASE_EXPIRED', step: 'heartbeat' }
   )
   fixture.clock.advance(1000)
   await flushAsync()
@@ -777,7 +777,7 @@ test('a rejected completion mutation is a failure outcome, never a silent succes
   plane.completeJob = async (jobId, runnerId, result) => {
     plane.calls.push({ type: 'complete', jobId, runnerId, result })
     throw new PlaneApiError(409, 'plane request rejected: deployment runner lease has expired', {
-      planeCode: 'VRT_GIT_DEPLOYMENT_LEASE_EXPIRED',
+      planeCode: 'OF_GIT_DEPLOYMENT_LEASE_EXPIRED',
       step: 'complete',
     })
   }

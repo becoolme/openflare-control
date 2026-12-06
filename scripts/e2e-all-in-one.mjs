@@ -1,6 +1,6 @@
 // e2e for docker-compose.all-in-one.yml — asserts the WHOLE platform
 // path on one host: plane API → signed desired → cell-controller pull →
-// vrt-host/workerd ingress → response, plus the console auth gate.
+// of-host/workerd ingress → response, plus the console auth gate.
 // The workflow brings the stack up; this script only talks HTTP.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -35,7 +35,7 @@ const INGRESS = process.env.E2E_INGRESS_URL ?? 'http://127.0.0.1:8080'
 const CELL_ROUTER = process.env.E2E_CELL_ROUTER_URL ?? 'http://127.0.0.1:8791'
 const ADMIN = process.env.PLANE_ADMIN_TOKEN
 const CONSOLE_PW = process.env.CONSOLE_AUTH_PASSWORD
-const CELL = process.env.VRT_CELL_ID ?? 'local'
+const CELL = process.env.OF_CELL_ID ?? 'local'
 // Keep the suffix short: workerd unix socket paths embed the tenant AND
 // worker names (plus their directories), and the all-in-one layout already
 // sits deep enough that long names exceed SUN_LEN — a timestamped suffix
@@ -127,12 +127,12 @@ const states = await waitFor(
       .filter((s) => {
         if (oneShots.has(s.Service)) return s.State !== 'exited' || Number(s.ExitCode) !== 0
         if (s.State !== 'running') return true
-        // vrt-provider's pgProxy listener is desired-state-dependent: it
+        // of-provider's pgProxy listener is desired-state-dependent: it
         // binds only after the first compute.desired snapshot arrives. On a
         // fresh stack there is deliberately no snapshot yet, so health is a
         // post-deploy invariant, not a startup invariant. Require liveness
         // here and tighten to health after the first deployment below.
-        if (s.Service === 'vrt-provider') return false
+        if (s.Service === 'of-provider') return false
         return Boolean(s.Health) && s.Health !== 'healthy'
       })
       .map(serviceStateSummary)
@@ -251,12 +251,12 @@ const deploy = async (versionId, vars, opts = {}) => {
 // vars path and a rolling upgrade.
 await deploy(`v1-${suffix}`, {})
 // The first APPLIED publication means compute.desired has converged onto the
-// cell. Only now is vrt-provider's health contract meaningful: its pgProxy
+// cell. Only now is of-provider's health contract meaningful: its pgProxy
 // listener intentionally does not exist before that first snapshot, so the
 // startup gate above accepted liveness and this post-deploy gate tightens it.
 await waitForServiceHealthy(
-  'vrt-provider',
-  'vrt-provider healthy after first desired snapshot',
+  'of-provider',
+  'of-provider healthy after first desired snapshot',
   120_000
 )
 await deploy(
@@ -286,9 +286,9 @@ try {
       ...composeArgs,
       'exec',
       '-T',
-      'vrt-host',
+      'of-host',
       'cat',
-      '/run/vrt/render-inputs/render-inputs.json',
+      '/run/of/render-inputs/render-inputs.json',
     ],
     { encoding: 'utf8' }
   )
@@ -369,7 +369,7 @@ if (process.env.E2E_ALL_IN_ONE_SMOKE === '1') {
 }
 
 // ---- cell-router data path: the request must cross route-index poll →
-// host resolution → reverse proxy → vrt-host ingress. Direct ingress above
+// host resolution → reverse proxy → of-host ingress. Direct ingress above
 // proves the cell; this proves the edge component is not a dead sidecar.
 let lastRouter = 'none'
 await waitFor(
@@ -388,7 +388,7 @@ await waitFor(
 const workerDomain = hostname.split('.').slice(1).join('.')
 const unknown = await throughCellRouter(`missing-${suffix}.${workerDomain}`)
 assert.equal(unknown.status, 404, `unknown host through cell-router: ${unknown.body}`)
-assert.equal(unknown.headers['x-vrt-error'], 'unknown_host')
+assert.equal(unknown.headers['x-of-error'], 'unknown_host')
 assert.ok(unknown.body.includes('unknown_host'), unknown.body)
 
 // ---- R2 data path: logical bucket → binding → facade → provider →
@@ -523,7 +523,7 @@ assert.equal(warm1.body, cold1.body, 'HIT must serve the stored body')
 // without restarting the host (which would disrupt the shared-netns
 // cell-controller). The cross-pod read is covered by the Store/Redis
 // tests; redis-cli reads REDISCLI_AUTH from the container env.
-if (process.env.VRT_CACHE_UPPER_URL) {
+if (process.env.OF_CACHE_UPPER_URL) {
   const upperKeys = execFileSync(
     'docker',
     [
@@ -535,7 +535,7 @@ if (process.env.VRT_CACHE_UPPER_URL) {
       'redis-cli',
       '--scan',
       '--pattern',
-      'vrt:wc:*',
+      'of:wc:*',
     ],
     { encoding: 'utf8' }
   ).trim()

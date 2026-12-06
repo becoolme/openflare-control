@@ -2,7 +2,7 @@
 
 The reference plane exposes two API families:
 
-- **cell API** (`/api/internal/clusters/<cell>/vrt/...`) — the scoped channel a
+- **cell API** (`/api/internal/clusters/<cell>/of/...`) — the scoped channel a
   cell-controller polls ([api.md](api.md));
 - **management API** (`/api/v1/...`) — everything an operator or product
   control plane needs to create/read/update/delete resources and drive
@@ -188,7 +188,7 @@ keys hold no team memberships, so a key broad enough to pass its
 
 ### CLI browser login
 
-`POST /api/v1/cli-auth/approve {challenge, label}` (master token only) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds; a challenge can be approved only once (a second approve returns 409 `VRT_CLI_AUTH_USED`). `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.
+`POST /api/v1/cli-auth/approve {challenge, label}` (master token only) stores a PKCE S256 challenge and returns a one-time `code` valid for 120 seconds; a challenge can be approved only once (a second approve returns 409 `OF_CLI_AUTH_USED`). `POST /api/v1/cli-auth/exchange {code, verifier}` is unauthenticated: it consumes the code once and, if `verifier` matches the challenge, returns a new `ofk_` key (`*` scope, 90 days) as `data.token`. Used by `of login --browser` and the console `/cli-auth` page.
 
 ### Cells
 
@@ -200,7 +200,7 @@ keys hold no team memberships, so a key broad enough to pass its
 | GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest publication                                                                |
 | PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
 | DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |
-| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `VRT_CELL_DRAINING`)  |
+| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)   |
 | GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                     |
 | DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                              |
 
@@ -282,10 +282,10 @@ Version body:
 ```
 
 The bundle is the runtime's canonical stored document (produced by
-`buildRuntimeBundle` / `vrt`); the object key is the manifest digest, not
+`buildRuntimeBundle` / `of`); the object key is the manifest digest, not
 sha256(document bytes). The bundle **must already be uploaded** (below). `POST /versions` and
-`POST /deploy` fail closed with `409 VRT_BUNDLE_NOT_UPLOADED` when the digest
-has no uploaded object, and `409 VRT_BUNDLE_SIZE_MISMATCH` when the claimed
+`POST /deploy` fail closed with `409 OF_BUNDLE_NOT_UPLOADED` when the digest
+has no uploaded object, and `409 OF_BUNDLE_SIZE_MISMATCH` when the claimed
 `bundleBytes` differs from the stored size.
 
 `POST /workers/{name}/deploy` accepts the same body plus `activate` (default
@@ -306,9 +306,9 @@ shape the query-string part of the cache key (`exclude` always wins, empty
 `include` means all). Deploying with `enabled: true` requires the cell's
 `cache` capability — a pre-cache cell would reject the unknown worker field
 and stall the whole publication, so the plane fails closed with
-`409 VRT_CELL_CAPABILITY_MISSING` instead. Cache entries are pod-local unless
+`409 OF_CELL_CAPABILITY_MISSING` instead. Cache entries are pod-local unless
 the host enables the optional shared upper tier (`[cacheUpper]` +
-`VRT_CACHE_UPPER_URL`, off by default); the cache-purge endpoint clears both
+`OF_CACHE_UPPER_URL`, off by default); the cache-purge endpoint clears both
 tiers.
 
 `vars` accepts strings and JSON values. Strings stay worker-scoped and are
@@ -406,7 +406,7 @@ or observes the deleted secret and fails closed.
 
 Append `/references` to a secret path to read `{etag, workers}`. Each Worker entry contains `workerId`, `name`, `cellId`, `status`, `selected` and `versionCount`. The scope is the owning team across cells. Saved versions count even if never activated. Multiple binding names in one version count once. A suspended Worker can still have a selected version. Render inputs load shared secret values only for enabled Workers on the requesting cell.
 
-Create with `If-None-Match: *` to avoid replacing an existing secret. Rotate or delete with `If-Match: "<etag>"` from the reference response. A stale condition returns 412. Clients omitting these headers retain unconditional PUT semantics and the existing deletion reference guard. PUT returns a fresh opaque `etag`. This acknowledges the catalog write. Workers pick up the value when their cells refresh render inputs. Two bindings in one Worker may alias the same item. Mapping the same secret name from two different stores in one Worker returns `422 VRT_SECRETS_STORE_NAME_CONFLICT`.
+Create with `If-None-Match: *` to avoid replacing an existing secret. Rotate or delete with `If-Match: "<etag>"` from the reference response. A stale condition returns 412. Clients omitting these headers retain unconditional PUT semantics and the existing deletion reference guard. PUT returns a fresh opaque `etag`. This acknowledges the catalog write. Workers pick up the value when their cells refresh render inputs. Two bindings in one Worker may alias the same item. Mapping the same secret name from two different stores in one Worker returns `422 OF_SECRETS_STORE_NAME_CONFLICT`.
 
 ### Flagship apps
 
@@ -428,7 +428,7 @@ Upload the provider-format manifest and its objects first:
 The reference plane stores the provider-format content-addressed objects
 under `PLANE_ASSET_DIR` and serves them to the cell over the authenticated
 cell channel:
-`GET /api/internal/clusters/{cell}/vrt/assets/{manifests,objects}/{digest}`.
+`GET /api/internal/clusters/{cell}/of/assets/{manifests,objects}/{digest}`.
 The cell pulls only digests referenced by its retained publications.
 `ASSETS` bindings reference the manifest digest, and `assetsRouting` /
 `assetsRunWorkerFirst` control assets-first routing. Routing is version-scoped
@@ -531,9 +531,9 @@ catalog mutation.
 
 **TLS verification lifecycle.** Once a custom hostname is DNS-verified, the plane actively probes it: it resolves the hostname (optionally through `PLANE_TLS_PROBE_DNS_SERVERS`), opens a TLS handshake to port 443 with the hostname as SNI, validates the certificate chain (system roots plus the optional `PLANE_TLS_PROBE_CA_FILE` bundle for private/staging ACME) and verifies the certificate actually covers the hostname. The probe distinguishes the edge serving its fallback certificate — the unambiguous "ACME issuance has not completed" signal — from expired, name-mismatched and untrusted certificates, DNS failures, refused/timed-out connections and TLS-layer errors. Worker detail hostnames carry the verdict as `tlsStatus` (`PENDING`/`ACTIVE`/`FAILED`), `tlsError` (the probe's factual error string), `tlsErrorKind` (`dns`/`connect`/`timeout`/`tls`/`no-cert`/`cert-expired`/`cert-mismatch`/`cert-untrusted`/`other`), `tlsCheckedAt`, `certExpiresAt` and `tlsStale` (true when the sweep is overdue by more than 3× its interval). A hostname never probed serializes none of these fields — untested is the absence of a verdict, never a claim. `PENDING` means the hostname was verified inside `PLANE_TLS_PROBE_PENDING_MS` (default 30 minutes) and issuance is still expected; past that window the same observations become `FAILED`. The background sweep re-probes verified custom hostnames every `PLANE_TLS_PROBE_INTERVAL_MS` (default 10 minutes; `0` disables the sweep for deployments where the plane cannot reach its own edge, e.g. NAT without hairpinning — the console then honestly shows hostnames as untested). The on-demand endpoint returns the persisted verdict when it is fresh and otherwise probes synchronously, persisting the result; it answers 409 for managed hostnames (covered by the platform wildcard — there is no per-hostname lifecycle) and for unverified hostnames (the edge never routes them, so there is nothing to probe). **Vantage-point honesty:** the probe runs from the plane, so `ACTIVE` proves the edge serves a valid certificate for the hostname as seen from inside the deployment network — it does not by itself prove public reachability end-to-end, and `connect`/`timeout` failures can reflect the plane's own egress rather than the edge. Operators should read failure remediation hints with that in mind.
 
-**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 VRT_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
+**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
 
-**Compatibility policy.** Authenticated `GET /api/v1/worker-compatibility` returns `data: {workerdVersion, maxDate, maxFlags, flags, conflicts}`. Each conflict is a pair of mutually exclusive flag names. The ceiling follows the workerd release pinned by this plane. Worker defaults require a valid calendar date. Source deployments validate the effective settings before storing the bundle, including when staging a candidate. Version creation and activation also validate the settings. Policy violations return 422 with `VRT_COMPATIBILITY_DATE_INVALID`, `VRT_COMPATIBILITY_FLAGS_LIMIT`, `VRT_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. A rejected activation preserves the current selection.
+**Compatibility policy.** Authenticated `GET /api/v1/worker-compatibility` returns `data: {workerdVersion, maxDate, maxFlags, flags, conflicts}`. Each conflict is a pair of mutually exclusive flag names. The ceiling follows the workerd release pinned by this plane. Worker defaults require a valid calendar date. Source deployments validate the effective settings before storing the bundle, including when staging a candidate. Version creation and activation also validate the settings. Policy violations return 422 with `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. A rejected activation preserves the current selection.
 
 **Active compatibility and metadata.** Worker detail returns `activeCompatibility` with `date` and `flags`, or null before first selection. A version declaring `versionMetadata` emits the native `{type:"versionMetadata",name}` binding. The cell constructs `{id,tag,timestamp}` from the selected version. The timestamp is the same UTC creation time shown by the versions API.
 
@@ -608,7 +608,7 @@ pending op, new version bindings are rejected while purge is pending, and
 re-create after completion mints a fresh random id. Version creation, purge enqueueing and ACK-time catalog retirement serialize on a per-stream PostgreSQL advisory lock, so a
 concurrent deploy/delete cannot leave a version pointing at purged storage:
 either the version commits first and delete returns 409, or the delete wins
-and the version fails closed. Only a DONE ack whose vrt-sql result is
+and the version fails closed. Only a DONE ack whose of-sql result is
 successful retires the catalog row; a contradictory DONE+failure ack leaves
 the row in place so deletion can be retried. A FAILED purge likewise leaves
 the row in place. Cells without the generic D1 op channel return 409 rather
@@ -626,7 +626,7 @@ consumer/DLQ references and returns 409 while referenced. Otherwise it
 submits a generic-cell `DROP` op whose payload kind is `d1` or `queue` and
 returns `202 {opId, seq, channel:"cell", status:"PURGE_PENDING"}`. Repeated
 deletes reuse the pending op. The catalog row is retired only when the DONE
-ack carries a successful vrt-sql drop result; DONE+failure or FAILED leaves
+ack carries a successful of-sql drop result; DONE+failure or FAILED leaves
 the row so a later DELETE can submit a fresh purge op. Version creation, purge enqueueing and ACK-time catalog retirement serialize on per-resource PostgreSQL advisory locks
 (`d1:<id>`, `queue:<id>`), including indirect queue consumer and DLQ
 references, so a concurrent deploy/delete cannot both succeed and leave a
@@ -670,18 +670,18 @@ sslmode value and fragments are rejected at creation rather than silently
 ignored — a TLS posture must never be dropped or reinterpreted between the
 stored origin and the rendered credential. Credential rotation also refuses a
 legacy row whose stored origin is not a valid postgres TCP URL, because such
-a credential could never be rendered to the cell. A version binding must reference `vrtdb:<server-minted-id>`
+a credential could never be rendered to the cell. A version binding must reference `ofdb:<server-minted-id>`
 owned by the same team and cell, and the resource must already have a
 write-only credential; missing, cross-team, or credential-less references
 fail version creation. Deleting a Hyperdrive row referenced by any version
 returns 409. Hyperdrive has no cell storage purge because the origin is
 external, but the reference scan and catalog delete still serialize with
-version creation on `hyperdrive:vrtdb:<id>`; a concurrent deploy/delete
+version creation on `hyperdrive:ofdb:<id>`; a concurrent deploy/delete
 either makes the version first (delete 409) or deletes first (version 400).
 Credential rotation increments `credential_version` and is
 reflected only in cell render-inputs, never in desired state or admin reads.
 
-PG tenant rows are cell/team-scoped catalog entries for the vrt-native HTTP
+PG tenant rows are cell/team-scoped catalog entries for the of-native HTTP
 Postgres binding. `endpoint` and `tenantSlug` are non-secret connection
 metadata; the token is write-only, encrypted at rest, never returned by admin
 reads, and delivered only through the provider-only `pg` map in cell
@@ -692,17 +692,17 @@ changes endpoint, tenantSlug, or readOnly intentionally; token rotation and
 connection-affecting PATCHes increment `credential_version` so cells observe a
 new credential generation.
 
-A version `PG` binding must reference `vrtpg:<server-minted-id>` owned by the
+A version `PG` binding must reference `ofpg:<server-minted-id>` owned by the
 same team and cell, and the tenant must already have a credential; malformed,
 missing, cross-team/cell, or credential-less references fail version creation
 closed. Deleting a tenant referenced by any retained version returns 409. PG
 has no cell storage purge because the endpoint is external/platform database
 infrastructure rather than cell-local storage, but the reference scan and
-catalog delete serialize with version creation on `pg:vrtpg:<id>`; a
+catalog delete serialize with version creation on `pg:ofpg:<id>`; a
 concurrent deploy/delete either makes the version first (delete 409) or
 deletes first (version 400). The render-input credential payload is
 `{token, endpoint, tenantSlug, credentialVersion, readOnly}` under
-`vrtpgcred:<tenantId>`; no TCP login is implied by a PG tenant row.
+`ofpgcred:<tenantId>`; no TCP login is implied by a PG tenant row.
 
 Vectorize indexes are cell/team-scoped; `GET .../{id}/binding` returns a
 ready binding. `index_id` includes a per-incarnation component, so deleting
@@ -713,7 +713,7 @@ requires the cell to claim both `storagePurge` and `vectorizePurge`, queues a
 only when the cell ACKs a complete purge; an incomplete bounded pass is
 redispatched, and FAILED/EXPIRED leaves the row for the caller to retry.
 New version bindings are rejected while purge is pending. Version creation, purge enqueueing and ACK-time catalog retirement serialize on `vectorize:<id>`, so deploy/delete is
-linearizable in the same way as the vrt-sql resources.
+linearizable in the same way as the of-sql resources.
 Deploying a `VECTORIZE` binding requires a cell new enough to parse the
 vectorize wire variant.
 
@@ -771,7 +771,7 @@ machine-minted resource ids.
 `POST /api/v1/cells/{cell}/teams/{team}/cache/purge` invalidates Workers Cache
 entries cell-wide. The body carries exactly one mode — `workerName` (one
 worker's entries, by name; the worker need not still exist), `tags` (1-1000),
-`pathPrefix` (leading `/`) or `all: true` — validated with the vrt-host wire
+`pathPrefix` (leading `/`) or `all: true` — validated with the of-host wire
 rules. `tenantId` is server-injected from the verified team, so a purge can
 never reach another tenant's entries. The endpoint returns
 `202 {opId, channel:"cell", status:"PURGE_PENDING"}` and is fail-closed `409`
@@ -791,11 +791,11 @@ Workflow declarations are worker-scoped in the reference plane: POST accepts
 A POST is a full replacement: omitted `binding` resets to `name` (which must
 itself be a valid JS identifier, so hyphenated names need an explicit binding),
 and omitted `scriptName` makes the declaration same-worker. `scriptName` must
-name an active same-team/cell VRT worker. Declarations are published in the next
+name an active same-team/cell OF worker. Declarations are published in the next
 `compute.desired`; activating an older version does not roll the declaration
 rowset back. The cell must advertise `workflows` (and `workflowsCrossWorker`
 for cross-worker declarations); the write is rejected with
-`409 VRT_CELL_CAPABILITY_MISSING` otherwise.
+`409 OF_CELL_CAPABILITY_MISSING` otherwise.
 
 `defaultRetention` accepts `{successRetention?, errorRetention?}` as whole
 milliseconds or duration strings such as `"3 days"` (max 30 days) and cannot be
@@ -805,7 +805,7 @@ workflow declaration; older cells reject unknown fields, so only target cells
 with matching runtime support.
 
 `GET /api/v1/cells/{cell}/services` returns every resource with a ready-to-paste
-canonical `VrtBindingRecord` (uppercase `type`, `resourceId`, permissions), plus
+canonical `OfBindingRecord` (uppercase `type`, `resourceId`, permissions), plus
 workflow metadata.
 
 R2/KV payload scope (`tenantId`, physical `bucketId`/`namespaceId`) is resolved
@@ -858,24 +858,31 @@ restored content becomes the new head at `previousLsn + 1` under a fresh
 epoch, so the manifest sequence never rewinds and failover/fencing semantics
 are unchanged. `dryRun` only resolves the target against the persisted
 timeline and reports what would be restored. The endpoint rejects with
-`VRT_D1_OPS_PENDING` while any op is pending on the database: a restore
+`OF_D1_OPS_PENDING` while any op is pending on the database: a restore
 discards every commit after the target and must never race migrations in
 flight. Terminal outcomes (including `previousBookmark` — the undo path) are
 visible through the database ops listing and the unified op lookup. Requires
 `timeTravelRetentionMs` on the writer persistence config; targets outside the
 retention window fail closed.
 
+In the database ops listing (`GET .../d1/databases/{id}/ops`), TIME_TRAVEL
+rows additionally carry their enqueue `payload` (`atMs`/`bookmark`/`dryRun` —
+server-validated target metadata, never user data) so a restore history can
+show the target of pending/failed ops that have no outcome yet. Other kinds
+omit it: EXECUTE/MIGRATIONS_APPLY payloads carry user SQL and stay
+server-side.
+
 The cell channel pulls pending ops and ACKs them by `seq`:
 
-- `GET /api/internal/clusters/{cell}/vrt/d1-ops` / `POST .../d1-ops/ack`
+- `GET /api/internal/clusters/{cell}/of/d1-ops` / `POST .../d1-ops/ack`
   (`{acks:[{seq,status,result?,error?}]}`, status `DONE` / `FAILED` / `EXPIRED`;
   the response also reports `published` when a PROMOTE caused a new desired
   revision);
-- `POST /api/internal/clusters/{cell}/vrt/d1-writer` (`{databaseId, epoch,
+- `POST /api/internal/clusters/{cell}/of/d1-writer` (`{databaseId, epoch,
 lsn?, writerAddr?, cause?}`) — the cell's automatic-failover report; applies
   the monotonic writer CAS and republishes the signed desired document;
-- `GET /api/internal/clusters/{cell}/vrt/cell-ops` / `POST .../cell-ops/ack`;
-- `POST /api/internal/clusters/{cell}/vrt/logs` dedupes by
+- `GET /api/internal/clusters/{cell}/of/cell-ops` / `POST .../cell-ops/ack`;
+- `POST /api/internal/clusters/{cell}/of/logs` dedupes by
   `(workerId,bootId,seq)` and stores the batch for the management log query.
 
 Ops are returned `PENDING` + unexpired in SERIAL order. A cell may re-pull
@@ -936,7 +943,7 @@ PLANE_ADMIN_TOKEN=... PLANE_SIGNING_SECRET=... PLANE_SECRETS_KEY=... \
 CI's `e2e-kind` job runs this on `ubuntu-24.04` with `helm/kind-action`. Scope:
 the **plane** on real Kubernetes networking. It does not deploy the four
 openflare runtime images or a workerd cell; the production cell overlay remains
-a render gate (`k8s` job) plus `vrt-k8s-check`.
+a render gate (`k8s` job) plus `of-k8s-check`.
 
 ### Queues HTTP pull consumers
 

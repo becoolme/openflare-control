@@ -22,7 +22,7 @@ const compose = (args, options = {}) =>
 const PLANE = 'http://127.0.0.1:8787'
 const ADMIN = process.env.PLANE_ADMIN_TOKEN
 const CONSOLE_PW = process.env.CONSOLE_AUTH_PASSWORD
-const CELL = process.env.VRT_CELL_ID ?? 'tls-edge'
+const CELL = process.env.OF_CELL_ID ?? 'tls-edge'
 const workerBaseDomain = process.env.WORKERS_DOMAIN ?? 'workers.edge.example.com'
 const consoleHost = process.env.OPENFLARE_CONSOLE_HOST ?? 'console.edge.example.com'
 const apiHost = process.env.OPENFLARE_API_HOST ?? 'api.edge.example.com'
@@ -146,9 +146,9 @@ await waitFor(
           return state.State !== 'exited' || Number(state.ExitCode) !== 0
         }
         if (state.State !== 'running') return true
-        // vrt-provider's listener is desired-state-dependent before the first
+        // of-provider's listener is desired-state-dependent before the first
         // deployment, exactly as in the main all-in-one lane.
-        if (state.Service === 'vrt-provider') return false
+        if (state.Service === 'of-provider') return false
         return Boolean(state.Health) && state.Health !== 'healthy'
       })
       .map(serviceStateSummary)
@@ -245,7 +245,7 @@ assert.equal(
 console.log('tls-edge e2e: management API is not exposed at the public edge')
 
 // Deploy one real worker so the wildcard path crosses Traefik -> cell-router
-// -> route-index -> vrt-host/workerd rather than merely terminating TLS.
+// -> route-index -> of-host/workerd rather than merely terminating TLS.
 let response = await api('POST', '/api/v1/teams', { teamId: team, name: 'TLS edge E2E' })
 assert.equal(response.status, 201, JSON.stringify(response.body))
 response = await api('POST', `/api/v1/cells/${CELL}/workers`, { teamId: team, name: worker })
@@ -359,9 +359,9 @@ const verificationUpdate = compose([
   'postgres',
   'psql',
   '-U',
-  'vrt',
+  'of',
   '-d',
-  'vrt_plane',
+  'of_plane',
   '-v',
   'ON_ERROR_STOP=1',
   '-c',

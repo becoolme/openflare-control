@@ -1,5 +1,5 @@
 import type { Hono } from 'hono'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps } from './context.js'
 
 // Each source supplies window deltas. Attribute requests by window start and
@@ -11,7 +11,7 @@ export function registerTeamUsage(app: Hono, deps: AdminDeps) {
     const currentMonth = now.toISOString().slice(0, 7)
     const month = c.req.query('month') ?? currentMonth
     if (!/^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/.test(month) || month > currentMonth) {
-      throw new VrtControlError(400, 'Select a current or past UTC month (YYYY-MM)')
+      throw new OfControlError(400, 'Select a current or past UTC month (YYYY-MM)')
     }
     const start = new Date(month + '-01T00:00:00.000Z')
     const end = new Date(start)
@@ -56,7 +56,7 @@ export function registerTeamUsage(app: Hono, deps: AdminDeps) {
     `,
       [id, start, end, now, c.get('member')?.login ?? null]
     )
-    if (!row) throw new VrtControlError(404, 'Team not found')
+    if (!row) throw new OfControlError(404, 'Team not found')
     const status = (
       usage: string | null,
       limit: string | null,

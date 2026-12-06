@@ -1,7 +1,7 @@
 # cell-controller — desired pull/ack, envelope+assignment delivery,
 # render-inputs materialization, cron leadership (all-in-one docker).
 cell_id = "__CELL_ID__"
-# All-in-one: the plane-loopback socat sidecar shares vrt-host's netns,
+# All-in-one: the plane-loopback socat sidecar shares of-host's netns,
 # so 127.0.0.1:8787 reaches the plane — render_inputs.rs fail-closed on
 # non-loopback http. Remote nodes render the plane's https URL here
 # instead (in-cluster http is neither loopback nor TLS).
@@ -9,12 +9,12 @@ control_plane_url = "__CONTROL_PLANE_URL__"
 # True only for the in-cluster loopback forwarder; remote nodes speak
 # TLS to the plane and must render false.
 allow_insecure_http = __ALLOW_INSECURE_HTTP__
-render_inputs_dir = "/run/vrt/render-inputs"
-token_file = "/run/vrt/secrets/cell-token"
+render_inputs_dir = "/run/of/render-inputs"
+token_file = "/run/of/secrets/cell-token"
 health_listen = "127.0.0.1:9090"
 metrics_listen = "127.0.0.1:9495"
 poll_interval_secs = 10
-cron_holder = "vrt-cell-controller"
+cron_holder = "of-cell-controller"
 fence_file = "/data/fence.json"
 cron_state_dir = "/data"
 replicas = 1
@@ -24,50 +24,50 @@ trusted_keys = [
 ]
 
 # The d1sql endpoint validator accepts only loopback or
-# `<svc>.<ns>.svc[.cluster.local]` — the compose alias on the vrt-sql
+# `<svc>.<ns>.svc[.cluster.local]` — the compose alias on the of-sql
 # service gives it exactly that shape.
 [d1sql]
-endpoint = "http://vrt-sql.openflare.svc:8082"
-auth_secret_file = "/run/vrt/secrets/vrt-sql-auth-secret"
+endpoint = "http://of-sql.openflare.svc:8082"
+auth_secret_file = "/run/of/secrets/of-sql-auth-secret"
 timeout_secs = 5
 # Opt-in follower promote listener used by PROMOTE ops / auto-failover.
-promote_endpoint = "http://vrt-sql-follower.openflare.svc:8092"
+promote_endpoint = "http://of-sql-follower.openflare.svc:8092"
 
 # Same RESP store as the provider's [kvrocks] (KV purge + data cell-ops).
 [storage_purge.kvrocks]
-urlEnv = "VRT_KVROCKS_URL"
+urlEnv = "OF_KVROCKS_URL"
 timeoutMs = 5000
 connectTimeoutMs = 5000
 
-# R2 purge ops + capability — MUST mirror vrt-provider.toml [s3]
+# R2 purge ops + capability — MUST mirror of-provider.toml [s3]
 # (endpoint/bucket/env names in lockstep or purge and data diverge).
 [storage_purge.s3]
 endpoint = "http://silo.openflare.svc:9000"
 region = "us-east-1"
 bucket = "__R2_BUCKET__"
-accessKeyEnv = "VRT_R2_BINDING_ACCESS_KEY"
-secretKeyEnv = "VRT_R2_BINDING_SECRET_KEY"
+accessKeyEnv = "OF_R2_BINDING_ACCESS_KEY"
+secretKeyEnv = "OF_R2_BINDING_SECRET_KEY"
 multipartTtlMs = 604800000
 conditionalWrites = true
 
 
 # Workers Cache invalidation — the CACHE_PURGE fan-out executor. The
-# token is the SAME secret vrt-host reads (VRT_CACHE_PURGE_TOKEN env in
+# token is the SAME secret of-host reads (OF_CACHE_PURGE_TOKEN env in
 # BOTH containers of this pod): the host mounts POST
 # /internal/cache/purge on its loopback control listener only when it
 # is set, and the controller reports cachePurge=true only when it can
-# sign with the same value — one vrt-secrets key (cache-purge-token)
+# sign with the same value — one of-secrets key (cache-purge-token)
 # serves both sides, never a half-wired purge path. Absent key => the
 # host mounts no route and the controller wires no executor, so the
 # capability simply stays off. Requires a cell image carrying
 # openflare#170: ProdConfig is deny_unknown_fields, an older binary
 # refuses this section at load (config and image advance together).
 [cache_purge]
-tokenEnv = "VRT_CACHE_PURGE_TOKEN"
+tokenEnv = "OF_CACHE_PURGE_TOKEN"
 timeoutMs = 5000
 
 # Analytics Engine query store (AE_QUERY ops). MUST be the same store as
-# vrt-host [placement]: the fs root below is vrt-host's /data/objstore,
+# of-host [placement]: the fs root below is of-host's /data/objstore,
 # seen through the read-only /host-data mount of the same volume. With
 # an s3 [placement], use the same endpoint/region/bucket/prefix:
 #   [objstore]
@@ -77,8 +77,8 @@ timeoutMs = 5000
 #   region = "<same as placement>"
 #   bucket = "<same as placement>"
 #   prefix = "<same as placement>"
-#   access_key_file = "/run/vrt/secrets/s3-access-key"
-#   secret_key_file = "/run/vrt/secrets/s3-secret-key"
+#   access_key_file = "/run/of/secrets/s3-access-key"
+#   secret_key_file = "/run/of/secrets/s3-secret-key"
 #   conditional_writes = true
 [objstore]
 backend = "fs"
@@ -99,5 +99,5 @@ maxResultBytes = 1048576
 
 [[pods]]
 id = "pod-0"
-dir = "/run/vrt/pod-delivery"
+dir = "/run/of/pod-delivery"
 readyz = "http://127.0.0.1:9091"

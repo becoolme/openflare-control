@@ -1,0 +1,736 @@
+<script setup lang="ts">
+/** D1 Time Travel: read the current bookmark, restore the database to a
+ *  timestamp or bookmark, and inspect past restores.
+ *
+ *  Honesty constraints the UI is built around:
+ *  - there is no synchronous read path to a cell: every interaction is a
+ *    TIME_TRAVEL op on the database's op ledger, executed whenever a cell
+ *    picks it up. Nothing is ever presented as finished before the op acks
+ *    DONE; a still-PENDING op means "no cell has executed this yet".
+ *  - a dry run is metadata-only and safe — it is the inspection path. Its
+ *    outcome's `previousBookmark` is the signed current-head position, so a
+ *    dry run aimed at "now" doubles as the current-bookmark read.
+ *  - a real restore discards every write after the target from what queries
+ *    see. The confirm step requires typing the database name, and the undo
+ *    bookmark minted by the restore itself (not the dry run's) is what the
+ *    result and the history surface. */
+import {
+  discardedCommits,
+  formatLocalMs,
+  formatUtcMs,
+  parseTimeTravelOutcome,
+  parseTimeTravelPayload,
+  parseUtcDatetimeLocal,
+  targetText,
+  truncateBookmark,
+  type TimeTravelOp,
+  type TimeTravelOutcome,
+  type TimeTravelPayload,
+} from '~/utils/d1TimeTravel'
+import { relativeAge } from '~/utils/hostnames'
+import { ConsoleApiError } from '~/composables/useConsoleApi'
+
+const props = defineProps<{
+  cell: string
+  db: { database_id: string; team_id: string; cluster_id: string; name: string }
+}>()
+const emit = defineEmits<{ restored: [] }>()
+const route = useRoute()
+const base = computed(
+  () =>
+    `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.db.database_id)}`
+)
+const migrationsTo = computed(() => ({
+  path: route.path,
+  query: { ...route.query, tab: 'migrations' },
+}))
+const fmtUtc = (iso: string | null | undefined) =>
+  iso ? formatUtcMs(new Date(iso).getTime()) : '—'
+
+/* ---------- op ledger: pending gate + restore history ---------- */
+const ops = ref<TimeTravelOp[] | null>(null)
+const opsError = ref('')
+async function loadOps() {
+  opsError.value = ''
+  try {
+    ops.value = (await consoleApi<{ ops: TimeTravelOp[] }>(`${base.value}/ops`)).ops
+  } catch (e) {
+    opsError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+watch(base, () => void loadOps(), { immediate: true })
+
+const pendingOps = computed(() => (ops.value ?? []).filter((op) => op.status === 'PENDING'))
+/** The plane refuses time travel while anything is pending on the database
+ *  (a restore discards writes and must never race other work) — gate the
+ *  form on the same condition instead of letting users hit the 409. */
+const gated = computed(() => pendingOps.value.length > 0)
+
+/* While anything is pending the gate/history are live state: poll the ledger
+ *  until it drains (the initial schema query of the detail page is a pending
+ *  op too, so a one-shot load would constantly show a stuck gate). */
+let gatePoll: ReturnType<typeof setTimeout> | null = null
+watch(
+  gated,
+  (isGated) => {
+    if (gatePoll) {
+      clearTimeout(gatePoll)
+      gatePoll = null
+    }
+    if (isGated) {
+      const tick = () => {
+        gatePoll = setTimeout(() => {
+          void loadOps().finally(tick)
+        }, 2_500)
+      }
+      // first refresh comes quickly — the common case is a sub-second query op
+      gatePoll = setTimeout(() => {
+        void loadOps().finally(tick)
+      }, 800)
+    }
+  },
+  { immediate: true }
+)
+onScopeDispose(() => {
+  if (gatePoll) clearTimeout(gatePoll)
+})
+
+interface HistoryRow {
+  op: TimeTravelOp
+  mode: 'dry run' | 'restore' | '—'
+  payload: ReturnType<typeof parseTimeTravelPayload>
+  outcome: ReturnType<typeof parseTimeTravelOutcome>
+  target: string
+}
+const historyRows = computed<HistoryRow[]>(() =>
+  (ops.value ?? [])
+    .filter((op) => op.kind === 'TIME_TRAVEL')
+    .map((op) => {
+      const payload = parseTimeTravelPayload(op.payload ?? null)
+      const outcome = op.status === 'DONE' ? parseTimeTravelOutcome(op.result) : null
+      const mode =
+        payload?.dryRun !== undefined
+          ? payload.dryRun
+            ? 'dry run'
+            : 'restore'
+          : outcome
+            ? outcome.dryRun
+              ? 'dry run'
+              : 'restore'
+            : '—'
+      return { op, mode, payload, outcome, target: targetText(payload) }
+    })
+)
+
+/* ---------- current bookmark ---------- */
+const bookmark = ref<string | null>(null)
+const bookmarkAtMs = ref<number | null>(null)
+const bookmarkError = ref('')
+const bookmarkBusy = ref(false)
+async function readBookmark() {
+  if (bookmarkBusy.value || gated.value) return
+  bookmarkBusy.value = true
+  bookmarkError.value = ''
+  try {
+    // A dry run never mutates; aimed at "now" its pre-restore position IS the
+    // current head, which is the only signed-bookmark read the runtime offers.
+    const run = await runTimeTravel({ atMs: Date.now(), dryRun: true }, 15_000)
+    if (run.phase === 'done') {
+      if (run.outcome.previousBookmark) {
+        bookmark.value = run.outcome.previousBookmark
+        bookmarkAtMs.value = Date.now()
+      } else {
+        bookmarkError.value = 'the cell did not sign a bookmark for this database'
+      }
+    } else if (run.phase === 'failed') {
+      bookmarkError.value = run.error
+    } else {
+      bookmarkError.value =
+        'the read op is still queued — no cell has executed it yet; retry in a moment'
+    }
+  } catch (e) {
+    bookmarkError.value = opsPendingError(e)
+  } finally {
+    bookmarkBusy.value = false
+    void loadOps()
+  }
+}
+
+async function copyBookmark(text: string | null, what: string) {
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    useToasts().ok(`${what} copied`)
+  } catch {
+    useToasts().err('copy failed — clipboard unavailable')
+  }
+}
+
+/* ---------- restore form ---------- */
+const mode = ref<'timestamp' | 'bookmark'>('timestamp')
+const timestampInput = ref('')
+const bookmarkInput = ref('')
+const targetError = computed(() => {
+  if (mode.value === 'timestamp') {
+    if (!timestampInput.value) return null // empty is just incomplete, not wrong
+    const ms = parseUtcDatetimeLocal(timestampInput.value)
+    if (ms === null) return 'not a valid date/time'
+    if (ms > Date.now()) return 'the target is in the future — nothing is committed there yet'
+    return null
+  }
+  if (bookmarkInput.value.trim().length > 512) return 'bookmarks are at most 512 characters'
+  return null
+})
+const targetPayload = computed<TimeTravelPayload | null>(() => {
+  if (targetError.value) return null
+  if (mode.value === 'timestamp') {
+    const ms = parseUtcDatetimeLocal(timestampInput.value)
+    return ms === null ? null : { atMs: ms }
+  }
+  const bm = bookmarkInput.value.trim()
+  return bm ? { bookmark: bm } : null
+})
+/** Local-time hint next to the UTC-pinned picker. */
+const timestampLocal = computed(() => {
+  const ms = parseUtcDatetimeLocal(timestampInput.value)
+  return ms === null ? null : formatLocalMs(ms)
+})
+
+type Preview =
+  | { phase: 'running' }
+  | { phase: 'done'; outcome: TimeTravelOutcome }
+  | { phase: 'failed'; error: string }
+  | { phase: 'queued' }
+const preview = ref<Preview | null>(null)
+const restored = ref<{ outcome: TimeTravelOutcome } | null>(null)
+// editing the target invalidates the preview — it describes the old target
+watch([timestampInput, bookmarkInput, mode], () => {
+  preview.value = null
+  restored.value = null
+})
+
+type OpRun =
+  | { phase: 'done'; outcome: TimeTravelOutcome }
+  | { phase: 'failed'; error: string }
+  | { phase: 'queued' }
+/** Submit one TIME_TRAVEL op and wait for it. Terminal acks are reported
+ *  exactly; a still-pending op after the timeout is `queued`, never success. */
+async function runTimeTravel(payload: TimeTravelPayload, timeoutMs: number): Promise<OpRun> {
+  const { opId } = await consoleApi<{ opId: string }>(`${base.value}/time-travel`, {
+    method: 'POST',
+    body: payload,
+  })
+  const op = await waitForOp(props.cell, opId, timeoutMs)
+  if (op.status === 'DONE') {
+    const outcome = parseTimeTravelOutcome(op.result)
+    if (outcome) return { phase: 'done', outcome }
+    return { phase: 'failed', error: 'the cell reported success without a restore outcome' }
+  }
+  if (op.status === 'PENDING') return { phase: 'queued' }
+  return { phase: 'failed', error: op.error ?? `op ${op.status}` }
+}
+
+/** 409 OF_D1_OPS_PENDING raced the gate: surface the same explanation the
+ *  gate shows instead of the raw plane code. */
+function opsPendingError(e: unknown): string {
+  if (e instanceof ConsoleApiError && e.status === 409) {
+    void loadOps()
+    return 'another operation is pending on this database — time travel is refused until it finishes'
+  }
+  return e instanceof Error ? e.message : String(e)
+}
+
+async function runPreview() {
+  const payload = targetPayload.value
+  if (!payload || preview.value?.phase === 'running' || gated.value) return
+  preview.value = { phase: 'running' }
+  restored.value = null
+  try {
+    const run = await runTimeTravel({ ...payload, dryRun: true }, 15_000)
+    if (run.phase === 'done') preview.value = { phase: 'done', outcome: run.outcome }
+    else if (run.phase === 'failed') preview.value = { phase: 'failed', error: run.error }
+    else preview.value = { phase: 'queued' }
+  } catch (e) {
+    preview.value = { phase: 'failed', error: opsPendingError(e) }
+  } finally {
+    void loadOps()
+  }
+}
+
+/* ---------- confirm + restore ---------- */
+const confirmOpen = ref(false)
+const confirmName = ref('')
+const confirmError = ref<string | null>(null)
+const restoring = ref(false)
+const previewOutcome = computed(() =>
+  preview.value?.phase === 'done' ? preview.value.outcome : null
+)
+const discarded = computed(() =>
+  previewOutcome.value ? discardedCommits(previewOutcome.value) : 0
+)
+function openConfirm() {
+  if (preview.value?.phase !== 'done') return
+  confirmName.value = ''
+  confirmError.value = null
+  confirmOpen.value = true
+}
+async function submitRestore() {
+  const payload = targetPayload.value
+  if (!payload || restoring.value) return
+  restoring.value = true
+  confirmError.value = null
+  try {
+    // a large database rebuilds its image: the op can outlive any reasonable
+    // client wait, so a timeout here means "still running", never failure
+    const run = await runTimeTravel(payload, 20_000)
+    if (run.phase === 'done') {
+      confirmOpen.value = false
+      restored.value = { outcome: run.outcome }
+      preview.value = null
+      useToasts().ok(`database ${props.db.name} restored`)
+      emit('restored')
+    } else if (run.phase === 'failed') {
+      confirmError.value = run.error
+    } else {
+      confirmOpen.value = false
+      preview.value = { phase: 'queued' }
+      useToasts().ok('restore queued — the cell has not executed it yet')
+    }
+  } catch (e) {
+    confirmError.value = opsPendingError(e)
+  } finally {
+    restoring.value = false
+    void loadOps()
+  }
+}
+</script>
+
+<template>
+  <div class="tt">
+    <UiBanner v-if="gated" tone="warn" icon="warn" role="status" data-test="tt-gate">
+      Time travel is unavailable while
+      {{ pendingOps.length === 1 ? 'an operation is' : 'operations are' }} pending on this database
+      — a restore discards writes and must never race other work. Pending:
+      <span v-for="(op, i) in pendingOps.slice(0, 4)" :key="op.id" class="mono"
+        >{{ i ? ', ' : '' }}{{ op.kind.toLowerCase().replace('_', ' ') }}</span
+      ><template v-if="pendingOps.some((op) => op.kind === 'MIGRATIONS_APPLY')">
+        — see the <NuxtLink :to="migrationsTo" class="tt-link">migrations tab</NuxtLink></template
+      >.
+    </UiBanner>
+
+    <!-- ============ current bookmark ============ -->
+    <section class="card tt-card" aria-label="Current bookmark">
+      <div class="tt-h">
+        <span class="sec-t">Current bookmark</span>
+        <span class="muted"
+          >pins the database at its present commit — copy it before a risky migration</span
+        >
+      </div>
+      <div class="tt-pad">
+        <template v-if="bookmark">
+          <div class="tt-bmrow">
+            <code class="mono tt-bm" data-test="tt-current-bookmark">{{ bookmark }}</code>
+            <UiIconButton
+              icon="copy"
+              :size="13"
+              label="Copy current bookmark"
+              @click="copyBookmark(bookmark, 'bookmark')"
+            />
+            <UiButton
+              variant="secondary"
+              size="sm"
+              :disabled="bookmarkBusy || gated"
+              @click="readBookmark"
+              ><UiIcon name="redo" :size="12" />Re-read</UiButton
+            >
+          </div>
+          <div class="muted" style="font-size: 12.5px; margin-top: 6px">
+            head position as of
+            {{ bookmarkAtMs ? relativeAge(new Date(bookmarkAtMs).toISOString()) : '—' }} — writes
+            since then are not covered by it
+          </div>
+        </template>
+        <template v-else>
+          <p class="muted" style="font-size: 13px; margin: 0 0 10px">
+            Restoring to this bookmark later brings the data back, even when the damage is newer
+            than any timestamp you would pick. Reading it runs a metadata-only dry-run op on the
+            database.
+          </p>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            :disabled="bookmarkBusy || gated"
+            data-test="tt-read-bookmark"
+            @click="readBookmark"
+            >{{ bookmarkBusy ? 'Reading…' : 'Read current bookmark' }}</UiButton
+          >
+        </template>
+        <div
+          v-if="bookmarkError"
+          role="status"
+          style="color: var(--err); font-size: 12.5px; margin-top: 8px"
+          >{{ bookmarkError }}</div
+        >
+      </div>
+    </section>
+
+    <!-- ============ restore ============ -->
+    <section class="card tt-card" aria-label="Restore">
+      <div class="tt-h">
+        <span class="sec-t">Restore to a point in time</span>
+        <span class="muted"
+          >every write after the target is discarded — the undo bookmark shown after the restore is
+          the way back</span
+        >
+      </div>
+      <form class="tt-pad tt-form" @submit.prevent="runPreview">
+        <div class="tt-modes" role="radiogroup" aria-label="Target">
+          <label class="chk-inline"
+            ><input v-model="mode" type="radio" value="timestamp" /> Timestamp</label
+          >
+          <label class="chk-inline"
+            ><input v-model="mode" type="radio" value="bookmark" /> Bookmark</label
+          >
+        </div>
+        <template v-if="mode === 'timestamp'">
+          <label class="inp-grp tt-ts" title="UTC"
+            >Target (UTC)<input
+              v-model="timestampInput"
+              type="datetime-local"
+              step="1"
+              aria-label="Target time (UTC)"
+          /></label>
+          <div class="muted" style="font-size: 12.5px">
+            <template v-if="timestampLocal">= {{ timestampLocal }} locally · </template>restores to
+            the newest commit at or before this time
+          </div>
+        </template>
+        <template v-else>
+          <input
+            v-model="bookmarkInput"
+            class="inp mono"
+            style="max-width: 520px"
+            placeholder="0000000000000001-0000000000000060-…"
+            aria-label="Target bookmark"
+            spellcheck="false"
+            maxlength="512"
+          />
+          <div class="muted" style="font-size: 12.5px">
+            restores exactly the commit the bookmark pins — use the current bookmark (above) or an
+            undo bookmark from the history
+          </div>
+        </template>
+        <div v-if="targetError" role="status" style="color: var(--err); font-size: 12.5px">{{
+          targetError
+        }}</div>
+        <div>
+          <UiButton
+            variant="primary"
+            size="sm"
+            type="submit"
+            :disabled="!targetPayload || gated || preview?.phase === 'running'"
+            data-test="tt-preview"
+            >{{ preview?.phase === 'running' ? 'Running dry run…' : 'Preview restore' }}</UiButton
+          >
+          <span class="muted" style="font-size: 12px; margin-left: 8px"
+            >a dry run — nothing is changed</span
+          >
+        </div>
+      </form>
+
+      <!-- preview outcome -->
+      <div v-if="preview" class="tt-pad tt-preview" data-test="tt-preview-result">
+        <template v-if="preview.phase === 'done' && previewOutcome">
+          <div class="tt-pv-h">
+            <UiBadge tone="info" dot>dry run</UiBadge>
+            <span class="muted" style="font-size: 12.5px">nothing was changed</span>
+          </div>
+          <div class="tt-kv">
+            <UiKeyValueRow label="Restores to" value-class="mono"
+              >{{ formatUtcMs(previewOutcome.resolvedAtMs) }} · local
+              {{ formatLocalMs(previewOutcome.resolvedAtMs) }} · commit lsn
+              {{ previewOutcome.resolvedLsn }}</UiKeyValueRow
+            >
+            <UiKeyValueRow label="Would discard" value-class="mono">
+              <template v-if="discarded > 0"
+                >{{ discarded }} commit{{ discarded === 1 ? '' : 's' }} written after that
+                point</template
+              >
+              <template v-else
+                >nothing — the target is the current head, a restore would rewrite the same
+                content</template
+              >
+            </UiKeyValueRow>
+            <UiKeyValueRow v-if="previewOutcome.previousBookmark" label="Undo position">
+              <code class="mono" style="font-size: 12px">{{
+                truncateBookmark(previewOutcome.previousBookmark)
+              }}</code>
+              <UiIconButton
+                icon="copy"
+                :size="12"
+                label="Copy current head bookmark"
+                style="width: 22px; height: 22px; margin-left: 6px"
+                @click="copyBookmark(previewOutcome.previousBookmark, 'bookmark')"
+              />
+              <span class="dim" style="font-size: 12px; margin-left: 6px"
+                >the current head — the restore mints the exact undo bookmark when it runs</span
+              >
+            </UiKeyValueRow>
+          </div>
+          <div style="margin-top: 10px">
+            <UiButton
+              variant="secondary"
+              size="sm"
+              class="tt-danger"
+              :disabled="gated"
+              data-test="tt-open-confirm"
+              @click="openConfirm"
+              >Restore to this point…</UiButton
+            >
+          </div>
+        </template>
+        <UiBanner v-else-if="preview.phase === 'failed'" tone="err" icon="warn" role="alert"
+          >Dry run failed: {{ preview.error }}</UiBanner
+        >
+        <UiBanner v-else-if="preview.phase === 'queued'" tone="info" icon="clock" role="status"
+          >The dry-run op is queued but no cell has executed it yet — it appears in the restore
+          history below as PENDING.</UiBanner
+        >
+      </div>
+
+      <!-- restore result -->
+      <div v-if="restored" class="tt-pad tt-preview" data-test="tt-restore-result">
+        <div class="tt-pv-h">
+          <UiBadge tone="ok" dot>restored</UiBadge>
+          <span style="font-size: 13px"
+            >the database now reflects
+            <span class="mono">{{ formatUtcMs(restored.outcome.resolvedAtMs) }}</span></span
+          >
+        </div>
+        <UiBanner tone="warn" icon="warn" role="status" style="margin-top: 10px">
+          <div style="font-size: 13px">
+            <strong>Undo bookmark — copy it now.</strong> It pins the pre-restore head; restoring to
+            it brings the discarded writes back. It stays visible in the restore history below.
+          </div>
+          <div v-if="restored.outcome.previousBookmark" class="tt-bmrow" style="margin-top: 8px">
+            <code class="mono tt-bm" data-test="tt-undo-bookmark">{{
+              restored.outcome.previousBookmark
+            }}</code>
+            <UiIconButton
+              icon="copy"
+              :size="13"
+              label="Copy undo bookmark"
+              @click="copyBookmark(restored.outcome.previousBookmark, 'undo bookmark')"
+            />
+          </div>
+          <div v-else class="muted" style="font-size: 12.5px; margin-top: 6px">
+            the cell did not sign an undo bookmark for this restore — the discarded writes have no
+            automatic way back
+          </div>
+        </UiBanner>
+      </div>
+    </section>
+
+    <!-- ============ history ============ -->
+    <section class="card tt-card" aria-label="Restore history">
+      <div class="tt-h">
+        <span class="sec-t">Restore history</span>
+        <span class="muted">TIME_TRAVEL ops on this database, newest first</span>
+        <div style="flex: 1"></div>
+        <UiButton variant="secondary" size="sm" @click="loadOps"
+          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+        >
+      </div>
+      <div v-if="opsError" class="tt-pad" style="color: var(--err); font-size: 12.5px">{{
+        opsError
+      }}</div>
+      <UiSkeletonRows v-else-if="!ops" :rows="2" :cols="4" />
+      <div v-else-if="historyRows.length === 0" class="muted tt-pad" style="font-size: 13px"
+        >No restores yet — a dry run is the safe way to look before you restore.</div
+      >
+      <table v-else class="tbl" data-test="tt-history">
+        <thead
+          ><tr><th>When</th><th>Mode</th><th>Status</th><th>Target</th><th>Detail</th></tr></thead
+        >
+        <tbody>
+          <tr v-for="row in historyRows" :key="row.op.id">
+            <td class="sm" :title="fmtUtc(row.op.createdAt)">{{
+              row.op.createdAt ? relativeAge(row.op.createdAt) : '—'
+            }}</td>
+            <td class="sm">{{ row.mode }}</td>
+            <td
+              ><UiBadge
+                :tone="
+                  row.op.status === 'DONE'
+                    ? 'ok'
+                    : row.op.status === 'FAILED'
+                      ? 'err'
+                      : row.op.status === 'PENDING'
+                        ? 'warn'
+                        : 'neu'
+                "
+                dot
+                >{{ row.op.status }}</UiBadge
+              ></td
+            >
+            <td class="mono sm" :title="row.payload?.bookmark ?? ''">{{ row.target }}</td>
+            <td class="sm">
+              <template v-if="row.outcome">
+                <template v-if="row.outcome.dryRun"
+                  >would discard {{ discardedCommits(row.outcome) }} commits · resolved
+                  {{ formatUtcMs(row.outcome.resolvedAtMs) }}</template
+                >
+                <template v-else>
+                  discarded {{ discardedCommits(row.outcome) }} commits
+                  <template v-if="row.outcome.previousBookmark">
+                    · undo
+                    <code class="mono" :title="row.outcome.previousBookmark">{{
+                      truncateBookmark(row.outcome.previousBookmark, 8)
+                    }}</code>
+                    <UiIconButton
+                      icon="copy"
+                      :size="11"
+                      label="Copy undo bookmark"
+                      style="width: 20px; height: 20px; margin-left: 4px"
+                      @click="copyBookmark(row.outcome.previousBookmark, 'undo bookmark')"
+                    />
+                  </template>
+                </template>
+              </template>
+              <span v-else-if="row.op.status === 'FAILED'" style="color: var(--err)">{{
+                row.op.error ?? 'failed'
+              }}</span>
+              <span v-else-if="row.op.status === 'PENDING'" class="muted"
+                >waiting for a cell to execute it</span
+              >
+              <span v-else class="muted">{{ row.op.error ?? row.op.status.toLowerCase() }}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- ============ confirm dialog ============ -->
+    <UiDialog
+      :open="confirmOpen"
+      label="Restore database"
+      width="480px"
+      alert
+      static
+      @close="confirmOpen = false"
+    >
+      <template #title>Restore {{ db.name }}?</template>
+      <form class="dlg-body" @submit.prevent="submitRestore">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          <template v-if="previewOutcome">
+            The database is rewritten to its state at
+            <span class="mono">{{ formatUtcMs(previewOutcome.resolvedAtMs) }}</span> (<template
+              v-if="discarded > 0"
+              >{{ discarded }} commit{{ discarded === 1 ? '' : 's' }} written after that point
+              discarded</template
+            ><template v-else>the current head — no writes are discarded</template>).
+          </template>
+          Every write after the target is discarded from what queries see.
+          <strong>This cannot be undone automatically:</strong> when the restore finishes, the
+          pre-restore undo bookmark is shown in the result and the restore history — restoring to it
+          is the only way back.
+        </p>
+        <p class="dlg-hint"
+          >During the restore the database is fenced: reads and writes fail as retryable until the
+          restored image is published.</p
+        >
+        <label
+          >Type <span class="mono">{{ db.name }}</span> to confirm<input
+            v-model="confirmName"
+            class="inp mono"
+            autocomplete="off"
+            spellcheck="false"
+            data-test="tt-confirm-name"
+        /></label>
+        <p
+          v-if="confirmError"
+          role="alert"
+          style="color: var(--err); font-size: 12.5px; margin: 0"
+          >{{ confirmError }}</p
+        >
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" @click="confirmOpen = false">Cancel</UiButton>
+          <UiButton
+            variant="primary"
+            type="submit"
+            style="background: var(--err)"
+            :disabled="confirmName !== db.name || restoring"
+            data-test="tt-confirm-submit"
+            >{{ restoring ? 'Restoring…' : 'Restore database' }}</UiButton
+          >
+        </div>
+      </form>
+    </UiDialog>
+  </div>
+</template>
+
+<style scoped>
+.tt {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.tt-card {
+  padding: 0;
+}
+.tt-h {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--b1);
+  font-size: 12px;
+}
+.tt-h .sec-t {
+  font-size: 14px;
+}
+.tt-pad {
+  padding: 14px;
+}
+.tt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+.tt-modes {
+  display: flex;
+  gap: 16px;
+}
+.tt-ts {
+  max-width: 320px;
+}
+.tt-preview {
+  border-top: 1px solid var(--b1);
+}
+.tt-pv-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tt-kv {
+  padding: 0;
+}
+.tt-bmrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tt-bm {
+  font-size: 12px;
+  word-break: break-all;
+  color: var(--t1);
+}
+.tt-danger:not(:disabled) {
+  color: var(--err);
+}
+.tt-link {
+  color: var(--link);
+}
+</style>

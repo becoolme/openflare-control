@@ -140,6 +140,40 @@ test('pruneArtifacts keeps bounded backups and terminal jobs', async () => {
   assert.equal(jobs.length, 3)
 })
 
+test('pruneArtifacts rotates plaintext and age-sealed dumps in one budget', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'updater-jobs-'))
+  const store = new JobStore(root)
+  await store.init()
+  for (let i = 0; i < 4; i += 1) {
+    await writeFile(join(store.backupsDir, `job${i}-postgres.sql`), 'x'.repeat(200))
+  }
+  for (let i = 4; i < 7; i += 1) {
+    await writeFile(join(store.backupsDir, `job${i}-postgres.sql.age`), 'x'.repeat(200))
+  }
+  // a killed encryption pipeline's leftover is not a recovery point
+  await writeFile(join(store.backupsDir, 'job9-postgres.sql.age.partial'), 'x')
+  await store.pruneArtifacts({ keepBackups: 5 })
+  const backups = (await readdir(store.backupsDir)).sort()
+  assert.deepEqual(backups, [
+    'job2-postgres.sql',
+    'job3-postgres.sql',
+    'job4-postgres.sql.age',
+    'job5-postgres.sql.age',
+    'job6-postgres.sql.age',
+  ])
+})
+
+test('pruneArtifacts keeps the active job pipeline partial', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'updater-jobs-'))
+  const store = new JobStore(root)
+  await store.init()
+  const active = await store.create('v1.1.0')
+  const partial = `${active.id}-postgres.sql.age.partial`
+  await writeFile(join(store.backupsDir, partial), 'x')
+  await store.pruneArtifacts()
+  assert.ok((await readdir(store.backupsDir)).includes(partial))
+})
+
 test('pruneArtifacts never removes the active job', async () => {
   const root = await mkdtemp(join(tmpdir(), 'updater-jobs-'))
   const store = new JobStore(root)

@@ -41,7 +41,7 @@ maybe('cell bootstrap publication e2e', () => {
   const cell = `boot-${suffix}`
   const auth = { authorization: `Bearer ${TOKEN}` }
 
-  const desiredPath = (cellId: string) => `/api/internal/clusters/${cellId}/vrt/desired`
+  const desiredPath = (cellId: string) => `/api/internal/clusters/${cellId}/of/desired`
 
   async function provisionCell(cellId: string) {
     await pool.query(

@@ -3,6 +3,9 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { envSecret } from './secrets.mjs'
 import { hasControlCharacters } from './text.mjs'
 
+/** Unprivileged identity for untrusted builds (the builder image's `node` user). */
+export const DEFAULT_BUILD_USER = '1000:1000'
+
 /**
  * @typedef {object} GitRunnerConfig
  * @property {string} planeUrl
@@ -37,7 +40,7 @@ import { hasControlCharacters } from './text.mjs'
  * @property {number} build.timeoutMs
  * @property {number} build.outputLimitBytes
  * @property {'internal' | 'bridge'} build.networkEgress
- * @property {string | null} build.user
+ * @property {string} build.user numeric `uid:gid` the untrusted build runs as
  */
 
 /** @param {string} value @param {string} name */
@@ -262,10 +265,16 @@ export function loadConfig(env = process.env) {
     throw new Error('GIT_BUILDER_MEMORY must be a Docker byte limit such as 512m or 1g')
   }
 
-  const user = env.GIT_BUILDER_USER ?? null
-  if (user !== null && !/^[0-9]+(:[0-9]+)?$/.test(user)) {
+  // Untrusted build commands run as an unprivileged numeric identity by
+  // default (1000 is the image's `node` user). A bare uid gets the same gid
+  // rather than Docker's root-group fallback. `0:0` is an explicit,
+  // discouraged opt-out for builds that cannot run unprivileged.
+  const rawUser = env.GIT_BUILDER_USER || DEFAULT_BUILD_USER
+  const userMatch = /^([0-9]{1,10})(?::([0-9]{1,10}))?$/.exec(rawUser)
+  if (!userMatch || Number(userMatch[1]) > 2 ** 31 - 1 || Number(userMatch[2] ?? 0) > 2 ** 31 - 1) {
     throw new Error('GIT_BUILDER_USER must be numeric uid or uid:gid')
   }
+  const user = `${Number(userMatch[1])}:${Number(userMatch[2] ?? userMatch[1])}`
 
   const workspaceRoot = validateWorkspaceRoot(
     env.GIT_RUNNER_WORKSPACE_ROOT ?? join(tmpdir(), `openflare-git-runner-${process.pid}`)

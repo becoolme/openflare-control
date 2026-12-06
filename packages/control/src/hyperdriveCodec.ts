@@ -6,15 +6,15 @@
  * three never disagree on a namespace.
  *
  * Namespaces (server-minted — a worker can never supply any of them):
- *   tenant   resourceId `vrtpg:<tenantId>`     credRef `vrtpgcred:<id>`   bindingId `vrthd:<id>:<name>`
- *   database resourceId `vrtdb:<databaseId>`   credRef `vrtdbcred:<id>`  bindingId `vrthdb:<id>:<name>`
+ *   tenant   resourceId `ofpg:<tenantId>`     credRef `ofpgcred:<id>`   bindingId `ofhd:<id>:<name>`
+ *   database resourceId `ofdb:<databaseId>`   credRef `ofdbcred:<id>`  bindingId `ofhdb:<id>:<name>`
  *
  * The tenant namespace is unchanged from MIG-15 (existing rows stay valid).
  * See doc/platform/workers-runtime-hyperdrive.md.
  */
-import { VRT_PG_CREDENTIAL_PREFIX, VRT_PG_RESOURCE_PREFIX } from './pgBindingConstants.js'
+import { OF_PG_CREDENTIAL_PREFIX, OF_PG_RESOURCE_PREFIX } from './pgBindingConstants.js'
 
-export type VrtHyperdriveTargetKind = 'tenant' | 'database'
+export type OfHyperdriveTargetKind = 'tenant' | 'database'
 
 interface Namespace {
   readonly resourcePrefix: string
@@ -22,43 +22,43 @@ interface Namespace {
   readonly bindingIdPrefix: string
 }
 
-export const VRT_DB_RESOURCE_PREFIX = 'vrtdb:'
-export const VRT_DB_CREDENTIAL_PREFIX = 'vrtdbcred:'
+export const OF_DB_RESOURCE_PREFIX = 'ofdb:'
+export const OF_DB_CREDENTIAL_PREFIX = 'ofdbcred:'
 
-const NAMESPACES: Readonly<Record<VrtHyperdriveTargetKind, Namespace>> = {
+const NAMESPACES: Readonly<Record<OfHyperdriveTargetKind, Namespace>> = {
   tenant: {
-    resourcePrefix: VRT_PG_RESOURCE_PREFIX,
-    credentialPrefix: VRT_PG_CREDENTIAL_PREFIX,
-    bindingIdPrefix: 'vrthd:',
+    resourcePrefix: OF_PG_RESOURCE_PREFIX,
+    credentialPrefix: OF_PG_CREDENTIAL_PREFIX,
+    bindingIdPrefix: 'ofhd:',
   },
   database: {
-    resourcePrefix: VRT_DB_RESOURCE_PREFIX,
-    credentialPrefix: VRT_DB_CREDENTIAL_PREFIX,
-    bindingIdPrefix: 'vrthdb:',
+    resourcePrefix: OF_DB_RESOURCE_PREFIX,
+    credentialPrefix: OF_DB_CREDENTIAL_PREFIX,
+    bindingIdPrefix: 'ofhdb:',
   },
 }
 
-const KINDS = Object.keys(NAMESPACES) as VrtHyperdriveTargetKind[]
+const KINDS = Object.keys(NAMESPACES) as OfHyperdriveTargetKind[]
 
-export function hyperdriveResourceId(kind: VrtHyperdriveTargetKind, targetId: string): string {
+export function hyperdriveResourceId(kind: OfHyperdriveTargetKind, targetId: string): string {
   return `${NAMESPACES[kind].resourcePrefix}${targetId}`
 }
-export function hyperdriveCredentialRef(kind: VrtHyperdriveTargetKind, targetId: string): string {
+export function hyperdriveCredentialRef(kind: OfHyperdriveTargetKind, targetId: string): string {
   return `${NAMESPACES[kind].credentialPrefix}${targetId}`
 }
 export function hyperdriveBindingId(
-  kind: VrtHyperdriveTargetKind,
+  kind: OfHyperdriveTargetKind,
   targetId: string,
   bindingName: string
 ): string {
   return `${NAMESPACES[kind].bindingIdPrefix}${targetId}:${bindingName}`
 }
 
-/** `vrtpg:<id>` / `vrtdb:<id>` → typed ref; anything else → null (fail
+/** `ofpg:<id>` / `ofdb:<id>` → typed ref; anything else → null (fail
  * closed — an unknown namespace is never guessed). */
 export function parseHyperdriveResourceId(
   resourceId: string
-): { kind: VrtHyperdriveTargetKind; targetId: string } | null {
+): { kind: OfHyperdriveTargetKind; targetId: string } | null {
   for (const kind of KINDS) {
     const prefix = NAMESPACES[kind].resourcePrefix
     if (resourceId.startsWith(prefix)) {

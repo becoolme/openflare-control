@@ -9,7 +9,7 @@ let dir: string
 let store: DirBundleStore
 
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), 'vrt-bundles-'))
+  dir = mkdtempSync(join(tmpdir(), 'of-bundles-'))
   store = new DirBundleStore(dir)
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))

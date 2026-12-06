@@ -168,6 +168,33 @@ http:
     expect(snapshot(dir)).toEqual(before)
   })
 
+  it('surfaces a failed route write through the health marker until a pass succeeds', async () => {
+    const dir = tempDir()
+    const marker = join(tempDir(), 'tls-materializer.failed')
+    const blocked = routePath(dir, 'blocked.example.com')
+    // A directory at the route path makes the atomic rename fail.
+    mkdirSync(blocked)
+    stubFetch(
+      hostnamesResponse(['blocked.example.com']),
+      new Response('unavailable', { status: 503 }),
+      hostnamesResponse(['blocked.example.com'])
+    )
+    const withMarker = { ...config(dir), failureMarker: marker }
+
+    await expect(materializeOnce(withMarker)).resolves.toBeNull()
+    expect(readFileSync(marker, 'utf8')).toMatch(/convergence failed/)
+
+    // A plane poll failure keeps the last routes on purpose; it neither
+    // clears nor rewrites the render-failure state.
+    const failedAt = readFileSync(marker, 'utf8')
+    await expect(materializeOnce(withMarker)).resolves.toBeNull()
+    expect(readFileSync(marker, 'utf8')).toBe(failedAt)
+
+    rmSync(blocked, { recursive: true })
+    await expect(materializeOnce(withMarker)).resolves.toEqual({ written: 1, removed: 0 })
+    expect(existsSync(marker)).toBe(false)
+  })
+
   it('writes through a hidden same-directory temp file before rename', () => {
     const dir = tempDir()
     const target = routePath(dir, 'blocked.example.com')
