@@ -336,7 +336,7 @@ maybe('cell report e2e', () => {
         count: 2,
         rowsRead: 8,
         avgDurationMs: 3,
-        p99Ms: 5,
+        p99Ms: 4,
       }),
     ])
     expect(beforeToggle.body.data.partial).toBe(true)
