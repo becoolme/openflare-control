@@ -207,7 +207,7 @@ describe('DO takeover status wire field', () => {
 describe('vendored cell-report wire fixture', () => {
   it('parses under the strict schema the ingest route uses', () => {
     // `packages/control/test/fixtures/cell-report.json` is a copy of the
-    // runtime's `fixtures/of-wire/cell-report.json` (refreshed by
+    // runtime's `fixtures/vrt-wire/cell-report.json` (refreshed by
     // `pnpm run sync:openflare-contract`). Validating it here keeps the
     // periodic-report contract honest without needing a database.
     const raw = readFileSync(
@@ -217,5 +217,76 @@ describe('vendored cell-report wire fixture', () => {
     const parsed = cellReportSchema.safeParse(JSON.parse(raw))
     if (!parsed.success) console.error(parsed.error.issues)
     expect(parsed.success).toBe(true)
+  })
+})
+
+describe('d1 query counters wire field', () => {
+  // The vendored fixture tracks the pinned runtime, which does not emit
+  // `queries` yet — so the additive section is validated here instead of
+  // through the fixture. The section arrives once the pin crosses the
+  // runtime query-metrics merge; reports without it must keep validating
+  // unchanged (older runtimes).
+  const withQueries = (queries: unknown) => ({
+    ...report(),
+    resources: {
+      ...report().resources!,
+      d1: {
+        '01jqqm3b4y6zq8f0v2w5x7k9ae': {
+          sizeBytes: 8192,
+          pageCount: 2,
+          pageSize: 4096,
+          tableCount: 1,
+          tables: ['t'],
+          indexCount: 0,
+          userVersion: 0,
+          queries,
+        },
+      },
+    },
+  })
+
+  it('accepts the runtime query-metrics section as an additive optional key', () => {
+    const parsed = cellReportSchema.safeParse(
+      withQueries({
+        reads: 7,
+        writes: 3,
+        rowsRead: 20,
+        rowsWritten: 4,
+        errors: { constraint: 1, syntax: 0, timeout: 0, busy: 0, other: 0 },
+        latency: { count: 10, sumSeconds: 0.4, buckets: [{ le: 0.05, count: 10 }] },
+      })
+    )
+    if (!parsed.success) console.error(parsed.error.issues)
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(parsed.data.resources?.d1['01jqqm3b4y6zq8f0v2w5x7k9ae']?.queries?.reads).toBe(7)
+    }
+  })
+
+  it('rejects a queries section missing an error class or histogram field', () => {
+    expect(
+      cellReportSchema.safeParse(
+        withQueries({
+          reads: 7,
+          writes: 3,
+          rowsRead: 20,
+          rowsWritten: 4,
+          errors: { constraint: 1, syntax: 0, timeout: 0, busy: 0 },
+          latency: { count: 10, sumSeconds: 0.4, buckets: [] },
+        })
+      ).success
+    ).toBe(false)
+    expect(
+      cellReportSchema.safeParse(
+        withQueries({
+          reads: 7,
+          writes: 3,
+          rowsRead: 20,
+          rowsWritten: 4,
+          errors: { constraint: 1, syntax: 0, timeout: 0, busy: 0, other: 0 },
+          latency: { count: 10, buckets: [] },
+        })
+      ).success
+    ).toBe(false)
   })
 })
