@@ -78,7 +78,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
     <section class="card csf-sec">
       <div class="ch-h"><span class="t">Image</span></div>
       <label class="csf-f"
-        >Image reference
+        ><span class="csf-l">Image reference</span>
         <input
           v-model="spec.image"
           class="inp mono"
@@ -91,7 +91,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
         >
       </label>
       <label class="csf-f"
-        >Registry credential <span class="dim">(optional)</span>
+        ><span class="csf-l">Registry credential <span class="dim">(optional)</span></span>
         <UiSelect
           v-if="credentials"
           v-model="spec.imageCredentialRef"
@@ -112,12 +112,15 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
         />
         <span class="csf-hint"
           >Pulls private images. The image must sit under the credential's registry and repository
-          prefix. <NuxtLink :to="REGISTRY_CREDENTIALS_PAGE">Manage credentials</NuxtLink></span
+          prefix.
+          <NuxtLink class="csf-link" :to="REGISTRY_CREDENTIALS_PAGE"
+            >Manage credentials</NuxtLink
+          ></span
         >
       </label>
       <div class="csf-row">
         <label class="csf-f"
-          >Command <span class="dim">(optional)</span
+          ><span class="csf-l">Command <span class="dim">(optional)</span></span
           ><input
             v-model="spec.command"
             class="inp mono"
@@ -125,7 +128,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             aria-label="Command"
         /></label>
         <label class="csf-f"
-          >Args <span class="dim">(optional)</span
+          ><span class="csf-l">Args <span class="dim">(optional)</span></span
           ><input
             v-model="spec.args"
             class="inp mono"
@@ -188,7 +191,11 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           @click="spec.instancePreset = p.id"
         >
           <span class="csf-preset-n">{{ p.label }}</span>
-          <span class="mono sm">{{ containerInstanceLabel(p.instance) }}</span>
+          <span class="csf-preset-spec mono"
+            ><span v-for="part in containerInstanceLabel(p.instance).split(' · ')" :key="part">{{
+              part
+            }}</span></span
+          >
         </button>
         <button
           v-if="currentInstance && spec.instancePreset === 'custom'"
@@ -198,14 +205,20 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           class="csf-preset on"
         >
           <span class="csf-preset-n">Current</span>
-          <span class="mono sm">{{ containerInstanceLabel(currentInstance) }}</span>
+          <span class="csf-preset-spec mono"
+            ><span
+              v-for="part in containerInstanceLabel(currentInstance).split(' · ')"
+              :key="part"
+              >{{ part }}</span
+            ></span
+          >
         </button>
       </div>
       <p class="csf-hint"
         >Disk is a quota only where the host filesystem supports it; elsewhere it is not
         enforced.</p
       >
-      <div class="csf-row">
+      <div class="csf-row csf-row-top">
         <label class="csf-f"
           >Replicas
           <input
@@ -235,13 +248,15 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           type="checkbox"
           aria-label="Read-only root filesystem"
         />
-        <span
-          ><b>Read-only root filesystem</b> <UiBadge tone="ok">recommended</UiBadge><br /><span
-            class="muted sm"
+        <span class="csf-check-body">
+          <span class="csf-check-t"
+            >Read-only root filesystem <UiBadge tone="ok">recommended</UiBadge></span
+          >
+          <span class="csf-hint"
             >Writes go to volumes or the <code>/tmp</code> tmpfs. Turn off only for images that must
             write elsewhere.</span
-          ></span
-        >
+          >
+        </span>
       </label>
     </section>
 
@@ -342,6 +357,30 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
   align-items: flex-end;
   flex-wrap: wrap;
 }
+/* Rows whose fields carry hints: align on the labels, not the bottoms. */
+.csf-row-top {
+  align-items: flex-start;
+}
+.csf-link {
+  color: var(--t1) !important;
+  text-decoration: underline !important;
+  text-decoration-color: var(--b2) !important;
+  text-underline-offset: 2px;
+}
+.csf-link:hover {
+  text-decoration-color: currentColor !important;
+}
+.csf-check-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.csf-check-t {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
 .csf-proto {
   padding-bottom: 8px;
 }
@@ -383,6 +422,14 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
 }
 .csf-preset-n {
   font-weight: 600;
+}
+.csf-preset-spec {
+  display: flex;
+  flex-direction: column;
+  white-space: nowrap;
+  color: var(--t3);
+  font-size: 11.5px;
+  line-height: 1.45;
 }
 .nc-errs {
   margin: 0;
