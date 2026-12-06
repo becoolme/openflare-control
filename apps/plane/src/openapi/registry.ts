@@ -331,7 +331,7 @@ export const NotificationChannel = named(
   z.looseObject({
     id: z.string(),
     teamId: z.string().nullable(),
-    kind: z.enum(['webhook', 'email']),
+    kind: z.enum(['webhook', 'slack', 'email']),
     name: z.string(),
     enabled: z.boolean(),
     events: z.array(z.string()),
@@ -340,7 +340,7 @@ export const NotificationChannel = named(
     lastDelivery: z
       .looseObject({ status: z.string(), at: z.string(), error: z.string().nullable() })
       .nullable(),
-    url: z.string().optional().describe('Webhook channels only; masked.'),
+    url: z.string().optional().describe('Webhook and Slack channels only; masked.'),
     recipients: z.array(z.string()).optional().describe('Email channels only.'),
   }),
   'A notification channel. `teamId` is null for installation-wide channels.'
@@ -833,7 +833,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${GN}`]: {
     summary: 'Create a global notification channel',
-    description: 'Webhook channels return their signing `secret` once, by this call only.',
+    description: 'Generic webhook channels return their signing `secret` once, by this call only.',
     body: createNotificationChannelInput,
     status: 201,
     response: NotificationChannel.extend({ secret: z.string().optional() }),
@@ -876,7 +876,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${TN}`]: {
     summary: 'Create a team notification channel',
-    description: 'Webhook channels return their signing `secret` once, by this call only.',
+    description: 'Generic webhook channels return their signing `secret` once, by this call only.',
     body: createNotificationChannelInput,
     status: 201,
     response: NotificationChannel.extend({ secret: z.string().optional() }),

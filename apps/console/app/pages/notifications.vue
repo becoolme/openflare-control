@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Notification channels: signed webhooks and email, per team or
+/** Notification channels: signed webhooks, Slack and email, per team or
  *  installation-wide. Events fan out through the plane's outbox with retries;
  *  see docs/notifications.md for payloads and signature verification. */
 definePageMeta({
@@ -17,7 +17,7 @@ interface EventType {
 interface Channel {
   id: string
   teamId: string | null
-  kind: 'webhook' | 'email'
+  kind: 'webhook' | 'slack' | 'email'
   name: string
   enabled: boolean
   events: string[]
@@ -69,7 +69,7 @@ const eventTypes = computed(() =>
 )
 
 const showCreate = ref(false)
-const kind = ref<'webhook' | 'email'>('webhook')
+const kind = ref<'webhook' | 'slack' | 'email'>('webhook')
 const name = ref('')
 const url = ref('')
 const recipients = ref('')
@@ -89,9 +89,8 @@ async function createChannel() {
   createError.value = null
   const events = Object.keys(picked).filter((key) => picked[key])
   const body =
-    kind.value === 'webhook'
-      ? { kind: 'webhook', name: name.value, url: url.value, events }
-      : {
+    kind.value === 'email'
+      ? {
           kind: 'email',
           name: name.value,
           recipients: recipients.value
@@ -100,6 +99,7 @@ async function createChannel() {
             .filter(Boolean),
           events,
         }
+      : { kind: kind.value, name: name.value, url: url.value, events }
   const created = await action.run(
     () =>
       consoleApi<Channel & { secret?: string }>(base.value, {
@@ -199,10 +199,11 @@ async function copySecret(secret: string) {
           Notifications
         </h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          Send deploy, backup, certificate, cell and quota events to a signed webhook or to email.
+          Send deploy, backup, certificate, cell and quota events to a signed webhook, Slack or email.
           Team channels receive that team's events; installation-wide channels also receive
-          operator events such as backup failures and offline cells. Webhook bodies are signed
-          with HMAC-SHA256 and the signing secret is shown only once.
+          operator events such as backup failures and offline cells. Generic webhook bodies are
+          signed with HMAC-SHA256 and the signing secret is shown only once; Slack uses its secret
+          incoming-webhook URL instead.
         </p>
       </div>
       <UiButton v-if="!showCreate" variant="primary" @click="showCreate = true">
@@ -236,12 +237,13 @@ async function copySecret(secret: string) {
         <label class="control-field">Type
           <UiSelect v-model="kind" aria-label="Channel type">
             <option value="webhook">Webhook</option>
+            <option value="slack">Slack</option>
             <option value="email" :disabled="!smtpConfigured">Email{{ smtpConfigured ? '' : ' (SMTP not configured)' }}</option>
           </UiSelect>
         </label>
         <label class="control-field">Name<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
-        <label v-if="kind === 'webhook'" class="control-field span-all">URL (https)
-          <input v-model="url" required type="url" class="inp" placeholder="https://hooks.example.com/openflare">
+        <label v-if="kind !== 'email'" class="control-field span-all">URL (https)
+          <input v-model="url" required type="url" class="inp" :placeholder="kind === 'slack' ? 'https://hooks.slack.com/services/T…/B…/…' : 'https://hooks.example.com/openflare'">
         </label>
         <label v-else class="control-field span-all">Recipients (comma separated)
           <input v-model="recipients" required class="inp" placeholder="oncall@example.com, ops@example.com">
@@ -283,7 +285,7 @@ async function copySecret(secret: string) {
                 <div class="sm mono">{{ channel.kind }}{{ channel.enabled ? '' : ' · disabled' }}</div>
               </td>
               <td class="sm mono" style="max-width: 260px; word-break: break-all">
-                {{ channel.kind === 'webhook' ? channel.url : (channel.recipients ?? []).join(', ') }}
+                {{ channel.kind === 'email' ? (channel.recipients ?? []).join(', ') : channel.url }}
               </td>
               <td class="sm mono" style="max-width: 260px">{{ channel.events.join(' ') || '—' }}</td>
               <td class="sm">

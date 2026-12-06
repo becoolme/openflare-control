@@ -30,7 +30,7 @@ management routes live under `…/git-deploy/preview-settings` and
 
 ### Notifications
 
-- **Add notification channels (webhook and email).** Operators and teams can
+- **Add notification channels (generic webhook, Slack and email).** Operators and teams can
   subscribe to these events:
   - `deploy.succeeded` and `deploy.failed`;
   - `backup.failed`;
@@ -55,7 +55,7 @@ management routes live under `…/git-deploy/preview-settings` and
   - Channel mutations are recorded in the audit log as
     `notification.channel.*`, without URLs, recipients or secrets.
 
-  Webhooks:
+  Generic webhooks:
   - Each body is signed with `x-openflare-signature:
 v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
   - The secret and URL are sealed with `PLANE_SECRETS_KEY`.
@@ -65,6 +65,15 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
     benchmarking, transition-range and IPv4-mapped/compatible literals there.
   - DNS is resolved and pinned, redirects are refused, and requests use a
     10 s timeout and 64 KiB caps.
+
+  Slack channels:
+  - Render the same redacted event into Slack Block Kit `plain_text` blocks
+    and post it to a Slack incoming-webhook URL.
+  - Treat the URL itself as the credential: it is sealed, path-masked in API
+    and console responses, and rotated by patching in a replacement URL rather
+    than by OpenFlare HMAC secret rotation.
+  - Share the generic webhook SSRF egress policy, retry outbox, delivery log
+    and synchronous test action.
 
   Email uses `PLANE_SMTP_*`. Without SMTP, email channels are refused with
   `OF_SMTP_NOT_CONFIGURED`.

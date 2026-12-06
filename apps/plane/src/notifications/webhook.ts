@@ -104,14 +104,40 @@ export async function assertWebhookUrl(raw: string, policy: WebhookNetworkPolicy
   return url
 }
 
-/** Display form: origin + path, query string dropped (it may carry a token). */
+/** Display form: credential-length path segments and the query string are elided. */
 export function maskWebhookUrl(raw: string): string {
   try {
     const url = new URL(raw)
-    return `${url.protocol}//${url.host}${url.pathname}${url.search ? '?…' : ''}`
+    const secretMaterial = new Set(webhookUrlSecrets(raw).slice(1))
+    const pathname = url.pathname
+      .split('/')
+      .map((segment) => (secretMaterial.has(segment) ? '…' : segment))
+      .join('/')
+    return `${url.protocol}//${url.host}${pathname}${url.search ? '?…' : ''}`
   } catch {
     return '***'
   }
+}
+
+export function webhookUrlSecrets(raw: string): string[] {
+  const secrets = [raw]
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return secrets
+  }
+  const candidates = [...url.pathname.split('/').filter(Boolean), ...[...url.searchParams.values()]]
+  for (const candidate of candidates) {
+    if (candidate.length < 16) continue
+    secrets.push(candidate)
+    try {
+      secrets.push(decodeURIComponent(candidate))
+    } catch {
+      continue
+    }
+  }
+  return secrets
 }
 
 export interface DeliveryResult {
@@ -124,7 +150,7 @@ export interface DeliveryResult {
 
 export interface WebhookRequest {
   url: string
-  secret: string
+  secret?: string
   body: string
   eventType: string
   deliveryId: string
@@ -151,7 +177,9 @@ function classifyStatus(status: number): DeliveryResult {
 }
 
 /**
- * POST one signed delivery. Never follows redirects, re-validates every
+ * POST one delivery. Generic webhooks are signed; Slack messages are not,
+ * because Slack authenticates the secret incoming-webhook URL instead. Never
+ * follows redirects, re-validates every
  * resolved address at connect time, caps request and response size, and
  * bounds the whole exchange with a timeout.
  */
@@ -231,8 +259,12 @@ export function sendWebhook(
             'user-agent': 'openflare-notifications/1',
             [EVENT_HEADER]: req.eventType,
             [DELIVERY_HEADER]: req.deliveryId,
-            [TIMESTAMP_HEADER]: String(timestamp),
-            [SIGNATURE_HEADER]: signWebhook(req.secret, timestamp, req.body),
+            ...(req.secret
+              ? {
+                  [TIMESTAMP_HEADER]: String(timestamp),
+                  [SIGNATURE_HEADER]: signWebhook(req.secret, timestamp, req.body),
+                }
+              : {}),
           },
         },
         onResponse
