@@ -9,7 +9,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright'
 import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
 import { startFakeCell, type CellOp, type FakeCell, type OpHandler } from './fakeCell.js'
@@ -984,6 +984,95 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       )
       .toBe(0)
   }
+  /** Failure forensics for the time-travel tests: when an assertion times out
+   *  the interesting question is always where the chain broke — submission
+   *  (no TIME_TRAVEL row at all: the 409 gate or a slammed form), execution
+   *  (row PENDING: the cell never acked), or rendering (row terminal with the
+   *  right error but the DOM shows something else). Dump the plane ledger
+   *  (source of truth), the fake cell's view and the live DOM state. */
+  function ttDiagnostics(id: string, page: Page, timings: [string, number][]) {
+    return async () => {
+      const lines: string[] = []
+      try {
+        const ops = await h.pool.query(
+          `select seq, kind, status, coalesce(error,'') as error, payload,
+                  extract(epoch from created_at)*1000 as created_ms
+             from plane_d1_ops where database_id=$1 order by seq`,
+          [id]
+        )
+        lines.push(
+          'plane_d1_ops: ' +
+            (ops.rows.length
+              ? ops.rows
+                  .map(
+                    (r) =>
+                      `${r.seq}:${r.kind}:${r.status}${r.error ? `:"${r.error}"` : ''}@t+${Math.round(r.created_ms - (timings[0]?.[1] ?? r.created_ms))}ms ${JSON.stringify(r.payload)}`
+                  )
+                  .join(' | ')
+              : '(none)')
+        )
+      } catch (e) {
+        lines.push(`plane_d1_ops query failed: ${e}`)
+      }
+      lines.push(
+        'cell seen: ' +
+          (cell.seen
+            .filter((op) => op.databaseId === id)
+            .map((op) => `${op.seq}:${op.kind}`)
+            .join(', ') || '(none)')
+      )
+      lines.push(
+        'test timings: ' +
+          timings.map(([label, t]) => `${label}@t+${t - timings[0]![1]}ms`).join(' ')
+      )
+      try {
+        const previewEl = page.locator('[data-test=tt-preview-result]')
+        const previewText = (await previewEl.count())
+          ? (await previewEl.textContent())?.replace(/\s+/g, ' ').trim()
+          : '<absent>'
+        const gate = await page.locator('[data-test=tt-gate]').count()
+        const btnDisabled = await page
+          .getByRole('button', { name: 'Preview restore' })
+          .isDisabled()
+          .catch(() => '?')
+        lines.push(
+          `dom: preview="${previewText}" tt-gate=${gate ? 'visible' : 'absent'} previewBtnDisabled=${btnDisabled}`
+        )
+      } catch {
+        lines.push('dom: page unreadable')
+      }
+      console.error(`[tt-diag] database ${id}\n  ${lines.join('\n  ')}`)
+    }
+  }
+  /** env-gated unconditional dump: TT_DIAG=1 prints the timing geometry of
+   *  passing runs too (op insert times vs test interaction times). */
+  function ttTrace(id: string, page: Page, timings: [string, number][]) {
+    if (!process.env.TT_DIAG) return
+    const timings0 = timings[0]?.[1] ?? Date.now()
+    const rel = (ms: number) => `t+${Math.round(ms - timings0)}ms`
+    void Promise.resolve()
+      .then(async () => {
+        const ops = await h.pool.query(
+          `select seq, kind, status, coalesce(error,'') as error,
+                  extract(epoch from created_at)*1000 as created_ms
+             from plane_d1_ops where database_id=$1 order by seq`,
+          [id]
+        )
+        console.error(
+          `[tt-trace] ${id}\n  ops: ` +
+            ops.rows.map((r) => `${r.seq}:${r.kind}:${r.status}@${rel(r.created_ms)}`).join(' | ') +
+            `\n  timings: ` +
+            timings.map(([label, t]) => `${label}@${rel(t)}`).join(' ') +
+            `\n  cell-seen: ` +
+            cell.seen
+              .filter((op) => op.databaseId === id)
+              .map((op) => `${op.seq}:${op.kind}`)
+              .join(',')
+        )
+      })
+      .catch(() => undefined)
+    void page
+  }
   /** lsn N of the fake timeline as a UTC datetime-local input value */
   const ttInputTime = (lsn: number) => new Date(ttTime(lsn)).toISOString().slice(0, 16)
   const ttUtc = (ms: number) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
@@ -1105,11 +1194,15 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
   }, 90_000)
 
   it('D1 time travel: failure surfaces, gate while ops pending, 409 race, validation', async () => {
+    const timings: [string, number][] = [['start', Date.now()]]
     const db = await createD1(`ttf-db-${suffix}`)
     const id = db.database_id!
     const page = await openPage(`/d1/ttf-db-${suffix}?id=${id}&tab=time-travel`)
+    onTestFailed(ttDiagnostics(id, page, timings))
+    timings.push(['page-open', Date.now()])
     await shown(page.getByRole('region', { name: 'Current bookmark' }))
     await settleOps(id)
+    timings.push(['settled', Date.now()])
 
     /* ---- empty history on a fresh database ---- */
     await shown(page.getByText('No restores yet'))
@@ -1121,9 +1214,13 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
 
     /* ---- failed dry run (unresolvable target): error, no restore button ---- */
     await page.getByLabel('Target time (UTC)').fill('2020-01-01T00:00')
+    timings.push(['preview-click', Date.now()])
     await page.getByRole('button', { name: 'Preview restore' }).click()
+    timings.push(['preview-clicked', Date.now()])
     const preview = page.locator('[data-test=tt-preview-result]')
     await shown(preview.getByText('Dry run failed: no indexed commit at or before the target time'))
+    timings.push(['failure-shown', Date.now()])
+    ttTrace(id, page, timings)
     expect(await page.getByRole('button', { name: 'Restore to this point…' }).count()).toBe(0)
     // the failure is in the history with its error, honestly terminal
     const history = page.locator('[data-test=tt-history]')
