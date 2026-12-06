@@ -89,12 +89,32 @@ function pullRequestSummary(payload: Record<string, unknown>): GitPullRequestSum
   if (!pr) return undefined
   const head = objectOrNull(pr.head)
   const base = objectOrNull(pr.base)
+  const action = typeof payload.action === 'string' ? payload.action : null
+  const headRepo = objectOrNull(head?.repo)?.full_name
+  const baseRepo = objectOrNull(base?.repo)?.full_name
+  const label = objectOrNull(payload.label)
   return summarizePullRequest({
     number: payload.number ?? pr.number,
-    action: payload.action,
+    action,
+    kind:
+      action === 'opened' || action === 'reopened' || action === 'synchronize'
+        ? 'upsert'
+        : action === 'closed'
+          ? 'close'
+          : action === 'labeled'
+            ? 'label'
+            : 'other',
     headBranch: head?.ref,
     headCommitSha: head?.sha,
     baseBranch: base?.ref,
+    merged: pr.merged,
+    // A deleted head repository (`head.repo: null`) is a fork by definition.
+    isFork:
+      typeof headRepo !== 'string' ||
+      typeof baseRepo !== 'string' ||
+      headRepo.toLowerCase() !== baseRepo.toLowerCase(),
+    labels: pr.labels,
+    addedLabels: action === 'labeled' && label ? [label] : [],
   })
 }
 

@@ -847,6 +847,43 @@ export interface GitBuildVariable {
   secret: boolean
   value?: string
 }
+export type GitPreviewStatus =
+  | 'AWAITING_APPROVAL'
+  | 'QUOTA_BLOCKED'
+  | 'BLOCKED'
+  | 'ACTIVE'
+  | 'TEARDOWN_PENDING'
+  | 'CLOSED'
+  | 'EXPIRED'
+  | 'DELETED'
+  | 'ORPHANED'
+export interface GitPreviewSettingsInfo {
+  enabled: boolean
+  ttlSeconds: number
+  approvalLabel: string | null
+  accessMode: 'TOKEN' | 'PUBLIC'
+  allowResourceBindings: boolean
+  environment: GitBuildVariable[]
+  previewDomain: string | null
+}
+export interface GitPreviewInfo {
+  previewId: string
+  prNumber: number
+  isFork: boolean
+  headBranch: string | null
+  headSha: string
+  approvedSha: string | null
+  workerName: string
+  hostname: string
+  url: string
+  accessMode: 'TOKEN' | 'PUBLIC'
+  status: GitPreviewStatus
+  statusReason: string | null
+  lastDeploymentId: string | null
+  expiresAt: string | null
+  createdAt: string | null
+  closedAt: string | null
+}
 export interface GitImportInput {
   buildEnvironment?: GitBuildVariable[]
   installationId: string

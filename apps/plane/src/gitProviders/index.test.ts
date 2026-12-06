@@ -119,9 +119,14 @@ describe('GitHub provider through the interface', () => {
     expect(pr.pullRequest).toEqual({
       number: 7,
       action: 'opened',
+      kind: 'upsert',
       headBranch: 'feature',
       headCommitSha: sha('c'),
       baseBranch: 'main',
+      merged: false,
+      isFork: true,
+      labels: [],
+      addedLabels: [],
     })
     const ping = github.parseWebhookEvent(githubSigned('s', { zen: 'hi' }, 'ping'))
     expect(ping).toMatchObject({ eventType: 'ping', repositoryOwner: null, installationId: null })
@@ -146,5 +151,60 @@ describe('GitHub provider through the interface', () => {
     expect(github.isValidRepositoryOwner('-bad')).toBe(false)
     expect(github.isValidRepositoryName('site.js')).toBe(true)
     expect(github.isValidRepositoryName('..')).toBe(false)
+  })
+})
+
+describe('GitHub pull request preview facts', () => {
+  const github = getGitProvider('github')
+  const event = (
+    action: string,
+    extra: Record<string, unknown> = {},
+    prExtra: Record<string, unknown> = {}
+  ) =>
+    github.parseWebhookEvent(
+      githubSigned(
+        's',
+        {
+          action,
+          number: 12,
+          pull_request: {
+            head: { ref: 'feature', sha: sha('e'), repo: { full_name: 'Acme/Site' } },
+            base: { ref: 'main', repo: { full_name: 'acme/site' } },
+            labels: [{ name: 'preview' }, { name: 'bug' }],
+            ...prExtra,
+          },
+          repository: { full_name: 'acme/site' },
+          installation: { id: '42' },
+          ...extra,
+        },
+        'pull_request'
+      )
+    ).pullRequest
+
+  it('maps actions to preview event kinds', () => {
+    expect(event('opened')?.kind).toBe('upsert')
+    expect(event('reopened')?.kind).toBe('upsert')
+    expect(event('synchronize')?.kind).toBe('upsert')
+    expect(event('closed', {}, { merged: true })).toMatchObject({ kind: 'close', merged: true })
+    expect(event('edited')?.kind).toBe('other')
+    expect(event('labeled', { label: { name: 'preview' } })).toMatchObject({
+      kind: 'label',
+      addedLabels: ['preview'],
+      labels: ['preview', 'bug'],
+    })
+  })
+
+  it('detects forks by head repository and fails closed when it is unknown', () => {
+    expect(event('opened')?.isFork).toBe(false)
+    expect(
+      event(
+        'opened',
+        {},
+        { head: { ref: 'f', sha: sha('e'), repo: { full_name: 'mallory/site' } } }
+      )?.isFork
+    ).toBe(true)
+    expect(event('opened', {}, { head: { ref: 'f', sha: sha('e'), repo: null } })?.isFork).toBe(
+      true
+    )
   })
 })

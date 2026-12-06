@@ -52,3 +52,44 @@ test('zod floor rejects the memory-exhaustion advisory range and accepts the fix
 test('the real tree currently satisfies the release security static gate', () => {
   assert.deepEqual(scanReleaseSecurity(), [])
 })
+
+test('pull request preview invariants fail the gate when fork gating or secret isolation is removed', async () => {
+  const { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const root = mkdtempSync(join(tmpdir(), 'preview-gate-'))
+  try {
+    mkdirSync(join(root, 'apps/plane/src/gitProviders'), { recursive: true })
+    mkdirSync(join(root, 'apps/git-runner/lib'), { recursive: true })
+    mkdirSync(join(root, 'packages/control/src'), { recursive: true })
+    const real = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')
+    writeFileSync(
+      join(root, 'apps/plane/src/gitPreviews.ts'),
+      real('apps/plane/src/gitPreviews.ts')
+        .replace('pr.isFork && approvedSha !== pr.headSha', 'false')
+        .replace('buildEnvironment: null', 'buildEnvironment: binding.build_environment')
+    )
+    writeFileSync(
+      join(root, 'apps/plane/src/gitProviders/shared.ts'),
+      real('apps/plane/src/gitProviders/shared.ts').replace(
+        'isFork: input.isFork ?? true',
+        'isFork: input.isFork ?? false'
+      )
+    )
+    writeFileSync(
+      join(root, 'apps/git-runner/lib/gitClone.mjs'),
+      real('apps/git-runner/lib/gitClone.mjs').replace('isPreviewFetchRef(input.fetchRef)', 'true')
+    )
+    const problems = scanReleaseSecurity(root).join('\n')
+    for (const token of [
+      'pr.isFork && approvedSha !== pr.headSha',
+      'buildEnvironment: null',
+      'isFork: input.isFork ?? true',
+      'isPreviewFetchRef(input.fetchRef)',
+    ]) {
+      assert.ok(problems.includes(`missing invariant ${JSON.stringify(token)}`), token)
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

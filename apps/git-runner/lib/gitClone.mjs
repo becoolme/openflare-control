@@ -224,7 +224,12 @@ export class GitCloner {
    * original GitHub shape (owner/repo/installationToken) and the GitHub
    * source is derived exactly as before.
    *
-   * @param {{ owner: string, repo: string, commitSha: string, destination: string, homeDir: string, installationToken: string, source?: import('./providers/index.mjs').GitCloneSource, hostEnv?: Record<string, string | undefined>, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput }} input
+   * `fetchRef` is only for pull/merge request previews: the head commit of a
+   * fork lives in the base repository solely under the provider's PR ref, so
+   * that ref is fetched instead of the bare sha. The checked-out commit is
+   * still verified against `commitSha`; a head that moved fails closed.
+   *
+   * @param {{ owner: string, repo: string, commitSha: string, destination: string, homeDir: string, installationToken: string, source?: import('./providers/index.mjs').GitCloneSource, fetchRef?: string, hostEnv?: Record<string, string | undefined>, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput }} input
    * @returns {Promise<void>}
    */
   async cloneExactCommit(input) {
@@ -235,6 +240,7 @@ export class GitCloner {
     if (!isValidCommitSha(input.commitSha) || !validTokenShape(input.installationToken)) {
       throw invalid()
     }
+    if (input.fetchRef !== undefined && !isPreviewFetchRef(input.fetchRef)) throw invalid()
     let source = input.source
     if (source === undefined) {
       if (!isValidGitHubOwner(input.owner) || !isValidGitHubRepositoryName(input.repo)) {
@@ -275,7 +281,15 @@ export class GitCloner {
     )
     await this.runGit(
       'fetch',
-      ['-C', input.destination, 'fetch', '--depth=1', '--no-tags', 'origin', input.commitSha],
+      [
+        '-C',
+        input.destination,
+        'fetch',
+        '--depth=1',
+        '--no-tags',
+        'origin',
+        input.fetchRef ?? input.commitSha,
+      ],
       authEnv,
       step,
       input.signal,
@@ -327,4 +341,18 @@ export class GitCloner {
       )
     }
   }
+}
+
+/**
+ * The only non-sha refs a clone may fetch: the provider-maintained head ref of
+ * a pull request (GitHub/Gitea) or merge request (GitLab).
+ *
+ * @param {unknown} value
+ * @returns {value is string}
+ */
+export function isPreviewFetchRef(value) {
+  return (
+    typeof value === 'string' &&
+    /^refs\/(?:pull|merge-requests)\/[1-9][0-9]{0,9}\/head$/.test(value)
+  )
 }

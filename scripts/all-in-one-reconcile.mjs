@@ -818,6 +818,15 @@ function validateRenderedGithubWebhook(rendered, input) {
       'GitHub webhook route render is not limited to the exact POST webhook path'
     )
   }
+  for (const provider of ['gitlab', 'gitea']) {
+    const forgeRule = `Host(\`${input.githubWebhookHost}\`) && PathRegexp(\`^/api/integrations/${provider}/webhook/gc[a-z0-9]{24}$\`) && Method(\`POST\`)`
+    if (!rendered.includes(forgeRule)) {
+      fail(
+        'E_RECONCILE_RENDER',
+        `${provider} webhook route render is not limited to the exact POST connection webhook path`
+      )
+    }
+  }
   for (const needle of [
     'service: plane-github-webhook',
     "url: 'http://plane:8787'",

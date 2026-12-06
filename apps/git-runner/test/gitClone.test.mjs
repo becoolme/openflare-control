@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { gitBaseEnvironment, GitCloner } from '../lib/gitClone.mjs'
+import { gitBaseEnvironment, GitCloner, isPreviewFetchRef } from '../lib/gitClone.mjs'
 import { isValidCommitSha, isValidGitHubOwner, isValidGitHubRepositoryName } from '../lib/job.mjs'
 import { stageCapture } from '../lib/stageLogs.mjs'
 import { Redactor } from '../lib/redaction.mjs'
@@ -254,4 +254,60 @@ test('retains command-specific clone output and masks ephemeral Git authenticati
     /git fetch exited/
   )
   assert.equal(capture['git-fetch'].stderr, 'denied [redacted]')
+})
+
+/** @param {ReturnType<typeof fakeGitRunner>} runner @param {unknown} fetchRef */
+async function cloneRef(runner, fetchRef) {
+  const cloner = new GitCloner({
+    processRunner: runner,
+    timeoutMs: 1000,
+    redactor: new Redactor(),
+    readFileImpl: async () => '[core]\n\trepositoryformatversion = 0\n',
+  })
+  await cloner.cloneExactCommit({
+    owner: 'octo-org',
+    repo: 'worker-repo',
+    commitSha: testCommitSha,
+    destination: '/tmp/job/repo',
+    homeDir: '/tmp/job/home',
+    installationToken: testInstallationToken,
+    fetchRef: /** @type {string} */ (fetchRef),
+    hostEnv: { PATH: '/usr/bin:/bin' },
+  })
+}
+
+test('preview clones fetch the PR head ref and still verify the exact commit', async () => {
+  const runner = fakeGitRunner()
+  await cloneRef(runner, 'refs/pull/12/head')
+  const fetchCall = runner.calls.find((call) => call.args.includes('fetch'))
+  assert.deepEqual(fetchCall?.args.slice(-2), ['origin', 'refs/pull/12/head'])
+  assert.ok(runner.calls.some((call) => call.args.includes('rev-parse')))
+
+  await cloneRef(fakeGitRunner(), 'refs/merge-requests/4/head')
+  await assert.rejects(
+    cloneRef(fakeGitRunner({ revParse: 'b'.repeat(40) }), 'refs/pull/12/head'),
+    (error) => error instanceof Error && 'code' in error && error.code === 'GIT_COMMIT_MISMATCH'
+  )
+})
+
+test('only provider PR head refs may replace the exact-sha fetch', async () => {
+  for (const ref of [
+    'refs/heads/main',
+    'refs/pull/12/merge',
+    'refs/pull/0/head',
+    'refs/pull/12/head:refs/heads/x',
+    '--upload-pack=evil',
+    '+refs/pull/12/head',
+    'refs/pull/12/head\n',
+  ]) {
+    const runner = fakeGitRunner()
+    await assert.rejects(
+      cloneRef(runner, ref),
+      (error) =>
+        error instanceof Error && 'code' in error && error.code === 'GIT_CLONE_INPUT_INVALID'
+    )
+    assert.equal(runner.calls.length, 0, ref)
+  }
+  assert.equal(isPreviewFetchRef('refs/pull/12/head'), true)
+  assert.equal(isPreviewFetchRef('refs/merge-requests/12/head'), true)
 })

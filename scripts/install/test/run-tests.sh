@@ -2474,6 +2474,10 @@ test_github_webhook_route_rendering_and_disable_cleanup() {
   [[ -f $route_file ]] || { test_fail 'enabled webhook route was not rendered'; return 1; }
   grep -Fq 'Host(`ghooks.example.com`) && Path(`/api/integrations/github/webhook`) && Method(`POST`)' "$route_file" || {
     test_fail 'webhook route is not exact-host/exact-path/POST-only'; return 1; }
+  grep -Fq 'Host(`ghooks.example.com`) && PathRegexp(`^/api/integrations/gitlab/webhook/gc[a-z0-9]{24}$`) && Method(`POST`)' "$route_file" || {
+    test_fail 'gitlab webhook route is not exact-host/connection-path/POST-only'; return 1; }
+  grep -Fq 'Host(`ghooks.example.com`) && PathRegexp(`^/api/integrations/gitea/webhook/gc[a-z0-9]{24}$`) && Method(`POST`)' "$route_file" || {
+    test_fail 'gitea webhook route is not exact-host/connection-path/POST-only'; return 1; }
   grep -Fq '/api/v1' "$route_file" && {
     test_fail 'webhook route exposes the management API path'; return 1; }
   grep -Fq 'PathPrefix(' "$route_file" && {

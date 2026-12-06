@@ -1662,3 +1662,93 @@ select t.team_id,r.sampled_at,r.cell_id,s.cpu_ms from plane_cell_metrics r
 cross join lateral plane_usage_report_cpu(r.payload) s
 join plane_teams t on t.team_id=s.team_id and r.sampled_at>=t.created_at
 order by t.team_id,r.sampled_at,r.cell_id on conflict do nothing;
+
+-- PR preview deployments (docs/previews.md). Settings are per repository
+-- binding and opt-in: a binding without a row (or with enabled=false) never
+-- builds a pull request. Preview-only environment values are sealed with the
+-- plane secrets cipher and are the ONLY runtime values a preview receives;
+-- the production Worker's vars and secrets are never copied.
+create table if not exists plane_git_preview_settings (
+  binding_id text primary key references plane_git_repositories(binding_id) on delete cascade,
+  enabled boolean not null default false,
+  ttl_seconds integer not null default 604800 check (ttl_seconds between 3600 and 7776000),
+  approval_label text check (
+    approval_label is null or (length(approval_label) between 1 and 100)
+  ),
+  access_mode text not null default 'TOKEN' check (access_mode in ('TOKEN','PUBLIC')),
+  allow_resource_bindings boolean not null default false,
+  environment text check (environment is null or environment like 'enc:v1:%'),
+  updated_at timestamptz not null default now()
+);
+
+alter table plane_team_quotas
+  add column if not exists previews_max integer not null default 10 check (previews_max >= 0);
+
+-- One row per pull request preview lifetime. Terminal rows (CLOSED, EXPIRED,
+-- DELETED, ORPHANED) are kept for history; at most one live row exists per
+-- (binding, pull request). The preview Worker and its hostname are removed at
+-- teardown, so neither is a foreign key here.
+create table if not exists plane_git_previews (
+  preview_id text primary key check (preview_id ~ '^[a-z0-9]{26}$'),
+  binding_id text references plane_git_repositories(binding_id) on delete set null,
+  base_worker_id text not null,
+  team_id text not null,
+  cell_id text not null,
+  provider text not null check (provider ~ '^[a-z][a-z0-9-]{1,31}$'),
+  pr_number integer not null check (pr_number > 0),
+  is_fork boolean not null,
+  head_branch text check (head_branch is null or length(head_branch) <= 255),
+  head_sha text not null check (head_sha ~ '^[0-9a-f]{40}$'),
+  approved_sha text check (approved_sha is null or approved_sha ~ '^[0-9a-f]{40}$'),
+  worker_id text not null,
+  worker_name text not null check (worker_name ~ '^pr-[0-9]+--[a-z0-9-]+$'),
+  hostname text not null,
+  access_mode text not null check (access_mode in ('TOKEN','PUBLIC')),
+  access_token text check (access_token is null or access_token like 'enc:v1:%'),
+  access_token_sha256 text check (
+    access_token_sha256 is null or access_token_sha256 ~ '^[0-9a-f]{64}$'
+  ),
+  status text not null check (status in (
+    'AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','TEARDOWN_PENDING',
+    'CLOSED','EXPIRED','DELETED','ORPHANED'
+  )),
+  status_reason text check (status_reason is null or length(status_reason) <= 512),
+  teardown_status text check (teardown_status is null or teardown_status in ('CLOSED','EXPIRED','DELETED','ORPHANED')),
+  last_deployment_id text,
+  worker_created boolean not null default false,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  closed_at timestamptz,
+  check ((access_mode = 'TOKEN') = (access_token_sha256 is not null))
+);
+create unique index if not exists plane_git_previews_live
+  on plane_git_previews (binding_id, pr_number)
+  where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','TEARDOWN_PENDING');
+create unique index if not exists plane_git_previews_live_worker
+  on plane_git_previews (worker_id)
+  where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','TEARDOWN_PENDING');
+create index if not exists plane_git_previews_team
+  on plane_git_previews (team_id, status);
+create index if not exists plane_git_previews_sweep
+  on plane_git_previews (expires_at)
+  where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','TEARDOWN_PENDING');
+
+-- Webhook receipt outcomes gain the preview lifecycle results. The original
+-- inline check is replaced once by a named one (no rescan on later boots).
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_webhook_deliveries_outcome_v2'
+  ) then
+    alter table plane_git_webhook_deliveries
+      drop constraint if exists plane_git_webhook_deliveries_outcome_check;
+    alter table plane_git_webhook_deliveries
+      add constraint plane_git_webhook_deliveries_outcome_v2 check (outcome in (
+        'RECEIVED','ENQUEUED','DEDUPLICATED','IGNORED_EVENT','IGNORED_REF',
+        'IGNORED_DELETION','IGNORED_REPOSITORY','IGNORED_BRANCH',
+        'PREVIEW_ENQUEUED','PREVIEW_DEDUPLICATED','PREVIEW_AWAITING_APPROVAL',
+        'PREVIEW_BLOCKED','PREVIEW_CLOSED','PREVIEW_IGNORED'
+      ));
+  end if;
+end $$;

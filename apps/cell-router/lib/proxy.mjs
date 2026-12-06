@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 import net from 'node:net'
 
@@ -95,7 +96,7 @@ function writeError(res, status, message) {
 }
 
 /**
- * @param {(host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number } }} resolve
+ * @param {(host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, tokenSha256?: string }} resolve
  * @param {string | string[] | undefined} hostHeader
  * @param {Parameters<typeof writeError>[0]} res
  */
@@ -114,6 +115,10 @@ function resolveOrError(resolve, hostHeader, res) {
     )
     return null
   }
+  if (resolution.kind === 'denied') {
+    writeError(res, 404, 'cell-router: preview not found\n')
+    return null
+  }
   if (resolution.kind === 'no-fallback') {
     writeError(res, 503, 'cell-router: no route and no fallback cell endpoint available\n')
     return null
@@ -121,12 +126,95 @@ function resolveOrError(resolve, hostHeader, res) {
   return resolution
 }
 
+/** Query parameter, cookie and header carrying a protected preview's token. */
+export const PREVIEW_TOKEN_PARAM = 'openflare_preview_token'
+const PREVIEW_TOKEN_HEADER = 'x-openflare-preview-token'
+const PREVIEW_COOKIE_MAX_AGE = 7 * 24 * 60 * 60
+
+/** @param {string} token @param {string} expectedSha256 */
+function tokenMatches(token, expectedSha256) {
+  if (!token || token.length > 256) return false
+  const actual = createHash('sha256').update(token).digest()
+  const expected = Buffer.from(expectedSha256, 'hex')
+  return expected.length === actual.length && timingSafeEqual(actual, expected)
+}
+
+/** @param {string | string[] | undefined} header @returns {string[]} */
+function cookieParts(header) {
+  const raw = Array.isArray(header) ? header.join('; ') : (header ?? '')
+  return raw
+    .split(';')
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
+/**
+ * Access gate for token-protected preview routes. Returns null when the
+ * request may be proxied (after removing the token from what the Worker
+ * sees), or a finished response otherwise:
+ * - `?openflare_preview_token=<t>` with a valid token sets an HttpOnly cookie
+ *   and redirects to the same URL without the parameter, so the token does
+ *   not stay in the address bar, history or upstream logs;
+ * - a valid cookie or `x-openflare-preview-token` header passes;
+ * - anything else is a 401 that never reaches the cell.
+ * @param {{ url?: string, headers: Record<string, string | string[] | undefined> }} req
+ * @param {string} tokenSha256
+ * @returns {{ status: number, headers: Record<string, string>, body: string } | null}
+ */
+export function previewAccess(req, tokenSha256) {
+  const url = new URL(req.url ?? '/', 'http://preview.invalid')
+  const queryToken = url.searchParams.get(PREVIEW_TOKEN_PARAM)
+  if (queryToken !== null) {
+    if (!tokenMatches(queryToken, tokenSha256)) {
+      return { status: 401, headers: {}, body: 'cell-router: invalid preview token\n' }
+    }
+    url.searchParams.delete(PREVIEW_TOKEN_PARAM)
+    return {
+      status: 302,
+      headers: {
+        location: url.pathname + url.search,
+        'set-cookie': `${PREVIEW_TOKEN_PARAM}=${encodeURIComponent(queryToken)}; Path=/; Max-Age=${PREVIEW_COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Lax`,
+      },
+      body: '',
+    }
+  }
+  const header = req.headers[PREVIEW_TOKEN_HEADER]
+  const headerToken = Array.isArray(header) ? header[0] : header
+  let allowed = typeof headerToken === 'string' && tokenMatches(headerToken, tokenSha256)
+  const kept = []
+  for (const part of cookieParts(req.headers.cookie)) {
+    const eq = part.indexOf('=')
+    if (eq > 0 && part.slice(0, eq) === PREVIEW_TOKEN_PARAM) {
+      let value = part.slice(eq + 1)
+      try {
+        value = decodeURIComponent(value)
+      } catch {
+        // keep the raw value; it simply will not match
+      }
+      if (tokenMatches(value, tokenSha256)) allowed = true
+      continue
+    }
+    kept.push(part)
+  }
+  if (!allowed) {
+    return {
+      status: 401,
+      headers: {},
+      body: `cell-router: this preview is protected; open the preview link that includes ${PREVIEW_TOKEN_PARAM}\n`,
+    }
+  }
+  delete req.headers[PREVIEW_TOKEN_HEADER]
+  if (kept.length) req.headers.cookie = kept.join('; ')
+  else delete req.headers.cookie
+  return null
+}
+
 /**
  * Create the HTTP request handler. `resolve(host)` implements
  * routeIndex.resolveUpstream for the incumbent table.
  */
 /**
- * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number } }, idleTimeoutMs: number }} opts
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, tokenSha256?: string }, idleTimeoutMs: number }} opts
  */
 export function createHttpHandler({ resolve, idleTimeoutMs }) {
   /**
@@ -136,6 +224,19 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
   return (req, res) => {
     const resolution = resolveOrError(resolve, req.headers.host, res)
     if (!resolution) return
+    if (resolution.tokenSha256) {
+      const denied = previewAccess(req, resolution.tokenSha256)
+      if (denied) {
+        res.writeHead(denied.status, {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'no-store',
+          ...denied.headers,
+        })
+        res.end(denied.body)
+        req.resume()
+        return
+      }
+    }
     const { host, port } = /** @type {{ host: string, port: number }} */ (resolution.endpoint)
 
     const upstream = http.request(
@@ -179,7 +280,7 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
  * idle WS is a legitimate state for hibernated workers.
  */
 /**
- * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number } } }} opts
+ * @param {{ resolve: (host: string) => { kind: string, cellId?: string, endpoint?: { host: string, port: number }, tokenSha256?: string } }} opts
  */
 export function createUpgradeHandler({ resolve }) {
   /**
@@ -191,6 +292,12 @@ export function createUpgradeHandler({ resolve }) {
     const hostHeader = req.headers.host
     const host = hostKeyOf(hostHeader)
     const resolution = host ? resolve(host) : { kind: 'no-fallback' }
+    if (resolution.tokenSha256 && previewAccess(req, resolution.tokenSha256)) {
+      socket.end(
+        'HTTP/1.1 401 Unauthorized\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\ncell-router: this preview is protected\n'
+      )
+      return
+    }
     if (resolution.kind !== 'routed' && resolution.kind !== 'fallback') {
       // There is no status channel in an upgrade once the socket is ours;
       // answer with a plain HTTP error and close. end(), never write() +

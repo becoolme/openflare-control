@@ -8,7 +8,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/teams', async (c) => {
     const list = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max,
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max,
               (select count(*)::int from plane_workers w where w.team_id=t.team_id) as workers
          from plane_teams t left join plane_team_quotas q using (team_id)
         order by t.team_id`
@@ -53,7 +53,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     }
     const [team] = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max
          from plane_teams t left join plane_team_quotas q using (team_id)
         where t.team_id=$1`,
       [body.teamId]
@@ -65,7 +65,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/teams/:teamId', async (c) => {
     const [team] = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max,
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max,
               (select count(*)::int from plane_workers w where w.team_id=t.team_id) as workers
          from plane_teams t left join plane_team_quotas q using (team_id)
         where t.team_id=$1`,
@@ -89,6 +89,8 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
               requestsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
               cpuMsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
               workersMax: z.number().int().min(0).max(2_147_483_647).optional(),
+              /** Concurrent pull request previews (live preview Workers) per team. */
+              previewsMax: z.number().int().min(0).max(10_000).optional(),
             })
             .strict()
             .optional(),
@@ -108,17 +110,19 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       if (upd.rowCount === 0) throw new OfControlError(404, 'Team not found')
       if (body.quotas) {
         await client.query(
-          `insert into plane_team_quotas (team_id, requests_month, cpu_ms_month, workers_max)
-           values ($1, coalesce($2::bigint,100000000), coalesce($3::bigint,3600000000), coalesce($4::integer,100))
+          `insert into plane_team_quotas (team_id, requests_month, cpu_ms_month, workers_max, previews_max)
+           values ($1, coalesce($2::bigint,100000000), coalesce($3::bigint,3600000000), coalesce($4::integer,100), coalesce($5::integer,10))
            on conflict (team_id) do update set
              requests_month=coalesce($2, plane_team_quotas.requests_month),
              cpu_ms_month=coalesce($3, plane_team_quotas.cpu_ms_month),
-             workers_max=coalesce($4, plane_team_quotas.workers_max)`,
+             workers_max=coalesce($4, plane_team_quotas.workers_max),
+             previews_max=coalesce($5, plane_team_quotas.previews_max)`,
           [
             id,
             body.quotas.requestsMonth ?? null,
             body.quotas.cpuMsMonth ?? null,
             body.quotas.workersMax ?? null,
+            body.quotas.previewsMax ?? null,
           ]
         )
       }
@@ -131,7 +135,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     }
     const [team] = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max
          from plane_teams t left join plane_team_quotas q using (team_id)
         where t.team_id=$1`,
       [id]

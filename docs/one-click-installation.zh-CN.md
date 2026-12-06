@@ -1257,6 +1257,9 @@ hooks.example.com
 
 ```yaml
 rule: 'Host(`hooks.example.com`) && Path(`/api/integrations/github/webhook`) && Method(`POST`)'
+# GitLab / Gitea 自托管连接：每个 connection 一个 path，用锚定正则固定 connection id 形状
+rule: 'Host(`hooks.example.com`) && PathRegexp(`^/api/integrations/gitlab/webhook/gc[a-z0-9]{24}$`) && Method(`POST`)'
+rule: 'Host(`hooks.example.com`) && PathRegexp(`^/api/integrations/gitea/webhook/gc[a-z0-9]{24}$`) && Method(`POST`)'
 ```
 
 要求：

@@ -240,9 +240,14 @@ describe('Gitea provider', () => {
     expect(pr.pullRequest).toEqual({
       number: 9,
       action: 'opened',
+      kind: 'upsert',
       headBranch: 'feat',
       headCommitSha: sha('d'),
       baseBranch: 'main',
+      merged: false,
+      isFork: true,
+      labels: [],
+      addedLabels: [],
     })
     for (const bad of [
       { ...giteaPush, after: 'x' },
@@ -324,5 +329,83 @@ describe('forge base URL validation', () => {
     expect(isBlockedForgeHost('::1.2.3.4')).toBe(false)
     expect(isBlockedForgeHost('[2001:db8::1]')).toBe(false)
     expect(isBlockedForgeHost('[ff02::1]')).toBe(true)
+  })
+})
+
+describe('forge pull/merge request preview facts', () => {
+  const gitlab = getGitProvider('gitlab')
+  const gitea = getGitProvider('gitea')
+  const mr = (attributes: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    gitlab.parseWebhookEvent(
+      delivery(
+        {
+          ...gitlabMergeRequest,
+          ...extra,
+          object_attributes: {
+            ...gitlabMergeRequest.object_attributes,
+            source_project_id: 5,
+            target_project_id: 5,
+            ...attributes,
+          },
+        },
+        gitlabHeaders('t', 'Merge Request Hook')
+      )
+    ).pullRequest
+
+  it('maps GitLab merge request actions, pushes and label changes', () => {
+    expect(mr({})).toMatchObject({ kind: 'upsert', isFork: false })
+    expect(mr({ action: 'reopen' })?.kind).toBe('upsert')
+    expect(mr({ action: 'update', oldrev: sha('a') })?.kind).toBe('upsert')
+    expect(mr({ action: 'update' })?.kind).toBe('other')
+    expect(mr({ action: 'close' })?.kind).toBe('close')
+    expect(mr({ action: 'merge' })).toMatchObject({ kind: 'close', merged: true })
+    expect(
+      mr(
+        { action: 'update' },
+        {
+          changes: {
+            labels: {
+              previous: [{ title: 'bug' }],
+              current: [{ title: 'bug' }, { title: 'preview' }],
+            },
+          },
+        }
+      )
+    ).toMatchObject({ kind: 'label', addedLabels: ['preview'] })
+    expect(mr({ source_project_id: 9 })?.isFork).toBe(true)
+    expect(mr({ source_project_id: undefined })?.isFork).toBe(true)
+  })
+
+  const giteaPr = (action: string, pr: Record<string, unknown> = {}, event = 'pull_request') =>
+    gitea.parseWebhookEvent(
+      giteaSigned(
+        's',
+        {
+          action,
+          number: 4,
+          pull_request: {
+            head: { ref: 'feat', sha: sha('d'), repo: { id: 1 } },
+            base: { ref: 'main', repo: { id: 1 } },
+            labels: [{ name: 'preview' }],
+            ...pr,
+          },
+          repository: { full_name: 'acme/site' },
+          sender: { login: 'jsmith' },
+        },
+        event
+      )
+    ).pullRequest
+
+  it('maps Gitea pull request actions, forks and label updates', () => {
+    expect(giteaPr('opened')).toMatchObject({ kind: 'upsert', isFork: false })
+    expect(giteaPr('synchronized')?.kind).toBe('upsert')
+    expect(giteaPr('closed', { merged: true })).toMatchObject({ kind: 'close', merged: true })
+    expect(giteaPr('edited')?.kind).toBe('other')
+    expect(giteaPr('label_updated')).toMatchObject({ kind: 'label', addedLabels: ['preview'] })
+    expect(giteaPr('label_updated', {}, 'pull_request_label')?.kind).toBe('label')
+    expect(
+      giteaPr('opened', { head: { ref: 'feat', sha: sha('d'), repo: { id: 2 } } })?.isFork
+    ).toBe(true)
+    expect(giteaPr('opened', { head: { ref: 'feat', sha: sha('d') } })?.isFork).toBe(true)
   })
 })

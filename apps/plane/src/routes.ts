@@ -22,6 +22,7 @@ import { containerStatusPushSchema, storeContainerStatus } from './containerStat
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
+import { createPreviewHandler, PREVIEW_LIVE_SQL, teardownPreviews } from './gitPreviews.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
 import { createMcpApp } from './mcp/server.js'
@@ -127,6 +128,9 @@ export interface AppDeps {
       hostname — a fresh worker is browsable with zero extra steps. */
   resolveHostnameTxt?: (name: string) => Promise<string[][]>
   defaultWorkerDomain?: string
+  /** Zone pull request previews are served under (`pr-<n>--<worker>.<zone>`).
+      Defaults to `defaultWorkerDomain`; undefined disables preview creation. */
+  previewDomain?: string
   /** Replacement reserved-label set. Undefined uses the secure default set. */
   reservedWorkerLabels?: readonly string[]
   /** Optional content-addressed asset store (shared with the cell provider). */
@@ -532,11 +536,15 @@ export function createApp(deps: AppDeps): Hono {
       ),
       deps.pool.query(
         `select h.hostname, h.worker_id, h.container_id,
-                coalesce(w.cluster_id, ct.cluster_id) as cell_id
+                coalesce(w.cluster_id, ct.cluster_id) as cell_id,
+                pv.access_token_sha256 as preview_token_sha256
            from plane_hostnames h
            left join plane_workers w on w.id=h.worker_id
            left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
            join plane_cells c on c.cell_id=coalesce(w.cluster_id, ct.cluster_id)
+           left join plane_git_previews pv
+             on pv.worker_id=h.worker_id and pv.access_mode='TOKEN'
+            and pv.status in ${PREVIEW_LIVE_SQL}
           where (w.id is not null or ct.container_id is not null)
             and h.status='VERIFIED' and h.route_enabled
           order by h.hostname`
@@ -553,6 +561,11 @@ export function createApp(deps: AppDeps): Hono {
       ...(r.worker_id
         ? { workerId: r.worker_id as string }
         : { containerId: r.container_id as string }),
+      // Protected previews: the edge serves the route only to a request that
+      // presents the preview token (hash compared at the edge).
+      ...(r.preview_token_sha256
+        ? { access: { mode: 'token', tokenSha256: r.preview_token_sha256 as string } }
+        : {}),
     }))
     const version = createHash('sha256')
       .update(JSON.stringify({ cells, routes }))
@@ -573,16 +586,31 @@ export function createApp(deps: AppDeps): Hono {
   // Fixed-path GitHub webhook ingress. This is deliberately separate from the
   // bearer-authenticated management API; the edge proxy is expected to expose
   // only this exact path on hooks.<base-domain> when gitdeploy is enabled.
+  const previewDomain = deps.previewDomain ?? deps.defaultWorkerDomain
+  const previews = {
+    handler: createPreviewHandler({
+      ...(previewDomain ? { previewDomain } : {}),
+      ...(deps.reservedWorkerLabels ? { reservedWorkerLabels: deps.reservedWorkerLabels } : {}),
+      secrets: deps.secrets,
+    }),
+    teardown: (ids: string[]) =>
+      teardownPreviews({ pool: deps.pool, signing: deps.signing ?? null }, ids),
+  }
   registerGitHubWebhook(app, {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
+    previews,
   })
   // Self-hosted forges: one route per provider, keyed by connection id. The
-  // edge proxy does not expose these paths yet (see docs); operators must
-  // route them to the plane themselves.
+  // all-in-one Traefik template exposes these exact POST paths on the same
+  // hooks.<base-domain> host as the GitHub webhook.
   for (const provider of listGitProviders()) {
     if (provider.connectionBased) {
-      registerGitConnectionWebhook(app, provider, { pool: deps.pool, secrets: deps.secrets })
+      registerGitConnectionWebhook(app, provider, {
+        pool: deps.pool,
+        secrets: deps.secrets,
+        previews,
+      })
     }
   }
 

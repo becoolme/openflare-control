@@ -35,6 +35,9 @@ export interface AdminDeps {
       hostname — a fresh worker is browsable with zero extra steps. */
   resolveHostnameTxt?: (name: string) => Promise<string[][]>
   defaultWorkerDomain?: string
+  /** Zone pull request previews are served under (`pr-<n>--<worker>.<zone>`).
+      Defaults to `defaultWorkerDomain`; undefined disables preview creation. */
+  previewDomain?: string
   /** Replacement reserved-label set. Undefined uses the secure default set. */
   reservedWorkerLabels?: readonly string[]
   assetStore?: import('../assetStore.js').AssetStore
@@ -288,6 +291,9 @@ export const mapTeam = (r: Row) => ({
           requestsMonth: r.requests_month == null ? null : n(r.requests_month),
           cpuMsMonth: r.cpu_ms_month == null ? null : n(r.cpu_ms_month),
           workersMax: r.workers_max == null ? null : n(r.workers_max),
+          ...(r.previews_max === undefined
+            ? {}
+            : { previewsMax: r.previews_max == null ? null : n(r.previews_max) }),
         },
       }),
 })

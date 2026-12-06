@@ -4,7 +4,7 @@ import { UnimplementedArtifactPipeline } from '../lib/artifactPipeline.mjs'
 import { RunnerError } from '../lib/errors.mjs'
 import { Redactor } from '../lib/redaction.mjs'
 import { GitProviderRegistry } from '../lib/providers/index.mjs'
-import { GitRunnerService } from '../lib/runner.mjs'
+import { GitRunnerService, previewOfJob } from '../lib/runner.mjs'
 import {
   memoryLogger,
   sha256Hex,
@@ -521,4 +521,75 @@ test('the default registry routes legacy jobs without a provider field to GitHub
   )
   const source = /** @type {Record<string, unknown>} */ (fixture.cloneCalls[0]?.source)
   assert.equal(source.remote, 'https://github.com/octo-org/worker-repo.git')
+})
+
+const previewJob = (overrides = {}) =>
+  testJob({
+    branch: 'feature-x',
+    ref: 'refs/pull/7/head',
+    metadata: {
+      trigger: 'PULL_REQUEST',
+      preview: {
+        previewId: 'pv0123456789abcdefghijklmn',
+        prNumber: 7,
+        hostname: 'pr-7--demo-worker.preview.example.test',
+        url: 'https://pr-7--demo-worker.preview.example.test/',
+      },
+    },
+    ...overrides,
+  })
+
+test('preview jobs fetch the pull request head ref and report under the preview context', async () => {
+  const plane = planeMock({ claim: previewJob() })
+  const fixture = serviceFixture({ plane })
+  const result = await fixture.service.runOnce()
+  assert.equal(result.outcome, 'succeeded')
+  assert.equal(fixture.cloneCalls[0]?.fetchRef, 'refs/pull/7/head')
+  assert.equal(fixture.cloneCalls[0]?.commitSha, testCommitSha)
+  const statuses = fixture.github.calls
+    .filter((call) => call.type === 'status')
+    .map((call) => /** @type {Record<string, unknown>} */ (call.input))
+  assert.deepEqual(
+    statuses.map((input) => [input.state, input.context]),
+    [
+      ['pending', 'openflare/preview'],
+      ['success', 'openflare/preview'],
+    ]
+  )
+  // The pending status links to the console; success links to the preview.
+  assert.equal(statuses[0]?.targetUrl, 'https://console.example.test/workers/demo-worker')
+  assert.equal(statuses[1]?.targetUrl, 'https://pr-7--demo-worker.preview.example.test/')
+})
+
+test('branch jobs keep the exact-sha fetch and the git-deploy status context', async () => {
+  const fixture = serviceFixture({ plane: planeMock({ claim: testJob() }) })
+  await fixture.service.runOnce()
+  assert.equal(fixture.cloneCalls[0]?.fetchRef, undefined)
+  const contexts = fixture.github.calls
+    .filter((call) => call.type === 'status')
+    .map((call) => /** @type {Record<string, unknown>} */ (call.input).context)
+  assert.deepEqual(contexts, ['openflare/git-deploy', 'openflare/git-deploy'])
+})
+
+test('previewOfJob only trusts a PR head ref and an https preview URL', () => {
+  assert.equal(previewOfJob(testJob()), null)
+  assert.equal(previewOfJob(previewJob({ ref: 'refs/heads/main' })), null)
+  assert.equal(previewOfJob(previewJob({ ref: 'refs/pull/7/merge' })), null)
+  assert.equal(previewOfJob(previewJob({ metadata: { trigger: 'PUSH' } })), null)
+  assert.deepEqual(previewOfJob(previewJob({ ref: 'refs/merge-requests/3/head' })), {
+    fetchRef: 'refs/merge-requests/3/head',
+    url: 'https://pr-7--demo-worker.preview.example.test/',
+  })
+  for (const url of [
+    'http://pr-7.example.test/',
+    'javascript:alert(1)',
+    'https://u:p@x.test/',
+    42,
+  ]) {
+    assert.equal(
+      previewOfJob(previewJob({ metadata: { preview: { url } } }))?.url,
+      null,
+      String(url)
+    )
+  }
 })
