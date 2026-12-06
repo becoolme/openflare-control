@@ -1051,7 +1051,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
   }
   /** env-gated unconditional dump: TT_DIAG=1 prints the timing geometry of
    *  passing runs too (op insert times vs test interaction times). */
-  function ttTrace(id: string, page: Page, timings: [string, number][]) {
+  function ttTrace(id: string, timings: [string, number][]) {
     if (!process.env.TT_DIAG) return
     const timings0 = timings[0]?.[1] ?? Date.now()
     const rel = (ms: number) => `t+${Math.round(ms - timings0)}ms`
@@ -1076,7 +1076,6 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
         )
       })
       .catch(() => undefined)
-    void page
   }
   /** lsn N of the fake timeline as a UTC datetime-local input value */
   const ttInputTime = (lsn: number) => new Date(ttTime(lsn)).toISOString().slice(0, 16)
@@ -1233,7 +1232,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     const preview = page.locator('[data-test=tt-preview-result]')
     await shown(preview.getByText('Dry run failed: no indexed commit at or before the target time'))
     timings.push(['failure-shown', Date.now()])
-    ttTrace(id, page, timings)
+    ttTrace(id, timings)
     expect(await page.getByRole('button', { name: 'Restore to this point…' }).count()).toBe(0)
     // the failure is in the history with its error, honestly terminal
     const history = page.locator('[data-test=tt-history]')
