@@ -141,7 +141,7 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
       delaySecs: m.delaySecs ?? 0,
     }))
     if (messages.some((m) => m.body.length / 2 > 128 * 1024)) {
-      throw new VrtControlError(400, 'Message body exceeds 128 KiB')
+      throw new OfControlError(400, 'Message body exceeds 128 KiB')
     }
     const totalBytes = messages.reduce((n, m) => n + m.body.length / 2, 0)
     if (totalBytes > 256 * 1024) {
