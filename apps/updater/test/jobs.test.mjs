@@ -191,3 +191,52 @@ test('pruneArtifacts never removes the active job', async () => {
   assert.ok(remaining.length <= 51)
   assert.ok(remaining.includes(`${active.id}.json`))
 })
+
+// B5 fault injection: the updater process dies at any point of any job kind.
+// On restart every non-terminal job resolves to INTERRUPTED with a reason and
+// a finish time, keeps the step it died in, blocks further mutating jobs until
+// acknowledged, and repeated restarts never rewrite that verdict.
+test('updater interrupted mid-job resolves every active job kind and step on restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-updater-jobs-'))
+  try {
+    const store = new JobStore(dir)
+    await store.init()
+    const cases = [
+      { kind: 'update', status: 'QUEUED', step: 'queued' },
+      { kind: 'update', status: 'RUNNING', step: 'backup' },
+      { kind: 'update', status: 'RUNNING', step: 'pull' },
+      { kind: 'update', status: 'RUNNING', step: 'migrate' },
+      { kind: 'update', status: 'RUNNING', step: 'rollback' },
+      { kind: 'edge-mode', status: 'RUNNING', step: 'reconcile' },
+      { kind: 'scale-zero', status: 'RUNNING', step: 'restart' },
+    ]
+    const ids = []
+    for (const [i, c] of cases.entries()) {
+      const job = await store.create('v1.2.3')
+      job.kind = c.kind
+      job.createdAt = `2025-02-0${i + 1}T00:00:00.000Z`
+      await store.transition(job, c.status, c.step)
+      ids.push(job.id)
+    }
+    // The process dies here; a new updater boots on the same volume.
+    const restarted = new JobStore(dir)
+    await restarted.init()
+    for (const [i, id] of ids.entries()) {
+      const job = await restarted.get(id)
+      const label = `${cases[i].kind}/${cases[i].step}`
+      assert.equal(job.status, 'INTERRUPTED', label)
+      assert.equal(job.step, cases[i].step, `${label}: the step it died in stays visible`)
+      assert.match(job.error, /updater restarted while the job was active/)
+      assert.ok(job.finishedAt, label)
+    }
+    assert.equal(await restarted.active(), null, 'nothing is left RUNNING')
+    assert.ok(await restarted.interruptedBlockingJob(), 'a half-applied train blocks new jobs')
+
+    const before = await restarted.get(ids[1])
+    const again = new JobStore(dir)
+    await again.init()
+    assert.deepEqual(await again.get(ids[1]), before, 'a second restart is a no-op')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
