@@ -1,0 +1,127 @@
+name: Release security gate
+
+# Release-only by design: the image and npm release workflows invoke this
+# reusable workflow before resolving or publishing any artifact. It deliberately has no pull-request or
+# manual trigger; ordinary development does not pay the cost of this matrix.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  static-invariants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # Static invariants: authentication middleware placement, scoped token
+      # boundaries, bounded ingress/egress, shell-free process execution,
+      # container isolation, SSRF pinning, path confinement, and streaming proxying.
+      - run: node scripts/release/security-static-gate.mjs
+      # Production dependency audit. Build-only console dependencies are
+      # devDependencies, so this lane is scoped to code that can actually ship
+      # in a runtime artifact instead of being drowned out by toolchain noise.
+      - run: pnpm audit --prod --audit-level=high
+
+  plane-authorization-matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: vrt
+          POSTGRES_PASSWORD: vrt
+          POSTGRES_DB: openflare_plane_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U vrt"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://vrt:vrt@127.0.0.1:5432/openflare_plane_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-plane build
+      # Focused negative/positive security matrix. These tests prove that:
+      # anonymous callers cannot use management or MCP surfaces; scoped API
+      # keys cannot widen through user-controlled path parameters; team
+      # members cannot cross team ownership; worker tokens cannot cross
+      # sibling workers; MCP execute preserves delegated API-key scopes;
+      # malformed/oversized OAuth and JSON-RPC inputs are rejected; and
+      # streaming bodies enforce size caps before memory allocation.
+      - run: >-
+          pnpm --filter openflare-plane exec vitest run
+          src/securityRelease.e2e.test.ts
+          src/authz.e2e.test.ts
+          src/apiKeys.e2e.test.ts
+          src/mcp.e2e.test.ts
+          src/mcp.unit.test.ts
+          src/readBody.test.ts
+          src/httpResponse.test.ts
+          src/opContracts.test.ts
+          src/imageResolver.test.ts
+          src/cliAuth.e2e.test.ts
+          src/hostnames.test.ts
+          src/gitDeployments.test.ts
+          src/gitDeployRunner.e2e.test.ts
+          src/meterIngest.e2e.test.ts
+          src/routes.test.ts
+          src/adminRoutes.test.ts
+          src/backup.e2e.test.ts
+          src/edgeMultiServer.e2e.test.ts
+
+  execution-and-proxy-isolation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # The git-runner lane pins the Dokploy/Coolify-shaped risks this project
+      # deliberately avoids: no host shell interpretation of repository input,
+      # no docker socket in untrusted builds, hard CPU/memory/pids/output
+      # bounds, artifact path confinement, no credential inheritance, and
+      # cancellation/timeouts that cannot orphan unbounded work.
+      - run: pnpm --filter openflare-git-runner test
+      # The updater lane pins the Docker-bearing control surface: fixed
+      # release operations only, token authentication, bounded JSON, digest
+      # evidence, no arbitrary shell/compose input, bounded subprocess output,
+      # and deadlines for wedged children.
+      - run: pnpm --filter openflare-updater test
+      # Backup artifacts contain the control-plane database and state. These
+      # tests pin archive naming, encryption, redaction, retention and exact
+      # artifact metadata so backup/restore cannot become a secret-leak or
+      # path-confusion channel.
+      - run: pnpm --filter openflare-backup-runner test
+      # Console server/proxy tests pin anonymous-access rejection, admin-token
+      # confinement, scoped bearer forwarding, CSRF headers for ambient auth,
+      # update-sidecar scoping, path normalization, and streaming proxying.
+      - run: >-
+          pnpm --filter openflare-console exec vitest run
+          test/server.test.ts
+          test/http-response.test.ts
+          test/proxy.test.ts
+          test/proxyPath.test.ts
+          test/updatePath.test.ts
+      # Compose/installer tests include the host-boundary contract: no
+      # operator-owned symlink overwrite, no accidental secret materialization,
+      # no docker-socket exposure to untrusted workloads, memory/health
+      # constraints, and fail-closed rendering.
+      - run: node --test scripts/test/all-in-one-compose.test.mjs scripts/test/all-in-one-reconcile.test.mjs scripts/test/image-pinning.test.mjs scripts/test/installer-release.test.mjs

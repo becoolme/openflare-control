@@ -113,6 +113,10 @@ maybe('backup module e2e', () => {
     expect(done.status).toBe(200)
 
     const list = await call('GET', '/api/v1/backups')
+    const single = await call('GET', `/api/v1/backups/${jobId}`)
+    expect(single.status).toBe(200)
+    expect(single.body.data.backup.id).toBe(jobId)
+    expect(single.body.data.backup.status).toBe('done')
     const row = list.body.data.backups.find((b: any) => b.id === jobId)
     expect(row.status).toBe('done')
     expect(row.artifactFile).toBe(file)

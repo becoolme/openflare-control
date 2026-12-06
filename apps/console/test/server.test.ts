@@ -32,7 +32,7 @@ describe('console proxy surface', () => {
 
   it('snapshots the control plane before forwarding an update start, failing closed', () => {
     expect(source).toContain('runPreUpgradeBackup')
-    expect(source).toContain('`${planeUrl}/api/v1/backups`')
+    expect(source).toContain('`${planeUrl}/api/v1/backups/${encodeURIComponent(data.id)}`')
     expect(source).toContain("kind: 'pre-upgrade'")
     expect(source).toContain('PRE_UPGRADE_BACKUP_FAILED')
     expect(source).toContain('409')

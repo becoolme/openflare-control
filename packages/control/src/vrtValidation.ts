@@ -19,6 +19,12 @@ export const VRT_MAX_COMPAT_FLAGS = 32
 /** Bound for one `{"type":"json"}` literal binding (typed `[vars]`,
  * `[version_metadata]`) — same order as Cloudflare's value bound. */
 export const VRT_MAX_JSON_BINDING_BYTES = 16 * 1024
+/** Cloudflare-compatible per-Worker environment budget: text vars, JSON
+ * vars and secrets share one namespace. The count prevents unbounded
+ * render-inputs fanout even when every individual request body is small. */
+export const VRT_MAX_WORKER_ENV_ENTRIES = 128
+/** Cloudflare-compatible byte bound for one text var or secret value. */
+export const VRT_MAX_WORKER_ENV_VALUE_BYTES = 5 * 1024
 export const VRT_MAX_IDENTIFIER_LEN = 128
 export const VRT_MAX_REF_LEN = 256
 export const VRT_MAX_WORKER_NAME_LEN = 63

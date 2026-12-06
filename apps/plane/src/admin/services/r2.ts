@@ -65,7 +65,7 @@ function r2CellPayload(
       const out: Record<string, unknown> = { key, bodyBase64 }
       if (typeof payload.contentType === 'string') out.contentType = payload.contentType
       if (payload.customMetadata !== undefined)
-        out.customMetadata = parse(z.record(z.string()), payload.customMetadata)
+        out.customMetadata = parse(z.record(z.string(), z.string()), payload.customMetadata)
       return out
     }
     case 'R2_DELETE': {
@@ -361,7 +361,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       z
         .object({
           kind: z.enum(R2_KINDS),
-          payload: z.record(z.unknown()).default({}),
+          payload: z.record(z.string(), z.unknown()).default({}),
           expiresAt: opExpiresAt,
         })
         .strict(),

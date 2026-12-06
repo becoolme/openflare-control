@@ -39,6 +39,8 @@ import {
   VRT_DEFAULT_QUOTAS,
   VRT_MAX_JSON_BINDING_BYTES,
   VRT_MAX_IDENTIFIER_LEN,
+  VRT_MAX_WORKER_ENV_ENTRIES,
+  VRT_MAX_WORKER_ENV_VALUE_BYTES,
   VrtControlError,
   missingCapabilities,
   serializeBinding,
@@ -103,12 +105,17 @@ export const versionBody = z
       .record(
         key,
         z.union([
-          z.string(),
+          z
+            .string()
+            .refine(
+              (value) => Buffer.byteLength(value, 'utf8') <= VRT_MAX_WORKER_ENV_VALUE_BYTES,
+              `value exceeds ${VRT_MAX_WORKER_ENV_VALUE_BYTES} UTF-8 bytes`
+            ),
           z.number().finite(),
           z.boolean(),
           z.null(),
           z.array(z.unknown()),
-          z.record(z.unknown()),
+          z.record(z.string(), z.unknown()),
         ])
       )
       .default({}),
@@ -966,10 +973,21 @@ export async function createVersionInTransaction(
   }
   for (const name of Object.keys(body.vars)) claimEnvName(name, 'var')
   if (body.versionMetadata) claimEnvName(body.versionMetadata, 'versionMetadata')
-  for (const secret of await qrows('select key from plane_secrets where worker_id=$1', [
+  const existingSecrets = await qrows('select key from plane_secrets where worker_id=$1', [
     workerId,
-  ])) {
+  ])
+  for (const secret of existingSecrets) {
     claimEnvName(String(secret.key), 'secret')
+  }
+  // Version activation replaces the worker text-var table wholesale. Validate
+  // the version's complete env namespace up front: text vars + JSON vars +
+  // persistent worker secrets share the same Cloudflare-compatible budget.
+  if (Object.keys(body.vars).length + existingSecrets.length > VRT_MAX_WORKER_ENV_ENTRIES) {
+    throw new VrtControlError(
+      409,
+      `Worker environment exceeds ${VRT_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
+      'VRT_WORKER_ENV_LIMIT'
+    )
   }
   for (const workflow of await qrows(
     'select binding from plane_workflows where worker_id=$1 and binding is not null',
@@ -1171,6 +1189,7 @@ export async function activateVersionInTransaction(
       version: ActivatableVersion
     ) => Promise<void>
     applyVersionVars?: (workerId: string, vars: Readonly<Record<string, string>>) => Promise<void>
+    workerSecretCount?: (workerId: string) => Promise<number>
   }
   if (referenceTx.assertVersionReferences) {
     await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
@@ -1180,6 +1199,23 @@ export async function activateVersionInTransaction(
   await tx.activateVersion(workerIdToActivate, version.versionId)
   if (typeof referenceTx.applyVersionVars !== 'function') {
     throw new VrtControlError(501, 'store does not support version vars')
+  }
+  if (typeof referenceTx.workerSecretCount !== 'function') {
+    throw new VrtControlError(501, 'store does not support worker env budgets')
+  }
+  // Secrets can be created after a candidate version was saved, and legacy
+  // versions can predate this budget. Re-validate at activation time because
+  // activation atomically replaces the worker's text vars.
+  const activationEnvEntries =
+    Object.keys(version.varValues ?? {}).length +
+    Object.keys(version.jsonVars ?? {}).length +
+    (await referenceTx.workerSecretCount(workerIdToActivate))
+  if (activationEnvEntries > VRT_MAX_WORKER_ENV_ENTRIES) {
+    throw new VrtControlError(
+      409,
+      `Worker environment exceeds ${VRT_MAX_WORKER_ENV_ENTRIES} vars/secrets`,
+      'VRT_WORKER_ENV_LIMIT'
+    )
   }
   await referenceTx.applyVersionVars(workerIdToActivate, version.varValues ?? {})
 }
@@ -2000,7 +2036,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
             ? { containers: templateContainers(template) }
             : {}),
         }
-      : parse(z.record(z.unknown()), input)
+      : parse(z.record(z.string(), z.unknown()), input)
     const tokenId = c.get('workerToken')?.id
     const member = c.get('member')
     const actor = member ? 'member:' + member.login : tokenId ? 'token:' + tokenId : undefined

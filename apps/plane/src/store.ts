@@ -1059,6 +1059,18 @@ class PlaneCellTx {
     }
   }
 
+  /** Reference-plane-only helper used to validate the complete env namespace
+   * at activation time. Secrets are persistent worker state and can change
+   * after a version was created, so creation-time validation alone is not
+   * sufficient for rollback/staged activation. */
+  async workerSecretCount(workerId: string): Promise<number> {
+    const [row] = await this.rows(
+      'select count(*) as count from plane_secrets where worker_id=$1',
+      [workerId]
+    )
+    return Number(row?.count ?? 0)
+  }
+
   /** Reference-plane-only: replace the worker's render-input vars with the
    * activated version's values inside the same cell transaction. Kept off
    * VrtCellTx so other store implementations are not forced to grow it. */
