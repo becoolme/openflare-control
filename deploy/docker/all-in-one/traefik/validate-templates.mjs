@@ -375,25 +375,40 @@ function validateService(service, expectedUrl) {
   assert.deepEqual(service?.loadBalancer?.servers, [{ url: expectedUrl }])
 }
 
-function validateGithubWebhookConfig(config, input) {
-  const host = input.githubWebhookHost ?? ''
-  assert.ok(host, 'GitHub webhook config requires an exact host')
-  const routers = config.http?.routers ?? {}
-  const services = config.http?.services ?? {}
-  assert.deepEqual(Object.keys(routers), ['github-webhook'])
-  assert.deepEqual(Object.keys(services), ['plane-github-webhook'])
+const FORGE_WEBHOOK_PROVIDERS = ['gitlab', 'gitea']
 
-  const router = routers['github-webhook']
-  assert.equal(
-    router.rule,
-    `Host(\`${host}\`) && Path(\`/api/integrations/github/webhook\`) && Method(\`POST\`)`
-  )
+function forgeWebhookRule(host, provider) {
+  return `Host(\`${host}\`) && PathRegexp(\`^/api/integrations/${provider}/webhook/gc[a-z0-9]{24}$\`) && Method(\`POST\`)`
+}
+
+function validateWebhookRouter(router, expectedRule) {
+  assert.equal(router?.rule, expectedRule)
   assert.equal(router.rule.includes('/api/v1'), false, 'management API must not be exposed')
   assert.equal(router.rule.includes('PathPrefix('), false, 'webhook route must not use a prefix')
   assert.deepEqual(router.entryPoints, ['websecure'])
   assert.equal(router.service, 'plane-github-webhook')
   assert.equal(router.tls?.certResolver, 'le')
   assert.equal(router.tls?.domains, undefined, 'webhook exact certificate is inferred from Host()')
+}
+
+function validateGithubWebhookConfig(config, input) {
+  const host = input.githubWebhookHost ?? ''
+  assert.ok(host, 'GitHub webhook config requires an exact host')
+  const routers = config.http?.routers ?? {}
+  const services = config.http?.services ?? {}
+  assert.deepEqual(Object.keys(routers), [
+    'github-webhook',
+    ...FORGE_WEBHOOK_PROVIDERS.map((provider) => `${provider}-webhook`),
+  ])
+  assert.deepEqual(Object.keys(services), ['plane-github-webhook'])
+
+  validateWebhookRouter(
+    routers['github-webhook'],
+    `Host(\`${host}\`) && Path(\`/api/integrations/github/webhook\`) && Method(\`POST\`)`
+  )
+  for (const provider of FORGE_WEBHOOK_PROVIDERS) {
+    validateWebhookRouter(routers[`${provider}-webhook`], forgeWebhookRule(host, provider))
+  }
   validateService(services['plane-github-webhook'], 'http://plane:8787')
 }
 

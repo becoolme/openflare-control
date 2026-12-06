@@ -576,8 +576,8 @@ export function createApp(deps: AppDeps): Hono {
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
   })
   // Self-hosted forges: one route per provider, keyed by connection id. The
-  // edge proxy does not expose these paths yet (see docs); operators must
-  // route them to the plane themselves.
+  // all-in-one Traefik template exposes these exact POST paths on the same
+  // hooks.<base-domain> host as the GitHub webhook.
   for (const provider of listGitProviders()) {
     if (provider.connectionBased) {
       registerGitConnectionWebhook(app, provider, { pool: deps.pool, secrets: deps.secrets })

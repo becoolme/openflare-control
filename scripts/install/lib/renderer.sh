@@ -538,6 +538,13 @@ render_github_webhook_configuration_or_die() {
   if ! grep -Fq "$expected_rule_fragment" "$tmp"; then
     die_input 'E_TEMPLATE_RENDER' 'GitHub webhook route render is not limited to the exact POST webhook path'
   fi
+  local forge_provider
+  for forge_provider in gitlab gitea; do
+    expected_rule_fragment="Host(\`$OPENFLARE_GITHUB_WEBHOOK_HOST\`) && PathRegexp(\`^/api/integrations/$forge_provider/webhook/gc[a-z0-9]{24}\$\`) && Method(\`POST\`)"
+    if ! grep -Fq "$expected_rule_fragment" "$tmp"; then
+      die_input 'E_TEMPLATE_RENDER' "$forge_provider webhook route render is not limited to the exact POST connection webhook path"
+    fi
+  done
   atomic_copy_file "$tmp" "$output" 0644
   log_verbose 'GitHub webhook route rendered'
 }

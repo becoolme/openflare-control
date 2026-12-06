@@ -561,6 +561,14 @@ test('enabled gitdeploy renders the exact webhook route atomically with the othe
     webhook,
     /rule: 'Host\(`hooks\.example\.com`\) && Path\(`\/api\/integrations\/github\/webhook`\) && Method\(`POST`\)'/
   )
+  for (const provider of ['gitlab', 'gitea']) {
+    assert.ok(
+      webhook.includes(
+        `rule: 'Host(\`hooks.example.com\`) && PathRegexp(\`^/api/integrations/${provider}/webhook/gc[a-z0-9]{24}$\`) && Method(\`POST\`)'`
+      ),
+      `${provider} webhook route is exact-host, connection-path, POST-only`
+    )
+  }
   assert.match(webhook, /service: plane-github-webhook/)
   assert.match(webhook, /url: 'http:\/\/plane:8787'/)
   assert.equal(webhook.includes('/api/v1'), false, 'webhook render must not expose the plane API')

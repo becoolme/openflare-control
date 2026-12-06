@@ -1,18 +1,32 @@
-# Optional GitHub webhook ingress for the one-click file-provider edge.
+# Optional git-provider webhook ingress for the one-click file-provider edge.
 #
 # The installer renders this file as github-webhook.yml inside
 # OPENFLARE_TRAEFIK_DYNAMIC_DIR only when OPENFLARE_ENABLE_GIT_DEPLOY=1.
-# When gitdeploy is disabled the generated file must be absent. The router is
+# When gitdeploy is disabled the generated file must be absent. The routers are
 # deliberately narrower than the plane-api router: exactly one host, exactly
-# one path, exactly one method. The plane management API is never published.
-#
-# This is ingress preparation only. End-to-end push deployment remains
-# fail-closed until git-runner and the isolated build service exist.
+# one method, and only the provider webhook paths. GitHub uses one exact path;
+# GitLab and Gitea use one path per self-hosted connection, pinned by an
+# anchored regexp to the connection id shape (gc + 24 lowercase alphanumerics).
+# The plane management API is never published.
 
 http:
   routers:
     github-webhook:
       rule: 'Host(`{{OPENFLARE_GITHUB_WEBHOOK_HOST}}`) && Path(`/api/integrations/github/webhook`) && Method(`POST`)'
+      entryPoints:
+        - websecure
+      service: plane-github-webhook
+      tls:
+        certResolver: le
+    gitlab-webhook:
+      rule: 'Host(`{{OPENFLARE_GITHUB_WEBHOOK_HOST}}`) && PathRegexp(`^/api/integrations/gitlab/webhook/gc[a-z0-9]{24}$`) && Method(`POST`)'
+      entryPoints:
+        - websecure
+      service: plane-github-webhook
+      tls:
+        certResolver: le
+    gitea-webhook:
+      rule: 'Host(`{{OPENFLARE_GITHUB_WEBHOOK_HOST}}`) && PathRegexp(`^/api/integrations/gitea/webhook/gc[a-z0-9]{24}$`) && Method(`POST`)'
       entryPoints:
         - websecure
       service: plane-github-webhook
