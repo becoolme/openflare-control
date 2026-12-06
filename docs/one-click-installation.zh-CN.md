@@ -1394,6 +1394,7 @@ artifact 至少包含：
 - 只挂载本次 job 的临时 workspace 和 artifact 输出目录；
 - 使用 per-job isolated Docker network，不加入 compose 的 backend/default service network；
 - 设置 CPU、memory、pids、timeout、log size 限制；
+- 以非 root 的数字 `uid:gid` 运行（`GIT_BUILDER_USER`，默认 `1000:1000`，即 builder 镜像的 `node` 用户），并带 `--cap-drop=ALL`、`--security-opt=no-new-privileges`、只读 rootfs；runner（root）在启动容器前用 `lchown`（不跟随 symlink）把本次 job 的 repo/artifact 目录交给该 uid，`HOME=/tmp` 是 mode 1777 的 tmpfs。`0:0` 只作为显式、不推荐的逃生门；
 - 默认**零外部出站**：`GIT_BUILDER_EGRESS=internal` 时 job network 是 Docker internal network（`docker network create --internal`），完全无外部出口，`pnpm install` 这类需要访问 registry 的命令在默认配置下会失败。唯一逃生门是 operator 显式配置 `bridge`（普通 bridge 出口，无按域名 allowlist）；
 - 结束后强制删除，workspace 清理或短期保留用于 debugging。
 

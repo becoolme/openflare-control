@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { WorkspaceManager } from '../lib/workspace.mjs'
+import { chownTree, WorkspaceManager } from '../lib/workspace.mjs'
 import { testDeploymentId } from './helpers.mjs'
 
 test('workspace creates private per-job repo/artifact/home directories and cleanup removes all content', async () => {
@@ -66,4 +66,29 @@ test('workspace root fails closed instead of chmodding a shared permissive direc
   await assert.rejects(() => manager.create(testDeploymentId), /mode 0700/)
   assert.equal((await stat(root)).mode & 0o777, 0o755, 'existing mode is left untouched')
   await rm(root, { recursive: true, force: true })
+})
+
+test('chownTree walks the job tree with lchown and never follows symlinks out of it', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'ofgit-chown-'))
+  try {
+    const outside = join(base, 'outside')
+    await mkdir(outside)
+    await writeFile(join(outside, 'host-file'), 'x')
+    const tree = join(base, 'tree')
+    await mkdir(join(tree, 'nested', 'deep'), { recursive: true })
+    await writeFile(join(tree, 'nested', 'deep', 'file'), 'x')
+    await symlink(outside, join(tree, 'escape-dir'))
+    await symlink(join(outside, 'host-file'), join(tree, 'nested', 'escape-file'))
+    await symlink(join(base, 'missing'), join(tree, 'dangling'))
+    const uid = process.getuid?.() ?? 0
+    const gid = process.getgid?.() ?? 0
+    // Re-owning to the current identity needs no privilege; a followed
+    // dangling link would throw ENOENT and a followed dir link would walk out.
+    await chownTree(tree, uid, gid)
+    assert.equal((await stat(join(tree, 'nested', 'deep', 'file'))).uid, uid)
+
+    await assert.rejects(chownTree(join(tree, 'escape-dir'), uid, gid), /real directory/)
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
 })

@@ -232,6 +232,9 @@ services:
       GIT_BUILDER_MEMORY: ${GIT_BUILDER_MEMORY:-512m}
       GIT_BUILDER_PIDS_LIMIT: ${GIT_BUILDER_PIDS_LIMIT:-128}
       GIT_BUILDER_TIMEOUT_MS: ${GIT_BUILDER_TIMEOUT_MS:-600000}
+      # Untrusted build commands run unprivileged (numeric uid:gid; 1000 is the
+      # builder image's node user). 0:0 is an explicit, discouraged opt-out.
+      GIT_BUILDER_USER: ${GIT_BUILDER_USER:-1000:1000}
       GIT_RUNNER_VERIFY_PROBE: ${GIT_RUNNER_VERIFY_PROBE:-public}
       GIT_RUNNER_COMMIT_STATUS: ${GIT_RUNNER_COMMIT_STATUS:-1}
       GIT_RUNNER_WORKSPACE_ROOT: ${GIT_RUNNER_WORKSPACE_ROOT:-/var/lib/openflare-gitrunner/workspace}
