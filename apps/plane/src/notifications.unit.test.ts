@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   blockedEgressHost,
@@ -9,6 +10,7 @@ import {
 } from './outboundUrl.js'
 import { REDACTED, looksLikeCredential, redactJson, redactText } from './redaction.js'
 import { sanitizeDetails } from './audit.js'
+import { createSecretsCipher } from './secretsCipher.js'
 import {
   NOTIFICATION_EVENTS,
   isNotificationEventType,
@@ -25,6 +27,8 @@ import {
   sendWebhook,
   signWebhook,
   verifyWebhookSignature,
+  webhookUrlSecrets,
+  type WebhookRequest,
 } from './notifications/webhook.js'
 import {
   assertRecipients,
@@ -32,7 +36,12 @@ import {
   sendEmail,
   smtpConfigFromEnv,
 } from './notifications/email.js'
-import { backoffSeconds, buildPayload } from './notifications/outbox.js'
+import { backoffSeconds, buildPayload, deliver } from './notifications/outbox.js'
+import {
+  escapeSlackMrkdwn,
+  maskSlackWebhookUrl,
+  renderSlackMessage,
+} from './notifications/slack.js'
 import { quotaLevel } from './notifications/evaluators.js'
 
 const publicDns = async () => [{ address: '93.184.215.14', family: 4 }]
@@ -214,6 +223,60 @@ describe('webhook signing', () => {
     expect(maskWebhookUrl('https://hooks.example.com/services/T0/B0?token=abc')).toBe(
       'https://hooks.example.com/services/T0/B0?…'
     )
+    expect(
+      maskWebhookUrl('https://hooks.example.com/services/path-token-abcdefghijklmnop/done?x=1')
+    ).toBe('https://hooks.example.com/services/…/done?…')
+  })
+})
+
+describe('slack rendering', () => {
+  it('renders plain-text blocks and escapes Slack markup in fallback text', () => {
+    const payload = buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: '<!channel> Deploy & failed',
+      summary: 'Build failed\n<https://evil.example|click here>',
+      data: { deploymentId: 'dep_1', exitCode: 1 },
+    })
+    const message = renderSlackMessage(payload)
+    expect(message.text).toContain('&lt;!channel&gt;')
+    expect(message.text).toContain('&amp;')
+    expect(message.text).not.toContain('<!channel>')
+    expect(message.blocks[0]).toMatchObject({
+      type: 'header',
+      text: { type: 'plain_text', text: 'OpenFlare: <!channel> Deploy & failed' },
+    })
+    expect(message.blocks[1]).toMatchObject({ type: 'section', text: { type: 'plain_text' } })
+    expect(JSON.stringify(message.blocks)).toContain('deploymentId')
+    expect(message.blocks.at(-1)).toMatchObject({ type: 'context' })
+    expect(JSON.stringify(message.blocks.at(-1))).toContain('team: acme')
+    expect(escapeSlackMrkdwn('<&>')).toBe('&lt;&amp;&gt;')
+    expect(maskSlackWebhookUrl('https://hooks.slack.com/services/T000/B000/secret')).toBe(
+      'https://hooks.slack.com/…'
+    )
+    expect(maskSlackWebhookUrl('https://slack.example/hooks/T000/B000/secret?x=1')).toBe(
+      'https://slack.example/…?…'
+    )
+  })
+
+  it('bounds Slack block sizes', () => {
+    const message = renderSlackMessage(
+      buildPayload({
+        type: 'test',
+        teamId: null,
+        title: ` ${'t'.repeat(500)} `,
+        summary: 's'.repeat(5000),
+        data: { details: 'd'.repeat(5000) },
+      })
+    )
+    expect(message.text.length).toBeLessThanOrEqual(500)
+    for (const block of message.blocks) {
+      if (block.type === 'context') {
+        expect(block.elements[0]!.text.length).toBeLessThanOrEqual(300)
+      } else {
+        expect(block.text.text.length).toBeLessThanOrEqual(2900)
+      }
+    }
   })
 })
 
@@ -280,6 +343,25 @@ describe('webhook transport', () => {
         got.body
       )
     ).toBe(true)
+  })
+
+  it('omits OpenFlare signature headers for URL-authenticated Slack deliveries', async () => {
+    mode = 'ok'
+    received.length = 0
+    const result = await sendWebhook(
+      {
+        url: `http://hook.test:${port}/slack`,
+        body: JSON.stringify({ text: 'OpenFlare test' }),
+        eventType: 'test',
+        deliveryId: 'dlv_slack',
+      },
+      policy
+    )
+    expect(result).toEqual({ ok: true, statusCode: 204 })
+    expect(received[0]!.headers[SIGNATURE_HEADER]).toBeUndefined()
+    expect(received[0]!.headers[TIMESTAMP_HEADER]).toBeUndefined()
+    expect(received[0]!.headers[EVENT_HEADER]).toBe('test')
+    expect(received[0]!.headers[DELIVERY_HEADER]).toBe('dlv_slack')
   })
 
   it('never follows redirects and classifies statuses', async () => {
@@ -381,6 +463,53 @@ describe('email', () => {
 })
 
 describe('outbox and evaluators', () => {
+  it('treats webhook URL path and query material as delivery-time secrets', async () => {
+    const token = 'slack-secret-token-abcdef'
+    const url = `https://hooks.slack.com/services/T000/B000/${token}`
+    expect(webhookUrlSecrets(url)).toContain(token)
+    expect(webhookUrlSecrets('https://hook.test/x?auth=query-secret-token-abcdef')).toContain(
+      'query-secret-token-abcdef'
+    )
+    const secrets = createSecretsCipher('notification-unit-test-secret-key')
+    const requests: WebhookRequest[] = []
+    const result = await deliver(
+      {
+        pool: {} as Pool,
+        secrets,
+        notifications: {
+          webhookSender: async (req) => {
+            requests.push(req)
+            return { ok: true, statusCode: 200 }
+          },
+        },
+      },
+      {
+        channel_id: 'channel',
+        kind: 'slack',
+        enabled: true,
+        url_sealed: secrets.encrypt(url),
+        secret_sealed: null,
+        recipients: [],
+      },
+      {
+        id: '1',
+        event_type: 'test',
+        payload: buildPayload({
+          type: 'test',
+          teamId: null,
+          title: 'test',
+          summary: `token ${token}`,
+          data: { url, token },
+        }),
+      }
+    )
+    expect(result).toMatchObject({ ok: true, statusCode: 200 })
+    expect(requests[0]?.secret).toBeUndefined()
+    expect(JSON.stringify(JSON.parse(requests[0]!.body))).not.toContain(token)
+    expect(JSON.stringify(JSON.parse(requests[0]!.body))).not.toContain(url)
+    expect(JSON.stringify(JSON.parse(requests[0]!.body))).toContain(REDACTED)
+  })
+
   it('backs off exponentially with a cap', () => {
     expect(backoffSeconds(1)).toBe(30)
     expect(backoffSeconds(2)).toBe(60)
