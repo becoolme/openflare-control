@@ -437,6 +437,38 @@ into compliance. If validation fails, fix ownership/mode yourself or select a
 dedicated path; do not point `OPENFLARE_CONFIG_ROOT` at shared system roots such
 as `/var/lib` or `/etc`.
 
+## Job terminal-state guarantees
+
+Every job the control plane or the updater tracks ends in a terminal state you
+can see, or waits in a non-terminal state that shows why. This holds when the
+process that owns the job crashes, the plane restarts, a cell goes offline, or
+an edge render fails. No job stays `RUNNING` or `PENDING` forever without a reason.
+
+The plane runs a **job sweeper**. It sweeps once at startup, which recovers
+jobs orphaned by a plane restart, and then every `PLANE_JOB_SWEEP_MS` (default
+`60000`). Set it to `0` to keep only the startup pass. Each sweep step is
+idempotent and checks the row's state before it writes. Overlapping sweeps,
+whether from several plane replicas or a sweep racing a claim, are harmless.
+The sweeper logs a line only when it changes a row, and it logs failures and
+retries them on the next tick.
+
+| Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Git build / deploy (git-runner)               | `QUEUED` → `CLONING` → `BUILDING` → `UPLOADING` → `DEPLOYING` → `VERIFYING` → `SUCCEEDED`; or `FAILED`, `CANCELED`, `SUPERSEDED` | Runner lease `PLANE_GIT_RUNNER_LEASE_MS` (default 15 min), extended by heartbeats. When a lease expires during `CLONING` or `BUILDING`, the job is requeued, up to 3 claim attempts. During later phases it becomes `FAILED` (`RUNNER_LEASE_EXPIRED`), because those phases may already be externally visible. A pending cancel ends it as `CANCELED`. The plane answers 409 to a late heartbeat, state, fail or complete call from the old attempt. Verification probes the deployed worker for `GIT_RUNNER_VERIFY_PROBE_WINDOW_MS` (default 60 s), then the job becomes `FAILED` (`DEPLOY_VERIFICATION_FAILED`). | `apps/plane/src/jobTerminalStates.e2e.test.ts` (git build: crash and plane restart), `apps/plane/src/gitDeployRunner.e2e.test.ts` (cell offline during deploy)                     |
+| Backup (backup-runner)                        | `pending` → `running` → `succeeded`; or `failed`                                                                                 | A claim with `{ "heartbeat": true }` gets a 5 min lease. The runner heartbeats every lease/5. A legacy claim without heartbeats gets a 6 h lease. A job whose lease lapsed becomes `failed` with a "stopped heartbeating" error. A `pending` job unclaimed for 24 h becomes `failed` with a "no backup runner claimed" error. The plane answers a late complete or heartbeat from a reaped job with 404 `OF_BACKUP_JOB_NOT_RUNNING`. Enqueueing reaps dead jobs first, so a crashed runner never blocks new backups with `OF_BACKUP_BUSY`.                                                                         | `apps/plane/src/jobTerminalStates.e2e.test.ts` (backup), `apps/backup-runner/test/heartbeat.test.mjs`                                                                              |
+| Cell publication (cell ack)                   | `PENDING` → `APPLIED`, `PARTIAL` or `REJECTED` (with reason); or `EXPIRED` or `SUPERSEDED` (with reason)                         | A publication stays visibly `PENDING`, with its `expiresAt`, while the cell is offline. Once the signature expires (1 h TTL, renewed every 15 min while the plane is up), the sweeper marks it `SUPERSEDED` if the cell already acknowledged a newer revision, and `EXPIRED` otherwise. A genuine late ack still replaces `EXPIRED` or `SUPERSEDED`. An edge render failure is acked as `REJECTED` with the cell's reason, and a sweep never overwrites it.                                                                                                                                                        | `apps/plane/src/jobTerminalStates.e2e.test.ts` (publication)                                                                                                                       |
+| Upgrade / edge mode / scale-to-zero (updater) | `QUEUED` → `RUNNING` (per step) → `SUCCEEDED`; or `FAILED` (at the failed step, with error) or `INTERRUPTED`                     | If the updater restarts while a job is active, the job becomes `INTERRUPTED` and keeps its step, a reason and `finishedAt`. Later mutating jobs are blocked until the operator acknowledges it, and repeated restarts never rewrite that verdict. A reconcile or `cell-init` render failure during an edge-mode switch ends the job as `FAILED` at `reconcile` or `restart`, and no later container is recreated. Reconcile and compose calls have hard exec timeouts.                                                                                                                                             | `apps/updater/test/jobs.test.mjs` ("updater interrupted mid-job ..."), `apps/updater/test/edgeMode.test.mjs` ("edge render failure ...", "cell-init client-IP render failure ...") |
+
+Known follow-ups (not fixed here):
+
+- Publication retention prunes only `APPLIED` and `REJECTED` rows. `EXPIRED`
+  and `SUPERSEDED` rows accumulate until retention learns about them.
+- Backup completion is fenced by job status, not by a per-claim lease token.
+  This is correct because backup job ids are never requeued. If reclaiming a
+  backup job is ever added, it needs a lease id the way git deployments have one.
+- Cell operations and container deployments are outside this guarantee and need
+  their own lease and sweep audit.
+
 ## Failure modes
 
 | Symptom                          | Cause                                            | Action                                                |

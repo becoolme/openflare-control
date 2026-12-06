@@ -116,6 +116,10 @@ create table if not exists plane_backup_jobs (
   error text
 );
 alter table plane_backup_jobs add column if not exists uploads jsonb not null default '[]'::jsonb;
+-- B5: backup jobs carry a runner lease so a crashed runner's job is failed
+-- by the job sweeper instead of staying 'running' (and blocking enqueue).
+alter table plane_backup_jobs add column if not exists lease_expires_at timestamptz;
+alter table plane_backup_jobs add column if not exists heartbeat_at timestamptz;
 
 create table if not exists plane_edge_tokens (
   token_hash text primary key,
