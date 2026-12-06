@@ -154,6 +154,22 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
+      // Standalone containers carry no cascade from the cell, and their
+      // runtime teardown (signed container tombstones, volume retention)
+      // needs the cell itself. Deleting the cell underneath them would leave
+      // their hostnames claimed and routed at a cell id that a later
+      // re-creation would silently inherit. Refuse until they are deleted.
+      const live = await client.query(
+        'select count(*)::int as n from plane_containers where cluster_id=$1 and deleted_at is null',
+        [cell]
+      )
+      if (Number(live.rows[0]?.n ?? 0) > 0) {
+        throw new VrtControlError(
+          409,
+          'Cell still hosts standalone containers; delete them before removing the cell',
+          'VRT_CELL_NOT_EMPTY'
+        )
+      }
       await client.query(
         'delete from plane_workers where cluster_id in (select cell_id from plane_cells where cell_id=$1)',
         [cell]

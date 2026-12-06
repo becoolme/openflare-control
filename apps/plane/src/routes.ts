@@ -452,11 +452,14 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   // The route index the cell-router fleet polls: worker hostname → cell →
-  // upstream endpoint. Rows are the exact plane_hostnames binding set joined
-  // to placement; the version is a content digest so a poller can skip
-  // re-applying an unchanged index. Cells without registered endpoints stay
-  // visible — the router needs to tell "worker exists but its cell is not
-  // wired into the edge" apart from "no such worker".
+  // upstream endpoint. Rows are exactly the hostnames the owning cell's
+  // signed snapshot routes (VERIFIED and route-enabled — a PENDING custom
+  // claim or a disabled managed route must not steer edge traffic), joined
+  // to the live placement of a cell that still exists. The version is a
+  // content digest so a poller can skip re-applying an unchanged index.
+  // Cells without registered endpoints stay visible — the router needs to
+  // tell "worker exists but its cell is not wired into the edge" apart from
+  // "no such worker".
   app.get('/api/internal/edge/route-index', async (c) => {
     const [cellsResult, routesResult] = await Promise.all([
       deps.pool.query(
@@ -468,7 +471,9 @@ export function createApp(deps: AppDeps): Hono {
            from plane_hostnames h
            left join plane_workers w on w.id=h.worker_id
            left join plane_containers ct on ct.container_id=h.container_id and ct.deleted_at is null
-          where w.id is not null or ct.container_id is not null
+           join plane_cells c on c.cell_id=coalesce(w.cluster_id, ct.cluster_id)
+          where (w.id is not null or ct.container_id is not null)
+            and h.status='VERIFIED' and h.route_enabled
           order by h.hostname`
       ),
     ])

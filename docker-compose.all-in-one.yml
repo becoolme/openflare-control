@@ -812,6 +812,7 @@ services:
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       VRT_CELL_ID: ${VRT_CELL_ID:-local}
       TRAEFIK_DYNAMIC_DIR: /dynamic-out
+      TLS_MATERIALIZER_FAILURE_FILE: /tmp/openflare-tls-materializer.failed
     secrets:
       - plane_admin_token
     volumes:
@@ -824,10 +825,12 @@ services:
       # The plane image's Dockerfile healthcheck probes :8787/healthz, but this
       # entrypoint is the materializer poller — it serves no HTTP, so the
       # inherited probe fails forever and the container reads unhealthy while
-      # working fine, poisoning update convergence waits. Process-alive check
-      # only, consistent with backup-runner: a wedged poller still fails the
-      # drill that matters (custom-domain routes stop converging).
-      test: ['CMD-SHELL', 'test -d /proc/1']
+      # working fine, poisoning update convergence waits. Instead the poller
+      # writes TLS_MATERIALIZER_FAILURE_FILE when a route render (write into
+      # the Traefik dynamic dir) fails and removes it after the next good
+      # pass, so a failed render reads unhealthy rather than silently healthy.
+      # Plane poll failures keep the last good routes and do not flip health.
+      test: ['CMD-SHELL', 'test -d /proc/1 && test ! -e /tmp/openflare-tls-materializer.failed']
       interval: 30s
 
   #   dynamic routes -> $OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml
