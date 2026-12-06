@@ -9,7 +9,7 @@ import {
   isTenantAllowedCompatFlag,
   PINNED_WORKERD_VERSION,
   WORKERD_MAX_COMPAT_DATE,
-  VrtControlError,
+  OfControlError,
 } from '../src/index.js'
 
 describe('compat flags', () => {
@@ -60,9 +60,9 @@ describe('compat flags', () => {
       expect.unreachable()
     } catch (error) {
       expect(error).toBeInstanceOf(CompatFlagConflictError)
-      expect(error).toBeInstanceOf(VrtControlError)
-      expect((error as VrtControlError).status).toBe(422)
-      expect((error as VrtControlError).errorCode).toBe('COMPAT_FLAG_CONFLICT')
+      expect(error).toBeInstanceOf(OfControlError)
+      expect((error as OfControlError).status).toBe(422)
+      expect((error as OfControlError).errorCode).toBe('COMPAT_FLAG_CONFLICT')
     }
   })
 })

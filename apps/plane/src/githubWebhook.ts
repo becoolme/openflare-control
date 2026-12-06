@@ -1,7 +1,7 @@
 /** Public-shape git provider webhook ingress. Traefik exposes only the fixed paths. */
 import type { Context, Hono } from 'hono'
 import type { Pool } from 'pg'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { readBody } from './admin/context.js'
 import { envSecret } from './envSecret.js'
 import { processGitWebhook } from './gitDeployments.js'
@@ -33,7 +33,7 @@ export function resolveGitHubWebhookSecret(configured?: string): string | undefi
   return envSecret('GITHUB_WEBHOOK_SECRET')
 }
 
-const codePrefix = (provider: GitProvider): string => `VRT_${provider.id.toUpperCase()}`
+const codePrefix = (provider: GitProvider): string => `OF_${provider.id.toUpperCase()}`
 
 /**
  * Register one provider's webhook route. Order is security-relevant: the
@@ -48,7 +48,7 @@ export function registerGitProviderWebhook(
   app.post(deps.path ?? provider.webhookPath, async (c) => {
     const secret = await deps.resolveSecret(c)
     if (!secret) {
-      throw new VrtControlError(
+      throw new OfControlError(
         503,
         `${provider.displayName} webhook secret is not configured`,
         `${codePrefix(provider)}_WEBHOOK_NOT_CONFIGURED`
@@ -57,7 +57,7 @@ export function registerGitProviderWebhook(
     const rawBody = await readBody(c, MAX_WEBHOOK_BODY)
     const delivery = { rawBody, header: (name: string) => c.req.header(name) }
     if (!provider.verifyWebhookSignature(secret, delivery)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         401,
         `Invalid ${provider.displayName} webhook signature`,
         `${codePrefix(provider)}_SIGNATURE_INVALID`

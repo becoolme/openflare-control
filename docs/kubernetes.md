@@ -1,9 +1,9 @@
 # Deploying a cell on Kubernetes
 
 `deploy/k8s` is a Kustomize base plus an example overlay. One cell = one pod
-containing `vrt-host`, `vrt-provider` and `cell-controller` (the controller
-delivers desired state through a shared `/run/vrt` emptyDir, which cannot
-cross pods by design), plus a `vrt-sql` stateful workload for D1.
+containing `of-host`, `of-provider` and `cell-controller` (the controller
+delivers desired state through a shared `/run/of` emptyDir, which cannot
+cross pods by design), plus a `of-sql` stateful workload for D1.
 
 ## Placeholders
 
@@ -16,18 +16,18 @@ endpoints, and the four image digests.
 ## Checks before apply
 
 ```sh
-OPENFLARE_DIR=../openflare node scripts/vrt-k8s-check.mjs deploy/k8s/overlays/example
+OPENFLARE_DIR=../openflare node scripts/of-k8s-check.mjs deploy/k8s/overlays/example
 ```
 
 The gate renders the overlay and fails on: residual placeholders, tag-only
 images, an ingress other than `:8080`, a missing egress allowlist, a
 Kvrocks/S3 asymmetry between provider and cell-controller, a half-wired
-cache purge or upper-tier pair, or a `vrt-sql` persistence backend without
+cache purge or upper-tier pair, or a `of-sql` persistence backend without
 its egress rule.
 
 The optional shared cache upper tier is the same switch as in the Docker
 form: uncomment `[cacheUpper]` in the host config and set
-`VRT_CACHE_UPPER_URL` on the `vrt-host` container (default off, local-only
+`OF_CACHE_UPPER_URL` on the `of-host` container (default off, local-only
 degradation). See the README's Workers Cache section.
 
 ## Networking
@@ -39,8 +39,8 @@ degradation). See the README's Workers Cache section.
 - Tenant egress is public-internet only (43/80/443) with every private,
   link-local, CGNAT and metadata range excluded; the same deny table exists in
   the runtime as a second layer.
-- Kvrocks/S3 live in `vrt-data` and monitoring in `vrt-monitoring` by
-  default; patch the dedicated `vrt-host-data-egress` policy if yours differ.
+- Kvrocks/S3 live in `of-data` and monitoring in `of-monitoring` by
+  default; patch the dedicated `of-host-data-egress` policy if yours differ.
 
 ## Images
 
@@ -65,7 +65,7 @@ WebSocket hibernation, image-pin and external-alerting checklist.
 ## Rollout and rollback
 
 ConfigMaps are content-hashed, so changing a TOML restarts the pod. The
-`vrt-secrets` Secret is out of band: rotate it and restart the deployments.
+`of-secrets` Secret is out of band: rotate it and restart the deployments.
 Rolling back a plane release means re-applying the previous overlay revision;
 the cell immediately converges because the snapshot carries a monotonic
 revision fence.
@@ -73,7 +73,7 @@ revision fence.
 ## Probe ingress, storage class and test-only manifests (#65)
 
 - **Kubelet probes and NetworkPolicy (M4/L12).** The cell policy must admit
-  kubelet probes to `vrt-host:9090` and `vrt-sql:8082`. The base rules use a
+  kubelet probes to `of-host:9090` and `of-sql:8082`. The base rules use a
   bare `ports:` entry because probes originate from the node, not a pod
   label. Whether the CNI enforces NetworkPolicy on host/pod traffic varies
   (Calico does, several others do not). To scope the rules, patch `from:`
@@ -85,10 +85,10 @@ revision fence.
     ports: [{ port: 8082, protocol: TCP }]
   ```
 
-  Keep added blocks inside private ranges; `scripts/vrt-k8s-check.mjs` renders
+  Keep added blocks inside private ranges; `scripts/of-k8s-check.mjs` renders
   and validates the policy.
 
-- **vrt-host startup observability (M7).** The metrics listener
+- **of-host startup observability (M7).** The metrics listener
   (`host-metrics`, :9494) binds _before_ the initial-snapshot wait, so
   `GET /metrics` answers during the startup race: a cell waiting for the
   controller is distinguishable from a crashed one, and scrapes start on
@@ -105,5 +105,5 @@ revision fence.
   CephFS, ...) and do not include the component there.
 
 - **`deploy/k8s/e2e/plane.yaml` is test-only (L14).** It ships a committed
-  `vrt/vrt` Postgres with no securityContext, resource limits or
+  `of/of` Postgres with no securityContext, resource limits or
   NetworkPolicy. Never use it outside the kind e2e.

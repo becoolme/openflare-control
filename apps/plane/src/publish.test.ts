@@ -3,10 +3,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import {
   canonicalControlPlaneSnapshotV2,
-  type VrtBindingRecord,
-  type VrtCellTx,
-  type VrtCellWorkerView,
-  type VrtControlStore,
+  type OfBindingRecord,
+  type OfCellTx,
+  type OfCellWorkerView,
+  type OfControlStore,
 } from 'openflare-control'
 import { createPlaneStore } from './store.js'
 import { publishCell, publishCellInTransaction } from './publish.js'
@@ -17,7 +17,7 @@ const maybe = url ? describe : describe.skip
 
 maybe('publishCell', () => {
   let pool: Pool
-  let store: VrtControlStore
+  let store: OfControlStore
   const cluster = `pub-${Date.now()}`
   const team = `pub-team-${Date.now()}`
 
@@ -198,7 +198,7 @@ maybe('publishCell', () => {
     await store.runCellTransaction(pinCell, (tx) => tx.activateVersion(workerId, versionId))
 
     const error = await publishCell(store, { cellId: pinCell, signing }).catch((e: unknown) => e)
-    expect(error).toMatchObject({ status: 409, errorCode: 'VRT_ASSET_PUBLICATION_PIN_MISSING' })
+    expect(error).toMatchObject({ status: 409, errorCode: 'OF_ASSET_PUBLICATION_PIN_MISSING' })
     expect(await store.latestPublication(pinCell)).toBeNull()
     expect(
       (
@@ -218,7 +218,7 @@ maybe('publishCell', () => {
 
     const seedActiveWorker = async (
       name: string,
-      bindings: readonly VrtBindingRecord[]
+      bindings: readonly OfBindingRecord[]
     ): Promise<{ workerId: string; versionId: string }> => {
       const workerId = `${cycleTeam}:${name}`
       const versionId = `v-${name}-${suffix}`
@@ -276,7 +276,7 @@ maybe('publishCell', () => {
     }).catch((error: unknown) => error)
     expect(rejected).toMatchObject({
       status: 409,
-      errorCode: 'VRT_PUBLICATION_TARGET_EXCLUDED',
+      errorCode: 'OF_PUBLICATION_TARGET_EXCLUDED',
     })
     expect((rejected as Error).message).toContain('service bindings form a cycle')
     expect(await store.latestPublication(cycleCell)).toBeNull()
@@ -304,7 +304,7 @@ maybe('publishCell', () => {
     const jsonVars = Object.fromEntries(
       Array.from({ length: 5 }, (_, index) => [`J${index}`, 'x'.repeat(15_000)])
     )
-    const bigWorker = (workerId: string, teamId: string): VrtCellWorkerView => ({
+    const bigWorker = (workerId: string, teamId: string): OfCellWorkerView => ({
       workerId,
       teamId,
       name: workerId.includes(':') ? workerId.slice(workerId.indexOf(':') + 1) : workerId,
@@ -319,7 +319,7 @@ maybe('publishCell', () => {
       quotas: { cpuMs: 50, memoryMb: 128, subrequests: 50, outboundConnections: 16 },
       changedAt: new Date('2025-01-01T00:00:00Z'),
     })
-    const txFor = (workers: readonly VrtCellWorkerView[]): VrtCellTx =>
+    const txFor = (workers: readonly OfCellWorkerView[]): OfCellTx =>
       ({
         cellId: 'budget-cell',
         lockCell: async () => true,
@@ -328,7 +328,7 @@ maybe('publishCell', () => {
         pendingDoTombstones: async () => [],
         flagshipApps: async () => [],
         createPublication: async (input: unknown) => input,
-      }) as unknown as VrtCellTx
+      }) as unknown as OfCellTx
 
     // A worker id without the plane's `<team>:<name>` shape exercises the
     // no-requester path: the over-cap tenant is evicted, the target is in the
@@ -340,7 +340,7 @@ maybe('publishCell', () => {
     }).catch((error: unknown) => error)
     expect(evicted).toMatchObject({
       status: 409,
-      errorCode: 'VRT_PUBLICATION_TARGET_EXCLUDED',
+      errorCode: 'OF_PUBLICATION_TARGET_EXCLUDED',
     })
     expect((evicted as Error).message).toContain('tenant evicted: share cap exceeded')
 
@@ -355,7 +355,7 @@ maybe('publishCell', () => {
         requestTeamId: 'budget-team',
       }
     ).catch((error: unknown) => error)
-    expect(overCap).toMatchObject({ status: 413, errorCode: 'VRT_CELL_BUDGET_EXCEEDED' })
+    expect(overCap).toMatchObject({ status: 413, errorCode: 'OF_CELL_BUDGET_EXCEEDED' })
 
     // Compatibility fallback: plane worker ids encode their team as
     // `<team>:<name>`, so older publish callers that cannot thread the new
@@ -368,6 +368,6 @@ maybe('publishCell', () => {
         workerId: 'budget-team:big',
       }
     ).catch((error: unknown) => error)
-    expect(fallback).toMatchObject({ status: 413, errorCode: 'VRT_CELL_BUDGET_EXCEEDED' })
+    expect(fallback).toMatchObject({ status: 413, errorCode: 'OF_CELL_BUDGET_EXCEEDED' })
   })
 })

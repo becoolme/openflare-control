@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Breaking: `vrt` naming retired in favor of `of`
+
+- **Every remaining `vrt` / `Vrt` / `VRT` identifier is renamed to `of` / `Of` / `OF`, with no compatibility fallback.** This covers environment variables (`VRT_*` → `OF_*`), HTTP headers (`x-vrt-*` → `x-of-*`), error codes, config files (`vrt-host.toml` → `of-host.toml`, `vrt.toml` → `of.toml`), Postgres tables and roles, the Kubernetes namespace, metric names, the `.vrt` state directory, and image/binary names. Operators must rename their env vars and config files before upgrading.
+- **Data identities change too.** Resource-ID derivations (`of-d1:`, `of-q:`, `of-do:`, `of-wf:`, `of-k2:`, `of-vx:`), the workflow coordination key, the of-sql segment magic (`OFSEG001`) and KV/R2 cursor/upload hash domains now use `of`. Existing cells cannot read data written under the old identities; treat this release as a fresh install or migrate data out and back in.
+- The reserved service-entrypoint prefix is now `Of` / `of`, reserved only as a whole word (`OfWaituntilProbe`, `of_x`, bare `Of` are rejected; `offer`, `Office` stay valid). Any tenant entrypoint matching that rule must be renamed.
+- Published `becoolme/workerd` release tags (`vrt-YYYYMMDD-sha`) are immutable and keep their names; new fork releases are tagged `of-YYYYMMDD-sha` from the fork's `of` branch.
+
 ### Security
 
 - The updater's pre-upgrade Postgres dump is now sealed with age when

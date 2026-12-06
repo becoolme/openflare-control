@@ -53,7 +53,7 @@ export async function startFakeCell(
     [cellId, createHash('sha256').update(token).digest('hex')]
   )
   const port = (harness.planeServer.address() as { port: number }).port
-  const base = `http://127.0.0.1:${port}/api/internal/clusters/${cellId}/vrt`
+  const base = `http://127.0.0.1:${port}/api/internal/clusters/${cellId}/of`
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
   const cellHandlers = { ...handlers }
   const d1Handlers = { ...(opts.d1Handlers ?? {}) }

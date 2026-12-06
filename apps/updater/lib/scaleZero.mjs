@@ -1,6 +1,6 @@
 // Scale-to-zero switching for the all-in-one cell. The console never edits
-// vrt-host.toml directly: operator intent is persisted in the authoritative
-// env file, cell-init re-renders the host config, and the vrt-host chain is
+// of-host.toml directly: operator intent is persisted in the authoritative
+// env file, cell-init re-renders the host config, and the of-host chain is
 // recreated so the static runtime configuration is re-read.
 
 import { readFile } from 'node:fs/promises'
@@ -150,24 +150,24 @@ export async function performScaleZeroSwitch(job, store, options) {
         env: composeEnv,
         timeoutMs: COMPOSE_TIMEOUT_MS,
       })
-    // cell-init is the sole renderer for /etc/vrt/vrt-host.toml. Run it in
+    // cell-init is the sole renderer for /etc/of/of-host.toml. Run it in
     // the foreground rather than recreating it detached: `compose up -d`
-    // returns after process start, which can race the vrt-host recreate and
+    // returns after process start, which can race the of-host recreate and
     // leave the runtime reading the previous TOML. `compose run` only returns
     // after the one-shot renderer has exited, so a nonzero renderer exit also
     // fails the job before tenant traffic is restarted.
     await compose(['run', '--rm', '--no-deps', '-T', 'cell-init'])
-    await log('restart: cell-init re-rendered vrt-host scale-to-zero configuration')
-    // vrt-host reads its TOML only at process start. The companions share its
+    await log('restart: cell-init re-rendered of-host scale-to-zero configuration')
+    // of-host reads its TOML only at process start. The companions share its
     // network namespace, so recreate the chain in dependency order rather than
     // restarting the owner underneath them. Tenant traffic sees a brief
     // interruption window here. With the Containers overlay plane-loopback is
     // retired and must not be reactivated in the host netns.
     const chain = overlays.length
-      ? ['vrt-host', 'cell-controller', 'vrt-provider']
-      : ['vrt-host', 'cell-controller', 'plane-loopback', 'vrt-provider']
+      ? ['of-host', 'cell-controller', 'of-provider']
+      : ['of-host', 'cell-controller', 'plane-loopback', 'of-provider']
     await compose(['up', '-d', '--force-recreate', '--no-deps', ...chain])
-    await log('restart: vrt-host chain recreated with the new scale-to-zero policy')
+    await log('restart: of-host chain recreated with the new scale-to-zero policy')
 
     await store.transition(job, 'SUCCEEDED', 'done', {
       result: { enabled: targetEnabled, changed: true },

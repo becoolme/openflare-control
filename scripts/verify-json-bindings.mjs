@@ -72,7 +72,7 @@ export default {fetch(_req,env) {
     ]) {
       const blocked = await api('POST', url, body)
       assert.equal(blocked.status, 409)
-      assert.equal(blocked.body.error.code, 'VRT_CELL_CAPABILITY_MISSING')
+      assert.equal(blocked.body.error.code, 'OF_CELL_CAPABILITY_MISSING')
     }
     const current = await data('GET', path)
     assert.equal(current.worker.activeVersionId, first.version.versionId)

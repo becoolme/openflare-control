@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { collectRenderInputs } from '../renderInputs.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
 import { type AdminDeps, cellId, mapCell, parse, readJson, rows } from './context.js'
@@ -38,7 +38,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
     const [exists] = await rows(deps, 'select 1 from plane_cells where cell_id=$1', [cell])
-    if (!exists) throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
+    if (!exists) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
     const token = randomBytes(32).toString('hex')
     const tokenHash = createHash('sha256').update(token).digest('hex')
     await deps.pool.query(
@@ -51,7 +51,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   })
 
   // Edge-registry writes: the addresses the edge router uses to reach this
-  // cell's vrt-host ingress. The plane never dials them (strict cell-pull
+  // cell's of-host ingress. The plane never dials them (strict cell-pull
   // sync), so the registry is operator-authored truth, validated in shape
   // only — reachability is the installer/operator's responsibility and is
   // verified end-to-end by the first real request through the edge.
@@ -64,13 +64,13 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     )
     const endpoints = validateCellEndpoints(body.endpoints)
     if (!endpoints) {
-      throw new VrtControlError(
+      throw new OfControlError(
         400,
         'Invalid endpoints: expect 1-8 distinct host:port entries (bracketed IPv6 allowed), no scheme/credentials/path'
       )
     }
     const [exists] = await rows(deps, 'select 1 from plane_cells where cell_id=$1', [cell])
-    if (!exists) throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
+    if (!exists) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
     const result = await deps.pool.query(
       `insert into plane_cell_endpoints (cell_id, endpoints) values ($1,$2)
        on conflict (cell_id) do update set endpoints=excluded.endpoints, updated_at=now()
@@ -108,7 +108,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       body.status,
     ])
     if ((updated.rowCount ?? 0) === 0) {
-      throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
+      throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
     }
     return c.json({ data: { cellId: cell, status: body.status } })
   })
@@ -123,7 +123,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         where c.cell_id=$1`,
       [cell]
     )
-    if (!state) throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
+    if (!state) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
     const [counts] = await rows(
       deps,
       `select
@@ -164,10 +164,10 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         [cell]
       )
       if (Number(live.rows[0]?.n ?? 0) > 0) {
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'Cell still hosts standalone containers; delete them before removing the cell',
-          'VRT_CELL_NOT_EMPTY'
+          'OF_CELL_NOT_EMPTY'
         )
       }
       await client.query(
@@ -191,7 +191,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_cell_resources where cell_id=$1', [cell])
       const deleted = await client.query('delete from plane_cells where cell_id=$1', [cell])
       await client.query('commit')
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'Cell not found')
+      if (deleted.rowCount === 0) throw new OfControlError(404, 'Cell not found')
       // The metrics store is not transactional with Postgres: drop the cell's
       // series once its catalog is gone.
       // A failure here must not turn the committed delete into a 500.

@@ -133,7 +133,7 @@ maybe('multi-server management e2e', () => {
     expect(drain.status).toBe(200)
     const refused = await create()
     expect(refused.status).toBe(409)
-    expect(refused.body.error.code).toBe('VRT_CELL_DRAINING')
+    expect(refused.body.error.code).toBe('OF_CELL_DRAINING')
 
     const activate = await call('PUT', `/api/v1/cells/${cell}/status`, { status: 'ACTIVE' })
     expect(activate.status).toBe(200)

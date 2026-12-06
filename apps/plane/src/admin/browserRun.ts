@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { buildRuntimeBundle, bundleKeyFor, VrtControlError } from 'openflare-control'
+import { buildRuntimeBundle, bundleKeyFor, OfControlError } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
 import {
   BROWSER_RUN_RUNNER_NAME,
@@ -93,12 +93,12 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
       'select id, active_version_id, status from plane_workers where id=$1 and cluster_id=$2',
       [id, cell]
     )
-    if (!worker) throw new VrtControlError(404, 'Worker not found')
+    if (!worker) throw new OfControlError(404, 'Worker not found')
     const activeVersionId = worker.active_version_id as string | null
     const activeVersion = activeVersionId
       ? await deps.store.getVersionByVersionId(id, activeVersionId)
       : null
-    if (!activeVersion) throw new VrtControlError(409, 'Worker has no active version to clone')
+    if (!activeVersion) throw new OfControlError(409, 'Worker has no active version to clone')
 
     const existing = activeVersion.bindings.filter((binding) => binding.type === 'BROWSER')
     if (
@@ -171,7 +171,7 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
       exportedClassNames: activeVersion.exportedClassNames ?? undefined,
       containers: activeVersion.containers ?? undefined,
     })
-    if (body.publish && !deps.signing) throw new VrtControlError(501, 'Signing is not configured')
+    if (body.publish && !deps.signing) throw new OfControlError(501, 'Signing is not configured')
 
     const mutation = await mutateCellAndPublish<{
       version: unknown
@@ -196,12 +196,12 @@ function registerBrowserBindingRoute(app: Hono, deps: AdminDeps): void {
           'select active_version_id,status from plane_workers where id=$1 and cluster_id=$2 for update',
           [id, cell]
         )
-        if (!current.rowCount) throw new VrtControlError(404, 'Worker not found')
+        if (!current.rowCount) throw new OfControlError(404, 'Worker not found')
         if (current.rows[0].active_version_id !== activeVersionId) {
-          throw new VrtControlError(409, 'Active version changed. Reload Browser Run state.')
+          throw new OfControlError(409, 'Active version changed. Reload Browser Run state.')
         }
         if (body.activate && current.rows[0].status !== 'ACTIVE') {
-          throw new VrtControlError(409, 'Worker must be active to publish a browser binding')
+          throw new OfControlError(409, 'Worker must be active to publish a browser binding')
         }
         const result = await createVersion(deps, id, clone, { client })
         let activated = false
@@ -237,7 +237,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/browser-run', async (c) => {
     const cell = c.req.param('cellId')
     const [exists] = await rows(deps, 'select 1 from plane_cells where cell_id=$1', [cell])
-    if (!exists) throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
+    if (!exists) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
 
     const capabilities = await deps.store.cellCapabilities(cell)
     const capability = capabilities?.browser === true
@@ -251,7 +251,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
                          where h.worker_id=w.id and h.status='VERIFIED'), '{}') as hostnames
          from plane_workers w
          join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
-        where w.cluster_id=$1 and w.runtime='VRT' and w.status='ACTIVE'
+        where w.cluster_id=$1 and w.runtime='OF' and w.status='ACTIVE'
         order by w.team_id, w.name`,
       [cell]
     )
@@ -308,10 +308,10 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cells/:cellId/teams/:teamId/browser-run/runner', async (c) => {
     const cell = c.req.param('cellId')
     const team = parse(teamId, c.req.param('teamId'))
-    if (!deps.signing) throw new VrtControlError(501, 'Signing is not configured')
+    if (!deps.signing) throw new OfControlError(501, 'Signing is not configured')
     await requireTeam(deps, team)
     const [exists] = await rows(deps, 'select 1 from plane_cells where cell_id=$1', [cell])
-    if (!exists) throw new VrtControlError(404, 'Cell not found', 'VRT_CELL_NOT_FOUND')
+    if (!exists) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
 
     const id = workerId(team, BROWSER_RUN_RUNNER_NAME)
     const host = runnerHost(id)
@@ -384,7 +384,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         )
         if (!owned.rowCount) throw new Error('browser runner worker was not persisted')
         if (owned.rows[0].cluster_id !== cell) {
-          throw new VrtControlError(409, 'Browser Run runner exists in another cell')
+          throw new OfControlError(409, 'Browser Run runner exists in another cell')
         }
         if (owned.rows[0].status !== 'ACTIVE') {
           await client.query("update plane_workers set status='ACTIVE' where id=$1", [id])
@@ -505,7 +505,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
     const team = parse(teamId, c.req.param('teamId'))
     const action = c.req.param('action')
     if (!(QUICK_ACTIONS as readonly string[]).includes(action)) {
-      throw new VrtControlError(400, 'Unsupported Browser Run action')
+      throw new OfControlError(400, 'Unsupported Browser Run action')
     }
     const body = parse(
       z
@@ -549,10 +549,10 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
       capabilities?.browserRun === true ? null : 'browserRun',
     ].filter(Boolean)
     if (missing.length > 0) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `Cell lacks capabilities: ${missing.join(', ')}`,
-        'VRT_CAPABILITY_UNSUPPORTED'
+        'OF_CAPABILITY_UNSUPPORTED'
       )
     }
     const id = workerId(team, BROWSER_RUN_RUNNER_NAME)
@@ -565,14 +565,14 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
       [id, cell]
     )
     if (!runner?.active_version_id) {
-      throw new VrtControlError(409, 'Browser Run runner is not provisioned for this team')
+      throw new OfControlError(409, 'Browser Run runner is not provisioned for this team')
     }
     if (!browserBindings(runner.version_row).length) {
-      throw new VrtControlError(409, 'Browser Run runner lost its BROWSER binding; reprovision it')
+      throw new OfControlError(409, 'Browser Run runner lost its BROWSER binding; reprovision it')
     }
     const token = await readRunnerToken(deps, id)
     if (!token || token.length < 32) {
-      throw new VrtControlError(409, 'Browser Run runner token is missing; reprovision it')
+      throw new OfControlError(409, 'Browser Run runner token is missing; reprovision it')
     }
     const host = runnerHost(id)
     const [hostRow] = await rows(
@@ -581,7 +581,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
       [id, host]
     )
     if (!hostRow)
-      throw new VrtControlError(409, 'Browser Run runner host is missing; reprovision it')
+      throw new OfControlError(409, 'Browser Run runner host is missing; reprovision it')
 
     const opId = randomUUID()
     const expiresAt = body.expiresAt ?? Math.floor(Date.now() / 1000) + 45

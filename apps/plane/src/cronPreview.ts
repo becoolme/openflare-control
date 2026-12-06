@@ -1,4 +1,4 @@
-import { validVrtCronExpression } from 'openflare-control'
+import { validOfCronExpression } from 'openflare-control'
 
 const months = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ')
 const weekdays = 'SUN MON TUE WED THU FRI SAT'.split(' ')
@@ -28,7 +28,7 @@ function nearestWorkday(year: number, month: number, day: number, last: number) 
   return day
 }
 export function nextCronTimes(expression: string, now: number): string[] {
-  if (!validVrtCronExpression(expression)) throw new Error('Invalid cron expression')
+  if (!validOfCronExpression(expression)) throw new Error('Invalid cron expression')
   const fields = expression
     .toUpperCase()
     .trim()

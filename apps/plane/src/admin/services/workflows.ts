@@ -4,7 +4,7 @@ import { z } from 'zod'
 import {
   MAX_WORKFLOWS_PER_WORKER,
   MAX_WORKFLOW_STEPS,
-  VrtControlError,
+  OfControlError,
   WORKFLOW_IDENT_RE,
   WORKFLOW_NAME_RE,
   missingCapabilities,
@@ -55,11 +55,11 @@ function retentionMs(value: unknown, field: string): number | undefined {
   else if (typeof value === 'string') {
     const m = /^(\d{1,9})\s*([a-z]+)$/i.exec(value.trim())
     const unit = m ? RETENTION_UNITS[m[2]!.toLowerCase()] : undefined
-    if (!m || unit === undefined) throw new VrtControlError(400, `Invalid ${field}`)
+    if (!m || unit === undefined) throw new OfControlError(400, `Invalid ${field}`)
     ms = Number(m[1]) * unit
-  } else throw new VrtControlError(400, `Invalid ${field}`)
+  } else throw new OfControlError(400, `Invalid ${field}`)
   if (!Number.isSafeInteger(ms) || ms < 0 || ms > MAX_RETENTION_MS) {
-    throw new VrtControlError(400, `Invalid ${field}`)
+    throw new OfControlError(400, `Invalid ${field}`)
   }
   return ms
 }
@@ -88,7 +88,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
       id,
       cell,
     ])
-    if (!owner) throw new VrtControlError(404, 'Worker not found')
+    if (!owner) throw new OfControlError(404, 'Worker not found')
     const body = parse(
       z
         .object({
@@ -113,7 +113,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
       await readJson(c)
     )
     if (body.scriptName && body.defaultRetention) {
-      throw new VrtControlError(400, 'defaultRetention cannot be combined with scriptName')
+      throw new OfControlError(400, 'defaultRetention cannot be combined with scriptName')
     }
     const successRetentionMs = retentionMs(
       body.defaultRetention?.successRetention,
@@ -125,7 +125,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     )
     const binding = body.binding ?? body.name
     if (!WORKFLOW_IDENT_RE.test(binding)) {
-      throw new VrtControlError(400, 'Invalid workflow binding')
+      throw new OfControlError(400, 'Invalid workflow binding')
     }
     const serviceWorkerId =
       body.scriptName && body.scriptName !== name ? workerId(team, body.scriptName) : null
@@ -140,10 +140,10 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     })
     const missing = missingCapabilities(required, capabilities)
     if (missing.length > 0) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `Cell lacks capabilities: ${missing.join(', ')}`,
-        'VRT_CELL_CAPABILITY_MISSING'
+        'OF_CELL_CAPABILITY_MISSING'
       )
     }
 
@@ -161,14 +161,14 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
           'select id from plane_workers where id=$1 and cluster_id=$2',
           [id, cell]
         )
-        if (!worker) throw new VrtControlError(404, 'Worker not found')
+        if (!worker) throw new OfControlError(404, 'Worker not found')
         if (serviceWorkerId) {
           const [targetWorker] = await rows(
             client,
-            `select id from plane_workers where id=$1 and team_id=$2 and cluster_id=$3 and runtime='VRT' and status='ACTIVE' and active_version_id is not null`,
+            `select id from plane_workers where id=$1 and team_id=$2 and cluster_id=$3 and runtime='OF' and status='ACTIVE' and active_version_id is not null`,
             [serviceWorkerId, team, cell]
           )
-          if (!targetWorker) throw new VrtControlError(404, 'scriptName worker not found')
+          if (!targetWorker) throw new OfControlError(404, 'scriptName worker not found')
         }
         const target = serviceWorkerId ?? id
         const [collisionTarget] = await rows(
@@ -180,7 +180,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
           [cell, body.name, id, target]
         )
         if (collisionTarget) {
-          throw new VrtControlError(
+          throw new OfControlError(
             409,
             'Another worker already defines this workflow for the same target'
           )
@@ -211,7 +211,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
           const stack = [target]
           while (stack.length > 0) {
             const node = stack.pop()!
-            if (node === id) throw new VrtControlError(409, 'Workflow bindings form a cycle')
+            if (node === id) throw new OfControlError(409, 'Workflow bindings form a cycle')
             if (seen.has(node)) continue
             seen.add(node)
             for (const next of graph.get(node) ?? []) stack.push(next)
@@ -229,17 +229,17 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
           [id, body.name]
         )
         if (c.req.header('if-none-match') === '*' && existing) {
-          throw new VrtControlError(412, 'Workflow already exists')
+          throw new OfControlError(412, 'Workflow already exists')
         }
         const expected = c.req.header('if-match')
         if (
           expected !== undefined &&
           (!existing || expected !== '"' + existing.config_etag + '"')
         ) {
-          throw new VrtControlError(412, 'Workflow changed. Reload before saving.')
+          throw new OfControlError(412, 'Workflow changed. Reload before saving.')
         }
         if (!existing && Number(count?.n ?? 0) >= MAX_WORKFLOWS_PER_WORKER) {
-          throw new VrtControlError(409, 'Too many workflows for this worker')
+          throw new OfControlError(409, 'Too many workflows for this worker')
         }
         const [collision] = await rows(
           client,
@@ -267,7 +267,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
           [id, binding, body.name]
         )
         if (collision) {
-          throw new VrtControlError(
+          throw new OfControlError(
             409,
             `Workflow binding "${binding}" collides with another env name`
           )
@@ -334,8 +334,8 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
         )
         if (deleted.rowCount === 0) {
           if (expected !== undefined)
-            throw new VrtControlError(412, 'Workflow changed. Reload before deleting.')
-          throw new VrtControlError(404, 'Workflow not found')
+            throw new OfControlError(412, 'Workflow changed. Reload before deleting.')
+          throw new OfControlError(404, 'Workflow not found')
         }
         // Workflow ops carry worker_id + resource_key — a re-created workflow
         // must not inherit ops minted against the deleted one.
@@ -373,7 +373,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
       'select 1 from plane_workflows where worker_id=$1 and name=$2 and cluster_id=$3',
       [id, workflowName, cell]
     )
-    if (!workflow) throw new VrtControlError(404, 'Workflow not found')
+    if (!workflow) throw new OfControlError(404, 'Workflow not found')
     const payload: Record<string, unknown> = { workflow: workflowName }
     if (body.instanceId !== undefined) payload.instanceId = body.instanceId
     if (body.params !== undefined) payload.params = body.params
@@ -399,7 +399,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
       'select 1 from plane_workflows where cluster_id=$1 and worker_id=$2 and name=$3',
       [cell, worker, name]
     )
-    if (!workflow) throw new VrtControlError(404, 'Workflow not found')
+    if (!workflow) throw new OfControlError(404, 'Workflow not found')
     // A storage file stem may be an engine hash. Only return logical IDs
     // observed in successful operations, which WF_GET can address directly.
     const instances = await rows(

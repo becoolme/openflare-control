@@ -1,5 +1,5 @@
 import type { Hono } from 'hono'
-import { VrtControlError, bundleKeyFor, verifyRuntimeBundle } from 'openflare-control'
+import { OfControlError, bundleKeyFor, verifyRuntimeBundle } from 'openflare-control'
 import { type AdminDeps, digest, parse, readBody, sha256 } from './context.js'
 
 /**
@@ -16,7 +16,7 @@ export async function uploadPlaneBundle(
 ): Promise<void> {
   const legacy = !options.requireRuntimeBundle && sha256(bytes) === d
   if (!legacy && !verifyRuntimeBundle(d, bytes)) {
-    throw new VrtControlError(400, 'Digest does not match the runtime bundle or body')
+    throw new OfControlError(400, 'Digest does not match the runtime bundle or body')
   }
   await deps.store.registerBundleObject({
     digest: d,
@@ -40,7 +40,7 @@ export function registerBundles(app: Hono, deps: AdminDeps): void {
     const d = c.req.param('digest')
     parse(digest, d)
     const object = await deps.bundleStore.get(bundleKeyFor(d))
-    if (!object) throw new VrtControlError(404, 'Bundle not found')
+    if (!object) throw new OfControlError(404, 'Bundle not found')
     const bytes = new Uint8Array(await new Response(object.stream).arrayBuffer())
     return c.body(bytes, 200, { 'Content-Type': 'application/octet-stream' })
   })

@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import type { Series, SeriesPoint } from '../metrics/types.js'
 import { type AdminDeps, isAdminToken, parse } from './context.js'
 import { teamRole } from './members.js'
@@ -44,10 +44,10 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
     const header = c.req.header('authorization') ?? ''
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
     if (!isAdminToken(token, deps.adminToken ?? '')) {
-      throw new VrtControlError(
+      throw new OfControlError(
         403,
         'Host metrics require the master admin token',
-        'VRT_METRICS_HOST_ADMIN_ONLY'
+        'OF_METRICS_HOST_ADMIN_ONLY'
       )
     }
     await next()
@@ -57,9 +57,9 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
     const q = parse(hostQuery, c.req.query())
     const to = q.to ?? Date.now()
     const from = q.from ?? to - DAY_MS
-    if (from >= to) throw new VrtControlError(400, 'Invalid request: from must be before to')
+    if (from >= to) throw new OfControlError(400, 'Invalid request: from must be before to')
     if (to - from > MAX_SPAN_MS) {
-      throw new VrtControlError(400, 'Invalid request: time range is limited to 365 days')
+      throw new OfControlError(400, 'Invalid request: time range is limited to 365 days')
     }
     const stored = deps.metrics.query('host', {
       metric: [
@@ -108,10 +108,10 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
     // Neither the admin token nor a member session (e.g. a worker token):
     // refuse outright instead of falling through to the unfiltered list.
     if (!admin && !login) {
-      throw new VrtControlError(
+      throw new OfControlError(
         403,
         'Metric alerts require the admin token or a member session',
-        'VRT_METRICS_ALERTS_FORBIDDEN'
+        'OF_METRICS_ALERTS_FORBIDDEN'
       )
     }
     let alerts = [...(await pgAlertStateStore(deps.pool).load()).values()]

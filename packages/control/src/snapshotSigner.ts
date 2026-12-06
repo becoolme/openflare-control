@@ -14,7 +14,7 @@
  * crypto+canonical base, which is exactly what the snapshot-protocol doc
  * prescribes.
  *
- * The contract test `vrt-compute-desired-contract.test.ts` proves the
+ * The contract test `of-compute-desired-contract.test.ts` proves the
  * TS-produced envelope verifies under the Rust crate, so drift in either
  * direction fails closed in CI.
  */
@@ -215,7 +215,7 @@ export function verifyFenceAttestation(input: {
 /**
  * Re-derive the fence attestation for a stored signed envelope. Returns null
  * when the envelope is not a well-formed signed snapshot. The plane serves the
- * result in the `x-vrt-fence-attestation` response header, so no schema change
+ * result in the `x-of-fence-attestation` response header, so no schema change
  * (and no envelope-digest change) is needed.
  */
 export function fenceAttestationForEnvelope(

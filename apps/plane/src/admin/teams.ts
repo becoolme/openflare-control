@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, mapTeam, parse, readJson, rows, teamId } from './context.js'
 
 export function registerTeams(app: Hono, deps: AdminDeps): void {
@@ -52,7 +52,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         where t.team_id=$1`,
       [body.teamId]
     )
-    if (!team) throw new VrtControlError(500, 'Team insert did not round-trip')
+    if (!team) throw new OfControlError(500, 'Team insert did not round-trip')
     return c.json({ data: { team: mapTeam(team) } }, 201)
   })
 
@@ -65,7 +65,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         where t.team_id=$1`,
       [c.req.param('teamId')]
     )
-    if (!team) throw new VrtControlError(404, 'Team not found')
+    if (!team) throw new OfControlError(404, 'Team not found')
     return c.json({ data: { team: mapTeam(team) } })
   })
 
@@ -99,7 +99,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
           where team_id=$1 returning *`,
         [id, body.name ?? null, body.plan ?? null, body.allowMemberContainerDeploy ?? null]
       )
-      if (upd.rowCount === 0) throw new VrtControlError(404, 'Team not found')
+      if (upd.rowCount === 0) throw new OfControlError(404, 'Team not found')
       if (body.quotas) {
         await client.query(
           `insert into plane_team_quotas (team_id, requests_month, cpu_ms_month, workers_max)
@@ -130,7 +130,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         where t.team_id=$1`,
       [id]
     )
-    if (!team) throw new VrtControlError(404, 'Team not found')
+    if (!team) throw new OfControlError(404, 'Team not found')
     return c.json({ data: { team: mapTeam(team) } })
   })
 
@@ -142,7 +142,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       [id]
     )
     if (Number(count!.n) > 0) {
-      throw new VrtControlError(409, 'Team still has workers', 'VRT_TEAM_NOT_EMPTY')
+      throw new OfControlError(409, 'Team still has workers', 'OF_TEAM_NOT_EMPTY')
     }
     const [containers] = await rows(
       deps,
@@ -150,7 +150,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       [id]
     )
     if (Number(containers!.n) > 0) {
-      throw new VrtControlError(409, 'Team still has containers', 'VRT_TEAM_NOT_EMPTY')
+      throw new OfControlError(409, 'Team still has containers', 'OF_TEAM_NOT_EMPTY')
     }
     // Asset rows are team-scoped across cells; their fs payloads are removed
     // through the store after commit so an abort can't orphan row state.
@@ -223,7 +223,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_audit_events where team_id=$1', [id])
       await client.query('delete from plane_projects where team_id=$1', [id])
       const deleted = await client.query('delete from plane_teams where team_id=$1', [id])
-      if (deleted.rowCount === 0) throw new VrtControlError(404, 'Team not found')
+      if (deleted.rowCount === 0) throw new OfControlError(404, 'Team not found')
       await client.query('commit')
     } catch (error) {
       await client.query('rollback')

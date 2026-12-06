@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   type AdminDeps,
   parse,
@@ -128,10 +128,10 @@ export async function loadRegistryCredential(
       )
     : []
   if (!row)
-    throw new VrtControlError(
+    throw new OfControlError(
       422,
       `Registry credential '${ref}' not found in this team`,
-      'VRT_REGISTRY_CREDENTIAL_NOT_FOUND'
+      'OF_REGISTRY_CREDENTIAL_NOT_FOUND'
     )
   return {
     registry: String(row.registry),
@@ -155,10 +155,10 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
         )
       : []
     if (!row)
-      throw new VrtControlError(
+      throw new OfControlError(
         404,
         'Registry credential not found',
-        'VRT_REGISTRY_CREDENTIAL_NOT_FOUND'
+        'OF_REGISTRY_CREDENTIAL_NOT_FOUND'
       )
     return row
   }
@@ -191,10 +191,10 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
         [team, body.name]
       )
       if (dup)
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           `Registry credential '${body.name}' already exists`,
-          'VRT_REGISTRY_CREDENTIAL_EXISTS'
+          'OF_REGISTRY_CREDENTIAL_EXISTS'
         )
       const [created] = await rows(
         client,
@@ -264,10 +264,10 @@ export function registerRegistryCredentials(app: Hono, deps: AdminDeps): void {
     await withAdvisoryLocks(deps, [lockKey(team)], async (client) => {
       const row = await load(client, team, ref)
       if (Array.isArray(row.used_by) && row.used_by.length > 0)
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'Registry credential is used by a running container',
-          'VRT_REGISTRY_CREDENTIAL_IN_USE'
+          'OF_REGISTRY_CREDENTIAL_IN_USE'
         )
       await rows(
         client,

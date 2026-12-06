@@ -4,19 +4,19 @@
  *
  * Portable: this is the part both a hosted control plane and the OSS
  * plane must interpret identically. Stateful ACK handling stays in
- * `vrtCellSync` until the error/logger ports land.
+ * `ofCellSync` until the error/logger ports land.
  */
 import { z } from 'zod'
-import { vrtCellCapabilitiesSchema, type VrtCellCapabilities } from './vrtCapabilities.js'
+import { ofCellCapabilitiesSchema, type OfCellCapabilities } from './ofCapabilities.js'
 
 /** ACK verdict for one publication revision. */
-export type VrtAckStatus = 'APPLIED' | 'REJECTED' | 'PARTIAL'
-export const VRT_ACK_STATUSES: readonly VrtAckStatus[] = ['APPLIED', 'REJECTED', 'PARTIAL']
+export type OfAckStatus = 'APPLIED' | 'REJECTED' | 'PARTIAL'
+export const OF_ACK_STATUSES: readonly OfAckStatus[] = ['APPLIED', 'REJECTED', 'PARTIAL']
 
 /** MIG-1: one tenant-level apply/switch failure inside an ACK —
  * `{tenant, workerIds?, code, detail?}`; every field bounded (the pod
  * side bounds earlier, this is the untrusted-input boundary). */
-export const vrtAckTenantFailureSchema = z
+export const ofAckTenantFailureSchema = z
   .object({
     tenant: z.string().min(1).max(191),
     workerIds: z.array(z.string().min(1).max(191)).max(64).optional(),
@@ -25,10 +25,10 @@ export const vrtAckTenantFailureSchema = z
   })
   .strict()
 
-export type VrtAckTenantFailure = z.infer<typeof vrtAckTenantFailureSchema>
+export type OfAckTenantFailure = z.infer<typeof ofAckTenantFailureSchema>
 
 /**
- * Wire schema for `POST /vrt/desired/ack` — the contract the route
+ * Wire schema for `POST /of/desired/ack` — the contract the route
  * validates before calling `recordDesiredAck` (RV-R68: lives beside
  * the service so the cross-language wire fixtures feed THE schema the
  * route uses). `.strict()` — unknown fields are a malformed ack.
@@ -39,7 +39,7 @@ export type VrtAckTenantFailure = z.infer<typeof vrtAckTenantFailureSchema>
  * plane delivered with that document. Only then may the floor be raised past
  * the bounded delta. `.strict()`: unknown fields are a malformed proof.
  */
-export const vrtFenceProofSchema = z
+export const ofFenceProofSchema = z
   .object({
     revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
     payloadDigest: z.string().regex(/^[0-9a-f]{64}$/),
@@ -48,7 +48,7 @@ export const vrtFenceProofSchema = z
   })
   .strict()
 
-export const vrtDesiredAckSchema = z
+export const ofDesiredAckSchema = z
   .object({
     revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
     payloadDigest: z.string().regex(/^[0-9a-f]{64}$/),
@@ -61,7 +61,7 @@ export const vrtDesiredAckSchema = z
     // Issue #63: optional cryptographic proof for a fence ahead of the acked
     // revision (typically after a control-plane restore). Old cells omit it and
     // keep the bounded-integer path.
-    fenceProof: vrtFenceProofSchema.optional(),
+    fenceProof: ofFenceProofSchema.optional(),
     status: z.enum(['APPLIED', 'REJECTED', 'PARTIAL']),
     reason: z.string().max(256).optional(),
     appliedAt: z.string().datetime({ offset: true }).optional(),
@@ -71,13 +71,13 @@ export const vrtDesiredAckSchema = z
     cellId: z.string().max(128).optional(),
     // T21: cell-declared runtime capability bits — absent for pre-T21
     // cells (read as unsupported server-side, fail closed).
-    capabilities: vrtCellCapabilitiesSchema.optional(),
+    capabilities: ofCellCapabilitiesSchema.optional(),
     // MIG-1: per-tenant apply/switch failures the pod processed for
     // this revision — diagnostics carried BESIDE the pod-level verdict.
     // Absent on pre-MIG-1 controllers (and empty when every tenant
     // applied cleanly). Bounded everywhere; codes are pattern-validated
     // and echoed verbatim, details are sanitized upstream + bounded.
-    tenantFailures: z.array(vrtAckTenantFailureSchema).max(128).optional(),
+    tenantFailures: z.array(ofAckTenantFailureSchema).max(128).optional(),
     // MIG-7: explicit "every assigned pod proved it loaded this
     // revision" bit — forward-compat alternative evidence for
     // PARTIAL-scope mark recovery beside the `tenant-failed` reason
@@ -88,7 +88,7 @@ export const vrtDesiredAckSchema = z
   })
   .strict() // unknown fields are a malformed ack, not silently ignored
 
-export interface VrtDesiredAckInput {
+export interface OfDesiredAckInput {
   readonly revision: number
   readonly payloadDigest: string
   /** sha256 of the full signed envelope the cell verified — must equal
@@ -99,23 +99,23 @@ export interface VrtDesiredAckInput {
    * sign a revision the cell already fenced. */
   readonly fenceRevision: number
   /** Optional proof for `fenceRevision` when it is ahead of `revision`
-   * (issue #63). Required for raises beyond VRT_FENCE_RAISE_MAX_DELTA. */
+   * (issue #63). Required for raises beyond OF_FENCE_RAISE_MAX_DELTA. */
   readonly fenceProof?: {
     readonly revision: number
     readonly payloadDigest: string
     readonly envelopeDigest: string
     readonly attestation: string
   }
-  readonly status: VrtAckStatus
+  readonly status: OfAckStatus
   readonly reason?: string
   /** T21: cell-declared capabilities — persisted verbatim (latest wins);
    * absent ⇒ leave the stored value alone (old cells never upgrade
    * themselves to "capable" by omitting the field). */
-  readonly capabilities?: VrtCellCapabilities
+  readonly capabilities?: OfCellCapabilities
   /** MIG-1: tenant-level failures for this revision — persisted
    * verbatim (bounded at the wire schema); absent ⇒ leave the stored
    * diagnostics alone (pre-MIG-1 controllers keep null). */
-  readonly tenantFailures?: readonly VrtAckTenantFailure[]
+  readonly tenantFailures?: readonly OfAckTenantFailure[]
   /** MIG-7: explicit all-pods-applied proof for PARTIAL-scope
    * recovery — see the schema comment; `tenant-failed` reason is the
    * evidence post-MIG-4 cells already send. */
@@ -126,19 +126,19 @@ export interface VrtDesiredAckInput {
  * structured warning — the cell reported partial pod delivery but has not
  * converged. Age is measured from the publication's `issuedAt` (the
  * revision's first-seen time server-side). */
-export const VRT_PARTIAL_STUCK_MS = 10 * 60_000
+export const OF_PARTIAL_STUCK_MS = 10 * 60_000
 
-/** Configurable threshold — `VRT_PARTIAL_STUCK_MS` env override, else
+/** Configurable threshold — `OF_PARTIAL_STUCK_MS` env override, else
  * the 10-minute default. Re-read per call so tests can set it. */
 export function partialStuckMs(): number {
-  const raw = Number(process.env.VRT_PARTIAL_STUCK_MS)
-  return Number.isFinite(raw) && raw > 0 ? raw : VRT_PARTIAL_STUCK_MS
+  const raw = Number(process.env.OF_PARTIAL_STUCK_MS)
+  return Number.isFinite(raw) && raw > 0 ? raw : OF_PARTIAL_STUCK_MS
 }
 
 /** T12/G8 diagnostics — read-only counters for ops surfaces. */
-export const vrtAckDiagnostics = {
+export const ofAckDiagnostics = {
   /** PARTIAL acks accepted while the publication was already older than
-   * `VRT_PARTIAL_STUCK_MS`. */
+   * `OF_PARTIAL_STUCK_MS`. */
   stuckPartialAcks: 0,
   /** Issue #63: fence proofs that verified and unlocked an unbounded raise. */
   fenceProofAccepted: 0,
@@ -154,7 +154,7 @@ export const vrtAckDiagnostics = {
 /** Reason codes the API may echo — cell-reported `ackReason` is untrusted
  * text; only these typed codes are exposed (T12/G2). Everything else
  * collapses to null so arbitrary strings never reach clients. */
-const VRT_ACK_REASON_WHITELIST: ReadonlySet<string> = new Set([
+const OF_ACK_REASON_WHITELIST: ReadonlySet<string> = new Set([
   'malformed-envelope',
   'wrong-kind',
   'wrong-scope',
@@ -188,12 +188,12 @@ const VRT_ACK_REASON_WHITELIST: ReadonlySet<string> = new Set([
  * `{ code }` for whitelisted typed codes (the `pods-not-applied:p0,p1`
  * detail part is collapsed to just the count so pod identities never
  * leave the cell), or null for anything else. */
-export function vrtAckReasonForApi(
+export function ofAckReasonForApi(
   reason: string | null | undefined
 ): { code: string; failedPods?: number } | null {
   if (!reason) return null
   const [head, tail] = reason.split(':', 2)
-  if (!head || !VRT_ACK_REASON_WHITELIST.has(head)) return null
+  if (!head || !OF_ACK_REASON_WHITELIST.has(head)) return null
   if (head === 'pods-not-applied' && tail !== undefined) {
     const failedPods = tail.split(',').filter(Boolean).length
     return { code: head, failedPods }
@@ -245,7 +245,7 @@ export function desiredWorkerVersions(
 /** MIG-5: one worker the cell marked apply-failed at this revision —
  * everything the control plane needs to drive an automatic rollback.
  * The idempotency key is (workerId, failedVersionId, markRevision). */
-export interface VrtCellApplyFailedMark {
+export interface OfCellApplyFailedMark {
   readonly workerId: string
   /** Server-verified tenant — the store's own teamId match, never the
    * ack-supplied text alone. */

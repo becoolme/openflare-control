@@ -10,15 +10,15 @@
  *   docker compose -f docker-compose.all-in-one.yml exec plane node dist/hello.js
  *
  * Reads the admin token from the same secrets file the plane service uses;
- * PLANE_API / INGRESS / VRT_CELL_ID / HELLO_HOSTNAME override the defaults.
+ * PLANE_API / INGRESS / OF_CELL_ID / HELLO_HOSTNAME override the defaults.
  */
 import { request } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { buildRuntimeBundle } from 'openflare-control'
 
 const PLANE = process.env.PLANE_API ?? 'http://127.0.0.1:8787'
-const INGRESS = process.env.INGRESS ?? 'http://vrt-host:8080'
-const CELL = process.env.VRT_CELL_ID ?? 'local'
+const INGRESS = process.env.INGRESS ?? 'http://of-host:8080'
+const CELL = process.env.OF_CELL_ID ?? 'local'
 const suffix = Math.random().toString(16).slice(2, 8)
 const team = `hello-team-${suffix}`
 const worker = `hello-${suffix}`
@@ -152,4 +152,4 @@ console.log('')
 console.log(`worker response: ${body.trim()}`)
 console.log('')
 console.log('hello world complete. Invoke it yourself:')
-console.log(`  curl -H "Host: ${hostname}" http://127.0.0.1:${process.env.VRT_PORT ?? '8080'}/`)
+console.log(`  curl -H "Host: ${hostname}" http://127.0.0.1:${process.env.OF_PORT ?? '8080'}/`)

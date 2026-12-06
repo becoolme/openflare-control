@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readBody, teamId } from './context.js'
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
@@ -61,11 +61,11 @@ export function parsePlaneAssetManifest(bytes: Uint8Array): PlaneAssetManifest {
   try {
     parsed = JSON.parse(Buffer.from(bytes).toString('utf8'))
   } catch {
-    throw new VrtControlError(400, 'Invalid asset manifest JSON')
+    throw new OfControlError(400, 'Invalid asset manifest JSON')
   }
   const body = manifest.safeParse(parsed)
   if (!body.success) {
-    throw new VrtControlError(
+    throw new OfControlError(
       400,
       `Invalid asset manifest: ${body.error.issues[0]?.path.join('.') ?? 'body'}`
     )
@@ -85,8 +85,8 @@ export async function uploadPlaneAssetObject(
   bytes: Uint8Array
 ): Promise<void> {
   const store = deps.assetStore
-  if (!store) throw new VrtControlError(501, 'Asset store is not configured')
-  if (sha(bytes) !== d) throw new VrtControlError(400, 'Object digest mismatch')
+  if (!store) throw new OfControlError(501, 'Asset store is not configured')
+  if (sha(bytes) !== d) throw new OfControlError(400, 'Object digest mismatch')
   const client = await deps.pool.connect()
   try {
     await client.query('begin')
@@ -97,7 +97,7 @@ export async function uploadPlaneAssetObject(
       [team, d]
     )
     if (Number(used.rows[0]?.n ?? 0) + bytes.byteLength > PLANE_TEAM_ASSET_QUOTA) {
-      throw new VrtControlError(409, 'Asset quota exceeded')
+      throw new OfControlError(409, 'Asset quota exceeded')
     }
     await client.query(
       `insert into plane_asset_objects (team_id, digest, bytes, last_referenced_at)
@@ -130,8 +130,8 @@ export async function uploadPlaneAssetManifest(
   bytes: Uint8Array
 ): Promise<{ files: number }> {
   const store = deps.assetStore
-  if (!store) throw new VrtControlError(501, 'Asset store is not configured')
-  if (sha(bytes) !== d) throw new VrtControlError(400, 'Manifest digest mismatch')
+  if (!store) throw new OfControlError(501, 'Asset store is not configured')
+  if (sha(bytes) !== d) throw new OfControlError(400, 'Manifest digest mismatch')
   const body = parsePlaneAssetManifest(bytes)
   // Object existence/size validation is part of the manifest-claim critical
   // section. Checking it before taking the team lock would let retention delete
@@ -139,11 +139,11 @@ export async function uploadPlaneAssetManifest(
   const validateObjects = async (): Promise<void> => {
     for (const file of body.files) {
       if (!(await store.hasObject(team, file.sha256))) {
-        throw new VrtControlError(400, `Asset object is not uploaded: ${file.sha256}`)
+        throw new OfControlError(400, `Asset object is not uploaded: ${file.sha256}`)
       }
       const stored = await store.statObject(team, file.sha256)
       if (stored === null || stored !== file.size) {
-        throw new VrtControlError(400, `Asset object size mismatch: ${file.sha256}`)
+        throw new OfControlError(400, `Asset object size mismatch: ${file.sha256}`)
       }
     }
   }
@@ -180,7 +180,7 @@ export function registerAssets(app: Hono, deps: AdminDeps): void {
         [cell, team]
       )
     ).rows as { id: string }[]
-    if (!worker) throw new VrtControlError(404, 'Team has no worker on this cell')
+    if (!worker) throw new OfControlError(404, 'Team has no worker on this cell')
     return { cell, team, workerId: worker.id }
   }
 
@@ -194,7 +194,7 @@ export function registerAssets(app: Hono, deps: AdminDeps): void {
       'select 1 from plane_workers where id=$1 and cluster_id=$2',
       [id, c.req.param('cellId')]
     )
-    if (!worker.rowCount) throw new VrtControlError(404, 'Worker not found')
+    if (!worker.rowCount) throw new OfControlError(404, 'Worker not found')
     return { team, id }
   }
   app.get(`${scoped}/manifests/:digest`, async (c) => {
@@ -204,11 +204,11 @@ export function registerAssets(app: Hono, deps: AdminDeps): void {
       'select 1 from plane_asset_manifests where team_id=$1 and digest=$2',
       [team, hash]
     )
-    if (!claimed.rowCount) throw new VrtControlError(404, 'Asset manifest not found')
-    if (!deps.assetStore) throw new VrtControlError(409, 'Asset store is not configured')
+    if (!claimed.rowCount) throw new OfControlError(404, 'Asset manifest not found')
+    if (!deps.assetStore) throw new OfControlError(409, 'Asset store is not configured')
     const bytes = await deps.assetStore.getManifest(team, hash)
-    if (!bytes) throw new VrtControlError(404, 'Asset manifest not found')
-    if (sha(bytes) !== hash) throw new VrtControlError(500, 'Stored asset manifest digest mismatch')
+    if (!bytes) throw new OfControlError(404, 'Asset manifest not found')
+    if (sha(bytes) !== hash) throw new OfControlError(500, 'Stored asset manifest digest mismatch')
     return c.json({ data: parsePlaneAssetManifest(bytes) })
   })
   async function uploadForWorker(c: Context, kind: 'objects' | 'manifests') {

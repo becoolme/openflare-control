@@ -7,7 +7,7 @@ import { RunnerError } from './errors.mjs'
  * enforcement plus the exact cross-binding between the verifier's attested
  * summary and the manifest bytes the runner uses for deployment metadata.
  *
- * The shapes mirror `vrt-local/src/artifact.rs` exactly (serde camelCase,
+ * The shapes mirror `of-local/src/artifact.rs` exactly (serde camelCase,
  * deny_unknown_fields): every object is exact-keys validated, so schema drift
  * in either direction fails closed instead of silently dropping metadata.
  */
@@ -17,7 +17,7 @@ const MODULE_TYPES = new Set(['esModule', 'commonJs', 'text', 'json', 'data', 'w
 export const ARTIFACT_FORMAT = 'openflare-artifact'
 export const ARTIFACT_SCHEMA_VERSION = 1
 export const DIGEST_ALGORITHM = 'openflare-artifact-sha256-v1'
-export const BUNDLE_FORMAT = 'vrt-version-bundle'
+export const BUNDLE_FORMAT = 'of-version-bundle'
 export const MAX_MANIFEST_BYTES = 1024 * 1024
 
 /**
@@ -184,7 +184,7 @@ export function parseArtifactManifest(input) {
   if (!exactKeys(bundle, ['format', 'schemaVersion', 'digest', 'path', 'sha256', 'size'])) {
     invalid('bundle keys are invalid')
   }
-  if (bundle.format !== BUNDLE_FORMAT) invalid('bundle.format is not vrt-version-bundle')
+  if (bundle.format !== BUNDLE_FORMAT) invalid('bundle.format is not of-version-bundle')
   if (!isUint(bundle.schemaVersion)) invalid('bundle.schemaVersion must be an integer')
   const bundleDigest = requireHex64(bundle.digest, 'bundle.digest')
   const bundleSha256 = requireHex64(bundle.sha256, 'bundle.sha256')

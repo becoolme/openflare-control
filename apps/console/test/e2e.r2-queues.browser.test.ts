@@ -684,8 +684,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
   const q1 = `orders-${sfx}`
   const q2 = `emails-${sfx}`
   it('/queues list: create, filter, open, delete', async () => {
-    // queue deletion enqueues a vrt-sql DROP, which the plane only allows on
-    // cells that advertise D1 cell-op support (vrtSqlDrop.ts)
+    // queue deletion enqueues a of-sql DROP, which the plane only allows on
+    // cells that advertise D1 cell-op support (ofSqlDrop.ts)
     await h.pool.query(
       "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
       [JSON.stringify({ d1: true, d1CellOps: true }), cellId]
@@ -1075,7 +1075,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     )
     const hdId = left[0]!.hyperdrive_id as string
     expect(bound.bindings).toContainEqual(
-      expect.objectContaining({ type: 'HYPERDRIVE', resourceId: `vrtdb:${hdId}` })
+      expect.objectContaining({ type: 'HYPERDRIVE', resourceId: `ofdb:${hdId}` })
     )
     await detail.context().close()
     await page.context().close()

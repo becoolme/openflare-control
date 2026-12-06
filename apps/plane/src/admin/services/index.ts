@@ -172,7 +172,7 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
             typeof r.credential_user === 'string' && r.credential_user.length > 0,
           binding: {
             type: 'HYPERDRIVE',
-            resourceId: `vrtdb:${r.hyperdrive_id}`,
+            resourceId: `ofdb:${r.hyperdrive_id}`,
             permissionRead: true,
             permissionWrite: true,
           },
@@ -188,7 +188,7 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
             typeof r.credential_token === 'string' && r.credential_token.length > 0,
           binding: {
             type: 'PG',
-            resourceId: `vrtpg:${r.pg_id}`,
+            resourceId: `ofpg:${r.pg_id}`,
             permissionRead: true,
             permissionWrite: true,
           },

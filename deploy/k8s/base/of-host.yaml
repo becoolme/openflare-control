@@ -4,23 +4,23 @@
 # DaemonSet would also schedule onto control-plane/edge nodes where
 # tenant code must never run.
 #
-# ONE pod = ONE cell-host: vrt-host + vrt-provider + cell-controller.
+# ONE pod = ONE cell-host: of-host + of-provider + cell-controller.
 # The controller is a CONTAINER here, not a separate workload —
 # FileEnvelopePodChannel requires each [[pods]] dir to be an absolute
 # 0700 directory owned by the controller uid with a loopback-only
 # readyz URL; cross-pod delivery is impossible by design, so the
 # controller must share the host's filesystem view (pod-shared
-# emptyDir /run/vrt). replicas is 1: [[pods]].id is a static identity
-# ("pod-0" in vrt-cell-controller.toml) — two replicas would both
+# emptyDir /run/of). replicas is 1: [[pods]].id is a static identity
+# ("pod-0" in of-cell-controller.toml) — two replicas would both
 # claim pod-0 and double-run every assigned tenant. Horizontal
 # capacity = more cells (a second cell overlay), not more replicas.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: vrt-host
+  name: of-host
   namespace: openflare-system
   labels:
-    app.kubernetes.io/name: vrt-host
+    app.kubernetes.io/name: of-host
     app.kubernetes.io/part-of: openflare-control
 spec:
   replicas: 1
@@ -30,11 +30,11 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      app.kubernetes.io/name: vrt-host
+      app.kubernetes.io/name: of-host
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: vrt-host
+        app.kubernetes.io/name: of-host
         app.kubernetes.io/part-of: openflare-control
         # B12: vmagent discovers this pod by component label + the
         # named `metrics` container ports (NetworkPolicy admits only
@@ -42,9 +42,9 @@ spec:
         # exports `cell_id` as a const label sourced from its own
         # config, so a label edit can never silently mislabel
         # scraped series.
-        openflare.io/component: vrt-host
+        openflare.io/component: of-host
       annotations:
-        # RV-R55: bump to force a Recreate after rotating `vrt-secrets`
+        # RV-R55: bump to force a Recreate after rotating `of-secrets`
         # (init copies secrets only at pod start).
         openflare.io/secret-generation: '1'
     spec:
@@ -54,12 +54,12 @@ spec:
       # release + 10 s margin = 80 s.
       # Asserted by server/src/lib/shutdownBudget.test.ts against the TOMLs.
       terminationGracePeriodSeconds: 80
-      # vrt-host SA: no API access (identity = signed desired only).
+      # of-host SA: no API access (identity = signed desired only).
       # The cell-controller only needs an SA token for the OPTIONAL
       # KubernetesLeaseStore (replicas>1); base uses the in-process
       # memory lease so automount stays off — the overlay that raises
       # replicas also swaps serviceAccountName + automount.
-      serviceAccountName: vrt-host
+      serviceAccountName: of-host
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -77,16 +77,16 @@ spec:
         # Secret/dir normalization — K8s Secret volumes can only
         # express 04xx modes, but every secret file is validated
         # 0600 at load (fail closed). The init copies the raw 0400
-        # mounts into the pod-local /run/vrt/secrets (0700 dir) at
+        # mounts into the pod-local /run/of/secrets (0700 dir) at
         # 0600, creates the delivery and render-inputs directories
         # at the modes the binaries validate, and seeds EMPTY
         # render-inputs.json / pg-credentials.json so config load
         # precedes the controller's first pull (the files are
         # re-read every converge — an empty seed is honest
-        # "nothing yet"). Reuses the vrt-host image (bookworm-slim
+        # "nothing yet"). Reuses the of-host image (bookworm-slim
         # has /bin/sh) — no extra image to pin.
-        - name: vrt-init
-          image: REPLACE_ME_REGISTRY/openflare-host:VRT_IMAGE_TAG
+        - name: of-init
+          image: REPLACE_ME_REGISTRY/openflare-host:OF_IMAGE_TAG
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -106,7 +106,7 @@ spec:
               # chmod'd: warn, never mask — securefs still fails closed.
               for r in /data /cell-data; do
                 find "$r" -xdev -mindepth 1 -name lost+found -prune -o \( -type d -o -type f -o -type s \) -perm /2070 \
-                  -exec chmod g-rwxs {} + || echo "vrt-init: WARN pv-heal-incomplete root=$r" >&2
+                  -exec chmod g-rwxs {} + || echo "of-init: WARN pv-heal-incomplete root=$r" >&2
               done
               if [ -d /data/work/cache ]; then chmod 0711 /data/work/cache; fi  # the ONE 0711 dir (group x is part of its mode)
               # Bug 3: the host writes, the provider READS /data/assets (its /data mount
@@ -117,22 +117,22 @@ spec:
               # Every securefs directory the pod's binaries expect under the
               # emptyDir (root is 0777+setgid, so securefs would refuse to
               # CREATE children there: "ancestor directory is world-writable").
-              # listeners = vrt-provider listenerDir (also vrt-host
+              # listeners = of-provider listenerDir (also of-host
               # bindingBackendDir). Created here at 0700, owned by uid 10001.
               # Children inherit the emptyDir root's setgid bit and GNU
               # `chmod 0700` keeps it on directories, so clear it explicitly.
-              mkdir -p /run/vrt/secrets /run/vrt/pod-delivery /run/vrt/render-inputs /run/vrt/listeners
-              for d in /run/vrt/secrets /run/vrt/pod-delivery /run/vrt/render-inputs /run/vrt/listeners; do
+              mkdir -p /run/of/secrets /run/of/pod-delivery /run/of/render-inputs /run/of/listeners
+              for d in /run/of/secrets /run/of/pod-delivery /run/of/render-inputs /run/of/listeners; do
                 chmod 0700 "$d"
                 chmod g-s "$d"
               done
-              for k in cell-token cursor-secret vrt-sql-auth-secret vrt-sql-bookmark-secret s3-access-key s3-secret-key; do
-                src="/var/run/secrets/vrt/$k"
-                dst="/run/vrt/secrets/$k"
+              for k in cell-token cursor-secret of-sql-auth-secret of-sql-bookmark-secret s3-access-key s3-secret-key; do
+                src="/var/run/secrets/of/$k"
+                dst="/run/of/secrets/$k"
                 if [ -f "$src" ]; then cp "$src" "$dst"; else : > "$dst"; fi
                 chmod 0600 "$dst"
               done
-              for f in /run/vrt/render-inputs/render-inputs.json /run/vrt/render-inputs/pg-credentials.json; do
+              for f in /run/of/render-inputs/render-inputs.json /run/of/render-inputs/pg-credentials.json; do
                 [ -f "$f" ] || printf '{"vars":{},"secrets":{}}' > "$f"
                 chmod 0600 "$f"
               done
@@ -158,40 +158,40 @@ spec:
               mountPath: /data
             - name: cell-state
               mountPath: /cell-data
-            - name: run-vrt
-              mountPath: /run/vrt
+            - name: run-of
+              mountPath: /run/of
             - name: secrets-raw
-              mountPath: /var/run/secrets/vrt
+              mountPath: /var/run/secrets/of
               readOnly: true
       containers:
-        - name: vrt-host
-          image: REPLACE_ME_REGISTRY/openflare-host:VRT_IMAGE_TAG
+        - name: of-host
+          image: REPLACE_ME_REGISTRY/openflare-host:OF_IMAGE_TAG
           imagePullPolicy: IfNotPresent
-          args: ['/usr/local/bin/vrt-host', '/etc/vrt/vrt-host.toml']
+          args: ['/usr/local/bin/of-host', '/etc/of/of-host.toml']
           env:
             - name: RUST_LOG
               value: info
-            - name: VRT_CELL_ID
+            - name: OF_CELL_ID
               valueFrom:
                 configMapKeyRef:
-                  name: vrt-cell
+                  name: of-cell
                   key: cell_id
             # Workers Cache purge gate: the host mounts POST
             # /internal/cache/purge on the loopback control listener
             # ONLY when this env is set (fail closed — absent means no
-            # route at all). Same vrt-secrets key the cell-controller
+            # route at all). Same of-secrets key the cell-controller
             # signs CACHE_PURGE fan-out requests with.
-            - name: VRT_CACHE_PURGE_TOKEN
+            - name: OF_CACHE_PURGE_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: vrt-secrets
+                  name: of-secrets
                   key: cache-purge-token
                   optional: true
             # Optional shared cache upper tier (A4). Empty = local-only.
             # Set to redis://... AND uncomment [cacheUpper] in the mounted
-            # vrt-host.toml to share entries across pods (prefer a Secret
+            # of-host.toml to share entries across pods (prefer a Secret
             # valueFrom when the URL carries credentials).
-            - name: VRT_CACHE_UPPER_URL
+            - name: OF_CACHE_UPPER_URL
               value: ''
           securityContext:
             allowPrivilegeEscalation: false
@@ -235,7 +235,7 @@ spec:
           # Convergence ("every pod loaded the applied revision") is
           # /readyz/converged, for rollout checks only.
           # The host waits in-process (bounded, 10 min — see
-          # vrt-host/src/initial_snapshot.rs) for the first snapshot and
+          # of-host/src/initial_snapshot.rs) for the first snapshot and
           # binds no listener meanwhile: hold liveness off until the
           # ingress port is up. 70 x 10 s > the 10 min wait.
           startupProbe:
@@ -254,51 +254,51 @@ spec:
             - name: state
               mountPath: /data
             - name: config
-              mountPath: /etc/vrt
+              mountPath: /etc/of
               readOnly: true
-            - name: run-vrt
-              mountPath: /run/vrt
+            - name: run-of
+              mountPath: /run/of
             - name: tmp
               mountPath: /tmp
-        # vrt-provider runs as a SIDECAR in the host pod: it exposes
+        # of-provider runs as a SIDECAR in the host pod: it exposes
         # per-tenant unix sockets only (no TCP listener exists), so a
         # Service topology is impossible. Pod-local sockets are also
-        # strictly stronger than a NetworkPolicy "vrt-host only" rule.
+        # strictly stronger than a NetworkPolicy "of-host only" rule.
         # Pod-level egress policies DO apply to this container too —
-        # see the vrt-host NetworkPolicy for the widened-by-necessity
+        # see the of-host NetworkPolicy for the widened-by-necessity
         # backend rules and the known-limitation note in
         # workers-runtime-deploy.md.
-        - name: vrt-provider
-          image: REPLACE_ME_REGISTRY/openflare-provider:VRT_IMAGE_TAG
+        - name: of-provider
+          image: REPLACE_ME_REGISTRY/openflare-provider:OF_IMAGE_TAG
           imagePullPolicy: IfNotPresent
-          args: ['/usr/local/bin/vrt-provider', '/etc/vrt/vrt-provider.toml']
+          args: ['/usr/local/bin/of-provider', '/etc/of/of-provider.toml']
           env:
             - name: RUST_LOG
               value: info
-            - name: VRT_KVROCKS_URL
+            - name: OF_KVROCKS_URL
               valueFrom:
                 secretKeyRef:
-                  name: vrt-secrets
+                  name: of-secrets
                   key: kvrocks-url
                   # Kvrocks is optional in v1 (no KV binding): when the key is
                   # absent AND the provider toml has no [kvrocks] table, KV ops
                   # fail closed with RESOURCE_UNAVAILABLE.
                   optional: true
-            # R2 binding object store ([s3] in vrt-provider.toml). Dedicated
+            # R2 binding object store ([s3] in of-provider.toml). Dedicated
             # Secret keys, NOT s3-access-key/s3-secret-key: those belong to
-            # vrt-sql persistence + DO placement and may point at a different
+            # of-sql persistence + DO placement and may point at a different
             # store/account. Optional: absent keys + an [s3] table => provider
             # startup fails closed; no [s3] table => the env is unused.
-            - name: VRT_R2_BINDING_ACCESS_KEY
+            - name: OF_R2_BINDING_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
-                  name: vrt-secrets
+                  name: of-secrets
                   key: r2-binding-access-key
                   optional: true
-            - name: VRT_R2_BINDING_SECRET_KEY
+            - name: OF_R2_BINDING_SECRET_KEY
               valueFrom:
                 secretKeyRef:
-                  name: vrt-secrets
+                  name: of-secrets
                   key: r2-binding-secret-key
                   optional: true
           securityContext:
@@ -347,34 +347,34 @@ spec:
               mountPath: /data
               readOnly: true
             - name: provider-config
-              mountPath: /etc/vrt
+              mountPath: /etc/of
               readOnly: true
-            - name: run-vrt
-              mountPath: /run/vrt
+            - name: run-of
+              mountPath: /run/of
             - name: tmp
               mountPath: /tmp
         # cell-controller in the SAME pod — see the file-header note.
-        # Its [[pods]] entry ("pod-0" → /run/vrt/pod-delivery +
-        # loopback readyz :9091) addresses the vrt-host container over
+        # Its [[pods]] entry ("pod-0" → /run/of/pod-delivery +
+        # loopback readyz :9091) addresses the of-host container over
         # the shared netns+filesystem.
         - name: cell-controller
-          image: REPLACE_ME_REGISTRY/openflare-cell-controller:VRT_IMAGE_TAG
+          image: REPLACE_ME_REGISTRY/openflare-cell-controller:OF_IMAGE_TAG
           imagePullPolicy: IfNotPresent
-          args: ['/usr/local/bin/cell-controller', '/etc/vrt/cell-controller.toml']
+          args: ['/usr/local/bin/cell-controller', '/etc/of/cell-controller.toml']
           env:
             # cell-controller's EnvFilter has NO default directive: unset =
             # ERROR-only, which hid WARN-level rejection reasons
             # (malformed-envelope, pull failures).
             - name: RUST_LOG
               value: info
-            # T28/H2: cell identity — ONE manifest source (vrt-cell
+            # T28/H2: cell identity — ONE manifest source (of-cell
             # ConfigMap). The env overrides the toml `cell_id` at load
             # so metrics `cell_id` labels and desired scoping always
             # agree; no pod label participates in metric identity.
-            - name: VRT_CELL_ID
+            - name: OF_CELL_ID
               valueFrom:
                 configMapKeyRef:
-                  name: vrt-cell
+                  name: of-cell
                   key: cell_id
             - name: POD_NAME
               valueFrom:
@@ -387,36 +387,36 @@ spec:
             # [storage_purge] section the env is simply unused, and when
             # the section IS present but the key is absent the executor
             # init fails closed (no kv capability is ever ACKed).
-            - name: VRT_KVROCKS_URL
+            - name: OF_KVROCKS_URL
               valueFrom:
                 secretKeyRef:
-                  name: vrt-secrets
+                  name: of-secrets
                   key: kvrocks-url
                   optional: true
             # [storage_purge.s3] — the SAME R2 binding store as the
-            # provider's [s3] (vrt-k8s-check asserts lockstep); feeds
+            # provider's [s3] (of-k8s-check asserts lockstep); feeds
             # STORAGE_PURGE for R2 buckets and the R2 data cell-ops.
-            - name: VRT_R2_BINDING_ACCESS_KEY
+            - name: OF_R2_BINDING_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
-                  name: vrt-secrets
+                  name: of-secrets
                   key: r2-binding-access-key
                   optional: true
-            - name: VRT_R2_BINDING_SECRET_KEY
+            - name: OF_R2_BINDING_SECRET_KEY
               valueFrom:
                 secretKeyRef:
-                  name: vrt-secrets
+                  name: of-secrets
                   key: r2-binding-secret-key
                   optional: true
             # [cache_purge] tokenEnv — the SAME cache-purge-token key
-            # the vrt-host container reads: one Secret projection
+            # the of-host container reads: one Secret projection
             # serves both sides of the purge channel. Absent key =>
             # executor wiring fails closed and the cell never claims
             # the cachePurge capability.
-            - name: VRT_CACHE_PURGE_TOKEN
+            - name: OF_CACHE_PURGE_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: vrt-secrets
+                  name: of-secrets
                   key: cache-purge-token
                   optional: true
           securityContext:
@@ -459,13 +459,13 @@ spec:
             - name: cell-state
               mountPath: /cell-data
             - name: controller-config
-              mountPath: /etc/vrt
+              mountPath: /etc/of
               readOnly: true
-            - name: run-vrt
-              mountPath: /run/vrt
+            - name: run-of
+              mountPath: /run/of
             - name: tmp
               mountPath: /tmp
-            # vrt-host's state PVC, read-only: [objstore] fs root
+            # of-host's state PVC, read-only: [objstore] fs root
             # /host-data/objstore is the host's /data/objstore (AE parquet).
             - name: state
               mountPath: /host-data
@@ -473,43 +473,43 @@ spec:
       volumes:
         - name: state
           persistentVolumeClaim:
-            claimName: vrt-host-state
+            claimName: of-host-state
         # Fence + cron-claims state for the co-located controller —
         # durable across reschedules (the fence is also enforced
         # against control-plane revisions, so loss is fail-closed,
         # but a PVC avoids needless delivery pauses).
         - name: cell-state
           persistentVolumeClaim:
-            claimName: vrt-cell-controller-state
+            claimName: of-cell-controller-state
         # Pod-local shared channel: pod-delivery/ (envelope+assignment),
         # render-inputs/, listeners/ (per-tenant provider sockets),
         # secrets/ (init-normalized 0600 copies). emptyDir is CORRECT:
         # every payload under it is re-materialized on pod start.
-        - name: run-vrt
+        - name: run-of
           emptyDir:
             sizeLimit: 64Mi
         - name: secrets-raw
           secret:
-            secretName: vrt-secrets
+            secretName: of-secrets
             defaultMode: 0400
             items:
               - { key: cell-token, path: cell-token }
               - { key: cursor-secret, path: cursor-secret }
-              - { key: vrt-sql-auth-secret, path: vrt-sql-auth-secret }
-              - { key: vrt-sql-bookmark-secret, path: vrt-sql-bookmark-secret }
+              - { key: of-sql-auth-secret, path: of-sql-auth-secret }
+              - { key: of-sql-bookmark-secret, path: of-sql-bookmark-secret }
               # [placement.s3] accessKeyFile/secretKeyFile (0600 copies are
-              # made by vrt-init under /run/vrt/secrets).
+              # made by of-init under /run/of/secrets).
               - { key: s3-access-key, path: s3-access-key }
               - { key: s3-secret-key, path: s3-secret-key }
         - name: config
           configMap:
-            name: vrt-host
+            name: of-host
         - name: provider-config
           configMap:
-            name: vrt-provider
+            name: of-provider
         - name: controller-config
           configMap:
-            name: vrt-cell-controller
+            name: of-cell-controller
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
@@ -520,15 +520,15 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: vrt-host
+  name: of-host
   namespace: openflare-system
   labels:
-    app.kubernetes.io/name: vrt-host
+    app.kubernetes.io/name: of-host
 spec:
   clusterIP: None
   publishNotReadyAddresses: true
   selector:
-    app.kubernetes.io/name: vrt-host
+    app.kubernetes.io/name: of-host
   ports:
     - { name: ingress, port: 8080, targetPort: ingress }
     - { name: host-metrics, port: 9494, targetPort: host-metrics }
@@ -544,7 +544,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: vrt-host-state
+  name: of-host-state
   namespace: openflare-system
 spec:
   accessModes: ['ReadWriteOnce']
@@ -556,7 +556,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: vrt-cell-controller-state
+  name: of-cell-controller-state
   namespace: openflare-system
 spec:
   accessModes: ['ReadWriteOnce']

@@ -1,5 +1,5 @@
 /** Registry and dispatch for plane-side git providers. */
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { gitHubProvider } from './github.js'
 import {
   DEFAULT_GIT_PROVIDER,
@@ -30,7 +30,7 @@ export function listGitProviders(): GitProvider[] {
 export function getGitProvider(id: string | null | undefined): GitProvider {
   const resolved = id ?? DEFAULT_GIT_PROVIDER
   if (!isGitProviderId(resolved)) {
-    throw new VrtControlError(400, 'Unsupported git provider', 'VRT_GIT_PROVIDER_UNSUPPORTED')
+    throw new OfControlError(400, 'Unsupported git provider', 'OF_GIT_PROVIDER_UNSUPPORTED')
   }
   return providers[resolved]
 }

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildComputeDesiredPayload,
-  VRT_DO_TOMBSTONE_MAX,
-  type VrtCellWorkerView,
+  OF_DO_TOMBSTONE_MAX,
+  type OfCellWorkerView,
 } from '../src/index.js'
 
-const view = (over: Partial<VrtCellWorkerView> = {}): VrtCellWorkerView => ({
+const view = (over: Partial<OfCellWorkerView> = {}): OfCellWorkerView => ({
   workerId: 'w1',
   teamId: 't1',
   name: 'hello',
@@ -20,7 +20,7 @@ const view = (over: Partial<VrtCellWorkerView> = {}): VrtCellWorkerView => ({
   ...over,
 })
 
-const build = (workers: VrtCellWorkerView[], deletions: unknown[] = []) =>
+const build = (workers: OfCellWorkerView[], deletions: unknown[] = []) =>
   buildComputeDesiredPayload({ cellId: 'c1', revision: 3, workers, deletions: deletions as never })
 
 describe('compute.desired builder', () => {
@@ -73,7 +73,7 @@ describe('compute.desired builder', () => {
   })
 
   it('rejects a deletion set above the protocol bound', () => {
-    const deletions = Array.from({ length: VRT_DO_TOMBSTONE_MAX + 1 }, (_, i) => ({
+    const deletions = Array.from({ length: OF_DO_TOMBSTONE_MAX + 1 }, (_, i) => ({
       tenantId: 't1',
       workerId: `w${i}`,
       classKey: null,
@@ -95,7 +95,7 @@ describe('compute.desired builder', () => {
 
 describe('compute.desired validation and eviction', () => {
   const buildWith = (
-    workers: VrtCellWorkerView[],
+    workers: OfCellWorkerView[],
     opts: { deletions?: unknown[]; capacity?: { memoryBudgetMb?: number } } = {}
   ) =>
     buildComputeDesiredPayload({
@@ -151,8 +151,8 @@ describe('compute.desired validation and eviction', () => {
 
 describe('containers wire emission', () => {
   const key = 'a'.repeat(64)
-  const image = `registry.example.com/vrt/app@sha256:${'c'.repeat(64)}`
-  const containerView = (over: Partial<VrtCellWorkerView> = {}) =>
+  const image = `registry.example.com/of/app@sha256:${'c'.repeat(64)}`
+  const containerView = (over: Partial<OfCellWorkerView> = {}) =>
     view({
       durableObjectClasses: [{ className: 'Counter', uniqueKey: key, enableSql: true }],
       containers: [{ className: 'Counter', schedulingPolicy: 'default', imageName: image }],
@@ -200,7 +200,7 @@ describe('containers wire emission', () => {
         {
           className: 'Counter',
           schedulingPolicy: 'default',
-          imageName: 'registry.example.com/vrt/app:latest',
+          imageName: 'registry.example.com/of/app:latest',
         },
       ],
       [

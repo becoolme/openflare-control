@@ -101,7 +101,7 @@ reset_tracked_input_marks() {
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
-    VRT_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
+    OF_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -151,7 +151,7 @@ set_valid_inputs() {
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=128
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=600000
   OPENFLARE_GIT_VERIFY_PROBE=public
-  VRT_PORT=8080
+  OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OPENFLARE_SCALE_TO_ZERO=1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
@@ -264,11 +264,11 @@ test_validation_and_normalization() {
   expect_failure_with 'E_CONFIG_PATH' validate_input_configuration || return 1
 
   set_valid_inputs
-  VRT_PORT=0
+  OF_PORT=0
   expect_failure_with 'E_PORT_INPUT' validate_input_configuration || return 1
 
   set_valid_inputs
-  VRT_PORT=8787
+  OF_PORT=8787
   expect_failure_with 'collides with a fixed OpenFlare host port' validate_input_configuration || return 1
 
   set_valid_inputs
@@ -276,7 +276,7 @@ test_validation_and_normalization() {
   expect_failure_with 'E_PORT_INPUT' validate_input_configuration || return 1
 
   set_valid_inputs
-  WORKERS_DNS_PORT=$VRT_PORT
+  WORKERS_DNS_PORT=$OF_PORT
   expect_failure_with 'must be different host ports' validate_input_configuration || return 1
 
   set_valid_inputs
@@ -293,10 +293,10 @@ test_validation_and_normalization() {
   assert_eq 600000 "$OPENFLARE_SCALE_TO_ZERO_IDLE_MS" 'scale-zero idle milliseconds normalized' || return 1
 
   set_valid_inputs
-  VRT_PORT=18080
+  OF_PORT=18080
   WORKERS_DNS_PORT=15354
   validate_input_configuration
-  assert_eq 18080 "$VRT_PORT" 'custom vrt port accepted' || return 1
+  assert_eq 18080 "$OF_PORT" 'custom of port accepted' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'custom worker-dns port accepted' || return 1
 
   set_valid_inputs
@@ -445,7 +445,7 @@ test_containers_inputs_env_and_compose() {
   collect_or_generate_secrets
   local content
   content=$(render_env_content)
-  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_CONTAINERS|VRT_CONTAINER_|VRT_DOCKER_SOCKET_GID)'; then
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_CONTAINERS|OF_CONTAINER_|OF_DOCKER_SOCKET_GID)'; then
     test_fail 'containers keys rendered while the feature is disabled'
     return 1
   fi
@@ -474,10 +474,10 @@ test_containers_inputs_env_and_compose() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" 'OPENFLARE_ENABLE_CONTAINERS=1' || return 1
-  assert_content_line "$content" "VRT_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" || return 1
-  assert_content_line "$content" 'VRT_CONTAINER_RUNTIME=runsc' || return 1
-  assert_content_line "$content" 'VRT_CONTAINER_ALLOW_RUNC_DEV=0' || return 1
-  assert_content_line "$content" 'VRT_DOCKER_SOCKET_GID=998' || return 1
+  assert_content_line "$content" "OF_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE" || return 1
+  assert_content_line "$content" 'OF_CONTAINER_RUNTIME=runsc' || return 1
+  assert_content_line "$content" 'OF_CONTAINER_ALLOW_RUNC_DEV=0' || return 1
+  assert_content_line "$content" 'OF_DOCKER_SOCKET_GID=998' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
 
   # compose_command layers the overlay + profile only when enabled, and
@@ -514,7 +514,7 @@ test_containers_inputs_env_and_compose() {
       if [[ ${1:-} == config && ${2:-} == --images ]]; then
         printf '%s\n' "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION"
       else
-        printf '%s\n' 'command: "$${VRT_CONTAINER_INTERCEPTOR_IMAGE##*@}"'
+        printf '%s\n' 'command: "$${OF_CONTAINER_INTERCEPTOR_IMAGE##*@}"'
       fi
     }
     INSTALLER_DRY_RUN=0
@@ -551,9 +551,9 @@ test_containers_inputs_env_and_compose() {
     test_fail 'containers removal errored'
     return 1
   fi
-  grep -Fq 'rm -f -- ctr-vrt-container-agent' "$log" && grep -Fq 'rm -f -- ctr-vrt-ingress-loopback' "$log" &&
-    grep -Fq 'rm -f -- ctr-vrt-container-runner' "$log" &&
-    grep -Fq 'rm -f -- ctr-vrt-container-gateway' "$log" || {
+  grep -Fq 'rm -f -- ctr-of-container-agent' "$log" && grep -Fq 'rm -f -- ctr-of-ingress-loopback' "$log" &&
+    grep -Fq 'rm -f -- ctr-of-container-runner' "$log" &&
+    grep -Fq 'rm -f -- ctr-of-container-gateway' "$log" || {
     test_fail "disabled containers services were not removed: $(cat "$log")"
     return 1
   }
@@ -582,7 +582,7 @@ test_containers_inputs_env_and_compose() {
     test_fail 'enabling containers errored while retiring plane-loopback'
     return 1
   fi
-  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-vrt-container-runner \nrm -f -- ctr-vrt-container-gateway ' "$(cat "$log")" \
+  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-of-container-runner \nrm -f -- ctr-of-container-gateway ' "$(cat "$log")" \
     'enable removes only plane-loopback (and the runner + gateway while Standalone is off)' || return 1
   set_valid_inputs
 }
@@ -617,7 +617,7 @@ test_containers_enable_on_existing_install() {
   removed=$(comm -23 <(printf '%s\n' "$before" | sort) <(printf '%s\n' "$after" | sort))
   added=$(comm -13 <(printf '%s\n' "$before" | sort) <(printf '%s\n' "$after" | sort))
   assert_eq 'COMPOSE_PROFILES=tls' "$removed" 'only the profile line changes' || return 1
-  if printf '%s\n' "$added" | grep -Ev '^(COMPOSE_PROFILES=tls,containers|OPENFLARE_ENABLE_CONTAINERS=1|VRT_CONTAINER_[A-Z_]+=.*|VRT_DOCKER_SOCKET_GID=998)$' | grep -q .; then
+  if printf '%s\n' "$added" | grep -Ev '^(COMPOSE_PROFILES=tls,containers|OPENFLARE_ENABLE_CONTAINERS=1|OF_CONTAINER_[A-Z_]+=.*|OF_DOCKER_SOCKET_GID=998)$' | grep -q .; then
     test_fail "enabling containers added unexpected env lines: $added"
     return 1
   fi
@@ -637,7 +637,7 @@ test_containers_enable_on_existing_install() {
       installer_controlled_docker() {
         case "$1" in
           info) printf '{"runc":{},"runsc":{"runtimeArgs":["--network=host"]}}\n' ;;
-          ps) [[ "$*" == *service=vrt-host* ]] && printf 'abc\n' ;;
+          ps) [[ "$*" == *service=of-host* ]] && printf 'abc\n' ;;
         esac
         return 0
       }
@@ -771,11 +771,11 @@ test_standalone_containers_inputs_env_and_compose() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1' || return 1
-  assert_content_line "$content" 'VRT_STANDALONE_RUNTIME=runc' || return 1
+  assert_content_line "$content" 'OF_STANDALONE_RUNTIME=runc' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
   content=$(render_env_content)
-  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_STANDALONE_CONTAINERS|VRT_STANDALONE_)'; then
+  if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_STANDALONE_CONTAINERS|OF_STANDALONE_)'; then
     test_fail 'standalone keys rendered while the feature is disabled'
     return 1
   fi
@@ -912,8 +912,8 @@ test_env_rendering() {
   assert_content_line "$content" 'WORKERS_DOMAIN=example.com' || return 1
   assert_content_line "$content" 'CONSOLE_HOST=console.example.com' || return 1
   assert_content_line "$content" 'PLANE_API_HOST=api.example.com' || return 1
-  assert_content_line "$content" 'VRT_TLS_EMAIL=admin@example.com' || return 1
-  assert_content_line "$content" 'VRT_PORT=8080' || return 1
+  assert_content_line "$content" 'OF_TLS_EMAIL=admin@example.com' || return 1
+  assert_content_line "$content" 'OF_PORT=8080' || return 1
   assert_content_line "$content" 'WORKERS_DNS_PORT=15353' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls' || return 1
   assert_content_line "$content" 'OPENFLARE_UPDATE_CHANNEL=stable' || return 1
@@ -948,12 +948,12 @@ test_env_rendering() {
   # Compose-supported port overrides are persisted into the env file: the
   # controlled Docker environment intentionally strips caller interpolation,
   # so rendering is the only way preflight and compose can agree on them.
-  VRT_PORT=18080
+  OF_PORT=18080
   WORKERS_DNS_PORT=15354
   validate_input_configuration
   collect_or_generate_secrets
   content=$(render_env_content)
-  assert_content_line "$content" 'VRT_PORT=18080' || return 1
+  assert_content_line "$content" 'OF_PORT=18080' || return 1
   assert_content_line "$content" 'WORKERS_DNS_PORT=15354' || return 1
 
   # The cell runtime derives its client-IP policy from these exact persisted
@@ -1168,7 +1168,7 @@ GIT_RUNNER_ID=stored-runner
 GIT_RUNNER_COMMIT_STATUS=false
 PLANE_RESERVED_WORKER_LABELS=console,api,hooks
 OPENFLARE_BACKUP_AGE_RECIPIENTS=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
-VRT_PORT=18080
+OF_PORT=18080
 WORKERS_DNS_PORT=15354
 OPENFLARE_SCALE_TO_ZERO=0
 OPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000
@@ -1187,7 +1187,7 @@ EOF
   assert_eq false "$OPENFLARE_GIT_RUNNER_COMMIT_STATUS" 'stored commit status' || return 1
   assert_eq console,api,hooks "$PLANE_RESERVED_WORKER_LABELS" 'stored reserved labels' || return 1
   assert_eq age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p "$OPENFLARE_BACKUP_AGE_RECIPIENTS" 'stored backup age recipients' || return 1
-  assert_eq 18080 "$VRT_PORT" 'stored vrt port override' || return 1
+  assert_eq 18080 "$OF_PORT" 'stored of port override' || return 1
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
   assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
   assert_eq 300000 "$OPENFLARE_SCALE_TO_ZERO_IDLE_MS" 'stored scale-to-zero idle timeout' || return 1
@@ -1311,7 +1311,7 @@ OPENFLARE_IMAGE_TAG=v1.2.3
 WORKERS_DOMAIN=workers.legacy.example
 CONSOLE_HOST=console.legacy.example
 PLANE_API_HOST="api.legacy.example" # quoted compose value
-VRT_TLS_EMAIL=admin@legacy.example # unquoted inline comment
+OF_TLS_EMAIL=admin@legacy.example # unquoted inline comment
 OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror
 OPENFLARE_UPDATER_URL=https://updater.internal:8790
 GIT_RUNNER_ID=legacy-runner
@@ -1345,7 +1345,7 @@ EOF
   assert_eq workers.legacy.example "$OPENFLARE_WORKER_BASE_DOMAIN" 'legacy WORKERS_DOMAIN imported' || return 1
   assert_eq console.legacy.example "$OPENFLARE_CONSOLE_HOST" 'legacy CONSOLE_HOST imported' || return 1
   assert_eq api.legacy.example "$OPENFLARE_API_HOST" 'legacy PLANE_API_HOST imported' || return 1
-  assert_eq admin@legacy.example "$OPENFLARE_ACME_EMAIL" 'legacy VRT_TLS_EMAIL imported' || return 1
+  assert_eq admin@legacy.example "$OPENFLARE_ACME_EMAIL" 'legacy OF_TLS_EMAIL imported' || return 1
   assert_eq registry.example.com:5000/openflare-mirror "$OPENFLARE_REGISTRY" 'legacy registry mirror imported' || return 1
   assert_eq https://updater.internal:8790 "$OPENFLARE_UPDATER_URL" 'legacy updater URL imported' || return 1
   assert_eq legacy-runner "$OPENFLARE_GIT_RUNNER_ID" 'legacy runner id imported' || return 1
@@ -1377,7 +1377,7 @@ EOF
   assert_file_line "$OPENFLARE_ENV_FILE" 'CONSOLE_HOST=console.legacy.example' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_API_HOST=api.legacy.example' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_API_HOST=api.legacy.example' || return 1
-  assert_file_line "$OPENFLARE_ENV_FILE" 'VRT_TLS_EMAIL=admin@legacy.example' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OF_TLS_EMAIL=admin@legacy.example' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_REGISTRY=registry.example.com:5000/openflare-mirror' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_UPDATER_URL=https://updater.internal:8790' || return 1
   assert_file_line "$OPENFLARE_ENV_FILE" 'COMPOSE_PROFILES=tls,update' || return 1
@@ -1407,7 +1407,7 @@ test_legacy_checkout_env_migration_precedence() {
 OPENFLARE_IMAGE_TAG=v0.7.4
 WORKERS_DOMAIN=legacy-workers.example
 CONSOLE_HOST=console.legacy.example
-VRT_TLS_EMAIL=legacy@example.com
+OF_TLS_EMAIL=legacy@example.com
 COMPOSE_PROFILES=update
 EOF
   cat >"$OPENFLARE_ENV_FILE" <<'EOF'
@@ -1469,7 +1469,7 @@ test_legacy_checkout_env_migration_feeds_missing_inputs_before_prompt() {
 OPENFLARE_IMAGE_TAG=v1.2.3
 WORKERS_DOMAIN=workers.legacy.example
 CONSOLE_HOST=console.legacy.example
-VRT_TLS_EMAIL=admin@legacy.example
+OF_TLS_EMAIL=admin@legacy.example
 EOF
   unset OPENFLARE_VERSION OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_CONSOLE_HOST OPENFLARE_ACME_EMAIL
 
@@ -1531,9 +1531,9 @@ test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state()
 
   cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
 PLANE_ADMIN_TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-VRT_BIND=0.0.0.0
+OF_BIND=0.0.0.0
 EOF
-  expect_failure_with 'unsupported active key VRT_BIND' legacy_checkout_env_migration_hook || return 1
+  expect_failure_with 'unsupported active key OF_BIND' legacy_checkout_env_migration_hook || return 1
   [[ ! -e $OPENFLARE_ENV_FILE ]] || { test_fail 'unknown-key migration created the external env'; return 1; }
 
   cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
@@ -1585,7 +1585,7 @@ EOF
 
   rm -f "$OPENFLARE_INSTALL_DIR/.env"
   cat >"$OPENFLARE_INSTALL_DIR/.env" <<'EOF'
-VRT_BIND=0.0.0.0
+OF_BIND=0.0.0.0
 EOF
   LEGACY_TEST_MUTATION_MARKER="$TEST_TMP/legacy-preflight-called"
   if ( run_mocked_legacy_configure_migration ) >"$TEST_TMP/legacy-negative-flow.out" \
@@ -1593,7 +1593,7 @@ EOF
     test_fail 'unsupported legacy override unexpectedly passed the mocked installer flow'
     return 1
   fi
-  if ! grep -Fq 'unsupported active key VRT_BIND' "$TEST_TMP/legacy-negative-flow.err"; then
+  if ! grep -Fq 'unsupported active key OF_BIND' "$TEST_TMP/legacy-negative-flow.err"; then
     test_fail "mocked installer flow did not fail with the legacy override error: $(cat "$TEST_TMP/legacy-negative-flow.err")"
     return 1
   fi
@@ -1654,7 +1654,7 @@ test_database_url_secret_file() {
   local env_password
   env_password=$(grep -E '^POSTGRES_PASSWORD=' "$OPENFLARE_ENV_FILE" | head -1 | cut -d= -f2-)
   [[ -n $env_password ]] || { test_fail 'POSTGRES_PASSWORD missing from env file'; return 1; }
-  local expected="postgresql://vrt:$env_password@postgres:5432/vrt_plane"
+  local expected="postgresql://of:$env_password@postgres:5432/of_plane"
   assert_eq "$expected" "$(cat "$db_file")" 'database_url derives from the persisted POSTGRES_PASSWORD' || return 1
 
   # Repeat write: byte-identical — the password is re-read from the persisted
@@ -1673,7 +1673,7 @@ test_database_url_secret_file() {
   assert_eq "$expected" "$(database_url_secret_content)" 'database_url re-derives from the persisted password' || return 1
 
   # A hand-edited/rotated file fails closed instead of being overwritten.
-  printf '%s' 'postgresql://vrt:tampered-password@postgres:5432/vrt_plane' >"$db_file"
+  printf '%s' 'postgresql://of:tampered-password@postgres:5432/of_plane' >"$db_file"
   expect_failure_with 'E_SECRET_ROTATION' write_database_url_secret_file || return 1
   set_valid_inputs
 }
@@ -2006,11 +2006,11 @@ test_preflight_ports_repeat_install_idempotency() {
 
   # Same-project ownership tolerates a plain repeat install across the full
   # published set. The worker-dns container port is 5353 even though its host
-  # port is 15353, and custom VRT/WORKERS_DNS ports are honored.
+  # port is 15353, and custom OF/WORKERS_DNS ports are honored.
   : >"$port_log"
   if ! (
     INSTALLER_RECONFIGURE=0
-    VRT_PORT=18080
+    OF_PORT=18080
     WORKERS_DNS_PORT=15354
     port_in_use() {
       printf '%s/%s\n' "$2" "$1" >>"$port_log"
@@ -2091,7 +2091,7 @@ test_preflight_ports_repeat_install_idempotency() {
 
   # Free ports pass regardless of Docker state.
   if ! (
-    VRT_PORT=8080
+    OF_PORT=8080
     WORKERS_DNS_PORT=15353
     port_in_use() { return 1; }
     preflight_ports
@@ -2196,7 +2196,7 @@ EOF
     export OPENFLARE_REGISTRY=evil.invalid/registry
     export OPENFLARE_IMAGE_TAG=evil-tag
     export WORKERS_DOMAIN=evil.invalid
-    export VRT_TLS_EMAIL=evil@example.invalid
+    export OF_TLS_EMAIL=evil@example.invalid
     export POSTGRES_PASSWORD=wrongsecret
     export PLANE_ADMIN_TOKEN=stale-caller-secret
     unset SECRET_PLANE_ADMIN_TOKEN
@@ -2210,7 +2210,7 @@ EOF
     test_fail 'controlled docker child did not preserve PATH'; return 1; }
   grep -Fqx 'POSTGRES_PASSWORD=correctsecret' "$env_log" || {
     test_fail 'deliberate compose secret missing or polluted in controlled docker child'; return 1; }
-  if grep -Eq '^(DOCKER_HOST|DOCKER_CONTEXT|COMPOSE_PROJECT_NAME|OPENFLARE_REGISTRY|OPENFLARE_IMAGE_TAG|WORKERS_DOMAIN|VRT_TLS_EMAIL|PLANE_ADMIN_TOKEN|SECRET_POSTGRES_PASSWORD)=' "$env_log"; then
+  if grep -Eq '^(DOCKER_HOST|DOCKER_CONTEXT|COMPOSE_PROJECT_NAME|OPENFLARE_REGISTRY|OPENFLARE_IMAGE_TAG|WORKERS_DOMAIN|OF_TLS_EMAIL|PLANE_ADMIN_TOKEN|SECRET_POSTGRES_PASSWORD)=' "$env_log"; then
     test_fail 'caller-controlled docker/compose interpolation variable leaked into controlled docker child'
     return 1
   fi
@@ -3845,7 +3845,7 @@ test_compose_feature_removal_and_traefik_recreate() {
   fi
   # With containers on, the only removals are the retired plane-loopback and
   # the Standalone runner and gateway (Standalone stays off).
-  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-vrt-container-runner\nrm -f -- ctr-vrt-container-gateway' ]] || {
+  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-of-container-runner\nrm -f -- ctr-of-container-gateway' ]] || {
     test_fail "enabled feature containers were touched: $(cat "$log")"
     return 1
   }
@@ -3916,7 +3916,7 @@ test_dry_run_never_chowns_secret_files() {
 
   # Existing-credential rehearsal: a pre-seeded file must keep its metadata
   # untouched through the dry run.
-  printf 'postgresql://vrt:dry-run-password@postgres:5432/vrt_plane' >"$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+  printf 'postgresql://of:dry-run-password@postgres:5432/of_plane' >"$OPENFLARE_CONFIG_ROOT/secrets/database_url"
   chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
   local before after
   before=$(file_mode "$OPENFLARE_CONFIG_ROOT/secrets/database_url")
@@ -5158,7 +5158,7 @@ EOF_DOCTOR
   DOCTOR_TEST_PS='postgres|oa-postgres-1|running|Up 2 hours (healthy)
 plane|oa-plane-1|running|Up 2 hours (healthy)
 console|oa-console-1|running|Up 2 hours (healthy)
-vrt-host|oa-vrt-host-1|running|Up 2 hours (healthy)
+of-host|oa-of-host-1|running|Up 2 hours (healthy)
 cell-controller|oa-cell-controller-1|running|Up 2 hours
 plane-loopback|oa-plane-loopback-1|running|Up 2 hours
 cell-router|oa-cell-router-1|running|Up 2 hours (healthy)

@@ -2,7 +2,7 @@ import { workerLatencySeries } from '../workerLatency.js'
 import { resourceHistory } from '../resourceHistory.js'
 import { randomUUID } from 'node:crypto'
 import type { Hono } from 'hono'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import type { CellReportInstanceSet, CellReportResources } from '../cellReport.js'
 import { latestReportTs, metricsAggregateFromStore } from '../metrics/aggregate.js'
 import { type AdminDeps, rows, workerId } from './context.js'
@@ -176,7 +176,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       return c.json({
         data: workerLatencySeries(deps.metrics, cellId, workerId(teamId, name), windowMs, stepMs),
       })
-    if (metric !== 'traffic') throw new VrtControlError(400, 'metric must be traffic or latency')
+    if (metric !== 'traffic') throw new OfControlError(400, 'metric must be traffic or latency')
     const samples = await rows(
       deps,
       `select
@@ -231,7 +231,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       'select database_id,created_at from plane_d1_databases where database_id=$1 and cluster_id=$2',
       [id, cell]
     )
-    if (!db) throw new VrtControlError(404, 'D1 database not found')
+    if (!db) throw new OfControlError(404, 'D1 database not found')
     if (c.req.query('history') !== undefined)
       return c.json({
         data: await resourceHistory(
@@ -291,7 +291,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
        where bucket_name=$1 and cluster_id=$2`,
       [name, cell]
     )
-    if (!bucket) throw new VrtControlError(404, 'R2 bucket not found')
+    if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
     if (c.req.query('history') !== undefined)
       return c.json({
         data: await resourceHistory(
@@ -303,7 +303,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
           c.req.query('history')!
         ),
       })
-    if (!bucket.backend_ready) throw new VrtControlError(409, 'R2 proxy backend is not ready')
+    if (!bucket.backend_ready) throw new OfControlError(409, 'R2 proxy backend is not ready')
     const [ops] = await rows(
       deps,
       `select count(*)::int as total,
@@ -424,7 +424,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       'select * from plane_queues where queue_id=$1 and cluster_id=$2',
       [id, cell]
     )
-    if (!queue) throw new VrtControlError(404, 'Queue not found')
+    if (!queue) throw new OfControlError(404, 'Queue not found')
     if (c.req.query('history') !== undefined)
       return c.json({
         data: await resourceHistory(
@@ -514,7 +514,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         'select * from plane_workflows where worker_id=$1 and name=$2 and cluster_id=$3',
         [id, workflowName, cell]
       )
-      if (!workflow) throw new VrtControlError(404, 'Workflow not found')
+      if (!workflow) throw new OfControlError(404, 'Workflow not found')
       if (c.req.query('history') !== undefined)
         return c.json({
           data: await resourceHistory(
@@ -585,14 +585,14 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       [cell, className, owner]
     )
     if (declared.length === 0) {
-      throw new VrtControlError(404, 'Durable Object class not found')
+      throw new OfControlError(404, 'Durable Object class not found')
     }
     if (c.req.query('history') !== undefined) {
       // Unpinned: a single ACTIVE declaration still resolves (paused or
       // undeployed declarations no longer hide it); 409 only if still ambiguous.
       const active = declared.filter((w) => w.active === true)
       const pick = declared.length === 1 ? declared : active
-      if (pick.length !== 1) throw new VrtControlError(409, 'Select a workerId for this class')
+      if (pick.length !== 1) throw new OfControlError(409, 'Select a workerId for this class')
       const cls = pick[0]!
       return c.json({
         data: await resourceHistory(
@@ -718,7 +718,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       'select worker_id,service_worker_id from plane_workflows where cluster_id=$1 and name=$2 and ($3::text is null or worker_id=$3)',
       [cell, name, owner]
     )
-    if (workflows.length === 0) throw new VrtControlError(404, 'Workflow not found')
+    if (workflows.length === 0) throw new OfControlError(404, 'Workflow not found')
     const list = await instanceList(cell, 'workflow', name, owner)
     return c.json({
       data: {
@@ -744,7 +744,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       [cell, className, owner]
     )
     if (declared.length === 0) {
-      throw new VrtControlError(404, 'Durable Object class not found')
+      throw new OfControlError(404, 'Durable Object class not found')
     }
     const list = await instanceList(cell, 'durableObject', className, owner)
     return c.json({

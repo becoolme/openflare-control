@@ -1,6 +1,6 @@
 # All-in-one — the whole platform on one Docker host:
 # control plane (postgres + plane + console) AND one cell
-# (vrt-host + cell-controller + vrt-provider + vrt-sql + redis KV).
+# (of-host + cell-controller + of-provider + of-sql + redis KV).
 # The management API is literally the control plane's — same code as
 # the k8s layout — so the surface is identical in both deploys.
 #
@@ -33,8 +33,8 @@
 
 name: openflare-all-in-one
 
-x-vrt-cell: &vrt-cell
-  user: '${VRT_UID:-10001}:${VRT_GID:-10001}'
+x-of-cell: &of-cell
+  user: '${OF_UID:-10001}:${OF_GID:-10001}'
   restart: unless-stopped
 
 services:
@@ -42,15 +42,15 @@ services:
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     restart: unless-stopped
     environment:
-      POSTGRES_USER: vrt
+      POSTGRES_USER: of
       # C1: no committed default. The control-plane DB is only reachable on
       # the `backend` network, never from the tenant data-plane network.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-      POSTGRES_DB: vrt_plane
+      POSTGRES_DB: of_plane
     volumes: ['plane-db:/var/lib/postgresql/data']
     networks: ['backend']
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U vrt -d vrt_plane']
+      test: ['CMD-SHELL', 'pg_isready -U of -d of_plane']
       interval: 2s
       timeout: 3s
       retries: 30
@@ -84,7 +84,7 @@ services:
       # composite exposes nothing marginal — the same password already renders
       # into the postgres service environment — and the installer-generated
       # charset is RFC 3986 unreserved, so it embeds without percent-encoding.
-      DATABASE_URL: 'postgresql://vrt:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/vrt_plane'
+      DATABASE_URL: 'postgresql://of:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/of_plane'
       PLANE_ASSET_DIR: /data/assets
       # SQLite metrics store. Deliberately not part of the backup set: it is
       # derived, high-churn telemetry (backup-runner mounts only bundles and
@@ -113,7 +113,7 @@ services:
       PLANE_BUNDLE_DIR: /data/bundles
       PORT: '8787'
       # Cosmetic: hello.js prints the host-side curl with this port.
-      VRT_PORT: ${VRT_PORT:-8080}
+      OF_PORT: ${OF_PORT:-8080}
     secrets:
       - database_url
       - plane_admin_token
@@ -134,7 +134,7 @@ services:
       # Backup artifacts are written by backup-runner; the plane only streams
       # them for GET /api/v1/backups/:id/download, so it reads the same volume
       # at PLANE_BACKUP_DIR, read-only. Without this mount every download is a
-      # 409 VRT_BACKUP_FILE_MISSING.
+      # 409 OF_BACKUP_FILE_MISSING.
       - 'backup-data:/backups-ro:ro'
     # C1: DB access on `backend`; Traefik/remote-cell access on `default`.
     # `gitdeploy` is the narrow runner<->plane control network.
@@ -345,28 +345,28 @@ services:
       # M9: file-backed secrets.
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       PLANE_SIGNING_SECRET_FILE: /run/secrets/plane_signing_secret
-      VRT_CELL_ID: ${VRT_CELL_ID:-local}
+      OF_CELL_ID: ${OF_CELL_ID:-local}
       # Trusted-XFF scope is the pinned Traefik address — nothing else on
-      # the net is a legitimate proxy. Keep in sync with VRT_TRAEFIK_IP.
-      VRT_TRUSTED_CIDR: ${VRT_TRUSTED_CIDR:-172.31.42.250/32}
+      # the net is a legitimate proxy. Keep in sync with OF_TRAEFIK_IP.
+      OF_TRUSTED_CIDR: ${OF_TRUSTED_CIDR:-172.31.42.250/32}
       # Installer-persisted edge contract. In proxied/mixed mode these are
       # the Cloudflare edge CIDRs also rendered into Traefik trustedIPs;
-      # cell-init uses them for vrt-host's cloudflare client-IP policy.
+      # cell-init uses them for of-host's cloudflare client-IP policy.
       OPENFLARE_CLOUDFLARE_EDGE_MODE: ${OPENFLARE_CLOUDFLARE_EDGE_MODE:-dns-only}
       OPENFLARE_TRAEFIK_TRUSTED_IPS: ${OPENFLARE_TRAEFIK_TRUSTED_IPS:-}
-      # Scale-to-zero is a host-level runtime policy rendered into vrt-host.toml.
+      # Scale-to-zero is a host-level runtime policy rendered into of-host.toml.
       # It defaults on for new and upgraded all-in-one cells; the updater's
       # console switch persists operator intent in these env values.
       OPENFLARE_SCALE_TO_ZERO: ${OPENFLARE_SCALE_TO_ZERO:-1}
       OPENFLARE_SCALE_TO_ZERO_IDLE_MS: ${OPENFLARE_SCALE_TO_ZERO_IDLE_MS:-600000}
-      VRT_R2_BUCKET: ${VRT_R2_BUCKET:-vrt-r2}
+      OF_R2_BUCKET: ${OF_R2_BUCKET:-of-r2}
     secrets:
       - plane_admin_token
       - plane_signing_secret
     volumes:
       - ./deploy/docker/all-in-one:/init:ro
-      - cell-run:/run/vrt
-      - cell-config:/etc/vrt
+      - cell-run:/run/of
+      - cell-config:/etc/of
       - edge-secrets:/run/edge
     # C1: bootstrap only talks to the plane (backend); no data-plane access.
     networks: ['backend']
@@ -374,39 +374,39 @@ services:
     entrypoint: ['node', '/init/init-cell.mjs']
 
   # ---- cell stack (same wiring as deploy/k8s/base, one container
-  #      per workload; cell-controller shares vrt-host's netns because
+  #      per workload; cell-controller shares of-host's netns because
   #      the FileEnvelopePodChannel contract requires loopback readyz) ----
-  vrt-host:
-    <<: *vrt-cell
+  of-host:
+    <<: *of-cell
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.10.2}
     # The provider opens this store on a read-only mount as soon as the first
     # snapshot arrives, even if that deployment has no static assets.
     entrypoint:
       - /bin/sh
       - -ec
-      - mkdir -p -m 0700 /data/assets && exec /usr/local/bin/vrt-host --config /etc/vrt/vrt-host.toml
+      - mkdir -p -m 0700 /data/assets && exec /usr/local/bin/of-host --config /etc/of/of-host.toml
     environment:
       # Workers Cache purge gate — same value in the cell-controller
       # service below (they share this netns; the host mounts
       # /internal/cache/purge on its loopback control listener only
       # when set). Dev-grade fixed value, override for anything real.
-      VRT_CACHE_PURGE_TOKEN: ${VRT_CACHE_PURGE_TOKEN:?set VRT_CACHE_PURGE_TOKEN}
+      OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
       # Optional shared cache upper tier (A4). Empty = local-only. To share
       # entries across host pods: set this to redis://redis:6379/0 AND
-      # uncomment [cacheUpper] in the mounted vrt-host.toml.
-      VRT_CACHE_UPPER_URL: ${VRT_CACHE_UPPER_URL:-}
-    ports: ['${VRT_BIND:-127.0.0.1}:${VRT_PORT:-8080}:8080']
+      # uncomment [cacheUpper] in the mounted of-host.toml.
+      OF_CACHE_UPPER_URL: ${OF_CACHE_UPPER_URL:-}
+    ports: ['${OF_BIND:-127.0.0.1}:${OF_PORT:-8080}:8080']
     volumes:
-      - cell-run:/run/vrt
-      - cell-config:/etc/vrt:ro
+      - cell-run:/run/of
+      - cell-config:/etc/of:ro
       - cell-data:/data
     depends_on:
       cell-init:
         condition: service_completed_successfully
-      vrt-sql:
+      of-sql:
         condition: service_started
     healthcheck:
-      # M7: vrt-host binds the metrics listener BEFORE the initial-snapshot
+      # M7: of-host binds the metrics listener BEFORE the initial-snapshot
       # wait (openflare #166), so a port probe is valid during the startup
       # race. Require PID 1 + the metrics socket — nothing more, by design:
       # workerd only appears after the first desired envelope arrives, and
@@ -431,29 +431,29 @@ services:
       start_period: 20s
 
   cell-controller:
-    <<: *vrt-cell
+    <<: *of-cell
     image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.10.2}}
-    # Shares vrt-host's netns: [[pods]].readyz is loopback-only and the
+    # Shares of-host's netns: [[pods]].readyz is loopback-only and the
     # delivery dir is on the shared cell-run volume.
-    network_mode: 'service:vrt-host'
+    network_mode: 'service:of-host'
     environment:
-      VRT_KVROCKS_URL: ${VRT_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
-      VRT_R2_PROVIDER_READY_URLS: http://127.0.0.1:9493/readyz/r2-mounts
-      VRT_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${VRT_CELL_ID:-local}/vrt/r2-mounts
-      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
-      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
-      # Must equal the vrt-host service value — the fan-out executor
+      OF_KVROCKS_URL: ${OF_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
+      OF_R2_PROVIDER_READY_URLS: http://127.0.0.1:9493/readyz/r2-mounts
+      OF_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${OF_CELL_ID:-local}/of/r2-mounts
+      OF_R2_BINDING_ACCESS_KEY: ${OF_R2_BINDING_ACCESS_KEY:?set OF_R2_BINDING_ACCESS_KEY}
+      OF_R2_BINDING_SECRET_KEY: ${OF_R2_BINDING_SECRET_KEY:?set OF_R2_BINDING_SECRET_KEY}
+      # Must equal the of-host service value — the fan-out executor
       # signs purge requests with it and the host accepts nothing else.
-      VRT_CACHE_PURGE_TOKEN: ${VRT_CACHE_PURGE_TOKEN:?set VRT_CACHE_PURGE_TOKEN}
+      OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
     volumes:
-      - cell-run:/run/vrt
-      - cell-config:/etc/vrt:ro
+      - cell-run:/run/of
+      - cell-config:/etc/of:ro
       - cell-cc-data:/data
-      # vrt-host's data volume, read-only: [objstore] fs root
-      # /host-data/objstore is vrt-host's /data/objstore (AE parquet).
+      # of-host's data volume, read-only: [objstore] fs root
+      # /host-data/objstore is of-host's /data/objstore (AE parquet).
       - cell-data:/host-data:ro
     depends_on:
-      vrt-host:
+      of-host:
         # Not service_started: attaching a container to another's netns
         # races the target's exec — the ns only exists once its main
         # process runs.
@@ -462,34 +462,34 @@ services:
         # control_plane_url is loopback http through this forwarder.
         condition: service_started
     healthcheck:
-      # L13: health_listen = 127.0.0.1:9090 (0x2382), same netns as vrt-host.
+      # L13: health_listen = 127.0.0.1:9090 (0x2382), same netns as of-host.
       test: ['CMD-SHELL', "grep -Eq '^ *[0-9]+: 0100007F:2382 [0-9A-F:]+ 0A ' /proc/net/tcp"]
       interval: 5s
       timeout: 3s
       retries: 12
       start_period: 10s
 
-  # Loopback path to the plane for vrt-host: its config fail-closed on
+  # Loopback path to the plane for of-host: its config fail-closed on
   # non-loopback http control-plane URLs, and the compose-network
   # http://plane is neither https nor loopback. socat forwards
-  # 127.0.0.1:8787 (inside vrt-host's netns) to the plane service.
+  # 127.0.0.1:8787 (inside of-host's netns) to the plane service.
   plane-loopback:
-    <<: *vrt-cell
+    <<: *of-cell
     image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
-    network_mode: 'service:vrt-host'
+    network_mode: 'service:of-host'
     depends_on:
-      vrt-host:
+      of-host:
         condition: service_healthy
     command:
       - 'tcp-listen:8787,fork,reuseaddr,bind=127.0.0.1'
       - 'tcp:plane:8787'
     healthcheck:
-      # Same /proc/net/tcp shape as the other vrt-host-netns probes: socat's
+      # Same /proc/net/tcp shape as the other of-host-netns probes: socat's
       # only job is the loopback listener 127.0.0.1:8787 (0x2253), which is
       # the cell's entire control-plane path. The listener is the honest
       # contract — it exists exactly while a live socat holds it, so the
       # socket check subsumes process liveness; the explicit /proc/1 test
-      # only keeps the probe shape consistent with vrt-host's.
+      # only keeps the probe shape consistent with of-host's.
       test:
         [
           'CMD-SHELL',
@@ -500,27 +500,27 @@ services:
       retries: 12
       start_period: 5s
 
-  vrt-provider:
-    <<: *vrt-cell
+  of-provider:
+    <<: *of-cell
     image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.10.2}}
-    entrypoint: ['/usr/local/bin/vrt-provider', '--config', '/etc/vrt/vrt-provider.toml']
+    entrypoint: ['/usr/local/bin/of-provider', '--config', '/etc/of/of-provider.toml']
     # Hyperdrive egress terminates on the pod loopback beside the workers.
     # Match the Kubernetes one-pod shape: without this, pgProxy listens on a
     # separate compose netns loopback that tenant egress can never reach.
-    network_mode: 'service:vrt-host'
+    network_mode: 'service:of-host'
     environment:
-      VRT_KVROCKS_URL: ${VRT_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
-      VRT_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${VRT_CELL_ID:-local}/vrt/r2-mounts
-      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
-      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
+      OF_KVROCKS_URL: ${OF_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
+      OF_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${OF_CELL_ID:-local}/of/r2-mounts
+      OF_R2_BINDING_ACCESS_KEY: ${OF_R2_BINDING_ACCESS_KEY:?set OF_R2_BINDING_ACCESS_KEY}
+      OF_R2_BINDING_SECRET_KEY: ${OF_R2_BINDING_SECRET_KEY:?set OF_R2_BINDING_SECRET_KEY}
     volumes:
-      - cell-run:/run/vrt
-      - cell-config:/etc/vrt:ro
+      - cell-run:/run/of
+      - cell-config:/etc/of:ro
       - cell-data:/data:ro
     depends_on:
       cell-init:
         condition: service_completed_successfully
-      vrt-host:
+      of-host:
         # Not service_started: attaching a container to another's netns
         # races the target's exec — the ns only exists once its main
         # process runs.
@@ -534,17 +534,17 @@ services:
       retries: 12
       start_period: 10s
 
-  vrt-sql:
-    <<: *vrt-cell
+  of-sql:
+    <<: *of-cell
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.10.2}
-    entrypoint: ['/usr/local/bin/vrt-sql', '--config', '/etc/vrt/vrt-sql.toml']
+    entrypoint: ['/usr/local/bin/of-sql', '--config', '/etc/of/of-sql.toml']
     volumes:
-      - cell-run:/run/vrt:ro
-      - cell-config:/etc/vrt:ro
+      - cell-run:/run/of:ro
+      - cell-config:/etc/of:ro
       - cell-sql-data:/data
     networks:
       default:
-        aliases: ['vrt-sql.openflare.svc']
+        aliases: ['of-sql.openflare.svc']
     depends_on:
       cell-init:
         condition: service_completed_successfully
@@ -560,22 +560,21 @@ services:
   # Optional follower/premote listener for the D1 failover drill. The
   # config is written by scripts/e2e-d1-failover-docker.mjs after the
   # database id exists; starting it without that file exits closed.
-  vrt-sql-follower:
-    <<: *vrt-cell
+  of-sql-follower:
+    <<: *of-cell
     profiles: ['failover']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.10.2}
-    entrypoint:
-      ['/usr/local/bin/vrt-sql', 'follower', '--config', '/etc/vrt-follower/follower.toml']
+    entrypoint: ['/usr/local/bin/of-sql', 'follower', '--config', '/etc/of-follower/follower.toml']
     volumes:
       - cell-sql-data:/data
-      - cell-run:/run/vrt:ro
-      - ./.ci/d1-failover:/etc/vrt-follower:ro
+      - cell-run:/run/of:ro
+      - ./.ci/d1-failover:/etc/of-follower:ro
     networks:
       default:
-        aliases: ['vrt-sql-follower.openflare.svc']
+        aliases: ['of-sql-follower.openflare.svc']
     restart: 'no'
     healthcheck:
-      # Same /proc/net/tcp shape as vrt-sql: the mounted follower.toml is
+      # Same /proc/net/tcp shape as of-sql: the mounted follower.toml is
       # written exclusively by scripts/e2e-d1-failover-docker.mjs, which pins
       # listenTcp = 0.0.0.0:8092 (0x1F9C). The follower binary binds that
       # replica listener during startup and exits closed when it cannot, so
@@ -663,8 +662,8 @@ services:
     restart: unless-stopped
     command: ['server', '/data']
     environment:
-      MINIO_ROOT_USER: ${VRT_R2_ACCESS_KEY:?set VRT_R2_ACCESS_KEY}
-      MINIO_ROOT_PASSWORD: ${VRT_R2_SECRET_KEY:?set VRT_R2_SECRET_KEY}
+      MINIO_ROOT_USER: ${OF_R2_ACCESS_KEY:?set OF_R2_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${OF_R2_SECRET_KEY:?set OF_R2_SECRET_KEY}
     volumes: ['r2-data:/data']
     networks:
       default:
@@ -676,7 +675,7 @@ services:
       retries: 30
 
   # One-shot bucket create + scoped binding user — same image carries the
-  # bundled mc client. Tenant bindings get VRT_R2_BINDING_* (an
+  # bundled mc client. Tenant bindings get OF_R2_BINDING_* (an
   # s3:*-on-one-bucket user), never the root credentials: those stay in
   # silo-init so a leaked binding credential cannot list or delete other
   # tenants' buckets.
@@ -687,29 +686,29 @@ services:
       silo:
         condition: service_healthy
     environment:
-      MINIO_ROOT_USER: ${VRT_R2_ACCESS_KEY:?set VRT_R2_ACCESS_KEY}
-      MINIO_ROOT_PASSWORD: ${VRT_R2_SECRET_KEY:?set VRT_R2_SECRET_KEY}
-      VRT_R2_BUCKET: ${VRT_R2_BUCKET:-vrt-r2}
-      VRT_R2_BINDING_ACCESS_KEY: ${VRT_R2_BINDING_ACCESS_KEY:?set VRT_R2_BINDING_ACCESS_KEY}
-      VRT_R2_BINDING_SECRET_KEY: ${VRT_R2_BINDING_SECRET_KEY:?set VRT_R2_BINDING_SECRET_KEY}
+      MINIO_ROOT_USER: ${OF_R2_ACCESS_KEY:?set OF_R2_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${OF_R2_SECRET_KEY:?set OF_R2_SECRET_KEY}
+      OF_R2_BUCKET: ${OF_R2_BUCKET:-of-r2}
+      OF_R2_BINDING_ACCESS_KEY: ${OF_R2_BINDING_ACCESS_KEY:?set OF_R2_BINDING_ACCESS_KEY}
+      OF_R2_BINDING_SECRET_KEY: ${OF_R2_BINDING_SECRET_KEY:?set OF_R2_BINDING_SECRET_KEY}
     entrypoint: ['/bin/sh', '-c']
     command:
       - >-
         mc alias set local http://silo.openflare.svc:9000
         "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" &&
-        mc mb --ignore-existing "local/$$VRT_R2_BUCKET" &&
-        printf '%s' "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:*\"],\"Resource\":[\"arn:aws:s3:::$$VRT_R2_BUCKET\",\"arn:aws:s3:::$$VRT_R2_BUCKET/*\"]}]}" > /tmp/vrt-r2-binding.json &&
-        (mc admin policy create local vrt-r2-binding /tmp/vrt-r2-binding.json || true) &&
-        (mc admin user add local "$$VRT_R2_BINDING_ACCESS_KEY" "$$VRT_R2_BINDING_SECRET_KEY" || true) &&
-        mc admin policy attach local vrt-r2-binding --user "$$VRT_R2_BINDING_ACCESS_KEY"
+        mc mb --ignore-existing "local/$$OF_R2_BUCKET" &&
+        printf '%s' "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:*\"],\"Resource\":[\"arn:aws:s3:::$$OF_R2_BUCKET\",\"arn:aws:s3:::$$OF_R2_BUCKET/*\"]}]}" > /tmp/of-r2-binding.json &&
+        (mc admin policy create local of-r2-binding /tmp/of-r2-binding.json || true) &&
+        (mc admin user add local "$$OF_R2_BINDING_ACCESS_KEY" "$$OF_R2_BINDING_SECRET_KEY" || true) &&
+        mc admin policy attach local of-r2-binding --user "$$OF_R2_BINDING_ACCESS_KEY"
 
   # ---- public TLS entry (file-provider only) ----
   # Edge data-plane router. Traefik's tenant wildcard terminates here
-  # instead of on vrt-host directly: the router resolves worker hostname ->
+  # instead of on of-host directly: the router resolves worker hostname ->
   # cell -> endpoint through the plane's route index and reverse-proxies
   # (HTTP streaming + WebSocket tunnels). This makes the single-node and
   # multi-node topology identical — the local cell is just the fallback.
-  # Joins `default` only: plane is reachable there, vrt-host endpoints are
+  # Joins `default` only: plane is reachable there, of-host endpoints are
   # there, and the C1 backend network must never see tenant-path traffic.
   cell-router:
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.10.2}
@@ -721,7 +720,7 @@ services:
     environment:
       PLANE_URL: 'http://plane:8787'
       EDGE_TOKEN_FILE: '/run/edge/edge-token'
-      EDGE_FALLBACK_CELL: ${VRT_CELL_ID:-local}
+      EDGE_FALLBACK_CELL: ${OF_CELL_ID:-local}
     volumes:
       - edge-secrets:/run/edge:ro
     networks: ['default']
@@ -810,7 +809,7 @@ services:
       # a file secret, never a container env value.
       PLANE_URL: http://plane:8787
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
-      VRT_CELL_ID: ${VRT_CELL_ID:-local}
+      OF_CELL_ID: ${OF_CELL_ID:-local}
       TRAEFIK_DYNAMIC_DIR: /dynamic-out
       TLS_MATERIALIZER_FAILURE_FILE: /tmp/openflare-tls-materializer.failed
     secrets:
@@ -867,8 +866,8 @@ services:
       - cloudflare_zone_api_token
       - cloudflare_dns_api_token
     ports:
-      - '${VRT_TLS_BIND:-0.0.0.0}:80:80'
-      - '${VRT_TLS_BIND:-0.0.0.0}:443:443'
+      - '${OF_TLS_BIND:-0.0.0.0}:80:80'
+      - '${OF_TLS_BIND:-0.0.0.0}:443:443'
     volumes:
       - type: bind
         source: ${OPENFLARE_TRAEFIK_STATIC_CONFIG:-/var/lib/openflare/config/traefik.yml}
@@ -896,16 +895,16 @@ services:
       # ACME account key + issued certificates. Traefik creates acme.json
       # (mode 0600) on first boot; never delete this volume on upgrade.
       - traefik-acme:/acme
-    # Pinned inside VRT_NET_SUBNET so vrt-host can trust X-Forwarded-For
+    # Pinned inside OF_NET_SUBNET so of-host can trust X-Forwarded-For
     # from exactly this /32 — not the whole compose net, where any
     # container (or escaped tenant) could spoof client IPs.
     networks:
       default:
-        ipv4_address: ${VRT_TRAEFIK_IP:-172.31.42.250}
+        ipv4_address: ${OF_TRAEFIK_IP:-172.31.42.250}
     depends_on:
       console:
         condition: service_started
-      vrt-host:
+      of-host:
         condition: service_started
     healthcheck:
       # There is deliberately no public Traefik API/dashboard to probe. The
@@ -1012,6 +1011,6 @@ networks:
   default:
     ipam:
       config:
-        # Pinned so vrt-host's trustedXff CIDR stays valid — the init
-        # renders VRT_TRUSTED_CIDR to this same value.
-        - subnet: ${VRT_NET_SUBNET:-172.31.42.0/24}
+        # Pinned so of-host's trustedXff CIDR stays valid — the init
+        # renders OF_TRUSTED_CIDR to this same value.
+        - subnet: ${OF_NET_SUBNET:-172.31.42.0/24}

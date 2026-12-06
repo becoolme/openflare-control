@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { matchedRoutes } from 'hono/route'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, rows, type Row } from './context.js'
 
 declare module 'hono' {
@@ -205,11 +205,11 @@ function hasScope(scopes: readonly string[], scope: string): boolean {
   return scopes.includes('*') || scopes.includes(scope)
 }
 
-function scopeError(scope: string | null): VrtControlError {
-  return new VrtControlError(
+function scopeError(scope: string | null): OfControlError {
+  return new OfControlError(
     403,
     scope ? `API key lacks the required scope '${scope}'` : 'API keys may not use this operation',
-    'VRT_API_KEY_SCOPE'
+    'OF_API_KEY_SCOPE'
   )
 }
 
@@ -451,7 +451,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
       where token_hash=$1 and revoked_at is null and (expires_at is null or expires_at>now())`,
     [tokenHash(token)]
   )
-  if (!key) throw new VrtControlError(401, 'Invalid management token')
+  if (!key) throw new OfControlError(401, 'Invalid management token')
   const scopes = Array.isArray(key.scopes) ? (key.scopes as string[]) : []
   const url = new URL(c.req.url)
   const requirement = await scopeRequirement(c.req.method, url.pathname, routeShape(c), deps)
@@ -465,14 +465,14 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
           : requirement.type === 'op-unknown' && scopes.includes('*')
   if (!admitted) {
     const needed = requirement.type === 'anyOf' ? requirement.scopes[0]! : null
-    throw new VrtControlError(
+    throw new OfControlError(
       403,
       needed
         ? `API key lacks the required scope '${needed}'`
         : requirement.type === 'deferred'
           ? 'API key lacks a resource scope required by this operation endpoint'
           : 'API keys may not use this part of the management surface',
-      'VRT_API_KEY_SCOPE'
+      'OF_API_KEY_SCOPE'
     )
   }
   // Last-used bookkeeping is observability, not a gate — fire and forget,
@@ -529,10 +529,10 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
       .update(deps.adminToken ?? '')
       .digest()
     if (!deps.adminToken || a.length !== b.length || !a.equals(b)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         403,
         'API key management requires the master admin token',
-        'VRT_API_KEY_MASTER_ONLY'
+        'OF_API_KEY_MASTER_ONLY'
       )
     }
     await next()
@@ -560,7 +560,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
   app.patch('/api/v1/api-keys/:id', async (c) => {
     const id = c.req.param('id')
     const [existing] = await rows(deps, 'select id from plane_api_keys where id=$1', [id])
-    if (!existing) throw new VrtControlError(404, 'API key not found', 'VRT_API_KEY_NOT_FOUND')
+    if (!existing) throw new OfControlError(404, 'API key not found', 'OF_API_KEY_NOT_FOUND')
     const body = parse(patchInput, await readJson(c))
     const sets: string[] = []
     const values: unknown[] = []
@@ -591,11 +591,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
       [id]
     )
     if ((result.rowCount ?? 0) === 0) {
-      throw new VrtControlError(
-        404,
-        'API key not found or already revoked',
-        'VRT_API_KEY_NOT_FOUND'
-      )
+      throw new OfControlError(404, 'API key not found or already revoked', 'OF_API_KEY_NOT_FOUND')
     }
     return c.json({ data: { revoked: true } })
   })

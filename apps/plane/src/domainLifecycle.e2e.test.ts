@@ -169,7 +169,7 @@ maybe('domain lifecycle and takeover review', () => {
 
       const stolen = await createWorker(teamB, name)
       expect(stolen.status).toBe(409)
-      expect(stolen.body.error.code).toBe('VRT_HOSTNAME_COOLDOWN')
+      expect(stolen.body.error.code).toBe('OF_HOSTNAME_COOLDOWN')
       const orphan = await pool.query('select 1 from plane_workers where id=$1', [
         `${teamB}:${name}`,
       ])
@@ -206,7 +206,7 @@ maybe('domain lifecycle and takeover review', () => {
       )
       const recreated = await createWorker(team, name)
       expect(recreated.status).toBe(409)
-      expect(recreated.body.error.code).toBe('VRT_HOSTNAME_COOLDOWN')
+      expect(recreated.body.error.code).toBe('OF_HOSTNAME_COOLDOWN')
     })
 
     it('lets another team claim a released custom hostname only through DNS verification', async () => {
@@ -256,12 +256,12 @@ maybe('domain lifecycle and takeover review', () => {
       expect((await createWorker(teamA, name)).status).toBe(201)
       const moved = await createWorker(teamA, name, cellB)
       expect(moved.status).toBe(409)
-      expect(moved.body.error.code).toBe('VRT_WORKER_CONFLICT')
+      expect(moved.body.error.code).toBe('OF_WORKER_CONFLICT')
       // Another team using the same name is a different worker id and must
       // not inherit the hostname.
       const other = await createWorker(teamB, name)
       expect(other.status).toBe(409)
-      expect(other.body.error.code).toBe('VRT_HOSTNAME_TAKEN')
+      expect(other.body.error.code).toBe('OF_HOSTNAME_TAKEN')
       expect((await routeIndex()).get(host)).toMatchObject({
         cellId: cell,
         workerId: `${teamA}:${name}`,
@@ -301,7 +301,7 @@ maybe('domain lifecycle and takeover review', () => {
       ]) {
         const res = await call('POST', hostnamesPath(teamB, b), { hostname: spelling })
         expect(res.status, spelling).toBe(409)
-        expect(res.body.error.code, spelling).toBe('VRT_HOSTNAME_TAKEN')
+        expect(res.body.error.code, spelling).toBe('OF_HOSTNAME_TAKEN')
       }
       // Managed names are in the same global namespace as custom names.
       const managed = await call('POST', hostnamesPath(teamB, b), {
@@ -381,7 +381,7 @@ maybe('domain lifecycle and takeover review', () => {
 
       const refused = await call('DELETE', `/api/v1/cells/${doomed}`)
       expect(refused.status).toBe(409)
-      expect(refused.body.error.code).toBe('VRT_CELL_NOT_EMPTY')
+      expect(refused.body.error.code).toBe('OF_CELL_NOT_EMPTY')
       expect((await routeIndex()).get(host)).toMatchObject({ cellId: doomed })
 
       await pool.query('update plane_containers set deleted_at=now() where container_id=$1', [

@@ -125,16 +125,16 @@ validate_host_port_or_die() {
 }
 
 validate_loopback_port_inputs_or_die() {
-  validate_host_port_or_die VRT_PORT "$VRT_PORT"
+  validate_host_port_or_die OF_PORT "$OF_PORT"
   validate_host_port_or_die WORKERS_DNS_PORT "$WORKERS_DNS_PORT"
-  VRT_PORT=$((10#$VRT_PORT))
+  OF_PORT=$((10#$OF_PORT))
   WORKERS_DNS_PORT=$((10#$WORKERS_DNS_PORT))
 
-  if ((VRT_PORT == WORKERS_DNS_PORT)); then
-    die_input 'E_PORT_INPUT' 'VRT_PORT and WORKERS_DNS_PORT must be different host ports'
+  if ((OF_PORT == WORKERS_DNS_PORT)); then
+    die_input 'E_PORT_INPUT' 'OF_PORT and WORKERS_DNS_PORT must be different host ports'
   fi
-  if ((VRT_PORT == 80 || VRT_PORT == 443 || VRT_PORT == 8787 || VRT_PORT == 8788)); then
-    die_input 'E_PORT_INPUT' 'VRT_PORT collides with a fixed OpenFlare host port (80, 443, 8787, or 8788)'
+  if ((OF_PORT == 80 || OF_PORT == 443 || OF_PORT == 8787 || OF_PORT == 8788)); then
+    die_input 'E_PORT_INPUT' 'OF_PORT collides with a fixed OpenFlare host port (80, 443, 8787, or 8788)'
   fi
   if ((WORKERS_DNS_PORT == 80 || WORKERS_DNS_PORT == 443 || WORKERS_DNS_PORT == 8787 || WORKERS_DNS_PORT == 8788)); then
     die_input 'E_PORT_INPUT' 'WORKERS_DNS_PORT collides with a fixed OpenFlare host port (80, 443, 8787, or 8788)'
@@ -616,7 +616,7 @@ validate_modes_or_die() {
   validate_stage_or_die
 }
 
-# Mirrors vrt_config::valid_digest_image_reference (and init-cell's
+# Mirrors of_config::valid_digest_image_reference (and init-cell's
 # containers-config.mjs): one '@', sha256 + 64 lowercase hex, no scheme, no
 # whitespace/control/quote/backslash, at most 512 bytes.
 validate_digest_image_reference() {

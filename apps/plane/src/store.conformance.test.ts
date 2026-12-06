@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import {
   storeConformanceCases,
   type StoreConformanceHarness,
-  type VrtControlStore,
+  type OfControlStore,
 } from 'openflare-control'
 import { createPlaneStore } from './store.js'
 
@@ -19,7 +19,7 @@ const clusterId = `conf-${Date.now()}`
 const teamId = `team-${Date.now()}`
 const otherTeamId = `team2-${Date.now()}`
 let pool: Pool
-let store: VrtControlStore
+let store: OfControlStore
 
 maybe('openflare-plane store conformance (Postgres)', () => {
   beforeAll(async () => {
@@ -57,7 +57,7 @@ maybe('openflare-plane store conformance (Postgres)', () => {
         clusterId: r.cluster_id as string,
         runtime: r.runtime as string,
         status: r.status as string,
-        activeVrtVersionId: (r.active_version_id as string | null) ?? null,
+        activeOfVersionId: (r.active_version_id as string | null) ?? null,
         entrypoint: r.entrypoint as string,
         compatibilityDate: r.compatibility_date as string,
         statusReason: (r.status_reason as string | null) ?? null,

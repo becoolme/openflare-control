@@ -1,6 +1,6 @@
 /** D1 Time Travel types and pure helpers.
  *
- *  Semantics the UI is built around (vrt-sql `time_travel.rs`):
+ *  Semantics the UI is built around (of-sql `time_travel.rs`):
  *  - a restore resolves the target to a commit — `{atMs}` against the persisted
  *    commit timeline, `{bookmark}` exactly — then republishes that historical
  *    image as a NEW commit at `previousLsn + 1` under a fresh epoch. Queries
@@ -18,7 +18,7 @@ export interface TimeTravelPayload {
   dryRun?: boolean
 }
 
-/** Cell-reported outcome of one TIME_TRAVEL op (vrt-sql, camelCase). */
+/** Cell-reported outcome of one TIME_TRAVEL op (of-sql, camelCase). */
 export interface TimeTravelOutcome {
   databaseId: string
   /** Requested time when the target was time-based; null for bookmark targets. */

@@ -1,8 +1,8 @@
-# vrt-host — tenant supervisor + ingress (all-in-one docker variant).
+# of-host — tenant supervisor + ingress (all-in-one docker variant).
 # Rendered by cell-init: __CELL_ID__ / __KEY_ID__ / __PUBKEY__ /
 # __TRUSTED_CIDR__ are substituted at bootstrap.
 cellId = "__CELL_ID__"
-workerdBinary = "/opt/vrt/workerd"
+workerdBinary = "/opt/of/workerd"
 workDir = "/data/work"
 cacheDir = "/data/cache"
 listenAddr = "0.0.0.0:8080"
@@ -20,7 +20,7 @@ allowLocalDurability = true
 # `cell-data` volume — still single-copy, so allowLocalDurability stays. Production
 # switches this to backend = "s3". cell-controller
 # [objstore] MUST name the SAME store (AE_QUERY reads it back);
-# vrt-k8s-check enforces the lockstep.
+# of-k8s-check enforces the lockstep.
 [placement]
 backend = "fs"
 leaseMs = 30000
@@ -32,8 +32,8 @@ root = "/data/objstore"
 [desired]
 # The cell-controller delivers envelope+assignment into this shared
 # dir; both sides poll it.
-path = "/run/vrt/pod-delivery/envelope.json"
-assignmentFile = "/run/vrt/pod-delivery/assignment.json"
+path = "/run/of/pod-delivery/envelope.json"
+assignmentFile = "/run/of/pod-delivery/assignment.json"
 podId = "pod-0"
 reloadMs = 1000
 graceVersions = 1
@@ -43,24 +43,24 @@ trustedKeys = [
 
 [render]
 mode = "capnp"
-facadeManifest = "/opt/vrt/facade/manifest.json"
-bindingBackendDir = "/run/vrt/listeners"
+facadeManifest = "/opt/of/facade/manifest.json"
+bindingBackendDir = "/run/of/listeners"
 systemCompatDate = "2024-09-01"
 systemCompatFlags = []
-renderInputsFile = "/run/vrt/render-inputs/render-inputs.json"
+renderInputsFile = "/run/of/render-inputs/render-inputs.json"
 extraArgs = []
 
 [bundles]
 # All-in-one: loopback to the plane-loopback socat sidecar sharing this
-# netns — vrt-host fail-closed refuses non-loopback http control-plane
+# netns — of-host fail-closed refuses non-loopback http control-plane
 # URLs. Remote nodes render the plane's https URL here instead.
 baseUrl = "__CONTROL_PLANE_URL__/api/internal/clusters/__CELL_ID__"
-tokenFile = "/run/vrt/secrets/cell-token"
+tokenFile = "/run/of/secrets/cell-token"
 
 [assets]
 dir = "/data/assets"
 baseUrl = "__CONTROL_PLANE_URL__/api/internal/clusters/__CELL_ID__"
-tokenFile = "/run/vrt/secrets/cell-token"
+tokenFile = "/run/of/secrets/cell-token"
 
 [ingress]
 # Traefik (websecure-only) terminates TLS — the scheme is fixed https;
@@ -90,11 +90,11 @@ globalBytes = 134217728
 globalInflightBytes = 33554432
 tenantInflightBytes = 4194304
 # Shared upper cache tier (A4). OFF by default. Uncomment AND set
-# VRT_CACHE_UPPER_URL (e.g. redis://redis:6379/0) on the host to reuse
+# OF_CACHE_UPPER_URL (e.g. redis://redis:6379/0) on the host to reuse
 # entries across pods. A missing env, an unreachable backend or a timeout
 # logs and keeps the host local-only — never a fake hit.
 # [cacheUpper]
-# urlEnv = "VRT_CACHE_UPPER_URL"
+# urlEnv = "OF_CACHE_UPPER_URL"
 # timeoutMs = 500
 
 # Tenant-level hibernate/wake: an idle tenant's workerd process is

@@ -576,7 +576,7 @@ maybe('trusted-runner resource resolution API', () => {
     const missingId = id26()
     const missing = await resolve(fixture.jobId, { bindings: { kv: { OTHER: missingId } } })
     expect(missing.status).toBe(409)
-    expect(missing.body.error.code).toBe('VRT_GIT_RESOURCE_NOT_FOUND')
+    expect(missing.body.error.code).toBe('OF_GIT_RESOURCE_NOT_FOUND')
     expect(
       (
         await pool.query('select count(*)::int as n from plane_kv_namespaces where title=$1', [
@@ -596,7 +596,7 @@ maybe('trusted-runner resource resolution API', () => {
       },
     })
     expect(res.status).toBe(409)
-    expect(res.body.error.code).toBe('VRT_GIT_RESOURCE_NOT_FOUND')
+    expect(res.body.error.code).toBe('OF_GIT_RESOURCE_NOT_FOUND')
     // The whole resolution is one transaction: the KV namespace that would
     // have been created earlier in the same call is rolled back.
     expect(
@@ -645,12 +645,12 @@ maybe('trusted-runner resource resolution API', () => {
     await pool.query(
       `insert into plane_kv_namespaces (namespace_id, physical_id, team_id, cluster_id, title)
        values ($1,$2,$3,$4,'shared-title')`,
-      [`ff${id26().slice(0, 24)}`, `vrtkv_ff${id26().slice(0, 24)}`, otherTeam, otherCell]
+      [`ff${id26().slice(0, 24)}`, `ofkv_ff${id26().slice(0, 24)}`, otherTeam, otherCell]
     )
     await pool.query(
       `insert into plane_r2_buckets (bucket_name, bucket_id, team_id, cluster_id)
        values ('foreign-bucket', $1, $2, $3)`,
-      [`vrt-ff${id26().slice(0, 22)}`, otherTeam, otherCell]
+      [`of-ff${id26().slice(0, 22)}`, otherTeam, otherCell]
     )
     await pool.query(
       'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
@@ -662,14 +662,14 @@ maybe('trusted-runner resource resolution API', () => {
       bindings: { r2: { BUCKET: 'foreign-bucket' } },
     })
     expect(r2Conflict.status).toBe(409)
-    expect(r2Conflict.body.error.code).toBe('VRT_GIT_RESOURCE_CONFLICT')
+    expect(r2Conflict.body.error.code).toBe('OF_GIT_RESOURCE_CONFLICT')
 
     // A service target that exists only in another team is not found.
     const foreignService = await resolve(fixture.jobId, {
       bindings: { service: { SVC: 'foreign-worker' } },
     })
     expect(foreignService.status).toBe(409)
-    expect(foreignService.body.error.code).toBe('VRT_GIT_RESOURCE_NOT_FOUND')
+    expect(foreignService.body.error.code).toBe('OF_GIT_RESOURCE_NOT_FOUND')
 
     // The same KV title in another team does not satisfy the reference; a
     // scoped resource is created instead and the foreign row is untouched.
@@ -710,7 +710,7 @@ maybe('trusted-runner resource resolution API', () => {
     ]) {
       const res = await resolve(fixture.jobId, { bindings })
       expect(res.status).toBe(400)
-      expect(res.body.error.code).toBe('VRT_GIT_RESOURCE_RESOLUTION_INVALID')
+      expect(res.body.error.code).toBe('OF_GIT_RESOURCE_RESOLUTION_INVALID')
     }
     // Empty unsupported-family objects are tolerated (no behavior to drop).
     const empty = await resolve(fixture.jobId, { bindings: { k2: {} } })
@@ -740,7 +740,7 @@ maybe('trusted-runner resource resolution API', () => {
       // service validation
       { service: { SVC: 'NoSpaces' } },
       { service: { SVC: { service: serviceTarget, entrypoint: 'default' } } },
-      { service: { SVC: { service: serviceTarget, entrypoint: 'VrtInternal' } } },
+      { service: { SVC: { service: serviceTarget, entrypoint: 'OfInternal' } } },
       { service: { SVC: { service: serviceTarget, props: null } } },
       { service: { SVC: { service: serviceTarget, props: [1, 2] } } },
       { service: { SVC: { service: serviceTarget, unknown: 1 } } },
@@ -772,7 +772,7 @@ maybe('trusted-runner resource resolution API', () => {
     for (const bindings of cases) {
       const res = await resolve(fixture.jobId, { bindings })
       expect(res.status).toBe(400)
-      expect(res.body.error.code).toBe('VRT_GIT_RESOURCE_RESOLUTION_INVALID')
+      expect(res.body.error.code).toBe('OF_GIT_RESOURCE_RESOLUTION_INVALID')
     }
     // None of the rejected inputs created resources in this fixture's scope.
     expect(
@@ -815,7 +815,7 @@ maybe('trusted-runner resource resolution API', () => {
     ]) {
       const res = await resolve(fixture.jobId, { queueConsumers })
       expect(res.status).toBe(400)
-      expect(res.body.error.code).toBe('VRT_GIT_RESOURCE_RESOLUTION_INVALID')
+      expect(res.body.error.code).toBe('OF_GIT_RESOURCE_RESOLUTION_INVALID')
     }
     // Duplicate detection is post-resolution: a name and its own id collide.
     const first = await resolve(fixture.jobId, { queueConsumers: [{ queue: 'named-q' }] })
@@ -825,7 +825,7 @@ maybe('trusted-runner resource resolution API', () => {
       queueConsumers: [{ queue: 'named-q' }, { queue: queueId }],
     })
     expect(colliding.status).toBe(400)
-    expect(colliding.body.error.code).toBe('VRT_GIT_RESOURCE_RESOLUTION_INVALID')
+    expect(colliding.body.error.code).toBe('OF_GIT_RESOURCE_RESOLUTION_INVALID')
   })
 
   it('enforces tail consumer existence, self-targeting, and uniqueness rules', async () => {
@@ -867,12 +867,12 @@ maybe('trusted-runner resource resolution API', () => {
     // deployment side effect and belongs to the upload/deploy phases.
     const building = await resolve(fixture.jobId, input)
     expect(building.status).toBe(409)
-    expect(building.body.error.code).toBe('VRT_GIT_DEPLOYMENT_INVALID_STATE')
+    expect(building.body.error.code).toBe('OF_GIT_DEPLOYMENT_INVALID_STATE')
 
     await transition(fixture.jobId, 'UPLOADING')
     const wrongRunner = await resolve(fixture.jobId, { ...input, runnerId: 'other-runner' })
     expect(wrongRunner.status).toBe(409)
-    expect(wrongRunner.body.error.code).toBe('VRT_GIT_DEPLOYMENT_RUNNER_MISMATCH')
+    expect(wrongRunner.body.error.code).toBe('OF_GIT_DEPLOYMENT_RUNNER_MISMATCH')
 
     await pool.query(
       `update plane_git_deployments set lease_expires_at=now()-interval '1 second'
@@ -881,7 +881,7 @@ maybe('trusted-runner resource resolution API', () => {
     )
     const expired = await resolve(fixture.jobId, input)
     expect(expired.status).toBe(409)
-    expect(expired.body.error.code).toBe('VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+    expect(expired.body.error.code).toBe('OF_GIT_DEPLOYMENT_LEASE_EXPIRED')
 
     await pool.query(
       `update plane_git_deployments
@@ -891,7 +891,7 @@ maybe('trusted-runner resource resolution API', () => {
     )
     const canceled = await resolve(fixture.jobId, input)
     expect(canceled.status).toBe(409)
-    expect(canceled.body.error.code).toBe('VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED')
+    expect(canceled.body.error.code).toBe('OF_GIT_DEPLOYMENT_CANCEL_REQUESTED')
 
     // Nothing was ever created by the fenced-out calls.
     expect(
@@ -942,7 +942,7 @@ maybe('trusted-runner resource resolution API', () => {
       deployBody(bundle, `v-${fixture.suffix}`, { bindings: resolved.body.data.bindings })
     )
     expect(deployed.status).toBe(409)
-    expect(deployed.body.error.code).toBe('VRT_CELL_CAPABILITY_MISSING')
+    expect(deployed.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
 
     // Resource creation is durable and visible even though activation never
     // happened — it is never falsely reported as deployment success either.
@@ -1030,7 +1030,7 @@ maybe('trusted-runner resource resolution API', () => {
       deployBody(bundle, `v-${fixture.suffix}`, { bindings: resolved.body.data.bindings })
     )
     expect(deployed.status).toBe(409)
-    expect(deployed.body.error.code).toBe('VRT_PUBLICATION_TARGET_EXCLUDED')
+    expect(deployed.body.error.code).toBe('OF_PUBLICATION_TARGET_EXCLUDED')
     expect(deployed.body.error.message).toContain('service bindings form a cycle')
 
     // The exclusion is detected before commit, so activation, version
@@ -1098,7 +1098,7 @@ maybe('trusted-runner resource resolution API', () => {
       deployBody(bundle, `v-${fixture.suffix}`, { bindings: resolved.body.data.bindings })
     )
     expect(deployed.status).toBe(409)
-    expect(deployed.body.error.code).toBe('VRT_GIT_ARTIFACT_RESOURCE_MISSING')
+    expect(deployed.body.error.code).toBe('OF_GIT_ARTIFACT_RESOURCE_MISSING')
     expect(deployed.body.error.message).toContain('KV namespace')
     expect(deployed.body.error.message).toContain('CACHE')
 

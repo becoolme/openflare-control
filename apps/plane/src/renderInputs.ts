@@ -9,7 +9,7 @@ import { parseTcpOrigin, type HyperdriveTcpOrigin } from './hyperdriveOrigin.js'
 /** One entry of the cell-global `containerRegistry` map, keyed by the
  * team credential's `credentialRef`. */
 export interface ContainerRegistryInput {
-  schema: 'vrt-container-registry-credential/v1'
+  schema: 'of-container-registry-credential/v1'
   registry: string
   username: string
   password: string
@@ -49,7 +49,7 @@ export async function collectRenderInputs(
 ): Promise<CellRenderInputs> {
   const workers = await pool.query(
     `select w.id, w.team_id from plane_workers w
-     where w.cluster_id=$1 and w.runtime='VRT' and w.status='ACTIVE' and w.active_version_id is not null order by w.team_id,w.id`,
+     where w.cluster_id=$1 and w.runtime='OF' and w.status='ACTIVE' and w.active_version_id is not null order by w.team_id,w.id`,
     [cellId]
   )
   const tenants: CellRenderInputs['tenants'] = Object.create(null)
@@ -59,7 +59,7 @@ export async function collectRenderInputs(
     `select w.team_id, v.row->'bindings' as bindings
        from plane_workers w
        join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
-      where w.cluster_id=$1 and w.runtime='VRT'`,
+      where w.cluster_id=$1 and w.runtime='OF'`,
     [cellId]
   )
   for (const row of activeBindings.rows as { team_id: string; bindings: unknown }[]) {
@@ -71,9 +71,9 @@ export async function collectRenderInputs(
       if (
         binding.type === 'HYPERDRIVE' &&
         typeof binding.resourceId === 'string' &&
-        binding.resourceId.startsWith('vrtdb:')
+        binding.resourceId.startsWith('ofdb:')
       ) {
-        const targetId = binding.resourceId.slice('vrtdb:'.length)
+        const targetId = binding.resourceId.slice('ofdb:'.length)
         if (/^[a-z0-9]{26}$/.test(targetId)) {
           const hdRefs = hyperdriveRefsByTeam.get(row.team_id) ?? new Set<string>()
           hdRefs.add(targetId)
@@ -83,9 +83,9 @@ export async function collectRenderInputs(
       if (
         binding.type === 'PG' &&
         typeof binding.resourceId === 'string' &&
-        binding.resourceId.startsWith('vrtpg:')
+        binding.resourceId.startsWith('ofpg:')
       ) {
-        const targetId = binding.resourceId.slice('vrtpg:'.length)
+        const targetId = binding.resourceId.slice('ofpg:'.length)
         if (/^[0-9a-f]{26}$/.test(targetId)) {
           const pgRefs = pgRefsByTeam.get(row.team_id) ?? new Set<string>()
           pgRefs.add(targetId)
@@ -197,7 +197,7 @@ export async function collectRenderInputs(
          from plane_workers w join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
          cross join lateral jsonb_array_elements(case when jsonb_typeof(v.row->'bindings')='array'
            then v.row->'bindings' else '[]'::jsonb end) b
-         where w.cluster_id=$1 and w.runtime='VRT' and w.status='ACTIVE' and b->>'type'='SECRETS_STORE'
+         where w.cluster_id=$1 and w.runtime='OF' and w.status='ACTIVE' and b->>'type'='SECRETS_STORE'
        ) refs join plane_secrets_store s using (team_id,store_id,secret_name) order by s.team_id,s.store_id,s.secret_name`,
     [cellId]
   )
@@ -287,7 +287,7 @@ export async function collectRenderInputs(
         // boundary existed, not a graceful degradation path.
         if (!row || row.team_id !== team || !row.credential_token) continue
         tenant.pg ??= {}
-        tenant.pg[`vrtpgcred:${targetId}`] = {
+        tenant.pg[`ofpgcred:${targetId}`] = {
           token: secrets.decrypt(row.credential_token),
           endpoint: row.endpoint,
           tenantSlug: row.tenant_slug,
@@ -320,7 +320,7 @@ export async function collectRenderInputs(
            on v.worker_id=w.id and v.version_id=w.active_version_id
          cross join lateral jsonb_array_elements(case when jsonb_typeof(v.row->'containers')='array'
            then v.row->'containers' else '[]'::jsonb end) ctr
-        where w.cluster_id=$1 and w.runtime='VRT'
+        where w.cluster_id=$1 and w.runtime='OF'
        union
        select w.team_id, ni->>'credentialRef'
          from plane_workers w join plane_versions v
@@ -329,7 +329,7 @@ export async function collectRenderInputs(
            then v.row->'containers' else '[]'::jsonb end) ctr
          cross join lateral jsonb_array_elements(case when jsonb_typeof(ctr->'namedImages')='array'
            then ctr->'namedImages' else '[]'::jsonb end) ni
-        where w.cluster_id=$1 and w.runtime='VRT'
+        where w.cluster_id=$1 and w.runtime='OF'
      )
      select distinct r.credential_ref, r.registry, r.username, r.password,
             r.repository_prefix, r.revision
@@ -341,7 +341,7 @@ export async function collectRenderInputs(
   const containerRegistry: Record<string, ContainerRegistryInput> = Object.create(null)
   for (const row of registryRows.rows)
     containerRegistry[row.credential_ref] = {
-      schema: 'vrt-container-registry-credential/v1',
+      schema: 'of-container-registry-credential/v1',
       registry: row.registry,
       username: row.username,
       password: secrets.decrypt(row.password),

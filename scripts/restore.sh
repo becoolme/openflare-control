@@ -195,7 +195,7 @@ COMPOSE=(docker compose --project-name openflare --env-file "$ENV_FILE" -f "$COM
 "${COMPOSE[@]}" up -d postgres
 info 'waiting for postgres to accept connections'
 for i in $(seq 1 30); do
-  if "${COMPOSE[@]}" exec -T postgres pg_isready -U vrt >/dev/null 2>&1; then
+  if "${COMPOSE[@]}" exec -T postgres pg_isready -U of >/dev/null 2>&1; then
     break
   fi
   [ "$i" = 30 ] && die 'postgres did not become ready'
@@ -209,7 +209,7 @@ done
 # ordering for zero benefit.
 info 'restoring the control-plane database (this can take minutes for large installs)'
 cat "$WORK/plane.pgdump" | "${COMPOSE[@]}" exec -T postgres \
-  pg_restore -U vrt -d vrt_plane --no-owner --no-privileges --exit-on-error \
+  pg_restore -U of -d of_plane --no-owner --no-privileges --exit-on-error \
   || die 'pg_restore failed — the database is in an unknown state; inspect before retrying'
 
 # ---------- content-addressed stores ----------

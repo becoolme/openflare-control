@@ -3,7 +3,7 @@
  * Fetches the pinned workerd binary from npm or the fork GitHub release,
  * verifies archive and binary digests, extracts the binary and writes
  * it to deploy/docker/workerd with WORKERD_SHA256 output for
- * Dockerfile.vrt-host's `file` stage.
+ * Dockerfile.of-host's `file` stage.
  *
  * Safety: https-only, URL shape allowlisted from the lock file (npm
  * tarball, or this project's release asset), 60 s request budget, at
@@ -20,7 +20,7 @@
  * `--local-archive <file>` for github-release locks; the digest,
  * decompression and extraction checks are identical to the fetch path.
  *
- * Usage: node scripts/vrt-fetch-workerd.mjs --arch linux-x64 \
+ * Usage: node scripts/of-fetch-workerd.mjs --arch linux-x64 \
  *          [--lock $OPENFLARE_DIR/deploy/docker/workerd.lock] \
  *          [--out $OPENFLARE_DIR/deploy/docker/workerd] \
  *          [--local-tgz <tarball> | --local-archive <release .gz>]
@@ -98,7 +98,7 @@ if (!localTgz && !localArchive) {
     process.exit(2)
   }
 }
-const tmp = mkdtempSync(join(tmpdir(), 'vrt-workerd-'))
+const tmp = mkdtempSync(join(tmpdir(), 'of-workerd-'))
 const tgz = join(tmp, 'workerd.tgz')
 try {
   // --local-tgz: offline verification mode (CI/tests). The tarball is

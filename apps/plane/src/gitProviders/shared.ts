@@ -1,5 +1,5 @@
 /** Small helpers shared by every plane-side git provider implementation. */
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import type { GitPullRequestSummary } from './types.js'
 
 export const shaHex = /^[0-9a-f]{40}$/
@@ -22,10 +22,10 @@ export function parseJsonObject(rawBody: Uint8Array): Record<string, unknown> {
   try {
     payload = JSON.parse(Buffer.from(rawBody).toString('utf8'))
   } catch {
-    throw new VrtControlError(400, 'Invalid JSON')
+    throw new OfControlError(400, 'Invalid JSON')
   }
   const object = objectOrNull(payload)
-  if (!object) throw new VrtControlError(400, 'Invalid JSON')
+  if (!object) throw new OfControlError(400, 'Invalid JSON')
   return object
 }
 

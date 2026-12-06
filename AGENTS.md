@@ -1,6 +1,6 @@
 ## CLI direction (decided 2026-11-28)
 
-The `of` CLI stays in **Rust** — extend `vrt-local/src/bin/of.rs` in becool/openflare,
+The `of` CLI stays in **Rust** — extend `of-local/src/bin/of.rs` in becool/openflare,
 no TypeScript rewrite. Target shape (user requirement): wrangler-aligned commands against
 the control plane — `of login` with multi-profile credential storage (`--profile`/`OF_PROFILE`,
 configurable target site incl. local all-in-one), `of deploy/build/dev` plus resource

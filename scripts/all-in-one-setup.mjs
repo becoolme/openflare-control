@@ -36,7 +36,7 @@ const writeDatabaseUrlSecret = (postgresPassword) => {
   mkdirSync(join(configRoot, 'secrets'), { recursive: true, mode: 0o700 })
   writeFileSync(
     join(configRoot, 'secrets', 'database_url'),
-    `postgresql://vrt:${postgresPassword}@postgres:5432/vrt_plane`,
+    `postgresql://of:${postgresPassword}@postgres:5432/of_plane`,
     { mode: 0o600 }
   )
   // The plane container reads this bind-mounted file as uid 1000. Dev setups
@@ -79,11 +79,11 @@ if (existsSync(target) && !force) {
   // be backfilled with fresh random values (never rotating anything already
   // present).
   for (const key of [
-    'VRT_CACHE_PURGE_TOKEN',
-    'VRT_R2_ACCESS_KEY',
-    'VRT_R2_SECRET_KEY',
-    'VRT_R2_BINDING_ACCESS_KEY',
-    'VRT_R2_BINDING_SECRET_KEY',
+    'OF_CACHE_PURGE_TOKEN',
+    'OF_R2_ACCESS_KEY',
+    'OF_R2_SECRET_KEY',
+    'OF_R2_BINDING_ACCESS_KEY',
+    'OF_R2_BINDING_SECRET_KEY',
   ]) {
     if (!hasActive(key)) {
       additions.push(`${key}=${randomBytes(key.endsWith('ACCESS_KEY') ? 16 : 32).toString('hex')}`)
@@ -130,11 +130,11 @@ const lines = [
   `REDIS_PASSWORD=${hex(16)}`,
   `OPENFLARE_UPDATER_TOKEN=${hex(32)}`,
   `PLANE_BACKUP_TOKEN=${hex(32)}`,
-  `VRT_CACHE_PURGE_TOKEN=${hex(32)}`,
-  `VRT_R2_ACCESS_KEY=${hex(16)}`,
-  `VRT_R2_SECRET_KEY=${hex(32)}`,
-  `VRT_R2_BINDING_ACCESS_KEY=${hex(16)}`,
-  `VRT_R2_BINDING_SECRET_KEY=${hex(32)}`,
+  `OF_CACHE_PURGE_TOKEN=${hex(32)}`,
+  `OF_R2_ACCESS_KEY=${hex(16)}`,
+  `OF_R2_SECRET_KEY=${hex(32)}`,
+  `OF_R2_BINDING_ACCESS_KEY=${hex(16)}`,
+  `OF_R2_BINDING_SECRET_KEY=${hex(32)}`,
   '',
   '# --- file-backed secret location (dev path keeps it inside the checkout) ---',
   `OPENFLARE_CONFIG_ROOT=${join(root, '.aio-config')}`,
@@ -147,9 +147,9 @@ const lines = [
   '# OPENFLARE_IMAGE_TAG=v0.7.4',
   '',
   '# --- optional ingress/TLS overrides ---',
-  '# VRT_BIND=127.0.0.1        # tenant ingress bind (port 8080)',
+  '# OF_BIND=127.0.0.1        # tenant ingress bind (port 8080)',
   '# CONSOLE_HOST=localhost    # TLS-profile console hostname',
-  '# VRT_TLS_EMAIL=you@example.com',
+  '# OF_TLS_EMAIL=you@example.com',
   '',
 ]
 writeFileSync(target, lines.join('\n'), { mode: 0o600 })

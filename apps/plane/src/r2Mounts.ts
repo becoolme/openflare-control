@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
-import { validVrtBucketName, VrtControlError } from 'openflare-control'
+import { validOfBucketName, OfControlError } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
 
-const bucket = z.string().min(3).max(63).refine(validVrtBucketName)
+const bucket = z.string().min(3).max(63).refine(validOfBucketName)
 const prefix = z
   .string()
   .min(1)
@@ -90,7 +90,7 @@ export async function resolveMount(
       where (temporary_until is null or temporary_until>now()) and (probe_key=$1 or (bucket_id=$1 and initialized and detach_op is null)) and cell_id=$2 and team_id=$3 and state<>'detached'`,
     [id, cell, team]
   )
-  if (!m) throw new VrtControlError(404, 'R2 mount not found')
+  if (!m) throw new OfControlError(404, 'R2 mount not found')
   const t = m.target as ReturnType<typeof mountTarget>
   const endpoint =
     t.type === 's3'

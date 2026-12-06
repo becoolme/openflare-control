@@ -8,14 +8,14 @@ stay interchangeable.
 import { storeConformanceCases, type StoreConformanceHarness } from 'openflare-control'
 
 const harness: StoreConformanceHarness = {
-  store, // your VrtControlStore implementation
+  store, // your OfControlStore implementation
   clusterId: 'cell-1', // a real cell/cluster id in your backing store
   cellId: 'cell-1',
   teamId: 'team-a', // real teams (the Prisma store enforces FKs)
   otherTeamId: 'team-b',
   createdById: 'system',
   async seedWorker({ teamId, name }) {
-    // insert a VRT worker in `clusterId` and return the row
+    // insert an OF worker in `clusterId` and return the row
   },
 }
 

@@ -1314,7 +1314,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       expect((await request(base + '/metrics')).status).toBe(403)
       expect((await request(base + '/api-tokens')).status).toBe(403)
       expect((await request('/api/v1/cells')).status).toBe(403)
-      expect((await request('/api/internal/clusters/' + cell + '/vrt/desired')).status).toBe(401)
+      expect((await request('/api/internal/clusters/' + cell + '/of/desired')).status).toBe(401)
       const payload = {
         baseVersionId: null,
         modules: [

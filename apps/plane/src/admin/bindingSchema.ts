@@ -38,7 +38,7 @@ export const bindingRecordSchema = z.discriminatedUnion('type', [
     .object({
       ...base,
       type: z.literal('PG'),
-      resourceId: z.string().regex(/^vrtpg:[A-Za-z0-9_.:-]{1,256}$/),
+      resourceId: z.string().regex(/^ofpg:[A-Za-z0-9_.:-]{1,256}$/),
       ...permissions,
     })
     .strict(),

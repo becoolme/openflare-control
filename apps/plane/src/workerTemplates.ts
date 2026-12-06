@@ -1,10 +1,10 @@
 import type { PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
 import {
-  VrtControlError,
+  OfControlError,
   containerCapabilityNeeds,
   requiredCapabilities,
-  type VrtCellCapabilityKey,
+  type OfCellCapabilityKey,
 } from 'openflare-control'
 import { generatedId } from './admin/context.js'
 
@@ -152,7 +152,7 @@ export function templateCrons(plan: WorkerTemplatePlan) {
 /** Cell capabilities the template's first version needs. Checked when the
  * Worker is created, so a cell that cannot run the template refuses up front
  * instead of leaving a Worker with no deployable version behind. */
-export function templateRequiredCapabilities(plan: WorkerTemplatePlan): VrtCellCapabilityKey[] {
+export function templateRequiredCapabilities(plan: WorkerTemplatePlan): OfCellCapabilityKey[] {
   return requiredCapabilities({
     cronCount: templateCrons(plan).length,
     bindingTypes: templateBindings(plan, '').map((b) => b.type),
@@ -177,7 +177,7 @@ export async function provisionTemplateResources(
     const inserted = kv
       ? await client.query(
           `insert into plane_kv_namespaces(namespace_id,physical_id,team_id,cluster_id,title,shared_storage)
-          values($1,'vrtkv_'||$1,$2,$3,$4,true) on conflict do nothing`,
+          values($1,'ofkv_'||$1,$2,$3,$4,true) on conflict do nothing`,
           [b.resourceId, team, cell, title]
         )
       : await client.query(
@@ -186,10 +186,10 @@ export async function provisionTemplateResources(
           [b.resourceId, team, cell, title]
         )
     if (!inserted.rowCount)
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         `${b.type} resource already exists: ${title}`,
-        'VRT_TEMPLATE_RESOURCE_CONFLICT'
+        'OF_TEMPLATE_RESOURCE_CONFLICT'
       )
   }
 }

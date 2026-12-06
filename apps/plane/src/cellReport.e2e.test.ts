@@ -221,27 +221,27 @@ maybe('cell report e2e', () => {
     ])
 
     // Wire validation: auth, cell binding, schema.
-    expect((await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, {}, {})).status).toBe(
+    expect((await call('POST', `/api/internal/clusters/${cell}/of/metrics`, {}, {})).status).toBe(
       401
     )
     const report = await fixtureReport()
     const crossCell = { ...report, cellId: 'someone-else' }
     expect(
-      (await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, crossCell)).status
+      (await call('POST', `/api/internal/clusters/${cell}/of/metrics`, crossCell)).status
     ).toBe(403)
     expect(
       (
-        await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, {
+        await call('POST', `/api/internal/clusters/${cell}/of/metrics`, {
           ...report,
           schemaVersion: 2,
         })
       ).status
     ).toBe(400)
-    const ingested = await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, report)
+    const ingested = await call('POST', `/api/internal/clusters/${cell}/of/metrics`, report)
     expect(ingested.status).toBe(200)
     expect(ingested.body.data).toMatchObject({ stored: true, duplicate: false, pods: 1 })
     // A retried push is idempotent: same (cell, sampledAt) never double-counts.
-    const retried = await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, report)
+    const retried = await call('POST', `/api/internal/clusters/${cell}/of/metrics`, report)
     expect(retried.status).toBe(200)
     expect(retried.body.data).toMatchObject({ stored: false, duplicate: true })
     // Billing CPU lands once in Postgres; metrics never touch the legacy tables.
@@ -307,7 +307,7 @@ maybe('cell report e2e', () => {
     staleReport.resources.sampledAtMs = staleReport.sampledAtMs
     staleReport.resources.d1[databaseId].sizeBytes = 1
     expect(
-      (await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, staleReport)).status
+      (await call('POST', `/api/internal/clusters/${cell}/of/metrics`, staleReport)).status
     ).toBe(200)
     const stillFresh = await call('GET', `${base}/d1/databases/${databaseId}/stats`)
     expect(stillFresh.body.data.sizeBytes).toBe(16384)
@@ -447,7 +447,7 @@ maybe('cell report e2e', () => {
     expect(op).toBeTruthy()
     expect(
       (
-        await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+        await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
           acks: [
             {
               seq: Number(op.seq),
@@ -494,7 +494,7 @@ maybe('cell report e2e', () => {
     expect(refreshOp).toBeTruthy()
     expect(
       (
-        await call('POST', `/api/internal/clusters/${cell}/vrt/cell-ops/ack`, {
+        await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
           acks: [
             {
               seq: Number(refreshOp.seq),
@@ -575,7 +575,7 @@ maybe('cell report e2e', () => {
         },
       }
       resources.durableObjects[workerId].MyDO.sampledAtMs = ms - 42
-      const res = await call('POST', `/api/internal/clusters/${cell}/vrt/metrics`, {
+      const res = await call('POST', `/api/internal/clusters/${cell}/of/metrics`, {
         ...source,
         sampledAtMs: ms,
         pods: [],
@@ -682,7 +682,7 @@ maybe('cell report e2e', () => {
       ],
     })
     const push = async (offset: number, pods: unknown[]) => {
-      const res = await call('POST', `/api/internal/clusters/${other}/vrt/metrics`, {
+      const res = await call('POST', `/api/internal/clusters/${other}/of/metrics`, {
         schemaVersion: 1,
         cellId: other,
         sampledAtMs: start + offset,
@@ -787,7 +787,7 @@ maybe('cell report e2e', () => {
     )
     expect(
       (
-        await call('POST', `/api/internal/clusters/${other}/vrt/metrics`, {
+        await call('POST', `/api/internal/clusters/${other}/of/metrics`, {
           schemaVersion: 1,
           cellId: other,
           sampledAtMs: now,
@@ -809,7 +809,7 @@ maybe('cell report e2e', () => {
     await provisionCellToken(other)
     const now = Date.now()
     for (const sampledAtMs of [now - 60_000, now - 30_000]) {
-      const pushed = await call('POST', `/api/internal/clusters/${other}/vrt/metrics`, {
+      const pushed = await call('POST', `/api/internal/clusters/${other}/of/metrics`, {
         schemaVersion: 1,
         cellId: other,
         sampledAtMs,
@@ -836,7 +836,7 @@ maybe('cell report e2e', () => {
     const other = `logs-${suffix}`
     expect((await call('POST', '/api/v1/cells', { cellId: other })).status).toBe(201)
     await provisionCellToken(other)
-    await call('POST', `/api/internal/clusters/${other}/vrt/logs`, {
+    await call('POST', `/api/internal/clusters/${other}/of/logs`, {
       podId: 'p',
       bootId: 'b',
       records: [

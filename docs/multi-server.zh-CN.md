@@ -9,7 +9,7 @@
 ## 1. 背景与动机
 
 all-in-one 安装把控制面（plane/console/postgres）和一个完整 cell
-（vrt-host/cell-controller/vrt-provider/vrt-sql/redis）压缩进同一个
+（of-host/cell-controller/of-provider/of-sql/redis）压缩进同一个
 compose project。这覆盖了大量自托管场景，但有两类需求它无法满足：
 
 - **隔离与分摊**：按环境、地区或客户把 worker 分布到不同机器；让重型租户
@@ -35,7 +35,7 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
 | pull 式同步         | cell-controller 主动拉取**签名的** desired state 并 ACK；plane **不在租户流量路径上**；快照单调 revision fence；cell 持有最后快照最长 24h 后 fail-closed             | `docs/architecture.md`                   |
 | artifact 分发       | bundle/asset 内容寻址，cell 按需拉取；未引用 digest 404（无存在性预言机）                                                                                            | `docs/architecture.md`                   |
 | 远程 cell 通道      | all-in-one 的 Traefik 已经把 `/api/internal/`（且**仅**该前缀）发布在 `OPENFLARE_API_HOST` 上——compose 注释明确写着这是给 remote cell pull desired-state/bundle 用的 | `docker-compose.all-in-one.yml`          |
-| cell 遥测回报       | cell-controller 周期性上报 `POST /api/internal/clusters/{cell}/vrt/metrics`（请求量、CPU、RSS、hibernation、DO storage）                                             | `apps/plane/src/cellReport.ts`           |
+| cell 遥测回报       | cell-controller 周期性上报 `POST /api/internal/clusters/{cell}/of/metrics`（请求量、CPU、RSS、hibernation、DO storage）                                              | `apps/plane/src/cellReport.ts`           |
 | 显式放置的 API 形状 | worker 创建路径就是 `/api/v1/cells/{cell}/teams/{team}/workers`——**放置从来都是显式的**，只是单机时代只有一个 cell 可选                                              | `docs/management-api.md`                 |
 | k8s 组合的同行验证  | `deploy/k8s` 早已是「一个 cell = 一个 pod」的多 cell 形态，含独立 wildcard TLS secret 概念                                                                           | `docs/kubernetes.md`                     |
 | 升级文档的预期      | 「Zero-downtime is a multi-cell draining concern, not a single-node compose concern」                                                                                | `docs/upgrades.md`                       |
@@ -85,16 +85,16 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
                 ┌───────────────┼───────────────┐
         ┌───────▼──────┐ ┌──────▼───────┐ ┌─────▼────────┐
         │ cell 节点 A   │ │ cell 节点 B   │ │ cell 节点 C   │
-        │ vrt-host      │ │ vrt-host      │ │ vrt-host      │
+        │ of-host      │ │ of-host      │ │ of-host      │
         │ cell-controller│ │ cell-controller│ │ cell-controller│
-        │ vrt-provider  │ │ vrt-provider  │ │ vrt-provider  │
-        │ vrt-sql/redis │ │ vrt-sql/redis │ │ vrt-sql/redis │
+        │ of-provider  │ │ of-provider  │ │ of-provider  │
+        │ of-sql/redis │ │ of-sql/redis │ │ of-sql/redis │
         └──────────────┘ └──────────────┘ └──────────────┘
 
 租户流量路径（方案 A，§6）：
   client →（DNS: *.workers.example.com → 管理节点 IP）→ traefik
          → cell-router（按 Host 查 worker→cell 映射）
-         → cell 节点的 vrt-host ingress（经私网/overlay）
+         → cell 节点的 of-host ingress（经私网/overlay）
 ```
 
 信任模型要点：
@@ -104,11 +104,11 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
 - **每 cell 独立凭据**（已存在）。一个节点的 token 泄露不能读取其他 cell 的
   render-inputs（其中含该 cell 全部 worker secret）。吊销 = 重新签发 token 后
   旧 token 失效（轮转语义见 §7.4）。
-- **edge 信任链延长一跳**。今天 vrt-host 的 trusted CIDR 是固定的 Traefik 地址；
-  多节点后变成「信任 cell-router 的地址」，XFF 链由 traefik → cell-router → vrt-host
+- **edge 信任链延长一跳**。今天 of-host 的 trusted CIDR 是固定的 Traefik 地址；
+  多节点后变成「信任 cell-router 的地址」，XFF 链由 traefik → cell-router → of-host
   逐跳追加。proxied 模式下 Cloudflare 真实客户端 IP 的提取规则（`renderClientIpTemplate`
   已有）不变，只是信任锚点从 traefik 换成 cell-router。
-- **节点间流量必须加密或在私网**。cell 的 vrt-host ingress 说 plaintext HTTP
+- **节点间流量必须加密或在私网**。cell 的 of-host ingress 说 plaintext HTTP
   （TLS 在中心终结）。跨公网部署时，操作者必须用私网/VPC 或 WireGuard/Tailscale
   overlay 连接节点——这与 Dokploy 对 Swarm 集群的官方建议完全相同，作为安装前置
   条件写进文档，而不是自己发明加密层。
@@ -119,7 +119,7 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
   console 目前硬编码/默认唯一 cell；M2 把它变成选择器（默认 `local`）。
 - **放置不可变**：worker 的 cell 归属在创建后不允许修改（API 层面现在就隐含着
   这个语义——跨 cell 只能删除重建）。把它从隐含提升为显式文档承诺。
-- 状态亲和性清单（全部 cell-local）：D1（vrt-sql）、KV（redis/kvrocks）、R2 本地卷、
+- 状态亲和性清单（全部 cell-local）：D1（of-sql）、KV（redis/kvrocks）、R2 本地卷、
   queue、Durable Object storage、Workers Cache。worker 迁机 = 这些状态的迁移，
   不在本期范围。
 - cell 失联时的语义**不是**在别处重建副本：有状态 worker 盲重建等于数据分裂。
@@ -130,21 +130,21 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
 
 ### 6.1 问题
 
-单机时代 Traefik 把 `HostRegexp` 单级 wildcard 静态指向唯一的 `vrt-host`。
-多节点后，worker `foo` 在 cell B 上，请求必须到达 cell B 的 vrt-host——
-而 vrt-host 只加载本 cell 的 desired snapshot，发错 cell 就是 404/失败。
+单机时代 Traefik 把 `HostRegexp` 单级 wildcard 静态指向唯一的 `of-host`。
+多节点后，worker `foo` 在 cell B 上，请求必须到达 cell B 的 of-host——
+而 of-host 只加载本 cell 的 desired snapshot，发错 cell 就是 404/失败。
 routing key 是**每个 worker 的 hostname**，worker 集合随创建/删除高频变化，
 所以任何「静态配置生成」方案本质上都是在追赶一个动态索引。
 
 ### 6.2 方案 A：中心 edge + cell-router（**第一期采用**）
 
 保持 TLS 在管理节点集中终结（现有 Traefik、wildcard 证书、Cloudflare DNS-01、
-proxied/dns-only 校验全部不变），把 wildcard router 的上游从 `vrt-host` 换成一个
+proxied/dns-only 校验全部不变），把 wildcard router 的上游从 `of-host` 换成一个
 新增的轻量反向代理服务 **cell-router**：
 
 - cell-router 从 Host header 提取单级 worker label（wildcard matcher 已经保证了
   恰好一个 label），在本地缓存的 **route index**（worker → cell → endpoint）中查找，
-  反向代理到对应 cell 的 vrt-host ingress。
+  反向代理到对应 cell 的 of-host ingress。
 - route index 由 cell-router 周期性（秒级）从 plane 的内部 API 拉取：
   新增 `GET /api/internal/edge/route-index`（scope 独立的 edge token），
   返回 hostnames⋈workers⋈cell endpoint 的紧凑映射 + 版本号，支持增量/全量。
@@ -173,7 +173,7 @@ proxied/dns-only 校验全部不变），把 wildcard router 的上游从 `vrt-h
   （但它今天本来就在——单机时代 traefik 就在这）。
 - **cell-router 是新的关键路径组件**，必须正确处理：流式 body、WebSocket
   upgrade（worker 的 WS/hibernation 依赖它）、背压、XFF 追加、上游超时与
-  cell 失联时的快速失败（502/503，不悬挂）。建议用 Rust（与 vrt-host 同技术栈）
+  cell 失联时的快速失败（502/503，不悬挂）。建议用 Rust（与 of-host 同技术栈）
   或经严格 review 的 Node 实现，表面积控制在「Host 提取 + 查表 + 反代」。
 - route index 传播的秒级延迟：worker 创建后最多几秒才可路由。这与 DNS 传播
   分钟级相比是数量级优势，但要在 console 创建反馈中如实反映。
@@ -232,8 +232,8 @@ token 能成功拉一次 desired state（端到端自检）、advertise 地址�
 **不做**：Cloudflare 全部校验、ACME、DNS 探测、端口 80/443 检查（节点不需要
 公网入站）、postgres/console 相关的一切。
 
-节点 compose project 只含 cell stack：vrt-host / cell-controller / vrt-provider /
-vrt-sql / redis + 一个一次性的远程版 `cell-init`（把现有 init-cell.mjs 泛化：
+节点 compose project 只含 cell stack：of-host / cell-controller / of-provider /
+of-sql / redis + 一个一次性的远程版 `cell-init`（把现有 init-cell.mjs 泛化：
 plane URL 外置化、token 从文件读、配置渲染逻辑原样复用——它已经能把
 cell id / 签名公钥 / trusted CIDR 渲染进四个 TOML）。trusted CIDR 在节点上
 渲染为 **cell-router 的地址**而非 traefik。
@@ -362,14 +362,14 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 | route index          | `apps/plane/src/routes.ts`                                          | `GET /api/internal/edge/route-index`，edge token 鉴权（sha256 查库，无比较 oracle）；version 为内容 sha256 前 32 hex，不变可跳过            |
 | enrollment discovery | `GET /api/v1/enrollment-info`                                       | 返回签名公钥+keyId（设计稿未列出，实现时发现节点自举必需）                                                                                  |
 | cell-router          | `apps/cell-router/`                                                 | **Node 零依赖 `.mjs`**（非设计稿倾向的 Rust）——与 updater/git-runner 同构；10 个行为测试含原始 WebSocket 隧道                               |
-| compose/traefik      | `docker-compose.all-in-one.yml`                                     | wildcard 上游 `vrt-host:8080` → `cell-router:8791`；init-cell 自动注册本地 endpoint + 签发 write-once edge token（edge-secrets 卷）         |
+| compose/traefik      | `docker-compose.all-in-one.yml`                                     | wildcard 上游 `of-host:8080` → `cell-router:8791`；init-cell 自动注册本地 endpoint + 签发 write-once edge token（edge-secrets 卷）          |
 | 节点安装             | `scripts/install-node.sh` + `deploy/docker/node/docker-compose.yml` | 7 服务 cell 栈、状态 bind-mount 在 `$OPENFLARE_NODE_ROOT`、https 强制                                                                       |
 | 管理侧 provisioning  | `scripts/enroll-node.sh`                                            | 建 cell + 注册 endpoint + 签 token + 读 enrollment-info，输出节点环境                                                                       |
 | console              | `apps/console/app/pages/cells.vue`                                  | `/cells` 管理页：状态徽章、endpoint 编辑、drain/activate；worker 创建对话框对 draining cell 提前警告                                        |
 
 ### 12.2 实现期发现的关键约束（设计稿未预见）
 
-1. **cell 二进制对非 loopback HTTP fail-closed**：`vrt-host` 的 `[bundles]/[assets]`
+1. **cell 二进制对非 loopback HTTP fail-closed**：`of-host` 的 `[bundles]/[assets]`
    baseUrl 和 cell-controller 的 `control_plane_url` 都拒绝非 loopback 明文 HTTP。
    因此远程节点**只能**用 HTTPS 连 plane（即 `OPENFLARE_API_HOST` 的 exact-host
    ingress——它存在的意义在此兑现）。模板因此参数化为
@@ -380,13 +380,13 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
    的并集——`client-ip-config.mjs` 已扩展为逗号分隔列表校验，
    `--trusted-cidr`（管理节点出口）+ `--traefik-ip`（默认 pinned 值）在安装时合成。
 3. **lazy-cell 语义必须保留**：cell 在首次 publish 时惰性建行，因此 draining 校验
-   只对**显式注册且为 DRAINING** 的 cell 拒绝创建（409 `VRT_CELL_DRAINING`）；
+   只对**显式注册且为 DRAINING** 的 cell 拒绝创建（409 `OF_CELL_DRAINING`）；
    未注册的 cell 按 ACTIVE 处理，全部为建议性预检，无行锁——drain 是运维流程，
    毫秒级竞态无正确性权重。
 
 ### 12.3 明确的设计遵循
 
-- 未知 hostname 落到 fallback cell 由 vrt-host 自己回答「未知/过期 worker」——
+- 未知 hostname 落到 fallback cell 由 of-host 自己回答「未知/过期 worker」——
   edge 不发明答案；worker 存在但 cell 无 endpoint 时 router 直接答 503（unwired），
   与「查无此人」严格区分。
 - WebSocket 隧道不做空闲超时（hibernation 安全：休眠是合法状态）；HTTP 有空闲

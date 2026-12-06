@@ -14,16 +14,16 @@
  */
 import { noopControlLogger, type ControlLogger } from './logging.js'
 import type { SnapshotSigningContext } from './snapshotSigner.js'
-import { signAndRecordCellPublication } from './vrtPublication.js'
-import { vrtPublicationNeedsRenewal } from './vrtRenewalDue.js'
-import type { VrtCellTx } from './vrtStorePort.js'
+import { signAndRecordCellPublication } from './ofPublication.js'
+import { ofPublicationNeedsRenewal } from './ofRenewalDue.js'
+import type { OfCellTx } from './ofStorePort.js'
 
-export type VrtRenewalSkip = 'no-publication' | 'not-due'
+export type OfRenewalSkip = 'no-publication' | 'not-due'
 
-export interface VrtRenewalOutcome {
+export interface OfRenewalOutcome {
   readonly renewed: boolean
   readonly revision?: number
-  readonly skip?: VrtRenewalSkip
+  readonly skip?: OfRenewalSkip
 }
 
 /**
@@ -37,17 +37,17 @@ export interface VrtRenewalOutcome {
  * it does not bootstrap first state (mutations own that).
  */
 export async function renewCellPublicationIfDue(
-  tx: VrtCellTx,
+  tx: OfCellTx,
   args: {
     now: Date
     signing: SnapshotSigningContext
     logger?: ControlLogger
   }
-): Promise<VrtRenewalOutcome> {
+): Promise<OfRenewalOutcome> {
   if (!(await tx.lockCell())) throw new Error(`cell ${tx.cellId} has no state row`)
   const latest = await tx.latestPublication()
   if (!latest) return { renewed: false, skip: 'no-publication' }
-  if (!vrtPublicationNeedsRenewal(latest, args.now)) return { renewed: false, skip: 'not-due' }
+  if (!ofPublicationNeedsRenewal(latest, args.now)) return { renewed: false, skip: 'not-due' }
   const revision = await tx.allocateRevision()
   await signAndRecordCellPublication(tx, {
     revision,

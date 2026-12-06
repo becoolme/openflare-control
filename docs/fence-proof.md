@@ -3,7 +3,7 @@
 `recordDesiredAck` raises the per-cell revision floor toward the `fenceRevision`
 a cell reports, so a control plane restored from an older backup never re-signs
 a revision the cell already fenced. The fence used to be a self-asserted
-integer bounded by `VRT_FENCE_RAISE_MAX_DELTA` (1000); that left three gaps:
+integer bounded by `OF_FENCE_RAISE_MAX_DELTA` (1000); that left three gaps:
 
 1. **Grinding** — a compromised cell could raise the floor by +1000 per ack, without limit.
 2. **Silent rejection** — an over-bound raise only logged a warning; the ack still succeeded.
@@ -24,8 +24,8 @@ attestation = base64(Ed25519-sign(planeKey, message))
 
 - The plane **derives** the attestation from the stored signed envelope at read
   time (Ed25519 is deterministic) and serves it **out-of-band** in headers on
-  `GET /vrt/desired`:
-  `x-vrt-fence-attestation`, `x-vrt-fence-revision`. The signed envelope and its
+  `GET /of/desired`:
+  `x-of-fence-attestation`, `x-of-fence-revision`. The signed envelope and its
   digest are unchanged, so old cells that ignore the headers are unaffected.
 - The cell persists `{revision, payloadDigest, envelopeDigest, attestation}` for
   the highest document it accepted. When its fence is **ahead of the revision it
@@ -44,8 +44,8 @@ attestation = base64(Ed25519-sign(planeKey, message))
   secret lives in config, not the database, so a database restore cannot forge
   it) and requires `proof.revision === fenceRevision`. Only then may the floor be
   raised past the bounded delta.
-- A **present but invalid** proof fails the ack closed (`400 VRT_FENCE_PROOF_INVALID`)
-  before any write, and increments `vrtAckDiagnostics.fenceProofRejected`.
+- A **present but invalid** proof fails the ack closed (`400 OF_FENCE_PROOF_INVALID`)
+  before any write, and increments `ofAckDiagnostics.fenceProofRejected`.
 - A **missing** proof keeps the bounded-integer path (old cells) and increments
   `fenceRaiseRejected` when the bound refuses it, so the deadlock is observable.
 
@@ -65,7 +65,7 @@ attestation = base64(Ed25519-sign(planeKey, message))
 - The ack field is optional; the response headers are ignored by old cells.
 - Old cells keep the bounded path. Their restore deadlock heals once the cell
   firmware persists and echoes the attestation (openflare runtime change).
-- `VrtStorePort.raiseRevisionFloor(reported, { proven })` is the single gate;
+- `OfStorePort.raiseRevisionFloor(reported, { proven })` is the single gate;
   both the plane SQL store and its cell transaction honor it.
 
 ## Tests
@@ -77,5 +77,5 @@ attestation = base64(Ed25519-sign(planeKey, message))
   raises stay capped and are counted.
 - `packages/control/src/storeConformance.ts` — a proven raise may jump beyond the
   bounded delta.
-- `apps/plane/src/routes.test.ts` — `GET /vrt/desired` serves a verifiable
-  `x-vrt-fence-attestation` for the served revision.
+- `apps/plane/src/routes.test.ts` — `GET /of/desired` serves a verifiable
+  `x-of-fence-attestation` for the served revision.

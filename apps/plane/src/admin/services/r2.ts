@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { VrtControlError, validVrtBucketName } from 'openflare-control'
+import { OfControlError, validOfBucketName } from 'openflare-control'
 import {
   type AdminDeps,
   generatedId,
@@ -42,25 +42,25 @@ function r2CellPayload(
   switch (kind) {
     case 'R2_GET':
     case 'R2_HEAD':
-      if (!key) throw new VrtControlError(400, 'key is required')
+      if (!key) throw new OfControlError(400, 'key is required')
       return { key }
     case 'R2_PUT': {
-      if (!key) throw new VrtControlError(400, 'key is required')
+      if (!key) throw new OfControlError(400, 'key is required')
       const maxObjectBytes = 4 * 1024 * 1024
       let bodyBase64: string
       if (typeof payload.body === 'string') {
         if (Buffer.byteLength(payload.body) > maxObjectBytes)
-          throw new VrtControlError(413, 'Maximum object size is 4 MiB')
+          throw new OfControlError(413, 'Maximum object size is 4 MiB')
         bodyBase64 = Buffer.from(payload.body, 'utf8').toString('base64')
       } else if (typeof payload.bodyBase64 === 'string') {
         const bytes = Buffer.from(payload.bodyBase64, 'base64')
         if (bytes.length > maxObjectBytes)
-          throw new VrtControlError(413, 'Maximum object size is 4 MiB')
+          throw new OfControlError(413, 'Maximum object size is 4 MiB')
         if (bytes.toString('base64') !== payload.bodyBase64)
-          throw new VrtControlError(400, 'Invalid bodyBase64')
+          throw new OfControlError(400, 'Invalid bodyBase64')
         bodyBase64 = payload.bodyBase64
       } else {
-        throw new VrtControlError(400, 'body (text) or bodyBase64 is required')
+        throw new OfControlError(400, 'body (text) or bodyBase64 is required')
       }
       const out: Record<string, unknown> = { key, bodyBase64 }
       if (typeof payload.contentType === 'string') out.contentType = payload.contentType
@@ -73,7 +73,7 @@ function r2CellPayload(
         return { keys: payload.keys }
       }
       if (key) return { keys: [key] }
-      throw new VrtControlError(400, 'key or keys is required')
+      throw new OfControlError(400, 'key or keys is required')
     }
     case 'R2_LIST': {
       const out: Record<string, unknown> = {}
@@ -113,8 +113,8 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    if (!validVrtBucketName(body.bucketName)) {
-      throw new VrtControlError(400, 'Invalid bucket name')
+    if (!validOfBucketName(body.bucketName)) {
+      throw new OfControlError(400, 'Invalid bucket name')
     }
     await requireTeam(deps, body.teamId)
     const db = await deps.pool.connect()
@@ -123,7 +123,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       await db.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
         'r2:' + body.bucketName,
       ])
-      const physical = (body.backend ? 'ofp-' : 'vrt-') + generatedId(randomUUID())
+      const physical = (body.backend ? 'ofp-' : 'of-') + generatedId(randomUUID())
       const inserted = await db.query(
         `insert into plane_r2_buckets (bucket_name,bucket_id,team_id,cluster_id,shared_storage)
            values ($1,$2,$3,$4,true) on conflict(bucket_name) do nothing`,
@@ -133,7 +133,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         rows: [bucket],
       } = await db.query('select * from plane_r2_buckets where bucket_name=$1', [body.bucketName])
       if (bucket.team_id !== body.teamId || bucket.cluster_id !== cell)
-        throw new VrtControlError(409, 'Bucket name already in use')
+        throw new OfControlError(409, 'Bucket name already in use')
       const target = body.backend ? mountTarget(body.backend, bucket.bucket_id) : null
       if (body.backend && inserted.rowCount) {
         const ns = mountNamespace(body.backend)
@@ -143,7 +143,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
           (starts_with(target->>'prefix',$2) or starts_with($2,target->>'prefix')) limit 1`,
           [ns, target!.prefix]
         )
-        if (overlap.rowCount) throw new VrtControlError(409, 'Remote prefix already in use')
+        if (overlap.rowCount) throw new OfControlError(409, 'Remote prefix already in use')
         await db.query(
           `insert into plane_r2_mounts(bucket_id,cell_id,team_id,namespace,target,credentials,version,state)
           values($1,$2,$3,$4,$5,$6,$7,'pending')`,
@@ -167,7 +167,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         [bucket.bucket_id, target]
       )
       if ((mount && !mount.same) || (!mount && target))
-        throw new VrtControlError(409, 'Existing bucket has a different backend')
+        throw new OfControlError(409, 'Existing bucket has a different backend')
       await db.query('commit')
       return c.json(
         {
@@ -208,7 +208,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         (starts_with(target->>'prefix',$2) or starts_with($2,target->>'prefix')) limit 1`,
         [ns, target.prefix]
       )
-      if (overlap.rowCount) throw new VrtControlError(409, 'Remote prefix already in use')
+      if (overlap.rowCount) throw new OfControlError(409, 'Remote prefix already in use')
       await db.query(
         `insert into plane_r2_mounts(bucket_id,cell_id,team_id,namespace,target,credentials,version,state,temporary_until)
           values($1,$2,$3,$4,$5,$6,$7,'pending',now()+interval '10 minutes')`,
@@ -255,7 +255,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         where b.bucket_name=$1 and m.cell_id=$2 and m.detach_op is null for update of m`,
         [c.req.param('bucketName'), cell]
       )
-      if (!m) throw new VrtControlError(404, 'Proxy bucket not found')
+      if (!m) throw new OfControlError(404, 'Proxy bucket not found')
       await db.query('update plane_r2_mounts set next_credentials=$2 where bucket_id=$1', [
         m.bucket_id,
         body.credentials ? deps.secrets.encrypt(JSON.stringify(body.credentials)) : null,
@@ -291,7 +291,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         'select * from plane_r2_buckets where bucket_name=$1 and cluster_id=$2 for update',
         [name, cell]
       )
-      if (!bucket) throw new VrtControlError(404, 'R2 bucket not found')
+      if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
       // The public-access system worker is owned by the bucket, not the user:
       // it never blocks deletion. Removing it first keeps the serving-version
       // reference check honest about genuinely user-owned references.
@@ -305,7 +305,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
           [cell, bucket.team_id, bucket.bucket_id]
         )
         if (serving.rowCount)
-          throw new VrtControlError(409, 'A selected Worker version references this R2 bucket')
+          throw new OfControlError(409, 'A selected Worker version references this R2 bucket')
         const {
           rows: [mount],
         } = await client.query(
@@ -369,7 +369,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
     )
     requireApiKeyOp(c, { channel: 'cell', kind: body.kind })
     if ('tenantId' in body.payload || 'bucketId' in body.payload) {
-      throw new VrtControlError(400, 'Scope fields are server-injected')
+      throw new OfControlError(400, 'Scope fields are server-injected')
     }
     const opId = randomUUID()
     const inserted = await deps.pool.query(
@@ -383,8 +383,8 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
         'select 1 from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
         [name, cell]
       )
-      if (found.rowCount) throw new VrtControlError(409, 'R2 proxy backend is not ready')
-      throw new VrtControlError(404, 'R2 bucket not found')
+      if (found.rowCount) throw new OfControlError(409, 'R2 proxy backend is not ready')
+      throw new OfControlError(404, 'R2 bucket not found')
     }
     return c.json({ data: { opId, channel: 'cell' } }, 202)
   })
@@ -395,7 +395,7 @@ export function registerR2Service(app: Hono, deps: AdminDeps): void {
       'select bucket_id from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
       [parse(serviceName, c.req.param('bucketName')), c.req.param('cellId')]
     )
-    if (!bucket) throw new VrtControlError(404, 'R2 bucket not found')
+    if (!bucket) throw new OfControlError(404, 'R2 bucket not found')
     const list = await rows(
       deps,
       `select id, seq, worker_id, resource_key, kind, status, result, error, expires_at, created_at

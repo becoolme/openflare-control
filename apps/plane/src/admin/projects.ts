@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   type AdminDeps,
   type Row,
@@ -146,10 +146,10 @@ export async function assertEnvironmentNameFree(
   )
   const clash = taken.find((r) => !(self && r.kind === self.kind && r.id === self.id))
   if (clash)
-    throw new VrtControlError(
+    throw new OfControlError(
       409,
       `Name '${name}' is already used by a ${s(clash.kind)} in this environment`,
-      'VRT_ENVIRONMENT_NAME_TAKEN'
+      'OF_ENVIRONMENT_NAME_TAKEN'
     )
 }
 
@@ -158,7 +158,7 @@ async function projectOr404(db: Db, team: string, name: string): Promise<Row> {
     team,
     name,
   ])
-  if (!row) throw new VrtControlError(404, 'Project not found', 'VRT_PROJECT_NOT_FOUND')
+  if (!row) throw new OfControlError(404, 'Project not found', 'OF_PROJECT_NOT_FOUND')
   return row
 }
 
@@ -293,7 +293,7 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
     await requireTeam(deps, team)
     const environments = body.environments ?? [{ name: DEFAULT_ENVIRONMENT }]
     if (new Set(environments.map((e) => e.name)).size !== environments.length)
-      throw new VrtControlError(400, 'Environment names must be unique')
+      throw new OfControlError(400, 'Environment names must be unique')
     const project = await withAdvisoryLocks(deps, [projectLockKey(team)], async (client) => {
       await client.query('begin')
       try {
@@ -304,7 +304,7 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
           [projectId, team, body.name]
         )
         if (!inserted.rowCount)
-          throw new VrtControlError(409, 'Project already exists', 'VRT_PROJECT_EXISTS')
+          throw new OfControlError(409, 'Project already exists', 'OF_PROJECT_EXISTS')
         for (const env of environments)
           await client.query(
             `insert into plane_project_environments (environment_id, project_id, name, egress_mode)
@@ -374,7 +374,7 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
           [team, name, body.name]
         )
         if (!renamed.rowCount)
-          throw new VrtControlError(409, 'Project already exists', 'VRT_PROJECT_EXISTS')
+          throw new OfControlError(409, 'Project already exists', 'OF_PROJECT_EXISTS')
         // Keep the legacy denormalized columns the compat view reads in sync.
         await client.query(
           `update plane_workers set project_name=$2 where environment_id in
@@ -408,10 +408,10 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
     await withAdvisoryLocks(deps, [projectLockKey(team)], async (client) => {
       const row = await projectOr404(client, team, name)
       if ((await projectResourceCount(client, s(row.project_id))) > 0)
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'Project still contains resources; move or delete them first',
-          'VRT_PROJECT_NOT_EMPTY'
+          'OF_PROJECT_NOT_EMPTY'
         )
       await client.query('begin')
       try {
@@ -459,7 +459,7 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
           [environmentId, row.project_id, body.name, body.egressMode ?? 'internet']
         )
         if (!inserted.rowCount)
-          throw new VrtControlError(409, 'Environment already exists', 'VRT_ENVIRONMENT_EXISTS')
+          throw new OfControlError(409, 'Environment already exists', 'OF_ENVIRONMENT_EXISTS')
         await projectAudit.write(
           client,
           {
@@ -489,7 +489,7 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
   app.get(`${envBase}/:env` as const, async (c) => {
     const { teamId: team, project, env } = c.req.param()
     const found = await findEnvironment(deps, team, project, env)
-    if (!found) throw new VrtControlError(404, 'Environment not found', 'VRT_ENVIRONMENT_NOT_FOUND')
+    if (!found) throw new OfControlError(404, 'Environment not found', 'OF_ENVIRONMENT_NOT_FOUND')
     const [row] = await rows(
       deps,
       'select * from plane_project_environments where environment_id=$1',
@@ -510,8 +510,7 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
     const body = parse(patchEnvironmentInput, await readJson(c))
     const id = await withAdvisoryLocks(deps, [projectLockKey(team)], async (client) => {
       const found = await findEnvironment(client, team, project, env)
-      if (!found)
-        throw new VrtControlError(404, 'Environment not found', 'VRT_ENVIRONMENT_NOT_FOUND')
+      if (!found) throw new OfControlError(404, 'Environment not found', 'OF_ENVIRONMENT_NOT_FOUND')
       await client.query('begin')
       try {
         if (body.name && body.name !== env) {
@@ -521,7 +520,7 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
             [found.environmentId, body.name, found.projectId]
           )
           if (!renamed.rowCount)
-            throw new VrtControlError(409, 'Environment already exists', 'VRT_ENVIRONMENT_EXISTS')
+            throw new OfControlError(409, 'Environment already exists', 'OF_ENVIRONMENT_EXISTS')
           await client.query(
             'update plane_workers set environment_name=$2 where environment_id=$1',
             [found.environmentId, body.name]
@@ -562,13 +561,12 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
     const { teamId: team, project, env } = c.req.param()
     await withAdvisoryLocks(deps, [projectLockKey(team)], async (client) => {
       const found = await findEnvironment(client, team, project, env)
-      if (!found)
-        throw new VrtControlError(404, 'Environment not found', 'VRT_ENVIRONMENT_NOT_FOUND')
+      if (!found) throw new OfControlError(404, 'Environment not found', 'OF_ENVIRONMENT_NOT_FOUND')
       if ((await environmentResourceCount(client, found.environmentId)) > 0)
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'Environment still contains resources; move or delete them first',
-          'VRT_ENVIRONMENT_NOT_EMPTY'
+          'OF_ENVIRONMENT_NOT_EMPTY'
         )
       await client.query('begin')
       try {
@@ -598,7 +596,7 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
   app.get(`${envBase}/:env/graph` as const, async (c) => {
     const { teamId: team, project, env } = c.req.param()
     const found = await findEnvironment(deps, team, project, env)
-    if (!found) throw new VrtControlError(404, 'Environment not found', 'VRT_ENVIRONMENT_NOT_FOUND')
+    if (!found) throw new OfControlError(404, 'Environment not found', 'OF_ENVIRONMENT_NOT_FOUND')
     const { workers } = await environmentResources(deps, found.environmentId)
     const nodes: GraphNode[] = workers.map((w) => ({
       kind: 'worker',

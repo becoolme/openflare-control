@@ -1,54 +1,54 @@
 /**
- * VrtControlStore — the persistence port for the VRT runtime adapter.
+ * OfControlStore — the persistence port for the OF runtime adapter.
  *
  * Portable: implementations live on the consumer side (Prisma on the
  * product side, a SQL store on the OSS plane side). Domain shapes come
  * from ./domainTypes.js; nothing here may import Prisma or platform code.
  */
-import type { VrtAckStatus, VrtAckTenantFailure } from './cellContract.js'
-import type { VrtCellCapabilities } from './vrtCapabilities.js'
+import type { OfAckStatus, OfAckTenantFailure } from './cellContract.js'
+import type { OfCellCapabilities } from './ofCapabilities.js'
 import type {
-  VrtContainerView,
-  VrtStandaloneState,
-  VrtBindingRecord,
-  VrtCacheDesired,
-  VrtCellWorkerView,
-  VrtDoClassRow,
-  VrtDoMigrationInput,
-  VrtObservability,
-  VrtQueueConsumerDraft,
-  VrtWorkflowInput,
-  VrtWorkflowRow,
+  OfContainerView,
+  OfStandaloneState,
+  OfBindingRecord,
+  OfCacheDesired,
+  OfCellWorkerView,
+  OfDoClassRow,
+  OfDoMigrationInput,
+  OfObservability,
+  OfQueueConsumerDraft,
+  OfWorkflowInput,
+  OfWorkflowRow,
 } from './domainTypes.js'
 
-export interface VrtStoreWorker {
+export interface OfStoreWorker {
   readonly id: string
   readonly name: string
   readonly teamId: string
   readonly clusterId: string
   readonly runtime: string
   readonly status: string
-  readonly activeVrtVersionId: string | null
+  readonly activeOfVersionId: string | null
   readonly entrypoint: string
   readonly compatibilityDate: string
   /** MIG-1b: typed diagnostic for cell-reported deploy failures —
-   * `VRT_CELL_APPLY_FAILED:<code>:r<revision>` or null. */
+   * `OF_CELL_APPLY_FAILED:<code>:r<revision>` or null. */
   readonly statusReason: string | null
 }
 
 /** MIG-1b: typed `Worker.statusReason` marker for cell-reported deploy
- * failures. The full value is `VRT_CELL_APPLY_FAILED:<code>:r<rev>` —
+ * failures. The full value is `OF_CELL_APPLY_FAILED:<code>:r<rev>` —
  * `<code>` is the zod-validated ack failure code (`[a-z][a-z0-9-]{0,63}`)
  * and `<rev>` the publication revision the mark was written for, so a
  * late, lower-revision ack can never recover (or re-mark) past it. */
-export const VRT_CELL_APPLY_FAILED_PREFIX = 'VRT_CELL_APPLY_FAILED:'
-const CELL_APPLY_FAILED_RE = /^VRT_CELL_APPLY_FAILED:([a-z][a-z0-9-]{0,63}):r(\d{1,15})$/
+export const OF_CELL_APPLY_FAILED_PREFIX = 'OF_CELL_APPLY_FAILED:'
+const CELL_APPLY_FAILED_RE = /^OF_CELL_APPLY_FAILED:([a-z][a-z0-9-]{0,63}):r(\d{1,15})$/
 
 export function cellApplyFailedReason(code: string, revision: number): string {
-  return `${VRT_CELL_APPLY_FAILED_PREFIX}${code}:r${revision}`.slice(0, 160)
+  return `${OF_CELL_APPLY_FAILED_PREFIX}${code}:r${revision}`.slice(0, 160)
 }
 
-/** Parse `VRT_CELL_APPLY_FAILED:<code>:r<rev>` → the marking revision,
+/** Parse `OF_CELL_APPLY_FAILED:<code>:r<rev>` → the marking revision,
  * or null for any other statusReason (user/platform causes are never
  * eligible for ack-driven recovery). */
 export function cellApplyFailedRevision(statusReason: string | null): number | null {
@@ -57,7 +57,7 @@ export function cellApplyFailedRevision(statusReason: string | null): number | n
   return m ? Number(m[2]) : null
 }
 
-export interface VrtStoreVersion {
+export interface OfStoreVersion {
   readonly id: string
   readonly workerId: string
   readonly versionId: string
@@ -70,7 +70,7 @@ export interface VrtStoreVersion {
   readonly compatibilityFlags: readonly string[]
   readonly crons: readonly { scheduleId: string; expression: string }[]
   /** Queue consumers declared by the serving version (absent on legacy rows). */
-  readonly queueConsumers?: readonly VrtQueueConsumerDraft[] | null
+  readonly queueConsumers?: readonly OfQueueConsumerDraft[] | null
   /** Tail Workers: resolved consumer workerIds; `null` on pre-feature rows. */
   readonly tailConsumers: readonly string[] | null
   /** Streaming Tail Workers: resolved consumer workerIds; `null` pre-feature. */
@@ -82,9 +82,9 @@ export interface VrtStoreVersion {
   /** CF `[version_metadata]`: env binding name; `null` = none. */
   readonly versionMetadata: string | null
   /** CF `[observability]`: gates + sampling; `null` = defaults. */
-  readonly observability?: VrtObservability | null
+  readonly observability?: OfObservability | null
   /** Workers Cache (absent/`enabled:false` ⇒ disabled, no wire field). */
-  readonly cache?: VrtCacheDesired | null
+  readonly cache?: OfCacheDesired | null
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */
   readonly jsonVars: Readonly<Record<string, unknown>> | null
   readonly quotas: {
@@ -107,34 +107,34 @@ export interface VrtStoreVersion {
   /** W3-r2: class names the bundle exported at deploy — persisted so
    * rollback revalidates declarations against metadata, never bundle
    * bytes (T15/B2). `null` = row predates W3-r2 → the
-   * VRT_ROLLBACK_EXPORTS_UNKNOWN rule applies. */
+   * OF_ROLLBACK_EXPORTS_UNKNOWN rule applies. */
   readonly exportedClassNames: readonly string[] | null
   /** M2.2: immutable signed-wire container declarations for this version;
    * `null` on pre-feature rows. */
-  readonly containers?: readonly VrtContainerView[] | null
+  readonly containers?: readonly OfContainerView[] | null
   readonly status: 'UPLOADED' | 'ACTIVE' | 'SUPERSEDED' | 'FAILED'
   readonly statusReason: string | null
   readonly createdAt: Date
-  readonly bindings: readonly VrtBindingRecord[]
+  readonly bindings: readonly OfBindingRecord[]
 }
 
-export type VrtStoreHostnameStatus = 'PENDING' | 'VERIFIED' | 'FAILED'
-export type VrtStoreHostnameKind = 'MANAGED' | 'CUSTOM'
+export type OfStoreHostnameStatus = 'PENDING' | 'VERIFIED' | 'FAILED'
+export type OfStoreHostnameKind = 'MANAGED' | 'CUSTOM'
 
-export interface VrtStoreHostname {
+export interface OfStoreHostname {
   readonly routeEnabled?: boolean
   readonly id: string
   readonly hostname: string
   /** RV-R61: only VERIFIED rows route / occupy the name. */
-  readonly status: VrtStoreHostnameStatus
-  readonly kind: VrtStoreHostnameKind
+  readonly status: OfStoreHostnameStatus
+  readonly kind: OfStoreHostnameKind
 }
 
 /** Max distance a cell-reported fence may outrun the control-plane
  * counter before the report is treated as anomalous (T11/F5). */
-export const VRT_FENCE_RAISE_MAX_DELTA = 1000
+export const OF_FENCE_RAISE_MAX_DELTA = 1000
 
-export interface VrtStorePublication {
+export interface OfStorePublication {
   readonly id: string
   readonly cellId: string
   readonly revision: number
@@ -142,20 +142,20 @@ export interface VrtStorePublication {
   readonly envelopeDigest: string
 }
 
-/** Cell-controller ACK wire statuses (`vrt_desired_publications.ackStatus`
+/** Cell-controller ACK wire statuses (`of_desired_publications.ackStatus`
  * values written by the T8 ack path; `PENDING`/`ACKED`/`SUPERSEDED`/
  * `EXPIRED` remain for T7 semantics). */
 
 /** Full publication row for the cell pull/ack surfaces. `envelope` is the
  * signed document verbatim — served only to the authenticated cell. */
 /** Result of one atomic ACK write attempt. */
-export type VrtAckWriteResult =
+export type OfAckWriteResult =
   | 'written' // non-terminal → new status persisted
   | 'idempotent' // row already carried the requested status (terminal replay)
   | 'terminal' // row is terminal with a DIFFERENT status — refused
   | 'missing' // no (cellId, revision) row — defensive; callers check first
 
-export interface VrtStorePublicationDetail extends VrtStorePublication {
+export interface OfStorePublicationDetail extends OfStorePublication {
   readonly clusterId: string
   readonly envelope: unknown
   readonly publishedById: string | null
@@ -165,17 +165,17 @@ export interface VrtStorePublicationDetail extends VrtStorePublication {
   readonly workerId: string | null
   readonly versionId: string | null
   readonly cause: string
-  readonly ackStatus: 'PENDING' | 'ACKED' | 'SUPERSEDED' | 'EXPIRED' | VrtAckStatus
+  readonly ackStatus: 'PENDING' | 'ACKED' | 'SUPERSEDED' | 'EXPIRED' | OfAckStatus
   readonly ackedAt: Date | null
   readonly ackRevision: number | null
   readonly ackEnvelopeDigest: string | null
   readonly ackReason: string | null
   /** MIG-1: tenant-level failures from the latest ACK — `null` when the
    * reporting controller predates MIG-1 (or no failures ever applied). */
-  readonly ackTenantFailures: readonly VrtAckTenantFailure[] | null
+  readonly ackTenantFailures: readonly OfAckTenantFailure[] | null
 }
 
-export interface VrtCreateVersionInput {
+export interface OfCreateVersionInput {
   readonly workerId: string
   readonly versionId: string
   readonly bundleSha256: string
@@ -186,11 +186,11 @@ export interface VrtCreateVersionInput {
   readonly compatibilityDate: string
   readonly compatibilityFlags: readonly string[]
   readonly crons: readonly { scheduleId: string; expression: string }[]
-  readonly quotas: VrtStoreVersion['quotas']
+  readonly quotas: OfStoreVersion['quotas']
   readonly varValues: Readonly<Record<string, string>>
   readonly bindingsFingerprint: string
   readonly runtimeConfigDigest: string
-  readonly bindings: readonly VrtBindingRecord[]
+  readonly bindings: readonly OfBindingRecord[]
   /** Tail Workers: resolved consumer workerIds (absent ⇒ none). */
   readonly tailConsumers?: readonly string[]
   /** Streaming Tail Workers: resolved consumer workerIds (absent ⇒ none). */
@@ -203,12 +203,12 @@ export interface VrtCreateVersionInput {
   /** CF typed `[vars]`: non-string values → `{"type":"json"}` bindings. */
   readonly jsonVars?: Readonly<Record<string, unknown>> | null
   /** CF `[observability]`: gates + sampling (absent ⇒ defaults). */
-  readonly observability?: VrtObservability | null
+  readonly observability?: OfObservability | null
   /** Workers Cache (absent/`enabled:false` ⇒ disabled, no wire field). */
-  readonly cache?: VrtCacheDesired | null
+  readonly cache?: OfCacheDesired | null
   /** T37b: resolved queue consumers for this version (empty when the
    * version consumes nothing — older rows simply have no consumer). */
-  readonly queueConsumers?: readonly VrtQueueConsumerDraft[]
+  readonly queueConsumers?: readonly OfQueueConsumerDraft[]
   /** T31c: Cloudflare-compatible assets routing mode — `null`/absent is
    * the legacy worker-first behavior. */
   readonly assetsRouting?: 'ASSETS_FIRST' | 'WORKER_FIRST' | null
@@ -219,7 +219,7 @@ export interface VrtCreateVersionInput {
    * persisted metadata for bundle-free rollback revalidation. */
   readonly exportedClassNames?: readonly string[]
   /** M2.2: signed-wire container declarations (absent ⇒ none). */
-  readonly containers?: readonly VrtContainerView[]
+  readonly containers?: readonly OfContainerView[]
   readonly createdById: string
   /** RV-R142: per-team stored-bundle byte quota, enforced inside the
    * version-insert tx under a per-team advisory lock (409
@@ -229,23 +229,23 @@ export interface VrtCreateVersionInput {
 
 /** T21 / RV-R58: capability bits a cell self-reports in its ACK. `null`
  * (absent) means "unsupported" — gates fail closed. The key set has ONE
- * source: ./vrtCapabilities.ts. */
-export type { VrtCellCapabilities }
+ * source: ./ofCapabilities.ts. */
+export type { OfCellCapabilities }
 
-/** RV-R53.1: one signed DO deletion tombstone (see VrtDoTombstone).
+/** RV-R53.1: one signed DO deletion tombstone (see OfDoTombstone).
  * `workerId`/`classKey` nullable for the wider scopes. */
-export interface VrtDoTombstoneView {
+export interface OfDoTombstoneView {
   readonly tenantId: string
   readonly workerId: string | null
   readonly classKey: string | null
   readonly revision: number
 }
 
-export { VRT_DO_TOMBSTONE_MAX, VRT_DO_TOMBSTONE_RETENTION_MS } from './domainTypes.js'
+export { OF_DO_TOMBSTONE_MAX, OF_DO_TOMBSTONE_RETENTION_MS } from './domainTypes.js'
 
 /** RV-R138: a cross-worker reference an activating version carries
  * (SERVICE binding / DO declaring worker / workflow defining worker). */
-export interface VrtCrossWorkerTarget {
+export interface OfCrossWorkerTarget {
   readonly workerId: string
   /** SERVICE targets must be serving (ACTIVE version); DO/workflow
    * declaring workers only need to exist (class rowset is
@@ -261,9 +261,9 @@ export function collectCrossWorkerTargets(
   selfWorkerId: string,
   bindings: readonly { type: string; resourceId: string }[],
   workflowServiceWorkerIds: readonly (string | null | undefined)[]
-): VrtCrossWorkerTarget[] {
-  const seen = new Map<string, VrtCrossWorkerTarget>()
-  const put = (t: VrtCrossWorkerTarget): void => {
+): OfCrossWorkerTarget[] {
+  const seen = new Map<string, OfCrossWorkerTarget>()
+  const put = (t: OfCrossWorkerTarget): void => {
     if (t.workerId === selfWorkerId) return
     const key = `${t.kind}:${t.workerId}`
     if (!seen.has(key)) seen.set(key, t)
@@ -295,13 +295,13 @@ export function collectCrossWorkerTargets(
  * workers; the DO class data would be tombstoned by the delete) and
  * workflow declarations of OTHER workers whose `script_name` resolves here.
  * Self-references never count. */
-export interface VrtCrossWorkerDependents {
+export interface OfCrossWorkerDependents {
   readonly service: number
   readonly durableObject: number
   readonly workflow: number
 }
 
-export interface VrtCellTx {
+export interface OfCellTx {
   readonly cellId: string
   readonly clusterId: string
   /** RV-R45: take the per-cell publish mutex (row lock on the cell-state
@@ -322,31 +322,31 @@ export interface VrtCellTx {
    * `standalone_containers_unsupported` when the state is non-empty and the
    * cell has not ACKed the `standaloneContainers` capability (never a silent
    * drop). */
-  standaloneState?(now: Date): Promise<VrtStandaloneState>
+  standaloneState?(now: Date): Promise<OfStandaloneState>
   /** Activate `versionId` for `workerId`: supersede the worker's other ACTIVE
-   * versions and point `workers.activeVrtVersionId` at it. */
+   * versions and point `workers.activeOfVersionId` at it. */
   activateVersion(workerId: string, versionId: string): Promise<void>
   /** P3c-1: apply DO class migrations to `workerId`'s rowset inside
    * the cell transaction — atomic with activation; a failed publish
    * mutates nothing (the old version keeps its exact class set). */
   applyDoClasses(
     workerId: string,
-    migrations: readonly VrtDoMigrationInput[],
+    migrations: readonly OfDoMigrationInput[],
     actorId: string,
     /** RV-R53.1: publication revision — required for class-deletion
      * tombstones; omitted ⇒ deletions are applied but emit no
      * tombstone (test paths / non-publication contexts retain data). */
     revision?: number
-  ): Promise<readonly VrtDoClassRow[]>
+  ): Promise<readonly OfDoClassRow[]>
   /** W2: reconcile `workerId`'s workflow declaration rowset inside the
    * cell transaction — atomic with activation; a failed publish mutates
    * nothing. uniqueKey is always server-minted (never client-supplied). */
   applyWorkflowDeclarations(
     workerId: string,
-    declared: readonly VrtWorkflowInput[],
+    declared: readonly OfWorkflowInput[],
     actorId: string,
     serviceWorkerIds?: ReadonlyMap<string, string | null>
-  ): Promise<readonly VrtWorkflowRow[]>
+  ): Promise<readonly OfWorkflowRow[]>
   /** Delete a worker row (cascades versions/bindings/secrets/hostnames).
    * RV-R53.1: when `tombstone` is provided (explicit control-plane
    * deletion inside a publication tx), signed tombstones are minted for
@@ -363,16 +363,16 @@ export interface VrtCellTx {
    * bounded + retention-GC'd inside the call. Emitted on EVERY
    * publication until expiry — a cell that missed the window retains
    * the data (fail safe), never deletes wrongly. */
-  pendingDoTombstones(now: Date): Promise<readonly VrtDoTombstoneView[]>
+  pendingDoTombstones(now: Date): Promise<readonly OfDoTombstoneView[]>
   /** RV-R138: re-read, INSIDE the cell lock, every cross-worker target
    * (SERVICE / DO declaring worker / workflow defining worker) that
    * `versionId` of `workerId` carries; throws 409 `SERVICE_TARGET_GONE`
-   * when any is missing/deleted/foreign/non-VRT/(SERVICE) not serving.
+   * when any is missing/deleted/foreign/non-OF/(SERVICE) not serving.
    * Must run BEFORE `activateVersion` so the old version is never
    * superseded on failure. */
   assertServiceTargetsInTx(workerId: string, versionId: string): Promise<void>
   /** RV-R138: serving-worker census for tenant-capacity admission:
-   * `count` = this team's VRT workers with an active version on this
+   * `count` = this team's OF workers with an active version on this
    * cell; `selfServing` = whether `workerId` is among them. */
   tenantServingWorkers(
     teamId: string,
@@ -382,18 +382,18 @@ export interface VrtCellTx {
   countServiceDependents(workerId: string): Promise<number>
   /** RV-R170: all cross-worker dependents (service + DO + workflow), same
    * semantics as the store-level counter; used for the in-lock re-check. */
-  countCrossWorkerDependents(workerId: string): Promise<VrtCrossWorkerDependents>
+  countCrossWorkerDependents(workerId: string): Promise<OfCrossWorkerDependents>
   /** RV-R170: re-read the worker row INSIDE the cell lock (null = gone). */
   readWorkerForDelete(
     workerId: string
-  ): Promise<{ id: string; activeVrtVersionId: string | null } | null>
-  /** MIG-5: re-read (status, statusReason, activeVrtVersionId) inside the
+  ): Promise<{ id: string; activeOfVersionId: string | null } | null>
+  /** MIG-5: re-read (status, statusReason, activeOfVersionId) inside the
    * cell lock — the auto-rollback CAS must evaluate the row as it is
    * serialized under this lock, never a pre-lock snapshot. */
   readWorkerState(workerId: string): Promise<{
     status: string
     statusReason: string | null
-    activeVrtVersionId: string | null
+    activeOfVersionId: string | null
   } | null>
   /** MIG-5: clear a cell-apply FAILED mark only while (status,
    * statusReason) still match exactly — a compare-and-set so a NEWER
@@ -408,7 +408,7 @@ export interface VrtCellTx {
   /** MIG-5: `activateVersion` for the system rollback — identical
    * semantics (queue-conflict advisory lock, supersede, activate) but
    * the worker-row write itself carries the CAS predicate
-   * `(status='FAILED', statusReason=mark, activeVrtVersionId=failed)`:
+   * `(status='FAILED', statusReason=mark, activeOfVersionId=failed)`:
    * a user deploy/lock or a NEWER mark committed mid-transaction makes
    * the update a no-op → returns `false` (the caller aborts the tx)
    * instead of overwriting the winner. `readWorkerState` alone cannot
@@ -428,20 +428,20 @@ export interface VrtCellTx {
    * `hostname:` advisory lock and check the hostname registry inside
    * this transaction (H2) — concurrent claims are serialized by the
    * lock, and whichever commits second observes the winner's row and
-   * must throw HttpError 409 `VRT_HOSTNAME_TAKEN`. */
+   * must throw HttpError 409 `OF_HOSTNAME_TAKEN`. */
   insertHostname(input: {
     workerId: string
     teamId: string
     hostname: string
     createdById: string
     kind?: 'MANAGED' | 'CUSTOM'
-    status?: VrtStoreHostnameStatus
+    status?: OfStoreHostnameStatus
     verifiedAt?: Date
-  }): Promise<VrtStoreHostname>
+  }): Promise<OfStoreHostname>
   /** RV-R61: upgrade THIS worker's own non-VERIFIED row for `hostname`
    * (PENDING/FAILED custom claim) to MANAGED+VERIFIED inside the cell
    * transaction. Same lock/occupancy rules as `insertHostname`: another
-   * worker's VERIFIED row -> 409 `VRT_HOSTNAME_TAKEN` (nothing mutated);
+   * worker's VERIFIED row -> 409 `OF_HOSTNAME_TAKEN` (nothing mutated);
    * other workers' PENDING rows for the name are failed (they can never
    * win now). Never touches another worker's row otherwise. Returns null
    * when the worker has no such row (caller inserts instead). */
@@ -449,14 +449,14 @@ export interface VrtCellTx {
     workerId: string
     hostname: string
     verifiedAt: Date
-  }): Promise<VrtStoreHostname | null>
+  }): Promise<OfStoreHostname | null>
   deleteHostname(workerId: string, hostnameId: string): Promise<void>
   /** Latest publication for this cell INSIDE the lock — renewal
    * idempotency depends on re-reading remaining lifetime here, not on a
    * stale view from before the lock. */
-  latestPublication(): Promise<VrtStorePublicationDetail | null>
+  latestPublication(): Promise<OfStorePublicationDetail | null>
   /** Raise the stored revision floor toward a cell-reported fence value.
-   * Bounded by VRT_FENCE_RAISE_MAX_DELTA unless `proven` (a verified fence
+   * Bounded by OF_FENCE_RAISE_MAX_DELTA unless `proven` (a verified fence
    * attestation, issue #63) — T11/F5. */
   raiseRevisionFloor(
     reported: number,
@@ -464,7 +464,7 @@ export interface VrtCellTx {
   ): Promise<'raised' | 'ok' | 'rejected'>
   /** T21: persist the latest ACK-reported capability bits (last write
    * wins — capabilities only ever change with a cell binary rollout). */
-  setCapabilities(caps: VrtCellCapabilities): Promise<void>
+  setCapabilities(caps: OfCellCapabilities): Promise<void>
   /** Mark one D1 op terminal inside the cell transaction. Returns the op
    * identity only when this call transitioned PENDING -> terminal (a replay
    * returns null). Used by the PROMOTE side-effect path. */
@@ -483,8 +483,8 @@ export interface VrtCellTx {
     lsn?: number | null
   }): Promise<boolean>
   /** The desired-state view of the cell AFTER in-transaction mutations:
-   * every VRT worker on the cell whose activeVrtVersionId is set. */
-  cellView(): Promise<readonly VrtCellWorkerView[]>
+   * every OF worker on the cell whose activeOfVersionId is set. */
+  cellView(): Promise<readonly OfCellWorkerView[]>
   createPublication(input: {
     cause: string
     workerId?: string | null
@@ -497,52 +497,52 @@ export interface VrtCellTx {
     envelopeDigest: string
     issuedAt: Date
     expiresAt: Date
-  }): Promise<VrtStorePublication>
+  }): Promise<OfStorePublication>
 }
 
-export interface VrtControlStore {
-  getWorker(workerId: string, teamId: string): Promise<VrtStoreWorker | null>
+export interface OfControlStore {
+  getWorker(workerId: string, teamId: string): Promise<OfStoreWorker | null>
   /** Unscoped-by-requester lookup used ONLY for server-side ownership checks
    * (service-binding target, hostname uniqueness) — never to grant access. */
-  findWorkerById(workerId: string): Promise<VrtStoreWorker | null>
-  findWorkerByName(teamId: string, clusterId: string, name: string): Promise<VrtStoreWorker | null>
+  findWorkerById(workerId: string): Promise<OfStoreWorker | null>
+  findWorkerByName(teamId: string, clusterId: string, name: string): Promise<OfStoreWorker | null>
   /** PG binding ownership check — returns the database's teamId (or null). */
   findDatabaseTeamId(databaseId: string): Promise<string | null>
-  /** T35: D1 binding ownership check — returns the VrtD1Database's
+  /** T35: D1 binding ownership check — returns the OfD1Database's
    * (teamId, clusterId) or null. Both must match the worker's: a database
    * is team-owned AND cell-scoped (data plane lives on one cluster). */
-  findVrtD1DatabaseScope(databaseId: string): Promise<{ teamId: string; clusterId: string } | null>
+  findOfD1DatabaseScope(databaseId: string): Promise<{ teamId: string; clusterId: string } | null>
   /** T37: queue ownership probe — same no-oracle discipline. */
-  findVrtQueueScope(queueId: string): Promise<{ teamId: string; clusterId: string } | null>
+  findOfQueueScope(queueId: string): Promise<{ teamId: string; clusterId: string } | null>
   /** CF K2: stream ownership probe — returns the stream's
    * (teamId, clusterId) or null (same no-oracle discipline as D1/queue). */
-  findVrtK2Scope(streamId: string): Promise<{ teamId: string; clusterId: string } | null>
+  findOfK2Scope(streamId: string): Promise<{ teamId: string; clusterId: string } | null>
   /** P3c-1: DO class rows declared by `workerId` (deploy-time
    * pre-check; the authoritative mutation runs inside the cell tx). */
-  listDoClasses(workerId: string): Promise<readonly VrtDoClassRow[]>
+  listDoClasses(workerId: string): Promise<readonly OfDoClassRow[]>
   /** W2: workflow declarations of `workerId` (deploy-time pre-check and
    * the management read API; authoritative mutation runs in the cell tx). */
-  listWorkflowDeclarations(workerId: string): Promise<readonly VrtWorkflowRow[]>
+  listWorkflowDeclarations(workerId: string): Promise<readonly OfWorkflowRow[]>
   /** RV-R58: number of queue consumers persisted on a version (rollback
    * capability gate — consumers need a cell reporting `queue`). */
   countVersionQueueConsumers(versionId: string): Promise<number>
-  getVersionByVersionId(workerId: string, versionId: string): Promise<VrtStoreVersion | null>
+  getVersionByVersionId(workerId: string, versionId: string): Promise<OfStoreVersion | null>
   findVersionByContent(
     workerId: string,
     bundleSha256: string,
     bindingsFingerprint: string
-  ): Promise<VrtStoreVersion | null>
+  ): Promise<OfStoreVersion | null>
   /** RV-R142: `limit` bounds the list (newest first); `alwaysIncludeVersionId`
    * (the serving version) is appended when the window misses it. */
   listVersions(
     workerId: string,
     opts?: { limit?: number; alwaysIncludeVersionId?: string | null }
-  ): Promise<readonly VrtStoreVersion[]>
+  ): Promise<readonly OfStoreVersion[]>
   listVars(workerId: string): Promise<readonly { key: string; value: string }[]>
   /** Secret names only — values never leave the encrypted store. */
   listSecretKeys(workerId: string): Promise<readonly string[]>
-  listHostnames(workerId: string): Promise<readonly VrtStoreHostname[]>
-  /** True when `hostname` is already claimed by a VRT hostname row. */
+  listHostnames(workerId: string): Promise<readonly OfStoreHostname[]>
+  /** True when `hostname` is already claimed by an OF hostname row. */
   isHostnameTaken(hostname: string, opts?: { excludeWorkerId?: string }): Promise<boolean>
   /** W3-r2: heal a legacy row whose `exportedClassNames` is NULL by
    * writing the exports extracted from its (already in-memory) bundle
@@ -551,8 +551,8 @@ export interface VrtControlStore {
     versionId: string,
     exportedClassNames: readonly string[]
   ): Promise<void>
-  createVersionWithBindings(input: VrtCreateVersionInput): Promise<{
-    version: VrtStoreVersion
+  createVersionWithBindings(input: OfCreateVersionInput): Promise<{
+    version: OfStoreVersion
     created: boolean
   }>
   /** GC1: upsert the global bundle-object registry row and refresh
@@ -571,7 +571,7 @@ export interface VrtControlStore {
    * check (`recordDesiredAck`); this write re-verifies `teamId ==
    * tenant` in the WHERE clause (a cell can never fail a foreign
    * team's worker) and never clobbers DEPLOYING/DELETED rows.
-   * Writes `statusReason = VRT_CELL_APPLY_FAILED:<code>:r<rev>` and a
+   * Writes `statusReason = OF_CELL_APPLY_FAILED:<code>:r<rev>` and a
    * `worker.deploy.cell_failed` op-log per marked row; also attempts
    * `markVersionFailed` on the published version (the CAS inside
    * keeps an actively-served version ACTIVE). */
@@ -587,7 +587,7 @@ export interface VrtControlStore {
    * conditional updateMany per worker (status + exact statusReason in
    * the WHERE) so a concurrent re-mark or user-side failure is never
    * overwritten; `worker.deploy.cell_recovered` op-log per row. */
-  /** MIG-1b/MIG-7: lift `VRT_CELL_APPLY_FAILED:` marks the ack no
+  /** MIG-1b/MIG-7: lift `OF_CELL_APPLY_FAILED:` marks the ack no
    * longer names. Marks with `markRev <= ackRevision` are eligible;
    * `markRevision` (MIG-7, PARTIAL-scope recovery) narrows that to an
    * EXACT match — a same-revision PARTIAL may only undo marks its own
@@ -623,7 +623,7 @@ export interface VrtControlStore {
     publicationRevision?: number
     detail?: string | null
   }): Promise<void>
-  /** MIG-6: was this worker's `VRT_CELL_APPLY_FAILED:` mark cleared by
+  /** MIG-6: was this worker's `OF_CELL_APPLY_FAILED:` mark cleared by
    * the ack that landed at `ackRevision`? The `worker.deploy.cell_recovered`
    * op-log entry is the server-side proof the baseline revision's own
    * verdict saw the worker serving — used by the rollback baseline
@@ -650,17 +650,17 @@ export interface VrtControlStore {
   latestAppliedPublicationBelow(
     cellId: string,
     belowRevision: number
-  ): Promise<VrtStorePublicationDetail | null>
+  ): Promise<OfStorePublicationDetail | null>
   /** Latest publication for `cellId` (by revision), or null when the cell
    * has never been published to. Used by the cell desired-pull route. */
-  latestPublication(cellId: string): Promise<VrtStorePublicationDetail | null>
+  latestPublication(cellId: string): Promise<OfStorePublicationDetail | null>
   /** T15/B2: newest `limit` publications for `cellId` (any ack state —
    * active, pending, superseded). Used by the cell bundle route to
    * derive the set of artifact digests this cell may fetch; envelopes
    * are trusted server-side content, never client input. */
-  recentPublications(cellId: string, limit: number): Promise<readonly VrtStorePublicationDetail[]>
+  recentPublications(cellId: string, limit: number): Promise<readonly OfStorePublicationDetail[]>
   /** One publication row bound by `(cellId, revision)`. */
-  findPublication(cellId: string, revision: number): Promise<VrtStorePublicationDetail | null>
+  findPublication(cellId: string, revision: number): Promise<OfStorePublicationDetail | null>
   /** Write the cell-controller ACK onto the `(cellId, revision)` row.
    * Callers are responsible for the digest/revision checks — this only
    * persists the verdict. State machine is enforced atomically:
@@ -671,22 +671,22 @@ export interface VrtControlStore {
     cellId: string,
     revision: number,
     ack: {
-      status: VrtAckStatus
+      status: OfAckStatus
       ackedAt: Date
       envelopeDigest: string
       reason?: string | null
       /** MIG-1: tenant-level diagnostics for this verdict — `undefined`
        * (field absent on the wire) leaves the stored set alone, so a
        * pre-MIG-1 controller never clobbers a newer report. */
-      tenantFailures?: readonly VrtAckTenantFailure[]
+      tenantFailures?: readonly OfAckTenantFailure[]
     }
-  ): Promise<VrtAckWriteResult>
+  ): Promise<OfAckWriteResult>
   /** Count ACTIVE-version SERVICE bindings across the cell that target
    * `workerId` — deletion of a still-referenced worker is a 409
    * (T9/M5). Count only; dependents' identities stay server-side. */
   countServiceDependents(workerId: string): Promise<number>
-  /** RV-R170: typed all-kinds dependent counter (see VrtCrossWorkerDependents). */
-  countCrossWorkerDependents(workerId: string): Promise<VrtCrossWorkerDependents>
+  /** RV-R170: typed all-kinds dependent counter (see OfCrossWorkerDependents). */
+  countCrossWorkerDependents(workerId: string): Promise<OfCrossWorkerDependents>
   /** W7: count OTHER workers' workflow declarations defining via
    * `serviceWorkerId` = `workerId` — deletion 409, same shape as
    * countServiceDependents. */
@@ -737,9 +737,9 @@ export interface VrtControlStore {
     ackReason: string | null
     cause: string
     /** MIG-1: tenant-level failures on the publication's latest ack. */
-    ackTenantFailures: readonly VrtAckTenantFailure[] | null
+    ackTenantFailures: readonly OfAckTenantFailure[] | null
   } | null>
-  runCellTransaction<T>(clusterId: string, fn: (tx: VrtCellTx) => Promise<T>): Promise<T>
+  runCellTransaction<T>(clusterId: string, fn: (tx: OfCellTx) => Promise<T>): Promise<T>
   /** Raise the stored revision floor toward a cell-reported fence value,
    * bounded (T11/F5) — called from the ACK path. */
   raiseCellRevisionFloor(
@@ -749,9 +749,9 @@ export interface VrtControlStore {
   ): Promise<'raised' | 'ok' | 'rejected'>
   /** T21: latest ACK-reported capability bits, or null when the cell has
    * never declared any (pre-T21 cells → every capability is unsupported). */
-  cellCapabilities(clusterId: string): Promise<VrtCellCapabilities | null>
+  cellCapabilities(clusterId: string): Promise<OfCellCapabilities | null>
   /** T21: persist capabilities inside the cell lock (ACK path). */
-  recordCellCapabilities(clusterId: string, caps: VrtCellCapabilities): Promise<void>
+  recordCellCapabilities(clusterId: string, caps: OfCellCapabilities): Promise<void>
   /** T11/F2 retention: delete terminal-acked publications beyond the newest
    * `keepPerCell` revisions per cell, in bounded batches under a deadline.
    * Non-terminal (PENDING/PARTIAL) rows are never deleted — the cell may

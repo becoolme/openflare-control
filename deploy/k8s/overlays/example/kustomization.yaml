@@ -18,28 +18,28 @@ components:
 # the in-process memory lease is always correct — [cron_lease] type
 # "kubernetes" is only meaningful if a future topology runs several
 # controller pods (it would also need the SA swap noted in
-# vrt-host.yaml).
+# of-host.yaml).
 configMapGenerator:
-  - name: vrt-host
+  - name: of-host
     namespace: openflare-system
     behavior: replace
     files:
-      - config/vrt-host.toml
-  - name: vrt-provider
+      - config/of-host.toml
+  - name: of-provider
     namespace: openflare-system
     behavior: replace
     files:
-      - config/vrt-provider.toml
-  - name: vrt-cell-controller
+      - config/of-provider.toml
+  - name: of-cell-controller
     namespace: openflare-system
     behavior: replace
     files:
       - config/cell-controller.toml
-  - name: vrt-sql
+  - name: of-sql
     namespace: openflare-system
     behavior: replace
     files:
-      - config/vrt-sql.toml
+      - config/of-sql.toml
 # RV-R55: name-suffix hashing stays ON (see base/kustomization.yaml).
 images:
   - name: REPLACE_ME_REGISTRY/openflare-host
@@ -55,12 +55,12 @@ images:
     newName: REPLACE_ME_REGISTRY/openflare-sql
     digest: sha256:REPLACE_ME_DIGEST
 patches:
-  - target: { kind: ConfigMap, name: vrt-cell }
+  - target: { kind: ConfigMap, name: of-cell }
     patch: |
       - op: replace
         path: /data/cell_id
         value: prod-cell-1
-  - target: { kind: Ingress, name: vrt-workers }
+  - target: { kind: Ingress, name: of-workers }
     patch: |
       - op: replace
         path: /spec/rules/0/host
@@ -71,17 +71,17 @@ patches:
       - op: replace
         path: /spec/tls/0/secretName
         value: workers-wildcard-tls
-  - target: { kind: PersistentVolumeClaim, name: vrt-host-state }
+  - target: { kind: PersistentVolumeClaim, name: of-host-state }
     patch: |
       - op: add
         path: /spec/storageClassName
         value: local-path
-  - target: { kind: PersistentVolumeClaim, name: vrt-sql-state }
+  - target: { kind: PersistentVolumeClaim, name: of-sql-state }
     patch: |
       - op: add
         path: /spec/storageClassName
         value: local-path
-  - target: { kind: PersistentVolumeClaim, name: vrt-cell-controller-state }
+  - target: { kind: PersistentVolumeClaim, name: of-cell-controller-state }
     patch: |
       - op: add
         path: /spec/storageClassName

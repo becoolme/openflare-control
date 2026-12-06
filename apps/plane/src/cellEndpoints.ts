@@ -1,6 +1,6 @@
 /**
  * Validation for the cell endpoint registry. An endpoint is the address the
- * edge router uses to reach one cell's vrt-host ingress — always plaintext
+ * edge router uses to reach one cell's of-host ingress — always plaintext
  * HTTP inside the operator's private network or overlay, so the wire form is
  * a bare `host:port` with no scheme, credentials, or path. Anything richer
  * would imply a trust or routing decision the data plane does not make.

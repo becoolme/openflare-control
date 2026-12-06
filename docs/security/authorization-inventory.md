@@ -70,7 +70,7 @@ permissions, backups, and log redaction are part of the isolation boundary.
 
 ## Cell meter ownership
 
-`POST /api/internal/clusters/:clusterId/vrt/meter/batch` keeps an entry only
+`POST /api/internal/clusters/:clusterId/of/meter/batch` keeps an entry only
 when the reporting cell owned `workerId` for the whole batch window (within a
 120 s clock-skew allowance), per `plane_worker_placements`; a window that only
 overlaps a placement is rejected because usage is attributed to its start. That table is written

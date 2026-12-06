@@ -98,7 +98,7 @@ maybe('worker lifecycle e2e', () => {
   }
 
   async function desiredWorkerIds(): Promise<string[]> {
-    const res = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const res = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     expect(res.status).toBe(200)

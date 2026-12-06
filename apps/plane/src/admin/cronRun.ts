@@ -2,10 +2,10 @@ import type { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
-  validVrtCronExpression,
-  VrtControlError,
-  VRT_MAX_CRON_EXPR_LEN,
-  VRT_MAX_IDENTIFIER_LEN,
+  validOfCronExpression,
+  OfControlError,
+  OF_MAX_CRON_EXPR_LEN,
+  OF_MAX_IDENTIFIER_LEN,
 } from 'openflare-control'
 import { type AdminDeps, opExpiresAt, parse, readJson, rows, workerId } from './context.js'
 
@@ -40,10 +40,10 @@ const runBody = z
     scheduleId: z
       .string()
       .min(1)
-      .max(VRT_MAX_IDENTIFIER_LEN)
+      .max(OF_MAX_IDENTIFIER_LEN)
       .regex(/^[A-Za-z0-9_.:-]+$/)
       .optional(),
-    expression: z.string().min(1).max(VRT_MAX_CRON_EXPR_LEN).optional(),
+    expression: z.string().min(1).max(OF_MAX_CRON_EXPR_LEN).optional(),
     expiresAt: opExpiresAt,
   })
   .strict()
@@ -54,26 +54,26 @@ export function registerCronRun(app: Hono, deps: AdminDeps): void {
     const id = workerId(c.req.param('teamId'), c.req.param('name'))
     const body = parse(runBody, await readJson(c))
     if ((body.scheduleId === undefined) === (body.expression === undefined)) {
-      throw new VrtControlError(400, 'Exactly one of scheduleId/expression is required')
+      throw new OfControlError(400, 'Exactly one of scheduleId/expression is required')
     }
-    if (body.expression !== undefined && !validVrtCronExpression(body.expression)) {
-      throw new VrtControlError(400, 'Invalid cron expression')
+    if (body.expression !== undefined && !validOfCronExpression(body.expression)) {
+      throw new OfControlError(400, 'Invalid cron expression')
     }
     const [worker] = await rows(
       deps,
       'select active_version_id from plane_workers where id=$1 and cluster_id=$2',
       [id, cell]
     )
-    if (!worker) throw new VrtControlError(404, 'Worker not found', 'VRT_WORKER_NOT_FOUND')
+    if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
     const activeVersionId = (worker.active_version_id as string | null) ?? null
     if (!activeVersionId) {
-      throw new VrtControlError(409, 'Worker has no active version — deploy before a manual run')
+      throw new OfControlError(409, 'Worker has no active version — deploy before a manual run')
     }
     if (body.scheduleId !== undefined) {
       const version = await deps.store.getVersionByVersionId(id, activeVersionId)
       const configured = version?.crons.some((cron) => cron.scheduleId === body.scheduleId)
       if (!configured) {
-        throw new VrtControlError(404, 'Cron trigger not found on the active version')
+        throw new OfControlError(404, 'Cron trigger not found on the active version')
       }
     }
     // Identity is server-verified here and re-resolved cell-side from the

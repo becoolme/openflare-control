@@ -4,7 +4,7 @@ import { registerGitCatalog } from './gitCatalog.js'
 import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   GIT_DEPLOYMENT_PROGRESS_STATUSES,
   GIT_DEPLOYMENT_STATUSES,
@@ -124,7 +124,7 @@ function bindingRepository(body: z.output<typeof bindingBody>): { owner: string;
       !provider.isValidRepositoryOwner(owner) ||
       !provider.isValidRepositoryName(name)
     ) {
-      throw new VrtControlError(400, 'Invalid request: repository')
+      throw new OfControlError(400, 'Invalid request: repository')
     }
     return { owner, name }
   }
@@ -199,7 +199,7 @@ async function scopedWorkerId(
     'select id from plane_workers where cluster_id=$1 and team_id=$2 and name=$3',
     [cell, team, worker]
   )
-  if (!row) throw new VrtControlError(404, 'Worker not found', 'VRT_WORKER_NOT_FOUND')
+  if (!row) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
   return String(row.id)
 }
 
@@ -286,10 +286,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       [id]
     )
     if (!row) {
-      throw new VrtControlError(
+      throw new OfControlError(
         404,
         'GitHub installation not found',
-        'VRT_GITHUB_INSTALLATION_NOT_FOUND'
+        'OF_GITHUB_INSTALLATION_NOT_FOUND'
       )
     }
     return c.json({ data: { installation: mapGitInstallation(row) } })
@@ -322,10 +322,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       [body.installationId]
     )
     if (!installation) {
-      throw new VrtControlError(
+      throw new OfControlError(
         404,
         'GitHub installation not found',
-        'VRT_GITHUB_INSTALLATION_NOT_FOUND'
+        'OF_GITHUB_INSTALLATION_NOT_FOUND'
       )
     }
     // Disabling a binding is the disconnect path and touches no GitHub
@@ -333,10 +333,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     // after the installation is suspended/removed; every other mutation still
     // requires an ACTIVE installation.
     if (installation.status !== 'ACTIVE' && body.status !== 'DISABLED') {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'GitHub installation is not active',
-        'VRT_GITHUB_INSTALLATION_INACTIVE'
+        'OF_GITHUB_INSTALLATION_INACTIVE'
       )
     }
     const repository = bindingRepository(body)
@@ -394,10 +394,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       )
     } catch (error) {
       if (isUniqueViolation(error)) {
-        throw new VrtControlError(
+        throw new OfControlError(
           409,
           'repository branch is already bound to a worker at this root directory',
-          'VRT_GIT_BINDING_CONFLICT'
+          'OF_GIT_BINDING_CONFLICT'
         )
       }
       throw error
@@ -409,11 +409,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
     const [row] = await rows(deps, `${bindingSelect} where b.worker_id=$1`, [workerIdValue])
     if (!row) {
-      throw new VrtControlError(
-        404,
-        'Git repository binding not found',
-        'VRT_GIT_BINDING_NOT_FOUND'
-      )
+      throw new OfControlError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
     }
     return c.json({ data: { binding: mapGitRepositoryBinding(row) } })
   })
@@ -459,7 +455,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       [jobId, workerIdValue]
     )
     if (!job) {
-      throw new VrtControlError(404, 'Git deployment not found', 'VRT_GIT_DEPLOYMENT_NOT_FOUND')
+      throw new OfControlError(404, 'Git deployment not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
     }
     const events = await rows(
       deps,
@@ -491,7 +487,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       [jobId, workerIdValue]
     )
     if (!scopedJob) {
-      throw new VrtControlError(404, 'Git deployment not found', 'VRT_GIT_DEPLOYMENT_NOT_FOUND')
+      throw new OfControlError(404, 'Git deployment not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
     }
     const result = await cancelGitDeployment(deps.pool, jobId)
     return c.json({ data: result }, result.outcome === 'CANCELED' ? 200 : 202)

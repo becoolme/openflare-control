@@ -1006,7 +1006,7 @@ export async function performUpdate(job, store, config) {
     // updater never needs to decrypt it. With recipients configured pg_dump
     // streams straight into age, so plaintext never lands on the volume.
     const backupEncrypted = backupAgeRecipients.length > 0
-    const pgDumpArgv = composeArgv(['exec', '-T', 'postgres', 'pg_dump', '-U', 'vrt', 'vrt_plane'])
+    const pgDumpArgv = composeArgv(['exec', '-T', 'postgres', 'pg_dump', '-U', 'of', 'of_plane'])
     const backupFile = join(
       store.backupsDir,
       `${job.id}-postgres.sql${backupEncrypted ? '.age' : ''}`
@@ -1209,7 +1209,7 @@ export async function performUpdate(job, store, config) {
     //   1. control: plane first. Tenant traffic never touches plane; if the
     //      new control plane cannot boot, the runtime is still running the
     //      old version and tenants see nothing at all.
-    //   2. runtime: the vrt-* chain. This is the only stage with a
+    //   2. runtime: the of-* chain. This is the only stage with a
     //      tenant-facing interruption window.
     //   3. console: management UI last — least important, and it confirms the
     //      update API's own host is back.

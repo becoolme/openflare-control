@@ -10,7 +10,7 @@ const overlays = useOverlays(['create', 'confirmDelete'] as const)
 const { activeCell, cells } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 /** Placement lifecycle hint for the create dialog: the plane is the
- *  enforcement point (409 VRT_CELL_DRAINING), this is only the early,
+ *  enforcement point (409 OF_CELL_DRAINING), this is only the early,
  *  honest version of that same answer. */
 const activeCellDraining = computed(
   () => cells.value.find((c) => c.cellId === activeCell.value)?.status === 'DRAINING'
@@ -291,7 +291,7 @@ async function submitCreate() {
   )
   if (!created) {
     // The plane error is the honest cause — a taken name, a managed-hostname
-    // conflict (VRT_HOSTNAME_TAKEN) or a reserved label all land here.
+    // conflict (OF_HOSTNAME_TAKEN) or a reserved label all land here.
     createError.value = action.error.value ?? 'Could not create the worker.'
     return
   }

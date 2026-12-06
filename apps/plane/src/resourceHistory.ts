@@ -1,5 +1,5 @@
 import type { Pool } from 'pg'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import type { CellReport, CellReportResources } from './cellReport.js'
 import { ingestCellReport } from './metrics/ingest.js'
 import type { MetricsStore } from './metrics/store.js'
@@ -197,7 +197,7 @@ export async function resourceHistory(
   period: string
 ) {
   const range = periods.get(period)
-  if (!range) throw new VrtControlError(400, 'history must be 1h, 24h or 7d')
+  if (!range) throw new OfControlError(400, 'history must be 1h, 24h or 7d')
   const untilMs = Date.now()
   const sinceMs = untilMs - range.window
   // Samples from before the resource existed belong to an earlier resource

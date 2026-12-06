@@ -7,7 +7,7 @@ fi
 OPENFLARE_INSTALL_ARGS_SH=1
 
 # Egress interceptor every tenant container is fronted by when Containers is
-# enabled. Digest-pinned: vrt-host and the supervisor's platform allowlist
+# enabled. Digest-pinned: of-host and the supervisor's platform allowlist
 # both refuse a mutable tag.
 INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE='cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608'
 
@@ -97,7 +97,7 @@ Advanced options:
   --container-allow-runc-dev    DEV ONLY: permit runc (no sandbox)
 
 Environment-only advanced knobs:
-  VRT_PORT                      vrt-host loopback port (default 8080)
+  OF_PORT                      of-host loopback port (default 8080)
   WORKERS_DNS_PORT              worker-dns loopback port (default 15353)
   OPENFLARE_SCALE_TO_ZERO       1 (default) or 0: hibernate idle tenants
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS
@@ -131,7 +131,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE
-    VRT_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
+    OF_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   )
 
   for var in "${tracked[@]}"; do
@@ -186,7 +186,7 @@ installer_init_defaults() {
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT=${OPENFLARE_GIT_BUILDER_PIDS_LIMIT:-128}
   OPENFLARE_GIT_BUILDER_TIMEOUT_MS=${OPENFLARE_GIT_BUILDER_TIMEOUT_MS:-600000}
   OPENFLARE_GIT_VERIFY_PROBE=${OPENFLARE_GIT_VERIFY_PROBE:-public}
-  VRT_PORT=${VRT_PORT:-8080}
+  OF_PORT=${OF_PORT:-8080}
   WORKERS_DNS_PORT=${WORKERS_DNS_PORT:-15353}
   OPENFLARE_SCALE_TO_ZERO=${OPENFLARE_SCALE_TO_ZERO:-1}
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=${OPENFLARE_SCALE_TO_ZERO_IDLE_MS:-600000}

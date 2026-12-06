@@ -192,7 +192,7 @@ const PLANE_ASSET_OBJECT_MAX = 8 * 1024 * 1024
 const PLANE_ASSET_MANIFEST_MAX = 1024 * 1024
 
 /** Precise probe contract identifier reported in verification metadata. */
-export const REACHABILITY_CONTRACT = 'vrt-platform-error-marker-absence-v1'
+export const REACHABILITY_CONTRACT = 'of-platform-error-marker-absence-v1'
 
 /** Coarse probe transport failure classes reported in verification metadata. */
 const PROBE_CONNECT_CODES = new Set([
@@ -784,12 +784,12 @@ export class GitArtifactPipeline {
    * plane transaction is the authority); what remains is reachability of the
    * worker over the managed ingress.
    *
-   * Reachability contract (vrt-platform-error-marker-absence-v1):
+   * Reachability contract (of-platform-error-marker-absence-v1):
    * the probe is an HTTPS GET to `https://<workerName>.<workerBaseDomain>/`.
    * Success requires a completed TLS+HTTP exchange whose response carries
-   * neither `x-vrt-error` nor `x-vrt-route-error`. Those markers are authored
-   * exclusively by the platform (the vrt ingress strips every inbound and
-   * worker-supplied `x-vrt-*` header and emits `x-vrt-error` itself on every
+   * neither `x-of-error` nor `x-of-route-error`. Those markers are authored
+   * exclusively by the platform (the of ingress strips every inbound and
+   * worker-supplied `x-of-*` header and emits `x-of-error` itself on every
    * platform failure path), so their presence is definitive proof the request
    * never reached serving worker code, while their absence means the request
    * was not platform-rejected — including user-code 4xx/5xx responses, which
@@ -798,10 +798,10 @@ export class GitArtifactPipeline {
    * Documented limitations of this contract:
    *  - It cannot distinguish the newly activated version from a previously
    *    serving one: non-preview worker responses carry no version marker.
-   *  - A response synthesized by non-vrt intermediate infrastructure (edge
+   *  - A response synthesized by non-of intermediate infrastructure (edge
    *    default backends, captive DNS) would also lack the markers. In the
    *    supported topology the worker base domain routes exclusively to the
-   *    vrt fabric, so this residual ambiguity is accepted and recorded.
+   *    of fabric, so this residual ambiguity is accepted and recorded.
    *  - Narrow residual gap: for ASSETS_FIRST routes the in-workerd facade
    *    router can synthesize a fail-closed 503 (route-index corruption or
    *    unavailability) whose client-visible response carries no platform
@@ -960,8 +960,8 @@ export class GitArtifactPipeline {
       })
       // Only the header contract matters; never buffer user content.
       response.body?.cancel().catch(() => {})
-      const errorMarker = response.headers.get('x-vrt-error')
-      const routeMarker = response.headers.get('x-vrt-route-error')
+      const errorMarker = response.headers.get('x-of-error')
+      const routeMarker = response.headers.get('x-of-route-error')
       return {
         status: response.status,
         platformError:

@@ -8,15 +8,15 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import {
-  VrtControlError,
+  OfControlError,
   type BundleStore,
   type SnapshotSigningContext,
-  type VrtControlStore,
+  type OfControlStore,
 } from 'openflare-control'
 
 export interface AdminDeps {
   pool: Pool
-  store: VrtControlStore
+  store: OfControlStore
   metrics: import('../metrics/store.js').MetricsStore
   bundleStore: BundleStore
   adminToken?: string
@@ -94,7 +94,7 @@ export const opExpiresAt = z.number().int().min(0).max(4_102_444_800).optional()
 // deliberately larger than 253 because a valid FQDN may carry one extra root
 // dot and because Unicode input expands when converted to punycode.
 export const hostname = z.string().min(1).max(1024)
-export { vrtQuotaSchema as quotas } from 'openflare-control'
+export { ofQuotaSchema as quotas } from 'openflare-control'
 
 export function isAdminToken(got: string, expected: string): boolean {
   const a = createHash('sha256').update(got).digest()
@@ -110,17 +110,17 @@ export function isAdminToken(got: string, expected: string): boolean {
 export async function readBody(c: Context, max: number): Promise<Buffer> {
   const declared = Number(c.req.header('content-length') ?? '0')
   if (Number.isFinite(declared) && declared > max) {
-    throw new VrtControlError(413, 'Payload too large')
+    throw new OfControlError(413, 'Payload too large')
   }
   const body = c.req.raw.body
   if (!body) return Buffer.alloc(0)
-  return readBoundedStream(body, max, new VrtControlError(413, 'Payload too large'))
+  return readBoundedStream(body, max, new OfControlError(413, 'Payload too large'))
 }
 
 export async function readBoundedStream(
   stream: ReadableStream<Uint8Array>,
   max: number,
-  onOverflow: VrtControlError
+  onOverflow: OfControlError
 ): Promise<Buffer> {
   const reader = stream.getReader()
   const chunks: Buffer[] = []
@@ -147,7 +147,7 @@ export async function readJson(c: Context, max = MAX_JSON): Promise<unknown> {
   try {
     return JSON.parse(raw.toString('utf8'))
   } catch {
-    throw new VrtControlError(400, 'Invalid JSON')
+    throw new OfControlError(400, 'Invalid JSON')
   }
 }
 
@@ -158,14 +158,14 @@ export async function readJsonOrEmpty(c: Context, max = MAX_JSON): Promise<unkno
   try {
     return JSON.parse(raw)
   } catch {
-    throw new VrtControlError(400, 'Invalid JSON')
+    throw new OfControlError(400, 'Invalid JSON')
   }
 }
 
 export function parse<S extends z.ZodTypeAny>(schema: S, value: unknown): z.output<S> {
   const result = schema.safeParse(value)
   if (!result.success) {
-    throw new VrtControlError(
+    throw new OfControlError(
       400,
       `Invalid request: ${result.error.issues[0]?.path.join('.') ?? 'body'}`
     )
@@ -238,7 +238,7 @@ export async function withAdvisoryLocks<T>(
  * would outlive the typo. */
 export async function requireTeam(deps: AdminDeps, id: string): Promise<void> {
   const [row] = await rows(deps, 'select 1 from plane_teams where team_id=$1 limit 1', [id])
-  if (!row) throw new VrtControlError(404, 'Team not found', 'VRT_TEAM_NOT_FOUND')
+  if (!row) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
 }
 
 export const s = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -298,7 +298,7 @@ export function defaultHostnameFor(deps: AdminDeps, name: string) {
       deps.reservedWorkerLabels
     ).hostname
   } catch (error) {
-    if (error instanceof VrtControlError && error.status === 400) return null
+    if (error instanceof OfControlError && error.status === 400) return null
     throw error
   }
 }
@@ -398,10 +398,10 @@ function userinfoEnd(origin: string): number {
 
 export function assertOriginNoCredentials(origin: string): void {
   if (/\s/.test(origin)) {
-    throw new VrtControlError(400, 'origin must be a host:port/db or scheme://host/db URL')
+    throw new OfControlError(400, 'origin must be a host:port/db or scheme://host/db URL')
   }
   if (userinfoEnd(origin) >= 0) {
-    throw new VrtControlError(
+    throw new OfControlError(
       400,
       'origin must not embed credentials — store them with the provider, not the plane'
     )

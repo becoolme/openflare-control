@@ -1,5 +1,5 @@
 /**
- * Runtime bundle format (openflare `vrt-config::VersionBundle`).
+ * Runtime bundle format (openflare `of-config::VersionBundle`).
  *
  * A deployable artifact is NOT the raw worker JS: it is the canonical
  * "stored document" whose object key is the bundle digest =
@@ -10,7 +10,7 @@
  * upload guard.
  *
  * Canonical JSON: no whitespace, object keys in UTF-16 code-unit order —
- * the same rules as `vrt-config/src/canonical.rs`.
+ * the same rules as `of-config/src/canonical.rs`.
  */
 import { createHash } from 'node:crypto'
 

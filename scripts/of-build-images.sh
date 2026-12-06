@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Builds (and optionally pushes) the five VRT images (four cell images +
+# Builds (and optionally pushes) the five OF images (four cell images +
 # the opt-in container-agent supervisor). Repo prefix is
 # parameterized; push emits name@sha256:digest lines for overlay use.
 #
 # Usage:
-#   VRT_REGISTRY=<registry> ./scripts/vrt-build-images.sh
+#   OF_REGISTRY=<registry> ./scripts/of-build-images.sh
 #       [--push] [--workerd-sha256 <hex>] [--tag <tag>] [--allow-dirty]
 #
 # Requires: docker buildx, git, node; run from the repo root.
-# WORKERD_SHA256 is mandatory when vrt-host is built with the `file`
+# WORKERD_SHA256 is mandatory when of-host is built with the `file`
 # workerd source (default). Never builds with :latest.
 #
 # RV-R83 provenance rules (fail closed):
@@ -18,12 +18,12 @@
 #   - no git HEAD and no explicit tag => refuse (no `dev` fallback).
 #   - the pushed digest comes from this build's --metadata-file, never
 #     from re-reading a mutable tag after the push.
-#   - VRT_PLATFORM must be linux/amd64 or linux/arm64; the Dockerfile
+#   - OF_PLATFORM must be linux/amd64 or linux/arm64; the Dockerfile
 #     verifies the workerd ELF architecture against it.
 #
 # RV-R25 supply-chain pins (fail closed; ALLOW_UNPINNED=1 is the only
 # override and is meant for local, never-pushed builds):
-#   - VRT_RUST_IMAGE / VRT_DEBIAN_IMAGE (build-arg RUST_IMAGE /
+#   - OF_RUST_IMAGE / OF_DEBIAN_IMAGE (build-arg RUST_IMAGE /
 #     DEBIAN_IMAGE) must be pinned `name@sha256:<64 hex>`.
 #   - WORKERD_SOURCE=image requires WORKERD_IMAGE pinned by digest.
 #   - WORKERD_SOURCE=file: the caller-supplied --workerd-sha256 must equal
@@ -33,17 +33,17 @@
 set -euo pipefail
 
 # H2: no default registry — this repo does not own one. Operators
-# must pass VRT_REGISTRY explicitly; a silent default would push to
+# must pass OF_REGISTRY explicitly; a silent default would push to
 # (or reference) a registry we do not control.
-if [ -z "${VRT_REGISTRY:-}" ]; then
-  echo "ERROR: VRT_REGISTRY is required (e.g. VRT_REGISTRY=registry.example.com/openflare)." >&2
+if [ -z "${OF_REGISTRY:-}" ]; then
+  echo "ERROR: OF_REGISTRY is required (e.g. OF_REGISTRY=registry.example.com/openflare)." >&2
   exit 2
 fi
-REGISTRY="$VRT_REGISTRY"
+REGISTRY="$OF_REGISTRY"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PUSH=0
 ALLOW_DIRTY=0
-TAG="${VRT_IMAGE_TAG:-}"
+TAG="${OF_IMAGE_TAG:-}"
 WORKERD_SHA256="${WORKERD_SHA256:-}"
 CTX="${OPENFLARE_DIR:-../openflare}"
 
@@ -62,7 +62,7 @@ done
 # Provenance: refuse an unverifiable or dirty source tree.
 if ! HEAD_SHA="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null)"; then
   if [ -z "$TAG" ]; then
-    echo "FATAL: cannot resolve git HEAD and no --tag/VRT_IMAGE_TAG given (no 'dev' fallback)" >&2
+    echo "FATAL: cannot resolve git HEAD and no --tag/OF_IMAGE_TAG given (no 'dev' fallback)" >&2
     exit 2
   fi
   HEAD_SHA=""
@@ -83,24 +83,24 @@ if [ -n "$DIRTY" ]; then
   fi
   DIRTY_SUFFIX="-dirty"
 fi
-if [ -z "$TAG" ]; then TAG="vrt-${HEAD_SHA}"; fi
+if [ -z "$TAG" ]; then TAG="of-${HEAD_SHA}"; fi
 case "$TAG" in *-dirty) ;; *) TAG="${TAG}${DIRTY_SUFFIX}" ;; esac
 
 case "$TAG" in latest|*:*|"")
   echo "FATAL: tag must be a plain name, never latest" >&2; exit 2 ;;
 esac
-PLATFORM="${VRT_PLATFORM:-linux/amd64}"
+PLATFORM="${OF_PLATFORM:-linux/amd64}"
 case "$PLATFORM" in linux/amd64|linux/arm64) ;; *)
-  echo "FATAL: VRT_PLATFORM must be linux/amd64 or linux/arm64 (got ${PLATFORM})" >&2; exit 2 ;;
+  echo "FATAL: OF_PLATFORM must be linux/amd64 or linux/arm64 (got ${PLATFORM})" >&2; exit 2 ;;
 esac
 if [ "${WORKERD_SOURCE:-file}" = "file" ] && [ -z "$WORKERD_SHA256" ]; then
-  echo "FATAL: --workerd-sha256 required (run scripts/vrt-fetch-workerd.mjs first)" >&2
+  echo "FATAL: --workerd-sha256 required (run scripts/of-fetch-workerd.mjs first)" >&2
   exit 2
 fi
 
 PIN_RE='^[^[:space:]@]+@sha256:[0-9a-f]{64}$'
-RUST_IMAGE_ARG="${VRT_RUST_IMAGE:-}"
-DEBIAN_IMAGE_ARG="${VRT_DEBIAN_IMAGE:-}"
+RUST_IMAGE_ARG="${OF_RUST_IMAGE:-}"
+DEBIAN_IMAGE_ARG="${OF_DEBIAN_IMAGE:-}"
 WORKERD_IMAGE_ARG="${WORKERD_IMAGE:-}"
 ALLOW_UNPINNED="${ALLOW_UNPINNED:-0}"
 require_pin() {
@@ -113,8 +113,8 @@ require_pin() {
   echo "FATAL: ${label} must be pinned as name@sha256:<64 hex> (got '${value}'); set ALLOW_UNPINNED=1 only for local builds" >&2
   exit 2
 }
-require_pin VRT_RUST_IMAGE "$RUST_IMAGE_ARG"
-require_pin VRT_DEBIAN_IMAGE "$DEBIAN_IMAGE_ARG"
+require_pin OF_RUST_IMAGE "$RUST_IMAGE_ARG"
+require_pin OF_DEBIAN_IMAGE "$DEBIAN_IMAGE_ARG"
 if [ "${WORKERD_SOURCE:-file}" = "image" ]; then
   require_pin WORKERD_IMAGE "$WORKERD_IMAGE_ARG"
 fi
@@ -128,10 +128,10 @@ if [ "${WORKERD_SOURCE:-file}" = "file" ]; then
       process.stdout.write(String(l.artifacts?.["linux-" + process.argv[2]]?.binarySha256 ?? ""));
     } catch { process.stdout.write(""); }
   ' "$LOCK" "$LOCK_ARCH")"
-  # RV-R199: the fetched binary's ELF e_machine must match VRT_PLATFORM
+  # RV-R199: the fetched binary's ELF e_machine must match OF_PLATFORM
   # (fetch with --arch linux-x64 <-> linux/amd64, linux-arm64 <-> linux/arm64).
-  if ! node "${REPO_ROOT}/scripts/vrt-check-elf-arch.mjs" "${REPO_ROOT}/${CTX}/deploy/docker/workerd" "$PLATFORM"; then
-    echo "FATAL: re-run scripts/vrt-fetch-workerd.mjs with the --arch matching ${PLATFORM}" >&2
+  if ! node "${REPO_ROOT}/scripts/of-check-elf-arch.mjs" "${REPO_ROOT}/${CTX}/deploy/docker/workerd" "$PLATFORM"; then
+    echo "FATAL: re-run scripts/of-fetch-workerd.mjs with the --arch matching ${PLATFORM}" >&2
     exit 2
   fi
   if printf '%s' "$LOCK_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
@@ -142,7 +142,7 @@ if [ "${WORKERD_SOURCE:-file}" = "file" ]; then
   elif [ "$ALLOW_UNPINNED" = "1" ]; then
     echo "WARN: workerd.lock has no binarySha256 for linux-${LOCK_ARCH}; trusting caller checksum (ALLOW_UNPINNED=1)" >&2
   else
-    echo "FATAL: workerd.lock has no binarySha256 for linux-${LOCK_ARCH}; fill it from scripts/vrt-fetch-workerd.mjs output and commit" >&2
+    echo "FATAL: workerd.lock has no binarySha256 for linux-${LOCK_ARCH}; fill it from scripts/of-fetch-workerd.mjs output and commit" >&2
     exit 2
   fi
 fi
@@ -160,7 +160,7 @@ trap 'rm -rf "$META_DIR"' EXIT
 node - "$CTX" "$REGISTRY" "$TAG" "$SOURCE_SHA" "$PLATFORM" "$PUSH" \
      "$RUST_IMAGE_ARG" "$DEBIAN_IMAGE_ARG" "$WORKERD_IMAGE_ARG" \
      "${WORKERD_SOURCE:-file}" "${WORKERD_SHA256:-unused}" \
-     "${VRT_CACHE_FROM:-}" "${VRT_CACHE_TO:-}" <<'BAKEEOF' > "${META_DIR}/bake.json"
+     "${OF_CACHE_FROM:-}" "${OF_CACHE_TO:-}" <<'BAKEEOF' > "${META_DIR}/bake.json"
 // argv[1] is '-' for stdin scripts — real arguments start at index 2.
 const [ctx, registry, tag, sha, platform, push, rust, debian, workerdImage, workerdSource, workerdSha, cacheFrom, cacheTo] =
   process.argv.slice(2);
@@ -177,9 +177,9 @@ if (workerdImage) args.WORKERD_IMAGE = workerdImage;
 const targets = {};
 for (const [name, stage] of [
   ['openflare-cell-controller', 'cell-controller'],
-  ['openflare-provider', 'vrt-provider'],
-  ['openflare-sql', 'vrt-sql'],
-  ['openflare-host', 'vrt-host'],
+  ['openflare-provider', 'of-provider'],
+  ['openflare-sql', 'of-sql'],
+  ['openflare-host', 'of-host'],
 ]) {
   const t = {
     context: ctx,
@@ -190,7 +190,7 @@ for (const [name, stage] of [
     labels,
     args: { ...args },
   };
-  if (stage === 'vrt-host') {
+  if (stage === 'of-host') {
     t.args.WORKERD_SOURCE = workerdSource;
     t.args.WORKERD_SHA256 = workerdSha;
   }
@@ -203,14 +203,14 @@ for (const [name, stage] of [
   targets[name] = t;
 }
 // Opt-in Containers (docker-compose.all-in-one.containers.yml): the
-// per-tenant container supervisor. Only the runtime's vrt-local image ships
+// per-tenant container supervisor. Only the runtime's of-local image ships
 // it together with iptables + the cap_net_admin file capability it needs for
 // host-firewall reconciliation; WORKERD_SOURCE=none keeps workerd out of an
 // image that never runs it.
 {
   const t = {
     context: ctx,
-    dockerfile: 'deploy/docker/Dockerfile.vrt-local',
+    dockerfile: 'deploy/docker/Dockerfile.of-local',
     target: 'runtime',
     platforms: [platform],
     tags: [`${registry}/openflare-container-agent:${tag}`],

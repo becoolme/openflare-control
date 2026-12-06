@@ -17,7 +17,7 @@ export interface CellInfo {
    *  multi-server milestone. */
   status?: 'ACTIVE' | 'DRAINING'
   /** Edge-registry entries (`host:port`) the cell-router uses to reach this
-   *  cell's vrt-host ingress; null when the cell is not wired into the edge. */
+   *  cell's of-host ingress; null when the cell is not wired into the edge. */
   endpoints?: string[] | null
   endpointsUpdatedAt?: string | null
 }

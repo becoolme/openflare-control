@@ -254,7 +254,7 @@ maybe('version-scoped fields', () => {
 
     const published = await call('POST', `${base}/publish`, { cause: 'FIELDS' })
     expect(published.status).toBe(201)
-    const desired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     expect(desired.status).toBe(200)
@@ -328,7 +328,7 @@ maybe('version-scoped fields', () => {
     // Staging a version must not mutate the serving version's render-inputs.
     const staged = await create(`staged-${suffix}`, { vars: { GREETING: 'staged' } })
     expect(staged.status).toBe(201)
-    const stillServing = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    const stillServing = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: auth,
     })
     expect((await stillServing.json()).tenants[team].vars[workerEnvRef(workerId, 'GREETING')]).toBe(
@@ -484,7 +484,7 @@ maybe('version-scoped fields', () => {
         )
       ).status
     ).toBe(200)
-    let rolled = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    let rolled = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: auth,
     })
     expect((await rolled.json()).tenants[team].vars[workerEnvRef(workerId, 'GREETING')]).toBe(
@@ -499,7 +499,7 @@ maybe('version-scoped fields', () => {
         )
       ).status
     ).toBe(200)
-    rolled = await app.request(`/api/internal/clusters/${cell}/vrt/render-inputs`, {
+    rolled = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
       headers: auth,
     })
     expect((await rolled.json()).tenants[team].vars[workerEnvRef(workerId, 'GREETING')]).toBe('hi')
@@ -680,13 +680,13 @@ maybe('version-scoped fields', () => {
       Number((await pool.query('select count(*) as n from plane_bundle_objects')).rows[0].n)
     const originalCount = await count()
     for (const [patch, code] of [
-      [{ compatibilityDate: '2100-01-01' }, 'VRT_COMPATIBILITY_DATE_INVALID'],
+      [{ compatibilityDate: '2100-01-01' }, 'OF_COMPATIBILITY_DATE_INVALID'],
       [{ compatibilityFlags: ['nodejs_compat', 'no_nodejs_compat'] }, 'COMPAT_FLAG_CONFLICT'],
       [
         { compatibilityFlags: ['r2_list_honor_include', 'r2_list_honor_include'] },
         'COMPAT_FLAG_CONFLICT',
       ],
-      [{ compatibilityFlags: ['speling'] }, 'VRT_COMPATIBILITY_FLAG_UNSUPPORTED'],
+      [{ compatibilityFlags: ['speling'] }, 'OF_COMPATIBILITY_FLAG_UNSUPPORTED'],
     ] as const) {
       const invalid = await call('POST', path + '/deploy-source', {
         ...source,
@@ -783,11 +783,11 @@ maybe('version-scoped fields', () => {
     await store.recordCellCapabilities(target, { ...caps, jsonBindings: false })
     const rewrite = await call('PUT', path + '/vars/COLOR', { value: 'unpublished' })
     expect(rewrite.status).toBe(409)
-    expect(rewrite.body.error.code).toBe('VRT_CELL_CAPABILITY_MISSING')
+    expect(rewrite.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect((await detail()).vars).toEqual([{ key: 'COLOR', value: 'blue' }])
     const unsupported = await change(vars)
     expect(unsupported.status).toBe(409)
-    expect(unsupported.body.error.code).toBe('VRT_CELL_CAPABILITY_MISSING')
+    expect(unsupported.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect((await call('POST', path + '/versions/' + candidate + '/activate', {})).status).toBe(409)
     expect((await detail()).worker.activeVersionId).toBe(initial.versionId)
     await store.recordCellCapabilities(target, caps)
@@ -874,7 +874,7 @@ maybe('version-scoped fields', () => {
     const legacyName = 'old-' + target
     await pool.query(
       'insert into plane_r2_buckets(bucket_name,bucket_id,team_id,cluster_id) values($1,$2,$3,$3)',
-      [legacyName, 'vrt-' + sha256(legacyName).slice(0, 26), target]
+      [legacyName, 'of-' + sha256(legacyName).slice(0, 26), target]
     )
     const legacy = await deploy(legacyName)
     expect(await signedBucket(legacy.body.data.revision)).toBe(legacyName)
@@ -940,7 +940,7 @@ maybe('version-scoped fields', () => {
     const collision = await call('POST', root + '/d1/databases', { teamId: owner, name: 'shop-db' })
     expect(collision.status).toBe(201)
     const blocked = await finish()
-    expect(blocked.body.error.code).toBe('VRT_TEMPLATE_RESOURCE_CONFLICT')
+    expect(blocked.body.error.code).toBe('OF_TEMPLATE_RESOURCE_CONFLICT')
     const namespaces = () =>
       pool.query('select namespace_id from plane_kv_namespaces where team_id=$1 and title=$2', [
         owner,
@@ -1018,7 +1018,7 @@ maybe('version-scoped fields', () => {
     const legacyId = sha256('legacy-' + suffix).slice(0, 26)
     await pool.query(
       'insert into plane_kv_namespaces(namespace_id,physical_id,team_id,cluster_id,title) values($1,$2,$3,$4,$5)',
-      [legacyId, 'vrtkv_' + legacyId, owner, target, 'legacy-storage']
+      [legacyId, 'ofkv_' + legacyId, owner, target, 'legacy-storage']
     )
     const legacy = await call('POST', path + 'shop/deploy-source', {
       bindings: [{ name: 'KV', type: 'KV', resourceId: legacyId }],

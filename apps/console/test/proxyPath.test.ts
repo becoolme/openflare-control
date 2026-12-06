@@ -9,10 +9,10 @@ describe('proxyTarget', () => {
   })
 
   it('never exposes the cell channel or traversal escapes', () => {
-    expect(proxyTarget('/api/internal/clusters/c/vrt/desired')).toBeNull()
-    expect(proxyTarget('/api/v1/../internal/clusters/c/vrt/desired')).toBeNull()
-    expect(proxyTarget('/api/v1/%2e%2e/internal/clusters/c/vrt/desired')).toBeNull()
-    expect(proxyTarget('/api/v1/..%2finternal/clusters/c/vrt/desired')).toBeNull()
+    expect(proxyTarget('/api/internal/clusters/c/of/desired')).toBeNull()
+    expect(proxyTarget('/api/v1/../internal/clusters/c/of/desired')).toBeNull()
+    expect(proxyTarget('/api/v1/%2e%2e/internal/clusters/c/of/desired')).toBeNull()
+    expect(proxyTarget('/api/v1/..%2finternal/clusters/c/of/desired')).toBeNull()
     expect(proxyTarget('/api/v2/cells')).toBeNull()
     expect(proxyTarget('/api/v1/%E0%A4%A')).toBeNull()
   })

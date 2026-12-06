@@ -383,7 +383,7 @@ maybe('trusted-runner artifact deployment API', () => {
       planeRevision: Number(res.body.data.planeRevision) + 1,
     })
     expect(mismatch.status).toBe(409)
-    expect(mismatch.body.error.code).toBe('VRT_GIT_DEPLOYMENT_RESULT_MISMATCH')
+    expect(mismatch.body.error.code).toBe('OF_GIT_DEPLOYMENT_RESULT_MISMATCH')
 
     const complete = await api('POST', `/api/internal/git-deploy/jobs/${fixture.jobId}/complete`, {
       runnerId: RUNNER_ID,
@@ -416,7 +416,7 @@ maybe('trusted-runner artifact deployment API', () => {
     const gitVersionId = `v-git-${fixture.suffix}`
     const rejected = await deploy(fixture.jobId, deployBody(bundle, gitVersionId))
     expect(rejected.status).toBe(409)
-    expect(rejected.body.error.code).toBe('VRT_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED')
+    expect(rejected.body.error.code).toBe('OF_GIT_DEPLOYMENT_ACTIVE_VERSION_CHANGED')
     expect(rejected.body.error.message).toContain('redeploy to retry')
 
     const [worker] = (
@@ -594,7 +594,7 @@ maybe('trusted-runner artifact deployment API', () => {
       'x-git-runner-id': 'artifact-runner-other',
     })
     expect(wrongRunner.status).toBe(409)
-    expect(wrongRunner.body.error.code).toBe('VRT_GIT_DEPLOYMENT_RUNNER_MISMATCH')
+    expect(wrongRunner.body.error.code).toBe('OF_GIT_DEPLOYMENT_RUNNER_MISMATCH')
 
     const fallback = await raw(
       'PUT',
@@ -612,7 +612,7 @@ maybe('trusted-runner artifact deployment API', () => {
     const bundle = makeBundle(`state-${fixture.suffix}`)
     const building = await uploadBundle(fixture.jobId, bundle)
     expect(building.status).toBe(409)
-    expect(building.body.error.code).toBe('VRT_GIT_DEPLOYMENT_INVALID_STATE')
+    expect(building.body.error.code).toBe('OF_GIT_DEPLOYMENT_INVALID_STATE')
 
     await transition(fixture.jobId, 'UPLOADING')
     await transition(fixture.jobId, 'DEPLOYING')
@@ -638,7 +638,7 @@ maybe('trusted-runner artifact deployment API', () => {
     )
     const expired = await uploadBundle(fixture.jobId, bundle)
     expect(expired.status).toBe(409)
-    expect(expired.body.error.code).toBe('VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+    expect(expired.body.error.code).toBe('OF_GIT_DEPLOYMENT_LEASE_EXPIRED')
 
     await pool.query(
       `update plane_git_deployments
@@ -648,7 +648,7 @@ maybe('trusted-runner artifact deployment API', () => {
     )
     const canceled = await uploadBundle(fixture.jobId, bundle)
     expect(canceled.status).toBe(409)
-    expect(canceled.body.error.code).toBe('VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED')
+    expect(canceled.body.error.code).toBe('OF_GIT_DEPLOYMENT_CANCEL_REQUESTED')
   })
 
   it('rejects digest-mismatched and legacy non-runtime bundle uploads', async () => {
@@ -672,7 +672,7 @@ maybe('trusted-runner artifact deployment API', () => {
     const unsafePath = `/api/internal/git-deploy/jobs/${fixture.jobId}/artifacts/bundles/${unsafeName.digest}`
     const unsafeUpload = await raw('PUT', unsafePath, unsafeName.bytes)
     expect(unsafeUpload.status).toBe(400)
-    expect(unsafeUpload.body.error.code).toBe('VRT_GIT_ARTIFACT_BUNDLE_INVALID')
+    expect(unsafeUpload.body.error.code).toBe('OF_GIT_ARTIFACT_BUNDLE_INVALID')
 
     const impossibleDate = buildRuntimeBundle({
       mainModule: 'index.js',
@@ -682,7 +682,7 @@ maybe('trusted-runner artifact deployment API', () => {
     const datePath = `/api/internal/git-deploy/jobs/${fixture.jobId}/artifacts/bundles/${impossibleDate.digest}`
     const dateUpload = await raw('PUT', datePath, impossibleDate.bytes)
     expect(dateUpload.status).toBe(400)
-    expect(dateUpload.body.error.code).toBe('VRT_GIT_ARTIFACT_BUNDLE_INVALID')
+    expect(dateUpload.body.error.code).toBe('OF_GIT_ARTIFACT_BUNDLE_INVALID')
   })
 
   it('requires exact activation input instead of management-API defaults', async () => {
@@ -737,7 +737,7 @@ maybe('trusted-runner artifact deployment API', () => {
       deployBody(missingBundle, `v-missing-${fixture.suffix}`)
     )
     expect(missing.status).toBe(409)
-    expect(missing.body.error.code).toBe('VRT_BUNDLE_NOT_UPLOADED')
+    expect(missing.body.error.code).toBe('OF_BUNDLE_NOT_UPLOADED')
 
     const bundle = makeBundle(`consistency-${fixture.suffix}`)
     // Directly stage the bytes through the scoped endpoint in a fresh job state
@@ -756,7 +756,7 @@ maybe('trusted-runner artifact deployment API', () => {
       })
     )
     expect(wrongBytes.status).toBe(400)
-    expect(wrongBytes.body.error.code).toBe('VRT_GIT_ARTIFACT_INCONSISTENT')
+    expect(wrongBytes.body.error.code).toBe('OF_GIT_ARTIFACT_INCONSISTENT')
 
     const wrongModules = bundle.modules.map((module, index) =>
       index === 0 ? { ...module, size: module.size + 1 } : module
@@ -766,7 +766,7 @@ maybe('trusted-runner artifact deployment API', () => {
       deployBody(bundle, `v-modules-${fixture.suffix}`, { modules: wrongModules })
     )
     expect(modules.status).toBe(400)
-    expect(modules.body.error.code).toBe('VRT_GIT_ARTIFACT_INCONSISTENT')
+    expect(modules.body.error.code).toBe('OF_GIT_ARTIFACT_INCONSISTENT')
 
     const [worker] = (
       await pool.query('select active_version_id from plane_workers where id=$1', [
@@ -822,7 +822,7 @@ maybe('trusted-runner artifact deployment API', () => {
     const nonCanonicalPath = `/api/internal/git-deploy/jobs/${fixture.jobId}/artifacts/assets/manifests/${sha256(nonCanonical)}`
     const nonCanonicalUpload = await raw('PUT', nonCanonicalPath, nonCanonical)
     expect(nonCanonicalUpload.status).toBe(400)
-    expect(nonCanonicalUpload.body.error.code).toBe('VRT_GIT_ARTIFACT_ASSET_MANIFEST_INVALID')
+    expect(nonCanonicalUpload.body.error.code).toBe('OF_GIT_ARTIFACT_ASSET_MANIFEST_INVALID')
 
     const assets = await makeAssets(fixture)
     await uploadAssets(fixture, assets)
@@ -959,14 +959,14 @@ maybe('trusted-runner artifact deployment API', () => {
       deployBody(bundle, `v-${fixture.suffix}`, { bindings: [binding] })
     )
     expect(explicit.status).toBe(400)
-    expect(explicit.body.error.code).toBe('VRT_GIT_ARTIFACT_INCONSISTENT')
+    expect(explicit.body.error.code).toBe('OF_GIT_ARTIFACT_INCONSISTENT')
 
     const missing = await deploy(
       fixture.jobId,
       deployBody(bundle, `v-${fixture.suffix}`, {}, { secretBindings: ['API_KEY'] })
     )
     expect(missing.status).toBe(409)
-    expect(missing.body.error.code).toBe('VRT_GIT_ARTIFACT_SECRET_MISSING')
+    expect(missing.body.error.code).toBe('OF_GIT_ARTIFACT_SECRET_MISSING')
 
     const secretValue = `super-secret-${fixture.suffix}`
     await pool.query('insert into plane_secrets (worker_id, key, value) values ($1,$2,$3)', [
@@ -1016,7 +1016,7 @@ maybe('trusted-runner artifact deployment API', () => {
       deployBody(bundle, `vp-${fixture.suffix}`, { bindings: [service] })
     )
     expect(props.status).toBe(400)
-    expect(props.body.error.code).toBe('VRT_GIT_ARTIFACT_INCONSISTENT')
+    expect(props.body.error.code).toBe('OF_GIT_ARTIFACT_INCONSISTENT')
 
     const badRules = await deploy(
       fixture.jobId,
@@ -1026,7 +1026,7 @@ maybe('trusted-runner artifact deployment API', () => {
       })
     )
     expect(badRules.status).toBe(400)
-    expect(badRules.body.error.code).toBe('VRT_GIT_ARTIFACT_INCONSISTENT')
+    expect(badRules.body.error.code).toBe('OF_GIT_ARTIFACT_INCONSISTENT')
   })
 
   it('a cancellation committed before activation rejects deploy with no publication or activation', async () => {
@@ -1045,7 +1045,7 @@ maybe('trusted-runner artifact deployment API', () => {
       deployBody(bundle, `v-${fixture.suffix}`, { exportedClassNames: ['CancelRollbackDo'] })
     )
     expect(res.status).toBe(409)
-    expect(res.body.error.code).toBe('VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED')
+    expect(res.body.error.code).toBe('OF_GIT_DEPLOYMENT_CANCEL_REQUESTED')
     const [worker] = (
       await pool.query('select active_version_id from plane_workers where id=$1', [
         fixture.workerId,
@@ -1155,7 +1155,7 @@ maybe('trusted-runner artifact deployment API', () => {
 
     const res = await deployPromise
     expect(res.status).toBe(409)
-    expect(res.body.error.code).toBe('VRT_GIT_DEPLOYMENT_LEASE_EXPIRED')
+    expect(res.body.error.code).toBe('OF_GIT_DEPLOYMENT_LEASE_EXPIRED')
     const [worker] = (
       await pool.query('select active_version_id from plane_workers where id=$1', [
         fixture.workerId,
@@ -1232,6 +1232,6 @@ maybe('trusted-runner artifact deployment API', () => {
     await transition(fixture.jobId, 'DEPLOYING')
     const conflict = await deploy(fixture.jobId, deployBody(firstBundle, reusedVersionId))
     expect(conflict.status).toBe(409)
-    expect(conflict.body.error.code).toBe('VRT_VERSION_ID_CONFLICT')
+    expect(conflict.body.error.code).toBe('OF_VERSION_ID_CONFLICT')
   })
 })

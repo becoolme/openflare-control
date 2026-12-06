@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson } from './context.js'
 
 /**
@@ -16,7 +16,7 @@ import { type AdminDeps, parse, readJson } from './context.js'
  *    the verifier is the proof) and receives a revocable `ofk_` key once.
  *
  * A challenge can be approved once: reopening the approval link afterwards
- * is refused (409 `VRT_CLI_AUTH_USED`).
+ * is refused (409 `OF_CLI_AUTH_USED`).
  *
  * Only a hash of the code is stored; a stolen code is useless without the
  * verifier that never leaves the CLI process.
@@ -52,10 +52,10 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
       .update(deps.adminToken ?? '')
       .digest()
     if (!deps.adminToken || !timingSafeEqual(a, b)) {
-      throw new VrtControlError(
+      throw new OfControlError(
         403,
         'CLI login approval requires the master admin token',
-        'VRT_CLI_AUTH_MASTER_ONLY'
+        'OF_CLI_AUTH_MASTER_ONLY'
       )
     }
     const body = parse(approveInput, await readJson(c))
@@ -75,10 +75,10 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
       [sha256hex(code), body.challenge, body.label, CODE_TTL_SECONDS]
     )
     if (!rowCount) {
-      throw new VrtControlError(
+      throw new OfControlError(
         409,
         'This login link was already approved. Run `of login` again to sign in.',
-        'VRT_CLI_AUTH_USED'
+        'OF_CLI_AUTH_USED'
       )
     }
     return c.json({ data: { code, expiresInSeconds: CODE_TTL_SECONDS } })
@@ -87,7 +87,7 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
   app.post(CLI_AUTH_EXCHANGE_PATH, async (c) => {
     const body = parse(exchangeInput, await readJson(c))
     const fail = () =>
-      new VrtControlError(400, 'Invalid or expired login code', 'VRT_CLI_AUTH_INVALID')
+      new OfControlError(400, 'Invalid or expired login code', 'OF_CLI_AUTH_INVALID')
     // Consume atomically: a code can be tried once, success or not.
     const {
       rows: [row],

@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   DEFAULT_GIT_PROVIDER,
   GIT_PROVIDER_IDS,
@@ -49,12 +49,12 @@ describe('git provider registry', () => {
   it('rejects unknown providers instead of falling back', () => {
     expect(isGitProviderId('bitbucket')).toBe(false)
     expect(isGitProviderId(1)).toBe(false)
-    expect(() => getGitProvider('bitbucket')).toThrow(VrtControlError)
+    expect(() => getGitProvider('bitbucket')).toThrow(OfControlError)
     try {
       getGitProvider('bitbucket')
     } catch (error) {
-      expect((error as VrtControlError).status).toBe(400)
-      expect((error as VrtControlError).errorCode).toBe('VRT_GIT_PROVIDER_UNSUPPORTED')
+      expect((error as OfControlError).status).toBe(400)
+      expect((error as OfControlError).errorCode).toBe('OF_GIT_PROVIDER_UNSUPPORTED')
     }
   })
 

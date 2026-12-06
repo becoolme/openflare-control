@@ -36,7 +36,7 @@ function redactedJsonObject(value, redactor) {
 /**
  * Walk the error cause chain for a plane cancellation fencing rejection. The
  * plane artifact endpoints reject every job-scoped mutation with the exact
- * code VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED before applying any effect when
+ * code OF_GIT_DEPLOYMENT_CANCEL_REQUESTED before applying any effect when
  * cancellation is recorded, so this evidence is definitive proof — unlike a
  * timeout or network failure — that the rejected mutation (including the
  * activation deploy) never happened.
@@ -50,7 +50,7 @@ function hasPlaneCancellationFencingEvidence(error) {
   for (let depth = 0; depth < 8 && current instanceof Error; depth += 1) {
     if (
       current instanceof PlaneApiError &&
-      current.planeCode === 'VRT_GIT_DEPLOYMENT_CANCEL_REQUESTED'
+      current.planeCode === 'OF_GIT_DEPLOYMENT_CANCEL_REQUESTED'
     ) {
       return true
     }

@@ -6,7 +6,7 @@ import { createHttpHandler, createUpgradeHandler } from './lib/proxy.mjs'
 /**
  * cell-router composition. The server is the only tenant-traffic path
  * component of the multi-server edge: Traefik forwards the worker wildcard
- * here, and this process forwards to the vrt-host ingress of the cell the
+ * here, and this process forwards to the of-host ingress of the cell the
  * worker is placed in. It holds no tenant state and no secrets beyond the
  * edge token, so it can be restarted or replaced at any time — the worst
  * case is seconds of route-index staleness.
@@ -34,7 +34,7 @@ server.on('clientError', (error, socket) => {
 // which is a wrong answer we can avoid — one index load takes milliseconds
 // when the plane is up. If the plane is down the router still starts
 // serving once that first attempt fails (tick never rejects), because the
-// fallback cell answer ("unknown worker" from vrt-host) is more useful
+// fallback cell answer ("unknown worker" from of-host) is more useful
 // than a dead edge.
 await poller.start()
 server.listen(config.port, () => {

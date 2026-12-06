@@ -66,12 +66,12 @@ jobs:
       postgres:
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
         env:
-          POSTGRES_USER: vrt
-          POSTGRES_PASSWORD: vrt
+          POSTGRES_USER: of
+          POSTGRES_PASSWORD: of
           POSTGRES_DB: openflare_plane_test
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U vrt" --health-interval 5s
+          --health-cmd "pg_isready -U of" --health-interval 5s
           --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v6
@@ -84,7 +84,7 @@ jobs:
       - run: pnpm --filter openflare-plane build
       - name: Unit + Postgres conformance coverage
         env:
-          DATABASE_URL: postgresql://vrt:vrt@127.0.0.1:5432/openflare_plane_test
+          DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
         run: pnpm --filter openflare-plane test:coverage
 
   image:
@@ -101,17 +101,17 @@ jobs:
       postgres:
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
         env:
-          POSTGRES_USER: vrt
-          POSTGRES_PASSWORD: vrt
+          POSTGRES_USER: of
+          POSTGRES_PASSWORD: of
           POSTGRES_DB: openflare_plane_test
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U vrt"
+          --health-cmd "pg_isready -U of"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://vrt:vrt@127.0.0.1:5432/openflare_plane_test
+      DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v5
@@ -181,7 +181,7 @@ jobs:
       - run: bash scripts/e2e-kind.sh
 
   # Real full-stack e2e: the management API uploads a runtime stored-document
-  # bundle, a real cell-controller/vrt-host/workerd serves it, and the ingress
+  # bundle, a real cell-controller/of-host/workerd serves it, and the ingress
   # is asserted to return v1; a second deploy must serve v2. The runtime is
   # checked out at OPENFLARE_CONTRACT_REV (the same pin the contract gate uses).
   e2e-fullstack:
@@ -192,26 +192,26 @@ jobs:
       postgres:
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
         env:
-          POSTGRES_USER: vrt
-          POSTGRES_PASSWORD: vrt
+          POSTGRES_USER: of
+          POSTGRES_PASSWORD: of
           POSTGRES_DB: openflare_plane_test
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U vrt"
+          --health-cmd "pg_isready -U of"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://vrt:vrt@127.0.0.1:5432/openflare_plane_test
+      DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
       PLANE_ADMIN_TOKEN: fullstack-admin-token-0123456789abcdef
       PLANE_SIGNING_SECRET: fullstack-signing-secret-0123456789abcdef
       PLANE_SECRETS_KEY: fullstack-secrets-key-0123456789abcdef
       RUNTIME_DIR: ${{ github.workspace }}/openflare
       WORKERD_BIN: ${{ github.workspace }}/openflare/.ci/workerd/workerd
       FACADE_DIR: ${{ github.workspace }}/openflare/facade
-      VRT_HOST_BIN: ${{ github.workspace }}/openflare/target/debug/vrt-host
+      OF_HOST_BIN: ${{ github.workspace }}/openflare/target/debug/of-host
       CELL_CONTROLLER_BIN: ${{ github.workspace }}/openflare/target/debug/cell-controller
-      VRT_PROVIDER_BIN: ${{ github.workspace }}/openflare/target/debug/vrt-provider
+      OF_PROVIDER_BIN: ${{ github.workspace }}/openflare/target/debug/of-provider
     steps:
       - uses: actions/checkout@v6
       - id: contract
@@ -234,7 +234,7 @@ jobs:
           workspaces: openflare
       - name: Build the cell controller and runtime host
         working-directory: openflare
-        run: cargo build --locked -p cell-controller -p vrt-host -p vrt-provider --bins
+        run: cargo build --locked -p cell-controller -p of-host -p of-provider --bins
       - name: Fetch the pinned workerd binary
         working-directory: openflare
         run: scripts/fetch-workerd.sh --out .ci/workerd --platform linux-x64
@@ -257,15 +257,15 @@ jobs:
       CONSOLE_AUTH_PASSWORD: aio-e2e-console-password
       POSTGRES_PASSWORD: aio-e2e-postgres-password
       REDIS_PASSWORD: aio-e2e-redis-password
-      VRT_CACHE_PURGE_TOKEN: aio-e2e-purge-token-0123456789abcdef
+      OF_CACHE_PURGE_TOKEN: aio-e2e-purge-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: aio-e2e-backup-token-0123456789abcdef00
-      VRT_R2_ACCESS_KEY: aio-e2e-r2-access-key
-      VRT_R2_SECRET_KEY: aio-e2e-r2-secret-key-01234567
-      VRT_R2_BINDING_ACCESS_KEY: aio-e2e-r2-binding-access
-      VRT_R2_BINDING_SECRET_KEY: aio-e2e-r2-binding-secret-01
+      OF_R2_ACCESS_KEY: aio-e2e-r2-access-key
+      OF_R2_SECRET_KEY: aio-e2e-r2-secret-key-01234567
+      OF_R2_BINDING_ACCESS_KEY: aio-e2e-r2-binding-access
+      OF_R2_BINDING_SECRET_KEY: aio-e2e-r2-binding-secret-01
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-config
-      VRT_CELL_ID: aio-e2e
+      OF_CELL_ID: aio-e2e
       # CI exercises the source-build path: the dev override layers build
       # sections back onto the prebuilt base. Users ride the base alone.
       COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml
@@ -285,21 +285,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control build
       - name: Fetch the pinned workerd binary
-        run: node scripts/vrt-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+        run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       # The source build is A4; ship-config keeps [cacheUpper] commented for
       # the prebuilt image, so opt in only for this run and point it at the
       # password-protected Redis. The e2e then restarts the host and proves
       # the entry survives in the upper tier.
       - name: Enable the shared cache upper tier (source build)
         run: |
-          sed -i 's/^# \[cacheUpper\]$/[cacheUpper]/; s/^# urlEnv = /urlEnv = /; s/^# timeoutMs = /timeoutMs = /' deploy/docker/all-in-one/config/vrt-host.toml
-          echo "VRT_CACHE_UPPER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0" >> "$GITHUB_ENV"
+          sed -i 's/^# \[cacheUpper\]$/[cacheUpper]/; s/^# urlEnv = /urlEnv = /; s/^# timeoutMs = /timeoutMs = /' deploy/docker/all-in-one/config/of-host.toml
+          echo "OF_CACHE_UPPER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0" >> "$GITHUB_ENV"
         # The plane's database credential is a file-backed compose secret —
         # assemble it from the same POSTGRES_PASSWORD the postgres service uses.
       - name: Write the database_url secret file
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
-          printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
@@ -333,23 +333,23 @@ jobs:
       CONSOLE_AUTH_PASSWORD: ctr-e2e-console-password
       POSTGRES_PASSWORD: ctr-e2e-postgres-password
       REDIS_PASSWORD: ctr-e2e-redis-password
-      VRT_CACHE_PURGE_TOKEN: ctr-e2e-purge-token-0123456789abcdef
+      OF_CACHE_PURGE_TOKEN: ctr-e2e-purge-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: ctr-e2e-backup-token-0123456789abcdef00
-      VRT_R2_ACCESS_KEY: ctr-e2e-r2-access-key
-      VRT_R2_SECRET_KEY: ctr-e2e-r2-secret-key-01234567
-      VRT_R2_BINDING_ACCESS_KEY: ctr-e2e-r2-binding-access
-      VRT_R2_BINDING_SECRET_KEY: ctr-e2e-r2-binding-secret-01
+      OF_R2_ACCESS_KEY: ctr-e2e-r2-access-key
+      OF_R2_SECRET_KEY: ctr-e2e-r2-secret-key-01234567
+      OF_R2_BINDING_ACCESS_KEY: ctr-e2e-r2-binding-access
+      OF_R2_BINDING_SECRET_KEY: ctr-e2e-r2-binding-secret-01
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-ctr-config
-      VRT_CELL_ID: aio-ctr-e2e
+      OF_CELL_ID: aio-ctr-e2e
       # Same order the installer/updater use: base, containers overlay, then
       # the source-build override (it only adds build sections).
       COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml
       ACTIONS_CACHE_SERVICE_V2: 'true'
       COMPOSE_PROFILES: containers
       OPENFLARE_ENABLE_CONTAINERS: '1'
-      VRT_CONTAINER_RUNTIME: runsc
-      VRT_CONTAINER_INTERCEPTOR_IMAGE: cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
+      OF_CONTAINER_RUNTIME: runsc
+      OF_CONTAINER_INTERCEPTOR_IMAGE: cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
       # gVisor release channel; integrity is checked against its .sha512.
       GVISOR_RELEASE: latest
     steps:
@@ -381,13 +381,13 @@ jobs:
           docker info --format '{{json .Runtimes}}' | tee /dev/stderr | grep -q '"runsc"'
           docker info --format '{{json .Runtimes}}' | grep -q -- '--network=host'
       - name: Resolve the Docker socket group for the supervisor
-        run: echo "VRT_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
+        run: echo "OF_DOCKER_SOCKET_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
       - name: Fetch the pinned workerd binary
-        run: node scripts/vrt-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+        run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - name: Write the database_url secret file
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
-          printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
       # buildx docker-container builder + the Actions runtime env, so the
@@ -395,7 +395,7 @@ jobs:
       # .github/docker-compose.build-cache.yml.
       - uses: docker/setup-buildx-action@v4
       - uses: crazy-max/ghaction-github-runtime@v4
-      - run: docker pull "$VRT_CONTAINER_INTERCEPTOR_IMAGE"
+      - run: docker pull "$OF_CONTAINER_INTERCEPTOR_IMAGE"
       - run: docker compose up -d --build
       - run: node scripts/e2e-all-in-one-containers.mjs
       - if: always()
@@ -420,17 +420,17 @@ jobs:
       CONSOLE_AUTH_PASSWORD: tls-edge-console-password
       POSTGRES_PASSWORD: tls-edge-postgres-password
       REDIS_PASSWORD: tls-edge-redis-password
-      VRT_CACHE_PURGE_TOKEN: tls-edge-purge-token-0123456789abcdef
+      OF_CACHE_PURGE_TOKEN: tls-edge-purge-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: tls-edge-backup-token-0123456789abcdef00
-      VRT_R2_ACCESS_KEY: tls-edge-r2-access-key
-      VRT_R2_SECRET_KEY: tls-edge-r2-secret-key-01234567
-      VRT_R2_BINDING_ACCESS_KEY: tls-edge-r2-binding-access
-      VRT_R2_BINDING_SECRET_KEY: tls-edge-r2-binding-secret-01
+      OF_R2_ACCESS_KEY: tls-edge-r2-access-key
+      OF_R2_SECRET_KEY: tls-edge-r2-secret-key-01234567
+      OF_R2_BINDING_ACCESS_KEY: tls-edge-r2-binding-access
+      OF_R2_BINDING_SECRET_KEY: tls-edge-r2-binding-secret-01
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-tls-config
       OPENFLARE_TRAEFIK_STATIC_CONFIG: ${{ github.workspace }}/aio-tls-config/config/traefik.yml
       OPENFLARE_TRAEFIK_DYNAMIC_DIR: ${{ github.workspace }}/aio-tls-config/config/traefik-dynamic
-      VRT_CELL_ID: tls-edge
+      OF_CELL_ID: tls-edge
       WORKERS_DOMAIN: workers.edge.example.com
       OPENFLARE_CONSOLE_HOST: console.edge.example.com
       OPENFLARE_API_HOST: api.edge.example.com
@@ -438,7 +438,7 @@ jobs:
       OPENFLARE_ACME_CA_SERVER: https://pebble:14000/dir
       OPENFLARE_ACME_CA_SERVER_NAME: pebble
       TRAEFIK_LOG_LEVEL: INFO
-      VRT_TLS_BIND: 127.0.0.1
+      OF_TLS_BIND: 127.0.0.1
       COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:docker-compose.all-in-one.tls-e2e.yml
       COMPOSE_PROFILES: tls
       PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
@@ -459,7 +459,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control build
       - name: Fetch the pinned workerd binary
-        run: node scripts/vrt-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+        run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - name: Export the Pebble API trust root
         run: |
           docker pull "$PEBBLE_IMAGE"
@@ -471,7 +471,7 @@ jobs:
       - name: Write compose secrets and render the TLS edge fixture
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
-          printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
@@ -521,16 +521,16 @@ jobs:
       CONSOLE_AUTH_PASSWORD: prebuilt-e2e-console-password
       POSTGRES_PASSWORD: prebuilt-e2e-postgres-password
       REDIS_PASSWORD: prebuilt-e2e-redis-password
-      VRT_CACHE_PURGE_TOKEN: prebuilt-e2e-purge-token-0123456789abcdef
+      OF_CACHE_PURGE_TOKEN: prebuilt-e2e-purge-token-0123456789abcdef
       PLANE_BACKUP_TOKEN: prebuilt-e2e-backup-token-0123456789abcdef00
-      VRT_R2_ACCESS_KEY: prebuilt-e2e-r2-access-key
-      VRT_R2_SECRET_KEY: prebuilt-e2e-r2-secret-key-01234567
-      VRT_R2_BINDING_ACCESS_KEY: prebuilt-e2e-r2-binding-access
-      VRT_R2_BINDING_SECRET_KEY: prebuilt-e2e-r2-binding-secret-01
+      OF_R2_ACCESS_KEY: prebuilt-e2e-r2-access-key
+      OF_R2_SECRET_KEY: prebuilt-e2e-r2-secret-key-01234567
+      OF_R2_BINDING_ACCESS_KEY: prebuilt-e2e-r2-binding-access
+      OF_R2_BINDING_SECRET_KEY: prebuilt-e2e-r2-binding-secret-01
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-prebuilt-config
       OPENFLARE_TRAEFIK_DYNAMIC_DIR: ${{ github.workspace }}/aio-prebuilt-config/config/traefik-dynamic
-      VRT_CELL_ID: aio-prebuilt-e2e
+      OF_CELL_ID: aio-prebuilt-e2e
       OPENFLARE_IMAGE_TAG: ci-prebuilt
       E2E_ALL_IN_ONE_SMOKE: '1'
     steps:
@@ -548,11 +548,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control build
       - name: Fetch the pinned workerd binary
-        run: node scripts/vrt-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+        run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - name: Write the required compose state
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
-          printf 'postgresql://vrt:%s@postgres:5432/vrt_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           # Same ownership contract the installer enforces: the plane container
           # reads the bind-mounted file as uid 1000.
@@ -570,7 +570,7 @@ jobs:
             -f docker-compose.all-in-one.yml \
             -f docker-compose.all-in-one.dev.yml \
             -f .github/docker-compose.build-cache.yml \
-            build plane console cell-router backup-runner vrt-host cell-controller vrt-provider vrt-sql
+            build plane console cell-router backup-runner of-host cell-controller of-provider of-sql
       - name: Retag the builds as the base file's prebuilt image set
         run: |
           registry="${OPENFLARE_REGISTRY:-ghcr.io/becoolme}"
@@ -631,5 +631,5 @@ jobs:
         env:
           OPENFLARE_DIR: openflare
         run: |
-          node scripts/vrt-k8s-check.mjs --template deploy/k8s/overlays/example
+          node scripts/of-k8s-check.mjs --template deploy/k8s/overlays/example
           node --test scripts/test/*.test.mjs

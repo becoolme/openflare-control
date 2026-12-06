@@ -290,7 +290,7 @@ maybe('assets', () => {
       ).status
     ).toBe(200)
     expect((await call('POST', `${base}/publish`, { cause: 'ASSETS' })).status).toBe(201)
-    const desired = await app.request(`/api/internal/clusters/${cell}/vrt/desired`, {
+    const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,
     })
     const envelope = (await desired.json()) as any
@@ -307,20 +307,20 @@ maybe('assets', () => {
       })
     )
     const pullManifest = await app.request(
-      `/api/internal/clusters/${cell}/vrt/assets/manifests/${manifestDigest}`,
+      `/api/internal/clusters/${cell}/of/assets/manifests/${manifestDigest}`,
       { headers: auth }
     )
     expect(pullManifest.status).toBe(200)
     expect(await pullManifest.text()).toContain('/index.html')
     const pullObject = await app.request(
-      `/api/internal/clusters/${cell}/vrt/assets/objects/${objectDigest}`,
+      `/api/internal/clusters/${cell}/of/assets/objects/${objectDigest}`,
       { headers: auth }
     )
     expect(pullObject.status).toBe(200)
     expect(await pullObject.text()).toBe('<h1>hello</h1>')
     expect(
       (
-        await app.request(`/api/internal/clusters/${cell}/vrt/assets/objects/${'c'.repeat(64)}`, {
+        await app.request(`/api/internal/clusters/${cell}/of/assets/objects/${'c'.repeat(64)}`, {
           headers: auth,
         })
       ).status
@@ -336,7 +336,7 @@ maybe('assets', () => {
     )
     expect(
       (
-        await app.request(`/api/internal/clusters/${cell}/vrt/assets/objects/${objectDigest}`, {
+        await app.request(`/api/internal/clusters/${cell}/of/assets/objects/${objectDigest}`, {
           headers: auth,
         })
       ).status

@@ -7,7 +7,7 @@ import { registerProjects } from './projects.js'
 import { registerStandaloneContainers } from './standaloneContainers.js'
 import { registerRegistryCredentials } from './registryCredentials.js'
 import { Hono } from 'hono'
-import { VrtControlError } from 'openflare-control'
+import { OfControlError } from 'openflare-control'
 import {
   DEFAULT_RESERVED_WORKER_LABELS,
   type AdminDeps,
@@ -76,7 +76,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
     const header = c.req.header('authorization') ?? ''
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
     if (!isAdminToken(token, expected)) {
-      if (!expected) throw new VrtControlError(401, 'Invalid management token')
+      if (!expected) throw new OfControlError(401, 'Invalid management token')
       if (/^ofk_[0-9a-f]{48}$/.test(token)) await authorizeApiKey(c, normalizedDeps, token)
       else if (/^ofw_[0-9a-f]{64}$/.test(token))
         await authorizeWorkerToken(c, normalizedDeps, token)

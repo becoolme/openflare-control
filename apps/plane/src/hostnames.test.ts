@@ -51,7 +51,7 @@ describe('hostname normalization', () => {
     } catch (caught) {
       error = caught
     }
-    expect(error).toMatchObject({ status: 400, errorCode: 'VRT_HOSTNAME_INVALID' })
+    expect(error).toMatchObject({ status: 400, errorCode: 'OF_HOSTNAME_INVALID' })
   })
 
   it('normalizes base domains with the same canonical rules', () => {
@@ -92,7 +92,7 @@ describe('managed hostname invariant and reserved labels', () => {
     } catch (caught) {
       error = caught
     }
-    expect(error).toMatchObject({ status: 400, errorCode: 'VRT_WORKER_LABEL_RESERVED' })
+    expect(error).toMatchObject({ status: 400, errorCode: 'OF_WORKER_LABEL_RESERVED' })
     expect(() => assertNotReservedLabel('hooks')).toThrowError()
     expect(() => assertNotReservedLabel('hello')).not.toThrowError()
   })
@@ -152,7 +152,7 @@ describe('claimHostname', () => {
       claimHostname(client, { workerId: 'team:w', hostname: 'TAKEN.example.com' })
     ).rejects.toMatchObject({
       status: 409,
-      errorCode: 'VRT_HOSTNAME_TAKEN',
+      errorCode: 'OF_HOSTNAME_TAKEN',
     })
   })
 
@@ -195,7 +195,7 @@ describe('claimHostname', () => {
       claimHostname(client, { workerId: 'team:w', hostname: 'fresh.example.com' })
     ).rejects.toMatchObject({
       status: 503,
-      errorCode: 'VRT_HOSTNAME_MIGRATION_REQUIRED',
+      errorCode: 'OF_HOSTNAME_MIGRATION_REQUIRED',
     })
     // The claim must fail before taking the advisory lock or writing.
     expect(query).toHaveBeenCalledTimes(2)
