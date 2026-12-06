@@ -382,8 +382,14 @@ const remoteArgs = () => {
     assets: {
       'install.sh': bundle,
       'install.sh.sha256': formatSha256Asset(sha256),
+      'install.sh.sigstore.json':
+        '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{},"dsseEnvelope":{}}',
+      'image-digests.txt.sigstore.json':
+        '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{},"dsseEnvelope":{}}',
       'image-digests.txt':
-        '# fixture\n' +
+        '# fixture\n# commit: ' +
+        'b'.repeat(40) +
+        '\n' +
         [
           'host',
           'provider',
@@ -554,13 +560,21 @@ test('release-images.yml publishes the installer asset contract after the images
     /steps\.gate\.outputs\.digests == 'true'/,
     'rc releases must publish the updater digest evidence asset'
   )
-  assert.match(rcPublish.run, /gh release upload "\$TAG" image-digests\.txt --clobber/)
+  assert.match(
+    rcPublish.run,
+    /gh release upload "\$TAG" image-digests\.txt image-digests\.txt\.sigstore\.json --clobber/,
+    'rc digest evidence must upload both the record and its sigstore bundle'
+  )
   assert.doesNotMatch(
     rcPublish.run,
     /install\.sh/,
     'rc channels must not publish a self-contained stable installer contract'
   )
-  assert.match(stablePublish.run, /install\.sh\.sha256 image-digests\.txt/)
+  assert.match(
+    stablePublish.run,
+    /install\.sh\.sha256 install\.sh\.sigstore\.json image-digests\.txt/,
+    'stable installer assets must include the sigstore bundles'
+  )
   const gate = assets.steps.find(
     (step) => step.name === 'Gate on the release asset channel contract'
   )
@@ -586,22 +600,17 @@ test('release-images.yml publishes the installer asset contract after the images
     'digest evidence sign-blob step missing'
   )
   assert.match(assetSteps, /install\.sh\.sigstore\.json/, 'installer bundle asset missing')
-  assert.match(stablePublish.run, /install\.sh\.sigstore\.json image-digests\.txt\.sigstore\.json/)
+  assert.match(
+    stablePublish.run,
+    /gh release upload "\$TAG" install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json --clobber/,
+    'stable upload must include both sigstore bundles alongside their evidence assets'
+  )
   assert.match(rcPublish.run, /image-digests\.txt\.sigstore\.json/)
   assert.match(
     assetSteps,
     /required='image-digests\.txt image-digests\.txt\.sigstore\.json'/,
     'post-upload asset assertion must require the sigstore bundle'
   )
-  // image signing is defense-in-depth per pushed digest
-  assert.match(imageSteps, /cosign sign --yes/, 'per-image keyless signing missing')
-  assert.equal(
-    doc.jobs.images.permissions?.['id-token'],
-    'write',
-    'image signing requires the OIDC token permission on the images job'
-  )
-  // the digest record carries the signed commit binding anti-clobber line
-  assert.match(digestSteps, /# commit: \$\{GITHUB_SHA\}/, 'signed commit binding line missing')
 
   // image verification behavior is preserved: the build still refuses
   // mutable-tag digest re-resolution. In the matrix layout each parallel leg
@@ -665,6 +674,15 @@ test('release-images.yml publishes the installer asset contract after the images
     /expected 12 recorded image digests/,
     'digest count must cover the twelve-image train'
   )
+  // image signing is defense-in-depth per pushed digest
+  assert.match(imageSteps, /cosign sign --yes/, 'per-image keyless signing missing')
+  assert.equal(
+    doc.jobs.images.permissions?.['id-token'],
+    'write',
+    'image signing requires the OIDC token permission on the images job'
+  )
+  // the digest record carries the signed commit binding anti-clobber line
+  assert.match(digestSteps, /# commit: \$\{GITHUB_SHA\}/, 'signed commit binding line missing')
   assert.equal(
     doc.jobs.digests.needs.includes('images'),
     true,

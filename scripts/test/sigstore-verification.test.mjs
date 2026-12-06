@@ -38,8 +38,15 @@ const repoRoot = new URL('../../', import.meta.url).pathname
 const fixtureDir = join(repoRoot, 'scripts/test/fixtures/sigstore')
 
 function parsePinEnv(text) {
-  const get = (key) => text.match(new RegExp(`^${key}=(.+)$`, 'm'))?.[1]?.trim()
-  return { version: get('COSIGN_VERSION'), sha256: get('COSIGN_LINUX_AMD64_SHA256') }
+  const get = (key) =>
+    text
+      .match(new RegExp(`^${key}=(.+)$`, 'm'))?.[1]
+      ?.trim()
+      .replace(/^'|'$/g, '')
+  return {
+    version: get('OPENFLARE_COSIGN_VERSION'),
+    sha256: get('OPENFLARE_COSIGN_LINUX_AMD64_SHA256'),
+  }
 }
 
 test('the cosign pin is byte-identical across installer, updater and pipeline', async () => {
@@ -89,11 +96,18 @@ async function acquireCosign(t) {
   const pinEnv = parsePinEnv(
     await readFile(join(repoRoot, 'scripts/release/cosign-pin.env'), 'utf8')
   )
-  const url = `https://github.com/sigstore/cosign/releases/download/${pinEnv.version}/cosign-linux-amd64`
   const isLinux = process.platform === 'linux'
-  const downloadUrl = isLinux
-    ? url
-    : `https://github.com/sigstore/cosign/releases/download/${pinEnv.version}/cosign-darwin-amd64`
+  const asset =
+    process.platform === 'linux'
+      ? 'cosign-linux-amd64'
+      : process.platform === 'darwin'
+        ? `cosign-darwin-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`
+        : null
+  if (!asset) {
+    t.skip(`no cosign asset mapping for ${process.platform}/${process.arch}`)
+    return null
+  }
+  const downloadUrl = `https://github.com/sigstore/cosign/releases/download/${pinEnv.version}/${asset}`
   // The pin authenticates the linux binary exactly; on non-linux developer
   // machines the same-version binary is used for interop behavior only and
   // the CI linux lane remains the authoritative pin verification.
