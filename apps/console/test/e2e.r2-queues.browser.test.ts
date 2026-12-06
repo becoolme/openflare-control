@@ -58,6 +58,12 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       })
       return { status: 'DONE', result: { key: p.key } }
     },
+    R2_HEAD: (op: CellOp): OpReply => {
+      const key = String(op.payload.key)
+      const o = bucketOf(op).get(key)
+      if (!o) return { status: 'DONE', result: { found: false } }
+      return { status: 'DONE', result: { found: true, object: describeObj(key, o) } }
+    },
     R2_GET: (op: CellOp): OpReply => {
       const key = String(op.payload.key)
       const o = bucketOf(op).get(key)
@@ -191,6 +197,17 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const row = page.locator('tbody tr', { hasText: rowText }).first()
     await row.getByRole('button', { name: 'More' }).click()
     await page.getByRole('menuitem', { name: item, exact: true }).click()
+  }
+  /** Fill the Hyperdrive Edit-connection dialog; omitted fields keep their prefill. */
+  async function fillConnection(
+    dlg: ReturnType<Page['getByRole']>,
+    f: { host?: string; port?: string; database?: string; user: string; password: string }
+  ) {
+    if (f.host !== undefined) await dlg.getByLabel('Host').fill(f.host)
+    if (f.port !== undefined) await dlg.getByLabel('Port').fill(f.port)
+    if (f.database !== undefined) await dlg.getByLabel('Database').fill(f.database)
+    await dlg.getByLabel('Username').fill(f.user)
+    await dlg.getByLabel('Password', { exact: true }).fill(f.password)
   }
 
   // -------------------------------------------------------------------------
@@ -537,6 +554,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect
       .poll(() => viewer.getByLabel('Text preview').textContent())
       .toBe('hello from a file')
+    // metadata comes from R2_HEAD; the body is fetched separately for the preview
+    await cell.waitFor((o) => o.kind === 'R2_HEAD' && o.payload.key === 'hello.txt')
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       viewer.getByRole('button', { name: 'Download' }).click(),
@@ -582,6 +601,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .toMatch(/5 objects ·\s+38 B ·/)
     await cell.waitFor((o) => o.kind === 'R2_STATS')
     expect(await stats.textContent()).toMatch(/Class A [1-9]/)
+    // a sampled bucket shows only the sample — never the empty-state line
+    expect(await stats.textContent()).not.toContain('No sample yet')
     await page.context().close()
   }, 120_000)
 
@@ -648,7 +669,11 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await page.getByRole('button', { name: 'Delete bucket', exact: true }).click()
     const confirm = page.getByRole('alertdialog')
     await expect.poll(() => confirm.textContent()).toContain(`Delete ${objBucket}?`)
-    await confirm.getByRole('button', { name: 'Delete bucket', exact: true }).click()
+    // the bucket name must be typed before the destructive button arms
+    const confirmBucket = confirm.getByRole('button', { name: 'Delete bucket', exact: true })
+    expect(await confirmBucket.isDisabled()).toBe(true)
+    await confirm.getByLabel('Bucket name').fill(objBucket)
+    await confirmBucket.click()
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 15_000 }).toBe('/r2')
     await expect.poll(() => toast(page, 'Bucket deleted').isVisible(), T).toBe(true)
     expect(await bucketRow(objBucket)).toBeUndefined()
@@ -739,17 +764,18 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     expect(sendOp.payload.messages).toEqual([
       { body: Buffer.from('{"order":42}').toString('hex'), contentType: 'json', delaySecs: 7 },
     ])
-    const status = page.locator('p[role=status]')
-    await expect.poll(() => status.textContent(), { timeout: 15_000 }).toBe(`DONE · ${sendOp.id}`)
+    // DONE → success toast, dialog closes
+    await expect.poll(() => toast(page, 'message sent').isVisible(), T).toBe(true)
+    await expect.poll(() => dlg.count()).toBe(0)
 
     // delivery delay edit → PATCH
     const settings = page.locator('section', { hasText: 'Delivery delay' })
-    await expect.poll(() => settings.textContent()).toContain('0s')
+    await expect.poll(() => settings.textContent()).toContain('0 s')
     await settings.getByRole('button', { name: 'Edit' }).click()
     await settings.locator('input[type=number]').fill('15')
     await settings.getByRole('button', { name: 'Save' }).click()
     await expect.poll(() => toast(page, 'delivery delay set to 15s').isVisible(), T).toBe(true)
-    await expect.poll(() => settings.textContent()).toContain('15s')
+    await expect.poll(() => settings.textContent()).toContain('15 s')
     expect(
       ((await call('GET', `${base}/queues`)).queues as Record<string, unknown>[]).find(
         (x) => x.name === q1
@@ -759,9 +785,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // delete queue → back to /queues, DROP acked, row gone
     await page.getByRole('button', { name: 'Delete queue' }).click()
     const confirm = page.getByRole('alertdialog')
+    // type-the-name confirmation gates the destructive button
+    expect(await confirm.getByRole('button', { name: 'Delete queue' }).isDisabled()).toBe(true)
+    await confirm.getByLabel('Confirm queue name').fill(q1)
     await confirm.getByRole('button', { name: 'Delete queue' }).click()
     await expect.poll(() => new URL(page.url()).pathname).toBe('/queues')
-    await expect.poll(() => toast(page, `queue ${q1} deleted`).isVisible(), T).toBe(true)
+    // deletion is asynchronous (PURGE_PENDING) — the toast says so
+    await expect.poll(() => toast(page, `queue ${q1} is being deleted`).isVisible(), T).toBe(true)
     await cell.waitFor(
       (o) => o.kind === 'DROP' && o.payload.kind === 'queue' && o.resourceKey === q.queue_id
     )
@@ -876,7 +906,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
 
     // ---- pull two messages with explicit batch/visibility parameters
     await consumer.getByLabel('Batch size').fill('2')
-    await consumer.getByLabel('Visibility timeout (ms)').fill('45000')
+    await consumer.getByLabel('Visibility timeout (seconds)').fill('45')
     await consumer.getByRole('button', { name: 'Pull messages' }).click()
     const pullOp = await cell.waitFor((o) => o.kind === 'QUEUE_PULL')
     expect(pullOp.payload).toMatchObject({
@@ -891,12 +921,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .poll(() => consumer.locator('div.card', { hasText: 'hello queue' }).count())
       .toBe(1)
     await expect
-      .poll(() => consumer.locator('div.card', { hasText: '{"order":42}' }).count())
+      .poll(() => consumer.locator('div.card', { hasText: '"order": 42' }).count())
       .toBe(1)
     expect(await consumer.textContent()).toContain('1 attempts')
     expect(await consumer.textContent()).toContain('3 attempts')
-    // a non-empty pull disables further pulls until the batch is settled
+    // a non-empty pull disables further pulls until the batch is settled (or cleared)
     expect(await consumer.getByRole('button', { name: 'Pull messages' }).isDisabled()).toBe(true)
+    expect(await consumer.textContent()).toMatch(/lease \d+ s/)
 
     // ---- acknowledge the first message
     await card('hello queue').getByRole('button', { name: 'Acknowledge' }).click()
@@ -907,11 +938,11 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect
       .poll(() => consumer.locator('div.card', { hasText: 'hello queue' }).count())
       .toBe(0)
-    expect(await consumer.locator('div.card', { hasText: '{"order":42}' }).count()).toBe(1)
+    expect(await consumer.locator('div.card', { hasText: '"order": 42' }).count()).toBe(1)
 
     // ---- retry the second with an explicit delay
     await consumer.getByLabel('Retry delay (seconds)').fill('30')
-    await card('{"order":42}').getByRole('button', { name: 'Retry' }).click()
+    await card('"order": 42').getByRole('button', { name: 'Retry' }).click()
     const retryOp = await cell.waitFor(
       (o) => o.kind === 'QUEUE_ACK' && (o.payload.retries as unknown[]).length > 0
     )
@@ -919,7 +950,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       retries: [{ lease_id: 'lease-2', delay_seconds: 30 }],
     })
     await expect
-      .poll(() => consumer.locator('div.card', { hasText: '{"order":42}' }).count())
+      .poll(() => consumer.locator('div.card', { hasText: '"order": 42' }).count())
       .toBe(0)
 
     // ---- empty pull reports honestly instead of rendering nothing
@@ -967,7 +998,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .getByPlaceholder('postgres://user:pass@host:5432/dbname')
       .fill('postgres://warehouse.internal:5432/events')
     await dlg.getByLabel('Username').fill('reader')
-    await dlg.getByLabel('Password').fill('pw')
+    await dlg.getByLabel('Password', { exact: true }).fill('pw')
     await dlg.getByRole('button', { name: 'Create', exact: true }).click()
     await expect.poll(() => page.locator('tbody tr', { hasText: hd2 }).count()).toBe(1)
 
@@ -994,7 +1025,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // edit connection: the whole URL replaces origin + credentials
     await rowMenu(page, hd1, 'Edit connection')
     const rot = page.getByRole('dialog').filter({ hasText: `Edit connection · ${hd1}` })
-    await rot.getByLabel('Connection URL').fill('postgres://app2:n3w-pass@db2.internal:6543/app2')
+    await fillConnection(rot, {
+      host: 'db2.internal',
+      port: '6543',
+      database: 'app2',
+      user: 'app2',
+      password: 'n3w-pass',
+    })
     await rot.getByRole('button', { name: 'Save connection' }).click()
     await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
     await expect.poll(() => rot.isVisible()).toBe(false)
@@ -1067,7 +1104,10 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await banner.waitFor()
     await banner.getByRole('button', { name: 'Set connection' }).click()
     let conn = page.getByRole('dialog').filter({ hasText: `Edit connection · ${nocred}` })
-    await conn.getByLabel('Connection URL').fill('postgres://app:s3cret@db.internal:5432/shop')
+    // the dialog prefills host/port/database from the stored origin; the
+    // credentials are write-only and always re-entered
+    expect(await conn.getByLabel('Host').inputValue()).toBe('db.internal')
+    await fillConnection(conn, { user: 'app', password: 's3cret' })
     await conn.getByRole('button', { name: 'Save connection' }).click()
     await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
     await expect.poll(() => banner.count()).toBe(0)
@@ -1092,7 +1132,9 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const clipToml = await page.evaluate(() => navigator.clipboard.readText())
     expect(clipToml).toContain('[[hyperdrive]]')
     expect(clipToml).toContain(`binding = "${bindingName}"`)
-    expect(clipToml).toContain(nc.hyperdrive_id)
+    // the of CLI resolves database_tenant (config name or id); it ignores `id`
+    expect(clipToml).toContain(`database_tenant = "${nocred}"`)
+    expect(clipToml).not.toMatch(/^id\s*=/m)
     await snippet('src/index.js').getByRole('button', { name: 'Copy' }).click()
     await expect
       .poll(() => snippet('src/index.js').getByRole('button', { name: 'Copied' }).isVisible())
@@ -1103,7 +1145,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // ---- edit connection from the detail page (the list row-menu is not the only entry)
     await page.getByRole('button', { name: 'Edit connection' }).first().click()
     conn = page.getByRole('dialog').filter({ hasText: `Edit connection · ${nocred}` })
-    await conn.getByLabel('Connection URL').fill('postgres://app2:n3w@db2.internal:6543/shop2')
+    await fillConnection(conn, {
+      host: 'db2.internal',
+      port: '6543',
+      database: 'shop2',
+      user: 'app2',
+      password: 'n3w',
+    })
     await conn.getByRole('button', { name: 'Save connection' }).click()
     await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
     // the save is applied through the cell op pipeline — poll the row
@@ -1156,10 +1204,14 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await bwRow.waitFor()
     expect(await bwRow.textContent()).toContain(bindingName)
     expect(await bwRow.textContent()).toContain('active')
-    // the delete confirm warns while versions still bind the config
+    // the delete confirm refuses while versions still bind the config and lists them
     await page.getByRole('button', { name: 'Delete', exact: true }).first().click()
     const delDlg = page.getByRole('alertdialog')
-    await expect.poll(() => delDlg.textContent()).toContain('still bind this config')
+    await expect.poll(() => delDlg.textContent()).toContain("can't be deleted while")
+    expect(await delDlg.textContent()).toContain(bw)
+    expect(await delDlg.getByRole('button', { name: 'Delete', exact: true }).isDisabled()).toBe(
+      true
+    )
     await delDlg.getByRole('button', { name: 'Cancel' }).click()
     await page.context().close()
 
@@ -1177,7 +1229,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => del.locator('h1').first().textContent()).toBe(delme)
     await del.getByRole('button', { name: 'Delete', exact: true }).first().click()
     const confirm = del.getByRole('alertdialog')
-    await expect.poll(() => confirm.textContent()).toContain('lose database connectivity')
+    await expect.poll(() => confirm.textContent()).toContain('No Worker binds this config')
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(() => new URL(del.url()).pathname).toBe('/hyperdrive')
     await expect.poll(() => toast(del, `config ${delme} deleted`).isVisible(), T).toBe(true)

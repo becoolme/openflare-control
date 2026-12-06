@@ -157,9 +157,9 @@ export async function syncR2PublicAccess(
             createdById: 'plane-r2-public',
           })
           await deps.bundleStore.put(bundleKeyFor(bundle.digest), bytes)
-          const versionId = `v-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
+          const requestedVersionId = `v-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
           const versionInput = {
-            versionId,
+            versionId: requestedVersionId,
             bundleSha256: bundle.digest,
             bundleBytes: bytes.byteLength,
             mainModule: 'main.js',
@@ -179,7 +179,18 @@ export async function syncR2PublicAccess(
             vars: {},
             secrets: {},
           } as unknown as VersionBody
-          await createVersionInTransaction(deps, workerId, versionInput, client, 'plane-r2-public')
+          // Re-enabling after a disable reproduces an identical bundle and
+          // bindings, so the store deduplicates to the version created the
+          // first time. Activate whatever id the store returns, not the id we
+          // proposed, or activation fails with "Version not found".
+          const { version } = await createVersionInTransaction(
+            deps,
+            workerId,
+            versionInput,
+            client,
+            'plane-r2-public'
+          )
+          const versionId = version.versionId
           const activation: ActivatableVersion = {
             compatibilityDate: COMPATIBILITY_DATE,
             compatibilityFlags: [],
@@ -234,6 +245,17 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const name = parse(serviceName, c.req.param('bucketName'))
     const body = parse(z.object({ enabled: z.boolean() }).strict(), await readJson(c))
+    // Resolve the automatic hostname before persisting the toggle: a name
+    // that cannot become a hostname must not leave public_access=true behind
+    // with no serving worker.
+    const autoHostname =
+      body.enabled && deps.defaultWorkerDomain
+        ? validateManagedHostname(
+            `${name}.${deps.defaultWorkerDomain}`,
+            deps.defaultWorkerDomain,
+            deps.reservedWorkerLabels
+          ).hostname
+        : null
     const client = await deps.pool.connect()
     let bucket: BucketRow | undefined
     try {
@@ -259,15 +281,10 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
       client.release()
     }
     // Enabling with no domain rows yet auto-assigns the managed hostname.
-    if (body.enabled && (await domainRows(deps, name)).length === 0 && deps.defaultWorkerDomain) {
-      const hostname = validateManagedHostname(
-        `${name}.${deps.defaultWorkerDomain}`,
-        deps.defaultWorkerDomain,
-        deps.reservedWorkerLabels
-      ).hostname
+    if (autoHostname && (await domainRows(deps, name)).length === 0) {
       await deps.pool.query(
         'insert into plane_r2_bucket_domains(bucket_name,hostname) values($1,$2) on conflict do nothing',
-        [name, hostname]
+        [name, autoHostname]
       )
     }
     await syncR2PublicAccess(deps, cell, bucket!)

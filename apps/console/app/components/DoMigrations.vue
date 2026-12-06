@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { workerPath } from '~/utils/workerPath'
 
-const props = defineProps<{ cell: string; team: string; worker: string }>()
+const props = defineProps<{
+  cell: string
+  team: string
+  worker: string
+  /** Class detail page: lock to deleting this class and show only its history. */
+  focusClass?: string
+}>()
 const owner = props.team + ':' + props.worker
 const base =
   '/api/v1/cells/' +
@@ -33,9 +39,9 @@ type History = {
   ackReason: string | null
   createdAt: string
 }
-const mode = ref('Create SQLite class')
+const mode = ref(props.focusClass ? 'Delete' : 'Create SQLite class')
 const name = ref('')
-const source = ref('')
+const source = ref(props.focusClass ? owner + ':' + props.focusClass : '')
 const error = ref('')
 const busy = ref(false)
 const loading = ref(false)
@@ -89,6 +95,34 @@ function describe(c: Changes) {
       (r) => 'Transfer ' + r.fromScript + '/' + r.from + ' → ' + r.to
     ),
   ].join(', ')
+}
+/** Does a migration touch `cls` (as created, deleted, renamed or transferred class)? */
+function touches(c: Changes, cls: string) {
+  return (
+    !!c.newClasses?.includes(cls) ||
+    !!c.newSqliteClasses?.includes(cls) ||
+    !!c.deletedClasses?.includes(cls) ||
+    !!c.renamedClasses?.some((r) => r.from === cls || r.to === cls) ||
+    !!c.transferredClasses?.some((r) => r.from === cls || r.to === cls)
+  )
+}
+const shownHistory = computed(() =>
+  props.focusClass
+    ? history.value.filter((h) => touches(h.changes, props.focusClass!))
+    : history.value
+)
+/* Deleting a class drops its stored objects: require typing the class name first. */
+const confirmOpen = ref(false)
+const confirmText = ref('')
+function requestApply() {
+  if (mode.value !== 'Delete') return void submit(true)
+  confirmText.value = ''
+  confirmOpen.value = true
+}
+async function confirmApply() {
+  if (confirmText.value !== sourceClass.value) return
+  confirmOpen.value = false
+  await submit(true)
 }
 async function readHistory(more = false) {
   const data = await consoleApi<{ migrations: History[]; nextCursor: string | null }>(
@@ -169,12 +203,19 @@ async function submit(apply: boolean) {
 <template>
   <details class="card migrations" @toggle="toggle">
     <summary
-      ><span>Durable Object migrations</span
-      ><span class="pnl-sub dm-hint">Create, rename, transfer or delete classes</span></summary
+      ><span>{{ focusClass ? 'Migrations & deletion' : 'Durable Object migrations' }}</span
+      ><span class="pnl-sub dm-hint">{{
+        focusClass
+          ? 'Migration history of this class; delete it'
+          : 'Create, rename, transfer or delete classes'
+      }}</span></summary
     >
     <div class="dm-body">
       <fieldset class="pnl-form control-row dm-form" :disabled="busy || loading">
-        <label class="control-field"
+        <span v-if="focusClass" class="control-field dm-focus"
+          >Delete class <code>{{ focusClass }}</code> declared by <code>{{ owner }}</code></span
+        >
+        <label v-if="!focusClass" class="control-field"
           >Operation
           <UiSelect v-model="mode"
             ><option
@@ -190,7 +231,7 @@ async function submit(apply: boolean) {
             ></UiSelect
           ></label
         >
-        <label v-if="needSource" class="control-field"
+        <label v-if="needSource && !focusClass" class="control-field"
           >Source class
           <UiSelect v-model="source"
             ><option value="" disabled>Select a class</option
@@ -203,11 +244,11 @@ async function submit(apply: boolean) {
           ></label
         >
         <label v-if="mode !== 'Delete'" class="control-field"
-          >Target class <input v-model.trim="name" maxlength="128"
+          >Target class <input v-model.trim="name" maxlength="64"
         /></label>
-        <UiButton variant="primary" :disabled="!ready" @click="submit(false)"
-          >Preview migration</UiButton
-        >
+        <UiButton variant="primary" :disabled="!ready" @click="submit(false)">{{
+          focusClass ? 'Preview deletion' : 'Preview migration'
+        }}</UiButton>
         <div v-if="preview" class="preview">
           <strong>{{ describe(changes) }}</strong>
           <div
@@ -225,7 +266,7 @@ async function submit(apply: boolean) {
           <p v-if="mode === 'Delete'" class="pnl-note"
             >Applying schedules deletion of the class and its stored objects.</p
           >
-          <UiButton size="sm" :class="{ danger: mode === 'Delete' }" @click="submit(true)">{{
+          <UiButton size="sm" :class="{ danger: mode === 'Delete' }" @click="requestApply()">{{
             mode === 'Delete' ? 'Apply deletion' : 'Apply migration'
           }}</UiButton>
         </div>
@@ -241,9 +282,11 @@ async function submit(apply: boolean) {
           ></div
         >
       </div>
-      <p v-if="!history.length && !loading && !error" class="pnl-empty">No recorded migrations.</p>
-      <ul v-if="history.length" class="dm-list"
-        ><li v-for="entry in history" :key="entry.id">
+      <p v-if="!shownHistory.length && !loading && !error" class="pnl-empty"
+        >No recorded migrations{{ focusClass && history.length ? ' for this class' : '' }}.</p
+      >
+      <ul v-if="shownHistory.length" class="dm-list"
+        ><li v-for="entry in shownHistory" :key="entry.id">
           {{ describe(entry.changes) }} · rev {{ entry.revision }} ·
           <UiBadge tone="neu">{{ entry.ackStatus ?? 'No publication' }}</UiBadge> ·
           {{ new Date(entry.createdAt).toLocaleString() }}
@@ -261,6 +304,39 @@ async function submit(apply: boolean) {
         ></div
       >
     </div>
+    <UiDialog
+      :open="confirmOpen"
+      width="min(440px, 100%)"
+      alert
+      static
+      :label="`Delete ${sourceClass}`"
+      @close="confirmOpen = false"
+    >
+      <template #title>Delete {{ sourceClass }}?</template>
+      <form class="dlg-body" @submit.prevent="confirmApply">
+        <p class="muted" style="font-size: 13px; margin: 0"
+          >The class and every stored object of it are scheduled for deletion. This cannot be
+          undone. Type <code>{{ sourceClass }}</code> to confirm.</p
+        >
+        <input
+          v-model="confirmText"
+          class="inp"
+          aria-label="Type the class name to confirm"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" @click="confirmOpen = false">Cancel</UiButton>
+          <UiButton
+            variant="primary"
+            type="submit"
+            class="danger"
+            :disabled="busy || confirmText !== sourceClass"
+            >Delete class</UiButton
+          >
+        </div>
+      </form>
+    </UiDialog>
   </details>
 </template>
 <style scoped>
@@ -274,6 +350,11 @@ async function submit(apply: boolean) {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.dm-focus {
+  align-self: center;
+  color: var(--t2);
+  font-size: 13px;
 }
 .dm-form {
   min-width: 0;

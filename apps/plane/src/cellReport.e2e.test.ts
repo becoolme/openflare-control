@@ -362,7 +362,60 @@ maybe('cell report e2e', () => {
       instances: 1,
       storageBytes: 8192,
       activeInstances: null,
+      declarations: [{ workerId, active: true }],
+      bindingRefs: [],
     })
+    // A paused Worker's class stays readable (flagged inactive) instead of 404ing.
+    await pool.query(`update plane_workers set status='SUSPENDED' where id=$1`, [workerId])
+    const pausedStats = await call('GET', `${base}/durable-objects/MyDO/stats`)
+    expect(pausedStats.status).toBe(200)
+    expect(pausedStats.body.data.declarations).toEqual([{ workerId, active: false }])
+    expect((await call('GET', `${base}/durable-objects/MyDO/instances`)).status).toBe(200)
+    await pool.query(`update plane_workers set status='ACTIVE' where id=$1`, [workerId])
+
+    // Binding refs only list same-team Workers: another team binding the
+    // class never leaks its worker id or binding name, and the count matches.
+    const otherTeam = `other-${suffix}`
+    const binders = [
+      { id: `${team}:binder`, team, name: 'binder', binding: 'COUNTER' },
+      { id: `${otherTeam}:spy`, team: otherTeam, name: 'spy', binding: 'SECRET_NAME' },
+    ]
+    for (const b of binders) {
+      await pool.query(
+        `insert into plane_workers (id, team_id, cluster_id, name, active_version_id)
+         values ($1,$2,$3,$4,$5)`,
+        [b.id, b.team, cell, b.name, `v-${b.name}-${suffix}`]
+      )
+      await pool.query(
+        `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, status, row)
+         values ($1,$2,'sha','fp','ACTIVE',$3)`,
+        [
+          `v-${b.name}-${suffix}`,
+          b.id,
+          { bindings: [{ type: 'DO', name: b.binding, resourceId: `${workerId}:MyDO` }] },
+        ]
+      )
+    }
+    const boundStats = (await call('GET', `${base}/durable-objects/MyDO/stats`)).body.data
+    expect(boundStats.bindingRefs).toEqual([
+      { workerId: `${team}:binder`, name: 'COUNTER', classWorkerId: workerId },
+    ])
+    expect(boundStats.bindings).toBe(1)
+    expect(JSON.stringify(boundStats)).not.toContain('SECRET_NAME')
+
+    // Unpinned history still resolves to the single ACTIVE declaration when
+    // a paused Worker declares the same class name; it stays 409 once both are active.
+    await pool.query(
+      `insert into plane_do_classes (worker_id, class_name, unique_key) values ($1,'MyDO',$2)`,
+      [`${team}:binder`, `uk-binder-${suffix}`]
+    )
+    await pool.query(`update plane_workers set status='SUSPENDED' where id=$1`, [`${team}:binder`])
+    expect((await call('GET', `${base}/durable-objects/MyDO/stats?history=1h`)).status).toBe(200)
+    await pool.query(`update plane_workers set status='ACTIVE' where id=$1`, [`${team}:binder`])
+    expect((await call('GET', `${base}/durable-objects/MyDO/stats?history=1h`)).status).toBe(409)
+    await pool.query('delete from plane_workers where id = any($1::text[])', [
+      binders.map((b) => b.id),
+    ])
 
     // Instance listings are now live (no 501).
     const wfInstances = await call('GET', `${base}/workflows/OrderWorkflow/instances`)

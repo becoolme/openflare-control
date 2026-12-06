@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   composeArgs,
   composeOverlaysForEnv,
+  composeProfilesForOverlays,
   CONTAINERS_OVERLAY,
   STANDALONE_CONTAINERS_OVERLAY,
   convergenceState,
@@ -40,6 +41,15 @@ test('the containers overlay follows OPENFLARE_ENABLE_CONTAINERS in the env file
       -4
     ),
     ['-f', '/repo/docker-compose.all-in-one.yml', '-f', `/repo/${CONTAINERS_OVERLAY}`]
+  )
+})
+
+test('the containers overlay implies the containers profile for compose validity', () => {
+  assert.deepEqual(composeProfilesForOverlays([]), [])
+  assert.deepEqual(composeProfilesForOverlays([CONTAINERS_OVERLAY]), ['containers'])
+  assert.deepEqual(
+    composeProfilesForOverlays([CONTAINERS_OVERLAY, STANDALONE_CONTAINERS_OVERLAY]),
+    ['containers']
   )
 })
 

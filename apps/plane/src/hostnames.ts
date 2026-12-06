@@ -83,6 +83,25 @@ function normalizeDnsName(value: string, subject: string): string {
   return normalized
 }
 
+/**
+ * Canonicalize something that is meant to be one label (or a label prefix)
+ * of a longer DNS name. `domainToASCII` follows the WHATWG host parser, which
+ * reads a bare numeric name such as `001` as IPv4 (`0.0.0.1`). A digits-only
+ * label is valid inside `001.example.com`, so normalize it with a non-numeric
+ * placeholder suffix and strip that suffix again.
+ */
+function normalizeDnsLabel(value: string, subject: string): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    invalidHostname(`${subject} must not be empty`)
+  }
+  // Keep normalizeDnsName's tolerance for exactly one trailing root dot.
+  const input = value.endsWith('.') ? value.slice(0, -1) : value
+  if (!input) invalidHostname(`${subject} must not be empty`)
+  const suffix = '.invalid'
+  const normalized = normalizeDnsName(input + suffix, subject)
+  return normalized.slice(0, -suffix.length)
+}
+
 /** Canonical ASCII/punycode form of a managed or custom hostname. */
 export function normalizeHostname(value: string): string {
   const normalized = normalizeDnsName(value, 'hostname')
@@ -104,7 +123,7 @@ export function normalizeReservedWorkerLabels(labels: Iterable<string>): readonl
   const out: string[] = []
   const seen = new Set<string>()
   for (const value of labels) {
-    const label = normalizeDnsName(value, 'reserved worker label')
+    const label = normalizeDnsLabel(value, 'reserved worker label')
     if (label.includes('.')) {
       invalidHostname(
         'reserved worker labels must be single DNS labels',
@@ -141,7 +160,7 @@ export function assertNotReservedLabel(
   label: string,
   reservedLabels: Iterable<string> = DEFAULT_RESERVED_WORKER_LABELS
 ): void {
-  const normalized = normalizeDnsName(label, 'worker label')
+  const normalized = normalizeDnsLabel(label, 'worker label')
   if (normalized.includes('.')) {
     invalidHostname('worker label must be a single DNS label')
   }
