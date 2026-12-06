@@ -543,11 +543,26 @@ service "vrt-host" depends on undefined service "vrt-container-agent": invalid c
 ```
 
 That failure happens before backup, checkout, env mutation, pull or recreate,
-so no rollback is needed — but the old updater cannot repair itself. Bootstrap
-only the fixed updater image once, then use the normal in-panel update path.
-Do **not** edit the checkout or `OPENFLARE_IMAGE_TAG` manually; the exported
-variable below only overrides image interpolation for these two Compose
-commands and leaves the authoritative env pin unchanged:
+so no rollback is needed — but the old updater cannot repair itself. Use the
+release-packaged installer's updater-only repair mode once, then use the
+normal in-panel update path:
+
+```sh
+curl -fsSLO https://github.com/becoolme/openflare-control/releases/latest/download/install.sh
+bash install.sh --repair-updater
+```
+
+The repair mode reads the existing external env, infers the Containers and
+Standalone Containers overlays, refuses to run while an updater job is active
+or interrupted, downloads the release digest evidence, verifies the pulled
+updater image digest, recreates only the updater service, and waits for it to
+become healthy. It does not edit the release checkout or the authoritative
+`OPENFLARE_IMAGE_TAG` env pin.
+
+For releases before installer repair mode existed, the emergency manual
+fallback is below. Do **not** edit the checkout or `OPENFLARE_IMAGE_TAG`
+manually; the exported variable only overrides image interpolation for these
+two Compose commands and leaves the authoritative env pin unchanged:
 
 ```sh
 cd /opt/openflare
