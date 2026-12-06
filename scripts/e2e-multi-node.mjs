@@ -100,21 +100,32 @@ await waitFor(
   () => {
     const current = readComposeStates()
     if (current.length === 0) throw new Error('no compose containers found')
-    const nodeServices = current.filter((s) => s.Service.endsWith('-node'))
-    if (nodeServices.length === 0) throw new Error('no node services in the compose project')
-    const oneShots = new Set(['cell-init-node', 'silo-init-node'])
-    const notReady = nodeServices
+    if (!current.some((s) => s.Service.endsWith('-node'))) {
+      throw new Error(
+        'no node services in the compose project — is the multi-node overlay in COMPOSE_FILE?'
+      )
+    }
+    // The whole project must be steady, not just the node stack: the proof
+    // depends on the router, the plane AND the local cell (the 404
+    // exclusion probe), and a degraded base service failing only downstream
+    // assertions would masquerade as a routing problem.
+    const oneShots = new Set(['cell-init', 'silo-init', 'cell-init-node', 'silo-init-node'])
+    const notReady = current
       .filter((s) => {
         if (oneShots.has(s.Service)) return s.State !== 'exited' || Number(s.ExitCode) !== 0
-        if (s.Service === 'of-provider-node') return s.State !== 'running' // pgProxy is desired-state-dependent
+        // pgProxy listeners are desired-state-dependent: they bind only
+        // after the first compute.desired snapshot arrives.
+        if (s.Service === 'of-provider' || s.Service === 'of-provider-node') {
+          return s.State !== 'running'
+        }
         if (s.State !== 'running') return true
         return Boolean(s.Health) && s.Health !== 'healthy'
       })
       .map((s) => `${s.Service}(${s.State}${s.Health ? `/${s.Health}` : ''},exit=${s.ExitCode})`)
-    if (notReady.length > 0) throw new Error(`node services not ready: ${notReady.join(', ')}`)
-    return nodeServices
+    if (notReady.length > 0) throw new Error(`services not ready: ${notReady.join(', ')}`)
+    return current
   },
-  'node cell stack running/healthy',
+  'compose services running/healthy',
   300_000
 )
 console.log('multi-node: node cell stack steady')
