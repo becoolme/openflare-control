@@ -139,7 +139,6 @@ export async function pruneAuditEvents(pool: Pool, days: number): Promise<number
   return deleted
 }
 
-/** Delete rows outside the configured windows. Pending ops are never touched. */
 /** Query Insights is operationally useful for the 7d product window. Keep a
  * one-day finalization/clock-skew margin, then delete minute rows and orphan
  * shape text independently of the ops-log retention setting. */
@@ -157,6 +156,7 @@ export async function pruneD1QueryInsights(pool: Pool): Promise<void> {
   )
 }
 
+/** Delete rows outside the configured windows. Pending ops are never touched. */
 export async function pruneRetention(
   pool: Pool,
   store: OfControlStore,

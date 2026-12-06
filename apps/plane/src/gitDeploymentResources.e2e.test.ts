@@ -395,6 +395,7 @@ maybe('trusted-runner resource resolution API', () => {
         unsafeEvals: ['EVAL'],
         images: ['IMG'],
         browser: ['BR'],
+        ai: ['AI'],
         versionMetadata: 'VERSION_META',
       },
       queueConsumers: [
@@ -464,6 +465,7 @@ maybe('trusted-runner resource resolution API', () => {
     expect(byName.EVAL).toMatchObject({ type: 'UNSAFE_EVAL', resourceId: 'unsafe-eval' })
     expect(byName.IMG).toMatchObject({ type: 'IMAGES', resourceId: 'images' })
     expect(byName.BR).toMatchObject({ type: 'BROWSER', resourceId: 'browser' })
+    expect(byName.AI).toMatchObject({ type: 'AI', resourceId: 'ai' })
     // versionMetadata is not a resource binding.
     expect(byName.VERSION_META).toBeUndefined()
 
