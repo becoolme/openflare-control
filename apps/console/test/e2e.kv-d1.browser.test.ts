@@ -1084,9 +1084,11 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
   const squash = (s: string | null) => (s ?? '').replace(/\s+/g, ' ')
 
   it('D1 time travel: bookmark read, timestamp dry run → restore, undo round-trip, history', async () => {
+    const timings: [string, number][] = [['start', Date.now()]]
     const db = await createD1(`tt-db-${suffix}`)
     const id = db.database_id!
     const page = await openPage(`/d1/tt-db-${suffix}?id=${id}&tab=time-travel`)
+    onTestFailed(ttDiagnostics(id, page, timings))
     await shown(page.getByRole('region', { name: 'Current bookmark' }))
     await settleOps(id)
     // a completed restore re-fires the page's schema introspection (@restored
