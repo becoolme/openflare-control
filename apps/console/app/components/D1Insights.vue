@@ -101,12 +101,20 @@ function touchedTables(shape: string): string[] {
   return [...found].sort()
 }
 
-const fmtMs = (value: number | null) => {
-  if (value === null) return '>5s or unknown'
+const fmtMs = (value: number) => {
   if (value < 1) return `${value.toFixed(2)}ms`
   if (value < 100) return `${value.toFixed(1)}ms`
   if (value < 1000) return `${Math.round(value)}ms`
   return `${(value / 1000).toFixed(2)}s`
+}
+/** Null means different things per column, so it is never one vague string:
+ *  errored statements carry no latency sample. For the mean, null is simply
+ *  "no completed statement to average". For p99 with completed statements the
+ *  percentile is real but past the largest 5s histogram bucket. */
+const fmtAvg = (row: InsightRow) => (row.avgDurationMs === null ? '—' : fmtMs(row.avgDurationMs))
+const fmtP99 = (row: InsightRow) => {
+  if (row.p99Ms !== null) return fmtMs(row.p99Ms)
+  return row.count - row.errors > 0 ? '>5s' : '—'
 }
 const num = (value: number) => value.toLocaleString('en-US')
 const ago = (ms: number) => {
@@ -242,8 +250,26 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
                 }}<span class="dim"> / {{ row.avgRowsWritten.toFixed(1) }}</span></td
               >
               <td class="mono num">{{ fmtMs(row.totalDurationMs) }}</td>
-              <td class="mono num">{{ fmtMs(row.avgDurationMs) }}</td>
-              <td class="mono num">{{ fmtMs(row.p99Ms) }}</td>
+              <td
+                class="mono num"
+                :title="
+                  row.avgDurationMs === null
+                    ? 'no completed statements — every observation errored'
+                    : undefined
+                "
+                >{{ fmtAvg(row) }}</td
+              >
+              <td
+                class="mono num"
+                :title="
+                  row.p99Ms === null
+                    ? row.count - row.errors > 0
+                      ? 'p99 is beyond the largest histogram bucket (5s)'
+                      : 'no completed statements — every observation errored'
+                    : undefined
+                "
+                >{{ fmtP99(row) }}</td
+              >
               <td class="mono num">{{ fmtMs(row.maxDurationMs) }}</td>
               <td class="dim" style="white-space: nowrap">{{ ago(row.lastSeenMs) }}</td>
             </tr>
